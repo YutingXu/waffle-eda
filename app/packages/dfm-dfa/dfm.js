@@ -350,7 +350,7 @@ globalThis.WaffleDFM = (() => {
     const edges = needEdges && outline ? [outline, ...cutouts].flatMap(ring => ring.map((p, i) => feat({edge: true}, [p, ring[(i + 1) % ring.length]], 0))) : [];
     yield* next("Copper");
     if (want.has("acid")) { acidTraps(F, L, add); yield; }
-    if (want.has("sliver")) { slivers(doc, L, add, notes); yield; }
+    if (want.has("sliver")) { slivers(doc, L, add, notes, errors); yield; }
     if (want.has("ring")) ringChecks(F, L, add);
     const copperGrid = grid(F.copper, 2), edgeGrid = edges.length > 16 ? grid(edges, 4) : null;
     const pourGrid = want.has("drillCopper") || want.has("maskTrace") ? pourFeatures(doc, notes, errors) : null;
@@ -379,7 +379,7 @@ globalThis.WaffleDFM = (() => {
       if (currency.note) notes.push(currency.note);
     }
     if (thermal) { thermals(doc, defs, L, add, notes, errors, o); yield; }
-    if (want.has("panel")) panels(doc, F, L, add, o.inputs?.panels ?? panelEdges(o.project, doc, o.releasePanels), notes);
+    if (want.has("panel")) panels(doc, F, L, add, o.inputs?.panels ?? panelEdges(o.project, doc, o.releasePanels), notes, errors);
     if (!outline) notes.push("The board has no outline: edge, mask sliver and panel checks were skipped.");
     const order = Object.fromEntries(CHECKS.map((c, i) => [c.id, i]));
     for (const i of issues) A().units.record(i, "text");
@@ -459,13 +459,14 @@ globalThis.WaffleDFM = (() => {
     }
   }
   // Thin poured copper: the mean width (2 × area / perimeter) of each poured island.
-  function slivers(doc, L, add, notes) {
+  function slivers(doc, L, add, notes, errors) {
     const P = globalThis.WafflePCBPours, regs = WaffleCopper.regions(doc), min = Math.min(L.copperSliver ?? Infinity, L.track ?? Infinity);
     if (!regs.length || !Number.isFinite(min)) return;
     if (!P?.contours) { notes.push("Poured copper was not checked for slivers (the pour module is not loaded)."); return; }
+    const report = msg => { notes.push(msg); errors.push(msg); };
     for (const g of regs) {
       let rings;
-      try { rings = P.contours(g); } catch { continue; }
+      try { rings = P.contours(g); } catch (e) { report("A poured copper region could not be read: " + (e?.message ?? String(e))); continue; }
       if (!rings?.length) continue;
       let area = 0, per = 0, at = [rings[0][0], rings[0][1]];
       const cArc = P.heldField?.(g, "arcs");
@@ -758,12 +759,13 @@ globalThis.WaffleDFM = (() => {
     });
   }
   // Copper near the panel's V-score lines or mouse-bite tabs.
-  function panels(doc, F, L, add, panelsOf, notes) {
+  function panels(doc, F, L, add, panelsOf, notes, errors) {
     if (!panelsOf.length) return;
     const ol = Array.isArray(doc.outline) && doc.outline.length >= 3 ? doc.outline : null;
     if (!ol) return;
     const xs = ol.map(p => p[0]), ys = ol.map(p => p[1]), b = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
     const lines = [[[b[0], b[1]], [b[2], b[1]]], [[b[2], b[1]], [b[2], b[3]]], [[b[2], b[3]], [b[0], b[3]]], [[b[0], b[3]], [b[0], b[1]]]].map(c => feat({edge: true}, c, 0));
+    const PC = globalThis.WafflePCBPours, regs = WaffleCopper.regions(doc), report = msg => { notes.push(msg); errors.push(msg); };
     for (const {name, sides, hole, unread} of panelsOf) {
       if (unread) notes.push("Panel " + name + " separates some gaps differently; its edges were judged by its separation because the panel engine is not loaded.");
       const needOf = kind => kind === "vscore" ? L.vScoreClearance : (L.mouseBiteClearance || 0) + (hole / 2);
@@ -777,16 +779,17 @@ globalThis.WaffleDFM = (() => {
         for (const x of edges) if (boxGap(c.box, x.e.box) < x.need) { const d = gap(c, x.e); if (d + EPS < x.need && (!w || x.v && !w.v || x.v === w.v && d < w.d)) w = {v: x.v, need: x.need, d}; }
         if (w) { hit.add(c.own || c.id); add("panel", w.v ? "error" : "warning", [c.label + (c.net ? " (" + c.net + ")" : "") + " is ", w.d, " from the " + (w.v ? "V-score line" : "mouse-bite edge") + " of panel " + name + " (minimum ", w.need, ")."], c.id, c.core[0]); }
       }
-      const PC = globalThis.WafflePCBPours;
-      if (PC?.contours) {
+      if (regs.length && !PC?.contours) {
+        notes.push("Poured copper was not checked for panel " + name + " (the pour module is not loaded).");
+      } else if (PC?.contours) {
         const hitPour = new Set();
-        for (const r of WaffleCopper.regions(doc)) {
+        for (const r of regs) {
           const pk = r.polygon != null ? "p:" + r.polygon : null;
           if (pk && hitPour.has(pk)) continue;
           const rb = r.bounds;
           if (rb && !edges.some(x => boxGap(rb, x.e.box) < x.need)) continue;
           let rings;
-          try { rings = PC.contours(r); } catch { /* silent: probe */ continue; }
+          try { rings = PC.contours(r); } catch (e) { report("A poured copper region could not be read: " + (e?.message ?? String(e))); continue; }
           if (!rings?.length) continue;
           let w = null, at = null;
           for (const x of edges) {

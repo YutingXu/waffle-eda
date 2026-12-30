@@ -391,3 +391,33 @@ console.log("dfm: ok");
   }
   console.log("dfm P0-8: ok");
 }
+// ---- Auditor 4 #8: slivers() and panels() surface contour decode errors and missing WafflePCBPours.contours
+{
+  const reg = WafflePCBPours.region([rect(.1, 1, 10, 10)], "Top", "GND", {});
+  const panelDoc = {id: "pan1", kind: "panel", name: "Arr", panel: {board: "b-err", rows: 2, cols: 1, separation: "vscore"}};
+  const docErr = board([], {id: "b-err", pcbDrawing: {pours: [reg]}});
+  const projErr = {documents: [docErr, panelDoc], library: []};
+  const origContours = WafflePCBPours.contours;
+  try {
+    // 1. Contour decode error in slivers() and panels() surfaces in notes & errors, and fails headless().
+    WafflePCBPours.contours = () => { throw Error("corrupt contour"); };
+    const rSliv = D.run(docErr, new Map(), L, {checks: ["sliver"]});
+    assert.ok(rSliv.errors.some(e => e.includes("corrupt contour")), "slivers() surfaces contour decode error in errors: " + JSON.stringify(rSliv.errors));
+    assert.ok(rSliv.notes.some(n => n.includes("corrupt contour")), "slivers() surfaces contour decode error in notes");
+
+    const rPan = D.run(docErr, new Map(), L, {project: projErr, checks: ["panel"]});
+    assert.ok(rPan.errors.some(e => e.includes("corrupt contour")), "panels() surfaces contour decode error in errors: " + JSON.stringify(rPan.errors));
+    assert.ok(rPan.notes.some(n => n.includes("corrupt contour")), "panels() surfaces contour decode error in notes");
+
+    const hSliv = D.headless({document_id: "b-err", checks: ["sliver"]}, {project: () => projErr});
+    assert.equal(hSliv.passed, false, "headless() fails when slivers() hits contour decode error");
+
+    // 2. Missing WafflePCBPours.contours in panels() surfaces cleanly in notes.
+    WafflePCBPours.contours = undefined;
+    const rPanNoPours = D.run(docErr, new Map(), L, {project: projErr, checks: ["panel"]});
+    assert.ok(rPanNoPours.notes.some(n => /pour module is not loaded/i.test(n)), "panels() notes missing WafflePCBPours.contours: " + JSON.stringify(rPanNoPours.notes));
+  } finally {
+    WafflePCBPours.contours = origContours;
+  }
+  console.log("dfm contour errors: ok");
+}

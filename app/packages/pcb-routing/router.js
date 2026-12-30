@@ -2046,9 +2046,9 @@ globalThis.WaffleRouter = (() => {
   }
   // Ids among `ids` of tracks on a differential pair's nets (WaffleDiffPair, when loaded), which the
   // pair commands retrace and gloss.
-  function pairTracks(board, ids) {
+  function pairTracks(board, ids, opts) {
     let nets;
-    try { nets = new Set((globalThis.WaffleDiffPair?.pairs?.(board) || []).flatMap(p => [p.positive, p.negative])); } catch { return []; }
+    try { nets = new Set((globalThis.WaffleDiffPair?.pairs?.(board, opts) || []).flatMap(p => [p.positive, p.negative])); } catch { return []; }
     const want = new Set(ids || []);
     return board.items.filter(i => i.kind === "track" && want.has(i.id) && i.net && nets.has(i.net)).map(i => i.id);
   }
@@ -4458,7 +4458,7 @@ globalThis.WaffleRouter = (() => {
   const SLIDE_MIN = 0.01;
   const SLIDE_STATUS = {ok:"Slid", pushed:"Slid and pushed", blocked:"Held", violation:"Slid with a clearance violation", refused:"Not slid"};
   // Why segment k of track `it` cannot slide in this version, or null.
-  function slideRefusal(board, it, k) {
+  function slideRefusal(board, it, k, opts) {
     if (!it || it.kind !== "track" || !(it.points?.length >= 2) || layerIndex(it.layer) < 0) return "Choose a copper track segment to slide.";
     if (it.locked) return "The track is locked — unlock in Inspector to slide it.";
     const p = it.points, arc = it.arc || globalThis.Waffle?.pathArc?.(it);
@@ -4467,7 +4467,7 @@ globalThis.WaffleRouter = (() => {
       return l > 0 ? Math.acos(Math.max(-1, Math.min(1, (x[0] * y[0] + x[1] * y[1]) / l))) : 0; };
     const soft = i => i > 0 && i < p.length - 1 && (t => t > 1e-3 && t < 0.35)(turn(i));
     if (arc || k >= 0 && k < p.length - 1 && dist(p[k], p[k + 1]) < 0.6 && (soft(k) || soft(k + 1))) return "Arc tracks do not slide yet.";
-    if (pairTracks(board, [it.id]).length) return "Differential pair tracks do not slide yet: use Route › Interactive differential pair routing or Route › Differential pairs › Retrace differential pair….";
+    if (pairTracks(board, [it.id], opts).length) return "Differential pair tracks do not slide yet: use Route › Interactive differential pair routing or Route › Differential pairs › Retrace differential pair….";
     if (meanderTrack(board, it)) return "Length-tuning meanders do not slide: retune them with Route › Interactive length tuning.";
     if (!(k >= 0 && k < p.length - 1)) return "Choose a segment of the track to slide.";
     if (dist(p[k], p[k + 1]) < 1e-6) return "This segment has no length.";
@@ -4489,7 +4489,7 @@ globalThis.WaffleRouter = (() => {
     const P0 = (it.points || []).map(p => [p[0], p[1]]);
     let k = Number.isInteger(o.seg) ? o.seg : -1, mode = MODES.includes(o.mode) ? o.mode : "walkaround";
     if (k < 0 && Array.isArray(o.at)) for (let i = 1, best = Infinity; i < P0.length; i++) { const d2 = pt2(o.at[0], o.at[1], P0[i - 1][0], P0[i - 1][1], P0[i][0], P0[i][1]); if (d2 < best - 1e-12) { best = d2; k = i - 1; } }
-    const refusal = slideRefusal(board, it, k);
+    const refusal = slideRefusal(board, it, k, o);
     if (refusal) return refusedSlide(refusal, mode);
     const rules = rulesFor(board, o.rules, o.project, defs), W = worldFor(board, defs, o.holes !== undefined ? o : {...o, holes:rules.holes}), sc = W.scene;
     sc.reset();

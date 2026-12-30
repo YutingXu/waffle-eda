@@ -219,7 +219,14 @@ globalThis.WaffleCrossFindings = (() => {
       }
     }
     if (want("cross.intent")) intent(p, out, notes, diagnostics);
-    if (want("cross.footprintPins")) footprintPins(p, out);
+    if (want("cross.footprintPins")) {
+      if (!G.WaffleHierarchy) {
+        fail(notes, diagnostics, null, "cross.footprintPins: sheet hierarchy is not loaded.");
+      } else {
+        try { footprintPins(p, out); }
+        catch (e) { fail(notes, diagnostics, null, "cross.footprintPins: " + (e?.message ?? String(e))); }
+      }
+    }
     return {list: out.map(fromCross).filter(Boolean), notes, diagnostics};
   }
 

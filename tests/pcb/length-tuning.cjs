@@ -1152,24 +1152,72 @@ test("obstacles() includes board copper graphics and footprint copper shapes (in
 });
 
 test("addGraphic skips unfilled zero-width circles, r<=0 circles, and only strokes filled polygons with strokeOutline", () => {
-  const b = board([
+  const circleDef = {id: id(), name: "CircleEdgeCases", footprint: {name: "CircleEdgeCases", pads: [], shapes: [
     // Unfilled zero-width circle (no copper ink)
-    {id: "cZeroW", kind: "graphic", layer: "Top", net: "GND", fill: false, x: 5, y: 0, r: 2, width: 0},
+    {kind: "circle", layer: "Top", net: "GND", fill: false, x: 5, y: 0, r: 2, width: 0},
     // r <= 0 circles (no copper ink even with width or fill)
-    {id: "cZeroR", kind: "graphic", layer: "Top", net: "GND", fill: false, x: 15, y: 0, r: 0, width: .6},
-    {id: "cNegR", kind: "graphic", layer: "Top", net: "GND", fill: true, x: 25, y: 0, r: -1, width: .6},
+    {kind: "circle", layer: "Top", net: "GND", fill: false, x: 15, y: 0, r: 0, width: .6},
+    {kind: "circle", layer: "Top", net: "GND", fill: true, x: 25, y: 0, r: -1, width: .6},
+    // Positive control: valid unfilled circle with width > 0 DOES block at its ring (x=70 ± 2)
+    {kind: "circle", layer: "Top", net: "GND", fill: false, x: 70, y: 0, r: 2, width: .2}
+  ]}};
+  defs.set(circleDef.id, circleDef);
+  const b = board([
+    part("FC", circleDef.id, 0, 0, {}),
     // Filled polygon WITHOUT strokeOutline: width=2 must NOT inflate clearance by +1.0 mm
     {id: "pNoStroke", kind: "graphic", layer: "Top", net: "GND", fill: true, closed: true, width: 2.0, points: [[35, 1], [45, 1], [45, 4], [35, 4]]},
     // Filled polygon WITH strokeOutline: width=2 DOES inflate by +1.0 mm
     {id: "pStroke", kind: "graphic", layer: "Top", net: "GND", fill: true, strokeOutline: true, closed: true, width: 2.0, points: [[55, 1], [65, 1], [65, 4], [55, 4]]}
   ]);
   const chk = L.obstacles(b, defs, {}).checker({net: "S", layer: "Top", clearance: .2, gap: .2});
-  assert.equal(chk(4, 0, 6, 0, .1), true, "unfilled width=0 circle creates no phantom obstacle");
-  assert.equal(chk(14, 0, 16, 0, .1), true, "r=0 circle creates no phantom obstacle");
-  assert.equal(chk(24, 0, 26, 0, .1), true, "r<0 circle creates no phantom obstacle");
+  assert.equal(chk(4, 0, 6, 0, .1), true, "unfilled width=0 footprint circle creates no phantom obstacle");
+  assert.equal(chk(14, 0, 16, 0, .1), true, "r=0 footprint circle creates no phantom obstacle");
+  assert.equal(chk(24, 0, 26, 0, .1), true, "r<0 footprint circle creates no phantom obstacle");
+  assert.equal(chk(71.5, 0, 72.5, 0, .1), false, "valid hollow footprint circle blocks across its ring");
+  assert.equal(chk(69.5, 0, 70.5, 0, .1), true, "valid hollow footprint circle is clear inside its center");
   // At y = 0.5: distance to polygon edge y=1 is 0.5; track hw=0.1 + clearance=0.2 = 0.3 < 0.5 -> clear without strokeOutline, blocked with strokeOutline (+1.0)!
   assert.equal(chk(36, 0.5, 44, 0.5, .1), true, "filled polygon without strokeOutline does not inflate by width/2");
   assert.equal(chk(56, 0.5, 64, 0.5, .1), false, "filled polygon with strokeOutline=true inflates by width/2");
+});
+
+test("keepout() handles filled/hollow circle keepouts, arc keepouts, and skips cutouts", () => {
+  const koDef = {id: id(), name: "KoShapes", footprint: {name: "KoShapes", pads: [], shapes: [
+    // Filled circle keepout at (5, 0), r=2
+    {kind: "circle", layer: "Top", keepout: true, fill: true, x: 5, y: 0, r: 2, width: 0},
+    // Hollow circle keepout at (15, 0), r=2, width=0 (zero-width barrier ring)
+    {kind: "circle", layer: "Keepout", fill: false, x: 15, y: 0, r: 2, width: 0},
+    // Cutout marked keepout must be ignored
+    {kind: "circle", layer: "Keepout", keepout: true, cutout: true, fill: true, x: 25, y: 0, r: 2, width: 0}
+  ]}};
+  defs.set(koDef.id, koDef);
+  // Board-level semicircular arc keepout from (35, 0) to (45, 0) bowing to (40, 5) via center (40, 0)
+  const arcKo = {
+    id: "arcKo", kind: "graphic", layer: "Top", keepout: true, fill: false, width: .2,
+    points: [[35, 0], [45, 0]],
+    arc: {kind: "arc", c: [40, 0], r: 5, start: 180, end: 0, ccw: true}
+  };
+  // Board-level cutout on Keepout layer must be ignored
+  const cutKo = {
+    id: "cutKo", kind: "graphic", layer: "Keepout", cutout: true, fill: true, closed: true, width: 0,
+    points: [[50, -2], [54, -2], [54, 2], [50, 2]]
+  };
+  const b = board([part("K1", koDef.id, 0, 0, {}), arcKo, cutKo]);
+  const chkTop = L.obstacles(b, defs, {}).checker({net: "S", layer: "Top", clearance: .2, gap: .2});
+  const chkBot = L.obstacles(b, defs, {}).checker({net: "S", layer: "Bottom", clearance: .2, gap: .2});
+  // Filled circle keepout on Top blocks center and edge on Top, clear on Bottom
+  assert.equal(chkTop(4.5, 0, 5.5, 0, .1), false, "filled circle keepout blocks interior on Top");
+  assert.equal(chkTop(6.5, 0, 7.5, 0, .1), false, "filled circle keepout blocks perimeter on Top");
+  assert.equal(chkBot(4.5, 0, 5.5, 0, .1), true, "Top-only circle keepout does not block Bottom");
+  // Hollow circle keepout on Keepout layer blocks perimeter on all layers, clear in interior
+  assert.equal(chkTop(16.5, 0, 17.5, 0, .1), false, "hollow circle keepout blocks perimeter on Top");
+  assert.equal(chkBot(16.5, 0, 17.5, 0, .1), false, "Keepout-layer hollow circle blocks perimeter on Bottom");
+  assert.equal(chkTop(14.5, 0, 15.5, 0, .1), true, "hollow circle keepout leaves center clear");
+  // Cutouts are skipped
+  assert.equal(chkTop(24.5, 0, 25.5, 0, .1), true, "footprint circle with cutout=true is skipped");
+  assert.equal(chkTop(51, 0, 53, 0, .1), true, "board graphic with cutout=true on Keepout layer is skipped");
+  // Arc keepout blocks along the curved arc apex (40, 5) and leaves chord midpoint (40, 0) clear
+  assert.equal(chkTop(39, 5, 41, 5, .1), false, "arc keepout blocks along curved arc apex");
+  assert.equal(chkTop(39, 0, 41, 0, .1), true, "arc keepout does not falsely block chord midpoint");
 });
 
 test("Format-2 project.rules forwarded through pairPartner, pairChecker, phaseSession, autoTune, retune, pairCoupling, and MCP length_tune", () => {
@@ -1346,6 +1394,28 @@ test("Format-2 project.rules forwarded through pairPartner, pairChecker, phaseSe
     } finally {
       if (savedContract === undefined) delete globalThis.WaffleLegacyCommandContract;
       else globalThis.WaffleLegacyCommandContract = savedContract;
+    }
+  }
+
+  // 7. begin({meanderId, project}) and attached Format-2 begin({meanderId}) preserve Format-2 rules on workBoard
+  {
+    const {b: bRet, project: pRet} = makeF2PairBoard(2.7);
+    // First place a pair meander on DP_CUSTOM (SIG_ALPHA / SIG_BETA)
+    const s0 = L.begin(bRet, defs, {net: "SIG_ALPHA", at: [2, 0], target: 28, pair: true, style: "mitered", amplitude: .6, gap: .3, project: pRet});
+    s0.move([22, -1]);
+    L.applyPlan(bRet, s0.commit());
+    const mid = bRet.lengthTuning.meanders[0].id;
+    // Attach Format-2 project via WaffleSignals (no board.rules), then retune via begin({meanderId}) AND begin({meanderId, project})
+    WaffleSignals.attach(pRet);
+    for (const opts of [{meanderId: mid, pair: true, amplitude: 1.8, maxAmplitude: 2.0}, {meanderId: mid, pair: true, project: pRet, amplitude: 1.8, maxAmplitude: 2.0}]) {
+      const s1 = L.begin(bRet, defs, opts);
+      const pv = s1.move([22, -1]);
+      const allPts = (pv.preview || []).flatMap(pr => pr.points || []);
+      assert.ok(allPts.length > 4, "begin({meanderId, pair: true}) retune produced pair meander preview");
+      const minY = Math.min(...allPts.map(p => p[1])), maxY = Math.max(...allPts.map(p => p[1]));
+      // AGGR at -2.7 and d+2.7=3.05 with hw=0.1, track hw=0.1, clr=1.5 -> minY >= -1.0, maxY <= d+1.0
+      assert.ok(minY >= -1.0 - 1e-3 && maxY <= d + 1.0 + 1e-3,
+        `begin({meanderId}) must preserve 1.5mm Format-2 clearance on workBoard (minY=${minY.toFixed(4)}, maxY=${maxY.toFixed(4)})`);
     }
   }
 });

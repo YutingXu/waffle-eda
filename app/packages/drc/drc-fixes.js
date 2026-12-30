@@ -422,7 +422,7 @@ globalThis.WaffleDRCFixes = (() => {
       }
       // The list starts as a full pass gives it: track ends, then courtyards, then lifecycle.
       if (!given) st.own = globalThis.WaffleSpatial.boardObjects(globalThis.WaffleSpatial.boardOrder(doc), boxes);
-      if (later) { if (keptAntennae?.length) put(keptAntennae.filter(v => seen.has(v.id))); }
+      if (later) { if (keptAntennae?.length) put(keptAntennae.filter(v => isTrack(seen.get(v.id)))); }
       else put(antennae(danglingEnds(doc, defs, doc.items, null, placed), id => seen.get(id), labeller()));
       for (const v of st.byPart.values()) add(v);
       for (const v of st.byObsolete.values()) add(v);
@@ -545,7 +545,11 @@ globalThis.WaffleDRCFixes = (() => {
   function online(doc, defs, list, engine, journal) {
     try {
       if (engine) return list.filter(v => !mine(v)).concat(engine.update(doc, defs, journal));
-      if (journal?.copper === false) return list.filter(v => !mine(v) || v.type === "netAntennae").concat(checks(doc, defs, ["courtyard", "obsoletePart"]));
+      if (journal?.copper === false) {
+        const live = new Map();
+        for (const i of doc.items || []) if (!live.has(i.id)) live.set(i.id, i);
+        return list.filter(v => !mine(v) || v.type === "netAntennae" && isTrack(live.get(v.id))).concat(checks(doc, defs, ["courtyard", "obsoletePart"]));
+      }
       return list.filter(v => !mine(v)).concat(checks(doc, defs));
     } catch { engine?.reset(); return list; }
   }

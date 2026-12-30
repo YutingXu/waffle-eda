@@ -1048,7 +1048,7 @@ globalThis.WaffleRouteFeel = (() => {
   function singleTracks(action, host, ui, doc, selected) {
     const R = globalThis.WaffleRouter, glossing = action === "route-gloss";
     const ids = doc.items.filter(item => item.kind === "track" && selected.has(item.id)).map(item => item.id);
-    const paired = new Set(R.pairTracks(doc, ids)), own = ids.filter(id => !paired.has(id)), plural = n => n === 1 ? "" : "s";
+    const paired = new Set(R.pairTracks(doc, ids, {project: host.project()})), own = ids.filter(id => !paired.has(id)), plural = n => n === 1 ? "" : "s";
     const pairCommand = glossing ? "Smooth pair width and gap transitions" : "Retrace differential pair";
     const note = paired.size ? " · " + paired.size + " pair track" + plural(paired.size) + " left to " + pairCommand : "";
     if (!own.length) {host.info("Differential pair tracks: use Route › Differential pairs › " + pairCommand + "."); return;}

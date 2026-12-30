@@ -157,6 +157,30 @@ eq([itemByRef(h.project, board, "R10").value, api.items.get(track.id).points[0][
   assert.ok(api.bom().rows.length > 0 && api.rules.query("clearance", {net: "GND", layer: "Top"}).gap === .2 && api.query.connectivity().nets.some(n => n.name === "GND"));
   assert.ok(api.query.connectivity({doc: sheet.id}).nets.length > 0 && lengths.some(e => e.net === "VIN" && e.length > 0) && lengths.every(e => !("segments" in e) && e.segmentCount >= 0));
   assert.ok(api.length({segments: true, nets: ["VIN"]})[0].segments.length > 0 && api.length({nets: ["VIN"]}).length === 1);
+  // api.length() forwards project to WaffleLength.lengthSteps for Format-2 diff pair odd-mode delay
+  {
+    load("impedance");
+    const pf = cl(), bf = docOf(pf, "pcb");
+    delete bf.rules;
+    bf.stackup = {layers: [
+      {key: "Top", type: "Signal", thickness: .035},
+      {key: "Core", type: "Dielectric", thickness: .2, er: 4.2},
+      {key: "Bottom", type: "Plane", thickness: .035}
+    ]};
+    bf.items.push(
+      {id: "dp_p", kind: "track", net: "SIG_ALPHA", layer: "Top", width: .2, points: [[0, 0], [25, 0]]},
+      {id: "dp_n", kind: "track", net: "SIG_BETA", layer: "Top", width: .2, points: [[0, .35], [25, .35]]}
+    );
+    const noRuleDelay = scriptHost(JSON.parse(JSON.stringify(pf))).api.length({nets: ["SIG_ALPHA"]})[0].delay;
+    WaffleRules.store(bf, pf, {
+      version: 2, units: "mm",
+      diffPairs: [{name: "DP_API", positive: "SIG_ALPHA", negative: "SIG_BETA"}],
+      list: [{id: "dp-api", type: "diffPairsRouting", name: "DPAPI", enabled: true, priority: 1, gapPreferred: .15, gapMin: .15, widthPreferred: .2, scope: {kind: "diffpair", value: "DP_API"}}]
+    });
+    const withRuleDelay = scriptHost(JSON.parse(JSON.stringify(pf))).api.length({nets: ["SIG_ALPHA"]})[0].delay;
+    assert.ok(noRuleDelay > 0 && withRuleDelay > 0 && Math.abs(withRuleDelay - noRuleDelay) > 1e-4,
+      `api.length() must forward project for Format-2 odd-mode pairCoupling delay (noRule=${noRuleDelay}, withRule=${withRuleDelay})`);
+  }
   assert.ok(API.describe().some(m => m.method === "items.list" && m.permission === "read:project") && API.describe().some(m => m.method === "transaction.commit" && m.permission === "edit"));
 }
 assert.equal(J(base), frozen);

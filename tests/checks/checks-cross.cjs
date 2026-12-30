@@ -226,6 +226,24 @@ test("multichannel: channel designators find their schematic part in the pin che
   } finally { K.clear(); }
 });
 
+test("cross.footprintPins guards missing WaffleHierarchy and catches hierarchy errors without throwing", () => {
+  const p = design();
+  const savedH = globalThis.WaffleHierarchy;
+  try {
+    delete globalThis.WaffleHierarchy;
+    const res = X.run(p);
+    assert.ok(res.notes.some(n => n.includes("cross.footprintPins: sheet hierarchy is not loaded.")), "missing hierarchy noted for footprintPins: " + JSON.stringify(res.notes));
+    assert.ok(res.diagnostics.some(d => d.message.includes("cross.footprintPins: sheet hierarchy is not loaded.")), "missing hierarchy diagnostic for footprintPins");
+
+    globalThis.WaffleHierarchy = {projectChannels() { throw Error("broken channels"); }, boardRefs() { return []; }};
+    const res2 = X.run(p, {checks: ["cross.footprintPins"]});
+    assert.ok(res2.notes.some(n => n.includes("cross.footprintPins: broken channels")), "thrown error in footprintPins caught and surfaced in notes");
+    assert.ok(res2.diagnostics.some(d => d.message.includes("cross.footprintPins: broken channels")), "thrown error in footprintPins surfaced in diagnostics");
+  } finally {
+    globalThis.WaffleHierarchy = savedH;
+  }
+});
+
 test("PCB projection ignores board-owned ERC and pending schematic hints without removing findings", () => {
   const p = design(), [sheet, board] = p.documents, host = {project: () => p};
   board.items.push({...board.items[0], id:"orphan", ref:"U99", link:"orphan"});

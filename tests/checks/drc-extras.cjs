@@ -341,6 +341,36 @@ function run(doc, defs, project, rounds, label) {
   console.log("ok - deferred owedLocal net reassignment preserves live netAntennae and degenerate track clears immediately");
 }
 {
+  // Auditor 4 #6: full(..., true) during copper:false filters keptAntennae by isTrack(seen.get(v.id)),
+  // and no-engine online(..., null, {copper: false}) filters kept netAntennae to live valid tracks.
+  const defs = new Map();
+  const d = Waffle.sheet("pcb", "KeptAntennaeFilter");
+  d.outline = [[0, 0], [40, 0], [40, 40], [0, 40]];
+  const tAlive = {id: "t-alive", kind: "track", layer: "Top", width: .2, net: "A", points: [[5, 5], [10, 5]]};
+  const tDegen = {id: "t-degen", kind: "track", layer: "Top", width: .2, net: "A", points: [[5, 10], [10, 10]]};
+  const tGone = {id: "t-gone", kind: "track", layer: "Top", width: .2, net: "A", points: [[5, 15], [10, 15]]};
+  d.items.push(tAlive, tDegen, tGone);
+  const project = {format: "atrium", name: "KeptFilter", library: [], documents: [d]}, E = F.extras();
+  U.reset(); J.touch(project); J.sync(project);
+  const initial = E.update(d, defs, {store: J, project});
+  assert.deepEqual(initial.map(v => v.id).sort(), ["t-alive", "t-degen", "t-gone"], "all three stubs present initially");
+
+  // Mutate t-degen to <2 points, remove t-gone, AND trigger full(..., true) via an outside (outline) edit with copper:false.
+  tDegen.points = [[5, 10]];
+  d.items = d.items.filter(i => i.id !== "t-gone");
+  d.outline = [[0, 0], [45, 0], [45, 40], [0, 40]];
+  J.touch(project); J.sync(project);
+  const fullLater = E.update(d, defs, {store: J, project, copper: false});
+  assert.deepEqual(fullLater.filter(v => v.type === "netAntennae").map(v => v.id), ["t-alive"],
+    "full(..., true) filters keptAntennae by isTrack(seen.get(v.id))");
+
+  // No-engine online(..., null, {copper: false}) must also drop deleted and degenerate <2-point tracks from kept netAntennae.
+  const noEngine = F.online(d, defs, initial, null, {copper: false});
+  assert.deepEqual(noEngine.filter(v => v.type === "netAntennae").map(v => v.id), ["t-alive"],
+    "no-engine online() filters kept netAntennae to live valid tracks");
+  console.log("ok - full(..., true) and no-engine online() filter kept netAntennae to live valid tracks");
+}
+{
   const {d, defs} = makeWaffleBenchmarkBoard(160);
   for (const [n, i] of d.items.entries()) if (i.kind === "track" || i.kind === "via") i.net = "N" + (n % 400);
   const project = {format: "atrium", name: "Dense", library: WaffleParts.catalogue, documents: [d]};

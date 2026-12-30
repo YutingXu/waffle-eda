@@ -1140,14 +1140,32 @@ globalThis.WaffleLength = (() => {
     }
     // Meanders are tracks: a keep-out restricted to other objects (vias, pads, copper) lets them through.
     function keepout(i,parent,layer = parent ? WaffleLayers.shapeLayer(parent, i) : i.layer) {
+      if (i.cutout) return;
       const all = /^keep-?out/i.test(layer||"");
-      if ((!all&&!i.keepout)||!i.points?.length||!globalThis.Waffle.keepoutBlocks(i,"track"))return;
+      if ((!all&&!i.keepout)||!globalThis.Waffle.keepoutBlocks(i,"track"))return;
       const span = all ? [0, 127] : spanOf(layer);
       if(!span)return;
-      const [lo, hi] = span;
-      const pts=parent?i.points.map(p=>globalThis.Waffle.world(p,parent)):i.points, r=(i.width||0)/2;
-      if(i.fill&&pts.length>2)polygon("\0keepout",parent?.id||i.id,lo,hi,pts,r);
-      else for(let k=1;k<pts.length+(i.closed?1:0);k++)capsule("\0keepout",parent?.id||i.id,k-1,lo,hi,...pts[k-1],...pts[k%pts.length],r);
+      const [lo, hi] = span, id = parent?.id || i.id;
+      if (i.kind === "circle") {
+        const r = +i.r || 0, hw = Math.max(0, (+i.width || 0) / 2);
+        if (!(r > 0)) return;
+        const c = parent ? globalThis.Waffle.world([+i.x || 0, +i.y || 0], parent) : [+i.x || 0, +i.y || 0];
+        if (i.fill || !(r > hw)) {
+          capsule("\0keepout", id, -1, lo, hi, c[0], c[1], c[0], c[1], r + hw);
+        } else {
+          const n = Math.max(12, Math.min(64, Math.ceil(2 * Math.PI * r / 0.25)));
+          for (let k = 0; k < n; k++) {
+            const a0 = 2 * Math.PI * k / n, a1 = 2 * Math.PI * (k + 1) / n;
+            capsule("\0keepout", id, k, lo, hi, c[0] + r * Math.cos(a0), c[1] + r * Math.sin(a0), c[0] + r * Math.cos(a1), c[1] + r * Math.sin(a1), hw);
+          }
+        }
+        return;
+      }
+      if (!i.points?.length) return;
+      const raw = !i.fill && i.arc && globalThis.WaffleGeometryCurves?.pathPoints ? WaffleGeometryCurves.pathPoints(i, 0.01) : i.points;
+      const pts=parent?raw.map(p=>globalThis.Waffle.world(p,parent)):raw, r=Math.max(0,(+i.width||0)/2);
+      if(i.fill&&pts.length>2)polygon("\0keepout",id,lo,hi,pts,r);
+      else for(let k=1;k<pts.length+(i.closed?1:0);k++)capsule("\0keepout",id,k-1,lo,hi,...pts[k-1],...pts[k%pts.length],r);
     }
     function addGraphic(s, parent) {
       if (s.cutout || s.planeVoid || s.polarity === "clear" || s.kind === "text") return;
@@ -2693,7 +2711,7 @@ globalThis.WaffleLength = (() => {
     let stripped = null;
     const stripTrackers = {add: new Map(), remove: new Set(), modify: new Map(), meanderSet: new Map(), meanderRemove: new Set()};
     if (editing) {
-      const workBoard = {...board, items: (board.items || []).map(i => i.kind === "track" ? {...i, points: i.points.map(p => [...p])} : i)};
+      const workBoard = {...board, rules: globalThis.WaffleRules?.effective?.(board, o.project) ?? board.rules, items: (board.items || []).map(i => i.kind === "track" ? {...i, points: i.points.map(p => [...p])} : i)};
       const workById = new Map(workBoard.items.map(i => [i.id, i]));
       stripped = stripMeanderOnShadow(workBoard, editing, workById, null, stripTrackers);
       if (stripped.ok) {
