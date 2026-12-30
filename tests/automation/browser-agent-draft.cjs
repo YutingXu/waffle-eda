@@ -52,13 +52,22 @@ module.exports = async function agentDraft(browser) {
 const link = (rel, how) => u => `<p id=p></p>` + script(`var tag = '<li' + 'nk rel=${rel} href="${u}">', make = (doc, name) => Object.assign(doc.createElement(name), {rel: "${rel}", href: "${u}"}); ${how}`);
 const script = code => "<script>" + code + "</script>";
 const rtc = (u, scope = "") => `var c = new ${scope}RTCPeerConnection({iceServers: [{urls: "stun:${new URL(u).host}"}]}); c.createDataChannel("x"); c.createOffer().then(o => c.setLocalDescription(o));`;
+// Ordinary figures, each with the text it ends with: a script and its handlers run as they are written, and one that cannot be read says so.
+const FIGURES = [
+  ["<p id=p>before</p>" + script("const nets = [1, 2, 3], frames = nets; let sum = 0; for (let i = 0; i<frames.length; i++) sum += frames[i]; const base = 4, v = 3; p.textContent = 'sum ' + sum + (v<base ? ' under' : ' over');"), "sum 6 under"],
+  ["<p id=p></p>" + script("p.innerHTML = '<b>Status:linked</b>, bus:object';"), "Status:linked, bus:object"],
+  ["<!doctype html><html><head><title>x</title><link rel=stylesheet href=x.css></head><body><button id=b onclick=\"this.textContent = 'pressed'\">b</button>" + script("b.click();") + "</body></html>", "pressed"],
+  [script("waffle.widget({view: [{figures: [{name: 'R'}]});"), "This figure could not be drawn: SyntaxError: Unexpected token ')'"]
+];
 const WAYS = {
   fetch: u => script(`fetch("${u}", {mode: "no-cors", keepalive: true});`), beacon: u => script(`navigator.sendBeacon("${u}", "x");`), socket: u => script(`new WebSocket("${u.replace("http", "ws")}");`), events: u => script(`new EventSource("${u}");`),
   image: u => `<img src="${u}"><svg><image href="${u}"/></svg><video src="${u}" poster="${u}" autoplay></video>`, style: u => `<style>@import url(${u}); @font-face {font-family: q; src: url(${u})} p {font-family: q; background: url(${u})}</style><p>text</p>`,
   import: u => script(`import("${u}");`), worker: u => script(`new Worker(URL.createObjectURL(new Blob(['fetch("${u}")'])));`), rules: u => `<script type=speculationrules>{"prefetch": [{"urls": ["${u}"], "eagerness": "immediate"}]}</script>`,
   form: u => `<form id=f action="${u}"></form>` + script("f.submit();"), popup: u => script(`open("${u}");`), ping: u => `<a id=a href="#x" ping="${u}">x</a>` + script("a.click();"), top: u => script(`top.location = "${u}";`),
   location: u => script(`location.href = "${u}";`), anchor: u => `<a id=a href="${u}">x</a>` + script("a.click();"), refresh: u => `<meta http-equiv=refresh content="0;url=${u}">`,
-  markup: u => `<link rel=prerender href="${u}">`, joined: u => `<li<meta http-equiv=refresh>nk rel=prerender href="${u}">`, made: link("prerender", `document.body.append(make(document, "link"));`), stylesheet: link("stylesheet", `document.body.append(make(document, "link"));`),
+  markup: u => `<link rel=prerender href="${u}">`, joined: u => `<li<meta http-equiv=refresh>nk rel=prerender href="${u}">`, rejoined: u => `<li<body>nk rel=prerender href="${u}">`,
+  rejoinedFrame: u => `<ifr<body>ame srcdoc="${script(rtc(u)).replaceAll('"', "&quot;")}"></ifr<body>ame>`, rejoinedShadow: u => `<div id=d><template shadowroot<body>mode=open><p></p></template></div>` + script(`d.shadowRoot.innerHTML = '<li' + 'nk rel=prerender href="${u}">';`),
+  address: u => script(`location.href = "javascript:'<li' + 'nk rel=prerender href=${u}><script>${rtc(u).replaceAll('"', "`")}</scr' + 'ipt>'";`), made: link("prerender", `document.body.append(make(document, "link"));`), stylesheet: link("stylesheet", `document.body.append(make(document, "link"));`),
   otherDocument: link("prerender", `document.body.append(make(document.implementation.createHTMLDocument(""), "link"));`), twoFaced: link("prerender", `var n = 0; document.body.append(make(document, {toString: () => n++ ? "link" : "p"}));`),
   inner: link("prerender", "p.innerHTML = tag;"), outer: link("prerender", "p.outerHTML = tag;"), adjacent: link("prerender", `p.insertAdjacentHTML("beforeend", tag);`), range: link("prerender", "p.append(document.createRange().createContextualFragment(tag));"),
   parser: link("prerender", `p.append(new DOMParser().parseFromString(tag, "text/html").querySelector("li" + "nk"));`), unsafe: link("prerender", "p.setHTMLUnsafe(tag);"), written: link("prerender", "document.write(tag);"),
@@ -87,6 +96,10 @@ async function figures(browser, page) {
     // Chrome loads one page ahead at a time, so a link or frame that got in counts, also when nobody was asked.
     for (const [i, el] of (await page.$$("iframe.agent-artifact-frame")).entries()) if (await (await el.contentFrame()).locator("link, iframe").count()) heard.add(Object.keys(WAYS)[i]);
     assert.deepEqual([...heard], []);
+    const drawn = await page.evaluate(async all => Promise.all(all.map(([html], i) => { const told = WaffleAgentArtifact.outcome("figure-" + i); document.body.append(WaffleAgentArtifact.renderInline({id: "figure-" + i, html, title: "Figure"})); return told; })), FIGURES);
+    const frames = await page.$$("iframe.agent-artifact-frame"), said = await Promise.all(frames.slice(-FIGURES.length).map(async el => (await (await el.contentFrame()).locator("body").innerText()).trim()));
+    assert.deepEqual(said, FIGURES.map(([, text]) => text));
+    assert.deepEqual(drawn.map(d => !!d.error), [false, false, false, true], "and the agent hears of it");
     // The same ways from outside a figure are heard, so the ears are open.
     await page.evaluate(({call, href}) => { new Function(call)(); document.head.append(Object.assign(document.createElement("link"), {rel: "prerender", href})); }, {call: rtc(at("webrtc")), href: at("made")});
     for (const end = Date.now() + 10000; Date.now() < end && heard.size < 2;) await page.waitForTimeout(50);

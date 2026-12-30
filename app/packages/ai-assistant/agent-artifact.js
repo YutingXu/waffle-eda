@@ -20,6 +20,10 @@ globalThis.WaffleAgentArtifact = (() => {
   const DEFAULT_INLINE_HEIGHT = 120;
   const INLINE_CAP_NARROW = 540;
   const INLINE_CAP_WIDE = 720;
+  const DRAWN = 3000; // ms until a figure that no window shows is given up
+  // A figure's scripts carry the nonce, so that an address "javascript:…" runs none: it would make a new document without LOCK.
+  // The first policy still keeps those from elsewhere out, which the nonce alone would let in.
+  const NONCE = "figure", NO_ADDRESS = "script-src 'nonce-" + NONCE + "'; script-src-attr 'unsafe-inline'";
   const CSP_POLICY = [
     "default-src 'none'",
     "script-src 'unsafe-inline'",
@@ -100,14 +104,16 @@ globalThis.WaffleAgentArtifact = (() => {
     return String(val ?? "").replace(/[<>\\;{}]/g, "").replace(/\/\*|\*\//g, "").trim();
   }
 
+  /** A figure's own text without a link, frame or shadow root that the browser would read as one, and with the nonce on its scripts.
+   *  What shows as nothing is taken out first, of the markup only. After that nothing is taken out, so no two halves of a tag join. */
   function sanitizeHtml(raw) {
     if (typeof raw !== "string") return "";
-    // Text only: no link, meta or script from elsewhere, and what is left of a frame or link cannot be read as one. That comes
-    // last, so that nothing taken out joins two halves of a tag.
     return raw
-      .replace(/<(?:link|meta)\b[^>]*>/gi, "")
       .replace(/<script\b[^>]*\bsrc\s*=\s*["']?\s*(?:https?:|\/\/|file:|ws:|wss:)[^>]*>[\s\S]*?<\/script>/gi, "")
-      .replace(/<(?=\/?(?:link|iframe|frame|fencedframe|portal|object|embed|base|meta))|\bshadowrootmode\b/gi, "&lt;");
+      .split(/(<script\b[\s\S]*?<\/script\s*>)/i).map((part, i) => i % 2 ? part : part.replace(/<\/?(?:link|meta|html|head|body)\b[^>]*>|<!doctype\b[^>]*>/gi, "")).join("")
+      .replace(/<(?=\/?(?:link|iframe|frame|fencedframe|portal|object|embed|base|meta))/gi, "< ") // the same comparison in a script, and no tag
+      .replace(/shadowrootmode/gi, "noshadow")
+      .replace(/<script(?=[\s/>])/gi, "<script nonce=" + NONCE + " ");
   }
 
   function normalizeSpec(raw) {
@@ -277,29 +283,31 @@ globalThis.WaffleAgentArtifact = (() => {
   }
 
   // The ways out of the frame. Its policy stops every request: fetch, beacons, pings, images, fonts, styles, media, scripts
-  // and workers. The sandbox stops forms, pop-ups, downloads and the page around it, and the policy of
-  // index.html any other address in the frame. Three ways are under no policy, and LOCK takes them away before anything of
+  // and workers. The sandbox stops forms, pop-ups, downloads and the page around it, and the policy that createIframe puts on
+  // that page any other address in the frame. Three ways are under no policy, and LOCK takes them away before anything of
   // the figure runs:
   // - WebRTC, whose servers hear what a figure tells them. Its names go.
   // - A link: Chromium loads the page of rel=prerender, WebKit connects for rel=preconnect.
   // - A frame inside the figure, which would have both again.
   // A link or frame is made by a maker of elements or out of text, so each way to do either refuses them or goes.
-  // One thing is left: a browser may open an empty connection to an address that the frame tries to go to (Chrome) or to open
-  // in a window (WebKit), before it is stopped. Nothing is asked over it, but the name in that address is looked up. No page
-  // can turn that off.
-  // sanitizeHtml does the same for the figure's own text, which the browser reads and not LOCK.
+  // sanitizeHtml does the same for the figure's own text, which the browser reads and not LOCK. The app's native bridge is in
+  // reach of a frame of WebKit, and answers the main frame only (native/macos/main.swift).
+  // One way is left, and no page can close it. A browser may look up the name of an address that the frame tries to go to, and
+  // open an empty connection to it, before it is stopped. Nothing is asked over it, but the name can hold data. Chrome does so
+  // for every try of a script, about 200 in ten seconds: a figure can send thousands of characters without a click. WebKit
+  // does so where a link to a new window is clicked.
   const LOCK = `(function(){
   "use strict";
   var own=function(f){return Function.prototype.call.bind(f);},lower=own(String.prototype.toLowerCase),has=own(String.prototype.includes),run=Reflect.apply,look=Object.getOwnPropertyDescriptor;
   var names=["link","iframe","frame","fencedframe","portal","object","embed"];
-  function check(text){
-    var small=lower(text);
-    for(var i=0;i<names.length;i++)if(has(small,"<"+names[i])||has(small,":"+names[i]))throw new TypeError("A figure cannot have a link or frame element.");
+  function check(text,tag){
+    var small=lower(tag?"<"+text:text);
+    for(var i=0;i<names.length;i++)if(has(small,"<"+names[i])||tag&&has(small,":"+names[i]))throw new TypeError("A figure cannot have a link or frame element.");
   }
   function forget(o,which){Object.getOwnPropertyNames(o).forEach(function(k){if(which.test(k)&&!delete o[k])throw Error("This figure cannot be shown safely.");});}
   function guard(o,name,n,tag){
     var d=look(o,name),key=d.set?"set":"value",old=d[key];
-    d[key]=function(){var text=arguments[n]===null?"":""+arguments[n];check(tag?"<"+text:text);arguments[n]=text;return run(old,this,arguments);};
+    d[key]=function(){var text=arguments[n]===null?"":""+arguments[n];check(text,tag);arguments[n]=text;return run(old,this,arguments);};
     Object.defineProperty(o,name,d);
   }
   forget(window,/RTC|^(DOMParser|XSLTProcessor)$/);
@@ -373,7 +381,8 @@ globalThis.WaffleAgentArtifact = (() => {
       "  var ro=new ResizeObserver(function(){seen=document.body.clientWidth;schedule();});",
       "  if(document.body)ro.observe(document.body);else document.addEventListener('DOMContentLoaded',function(){if(document.body)ro.observe(document.body);schedule();});",
       "}",
-      "window.addEventListener('load',schedule);",
+      "var wrong='';window.addEventListener('error',function(ev){if(!/^ResizeObserver/.test(ev.message))wrong=wrong||String(ev.error||ev.message);});",
+      "window.addEventListener('load',function(){schedule();post({type:'waffle-artifact-drawn',instanceId:ID,error:wrong,height:document.body.scrollHeight});});",
       "document.addEventListener('DOMContentLoaded',schedule);",
       "})();"
     ].join("\n");
@@ -385,16 +394,15 @@ globalThis.WaffleAgentArtifact = (() => {
     const norm = normalizeSpec(spec);
     const mode = placement || norm.placement || "inline";
     const t = theme || readThemeTokens();
-    const cleaned = sanitizeHtml(norm.html)
-      .replace(/^\s*<!doctype\b[^>]*>/i, "")
-      .replace(/<\/?(?:html|head|body)\b[^>]*>/gi, "");
+    const cleaned = sanitizeHtml(norm.html);
     const headInject = [
       '<meta charset="utf-8">',
       '<meta name="viewport" content="width=device-width,initial-scale=1">',
       '<meta http-equiv="Content-Security-Policy" content="' + escapeAttr(CSP_POLICY) + '">',
+      '<meta http-equiv="Content-Security-Policy" content="' + escapeAttr(NO_ADDRESS) + '">',
       '<style id="waffle-artifact-theme">' + themeCssBlock(t) + "\n" + baseStyleSheet(mode) + "</style>",
-      "<script>" + LOCK + "<\/script>",
-      "<script>" + bootstrapScript(instanceId, mode) + "\n" + G.WaffleAgentWidgetKit.source(kitWords()) + "<\/script>"
+      "<script nonce=" + NONCE + ">" + LOCK + "<\/script>",
+      "<script nonce=" + NONCE + ">" + bootstrapScript(instanceId, mode) + "\n" + G.WaffleAgentWidgetKit.source(kitWords()) + "<\/script>"
     ].join("\n");
     const themeClass = t.dark ? "dark" : "light";
     return '<!DOCTYPE html><html class="' + themeClass + '"><head>\n' + headInject + "\n</head><body>\n" + cleaned + "\n</body></html>";
@@ -441,13 +449,22 @@ globalThis.WaffleAgentArtifact = (() => {
   const known = new Map();
   const kept = id => known.get(id) || known.set(id, {}).get(id);
 
+  const capOf = ({iframe}) => (iframe.clientWidth || 360) < 520 ? INLINE_CAP_NARROW : INLINE_CAP_WIDE;
+  /** What came of a figure once its frame has read it: {error, cut, missing}, or null where no window showed it in time. */
+  function outcome(id) {
+    return G.document ? new Promise(done => { kept(id).drawn = done; setTimeout(done, DRAWN, null); }) : Promise.resolve(null);
+  }
+  function drawn(rec, {error, height}) {
+    kept(rec.id).drawn?.({error: clampStr(error, 300), cut: rec.placement === "inline" && height > capOf(rec) + 8,
+      missing: rec.values ? facts(rec).flatMap(({found}, i) => found ? [] : [rec.values[i].ref ?? rec.values[i].net]) : []});
+  }
+
   function applyInlineHeight(rec, rawHeight) {
     if (!rec || rec.placement !== "inline" || !rec.iframe?.isConnected) return;
     if (Number.isFinite(rawHeight) && rawHeight > 0) rec.lastHeight = rawHeight;
     const h = rec.lastHeight;
     if (!Number.isFinite(h) || h <= 0) return;
-    const narrow = (rec.iframe.clientWidth || 360) < 520;
-    const cap = narrow ? INLINE_CAP_NARROW : INLINE_CAP_WIDE;
+    const cap = capOf(rec);
     const clamped = Math.max(MIN_HEIGHT, Math.min(cap, Math.ceil(h)));
     rec.iframe.style.height = clamped + "px";
     kept(rec.id).height = clamped;
@@ -508,7 +525,7 @@ globalThis.WaffleAgentArtifact = (() => {
     })};
     return rec.facts.list;
   }
-  const NAME = /^[\w+\-~./#$[\]]{1,32}$/; // of a part or net. Other words of a figure are not repeated in the app's own row
+  const NAME = /^[\w+\-~./#$[\](){}]{1,40}$/; // of a part or net. Other words, of a figure or a design, are not repeated in the app's own row or in a question
   /** The row under a figure: how its values stand to the design, and what the user may take from it. */
   function paintValues(rec) {
     const {bar, values} = rec;
@@ -517,7 +534,7 @@ globalThis.WaffleAgentArtifact = (() => {
     if (!values) { bar.note.textContent = t("agent.widget_refused"); bar.reset.hidden = bar.use.hidden = true; return; }
     const list = facts(rec), name = c => c.ref ?? c.net, tried = values.map((c, i) => ({c, ...list[i]})), moved = tried.filter(({c}) => !Num.same(c.value, c.start));
     const lost = tried.filter(q => !q.found), other = tried.filter(({c, value}) => value != null && !Num.same(c.start, value)), unread = tried.filter(q => q.found && q.value == null);
-    rec.asked = moved.filter(({c, found, value}) => found && (value == null || !Num.same(c.value, value))).map(q => q.c);
+    rec.asked = moved.filter(({c, found, value}) => found && NAME.test(name(c)) && (value == null || !Num.same(c.value, value))).map(q => q.c);
     const said = lost.length ? lost.map(({c}) => G.WaffleAgentView.missing(NAME.test(name(c)) ? name(c) : undefined)) : other.map(({c, value}) => t("agent.widget_other", {name: name(c), value: Num.full(value, c.unit)}));
     const names = [...new Set((unread.length ? unread : tried).map(({c}) => name(c)))].join(", ");
     if (!said.length && !moved.length) said.push(unread.length ? t("agent.widget_unchecked", {names}) : t("agent.widget_same", {names}));
@@ -560,6 +577,8 @@ globalThis.WaffleAgentArtifact = (() => {
       if (!target || !pressed(rec)) return;
       if (rec.guard && !rec.guard()) { G.WaffleNavHost.info(t("agent.widget_left")); return; }
       rec.go?.(target);
+    } else if (data.type === "waffle-artifact-drawn") {
+      drawn(rec, data);
     } else if (data.type === "waffle-artifact-values") {
       rec.values = validateValues(data.values);
       paintValues(rec);
@@ -580,8 +599,16 @@ globalThis.WaffleAgentArtifact = (() => {
     }
   }
 
+  /** A frame of this page is written by it and goes nowhere. Said with the first figure: in index.html it would hold up every start of the app. */
+  function keepFrames(doc) {
+    if (doc.getElementById("figure-policy")) return;
+    const policy = Object.assign(doc.createElement("meta"), {id: "figure-policy", httpEquiv: "Content-Security-Policy", content: "frame-src 'none'"});
+    doc.head.append(policy);
+  }
+
   function createIframe(spec, {doc = G.document, placement = "inline", go = null, point = null, guard = null, overflowNote = null} = {}) {
     pruneDisconnected();
+    keepFrames(doc);
     const instanceId = nextInstanceId();
     const iframe = doc.createElement("iframe");
     iframe.className = placement === "pane" ? "agent-artifact-frame agent-artifact-frame-pane" : "agent-artifact-frame";
@@ -731,10 +758,7 @@ globalThis.WaffleAgentArtifact = (() => {
   function closePane() { paneHandle?.close?.(); }
 
   return Object.freeze({
-    CSP_POLICY, MAX_HTML_BYTES, INLINE_CAP_NARROW, INLINE_CAP_WIDE,
-    normalizeSpec, extractFencedArtifacts, readThemeTokens, buildDocument, pageOf,
-    validateProbeTarget, validateValues, renderInline, openPane, closePane, pushThemeToAll,
-    _mountedCount: () => { pruneDisconnected(); return mounted.size; },
-    _windowListenerCount: () => { pruneDisconnected(); return winListeners.size; }
+    CSP_POLICY, MAX_HTML_BYTES, normalizeSpec, extractFencedArtifacts, buildDocument, pageOf,
+    validateProbeTarget, validateValues, outcome, renderInline, openPane, closePane
   });
 })();

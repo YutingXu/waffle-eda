@@ -278,13 +278,19 @@ globalThis.WaffleAgentBridge = (() => {
       if (bytes.length > MAX_SNIP_BYTES) refuse("payload_too_large");
       return {page: input.page, _mcpImage: {mimeType: "image/png", data: G.WaffleBase64.encode(bytes)}};
     }),
-    render_artifact(rt, input) {
+    async render_artifact(rt, input) {
       if (rt.artifacts >= MAX_ARTIFACTS_PER_TURN) refuse("rate_limited");
       let artifact;
       try { artifact = G.WaffleAgentArtifact.normalizeSpec(input); } catch (error) { fail(error.message); }
       rt.artifacts++;
+      const outcome = G.WaffleAgentArtifact.outcome(artifact.id);
       rt.emit({type: "artifact_created", artifact});
-      return {rendered: true, title: artifact.title, placement: artifact.placement};
+      const seen = await outcome;
+      rt.current();
+      if (seen?.error) { rt.emit({type: "artifact_failed", artifact}); fail("The figure could not be drawn and was taken out: " + seen.error); }
+      const notes = [!seen && "No window shows the figure yet, so it is not known whether it can be drawn.", seen?.cut && "It is too tall for the conversation: only its top shows, and the rest in a pane. Leave a block out.",
+        seen?.missing.length && "Not in this project: " + seen.missing.join(", ") + "."].filter(Boolean);
+      return {rendered: !!seen, title: artifact.title, placement: artifact.placement, ...(notes.length && {notes})};
     }
   };
 

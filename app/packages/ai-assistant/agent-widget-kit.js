@@ -555,7 +555,7 @@ globalThis.WaffleAgentWidgetKit = (() => {
     function widget(spec) {
       const root = el("div", "wk"), failed = attrs(el("p", "wk-failed"), {role: "alert"}), heard = attrs(el("div", "wk-heard"), {role: "status"}), at = doc.currentScript;
       if (at?.parentElement && at.parentElement !== doc.head) at.before(root); else doc.body.append(root);
-      const fail = e => { put(failed, say("failed", {reason: e?.message || String(e)})); root.prepend(failed); console.error(e); };
+      const fail = e => { put(failed, say("failed", {reason: e?.message || String(e)})); root.prepend(failed); reportError(e); };
       try {
         need(Array.isArray(spec?.view), "waffle.widget needs view, a list of blocks");
         const params = Object.entries(spec.params || {}), start = Object.fromEntries(params.map(([k, p]) => [k, p.value])), now = {...start}, controls = new Map(), blocks = [];
@@ -601,6 +601,10 @@ globalThis.WaffleAgentWidgetKit = (() => {
         new ResizeObserver(() => { if (root.clientWidth !== width) { width = root.clientWidth; draw(); } }).observe(root);
       } catch (e) { root.textContent = ""; fail(e); }
     }
+    // What stops a script of the figure before anything is drawn, such as a bracket that is missing, is said in its place.
+    const stopped = ({error}) => { if (error && !doc.querySelector(".wk")) doc.body.append(el("div", "wk", attrs(el("p", "wk-failed", say("failed", {reason: String(error)})), {role: "alert"}))); };
+    window.addEventListener("error", stopped);
+    window.addEventListener("load", () => window.removeEventListener("error", stopped));
     globalThis.waffle = Object.freeze({widget, format: (x, unit) => format(x, unit, {trim: true})});
   }
 
