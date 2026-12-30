@@ -9,6 +9,7 @@ those files name or load. Once the entry points reach scripts/test-jsc.sh or scr
 standalone suites of tests/support/suite-paths.py are reached too, except those the Linux node step leaves
 out with SKIP=. Maintenance lints read the files they name as data, so only their imports count.
 A suite that is run only by hand goes in MANUAL with the reason.
+Each group of tests/integration-browser.cjs must also be in exactly one job of ci.yml.
 """
 import argparse
 import os
@@ -181,6 +182,15 @@ def suites(root, files, loaded):
             yield path
 
 
+def group_faults(runner, workflow):
+    """The groups of tests/integration-browser.cjs that ci.yml runs in no job, twice, or that do not exist."""
+    table = re.search(r"^const groups=\{$(.*?)^\};$", runner, re.M | re.S).group(1)
+    groups = re.findall(r'^  "?([\w-]+)"?:\[', table, re.M)
+    run = " ".join(re.findall(r"^ +groups: (.+)$", workflow, re.M)).split()
+    return [f"tests/integration-browser.cjs group {name}: in {run.count(name)} jobs of ci.yml, expected {int(name in groups)}"
+            for name in dict.fromkeys(groups + run) if run.count(name) != (name in groups)]
+
+
 def controls():
     files = {name: None for name in ("tests/a/one.py", "tests/a/two.cjs", "tests/support/helper.py", "tests/b/x-one.cjs",
                                      "tests/b/x-two.cjs", "tests/a/three.js", "scripts/run.sh")}
@@ -197,7 +207,12 @@ def controls():
     for path, text, expected in cases:
         if references(path, text, files) != expected:
             raise SystemExit(f"ci-suites control failed: {path}: {text!r} gave {references(path, text, files)}")
-    print("ci-suites controls: found named, loaded and joined paths, ignored comments")
+    runner = 'const groups={\n  one:[\n    "./a.js",\n  ],\n  "two-b":[step],\n};\n'
+    for workflow, count in (("  groups: one two-b\n", 0), ("  groups: one\n", 1), ("  groups: one two-b\n  groups: one\n", 1),
+                            ("  groups: one two-b three\n", 1)):
+        if len(group_faults(runner, workflow)) != count:
+            raise SystemExit(f"ci-suites control failed: {workflow!r} gave {group_faults(runner, workflow)}")
+    print("ci-suites controls: found named, loaded and joined paths and browser groups, ignored comments")
 
 
 def main():
@@ -210,7 +225,10 @@ def main():
     seen, loaded = reached(root, files)
     found = list(suites(root, files, loaded))
     manual = lambda path: next((entry for entry in MANUAL if path == entry or entry.endswith("/") and path.startswith(entry)), None)
-    failed = False
+    faults = group_faults(*((root / name).read_text(encoding="utf-8") for name in ("tests/integration-browser.cjs", ".github/workflows/ci.yml")))
+    for fault in faults:
+        print(fault)
+    failed = bool(faults)
     for entry in MANUAL:
         covered = [path for path in found if manual(path) == entry]
         if not covered:

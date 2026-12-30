@@ -57,6 +57,7 @@
 #            (scripts/build-engine.py --check), then the equivalence suites with ATRIUM_ENGINE=wasm
 #            and =js. The pinned toolchain is installed in user space (scripts/ci/install-rust.sh;
 #            CARGO=/path/to/cargo to use another).
+# WAFFLE_SHARD=K/N runs the Kth of N parts of jsc and mcp.
 # Every step runs to the end; the exit status is 1 when any check failed.
 root=${0:A:h:h}
 cd $root || exit 2
@@ -64,9 +65,12 @@ steps=("$@"); (( $#steps )) || steps=(jsc equiv rust mcp static swift windows ha
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/atrium-ci.XXXXXX"); trap 'rm -rf $scratch' EXIT HUP INT TERM
 export PYTHONDONTWRITEBYTECODE=1
 fail=0 summary=()
+shard=${WAFFLE_SHARD:-1/1} mcp_seen=0
+[[ $shard == <1->/<1-> ]] && (( ${shard%/*} <= ${shard#*/} )) || { print -u2 "invalid WAFFLE_SHARD=$shard (expected K/N)"; exit 2; }
 gh=${GITHUB_ACTIONS:-}
 run() { # run LABEL CMD...
   local label=$1; shift
+  [[ $step == mcp ]] && (( mcp_seen++ % ${shard#*/} != ${shard%/*} - 1 )) && return 0
   [[ -n $gh ]] && print "::group::$label" || print -r -- "--- $label"
   local t0=$SECONDS; "$@"; local rc=$?
   [[ -n $gh ]] && print "::endgroup::"
@@ -77,8 +81,14 @@ run() { # run LABEL CMD...
 }
 jsc_known() {
   python3 tests/jsc-runner.py || return 1
-  scripts/test-jsc.sh > $scratch/jsc.log
-  cat $scratch/jsc.log
+  # Two halves side by side, each line shown as it comes: a run that is cut off still tells how far it got.
+  local half k=${shard%/*} n=${shard#*/}
+  for half in $k $((k + n)); do
+    { WAFFLE_ASSETS_READY=1 WAFFLE_SHARD=$half/$((2 * n)) scripts/test-jsc.sh; (( $? < 2 )) || print "FAIL  test-jsc: half $half did not start"; } |
+      tee $scratch/jsc.$half &
+  done
+  wait
+  cat $scratch/jsc.<-> > $scratch/jsc.log
   python3 scripts/ci/check-results.py jsc $scratch/jsc.log
 }
 # $NODE, else the pinned Node (installed under ~/.cache/atrium-ci on first use).
