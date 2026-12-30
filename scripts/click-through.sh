@@ -395,7 +395,8 @@ async function runCold(){
 %s
 </script>'''
 virtual=[a for a in acts if a not in real]
-for page, actions in (("cold", virtual[::2]), ("cold-2", virtual[1::2]), ("cold-real", [a for a in acts if a in real])):
+for page, actions in (("cold", virtual[::4]), ("cold-2", virtual[1::4]), ("cold-3", virtual[2::4]), ("cold-4", virtual[3::4]),
+                      ("cold-real", [a for a in acts if a in real])):
     path=Path(tmp, page+".html")
     if actions or page == "cold":
         path.write_text(driver % (json.dumps(actions), json.dumps(kind), "" if page == "cold-real" else "runCold();"))
@@ -410,16 +411,20 @@ PY
           fail=1; continue
         fi
       fi
-      # Two browsers share the actions, side by side.
-      pids=()
-      for page in cold cold-2; do
-        [[ -f $tmp/$page.html ]] || continue
-        dump_chrome "$kind $page" "$tmp/dom-$kind-$page.html" --headless=new $gpuflag --no-first-run --use-mock-keychain --allow-file-access-from-files --user-data-dir=$tmp/profile-$kind-$page \
-          --window-size=1440,900 --virtual-time-budget=${COLD_VTB:-60000000} --dump-dom "file://$tmp/$page.html" &
-        pids+=$!
-      done
+      # Four browsers share the actions, two at a time: more side by side is no faster on four cores,
+      # and in two rounds each has half as many actions to finish within its own time limit.
       ended=0
-      for pid in $pids; do wait $pid || ended=1; done
+      for pair in "cold cold-2" "cold-3 cold-4"; do
+        pids=()
+        for page in ${=pair}; do
+          [[ -f $tmp/$page.html ]] || continue
+          dump_chrome "$kind $page" "$tmp/dom-$kind-$page.html" --headless=new $gpuflag --no-first-run --use-mock-keychain --allow-file-access-from-files --user-data-dir=$tmp/profile-$kind-$page \
+            --window-size=1440,900 --virtual-time-budget=${COLD_VTB:-60000000} --dump-dom "file://$tmp/$page.html" &
+          pids+=$!
+        done
+        for pid in $pids; do wait $pid || ended=1; done
+        (( ended )) && break
+      done
       if (( ended )); then fail=1; continue; fi
     else
       if ! dump_chrome "$kind warm" "$tmp/dom-$kind-warm.html" --headless=new $gpuflag --no-first-run --use-mock-keychain --allow-file-access-from-files --user-data-dir=$tmp/profile-$kind \
