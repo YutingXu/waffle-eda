@@ -245,10 +245,8 @@ globalThis.WaffleVisualHistory = (() => {
         const data=await source.query("projectLog",{limit:500,skip:append?commits.length:0,...(append?{snapshot}:{})});
         if(!source?.current()||bound!==binding)return;
         const batch=data.commits.slice().reverse();
-        const at=Number(slider.value)-commits.length;
         commits=append?batch.concat(commits):batch;snapshot=data.snapshot;
         gitDone=true;older.hidden=!data.more;range();
-        if(chosen){slider.value=String(at+commits.length);syncPager();} // (the commits came in before the state it shows)
       }catch(e){if(bound===binding){
         gitDone=true;
         const retry=K().button("Try again",{size:"sm",run:()=>{gitDone=false;loadGit(append);}});
@@ -256,8 +254,11 @@ globalThis.WaffleVisualHistory = (() => {
       }}
       finally{gitLoading=false;older.disabled=false;if(binding!==bound&&visible())loadGit();}
     }
+    const stepAt=()=>state.list.findIndex((_,i)=>api.tree(state,i)?.id===chosen.state.id);
     function range(){if(!state)return;slider.max=String(Math.max(0,commits.length+state.list.length-1));slider.disabled=slider.max==="0";
-      if(!chosen)slider.value=String(commits.length+state.at);
+      // Commits come in before the previewed step or commit, so it is found again. (A branch's last state is not listed.)
+      const step=chosen?.state?stepAt():state.at;
+      slider.value=String(chosen?.commit?Math.max(0,commits.findIndex(c=>c.revision===chosen.commit.revision)):commits.length+(step<0?state.at:step));
       slider.setAttribute("aria-valuetext",place.textContent);syncPager();}
     function update(s){
       const p=host.project(), b=liveBinding(),id=host.fileSession?.();
@@ -275,7 +276,7 @@ globalThis.WaffleVisualHistory = (() => {
       if(!state||!["ArrowUp","ArrowDown","Home","End","Enter"," ","Escape"].includes(e.key))return;
       e.preventDefault();e.stopPropagation();
       if(e.key==="Escape"){clear();return;}
-      let i=chosen?.state?state.list.findIndex((_,j)=>api.tree(state,j)?.id===chosen.state.id):state.at;
+      let i=chosen?.state?stepAt():state.at;
       if(e.key==="Enter"||e.key===" "){pick(Math.max(0,i),true);return;}
       i=e.key==="Home"?0:e.key==="End"?state.list.length-1:Math.max(0,Math.min(state.list.length-1,i+(e.key==="ArrowDown"?1:-1)));
       if(i*HEIGHT<list.scrollTop)list.scrollTop=i*HEIGHT;else if((i+1)*HEIGHT>list.scrollTop+list.clientHeight)list.scrollTop=(i+1)*HEIGHT-list.clientHeight;

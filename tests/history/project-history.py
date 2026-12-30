@@ -47,22 +47,21 @@ def make_history(folder, count=8):
         merged["documents"][board_index] = board_branch["documents"][board_index]
         staging = scratch / "staging"
         stream = bytearray()
-        snapshots = {}
+        snapshots, tuned = {}, {}
 
-        def commit(n, branch, parents, subject, design=None):
+        def written(design):
+            write_design(staging / path.name, design)
+            return authored_files(staging)
+
+        def commit(n, branch, parents, subject, files=None):
             note = subject.encode()
             stream.extend(("commit refs/heads/%s\nmark :%d\ncommitter Test <test@example.invalid> %d +0000\ndata %d\n" %
                            (branch, n, 1700000000 + n, len(note))).encode() + note + b"\n")
             for i, parent in enumerate(parents):
                 stream.extend(("%s :%d\n" % ("merge" if i else "from", parent)).encode())
             old = snapshots[parents[0]] if parents else {}
-            if design is False:
-                files = {}
-            elif design is None:
+            if files is None:
                 files = old
-            else:
-                write_design(staging / path.name, design)
-                files = authored_files(staging)
             for name in sorted(old.keys() - files.keys()):
                 stream.extend(("D " + json.dumps(name) + "\n").encode())
             for name, raw in sorted(files.items()):
@@ -72,16 +71,18 @@ def make_history(folder, count=8):
             snapshots[n] = files
 
         commit(1, "main", [], "Start project")
-        commit(2, "main", [1], "Add sensor interface", base)
-        commit(3, "layout", [2], "Reroute supply", board_branch)
-        commit(4, "main", [2], "Update regulator", main)
-        commit(5, "main", [4, 3], "Merge supply routing", merged)
+        commit(2, "main", [1], "Add sensor interface", written(base))
+        commit(3, "layout", [2], "Reroute supply", written(board_branch))
+        commit(4, "main", [2], "Update regulator", written(main))
+        commit(5, "main", [4, 3], "Merge supply routing", written(merged))
         commit(6, "main", [5], "Manufacturing notes")
-        commit(7, "main", [6], "Remove design", False)
-        commit(8, "main", [7], "Restore design", merged)
+        commit(7, "main", [6], "Remove design", {})
+        commit(8, "main", [7], "Restore design", written(merged))
         for n in range(9, count + 1):
-            merged["documents"][board_index]["items"][-1]["points"][1][0] = 7 + n % 23
-            commit(n, "main", [n - 1], "Tune supply routing " + str(n), merged)
+            if n % 23 not in tuned:
+                merged["documents"][board_index]["items"][-1]["points"][1][0] = 7 + n % 23
+                tuned[n % 23] = written(merged)
+            commit(n, "main", [n - 1], "Tune supply routing " + str(n), tuned[n % 23])
             del snapshots[n - 1]
         git(folder, "fast-import", "--quiet", input=stream)
         for name, data in snapshots[count].items():
