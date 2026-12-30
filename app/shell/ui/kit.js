@@ -1144,7 +1144,7 @@ globalThis.WaffleUIKit = (() => {
   // not there at once may still come (a section that loads); until then the keyboard waits on the container.
   function refocus(container, rebuild, {text, late} = {}) {
     const d = container.ownerDocument, from = d?.activeElement;
-    if (!from || from === container || !container.contains(from)) return G.WaffleContextMenu ? G.WaffleContextMenu.keep(container, rebuild) : rebuild();
+    if (!from || from === container || !container.contains(from)) return G.WaffleContextMenu ? G.WaffleContextMenu.keep(container, rebuild, placeOf) : rebuild();
     const place = placeOf(container, from), {selectionStart, selectionEnd} = from, out = rebuild();
     if (d.activeElement && d.activeElement !== d.body) return out;
     const again = () => {

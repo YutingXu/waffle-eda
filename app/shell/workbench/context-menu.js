@@ -959,10 +959,10 @@ globalThis.WaffleContextMenu = (() => {
   }
   // WaffleUIKit.redraw and keepFocus draw a container again. A menu opened from a control in it stays open: it moves to the
   // same control of the new drawing, which has the keyboard after it.
-  function keep(container, rebuild) {
+  function keep(container, rebuild, placeOf) {
     const from = anchor;
     if (!from || !container.contains(from)) return rebuild();
-    const place = globalThis.WaffleUIKit.placeOf(container, from), out = rebuild(), to = root && !from.isConnected && place.find();
+    const place = placeOf(container, from), out = rebuild(), to = root && !from.isConnected && place.find();
     if (to) {
       if (back === from) back = to;
       if (trigger === from) hang(to);
