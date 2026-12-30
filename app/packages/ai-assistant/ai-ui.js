@@ -639,7 +639,7 @@ globalThis.WaffleAskUI = (() => {
   function go(target, source) {
     if (!target) return;
     point(null);
-    if (source) probeCitation(target, source.citation); else void U.probe({documentId: target.documentId, id: target.id, net: target.net}, {});
+    if (source) probeCitation(target, source.citation); else void U.probe(target, {});
   }
 
   // On a phone the view covers the board, so the board is shown by folding the side bar that holds the view.

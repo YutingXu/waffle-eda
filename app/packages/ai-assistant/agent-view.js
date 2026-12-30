@@ -23,10 +23,25 @@ globalThis.WaffleAgentView = (() => {
     const add = (name, target) => { if (typeof name === "string" && name.length > 1 && /[A-Z0-9_]/.test(name) && !/^[\d.]+$|^[A-Z][a-z]+$/.test(name) && !COMMON.has(name) && !map.has(name)) map.set(name, {name, ...target}); };
     for (const d of open ? [open, ...(project?.documents || []).filter(o => o !== open)] : []) for (const i of d.items || []) {
       if (i.kind === "part") add(i.ref, {documentId: d.id, id: i.id});
-      add(i.net, {documentId: d.id, net: i.net});
+      const net = i.net || G.Waffle.netTagName(i);
+      add(net, {documentId: d.id, kind: "net", net});
     }
     known = {project, open, revision, map};
     return map;
+  }
+  /** Where a name leads now: {ref | net | itemId | bounds, documentId} as {documentId, id | kind: "net", net | bounds}, in the open
+   *  document if it is there, else in the first other one that has it, or null. */
+  function locate(h, {documentId, itemId, ref, net, bounds}) {
+    const open = h.doc(), docs = [open, ...h.project().documents.filter(d => d !== open)].filter(d => d && (!documentId || d.id === documentId));
+    if (!itemId && !ref && !net) return docs[0] ? {documentId: docs[0].id, bounds} : null;
+    for (const d of docs) {
+      if (itemId || ref) {
+        const item = d.items?.find(i => itemId ? i.id === itemId : i.kind === "part" && i.ref === ref);
+        if (item) return {documentId: d.id, id: item.id};
+      } else if (d.kind === "schematic" ? G.Waffle.sheetNets(h.project(), d, h.defs(), h).nets.some(n => n.name === net)
+        : d.items?.some(i => i.net === net || i.pinNets && Object.values(i.pinNets).includes(net))) return {documentId: d.id, kind: "net", net};
+    }
+    return null;
   }
   /** Give a node that names an object its life: it is marked on the canvas while the pointer or the focus is on it. */
   function pointing(node, target, point) {
@@ -628,5 +643,5 @@ globalThis.WaffleAgentView = (() => {
     menu.querySelector("[aria-selected=true]")?.scrollIntoView({block: "nearest"});
   }
 
-  return Object.freeze({question, queued, answer, sourcesOf, sourceLine, calls, running, activity, describe, isWhole, change, failure, agentName, header, composer, facts, starters, problemCount, page, reconcile, mentionRows, listed, plural});
+  return Object.freeze({locate, question, queued, answer, sourcesOf, sourceLine, calls, running, activity, describe, isWhole, change, failure, agentName, header, composer, facts, starters, problemCount, page, reconcile, mentionRows, listed, plural});
 })();
