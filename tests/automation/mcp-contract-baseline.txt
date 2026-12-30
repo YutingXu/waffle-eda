@@ -11,7 +11,7 @@ board_connectivity	C7.id	document_id	# bare message; does not name the argument 
 check_board_rules	C6.bound	document_id	# refuses the optional argument alone without naming the argument
 check_board_rules	C7.id	document_id	# bare message; does not name the argument document_id; does not state what is accepted (list_ or query or project_summary or document or sheet or schematic or bo
 compare_git_head	C6.bound	section	# refuses the enum value fields, which the declaration allows
-connect	C7.minimal	-	# the refusal of the minimal call names no argument the tool declares
+connect_pins	C7.minimal	-	# the refusal of the minimal call names no argument the tool declares
 constraints	C6.bound	action	# refuses the enum value set, which the declaration allows
 constraints	C6.crash-full	-	# an internal error reaches the caller
 create_footprint	C6.bound	replace_def_id	# refuses the optional argument alone without naming the argument
@@ -19,8 +19,8 @@ create_symbol	C6.bound	footprint_def_id pins[0].x pins[0].y shapes[0].align shap
 create_symbol	C7.id	def_id	# does not name the argument def_id
 create_symbol_from_table	C6.bound	columns.alternates columns.description columns.gate columns.hidden columns.name columns.number columns.side columns.type footprint_def_id	# refuses the maximum 255, which the declaration allows
 create_symbol_from_table	C7.id	def_id	# does not name the argument def_id
-delete_items	C6.bound	expect_count	# refuses the minimum 1, which the declaration allows
-delete_items	C7.id	designators document_id ids	# does not name the argument document_id
+delete_objects	C6.bound	expect_count	# refuses the minimum 1, which the declaration allows
+delete_objects	C7.id	designators document_id ids	# does not name the argument document_id
 dfm_check	C7.id	document_id	# does not name the argument document_id
 diff_designs	C7.minimal	-	# the refusal of the minimal call names no argument the tool declares
 edit_drawing	C6.bound	ops[0].op	# refuses the enum value set_board, which the declaration allows
@@ -34,6 +34,8 @@ export_pdf	C7.id	documents	# does not name the argument documents; does not quot
 export_step	C7.id	document_id	# does not name the argument document_id; does not quote what was received ("no-such-id-7")
 extract_layout_block	C6.bound	source_project	# refuses the optional argument alone without naming the argument
 extract_layout_block	C7.id	components document_id	# does not name the argument document_id
+find_objects	C7.count	cursor.after	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (48)
+find_objects	C7.type	cursor.after	# does not quote what was received (7)
 footprint_wizard	C6.bound	action	# refuses the enum value describe, which the declaration allows
 generate_bom	C6.bound	board columns sort	# refuses the optional argument alone without naming the argument
 generate_fabrication	C6.bound	profile_width	# refuses the unbounded value 0, which the declaration allows
@@ -42,9 +44,9 @@ import_design	C7.minimal	-	# the refusal of the minimal call names no argument t
 import_mcad_changes	C7.format	accept reject	# does not quote what was received ("zz zz"); does not state what is accepted (^all$ or hex or UUID or SHA-256 or colour or color)
 inspect_board	C6.bound	document_id	# refuses the optional argument alone without naming the argument
 inspect_board	C7.id	document_id	# bare message; does not name the argument document_id; does not state what is accepted (list_ or query or project_summary or document or sheet or schematic or bo
-inspect_component	C7.id	component_id document_id	# bare message; does not name the argument component_id; does not state what is accepted (list_ or query or project_summary or component or designator or part or 
 inspect_item	C7.id	document_id item_id	# bare message; does not name the argument item_id; does not state what is accepted (list_ or query or project_summary or component or designator or part or objec
 inspect_library_def	C7.id	def_id	# bare message; does not name the argument def_id; does not state what is accepted (list_ or query or project_summary or definition or library or part)
+inspect_part	C7.id	component_id document_id	# bare message; does not name the argument component_id; does not state what is accepted (list_ or query or project_summary or component or designator or part or 
 library_import	C7.minimal	-	# the refusal of the minimal call names no argument the tool declares
 list_comments	C7.id	document_id	# does not name the argument document_id
 list_components	C7.id	document_id	# bare message; does not name the argument document_id; does not state what is accepted (list_ or query or project_summary or document or sheet or schematic or bo
@@ -57,8 +59,8 @@ list_nets	C7.id	document_id	# bare message; does not name the argument document_
 list_source_rules	C6.bound	document_id	# refuses the optional argument alone without naming the argument
 list_source_rules	C7.id	document_id	# bare message; does not name the argument document_id; does not state what is accepted (list_ or query or project_summary or document or sheet or schematic or bo
 mcad_status	C6.bound	enclosure	# refuses the optional argument alone without naming the argument
-move_component	C6.bound	rotation	# refuses the unbounded value 1000000000000, which the declaration allows
-move_component	C7.id	document_id	# does not name the argument document_id
+move_parts	C6.bound	rotation	# refuses the unbounded value 1000000000000, which the declaration allows
+move_parts	C7.id	document_id	# does not name the argument document_id
 notebook_widgets	C6.bound	action	# refuses the enum value get, which the declaration allows
 optimise_bom	C6.bound	board	# refuses the optional argument alone without naming the argument
 panelize	C6.bound	panel_id	# refuses the optional argument alone without naming the argument
@@ -67,13 +69,11 @@ place_generic_part	C6.bound	x y	# refuses the unbounded value 1000000000000, whi
 place_generic_part	C7.id	document_id	# does not name the argument document_id
 place_part	C6.bound	unit x y	# refuses the unbounded value 1000000000000, which the declaration allows
 place_part	C7.id	def	# does not quote what was received ("history-1111111111111111111111111111111)
-pour_polygons	C6.bound	action polygon_ids settings.arc_approximation settings.clearance settings.connect_style settings.fill settings.island_area settings.min_prim_length settings.neck_width	# refuses the optional argument alone without naming the argument
+pour_copper	C6.bound	action polygon_ids settings.arc_approximation settings.clearance settings.connect_style settings.fill settings.island_area settings.min_prim_length settings.neck_width	# refuses the optional argument alone without naming the argument
 project_history	C6.bound	snapshot	# refuses the optional argument alone without naming the argument
 propose_component_edits	C7.minimal	-	# the refusal of the minimal call names no argument the tool declares
 propose_placement	C6.bound	alternative scope	# refuses the maximum 3, which the declaration allows
 propose_routing	C6.bound	classes	# refuses the optional argument alone without naming the argument
-query	C7.count	cursor.after	# does not quote what was received (["a0", "a1", "a2", "a3", "a4", "a5", "a6); does not state what is accepted (48)
-query	C7.type	cursor.after	# does not quote what was received (7)
 read_netlist	C7.id	document_id	# does not name the argument document_id; does not quote what was received ("no-such-id-7")
 replicate_layout	C7.minimal	-	# the refusal of the minimal call names no argument the tool declares
 resolve_comment	C7.minimal	-	# the refusal of the minimal call names no argument the tool declares
@@ -230,7 +230,6 @@ run_command:sync_sheet_entries	C7.minimal	-	# the refusal of the minimal call na
 run_command:teardrops	C6.bound	document_id expect_count ids	# refuses the optional argument alone without naming the argument
 run_command:variant_edit	C6.bound	op	# refuses the enum value rename, which the declaration allows
 run_command:variant_edit	C6.crash-full	-	# an internal error reaches the caller
-run_command:via_fence	C6.minimal	kind	# refused for want of an argument the declaration calls optional
 run_drc	C6.bound	rule_set	# refuses the optional argument alone without naming the argument
 set_board_outline	C6.bound	corners corners[0].contour corners[0].style corners[0].vertex	# refuses the optional argument alone without naming the argument
 set_board_outline	C7.id	document_id	# does not name the argument document_id
@@ -239,9 +238,9 @@ signals	C6.bound	action mode	# refuses the enum value get, which the declaration
 signals	C6.crash-full	-	# an internal error reaches the caller
 stackup_propose	C6.bound	layers	# refuses the optional argument alone without naming the argument
 suggest_route	C7.minimal	-	# the refusal of the minimal call names no argument the tool declares
+update_board	C6.bound	scope	# refuses the optional argument alone without naming the argument
+update_board	C7.id	document_id	# does not name the argument document_id; does not quote what was received ("no-such-id-7")
 update_parts_from_library	C7.id	def_id	# does not name the argument def_id
-update_pcb	C6.bound	scope	# refuses the optional argument alone without naming the argument
-update_pcb	C7.id	document_id	# does not name the argument document_id; does not quote what was received ("no-such-id-7")
 validate_library_def	C7.id	def_id	# does not name the argument def_id
 waive	C7.minimal	-	# the refusal of the minimal call names no argument the tool declares
 xsignals	C6.bound	action	# refuses the enum value plan, which the declaration allows

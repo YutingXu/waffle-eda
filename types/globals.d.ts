@@ -688,12 +688,17 @@ declare var WaffleAdaptive: WaffleGen<"WaffleAdaptive">; // app/shell/workbench/
 declare var WaffleAdaptivePrefs: WaffleGen<"WaffleAdaptivePrefs">; // app/shell/prefs-theme-i18n/adaptive-prefs.js
 declare var WaffleAdaptiveSensors: WaffleGen<"WaffleAdaptiveSensors">; // app/shell/workbench/adaptive-sensors.js
 declare var WaffleAdaptiveStats: WaffleGen<"WaffleAdaptiveStats">; // app/shared/adaptive/adaptive-stats.js
+declare var WaffleAgentToolList: WaffleGen<"WaffleAgentToolList">; // app/packages/ai-assistant/agent-tool-list.js
+declare var WaffleAgentTools: WaffleGen<"WaffleAgentTools">; // app/packages/ai-assistant/agent-tools.js
 declare var WaffleAIProviders: WaffleGen<"WaffleAIProviders">; // app/butter-ai.js
 declare var WaffleAIProvidersDesktop: WaffleGen<"WaffleAIProvidersDesktop">; // app/ai-provider-desktop.js
 declare var WaffleAIProvidersMCP: WaffleGen<"WaffleAIProvidersMCP">; // app/ai-provider-mcp.js
 declare var WaffleAltiumLibraryExport: WaffleGen<"WaffleAltiumLibraryExport">; // app/packages/import-export-altium/altium-library-export.js
 declare var WaffleAltiumNetCase: WaffleGen<"WaffleAltiumNetCase">; // app/packages/import-export-altium/net-case.js
 declare var WaffleAltiumRecords: WaffleGen<"WaffleAltiumRecords">; // app/shared/parsers/altium-records.js
+declare var WaffleFabProfilesUI: WaffleGen<"WaffleFabProfilesUI">; // app/packages/fab-outputs/fab-profiles-ui.js
+declare var WaffleFaultNotice: WaffleGen<"WaffleFaultNotice">; // app/shell/problems-diagnostics/fault-notice.js
+declare var WaffleFaults: WaffleGen<"WaffleFaults">; // app/kernel/faults/faults.js
 declare var WaffleNDJSONStream: WaffleGen<"WaffleNDJSONStream">; // app/shared/parsers/ndjson-stream.js
 declare var WaffleCLIAdapters: WaffleGen<"WaffleCLIAdapters">; // app/packages/ai-assistant/cli-adapters.js
 declare var WaffleAgentAccessUI: WaffleGen<"WaffleAgentAccessUI">; // app/packages/ai-assistant/agent-access-ui.js

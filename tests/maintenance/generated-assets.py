@@ -18,6 +18,7 @@ WORKERS = (
 FAB_PRESET = "packages/fab-outputs/presets/jlcpcb.js"
 GUIDE = "getting-started-guide.js"
 LEGACY_COMMAND_CONTRACT = "shell/commands-keymap/legacy-command-contract.js"
+AGENT_TOOL_LIST = "packages/ai-assistant/agent-tool-list.js"
 FIDELITY_MANIFEST = "tests/e2e/modules.cjs"
 
 
@@ -40,7 +41,7 @@ def check_tracking():
         ignore.write_text(rules, encoding="utf-8")
 
         forced = ("app/folder-copper-worker-source.js", "app/extensions/packages/test.package.js",
-                  "app/locales/en-XA.json", "app/" + GUIDE, "app/" + LEGACY_COMMAND_CONTRACT, FIDELITY_MANIFEST)
+                  "app/locales/en-XA.json", "app/" + GUIDE, "app/" + LEGACY_COMMAND_CONTRACT, "app/" + AGENT_TOOL_LIST, FIDELITY_MANIFEST)
         for name in forced:
             path = checkout / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -62,10 +63,12 @@ def check_first_build():
         checkout = Path(temp)
         for name in ("app", "docs", "extensions", "mcp", "scripts"):
             shutil.copytree(ROOT / name, checkout / name, ignore=ignored)
+        # The MCP server, whose tool table the agent's list comes from, shares scripts with the hosts.
+        shutil.copytree(ROOT / "native", checkout / "native", ignore=lambda folder, names: [n for n in names if not n.endswith(".py")])
         shutil.copyfile(ROOT / "README.md", checkout / "README.md")
         app = checkout / "app"
         fidelity = checkout / FIDELITY_MANIFEST
-        generated = (*WORKERS, GUIDE, LEGACY_COMMAND_CONTRACT)
+        generated = (*WORKERS, GUIDE, LEGACY_COMMAND_CONTRACT, AGENT_TOOL_LIST)
         assert not any((app / name).exists() for name in (*generated, FAB_PRESET))
         assert not fidelity.exists()
         command = [sys.executable, "-B", PREPARE, "--no-engine"]

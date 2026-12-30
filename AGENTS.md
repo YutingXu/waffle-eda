@@ -115,6 +115,7 @@ Baselines of these checks may only shrink. Then add what fits the change:
 | A test suite, added or moved | `python3 -B tests/maintenance/async-suites.py`, `python3 -B tests/maintenance/ci-suites.py`, and `scripts/test-jsc.sh NAME` |
 | Visible text | `python3 -B scripts/i18n-extract.py --check` |
 | A `commands.json` | `python3 scripts/command_rows.py --check`, `python3 scripts/gen-shortcuts.py --check` |
+| An MCP tool, its text or arguments | `python3 -B scripts/agent-tool-list.py --check` (writes the list of the agent in the app without `--check`), `python3 -B tests/automation/agent-tool-list.py`, `python3 -B tests/automation/mcp-contract.py` |
 | Format 2 code | `python3 scripts/compat-guard.py --check` |
 | Code that loads at start | `scripts/startup-budget.sh --static` |
 | A dialog | `python3 -B tests/editor/dialog-inventory.py --json`, `node tests/editor/browser-dialog-geometry.cjs` |
