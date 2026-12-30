@@ -755,6 +755,16 @@ require("../support/async-suite.cjs")(async () => {
     pool.onLose = null; await read;
     assert.ok(fitAfterLoad.findings.some(f => f.kind === "boards-collide" && /enclosure lid\.step/i.test(f.text)), "the load that came after the question leaves it the enclosure");
     assert.equal(fitAfterLoad.diagnostics.length, 0);
+    // And with a load of the product with one board more than the question was asked for: the models are read for that one.
+    const without = structuredClone(product);
+    S.edit(without, {op: "remove", id: D.idOf(product, "instance", "Base")});
+    const older = J.given(without);
+    await reader.load(older, {fresh: true});
+    await reader.models(older, {use: "release", options: {build: 1}});
+    pool.loseLoad = 1; pool.onLose = () => { read = reader.load(given, {fresh: true}); };
+    await reader.ask("assembly.clearance", {product: older, variant: null});
+    pool.onLose = null; await read;
+    assert.deepEqual((await reader.ask("assembly.report", {product: given})).missing, [], "every board of the product loaded last is there");
     assert.equal(stats().openGrants, 0);
     reader.close();
   }

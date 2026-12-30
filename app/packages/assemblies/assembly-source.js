@@ -625,12 +625,11 @@ globalThis.WaffleAssemblySource = (() => {
         checkAlive();
         // Worker was lost. A load that came after this question reads what the product is now: another one, for what it
         // was, would take those boards away again. Without one, the children are read once more.
-        const product = ctx.lastProduct;
         if (ctx.loadChain !== asked) await loadsEnd();
         else if (reread) throw Object.assign(Error("The assembly worker was lost. Try again."), {code: "worker-lost"});
         else {
           reread = true;
-          await loadChildren(ctx, product, {compare: ctx.lastCompare, release: ctx.lastRelease, fresh: true, signal, progress});
+          await loadChildren(ctx, ctx.lastProduct, {compare: ctx.lastCompare, release: ctx.lastRelease, fresh: true, signal, progress});
           checkAlive();
         }
         // STEP models and enclosures that were loaded went with the worker too.
@@ -639,7 +638,7 @@ globalThis.WaffleAssemblySource = (() => {
           try {
             for (const req of [...ctx.modelHydrations.values()]) {
               const variant = input.variant !== undefined ? input.variant : req.variant;
-              await loadModels(ctx, product, {...req, ...(variant !== undefined && {variant}), signal, progress});
+              await loadModels(ctx, ctx.lastProduct, {...req, ...(variant !== undefined && {variant}), signal, progress});
               checkAlive();
             }
           } finally { ctx.recoveringModels = false; }
