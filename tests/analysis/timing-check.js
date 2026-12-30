@@ -36,20 +36,23 @@ const cpuNow = typeof process.threadCpuUsage === "function" ? () => {
 } : now;
 
 // `measure` keeps within its budget, and its time does not grow as the square of its input: `small` is the same measure of
-// an input `scale` times smaller, and the limit is twice what linear growth takes. The two are taken in turns, so a slow or
-// busy machine changes both alike. The budget itself needs a clock of the thread's own work. JavaScriptCore has a wall
-// clock only, on which a slower machine reads like slower code, so there it is three times as long: for code that became
-// slower throughout.
+// an input `scale` times smaller, and the limit is twice what linear growth takes. The two are taken in turns, and the
+// small one as often as makes it as long, so a slow or busy machine changes both alike.
+// The budget itself needs a clock of the thread's own work. JavaScriptCore has a wall clock only, on which a slower machine
+// reads like slower code, so there it is three times as long: for code that became slower throughout.
 function checkThroughput(measure, label, budget, small, scale = 8) {
   const limit = cpuNow === now ? 3 * budget : budget;
   const result = retryTiming(() => measure(cpuNow), ({ms}) => ms < limit ? "" : label + " " + ms.toFixed(1) + " ms (limit " + limit + " ms)");
-  let least = Infinity, most = Infinity;
-  for (let k = 0, start = now(); k < 4 || now() - start < 1500; k++) {
-    least = Math.min(least, small(cpuNow).ms);
-    most = Math.min(most, measure(cpuNow).ms);
+  // (The middle one of the rounds: an interruption, or code that is not compiled yet, falls into one half of a round.)
+  const rounds = [];
+  for (let start = now(); rounds.length < 5 || now() - start < 1500;) {
+    let sum = 0;
+    for (let i = 0; i < Math.round(scale); i++) sum += small(cpuNow).ms;
+    rounds.push(measure(cpuNow).ms * Math.round(scale) / sum);
   }
-  const growth = label + " " + (most / least).toFixed(1) + " times as long for " + +scale.toFixed(1) + " times the input";
-  assert.ok(most < 2 * scale * least, growth);
+  const grew = rounds.sort((a, b) => a - b)[rounds.length >> 1];
+  const growth = label + " " + grew.toFixed(1) + " times as long for " + +scale.toFixed(1) + " times the input";
+  assert.ok(grew < 2 * scale, growth);
   console.log("  " + growth);
   return result;
 }
