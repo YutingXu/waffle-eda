@@ -222,7 +222,7 @@ case $step in
   editing-suite|soak)
     export CHROME="${CHROME:-/usr/local/bin/chromium-ci}"
     "$CHROME" --version
-    run "cached quick-fix lifetime and actions" node --expose-gc tests/checks/insights-fix-lifetime.js
+    run "cached quick-fix lifetime and actions" node --expose-gc --no-concurrent-recompilation tests/checks/insights-fix-lifetime.js
     run "five-minute editing suite" node tests/editor/browser-editing-soak.js --ci --report "$work_dir/editing-suite.json"
     if [ -d "$out_dir" ] && [ -f "$work_dir/editing-suite.json" ]; then
       cp "$work_dir/editing-suite.json" "$out_dir/checkpoints.json" || fail=1
