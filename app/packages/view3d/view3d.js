@@ -609,7 +609,9 @@ void main(){
     const s = String(hex || "").trim(), m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(s);
     if (m) { const h = m[1].length === 3 ? m[1].replace(/./g, c => c + c) : m[1]; return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255); }
     const r = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i.exec(s);
-    return r ? [r[1] / 255, r[2] / 255, r[3] / 255] : fallback;
+    if (r) return [r[1] / 255, r[2] / 255, r[3] / 255];
+    const mixed = /^color\(srgb ([\d.e-]+) ([\d.e-]+) ([\d.e-]+)/.exec(s); // what color-mix() computes to
+    return mixed ? [+mixed[1], +mixed[2], +mixed[3]] : fallback;
   }
   // Copper seen through the solder mask: a lighter shade of the mask, as it reflects more than laminate does (a white
   // mask hides it). Bare copper is left only where the mask opens (kind "opening").
@@ -1688,7 +1690,7 @@ void main(){
       return opt.components && (opt.sides === "all" || x.side === opt.sides);
     }
     function colors() {
-      const mask = rgb(maskOf(ctx, built.doc)), over = x => x.cover ? rgb(x.cover, mask) : mask, selC = rgb(cssVar("--v3d-selection") || "#3d8bff", [0.24, 0.55, 1]), errC = rgb(cssVar("--error") || "#f0706a", [0.94, 0.44, 0.42]);
+      const mask = rgb(maskOf(ctx, built.doc)), over = x => x.cover ? rgb(x.cover, mask) : mask, selC = rgb(cssVar("--v3d-selection") || "#3d8bff", [0.24, 0.55, 1]), markC = rgb(cssVar("--agent-mark"), selC), errC = rgb(cssVar("--error") || "#f0706a", [0.94, 0.44, 0.42]);
       scene.flagged = globalThis.WaffleMCADPanel?.clearance?.(built.doc)?.flagged;
       const boardAlpha = opt.xray ? Math.min(opt.boardOpacity, 0.22) : opt.boardOpacity;
       for (const b of scene.batches) {
@@ -1697,7 +1699,8 @@ void main(){
           if (!visibleInst(x)) continue;
           let c = x.kind === "board" ? over(x) : x.kind === "copper" && opt.board ? coveredCopper(over(x)) : x.color || [0.5, 0.5, 0.5], a = x.kind === "board" || (x.kind === "stiffener" && opt.xray) ? boardAlpha : x.kind === "enclosure" ? 0.3 : x.opacity ?? 1;
           if (x.id && (coll.ids.has(x.id) || scene.flagged?.has(x.id))) c = c.map((v, i) => v * 0.2 + errC[i] * 0.8);
-          if (x.id && (selected.has(x.id) || marked.has(x.id))) c = c.map((v, i) => v * 0.35 + selC[i] * 0.65);
+          const tint = selected.has(x.id) ? selC : marked.has(x.id) ? markC : null;
+          if (x.id && tint) c = c.map((v, i) => v * 0.35 + tint[i] * 0.65);
           if (x === hover) c = c.map(v => v + (1 - v) * 0.28);
           x.rgba = [c[0], c[1], c[2], a]; list.push(x);
         }

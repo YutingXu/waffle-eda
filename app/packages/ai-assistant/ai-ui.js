@@ -130,12 +130,15 @@ globalThis.WaffleAskUI = (() => {
     saveTimer = setTimeout(() => { saveTimer = 0; void persistSnapshot(snap); }, 220);
   }
 
-  /** The project or draft of the thread goes: what runs ends with what it wrote, the thread is stored, and Write ends. */
+  /** The project or draft of the thread goes: what runs ends with what it wrote, the thread is stored, Write ends, and nothing of
+   *  it stays in the view while the threads of the next one are read. */
   function leaveThread() {
     cancelAllLocalTurns();
     for (const turn of turns) if (turn.status === "working") failTurn(turn, "cancelled");
     if (activeThread()) void persistActiveThread(); else cancelSaveTimer();
-    queue.length = 0;
+    queue.length = turns.length = attachments.length = 0;
+    threads = []; activeThreadId = null; loadedScopeKey = null;
+    setDraft("");
     writeConfirmed = false;
     if (trust === "write") trust = "review";
   }
@@ -257,7 +260,7 @@ globalThis.WaffleAskUI = (() => {
       if (ev.type === "canvas_highlight") {
         Overlay.setInspectionHalo({docId: ev.docId, itemIds: ev.itemIds, net: ev.net, bounds: ev.bounds, followAgent});
       } else if (ev.type === "proposal_staged" && ev.proposal) {
-        Overlay.setProposalPreview(ev.proposal, null, {tone: "accent"});
+        Overlay.setProposalPreview(ev.proposal, null, {tone: "accent"}); if (followAgent) Overlay.goToProposal();
       } else if (ev.type === "artifact_created" && ev.artifact) {
         const live = [...turns].reverse().find(t => t.status === "working");
         if (!live) return;
@@ -610,29 +613,9 @@ globalThis.WaffleAskUI = (() => {
     return chosen()?.kind === "local" ? "" : n ? View.plural(n, "read tool") : "no read tools";
   }
   const trustName = () => TRUST.find(([id]) => id === trust)[1];
-  // What is named, in an answer, a widget, a problem, a mention or an attachment: {documentId, id | net | bounds}, or {url}.
-  const markOf = t => ({docId: t.documentId, itemIds: t.ids ?? (t.id ? [t.ownerId ?? t.id] : []), net: t.net, bounds: t.bounds});
   const targetOf = ({docId, itemId, net, bounds, finding}) => itemId || net || bounds ? {documentId: docId, id: itemId, net: itemId ? undefined : net, bounds}
     : finding?.at ? {documentId: docId, bounds: findingBounds(finding.at)} : null;
-  /** Marks what is pointed at in the view; it selects nothing. went: the views go to it, and back to where they were. */
-  function point(named, went) {
-    const target = View.locate(host(), named);
-    Overlay.point(target && !target.url ? markOf(target) : null, went);
-  }
-  /** Goes to what is named: its document opens, and it is selected, marked and brought into view. Of several, what is in the design
-   *  already is selected: the rest is still a suggestion. */
-  async function go(named) {
-    if (!named) return;
-    const h = host(), owner = G.WaffleProjectSession.capture(h), target = View.locate(h, named);
-    if (!target) { h.info(View.missing(named.ref || named.net)); return; }
-    point(null);
-    if (!target.url) await h.selectDocument(target.documentId); // the one that is left keeps the place it had before the look
-    if (!owner()) return;
-    Overlay.stay();
-    if (target.ids) h.select(h.doc().items.filter(i => target.ids.includes(i.id)).map(i => i.id));
-    else if ((target.id || target.net || target.url) && (await U.probe(target, {focus: !!target.url})).status !== "found") return;
-    if (!target.url) Overlay.setInspectionHalo({...markOf(target), followAgent: !!(target.bounds || target.ids)});
-  }
+  const {point, go} = View.leads(host);
   const widgetLinks = () => ({guard: G.WaffleProjectSession.capture(host()), go, point});
 
   // On a phone the view covers the board, so the board is shown by folding the side bar that holds the view.
@@ -644,7 +627,7 @@ globalThis.WaffleAskUI = (() => {
     /** @type {HTMLElement | undefined} */ ([...(root?.querySelectorAll(selector) || [])].at(-1))?.focus({preventScroll: true});
   }
   const mine = () => !!G.document.activeElement?.closest?.(".agent-page,.agent-preview-bar");
-  const Change = G.WaffleAgentChange.create({turns, isOpen, render, save: () => scheduleSaveThread(), settled: () => sendQueued(), locked: writeLockMessage, focusIn, mine, point, go, askAgain, drawer, covered, showView});
+  const Change = G.WaffleAgentChange.create({turns, isOpen, render, save: () => scheduleSaveThread(), settled: () => sendQueued(), locked: writeLockMessage, focusIn, mine, follows: () => followAgent, point, go, askAgain, drawer, covered, showView});
 
   function firstPage() {
     const h = host();
@@ -1265,8 +1248,6 @@ globalThis.WaffleAskUI = (() => {
         if (event === "replace") {
           leaveThread();
           Snip.cancel(); state = null; resetBridge(); Overlay.clearAll();
-          turns.length = 0; threads = []; activeThreadId = null; attachments.length = 0;
-          loadedScopeKey = null;
           if (isOpen()) { void loadThreadsForScope(true); void refresh(); }
           return;
         }
@@ -1344,7 +1325,7 @@ globalThis.WaffleAskUI = (() => {
       Artifact.closePane();
       close();
       resetBridge();
-      turns.length = 0; threads = []; activeThreadId = null; attachments.length = 0; state = null; loadedScopeKey = null;
+      state = null;
       Overlay.clearAll();
       syncAppBarButton();
     }

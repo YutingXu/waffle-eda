@@ -50,7 +50,7 @@ globalThis.WaffleAgentChange = (() => {
   }
 
   /** @param {{turns:any[], isOpen:() => boolean, render:() => any, save:() => void, settled:() => void, locked:() => string|null, focusIn:(selector:string) => void,
-   *   mine:() => boolean, point:(target:any, went?:boolean) => void, go:(target:any) => any, askAgain:(turn:any) => void, drawer:() => Element|null|undefined, covered:() => boolean, showView:() => any}} page */
+   *   mine:() => boolean, follows:() => boolean, point:(target:any, went?:boolean) => void, go:(target:any) => any, askAgain:(turn:any) => void, drawer:() => Element|null|undefined, covered:() => boolean, showView:() => any}} page */
   function create(page) {
     const {turns, render, focusIn} = page, {check, checkSoon, draw} = problemsOf(page);
 
@@ -77,6 +77,7 @@ globalThis.WaffleAgentChange = (() => {
     /** A new suggestion. unasked: it is applied by itself, unless it brings problems or cannot be checked. */
     async function arrived(turn, unasked) {
       if (turn.proposal !== "pending") return;
+      if (page.follows()) Overlay.goToProposal();
       if (!unasked) { void check(turn); return; }
       turn.applying = true; render(); // what is asked next waits for it
       do await check(turn); while (turn.problems?.busy && turn.proposal === "pending"); // again where an edit came between
@@ -96,11 +97,15 @@ globalThis.WaffleAgentChange = (() => {
     }
 
     // On a phone the view covers the board, so the board is shown by folding the side bar that holds the view.
-    function togglePreview(turn) {
-      if (page.covered()) { turn.ghostHidden = false; preview(); host()?.act?.(page.drawer().id === "navigator" ? "toggle-left" : "toggle-right"); return; }
-      turn.ghostHidden = !turn.ghostHidden;
-      render();
-      focusIn(".agent-change-preview");
+    async function togglePreview(turn) {
+      const h = host(), covered = page.covered();
+      turn.ghostHidden = !covered && !turn.ghostHidden;
+      if (covered) { preview(); h?.act?.(page.drawer().id === "navigator" ? "toggle-left" : "toggle-right"); }
+      else { render(); focusIn(".agent-change-preview"); }
+      if (turn.ghostHidden) return;
+      const places = turn.result.proposal.ops.filter(op => op.target === "item").map(op => op.document);
+      if (places.length && !h.panes().some(pane => !pane.covered && places.includes(pane.docId))) await h.selectDocument(places[0]);
+      Overlay.goToProposal();
     }
 
     async function commit({h, AI, ctx}, turn, {proposal, select}) {
@@ -183,7 +188,10 @@ globalThis.WaffleAgentChange = (() => {
     // What the drawn change can do.
     const acts = {
       apply, review, preview: togglePreview, covered: () => !!page.drawer(), again: page.askAgain, point: page.point, go: page.go,
-      focus: (turn, ops) => { if (turn.proposal === "pending" && !Overlay.focusProposal(turn.result.proposal, ops)) preview(turn, ops); },
+      focus: (turn, ops, went) => {
+        const {proposal} = turn.result;
+        if (turn.proposal === "pending" && !Overlay.focusProposal(proposal, ops, went)) { preview(turn, ops); Overlay.focusProposal(proposal, ops, went); }
+      },
       ticked: (turn, ...about) => { preview(turn, ...about); checkSoon(turn); },
       problems: draw,
       undone: (turn, pressed) => { turn.proposal = "undone"; page.save(); render(); if (pressed) focusIn(".agent-change summary"); }

@@ -49,6 +49,31 @@ globalThis.WaffleAgentView = (() => {
     return null;
   }
   const missing = (name = t("agentView.object")) => t("agentView.missing", {name});
+  // What is named, in an answer, a widget, a problem, a mention or an attachment: {documentId, id | net | bounds}, or {url}.
+  const markOf = t => ({docId: t.documentId, itemIds: t.ids ?? (t.id ? [t.ownerId ?? t.id] : []), net: t.net, bounds: t.bounds});
+  /** What a name does, in the project that host() has open. */
+  function leads(host) {
+    /** Marks what is pointed at in the view; it selects nothing. went: the views go to it, and back to where they were. */
+    function point(named, went) {
+      const target = locate(host(), named);
+      G.WaffleAgentOverlay.point(target && !target.url ? markOf(target) : null, went);
+    }
+    /** Goes to what is named: its document opens, and it is selected, marked and brought into view. Of several, what is in the design
+     *  already is selected: the rest is still a suggestion. */
+    async function go(named) {
+      if (!named) return;
+      const h = host(), owner = G.WaffleProjectSession.capture(h), target = locate(h, named);
+      if (!target) { h.info(missing(named.ref || named.net)); return; }
+      point(null);
+      if (!target.url) await h.selectDocument(target.documentId); // the one that is left keeps the place it had before the look
+      if (!owner()) return;
+      G.WaffleAgentOverlay.stay();
+      if (target.ids) h.select(h.doc().items.filter(i => target.ids.includes(i.id)).map(i => i.id));
+      else if ((target.id || target.net || target.url) && (await G.WaffleIntelUI.probe(target, {focus: !!target.url})).status !== "found") return;
+      if (!target.url) G.WaffleAgentOverlay.setInspectionHalo({...markOf(target), followAgent: !!(target.bounds || target.ids)});
+    }
+    return {point, go};
+  }
   // The name that is pointed at, and whether the user went to it: they moved the pointer onto it, or came with Tab. A name can
   // also get the focus back (a window or a palette closed) or slide under a still pointer. That moves no view.
   let at = null, went = false;
@@ -59,8 +84,8 @@ globalThis.WaffleAgentView = (() => {
     const off = () => { if (at === node || at && !at.isConnected) { at = null; point(null); } };
     node.addEventListener("pointermove", e => { if (e.pointerType !== "touch") on(true); });
     node.addEventListener("keyup", e => { if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) on(true); });
-    node.addEventListener("focus", () => on(false));
-    for (const event of ["pointerleave", "blur"]) node.addEventListener(event, off);
+    node.addEventListener("focusin", () => on(false));
+    for (const event of ["pointerleave", "focusout"]) node.addEventListener(event, off);
     return node;
   }
 
@@ -410,11 +435,16 @@ globalThis.WaffleAgentView = (() => {
         const row = pending && !whole ? K.checkbox(r.name, {checked: isOn(), disabled: !!unfit, onChange: on => {
           Steps.tick(proposal, turn.enabledOps, r.index, on);
           for (const other of shown) other();
-          mark(true);
+          mark(true, true);
           onChange(isOn() ? r.ops : null);
         }}) : K.el("div", null, null);
         // A chosen row is seen among the others on the canvas; of one that is left out, the objects as they are.
-        const mark = on => { act.focus(turn, on && isOn() ? r.ops : null); if (proposal.steps) act.point(on && !isOn() ? r.target : null); };
+        const mark = (on, went) => {
+          const out = on && !isOn();
+          if (out) act.focus(turn, null);
+          if (proposal.steps) act.point(out ? r.target : null, went);
+          if (!out) act.focus(turn, on ? r.ops : null, went);
+        };
         let cell, was;
         const show = () => {
           const on = isOn(), needed = missing(), now = on + " " + needed, box = row.querySelector("input");
@@ -428,8 +458,7 @@ globalThis.WaffleAgentView = (() => {
         row.classList.add("agent-change-row");
         row.title = [r.full, unfit?.text.replace(/\.$/, "") || r.needs.length && "Needs " + listed(r.needs.map(i => all[i].title))].filter(Boolean).join(". ");
         row.append(K.el("span", "ui-row-detail", r.detail), cell);
-        if (pending) for (const [event, on] of [["pointerenter", true], ["pointerleave", false], ["focusin", true], ["focusout", false]]) row.addEventListener(event, () => mark(on));
-        else pointing(row, r.target, act.point);
+        pointing(row, pending ? r : r.target, pending ? mark : act.point);
         box.append(row);
       }
     }
@@ -709,5 +738,5 @@ globalThis.WaffleAgentView = (() => {
     menu.querySelector("[aria-selected=true]")?.scrollIntoView({block: "nearest"});
   }
 
-  return Object.freeze({locate, missing, question, queued, answer, sourcesOf, sourceLine, calls, running, activity, describe, change, failure, agentName, header, composer, facts, starters, problemCount, page, reconcile, mentionRows, listed, plural});
+  return Object.freeze({locate, missing, leads, question, queued, answer, sourcesOf, sourceLine, calls, running, activity, describe, change, failure, agentName, header, composer, facts, starters, problemCount, page, reconcile, mentionRows, listed, plural});
 })();

@@ -678,10 +678,12 @@ async function agentWalk(browser, profile, shots) {
     await half();
     await input.fill("Not lost.");
     await input.press("Enter");
-    const other = () => page.evaluate(async () => { const h = WaffleNavHost, id = h.activeProjectId(); await h.openProject(Waffle.project("Other", []), {forceNewSlot:true, dirty:false}); await WaffleAskUI.open(); return id; });
+    const other = () => page.evaluate(async () => { const h = WaffleNavHost, id = h.activeProjectId(), field = document.querySelector(".intel-composer-input");
+      const off = h.on("replace", () => queueMicrotask(() => { globalThis.leftOver = field?.value ?? ""; }));
+      await h.openProject(Waffle.project("Other", []), {forceNewSlot:true, dirty:false}); off(); await WaffleAskUI.open(); return id; });
     const back = id => page.evaluate(async id => { await WaffleNavHost.activateProject(id); await WaffleAskUI.open(); }, id), home = await other();
     await page.waitForFunction(() => WaffleAskUI.turns.length === 0 && !document.querySelector(".agent-queued"));
-    assert.deepEqual([await input.inputValue(), await trust.textContent()], ["", "Review"]);
+    assert.deepEqual([await page.evaluate(() => leftOver), await input.inputValue(), await trust.textContent()], ["", "", "Review"], "not even until the threads of the other project are read");
     await back(home);
     await waitUntil(page, () => document.querySelector(".intel-composer-input").value === "Not lost.");
     assert.deepEqual(await page.evaluate(() => { const t = WaffleAskUI.turns.at(-1); return [t.prompt, t.code, t.result.text]; }), ["Hold, Half more.", "cancelled", "The first half"]);
@@ -692,7 +694,7 @@ async function agentWalk(browser, profile, shots) {
     await input.fill("Kept too.");
     await page.evaluate(() => WaffleAskUI.close());
     await other();
-    assert.deepEqual([await input.inputValue(), await trust.textContent()], ["", "Review"]);
+    assert.deepEqual([await page.evaluate(() => leftOver), await input.inputValue(), await trust.textContent()], ["", "", "Review"], "not even until the threads of the other project are read");
     await back(home);
     await waitUntil(page, () => document.querySelector(".intel-composer-input").value === "Kept too.");
     await input.fill("");
@@ -867,7 +869,7 @@ async function stepsWalk(browser, profile, shots) {
         result:{status:"answered", text:"C1 sits closer to its pin, so FILTER is shorter.", citations:[], proposal, proposalRevision:h.revision()}, proposal:"pending", proposalBaseRevision:h.revision()});
       await WaffleAskUI.refresh();
     });
-    const view = page.locator('[data-tool-surface="agent"]'), change = view.locator(".agent-change"), bar = page.locator(".agent-preview-bar"), row = name => change.locator(".agent-change-row", {hasText:name}).first();
+    const view = page.locator('[data-tool-surface="agent"]'), input = view.locator("textarea"), change = view.locator(".agent-change"), bar = page.locator(".agent-preview-bar"), row = name => change.locator(".agent-change-row", {hasText:name}).first();
     const words = async at => (await at.textContent()).replaceAll("\u00a0", " "), ends = () => change.locator(".agent-change-row > :last-child").allTextContents(), ticks = () => change.locator(".agent-change-row input").evaluateAll(all => all.map(i => Number(i.checked)).join(""));
     const edit = change => page.evaluate(([key, value]) => { const h = WaffleNavHost, board = h.project().documents.find(d => d.kind === "pcb"), item = board.items.find(i => i.kind === "track" && i.net === key);
       h.edit(() => { item.width = value; }, "Set width"); }, change);
@@ -893,6 +895,29 @@ async function stepsWalk(browser, profile, shots) {
     assert.equal(await ticks(), "1111");
     await row("Widen VDD").hover();
     assert.ok(await page.evaluate(() => { const {proposal, focused} = WaffleAgentOverlay.state().preview; return String(focused) === String(proposal.steps[2].ops); }), "the row that is pointed at stands out on the canvas");
+    // Its views go to what a row changes, on the sheet and on the board beside it, once the user rests on it. After it they are back.
+    await page.evaluate(() => WaffleNavHost.act("split-counterpart"));
+    await page.waitForFunction(() => WaffleNavHost.panes().length === 2);
+    const afar = () => page.evaluate(() => { for (const {view} of WaffleNavHost.panes()) { const c = view.camera(); WaffleSplitFollow.stay(); view.restoreCamera({...c, cx:c.cx + 4000}); } });
+    const sees = refs => page.evaluate(refs => { const h = WaffleNavHost; return new Promise(done => setTimeout(done, 700)).then(() => h.panes().map(p => { const d = h.docById(p.docId), item = d.items.find(i => i.ref === refs[d.kind]);
+      return [d.kind, WaffleSplitFollow.inView(WaffleNavCommon.itemBox(d, h.defs(), item), p.view.camera(), p.canvas.clientWidth, p.canvas.clientHeight, d.kind, 0)].join(" "); }).sort()); }, refs);
+    const parts = {pcb:"C1", schematic:"R2"}, none = ["pcb false", "schematic false"];
+    await afar();
+    await row("Move C1").hover();
+    assert.deepEqual(await sees(parts), ["pcb true", "schematic false"]);
+    await row("Set R2").hover();
+    assert.deepEqual(await sees(parts), ["pcb true", "schematic true"], "the views stay while the user reads on");
+    await input.hover();
+    assert.deepEqual(await sees(parts), none);
+    // Focus that comes back moves nothing; Show on canvas goes to all of it, and stays.
+    await row("Move C1").locator("input").focus();
+    assert.deepEqual(await sees(parts), none);
+    await change.getByRole("button", {name:"Hide preview"}).click();
+    await change.getByRole("button", {name:"Show on canvas"}).click();
+    await input.hover();
+    assert.deepEqual(await sees(parts), ["pcb true", "schematic true"]);
+    await shot(page, "15-steps-split");
+    await page.evaluate(() => WaffleNavHost.act("split-close"));
     // The user goes on working: what is beside the suggestion leaves it be, and what is against a step takes that step only.
     await edit(["VIN", .9]);
     await page.waitForTimeout(250);
@@ -980,7 +1005,7 @@ async function stepsWalk(browser, profile, shots) {
     const cost = await page.evaluate(() => {
       const rows = [...document.querySelectorAll(".agent-change")].at(-1).querySelectorAll(".agent-change-row"), box = rows[3].querySelector("input");
       const time = run => { const at = performance.now(); run(); return performance.now() - at; };
-      return {ops:WaffleAskUI.turns.at(-1).result.proposal.ops.length, enter:time(() => rows[3].dispatchEvent(new PointerEvent("pointerenter"))), leave:time(() => rows[3].dispatchEvent(new PointerEvent("pointerleave"))), tick:time(() => box.click())};
+      return {ops:WaffleAskUI.turns.at(-1).result.proposal.ops.length, enter:time(() => rows[3].dispatchEvent(new PointerEvent("pointermove"))), leave:time(() => rows[3].dispatchEvent(new PointerEvent("pointerleave"))), tick:time(() => box.click())};
     });
     console.log("  a row of " + cost.ops + " operations on 50,000 tracks: " + ["enter", "leave", "tick"].map(k => k + " " + cost[k].toFixed(1) + " ms").join(", "));
     assert.ok(cost.ops === 5000 && cost.enter < 50 && cost.leave < 50 && cost.tick < 150, JSON.stringify(cost));

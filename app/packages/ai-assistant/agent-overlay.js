@@ -667,10 +667,12 @@ globalThis.WaffleAgentOverlay = (() => {
 
   // ------------------------------------------------------------------ the views go to it
   // As Follow goes (split-follow.js): what is well in view stays where it is, and nothing comes closer than it reads.
+  // Of a preview ({proposal, ops}) it is what those operations change.
   function bring(mark, go = G.WaffleSplitFollow.glide) {
     if (host.drag?.()) return;
     for (const pane of host.panes().filter(p => !p.covered)) {
-      const doc = host.docById(pane.docId), shown = inDoc(mark, doc), box = shown && boxOf(shown, doc);
+      const doc = host.docById(pane.docId), shown = !mark.proposal && inDoc(mark, doc);
+      const box = mark.proposal ? projectProposalGhosts(host.project(), doc, host.defs?.(), mark.proposal, mark.ops).bounds : shown && boxOf(shown, doc);
       if (box) go(pane, box, {kind: doc.kind});
     }
   }
@@ -903,12 +905,20 @@ globalThis.WaffleAgentOverlay = (() => {
     return preview;
   }
 
-  /** Lets these operations stand out in the preview that is shown (null: all of them alike), or answers false where it is of another proposal. */
-  function focusProposal(proposal, focused) {
+  /** Lets these operations stand out in the preview that is shown (null: all of them alike), or answers false where it is of
+   *  another proposal. go: the user went to them, so the views go to what they change. */
+  function focusProposal(proposal, focused, go = false) {
     if (preview?.proposal !== proposal) return false;
     preview.focused = focused;
+    look(go && focused ? {proposal, ops: focused} : null);
     repaint();
     return true;
+  }
+  /** The views go to what the preview changes. */
+  function goToProposal() {
+    if (!preview) return;
+    stay();
+    bring({proposal: preview.proposal, ops: preview.enabledOpIds});
   }
 
   function clearProposalPreview() {
@@ -936,7 +946,7 @@ globalThis.WaffleAgentOverlay = (() => {
   if (typeof G.document !== "undefined") G.WaffleNavCommon.ready(attach);
   return Object.freeze({
     attach, detach, setInspectionHalo, clearInspectionHalo, point, stay, marked,
-    setProposalPreview, focusProposal, clearProposalPreview, clearAll, state,
+    setProposalPreview, focusProposal, goToProposal, clearProposalPreview, clearAll, state,
     itemBox, resolveTargetBounds, projectProposalGhosts, formatDelta, paint
   });
 })();

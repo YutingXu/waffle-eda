@@ -371,7 +371,7 @@ globalThis.WaffleLazy = (() => {
     WaffleAgentSnip: {scripts: ["packages/ai-assistant/agent-snip.js"], deps: ["WaffleAgentOverlay"]},
     WaffleAgentAccessUI: {scripts: ["packages/ai-assistant/agent-access-ui.js"], deps: ["WaffleUIKit", "WaffleIntelUI"]},
     WaffleAgentSteps: {scripts: ["packages/ai-assistant/agent-steps.js"], deps: ["WaffleProposal"]},
-    WaffleAgentView: {scripts: ["packages/ai-assistant/agent-view.js"], deps: ["WaffleUIKit", "WaffleIntelUI", "WaffleMessages", "WaffleAgentSteps", "WaffleAgentTools"]},
+    WaffleAgentView: {scripts: ["packages/ai-assistant/agent-view.js"], deps: ["WaffleUIKit", "WaffleIntelUI", "WaffleAgentOverlay", "WaffleMessages", "WaffleAgentSteps", "WaffleAgentTools"]},
     WaffleAgentChange: {scripts: ["packages/ai-assistant/agent-change.js"], deps: ["WaffleIntelUI", "WaffleAgentOverlay", "WaffleAgentView", "WaffleAgentSteps"]},
     WaffleAskUI: {scripts: ["packages/ai-assistant/ai-ui.js"], css: ["shell/workbench/workspace-tools.css", "shell/ui/conversation.css", "packages/ai-assistant/ai-workbench.css"], deps: ["WaffleUIKit", "WaffleToolSurface", "WaffleLayer", "WaffleIntelUI", "WaffleNDJSONStream", "WaffleCLIAdapters", "WaffleAgentBrief", "WaffleAgentOverlay", "WaffleAgentBridge", "WaffleAgentArtifact", "WaffleAgentStore", "WaffleAgentSnip", "WaffleAgentAccessUI", "WaffleAgentView", "WaffleAgentChange"]},
     WaffleSchematicOutput: {scripts: ["packages/fab-outputs/schematic-output.js"], deps: ["WaffleSchCurves"]},
