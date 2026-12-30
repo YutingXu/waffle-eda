@@ -84,6 +84,7 @@ function installWorkerPool() {
           }
           if (state.loseLoad > 0 && msg.work !== "assembly.begin" && msg.work !== "assembly.needs" && msg.work !== "assembly.child") {
             state.loseLoad--;
+            state.onLose?.();
             this.onmessage?.({data: {type: "result", id: msg.id, value: {refused: {message: "Worker lost.", code: "not-loaded"}}}});
             return;
           }
@@ -737,6 +738,13 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(fitAfterLoss.findings.some(f => f.kind === "boards-collide" && /enclosure lid\.step/i.test(f.text)),
       "clearance after worker-lost recovery still sees re-hydrated child enclosure");
     assert.equal(fitAfterLoss.diagnostics.length, 0, "no unassessed model/enclosure diagnostics after worker-lost recovery");
+    // The same with another load asked for as the worker goes.
+    let read;
+    pool.loseLoad = 1; pool.onLose = () => { read = reader.load(given, {fresh: true}); };
+    const fitAfterLoad = await reader.ask("assembly.clearance", {product: given, variant: null});
+    pool.onLose = null; await read;
+    assert.ok(fitAfterLoad.findings.some(f => f.kind === "boards-collide" && /enclosure lid\.step/i.test(f.text)), "the load that came after the question leaves it the enclosure");
+    assert.equal(fitAfterLoad.diagnostics.length, 0);
     assert.equal(stats().openGrants, 0);
     reader.close();
   }
