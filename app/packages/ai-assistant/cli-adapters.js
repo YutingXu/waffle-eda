@@ -2,7 +2,10 @@
 // Headless Local CLI Agent Adapter Registry, Protocol Normalizer & Outcome Resolver (DOM-free).
 // Single owner of CLI candidate paths, turn specs, ACP permission gating (via WaffleAgentBridge),
 // NDJSON event normalization, and exit outcome classification. Zero external config mutation.
+// An agent reaches Waffle's tools and nothing else: its arguments turn off its own tools, the user's settings, hooks, plugins,
+// memory and other MCP servers. confined: false marks one whose documentation has no way to do that; Access says so.
 if (!globalThis.WaffleAgentBridge && typeof require === "function") require("./agent-mcp-bridge.js");
+if (!globalThis.WaffleAgentBrief && typeof require === "function") require("./agent-brief.js");
 globalThis.WaffleCLIAdapters = (() => {
   const G = globalThis;
   const MAX_PROBE = 16;
@@ -26,35 +29,54 @@ globalThis.WaffleCLIAdapters = (() => {
     });
   }
 
+  // "{instructions}" stands for the standing instructions, and "{instructions_toml}" for them as a TOML string. An agent
+  // whose arguments have neither gets them in front of the question.
+  const config = pairs => pairs.flatMap(pair => ["-c", pair]);
   const ADAPTERS = Object.freeze([
+    // code.claude.com/docs/en/cli-reference, /settings-reference
     Object.freeze({
       id: "claude-code", label: "Claude Code", protocol: "claude-stream-json",
-      loginCmd: "claude login", interactive: false, mcpConfig: true,
-      args: Object.freeze(["-p", "--output-format", "stream-json", "--verbose", "--mcp-config", "{mcp_config}", "--strict-mcp-config"]),
+      loginCmd: "claude auth login", interactive: false, mcpConfig: true, confined: true,
+      args: Object.freeze(["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--no-session-persistence",
+        "--mcp-config", "{mcp_config}", "--strict-mcp-config", "--tools", "", "--allowedTools", "mcp__waffle__*", "--permission-mode", "dontAsk",
+        "--setting-sources", "", "--settings", JSON.stringify({autoMemoryEnabled: false, disableAllHooks: true, disableClaudeAiConnectors: true, enableArtifact: false}),
+        "--disable-slash-commands", "--no-chrome", "--system-prompt", "{instructions}"]),
       candidates: makeCandidates("claude", {localFirst: true, extraUnix: ["~/.claude/local/claude"], extraWin: ["%APPDATA%\\npm\\claude.exe"]})
     }),
+    // learn.chatgpt.com/docs/developer-commands, /docs/config-file/config-reference. Its events carry whole messages only.
     Object.freeze({
       id: "codex", label: "Codex", protocol: "codex-json",
-      loginCmd: "codex login", interactive: false, mcpConfig: false,
-      args: Object.freeze(["exec", "--json", "--skip-git-repo-check", "-c", "mcp_servers.waffle.command={waffle_mcp_command}", "-c", "mcp_servers.waffle.args={waffle_mcp_args_toml}", "-"]),
+      loginCmd: "codex login", interactive: false, mcpConfig: false, confined: true,
+      args: Object.freeze(["exec", "--json", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--sandbox", "read-only",
+        ...config(["mcp_servers.waffle.command={waffle_mcp_command}", "mcp_servers.waffle.args={waffle_mcp_args_toml}",
+          'mcp_servers.waffle.env_vars=["WAFFLE_LIVE_ENDPOINT","WAFFLE_LIVE_TOKEN"]', 'mcp_servers.waffle.default_tools_approval_mode="approve"',
+          "mcp_servers.waffle.required=true", 'approval_policy="never"', 'web_search="disabled"', "project_doc_max_bytes=0",
+          "skills.include_instructions=false", "skills.bundled.enabled=false",
+          ...["shell_tool", "unified_exec", "view_image", "apps", "hooks", "multi_agent", "memories", "remote_plugin"].map(name => "features." + name + "=false"),
+          "developer_instructions={instructions_toml}"]), "-"]),
       candidates: makeCandidates("codex")
     }),
+    // antigravity.google/docs/cli/acp: "The agent, its tools, and your settings come from Antigravity CLI".
     Object.freeze({
       id: "antigravity", label: "Antigravity", protocol: "acp",
-      loginCmd: "agy auth login", interactive: true, mcpConfig: false,
-      args: Object.freeze(["acp"]),
+      loginCmd: "agy acp --login", interactive: true, mcpConfig: false, confined: false,
+      args: Object.freeze(["acp", "--sandbox"]),
       candidates: makeCandidates("agy", {npmGlobal: false, winDir: "Antigravity", extraUnix: ["~/.antigravity/bin/agy"]})
     }),
+    // github.com/google-gemini/gemini-cli docs/reference/configuration.md: flags for servers and extensions, none for its tools.
     Object.freeze({
       id: "gemini-cli", label: "Gemini CLI", protocol: "acp",
-      loginCmd: "gemini auth login", interactive: true, mcpConfig: false,
-      args: Object.freeze(["--acp"]),
+      loginCmd: "gemini", interactive: true, mcpConfig: false, confined: false,
+      args: Object.freeze(["--acp", "--approval-mode", "default", "--allowed-mcp-server-names", "waffle", "--extensions", "none"]),
       candidates: makeCandidates("gemini")
     }),
+    // docs.earendil.com/pi/latest/cli.md, /mcp.md. It reads .pi/mcp.json in its working folder, which the host writes and
+    // --approve trusts for this run.
     Object.freeze({
       id: "pi", label: "Pi", protocol: "pi-json",
-      loginCmd: "pi login", interactive: false, mcpConfig: true,
-      args: Object.freeze(["--mode", "json", "--mcp-config", "{mcp_config}", "-p"]),
+      loginCmd: "pi auth login", interactive: false, mcpConfig: true, confined: true,
+      args: Object.freeze(["--mode", "json", "-p", "--no-session", "--approve", "--no-extensions", "--extension", "builtin:mcp", "--no-skills", "--no-prompt-templates",
+        "--no-themes", "--no-context-files", "--tools", "mcp__waffle__*", "--system-prompt", "{instructions}"]),
       candidates: makeCandidates("pi")
     })
   ]);
@@ -70,32 +92,21 @@ globalThis.WaffleCLIAdapters = (() => {
     return (adapter.candidates[key] || []).slice(0, MAX_PROBE);
   }
 
-  function buildSystemHint({projectName, docName, docKind, trustMode = "review"} = {}) {
-    const modeNote = trustMode === "read"
-      ? "Read-only mode: inspect with Waffle MCP read tools; do not call propose_edit."
-      : trustMode === "write"
-        ? "Write mode: inspect with Waffle MCP tools and stage edits with propose_edit; Waffle commits staged edits as one Undo step."
-        : "Review mode: inspect with Waffle MCP tools and stage suggested changes with propose_edit for the user to preview and apply.";
-    return [
-      "You are connected to the live Waffle EDA editor over the waffle MCP server.",
-      projectName ? "Project: " + projectName : "",
-      docName ? "Active document: " + docName + (docKind ? " (" + docKind + ")" : "") : "",
-      modeNote
-    ].filter(Boolean).join("\n");
+  /** What an agent is told of a question: the text, behind the instructions where it has no other place for them. */
+  function composePrompt(agentId, text) {
+    const told = get(agentId)?.args.some(a => a.includes("{instructions"));
+    return (told ? "" : G.WaffleAgentBrief.INSTRUCTIONS + "\n\n") + String(text || "");
   }
 
-  function composePrompt(prompt, context = {}, trustMode = "review") {
-    return buildSystemHint({...context, trustMode}) + "\n\n" + String(prompt || "");
-  }
-
-  function buildTurnSpec({agentId, turnId, prompt, context = {}, trustMode = "review", idleTimeoutMs = 120000, wallTimeoutMs = 600000} = {}) {
+  function buildTurnSpec({agentId, turnId, prompt, idleTimeoutMs = 120000, wallTimeoutMs = 600000} = {}) {
     const adapter = get(agentId);
     if (!adapter) throw Error("Unknown local CLI adapter: " + agentId);
+    const text = G.WaffleAgentBrief.INSTRUCTIONS;
     return {
       turnId,
       agentId: adapter.id,
-      args: [...adapter.args],
-      stdinText: adapter.interactive ? "" : composePrompt(prompt, context, trustMode),
+      args: adapter.args.map(a => a.replace("{instructions}", () => text).replace("{instructions_toml}", () => JSON.stringify(text))),
+      stdinText: adapter.interactive ? "" : composePrompt(agentId, prompt),
       keepStdinOpen: adapter.interactive,
       includeWaffleMcpConfig: adapter.mcpConfig,
       includeWaffleEnvInChild: !adapter.mcpConfig,
@@ -110,9 +121,10 @@ globalThis.WaffleCLIAdapters = (() => {
     id, method: "initialize",
     params: {protocolVersion: 1, clientInfo: {name: "waffle-eda", version: G.WaffleAbout?.VERSION || "0.8.10"}, clientCapabilities: {}}
   });
-  const buildAcpNewSession = ({id = 2, mcpCommand = "", mcpArgs = ["--mcp-stdio"], cwd = ""} = {}) => acpFrame({
+  const buildAcpNewSession = ({id = 2, mcpCommand = "", mcpArgs = ["--mcp-stdio"], mcpEnv = {}, cwd = ""} = {}) => acpFrame({
     id, method: "session/new",
-    params: {cwd, mcpServers: mcpCommand ? [{name: "waffle", command: mcpCommand, args: Array.isArray(mcpArgs) ? mcpArgs : ["--mcp-stdio"]}] : []}
+    params: {cwd, mcpServers: mcpCommand ? [{name: "waffle", command: mcpCommand, args: Array.isArray(mcpArgs) ? mcpArgs : ["--mcp-stdio"],
+      env: Object.entries(mcpEnv || {}).map(([name, value]) => ({name, value}))}] : []}
   });
   const buildAcpPrompt = ({id = 3, sessionId, text} = {}) => acpFrame({
     id, method: "session/prompt",
@@ -126,7 +138,8 @@ globalThis.WaffleCLIAdapters = (() => {
     if (!tc || typeof tc !== "object") return {allow: false, optionId: null};
     const kind = typeof tc.kind === "string" ? tc.kind.toLowerCase() : "";
     if (kind && FORBIDDEN_ACP_KINDS.has(kind)) return {allow: false, optionId: null};
-    const rawName = typeof tc.name === "string" ? tc.name.trim()
+    const own = tc._meta?.["gemini-cli"]?.mcp; // Gemini CLI names the server and the tool here (docs/cli/acp-mode.md)
+    const rawName = own ? own.server_name + ":" + own.tool_name : typeof tc.name === "string" ? tc.name.trim()
       : (typeof tc.rawInput?.tool === "string" ? tc.rawInput.tool.trim() : "");
     const m = /^(?:mcp__waffle__|waffle[:/])([a-z0-9_]+)$/.exec(rawName);
     if (!m || !G.WaffleAgentBridge.isToolAllowed(m[1], trustMode)) return {allow: false, optionId: null};
@@ -160,6 +173,7 @@ globalThis.WaffleCLIAdapters = (() => {
       return [{type: "delta", text: obj.event.delta.text}];
     }
     if (obj.type === "assistant" && Array.isArray(obj.message?.content)) {
+      if (obj.error) return [errorEvent(extractTextParts(obj.message.content) || obj.error, obj.error)];
       const out = [];
       for (const b of obj.message.content) {
         if (b?.type === "text" && typeof b.text === "string" && b.text) out.push({type: "message", text: b.text});
@@ -172,8 +186,8 @@ globalThis.WaffleCLIAdapters = (() => {
         .map(b => toolEnd(b.tool_use_id, b.name, b.content, b.is_error));
     }
     if (obj.type === "result") {
-      if (obj.is_error) return [errorEvent(obj.result || obj.error, "CLI returned an error.")];
-      if (typeof obj.result === "string" && obj.result) return [{type: "message", text: obj.result}];
+      if (obj.is_error) return [errorEvent(obj.result || obj.errors?.[0], "CLI returned an error.")];
+      if (typeof obj.result === "string" && obj.result) return [{type: "final", text: obj.result}];
     }
     return [];
   }
@@ -213,13 +227,15 @@ globalThis.WaffleCLIAdapters = (() => {
   }
 
   function parsePiLine(obj) {
-    if (obj.type === "message_update" && typeof obj.delta === "string") return [{type: "delta", text: obj.delta}];
-    if (obj.type === "message_end" && obj.message) {
-      const text = extractTextParts(obj.message.content ?? obj.message.text);
+    const part = obj.type === "message_update" && obj.assistantMessageEvent;
+    if (part?.type === "text_delta" && typeof part.delta === "string") return [{type: "delta", text: part.delta}];
+    if (obj.type === "message_end" && obj.message?.role === "assistant") {
+      const text = extractTextParts(obj.message.content);
       return text ? [{type: "message", text}] : [];
     }
     if (obj.type === "tool_execution_start") return [toolStart(obj.toolCallId, obj.toolName, obj.args)];
-    if (obj.type === "tool_execution_end") return [toolEnd(obj.toolCallId, obj.toolName, obj.result, obj.isError)];
+    if (obj.type === "tool_execution_end") return [toolEnd(obj.toolCallId, obj.toolName, obj.result?.content ?? obj.result, obj.isError)];
+    if (obj.type === "auto_retry_end" && obj.success === false) return [errorEvent(obj.finalError, "CLI error.")];
     if (obj.type === "error") return [errorEvent(obj.message || obj.error, "CLI error.")];
     return [];
   }
@@ -241,10 +257,11 @@ globalThis.WaffleCLIAdapters = (() => {
   // ------------------------------------------------------------------ error & exit outcome classification
   function classifyMessage(text) {
     const s = String(text || "");
-    if (/(?:not logged in|please log in|authentication required|unauthorized|invalid api key|expired token|401\b|login required)/i.test(s)) {
+    if (/another .{0,40}process is refreshing/i.test(s)) return null; // Claude Code: passes by itself, and the login is good
+    if (/(?:not (?:logged|signed) in|please (?:log|sign) ?in|(?:log|sign) ?in again|run \/login|auth login|authentication[ _](?:required|failed)|failed to authenticate|unauthorized|invalid (?:api key|authentication)|expired token|token (?:has )?(?:expired|been revoked|revoked)|(?:login|session)(?: has)? (?:expired|reached its time limit)|\b401\b|login required)/i.test(s)) {
       return "auth_required";
     }
-    if (/(?:rate limit|too many requests|quota exceeded|429\b|overloaded)/i.test(s)) {
+    if (/(?:rate limit|too many requests|quota exceeded|\b429\b|overloaded)/i.test(s)) {
       return "rate_limited";
     }
     if (/(?:changed on disk|moved or changed target|not configured)/i.test(s)) {
@@ -277,8 +294,9 @@ globalThis.WaffleCLIAdapters = (() => {
       return {ok: false, code: streamError.code || "provider_failed", detail: streamError.message, loginCmd};
     }
     if (crashed) {
-      const code = stderrIssue?.code || "provider_failed";
-      const detail = stderrIssue?.message || String(stderrBuf).trim().slice(0, 240)
+      // A program that ends in error may have said why in its answer.
+      const issue = stderrIssue || detectStderrIssue(text), code = issue?.code || "provider_failed";
+      const detail = issue?.message || String(stderrBuf).trim().slice(0, 240)
         || (exitEv.signal != null ? ("CLI terminated by signal " + exitEv.signal + ".") : ("CLI exited with code " + exitEv.code + "."));
       return {ok: false, code, detail, ...(code === "auth_required" ? {loginCmd} : {})};
     }
@@ -300,7 +318,7 @@ globalThis.WaffleCLIAdapters = (() => {
   }
 
   return Object.freeze({
-    list, get, candidatePaths, buildSystemHint, composePrompt, buildTurnSpec,
+    list, get, candidatePaths, composePrompt, buildTurnSpec,
     buildAcpInit, buildAcpNewSession, buildAcpPrompt, evaluateAcpPermission, buildAcpPermissionReply,
     parseLine, classifyMessage, detectStderrIssue, resolveLocalTurnOutcome, mcpSnippet
   });

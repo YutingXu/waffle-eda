@@ -1,7 +1,7 @@
 {
   "feature": "ai",
   "title": "AI providers",
-  "modules": {"editor": ["WaffleAIProvidersDesktop"], "mcp": ["ai-provider-mcp"]},
+  "modules": {"editor": ["WaffleAIProvidersDesktop", "WaffleAgentBrief"], "mcp": ["ai-provider-mcp"]},
   "mcpAdapter": true,
   "commands": [
     {
@@ -40,10 +40,11 @@
       "kind": "state",
       "surfaces": ["editor", "mcp"],
       "mcpAdapter": true,
-      "modules": {"editor": ["WaffleAI"], "mcp": ["butter-query-service", "calculations", "proposal", "pcb-edit", "sch-place"]},
+      "modules": {"editor": ["WaffleAI"], "mcp": ["agent-brief", "butter-query-service", "calculations", "proposal", "pcb-edit", "sch-place"]},
       "properties": {
         "provider": {"type": "string", "pattern": "^[a-zA-Z0-9_.:-]{1,128}$"},
-        "prompt": {"type": "string", "minLength": 1, "maxLength": 2000},
+        "prompt": {"type": "string", "minLength": 1, "maxLength": 8000},
+        "record": {"type": "string", "maxLength": 40000},
         "documentId": {"type": "string", "minLength": 1, "maxLength": 128},
         "selection": {"type": "array", "maxItems": 8, "uniqueItems": true,
           "items": {"type": "string", "minLength": 1, "maxLength": 128}},

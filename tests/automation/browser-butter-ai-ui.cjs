@@ -3,7 +3,8 @@
 // states, working and stopped, answered with citations that cross-probe, suggested change reviewed and
 // applied as one Undo step, out of date, failed, activity and its retention, and the "/" palette entry.
 // Then a local agent (a stub of the desktop host, no real program): some of its changes chosen, applied and undone from
-// the keyboard's place, a question stopped at once, what marking a large net costs, at rest and
+// the keyboard's place, a question stopped at once, an answer that streams in, what the next question tells of the thread,
+// a login that ran out and a question over the limit, what marking a large net costs, at rest and
 // while a part is dragged, and tags that keep off the writing of a sheet.
 // node tests/automation/browser-butter-ai-ui.cjs [--shots OUTPUT_DIRECTORY]
 const assert = require("node:assert/strict");
@@ -197,13 +198,27 @@ async function walk(browser, profile, shots) {
   } finally { await page.close(); }
 }
 
-// WaffleHost's agent calls: a question that starts with Change drafts `edits` over MCP, and Hold never ends.
+// WaffleHost's agent calls: a question that starts with Change drafts `edits` over MCP, and Hold never ends. Stream writes
+// two blocks in pieces as `agentStream` lets it, and Login ends as Claude Code does when its login ran out.
 function agentHost(edits) {
   const listeners = new Set(), replies = new Map(), emit = event => { for (const fn of listeners) fn(event); };
+  const say = (turnId, ...rows) => emit({type:"stdout", turnId, text:rows.map(row => JSON.stringify(row) + "\n").join("")});
+  const piece = text => ({type:"stream_event", event:{type:"content_block_delta", delta:{type:"text_delta", text}}}), block = text => ({type:"assistant", message:{content:[{type:"text", text}]}});
   const play = async (turnId, input) => {
+    const asked = input.split("\nThe user's question:\n").at(-1);
     await new Promise(r => setTimeout(r, 0));
-    if (input.includes("Hold")) return;
-    for (const [n, args] of (input.includes("Change") ? edits : []).entries()) await new Promise(done => {
+    if (asked.startsWith("Hold")) return;
+    if (asked.startsWith("Login")) {
+      const said = "Failed to authenticate: this login reached its time limit";
+      say(turnId, block(said), {type:"result", subtype:"success", is_error:true, result:said});
+      return emit({type:"exit", turnId, code:1, signal:null});
+    }
+    if (asked.startsWith("Stream")) {
+      globalThis.agentStream = {pieces:list => say(turnId, ...list.map(piece)), block:text => say(turnId, block(text)),
+        end:text => { say(turnId, {type:"result", result:text}); emit({type:"exit", turnId, code:0, signal:null}); }};
+      return;
+    }
+    for (const [n, args] of (asked.startsWith("Change") ? edits : []).entries()) await new Promise(done => {
       replies.set("r" + n, done);
       emit({type:"mcp_request", turnId, requestId:"r" + n, message:{jsonrpc:"2.0", id:n, method:"tools/call", params:{name:"propose_edit", arguments:args}}});
     });
@@ -213,7 +228,7 @@ function agentHost(edits) {
   const tool = {path:"/bin/claude", resolvedPath:"/bin/claude", sha256:"0".repeat(64)};
   globalThis.WaffleHost = Object.assign(globalThis.WaffleHost ?? {}, {agentAvailable:true, agentList:async () => ({platform:"macos", tools:{"claude-code":tool}}),
     agentProbe:async () => [], agentChoose:async () => null, agentForget:async () => true, agentSend:async () => true, agentCancel:() => true,
-    agentStart:async spec => { void play(spec.turnId, spec.stdinText); return {scratchDir:"/tmp/agent", mcpCommand:"/bin/waffle", mcpArgs:[]}; },
+    agentStart:async spec => { globalThis.agentSpec = spec; void play(spec.turnId, spec.stdinText); return {scratchDir:"/tmp/agent", mcpCommand:"/bin/waffle", mcpArgs:[]}; },
     agentMcpReply:(id, reply) => { replies.get(id)?.(reply); replies.delete(id); return true; },
     onAgentEvent:fn => { listeners.add(fn); return () => listeners.delete(fn); }});
 }
@@ -274,7 +289,7 @@ async function agentWalk(browser, profile, shots) {
     const hold = async () => { await input.fill("Hold on."); const b = await view.getByRole("button", {name:"Ask", exact:true}).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
     await page.mouse.dblclick(...await hold());
     assert.equal(await status(), "working", "the second click of a double click is not a Stop");
-    assert.match(await view.locator(".ui-exchange").last().textContent(), /Shared with Claude Code: Sensor board, Review mode/);
+    assert.match(await view.locator(".ui-exchange").last().textContent(), /Shared with Claude Code: Sensor board and this thread, Review mode/);
     await view.getByRole("button", {name:"Stop"}).click();
     assert.equal(await status(), "failed");
     const [x, y] = await hold();
@@ -286,6 +301,86 @@ async function agentWalk(browser, profile, shots) {
       return [asked, WaffleAskUI.turns.at(-1).status];
     }, [x, y]);
     assert.deepEqual(first, ["working", "failed"], "Stop works at once");
+
+    // An answer shows as it is written, at most once a frame. A block that was read stays when the next one comes and when
+    // the run ends, and who has scrolled away stays there.
+    await input.fill("Stream it.");
+    await input.press("Enter");
+    await page.waitForFunction(() => globalThis.agentStream);
+    const streamed = await page.evaluate(async () => {
+      const S = agentStream, body = document.querySelector(".agent-body"), text = () => document.querySelector(".ui-exchange:last-child .intel-answer")?.textContent || "";
+      const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      let drawn = 0;
+      const watch = new MutationObserver(rows => { drawn += rows.filter(r => [...r.addedNodes].some(n => n.querySelector?.(".intel-answer"))).length; });
+      watch.observe(document.querySelector(".ui-exchange:last-child"), {childList:true});
+      for (let i = 0; i < 40; i++) S.pieces(["w" + i + " "]);
+      await frame();
+      const first = [text(), drawn];
+      S.block(Array.from({length:40}, (_, i) => "w" + i).join(" "));
+      S.pieces(["Then ", "**more"]);
+      await frame();
+      const second = text();
+      S.pieces(["**.", "\n\n" + "A long line. ".repeat(200)]);
+      await frame();
+      body.scrollTop = 0; body.dispatchEvent(new Event("scroll"));
+      await frame();
+      S.block("Then **more**.\n\n" + "A long line. ".repeat(200));
+      S.end("Then **more**.");
+      await frame();
+      watch.disconnect();
+      return {first, second, last:text(), top:body.scrollTop, status:WaffleAskUI.turns.at(-1).status};
+    });
+    assert.match(streamed.first[0], /^w0 .* w39$/);
+    assert.equal(streamed.first[1], 1, "forty pieces are one redraw");
+    assert.match(streamed.second, /w39Then more$/, "the first block stays");
+    assert.match(streamed.last, /^w0 .*w39Then more\.A long line/);
+    assert.deepEqual([streamed.status, streamed.top], ["answered", 0]);
+
+    // The next question tells the thread as it is now: what was applied, and what Edit › Undo took back.
+    const ask = async text => { await input.fill(text); await input.press("Enter"); await page.waitForFunction(q => WaffleAskUI.turns.at(-1).prompt === q && WaffleAskUI.turns.at(-1).status !== "working", text); return page.evaluate(() => agentSpec); };
+    const told = spec => spec.stdinText.split("\n").filter(l => l.startsWith('{"question"')).map(l => JSON.parse(l));
+    await ask("Change them again.");
+    await change.last().getByRole("button", {name:"Apply 5 changes"}).click();
+    await page.waitForFunction(() => WaffleAskUI.turns.at(-1).proposal === "applied");
+    let rows = told(await ask("What did you do?"));
+    assert.equal(rows.length, await page.evaluate(() => WaffleAskUI.turns.length - 1), "every earlier question is in it");
+    assert.deepEqual([rows[0].suggested.state, rows[0].suggested.changes.length, rows[0].suggested.left_out.length], ["applied, then undone", 3, 2]);
+    assert.deepEqual([rows.at(-1).question, rows.at(-1).suggested.state, rows[1].no_answer], ["Change them again.", "applied", "stopped by the user"]);
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    const spec = await ask("And now?");
+    rows = told(spec);
+    assert.equal(rows.at(-2).suggested.state, "applied, then undone");
+    assert.match(await words(change.last()), /Undone\./, "the page says the same");
+    assert.ok(spec.args.includes("--system-prompt") && !spec.args.some(a => a.includes("And now?")) && spec.stdinText.endsWith("\nAnd now?"));
+    assert.match(spec.stdinText, /"open_document":\{"name":"Sensor board"/);
+
+    // A login that ran out is the sign-in state, with the command that renews it.
+    await ask("Login?");
+    const out = view.locator(".ui-exchange").last();
+    assert.match(await words(out), /Claude Code is signed out\./);
+    assert.equal(await page.evaluate(() => WaffleAskUI.turns.at(-1).loginCmd), "claude auth login");
+    await out.getByRole("button", {name:"Copy sign-in command"}).waitFor();
+
+    // A question over the limit stays whole in the field, with words for it, and does not go out.
+    const count = await page.evaluate(() => WaffleAskUI.turns.length);
+    await input.fill("x".repeat(8012));
+    assert.match(await view.locator(".ui-composer-status").textContent(), /12 characters too long/);
+    assert.equal(await view.getByRole("button", {name:"Ask", exact:true}).isDisabled(), true);
+    await input.press("Enter");
+    assert.deepEqual([await page.evaluate(() => WaffleAskUI.turns.length), (await input.inputValue()).length], [count, 8012]);
+    await input.fill("");
+
+    // A new thread starts with nothing of the old one, and the old one comes back whole.
+    await page.evaluate(() => WaffleAskUI.newThread());
+    assert.deepEqual(told(await ask("Fresh start.")), []);
+    await page.evaluate(() => { const old = [...document.querySelectorAll("[data-thread-id]")].at(-1); return WaffleAskUI.selectThread(old.dataset.threadId); });
+    assert.equal(told(await ask("Back again.")).length, count);
+
+    // Access says plainly which agents Waffle cannot confine.
+    await page.evaluate(() => WaffleAskUI.setTab("access"));
+    await view.getByText("Antigravity and Gemini CLI also keep their own tools, settings and hooks, which Waffle cannot turn off.").waitFor();
+    await shot(page, "15-access");
+    await page.evaluate(() => WaffleAskUI.setTab("ask"));
 
     // A net is marked in as many canvas passes for 1500 tracks as for 100.
     const passes = await page.evaluate(() => {
@@ -406,4 +501,4 @@ async function agentWalk(browser, profile, shots) {
   } finally { await page.close(); }
 }
 
-H.runWalk(async (...args) => { await walk(...args); await agentWalk(...args); }, "SKIP Ask AI panel walk: Playwright Core unavailable.", "PASS Ask AI panel: off, no provider, approval, opt-out, access and keychain, working, stopped, answered with cross-probing citations, reviewed suggestion with one Undo, out of date, failed, activity and retention; a local agent's changes chosen in part, focus after Apply and Undo, Stop at once, the cost of marking a net at rest and in a drag, and tags off the writing.");
+H.runWalk(async (...args) => { await walk(...args); await agentWalk(...args); }, "SKIP Ask AI panel walk: Playwright Core unavailable.", "PASS Ask AI panel: off, no provider, approval, opt-out, access and keychain, working, stopped, answered with cross-probing citations, reviewed suggestion with one Undo, out of date, failed, activity and retention; a local agent's changes chosen in part, focus after Apply and Undo, Stop at once, a streamed answer, the record of the thread, an expired login, a question over the limit, the cost of marking a net at rest and in a drag, and tags off the writing.");

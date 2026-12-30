@@ -213,11 +213,16 @@ final class AgentTools {
         "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
     }
 
-    private static func buildWaffleMcpConfig(hostCmd: [String], endpoint: String, token: String) -> [String: Any] {
-        ["mcpServers": ["waffle": [
-            "type": "stdio", "command": hostCmd.first ?? "", "args": Array(hostCmd.dropFirst()),
-            "env": ["WAFFLE_LIVE_ENDPOINT": endpoint, "WAFFLE_LIVE_TOKEN": token]
-        ]]]
+    private static func liveEnv(_ endpoint: String, _ token: String) -> [String: String] {
+        ["WAFFLE_LIVE_ENDPOINT": endpoint, "WAFFLE_LIVE_TOKEN": token]
+    }
+
+    private static func buildWaffleMcpConfig(hostCmd: [String], endpoint: String, token: String, agentId: String) -> [String: Any] {
+        var server: [String: Any] = [
+            "type": "stdio", "command": hostCmd.first ?? "", "args": Array(hostCmd.dropFirst()), "env": liveEnv(endpoint, token)
+        ]
+        if agentId == "pi" { server["exposure"] = "direct" } // Pi declares a server's tools to the model only then
+        return ["mcpServers": ["waffle": server]]
     }
 
     private static func expandArgs(_ rawArgs: [String], hostCmd: [String], cfgPath: String?) -> [String] {
@@ -287,8 +292,11 @@ final class AgentTools {
             let cmd = hostMcpCmd ?? [Self.hostExecutable, "--mcp-stdio"]
             var cfgPath: String? = nil
             if includeMcp {
-                let cfgURL = scratch.appendingPathComponent("mcp.json")
-                let data = try JSONSerialization.data(withJSONObject: Self.buildWaffleMcpConfig(hostCmd: cmd, endpoint: sockPath, token: token), options: [.prettyPrinted])
+                // Pi has no argument for it: it reads .pi/mcp.json in its working folder.
+                let folder = agentId == "pi" ? scratch.appendingPathComponent(".pi", isDirectory: true) : scratch
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                let cfgURL = folder.appendingPathComponent("mcp.json")
+                let data = try JSONSerialization.data(withJSONObject: Self.buildWaffleMcpConfig(hostCmd: cmd, endpoint: sockPath, token: token, agentId: agentId), options: [.prettyPrinted])
                 try HostFiles.atomicWrite(data, to: cfgURL)
                 cfgPath = cfgURL.path
             }
@@ -308,7 +316,8 @@ final class AgentTools {
                     if !keepStdin, state.stdinFD >= 0 { Darwin.close(state.stdinFD); state.stdinFD = -1 }
                 }
             }
-            return ["turnId": turnId, "started": true, "scratchDir": scratch.path, "mcpCommand": cmd.first ?? "", "mcpArgs": Array(cmd.dropFirst())]
+            return ["turnId": turnId, "started": true, "scratchDir": scratch.path, "mcpCommand": cmd.first ?? "", "mcpArgs": Array(cmd.dropFirst()),
+                    "mcpEnv": Self.liveEnv(sockPath, token)]
         } catch {
             cleanupTurn(state)
             throw error

@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 for (const file of ["model","parts","spatial","altium-rules","rules","connectivity","zip","keymap",
-  "uuid-v7","link-record","proposal","commit", "headless-keeper", "atrium-api","extension-host-worker","extensions","butter","butter-ai"]) require(require("../support/app-source-paths.cjs").appFile(file + ".js"));
+  "uuid-v7","link-record","proposal","commit", "headless-keeper", "atrium-api","extension-host-worker","extensions","butter","packages/ai-assistant/agent-brief","butter-ai"]) require(require("../support/app-source-paths.cjs").appFile(file + ".js"));
 require("../../app/extensions/manifests.js");
 const {realmWorker,realms} = require("../extensions/extension-realm.js");
 const X = WaffleExtensions, AI = WaffleAIProviders;
@@ -173,6 +173,14 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(toolCalls,1);
   assert.equal(network,0);
   assert.ok(!X.workers.some(worker => worker.pool.startsWith("ai:")));
+
+  // A provider is told what a local agent is told: the instructions, its part of the thread, and the whole question.
+  let heard;
+  const long = "Which parts? ".repeat(500).trim();
+  await AI.capture({...request,prompt:long,record:"Record of this thread"},context,{...transport,provider:(_,input) => {
+    heard = input; return {type:"answer",text:"Read."};
+  }});
+  assert.deepEqual([heard.question,heard.record,heard.instructions],[long,"Record of this thread",WaffleAgentBrief.INSTRUCTIONS]);
 
   const incoming = input => input.reads.length ? {type:"answer",text:"password: test-sentinel",citations:["bad-link"]} :
     {type:"tools",calls:[{tool:"query",args:{scope:"part",documentId:otherDocument}}]};

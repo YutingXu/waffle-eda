@@ -121,7 +121,7 @@ Declare the permissions your extension uses. The downloadable registry, the pack
 
 - Set `enabledByDefault: false` to install in a disabled state until the user chooses Enable. Updates keep an existing opt-in.
 - Ask for `propose:edits` when the user should review a change. Direct editing requires separate approval for the current project. [Edit access](#choose-edit-access)
-- A notebook widget uses `ui:widgets` and `ui:command`. Add `read:project` when the widget binds a field or calculation to design data. An AI provider uses `ai:provider` and requires project consent to answer questions. [Widget examples](extension-api.md#sheet-widgets) · [AI provider example](../extensions/examples/ai-provider/waffle-extension.json)
+- A notebook widget uses `ui:widgets` and `ui:command`. Add `read:project` when the widget binds a field or calculation to design data. An AI provider uses `ai:provider` and requires project consent to answer questions. Its `respond` gets the `question`, Waffle's standing `instructions` for the model, the `record` of what it was asked before in the thread, the `context`, the `tools` it may call and what those `reads` returned. It keeps no conversation of its own. [Widget examples](extension-api.md#sheet-widgets) · [AI provider example](../extensions/examples/ai-provider/waffle-extension.json)
 - Network hosts and external programs require explicit approval. Declare each network host and each external tool. A program approval is scoped to the extension version and argument template. [External tools](#external-programs-connectors)
 
 ## 4. Edit the design

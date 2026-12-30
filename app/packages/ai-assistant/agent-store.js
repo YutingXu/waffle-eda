@@ -10,6 +10,7 @@ globalThis.WaffleAgentStore = (() => {
   const MAX_THREADS_PER_SCOPE = 32;
   const MAX_TURNS_PER_THREAD = 60;
   const MAX_TEXT = 4096;
+  const MAX_QUESTION = 65536; // what is typed is kept whole, also over the limit of a question
   const MAX_ARTIFACTS_PER_TURN = 6;
   const MAX_THREAD_BYTES = 2 * 1024 * 1024;
 
@@ -61,7 +62,7 @@ globalThis.WaffleAgentStore = (() => {
     const status = turn.status === "working" ? "failed" : (turn.status || "answered");
     const code = turn.status === "working" ? "cancelled" : (turn.code || null);
     const out = {
-      prompt: cleanStr(turn.prompt, 2000),
+      prompt: cleanStr(turn.prompt, MAX_QUESTION),
       provider: cleanStr(turn.provider, 120),
       providerLabel: cleanStr(turn.providerLabel, 120),
       kind: turn.kind === "local" ? "local" : "butter",
@@ -157,7 +158,7 @@ globalThis.WaffleAgentStore = (() => {
       title: cleanStr(opts.title, 80) || "New thread",
       createdAt: now,
       updatedAt: now,
-      draftText: cleanStr(opts.draftText, 2000),
+      draftText: cleanStr(opts.draftText, MAX_QUESTION),
       trustMode: opts.trustMode === "read" || opts.trustMode === "write" ? opts.trustMode : "review",
       turns: []
     };
@@ -236,7 +237,7 @@ globalThis.WaffleAgentStore = (() => {
       title: deriveTitle(serializedTurns, cleanStr(thread.title, 80) || "New thread"),
       createdAt: Number.isFinite(thread.createdAt) ? thread.createdAt : Date.now(),
       updatedAt: Date.now(),
-      draftText: cleanStr(thread.draftText, 2000),
+      draftText: cleanStr(thread.draftText, MAX_QUESTION),
       trustMode: thread.trustMode === "read" || thread.trustMode === "write" ? thread.trustMode : "review",
       turns: serializedTurns
     });

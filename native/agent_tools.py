@@ -241,18 +241,16 @@ def _toml_str(s):
     return json.dumps(s, ensure_ascii=False)
 
 
-def _build_waffle_mcp_config(host_cmd, endpoint, token):
+def _live_env(endpoint, token):
+    return {"WAFFLE_LIVE_ENDPOINT": endpoint, "WAFFLE_LIVE_TOKEN": token}
+
+
+def _build_waffle_mcp_config(host_cmd, endpoint, token, agent_id=""):
     """Construct the host-owned single-server mcp.json (never accepts arbitrary servers from JS)."""
-    return {
-        "mcpServers": {
-            "waffle": {
-                "type": "stdio",
-                "command": host_cmd[0],
-                "args": list(host_cmd[1:]),
-                "env": {"WAFFLE_LIVE_ENDPOINT": endpoint, "WAFFLE_LIVE_TOKEN": token},
-            }
-        }
-    }
+    server = {"type": "stdio", "command": host_cmd[0], "args": list(host_cmd[1:]), "env": _live_env(endpoint, token)}
+    if agent_id == "pi":
+        server["exposure"] = "direct"  # Pi declares a server's tools to the model only then
+    return {"mcpServers": {"waffle": server}}
 
 
 def _expand_args(raw_args, host_cmd, cfg_path):
@@ -462,8 +460,11 @@ class Runner:
 
             cfg_path = None
             if req["include_mcp"]:
-                cfg_path = str(Path(scratch) / "mcp.json")
-                write_private_json(cfg_path, _build_waffle_mcp_config(self.host_mcp_cmd, mcp_server.path, token), indent=2, atomic=False)
+                # Pi has no argument for it: it reads .pi/mcp.json in its working folder.
+                folder = Path(scratch) / ".pi" if req["agent_id"] == "pi" else Path(scratch)
+                folder.mkdir(mode=0o700, exist_ok=True)
+                cfg_path = str(folder / "mcp.json")
+                write_private_json(cfg_path, _build_waffle_mcp_config(self.host_mcp_cmd, mcp_server.path, token, req["agent_id"]), indent=2, atomic=False)
             args = _expand_args(req["args"], self.host_mcp_cmd, cfg_path)
 
             env = safe_env(mcp_server.path, token) if req["include_env"] else safe_env()
@@ -489,6 +490,7 @@ class Runner:
             return {
                 "turnId": turn_id, "started": True, "scratchDir": scratch,
                 "mcpCommand": self.host_mcp_cmd[0], "mcpArgs": list(self.host_mcp_cmd[1:]),
+                "mcpEnv": _live_env(mcp_server.path, token),
             }
         except Exception:
             self._cleanup(turn_id, state)

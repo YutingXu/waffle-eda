@@ -97,6 +97,12 @@ globalThis.WaffleAgentAccessUI = (() => {
   // The rest of what a row can do, behind its ⋯, so that a row shows its name, its state and one action at most.
   const rowMenu = (name, entries) => G.WaffleNavCommon.actionMenu(K.iconButton("more", "More for " + name, {size: "sm"}), entries);
 
+  /** What Waffle cannot turn off in these agents, or nothing for the ones that have Waffle's tools only. */
+  function ownTools(adapters) {
+    const open = adapters.filter(a => !a.confined).map(a => a.label);
+    return open.length ? open.join(" and ") + (open.length > 1 ? " also keep their" : " also keeps its") + " own tools, settings and hooks, which Waffle cannot turn off." : "";
+  }
+
   // What is connected first, then what this computer has, then the rest by name.
   function renderLocalCliSection({state, adapters, host, refresh}) {
     const snippet = adapters ? adapters.mcpSnippet({platform: state?.localPlatform, mcpServerPath: G.WaffleHost?.mcpServerPath || ""}) : "";
@@ -128,7 +134,7 @@ globalThis.WaffleAgentAccessUI = (() => {
           actions: [K.button("Choose…", {variant: "quiet", size: "sm", run: () => pinLocalCli(host, refresh, a)})]})), {role: "list", label: "Other agents"}));
       foot.before(others);
     }
-    foot.before(K.el("p", "ui-section-note", "Waffle checks an agent's program before every run. It never changes the agent's settings or reads its sign-in."));
+    foot.before(K.el("p", "ui-section-note", "An agent works with Waffle's tools and sees no files or commands. " + ownTools(all) + " Waffle checks an agent's program before every run. It never changes the agent's settings or reads its sign-in."));
     return section;
   }
 
@@ -191,7 +197,7 @@ globalThis.WaffleAgentAccessUI = (() => {
     toolGroup.append(...toolChecks);
     out.push(K.section("This project", {
       note: "For providers, in this project on this computer. A request shares the open document, up to " +
-        maxSelection + " selected objects and what is allowed here. Nothing is sent until you choose Ask."
+        maxSelection + " selected objects, what that provider was asked before in the thread and what is allowed here. Nothing is sent until you choose Ask."
     },
     allow, K.section("Read tools", {quiet: true, level: 4}, toolGroup,
       ...(queryOff ? [K.el("p", "ui-section-note", "Design queries are turned off in this profile's settings.")] : [])),
@@ -200,5 +206,5 @@ globalThis.WaffleAgentAccessUI = (() => {
     return out;
   }
 
-  return Object.freeze({renderActivity, renderAccess, configure, pinLocalCli, copyText});
+  return Object.freeze({renderActivity, renderAccess, configure, pinLocalCli, ownTools, copyText});
 })();

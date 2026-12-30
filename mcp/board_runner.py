@@ -68,6 +68,7 @@ MODULES = ModuleTable({
     "headless": (HERE / "headless.js", ("kernel-host", "fixed-journal"), False),
     "diagnostic-failures": _app("shell/problems-diagnostics/diagnostics", "kernel-host"),
     "diagnostics": _app("shell/problems-diagnostics/performance-diagnostics", "kernel-host", "diagnostic-failures", "trace"),
+    "agent-brief": _app("packages/ai-assistant/agent-brief"),
     "motion": _app("shell/workbench/editor-motion"),
     "proposal": (APP / "kernel/transactions/proposal.js", ("revision-store", "layers"), False),
     "format-2-codec": _app("kernel/format2/format-2-codec", "source-file"),

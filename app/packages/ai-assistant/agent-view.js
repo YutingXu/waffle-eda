@@ -540,7 +540,6 @@ globalThis.WaffleAgentView = (() => {
     chipsBar.setAttribute("aria-label", "Attached context");
     const input = /** @type {HTMLTextAreaElement} */ (K.el("textarea", "ui-field intel-composer-input", null, d));
     input.rows = 2;
-    input.maxLength = 2000;
     for (const [name, value] of [["label", "Question"], ["autocomplete", "list"], ["controls", "agent-mention-list"], ["expanded", "false"]]) input.setAttribute("aria-" + name, value);
     const attachBtn = menu(K.iconButton("plus", "Add context", {size: "sm", doc: d}), attach, {above: true});
     const snipBtn = K.iconButton("snip", "Snip a region of the canvas", {size: "sm", pressed: false, doc: d, run: onSnip});

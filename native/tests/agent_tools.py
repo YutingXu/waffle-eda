@@ -105,11 +105,13 @@ if {check_loader_env!r}:
 for var in forbidden:
     assert var not in os.environ, f"leaked {{var}}"
 
-cfg_path = sys.argv[sys.argv.index("--mcp-config") + 1]
+pi = "--mcp-config" not in sys.argv  # Pi has no such argument: it reads .pi/mcp.json in its working folder
+cfg_path = ".pi/mcp.json" if pi else sys.argv[sys.argv.index("--mcp-config") + 1]
 assert stat.S_IMODE(os.stat(cfg_path).st_mode) == 0o600
 cfg = json.loads(open(cfg_path, encoding="utf-8").read())
 assert list(cfg["mcpServers"].keys()) == ["waffle"]
 srv = cfg["mcpServers"]["waffle"]
+assert srv.get("exposure") == ("direct" if pi else None)
 srv_env = srv["env"]
 endpoint, token = srv_env["WAFFLE_LIVE_ENDPOINT"], srv_env["WAFFLE_LIVE_TOKEN"]
 assert len(token) == 64
@@ -248,6 +250,8 @@ def test_python_live_mcp_relay_and_security(tmp: Path):
             "includeWaffleMcpConfig": True, "includeWaffleEnvInChild": False,
         })
     assert res["turnId"] == "turn-live-1" and res["started"] is True and os.path.isabs(res["scratchDir"])
+    # What an ACP agent is told of Waffle's server in session/new
+    assert sorted(res["mcpEnv"]) == ["WAFFLE_LIVE_ENDPOINT", "WAFFLE_LIVE_TOKEN"] and len(res["mcpEnv"]["WAFFLE_LIVE_TOKEN"]) == 64
 
     exit_ev = events.wait_exit(timeout=10.0)
     assert exit_ev["code"] == 0, f"CLI failed (code={exit_ev['code']}): {events.text('stderr')}"
@@ -256,6 +260,12 @@ def test_python_live_mcp_relay_and_security(tmp: Path):
     assert f"len={len(big_prompt)};init=True;comp=U3;nan=-32603;utf8=Ωµ·Δ" in stdout_text, stdout_text
     assert len([e for e in events.snapshot() if e.get("type") == "mcp_request"]) == 3
     assert not os.path.exists(res["scratchDir"]), "scratchDir must be deleted after exit"
+
+    store.choose("pi", "Pi", str(fake_cli))
+    events = EventCollector(on_event)
+    runner_ref[0] = runner = agent_tools.Runner(store, events, host_mcp_cmd=runner.host_mcp_cmd)
+    runner.start({"turnId": "turn-pi", "agentId": "pi", "args": [], "stdinText": "Hello", "includeWaffleMcpConfig": True})
+    assert events.wait_exit(timeout=10.0)["code"] == 0, events.text("stderr")
 
 
 def test_python_stdin_cancel_and_timeout(tmp: Path):
@@ -363,6 +373,8 @@ let started = try! tools.start([
 ], hostMcpCmd: [exe, "--mcp-stdio"])
 let scratchDir = started["scratchDir"] as? String ?? ""
 precondition(scratchDir.hasPrefix("/"))
+let mcpEnv = started["mcpEnv"] as? [String: String] ?? [:]
+precondition(mcpEnv.count == 2 && mcpEnv["WAFFLE_LIVE_ENDPOINT"] != nil && mcpEnv["WAFFLE_LIVE_TOKEN"]?.count == 64)
 
 precondition(sem.wait(timeout: .now() + 10) == .success, "Swift turn timed out")
 precondition((exitEvent?["code"] as? Int) == 0, "Swift CLI failed: \(stderrAll)")
@@ -370,6 +382,12 @@ precondition(mcpCount == 2, "Expected 2 MCP requests in Swift test, got \(mcpCou
 precondition(stdoutAll.contains("len=70016;init=True;comp=U3-swift;nan=0;utf8=Ωµ·Δ"), "Unexpected stdout: \(stdoutAll)")
 precondition(!stdoutAll.contains("\u{FFFD}"), "UTF-8 replacement character found across 4KiB chunk boundary!")
 precondition(!FileManager.default.fileExists(atPath: scratchDir), "Swift scratchDir must be deleted after exit")
+
+// Pi reads .pi/mcp.json in its working folder
+_ = try! tools.choose("pi", name: "Pi", path: cliPath)
+_ = try! tools.start(["turnId": "swift-pi", "agentId": "pi", "args": [], "stdinText": "Hello", "includeWaffleMcpConfig": true], hostMcpCmd: [exe, "--mcp-stdio"])
+precondition(sem.wait(timeout: .now() + 10) == .success, "Swift Pi turn timed out")
+precondition((exitEvent?["code"] as? Int) == 0, "Swift Pi run failed: \(stderrAll)")
 
 // 3. Binary drift refusal
 try! Data("#!/usr/bin/env python3\nprint('drift')\n".utf8).write(to: URL(fileURLWithPath: cliPath))
