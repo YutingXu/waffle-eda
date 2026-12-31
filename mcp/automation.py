@@ -582,7 +582,7 @@ class Automation:
              "back-drill settings and whether a back-drill is recommended (Max Via Stub Length rule, else max_stub, default 0.25 mm). "
              "counts covers the whole board; with nets, matching_counts covers those nets alone." + UNTRUSTED_NOTE,
              dict(document_id=DOC, max_stub={"type": "number", "minimum": 0, "maximum": 10}, only_flagged=BOOL, nets=NAMES, **page))
-        tool("pdn_analyze", "PDN Analyzer (Tools > PDN Analyzer): DC voltage drop and current density of power nets. A 2D sheet model: each copper layer is R = rho(T)/t from the stack-up, an adaptive quadtree grid of bilinear elements, tracks under three cells wide as exact 1D resistors, via barrels rho*dz/(pi*(d+t)*t); source pins held at the net voltage, loads draw their current, the return net solved the same way. Per load: supply and return voltage and the drop against max_drop_pct; peak current density per layer with its location; via currents against via_current or IPC-2221. Uses the setups saved with the board (doc.pdn) unless setups is given; net alone guesses a setup (source connector or regulator, other ICs 0.1 A). Read-only.",
+        tool("pdn_analyze", "PDN Analyzer (Tools > PDN analyser): DC voltage drop and current density of power nets. A 2D sheet model: each copper layer is R = rho(T)/t from the stack-up, an adaptive quadtree grid of bilinear elements, tracks under three cells wide as exact 1D resistors, via barrels rho*dz/(pi*(d+t)*t); source pins held at the net voltage, loads draw their current, the return net solved the same way. Per load: supply and return voltage and the drop against max_drop_pct; peak current density per layer with its location; via currents against via_current or IPC-2221. Uses the setups saved with the board (doc.pdn) unless setups is given; net alone guesses a setup (source connector or regulator, other ICs 0.1 A). Read-only.",
              dict(document_id=DOC, net=STRING, setups={"type": "array", "minItems": 1, "maxItems": 64, "items": {"type": "object", "additionalProperties": False, "required": ["net"], "properties": {
                       "net": STRING, "voltage": {"type": "number", "minimum": -1000, "maximum": 1000},
                       "source": {"type": "object", "additionalProperties": False, "required": ["ref"], "properties": {"ref": STRING, "pins": {"type": "array", "items": STRING, "maxItems": 512}}},
@@ -618,7 +618,7 @@ class Automation:
                   switching_nets=NAMES, victim_nets=NAMES, primary_nets=NAMES, secondary_nets=NAMES,
                   thresholds={"type": "object", "additionalProperties": {"type": "number", "minimum": 0}},
                   max_findings={"type": "integer", "minimum": 1, "maximum": 1000}))
-        tool("thermal_map", "Temperature Rise Map (Tools > Thermal > Temperature Rise Map): an ESTIMATE of the steady-state temperature rise per copper layer. A 2D finite-volume grid per layer with through-plane coupling: copper (k 385 W/m.K) by copper fraction per cell, dielectric k from the stack-up, vias and plated holes as copper barrels, convection h on both faces (air: natural 10, forced 25-80 W/m2.K, or h_top/h_bottom), board edges insulated/convective/held at ambient, optional heatsink regions; heat from part power (parameter Power Dissipation / Pd / Thermal Power / Power, the active variant counts; power overrides by designator; optional spice_losses from SPICE switching-loss integration without mutating design files) and the PDN Analyzer's I2R losses of the saved setups. Returns the peak rise and temperature, per-layer maxima, hotspots (local maxima, with the nearest part) and per-part board temperatures, plus the assumptions. Read-only.",
+        tool("thermal_map", "Temperature Rise Map (Tools > Thermal > Temperature Rise Map): an ESTIMATE of the steady-state temperature rise per copper layer. A 2D finite-volume grid per layer with through-plane coupling: copper (k 385 W/m.K) by copper fraction per cell, dielectric k from the stack-up, vias and plated holes as copper barrels, convection h on both faces (air: natural 10, forced 25-80 W/m2.K, or h_top/h_bottom), board edges insulated/convective/held at ambient, optional heatsink regions; heat from part power (parameter Power Dissipation / Pd / Thermal Power / Power, the active variant counts; power overrides by designator; optional spice_losses from SPICE switching-loss integration without mutating design files) and the PDN Analyzer's I2R losses of the saved setups. Returns the peak rise and temperature, per-layer maxima, hotspots (local maxima, with the nearest part) and per-part board temperatures, plus the assumptions. Without any heat source solved is false, summary is null and notes say what to give. Read-only.",
              dict(document_id=DOC, ambient={"type": "number", "minimum": -55, "maximum": 200}, air={"enum": ["natural", "forced-1", "forced-3", "forced-5"]},
                   h_top={"type": "number", "minimum": 0.1, "maximum": 100000}, h_bottom={"type": "number", "minimum": 0.1, "maximum": 100000},
                   edge={"enum": ["adiabatic", "convective", "fixed"]}, include_pdn=BOOL,
@@ -681,7 +681,7 @@ class Automation:
                   order={"type": "array", "items": STRING, "maxItems": 64}, topology={"enum": ["daisyChainSimple", "daisyChainMidDriven", "daisyChainBalanced", "flyBy", "tBranch", "starburst"]},
                   max_stub={"type": "number", "minimum": 0, "maximum": 1000}, branch_tolerance={"type": "number", "minimum": 0, "maximum": 1000}, **edit),
              [needs("net", "nets", ({"action": "set_order"}, "key"))], "edit")
-        tool("si_simulate", "Signal Integrity simulation (the Signal Integrity extension, headless): IBIS-based reflection, differential, eye, TDR, S-parameter, pre-layout, crosstalk, and termination analysis. "
+        tool("si_simulate", "Signal integrity simulation (the Signal integrity extension, headless): IBIS-based reflection, differential, eye, TDR, S-parameter, pre-layout, crosstalk, and termination analysis. "
              "The channel follows the routed copper (and two-pin series parts into the next net) or a synthetic pre-layout topology; each segment's Z0, delay and loss come from the 2D field solver "
              "for its cross-section; vias are lumped with stubs after back-drill; IBIS models and per-part assignments come from project.simulation "
              "(unassigned pins use a generic 3.3 V CMOS buffer). Returns per corner and receiver: overshoot, undershoot, ringback margin, settling, flight time "
@@ -763,13 +763,13 @@ class Automation:
              "solder mask, silk to mask), its layer stack with impedance profiles, and the preset record. Net, class and layer rules are kept. Re-applying changes nothing. "
              "plan lists the rules added or changed and the stack-up diff; proposal (default) writes a .waffle-ai file to review.",
              dict(document_id=DOC, preset=STRING, stackup=dict(BOOL, description="false: rules only, keep the layer stack."), mode=plan_mode, source_sha256=SHA), ["preset"], "edit")
-        tool("dfm_check", "DFM check of a board against a fab preset's limits (the board's preset by default): acid traps, copper and mask slivers, annular ring at "
+        tool("dfm_check", "DFM check of a board against a fab preset's limits (the board's preset by default; for a board whose fab profile has none, the preset nearest its layers, and notes says so): acid traps, copper and mask slivers, annular ring at "
              "drill tolerance, silkscreen over exposed copper, mask webs, traces near mask openings, drill to copper and to the board edge, pad hole to hole, hole sizes, "
              "unplated slots, starved thermals, copper near panel V-scores and mouse bites, and small silkscreen. Each issue has its object ID, location (mm) and a suggested fix.",
              dict(document_id=DOC, preset=STRING, checks={"type": "array", "uniqueItems": True, "minItems": 1, "maxItems": 20, "items": {"enum": ["acid", "sliver", "maskSliver", "maskWeb", "maskTrace",
                   "ring", "silkPad", "drillCopper", "drillEdge", "holeToHole", "minHole", "slot", "thermal", "panel", "text"]}},
                   limit={"type": "integer", "minimum": 1, "maximum": 5000}))
-        tool("list_insights", "Design Insights: advice about choices that are valid but not ideal, the hints the editor shows as quiet markers (never violations: "
+        tool("list_insights", "Design insights: advice about choices that are valid but not ideal, the hints the editor shows as quiet markers (never violations: "
              "DRC, ERC and Release do not count them). Board: narrow necks in pours, high-speed tracks over a split or void in their reference plane and layer "
              "changes without a stitching via or capacitor, acute angles, stubs on high-speed nets, track width and thermal reliefs against the net's current "
              "(IPC-2152), unfilled vias in pads, distant decoupling capacitors, differential-pair coupling and skew, crosstalk, silkscreen over pads, annular "
@@ -782,7 +782,7 @@ class Automation:
         # Unified checks (app/shell/problems-diagnostics/checks.js, docs/design/unified-rules-and-checks.md): one tool for every check; run_drc, run_erc,
         # dfm_check, list_insights and drc_waivers stay as they are (permanent aliases with pinned output).
         CHECK_IDS = {"type": "array", "uniqueItems": True, "maxItems": 100, "items": {"type": "string", "maxLength": 80}}
-        tool("check", "Check the design: ERC, DRC, DFM (checks against the fab's limits, origin fab), Design Insights (severity hint) and Product Assemblies in one list, "
+        tool("check", "Check the design: ERC, DRC, DFM (checks against the fab's limits, origin fab), design insights (severity hint) and product assemblies in one list, "
              "one shape per problem: key (stable, no position: use it with waive), check (layout.<rule type>, layout.fab.<dfm>, schematic.<erc>, *.hint.<insight>, assembly.<kind>), "
              "severity (fatal, error, warning, hint), domain, document, objects, paths (for assemblies), locations (mm), measure {actual, required, limit, unit} and text. "
              "Duplicated questions (annular ring, hole to hole, silk over copper, copper to edge, acid traps, floating inputs, single-pin nets) are one check: "
@@ -792,7 +792,7 @@ class Automation:
                   variant=VARIANT,
                   severity={"type": "array", "uniqueItems": True, "items": {"enum": ["fatal", "error", "warning", "hint"]}},
                   fab=dict(BOOL, description="Fab sign-off: only checks the fab's limits answer."), include_waived=BOOL,
-                  hints=dict(BOOL, description="false: leave Design Insights out."), merge=dict(BOOL, description="false: every engine's finding apart."),
+                  hints=dict(BOOL, description="false: leave Design insights out."), merge=dict(BOOL, description="false: every engine's finding apart."),
                   offset=OFFSET, limit={"type": "integer", "minimum": 1, "maximum": 500}))
         tool("waive", "Waive a problem by its check key (from check), or several with violation_keys, with a note (required for assembly.* findings). Each gets a waiver of its own. holds: while-not-worse (default for a measured problem: holds while "
              "the value is no worse), until-changed (default otherwise: while its objects are unchanged) or always. Board waivers are saved with the board, "
@@ -935,7 +935,7 @@ class Automation:
                   cuts={"type": "object", "maxProperties": 64, "additionalProperties": {"enum": ["vscore", "mousebite"]},
                         "description": "Separation of single gaps keyed \"x:n\" (between columns n and n+1, 0-based), \"y:n\" (rows) or \"rail:top|bottom|left|right\"; "
                                        "other gaps use separation. V-score gaps beside routed ones are 0 wide."},
-                  fab_profile={"type": "string", "maxLength": 80, "description": "Fab profile ID for the panel check (default: the board's, else jlcpcb-2l)."},
+                  fab_profile={"type": "string", "maxLength": 80, "description": "Fab profile ID for the panel check (default: the board's, else JLCPCB's for its layer count)."},
                   generate=BOOL, output_dir=OUTPUT, date=DATE,
                   mode=dict(plan_mode, description="plan (default) reports the panel without writing anything. " + mode["description"]),
                   source_sha256=SHA), (), "edit")
@@ -2418,7 +2418,7 @@ class Automation:
     def tool_dfm_check(self, a):
         return dict(self.js("dfm_check", a, modules=self.DFM_MODULES)[0], file_revision=self.server.digest)
 
-    # Design Insights (app/insights*.js): read-only advice; messages and names come from the design.
+    # Design insights (app/insights*.js): read-only advice; messages and names come from the design.
     def tool_list_notebook(self, a):
         import extensions as EXT
         from board_runner import MODULES

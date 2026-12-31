@@ -11,7 +11,7 @@ globalThis.WaffleKiCadRecords = (() => {
   const dict = obj => Object.freeze(Object.assign(Object.create(null), obj));
 
   // ---------------------------------------------------------------- numbers & S-expr formatting
-  const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
+  const r4 = v => !Number.isFinite(v) ? 0 : Math.abs(v) >= 1e12 ? Math.round(v) + 0 : Math.round(v * 1e4) / 1e4 + 0;
   function n(x) {
     if (!Number.isFinite(x) || Math.abs(x) > KICAD_MAX)
       throw Error("A coordinate or dimension exceeds KiCad's ±2147.483647 mm range.");
@@ -92,6 +92,24 @@ globalThis.WaffleKiCadRecords = (() => {
   const unescapeString = s => String(s ?? "").replace(/\{(dblquote|quote|lt|gt|backslash|slash|bar|comma|colon|space|dollar|tab|return|brace)\}/g, (m, k) => ESCAPES[k]);
   const stripOverbar = s => String(s ?? "").replace(/~\{([^}]*)\}/g, "$1");
   const plain = s => stripOverbar(unescapeString(s));
+  // Glob (* and ?) match without regular expressions: O(n·m), no backtracking blow-up.
+  // `cost` (optional {steps, max}) caps the total work of many matches.
+  function wildcard(pattern, text, cost) {
+    const p = String(pattern), t = String(text);
+    let pi = 0, ti = 0, star = -1, mark = 0;
+    while (ti < t.length) {
+      if (cost && ++cost.steps > cost.max) throw Object.assign(Error("Net class patterns are too costly to match (over " + cost.max.toLocaleString("en") + " steps)."), {fatal: true});
+      if (pi < p.length && (p[pi] === "?" || p[pi] === t[ti])) { pi++; ti++; }
+      else if (pi < p.length && p[pi] === "*") { star = pi++; mark = ti; }
+      else if (star >= 0) { pi = star + 1; ti = ++mark; }
+      else return false;
+    }
+    while (pi < p.length && p[pi] === "*") {
+      if (cost && ++cost.steps > cost.max) throw Object.assign(Error("Net class patterns are too costly to match (over " + cost.max.toLocaleString("en") + " steps)."), {fatal: true});
+      pi++;
+    }
+    return pi === p.length;
+  }
 
   // ---------------------------------------------------------------- deterministic UUIDv5 (owned by WaffleUUID.v5)
   const uid = name => globalThis.WaffleUUID.v5(name);
@@ -306,26 +324,58 @@ globalThis.WaffleKiCadRecords = (() => {
   // from its name: the same in a file read back.
   const sheetSymbolUuid = (doc, item, repeated) => sourceUuid(item, repeated) || uid(doc.id + "\u001f" + item.id);
   const sheetUuid = doc => uid(doc.name ? "sheet\u001f" + doc.name : doc.id + "/sheet");
-  // The key a writer derives an object's inner records' UUIDs from: "kicad/" and its UUID when it keeps
-  // one (the same in every file read back), else its Waffle ID, which the writer qualifies with its document's.
-  const keyOf = (item, repeated) => sourceUuid(item, repeated) ? "kicad/" + item.kicadSourceId : item.id;
+  // The key a writer derives an object's inner records' UUIDs from: "kicad/" and its resolved own UUID
+  // (from kicadSourceId when present and unique, or generated from doc.id + item.id + suffix when doc is
+  // provided), so child UUIDs stay identical across export -> re-import -> re-export.
+  const keyOf = (item, repeated, doc, suffix = "") => {
+    const id = sourceUuid(item, repeated) || (doc && uid(doc.id + "\u001f" + item.id + suffix));
+    return id ? "kicad/" + id : item.id;
+  };
   const sourceKey = key => String(key).startsWith("kicad/");
   // The UUID an object's own record keeps: its key when that is "kicad/" and a UUID, else null.
   const keyUuid = key => /^kicad\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(key) ? key.slice(6) : null;
   // The middle point to write for an arc from a to b through m, given as written (round: a point to the
   // numbers written for it). A reader fits the arc through the three written points (WaffleGeometry
-  // arcFrom3, as import-kicad.js trackArc), and its middle, written again, can differ in the last digit.
-  // The point written is one the next round trip finds again: the fitted middle that returns to itself,
-  // or the least of the middles a round trip cycles through.
-  function settledMid(a, m, b, round) {
+  // arcFrom3 + fileArc, as import-kicad.js trackArc), and its middle, written again, can differ in the
+  // last digit. Evaluates the 3x3 1-nm grid around round(m) to pick the fixed point minimizing geometric
+  // drift against target (or m), falling back to the least point of the round-trip cycle.
+  function settledMid(a, m, b, round, target = null) {
     const from3 = globalThis.WaffleGeometry?.arcFrom3, W = globalThis.Waffle, start = round(a), end = round(b);
-    const key = p => p[0] + " " + p[1], seen = [];
-    let mid = round(m);
-    while (from3 && W?.arcPoint && seen.length < 8) {
+    const key = p => p[0] + " " + p[1], base = round(m);
+    if (!from3 || !W?.arcPoint || !W?.arcSweep) return base;
+    const fit = p => { const g = from3(start, p, end); return g ? (W.fileArc ? W.fileArc(g) : g) : null; };
+    const nextOf = g => round(W.arcPoint(g, g.start + W.arcSweep(g) / 2));
+    const targetSweep = target ? W.arcSweep(target) : null;
+    const errOf = (p, g) => {
+      if (!target) return Math.hypot(p[0] - m[0], p[1] - m[1]);
+      const sw = W.arcSweep(g);
+      return Math.hypot(g.c[0] - target.c[0], g.c[1] - target.c[1]) + Math.abs(g.r - target.r) +
+        Math.abs(sw - targetSweep) * Math.min(target.r, 100) * Math.PI / 180 + Math.hypot(p[0] - m[0], p[1] - m[1]) * 0.01;
+    };
+    // Fast path: base is already an exact fixed point matching target.
+    const g0 = fit(base);
+    if (g0 && key(nextOf(g0)) === key(base) && (!target || errOf(base, g0) < 1e-12)) return base;
+    // Search the 3x3 1-nm neighborhood around base for a true fixed point with minimal error.
+    let best = null, bestErr = Infinity;
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        const cand = round([base[0] + dx * 1e-6, base[1] + dy * 1e-6]);
+        const g = fit(cand);
+        if (!g || key(nextOf(g)) !== key(cand)) continue;
+        const e = errOf(cand, g);
+        if (e < bestErr - 1e-15 || Math.abs(e - bestErr) <= 1e-15 && best && (cand[0] < best[0] || cand[0] === best[0] && cand[1] < best[1])) {
+          best = cand; bestErr = e;
+        }
+      }
+    }
+    if (best) return best;
+    const seen = [];
+    let mid = base;
+    while (seen.length < 8) {
       seen.push(key(mid));
-      const g = from3(start, mid, end);
+      const g = fit(mid);
       if (!g) break;
-      const next = round(W.arcPoint(g, g.start + W.arcSweep(g) / 2)), at = seen.indexOf(key(next));
+      const next = nextOf(g), at = seen.indexOf(key(next));
       if (at >= 0) return seen.slice(at).map(k => k.split(" ").map(Number)).sort((p, q) => p[0] - q[0] || p[1] - q[1])[0];
       mid = next;
     }
@@ -348,8 +398,9 @@ globalThis.WaffleKiCadRecords = (() => {
     for (const node of nodes) {
       const name = typeof node[1] === "string" ? node[1].trim() : "";
       if (!name) { rows.push({node, model: null, reason: "There is no filename for the model."}); continue; }
-      const xyz = (head, f = 1) => { const k = one(one(node, head), "xyz"); return k ? [1, 2, 3].map(i => r4(num(k[i]) * f)) : null; };
-      const scale = xyz("scale"), model = {...modelPath(name), offset: xyz("offset") || xyz("at", 25.4) || [0, 0, 0], rotation: xyz("rotate", -1)?.map(v => v || 0) || [0, 0, 0], source: "kicad"};
+      const bounded = (v, fallback) => Number.isFinite(v) && Math.abs(v) < 1e6 ? r4(v) : fallback;
+      const xyz = (head, f = 1, fallback = 0) => { const k = one(one(node, head), "xyz"); return k ? [1, 2, 3].map(i => bounded(num(k[i], NaN) * f, fallback)) : null; };
+      const scale = xyz("scale", 1, 1), model = {...modelPath(name), offset: xyz("offset", 1, 0) || xyz("at", 25.4, 0) || [0, 0, 0], rotation: xyz("rotate", -1, 0)?.map(v => v || 0) || [0, 0, 0], source: "kicad"};
       if (scale?.some(v => Math.abs(v - 1) > 1e-6)) model.scale = scale;
       if (flag(node, "hide")) model.hidden = true;
       models.push(model);
@@ -373,7 +424,7 @@ globalThis.WaffleKiCadRecords = (() => {
   // or from its model folders for a .3dshapes one. One on somebody's disk keeps only the name.
   const LOCAL = /^[\\/]|^~|:/;
   function modelPath(name) {
-    const path = name.replace(/\\/g, "/").replace(/^\$\((\w+)\)/, "${$1}").replace(/\.wrl$/i, ".step"), file = path.split("/").at(-1);
+    const path = name.replace(/\\/g, "/").replace(/^:([A-Za-z_]\w*):\/?/, "${$1}/").replace(/^\$\((\w+)\)/, "${$1}").replace(/\.wrl$/i, ".step"), file = path.split("/").at(-1);
     if (/^\$\{KICAD[0-9]*_3DMODEL_DIR\}\//i.test(path)) return {file: path};
     if (/^\$\{\w+\}\//.test(path)) return {file, link: path};
     if (LOCAL.test(path)) return {file};
@@ -381,9 +432,9 @@ globalThis.WaffleKiCadRecords = (() => {
   }
 
   return Object.freeze({
-    KICAD_MAX, readModels,
+    KICAD_MAX, readModels, modelPath,
     r4, n, q, point, point4, pts, at, stroke, fill, effects, property, uuid, tstamp, locked,
-    lockedOf, strokeWidth, fillOn, textSize, textBaseline, hidden, unescapeString, plain,
+    lockedOf, strokeWidth, fillOn, textSize, textBaseline, hidden, unescapeString, plain, wildcard,
     n360, normAngle, symPointFromKiCad, symPointToKiCad,
     uid,
     TECH_LAYERS, PAD_FILMS_FROM_KICAD,

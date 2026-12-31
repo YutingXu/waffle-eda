@@ -99,7 +99,7 @@ function plotted(v) {
       fails.push({relation: 1, consumer: "films", says: "plot " + (owners.length ? "a " + names(owners.map(t => t.what)) : "copper that no object makes"), at: m.at, detail: `${layer}: ${m.size.toFixed(2)} mm2 plotted that no object makes`});
     }
   }
-  for (const id of v.stale) { const i = v.wanted.find(i => i.id === id); if (!out.warnings.some(w => /were filled/.test(w) && w.includes(`${i.net || "No Net"} on ${i.layer}`))) fails.push({relation: 1, consumer: "films", says: "show a pour that needed a fill without a warning that names it", detail: `${id}; warnings: ${out.warnings.join(" | ") || "none"}`}); }
+  for (const id of v.stale) { const i = v.wanted.find(i => i.id === id); if (!out.warnings.some(w => /were filled/.test(w) && w.includes(`${i.net || "No net"} on ${i.layer}`))) fails.push({relation: 1, consumer: "films", says: "show a pour that needed a fill without a warning that names it", detail: `${id}; warnings: ${out.warnings.join(" | ") || "none"}`}); }
   for (const t of v.items) if (t.what === "copper text" && !Object.keys(t.layers).length) fails.push({relation: 1, consumer: "films", says: "lack a copper text", at: t.at, detail: t.id});
   // Artwork that is not copper is on some film.
   for (const i of v.wanted) if (i.kind === "graphic" && !film.copper.includes(i.layer) && i.layer !== "Keepout") {

@@ -128,6 +128,7 @@ function makeUIKit() {
     section: (title, _o, ...kids) => { const n = makeElement("section", "ui-section", title); n.append(...kids); return n; },
     button: (label, o = {}) => { const b = makeElement("button", "ui-button", label); b.onclick = o.run; return b; },
     badge: text => makeElement("span", "ui-badge", text),
+    dot: () => makeElement("span", "ui-dot"),
     empty: ({text = ""} = {}) => makeElement("div", "ui-empty", text),
     notice: ({items = [], text = ""} = {}) => {
       const n = makeElement("div", "ui-notice", text || items.join("\n"));
@@ -152,6 +153,7 @@ function makeUIKit() {
     propRow: (caption, control) => { const r = makeElement("div", "ui-prop-row", caption); r.append(control); return r; },
     toolbarField: (_label, control) => control,
     segmented: () => makeElement("div", "ui-segmented"),
+    dot: () => makeElement("span", "ui-dot"),
     statusLine: text => makeElement("span", "ui-status", text),
     jobProgress() {}
   };

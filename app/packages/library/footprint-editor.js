@@ -86,9 +86,8 @@ globalThis.WaffleFootprintEditor = (() => {
         to.push(snapshot());
         restore(from.pop());
       },
-      refreshSaveButton(button) { button.textContent = sync() ? "Save •" : "Save"; },
       markSaved() { saved = snapshot(); },
-      tryClose, settle
+      tryClose, settle, sync
     };
   }
   const LIFE_STATES = ["draft", "review", "released", "deprecated", "obsolete"];
@@ -148,8 +147,8 @@ globalThis.WaffleFootprintEditor = (() => {
   }
   // The editor's frame. As a dialog it is the builder's workspace dialog, titled "<editor> · <object>", its footer the key
   // hints, then Save and place · Cancel · Save. As a document tab (asTab) the tab names it, so it has no head, and its
-  // footer has no Cancel: the tab's × closes it (createHistory asks first when it is dirty). Save reads "Save •" while
-  // there are unsaved changes (the editor's refresh). Enter in a field commits the field, never Save. mount(body) puts
+  // footer has no Cancel: the tab's × closes it (createHistory asks first when it is dirty). The dot on the tab
+  // marks unsaved changes. Enter in a field commits the field, never Save. mount(body) puts
   // the editor in the frame, show() opens the tab; setTitle names the object.
   function editorFrame(ui, el, {asTab, tabId, icon, editor, className, rotateLabel, onSave, onSavePlace, onCancel}) {
     const keys = el("span", null, "fe-keys");
@@ -176,7 +175,7 @@ globalThis.WaffleFootprintEditor = (() => {
       ui.shortcut(save.button, "Save", keyOf("save"));
       ui.editorKeys(keys, [["Save", keyOf("save")], ["Undo", keyOf("undo")], [rotateLabel, keyOf("rotate-ccw")], ["Fit", keyOf(["fit", "fit-document"])], ["Cancel tool", "Escape"]]);
     };
-    return {dlg, mount, nameKeys, saveButton: save.button, placeButton: place.button, setTitle: name => { title.textContent = editor + " · " + name; },
+    return {dlg, mount, nameKeys, placeButton: place.button, setTitle: name => { title.textContent = editor + " · " + name; },
       show: () => { if (asTab) ui.showSurface(dlg); }}; // the dialog is open already
   }
   // Puts back a drag that a lost pointer, Escape, Delete or Undo ends, with what was selected. False with none in the hand.
@@ -805,7 +804,7 @@ globalThis.WaffleFootprintEditor = (() => {
     return {kind: "arc", c: [r6(c[0]), r6(c[1])], r: r6(r), start: r6(start), end: r6(end), ccw};
   }
   function arcFromCenter(center, radius, startDeg, sweepDeg) {
-    if (!Array.isArray(center) || center.length < 2 || !Number.isFinite(center[0]) || !Number.isFinite(center[1])) throw Error("Arc center must be a valid point.");
+    if (!Array.isArray(center) || center.length < 2 || !Number.isFinite(center[0]) || !Number.isFinite(center[1])) throw Error("The arc centre must be a valid point.");
     if (!(radius > 0)) throw Error("Arc radius must be positive.");
     const ccw = sweepDeg >= 0;
     const start = r6(mod(startDeg, 360));
@@ -1421,7 +1420,7 @@ globalThis.WaffleFootprintEditor = (() => {
     const fp = () => draft.footprint;
     const frame = editorFrame(ui, el, {asTab: !!ctx.asTab, tabId, icon: "chip", editor: "Footprint editor", className: "fe-dialog", rotateLabel: "Rotate",
       onSave: () => save(false), onSavePlace: () => save(true), onCancel: () => tryClose()});
-    const {dlg, saveButton, placeButton} = frame;
+    const {dlg, placeButton} = frame;
     const shortcutText = text => WaffleNavCommon.shortcutParts(text, {enter: "Enter", escape: "Escape", shift: "Shift"});
     const endRenumber = " Press {enter} or {escape} to finish.";
 
@@ -2225,7 +2224,7 @@ globalThis.WaffleFootprintEditor = (() => {
         }
         // Full per-layer padstack editor (simple, tmb, full).
         const curMode = same("stackMode") || (pads.every(p => !p.stackMode) ? "simple" : "");
-        const stackValues = [["simple", "Simple (same on all layers)"], ["tmb", "Top / Middle / Bottom"], ["full", "Full per-layer stack"]];
+        const stackValues = [["simple", "Simple (same on all layers)"], ["tmb", "Top / middle / bottom"], ["full", "Full per-layer stack"]];
         field(parent, "Pad stack", curMode, v => v && apply(p => normalizePadStack(p, v, ctx.innerLayers?.())), {
           values: curMode === "" ? [["", "—"], ...stackValues] : stackValues,
           title: "Per-layer pad stack: shape, size, corner radius and offset per copper layer."
@@ -2429,13 +2428,14 @@ globalThis.WaffleFootprintEditor = (() => {
       field(bSec, "Default height", fp().height ?? "", v => change(() => { if (v == null) delete fp().height; else fp().height = v; }), {number: true, optional: true, min: 0, unit: "mm", title: "Used when no explicit 3D body is defined."});
       const stepInput = el("input"); stepInput.type = "file"; stepInput.accept = ".step,.stp,.STEP,.STP"; stepInput.hidden = true;
       let stepReplaceIndex = -1;
-      const stepNote = el("p", null, "fe-note"); // reading a STEP model, or why it failed
+      const stepNote = el("p", null, "fe-note"), say = text => { stepNote.textContent = text; stepNote.hidden = !text; }; // reading a STEP model, or why it failed
+      say("");
       stepInput.onchange = async () => {
         const f = stepInput.files?.[0]; if (!f) return;
-        if (f.size > 32 * 1048576) { stepNote.textContent = "That STEP model is larger than 32 MB."; return; }
+        if (f.size > 32 * 1048576) { say("That STEP model is larger than 32 MB."); return; }
         const request = ++stepRequest;
         try {
-          stepNote.textContent = "Reading " + f.name + "…";
+          say("Reading " + f.name + "…");
           const lazy = globalThis.WaffleLazy, client = await lazy.need("WaffleTranslatorClient");
           const r = await client.import([await client.open(f)], {translator: "step"});
           const reader = await lazy.need("WaffleSTEPImport");
@@ -2454,9 +2454,9 @@ globalThis.WaffleFootprintEditor = (() => {
               selectedBody = addBody3d(fp(), nb, model);
             }
           });
-        } catch (e) { if (request === stepRequest) stepNote.textContent = e.message; }
+        } catch (e) { if (request === stepRequest) say(e.message); }
       };
-      bSec.append(stepInput, stepNote);
+      bSec.firstElementChild.append(stepInput); bSec.append(stepNote);
       if (!bodies.length) bSec.append(K.empty({title: "No 3D bodies yet", text: "Add an extruded body or embed one or more STEP models."}));
 
       if (bodies.length) {
@@ -2525,7 +2525,7 @@ globalThis.WaffleFootprintEditor = (() => {
           field(bSec, "Opacity", Math.round((b.opacity ?? 1) * 100), v => upd({opacity: clamp(v / 100, .1, 1)}), {number: true, min: 10, unit: "%"});
           const rowActs = rowBox(bSec, "fe-inline-actions");
           if (b.type === "step") rowActs.append(ui.button("Replace STEP…", () => { stepReplaceIndex = selectedBody; stepInput.value = ""; stepInput.click(); }, "lib-mini", "quiet"));
-          rowActs.append(ui.button("Remove body", () => change(() => { removeBody3d(fp(), selectedBody); selectedBody = Math.max(0, selectedBody - 1); }), "lib-mini", "danger"));
+          rowActs.append(ui.button("Remove body", () => change(() => { removeBody3d(fp(), selectedBody); selectedBody = Math.max(0, selectedBody - 1); }), "lib-mini", "quiet"));
         }
       }
       quickAddSection();
@@ -2538,7 +2538,7 @@ globalThis.WaffleFootprintEditor = (() => {
       quick("Courtyard from pads and body (+0.25 mm)", function courtyard() { return addCourtyard(.25); });
       quick("Silk outline around pads", function silk() { return addSilk(); });
       quick("Designator text on silk", function designator() { return addDesignator(); });
-      if (fp().wizard && ctx.reopenWizard) list.append(K.button("Re-open in IPC wizard…", {size: "sm", run: async () => {
+      if (fp().wizard && ctx.reopenWizard) list.append(K.button("IPC footprint wizard…", {size: "sm", run: async () => {
         if (!await hist.settle() || ctx.currentDraft?.() === false) return;
         // Discard uses the original definition. A clean or saved draft may
         // still need changes from the symbol editor before the wizard opens.
@@ -2554,23 +2554,7 @@ globalThis.WaffleFootprintEditor = (() => {
       if (!added.length) { hint.textContent = "Add pads first."; return; }
       selection = {pads: new Set(), shapes: new Set(added.map(x => fp().shapes.indexOf(x)).filter(i => i >= 0))};
       refresh();
-      reveal(added);
-    }
-    function reveal(shapes) {
-      const corners = list => list.flatMap(x => { const r = shapeBox(x); return r ? [[r[0], r[1]], [r[2], r[3]]] : []; });
-      const r = canvas.getBoundingClientRect(), seen = b => {
-        const a = stage.toScreen([b[0], b[1]]), z = stage.toScreen([b[2], b[3]]);
-        return Math.min(a[0], z[0]) >= 0 && Math.min(a[1], z[1]) >= 0 && Math.max(a[0], z[0]) <= r.width && Math.max(a[1], z[1]) <= r.height;
-      };
-      const mine = A.bounds(corners(shapes));
-      if (!mine || !r.width || seen(mine)) return;
-      const pads = fp().pads.map(padRectOf).flatMap(b => [[b[0], b[1]], [b[2], b[3]]]);
-      const all = A.bounds([...pads, ...corners(fp().shapes)]);
-      const a = stage.toScreen([all[0], all[1]]), z = stage.toScreen([all[2], all[3]]);
-      const f = Math.min(1, .85 * r.width / Math.max(1, Math.abs(z[0] - a[0])), .85 * r.height / Math.max(1, Math.abs(z[1] - a[1])));
-      stage.zoom(f, [(a[0] + z[0]) / 2, (a[1] + z[1]) / 2]);
-      const p = stage.toScreen([(all[0] + all[2]) / 2, (all[1] + all[3]) / 2]);
-      stage.pan(Math.round(r.width / 2 - p[0]), Math.round(r.height / 2 - p[1]));
+      stage.reveal(A.bounds(added.flatMap(x => { const r = shapeBox(x); return r ? [[r[0], r[1]], [r[2], r[3]]] : []; })));
     }
     function addDesignator() {
       const b = extents(), court = fp().shapes.filter(s => layerKey(s) === "courtyard").map(shapeBox).filter(Boolean);
@@ -2628,7 +2612,7 @@ globalThis.WaffleFootprintEditor = (() => {
       if (fp().pads.length < 300) issues = WaffleLibrary.checkFootprint(fp());
       else checkTimer = setTimeout(runChecks, 120);
       heading();
-      hist.refreshSaveButton(saveButton);
+      hist.sync();
       syncPlaceButton(placeButton, isObsolete(draft));
       invalidate3D();
       rebuildLayerToggles();
@@ -2661,8 +2645,8 @@ globalThis.WaffleFootprintEditor = (() => {
         if (id === "pad") setTool("select");
       },
       commands: () => [
-        ...undoCommands("footprint", "Footprint Editor", undo, redo, doUndo),
-        {key: "cmd:footprint:toggle-3d", kind: "command", label: "Toggle 3D Preview", detail: "Footprint Editor", run: () => setViewMode(viewMode === "2d" ? "split" : "2d")}
+        ...undoCommands("footprint", "Footprint editor", undo, redo, doUndo),
+        {key: "cmd:footprint:toggle-3d", kind: "command", label: "Toggle 3D preview", detail: "Footprint editor", run: () => setViewMode(viewMode === "2d" ? "split" : "2d")}
       ]
     });
     // ResizeObserver for live 3D canvas repaint.

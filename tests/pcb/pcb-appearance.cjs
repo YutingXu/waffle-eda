@@ -118,8 +118,8 @@ assert.equal(PCB.system.board,"#000000");assert.equal(PCB.system.selection,"#fff
 const inks=[...Object.keys(altium),"Keepout","Mechanical","Mechanical 2","Drill guide","Drill drawing",...Array.from({length:6},(_,i)=>"Inner "+(i+1))].map(PCB.color);
 for(const key of ["selection","dim","hole","padHole","board","workspace","connection","boardGrid","boardGridCoarse"])assert.ok(!inks.includes(PCB.system[key]),key);
 assert.equal(new Set(Object.values(PCB.system)).size,Object.keys(PCB.system).length,"system colors are distinct");
-assert.equal(WaffleLayers.name("Inner 2"),"Mid-Layer 2");assert.equal(PCB.group("Inner 2"),"Signal Layers");
-assert.equal(PCB.group("Mechanical 13"),"Mechanical Layers");assert.equal(PCB.group("Top mask"),"Other Layers");
+assert.equal(WaffleLayers.name("Inner 2"),"Mid-Layer 2");assert.equal(PCB.group("Inner 2"),"Signal layers");
+assert.equal(PCB.group("Mechanical 13"),"Mechanical layers");assert.equal(PCB.group("Top mask"),"Other layers");
 // Ratsnest is Altium's thin solid connection line.
 const unrouted=Waffle.sheet("pcb","Unrouted");
 unrouted.items=[{id:"p1",kind:"pad",net:"N",x:0,y:0,w:1,h:1,layer:"Top"},{id:"p2",kind:"pad",net:"N",x:6,y:0,w:1,h:1,layer:"Top"}];

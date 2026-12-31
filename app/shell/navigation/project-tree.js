@@ -197,7 +197,7 @@ globalThis.WaffleProjectTree = (() => {
       const depth = String(r.depth + 2);
       if (row.style.getPropertyValue("--project-row-depth") !== depth) row.style.setProperty("--project-row-depth", depth);
       if (label.textContent !== r.label) label.textContent = r.label;
-      const icon = "#i-" + (r.doc.kind === "pcb" ? "board" : r.doc.kind === "drawing" ? "drawing" : "schematic");
+      const icon = globalThis.WaffleNavCommon.documentIcon(r.doc.kind);
       if (use.getAttribute("href") !== icon) use.setAttribute("href", icon);
       if (r.children && !entry.toggle) {
         const toggle = document.createElement("i"); toggle.dataset.treeToggle = ""; toggle.setAttribute("aria-hidden", "true");

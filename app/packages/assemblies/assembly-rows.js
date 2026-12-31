@@ -44,7 +44,7 @@ globalThis.WaffleAssemblyRows = (() => {
     part: {...own, quantity: 1, part: bought, on: 1, pose: poseShape, thickness: 1, body: bodyShape, ...chosen({quantity: 1, part: bought, on: 1, pose: poseShape, thickness: 1, body: bodyShape})},
     clearance: {...own, gap: 1, severity: 1},
     interface: {format: 1, name: 1, info: 1, pcb: 1, project: 1, for: 1, contacts: [{id: 1, name: 1, role: 1, required: 1, ownerId: 1, terminal: 1, land: 1}],
-      connectors: [{part: 1, kind: 1, states: 1, seen: {footprint: 1, mpn: 1, pads: 1}, source: 1}]},
+      connectors: [{part: 1, kind: 1, states: 1, seen: {footprint: 1, mpn: 1, pads: 1}, source: 1}], picks: {"*": 1}},
     published: {format: 1, name: 1, info: 1, on: 1, contacts: [{id: 1, name: 1, of: 1}]}
   };
   function foreign(value, shape) {
@@ -134,6 +134,7 @@ globalThis.WaffleAssemblyRows = (() => {
       if (!text(r.pcb) || r.project !== undefined && !text(r.project)) return "does not name its board";
       if (r.for !== undefined && !(r.project !== undefined && text(r.for))) return "does not name its interface";
       if (!contacts(r, c => optional(c.role) && text(c.ownerId) && (c.terminal === undefined || typeof c.terminal === "string" && c.terminal.length <= LIMIT.name))) return "has a damaged list of contacts";
+      if (r.picks !== undefined && !(plain(r.picks) && Object.values(r.picks).every(v => text(v)))) return "has a damaged choice of parts";
       if (r.connectors !== undefined) {
         if (!Array.isArray(r.connectors)) return "has a damaged list of connectors";
         for (const c of r.connectors) {

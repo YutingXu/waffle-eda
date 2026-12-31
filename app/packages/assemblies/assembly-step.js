@@ -110,7 +110,7 @@ globalThis.WaffleAssemblyStep = (() => {
     W.closeAssembly(top);
     const file = String(opts.fileName || safeName(prodName) + ".step");
     const frame = "Millimetres, right-handed, Y up, Z up. Z = 0 is the product origin plane.";
-    const res = W.finish(file, "Waffle product assembly", frame, {deterministic: true, ...opts, app: "Waffle Assembly STEP export 1.0"});
+    const res = W.finish(file, "Waffle product assembly", frame, {deterministic: true, ...opts, app: "Waffle assembly STEP export 1.0"});
     const limit = STEP.limits?.bytes;
     if (limit && res.text.length > limit) {
       const mb = n => (n / 1048576).toFixed(1);

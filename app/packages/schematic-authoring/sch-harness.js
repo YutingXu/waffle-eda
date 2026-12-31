@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Altium-style schematic signal harnesses: harnessconnector & signalharness + cross-sheet hierarchy linking.
 globalThis.WaffleSchHarness = (() => {
   const A = () => globalThis.Waffle;
@@ -121,7 +122,24 @@ globalThis.WaffleSchHarness = (() => {
   function touching(harnesses, connectors) {
     if (!harnesses.length && !connectors.length) return () => false;
     const a = A(), keys = new Set([...harnesses.flatMap(h => h.points), ...connectors.map(pinPoint)].map(a.pointKey));
-    return p => keys.has(a.pointKey(p)) || harnesses.some(h => h.points.some((q, n) => n > 0 && a.nearSegment(p, h.points[n - 1], q) < 1e-4));
+    const slack = (x, y) => Math.max(1e-9, (Math.abs(x) + Math.abs(y)) * 1e-12);
+    const segs = [];
+    for (const h of harnesses) {
+      for (let n = 1; n < h.points.length; n++) {
+        const p0 = h.points[n - 1], p1 = h.points[n];
+        const m = 1e-4 + slack(Math.max(Math.abs(p0[0]), Math.abs(p1[0])), Math.max(Math.abs(p0[1]), Math.abs(p1[1])));
+        segs.push({a: p0, b: p1, box: [Math.min(p0[0], p1[0]) - m, Math.min(p0[1], p1[1]) - m, Math.max(p0[0], p1[0]) + m, Math.max(p0[1], p1[1]) + m]});
+      }
+    }
+    const segIndex = segs.length > 8 && globalThis.WaffleSpatial?.create ? WaffleSpatial.create(segs, s => s.box, 25.4) : null;
+    return p => {
+      if (keys.has(a.pointKey(p))) return true;
+      if (!segs.length) return false;
+      const s = slack(p[0], p[1]);
+      const cands = segIndex ? segIndex.query([p[0] - s, p[1] - s, p[0] + s, p[1] + s]) : segs;
+      for (const seg of cands) if (a.nearSegment(p, seg.a, seg.b) < 1e-4) return true;
+      return false;
+    };
   }
   function harnessNetworks(doc, {masked} = {}) {
     const a = A(), so = SO();
@@ -148,8 +166,12 @@ globalThis.WaffleSchHarness = (() => {
     const cNodes = connectors.map(c => ({item: c, pinAt: pinPoint(c), key: node(pinPoint(c))}));
     const pNodes = ports.map(p => ({item: p, type: (p.kind === "offsheet" || a.isOffsheet?.(p)) ? "offsheet" : "port", name: p.text, harnessType: cleanType(p.harnessType), key: node(portAt(p))}));
     const sNodes = sheetEntries.map(({symbol, entry}) => ({symbol, entry, name: entry.name, harnessType: cleanType(entry.harnessType), key: node(sheetAt({symbol, entry}))}));
+    const nestedSet = new Set();
     const nestedEntries = [];
-    for (const c of connectors) for (const e of c.entries || []) if (nested(c, e)) nestedEntries.push({connector: c, entry: e, at: entryPoint(c, e), key: node(entryPoint(c, e))});
+    for (const c of connectors) for (const e of c.entries || []) if (nested(c, e)) {
+      nestedSet.add(e);
+      nestedEntries.push({connector: c, entry: e, at: entryPoint(c, e), key: node(entryPoint(c, e))});
+    }
 
     if (H()?.joinSegments) H().joinSegments(coords, hKeys, 1e-4, join);
     else for (const [h, hk] of hKeys) for (let n = 1; n < h.points.length; n++) for (const [k, pt] of coords) if (a.nearSegment(pt, h.points[n - 1], h.points[n]) < 1e-4) join(hk, k);
@@ -175,7 +197,7 @@ globalThis.WaffleSchHarness = (() => {
 
     const netByRoot = new Map(list.map(g => [g.root, g]));
     const gEntries = new Map(list.map(g => [g, g.connectors.flatMap(({item: c}) => (c.entries || []).map(e => {
-      const at = entryPoint(c, e), subType = cleanType(e.harnessType), subNet = nested(c, e) ? netByRoot.get(root(node(at))) : null;
+      const at = entryPoint(c, e), subType = cleanType(e.harnessType), subNet = nestedSet.has(e) ? netByRoot.get(root(node(at))) : null;
       return {c, e, at, subType, subNet: subNet && subNet !== g ? subNet : null};
     }))]));
     for (let pass = 0; pass < 8; pass++) {
@@ -193,7 +215,7 @@ globalThis.WaffleSchHarness = (() => {
       for (const {c, e, at, subType, subNet} of gEntries.get(g)) {
         if (subNet) {
           if (subNet.members.length) for (const m of subNet.members) g.bindings.push({connector: c, entry: e, member: e.name + "." + m, subMember: m, subNetId: subNet.id, at});
-          else g.nestedLinks.push({connector: c, entry: e, prefix: e.name, subNetId: subNet.id, subType, at});
+          g.nestedLinks.push({connector: c, entry: e, prefix: e.name, subNetId: subNet.id, subType, at});
           continue;
         }
         const bus = !!so.isBus(e.name);
@@ -256,12 +278,30 @@ globalThis.WaffleSchHarness = (() => {
       if (!flat) for (const se of hn.sheetEntries) if (!repeatEntry(se.name)) for (const c of children(inst, se.symbol)) join("H:" + c.id + ":" + se.name, g);
     }
     const of = (inst, hnId) => { const r = root(id(inst, hnId)); if (!sets.has(r)) sets.set(r, new Set()); return sets.get(r); };
+    of.port = (inst, name) => sets.get(root("H:" + inst.id + ":" + name)) || new Set();
     for (const [inst, hn] of all) for (const m of [...hn.members, ...hn.types.flatMap(t => [...byType.get(t.toUpperCase()) || []])]) of(inst, hn.id).add(m);
     for (let pass = 0, changed = true; pass < 8 && changed; pass++) {
       changed = false;
-      for (const [inst, hn] of all) for (const {prefix, subNetId} of hn.nestedLinks) {
+      for (const [inst, hn] of all) {
         const set = of(inst, hn.id);
-        for (const m of [...of(inst, subNetId)]) if (!set.has(prefix + "." + m)) { set.add(prefix + "." + m); changed = true; }
+        for (const {prefix, subNetId} of hn.nestedLinks) {
+          for (const m of [...of(inst, subNetId)]) if (!set.has(prefix + "." + m)) { set.add(prefix + "." + m); changed = true; }
+        }
+        if (!flat && (hn.ports.length || hn.nestedSources.length || hn.sheetEntries.some(e => !repeatEntry(e.name)))) {
+          for (const se of hn.sheetEntries) {
+            const base = repeatEntry(se.name);
+            if (!base) continue;
+            for (const c of children(inst, se.symbol)) {
+              const chNum = c.channel ? c.channel.number : "";
+              if (chNum === "") continue;
+              for (const m of [...of.port(c, base)]) {
+                if (set.has(m + chNum)) continue;
+                const full = base + chNum + "." + m;
+                if (!set.has(full)) { set.add(full); changed = true; }
+              }
+            }
+          }
+        }
       }
     }
     return of;
@@ -301,17 +341,25 @@ globalThis.WaffleSchHarness = (() => {
         });
         busLinks.push({inst, item: p.item, keys});
       }
+      const repCount = hn.sheetEntries.reduce((n, se) => n + (repeatEntry(se.name) ? 1 : 0), 0);
       for (const se of hn.sheetEntries) {
         const rep = repeatEntry(se.name), base = rep || se.name, keys = rep ? [] : allMembers.map(m => hmKey(hn.id, m));
         if (!flat) for (const c of children(inst, se.symbol)) {
           const chNum = rep && c.channel ? c.channel.number : "";
-          allMembers.forEach((m, i) => {
+          const childSet = rep ? harnessMembers.port?.(c, base) : null;
+          const entryMembers = rep && childSet?.size ? [...childSet] : allMembers;
+          entryMembers.forEach((m, i) => {
+            const repKey = rep && repCount > 1 && c.channel ? make("HNR:" + inst.id + ":" + hn.id + ":" + c.channel.index + ":" + m) : null;
             const k = rep
               ? (chNum !== "" && memberSet.has(m + chNum) ? hmKey(hn.id, m + chNum)
                 : chNum !== "" && memberSet.has(base + chNum + "." + m) ? hmKey(hn.id, base + chNum + "." + m)
-                : named(inst, base + chNum + "." + m))
+                : repKey || named(inst, base + chNum + "." + m))
               : keys[i];
             if (rep) keys.push(k);
+            if (repKey) {
+              if (k !== repKey) J(k, repKey);
+              if (chNum !== "" && loc.netNamed?.has(base + chNum + "." + m)) J(k, named(inst, base + chNum + "." + m));
+            }
             J(k, "H:" + c.id + ":" + base + "." + m);
             addFallback(k, (rep ? base + chNum : base) + "." + m);
           });

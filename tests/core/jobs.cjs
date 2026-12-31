@@ -35,6 +35,11 @@ withoutAsync(() => {
   heard.length = 0; assert.deepEqual([J.runNow("tolerant", [1, -1, 3]), heard, J.runNow("late"), J.workerOf("sum").file], [[2, null, 4], ["negative", "finally"], "at once", "sum"]);
   throwsAll([[() => J.runNow("sum", [1, -1]), /^Error: negative$/], [() => J.runNow("stray", 0), /may only yield a registered work or progress/],
     [() => J.runNow("nothing", 0), /nothing is not registered/], [() => J.work({id: "add"}), /add is registered twice/]]); ended();
+  // A script that runs again after a failed load brings the same, and what it had to do without.
+  const kind = {id: "again", owner: "test", name: "again", record: "test", run: kinds.late};
+  J.kind({...kind, worker: undefined}); J.kind({...kind, worker: {file: "again"}}); assert.equal(J.workerOf("again").file, "again");
+  throwsAll([{name: "other"}, {record: "other"}, {owner: "other"}, {run: kinds.stops}, {worker: {file: "other"}}]
+    .map(other => [() => J.kind({...kind, worker: {file: "again"}, ...other}), /again is registered twice/]));
   computed = 0; const a = J.start("sum", [10, 20], {cause: "test", revision: 7});
   assert.deepEqual([a.do, a.request.work, a.request.input, a.progress, a.replaced, J.progress(a.id, a.request.id, "half"), J.answer(a.id, a.request.id + 99, {value: 1})],
     ["ask", "add", 10, {done: 0, total: 2}, null, {do: "show", id: a.id, progress: {done: 0, total: 2, detail: "half"}}, null]);

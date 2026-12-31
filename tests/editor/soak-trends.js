@@ -28,7 +28,10 @@ function assess(samples, seconds, model, stepLimit) {
   }
   check("heapMiB", 6);
   check("domNodes", 64);
-  check("detachedNodes", 8);
+  check("detachedNodes", 4);
+  // A list or panel replaced but still held does not grow: it shows as a level, wherever the samples fall.
+  const detached = median(tail.map(s => s.detachedNodes));
+  if (detached > 32) failures.push("the page holds " + detached + " nodes it has replaced");
   // The journal's copy of the project (shadowBytes) stays as large as the project, which the edits do not enlarge.
   check("shadowBytes", 128 * 1024);
   // undoBytes is what the steps hold. Below both limits a new undoable edit deliberately adds storage. Test the store's upper

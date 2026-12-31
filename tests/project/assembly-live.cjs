@@ -97,7 +97,7 @@ require("../support/async-suite.cjs")(async () => {
     K.publish(board.id, "drc", mkViolations(0), drcAdapter);
     const initial = K.problemReport(prod);
     assert.equal(initial.total, 400, "400 DRC violations counted (assembly waiver is unused, not stale)");
-    assert.equal(initial.bad, true);
+    assert.equal(initial.worst, "error");
     assert.equal(adapted.size, 0, "0 of 400 DRC violations adapted even with 1 assembly waiver in project.waivers");
 
     // Simulate 30 live drag frames with host.drag() active (unrecorded drag gesture).
@@ -107,7 +107,7 @@ require("../support/async-suite.cjs")(async () => {
       K.publish(board.id, "drc", mkViolations(frame), drcAdapter);
       const rep = K.problemReport(prod);
       assert.equal(rep.total, 400, "frame " + frame + ": 400 DRC violations counted");
-      assert.equal(rep.bad, true);
+      assert.equal(rep.worst, "error");
     }
     host.setDrag(null);
     assert.equal(adapted.size, 0, "30 drag frames: 0 violations adapted (WaffleDRCFindings.tally fast path preserved)");
@@ -150,9 +150,18 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(WaffleAssemblyLive.status(), "Assembly not checked", "before first read -> Assembly not checked");
 
       // Run Check Design / WaffleAssemblyLive.check: reads children, publishes assembly + assembly-space layers
+      const loadOpts = [];
+      const origWrappedLoad = wrappedReader.load;
+      wrappedReader.load = (product, opts) => { loadOpts.push({...opts}); return origWrappedLoad(product, opts); };
       const res = await WaffleAssemblyLive.check({host, isCurrent: () => true, info: msg => host.infos.push(msg)});
       assert.ok(res && res.report, "check() returned report");
       assert.equal(loadCalls, 1, "check() read children once");
+      assert.equal(loadOpts[0].fresh, true, "explicit check() passes fresh: true to reader.load");
+      // S4-7: second explicit check() with unchanged parent rows must still pass fresh: true to re-read children modified on disk!
+      const res2 = await WaffleAssemblyLive.check({host, isCurrent: () => true, info: msg => host.infos.push(msg)});
+      assert.ok(res2 && res2.report, "second check() returned report");
+      assert.equal(loadCalls, 2, "second explicit check() re-reads children even when parent sourcesKey is unchanged");
+      assert.equal(loadOpts[1].fresh, true, "second explicit check() passes fresh: true");
       assert.equal(WaffleAssemblyLive.status(), null, "clean 0-pose check -> status() is null");
       assert.match(WaffleAssemblyLive.note() || "", /no positions/i, "0-pose product exposes informational note()");
 
@@ -170,7 +179,7 @@ require("../support/async-suite.cjs")(async () => {
       const hintRep = K.problemReport(prod);
       assert.equal(hintRep.total, 1, "problemReport().total keeps hint count for compatibility");
       assert.equal(hintRep.assemblyHints, 1, "assemblyHints counts assembly hints so status-problems shows 0 problems");
-      assert.equal(hintRep.bad, false);
+      assert.equal(hintRep.worst, null);
 
       // Child-carried waiver (v.carried) moves to waived even with 0 parent waivers in project.waivers
       const carriedRaw = {

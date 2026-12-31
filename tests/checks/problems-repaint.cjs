@@ -10,8 +10,13 @@ const {createMiniDOM} = require("../library/support/mini-dom.cjs");
 const dom = createMiniDOM({syncRaf: true});
 const {doc: document, Node} = dom;
 Node.prototype.cloneNode = function () { return document.createElement(this.tagName); };
-// Rows 20 px high in a list 400 px high: the panel paints the rows in view and 16 either side.
-Node.prototype.getBoundingClientRect = function () { return {left: 0, top: 0, width: 600, height: this.tagName === "TR" ? 20 : 400, right: 600, bottom: 400}; };
+// Rows 20 px high in a list 400 px high, each under the ones before it: the panel paints the rows in view and 16 either side.
+const rowHeight = tr => tr.className === "msg-vpad" ? parseFloat(tr.children[0].style.cssText.slice("height:".length)) : 20;
+Node.prototype.getBoundingClientRect = function () {
+  if (this.tagName !== "TR" || !this.parentNode) return {left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400};
+  const rows = this.parentNode.children, top = rows.slice(0, rows.indexOf(this)).reduce((sum, tr) => sum + rowHeight(tr), -(document.querySelector(".msg-grid")?.scrollTop || 0));
+  return {left: 0, top, width: 600, height: rowHeight(this), right: 600, bottom: top + rowHeight(this)};
+};
 document.documentElement.clientWidth = 1280;
 document.documentElement.clientHeight = 720;
 document.dispatchEvent = () => {};
@@ -25,7 +30,7 @@ globalThis.WaffleNavCommon = {
 
 // A check store that publishes the findings given, and counts the reads of their objects and points.
 const listeners = new Set();
-let revision = 0, active = [], reads = 0, stale = [], named = true, drcStatus = null, uncheckedNote = null;
+let revision = 0, active = [], reads = 0, stale = [], named = true, drcStatus = null, uncheckedNote = null, layers = [];
 const focused = [];
 globalThis.WaffleChecks = {
   on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
@@ -34,11 +39,12 @@ globalThis.WaffleChecks = {
   status: () => drcStatus,
   statusInfo: () => drcStatus && {kind: drcStatus === "Checking…" ? "checking" : "failed", text: drcStatus},
   note: () => null, hasAssemblyRows: () => false,
-  unchecked: () => uncheckedNote ? {...uncheckedNote} : null,
+  unchecked: () => uncheckedNote ? {...uncheckedNote} : null, sources: () => layers,
   formatter: source => source === "drc" && globalThis.WaffleDRC?.message || null, formatters: () => globalThis.WaffleDRC ? "drc" : ""
 };
 // (named false: no engine has registered its checks, and a title is the check's id, as findings.js title())
-globalThis.WaffleFindings = {text: v => v.text, title: check => !named ? check : check === "layout.clearance" ? "Clearance" : "Width"};
+require("../../app/kernel/findings/findings.js");
+globalThis.WaffleFindings = {...WaffleFindings, text: v => v.text, title: check => !named ? check : check === "layout.clearance" ? "Clearance" : "Width"};
 globalThis.WaffleNavHost = {on() {}};
 const publish = list => { active = list; revision++; for (const fn of listeners) fn(revision); };
 function finding(n, {severity = n % 3 ? "error" : "warning", text = "Finding " + n} = {}) {
@@ -212,6 +218,15 @@ test("fresh {text, busy} unchecked note objects with equal values do not trigger
     publish([]);
     assert.equal(repaints, 1);
     assert.equal(notice.dataset.tone, "info");
+    // Limits that are not the board's own are told as well, while their findings are listed, not one or the other.
+    const own = uncheckedNote.text, limits = "Waffle has no DFM limits for PCBWay Standard.";
+    layers = [{source: "dfm", meta: {instead: limits}}];
+    publish([]);
+    assert.equal(notice.textContent.includes(own) && notice.textContent.includes(limits), true, notice.textContent);
+    layers = [];
+    publish([]);
+    assert.equal(document.querySelector(".msg-notice .ui-notice-text").textContent, own);
+    repaints = 1;
     // Transitioning drcStatus hides the notice and triggers 1 repaint; unchanged stay quiet.
     drcStatus = "Checking…";
     publish([]);

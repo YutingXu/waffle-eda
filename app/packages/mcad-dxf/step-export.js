@@ -47,7 +47,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     minHole: 0, boardColor: null, silkThickness: 0.015, deterministic: true /* byte-stable for an unchanged design: FILE_NAME carries opts.timestamp or a fixed date */};
 
   // 2D segments and loops, Y up (shared with Gerber X3 via part-body.js).
-  const {L, ARC, dist, up, sweep, circleLoop, loopArea, reverseLoop, orient, polyLoop, flattenLoop, loopBounds, weld, bodyLoop,
+  const {L, ARC, dist, up, sweep, circleLoop, loopArea, degenerateLoop, reverseLoop, orient, polyLoop, flattenLoop, loopBounds, weld, bodyLoop, ringTester, bodyRingIndex,
     paramHeight, bodySource, bodyAsset, catalogues, linkOf, lacking, modelText, isEmpty, UNREAD, UNDRAWN, NO_BODY} = globalThis.WafflePartBody || {};
 
   // ---------------------------------------------------------------------------
@@ -89,8 +89,8 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     if (raw && bands.length === 1 && bands[0].area === area) return [raw];
     return bands.flatMap(({area, z}) => area.flatMap(({outer, holes}) => {
       const loop = shapeLoop(outer);
-      if (!loop) return [];
-      const rings = [orient(loop, true), ...holes.map(shapeLoop).filter(Boolean).map(h => orient(h, false))];
+      if (!loop || (artwork && degenerateLoop(loop))) return [];
+      const rings = [orient(loop, true), ...holes.map(shapeLoop).filter(h => h && !(artwork && degenerateLoop(h))).map(h => orient(h, false))];
       return (artwork ? artworkFaces(rings) : [rings]).map(loops => ({loops, z0:z[0], z1:z[1]}));
     }));
   }
@@ -189,12 +189,12 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const bores = o.holes !== false || o.copper ? boardBores(project, doc, defs, datum, o, notes) : {all: [], substrateBores: [], through: [], shaped: []};
     const byBody = shapes.map(() => []);
     if (o.holes === false || !bores.substrateBores.length) return {...bores, holes: [], met: [], byBody};
-    const rings = shapes.map(({outer, cutouts}) => ({outline: flattenLoop(outer, .002), cutouts: cutouts.map(c => flattenLoop(c, .002))})), edges = [];
-    for (const [body, {outline, cutouts}] of rings.entries()) for (const r of [outline, ...cutouts])
+    const {rings, bodyAt} = bodyRingIndex(shapes, .002, WaffleSpatial), edges = [];
+    for (const {body, outline, cuts} of rings) for (const {flat: r} of [outline, ...cuts])
       for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length; edges.push({body, a: [r[i], r[i + 1]], b: [r[j], r[j + 1]]}); }
-    const index = WaffleSpatial.create(edges, e => Waffle.bounds([e.a, e.b])), {inFlatRing, segmentDistance} = WaffleGeometry;
+    const index = WaffleSpatial.create(edges, e => Waffle.bounds([e.a, e.b])), {segmentDistance} = WaffleGeometry;
     const bodyOf = h => {
-      const {x, y, d} = h, r = d / 2, inside = rings.findIndex(({outline, cutouts}) => inFlatRing(x, y, outline) && !cutouts.some(c => inFlatRing(x, y, c)));
+      const {x, y, d} = h, r = d / 2, inside = bodyAt(x, y);
       if (inside >= 0) return inside;
       const {cutter} = h.bore, [[p, q]] = cutter.kind === "slot" ? cutter.centerline.map(e => [up(e.a), up(e.b)]) : [[[x, y], [x, y]]], [x0, y0, x1, y1] = Waffle.bounds([p, q]);
       return index.query([x0 - r, y0 - r, x1 + r, y1 + r]).find(e => segmentDistance(p, q, e.a, e.b) < r)?.body ?? -1;
@@ -465,7 +465,8 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       const depths = o.holes !== false && other.length ? material.cutterIndex(other) : null;
       function addRegion(r, name, area, hs, bored) {
         const drilled = material.carve(area, bored);
-        const own = hs.filter(h => WaffleGeometry.inRingAt(h.x, -h.y, r.points)).length;
+        const test = r.points.length > 32 && hs.length > 8 ? ringTester(r.points.flatMap(p => [p[0], p[1]])).has : (x, y) => WaffleGeometry.inRingAt(x, y, r.points);
+        const own = hs.filter(h => test(h.x, -h.y)).length;
         addBody(name, areaPrisms(drilled, depths, [r.z0, r.z1]), own, {flex: r.flex, cover: r.cover});
         for (const [j, st] of r.stiffeners.entries()) addBody(name + " stiffener " + (j + 1), areaPrisms(drilled, null, [st.z0, st.z1]), own, {stiffener: true, color: COLORS.grey});
       }
@@ -491,7 +492,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       }
     }
     for (const s of stiffeners) {
-      const flat = flattenLoop(s.loop, 0.005), own = holes.filter(h => WaffleGeometry.inFlatRing(h.x, h.y, flat)).length;
+      const flat = flattenLoop(s.loop, 0.005), test = flat.length > 64 && holes.length > 8 ? ringTester(flat).has : (x, y) => WaffleGeometry.inFlatRing(x, y, flat), own = holes.filter(h => test(h.x, h.y)).length;
       addBody(s.name, areaPrisms(material.carve(resolvedArea([s.loop]), drillLoops(holes).map(contourOf)), null, [s.z0, s.z1]), own, {stiffener: true, color: COLORS.grey});
     }
     const name = String(doc.name || project.name || "Board");
@@ -562,7 +563,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
           lacks(common, reason); record(base, "missing", told + " It is left out.");
           if (o.instead) parts.push(...solids("envelope"));
         };
-        if (b.type === "extruded" || envelope) {
+        if (b.type === "extruded" || envelope || globalThis.Waffle.isUprightCylinder(b)) {
           const drawn = solids(envelope ? "envelope" : "extruded");
           if (!drawn.length) { lost(UNDRAWN, "a 3D body has no closed outline or no thickness."); continue; }
           record(base, envelope ? "simplified" : "real");
@@ -619,7 +620,10 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         const generatedBody = () => {
           const bodyFp = altFp && (altFp.shapes?.length || altFp.pads?.length) ? altFp : fp;
           const b = outlineOf(i, bodyFp) || (bodyFp !== fp ? outlineOf(i, fp) : null);
-          if (!b) return null;
+          // A part that names no model is drawn from its body outline, or the courtyard round its terminals. The extents of the pads,
+          // and a courtyard round one land (a hole, a fiducial, a test point), say only how much room is taken: Altium shows
+          // nothing there, and measures such a part by its box and its Height in the checks.
+          if (!b || !o.estimates && !m3 && (isEmpty(i, shown) || b.from === "pads" || b.from === "courtyard" && new Set(bodyFp.pads?.map(p => p.number)).size < 2)) return null;
           const h = paramHeight(dispItem, mDef) ?? packageHeight(dispItem, mDef);
           const pl = placement([i.x, -i.y, seatingZ(side, i, fp)], [0, 0, 1], ref);
           return {...base, source: "generated", height: h, color: colorOf(o.componentColor) || partColor(dispItem, mDef), placement: pl, matrix: pl.matrix,
@@ -662,7 +666,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         if (why || !body && o.generated !== false && !isEmpty(i, shown)) lacks(base, why ? UNREAD : NO_BODY);
         if (why) record(base, body ? "simplified" : "missing", why + fate(body));
         else record(base, body ? "simplified" : "missing", body ? "the part has no 3D model. A body drawn from the footprint stands in for it." : o.generated === false ? "the part has no 3D model." :
-          "the part has no 3D model, and its footprint has no pads or body outline to draw a body from.", !!body || o.generated === false);
+          "the part has no 3D model, and its footprint draws no body.", !!body || o.generated === false || isEmpty(i, shown));
       }
     }
 
@@ -1491,6 +1495,6 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Export…", role: "primary", default: false, run: exportModel}]});
   }
 
-  return Object.freeze({VERSION, DEFAULTS, COLORS, model, boardSolids, seating, layersFor, layerStepsFor, mesh, createWriter, writeBoard, step, glb, export: exportSTEP, build, buildModel, loadArtwork, resolveBodyGeometry, standIn, source, open, parse, parseBody, readModel, reading, extentOf, triangulate,
+  return Object.freeze({VERSION, DEFAULTS, COLORS, NO_BODY, model, boardSolids, seating, layersFor, layerStepsFor, mesh, createWriter, writeBoard, step, glb, export: exportSTEP, build, buildModel, loadArtwork, resolveBodyGeometry, standIn, source, open, parse, parseBody, readModel, reading, extentOf, triangulate,
     loopArea, circleLoop, bodyLoop, flattenLoop, packageHeight, placement, matrixPlacement, eulerPlacement, limits: reader.LIMITS});
 })(globalThis.WaffleSTEPImport.core, globalThis.WaffleGeometry.affine3D, globalThis.WaffleSTEPSolids.writer);

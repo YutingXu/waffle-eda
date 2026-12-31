@@ -59,14 +59,14 @@ async function testOlderHost() {
 async function testCap() {
   const {net, H, G} = await pair(40100); net.online("Guest", false); deleteKv(G, 40050); G.beat(); const S = G.session(); await paint();
   assert.ok(S.diverged && S.r.stats().log <= 4000 && G.notes.some(n => /no longer fit the session/.test(n)));
-  assert.match(G.bar(), /more changes away from the session than this window can keep for it \(40,05\d\)/); G.barButton("Save As…").onclick(); assert.deepEqual(G.acts, ["save-as"]);
+  assert.match(G.bar(), /more changes away from the session than this window can keep for it \(40,05\d\)/); G.barButton("Save as…").onclick(); assert.deepEqual(G.acts, ["save-as"]);
   net.online("Guest", true); await until(() => H.session().peers.has(G.id) && G.session().peers.has(H.id), "reconnected"); G.edit(p => { p.name = "only mine"; });
   H.edit(p => { p.documents.find(d => d.id === "doc-pcb").items.find(i => i.id === "v1").x = 9; });
   await until(() => pcb(G).items.find(i => i.id === "v1").x === 9, "host edit arrives"); await tick(); await tick(); assert.deepEqual([kvCount(H), H.project.name], [40100, "Shared"]);
   G.project.name = "found by the audit"; G.fire("dirty", false); await paint(); assert.equal(S.r.stats().repairs, 1);
   pcb(G).name = "found at a folder save"; G.saved(); await paint(); assert.equal(S.r.stats().repairs, 2);
   for (const text of ["found at a folder save", "found by the audit"]) assert.ok(!net.log.some(m => m.from === "Guest" && m.kind === "ops" && JSON.stringify(m.body).includes(text)));
-  assert.equal(H.project.name, "Shared"); const old = S.r, oldStats = JSON.stringify(old.stats()); G.barButton("Use the Host's Copy").onclick();
+  assert.equal(H.project.name, "Shared"); const old = S.r, oldStats = JSON.stringify(old.stats()); G.barButton("Use the host's copy").onclick();
   await until(() => !G.session().diverged && kvCount(G) === 40100, "host copy replaced this one"); await paint();
   const fresh = G.session().r, C = G.ctx.WaffleCollabCRDT, refreshed = fresh.stats().refreshed;
   assert.deepEqual([G.bar(), pcb(G).items.find(i => i.id === "v1").x, C.canon(G.project)], ["", 9, C.canon(fresh.project())]); assert.notEqual(fresh, old);
@@ -80,9 +80,9 @@ async function testHostEnds() {
   net.online("Guest", false); assert.match(G.session().status, /Can't reach the host's computer/);
   net.online("Guest", true); await until(() => G.session().connection === "open" && H.session().peers.has(G.id), "back");
   H.Live.leave(); await until(() => !G.Live.active(), "session ended for guest"); await paint();
-  assert.match(G.bar(), /Host ended the session\. This window keeps your copy, unsaved: Save As keeps it\./);
+  assert.match(G.bar(), /Host ended the session\. This window keeps your copy, unsaved: File › Save as… keeps it\./);
   assert.ok(G.notes.some(n => /Host ended the session\. Your copy stays open/.test(n)) && G.project.name === "Shared");
-  G.barButton("Save As…").onclick(); assert.deepEqual(G.acts, ["save-as"]); const two = await pair(0); assert.notEqual(two.G.session().hostRelays, true);
+  G.barButton("Save as…").onclick(); assert.deepEqual(G.acts, ["save-as"]); const two = await pair(0); assert.notEqual(two.G.session().hostRelays, true);
   two.H.Live.leave(); await until(() => !two.G.session().peers.has(two.H.id), "host left"); assert.ok(two.G.Live.active()); two.G.Live.leave();
 }
 async function testHostile() {

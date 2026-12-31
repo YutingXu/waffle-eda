@@ -261,23 +261,202 @@ globalThis.WaffleConnectivity = (() => {
     if(p.box){out[0]=p.box[0];out[1]=p.box[1];out[2]=p.box[2];out[3]=p.box[3];}else out[0]=NaN;
     return p;
   }
+  function pieceOnly(s,k,v){
+    if(s.flat)return pieceView(s.flat,k,s.radius,v);
+    return s.pieces?s.pieces[k]:s;
+  }
+  const finiteBox=b=>Number.isFinite(b[0])&&Number.isFinite(b[1])&&Number.isFinite(b[2])&&Number.isFinite(b[3]);
+  function pieceBox(s,k,v,out){const p=pieceAt(s,k,v,out);if(!(out[0]===out[0]))shapeBox(p,out);return p;}
+  function shapeBox(s,out){
+    if(s.box){out[0]=s.box[0];out[1]=s.box[1];out[2]=s.box[2];out[3]=s.box[3];return out;}
+    if(s.xy)return viewBox(s,out);
+    const c=s.core,r=s.radius||0;
+    if(!s.ellipse&&c?.length){
+      let x0=c[0][0],y0=c[0][1],x1=x0,y1=y0,ok=Number.isFinite(x0)&&Number.isFinite(y0);
+      for(let k=1;ok&&k<c.length;k++){const x=c[k][0],y=c[k][1];if(!Number.isFinite(x)||!Number.isFinite(y)){ok=false;break;}if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}
+      if(ok){out[0]=x0-r;out[1]=y0-r;out[2]=x1+r;out[3]=y1+r;return out;}
+    }
+    out[0]=support(s,[-1,0])[0];out[1]=support(s,[0,-1])[1];out[2]=support(s,[1,0])[0];out[3]=support(s,[0,1])[1];
+    return out;
+  }
+  // Compact flat binary BVH for multi-piece copper regions and multi-edge cutout rims:
+  // O(log M + K) per test against a track/pad and O(log M + K) dual-tree traversal for region-region pairs.
+  const BVH_MIN=16,BVH_LEAF=4,bvhCache=new WeakMap();
+  function nthIndex(order,vals,lo,hi,target){
+    while(hi-lo>1){
+      const mid=(lo+hi)>>1,a=vals[order[lo]],b=vals[order[mid]],c=vals[order[hi-1]];
+      const pv=a<=b?(b<=c?b:a<=c?c:a):(a<=c?a:b<=c?c:b);
+      let lt=lo,i=lo,gt=hi-1;
+      while(i<=gt){
+        const v=vals[order[i]];
+        if(v<pv){const t=order[lt];order[lt]=order[i];order[i]=t;lt++;i++;}
+        else if(v>pv){const t=order[i];order[i]=order[gt];order[gt]=t;gt--;}
+        else i++;
+      }
+      if(target<lt)hi=lt;else if(target>gt)lo=gt+1;else return;
+    }
+  }
+  function buildBvh(boxes,n){
+    const order=new Int32Array(n),cx=new Float64Array(n),cy=new Float64Array(n);
+    for(let i=0;i<n;i++){
+      const o=4*i,x0=boxes[o],y0=boxes[o+1],x1=boxes[o+2],y1=boxes[o+3];
+      if(!(Number.isFinite(x0)&&Number.isFinite(y0)&&Number.isFinite(x1)&&Number.isFinite(y1)))return null;
+      order[i]=i;cx[i]=0.5*x0+0.5*x1;cy[i]=0.5*y0+0.5*y1;
+    }
+    const nBox=new Float64Array(4*n),nLeft=new Int32Array(n),nRight=new Int32Array(n);
+    let nodeCount=0;
+    function make(lo,hi){
+      const ni=nodeCount++,o=4*ni;
+      if(hi-lo<=BVH_LEAF){
+        let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+        for(let t=lo;t<hi;t++){
+          const bo=4*order[t];
+          if(boxes[bo]<x0)x0=boxes[bo];if(boxes[bo+1]<y0)y0=boxes[bo+1];
+          if(boxes[bo+2]>x1)x1=boxes[bo+2];if(boxes[bo+3]>y1)y1=boxes[bo+3];
+        }
+        nBox[o]=x0;nBox[o+1]=y0;nBox[o+2]=x1;nBox[o+3]=y1;
+        nLeft[ni]=~lo;nRight[ni]=hi;
+        return ni;
+      }
+      let cx0=Infinity,cy0=Infinity,cx1=-Infinity,cy1=-Infinity;
+      for(let t=lo;t<hi;t++){
+        const k=order[t],vx=cx[k],vy=cy[k];
+        if(vx<cx0)cx0=vx;if(vx>cx1)cx1=vx;if(vy<cy0)cy0=vy;if(vy>cy1)cy1=vy;
+      }
+      const mid=(lo+hi)>>1;
+      nthIndex(order,cx1-cx0>=cy1-cy0?cx:cy,lo,hi,mid);
+      const l=make(lo,mid),r=make(mid,hi),lo4=4*l,ro4=4*r;
+      nBox[o]=nBox[lo4]<nBox[ro4]?nBox[lo4]:nBox[ro4];
+      nBox[o+1]=nBox[lo4+1]<nBox[ro4+1]?nBox[lo4+1]:nBox[ro4+1];
+      nBox[o+2]=nBox[lo4+2]>nBox[ro4+2]?nBox[lo4+2]:nBox[ro4+2];
+      nBox[o+3]=nBox[lo4+3]>nBox[ro4+3]?nBox[lo4+3]:nBox[ro4+3];
+      nLeft[ni]=l;nRight[ni]=r;
+      return ni;
+    }
+    make(0,n);
+    return {boxes,order,nBox:nBox.subarray(0,4*nodeCount),nLeft:nLeft.subarray(0,nodeCount),nRight:nRight.subarray(0,nodeCount)};
+  }
+  const bvhTmpView=view(),bvhTmpBox=new Float64Array(4);
+  function pieceBvh(s){
+    const key=s.flat||s.pieces;
+    if(!key)return null;
+    const hit=bvhCache.get(key);
+    if(hit&&Object.is(hit.r,s.radius))return hit.bvh;
+    const n=pieceCount(s),boxes=new Float64Array(4*n);
+    for(let i=0;i<n;i++){
+      pieceBox(s,i,bvhTmpView,bvhTmpBox);
+      boxes[4*i]=bvhTmpBox[0];boxes[4*i+1]=bvhTmpBox[1];boxes[4*i+2]=bvhTmpBox[2];boxes[4*i+3]=bvhTmpBox[3];
+    }
+    const bvh=buildBvh(boxes,n);
+    bvhCache.set(key,{r:s.radius,bvh});
+    return bvh;
+  }
+  function rimBvh(region){
+    const rim=region.rim;
+    const hit=bvhCache.get(rim);
+    if(hit!==undefined)return hit;
+    const n=rim.length,boxes=new Float64Array(4*n);
+    for(let i=0;i<n;i++){
+      const e=rim[i],a=e.core[0],b=e.core[1],r=e.radius||0,ax=a[0],ay=a[1],bx=b[0],by=b[1];
+      if(!(Number.isFinite(ax)&&Number.isFinite(ay)&&Number.isFinite(bx)&&Number.isFinite(by)&&Number.isFinite(r))){bvhCache.set(rim,null);return null;}
+      boxes[4*i]=(ax<bx?ax:bx)-r;boxes[4*i+1]=(ay<by?ay:by)-r;
+      boxes[4*i+2]=(ax>bx?ax:bx)+r;boxes[4*i+3]=(ay>by?ay:by)+r;
+    }
+    const bvh=buildBvh(boxes,n);
+    bvhCache.set(rim,bvh);
+    return bvh;
+  }
+  function bvhQueryBox(bvh,qx0,qy0,qx1,qy1,visit){
+    const {boxes,order,nBox,nLeft,nRight}=bvh,stack=[0];
+    while(stack.length){
+      const ni=stack.pop(),o=4*ni;
+      if(nBox[o]>qx1+EPS||qx0>nBox[o+2]+EPS||nBox[o+1]>qy1+EPS||qy0>nBox[o+3]+EPS)continue;
+      const l=nLeft[ni];
+      if(l<0){
+        for(let t=~l,hi=nRight[ni];t<hi;t++){
+          const k=order[t],bo=4*k;
+          if(boxes[bo]>qx1+EPS||qx0>boxes[bo+2]+EPS||boxes[bo+1]>qy1+EPS||qy0>boxes[bo+3]+EPS)continue;
+          if(visit(k))return true;
+        }
+      }else{stack.push(nRight[ni],l);}
+    }
+    return false;
+  }
+  function bvhQueryPair(ba,bb,visit){
+    const {boxes:bA,order:oA,nBox:nbA,nLeft:nlA,nRight:nrA}=ba;
+    const {boxes:bB,order:oB,nBox:nbB,nLeft:nlB,nRight:nrB}=bb;
+    const stack=[0,0];
+    while(stack.length){
+      const ib=stack.pop(),ia=stack.pop(),oa=4*ia,ob=4*ib;
+      if(nbA[oa]>nbB[ob+2]+EPS||nbB[ob]>nbA[oa+2]+EPS||nbA[oa+1]>nbB[ob+3]+EPS||nbB[ob+1]>nbA[oa+3]+EPS)continue;
+      const la=nlA[ia],lb=nlB[ib];
+      if(la<0&&lb<0){
+        for(let ta=~la,ha=nrA[ia];ta<ha;ta++){
+          const i=oA[ta],i4=4*i,ax0=bA[i4],ay0=bA[i4+1],ax1=bA[i4+2],ay1=bA[i4+3];
+          for(let tb=~lb,hb=nrB[ib];tb<hb;tb++){
+            const j=oB[tb],j4=4*j;
+            if(ax0>bB[j4+2]+EPS||bB[j4]>ax1+EPS||ay0>bB[j4+3]+EPS||bB[j4+1]>ay1+EPS)continue;
+            if(visit(i,j))return true;
+          }
+        }
+      }else if(la<0){
+        stack.push(ia,nrB[ib],ia,lb);
+      }else if(lb<0){
+        stack.push(nrA[ia],ib,la,ib);
+      }else if((nbA[oa+2]-nbA[oa])+(nbA[oa+3]-nbA[oa+1])>=(nbB[ob+2]-nbB[ob])+(nbB[ob+3]-nbB[ob+1])){
+        stack.push(nrA[ia],ib,la,ib);
+      }else{
+        stack.push(ia,nrB[ib],ia,lb);
+      }
+    }
+    return false;
+  }
   const polyContains=(poly,p)=>globalThis.WaffleBoardShape?.polyContains?WaffleBoardShape.polyContains(poly,p):WaffleGeometry.inRing(p,poly);
-  function contact(a,b){
+  function touches(a,b){
     if(a.pieces||b.pieces||a.flat||b.flat){
       const na=pieceCount(a),nb=pieceCount(b);
+      if(na>=BVH_MIN||nb>=BVH_MIN){
+        const ba=na>=BVH_MIN?pieceBvh(a):null,bb=nb>=BVH_MIN?pieceBvh(b):null;
+        if(ba&&bb)return bvhQueryPair(ba,bb,(i,j)=>touches(pieceOnly(a,i,sideA),pieceOnly(b,j,sideB)));
+        if(ba){
+          for(let j=0;j<nb;j++){
+            const q=pieceBox(b,j,sideB,boxB);
+            if(finiteBox(boxB)){if(bvhQueryBox(ba,boxB[0],boxB[1],boxB[2],boxB[3],i=>touches(pieceOnly(a,i,sideA),q)))return true;}
+            else for(let i=0;i<na;i++)if(touches(pieceOnly(a,i,sideA),q))return true;
+          }
+          return false;
+        }
+        if(bb){
+          for(let i=0;i<na;i++){
+            const p=pieceBox(a,i,sideA,boxA);
+            if(finiteBox(boxA)){if(bvhQueryBox(bb,boxA[0],boxA[1],boxA[2],boxA[3],j=>touches(p,pieceOnly(b,j,sideB))))return true;}
+            else for(let j=0;j<nb;j++)if(touches(p,pieceOnly(b,j,sideB)))return true;
+          }
+          return false;
+        }
+      }
       for(let i=0;i<na;i++){
         const p=pieceAt(a,i,sideA,boxA);
         for(let j=0;j<nb;j++){
           const q=pieceAt(b,j,sideB,boxB);
           if(boxA[0]===boxA[0]&&boxB[0]===boxB[0]&&(boxA[0]>boxB[2]+EPS||boxB[0]>boxA[2]+EPS||boxA[1]>boxB[3]+EPS||boxB[1]>boxA[3]+EPS))continue;
-          if(contact(p,q))return true;
+          if(touches(p,q))return true;
         }
       }
       return false;
     }
     if(a.rim||b.rim){
       const [region,other]=a.rim?[a,b]:[b,a];
-      if(region.rim.some(edge=>contact(edge,other)))return true;
+      if(other.rim&&region.rim.length>=BVH_MIN&&other.rim.length>=BVH_MIN){
+        const ba=rimBvh(region),bb=rimBvh(other);
+        if(ba&&bb){if(bvhQueryPair(ba,bb,(i,j)=>touches(region.rim[i],other.rim[j])))return true;}
+        else if(region.rim.some(edge=>touches(edge,other)))return true;
+      }else if(region.rim.length>=BVH_MIN){
+        const br=rimBvh(region);
+        shapeBox(other,boxB);
+        if(br&&finiteBox(boxB)){if(bvhQueryBox(br,boxB[0],boxB[1],boxB[2],boxB[3],k=>touches(region.rim[k],other)))return true;}
+        else if(region.rim.some(edge=>touches(edge,other)))return true;
+      }else if(region.rim.some(edge=>touches(edge,other)))return true;
       const point=other.rim?other.core[0]:support(other,[1,0]);
       if(polyContains(region.core,point)&&!region.cutouts.some(loop=>polyContains(loop,point)))return true;
       if(other.rim){const q=region.core[0];return polyContains(other.core,q)&&!other.cutouts.some(loop=>polyContains(loop,q));}
@@ -287,6 +466,10 @@ globalThis.WaffleConnectivity = (() => {
     if(inBore(a,b)||inBore(b,a))return false;
     return true;
   }
+  // Two features in contact: their copper touches, or one is a stretch of track that the other's drill of its own net takes
+  // away whole. Nothing is left of that to connect.
+  const drilledAway=(h,t)=>t.e?.kind==="track"&&!!t.e.net&&t.e.net===h.e?.net&&(h.pieces||[h]).some(p=>inBore(p,t));
+  const contact=(a,b)=>touches(a,b)||drilledAway(a,b)||drilledAway(b,a);
   // ---- where two touching features meet: a short's marker
   // A convex shape's core as corners (a view's, its core, or an ellipse's centre) and its reach from
   // the core toward direction d (its radius, or an ellipse's radius along d).
@@ -339,6 +522,17 @@ globalThis.WaffleConnectivity = (() => {
   function meet(p,q){
     if(p.rim||q.rim){
       const [region,other]=p.rim?[p,q]:[q,p];
+      if(region.rim.length>=BVH_MIN){
+        const br=rimBvh(region);
+        shapeBox(other,meetBoxB);
+        if(br&&finiteBox(meetBoxB)){
+          const hits=[];
+          bvhQueryBox(br,meetBoxB[0],meetBoxB[1],meetBoxB[2],meetBoxB[3],k=>{hits.push(k);return false;});
+          hits.sort((a,b)=>a-b);
+          for(const k of hits)if(contact(region.rim[k],other))return meet(region.rim[k],other);
+          return other.rim?[...other.core[0]]:support(other,[1,0]);
+        }
+      }
       for(const edge of region.rim)if(contact(edge,other))return meet(edge,other);
       return other.rim?[...other.core[0]]:support(other,[1,0]);
     }
@@ -351,6 +545,39 @@ globalThis.WaffleConnectivity = (() => {
   const meetA=view(),meetB=view(),meetBoxA=new Float64Array(4),meetBoxB=new Float64Array(4);
   function contactPoint(f,g){
     const na=pieceCount(f),nb=pieceCount(g);
+    if(na>=BVH_MIN||nb>=BVH_MIN){
+      const ba=na>=BVH_MIN?pieceBvh(f):null,bb=nb>=BVH_MIN?pieceBvh(g):null;
+      if(ba&&bb){
+        const hits=[];
+        bvhQueryPair(ba,bb,(i,j)=>{hits.push([i,j]);return false;});
+        hits.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+        for(const [i,j] of hits){const p=pieceOnly(f,i,meetA),q=pieceOnly(g,j,meetB);if(contact(p,q))return meet(p,q);}
+        return null;
+      }
+      if(ba){
+        const hits=[];
+        for(let j=0;j<nb;j++){
+          pieceBox(g,j,meetB,meetBoxB);
+          if(finiteBox(meetBoxB))bvhQueryBox(ba,meetBoxB[0],meetBoxB[1],meetBoxB[2],meetBoxB[3],i=>{hits.push([i,j]);return false;});
+          else for(let i=0;i<na;i++)hits.push([i,j]);
+        }
+        hits.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+        for(const [i,j] of hits){const p=pieceOnly(f,i,meetA),q=pieceOnly(g,j,meetB);if(contact(p,q))return meet(p,q);}
+        return null;
+      }
+      if(bb){
+        for(let i=0;i<na;i++){
+          const p=pieceBox(f,i,meetA,meetBoxA);
+          if(finiteBox(meetBoxA)){
+            const hits=[];
+            bvhQueryBox(bb,meetBoxA[0],meetBoxA[1],meetBoxA[2],meetBoxA[3],j=>{hits.push(j);return false;});
+            hits.sort((a,b)=>a-b);
+            for(const j of hits){const q=pieceOnly(g,j,meetB);if(contact(p,q))return meet(p,q);}
+          }else for(let j=0;j<nb;j++){const q=pieceOnly(g,j,meetB);if(contact(p,q))return meet(p,q);}
+        }
+        return null;
+      }
+    }
     for(let i=0;i<na;i++){
       const p=pieceAt(f,i,meetA,meetBoxA);
       for(let j=0;j<nb;j++){
@@ -677,7 +904,7 @@ globalThis.WaffleConnectivity = (() => {
       if(s.regionShape&&!globalThis.WaffleBoardShape&&typeof require==="function")require("../../kernel/geometry/board-shape-core.js");
       const C=WaffleGeometryCurves;
       let accepted=false;
-      C.artworkInk(s,s.width||0,(ink,part)=>{
+      const handled=C.artworkInk(s,s.width||0,(ink,part)=>{
         if(ink.kind==="stroke"){
           if(s.fill||!(ink.width>0))return;
           accepted=true;
@@ -689,7 +916,7 @@ globalThis.WaffleConnectivity = (() => {
           ink.islands.forEach(({outer,holes},n)=>addEntity({...plainRow(s),kind:"region",points:project(outer),width:part==="disk"?0:s.width},parent,n?slot+"/"+n:slot,holes.map(project)));
         }
       });
-      if(!accepted)b.excluded++;
+      if(!accepted&&handled!=="empty")b.excluded++;
     }
     b.copper=(r,idx)=>addCopperRegion(b,r,idx);
     // (k: an entity's place among those of its object)
@@ -760,6 +987,54 @@ globalThis.WaffleConnectivity = (() => {
     }
     return out;
   }
+  // Touching/overlapping same-net poured regions on the same copper layer conduct as one island
+  // (e.g., holed pours split by slice/combine/subtract, or overlapping same-net pours).
+  // Calls visit(indices) for each connected component of >= 2 touching regions in a (layer, net)
+  // group that has at least two linked regions. O(N log N) sweep-and-prune over bounds.
+  function sameNetRegionComponents(copper,visit){
+    const P=globalThis.WafflePCBPours;
+    if(!P?.regionsTouch||!copper||copper.length<2)return;
+    const TOL=0.002,buckets=new Map();
+    for(let i=0;i<copper.length;i++){
+      const r=copper[i];
+      if(!r?.net||!r.layer||!Array.isArray(r.bounds)||r.data==null)continue;
+      const k=r.layer+"\u0000"+r.net;
+      let b=buckets.get(k);
+      if(!b)buckets.set(k,b={indices:[],linked:0});
+      b.indices.push(i);
+      if(r.links?.length)b.linked++;
+    }
+    let cache=null;
+    for(const {indices,linked} of buckets.values()){
+      if(indices.length<2||linked<2)continue;
+      const m=indices.length;
+      const ord=indices.slice().sort((a,b)=>copper[a].bounds[0]-copper[b].bounds[0]);
+      const uf=sets(m),active=[];
+      for(let i=0;i<m;i++){
+        const ri=copper[ord[i]],bi=ri.bounds;
+        let w=0;
+        for(let k=0;k<active.length;k++){
+          const j=active[k],rj=copper[ord[j]],bj=rj.bounds;
+          if(bj[2]+TOL<bi[0])continue;
+          active[w++]=j;
+          if(uf.root(i)===uf.root(j))continue;
+          if(bj[1]-TOL>bi[3]||bj[3]+TOL<bi[1])continue;
+          if(ri.polygon!=null&&ri.polygon===rj.polygon&&ri.source===undefined&&rj.source===undefined)continue;
+          if(P.regionsTouch(ri,rj,TOL,cache||=new Map()))uf.join(i,j);
+        }
+        active.length=w;
+        active.push(i);
+      }
+      const comps=new Map();
+      for(let i=0;i<m;i++){
+        const root=uf.root(i);
+        let g=comps.get(root);
+        if(!g)comps.set(root,g=[]);
+        g.push(ord[i]);
+      }
+      for(const g of comps.values())if(g.length>1)visit(g);
+    }
+  }
   // Stored pour islands share this union. Full and incremental connectivity both call it after contactRegions.
   // (only the entities a region links are looked up: the last of the board's entities with that key, as a map of
   // every entity by key would give)
@@ -769,10 +1044,19 @@ globalThis.WaffleConnectivity = (() => {
     for(const list of keys)for(const k of list)byKey.set(k,null);
     if(!byKey.size)return;
     for(let n=0;n<entities.length;n++){const k=entities[n].key;if(byKey.has(k))byKey.set(k,n);}
-    for(const list of keys){
+    const rep=new Int32Array(copper.length).fill(-1);
+    for(let i=0;i<keys.length;i++){
       let first=null;
-      for(const k of list){const n=byKey.get(k);if(n==null)continue;if(first==null)first=n;else union.join(first,n);}
+      for(const k of keys[i]){const n=byKey.get(k);if(n==null)continue;if(first==null)first=n;else union.join(first,n);}
+      if(first!=null)rep[i]=first;
     }
+    sameNetRegionComponents(copper,group=>{
+      let first=-1;
+      for(const idx of group){
+        const n=rep[idx];if(n<0)continue;
+        if(first<0)first=n;else union.join(first,n);
+      }
+    });
   }
   // The whole pass (connectivity-live.js, lazy, answers local edits incrementally, equal to it).
   // o.airwires === false: the caller reads shorts only (DRC without the un-routed check); nets carry no
@@ -875,5 +1159,5 @@ globalThis.WaffleConnectivity = (() => {
     return [...groups.values()];
   }
   const inspect=(doc,defs,journal,o)=>doc.kind==="pcb"&&o?.airwires!==false&&globalThis.WaffleConnectivityLive?.inspect(doc,defs,journal,o)||inspectFull(doc,defs,o);
-  return {inspect,inspectFull,islands,fillPieces,copperSpan,kit:{A,EPS,cmp,compareKey,order,witness,lessPair,ends,shortRow,bridgeRow,shortKey,pairKey,shortState,restate,sets,contact,contactAt,builder,terminals,airwireEdges,joinIslandLinks}};
+  return {inspect,inspectFull,islands,fillPieces,copperSpan,kit:{A,EPS,cmp,compareKey,order,witness,lessPair,ends,shortRow,bridgeRow,shortKey,pairKey,shortState,restate,sets,contact,contactAt,builder,terminals,airwireEdges,joinIslandLinks,sameNetRegionComponents}};
 })();

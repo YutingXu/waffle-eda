@@ -59,7 +59,7 @@ module.exports = async function slidesUI(browser) {
     await page.evaluate(() => { WafflePrefs.set("butter.savedViews", false); WafflePrefs.set("butter.slides", false); });
     await panel.waitFor({state:"hidden"});
     assert.deepEqual(await S.commands(page, "butter.slides."), [], "explicit false unregisters slides commands");
-    assert.equal(await page.locator('#sub-window-panels [data-dock-target="views"]').count(), 0);
+    assert.equal(await page.locator('#sub-window-panels [data-dock-target="views"]:not([hidden])').count(), 0);
     await S.enable(page, ["slides"]);
     assert.equal(await page.locator('#sub-window-panels [data-dock-target="views"]').textContent(), "Slides");
     await S.enable(page, ["savedViews"]);
@@ -319,7 +319,7 @@ module.exports = async function slidesUI(browser) {
     await pane.locator(".docs-strip .ui-thumb[data-state=failed]").waitFor({state:"detached"});
 
     // Export… dropdown opens and toggles closed with Export PDF… and Export PowerPoint (.pptx)… entries.
-    const exportBtn = pane.getByRole("button", {name:"Export…", exact:true});
+    const exportBtn = pane.getByRole("button", {name:"Export", exact:true});
     await exportBtn.click();
     const exportDropdown = page.locator(".nav-menu.action-menu[role=menu]").last();
     await exportDropdown.waitFor();
@@ -352,7 +352,7 @@ module.exports = async function slidesUI(browser) {
     assert.equal(await exportBtn.isDisabled(), true);
     await page.evaluate(() => WafflePrefs.set("butter.savedViews", false));
     await page.waitForFunction(() => document.querySelector(".panel-views #views-heading")?.textContent === "Slides");
-    await pane.getByRole("button", {name:"Add saved view…"}).waitFor({state:"detached"});
+    await pane.getByRole("button", {name:"Add saved view"}).waitFor({state:"detached"});
     assert.doesNotMatch(await pane.locator(".ui-empty").textContent(), /save a view|saved view/i);
     await pane.getByRole("button", {name:"Add current frame"}).click();
     await page.waitForFunction(() => WaffleNavHost.project().slides.length === 1);

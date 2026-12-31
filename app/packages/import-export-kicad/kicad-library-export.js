@@ -14,7 +14,7 @@ if (!globalThis.WaffleSchCurves && typeof require === "function") require("../sc
 // symbol / footprint) or an array of Waffle library definitions.
 globalThis.WaffleKiCadLibraryExport = (() => {
   const A = globalThis.Waffle, {footprintsOf, displayModesOf, itemDisplayMode} = A, primaryFootprintOf = def => A.resolveFootprint(def);
-  const KR = globalThis.WaffleKiCadRecords, {writer, stacked, opening, notebook, model, rectangle, footprintModels, modelFolder, unused, sanitizeFileStem, noBom, inRange, okPt, heights} = globalThis.WaffleKiCadFootprint;
+  const KR = globalThis.WaffleKiCadRecords, {writer, stacked, opening, notebook, model, rectangle, footprintModels, modelFolder, unused, sanitizeFileStem, inRange, okPt, heights} = globalThis.WaffleKiCadFootprint;
   const q = KR.q, r4 = KR.r4, uid = KR.uid;
   const point4 = KR.point4, pts = KR.pts;
   const at = KR.at, stroke = KR.stroke, fill = KR.fill, effects = KR.effects, property = KR.property;
@@ -174,9 +174,22 @@ globalThis.WaffleKiCadLibraryExport = (() => {
         for (const [shape, end] of lead?.drawn || []) cut.set(shape, [...cut.get(shape) || [], end]);
         // An inversion bubble takes its width off the drawn line (Waffle.pinArt).
         const length = lead ? lead.drawn[0][0].pinArt && pin.length || lead.length : 0;
-        put(many ? unitOf(pin) : 1, at, "(pin " + (passive?.has(n) ? "passive" : KR.wafflePinElectricalToKiCad(pin)) + " " + KR.wafflePinStyleToKiCad(pin) + " " + KR.at(p, lead?.angle || 0, ANGLED) +
+        const orientAngle = (() => {
+          if (lead) return lead.angle;
+          const dir = pin.orientation && A.PIN_DIR?.[pin.orientation];
+          if (!dir) return 0;
+          const a = local([pin.x, pin.y]), b = local([pin.x - dir[0], pin.y - dir[1]]);
+          return n360(Math.round(Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI / 90) * 90);
+        })();
+        const altDefs = Array.isArray(pin.kicadAlternates) && pin.kicadAlternates.length ? pin.kicadAlternates
+          : Array.isArray(pin.alternates) ? pin.alternates.map(a => typeof a === "string" ? {name: a} : a) : [];
+        const pinElec = passive?.has(n) ? "passive" : KR.wafflePinElectricalToKiCad(pin);
+        const alts = altDefs.filter(a => a?.name).map(a => " (alternate " + q(overbars(a.name)) + " " +
+          (Object.hasOwn(KR.PIN_ELECTRICAL_FROM_KICAD, a.electrical) ? a.electrical : pinElec) + " " +
+          KR.kicadPinStyleToWaffle(a.style || "line") + ")").join("");
+        put(many ? unitOf(pin) : 1, at, "(pin " + pinElec + " " + KR.wafflePinStyleToKiCad(pin) + " " + KR.at(p, orientAngle, ANGLED) +
           " (length " + r4(length) + ")" + (pin.hidden ? " hide" : "") + " (name " + q(pin.name ? overbars(pin.name) : "~") + " " + effects({size: size(pin.nameSize), hide: !!pin.name && !text.name, precision: 4}) +
-          ") (number " + q(String(pin.number)) + " " + effects({size: size(pin.numberSize), hide: !text.number, precision: 4}) + "))");
+          ") (number " + q(String(pin.number)) + " " + effects({size: size(pin.numberSize), hide: !text.number, precision: 4}) + ")" + alts + ")");
       }
       count.pins++;
       pinSeen(swapped ? "approximated" : "kept", n, pin, swapped);
@@ -223,7 +236,9 @@ globalThis.WaffleKiCadLibraryExport = (() => {
     const named = shown.filter(p => p.name != null), mixed = list => new Set(list.map(Boolean)).size > 1;
     if (mixed(named.map(p => p.name)) || mixed(shown.map(p => p.number))) note("KiCad shows or hides pin names and numbers for a whole symbol. Symbols that hide only some of them show them all in KiCad.");
     const order = k => { const [u, m] = k.split("_"); return u * 10 + +m; };
-    return {...count, flags: [...(shown.length && !shown.some(p => p.number) ? ["(pin_numbers hide)"] : []), shown.length && !shown.some(p => p.name) ? "(pin_names (offset 0) hide)" : "(pin_names (offset 0.508))"],
+    const pnOff = Number.isFinite(def.symbol.pinNamesOffset) ? r4(def.symbol.pinNamesOffset) : null;
+    return {...count, flags: [...(shown.length && !shown.some(p => p.number) ? ["(pin_numbers hide)"] : []),
+      shown.length && !shown.some(p => p.name) ? "(pin_names (offset " + (pnOff ?? 0) + ") hide)" : "(pin_names (offset " + (pnOff ?? 0.508) + "))"],
       lines: [...sections].sort(([a], [b]) => order(a) - order(b)).flatMap(([k, body]) => ["(symbol " + q(name + "_" + k), ...body.map(line => "  " + line), ")"])};
   }
 
@@ -266,8 +281,8 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       const primaryFp = primaryFootprintOf(def);
       const mappedFp = patternMap?.has(def.id || def) ? patternMap.get(def.id || def) : null;
       // The library a footprint came from keeps its name while the footprint has its own (import-kicad.js and
-      // library-import-kicad.js source.entry); any other is in the library this project exports.
-      const source = def.source?.footprint?.entry || (def.source?.kind === "kicad-footprint" ? def.source.entry : ""), sourceEntry = !primaryFp || primaryFp === def.footprint ? source || "" : "";
+      // library-import-kicad.js source.entry / source.footprintRef); any other is in the library this project exports.
+      const source = def.source?.footprint?.entry || (def.source?.kind === "kicad-footprint" ? def.source.entry : "") || def.source?.footprintRef || "", sourceEntry = !primaryFp || primaryFp === def.footprint ? source || "" : "";
       const fpName = mappedFp || sanitizeToken(primaryFp?.name || def.footprint?.name || def.footprintName, "");
       const kept = !fpLibNick && /^[^:]+:./.test(sourceEntry) && (!fpName || sourceEntry.endsWith(":" + fpName));
       const fpValue = kept ? sourceEntry : fpName && (fpLibNick || mappedFp) ? (fpLibNick || libName) + ":" + fpName : fpName;
@@ -297,11 +312,11 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       }
       counts.properties += propLines.length;
 
-      const isGraphical = def.componentKind === "graphical";
+      const isGraphical = Waffle.componentKind(def) === "graphical";
       const headerFlags = [
         ...units.flags,
         "(exclude_from_sim " + (isGraphical ? "yes" : "no") + ")",
-        "(in_bom " + (noBom(def) ? "no" : "yes") + ")",
+        "(in_bom " + (Waffle.partParameters.leftOutByKind(def) ? "no" : "yes") + ")",
         "(on_board " + (isGraphical ? "no" : "yes") + ")"
       ];
 
@@ -347,10 +362,15 @@ globalThis.WaffleKiCadLibraryExport = (() => {
     const pads = fp.pads || [];
     const shapes = fp.shapes || [];
     const written = {pads: 0, graphics: 0, keepouts: 0};
-    const target = {library: true, note: report, id: key => KR.uuid(uid(pattern + key)), counts: written, copper: ["*.Cu"], layer: raw => KR.waffleLayerToKiCad(raw)};
+    const shapeCounts = new Map();
+    const shapeKey = body => { const c = (shapeCounts.get(body) || 0) + 1; shapeCounts.set(body, c); return "/fp/" + body + (c > 1 ? "#" + c : ""); };
+    const target = {library: true, note: report, id: key => KR.uuid(uid(pattern + key)), shapeKey, counts: written, copper: ["*.Cu"], layer: raw => KR.waffleLayerToKiCad(raw)};
     const stacks = pads.some(pad => stacked(target, pad)), open = shapes.some(s => opening(s, target.layer(s.layer)) !== undefined);
     const high = [...pads, ...shapes].some(o => /^User\.\d\d$/.test(target.layer(o.layer)));
-    target.modern = stacks || open || high;
+    const bareNpth = p => p.drill > 0 && p.plated === false && !p.plotLand && p.drill >= Math.min(p.w, p.h) - 1e-6;
+    const zeroMargin = pads.some(p => !bareNpth(p) && (p.maskExpansion === 0 || p.pasteExpansion === 0) || p.clearance === 0 || p.zoneLayerConnections?.length > 0) || fp.clearance === 0;
+    const knockouts = shapes.some(s => (s.kind === "text" || s.kind === "label") && s.inverted === true);
+    target.modern = stacks || open || high || zeroMargin || knockouts;
     if (stacks) report("Footprints with a pad land of their own on each layer need KiCad 9 or later: only its format holds them.", pattern);
     if (high) report("Footprints with drawings on User.10 or above need KiCad 9 or later: only its format holds those layers.", pattern);
     if (open) report("Footprints with solder mask openings over their copper lines need KiCad 9 or later: only its format holds them.", pattern);
@@ -373,6 +393,8 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       "  " + property("Datasheet", datasheetOf(def), [0, 0], {layer: "F.Fab", size: 1, thickness: 0.15, hide: true, uuid: uid(pattern + "/prop/Datasheet")}),
       "  " + property("Description", def.description || "", [0, 0], {layer: "F.Fab", size: 1, thickness: 0.15, hide: true, uuid: uid(pattern + "/prop/Description")})
     );
+    if (inRange(fp.clearance)) lines.push("  (clearance " + KR.n(fp.clearance) + ")");
+    if (Number.isInteger(fp.zoneConnect) && fp.zoneConnect >= 0 && fp.zoneConnect <= 3) lines.push("  (zone_connect " + fp.zoneConnect + ")");
     const file = writer(target), frame = {ref: pattern, layer: "Top"};
     lines.push(...[...file.attributes(def, fp), ...file.netTies(def, fp)].map(row => "  " + row));
     shapes.forEach((s, i) => lines.push(...file.graphic(s, frame, "/shape/" + i).map(row => "  " + row)));
@@ -383,7 +405,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
         onFeature?.("Pad", "dropped", name, "Footprint-owned via omitted.");
         continue;
       }
-      const rows = file.pad(pad, frame, [pad.x, pad.y], "/pad/" + i);
+      const rows = file.pad(pad, frame, [pad.x, pad.y], "/pad/" + i, undefined, Number.isInteger(pad.zoneConnect) ? pad.zoneConnect : undefined);
       lines.push(...rows.map(row => "  " + row));
       if (rows.length) onFeature?.("Pad", "kept", name + " " + (pad.number || ""));
       else onFeature?.("Pad", "dropped", name, "Pad could not be represented in KiCad.");

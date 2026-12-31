@@ -207,7 +207,7 @@ const board8 = () => {
   // mirrorProblem allows asymmetric backdrillPairs when room uses no backdrills, and blocks when used without mirror pair.
   assert.equal(S.mirrorProblem(doc, defs, {layers:["Top", "Bottom"], spans:[], backdrills:[]}), null);
   const asymProblem = S.mirrorProblem(doc, defs, {layers:["Top", "Bottom"], spans:[], backdrills:[{side:"top", toLayer:"Inner 2"}]});
-  assert.ok(asymProblem && /backdrill pair/.test(asymProblem), "missing mirror backdrill pair flagged when room uses it");
+  assert.ok(asymProblem && /back-drill pair/i.test(asymProblem), "missing mirror backdrill pair flagged when room uses it");
 }
 
 // 6. ViaStubs unreachable blind/buried recommendation guard + standalone fallback without VS.
@@ -419,7 +419,7 @@ async function backdrillUI() {
     doc.items.push({id:"v-miss", kind:"via", x:10, y:10, diameter:0.6, drill:0.3, layer:"Multi", net:"S1",
       backdrill:{from:"top", toLayer:"Inner 9", stubMax:0.15}});
     const dlg = await WaffleStackupUI.open({doc, project: Waffle.project("BdUI"), defs: new Map(), tab: "vias", edit: fn => fn(), info() {}});
-    const bdTable = dlg.findAll(n => n.getAttribute("aria-label") === "Backdrill pairs")[0];
+    const bdTable = dlg.findAll(n => n.getAttribute("aria-label") === "Back-drill pairs")[0];
     assert.ok(bdTable.textContent.includes("Inner 9") && bdTable.textContent.includes("Layer missing from the stack"),
       "Backdrill Pairs UI renders orphan warning row for missing stop layer");
 

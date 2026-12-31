@@ -100,10 +100,10 @@ module.exports = async function run(browser) {
     // Right-click 1 polygon pour -> Slice enabled, Combine disabled, Subtract enabled
     await page.evaluate(() => WaffleNavHost.select(["p1"], "p1"));
     await rightClickWorld(page, [5, 10]);
-    const ctxMenu = page.locator(".nav-menu[role=menu]");
+    const ctxMenu = page.locator(".nav-menu[role=menu]:not(.nav-submenu)");
     await ctxMenu.waitFor({state: "visible"});
     const singleStates = await page.evaluate(() => {
-      const m = document.querySelector(".nav-menu[role=menu]");
+      const m = document.querySelector(".nav-menu[role=menu]:not(.nav-submenu)");
       const get = a => { const b = m.querySelector(`[data-menu-action="${a}"]`); return b ? {present: true, disabled: b.disabled} : {present: false}; };
       return {slice: get("polygon-slice"), combine: get("polygon-combine"), subtract: get("polygon-subtract")};
     });
@@ -120,7 +120,7 @@ module.exports = async function run(browser) {
     await rightClickWorld(page, [5, 10]);
     await ctxMenu.waitFor({state: "visible"});
     const multiStates = await page.evaluate(() => {
-      const m = document.querySelector(".nav-menu[role=menu]");
+      const m = document.querySelector(".nav-menu[role=menu]:not(.nav-submenu)");
       const get = a => { const b = m.querySelector(`[data-menu-action="${a}"]`); return b ? {present: true, disabled: b.disabled} : {present: false}; };
       return {slice: get("polygon-slice"), combine: get("polygon-combine"), subtract: get("polygon-subtract")};
     });
@@ -157,7 +157,7 @@ module.exports = async function run(browser) {
     await rightClickWorld(page, [46, 15]);
     await ctxMenu.waitFor({state: "visible"});
     const cutoutStates = await page.evaluate(() => {
-      const m = document.querySelector(".nav-menu[role=menu]");
+      const m = document.querySelector(".nav-menu[role=menu]:not(.nav-submenu)");
       const head = m.querySelector(".nav-menu-head")?.textContent?.trim() || "";
       return {head, actions: ["polygon-slice", "polygon-combine", "polygon-subtract"].map(a => !!m.querySelector(`[data-menu-action="${a}"]`))};
     });
@@ -181,7 +181,7 @@ module.exports = async function run(browser) {
     await rightClickP2();
     await ctxMenu.waitFor({state: "visible"});
     const unselState = await page.evaluate(() => {
-      const m = document.querySelector(".nav-menu[role=menu]");
+      const m = document.querySelector(".nav-menu[role=menu]:not(.nav-submenu)");
       const subBtn = m.querySelector('[data-menu-action="polygon-subtract"]');
       const slcBtn = m.querySelector('[data-menu-action="polygon-slice"]');
       return {subDisabled: subBtn?.disabled, slcDisabled: slcBtn?.disabled};

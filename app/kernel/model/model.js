@@ -82,10 +82,21 @@ globalThis.Waffle = (() => {
     return dnpKeys.some(k => k in params && (truthy(params[k]) || dnpText.test(params[k]) || params[k] === "")) || fitKeys.some(k => k in params && (falsy(params[k]) || dnpText.test(params[k]))) || statusKeys.some(k => k in params && dnpText.test(params[k]));
   }
   const isDnp = (item, def) => doNotPopulate(item, clean(item?.value), null, def);
+  // Altium's Component Type (SchDoc COMPONENTKIND 0-6), of the part, else of its definition, as a name or Altium's number.
+  // Graphical parts are drawings (no netlist, ERC or BOM); mechanical parts go to the board but not into nets, ERC or the
+  // BOM; net ties join nets on purpose.
+  const COMPONENT_KINDS = Object.freeze(["standard", "mechanical", "graphical", "netTie", "netTieNoBom", "standardNoBom", "jumper"]);
+  const NO_BOM_KINDS = new Set(["mechanical", "graphical", "netTieNoBom", "standardNoBom"]);
+  function componentKind(item, def, other) {
+    const raw = item?.componentKind ?? def?.componentKind ?? other;
+    if (raw == null) return "standard";
+    const k = String(raw).replace(/[\s_()-]+/g, "").toLowerCase();
+    return COMPONENT_KINDS.find((c, n) => c.toLowerCase() === k || String(n) === k) || "standard";
+  }
+  const leftOutByKind = (item, def, other) => item?.excludeFromBOM === true || def?.excludeFromBOM === true || NO_BOM_KINDS.has(componentKind(item, def, other));
   function notInBOM(item, def, params = parameters(item, def)) {
-    if (item?.excludeFromBOM === true || def?.excludeFromBOM === true || item?.inBOM === false || def?.inBOM === false) return true;
-    const kind = clean(item?.componentKind ?? def?.componentKind ?? params.COMPONENTKIND ?? params["COMPONENT KIND"]).toLowerCase();
-    return /^(1|2|4|5|mechanical|graphical|net ?tie ?\(no ?bom\)|standard ?\(no ?bom\)|net_?tie_?no_?bom|standard_?no_?bom)$/.test(kind) || truthy(params["EXCLUDE FROM BOM"]) || falsy(params["IN BOM"]) || falsy(params.BOM);
+    if (item?.inBOM === false || def?.inBOM === false) return true;
+    return leftOutByKind(item, def, params.COMPONENTKIND ?? params["COMPONENT KIND"]) || truthy(params["EXCLUDE FROM BOM"]) || falsy(params["IN BOM"]) || falsy(params.BOM);
   }
   const occurrenceSource = Symbol("panel source part"), keyOf = item => item.link || item[occurrenceSource] || item.id;
   const samePart = (a, b) => a.link ? a.link === b.link : !b.link && keyOf(a) === keyOf(b);
@@ -128,7 +139,7 @@ globalThis.Waffle = (() => {
     if (links.size || ids.size) for (const item of leftOutByDesignator(proj, excluded, i => i.dnp === false || override?.(i) === false)) (item.link ? links : ids).add(keyOf(item));
     return links.size ? item => excluded(item) || links.has(channelSource(item)) && !direct.get(channelSource(item))?.has(item.link) : excluded;
   }
-  const partParameters = {clean, upper, paramKey, parameterKeys, parameters, fieldOf, purchasingField, FIELD_KEYS, fallbackParameters, truthy, falsy, doNotPopulate, isDnp, notInBOM, keyOf, occurrenceSource, samePart, channelSource, channelEntries, appliedChannel, notFittedParts};
+  const partParameters = {clean, upper, paramKey, parameterKeys, parameters, fieldOf, purchasingField, FIELD_KEYS, fallbackParameters, truthy, falsy, doNotPopulate, isDnp, leftOutByKind, notInBOM, keyOf, occurrenceSource, samePart, channelSource, channelEntries, appliedChannel, notFittedParts};
   // ---- Numbers, via sizes, snap, units ----
   const TENS = Array.from({length: 23}, (_, p) => Number("1e" + p));
   function projectNumber(n) {
@@ -182,50 +193,38 @@ globalThis.Waffle = (() => {
     const refusal = (said, props) => record(Object.assign(Error(), props, {message: said}), "message");
     const plain = x => JSON.stringify(x, (k, v) => k === "said" && typeof v === "object" ? undefined : v), told = (x, field, u) => sentence(x.said?.[field] ?? x[field], u);
     const parse = (text, u = "mm") => { const m = String(text ?? "").trim().toLowerCase().match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(mm|mils?|thou|th|inch(?:es)?|in|"|µm|μm|um|cm)?$/), n = m ? Number(m[1]) : NaN; return Number.isFinite(n) ? toMm(n, alias[m[2]] || normal(u)) : NaN; };
+    // The fields of a model object whose number, or pair of numbers, is a length.
+    const LENGTHS = new Set(["x", "y", "w", "h", "r", "width", "height", "length", "thickness", "diameter", "radius", "size", "grid",
+      "drill", "slotLength", "strokeWidth", "fontWidth", "clearance", "boardClearance", "maskExpansion", "pasteExpansion", "trackWidth", "viaDiameter", "viaDrill",
+      "reliefConductorWidth", "reliefAirGap", "neckWidth", "hatchPitch", "hatchWidth", "minPrimLength", "arcApproximation", "at", "refAt", "valueAt"]);
+    const isLength = field => LENGTHS.has(field);
     const lists = {pcb: {mil: [1, 2, 5, 10, 20, 25, 50, 100], mm: [.01, .025, .05, .1, .25, .5, 1, 2.5]}, schematic: {mil: [10, 50, 100], mm: [.254, 1.27, 2.54]}};
     const gridLimits = kind => ({min: kind === "pcb" ? .001 : MIL, max: 1e7});
     const presets = (u, kind) => { const fam = kind === "schematic" ? kind : "pcb", disp = normal(u), {min, max} = gridLimits(fam); return lists[fam][disp].map(n => toMm(n, disp)).filter(n => n >= min && n <= max); };
-    return {MIL, MIN_GRID: MIL, normal, toMm, fromMm, value, format, readout, reading, fromMm2, toMm2, length, area, point, sentence, phrase, record, refusal, told, plain, parse, gridLimits, presets};
+    return {MIL, MIN_GRID: MIL, normal, toMm, fromMm, value, format, readout, reading, fromMm2, toMm2, length, area, point, sentence, phrase, record, refusal, told, plain, parse, isLength, gridLimits, presets};
   })();
-  // ---- Pure 2D geometry (fast 90° transforms + WaffleGeometry delegates) ----
+  // ---- Pure 2D geometry (transforms + WaffleGeometry delegates) ----
   const rad = a => a * Math.PI / 180;
-  function rotate(p, a) {
-    const x = p[0], y = p[1]; if (a === 0) return [x, y];
-    if (a % 90 === 0) { const q = ((a / 90) % 4 + 4) & 3; return q === 0 ? [x, y] : q === 1 ? [-y, x] : q === 2 ? [-x, -y] : [y, -x]; }
-    const r = a * (Math.PI / 180), c = Math.cos(r), s = Math.sin(r); return [x * c - y * s, x * s + y * c];
-  }
+  // The arithmetic of every earlier build, a quarter turn too: an import's retained numbers are addressed, and films are
+  // written, over the last bit. Neighbours ask for the same angle, so the last one's cosine and sine are kept.
+  let turned = 0, turnC = 1, turnS = 0;
+  const turnTo = a => { if (!Object.is(a, turned)) { turnC = Math.cos(rad(a)); turnS = Math.sin(rad(a)); turned = a; } };
+  function rotate(p, a) { turnTo(a); return [p[0] * turnC - p[1] * turnS, p[0] * turnS + p[1] * turnC]; }
   function world(p, item) {
-    const x = item.mirror ? -p[0] : p[0], y = p[1], ix = item.x, iy = item.y, a = item.angle || 0;
-    if (!a) return [x + ix, y + iy];
-    if (a % 90 === 0) { const q = ((a / 90) % 4 + 4) & 3; return q === 0 ? [x + ix, y + iy] : q === 1 ? [-y + ix, x + iy] : q === 2 ? [-x + ix, -y + iy] : [y + ix, -x + iy]; }
-    const r = a * (Math.PI / 180), c = Math.cos(r), s = Math.sin(r); return [x * c - y * s + ix, x * s + y * c + iy];
+    const x = item.mirror ? -p[0] : p[0], y = p[1]; turnTo(item.angle || 0);
+    return [x * turnC - y * turnS + item.x, x * turnS + y * turnC + item.y];
   }
   function pushPadCorners(pts, px, py, w, h, angle, mirror) {
     const hw = w / 2, hh = h / 2, mx = mirror ? -hw : hw;
     if (!angle) { pts.push([-mx + px, -hh + py], [mx + px, -hh + py], [mx + px, hh + py], [-mx + px, hh + py]); return pts; }
-    if (angle % 90 === 0) {
-      const q = ((angle / 90) % 4 + 4) & 3;
-      if (q === 0) pts.push([-mx + px, -hh + py], [mx + px, -hh + py], [mx + px, hh + py], [-mx + px, hh + py]);
-      else if (q === 1) pts.push([hh + px, -mx + py], [hh + px, mx + py], [-hh + px, mx + py], [-hh + px, -mx + py]);
-      else if (q === 2) pts.push([mx + px, hh + py], [-mx + px, hh + py], [-mx + px, -hh + py], [mx + px, -hh + py]);
-      else pts.push([-hh + px, mx + py], [-hh + px, -mx + py], [hh + px, -mx + py], [hh + px, mx + py]);
-      return pts;
-    }
-    const r = angle * (Math.PI / 180), c = Math.cos(r), s = Math.sin(r), dx = mx * c, dy = mx * s, ex = hh * s, ey = hh * c;
+    turnTo(angle); const c = turnC, s = turnS, dx = mx * c, dy = mx * s, ex = hh * s, ey = hh * c;
     pts.push([-dx + ex + px, -dy - ey + py], [dx + ex + px, dy - ey + py], [dx - ex + px, dy + ey + py], [-dx - ex + px, -dy + ey + py]);
     return pts;
   }
   function transformPointsInPlace(pts, item) {
     const ix = item.x, iy = item.y, a = item.angle || 0, mirror = !!item.mirror, n = pts.length;
-    if (!a || a % 90 === 0) {
-      const q = a ? ((a / 90) % 4 + 4) & 3 : 0;
-      if (q === 0) { if (mirror) for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [-p[0] + ix, p[1] + iy]; } else for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [p[0] + ix, p[1] + iy]; } }
-      else if (q === 1) { if (mirror) for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [-p[1] + ix, -p[0] + iy]; } else for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [-p[1] + ix, p[0] + iy]; } }
-      else if (q === 2) { if (mirror) for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [p[0] + ix, -p[1] + iy]; } else for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [-p[0] + ix, -p[1] + iy]; } }
-      else { if (mirror) for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [p[1] + ix, p[0] + iy]; } else for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [p[1] + ix, -p[0] + iy]; } }
-      return pts;
-    }
-    const r = a * (Math.PI / 180), c = Math.cos(r), s = Math.sin(r), mc = mirror ? -c : c, ms = mirror ? -s : s;
+    if (!a) { for (let k = 0; k < n; k++) { const p = pts[k]; pts[k] = [(mirror ? -p[0] : p[0]) + ix, p[1] + iy]; } return pts; }
+    turnTo(a); const c = turnC, s = turnS, mc = mirror ? -c : c, ms = mirror ? -s : s;
     for (let k = 0; k < n; k++) { const p = pts[k], x = p[0], y = p[1]; pts[k] = [x * mc - y * s + ix, x * ms + y * c + iy]; }
     return pts;
   }
@@ -513,14 +512,19 @@ globalThis.Waffle = (() => {
   const pcbMirror = (() => {
     const opposite = {Top: "Bottom", Bottom: "Top", Silk: "Bottom silk", "Bottom silk": "Silk", "Top mask": "Bottom mask", "Bottom mask": "Top mask",
       "Top paste": "Bottom paste", "Bottom paste": "Top paste", "Top coverlay": "Bottom coverlay", "Bottom coverlay": "Top coverlay", "Top stiffener": "Bottom stiffener", "Bottom stiffener": "Top stiffener"};
+    const DRAWN = {"Mechanical 13": "Mechanical 14", "Mechanical 15": "Mechanical 16", "Mechanical 17": "Mechanical 18"};
+    for (const [k1, k2] of Object.entries(DRAWN)) DRAWN[k2] = k1;
     const angle = a => ((Math.round((a || 0) * 1e6) / 1e6) % 360 + 360) % 360 || 0, reflect = p => [-p[0], p[1]], keep = n => n;
     const layer = (name, inner = 0) => { if (name == null) return name; if (Object.hasOwn(opposite, name)) return opposite[name]; const m = /^Inner (\d+)$/.exec(name); return m && inner > 0 && +m[1] <= inner ? "Inner " + (inner + 1 - +m[1]) : name; };
+    const sideWith = twin => (name, inner) => { const m = layer(name, inner); return m === name ? twin(name) : m; };
+    const drawnLayer = sideWith(n => DRAWN[n] || n);
     const lettering = (item, l = item.layer) => typeof item.mirrored === "boolean" ? item.mirrored : /^Bottom/.test(l || "");
-    const labelRows = (rows, inner) => rows.map(a => ({...a, at: reflect(a.at), angle: angle(-a.angle), layer: layer(a.layer, inner), mirrored: !a.mirrored}));
+    const labelRows = (rows, inner, side = layer) => rows.map(a => ({...a, at: reflect(a.at), angle: angle(-a.angle), layer: side(a.layer, inner), mirrored: !a.mirrored}));
     const partText = (part, inner = 0) => {
       for (const k of ["refAt", "valueAt"]) if (Array.isArray(part[k])) part[k] = reflect(part[k]);
       if (Number.isFinite(part.designator?.x)) part.designator = {...part.designator, x: -part.designator.x, angle: angle(-(part.designator.angle || 0))};
-      for (const k of ["boardLabels", "hiddenBoardLabels"]) if (Array.isArray(part[k])) part[k] = labelRows(part[k], inner);
+      const side = /^components(?:6)?\/data#\d+$/.test(part.sourceRecord || "") ? layer : drawnLayer;
+      for (const k of ["boardLabels", "hiddenBoardLabels"]) if (Array.isArray(part[k])) part[k] = labelRows(part[k], inner, side);
     };
     const padArtwork = (p, inner, side = layer) => ({
       ...p, ...(Array.isArray(p.poly) && {poly: p.poly.map(reflect)}), ...(Array.isArray(p.pasteApertures) && {pasteApertures: p.pasteApertures.map(q => Number.isFinite(q?.x) ? {...q, x: -q.x} : q)}),
@@ -626,8 +630,6 @@ globalThis.Waffle = (() => {
       return {defs, uses, root};
     }
     const lying = (proj, {uses, root} = placements(proj)) => { const unplaced = proj?.documents?.some(d => d.kind === "pcb") ? undefined : "Top"; return of => { const {def, over} = root(of); return drawnBelow(def, uses.get(def?.id)?.side ?? unplaced) !== over ? "Bottom" : "Top"; }; };
-    const DRAWN = {"Mechanical 13": "Mechanical 14", "Mechanical 15": "Mechanical 16", "Mechanical 17": "Mechanical 18"};
-    for (const [k1, k2] of Object.entries(DRAWN)) DRAWN[k2] = k1;
     function mechanicalTwin(def, names) {
       const word = /bottom|bot(?![a-z])|top/i, sided = Object.entries(names || {}).filter(([, name]) => word.test(name));
       if (def.category !== "PCB footprints" && !sided.length) return name => DRAWN[name] || name;
@@ -645,7 +647,7 @@ globalThis.Waffle = (() => {
         return {...out, ...bodiesDrawn({model3d: def.model3d}, def, defs, true), footprint: draw(def.footprint), ...(def.footprints && {footprints: def.footprints.map(draw)})};
       };
     }
-    const mirrored = (def, inner = 0) => ({...def, mirrorOf: def.id, modelTurned: !def.mirrorOf || def.modelTurned === false, footprint: footprint(def.footprint, inner), ...(Array.isArray(def.footprints) && {footprints: def.footprints.map(fp => footprint(fp, inner))})});
+    const mirrored = (def, inner = 0) => { const side = sideWith(mechanicalTwin(def)); return {...def, mirrorOf: def.id, modelTurned: !def.mirrorOf || def.modelTurned === false, footprint: footprint(def.footprint, inner, false, side), ...(Array.isArray(def.footprints) && {footprints: def.footprints.map(fp => footprint(fp, inner, false, side))})}; };
     function inPlaceOf(other, def, defs, bottom) {
       if (!other?.footprint) return other;
       const at = {layer: bottom ? "Bottom" : "Top"}, on = drawnBelow(other) === bottom ? other : mirrored(other), over = turned(def, defs, at);
@@ -691,9 +693,8 @@ globalThis.Waffle = (() => {
     const g = gate(geometries(def, kind, item), item, kind === "pcb" ? 1 : def), list = g?.pins || g?.pads;
     if (!list?.length) return [];
     const ix = item.x, iy = item.y, a = item.angle || 0, mirror = !!item.mirror, n = list.length, out = new Array(n);
-    if (!a || (a % 90 === 0 && (((a / 90) % 4 + 4) & 3) === 0)) { for (let k = 0; k < n; k++) { const pin = list[k]; out[k] = {...pin, at: [(mirror ? -pin.x : pin.x) + ix, pin.y + iy]}; } return out; }
-    if (a % 90 === 0) { const q = ((a / 90) % 4 + 4) & 3; for (let k = 0; k < n; k++) { const pin = list[k], x = mirror ? -pin.x : pin.x, y = pin.y; out[k] = {...pin, at: q === 1 ? [-y + ix, x + iy] : q === 2 ? [-x + ix, -y + iy] : [y + ix, -x + iy]}; } return out; }
-    const r = a * (Math.PI / 180), c = Math.cos(r), s = Math.sin(r), mc = mirror ? -c : c, ms = mirror ? -s : s;
+    if (!a) { for (let k = 0; k < n; k++) { const pin = list[k]; out[k] = {...pin, at: [(mirror ? -pin.x : pin.x) + ix, pin.y + iy]}; } return out; }
+    turnTo(a); const c = turnC, s = turnS, mc = mirror ? -c : c, ms = mirror ? -s : s;
     for (let k = 0; k < n; k++) { const pin = list[k]; out[k] = {...pin, at: [pin.x * mc - pin.y * s + ix, pin.x * ms + pin.y * c + iy]}; }
     return out;
   }
@@ -778,9 +779,13 @@ globalThis.Waffle = (() => {
     return {used, packages, reserve, finalize, freeUnit, findFit};
   }
   function nextRef(proj, prefix) { const base = String(prefix || "U").replace(/\?/g, "") || "U", used = new Set(everyDocument(proj).flatMap(d => d.items.filter(i => i.kind === "part" && i.ref).map(i => i.ref))); let n = 1; while (used.has(base + n)) n++; return base + n; }
+  /** A pad that takes the net of a pin: it has a number and is not one of the footprint's own vias. */
+  const isPinPad = p => p.number !== "" && p.number != null && !p.thermalVia && p.kind !== "via";
+  /** The nets of a new part from this footprint, which can name those of the part that it was read from: none of its pins has one yet. */
+  function newPinNets(fp) { const pads = fp?.pads || [], pins = new Set(pads.filter(isPinPad).map(p => String(p.number))); return Object.fromEntries(pads.filter(p => p.net && pins.has(String(p.number))).map(p => [p.number, ""])); }
   function instantiate(proj, def, p, angle = 0, other = null) {
     const fpName = other?.footprintName && footprintsOf(def).some(f => String(f.name || "").trim().toUpperCase() === String(other.footprintName).trim().toUpperCase()) ? other.footprintName : null;
-    return {id: id(), kind: "part", def: def.id, ref: other?.ref || nextRef(proj, def.prefix || "U"), value: other?.value ?? def.value ?? def.name, link: other?.link || id(), x: p[0], y: p[1], angle, pinNets: {}, ...(fpName ? {footprintName: fpName} : {})};
+    return {id: id(), kind: "part", def: def.id, ref: other?.ref || nextRef(proj, def.prefix || "U"), value: other?.value ?? def.value ?? def.name, link: other?.link || id(), x: p[0], y: p[1], angle, pinNets: newPinNets(resolveFootprint(def, {footprintName: fpName})), ...(fpName ? {footprintName: fpName} : {})};
   }
   function joinGate(item, pkg, /** @type {{value?: string, parameters?: Record<string, any>}} */ {value, parameters} = {}) {
     if (pkg.link) item.link = pkg.link; if ((value ?? pkg.value) != null) item.value = value ?? pkg.value;
@@ -817,13 +822,7 @@ globalThis.Waffle = (() => {
       if (i.kind === "netlabel" && !Sem.isBus(i.text)) { const k = node([i.x, i.y]); if (i.text) names.push([k, i.text]); tags.push([k, i.id]); }
       if (Sem.KINDS.has(i.kind)) for (const [p, name, entry] of Sem.netSources(i)) { const k = node(p); if (isNetTag(i)) tags.push([k, i.id]); else nodes?.push([i.id + "/" + entry, k]); if (name) names.push([k, name]); else entryNodes.add(k); }
     }
-    const rows = new Map(), cols = new Map(), add = (m, k, v) => { if (!m.has(k)) m.set(k, []); m.get(k).push(v); };
-    for (const [k, p] of coords) { add(rows, Math.round(p[1] * 10000), [k, p]); add(cols, Math.round(p[0] * 10000), [k, p]); }
-    for (const [w, k] of wires) for (let n = 1; n < w.points.length; n++) {
-      const a = w.points[n - 1], b = w.points[n];
-      if (a[1] === b[1] || a[0] === b[0]) { const axis = a[1] === b[1] ? rows : cols, at = Math.round((a[1] === b[1] ? a[1] : a[0]) * 10000); for (let d = -2; d <= 2; d++) for (const [j, p] of axis.get(at + d) || []) if (nearSegment(p, a, b) < wireContactTolerance) join(k, j); }
-      else for (const [j, p] of coords) if (nearSegment(p, a, b) < wireContactTolerance) join(k, j);
-    }
+    Sem.joinSegments(coords, wires, wireContactTolerance, join, 2);
     const harness = Host.get("harness"), harnessBind = harness?.bindLocal?.(harness?.harnessNetworks?.(doc, {masked}), {node, parent, join});
     let wiredRoots;
     for (const c of contacts) {
@@ -1135,10 +1134,12 @@ globalThis.Waffle = (() => {
     const req = (proj, r, v) => { if (!v) throw Error("There is no assembly variant called " + (obj(r) ? r.name || r.id : r) + ". Variants: " + (list(proj).map(x => x.name).join(", ") || "none") + "."); return v; };
     const named = (proj, name) => req(proj, name, byName(proj, name));
     const current = (proj, r) => proj?.variantApplied !== undefined ? null : r === undefined ? (proj?.activeVariant ? find(proj, {id: proj.activeVariant}) : null) : (r === null || r === "" ? null : req(proj, r, find(proj, r)));
+    // The name of the variant a project is read as: the one applied to it, else the one asked for or active; null: base design.
+    const nameOf = (proj, r) => proj?.variantApplied?.name ?? current(proj, r)?.name ?? null;
     const lost = proj => proj?.activeVariant && proj.variantApplied === undefined && !current(proj) ? "The active assembly variant no longer exists. The base design was used." : "";
     const outputVariant = (proj, r) => { const v = current(proj, r); if (v && !Host.get("variants")) throw Error("Load assembly variants before generating this output."); return v; };
     const forOutput = (proj, r) => { outputVariant(proj, r); return Host.get("variants")?.forOutput(proj, r) ?? proj; };
-    return Object.freeze({LIMIT, sameName, checkEntry, validate, list, byName, named, find, current, lost, outputVariant, forOutput});
+    return Object.freeze({LIMIT, sameName, checkEntry, validate, list, byName, named, find, current, nameOf, lost, outputVariant, forOutput});
   })();
   const notebookKinds = new Set(["richtext", "math", "calculation", "widget", "imageMarkup", "notesLayer", "sticky", "callout", "reviewItem", "inkStroke"]);
   const NOTEBOOK_TF = [["sticky", "sticky"], ["callout", "callout"], ["ink", "inkStroke"], ["widget", "widget"], ["calculation", "calculation"]];
@@ -1189,6 +1190,8 @@ globalThis.Waffle = (() => {
     }
     for (const a of v) if (a.assetId != null) { const t = byId.get(a.assetId); chk(t && (t.zlib != null || t.stepText != null)); }
   }
+  // A 3D body record of an Altium cylinder that stands upright: its outline between its heights, as an extruded body is.
+  const isUprightCylinder = b => b.modelType === "2" && !b.rotation[0] && !b.rotation[1];
   function* vBodies(v, c) {
     chk(Array.isArray(v)); const side = s => s === "Top" || s === "Bottom";
     for (const b of v) {
@@ -1422,7 +1425,7 @@ globalThis.Waffle = (() => {
       part: "the same gate, as Altium numbers it",
       unionId: "a union names the objects that move together",
       groupId: "a group, as a union",
-      pourIndex: "a pour is numbered again when another moves in the pour order; an order that would change a locked pour's copper is refused where it is set (WafflePolygonPour.checkOrder)",
+      pourIndex: "a pour is numbered again when another moves in the pour order; an order that would change a locked pour's copper is refused where it is set",
       priority: "the pour order as older files hold it",
       copperBasis: "what a pour's copper was last calculated from, written with every repour"
     });
@@ -1468,7 +1471,7 @@ globalThis.Waffle = (() => {
     if (host.isCurrent?.() === false) throw Error("The project or document changed.");
     if (typeof host.edit !== "function") fn(); else if (host.edit(fn, label, touched, scope) === false) throw Error(host.lastInfo?.() || "Nothing was changed.");
   }
-  const api = {locks, editOrThrow, isCoordinate: xy, registerValidator, provideRegionShape, provideSheetInstances, sheetInstances, sheetSubtree, readJSON, gate, gateLabel, parseGateRef, unitOf, unitCount, implicitPowerNet, canShareDesignator, designatorPrefix, named, setElsewhere, everyDocument, packageTracker, displayModesOf, itemDisplayMode, partDisplayMode, padsForPin, pinForPad, special, partText, fieldReference, projectText, id, withRevisionIds, clone, freeBuffer, padCornerRatio, padNumericSpec, padDimensions, partParameters, variants, projectNumber, pointKey, same, viaLimits, preferredViaSize, viaSize, snap, snapStep, units, rad, rotate, world, placement, drillCore, arcPoint, arcSweep, arcProjection, fileArc, transformArc, boardTransform, transformItem, transformRef, copiedDimension, alongAxis, pathArc, pathLength, PIN_DIR, pinArt, shownPinText, pinTextFor, pinTextShown, isPinText, nearSegment, offsetPoly, landWithin, triangulateRing, mergeConvex, pathBetween, sheet, projectSheet, documentMetadata, sameDocumentMetadata, isOffsheet, offsheetAngle, offsheetIO, project, findDocument, boardSelection, currentBoard, preferredDocument, findPart, boardScope, boardSheets, scopeSheets, partKeys, holdsPart, sharedBoards, boardExpects, coverage, childSheet, pristineImportPlaceholder, footprintsOf, resolveFootprint, placedFootprint, placedDefinition, retainedMirrorSource, geometries, pins, terminalId, terminalGeometry, similarProperties, definitionGeometry, sameGeometry, pcbMirror, footprintPadKeys, inFootprint, about, aboutKey, symbolPoints, itemPoints, bounds, docBounds, nextRef, instantiate, joinGate, packageRefs, wireVertices, NET_TAG_KINDS, isNetTag, netTagName, itemNet, connectivity, sheetEntry, sheetNets, autoNetName, keepoutBits, keepoutBlocks, moveItem, wireStretch, wireStretchState, restoreWireStretch, transformPart, pinTags, pinGroups, sameGroups, wireArms, wireTaps, isImplicitWire, implicitExclusive, implicitPinWires, schematicAttachments, validOutline, validate, validationSteps, validInfinitePdfOptions, notebookImage, notebookItemKind, isRichTextFrame, isNoteTextFrame, AUTO_NET_NAME, isAutoNetName, takeItems, backdrillsOf, packBackdrill, setBackdrillSide, pruneOrphanMeanders, settleMeanders, transformMeanders, lostMeanders, moveMeanders, terminalContacts, examined};
+  const api = {COMPONENT_KINDS, componentKind, locks, editOrThrow, isUprightCylinder, isCoordinate: xy, registerValidator, provideRegionShape, provideSheetInstances, sheetInstances, sheetSubtree, readJSON, gate, gateLabel, parseGateRef, unitOf, unitCount, implicitPowerNet, canShareDesignator, designatorPrefix, isPinPad, newPinNets, named, setElsewhere, everyDocument, packageTracker, displayModesOf, itemDisplayMode, partDisplayMode, padsForPin, pinForPad, special, partText, fieldReference, projectText, id, withRevisionIds, clone, freeBuffer, padCornerRatio, padNumericSpec, padDimensions, partParameters, variants, projectNumber, pointKey, same, viaLimits, preferredViaSize, viaSize, snap, snapStep, units, rad, rotate, world, placement, drillCore, arcPoint, arcSweep, arcProjection, fileArc, transformArc, boardTransform, transformItem, transformRef, copiedDimension, alongAxis, pathArc, pathLength, PIN_DIR, pinArt, shownPinText, pinTextFor, pinTextShown, isPinText, nearSegment, offsetPoly, landWithin, triangulateRing, mergeConvex, pathBetween, sheet, projectSheet, documentMetadata, sameDocumentMetadata, isOffsheet, offsheetAngle, offsheetIO, project, findDocument, boardSelection, currentBoard, preferredDocument, findPart, boardScope, boardSheets, scopeSheets, partKeys, holdsPart, sharedBoards, boardExpects, coverage, childSheet, pristineImportPlaceholder, footprintsOf, resolveFootprint, placedFootprint, placedDefinition, retainedMirrorSource, geometries, pins, terminalId, terminalGeometry, similarProperties, definitionGeometry, sameGeometry, pcbMirror, footprintPadKeys, inFootprint, about, aboutKey, symbolPoints, itemPoints, bounds, docBounds, nextRef, instantiate, joinGate, packageRefs, wireVertices, NET_TAG_KINDS, isNetTag, netTagName, itemNet, connectivity, sheetEntry, sheetNets, autoNetName, keepoutBits, keepoutBlocks, moveItem, wireStretch, wireStretchState, restoreWireStretch, transformPart, pinTags, pinGroups, sameGroups, wireArms, wireTaps, isImplicitWire, implicitExclusive, implicitPinWires, schematicAttachments, validOutline, validate, validationSteps, validInfinitePdfOptions, notebookImage, notebookItemKind, isRichTextFrame, isNoteTextFrame, AUTO_NET_NAME, isAutoNetName, takeItems, backdrillsOf, packBackdrill, setBackdrillSide, pruneOrphanMeanders, settleMeanders, transformMeanders, lostMeanders, moveMeanders, terminalContacts, examined};
   Host.provide("model", api);
   return api;
 })();

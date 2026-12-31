@@ -75,7 +75,7 @@ def main():
                 (dict(where="track where width < 0.0001 mm"), "selects no objects in Analog layout"),
                 (dict(where="track where widht < 0.3 mm"), "no value for a field it tests"),
                 (dict(where='part where designator = "u3"'), 'Did you mean "U3"?'),
-                (dict(where="IsTrack And Width < 0.3mm"), "must be in the Design Query Language"),
+                (dict(where="IsTrack And Width < 0.3mm"), "must be in the design query language"),
                 (dict(where="net in class HighSpeed"), "selects nets, not objects"),
                 (dict(where="pad on layer Top"), "component pins or pads"),
                 (dict(where="track where width <"), "has an error"),

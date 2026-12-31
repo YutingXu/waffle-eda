@@ -2,7 +2,7 @@
 // Save cache byte-identity, patches, chunks, large copper segments, scoped native folder saves,
 // chunked autosave, and undo-journal certification. Runs under Node and JSC.
 const assert = require("node:assert/strict"); const {loadApp, encode, decode, fakeIDB, fakeStorage, mulberry32} = require("../support/project-test.cjs");
-loadApp("model", "parts", "eco", "save-cache", "project-session", "autosave", "undo-store"); require("../pcb/dense-board.js"); const ECO = WaffleECO, SC = WaffleSaveCache;
+loadApp("model", "parts", "eco", "save-cache", "project-session", "nav-common", "autosave", "undo-store"); require("../pcb/dense-board.js"); const ECO = WaffleECO, SC = WaffleSaveCache;
 function apply(oldText, patch) {
   const old = encode(oldText), parts = []; let at = 0, size = 0;
   for (const [start, del, text] of patch.hunks) { assert.ok(start >= at && start + del <= old.length); parts.push(old.subarray(at, start), encode(text)); at = start + del; }

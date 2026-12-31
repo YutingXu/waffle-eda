@@ -93,8 +93,10 @@ globalThis.WaffleFormat2Closure = (() => {
         try { binding = I.parse(raw, {kind: "importIndex", id: ref.id, path: ref.path}); sha256 = provenanceDigest(raw, physicalSha256); inputs = binding.inputs; }
         catch (err) { /* silent: probe (the open reports it: unreadable) */ const lost = I.unreadable(raw, ref, err); unreadable.push(lost); inputs = lost.inputs; }
         if (binding) onBinding?.(binding);
+        const bySha = new Map();
+        for (const x of inputs) if (x && !bySha.has(x.sha256)) bySha.set(x.sha256, x);
         for (const req of I.dependencies({inputs})) {
-          const inp = inputs.find(x => x.sha256 === req.sha256); if (!inp?.id) fail("invalid-member", "The import binding lacks the input " + req.path + ".");
+          const inp = bySha.get(req.sha256); if (!inp?.id) fail("invalid-member", "The import binding lacks the input " + req.path + ".");
           enqueue({...req, kind: "source", bindingPath: ref.path, inputId: inp.id, ...(inp.guessed && {guessed: true})});
         }
       } else {

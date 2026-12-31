@@ -41,24 +41,24 @@ async function pours(browser) {
     const row = async name => { await page.locator(panel + " .pm-options [role=option]", {hasText: name}).first().click(); await pause(page); };
     // Manual pours: nothing refills a stale pour behind the steps below.
     await page.evaluate(() => { WaffleNavHost.act("pour-live"); WaffleNavHost.act("pour-manager"); });
-    await page.locator(panel + " button", {hasText: "Repour All"}).waitFor();
+    await page.locator(panel + " button", {hasText: "Repour all"}).waitFor();
     // Repour All from the manager fills both pours: the copper and each pour's basis.
-    await step(page, "pour manager: repour all", () => committed(1, () => press(page, "Repour All", panel)));
+    await step(page, "pour manager: repour all", () => committed(1, () => press(page, "Repour all", panel)));
     await row("Top pour");
     await step(page, "pour manager: rename a pour", async () => { const name = page.locator(panel + ' input[data-key="name"]'); await name.fill("Ground"); await name.press("Enter"); });
     await row("Ground");
-    await step(page, "pour manager: pour later", async () => { await page.locator(panel + " .pm-actions button", {hasText: "More"}).click(); await menuItem(page, "Pour Later"); });
+    await step(page, "pour manager: pour later", async () => { await page.locator(panel + " .pm-detail .ui-toolbar button", {hasText: "More"}).click(); await menuItem(page, "Pour later"); });
     // Shelving a poured polygon strips its copper in the same step.
     await row("Ground");
-    await step(page, "pour manager: shelve a poured polygon", () => press(page, "Shelve", panel + " .pm-actions"));
+    await step(page, "pour manager: shelve a poured polygon", () => press(page, "Shelve", panel + " .pm-detail .ui-toolbar"));
     await row("Ground");
     // Restore un-shelves in one step and repours in the next.
-    await step(page, "pour manager: restore a shelved polygon", () => committed(2, () => press(page, "Restore", panel + " .pm-actions")), {steps: 2});
+    await step(page, "pour manager: restore a shelved polygon", () => committed(2, () => press(page, "Restore", panel + " .pm-detail .ui-toolbar")), {steps: 2});
     // A setting that changes the copper leaves the pour stale; Repour on the row fills it again.
     await row("Ground");
     await step(page, "pour manager: change a pour setting", () => page.locator(panel + ' select[data-key="connectStyle"]').evaluate(s => { s.value = [...s.options].map(o => o.value).find(v => v !== s.value); s.dispatchEvent(new Event("change", {bubbles: true})); }));
     await row("Ground");
-    await step(page, "pour manager: repour one pour", () => committed(1, () => press(page, "Repour", panel + " .pm-actions")));
+    await step(page, "pour manager: repour one pour", () => committed(1, () => press(page, "Repour", panel + " .pm-detail .ui-toolbar")));
     // Repour Selected (the pour's context menu) and Repour All (the Tools command).
     const stale = id => page.evaluate(id => { const h = WaffleNavHost, d = h.doc(), p = d.items.find(i => i.kind === "polygon" && i.name === id); h.edit(() => { p.islandAreaThreshold = (p.islandAreaThreshold || 0) + 1; }, "stale", [p]); h.select([p.id]); }, id);
     await stale("Ground");
@@ -70,8 +70,8 @@ async function pours(browser) {
     await step(page, "fill stale pours before outputs", () => committed(1, () => page.evaluate(() => { const h = WaffleNavHost; return WafflePolygonPour.settle(h.doc(), h.defs(), {project: h.project()}).then(() => true); })));
     // The pour dialog's Pour edits the polygon and pours it and the pours after it in one step.
     await row("Ground");
-    await page.locator(panel + " .pm-actions button", {hasText: "More"}).click(); await menuItem(page, "Properties");
-    await page.locator("dialog[open] .pp-foot").waitFor();
+    await page.locator(panel + " .pm-detail .ui-toolbar button", {hasText: "More"}).click(); await menuItem(page, "Properties");
+    await page.locator("dialog.polygon-pour-dialog[open]").waitFor();
     await step(page, "pour dialog: Pour", async () => {
       await page.evaluate(() => { const i = [...document.querySelectorAll("dialog[open] input")].find(i => i.type === "text" && i.value === "Ground"); i.value = "Ground plane"; i.dispatchEvent(new Event("input", {bubbles: true})); i.dispatchEvent(new Event("change", {bubbles: true})); });
       await press(page, "Pour");

@@ -18,7 +18,7 @@ globalThis.WafflePickAndPlace = (() => {
 
   const CENTROID_MODES = Object.freeze([
     Object.freeze(["pad-bbox", "Pad extents (IPC-7351)"]),
-    Object.freeze(["pad-mean", "Pad center mean"]),
+    Object.freeze(["pad-mean", "Pad centre mean"]),
     Object.freeze(["pad-area", "Pad area weighted"]),
     Object.freeze(["origin", "Footprint origin"])
   ]);
@@ -64,7 +64,7 @@ globalThis.WafflePickAndPlace = (() => {
     R("/^(?:SOT[-_]?323|SC[-_]?70)\\b/i", 180, "JLCPCB SOT-323 / SC-70 orientation (+180°)"),
     R("/^(?:SOIC|SOP|SSOP|TSSOP|MSOP|TSOP|VSOP|HSOP|HTSSOP)(?:[-_]|\\d)/i", 270, "JLCPCB gull-wing IC pin 1 bottom-left (+270°)"),
     R("/^(?:L?QFP|T?QFP|PQFP|MQFP|V?QFP|HQFP)(?:[-_]|\\d)/i", 270, "JLCPCB QFP pin 1 bottom-left (+270°)"),
-    R("/^(?:[A-Z]?QFN|[A-Z]?DFN|MLF|SON|WSON)(?:[-_]|\\d)/i", 270, "JLCPCB QFN / DFN pin 1 bottom-left (+270°)"),
+    R("/^(?:[A-Z]?QFN|[A-Z]?DFN|MLF|[A-Z]?SON)(?:[-_]|\\d)/i", 270, "JLCPCB QFN / DFN pin 1 bottom-left (+270°)"),
     R("/^(?:[A-Z]?BGA|WLCSP|CSP)(?:[-_]|\\d)/i", 270, "JLCPCB BGA A1 bottom-left (+270°)"),
     R("/^(?:D[-_]|SOD(?:[-_]|\\d)|DO[-_]?214|SM[ABC](?:$|[-_](?:DO[-_]?214|Diode|Standard|Handsoldering)))/i", 180, "JLCPCB diode cathode right (+180°)"),
     R("/^LED(?:[-_]|\\d)/i", 180, "JLCPCB LED cathode right (+180°)"),
@@ -86,9 +86,9 @@ globalThis.WafflePickAndPlace = (() => {
     }),
     jlcpcb: Object.freeze({
       id: "jlcpcb", name: "JLCPCB SMT", vendor: "JLCPCB",
-      direction: "ccw", angleRange: "[0,360)", bottomConvention: "top-view", bottomOffsetSign: -1,
+      direction: "ccw", angleRange: "[0,360)", bottomConvention: "bottom-view-mirror", bottomOffsetSign: 1,
       style: "jlc", units: "mm",
-      description: "JLCPCB / LCSC tape-and-reel rotation offsets (top-view CCW on both sides, mm). Which rotation JLCPCB expects for bottom parts is not confirmed: check them in its placement preview.",
+      description: "JLCPCB / LCSC tape-and-reel rotation offsets (CCW top view, bottom parts 180° − top CCW, mm). Confirm polarized parts in JLCPCB's placement preview.",
       rules: JLCPCB_RULES
     }),
     pcbway: Object.freeze({
@@ -204,7 +204,7 @@ globalThis.WafflePickAndPlace = (() => {
   function csvCell(v) {
     if (globalThis.WaffleFabOutputs?.csvCell) return globalThis.WaffleFabOutputs.csvCell(v);
     let s = String(v ?? "");
-    if (/^[=+\-@\t\r]/.test(s) && !/^[+-]?\d+(\.\d+)?$/.test(s)) s = "'" + s;
+    if (/^[=+\-@\t\r]/.test(s) && !/^[+-]?\d+(\.\d+)?(e[-+]?\d+)?$/i.test(s)) s = "'" + s;
     return "\"" + s.replace(/"/g, "\"\"") + "\"";
   }
 
@@ -627,6 +627,7 @@ globalThis.WafflePickAndPlace = (() => {
   }
 
   function classifyPad(p, item, side) {
+    if (!p || p.kind === "via" || p.thermalVia === true) return null;
     const PCB = globalThis.WafflePCBAppearance;
     const L = globalThis.WaffleResolvedLand;
     const layer = WaffleLayers.padLayer(item, p);
@@ -1116,8 +1117,21 @@ globalThis.WafflePickAndPlace = (() => {
   // Full placement list computation & CSV formatter
   // The placed parts of every style, the dialog preview and panels: not do-not-populate, and
   // in the BOM (Altium places only Standard components; fab-outputs.js marks the rest notInBOM).
+  function isPlaceablePart(p) {
+    if (!p || p.notInBOM) return false;
+    const {item, def, fp, side} = p;
+    if (item?.virtual === true || def?.virtual === true || item?.excludeFromPos === true || def?.excludeFromPos === true) return false;
+    const rawPads = Array.isArray(fp?.pads) ? fp.pads : [];
+    const resolvedSide = side || (item?.layer === "Bottom" ? "Bottom" : "Top");
+    for (const pad of rawPads) {
+      const entry = classifyPad(pad, item, resolvedSide);
+      if (entry && entry.kind !== "mechanical") return true;
+    }
+    return false;
+  }
+
   function fittedPlacements(model) {
-    return (model.parts || []).filter(p => !p.notInBOM && !model.dnp?.has(p.item))
+    return (model.parts || []).filter(p => !model.dnp?.has(p.item) && isPlaceablePart(p))
       .sort((a, b) => String(a.item.ref || "").localeCompare(String(b.item.ref || ""), "en", {numeric: true}));
   }
 
@@ -1217,6 +1231,13 @@ globalThis.WafflePickAndPlace = (() => {
     if (!rule) return "";
     const label = rule.note || (rule.source + ":" + rule.match + "=" + rule.pattern);
     return label;
+  }
+
+  // The same in a person's words, for the preview; the files keep the short form.
+  function ruleWords(rule) {
+    if (rule.source === "component") return "Set on the component";
+    const from = {"job-override": "This export", "project-override": "This project", "profile-override": "Fab profile"}[rule.source] || "Assembler profile";
+    return rule.note || from + ": " + ({ref: "reference", mpn: "MPN", value: "value", footprint: "footprint"}[rule.match] || rule.match) + " " + rule.pattern;
   }
 
   function rulesSummary(rules) {
@@ -1400,7 +1421,7 @@ globalThis.WafflePickAndPlace = (() => {
             size: "sm", doc: domDoc,
             run: () => { state.overrides.splice(idx, 1); renderRules(); renderPreview(); }
           });
-          list.append(K.toolbar([matchSel, patField, offField, modeSel, centroidSel, delBtn], {label: "Override rule " + (idx + 1), wrap: true}));
+          list.append(K.toolbar([K.toolbarField("Match", matchSel), patField, "|", K.toolbarField("Rotation", offField), K.toolbarField("Mode", modeSel), "|", K.toolbarField("Centroid", centroidSel), delBtn], {label: "Override rule " + (idx + 1), wrap: true}));
         });
       }
     }
@@ -1441,7 +1462,7 @@ globalThis.WafflePickAndPlace = (() => {
             fixed(r.cam[1], 3) + " mm",
             r.centroidShifted ? K.badge(dStr, "info") : "—",
             r.rotationOffset ? K.badge(rotStr, "accent") : rotStr,
-            r.rotationRules?.length ? rulesSummary(r.rotationRules) : (r.rotationRule ? ruleSummary(r.rotationRule) : "—")
+            (r.rotationRules?.length ? r.rotationRules : r.rotationRule ? [r.rotationRule] : []).map(ruleWords).join(", then ") || "—"
           ];
           for (let i = 0; i < cells.length; i++) {
             const td = domDoc.createElement("td");

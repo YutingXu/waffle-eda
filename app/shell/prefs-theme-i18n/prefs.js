@@ -22,7 +22,7 @@ globalThis.WafflePrefs = (() => {
     "routing.spaceCyclesCorner": false, "routing.padEntry": "centre", "routing.snapLabels": true, "routing.cornerGlyph": true,
     "routing.cornerStyle": "last", "routing.conflictMode": "last", "routing.glossEffort": "weak", "routing.pushVias": true,
     "routing.neckDown": true, "routing.jitterTolerance": 100, "routing.liveReturnPath": true,
-    "routing.dragReroute": "on", "routing.dragRerouteCap": 32, "routing.dragRerouteDepth": 2,
+    "routing.dragReroute": "on", "routing.dragRerouteLast": "on", "routing.dragRerouteCap": 32, "routing.dragRerouteDepth": 2,
     "checks.courtyard": false, "library.starterInNewProjects": true, "general.layoutByKind": false, "keyboard.peekCheatsheet": false,
     "adaptive.enabled": true, "adaptive.timing": true, "adaptive.prewarm": true, "adaptive.suppression": true, "adaptive.namingPrior": true, "adaptive.contextualSearch": true
   });
@@ -30,7 +30,7 @@ globalThis.WafflePrefs = (() => {
   const GRADUATED = Object.freeze(["links", "query", "tables", "slides", "datasheets", "drop", "odb"]);
   const CHOICES = {"general.units": ["mm", "mil"], "general.startPage": ["auto", "always", "never"], "schematic.orientation": ["landscape", "portrait"],
     "schematic.titleBlock": ["standard", "ansi", "iso", "none"], "schematic.visibleGridStyle": ["lines", "dots"], "schematic.afterUpdatePcb": ["show", "stay"],
-    "pcb.importRules": ["ask", "use", "keep"], "pcb.livePours": ["live", "manual"], "pcb.livePourDrag": ["live", "drop"], "routing.padEntry": ["centre", "edge", "any"], "routing.dragReroute": ["on", "off", "shift"],
+    "pcb.importRules": ["ask", "use", "keep"], "pcb.livePours": ["live", "manual"], "pcb.livePourDrag": ["live", "drop"], "routing.padEntry": ["centre", "edge", "any"], "routing.dragReroute": ["on", "off", "shift"], "routing.dragRerouteLast": ["on", "shift"],
     "routing.cornerStyle": ["last", "45", "45arc", "90", "90arc", "any"],
     "routing.conflictMode": ["last", "walkaround", "hug", "push", "stop", "ignore"],
     "routing.glossEffort": ["weak", "strong", "off"]};
@@ -81,7 +81,7 @@ globalThis.WafflePrefs = (() => {
     const was = told; told = changed();
     for (const key of new Set([...Object.keys(was), ...Object.keys(told)])) {
       const old = read(was, key), value = get(key);
-      if (!same(old, value)) for (const l of [...listeners]) if (key.startsWith(l.prefix)) try { l.fn({key, value, old, remote}); } catch (e) { globalThis.console?.warn?.(e); }
+      if (!same(old, value)) for (const l of [...listeners]) if (key === l.prefix || (!l.prefix || l.prefix.endsWith(".")) && key.startsWith(l.prefix)) try { l.fn({key, value, old, remote}); } catch (e) { globalThis.console?.warn?.(e); }
     }
   }
   function set(key, value) {
@@ -199,11 +199,12 @@ globalThis.WafflePrefs = (() => {
     return globalThis.WaffleWireEdit?.autoJunctions?.(doc, wire, {...opts, force: true}) ?? [];
   }
   on(({key, value, remote}) => { if (!remote || key !== "schematic.hopOvers") apply(key, value); }); // that edits the open sheet
-  // Dynamic re-route on drag: Off here and the PCB page's (and the menu's) re-route toggle are the same switch.
-  on("routing.dragReroute", e => { const v = e.value !== "off"; if (get("pcb.rerouteOnDrag") !== v) set("pcb.rerouteOnDrag", v); });
-  on("pcb.rerouteOnDrag", e => { const m = get("routing.dragReroute"); if (!e.value && m !== "off") set("routing.dragReroute", "off"); else if (e.value && m === "off") set("routing.dragReroute", "on"); });
+  // Dynamic re-route on drag has one setting, on the Routing page. The Route menu's toggle is the same switch: it turns the
+  // setting off, and back on to the choice it had. The window where it changed stores both sides.
+  on("routing.dragReroute", e => { if (e.remote) return; const v = e.value !== "off"; if (!v) set("routing.dragRerouteLast", e.old); if (get("pcb.rerouteOnDrag") !== v) set("pcb.rerouteOnDrag", v); });
+  on("pcb.rerouteOnDrag", e => { if (e.remote) return; const m = get("routing.dragReroute"); if (!e.value && m !== "off") set("routing.dragReroute", "off"); else if (e.value && m === "off") set("routing.dragReroute", get("routing.dragRerouteLast")); });
   // i18n: switch the locale live; text already on screen in other modules follows on its next render.
-  on("general.language", e => { globalThis.WaffleI18n?.setLocale?.(e.value).then(() => { resetSearchCache(); if (dialog?.open) status("Language changed. Some text changes the next time it is shown; restart Waffle to switch everything."); }, err => { if (dialog?.open) status(err.message, true); }); });
+  on("general.language", e => { globalThis.WaffleI18n?.setLocale?.(e.value).then(() => { resetSearchCache(); globalThis.WafflePalette?.invalidateCommands(); if (dialog?.open) status("Language changed. Some text changes the next time it is shown; restart Waffle to switch everything."); }, err => { if (dialog?.open) status(err.message, true); }); });
 
   // ------------------------------------------------------------------ pages
   const pages = [];
@@ -232,7 +233,7 @@ globalThis.WafflePrefs = (() => {
     return {dispose() { const k = pages.indexOf(page); if (k >= 0) { pages.splice(k, 1); resetSearchCache(); } }};
   }
   // Whether a page or its sections show a preference.
-  const shows = (page, key) => key === "general.efficiency" ? page.id === "display"
+  const shows = (page, key) => key === "general.efficiency" ? page.id === "display" : key === "pcb.rerouteOnDrag" ? page.id === "routing"
     : [page, ...childPages(page.id)].some(p => p.resetKeys?.includes(key) ?? key.startsWith(p.id + "."));
   function resetPage(page) {
     if (!page) return;
@@ -313,6 +314,15 @@ globalThis.WafflePrefs = (() => {
     container.append(section);
     return section;
   }
+  // What a group has learned, a row each ([caption, text]), or its empty state. Returns the function that shows the rows.
+  function facts(group, empty) {
+    const list = el("ul", "ui-list"), none = kit().empty(empty);
+    list.setAttribute("role", "list"); group.append(list, none);
+    return rows => {
+      list.replaceChildren(...rows.map(([caption, help]) => { const li = el("li"); li.append(kit().settingRow(caption, null, {help})); return li; }));
+      list.hidden = !rows.length; none.hidden = !!rows.length;
+    };
+  }
   const headAction = (label, run, title) => kit().button(label, {variant: "quiet", size: "sm", run, title});
   function links(container, items) {
     for (const [caption, action, help] of items) actionRow(container, caption, "Open", () => act(action), {help, name: "Open " + caption});
@@ -368,20 +378,19 @@ globalThis.WafflePrefs = (() => {
     const u = group(c, "Update PCB");
     row(u, "schematic.afterUpdatePcb", "After update PCB", "Fit the board in view after updating it.", {options: [["show", "Show the board"], ["stay", "Stay on the schematic"]], keywords: "eco engineering change order update pcb document"});
   }});
-  registerPage({id: "pcb", title: "PCB", order: 2, keywords: "grid snap reroute drag smart guides hud designators via track width import rules", render(c) {
+  registerPage({id: "pcb", title: "PCB", order: 2, keywords: "grid snap smart guides hud designators via track width import rules", render(c) {
     const g = group(c, "Grid and snap");
     row(g, "pcb.grid", "Snap grid for new boards", null, {unit: "mm", step: .005});
     row(g, "pcb.snapGrid", "Snap to grid");
     row(g, "pcb.snapObjects", "Snap to objects (pads, vias, track ends, outline)");
     row(g, "pcb.snapRadius", "Object snap distance", null, {unit: "px", step: 1});
     const m = group(c, "Interactive editing");
-    row(m, "pcb.rerouteOnDrag", "Re-route connected tracks when dragging a component");
     row(m, "pcb.smartGuides", "Smart guides (alignment and spacing hints while moving)");
     row(m, "pcb.hud", "Heads-up display at the cursor");
     row(m, "pcb.showRatsnest", "Show connection lines (ratsnest)", "Toggle on the board."); // key help: prefs-controls.js
     row(m, "pcb.designatorsFollow", "Designators follow moved and rotated parts");
     row(m, "pcb.livePours", "Repour polygons after each edit", "Repour the affected copper after each edit.",
-      {options: [["live", "Automatically (live pours)"], ["manual", "Only with Repour"]], keywords: "polygon pour repour live copper fill plane dynamic shape"});
+      {options: [["live", "Automatically (live pours)"], ["manual", "Only with repour"]], keywords: "polygon pour repour live copper fill plane dynamic shape"});
     row(m, "pcb.livePourDrag", "Polygon pours while dragging", "Large pours update when you drop the part.",
       {options: [["live", "Follow the part"], ["drop", "Repour on drop"]], keywords: "polygon pour drag realtime preview copper"});
     const r = group(c, "Routing defaults");
@@ -398,11 +407,7 @@ globalThis.WafflePrefs = (() => {
     if (page) {
       page.classList.add("prf-appearance"); c.append(page);
       // The gallery (theme-picker.js) has Import/Export theme, Customise… and the Colour theme picker.
-      const bar = el("div", "prf-inline-actions");
-      bar.append(button("Reset appearance", () => { T.reset(); status("Restored the default appearance."); }, null, "The Dark theme, theme accent, default density, font size, motion and canvas"));
-      const vs = el("div", "prf-inline-actions"); vs.dataset.search = "vs code vscode theme import color theme json vsix";
-      vs.append(button("Import VS Code theme…", () => vscode("themeDialog"), null, "Paste or open a VS Code colour theme (.json or .vsix), or try a built-in example"));
-      c.append(bar, vs);
+      actionRow(group(c, "Import"), "VS Code theme", "Import…", () => vscode("themeDialog"), {help: "Paste or open a VS Code colour theme (.json or .vsix), or try a built-in example.", search: "vs code vscode theme import color theme json vsix", name: "Import VS Code theme…"});
     }
   }});
   registerPage({id: "keyboard", title: "Keyboard", order: 4, keywords: "shortcuts keys bindings keymap preset", render(c) {
@@ -411,7 +416,7 @@ globalThis.WafflePrefs = (() => {
     pick.id = "prf-key-preset";
     pick.onchange = () => { try { K.setPreset(pick.value); status((K.presets().find(p => p.id === pick.value)?.title || pick.value) + " keys on."); } catch (e) { status(e.message, true); pick.value = K.preset(); } };
     setting(group(c, "Presets"), "Key preset", pick, {id: pick.id, help: "Changes defaults and keeps your custom shortcuts.", search: "key preset keymap vscode kicad allegro modern mac"});
-    row(group(c, "Cheat sheet"), "keyboard.peekCheatsheet", "Peek the cheat sheet while holding the primary modifier", "Hold Command or Ctrl for about half a second.");
+    row(group(c, "Shortcut reference"), "keyboard.peekCheatsheet", "Peek the shortcut reference while holding the primary modifier", "Hold Command or Ctrl for about half a second.", {keywords: "cheat sheet"});
     const shortcuts = group(c, "Shortcuts");
     links(shortcuts, [["Keyboard shortcuts", "keyboard-shortcuts", "Rebind, import or export keyboard shortcuts."], ["Shortcut reference", "shortcuts", "Look up keys and command sequences."]]);
     actionRow(shortcuts, "VS Code keybindings", "Import…", () => vscode("keysDialog"), {help: "Review conflicts before assigning matching shortcuts.", search: "vs code vscode keybindings json import", name: "Import VS Code keybindings…"});
@@ -420,7 +425,7 @@ globalThis.WafflePrefs = (() => {
     links(group(c, "Integrations", {note: "API keys stay with each integration and never appear in a preferences export."}),
       [["Extensions", "extensions", "Install, enable and configure extensions."], ["AI integration", "mcp", "Connect an AI client through MCP or the built-in assistant."], ["Scripting console", "scripting-console"]]);
   }});
-  registerPage({id: "search", title: "Quick Search", order: 4.5, keywords: "palette quick search aliases command shortcuts keyboard hotkeys quicklinks browser snippets clipboard templates",
+  registerPage({id: "search", title: "Quick search", order: 4.5, keywords: "palette quick search aliases command shortcuts keyboard hotkeys quicklinks browser snippets clipboard templates",
     follows: true, resetKeys: ["search.commandAliases", "search.quicklinks"], render(c) {
     const P = globalThis.WafflePalettePersonal;
     if (P) return P.renderPreferences(c,api);
@@ -444,7 +449,7 @@ globalThis.WafflePrefs = (() => {
     const g = group(c, "Starter library");
     row(g, "library.starterInNewProjects", "Add the starter library to new projects", "Start with common electronic and mechanical parts.");
     actionRow(g, "This project", "Add starter library", addStarter, {search: "add starter library current project"});
-    links(group(c, "Libraries"), [["Library sources (.atrlib)", "library-sources", "Library files this computer knows, with their paths."], ["Library panel", "library-panel"]]);
+    links(group(c, "Libraries"), [["Library sources", "library-sources", "Library files this computer knows, with their paths."], ["Library panel", "library-panel"]]);
   }});
   async function addStarter() {
     try {
@@ -670,9 +675,10 @@ globalThis.WafflePrefs = (() => {
   }
   // The page title row ends in its one page action, a quiet small button.
   function finish(c, p) {
-    const head = el("div", "prf-content-head"), restore = headAction("Restore defaults…", () => confirmRestore(p));
+    const head = el("div", "prf-content-head"), actions = el("div", "ui-section-actions"), restore = headAction("Restore defaults…", () => confirmRestore(p));
     restore.classList.add("prf-restore-link");
-    head.append(el("h3", "prf-page-title", p.title), restore);
+    actions.append(restore);
+    head.append(el("h3", "prf-page-title", p.title), actions);
     c.prepend(head); prepareFields(c);
   }
   function pageNavigation(list, shown) {
@@ -829,11 +835,11 @@ globalThis.WafflePrefs = (() => {
   function openStartPage(o = {}) {
     return globalThis.WaffleLazy.need("WaffleStartPage").then(S => o.launch ? S.launch() : S.open(o)).catch(e => host()?.info?.(e.message));
   }
-  // File › New from template…: the start page on its templates.
+  // File › New project from template…: the start page on its templates.
   function newProject() { openStartPage({focus: "templates"}); return true; }
 
   // ------------------------------------------------------------------ boot
-  const api = {get, set, on, reset, changed, row, group, links, setting, actionRow, headAction, kit, el, button, act};
+  const api = {get, set, on, reset, changed, row, group, links, setting, actionRow, headAction, facts, kit, el, button, act, confirm: (text, o) => WaffleShell.confirm(text, {scope: "app", ...o})};
   load();
   globalThis.WaffleLabs?.bind(api);
   function syncDropPreference() {
@@ -865,7 +871,6 @@ globalThis.WafflePrefs = (() => {
       add("import-vscode-keybindings", "Import VS Code keybindings…", () => vscode("keysDialog"));
       add("export-settings", "Export settings…", exportAll);
       add("import-settings", "Import settings…", () => { importAll(); });
-      globalThis.WaffleNavCommon?.menuItem("file", "new-from-template", "New from template…", {after: "new"});
       globalThis.WaffleAutosave?.launchHome?.(() => openStartPage({launch:true}));
     };
     if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", ready, {once: true}); else ready();

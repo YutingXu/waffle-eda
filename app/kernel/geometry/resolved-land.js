@@ -7,7 +7,7 @@ if (typeof require === "function") {
 }
 // Pad/via land resolution, barrel rules, stroke widths and mask/paste trace openings.
 globalThis.WaffleResolvedLand = (() => {
-  const {index, padLayer} = globalThis.WaffleLayers, empty = Object.freeze([]), checkedLabels = new WeakSet(), padGeometries = new WeakMap();
+  const {index, padLayer} = globalThis.WaffleLayers, empty = Object.freeze([]), checkedLabels = new WeakSet(), padGeometries = new WeakMap(), OCTAGON_CUT = 1 - Math.SQRT1_2;
   let viaLandOf = null, flattenEdges = null;
   const setViaLandProvider = fn => { viaLandOf = fn || null; }, setFlatten = fn => { flattenEdges = fn || null; };
   const hasPadRows = p => !!(p.padStack && p.stackMode && p.stackMode !== "simple");
@@ -43,13 +43,15 @@ globalThis.WaffleResolvedLand = (() => {
     return out;
   }
   const curvedRegion = s => { const r = s.regionShape && globalThis.WaffleBoardShape?.regionOf?.(s); return r && [r.contour, ...r.cutouts].some(c => c.some(g => g.kind === "arc")) ? r : null; };
-  // The areas a filled shape paints, as board-shape contours, where its points alone do not give them: a region with arcs
-  // or cutouts. null for any other shape. A preview that draws before WaffleGeometryMaterial is loaded gets the cutouts as
-  // they are stored.
-  function regionAreas(shape) {
+  // The areas a shape paints, as board-shape contours, where its points alone do not give them: a region with arcs
+  // or cutouts. null for any other shape. Pass withCutouts = false for an unfilled outline that does not carve cutouts.
+  // A preview that draws before WaffleGeometryMaterial is loaded gets the cutouts as they are stored.
+  function regionAreas(shape, withCutouts = true) {
     const region = shape.regionShape && globalThis.WaffleBoardShape?.regionOf?.(shape);
-    if (!region || !region.cutouts?.length && !region.contour.some(g => g.kind === "arc")) return null;
-    return region.cutouts?.length && globalThis.WaffleGeometryMaterial?.regionAreas(region) || [{outer: region.contour, holes: region.cutouts || []}];
+    if (!region) return null;
+    const cut = withCutouts && region.cutouts?.length;
+    if (!cut && !region.contour.some(g => g.kind === "arc")) return null;
+    return cut && globalThis.WaffleGeometryMaterial?.regionAreas(region) || [{outer: region.contour, holes: cut ? region.cutouts : []}];
   }
   const shapeStrokeWidth = s => s.width ? s.width : s.cutout ? 0
     : (s.closed || s.fill) && s.style !== "package" && s.style !== "silk" && !/silk|overlay/i.test(s.layer || "") ? (s.fill ? null : 0)
@@ -63,7 +65,7 @@ globalThis.WaffleResolvedLand = (() => {
   function padProfile(shape, w, h, angle, p) {
     const min = Math.min(w, h), poly = shape === "custom" && p?.poly?.length > 2 && p.poly.every(q => Number.isFinite(q?.[0]) && Number.isFinite(q?.[1])) ? p.poly : undefined;
     if (shape === "custom" && !poly) shape = "rect";
-    return {shape, w, h, angle: angle || 0, min, r: shape === "roundrect" ? min * Waffle.padCornerRatio(p) : shape === "circle" || shape === "obround" ? min / 2 : 0, t: shape === "octagon" ? min * .25 : 0, ...(poly ? {poly} : null)};
+    return {shape, w, h, angle: angle || 0, min, r: shape === "roundrect" ? min * Waffle.padCornerRatio(p) : shape === "circle" || shape === "obround" ? min / 2 : 0, t: shape === "octagon" ? min * OCTAGON_CUT : 0, ...(poly ? {poly} : null)};
   }
   const padPolygon = ({shape, w, h, t, poly}) => {
     if (shape === "custom" && poly) return poly;
@@ -77,7 +79,7 @@ globalThis.WaffleResolvedLand = (() => {
     const core = Waffle.drillCore(p, [0, 0], p.angle || 0), a = land.angle || 0, x = (land.x ?? 0) - (p.x ?? 0), y = (land.y ?? 0) - (p.y ?? 0);
     const shape = padShape(land.shape, w, h), hw = w / 2, hh = h / 2, lim = land.drill / 2 + .00001;
     const within = (pts, slack = 0) => lim >= slack && pts.every(pt => { const rp = Waffle.rotate(pt, a); return Waffle.nearSegment([x + rp[0], y + rp[1]], core[0], core.at(-1)) <= lim - slack; });
-    if (shape === "custom" && Array.isArray(land.poly) && land.poly.length >= 3 || shape === "rect" || shape === "octagon") return within(padPolygon({shape, w, h, t: Math.min(w, h) * .25, poly: land.poly}));
+    if (shape === "custom" && Array.isArray(land.poly) && land.poly.length >= 3 || shape === "rect" || shape === "octagon") return within(padPolygon({shape, w, h, t: Math.min(w, h) * OCTAGON_CUT, poly: land.poly}));
     if (shape === "roundrect") { const r = Math.min(w, h) * Waffle.padCornerRatio(land), dx = Math.max(0, hw - r), dy = Math.max(0, hh - r); return within([[-dx, -dy], [dx, -dy], [dx, dy], [-dx, dy]], r); }
     if (shape === "circle") return within([[0, 0]], hw);
     if (shape === "obround") { const r = Math.min(hw, hh), d = Math.max(0, Math.max(hw, hh) - r); return within(w >= h ? [[-d, 0], [d, 0]] : [[0, -d], [0, d]], r); }
@@ -136,7 +138,14 @@ globalThis.WaffleResolvedLand = (() => {
     return past(w, h) || rows.some(r => past(r.w ?? r.diameter ?? w, r.h ?? r.diameter ?? h, r.shape, r.x, r.y)) ? "part" : "";
   }
   const padNet = (p, parent) => parent?.pinNets && Object.hasOwn(parent.pinNets, p.number) ? parent.pinNets[p.number] : p.net;
-  const padPlated = (p, parent, layer = padLayer(parent, p)) => !(p.plated === false || layer === "Mechanical" || p.drill > 0 && p.drill >= Math.min(p.w || 0, p.h || 0) - 1e-6 && p.plated !== true && !p.number && !padNet(p, parent));
+  // Whether a hole of a part is a via, with no lead soldered in it: it is "marked" as one or, as KiCad marks none, it is a
+  // plated hole "inLand", inside a surface land of its own pin (pads: all of the footprint). A lead there is read as a via too.
+  const holeInLand = (p, s) => p.drill > 0 && !(s.drill > 0) && !/paste|mask/i.test(s.layer || "") && [geometry(s, s)].some(g => g && landDistance(g, [p.x, p.y], [s.x, s.y]) <= 1e-6);
+  const partVia = (p, pads) => p.kind === "via" || p.thermalVia === true ? "marked" : p.plated !== false && String(p.number ?? "") !== "" && pads.some(s => s.number === p.number && holeInLand(p, s)) ? "inLand" : "";
+  // Whether a surface land of a part only spreads the copper of a via of the part, as below a thermal pad. A land without
+  // such a via is soldered on either side of the board: an edge connector has them on both.
+  const viaLand = (s, pads, parent) => pads.some(p => holeInLand(p, s) && padNet(p, parent) === padNet(s, parent) && partVia(p, pads));
+  const padPlated = (p, parent, layer = padLayer(parent, p)) => !(p.plated === false || layer === "Mechanical" || p.drill > 0 && (p.holeOnly === true || p.drill >= Math.min(p.w || 0, p.h || 0) - 1e-6) && p.plated !== true && !p.number && !padNet(p, parent));
   function wallRing({core, r}, axis, radius) {
     const {inRing, segmentDistance} = WaffleGeometry, a = axis[0], b = axis.at(-1), sides = core.map((q, i) => [core.at(i - 1), q]);
     const out = axis.filter(q => core.length < 3 || !inRing(q, core)), least = of => sides.reduce((d, s) => Math.min(d, of(s)), Infinity);
@@ -179,7 +188,7 @@ globalThis.WaffleResolvedLand = (() => {
   return Object.freeze({row: padStackRow, effective: effectivePad, geometry: landGeometry, film: filmLand, taken: holeTakes,
     mayBeBare, wallRing, bare: bareOn, bareLayers, mayBore, bores, viaOn, shape: padShape, profile: padProfile, place: padPlacement,
     ellipse, core: landCore, spine: landSpine, distance: landDistance, radius: landRadius, fromSource: geometry, setViaLandProvider, setFlatten,
-    hasPadRows, padPlanes, padPolygon, padCenter, footprintPlacement, padTurn, padDrillCore, padHole, padNet, padPlated,
+    hasPadRows, padPlanes, padPolygon, padCenter, footprintPlacement, padTurn, padDrillCore, padHole, padNet, partVia, viaLand, padPlated,
     readDefinition, sourceLabelRows, sourceLabels, traceOpenings, curvedRegion, regionAreas, shapeStrokeWidth, boardStrokeWidth});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleResolvedLand;

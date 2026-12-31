@@ -24,7 +24,7 @@ globalThis.WaffleViaStackUI = (() => {
     const node = el("div", null, "ui-split-workspace vs-editor"), side = el("div", null, "ui-workspace-controls"), blocks = el("div");
     const stage = el("div", null, "ui-workspace-stage");
     const stageChip = K.badge("");
-    const well = el("div", null, "ui-cad-well vs-section", {"data-face":"paper"}), metrics = el("div", null, "ui-stat-grid vs-metrics"), msgs = el("div", null, "vs-msgs", {"aria-live":"polite"});
+    const well = el("div", null, "ui-cad-well vs-section", {"data-face":"paper"}), metrics = el("div", null, "ui-stat-grid vs-metrics"), msgs = el("div", null, null, {"aria-live":"polite"});
     stage.append(K.section("Cross-section", {actions:[stageChip]}, well, metrics), msgs);
     if (opt.header) blocks.append(opt.header);
     side.append(blocks); node.append(side, stage);
@@ -63,10 +63,18 @@ globalThis.WaffleViaStackUI = (() => {
         metric("Aspect ratio", Number.isFinite(r.aspect) ? r.aspect.toFixed(2) + ":1" : "—", r.aspect > r.maxAspect + EPS),
         metric("Annular ring", Number.isFinite(minRing) ? u.fmt(minRing) : "—", r.messages.some(m => m.code === "ring" || m.code === "land")),
         metric("Barrel", u.fmt(r.depth), false));
-      const tone = {error:"danger", warning:"warning", info:"info"};
-      const notes = r.messages.map(m => K.notice({tone:tone[m.level] || m.level, text:Waffle.units.told(m, "text", u.unit)}));
-      if (!r.messages.some(m => m.level !== "info")) notes.unshift(K.notice({tone:"success", text:"No problems: rings " + (r.rings.filter(x => x.ring != null).map(x => u.fmt(x.ring)).join(", ") || "—") + "; aspect " + (Number.isFinite(r.aspect) ? r.aspect.toFixed(2) : "—") + ":1 (limit " + r.maxAspect + ":1)."}));
-      msgs.replaceChildren(...notes);
+      // One notice, the most severe first; what is said of several layers is said once and lists them.
+      const tone = {error:"danger", warning:"warning", info:"info"}, levels = Object.keys(tone), said = new Map();
+      for (const m of r.messages) {
+        const text = Waffle.units.told(m, "text", u.unit), [before, after] = m.layer ? text.split(" on " + m.layer + " ") : [text], key = JSON.stringify([m.level, before, after]);
+        if (!said.has(key)) said.set(key, {level:m.level, before, after, layers:[]});
+        if (after != null) said.get(key).layers.push(m.layer);
+      }
+      const lines = [...said.values()].sort((a, b) => levels.indexOf(a.level) - levels.indexOf(b.level));
+      const words = lines.map(m => m.after == null ? m.before : m.before + " on " + new Intl.ListFormat("en-GB").format(m.layers) + " " + m.after);
+      const clean = !lines.some(m => m.level !== "info");
+      if (clean) words.unshift("No problems: rings " + (r.rings.filter(x => x.ring != null).map(x => u.fmt(x.ring)).join(", ") || "—") + "; aspect " + (Number.isFinite(r.aspect) ? r.aspect.toFixed(2) : "—") + ":1 (limit " + r.maxAspect + ":1).");
+      msgs.replaceChildren(K.notice({tone:clean ? "success" : tone[lines[0].level], ...(words.length > 1 ? {items:words} : {text:words[0]})}));
       table();
     }
     // Dimensions and span.
@@ -90,7 +98,6 @@ globalThis.WaffleViaStackUI = (() => {
     const shapeRow = K.propRow("Pad shape", simpleShape);
     const MODE_WORDS = {simple:"Simple", tmb:"Top-Mid-Bot", full:"Full stack"};
     const modeSeg = K.segmented(MODES.map(([m]) => [m, MODE_WORDS[m]]), {value:modeOf(state), label:"Pad stack mode", onChange:m => {setMode(state, m, keys); changed(); syncModes();}});
-    modeSeg.classList.add("vs-modes");
     for (const b of modeSeg.children) {b.title = MODES.find(([m]) => m === b.value)[1]; b.disabled = readOnly;}
     const tbl = el("table", null, "ui-table vs-table", {"aria-label":"Pad per layer", "data-tight":""});
     const syncModes = () => {
@@ -219,13 +226,16 @@ globalThis.WaffleViaStackUI = (() => {
       if (t) applyTemplate(state, t); else delete state.template;
       d.update({body:[mount()]}); tplSel.value = t ? t.id : "";
     };
-    const saveAs = K.button("Save as template…", {size:"sm", title:"Store this construction as a board via template", run:() => {
-      const name = prompt?.("Template name", "Via " + round(state.diameter) + "/" + round(state.drill));
-      if (!name) return;
+    const saveAs = K.button("Save as template…", {size:"sm", title:"Store this construction as a board via template", run:async () => {
+      const files = await WaffleLazy.need("WaffleEditorFiles");
+      files.promptValue("Template name", "Via " + round(state.diameter) + "/" + round(state.drill), saveTemplate, "Save");
+    }});
+    const saveTemplate = name => {
+      if (!d.open || ctx.isCurrent?.() === false) return;
       try {let t; Waffle.editOrThrow(ctx, () => {t = addTemplate(ctx.doc, fromVia(state, {name}));}, undefined, TEMPLATES(ctx.doc)); state.template = t.id; tplSel.add(new Option(t.name, t.id)); tplSel.value = t.id; ctx.info?.("Template " + t.name + " saved on the board");}
       catch (e) {ctx.info?.(Waffle.units.told(e, "message", unitsFor(ctx).unit));}
-    }});
-    const library = K.button("Templates…", {size:"sm", title:"Open the via template library", run:() => {d.close(); templatesDialog(ctx);}});
+    };
+    const library = K.button("Via templates…", {size:"sm", title:"Open the via template library", run:() => {d.close(); templatesDialog(ctx);}});
     const apply = () => {
       if (!(state.drill > 0) || !(state.diameter > state.drill)) {ctx.info?.("The diameter must exceed the drill."); return false;}
       const doc = ctx.doc, vias = selected();
@@ -406,13 +416,13 @@ globalThis.WaffleViaStackUI = (() => {
         return K.propRow(label, s);
       };
       let classes = [];
-      try {classes = Object.keys(globalThis.WaffleRules?.netClasses(ctx.doc, {project:ctx.project}) || {});} catch {classes = [];}
+      try {classes = Object.keys(WaffleRules.netClasses(ctx.doc, {project:ctx.project}) || {});} catch {classes = [];}
       const rail = el("div", null, "ui-workspace-controls"), blocks = el("div");
       blocks.append(K.section("Board defaults", {},
         row("Via tool", lib.defaults.via, v => {lib.defaults.via = v;}),
         row("Differential pairs", lib.defaults.diffPair, v => {lib.defaults.diffPair = v;}),
         ...classes.map(c => row("Net class " + c, lib.defaults.netClasses[c], v => {if (v) lib.defaults.netClasses[c] = v; else delete lib.defaults.netClasses[c];})),
-        ...(classes.length ? [] : [el("p", "Net classes defined in Design › Rules get their own default here.")])));
+        ...(classes.length ? [] : [el("p", "Net classes defined in Design › Design rules get their own default here.")])));
       rail.append(blocks);
       return rail;
     }
@@ -426,7 +436,7 @@ globalThis.WaffleViaStackUI = (() => {
       if (editable) {
         const name = K.field({value:t.name, label:"Template name"});
         name.onchange = () => {const v = name.value.trim(); if (!v) {name.value = t.name; return;} const tt = lib.list.find(x => x.id === t.id); tt.name = v; dirty = true; paintList();};
-        header.append(K.propRow("Name", name), K.button("Duplicate", {size:"sm", run:duplicateCurrent}), K.button("Delete", {size:"sm", variant:"danger", run:deleteCurrent}));
+        header.append(K.propRow("Name", name), K.button("Duplicate", {size:"sm", run:duplicateCurrent}), K.button("Delete", {size:"sm", run:deleteCurrent}));
       } else {
         header.append(el("h3", t.name, "ui-section-title"), K.badge(t.source === "builtin" ? "Standard · Read-only" : "Project · Read-only"),
           el("span", null, "ui-toolbar-spacer"), K.button("Duplicate to edit", {variant:"quiet", size:"sm", run:duplicateCurrent}));
@@ -446,18 +456,14 @@ globalThis.WaffleViaStackUI = (() => {
       Waffle.editOrThrow(ctx, () => {doc.viaTemplates = next;}, undefined, TEMPLATES(doc));
       unchanged = WaffleProjectSession.holdValue(stored); dirty = false;
     }
-    // Cancel asks before it drops changes; Escape drops them without asking, as it always has.
-    let escaping = false;
+    // Cancel, and Escape as Cancel, ask before they drop changes.
     const cancel = {label:"Cancel", role:"dismiss", run:async () => {
-      const ask = dirty && !escaping && globalThis.WaffleShell?.confirm;
-      escaping = false;
-      if (ask && !await globalThis.WaffleShell.confirm("Discard template changes?", {title:"Discard changes", confirmLabel:"Discard", danger:true})) return false;
+      if (dirty && !await WaffleShell.confirm("They are not saved on the board.", {title:"Discard the template changes?", confirmLabel:"Discard", danger:true})) return false;
     }};
     const save = {label:"Save", role:"primary", default:false, run:() => {try {commit(); ctx.info?.("Via templates saved");} catch (e) {ctx.info?.(Waffle.units.told(e, "message", ctx.project?.units)); return false;}}};
     paintList(); paintDetail();
     d = WaffleShell.dialog({title:"Via templates · " + (doc.name || "Board"), meta:P.keys.length + "-layer · " + u.fmt(P.total), size:"large", height:680, labelWidth:96,
       className:"vs-dialog vs-lib", headActions:[newBtn, importBtn, exportBtn], body:[body], actions:[applyAction, cancel, save]});
-    d.addEventListener("keydown", e => {if (e.key === "Escape") {escaping = true; setTimeout(() => {escaping = false;});}}, true);
     syncApply();
     return d;
   }

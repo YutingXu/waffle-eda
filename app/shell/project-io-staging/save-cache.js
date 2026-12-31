@@ -663,12 +663,7 @@ globalThis.WaffleSaveCache = (() => {
           if (c) touch(c); else if (!(e.was === undefined && e.present)) return null;
           if (e.was === undefined && e.present && !placed.has(e.item)) return null;
         }
-        for (const [item, i] of placed) {
-          let k = i - 1; while (k >= 0 && placed.has(d.items[k])) k--;
-          if (k < 0) { k = i + 1; while (k < d.items.length && placed.has(d.items[k])) k++; }
-          const c = k >= 0 && k < d.items.length ? L.at.get(d.items[k]) : null;
-          if (!c || !touch(c)) return null;
-        }
+        if (!touchPlaced(d, placed, L.at, touch)) return null;
       }
       // (a definition's segments can run over several chunks)
       if (named) for (const def of named.keys()) {
@@ -680,16 +675,11 @@ globalThis.WaffleSaveCache = (() => {
         const lo = Math.max(0, k - 1), hi = Math.min(L.draft.list.length - 1, k + 1), r = runs[runs.length - 1];
         if (r && lo <= r[1] + 1) r[1] = Math.max(r[1], hi); else runs.push([lo, hi]);
       }
-      // Each run of chunks as one list of segments: the edits are made in it, by identity.
-      const regions = runs.map(([lo, hi]) => {
-        const g = {lo, hi, segs: [], ents: [], items: [], bytes: []};
-        for (let k = lo; k <= hi; k++) { const c = L.draft.list[k]; g.segs.push(...c.segs); g.ents.push(...c.ents); g.items.push(...c.items); g.bytes.push(...c.bytes); }
-        return g;
-      });
-      const regionOf = new Map();
-      for (const g of regions) for (let k = g.lo; k <= g.hi; k++) regionOf.set(L.draft.list[k], g);
+      // Each run of chunks as a doubly-linked list of segments with O(1) item lookup, so batch
+      // removals, updates, insertions and definition replacements avoid O(R) indexOf/splice scans.
+      const pos = new Map();     // item/def -> [region, nodeIdx]
+      const regions = runs.map(([lo, hi]) => makeRegion(L.draft.list, lo, hi, pos));
       const where = new Map();   // item -> region, for the items this draft places
-      const find = item => { const c = L.at.get(item), g = where.get(item) || (c && regionOf.get(c)); if (!g) return null; const j = g.items.indexOf(item); return j < 0 ? null : [g, j]; };
       const SEP = ",\n" + pad(2 * FRONTIER);
       let nodes = 0;
       for (const [d, sides, placed] of work) {
@@ -698,17 +688,17 @@ globalThis.WaffleSaveCache = (() => {
         for (const e of sides) {
           if (e.present && !placed.has(e.item)) continue;
           if (e.was === undefined) continue;
-          const f = find(e.item); if (!f) return null;
-          const [g, j] = f;
-          if (j > 0 && g.segs[j - 1] === SEP && !g.items[j - 1] && !g.ents[j - 1]) cutOut(g, j - 1, 2);
-          else if (j + 1 < g.segs.length && g.segs[j + 1] === SEP && !g.items[j + 1] && !g.ents[j + 1]) cutOut(g, j, 2);
+          const f = pos.get(e.item); if (!f) return null;
+          const [g, j] = f, p = g.prev[j], n = g.next[j];
+          if (p >= 0 && g.segs[p] === SEP && !g.items[p] && !g.ents[p]) unlinkSpan(g, p, j);
+          else if (n >= 0 && g.segs[n] === SEP && !g.items[n] && !g.ents[n]) unlinkSpan(g, j, n);
           else return null;
-          L.at.delete(e.item); where.delete(e.item); nodes--;
+          pos.delete(e.item); L.at.delete(e.item); where.delete(e.item); nodes--;
         }
         // Items that changed where they stand: their node again.
         for (const e of sides) {
           if (!e.present || placed.has(e.item)) continue;
-          const f = find(e.item); if (!f) return null;
+          const f = pos.get(e.item); if (!f) return null;
           const [g, j] = f, n = node(e.item, FRONTIER, e.now, true);
           g.segs[j] = n.t ?? madeText; g.ents[j] = n; g.bytes[j] = n.b;
         }
@@ -718,29 +708,32 @@ globalThis.WaffleSaveCache = (() => {
           if (L.at.has(item) || where.has(item)) return null;
           const n = node(item, FRONTIER, nowOf.get(item), true), t = n.t ?? madeText;
           if (i > 0) {
-            const f = find(d.items[i - 1]); if (!f) return null;
-            const [g, j] = f; cutIn(g, j + 1, [SEP, t], [undefined, n], [undefined, item], [SEP.length, n.b]); where.set(item, g);
+            const f = pos.get(d.items[i - 1]); if (!f) return null;
+            const [g, j] = f, [, at] = linkTwo(g, j, g.next[j], SEP, undefined, undefined, SEP.length, t, n, item, n.b);
+            pos.set(item, [g, at]); where.set(item, g);
           } else {
             let k = 1; while (k < d.items.length && placed.has(d.items[k])) k++;
-            const f = k < d.items.length ? find(d.items[k]) : null; if (!f) return null;
-            const [g, j] = f; cutIn(g, j, [t, SEP], [n, undefined], [item, undefined], [n.b, SEP.length]); where.set(item, g);
+            const f = k < d.items.length ? pos.get(d.items[k]) : null; if (!f) return null;
+            const [g, j] = f, [at] = linkTwo(g, g.prev[j], j, t, n, item, n.b, SEP, undefined, undefined, SEP.length);
+            pos.set(item, [g, at]); where.set(item, g);
           }
           nodes++;
         }
       }
       if (named) for (const def of named.keys()) {
-        const f = find(def); if (!f) return null;
+        const f = pos.get(def); if (!f) return null;
         const [g, j] = f;
-        let end = j; while (end < g.items.length && g.items[end] === def) end++;
+        let last = j, cur = j, oldNodes = 0;
+        while (cur >= 0 && g.items[cur] === def) { if (g.ents[cur]) oldNodes++; last = cur; cur = g.next[cur]; }
         const out = layout(null, {value: def, depth: 2});
         if (out.defs.length) return null;
-        const ents = new Array(out.segs.length), items = new Array(out.segs.length).fill(def), bytes = new Array(out.segs.length);
+        const ents = new Array(out.segs.length), bytes = new Array(out.segs.length);
         for (let i = 0; i < out.nodes.length; i += 3) { const e = node(out.nodes[i], out.nodes[i + 1]), at = out.nodes[i + 2]; out.segs[at] = e.t ?? madeText ?? layoutOf(e); ents[at] = e; }
         for (let i = 0; i < out.segs.length; i++) { const x = out.segs[i]; if (typeof x !== "string") return null; bytes[i] = ents[i] ? ents[i].b : utf8(x); }
-        nodes += out.nodes.length / 3;
-        for (let i = j; i < end; i++) if (g.ents[i]) nodes--;
-        g.segs.splice(j, end - j, ...out.segs); g.ents.splice(j, end - j, ...ents); g.items.splice(j, end - j, ...items); g.bytes.splice(j, end - j, ...bytes);
+        nodes += out.nodes.length / 3 - oldNodes;
+        replaceSpan(g, j, last, out.segs, ents, def, bytes, pos);
       }
+      for (const g of regions) flattenRegion(g);
       // Cut each region again, going on into the chunks after it until a chunk closes where the
       // region ends (a boundary of the previous draft: every chunk after it stands).
       const list = L.draft.list, out = [], made = [], gone = [];
@@ -780,9 +773,86 @@ globalThis.WaffleSaveCache = (() => {
       if (byText.size > L.nodes * 1.25 + 1024) { const live = []; for (const c of out) for (const e of c.ents) if (e) live.push(e); prune(live, L.nodes, new Set(live.filter(e => e.t && e.t.length > BIG_KEY))); }
       return d;
     }
-    function append(g, c) { g.segs.push(...c.segs); g.ents.push(...c.ents); g.items.push(...c.items); g.bytes.push(...c.bytes); }
-    function cutOut(g, at, n) { g.segs.splice(at, n); g.ents.splice(at, n); g.items.splice(at, n); g.bytes.splice(at, n); }
-    function cutIn(g, at, segs, ents, items, bytes) { g.segs.splice(at, 0, ...segs); g.ents.splice(at, 0, ...ents); g.items.splice(at, 0, ...items); g.bytes.splice(at, 0, ...bytes); }
+    function append(g, c) {
+      for (let i = 0; i < c.segs.length; i++) {
+        g.segs.push(c.segs[i]); g.ents.push(c.ents[i]); g.items.push(c.items[i]); g.bytes.push(c.bytes[i]);
+      }
+    }
+    function touchPlaced(d, placed, atMap, touch) {
+      let prevIdx = -2, prevAnchor = -1, rightAnchor = -2;
+      for (const [, i] of placed) {
+        let k;
+        if (i === prevIdx + 1) k = prevAnchor;
+        else {
+          k = i - 1; while (k >= 0 && placed.has(d.items[k])) k--;
+          if (k < 0) {
+            if (rightAnchor === -2) { rightAnchor = i + 1; while (rightAnchor < d.items.length && placed.has(d.items[rightAnchor])) rightAnchor++; }
+            k = rightAnchor;
+          }
+        }
+        prevIdx = i; prevAnchor = k;
+        const c = k >= 0 && k < d.items.length ? atMap.get(d.items[k]) : null;
+        if (!c || !touch(c)) return false;
+      }
+      return true;
+    }
+    function makeRegion(list, lo, hi, pos) {
+      const segs = [], ents = [], items = [], bytes = [], prev = [], next = [];
+      const g = {lo, hi, segs, ents, items, bytes, prev, next, head: -1, tail: -1, done: false};
+      for (let k = lo; k <= hi; k++) {
+        const c = list[k];
+        for (let i = 0; i < c.segs.length; i++) {
+          const idx = segs.length, v = c.items[i];
+          segs.push(c.segs[i]); ents.push(c.ents[i]); items.push(v); bytes.push(c.bytes[i]);
+          prev.push(idx - 1); next.push(idx + 1);
+          if (v && !pos.has(v)) pos.set(v, [g, idx]);
+        }
+      }
+      if (segs.length) { g.head = 0; g.tail = segs.length - 1; next[g.tail] = -1; }
+      return g;
+    }
+    function unlinkSpan(g, first, last) {
+      const p = g.prev[first], n = g.next[last];
+      if (p < 0) g.head = n; else g.next[p] = n;
+      if (n < 0) g.tail = p; else g.prev[n] = p;
+    }
+    function pushNode(g, seg, ent, item, byte) {
+      const idx = g.segs.length;
+      g.segs.push(seg); g.ents.push(ent); g.items.push(item); g.bytes.push(byte);
+      g.prev.push(-1); g.next.push(-1);
+      return idx;
+    }
+    function linkBetween(g, after, before, first, last) {
+      g.prev[first] = after; g.next[last] = before;
+      if (after < 0) g.head = first; else g.next[after] = first;
+      if (before < 0) g.tail = last; else g.prev[before] = last;
+    }
+    function linkTwo(g, after, before, s0, e0, i0, b0, s1, e1, i1, b1) {
+      const a = pushNode(g, s0, e0, i0, b0), b = pushNode(g, s1, e1, i1, b1);
+      g.next[a] = b; g.prev[b] = a;
+      linkBetween(g, after, before, a, b);
+      return [a, b];
+    }
+    function replaceSpan(g, first, last, segs, ents, def, bytes, pos) {
+      const after = g.prev[first], before = g.next[last];
+      if (!segs.length) { unlinkSpan(g, first, last); pos.delete(def); return; }
+      let headNew = -1, tailNew = -1;
+      for (let i = 0; i < segs.length; i++) {
+        const idx = pushNode(g, segs[i], ents[i], def, bytes[i]);
+        if (headNew < 0) headNew = idx; else { g.next[tailNew] = idx; g.prev[idx] = tailNew; }
+        tailNew = idx;
+      }
+      linkBetween(g, after, before, headNew, tailNew);
+      pos.set(def, [g, headNew]);
+    }
+    function flattenRegion(g) {
+      const segs = [], ents = [], items = [], bytes = [];
+      for (let i = g.head; i >= 0; i = g.next[i]) {
+        segs.push(g.segs[i]); ents.push(g.ents[i]); items.push(g.items[i]); bytes.push(g.bytes[i]);
+      }
+      g.segs = segs; g.ents = ents; g.items = items; g.bytes = bytes;
+      g.prev = g.next = null;
+    }
     function draft(p, prev, o = {}) {
       const t0 = perf();
       let d = null;

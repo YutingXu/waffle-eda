@@ -4,10 +4,10 @@ if (!globalThis.WaffleBase64 && typeof require === "function") require("../../sh
 // Worker-side canonical owners for a folder project; saves stage an immutable next cursor installed on native durable ack.
 globalThis.WaffleFolderProjectEngine = (() => {
   const Host = globalThis.WaffleKernelHost, utf8 = new TextEncoder(), dataOf = globalThis.WaffleBase64.encode;
-  const DIR = {schematic: ".wsch", pcb: ".wpcb", drawing: ".wdraw", panel: ".wpanel", library: ".wlib"}, KINDS = Object.keys(DIR);
+  const DIR = {schematic: ".wsch", pcb: ".wpcb", drawing: ".wdraw", panel: ".wpanel", library: ".wlib", block: ".wblock"}, KINDS = Object.keys(DIR);
   const documentKeys = ["board", "sheet", "docId", "documentId"], SPLICED_ABOVE = 65536;
   const ownerReferenceKey = new RegExp('"(?:' + [...documentKeys, "sha256"].join("|") + ')":');
-  const object = x => x && typeof x === "object", isDoc = k => KINDS.includes(k) && k !== "library";
+  const object = x => x && typeof x === "object", isDoc = k => KINDS.includes(k) && k !== "library" && k !== "block";
   const sameAsset = (a, b) => a.sha256 === b.sha256 && a.byteLength === b.byteLength && a.mediaType === b.mediaType;
   const assetMeta = r => r.mediaType + ":" + r.byteLength, tableAssetKey = (t, r) => t + "\0" + r.sha256;
   const tableOwner = r => (r?.kind === "tableCell" ? r.tableId : r?.kind === "notebookTable" ? r.id : null);
@@ -17,6 +17,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
   // What an edit writes beside its own file: pictures and 3D models.
   const staging = () => ({payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: false});
   const editItem = i => (typeof i === "string" ? JSON.parse(i) : i), basename = p => p.split("/").at(-1), stem = p => basename(p).replace(/\.[^.]+$/, "");
+  // A manifest row as the index of members has it (applyManifest).
+  const asMember = r => ({...r, name: r.name ?? stem(r.path), kind: r.docKind || (r.kind === "layoutBlock" ? "block" : r.kind)});
   const closureOwnerList = r => (r?.kind === "library" ? "library" : r?.kind === "block" ? "layoutBlocks" : isDoc(r?.kind) ? "documents" : null);
   const physical = (c, f) => c.serializePhysical?.(f) ?? c.serialize(f), rawPath = (id, k, n) => (k === "library" ? "libraries/" + filename(id, k) : filename(n, k));
   const writeEntry = (c, path, expected, file, edits) => (edits ? (edits.length ? {path, expected, splice: {base: expected, edits}} : null) : {path, expected, data: dataOf(physical(c, file))});
@@ -70,18 +72,35 @@ globalThis.WaffleFolderProjectEngine = (() => {
     for (const id of ch.remove || []) items.delete(id);
     for (const i of put) items.set(i.id, i);
     for (const [id, copperBasis] of ch.copperBases || []) if (items.has(id)) items.set(id, {...items.get(id), copperBasis});
-    return {...ch.owner, ...ch.settings, items: [...items.values()]};
+    const inOrder = ch.runs?.flatMap(([, ids]) => ids).map(id => items.get(id)).filter(Boolean);
+    return {...ch.owner, ...ch.settings, items: inOrder ?? [...items.values()]};
   }
-  function editDocument(S, base, change, state, put = change.put.map(editItem)) {
+  // Objects the editor put before others, or in another order, get position keys between those around them there.
+  // runs: [object before, the edited objects in their order, object after], for each place (folder-project.js runsOf).
+  function editDocument(S, base, change, state, put) {
+    const edits = documentRows(S, base, change, state, put); if (!change.runs) return edits;
+    const {file} = base, rows = new Map(edits.put.map(r => [r.id, r])), order = id => (id === null ? null : file.get(id)?.order); let {runs} = change;
+    // (Two changes merged outside Waffle can have one key for two objects, with none between them: the list is ordered whole.)
+    if (runs.some(([before,, after]) => before !== null && after !== null && order(before) >= order(after))) {
+      const elsewhere = new Set([...edits.remove, ...runs.flatMap(([, ids]) => ids)]), behind = new Map(runs), ids = [...behind.get(null) || []];
+      for (const {id} of S.model.documentWithDependencies(file, {}).owner.items) if (!elsewhere.has(id)) ids.push(id, ...behind.get(id) || []);
+      runs = [[null, ids, null]];
+    }
+    for (const [before, ids, after] of runs) for (const [id, key] of S.model.orderKeys(ids, order, {before: order(before), after: order(after), tail: file.tailOrder})) {
+      const row = rows.get(id) ?? file.get(id); if (row && row.order !== key) rows.set(id, {...row, order: key});
+    }
+    return {...edits, put: [...rows.values()]};
+  }
+  function documentRows(S, base, change, state, put = change.put.map(editItem)) {
     const doc = change.settings || {id: change.id, kind: change.kind, layerSpellings: change.layerSpellings};
     if (change.tableCells?.length && change.tableBase !== base.sha256) throw S.model.staleTable();
     if (change.owner) {
       const {items, ...fields} = wholeDocument(change, put), here = new Set(items.map(i => i.id));
       const gone = S.model.documentWithDependencies(base.file, {}).owner.items.map(i => i.id).filter(id => !here.has(id));
-      const edits = S.model.documentEdits(base.file, fields, {put: items, remove: gone, settings: true, copperBases: change.copperBases, state});
+      const edits = S.model.documentEdits(base.file, fields, {put: items, remove: gone, settings: true, copperBases: change.copperBases, state, blobs: change.blobs});
       return {...edits, put: edits.put.filter(r => JSON.stringify(r) !== JSON.stringify(base.file.get(r.id)))};
     }
-    return S.model.documentEdits(base.file, doc, {put, remove: change.remove, tableCells: change.tableCells, settings: !!change.settings, copperBases: change.copperBases, state});
+    return S.model.documentEdits(base.file, doc, {put, remove: change.remove, tableCells: change.tableCells, settings: !!change.settings, copperBases: change.copperBases, state, blobs: change.blobs});
   }
 
   // ------------------------------------------------------------------ table assets, projection & reads
@@ -144,9 +163,9 @@ globalThis.WaffleFolderProjectEngine = (() => {
     if (choice === "merge" && !held) throw Error("The saved copy both versions of " + ref.name + " came from is no longer held. Choose which version to keep.");
     let file = item.upgrade ?? item.file;
     if (choice !== "disk" && change) {
-      if (ref.kind === "library" || change.deleted || change.name && change.name !== ref.name) throw Error(refused);
-      const own = change.put.map(editItem), whole = change.owner && wholeDocument(change, own), put = whole?.items ?? own, state = staging(), previous = held ?? item;
-      const patch = editDocument(S, previous, held || !whole ? change : {...change, owner: undefined, settings: {...whole, items: undefined}}, state, put);
+      const isBlock = ref.kind === "block"; if (ref.kind === "library" || change.deleted || change.name && change.name !== ref.name && !isBlock) throw Error(refused);
+      const own = change.put.map(editItem), whole = change.owner && !isBlock && wholeDocument(change, own), put = whole?.items ?? own, state = staging(), previous = held ?? item;
+      const patch = isBlock ? S.model.blockEdits(previous.file, change.owner, {state, blobs: change.blobs}) : editDocument(S, previous, held || !whole ? change : {...change, owner: undefined, settings: {...whole, items: undefined}}, state, put);
       if (state.models.size) throw Error(refused);
       for (const r of put) if (r.kind === "image" && !r.asset) inline.set(r.id, r);
       const conflicts = [...patch.put.map(r => r.id), ...patch.remove].filter(rid => JSON.stringify(previous.file.get(rid)) !== JSON.stringify(item.file.get(rid)));
@@ -188,9 +207,10 @@ globalThis.WaffleFolderProjectEngine = (() => {
     const kind = ref?.kind || change.kind; let name = change.name || ref?.name || change.owner?.name;
     if (change.added) { const ps = [...new Map([...S.members, ...membership.map(r => [r.id, r])])].map(([, r]) => r.path);
       if (ps.some(p => codec.pathKey(p) === codec.pathKey(filename(name, kind)))) name = model.pathStem(model.pathPool(ps)("", name, DIR[kind]), DIR[kind]); }
-    const renamed = !!ref && isDoc(kind) && ref.name !== name, path = renamed ? ref.path.slice(0, ref.path.length - basename(ref.path).length) + filename(name, kind) : ref ? ref.path : rawPath(change.id, kind, name);
+    const renamed = !!ref && isDoc(kind) && ref.name !== name, path = renamed ? ref.path.slice(0, ref.path.length - basename(ref.path).length) + filename(name, kind) : ref ? ref.path :
+      kind === "block" ? model.pathPool([S.manifest.path, ...[...S.members.values(), ...membership].map(r => r.path)])("libraries/", name, DIR.block) : rawPath(change.id, kind, name);
     if (!base || renamed) { const old = ref && S.manifest.file.get(ref.id); ctx.tail ??= S.manifest.file.tailOrder;
-      membership.push({...old, kind: isDoc(kind) ? "document" : "library", id: change.id, ...(isDoc(kind) ? {docKind: kind} : {}), name, path, order: old?.order || (ctx.tail = (ctx.tail || "") + "V")}); }
+      membership.push({...old, kind: isDoc(kind) ? "document" : kind === "block" ? "layoutBlock" : "library", id: change.id, ...(isDoc(kind) ? {docKind: kind} : {}), name, path, order: old?.order || (ctx.tail = (ctx.tail || "") + "V")}); }
     if (change.tableCells?.length && (!base || base.upgrade || renamed || kind !== "schematic")) throw model.staleTable();
     const put = !base && change.nativeCopy ? [] : (change.put || []).map(editItem);
     let result = null, file, schematicEdits;
@@ -199,13 +219,14 @@ globalThis.WaffleFolderProjectEngine = (() => {
       else {
         if (typeof importScripts === "function" && !globalThis.WaffleFormat2Models) loadModelCodec();
         if (change.kind !== "library" && !change.owner) throw S.members.has(change.id) ? replaced("worker-restarted") : Error("Read the new document before saving it.");
-        file = change.kind === "library" ? model.createLibrary(change.owner, {state: encoded}) : model.createDocument(wholeDocument(change, put), {state: encoded});
+        const options = {state: encoded, blobs: change.blobs};
+        file = change.kind === "library" ? model.createLibrary(change.owner, options) : change.kind === "block" ? model.createBlock(change.owner, change.id, options) : model.createDocument(wholeDocument(change, put), options);
       }
     } else {
       if (base.upgrade) codec.checkMemberVersion(S.manifest.file, base.upgrade);
       const editing = base.upgrade ? {...base, file: base.upgrade} : base;
-      if (kind === "library" && typeof importScripts === "function" && !globalThis.WaffleFormat2Models) loadModelCodec();
-      const edits = kind === "library" ? model.libraryEdits(editing.file, change.owner, {state: encoded}) : editDocument(S, editing, change, encoded, put);
+      if (!isDoc(kind) && typeof importScripts === "function" && !globalThis.WaffleFormat2Models) loadModelCodec();
+      const edits = isDoc(kind) ? editDocument(S, editing, change, encoded, put) : (kind === "block" ? model.blockEdits : model.libraryEdits)(editing.file, change.owner, {state: encoded, blobs: change.blobs});
       if (kind === "schematic" && !base.upgrade) schematicEdits = edits;
       result = codec.applyDelta(editing.file, edits);
       if (base.upgrade) { result.splices = result.physicalSplices = null; ctx.upgraded = change.id; }
@@ -263,6 +284,11 @@ globalThis.WaffleFolderProjectEngine = (() => {
       const next = targets.find(r => !r.remove && r.expected === null && codec.pathKey(r.path) === codec.pathKey(gone.path)); if (!next) continue;
       targets.splice(targets.indexOf(gone), 1); if (next.path === gone.path) next.expected = gone.expected; else targets.splice(targets.indexOf(next), 0, gone);
     }
+    // The lists a member came into before the end, or moved in, in the order the editor has them. Members it has not read keep their places.
+    for (const ids of message.lists || []) for (const [id, order] of model.orderKeys(ids, id => S.manifest.file.get(id)?.order, {tail: S.manifest.file.tailOrder})) {
+      const row = membership.find(r => r.id === id), old = S.members.has(id) && S.manifest.file.get(id);
+      if (row) row.order = order; else if (old && old.order !== order) membership.push({...old, order});
+    }
     const importChanges = new Map(message.importIndexes?.map(r => [r.id, r])), detached = [];
     if (message.importIndexes) {
       for (const r of S.members.values()) if (r.kind === "import-index" && !importChanges.has(r.id)) detached.push(r.id);
@@ -298,7 +324,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
     const transferBytes = plan.reduce((t, e) => t + (e.data?.length || 0) + (e.splice?.edits || []).reduce((n, r) => n + utf8.encode(r.insert).length, 0), 0);
     for (const {assetRef} of message.attachments) if (assets.has(assetRef.sha256)) ctx.stagedBytes += assetRef.byteLength;
     for (const {bytes} of payloads.values()) ctx.stagedBytes += bytes.length;
-    return {token, plan, membership, dropped, upgraded: ctx.upgraded, revisionPacks: newPacks, textRepairs: codec.textRepairs() - repairedBefore,
+    return {token, plan, membership: membership.map(asMember), dropped, upgraded: ctx.upgraded, revisionPacks: newPacks, textRepairs: codec.textRepairs() - repairedBefore,
       payloads: [...payloads].map(([path, {sha256}]) => ({path, sha256})), existingAssets: [...existingAssets.values()].filter(r => !assets.has(r.sha256)),
       metrics: {rowsEncoded: ctx.rowsEncoded, unrelatedVisits: 0, stagedBytes: ctx.stagedBytes, transferBytes}};
   }
@@ -314,7 +340,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
     S.drafts.delete(token);
     for (const scope of next.drawn || []) S.newIds.delete(scope);
     for (const id of [...next.dropped, ...next.detached]) { S.saved.delete(id); S.members.delete(id); }
-    for (const r of next.membership) S.members.set(r.id, {...r, kind: r.docKind || r.kind});
+    for (const r of next.membership) S.members.set(r.id, asMember(r));
     for (const r of next.imports) S.members.set(r.id, {...r, kind: "import-index"});
     for (const [h, {ref}] of next.assets) S.grantedAssets.set(h, ref);
     for (const ref of next.packs) S.grantedAssets.set(ref.sha256, ref);
@@ -431,11 +457,11 @@ globalThis.WaffleFolderProjectEngine = (() => {
     dropExternal: (S, m) => S.external.delete(m.id), invalidateAsset: (S, m) => S.grantedAssets.delete(m.sha256), aborted: (S, m) => S.drafts.delete(m.token),
     forget: (S, m) => { for (const id of m.ids) { S.saved.delete(id); S.external.delete(id); } return true; },
     validateNativeCopy: (S, m) => validateNativeCopy(S, m, m.read),
-    sameSettings: (S, m) => { const w = s => S.codec.canonical(globalThis.WaffleLayers.projectAsWritten(s)); return w(m.left) === w(m.right); },
     workspaceReferences: (S, m) => { const ld = new Map(m.documents.map(r => [r.id, r])); return references(m.owner, {get: id => ld.get(id) ?? S.members.get(id)}).documents; },
     savedOwner: (S, m) => { const ref = S.members.get(m.id), item = S.saved.get(m.id); return ref && item ? projected(S, ref, item) : null; },
     accepted(S, m) { if (!accepted(S, m.token, m.hashes || {})) throw outdate(S); return true; },
-    manifest(S, m) { const root = applyManifest(S, m.record, m.install !== false, undefined, m.stage);
+    manifest(S, m) { const item = parsedMember(m.record, S.codec, S.model, {kind: "project"}), root = applyManifest(S, m.record, m.install !== false, item, m.stage);
+      if (m.settings) root.sameSettings = S.model.sameManifest(item.file, m.settings);
       if (m.held) root.removed = m.held.filter(k => S.model.manifestField(k) && !Object.hasOwn(root.project, k));
       if (m.stage && m.local) root.edits = S.model.manifestChanges(S.manifest.file, m.local, root.project);
       return root; },

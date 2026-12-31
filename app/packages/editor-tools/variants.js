@@ -21,6 +21,7 @@ if (!globalThis.WaffleKernelHost && typeof require === "function") require("../.
 //                                  everything else is shared with the source, so treat the copy as read-only.
 //   forOutput(project, variant?) -> the project itself when nothing changes, else apply()'s copy
 //   includer(project, variant?) -> (item, def) => fitted?   (STEP / 3D include hook)
+//   fitter(project, doc, defs)  -> the same for a board under the active variant; leftOut(...) -> the ids of its parts not fitted
 //   variant argument: undefined = the project's active variant; null or "" = the base design;
 //   otherwise a variant id or name (case-insensitive). An unknown explicit variant throws.
 //
@@ -262,6 +263,13 @@ globalThis.WaffleVariants = (() => {
       if (e?.params) return overrideState(project, defs, item, null, e, null).dnp;
     } : null, v || undefined);
     return item => !excluded(item);
+  }
+  // (item) => fitted? for the parts of a board under the active variant. project: null for a board on its own.
+  const fitter = (project, doc, defs) => includer(project || {documents: [doc], library: [...defs.values()]}, undefined, defs);
+  // The ids of the parts of a board that are not fitted.
+  function leftOut(project, doc, defs) {
+    const fits = fitter(project, doc, defs);
+    return doc.items.filter(i => i.kind === "part" && !fits(i)).map(i => i.id);
   }
   function activeOrApplied(project, variant) {
     if (!project) return null;
@@ -617,7 +625,7 @@ globalThis.WaffleVariants = (() => {
     return false;
   }
 
-  const exported = Object.freeze({validate, list, find, current, resolve, apply, forOutput, appliedParameters, appliedDescription, includer,
+  const exported = Object.freeze({validate, list, find, current, resolve, apply, forOutput, appliedParameters, appliedDescription, includer, fitter, leftOut,
     signature, displayPair, displayItem, displayDef, modelDef, alternates, modelSignature, compare, rows, keyOf, partEntry, baseDnp,
     create, duplicate, rename, remove, setActive, setParts, parseParams, formatParams, notFittedBoxes, paint, LIMIT,
     // for the dialog and the status bar (variants-ui.js)

@@ -276,16 +276,16 @@ async function check(browser, root) {
     for (const entrance of ["menu","F1","/"]) {
       if (entrance === "menu") {await page.locator('.work-menu[data-menu="view"] > summary').click(); await page.locator('.work-menu[data-menu="view"] [data-action="search"]').click();}
       else {await pointAt(boardAnchor); await page.keyboard.press(entrance);}
-      await input.fill("r"); await choose("Run design rule check");
+      await input.fill("des"); await choose("Design rule check");
       const tools = palette.getByRole("group",{name:"Tools",exact:true});
-      assert.equal(await tools.getByRole("option",{name:/Run design rule check/,selected:true}).count(),1);
+      assert.equal(await tools.getByRole("option",{name:/Design rule check/,selected:true}).count(),1);
       assert.equal(await palette.getByRole("option",{selected:true}).count(),1);
       assert.equal(await palette.getByRole("button",{name:"Run",exact:true}).count(),1);
       await input.press("Escape");
     }
     assert.deepEqual(await page.evaluate(() => ["drc","rules","fab-outputs","footprint-wizard"].filter(id => WafflePalette.index().has("insert:"+id))),[]);
-    const workflows = [["DRC","Run design rule check","drc"],["add rule","Rules…","rules",".rules-editor"],
-      ["Gerber drill","Fabrication outputs…","fab",".fab-dialog"],["IPC-7351","Library: IPC footprint wizard…","footprint-wizard",".fw-dialog"]];
+    const workflows = [["DRC","Design rule check","drc"],["add rule","Design rules…","rules",".rules-editor"],
+      ["Gerber drill","Fabrication outputs…","fab",".fab-dialog"],["IPC-7351","IPC footprint wizard…","footprint-wizard",".fw-dialog"]];
     await page.evaluate(() => {
       const h = WaffleNavHost, execute = h.executeKey;
       globalThis.pcbCommandLog = [];

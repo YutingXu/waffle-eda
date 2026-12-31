@@ -100,7 +100,7 @@ globalThis.WaffleSpiceImportUI = (() => {
 
     const parseVendorText = async (text, file) => {
       const X = globalThis.WaffleExtensions;
-      if (X.safeMode || !X.list().some(e => e.id === "waffle.spice" && e.enabled)) return {ok: false, error: "Enable the SPICE Simulation extension to import vendor models."};
+      if (X.safeMode || !X.list().some(e => e.id === "waffle.spice" && e.enabled)) return {ok: false, error: "Enable the SPICE simulation extension to import vendor models."};
       try { return {...await X.execute("spice.parseVendor", text, {file}), sha256: WaffleSHA256.text(text)}; }
       catch (e) { return {ok: false, error: e.message}; }
     };

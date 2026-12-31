@@ -17,29 +17,33 @@ globalThis.WaffleVisualHistory = (() => {
     const library=U().libraryAt(mark);
     return library===host.project().library?host.defs():new Map((library||[]).map(d=>[d.id,d]));
   }
+  // The sides of a step that a tile can show, [before, after]: drawn objects, a symbol or footprint, a whole document. Any other
+  // change is said by the step's name, and the value of a setting by the line under it (settingOf).
+  function drawn(host,info){
+    const changes=info.changes||[], [change]=changes, any=list=>!!list?.length;
+    if(changes.some(c=>c.path==="items")&&host.docById(info.docs.find(d=>d.id===host.currentId())?.id||info.docs[0]?.id))return [true,true];
+    if(change?.path==="library")return [any(change.modified)||any(change.removed),any(change.modified)||any(change.added)];
+    return [!!change?.docRemoved,!!change?.docAdded];
+  }
+  // "before → after" for a step that sets one plain value (a name, a number, a choice), else "".
+  function settingOf(info,previous,current){
+    const set=(info.changes||[]).flatMap(c=>(c.keys||[]).map(key=>[c.doc?.id,[...(c.path?c.path.split("."):[]),key]]));
+    if(set.length!==1)return "";
+    const [[id,path]]=set, values=[previous,current].map(mark=>{const view=U().viewState(mark);return path.reduce((v,key)=>v?.[key],id?view?.doc(id):view?.project());});
+    if(values.every(v=>v==null)||values.some(v=>v!=null&&!/^(?:string|number|boolean)$/.test(typeof v)))return "";
+    return values.map(v=>v==null||v===""?"—":typeof v==="boolean"?v?"On":"Off":String(v)).join(" → ");
+  }
   function pair(host,info,canvases,previous,current){
     const did=info.docs.find(d=>d.id===host.currentId())?.id||info.docs[0]?.id;
     const doc=host.docById(did), changes=info.changes;
     if (!doc || !changes?.some(c=>c.path==="items")) {
-      const change=changes?.[0];if(!change)return;
-      if(change.path==="library" && (change.modified?.length||change.removed?.length||change.added?.length)){
+      const [change]=changes;
+      if(change.path==="library"){
         const pair=change.modified?.[0]||[change.removed?.[0],change.added?.[0]];
-        for(const [i,def] of pair.entries()){
-          if(def){G.WaffleCanvas.preview(canvases[i],def,host.doc().kind);canvases[i].dataset.ready="true";}
-          else canvases[i].replaceWith(el("span","hist-property","Absent"));
-        }
-        return;
-      }
-      for(const [i,mark] of [previous,current].entries()) {
-        const state=U().viewState(mark), owner=did?state?.doc(did):state?.project();
-        const target=canvases[i];
-        if((change.docAdded||change.docRemoved)&&owner?.items?.length) {
-          A().copy(target,A().render(owner,defsAt(host,mark),{w:58,h:34}));continue;
-        }
-        let value=owner;
-        for(const key of [...(change.path?change.path.split("."):[]),...(change.keys?.slice(0,1)||[])])value=value?.[key];
-        const text=Array.isArray(value)?String(value.length):value && typeof value==="object"?value.name||"Present":value==null?"Absent":String(value);
-        const badge=el("span","hist-property",text);badge.title=text;target.replaceWith(badge);
+        for(const [i,def] of pair.entries())if(def){G.WaffleCanvas.preview(canvases[i],def,host.doc().kind);canvases[i].dataset.ready="true";}
+      }else for(const [i,mark] of [previous,current].entries()) {
+        const owner=U().viewState(mark)?.doc(did);
+        if(owner?.items?.length)A().copy(canvases[i],A().render(owner,defsAt(host,mark),{w:58,h:34}));
       }
       return;
     }
@@ -204,35 +208,32 @@ globalThis.WaffleVisualHistory = (() => {
       }
       const first=Math.max(0,Math.floor(list.scrollTop/HEIGHT)),end=Math.min(state.list.length,Math.ceil((list.scrollTop+list.clientHeight)/HEIGHT));
       for(const [i,r] of rows)if(i<first||i>=end||r.t.id!==api.tree(state,i)?.id||r.prev!==api.tree(state,i-1)?.id){
-        watch?.forget(r.thumb);r.node.remove();rows.delete(i);
+        watch?.forget(r.drawing);r.node.remove();rows.delete(i);
       }
       for(let i=first;i<end;i++){
         const t=api.tree(state,i);if(!t)continue;
         if(rows.has(i)){
           const row=rows.get(i);row.node.classList.toggle("is-current",i===state.at);row.node.classList.toggle("is-future",i>state.at);
-          row.status.textContent=i===state.at?"Current":i>state.at?"Undone":"";continue;
+          row.tell();continue;
         }
-        const info=api.stepLabel(state,i),r=el("div","hist-row");r.id="hist-opt-"+i;r.dataset.index=String(i);
-        r.setAttribute("role","option");r.setAttribute("aria-selected",String(chosen?.state?.id===t.id));
-        r.classList.toggle("is-current",i===state.at);r.classList.toggle("is-future",i>state.at);r.style.top=i*HEIGHT+"px";
+        const info=api.stepLabel(state,i);
         const kind=info.rows?.some(c=>c.added?.length)?"plus":info.rows?.some(c=>c.removed?.length)?"minus":i?"select":"project";
-        const icon=K().icon(kind);icon.classList.add("ui-row-icon","hist-edit-icon");
-        r.classList.add("ui-row");
-        const words=el("span","ui-dock-text ui-row-text"),name=el("span","hist-label ui-row-title",info.label),meta=el("span","hist-meta ui-row-detail",
-          info.docs?.map(d=>d.name||d.kind).join(", ")||"");
-        const status=el("span","hist-state-label",i===state.at?"Current":i>state.at?"Undone":"");meta.append(status);
-        words.append(name,meta);
-        // Before → after, as two small tiles of the touched region (rendered only while in view).
-        const thumb=el("span","hist-thumbs ui-row-meta"), canvases=["Before","After"].map((label,k)=>{
+        // Before → after, as small tiles of the touched region (rendered only while in view).
+        const sides=drawn(host,info), thumb=el("span","hist-thumbs ui-row-meta"), canvases=["Before","After"].map((label,k)=>{
           const box=el("span","ui-thumb hist-mini"),frame=el("span","ui-thumb-art"),pic=el("canvas");pic.width=pic.height=1;pic.setAttribute("aria-hidden","true");
-          box.title=label;frame.append(pic);box.append(frame);if(k){const arrow=el("span","hist-arrow","→");arrow.setAttribute("aria-hidden","true");thumb.append(arrow);}thumb.append(box);return pic;});
+          box.title=label;box.hidden=!sides[k];frame.append(pic);box.append(frame);if(k&&sides[0]&&sides[1]){const arrow=el("span","hist-arrow","→");arrow.setAttribute("aria-hidden","true");thumb.append(arrow);}thumb.append(box);return pic;});
         thumb.setAttribute("aria-label","Before and after");
         const forkAt=U().branches().some(b=>b.fork.pos===t.pos&&t.pos!=null);
-        if(forkAt)meta.append(el("span","hist-fork-label"," · Fork"));
-        r.append(icon,words,thumb);r.onclick=()=>pick(i,true);
+        const r=K().row({title:info.label,detail:" ",icon:kind,meta:thumb});r.classList.add("hist-row");r.id="hist-opt-"+i;r.dataset.index=String(i);
+        r.setAttribute("aria-selected",String(chosen?.state?.id===t.id));
+        r.classList.toggle("is-current",i===state.at);r.classList.toggle("is-future",i>state.at);r.style.top=i*HEIGHT+"px";
+        let setting="";
+        const tell=()=>{r.querySelector(".ui-row-detail").textContent=[setting,info.docs?.map(d=>d.name||d.kind).join(", "),i===state.at?"Current":i>state.at?"Undone":"",forkAt&&"Fork"].filter(Boolean).join(" · ");};
+        tell();r.onclick=()=>pick(i,true);
         r.onpointerenter=e=>{if(e.pointerType==="mouse")api.preview(i);};
-        rail.append(r);rows.set(i,{node:r,t,status,prev:api.tree(state,i-1)?.id,thumb});
-        if(info.rows?.length)watch?.add(thumb,()=>pair(host,info,canvases,api.tree(state,i-1),t));else thumb.hidden=true;
+        thumb.hidden=!sides[0]&&!sides[1];const drawing=thumb.hidden?r:thumb; // what is drawn once it is in view
+        rail.append(r);rows.set(i,{node:r,t,tell,prev:api.tree(state,i-1)?.id,drawing});
+        if(i)watch?.add(drawing,()=>{if(thumb.hidden){setting=settingOf(info,api.tree(state,i-1),t);tell();}else pair(host,info,canvases,api.tree(state,i-1),t);});
       }
     }
     function schedule(){if(visible()&&!paintFrame)paintFrame=requestAnimationFrame(drawRows);}
@@ -245,7 +246,6 @@ globalThis.WaffleVisualHistory = (() => {
         if(!source?.current()||bound!==binding)return;
         const batch=data.commits.slice().reverse();
         commits=append?batch.concat(commits):batch;snapshot=data.snapshot;
-        if(append)slider.value=String(Number(slider.value)+batch.length);
         gitDone=true;older.hidden=!data.more;range();
       }catch(e){if(bound===binding){
         gitDone=true;
@@ -254,8 +254,11 @@ globalThis.WaffleVisualHistory = (() => {
       }}
       finally{gitLoading=false;older.disabled=false;if(binding!==bound&&visible())loadGit();}
     }
+    const stepAt=()=>state.list.findIndex((_,i)=>api.tree(state,i)?.id===chosen.state.id);
     function range(){if(!state)return;slider.max=String(Math.max(0,commits.length+state.list.length-1));slider.disabled=slider.max==="0";
-      if(!chosen)slider.value=String(commits.length+state.at);
+      // Commits come in before the previewed step or commit, so it is found again. (A branch's last state is not listed.)
+      const step=chosen?.state?stepAt():state.at;
+      slider.value=String(chosen?.commit?Math.max(0,commits.findIndex(c=>c.revision===chosen.commit.revision)):commits.length+(step<0?state.at:step));
       slider.setAttribute("aria-valuetext",place.textContent);syncPager();}
     function update(s){
       const p=host.project(), b=liveBinding(),id=host.fileSession?.();
@@ -273,7 +276,7 @@ globalThis.WaffleVisualHistory = (() => {
       if(!state||!["ArrowUp","ArrowDown","Home","End","Enter"," ","Escape"].includes(e.key))return;
       e.preventDefault();e.stopPropagation();
       if(e.key==="Escape"){clear();return;}
-      let i=chosen?.state?state.list.findIndex((_,j)=>api.tree(state,j)?.id===chosen.state.id):state.at;
+      let i=chosen?.state?stepAt():state.at;
       if(e.key==="Enter"||e.key===" "){pick(Math.max(0,i),true);return;}
       i=e.key==="Home"?0:e.key==="End"?state.list.length-1:Math.max(0,Math.min(state.list.length-1,i+(e.key==="ArrowDown"?1:-1)));
       if(i*HEIGHT<list.scrollTop)list.scrollTop=i*HEIGHT;else if((i+1)*HEIGHT>list.scrollTop+list.clientHeight)list.scrollTop=(i+1)*HEIGHT-list.clientHeight;
@@ -283,7 +286,7 @@ globalThis.WaffleVisualHistory = (() => {
     const size=new ResizeObserver(schedule);size.observe(list);
     function resume(){if(!visible()){cancelPreview();}else{schedule();if(chosen&&!chosen.preview)request(chosen);}}
     document.addEventListener("visibilitychange",resume);const offPower=G.WaffleKernelHost?.get?.("power")?.onChange?.(resume);
-    function appearance(){if(visible()){for(const r of rows.values()){watch?.forget(r.thumb);r.node.remove();}rows.clear();schedule();redrawSelected();}}
+    function appearance(){if(visible()){for(const r of rows.values()){watch?.forget(r.drawing);r.node.remove();}rows.clear();schedule();redrawSelected();}}
     G.addEventListener("atrium-theme",appearance);G.addEventListener("atrium-pcb-appearance",appearance);
     function close(){
       G.removeEventListener("atrium-git-binding",onBinding);

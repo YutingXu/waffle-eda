@@ -174,6 +174,8 @@ globalThis.WafflePCBPours = (() => {
       }
       if (i.kind === "polygon") for (const f of zoneFields) if (i[f] !== undefined) { text(f); value(i[f]); }
       if (i.keepout) { text("keepout"); value(i.keepout); }
+      if (i.mirror) { text("mirror"); value(true); }
+      if (i.poly) { text("poly"); value(i.poly); }
       for (const k of ["arc", "fillRect", "sourcePour", "planeVoid"]) if (i[k] != null) { text(k); value(i[k]); }
       if (scoped) value([i.name, i.ref, i.number]);
       if (i.kind === "part" && variable) { const def = defs.get(i.def); value([i.ref, i.value, def?.name, def?.value, def?.footprintName, Waffle.placedFootprint(defs, i, doc)?.name]); }
@@ -569,7 +571,7 @@ globalThis.WafflePCBPours = (() => {
     if (held && !held.arcs) return null;
     const plain = held ? null : region.arcs;
     if (!held && (!plain || plain.length < 5)) return null;
-    let runs = null;
+    let runs = null, unsorted = null;
     const add = (ring, first, last, x, y) => {
       if (ring < 0 || ring >= ringCount || !Number.isInteger(ring) || !Number.isInteger(first) || !Number.isInteger(last) ||
           first < 0 || last - first < 2 || !Number.isFinite(x) || !Number.isFinite(y)) return;
@@ -579,10 +581,8 @@ globalThis.WafflePCBPours = (() => {
       const n = m.length, prev = m[n - 4];
       if (first > prev) { m.push(first, last, x, y); return; }
       if (first === prev) { m[n - 3] = last; m[n - 2] = x; m[n - 1] = y; return; }
-      let pos = n - 4;
-      while (pos > 0 && m[pos - 4] > first) pos -= 4;
-      if (pos > 0 && m[pos - 4] === first) { m[pos - 3] = last; m[pos - 2] = x; m[pos - 1] = y; return; }
-      m.splice(pos, 0, first, last, x, y);
+      m.push(first, last, x, y);
+      (unsorted ||= new Set()).add(ring);
     };
     if (held) {
       let base = 0;
@@ -592,6 +592,19 @@ globalThis.WafflePCBPours = (() => {
         base += run.n;
       }
     } else for (let j = 0; j + 4 < plain.length; j += 5) add(plain[j], plain[j + 1], plain[j + 2], plain[j + 3], plain[j + 4]);
+    if (unsorted) for (const ring of unsorted) {
+      const m = runs[ring], count = m.length >> 2, order = new Array(count);
+      for (let i = 0; i < count; i++) order[i] = i;
+      order.sort((a, b) => m[a << 2] - m[b << 2] || a - b);
+      const out = [];
+      for (let i = 0; i < count; i++) {
+        const o = order[i] << 2, first = m[o];
+        if (out.length && out[out.length - 4] === first) {
+          out[out.length - 3] = m[o + 1]; out[out.length - 2] = m[o + 2]; out[out.length - 1] = m[o + 3];
+        } else out.push(first, m[o + 1], m[o + 2], m[o + 3]);
+      }
+      runs[ring] = out;
+    }
     return runs;
   }
   const RAD = Math.PI / 180;
@@ -710,10 +723,46 @@ globalThis.WafflePCBPours = (() => {
       if (ca && cb) return ca === cb || !ca.arcs && !cb.arcs || ca.runs.length === cb.runs.length && ca.runs.every((r, i) => sameArcs(r.arcs, cb.runs[i].arcs));
       return !(ca ? ca.arcs : a.arcs?.length) && !(cb ? cb.arcs : b.arcs?.length) || !ca && !cb && sameArcs(a.arcs, b.arcs);
     };
+    const regionMatchKey = (r, textOnly) => {
+      if (textOnly) return r.count + "\u0000" + r.data;
+      const c = copperOf(r);
+      if (c) return c.count + ":" + c.bytes + ":" + c.runs.length + ":" + (c.runs[0] ? c.runs[0].key.split("~")[0] : "");
+      try { const t = table(r); return t.n + ":" + t.bytes + ":" + t.runs.length + ":" + (t.runs[0] ? t.runs[0].key.split("~")[0] : ""); }
+      catch { return "bad:" + r.count; } // silent: probe: unreadable region falls through to table() below
+    };
+    const flatBuckets = buckets => {
+      const out = [];
+      for (const b of buckets.values()) for (let i = 0; i < b.length; i++) out.push(b[i]);
+      return out;
+    };
+    const buildOldBuckets = (g, source, textOnly) => {
+      const buckets = new Map();
+      for (let i = 0; i < source.length; i++) {
+        const o = source[i], k = regionMatchKey(o, textOnly);
+        let list = buckets.get(k);
+        if (!list) buckets.set(k, list = []);
+        list.push(o);
+      }
+      g.oldBuckets = buckets; g.textOnly = textOnly;
+    };
     for (const r of after || []) if (kept.has(r)) kept.delete(r); else fresh.push(r);
     for (const r of kept) group(key(r)).old.push(r);
-    for (const r of fresh) { const g = group(key(r)), i = g.old.findIndex(o => o.count === r.count && sameData(o, r) && sameRegionArcs(o, r));
-      if (i >= 0) g.old.splice(i, 1); else g.now.push(r); }
+    for (const r of fresh) {
+      const g = group(key(r));
+      if (!g.old.length) { g.now.push(r); continue; }
+      if (!g.oldBuckets) buildOldBuckets(g, g.old, !copperOf(r) && g.old.every(o => !copperOf(o)));
+      else if (g.textOnly && copperOf(r)) buildOldBuckets(g, flatBuckets(g.oldBuckets), false);
+      const bk = regionMatchKey(r, g.textOnly), bucket = g.oldBuckets.get(bk);
+      let hit = -1;
+      if (bucket) for (let bi = 0; bi < bucket.length; bi++) {
+        const o = bucket[bi];
+        if (o.count === r.count && sameData(o, r) && sameRegionArcs(o, r)) { hit = bi; break; }
+      }
+      if (hit >= 0) {
+        bucket[hit] = bucket[bucket.length - 1]; bucket.pop();
+        if (!bucket.length) g.oldBuckets.delete(bk);
+      } else g.now.push(r);
+    }
     const changes = [], sameRing = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
     const arcsByRing = (r, run) => {
       const held = !!(heldField(r, "arcs") && run.run), out = new Map(), a = held ? run.run.arcs : r.arcs;
@@ -724,33 +773,40 @@ globalThis.WafflePCBPours = (() => {
     };
     const tally = (m, id, v) => { const h = m.get(id); if (h && h.side !== v.side && h.n) { if (!--h.n) m.delete(id); } else if (h && h.side === v.side) h.n++; else m.set(id, v); };
     for (const g of groups.values()) {
-      if (!g.old.length && !g.now.length) continue;
+      const oldList = g.oldBuckets ? flatBuckets(g.oldBuckets) : g.old;
+      if (!oldList.length && !g.now.length) continue;
       const rings = new Map();
       try {
         const runs = new Map();
-        for (const [list, side] of [[g.old, 0], [g.now, 1]]) for (const r of list) {
+        for (const [list, side] of [[oldList, 0], [g.now, 1]]) for (const r of list) {
           const t = table(r), heldArcs = !!heldField(r, "arcs"), plainArcs = !heldArcs && r.arcs?.length ? r.arcs : null;
-          t.runs.forEach((run, j) => { const rk = heldArcs && run.run ? run.run.id : (plainArcs ? run.key + "@" + j + "#" + side : run.key); let l = runs.get(rk); if (!l) runs.set(rk, l = []); const twin = l.findIndex(x => x.side !== side); if (twin >= 0) l.splice(twin, 1); else l.push({side, r, t, run, j}); });
+          t.runs.forEach((run, j) => {
+            const rk = heldArcs && run.run ? run.run.id : (plainArcs ? run.key + "@" + j + "#" + side : run.key);
+            let pair = runs.get(rk); if (!pair) runs.set(rk, pair = [[], []]);
+            if (pair[1 - side].length) pair[1 - side].pop(); else pair[side].push({side, r, t, run, j});
+          });
         }
-        for (const l of runs.values()) for (const {side, r, t, run, j} of l) {
+        for (const pair of runs.values()) for (const sideList of pair) for (const {side, r, t, run, j} of sideList) {
           const stored = ringsOf(runEntryAt(r, t, j)), byRing = arcsByRing(r, run);
           for (let k = run.k0; k < run.k1; k++) {
             const h = t.h1[k] + ":" + t.h2[k], role = k ? 1 : 0, ring = stored[k - run.k0], rArcs = byRing.get(k) || null;
-            let b = rings.get(h); if (!b) rings.set(h, b = []);
-            const twin = b.findIndex(x => x.side !== side && x.role === role && sameRing(x.ring, ring) && sameArcs(x.arcs, rArcs));
-            if (twin >= 0) b.splice(twin, 1); else b.push({side, role, ring, arcs: rArcs, n: ring.length >> 1});
+            let pairR = rings.get(h); if (!pairR) rings.set(h, pairR = [[], []]);
+            const opp = pairR[1 - side];
+            let twin = -1;
+            for (let oi = 0; oi < opp.length; oi++) { const x = opp[oi]; if (x.role === role && sameRing(x.ring, ring) && sameArcs(x.arcs, rArcs)) { twin = oi; break; } }
+            if (twin >= 0) { opp[twin] = opp[opp.length - 1]; opp.pop(); } else pairR[side].push({side, role, ring, arcs: rArcs, n: ring.length >> 1});
           }
         }
       } catch { return null; } // silent: probe: unreadable region makes change unknown
       const edges = new Map(), arcEdges = new Map();
-      for (const l of rings.values()) for (const {role, side, ring, arcs: rArcs, n} of l) {
+      for (const pairR of rings.values()) for (const l of pairR) for (const {role, side, ring, arcs: rArcs, n} of l) {
         for (let i = 0; i < n; i++) { const j = (i + 1) % n, e = [ring[2 * i], ring[2 * i + 1], ring[2 * j], ring[2 * j + 1]]; tally(edges, role + ":" + e.join(","), {e, side, n: 1}); }
         if (rArcs) for (let j = 0; j + 3 < rArcs.length; j += 4) { const i0 = rArcs[j] % n, i1 = rArcs[j + 1] % n, cx = rArcs[j + 2], cy = rArcs[j + 3], ax = ring[2 * i0], ay = ring[2 * i0 + 1];
           tally(arcEdges, role + ":" + ax + "," + ay + "," + ring[2 * i1] + "," + ring[2 * i1 + 1] + "," + cx + "," + cy, {ax, ay, cx, cy, side, n: 1}); }
       }
       if (!edges.size && !arcEdges.size) continue;
-      const sample = g.now[0] || g.old[0], out = {polygon: sample.polygon ?? null, layer: sample.layer, net: sample.net || "", boxes: [], rings: []};
-      for (const l of rings.values()) for (const {ring} of l) { const b = [Infinity, Infinity, -Infinity, -Infinity];
+      const sample = g.now[0] || oldList[0], out = {polygon: sample.polygon ?? null, layer: sample.layer, net: sample.net || "", boxes: [], rings: []};
+      for (const pairR of rings.values()) for (const l of pairR) for (const {ring} of l) { const b = [Infinity, Infinity, -Infinity, -Infinity];
         for (let i = 0; i < ring.length; i += 2) addXY(b, ring[i], ring[i + 1]); out.rings.push(b); }
       for (const {ax, ay, cx, cy} of arcEdges.values()) { const rad = Math.hypot(ax - cx, ay - cy); out.boxes.push([cx - rad, cy - rad, cx + rad, cy + rad]); }
       changes.push(out); if (!edges.size) continue;
@@ -777,7 +833,162 @@ globalThis.WafflePCBPours = (() => {
   const cached = r => { const e = decoded.get(r); return !!e && sameGeometry(e, r) || cachedShare(r) === 1; };
   const pourIndexOf = p => Number.isFinite(+p.pourIndex) ? +p.pourIndex : Number.isFinite(+p.priority) ? +p.priority : 0;
   const pourOrder = doc => globalThis.WafflePackedBoard.ofKind(doc.items || [], "polygon").filter(i => !i.cutout).sort((a, b) => pourIndexOf(a) - pourIndexOf(b));
-  const api = {regionFromBytes, numberDigits, signalScope, signScopeLayers, measuredCopper, signature, signatureSteps, textDigest, artworkSignature, heldArtwork, matchesSignature, heldStamp, heldStampSteps, storeSignature, keepSigned, contours, storedRings, edgeBands, contourEdges, contourSegments, contourRings, contourRingsSteps, nativeContours, warm, release, region, regionLike, regionAgain, copperChange, pourIndexOf, pourOrder,
+  // -------------------------------------------------------------- settings of a pour
+  const DEFAULTS=Object.freeze({
+    name:"",layer:"Top",net:"",clearance:null,pourOverSameNet:true,removeDeadCopper:true,
+    connectStyle:"relief",viaConnectStyle:"direct",reliefConductorWidth:.254,reliefEntries:4,
+    reliefAirGap:.254,reliefAngle:90,minPrimLength:.0762,arcApproximation:.0127,
+    islandAreaThreshold:0,boardClearance:0,pourIndex:0,cutout:false,shelved:false,
+    fillMode:"solid",hatchPitch:.5,hatchWidth:.15,hatchAngle:45
+  });
+  const SETTINGS=Object.keys(DEFAULTS);
+  const STYLES=["relief","direct","none","auto"],FIXED=["relief","direct","none"];
+  const outlineOf=p=>{const points=p?.points;return Array.isArray(points)?points:Array.isArray(p?.outline)?p.outline:[];};
+  function settings(p){
+    const s={id:p.id,kind:"polygon"};
+    for(const k of SETTINGS)s[k]=p[k]??DEFAULTS[k];
+    s.pourIndex=pourIndexOf(p);
+    s.net=typeof s.net==="string"?s.net:"";
+    s.connectStyle=STYLES.includes(s.connectStyle)?s.connectStyle:"relief";
+    s.viaConnectStyle=STYLES.includes(s.viaConnectStyle)?s.viaConnectStyle:"direct";
+    s.connectOverrides={};
+    if(p.connectOverrides&&typeof p.connectOverrides==="object")for(const [k,v] of Object.entries(p.connectOverrides))if(FIXED.includes(v))s.connectOverrides[k]=v;
+    s.reliefEntries=+s.reliefEntries===2?2:4;
+    s.reliefAngle=+s.reliefAngle===45?45:90;
+    s.fillMode=s.fillMode==="hatched"||s.fillMode==="outline"?s.fillMode:"solid";
+    // Remove Necks When Copper Width Less Than (Altium): mm, absent when off. Only set values enter
+    // the settings (and so the pour signature), so pours without it keep their signatures.
+    if(Number.isFinite(+p.neckWidth)&&+p.neckWidth>0)s.neckWidth=Math.min(5,+p.neckWidth);
+    s.hatchPitch=Number.isFinite(+s.hatchPitch)&&+s.hatchPitch>0?+s.hatchPitch:DEFAULTS.hatchPitch;
+    s.hatchWidth=Number.isFinite(+s.hatchWidth)&&+s.hatchWidth>0&&+s.hatchWidth<s.hatchPitch?+s.hatchWidth:Math.min(DEFAULTS.hatchWidth,s.hatchPitch/2);
+    s.hatchAngle=+s.hatchAngle===0?0:+s.hatchAngle===90?90:45;
+    for(const k of ["reliefConductorWidth","reliefAirGap","minPrimLength","islandAreaThreshold","boardClearance"])
+      s[k]=Number.isFinite(+s[k])&&+s[k]>=0?+s[k]:DEFAULTS[k];
+    s.arcApproximation=Number.isFinite(+s.arcApproximation)&&+s.arcApproximation>0?Math.max(.0005,+s.arcApproximation):DEFAULTS.arcApproximation;
+    s.clearance=s.clearance!=null&&Number.isFinite(+s.clearance)&&+s.clearance>=0?+s.clearance:null;
+    // (as neckWidth: only a set value enters the pour signature)
+    if(s.clearance!=null&&p.clearanceMode==="minimum")s.clearanceMode="minimum";
+    if(p.powerPlane)s.powerPlane=p.powerPlane;
+    s.outline=outlineOf(p);
+    return s;
+  }
+  // ---- region contact & linked-pour predicates (shared by connectivity and same-net pour anchoring) ----
+  function flatPointInRegion(x, y, rings) {
+    const inFlat = globalThis.WaffleGeometry.inFlatRing;
+    if (!rings?.length || !inFlat(x, y, rings[0])) return false;
+    for (let k = 1; k < rings.length; k++) if (inFlat(x, y, rings[k])) return false;
+    return true;
+  }
+  function contoursTouch(ringsA, boxA, ringsB, boxB, tol = 0.002) {
+    if (!ringsA?.length || !ringsB?.length) return false;
+    if (boxA[0] - tol > boxB[2] || boxA[2] + tol < boxB[0] || boxA[1] - tol > boxB[3] || boxA[3] + tol < boxB[1]) return false;
+    const a0 = ringsA[0], b0 = ringsB[0];
+    if (a0.length < 6 || b0.length < 6) return false;
+    const ax = a0[0], ay = a0[1];
+    if (ax >= boxB[0] && ax <= boxB[2] && ay >= boxB[1] && ay <= boxB[3] && flatPointInRegion(ax, ay, ringsB)) return true;
+    const bx = b0[0], by = b0[1];
+    if (bx >= boxA[0] && bx <= boxA[2] && by >= boxA[1] && by <= boxA[3] && flatPointInRegion(bx, by, ringsA)) return true;
+    const ix0 = Math.max(boxA[0], boxB[0]) - tol, iy0 = Math.max(boxA[1], boxB[1]) - tol;
+    const ix1 = Math.min(boxA[2], boxB[2]) + tol, iy1 = Math.min(boxA[3], boxB[3]) + tol;
+    const collect = rs => {
+      const out = [];
+      for (let ri = 0; ri < rs.length; ri++) {
+        const g = rs[ri], len = g.length;
+        if (len < 6) continue;
+        let x1 = g[len - 2], y1 = g[len - 1];
+        for (let i = 0; i < len; i += 2) {
+          const x2 = g[i], y2 = g[i + 1];
+          const loX = x1 < x2 ? x1 : x2, hiX = x1 < x2 ? x2 : x1;
+          const loY = y1 < y2 ? y1 : y2, hiY = y1 < y2 ? y2 : y1;
+          if (hiX >= ix0 && loX <= ix1 && hiY >= iy0 && loY <= iy1) out.push(loX, loY, hiX, hiY, x1, y1, x2, y2);
+          x1 = x2; y1 = y2;
+        }
+      }
+      return out;
+    };
+    const ea = collect(ringsA), eb = collect(ringsB);
+    const na = ea.length >> 3, nb = eb.length >> 3;
+    if (!na || !nb) return false;
+    const tol2 = tol * tol, segDist2 = globalThis.WaffleGeometry.segmentDistanceSquared;
+    const hit = (i, j) => eb[j + 1] <= ea[i + 3] + tol && eb[j + 3] >= ea[i + 1] - tol &&
+      segDist2(ea[i + 4], ea[i + 5], ea[i + 6], ea[i + 7], eb[j + 4], eb[j + 5], eb[j + 6], eb[j + 7]) <= tol2;
+    if (na * nb <= 256) {
+      for (let i = 0; i < ea.length; i += 8) {
+        const ax0 = ea[i] - tol, ax1 = ea[i + 2] + tol;
+        for (let j = 0; j < eb.length; j += 8) {
+          if (eb[j] <= ax1 && eb[j + 2] >= ax0 && hit(i, j)) return true;
+        }
+      }
+      return false;
+    }
+    const ordA = new Int32Array(na), ordB = new Int32Array(nb);
+    for (let i = 0; i < na; i++) ordA[i] = i << 3;
+    for (let j = 0; j < nb; j++) ordB[j] = j << 3;
+    ordA.sort((p, q) => ea[p] - ea[q]);
+    ordB.sort((p, q) => eb[p] - eb[q]);
+    const actA = [], actB = [];
+    let ia = 0, ib = 0;
+    while (ia < na || ib < nb) {
+      const takeA = ib >= nb || (ia < na && ea[ordA[ia]] <= eb[ordB[ib]]);
+      if (takeA) {
+        const i = ordA[ia++], cut = ea[i] - tol;
+        let w = 0;
+        for (let k = 0; k < actB.length; k++) {
+          const j = actB[k];
+          if (eb[j + 2] < cut) continue;
+          actB[w++] = j;
+          if (hit(i, j)) return true;
+        }
+        actB.length = w;
+        actA.push(i);
+      } else {
+        const j = ordB[ib++], cut = eb[j] - tol;
+        let w = 0;
+        for (let k = 0; k < actA.length; k++) {
+          const i = actA[k];
+          if (ea[i + 2] < cut) continue;
+          actA[w++] = i;
+          if (hit(i, j)) return true;
+        }
+        actA.length = w;
+        actB.push(j);
+      }
+    }
+    return false;
+  }
+  const contoursOf = (r, cache) => {
+    if (cache?.has(r)) return cache.get(r);
+    let c = null;
+    try { c = contours(r); } catch { c = null; } // silent: probe: skip unreadable stored contour
+    if (cache) cache.set(r, c);
+    return c;
+  };
+  function regionsTouch(a, b, tol = 0.002, cache = null) {
+    if (!a || !b || !Array.isArray(a.bounds) || !Array.isArray(b.bounds)) return false;
+    const ba = a.bounds, bb = b.bounds;
+    if (ba[0] - tol > bb[2] || ba[2] + tol < bb[0] || ba[1] - tol > bb[3] || ba[3] + tol < bb[1]) return false;
+    const ca = contoursOf(a, cache), cb = contoursOf(b, cache);
+    return !!ca && !!cb && contoursTouch(ca, ba, cb, bb, tol);
+  }
+  // True when stored pour regions can join at least two copper entities: either one island has
+  // >= 2 links, or >= 2 islands on the same (layer, net) each link at least one entity.
+  function hasLinkedPours(regions) {
+    if (!Array.isArray(regions) || !regions.length) return false;
+    let byLayerNet = null;
+    for (let i = 0; i < regions.length; i++) {
+      const r = regions[i], n = r?.links?.length || 0;
+      if (n > 1) return true;
+      if (r?.net && r.layer) {
+        const k = r.layer + "\u0000" + r.net;
+        const prev = (byLayerNet ||= new Map()).get(k) || 0;
+        const next = prev + (n > 0 ? 1 : 0);
+        if (next > 1) return true;
+        if (next !== prev) byLayerNet.set(k, next);
+      }
+    }
+    return false;
+  }
+  const api = {settings, DEFAULTS, SETTINGS, STYLES, FIXED, outlineOf, regionFromBytes, numberDigits, signalScope, signScopeLayers, measuredCopper, signature, signatureSteps, textDigest, artworkSignature, heldArtwork, matchesSignature, heldStamp, heldStampSteps, storeSignature, keepSigned, contours, storedRings, edgeBands, contourEdges, contourSegments, contourRings, contourRingsSteps, nativeContours, contoursTouch, regionsTouch, hasLinkedPours, warm, release, region, regionLike, regionAgain, copperChange, pourIndexOf, pourOrder,
     table, runsOf, ringBoxes, eachRing, holdsAny, cached, copperOf, withCopper, isCopper, heldField, heldFields, dataKey, sameData, dataLength, hasData, fieldsOf, runLookup, runIds, fromRuns, runMessage, runRecord, copperRuns, copperArcs, copperBytes, copperRunSizes, copperDelta, copperText, arcsText,
     runEntries, ringsOf, sameGeometry, verticesOf, listCopy, unedited, forEachCachedRun, onRunDrop, onRelease, setWarm, setPainter, painter, setProjectProvider, setSourceScopeProvider, setDisplaySlot, displaySlot, setPaintStats,
     runStats: () => ({runs: runCache.size, vertices: runVertices, ...(paintStatsHook ? paintStatsHook() : {pathVertices: 0, lodVertices: 0, regionPaths: 0})})};

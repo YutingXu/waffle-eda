@@ -546,7 +546,7 @@ globalThis.WaffleView3DEdit = (() => {
   // Direct helper: tessellate STEP text via WaffleSTEPImport and extract planar faces.
   function extractPlanarFacesFromStep(stepText, matrix, opts = {}) {
     const SI = G.WaffleSTEPImport;
-    if (!SI) throw Error("STEP face extraction needs WaffleSTEPImport (step-import.js).");
+    if (!SI) throw Error("STEP face extraction needs the STEP reader.");
     const res = typeof stepText === "string" ? SI.tessellate(stepText) : stepText;
     if (!res?.parts?.length) return [];
     return extractPlanarFaces(res, {...opts, matrix});
@@ -1595,7 +1595,7 @@ globalThis.WaffleView3DEdit = (() => {
       const doc = docOf(ctx), defs = defsOf(ctx);
       const firstPart = hasSel ? doc?.items?.find(i => i.id === ids[0]) : null;
       const standoff = firstPart ? readPartStandoff(firstPart, defs.get(firstPart.def)) : null;
-      const heading = firstPart ? (firstPart.ref || "Component") + " (3D)" : "3D Part Edit";
+      const heading = firstPart ? (firstPart.ref || "Component") + " (3D)" : "3D part edit";
       const entries = [
         {label: mode === "move" ? "Exit move mode" : "Move in 3D", enabled: editable || mode === "move", run: () => toggleMode("move")},
         {label: mode === "snap" ? "Exit snap face" : "Snap face to STEP…", enabled: editable || mode === "snap", run: () => toggleMode("snap")},
@@ -1652,7 +1652,7 @@ globalThis.WaffleView3DEdit = (() => {
       }
       if (mode === "move") {
         const n = selectedIds().length;
-        return "3D Move" + (zAxisLock ? " (Z)" : "") + ": " + (n ? n + " selected · drag to move" : "click & drag a component") + " · Z: axis · Esc: orbit";
+        return "3D Move" + (zAxisLock ? " (Z)" : "") + ": " + (n ? n + " selected · drag to move" : "click and drag a component") + " · Z: axis · Esc: orbit";
       }
       return "";
     }

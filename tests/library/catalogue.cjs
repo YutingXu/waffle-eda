@@ -225,4 +225,28 @@ times.sort((x, y) => x - y);
 const median = times[times.length >> 1], worst = times[times.length - 1];
 console.log("PERF catalogue 5000 defs: first index " + indexMs + " ms, per keystroke median " + median + " ms, worst " + worst + " ms");
 assert.ok(median < 16, "median keystroke " + median + " ms");
+
+// ---- S3 #7: definitionVersion -> null never serves stale WeakMap cache on nested in-place mutations.
+{
+  const prevJ = globalThis.WaffleJournal;
+  globalThis.WaffleJournal = {definitionVersion: () => null};
+  try {
+    const mut = {
+      id: "mut-cat", name: "MutRes", prefix: "R", value: "10k", category: "Resistors",
+      parameters: {Tolerance: "1%", Voltage: "25V"},
+      symbol: {pins: [{number: "1", name: "A"}, {number: "2", name: "B"}], shapes: []},
+      footprint: {name: "R_0603", pads: [{number: "1", x: -0.8, y: 0, w: 0.8, h: 0.8}, {number: "2", x: 0.8, y: 0, w: 0.8, h: 0.8}], shapes: []}
+    };
+    assert.equal(C.matches(mut, "tol:1%"), true);
+    mut.parameters.Tolerance = "5%";
+    assert.equal(C.matches(mut, "tol:5%"), true, "in-place parameter mutation refreshes cache when definitionVersion is null");
+    assert.equal(C.matches(mut, "tol:1%"), false);
+    mut.footprint.name = "R_1206";
+    assert.equal(C.matches(mut, "pkg:1206"), true, "in-place footprint.name mutation refreshes cache when definitionVersion is null");
+    mut.symbol.pins[0].name = "SDA_NEW";
+    assert.equal(C.matches(mut, "SDA_NEW"), true, "in-place pin name mutation refreshes cache when definitionVersion is null");
+    mut.model3d = {file: "r.step"};
+    assert.equal(C.record(mut).has.model, true, "in-place model3d mutation refreshes cache when definitionVersion is null");
+  } finally { globalThis.WaffleJournal = prevJ; }
+}
 console.log("SHIM-OK catalogue");

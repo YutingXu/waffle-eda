@@ -64,14 +64,11 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // Whether a path draws anything: a line with a width, or a filled outline.
   const drawsInk=s=>+s.width>0||!!(s.fill&&s.closed);
-  // Same transform as Waffle.world: rotate about the origin, then translate.
-  function world(x,y,frame){
-    if(!frame)return [x,y];
-    const q=frame.angle?Waffle.rotate([x,y],frame.angle):[x,y];return [q[0]+frame.x,q[1]+frame.y];
-  }
+  // Same transform as Waffle.world: mirror X (if set), rotate about the origin, then translate.
+  function world(x,y,frame){return frame?Waffle.world([x,y],frame):[x,y];}
   const curves=WaffleGeometryCurves;
   const pathArc=item=>!item.fill&&Waffle.pathArc(item);
-  const placedArc=(edge,part)=>part?curves.placeEdge(edge,{at:([x,y])=>world(x,y,part),turn:part.angle||0,mirror:false}):edge;
+  const placedArc=(edge,part)=>part?curves.placeEdge(edge,curves.artworkFrame(part)):edge;
   // The points of a packed row (WafflePackedBoard) as x, y, x, y… in out, without the pairs that reading
   // row.points makes, and how many; -1 for a row whose points are to be read as they are.
   const flatPoints=(row,out)=>globalThis.WafflePackedBoard.readPoints(row,out);
@@ -104,45 +101,7 @@ globalThis.WafflePolygonPour=(()=>{
   }
 
   // -------------------------------------------------------------- settings
-  const DEFAULTS=Object.freeze({
-    name:"",layer:"Top",net:"",clearance:null,pourOverSameNet:true,removeDeadCopper:true,
-    connectStyle:"relief",viaConnectStyle:"direct",reliefConductorWidth:.254,reliefEntries:4,
-    reliefAirGap:.254,reliefAngle:90,minPrimLength:.0762,arcApproximation:.0127,
-    islandAreaThreshold:0,boardClearance:0,pourIndex:0,cutout:false,shelved:false,
-    fillMode:"solid",hatchPitch:.5,hatchWidth:.15,hatchAngle:45
-  });
-  const SETTINGS=Object.keys(DEFAULTS);
-  const STYLES=["relief","direct","none","auto"],FIXED=["relief","direct","none"];
-  const outlineOf=p=>{const points=p?.points;return Array.isArray(points)?points:Array.isArray(p?.outline)?p.outline:[];};
-  const {pourIndexOf,pourOrder}=globalThis.WafflePCBPours;
-  function settings(p){
-    const s={id:p.id,kind:"polygon"};
-    for(const k of SETTINGS)s[k]=p[k]??DEFAULTS[k];
-    s.pourIndex=pourIndexOf(p);
-    s.net=typeof s.net==="string"?s.net:"";
-    s.connectStyle=STYLES.includes(s.connectStyle)?s.connectStyle:"relief";
-    s.viaConnectStyle=STYLES.includes(s.viaConnectStyle)?s.viaConnectStyle:"direct";
-    s.connectOverrides={};
-    if(p.connectOverrides&&typeof p.connectOverrides==="object")for(const [k,v] of Object.entries(p.connectOverrides))if(FIXED.includes(v))s.connectOverrides[k]=v;
-    s.reliefEntries=+s.reliefEntries===2?2:4;
-    s.reliefAngle=+s.reliefAngle===45?45:90;
-    s.fillMode=s.fillMode==="hatched"||s.fillMode==="outline"?s.fillMode:"solid";
-    // Remove Necks When Copper Width Less Than (Altium): mm, absent when off. Only set values enter
-    // the settings (and so the pour signature), so pours without it keep their signatures.
-    if(finite(+p.neckWidth)&&+p.neckWidth>0)s.neckWidth=Math.min(5,+p.neckWidth);
-    s.hatchPitch=finite(+s.hatchPitch)&&+s.hatchPitch>0?+s.hatchPitch:DEFAULTS.hatchPitch;
-    s.hatchWidth=finite(+s.hatchWidth)&&+s.hatchWidth>0&&+s.hatchWidth<s.hatchPitch?+s.hatchWidth:Math.min(DEFAULTS.hatchWidth,s.hatchPitch/2);
-    s.hatchAngle=+s.hatchAngle===0?0:+s.hatchAngle===90?90:45;
-    for(const k of ["reliefConductorWidth","reliefAirGap","minPrimLength","islandAreaThreshold","boardClearance"])
-      s[k]=finite(+s[k])&&+s[k]>=0?+s[k]:DEFAULTS[k];
-    s.arcApproximation=finite(+s.arcApproximation)&&+s.arcApproximation>0?Math.max(.0005,+s.arcApproximation):DEFAULTS.arcApproximation;
-    s.clearance=s.clearance!=null&&finite(+s.clearance)&&+s.clearance>=0?+s.clearance:null;
-    // (as neckWidth: only a set value enters the pour signature)
-    if(s.clearance!=null&&p.clearanceMode==="minimum")s.clearanceMode="minimum";
-    if(p.powerPlane)s.powerPlane=p.powerPlane;
-    s.outline=outlineOf(p);
-    return s;
-  }
+  const {settings,DEFAULTS,SETTINGS,STYLES,FIXED,outlineOf,pourIndexOf,pourOrder}=globalThis.WafflePCBPours;
   // The clearance of a pour that replaces the rules' gaps, or null: none of its own, or one that is only
   // the least it keeps (clearanceMode "minimum", a KiCad zone's), so that each neighbour's rule counts too.
   const replacingClearance=s=>s.clearanceMode==="minimum"?null:s.clearance??null;
@@ -578,8 +537,74 @@ globalThis.WafflePolygonPour=(()=>{
     }
     const copyBox=(to,j,from,i)=>{to[4*j]=from[4*i];to[4*j+1]=from[4*i+1];to[4*j+2]=from[4*i+2];to[4*j+3]=from[4*i+3];};
     const pushBox=(list,boxes,j)=>list.push(boxes[4*j],boxes[4*j+1],boxes[4*j+2],boxes[4*j+3]);
-    // Whether a box of `list` (four numbers each) holds (x, y).
+    // Uniform CSR 2D box grid (self-contained for worker serialization, zero retained memory).
+    // Finite boxes spanning >= GRID_BIG cells in either axis and non-empty infinite boxes go to `big`;
+    // empty or NaN boxes (not x0<=x1 and y0<=y1) are skipped.
+    // visit(qx0,qy0,qx1,qy1,fn) invokes fn(k) at most once per overlapping entry; returning true stops early.
+    const GRID_BIG=48;
+    function boxGrid(count,readBox){
+      const tmp=[0,0,0,0];
+      const finiteBox=b=>b[0]<=b[2]&&b[1]<=b[3]&&Number.isFinite(b[0])&&Number.isFinite(b[1])&&Number.isFinite(b[2])&&Number.isFinite(b[3]);
+      let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+      for(let k=0;k<count;k++){
+        readBox(k,tmp);
+        if(!finiteBox(tmp))continue;
+        if(tmp[0]<x0)x0=tmp[0];if(tmp[1]<y0)y0=tmp[1];if(tmp[2]>x1)x1=tmp[2];if(tmp[3]>y1)y1=tmp[3];
+      }
+      const hasFinite=count>0&&Number.isFinite(x0);
+      if(!hasFinite){x0=y0=0;x1=y1=1;}
+      const W=Math.max(1,x1-x0),H=Math.max(1,y1-y0);
+      let cs=Math.max(1,Math.sqrt(W*H/Math.max(1,count))*1.5);cs=Math.max(cs,W/1023,H/1023);
+      const cols=Math.floor(W/cs)+1,rows=Math.floor(H/cs)+1,cells=cols*rows,C=cols-1,Rw=rows-1;
+      const cl=(v,m)=>v<0?0:v>m?m:v;
+      const start=new Int32Array(cells+1),spans=new Int32Array(4*count),big=[];
+      for(let k=0;k<count;k++){
+        readBox(k,tmp);
+        if(!(tmp[0]<=tmp[2]&&tmp[1]<=tmp[3])){spans[4*k]=-1;continue;}
+        if(!finiteBox(tmp)){big.push(k);spans[4*k]=-1;continue;}
+        const c0=cl(Math.floor((tmp[0]-x0)/cs),C),c1=cl(Math.floor((tmp[2]-x0)/cs),C);
+        const r0=cl(Math.floor((tmp[1]-y0)/cs),Rw),r1=cl(Math.floor((tmp[3]-y0)/cs),Rw);
+        if(c1-c0>=GRID_BIG||r1-r0>=GRID_BIG){big.push(k);spans[4*k]=-1;continue;}
+        spans[4*k]=c0;spans[4*k+1]=c1;spans[4*k+2]=r0;spans[4*k+3]=r1;
+        for(let r=r0;r<=r1;r++)for(let c=c0;c<=c1;c++)start[r*cols+c+1]++;
+      }
+      for(let c=0;c<cells;c++)start[c+1]+=start[c];
+      const items=new Int32Array(start[cells]),fill=start.slice(0,cells);
+      for(let k=0;k<count;k++){
+        if(spans[4*k]<0)continue;
+        for(let r=spans[4*k+2];r<=spans[4*k+3];r++)for(let c=spans[4*k];c<=spans[4*k+1];c++)items[fill[r*cols+c]++]=k;
+      }
+      const stamp=new Int32Array(count);let tick=0;
+      const visit=(qx0,qy0,qx1,qy1,fn)=>{
+        if(!(qx0<=qx1&&qy0<=qy1))return;
+        if(++tick===0x7fffffff){stamp.fill(0);tick=1;}
+        const t=tick;
+        if(hasFinite&&!(qx1<x0||qx0>x1||qy1<y0||qy0>y1)){
+          const c0=cl(Math.floor((qx0-x0)/cs),C),c1=cl(Math.floor((qx1-x0)/cs),C),r0=cl(Math.floor((qy0-y0)/cs),Rw),r1=cl(Math.floor((qy1-y0)/cs),Rw);
+          for(let r=r0;r<=r1;r++)for(let c=c0;c<=c1;c++){
+            const id=r*cols+c;
+            for(let q=start[id],end=start[id+1];q<end;q++){const k=items[q];if(stamp[k]!==t){stamp[k]=t;if(fn(k)===true)return;}}
+          }
+        }
+        for(let q=0;q<big.length;q++){const k=big[q];if(stamp[k]!==t){stamp[k]=t;if(fn(k)===true)return;}}
+      };
+      return {visit};
+    }
+    // Whether a box of `list` (four numbers each) holds (x, y), indexed when `list` is large.
     const boxesHold=(list,x,y)=>{for(let q=0;q<list.length;q+=4)if(list[q]<=x&&list[q+2]>=x&&list[q+1]<=y&&list[q+3]>=y)return true;return false;};
+    function boxChecker(list){
+      const n=list.length>>2;if(!n)return ()=>false;
+      let mx0=Infinity,my0=Infinity,mx1=-Infinity,my1=-Infinity;
+      for(let q=0;q<list.length;q+=4){if(list[q]<mx0)mx0=list[q];if(list[q+1]<my0)my0=list[q+1];if(list[q+2]>mx1)mx1=list[q+2];if(list[q+3]>my1)my1=list[q+3];}
+      if(n<16)return (x,y)=>x>=mx0&&x<=mx1&&y>=my0&&y<=my1&&boxesHold(list,x,y);
+      const g=boxGrid(n,(k,o)=>{o[0]=list[4*k];o[1]=list[4*k+1];o[2]=list[4*k+2];o[3]=list[4*k+3];});
+      return (x,y)=>{
+        if(x<mx0||x>mx1||y<my0||y>my1)return false;
+        let hit=false;
+        g.visit(x,y,x,y,k=>{if(list[4*k]<=x&&list[4*k+2]>=x&&list[4*k+1]<=y&&list[4*k+3]>=y){hit=true;return true;}});
+        return hit;
+      };
+    }
     // The column bins of a plan's shapes, for exteriorAt and windsAlike.
     function castOf(boxes,N){
       let left=Infinity,right=-Infinity;
@@ -665,13 +690,15 @@ globalThis.WafflePolygonPour=(()=>{
         if(!cameBox(shapes[j],K,boxes,j))return null;
         came.push(j);pushBox(moved,boxes,j);
       }
-      if(came.length*M>2e7)return null;
+      const obGrid=came.length>=8&&M>=32?boxGrid(M,(i,o)=>{if(to[i]<0){o[0]=1;o[2]=-1;return;}o[0]=ob[4*i];o[1]=ob[4*i+1];o[2]=ob[4*i+2];o[3]=ob[4*i+3];}):null;
       for(const j of came){
         const x0=boxes[4*j]-REACH,y0=boxes[4*j+1]-REACH,x1=boxes[4*j+2]+REACH,y1=boxes[4*j+3]+REACH;
-        for(let i=0;i<M;i++){
-          if(to[i]<0||apart[old.groupOf[i]]||ob[4*i]>x1||ob[4*i+2]<x0||ob[4*i+1]>y1||ob[4*i+3]<y0)continue;
+        const check=i=>{
+          if(to[i]<0||apart[old.groupOf[i]]||ob[4*i]>x1||ob[4*i+2]<x0||ob[4*i+1]>y1||ob[4*i+3]<y0)return;
           if(ringMeetsBox(shapes[to[i]].ring,x0,y0,x1,y1))apart[old.groupOf[i]]=1;
-        }
+        };
+        if(obGrid)obGrid.visit(x0,y0,x1,y1,check);
+        else for(let i=0;i<M;i++)check(i);
       }
       const again=[];let n=0,edges=0;
       for(let j=0;j<N;j++){const i=from[j],w=ringWords(shapes[j])/2;n+=w;if(i<0||apart[old.groupOf[i]]){again.push(j);edges+=w;}}
@@ -692,10 +719,10 @@ globalThis.WafflePolygonPour=(()=>{
       if(ordered.length<2)return null;
       // Exterior windings: cast for the new groups, and for a group that stood whose first vertex a
       // shape that went or came may wind around.
-      let cast=null;
+      let cast=null;const movedHolds=boxChecker(moved);
       for(let g=0;g<ordered.length;g++){
         const group=ordered[g],first=shapes[group.indices[0]].ring,x=first[0],y=first[1];
-        if(!group.stood||boxesHold(moved,x,y)){group.base=groupExterior(shapes,boxes,cast||=castOf(boxes,N),groupOf,K,g,x,y);group.key=undefined;}
+        if(!group.stood||movedHolds(x,y)){group.base=groupExterior(shapes,boxes,cast||=castOf(boxes,N),groupOf,K,g,x,y);group.key=undefined;}
         // A group joined again may be joined over a wide cell with a ring between its shapes that was
         // not joined with them (one that stood): every other ring must wind alike round all of them.
         if(!group.stood&&group.indices.length>1&&!windsAlike(shapes,boxes,cast,groupOf,g,group.indices[0],group.indices))return null;
@@ -754,24 +781,27 @@ globalThis.WafflePolygonPour=(()=>{
         if(i<0){came.push(j);pushBox(moved,boxes,j);}
       }
       for(const e of edits)moved.push(e.box[0],e.box[1],e.box[2],e.box[3]);
-      if((came.length+edits.length)*M>2e7)return null;
       // into[j]: the kept group a shape joins (-1: none).
       const into=new Int32Array(N).fill(-1);
+      const tGrid=came.length+edits.length>=8&&M>=32?boxGrid(M,(i,o)=>{const t=to[i];if(t<0){o[0]=1;o[2]=-1;return;}o[0]=boxes[4*t];o[1]=boxes[4*t+1];o[2]=boxes[4*t+2];o[3]=boxes[4*t+3];}):null;
       const reachFrom=(x0,y0,x1,y1,k,j)=>{
-        for(let i=0;i<M;i++){
-          const t=to[i];if(t<0||boxes[4*t]>x1||boxes[4*t+2]<x0||boxes[4*t+1]>y1||boxes[4*t+3]<y0)continue;
+        let ok=true;
+        const check=i=>{
+          const t=to[i];if(t<0||boxes[4*t]>x1||boxes[4*t+2]<x0||boxes[4*t+1]>y1||boxes[4*t+3]<y0)return;
           const g=old.groupOf[i],h=kept[g];
           if(h>=0){
             // a shape that came within REACH of a kept group's ring joins it (a stretch: its own group)
-            if(h===k||(k<0&&into[j]===h)||!ringMeetsBox(shapes[t].ring,x0,y0,x1,y1))continue;
-            if(k>=0||into[j]>=0)return false;
-            into[j]=h;continue;
+            if(h===k||(k<0&&into[j]===h)||!ringMeetsBox(shapes[t].ring,x0,y0,x1,y1))return;
+            if(k>=0||into[j]>=0){ok=false;return true;}
+            into[j]=h;return;
           }
-          if((apart[g]&&k<0)||!ringMeetsBox(shapes[t].ring,x0,y0,x1,y1))continue;
+          if((apart[g]&&k<0)||!ringMeetsBox(shapes[t].ring,x0,y0,x1,y1))return;
           apart[g]=1;
-          if(k>=0){if(into[t]>=0&&into[t]!==k)return false;into[t]=k;}
-        }
-        return true;
+          if(k>=0){if(into[t]>=0&&into[t]!==k){ok=false;return true;}into[t]=k;}
+        };
+        if(tGrid)tGrid.visit(x0,y0,x1,y1,check);
+        else for(let i=0;i<M;i++)if(check(i)===true)break;
+        return ok;
       };
       for(const j of came)if(!reachFrom(boxes[4*j]-REACH,boxes[4*j+1]-REACH,boxes[4*j+2]+REACH,boxes[4*j+3]+REACH,-1,j))return null;
       for(let k=0;k<keptGroups.length;k++)for(const B of stretches[k])if(!reachFrom(B[0]-REACH,B[1]-REACH,B[2]+REACH,B[3]+REACH,k,-1))return null;
@@ -808,11 +838,11 @@ globalThis.WafflePolygonPour=(()=>{
         ordered.push({indices,weight,base:null,stood:false,key:undefined,read:joined[q]});
       }
       if(ordered.length<2)return null;
-      const cast=castOf(boxes,N);
+      const cast=castOf(boxes,N),movedHolds=boxChecker(moved);
       for(let g=0;g<ordered.length;g++){
         const group=ordered[g],x=shapes[group.indices[0]].ring[0],y=shapes[group.indices[0]].ring[1];
         if(g<first){
-          if(boxesHold(moved,x,y)){group.base=groupExterior(shapes,boxes,cast,groupOf,K,g,x,y);group.key=undefined;}
+          if(movedHolds(x,y)){group.base=groupExterior(shapes,boxes,cast,groupOf,K,g,x,y);group.key=undefined;}
           continue;
         }
         group.base=groupExterior(shapes,boxes,cast,groupOf,K,g,x,y);
@@ -858,7 +888,6 @@ globalThis.WafflePolygonPour=(()=>{
         came.push(j);pushBox(moved,boxes,j);comeEdges+=shapes[j].ring.length/2;
       }
       const C=came.length;
-      if(C*M>2e7)return null;
       // Nodes: the old groups, then the shapes that came.
       const U=unionFind(G+C);
       if(C>1){
@@ -867,23 +896,34 @@ globalThis.WafflePolygonPour=(()=>{
         const first=new Map(),owner=r.value.owner;
         for(let k=0;k<C;k++){const f=first.get(owner[k]);if(f===undefined)first.set(owner[k],k);else U.join(G+f,G+k);}
       }
+      const obGrid=C>=4&&M>=32?boxGrid(M,(i,o)=>{if(to[i]<0){o[0]=1;o[2]=-1;return;}o[0]=ob[4*i];o[1]=ob[4*i+1];o[2]=ob[4*i+2];o[3]=ob[4*i+3];}):null;
       for(let k=0;k<C;k++){
         const j=came[k],x0=boxes[4*j]-REACH,y0=boxes[4*j+1]-REACH,x1=boxes[4*j+2]+REACH,y1=boxes[4*j+3]+REACH;
-        for(let i=0;i<M;i++){
-          if(to[i]<0||ob[4*i]>x1||ob[4*i+2]<x0||ob[4*i+1]>y1||ob[4*i+3]<y0)continue;
-          const g=old.groupOf[i];if(U.find(g)===U.find(G+k))continue;
+        const check=i=>{
+          if(to[i]<0||ob[4*i]>x1||ob[4*i+2]<x0||ob[4*i+1]>y1||ob[4*i+3]<y0)return;
+          const g=old.groupOf[i];if(U.find(g)===U.find(G+k))return;
           // Each ring meets the other's box grown by REACH (two edges within REACH of each other do;
           // a ring that only goes around another does not).
           if(ringMeetsBox(shapes[to[i]].ring,x0,y0,x1,y1)&&ringMeetsBox(shapes[j].ring,ob[4*i]-REACH,ob[4*i+1]-REACH,ob[4*i+2]+REACH,ob[4*i+3]+REACH))U.join(g,G+k);
-        }
+        };
+        if(obGrid)obGrid.visit(x0,y0,x1,y1,check);
+        else for(let i=0;i<M;i++)check(i);
       }
       // A shape that came into a loose group's box without joining it: join afresh (planFrom).
-      for(let k=0;k<C;k++){
-        const j=came[k],x0=boxes[4*j]-REACH,y0=boxes[4*j+1]-REACH,x1=boxes[4*j+2]+REACH,y1=boxes[4*j+3]+REACH;
-        for(let g=0;g<G;g++){
-          const o=old.groups[g];if(!(o.loose||lost[g]))continue;
-          if(OB[4*g]>x1||OB[4*g+2]<x0||OB[4*g+1]>y1||OB[4*g+3]<y0)continue;
-          if(U.find(g)!==U.find(G+k))return null;
+      const looseList=[];for(let g=0;g<G;g++)if(old.groups[g].loose||lost[g])looseList.push(g);
+      if(looseList.length){
+        const lGrid=C>=8&&looseList.length>=32?boxGrid(looseList.length,(q,o)=>{const g=looseList[q];o[0]=OB[4*g];o[1]=OB[4*g+1];o[2]=OB[4*g+2];o[3]=OB[4*g+3];}):null;
+        for(let k=0;k<C;k++){
+          const j=came[k],x0=boxes[4*j]-REACH,y0=boxes[4*j+1]-REACH,x1=boxes[4*j+2]+REACH,y1=boxes[4*j+3]+REACH;
+          let bad=false;
+          const check=q=>{
+            const g=looseList[q];
+            if(OB[4*g]>x1||OB[4*g+2]<x0||OB[4*g+1]>y1||OB[4*g+3]<y0)return;
+            if(U.find(g)!==U.find(G+k)){bad=true;return true;}
+          };
+          if(lGrid)lGrid.visit(x0,y0,x1,y1,check);
+          else for(let q=0;q<looseList.length;q++)if(check(q)===true)break;
+          if(bad)return null;
         }
       }
       // A shape that came round shapes of a group it did not join (a ring round them, clear of them)
@@ -892,13 +932,20 @@ globalThis.WafflePolygonPour=(()=>{
       let around=null;
       for(let k=0;k<C;k++){
         const j=came[k],c=shapes[j].ring,x0=boxes[4*j],y0=boxes[4*j+1],x1=boxes[4*j+2],y1=boxes[4*j+3];
-        for(let i=0;i<M;i++){
-          if(to[i]<0||ob[4*i]>x1||ob[4*i+2]<x0||ob[4*i+1]>y1||ob[4*i+3]<y0)continue;
-          const g=old.groupOf[i];if(U.find(g)===U.find(G+k))continue;
-          const r=shapes[to[i]].ring,w=windingOf(c,r[0],r[1]);if(!w)continue;
-          if(OB[4*g]<x0||OB[4*g+2]>x1||OB[4*g+1]<y0||OB[4*g+3]>y1)return null;
+        let bad=false,seenG=null;
+        const check=i=>{
+          if(to[i]<0||ob[4*i]>x1||ob[4*i+2]<x0||ob[4*i+1]>y1||ob[4*i+3]<y0)return;
+          const g=old.groupOf[i];if(U.find(g)===U.find(G+k))return;
+          const r=shapes[to[i]].ring,w=windingOf(c,r[0],r[1]);if(!w)return;
+          if(OB[4*g]<x0||OB[4*g+2]>x1||OB[4*g+1]<y0||OB[4*g+3]>y1){bad=true;return true;}
+          const prev=seenG?.get(g);
+          if(prev!==undefined){if(prev!==w){bad=true;return true;}return;}
+          (seenG||=new Map()).set(g,w);
           (around||=[]).push(g,j,w);
-        }
+        };
+        if(obGrid)obGrid.visit(x0,y0,x1,y1,check);
+        else for(let i=0;i<M;i++)if(check(i)===true)break;
+        if(bad)return null;
       }
       // The groups now: each set of old groups and shapes that came, joined.
       const sets=new Map();
@@ -941,10 +988,10 @@ globalThis.WafflePolygonPour=(()=>{
       if(ordered.length<2)return null;
       // Exterior windings: cast for a new group, and for one whose first vertex a shape that went or
       // came may wind around (the winding of the others is constant over a group, so one point serves).
-      let cast=null;
+      let cast=null;const movedHolds=boxChecker(moved);
       for(let g=0;g<ordered.length;g++){
         const group=ordered[g],first=shapes[group.indices[0]].ring,x=first[0],y=first[1];
-        if(!group.stood||boxesHold(moved,x,y)){group.base=groupExterior(shapes,boxes,cast||=castOf(boxes,N),groupOf,K,g,x,y);group.key=undefined;}
+        if(!group.stood||movedHolds(x,y)){group.base=groupExterior(shapes,boxes,cast||=castOf(boxes,N),groupOf,K,g,x,y);group.key=undefined;}
         // (joined over cells as wide as the shapes that came, with a ring between them that stood)
         if(group.read){if(group.read.length>1&&!windsAlike(shapes,boxes,cast,groupOf,g,group.indices[0],group.read))return null;delete group.read;}
       }
@@ -2100,7 +2147,15 @@ globalThis.WafflePolygonPour=(()=>{
     function keep(found,task,stats,t0,reuseRings=false){
       const t1=now();
       const anchors=task.anchors.map(ring=>({ring,box:boxOf(ring)}));
-      for(const isl of found){isl.links=[];const m={};anchors.forEach((a,k)=>{if(islandTest(a,isl,m))isl.links.push(k);});}
+      const aGrid=found.length>=8&&anchors.length>=16?boxGrid(anchors.length,(k,o)=>{const b=anchors[k].box;o[0]=b[0];o[1]=b[1];o[2]=b[2];o[3]=b[3];}):null;
+      for(const isl of found){
+        isl.links=[];const m={};
+        if(aGrid){
+          const ib=isl.box;
+          aGrid.visit(ib[0],ib[1],ib[2],ib[3],k=>{if(islandTest(anchors[k],isl,m))isl.links.push(k);});
+          if(isl.links.length>1)isl.links.sort((a,b)=>a-b);
+        }else anchors.forEach((a,k)=>{if(islandTest(a,isl,m))isl.links.push(k);});
+      }
       const before=found.length;
       if(task.removeDead)found=found.filter(isl=>isl.links.length);
       stats.deadIslands=before-found.length;
@@ -2556,12 +2611,23 @@ globalThis.WafflePolygonPour=(()=>{
       const cell=s.cellShapes[t];
       if(cell){let w=0;for(const i of cell)if(!(F[i]&DEAD)){cell[w++]=i;take(i);}cell.length=w;}
       if(!outline)return null;
-      const bmm=[b[0]/s.S+s.ox,b[1]/s.S+s.oy,b[2]/s.S+s.ox,b[3]/s.S+s.oy];
-      s.earlier.forEach((e,k)=>{
-        const A=sessions.get(e.id);if(!A)return;
+      const bmm=[b[0]/s.S+s.ox,b[1]/s.S+s.oy,b[2]/s.S+s.ox,b[3]/s.S+s.oy],anchors=[];
+      let otherIdx=0;
+      s.earlier.forEach(e=>{
+        const A=sessions.get(e.id);
+        if(e.sameNet){
+          if(A)for(const ring of earlierRings(s,A,e,bmm)){
+            if(area2(ring)<=0)continue;
+            const q=boxOf(ring);if(q[2]<b[0]||q[0]>b[2]||q[3]<b[1]||q[1]>b[3])continue;
+            anchors.push(ring);
+          }
+          return;
+        }
+        const cls=6+otherIdx++;
+        if(!A)return;
         for(const ring of earlierRings(s,A,e,bmm)){
           const q=boxOf(ring);if(q[2]<b[0]||q[0]>b[2]||q[3]<b[1]||q[1]>b[3])continue;
-          shapes.push({cls:6+k,ring,sign:1});
+          shapes.push({cls,ring,sign:1});
           if(q[0]<bx0)bx0=q[0];if(q[1]<by0)by0=q[1];if(q[2]>bx1)bx1=q[2];if(q[3]>by1)by1=q[3];
         }
       });
@@ -2569,7 +2635,7 @@ globalThis.WafflePolygonPour=(()=>{
       // (the same point for both tiles of the seam).
       shapes.push({cls:2,ring:Int32Array.of(bx0-2,by0-2,bx1+2,by0-2,bx1+2,by1+2,bx0-2,by1+2),sign:1});
       shapes.push({cls:2,ring:Int32Array.of(b[0],b[1],b[2],b[1],b[2],b[3],b[0],b[3]),sign:-1});
-      const anchors=[],ac=s.cellAnchors[t];
+      const ac=s.cellAnchors[t];
       if(ac){let w=0;for(const i of ac)if(!(F[i]&DEAD)){ac[w++]=i;const o=i*W+BOX;if(I[o]<=b[2]&&I[o+2]>=b[0]&&I[o+1]<=b[3]&&I[o+3]>=b[1])anchors.push(shapeOf(s,i,keep).ring);}ac.length=w;}
       const r=core.solve({shapes,K:s.K,hasBoard:s.hasBoard,anchors,removeDead:false,minArea:0,minSize:0},cache);
       s.stats.edges=(s.stats.edges||0)+(r.stats.edges||0);s.stats.shapes=(s.stats.shapes||0)+shapes.length;
@@ -2599,6 +2665,45 @@ globalThis.WafflePolygonPour=(()=>{
       for(let k=0;k<after.n;k++)B[k*M+KEPT]=A[k*M+KEPT];
       return true;
     }
+    // Join every overlapping open interval pair between side aSide of tile A and bSide of tile B.
+    // Fast direct check for small seams; O((I_A + I_B) log(I_A + I_B) + K) sweep for dense seams.
+    function joinSeam(A,aSide,aBase,B,bSide,bBase,join){
+      let na=0,nb=0;
+      for(let k=0;k<A.n;k++){const [s0,s1]=sideRange(A,k,aSide);na+=(s1-s0)>>1;}
+      if(!na)return;
+      for(let q=0;q<B.n;q++){const [s0,s1]=sideRange(B,q,bSide);nb+=(s1-s0)>>1;}
+      if(!nb)return;
+      if(na*nb<=64){
+        for(let k=0;k<A.n;k++){
+          const [a0,a1]=sideRange(A,k,aSide);if(a1<=a0)continue;
+          for(let q=0;q<B.n;q++){const [b0,b1]=sideRange(B,q,bSide);if(b1>b0&&overlaps(A.d,a0,a1,B.d,b0,b1))join(aBase+k,bBase+q);}
+        }
+        return;
+      }
+      const ev=[];
+      const push=(T,side,tag)=>{
+        for(let k=0;k<T.n;k++){
+          const [s0,s1]=sideRange(T,k,side);
+          for(let i=s0;i<s1;i+=2){const lo=T.d[i],hi=T.d[i+1];if(lo<hi)ev.push([lo,hi,k,tag]);}
+        }
+      };
+      push(A,aSide,0);push(B,bSide,1);
+      ev.sort((p,q)=>p[0]-q[0]||p[3]-q[3]);
+      const actA=[],actB=[];
+      for(let i=0;i<ev.length;i++){
+        const e=ev[i],lo=e[0],other=e[3]?actA:actB,mine=e[3]?actB:actA;
+        let w=0;
+        for(let j=0;j<other.length;j++){
+          const o=other[j];
+          if(o[1]>lo){
+            other[w++]=o;
+            if(e[3])join(aBase+o[2],bBase+e[2]);else join(aBase+e[2],bBase+o[2]);
+          }
+        }
+        other.length=w;
+        mine.push(e);
+      }
+    }
     // Islands: union-find over the pieces, joined across seams; then the full pour's island tests.
     function stitch(s){
       const first=new Int32Array(s.tiles.length+1);let n=0;
@@ -2608,12 +2713,8 @@ globalThis.WafflePolygonPour=(()=>{
       for(let t=0;t<s.tiles.length;t++){
         const T=s.tiles[t];if(!T)continue;
         const c=t%s.cols;
-        const right=c+1<s.cols?s.tiles[t+1]:null,up=t+s.cols<s.tiles.length?s.tiles[t+s.cols]:null;
-        for(let k=0;k<T.n;k++){
-          const [r0,r1]=sideRange(T,k,1),[u0,u1]=sideRange(T,k,3);
-          if(right&&r1>r0)for(let q=0;q<right.n;q++){const [l0,l1]=sideRange(right,q,0);if(l1>l0&&overlaps(T.d,r0,r1,right.d,l0,l1))join(first[t]+k,first[t+1]+q);}
-          if(up&&u1>u0)for(let q=0;q<up.n;q++){const [d0,d1]=sideRange(up,q,2);if(d1>d0&&overlaps(T.d,u0,u1,up.d,d0,d1))join(first[t]+k,first[t+s.cols]+q);}
-        }
+        if(c+1<s.cols&&s.tiles[t+1])joinSeam(T,1,first[t],s.tiles[t+1],0,first[t+1],join);
+        if(t+s.cols<s.tiles.length&&s.tiles[t+s.cols])joinSeam(T,3,first[t],s.tiles[t+s.cols],2,first[t+s.cols],join);
       }
       const area=new Float64Array(n),box=new Float64Array(4*n).fill(NaN),linked=new Uint8Array(n);
       for(let t=0;t<s.tiles.length;t++){
@@ -2845,8 +2946,8 @@ globalThis.WafflePolygonPour=(()=>{
       if(!(drill>0))return null;
       land={...L.profile("circle",drill,drill,p.angle),x:p.x,y:p.y,drill,holeOnly:true};
     }
-    const {at:center,angle,mirror}=L.place(land,parent),{core,r:radius}=L.core(land,center,angle,mirror);
-    return {center,angle,core,radius,w:land.w,h:land.h,drill:land.drill||0,holeOnly:land.holeOnly,nominal,bare,absent,wall:open&&!bare,unseen:bare&&via&&!source};
+    const {at:center,angle,mirror}=L.place(land,parent),{core,r:radius}=L.core(land,center,angle,mirror),reach=L.radius(land);
+    return {center,angle,core,radius,reach,custom:!!land.poly,w:land.w,h:land.h,drill:land.drill||0,holeOnly:land.holeOnly,nominal,bare,absent,wall:open&&!bare,unseen:bare&&via&&!source};
   }
   // The bare barrel in place of a land, for a pour of its own net. (The spokes at a slot leave from its middle, as those
   // of a land of that shape do.)
@@ -2857,7 +2958,7 @@ globalThis.WafflePolygonPour=(()=>{
     const drill=pc.drill,length=Math.max(drill,+p.slotLength||0),center=pc.nominal?.at??pc.center;
     const angle=(pc.nominal?.angle??pc.angle)+(pc.nominal?.mirror?-1:1)*(+p.slotAngle||0);
     const core=Waffle.drillCore({drill,slotLength:p.slotLength,slotAngle:0},center,angle);
-    return {...pc,center,core,radius:drill/2+expansion,w:length+2*expansion,h:drill+2*expansion,angle,slot:core.length>1};
+    return {...pc,center,core,radius:drill/2+expansion,reach:Math.hypot(length+2*expansion,drill+2*expansion)/2,custom:false,w:length+2*expansion,h:drill+2*expansion,angle,slot:core.length>1};
   }
   function signedArea(flat){let s=0;const n=flat.length>>1;for(let i=0,j=n-1;i<n;j=i++)s+=flat[2*j]*flat[2*i+1]-flat[2*i]*flat[2*j+1];return s/2;}
   function reversed(flat){const out=[];for(let i=flat.length-2;i>=0;i-=2)out.push(flat[i],flat[i+1]);return out;}
@@ -3493,8 +3594,8 @@ globalThis.WafflePolygonPour=(()=>{
     if(P.powerPlane&&pc.drill>0)pc=drilledShape(p,pc,P.powerPlane[p.kind==="via"?"via":"pad"]?.expansion||0);
     // The outline before the pad's own fields: it leaves out most pads of a net with many polygons.
     if(reached){
-      const r=Math.max(pc.w,pc.h)/2,[x,y]=pc.center;
-      if(!(ringHas(reached,x,y)||ringHas(reached,x-r,y-r)||ringHas(reached,x+r,y-r)||ringHas(reached,x+r,y+r)||ringHas(reached,x-r,y+r)))return null;
+      const r=Math.max(pc.w,pc.h)/2,[x,y]=pc.center,has=typeof reached==="function"?reached:(px,py)=>ringHas(reached,px,py);
+      if(!(has(x,y)||has(x-r,y-r)||has(x+r,y-r)||has(x+r,y+r)||has(x-r,y+r)||(pc.custom&&pc.core.some(([cx,cy])=>has(cx,cy)))))return null;
     }
     if(land.drill>0&&p.plated===false)return null;
     const kind=p.kind==="via"?"via":land.drill>0?"th":"smd";id??=p.id;
@@ -3502,11 +3603,25 @@ globalThis.WafflePolygonPour=(()=>{
     const label=parent?parent.ref+"-"+(p.number||"#"+index):kind==="via"?"Via":"Pad "+(p.number||"");
     return {P,kind,net,layer,parent,pad:p,index,fp,def,pc,key,label,id,slot,bare};
   }
+  // Point-in-ring tester for a flat mm ring: O(1) bbox reject, plus WafflePCBPours.edgeBands for long rings.
+  // Band height bounds total insertions to <= 3*(n) even for tall vertical edges while keeping O(1) edges/band on typical outlines.
+  function flatRingTester(ring,b=boxOf(ring)){
+    const n=ring.length>>1;
+    if(n<=128||!(b[3]>b[1])||!areaFiniteBox(b))return (x,y)=>x>=b[0]&&x<=b[2]&&y>=b[1]&&y<=b[3]&&ringHas(ring,x,y);
+    let dy=0;
+    for(let i=0,j=n-1;i<n;j=i++)dy+=Math.abs(ring[2*i+1]-ring[2*j+1]);
+    if(!Number.isFinite(dy))return (x,y)=>x>=b[0]&&x<=b[2]&&y>=b[1]&&y<=b[3]&&ringHas(ring,x,y);
+    const h=Math.max(1e-6,(b[3]-b[1])/1024,dy/(2*n));
+    if(Math.max(Math.abs(b[1]),Math.abs(b[3]))/h>=1e12)return (x,y)=>x>=b[0]&&x<=b[2]&&y>=b[1]&&y<=b[3]&&ringHas(ring,x,y);
+    const bands=WafflePCBPours.edgeBands([ring],h,null);
+    return (x,y)=>x>=b[0]&&x<=b[2]&&y>=b[1]&&y<=b[3]&&bands.inside(x,y);
+  }
   // Same-net pads and vias of a polygon on its layer that its outline reaches, as decide() inputs.
   function connectTargets(doc,defs,P,visit,items,memo){
     if(!P.net)return;
     const outline=P.outline.flatMap(q=>[+q[0],+q[1]]);if(outline.length<6)return;
-    const take=(p,parent,id,slot,index,fp,def)=>{const o=connectTarget(doc,P,p,parent,id,slot,index,fp,def,outline,memo);if(o)visit(o);};
+    const reached=flatRingTester(outline);
+    const take=(p,parent,id,slot,index,fp,def)=>{const o=connectTarget(doc,P,p,parent,id,slot,index,fp,def,reached,memo);if(o)visit(o);};
     for(const i of items||doc.items||[]){
       const {kind}=i;
       if(kind==="via"||kind==="pad")take(i,null,null,0);
@@ -3581,31 +3696,82 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return cross&&far>0?far:null;
   }
-  // Relief spokes that reach the stored pour, per relief pad (starved thermals).
+  // Point-in-region tester over one polygon's poured regions: decodes each hit region lazily once,
+  // indexes long outer/hole rings via WafflePCBPours.edgeBands and multi-hole/multi-region sets via mm-scale areaBoxGrid.
+  function thermalRegionTester(regs){
+    const decoded=new Array(regs.length),pt=[0,0,0,0];
+    const rGrid=regs.length>=16?areaBoxGrid(null,regs.length,(k,o)=>{const b=regs[k].bounds;o[0]=b[0];o[1]=b[1];o[2]=b[2];o[3]=b[3];},1e-6):null;
+    const testOne=(idx,x,y)=>{
+      const g=regs[idx],b=g.bounds;
+      if(x<b[0]||x>b[2]||y<b[1]||y>b[3])return false;
+      let d=decoded[idx];
+      if(!d){
+        const rs=rings(g);
+        if(!rs.length){d=decoded[idx]={rs,outer:()=>false,hBoxes:null,hGrid:null,hTest:null};}
+        else{
+          const nh=rs.length-1,hBoxes=nh>0?new Array(nh):null;
+          if(hBoxes)for(let k=0;k<nh;k++)hBoxes[k]=boxOf(rs[k+1]);
+          const hGrid=nh>=8?areaBoxGrid(hBoxes,0,null,1e-6):null;
+          d=decoded[idx]={rs,outer:flatRingTester(rs[0],b),hBoxes,hGrid,hTest:nh>0?new Array(nh):null};
+        }
+      }
+      if(!d.outer(x,y))return false;
+      if(!d.hBoxes)return true;
+      const hitHole=k=>{
+        const hb=d.hBoxes[k];
+        if(x<hb[0]||x>hb[2]||y<hb[1]||y>hb[3])return false;
+        const r=d.rs[k+1];
+        if(r.length>256)return (d.hTest[k]||(d.hTest[k]=flatRingTester(r,hb)))(x,y);
+        return ringHas(r,x,y);
+      };
+      if(!d.hGrid){for(let k=0;k<d.hBoxes.length;k++)if(hitHole(k))return false;return true;}
+      let inHole=false;pt[0]=pt[2]=x;pt[1]=pt[3]=y;
+      areaVisit(d.hGrid,pt,k=>{if(hitHole(k)){inHole=true;return true;}});
+      return !inHole;
+    };
+    if(!rGrid)return (x,y)=>{for(let k=0;k<regs.length;k++)if(testOne(k,x,y))return true;return false;};
+    return (x,y)=>{let hit=false;pt[0]=pt[2]=x;pt[1]=pt[3]=y;areaVisit(rGrid,pt,k=>{if(testOne(k,x,y)){hit=true;return true;}});return hit;};
+  }
+  // Relief spokes that reach the stored pour, per relief pad (starved thermals, gloss): `spokes`, each from the land's
+  // middle to just past the air gap.
   function thermals(doc,defs,options={}){
     const byPolygon=new Map(),out=[];
     for(const r of WaffleCopper.regions(doc))if(r.polygon!=null){let l=byPolygon.get(r.polygon);if(!l)byPolygon.set(r.polygon,l=[]);l.push(r);}
     if(!byPolygon.size)return out;
     // options.memo: a padMemo() for calls that ask about one board, polygon by polygon.
     const cx=options.connect||connectContext(doc,defs,options),memo=options.memo||padMemo();
-    const inside=(x,y,regs)=>regs.some(g=>{const b=g.bounds;if(x<b[0]||x>b[2]||y<b[1]||y>b[3])return false;
-      const rs=rings(g);if(!ringHas(rs[0],x,y))return false;for(let k=1;k<rs.length;k++)if(ringHas(rs[k],x,y))return false;return true;});
-    for(const polygon of polygons(doc)){
-      const regs=byPolygon.get(polygon.id);if(!regs)continue;
-      const P=settings(polygon);
+    const active=polygons(doc).filter(p=>byPolygon.has(p.id));
+    let byNet=null;
+    if(active.length>=2){
+      byNet=new Map();
+      const put=(n,item)=>{if(!n)return;let l=byNet.get(n);if(!l)byNet.set(n,l=[]);if(l[l.length-1]!==item)l.push(item);};
+      for(const i of doc.items||[]){
+        const {kind}=i;
+        if(kind==="via"||kind==="pad")put(i.net,i);
+        else if(kind==="part"){
+          const fp=partFp(defs,i,doc);if(!fp)continue;
+          const nets=i.pinNets;
+          for(const p of runPads(memo,fp))put(own(nets,p.number)?nets[p.number]:p.net||"",i);
+        }
+      }
+    }
+    for(const polygon of active){
+      const regs=byPolygon.get(polygon.id),P=settings(polygon);
+      if(!P.net)continue;
+      const items=byNet?byNet.get(P.net)||AREA_NONE:null,inside=thermalRegionTester(regs);
       connectTargets(doc,defs,P,o=>{
         const d=cx.decide(o);if(d.style!=="relief")return;
-        const pc=o.pc,base=pc.angle+(d.angle===45?45:0);let connected=0;
+        const pc=o.pc,base=pc.angle+(d.angle===45?45:0),spokes=[];
         for(let k=0;k<4;k+=d.entries===2?2:1){
           const a=(base+k*90)*Math.PI/180,u=[Math.cos(a),Math.sin(a)];
           const origin=spokeOrigin(pc,u);
           let e=0;for(const q of pc.core)e=Math.max(e,(q[0]-origin[0])*u[0]+(q[1]-origin[1])*u[1]);e+=pc.radius;
           const at=t=>[origin[0]+u[0]*t,origin[1]+u[1]*t];
           const gap=at(e+d.airGap/2),beyond=at(e+d.airGap+Math.max(.05,d.spokeWidth/2));
-          if(inside(gap[0],gap[1],regs)&&inside(beyond[0],beyond[1],regs))connected++;
+          if(inside(gap[0],gap[1])&&inside(beyond[0],beyond[1]))spokes.push([origin,beyond]);
         }
-        out.push({polygon:polygon.id,id:o.id,key:o.key,label:o.label,net:o.net,layer:o.layer,component:o.parent?.ref,parent:o.parent,pad:o.pad,entries:d.entries,connected,minEntries:d.minEntries,at:pc.center});
-      },null,memo);
+        out.push({polygon:polygon.id,id:o.id,key:o.key,label:o.label,net:o.net,layer:o.layer,component:o.parent?.ref,parent:o.parent,pad:o.pad,entries:d.entries,connected:spokes.length,spokes,minEntries:d.minEntries,at:pc.center});
+      },items,memo);
     }
     return out;
   }
@@ -3750,7 +3916,7 @@ globalThis.WafflePolygonPour=(()=>{
       regions.map(r=>[has(r),r.points]),fastHasher(true))};
   }
   const uncertainText=layers=>layers.length?"The board regions do not cover the board exactly once, or name a stack it does not have: no copper is poured where "+
-    layers.join(" or ")+" is not certain. Correct the regions in the Layer Stack Manager.":"";
+    layers.join(" or ")+" is not certain. Correct the regions in the Layer stack manager.":"";
   // What a person must know of the copper of these pours, filled now or stored: "" unless the regions leave open where a layer is.
   function regionsWarning(doc,defs,options={},list=polygons(doc)){
     const B=boardRegions(doc,defs);
@@ -3789,7 +3955,7 @@ globalThis.WafflePolygonPour=(()=>{
     const rings=sp.rings;if(!rings.length)return false;
     const g=sp.grid||(sp.grid=areaBoxGrid(null,rings.length,(k,o)=>{const b=boxOf(rings[k].ring);o[0]=b[0];o[1]=b[1];o[2]=b[2];o[3]=b[3];}));
     let hit=false;
-    areaVisit(g,box,k=>{if(!hit&&areaOverlaps(boxOf(rings[k].ring),box))hit=true;});
+    areaVisit(g,box,k=>{if(areaOverlaps(boxOf(rings[k].ring),box)){hit=true;return true;}});
     return hit;
   }
   function areaPreparationKey(doc,P,options,connect){
@@ -3915,7 +4081,7 @@ globalThis.WafflePolygonPour=(()=>{
     const b=reachBox(row,doc,defs,options,memo);
     const land=(p,parent,k)=>{
       const pc=reachesLayer(p,WaffleLayers.padLayer(parent,p),layer)&&runLand(memo,doc,p,parent,layer,k);if(!pc)return;
-      const [x,y]=pc.center,r=Math.max(pc.w,pc.h,+p.slotLength||0);
+      const [x,y]=pc.center,r=Math.max(pc.w,pc.h,pc.reach*2,+p.slotLength||0);
       b[0]=Math.min(b[0],x-r);b[1]=Math.min(b[1],y-r);b[2]=Math.max(b[2],x+r);b[3]=Math.max(b[3],y+r);
     };
     if(row.kind==="via"||row.kind==="pad")land(row,null);
@@ -4242,7 +4408,7 @@ globalThis.WafflePolygonPour=(()=>{
     // drill: that of a land with a part of its wall past it: its air gap is cleared too, and the spokes run past both.
     function relief(pc,d,link,drill=null){
       if(trace)return;
-      const hatched=P.fillMode==="hatched",airGap=d.airGap,cw=d.spokeWidth/2,fallback=Math.hypot(pc.w,pc.h)/2+airGap+Math.max(d.spokeWidth,airGap)+.05;
+      const hatched=P.fillMode==="hatched",airGap=d.airGap,cw=d.spokeWidth/2,fallback=Math.max(Math.hypot(pc.w,pc.h)/2,pc.reach)+airGap+Math.max(d.spokeWidth,airGap)+.05;
       // A rectangular land's air gap keeps the land's square corners, as Altium cuts it.
       const gap=!P.powerPlane&&pc.core.length===4&&!(pc.radius>1e-9)&&mitred(pc.core,airGap)||rounded(pc.core,pc.radius+airGap,tol,"outer",arcSink);
       add(CLS.R,gap);
@@ -4282,7 +4448,7 @@ globalThis.WafflePolygonPour=(()=>{
       const on=WaffleLayers.padLayer(parent,p);
       if(asBefore===BEFORE_HOLES?!WaffleLayers.onLayer(on,layer,p):!reachesLayer(p,on,layer))return;
       let pc=runLand(options.byLayer?.memo,doc,p,parent,layer,index);if(!pc||barrelsBefore&&pc.unseen)return;
-      const extent=Math.max(pc.w,pc.h,+p.slotLength||0)+maxRule*2+maxRelief+2;
+      const extent=Math.max(pc.w,pc.h,pc.reach*2,+p.slotLength||0)+maxRule*2+maxRelief+2;
       const reached=at=>near(clipBox([...at,...at],extent));
       if(!reached(pc.center)&&(asBefore||!pc.nominal||!reached(pc.nominal.at)))return; // (A land may lie far beside its hole.)
       const itemNet=parent&&own(parent.pinNets,p.number)?parent.pinNets[p.number]:p.net||"";
@@ -4562,7 +4728,11 @@ globalThis.WafflePolygonPour=(()=>{
     // Keyed (tile) pours list them instead: the tile engine clears them from their tiles.
     const earlier=[];
     if(keyed)for(const q of options.earlier||[]){
-      if(q.layer!==layer||q.id===P.id||(net&&(q.net||"")===net))continue;
+      if(q.layer!==layer||q.id===P.id)continue;
+      if(net&&(q.net||"")===net){
+        if(P.removeDeadCopper)earlier.push({id:q.id,c:TOUCH,sameNet:true});
+        continue;
+      }
       earlier.push({id:q.id,c:clearance(q.net||"","poly",q)});
     }
     // Untiled pours clear the earlier copper in a second stage (earlierSteps, stage2Steps): the
@@ -4897,29 +5067,71 @@ globalThis.WafflePolygonPour=(()=>{
     if(A){arcs=4*n>=3*A.length?A.subarray(0,n):A.slice(0,n);offsets.table={arcs,own:own.length,start,frame,seq};}
     return {shapes,K:6+uClass.size,arcs,preparedOffsets:offsets?{rebuilt,reused,table:!!table}:null};
   }
+  // Same-net poured islands on the same layer anchor touching/overlapping islands of later
+  // (or revived earlier) same-net pours under removeDeadCopper: true.
+  function sameNetRegionsFor(job,poured,ungrounded){
+    const {P,layer,net,final}=job,work=job.clear?.work;
+    if(!final?.removeDead||!net||!poured?.length||!work)return null;
+    let out=null;
+    for(const r of poured){
+      if(r.layer!==layer||r.net!==net||r.polygon===P.id||!Array.isArray(r.bounds)||ungrounded?.has(r))continue;
+      const b=r.bounds;
+      if(b[0]-TOUCH>work[2]||b[2]+TOUCH<work[0]||b[1]-TOUCH>work[3]||b[3]+TOUCH<work[1])continue;
+      (out||=[]).push(r);
+    }
+    return out;
+  }
+  function islandTouchesRegions(isl,job,regions,cache){
+    if(!regions?.length)return false;
+    const {S,ox,oy}=job,ib=boxOf(isl.ring);
+    const box=[ib[0]/S+ox,ib[1]/S+oy,ib[2]/S+ox,ib[3]/S+oy];
+    let islRings=null;
+    const toMm=r=>{const f=new Float64Array(r.length);for(let i=0;i<r.length;i+=2){f[i]=r[i]/S+ox;f[i+1]=r[i+1]/S+oy;}return f;};
+    for(const r of regions){
+      const b=r.bounds;
+      if(b[0]-TOUCH>box[2]||b[2]+TOUCH<box[0]||b[1]-TOUCH>box[3]||b[3]+TOUCH<box[1])continue;
+      if(!islRings){islRings=[toMm(isl.ring)];for(const h of isl.holes||[])islRings.push(toMm(h.ring));}
+      let cr=cache.get(r);
+      if(cr===undefined){try{cr=rings(r);}catch{cr=null;/* silent: probe: skip unreadable stored contour */}cache.set(r,cr);}
+      if(cr&&WafflePCBPours.contoursTouch(islRings,box,cr,b,TOUCH))return true;
+    }
+    return false;
+  }
+  function filterSameNetDead(solved,job,sameNetRegions){
+    if(!sameNetRegions?.length||!solved?.islands?.length)return solved;
+    const cache=new Map(),out=[];
+    for(const isl of solved.islands){
+      if(isl.links.length||islandTouchesRegions(isl,job,sameNetRegions,cache))out.push(isl);
+    }
+    const dead=solved.islands.length-out.length;
+    if(!dead)return solved;
+    return {...solved,islands:out,stats:{...solved.stats,deadIslands:(solved.stats?.deadIslands||0)+dead}};
+  }
   // Stage 2 of `job` given stage 1's solution and the earlier regions it may read (in pour order):
   // {job, task} to solve (job: the job finish() encodes with), or {job, solved} at once when no
   // earlier copper reaches the pour. Yields between earlier regions.
   // kept (area sessions): {cache} of areaKeep, read and replaced.
-  function* stage2Steps(job,solved1,poured,own=false,offsets,kept){
+  function* stage2Steps(job,solved1,poured,own=false,offsets,kept,ungrounded){
     const t0=now(),e=yield* earlierSteps(job,poured,offsets),stats=own?job.stats:{...job.stats},regions=own?job.regions:[];regions.stats=stats;
     if(e.preparedOffsets)stats.preparedOffsets=e.preparedOffsets;
-    const job2={...job,regions,stats,arcs:e.arcs,tPrepare:(job.tPrepare||0)+(now()-t0)};
+    const sameNetAnchors=sameNetRegionsFor(job,poured,ungrounded);
+    const job2={...job,regions,stats,arcs:e.arcs,tPrepare:(job.tPrepare||0)+(now()-t0),...(sameNetAnchors?{sameNetAnchors}:null)};
+    const final=sameNetAnchors?{...job.final,removeDead:false}:job.final;
     // Remove Necks / Outlines Only go through solve() (the Rust core where it is loaded; the overlay of the islands alone gives them back).
     if(!e.shapes.length&&!job.final.morph){
       // Islands of a full solve, all new objects, come back as those the last keep tested where equal
       // (as for stage 2 in pourSteps); a local patch's already are, or say where they came from.
       let islands=solved1.islands;const c=kept?.cache;
       if(c?.islands&&job.areaExact&&!islands.some(isl=>c.byIsland.has(isl)||areaDerived.has(isl)))islands=sameIslands(islands,c.islands);
-      const r=kept&&job.areaExact?areaKeep({islands,stats:{edges:0,merged:0,passes:0,faces:0,rays:0,tPlanar:0,tMerge:0,tClassify:0,tTrace:0,tIslands:0}},job.final,kept.cache):null;
+      const r=kept&&job.areaExact?areaKeep({islands,stats:{edges:0,merged:0,passes:0,faces:0,rays:0,tPlanar:0,tMerge:0,tClassify:0,tTrace:0,tIslands:0}},final,kept.cache):null;
       if(kept)kept.cache=r?.cache||null;
-      return {job:job2,solved:r?r.solved:CORE.keepSolved(solved1,job.final,!!job.areaExact),stage1:solved1.stats};
+      return {job:job2,solved:r?r.solved:CORE.keepSolved(solved1,final,!!job.areaExact),sameNetAnchors,stage1:solved1.stats};
     }
     if(kept)kept.cache=null;
     const shapes=[];
     for(const isl of solved1.islands){shapes.push({cls:0,ring:isl.ring,sign:1,tags:isl.tags});for(const h of isl.holes)shapes.push({cls:0,ring:h.ring,sign:1,tags:h.tags});}
     for(const s of e.shapes)shapes.push(s);
-    return {job:job2,task:{shapes,K:e.K,hasBoard:false,...job.final},stage1:solved1.stats};
+    return {job:job2,task:{shapes,K:e.K,hasBoard:false,...final},sameNetAnchors,stage1:solved1.stats};
   }
 
   // Exact local overlay for settled copper. Complete rings enter the existing
@@ -5133,10 +5345,11 @@ globalThis.WafflePolygonPour=(()=>{
   // A uniform grid over boxes in the integer frame. A box over more than AREA_BIG cells either way
   // (the polygon, the board, a large island) goes on a list that every query visits.
   const AREA_BIG=48,AREA_LONG=256;
-  function areaCells(x0,y0,x1,y1,n){
-    const W=Math.max(1,x1-x0),H=Math.max(1,y1-y0);
-    let cs=Math.max(1,Math.sqrt(W*H/Math.max(1,n))*1.5);cs=Math.max(cs,W/1023,H/1023);
-    return {x0,y0,cs,cols:Math.floor(W/cs)+1,rows:Math.floor(H/cs)+1};
+  const areaFiniteBox=b=>b[0]<=b[2]&&b[1]<=b[3]&&Number.isFinite(b[0])&&Number.isFinite(b[1])&&Number.isFinite(b[2])&&Number.isFinite(b[3]);
+  function areaCells(x0,y0,x1,y1,n,minCell=1){
+    const W=Math.max(minCell,x1-x0),H=Math.max(minCell,y1-y0);
+    let cs=Math.max(minCell,Math.sqrt(W*H/Math.max(1,n))*1.5);cs=Math.max(cs,W/1023,H/1023);
+    return {x0,y0,x1,y1,cs,cols:Math.floor(W/cs)+1,rows:Math.floor(H/cs)+1};
   }
   // The cells of box b in grid g, clamped: [c0, c1, r0, r1].
   function areaSpan(g,b){
@@ -5147,16 +5360,20 @@ globalThis.WafflePolygonPour=(()=>{
   }
   const areaWide=s=>s[1]-s[0]>=AREA_BIG||s[3]-s[2]>=AREA_BIG;
   // A static grid over a list of boxes (or count boxes that boxAt(k, out) writes); areaVisit calls
-  // fn(k) once for each box whose cells meet b. Spans are kept in one typed array (no box arrays).
-  function areaBoxGrid(boxes,count,boxAt){
+  // fn(k) once for each box whose cells meet b (returning true stops early). Spans are kept in one typed array.
+  function areaBoxGrid(boxes,count,boxAt,minCell=1){
     const n=boxes?boxes.length:count,tmp=[0,0,0,0],get=boxes?k=>boxes[k]:k=>{boxAt(k,tmp);return tmp;};
     let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
-    for(let k=0;k<n;k++){const b=get(k);if(b[0]<x0)x0=b[0];if(b[1]<y0)y0=b[1];if(b[2]>x1)x1=b[2];if(b[3]>y1)y1=b[3];}
-    if(!n){x0=y0=0;x1=y1=1;}
-    const g=areaCells(x0,y0,x1,y1,n),cells=g.cols*g.rows,start=new Int32Array(cells+1),spans=new Int32Array(4*n),big=[],C=g.cols-1,Rw=g.rows-1;
+    for(let k=0;k<n;k++){const b=get(k);if(!areaFiniteBox(b))continue;if(b[0]<x0)x0=b[0];if(b[1]<y0)y0=b[1];if(b[2]>x1)x1=b[2];if(b[3]>y1)y1=b[3];}
+    const hasFinite=n>0&&Number.isFinite(x0);
+    if(!hasFinite){x0=y0=0;x1=y1=minCell;}
+    const g=areaCells(x0,y0,x1,y1,n,minCell),cells=g.cols*g.rows,start=new Int32Array(cells+1),spans=new Int32Array(4*n),big=[],C=g.cols-1,Rw=g.rows-1;
     const cl=(v,m)=>v<0?0:v>m?m:v;
     for(let k=0;k<n;k++){
-      const b=get(k),c0=cl(Math.floor((b[0]-g.x0)/g.cs),C),c1=cl(Math.floor((b[2]-g.x0)/g.cs),C),r0=cl(Math.floor((b[1]-g.y0)/g.cs),Rw),r1=cl(Math.floor((b[3]-g.y0)/g.cs),Rw);
+      const b=get(k);
+      if(!(b[0]<=b[2]&&b[1]<=b[3])){spans[4*k]=-1;continue;}
+      if(!areaFiniteBox(b)){big.push(k);spans[4*k]=-1;continue;}
+      const c0=cl(Math.floor((b[0]-g.x0)/g.cs),C),c1=cl(Math.floor((b[2]-g.x0)/g.cs),C),r0=cl(Math.floor((b[1]-g.y0)/g.cs),Rw),r1=cl(Math.floor((b[3]-g.y0)/g.cs),Rw);
       if(c1-c0>=AREA_BIG||r1-r0>=AREA_BIG){big.push(k);spans[4*k]=-1;continue;}
       spans[4*k]=c0;spans[4*k+1]=c1;spans[4*k+2]=r0;spans[4*k+3]=r1;
       for(let r=r0;r<=r1;r++)for(let c=c0;c<=c1;c++)start[r*g.cols+c+1]++;
@@ -5164,15 +5381,20 @@ globalThis.WafflePolygonPour=(()=>{
     for(let c=0;c<cells;c++)start[c+1]+=start[c];
     const items=new Int32Array(start[cells]),fill=start.slice(0,cells);
     for(let k=0;k<n;k++){if(spans[4*k]<0)continue;for(let r=spans[4*k+2];r<=spans[4*k+3];r++)for(let c=spans[4*k];c<=spans[4*k+1];c++)items[fill[r*g.cols+c]++]=k;}
-    return {...g,start,items,big,stamp:new Int32Array(n),tick:0};
+    return {...g,hasFinite,start,items,big,stamp:new Int32Array(n),tick:0};
   }
   function areaVisit(g,b,fn){
-    const t=++g.tick,s=areaSpan(g,b),{start,items,stamp}=g;
-    for(let r=s[2];r<=s[3];r++)for(let c=s[0];c<=s[1];c++){
-      const id=r*g.cols+c;
-      for(let q=start[id];q<start[id+1];q++){const k=items[q];if(stamp[k]!==t){stamp[k]=t;fn(k);}}
+    if(!(b[0]<=b[2]&&b[1]<=b[3]))return;
+    if(++g.tick===0x7fffffff){g.stamp.fill(0);g.tick=1;}
+    const t=g.tick,{start,items,stamp}=g;
+    if(g.hasFinite&&!(b[2]<g.x0||b[0]>g.x1||b[3]<g.y0||b[1]>g.y1)){
+      const s=areaSpan(g,b);
+      for(let r=s[2];r<=s[3];r++)for(let c=s[0];c<=s[1];c++){
+        const id=r*g.cols+c;
+        for(let q=start[id];q<start[id+1];q++){const k=items[q];if(stamp[k]!==t){stamp[k]=t;if(fn(k)===true)return;}}
+      }
     }
-    for(const k of g.big)if(stamp[k]!==t){stamp[k]=t;fn(k);}
+    for(const k of g.big)if(stamp[k]!==t){stamp[k]=t;if(fn(k)===true)return;}
   }
   const areaRecordGrid=inputs=>inputs.grid||(inputs.grid=areaBoxGrid(null,inputs.records.length,(k,o)=>{const b=inputs.records[k].box;o[0]=b[0];o[1]=b[1];o[2]=b[2];o[3]=b[3];}));
   // Exact: edge a-b meets the closed box [x, y, X, Y].
@@ -5194,9 +5416,9 @@ globalThis.WafflePolygonPour=(()=>{
     const ring=shape.ring,g=areaEdgeGrid(ring);
     let hit=false;
     areaVisit(g,b,k=>{
-      if(hit)return;stats.checkedPrimitives++;
+      stats.checkedPrimitives++;
       const i=2*k,j=k?i-2:ring.length-2;
-      if(areaEdgeTouches(ring[j],ring[j+1],ring[i],ring[i+1],x,y,X,Y))hit=true;
+      if(areaEdgeTouches(ring[j],ring[j+1],ring[i],ring[i+1],x,y,X,Y)){hit=true;return true;}
     });
     return hit;
   }
@@ -5218,10 +5440,9 @@ globalThis.WafflePolygonPour=(()=>{
     if(x>b[2]||y<b[1]||y>b[3])return x>=b[0]&&x<=b[2]&&y>=b[1]&&y<=b[3]?CORE.pointInRing(x,y,ring):-1;
     let inside=false,on=false;
     areaVisit(g,[x,y,b[2],y],k=>{
-      if(on)return;
       const i=2*k,j=k?i-2:ring.length-2,x1=ring[j],y1=ring[j+1],x2=ring[i],y2=ring[i+1];
       const cr=(x2-x1)*(y-y1)-(y2-y1)*(x-x1);
-      if(cr===0&&x>=Math.min(x1,x2)&&x<=Math.max(x1,x2)&&y>=Math.min(y1,y2)&&y<=Math.max(y1,y2)){on=true;return;}
+      if(cr===0&&x>=Math.min(x1,x2)&&x<=Math.max(x1,x2)&&y>=Math.min(y1,y2)&&y<=Math.max(y1,y2)){on=true;return true;}
       if((y1>y)!==(y2>y)&&(cr>0)===(y2>y1))inside=!inside;
     });
     return on?0:inside?1:-1;
@@ -5265,11 +5486,12 @@ globalThis.WafflePolygonPour=(()=>{
     const edgesOf=ring=>{const m=new Map(),n=ring.length>>1;for(let i=0;i<n;i++){const j=i+1===n?0:i+1,a=vertexKey(ring[2*i],ring[2*i+1]),b=vertexKey(ring[2*j],ring[2*j+1]);const l=m.get(a);if(l)l.push(b,i);else m.set(a,[b,i]);}return m;};
     const find=(m,a,b)=>{const l=m.get(a);if(l)for(let q=0;q<l.length;q+=2)if(l[q]===b)return l[q+1];return -1;};
     const has=(m,a,b)=>find(m,a,b)>=0;
+    const oldEdges=new Map(),oldEdgesOf=o=>{let m=oldEdges.get(o);if(!m)oldEdges.set(o,m=edgesOf(o.shape.ring));return m;};
     for(const c of news){
       const r=c.shape.ring,n=r.length>>1;let best=null,bestShared=0,bestEdges=null;
       for(const o of olds){
         if(taken.has(o)||o.shape.cls!==c.shape.cls||o.shape.sign!==c.shape.sign||!areaOverlaps(o.box,c.box))continue;
-        const m=edgesOf(o.shape.ring);let shared=0;
+        const m=oldEdgesOf(o);let shared=0;
         for(let i=0;i<n;i++){const j=i+1===n?0:i+1;if(has(m,vertexKey(r[2*i],r[2*i+1]),vertexKey(r[2*j],r[2*j+1])))shared++;}
         if(shared>bestShared){best=o;bestShared=shared;bestEdges=m;}
       }
@@ -5773,7 +5995,7 @@ globalThis.WafflePolygonPour=(()=>{
       return false;
     };
     if(m<=AREA_LONG){for(let i=0,j=m-1;i<m;j=i++)if(cross(ring[2*j],ring[2*j+1],ring[2*i],ring[2*i+1]))return true;}
-    else{let hit=false;areaVisit(areaEdgeGrid(ring),b,k=>{if(!hit){const j=k?k-1:m-1;hit=cross(ring[2*j],ring[2*j+1],ring[2*k],ring[2*k+1]);}});if(hit)return true;}
+    else{let hit=false;areaVisit(areaEdgeGrid(ring),b,k=>{const j=k?k-1:m-1;if(cross(ring[2*j],ring[2*j+1],ring[2*k],ring[2*k+1])){hit=true;return true;}});if(hit)return true;}
     for(const h of holes){const g=h.ring,q=g.length>>1;for(let i=0,j=q-1;i<q;j=i++)if(cross(g[2*j],g[2*j+1],g[2*i],g[2*i+1]))return true;}
     return false;
   }
@@ -5788,7 +6010,8 @@ globalThis.WafflePolygonPour=(()=>{
       for(let k=0;k<to.length;k++){const j=index.get(cache.anchors[k]);to[k]=j??-1;if(j!=null)seen[j]=1;}
       for(let k=0;k<n;k++)if(!seen[k])fresh.push(k);
     }
-    const byIsland=new WeakMap(),out=[];let dead=0,local=0;
+    const byIsland=new WeakMap(),out=[];let dead=0,local=0,aGrid=null,aGridNeed=!same&&solved.islands.length>=2?2:0;
+    const anchorGrid=()=>aGrid||(aGrid=areaBoxGrid(null,n,(k,o)=>{const b=areaRingInfo(A[k]).box;o[0]=b[0];o[1]=b[1];o[2]=b[2];o[3]=b[3];}));
     for(const isl of solved.islands){
       const c=same?cache.byIsland.get(isl):null,d=!c&&same?areaDerived.get(isl):null,c0=d?cache.byIsland.get(d.from.deref()):null;
       let links,area;
@@ -5797,8 +6020,15 @@ globalThis.WafflePolygonPour=(()=>{
         if(c0){
           // An outer ring rebuilt across the region (d.outerBox) changed only inside the region's box.
           const changedBoxes=[...d.lost,...d.gained].map(e=>e.box);if(d.outerBox)changedBoxes.push(d.outerBox);
-          let u=null;for(const b of changedBoxes)u=areaJoin(u,b);
-          if(u)for(let k=0;k<n;k++){const b=areaRingInfo(A[k]).box;if(areaOverlaps(b,u)&&changedBoxes.some(h=>areaOverlaps(b,h)))retest.add(k);}
+          if(changedBoxes.length){
+            if(n>=16&&(changedBoxes.length>=2||++aGridNeed>=2)){
+              const g=anchorGrid();
+              for(const h of changedBoxes)areaVisit(g,h,k=>{if(areaOverlaps(areaRingInfo(A[k]).box,h))retest.add(k);});
+            }else{
+              let u=null;for(const b of changedBoxes)u=areaJoin(u,b);
+              for(let k=0;k<n;k++){const b=areaRingInfo(A[k]).box;if(areaOverlaps(b,u)&&changedBoxes.some(h=>areaOverlaps(b,h)))retest.add(k);}
+            }
+          }
         }
         links=[];
         for(const k of base.links){const j=to[k];if(j>=0&&!retest.has(j))links.push(j);}
@@ -5807,7 +6037,11 @@ globalThis.WafflePolygonPour=(()=>{
         area=c?c.area:d.outerBox?areaRingArea(isl.ring)-isl.holes.reduce((s,h)=>s+areaRingArea(h.ring),0):c0.area+d.lost.reduce((s,e)=>s+e.area,0)-d.gained.reduce((s,e)=>s+e.area,0);
         local++;
       }else{
-        links=[];for(let k=0;k<n;k++)if(areaTouches(anchor(k),isl))links.push(k);
+        links=[];
+        if(n>=16&&++aGridNeed>=2){
+          areaVisit(anchorGrid(),areaRingInfo(isl.ring).box,k=>{if(areaTouches(anchor(k),isl))links.push(k);});
+          if(links.length>1)links.sort((a,b)=>a-b);
+        }else for(let k=0;k<n;k++)if(areaTouches(anchor(k),isl))links.push(k);
         area=areaRingArea(isl.ring)-isl.holes.reduce((s,h)=>s+areaRingArea(h.ring),0);
       }
       const prev=c?.out,o=prev&&prev.links.length===links.length&&prev.links.every((k,i)=>k===links[i])?prev:{ring:isl.ring,tags:isl.tags,links,holes:isl.holes};
@@ -5940,11 +6174,11 @@ globalThis.WafflePolygonPour=(()=>{
   function spokeStrip(job,islands){
     const lands=job.spokes.lands,dead=job.final.removeDead;
     if(!islands.some(isl=>isl.links.some(k=>lands[k])))return islands;
-    const out=[];
+    const out=[];let cache=null;
     for(const isl of islands){
       if(!isl.links.some(k=>lands[k])){out.push(isl);continue;}
       const links=isl.links.filter(k=>!lands[k]);
-      if(!dead||links.length)out.push({...isl,links});
+      if(!dead||links.length||(job.sameNetAnchors&&islandTouchesRegions(isl,job,job.sameNetAnchors,cache||=new Map())))out.push({...isl,links});
     }
     return out;
   }
@@ -5977,7 +6211,9 @@ globalThis.WafflePolygonPour=(()=>{
   function solveStages(job,solved1){
     const g=stage2Steps(job,solved1,job.poured||[],true);let r=g.next();while(!r.done)r=g.next();
     const s=r.value;
-    return {job:s.job,solved:finalize(withSpokes(s.job,s.task?CORE.solve(s.task):s.solved,s.task?.shapes),s.stage1)};
+    let solved=s.task?CORE.solve(s.task):s.solved;
+    if(s.sameNetAnchors)solved=filterSameNetDead(solved,s.job,s.sameNetAnchors);
+    return {job:s.job,solved:finalize(withSpokes(s.job,solved,s.task?.shapes),s.stage1)};
   }
   // The rings of an earlier pour's region r that pour P clears (prepare above; the exact reuse key
   // reads the same rings): same layer, another net, within the clearance of the work box.
@@ -6757,6 +6993,7 @@ globalThis.WafflePolygonPour=(()=>{
     copy.points=orientPositive(outline).map(roundPt);
     copy.closed=true;
     delete copy.outline;
+    delete copy.regionShape;
     delete copy.copperBasis;
     delete copy.sourceRecord;
     delete copy.sourcePour;
@@ -6779,6 +7016,20 @@ globalThis.WafflePolygonPour=(()=>{
     const pts=orientPositive(holeRing).map(roundPt);
     if(pts.length<3||Math.abs(ringArea2(pts))<1e-6)return null;
     return validate({id:newPolyId(),kind:"polygon",cutout:true,layer,points:pts,closed:true,width:0});
+  }
+  function otherPourRings(doc,layer,excludeIds){
+    const skip=excludeIds instanceof Set?excludeIds:new Set(excludeIds||[]);
+    const rings=(doc.items||[]).filter(i=>i.kind==="polygon"&&!i.cutout&&i.layer===layer&&!skip.has(i.id))
+      .map(p=>orientPositive(outlineOf(p))).filter(r=>r.length>=3);
+    return {rings,boxes:rings.map(ringBox)};
+  }
+  function holeOverlapsRings(hole,other){
+    if(!other.rings.length)return false;
+    const hb=ringBox(hole),posH=orientPositive(hole);
+    const hits=other.rings.filter((_,idx)=>boxesOverlap(hb,other.boxes[idx]));
+    if(!hits.length)return false;
+    const ov=intersection([posH],hits).map(cleanIsland).filter(Boolean);
+    return ov.reduce((s,isl)=>s+islandArea(isl),0)>=1e-6;
   }
   function repourTouched(doc,defs,ids,opts){
     const existing=new Set(opts?.repour===false?[]:polygons(doc).map(p=>p.id));
@@ -6809,12 +7060,38 @@ globalThis.WafflePolygonPour=(()=>{
       if(!candidates.length)return empty("no-target","No visible polygon pours to slice.");
     }
     const plans=[],skippedLocked=[],emptied=[];
+    const layerPours=new Map();
     for(const poly of candidates){
       const res=sliceRing(outlineOf(poly),pts,gap);
       if(res.status==="missed"||res.status==="invalid")continue;
       if(poly.locked){skippedLocked.push(poly.id);continue;}
       if(res.status==="empty"){emptied.push(poly.id);continue;}
-      plans.push({poly,pieces:res.pieces.slice().sort((a,b)=>islandArea(b)-islandArea(a))});
+      const pieces=[],holeCutouts=[];
+      for(const p of res.pieces){
+        if(!p.holes?.length){pieces.push(p);continue;}
+        let allOnLayer=layerPours.get(poly.layer);
+        if(!allOnLayer){
+          allOnLayer=(doc.items||[]).filter(i=>i.kind==="polygon"&&!i.cutout&&i.layer===poly.layer)
+            .map(q=>{const ring=orientPositive(outlineOf(q));return ring.length>=3?{id:q.id,ring,box:ringBox(ring)}:null;}).filter(Boolean);
+          layerPours.set(poly.layer,allOnLayer);
+        }
+        const other={rings:[],boxes:[]};
+        for(const q of allOnLayer)if(q.id!==poly.id){other.rings.push(q.ring);other.boxes.push(q.box);}
+        const overlapHoles=[];
+        for(const h of p.holes){
+          if(holeOverlapsRings(h,other))overlapHoles.push(h);
+          else holeCutouts.push(h);
+        }
+        if(!overlapHoles.length){
+          pieces.push({outline:p.outline,holes:[]});
+        }else{
+          const split=splitHoledIsland({outline:p.outline,holes:overlapHoles});
+          if(split.some(s=>s.holes?.length))return empty("split-failed","Could not split the holed polygon outline without overlapping another pour on this layer.");
+          pieces.push(...split);
+        }
+      }
+      pieces.sort((a,b)=>islandArea(b)-islandArea(a));
+      plans.push({poly,pieces,holeCutouts});
     }
     if(!plans.length){
       if(skippedLocked.length){
@@ -6831,11 +7108,12 @@ globalThis.WafflePolygonPour=(()=>{
     const preAffected=unshelvedBefore.length?affected(doc,unshelvedBefore,defs,opts):[];
     const usedNames=usedPolygonNames(doc);
     const sliced=[],created=[],cutouts=[],unshelvedTouched=[];
-    for(const {poly,pieces} of plans){
+    for(const {poly,pieces,holeCutouts} of plans){
       const primary=pieces[0];
       poly.points=orientPositive(primary.outline).map(roundPt);
       poly.closed=true;
       delete poly.outline;
+      delete poly.regionShape;
       delete poly.copperBasis;
       validate(poly);
       sliced.push(poly.id);
@@ -6849,13 +7127,11 @@ globalThis.WafflePolygonPour=(()=>{
         const idx=doc.items.indexOf(poly);
         doc.items.splice(idx+1,0,...clones);
       }
-      if(!poly.shelved)unshelvedTouched.push(poly.id,...clones.map(c=>c.id));
-      for(const piece of pieces){
-        for(const h of piece.holes||[]){
-          const cut=makeHoleCutout(poly.layer,h);
-          if(cut){doc.items.push(cut);cutouts.push(cut.id);}
-        }
+      for(const h of holeCutouts){
+        const cut=makeHoleCutout(poly.layer,h);
+        if(cut){doc.items.push(cut);cutouts.push(cut.id);}
       }
+      if(!poly.shelved)unshelvedTouched.push(poly.id,...clones.map(c=>c.id));
     }
     const postIds=[...unshelvedTouched,...cutouts];
     const postAffected=postIds.length?affected(doc,postIds,defs,opts):[];
@@ -6894,34 +7170,37 @@ globalThis.WafflePolygonPour=(()=>{
     if(islands.length>1)return empty("disjoint","Selected polygons do not overlap or touch.");
     const merged=islands[0];
     const removedIds=pours.filter(p=>p.id!==primary.id).map(p=>p.id);
+    const removedSet=new Set(removedIds);
+    // Only emit a layer-wide hole cutout if no other non-removed copper pour on `layer`
+    // overlaps that hole; otherwise split the holed outline into simple hole-free pieces.
+    let pieces=[merged];
+    const holeCutouts=[];
+    if(merged.holes?.length){
+      const other=otherPourRings(doc,layer,[primary.id,...removedIds]);
+      const overlapHoles=[];
+      for(const h of merged.holes){
+        if(holeOverlapsRings(h,other))overlapHoles.push(h);
+        else holeCutouts.push(h);
+      }
+      if(overlapHoles.length){
+        const split=splitHoledIsland({outline:merged.outline,holes:overlapHoles});
+        if(split.some(s=>s.holes?.length))return empty("split-failed","Could not split the holed polygon outline without overlapping another pour on this layer.");
+        pieces=split.sort((a,b)=>islandArea(b)-islandArea(a));
+      }else{
+        pieces=[{outline:merged.outline,holes:[]}];
+      }
+    }
     if(opts.dryRun){
       return {ok:true,primaryId:primary.id,removedIds,created:[],cutouts:[],resultIds:[primary.id],lockedIds:[],repoured:[],message:""};
     }
     const preAffected=affected(doc,pours.map(p=>p.id),defs,opts);
-    const removedSet=new Set(removedIds);
     doc.items=doc.items.filter(i=>!removedSet.has(i.id)&&!(i.sourcePour!=null&&removedSet.has(i.sourcePour)));
-    // Only emit a layer-wide hole cutout if no other non-removed copper pour on `layer`
-    // overlaps any hole; otherwise split the holed outline into simple hole-free pieces.
-    let splitForOverlap=false;
-    if(merged.holes?.length){
-      const otherRings=(doc.items||[]).filter(i=>i.kind==="polygon"&&!i.cutout&&i.layer===layer&&i.id!==primary.id)
-        .map(p=>orientPositive(outlineOf(p))).filter(r=>r.length>=3);
-      if(otherRings.length){
-        const otherBoxes=otherRings.map(ringBox);
-        for(const h of merged.holes){
-          const hb=ringBox(h),posH=orientPositive(h);
-          const hits=otherRings.filter((_,idx)=>boxesOverlap(hb,otherBoxes[idx]));
-          if(!hits.length)continue;
-          const ov=intersection([posH],hits).map(cleanIsland).filter(Boolean);
-          if(ov.reduce((s,isl)=>s+islandArea(isl),0)>=1e-6){splitForOverlap=true;break;}
-        }
-      }
-    }
-    const pieces=splitForOverlap?splitHoledIsland(merged).sort((a,b)=>islandArea(b)-islandArea(a)):[merged];
+    if(removedIds.length)WaffleCopper.drop(doc,removedIds);
     const usedNames=usedPolygonNames(doc);
     primary.points=orientPositive(pieces[0].outline).map(roundPt);
     primary.closed=true;
     delete primary.outline;
+    delete primary.regionShape;
     delete primary.copperBasis;
     validate(primary);
     const clones=[],created=[];
@@ -6935,11 +7214,9 @@ globalThis.WafflePolygonPour=(()=>{
       doc.items.splice(idx+1,0,...clones);
     }
     const cutouts=[];
-    if(!splitForOverlap){
-      for(const h of merged.holes||[]){
-        const cut=makeHoleCutout(layer,h);
-        if(cut){doc.items.push(cut);cutouts.push(cut.id);}
-      }
+    for(const h of holeCutouts){
+      const cut=makeHoleCutout(layer,h);
+      if(cut){doc.items.push(cut);cutouts.push(cut.id);}
     }
     const postIds=primary.shelved?cutouts:[primary.id,...created,...cutouts];
     const postAffected=postIds.length?affected(doc,postIds,defs,opts):[];
@@ -6978,6 +7255,7 @@ globalThis.WafflePolygonPour=(()=>{
     // cutout polygon over the interior cutter pour (which would erase the cutter's own copper).
     const pieces=rawPieces.flatMap(p=>p.holes?.length?splitHoledIsland(p):[p]).sort((a,b)=>islandArea(b)-islandArea(a));
     if(!pieces.length)return empty("empty","Subtracting the cutter would remove the entire target polygon.");
+    if(pieces.some(p=>p.holes?.length))return empty("split-failed","Could not split the holed polygon outline after subtraction.");
     if(opts.dryRun){
       return {ok:true,targetId:target.id,created:[],cutouts:[],resultIds:[target.id],lockedIds:[],repoured:[],message:""};
     }
@@ -6986,6 +7264,7 @@ globalThis.WafflePolygonPour=(()=>{
     target.points=orientPositive(pieces[0].outline).map(roundPt);
     target.closed=true;
     delete target.outline;
+    delete target.regionShape;
     delete target.copperBasis;
     validate(target);
     const clones=[],created=[];
@@ -7212,9 +7491,9 @@ globalThis.WafflePolygonPour=(()=>{
     return {reset,mix,field,value,points,record,term:old?wordsTerm5:wordsTerm,w0:()=>h0>>>0,w1:()=>h1>>>0,words:()=>[h0>>>0,h1>>>0],hex:()=>(h0>>>0).toString(16).padStart(8,"0")+(h1>>>0).toString(16).padStart(8,"0")};
   }
   const geometryFields=["kind","id","x","y","angle","points","outline","arc","fillRect","sourcePour","number","ref","slotLength","slotAngle","holeOnly","roundrectRadiusRatio","w","h","width","diameter","drill","shape","layer","fromLayer","toLayer","plated","net","pinNets","closed","fill","size","text","keepout","cutout","planeVoid","keepoutRestrictions","stackMode","padStack","backdrill","tent","ipc4761"];
-  const POINTS_FIELD=geometryFields.indexOf("points");
-  const geometryFieldWords=geometryFields.map(f=>{const a=new Int32Array(f.length+1);a[0]=0x73000000|f.length;for(let j=0;j<f.length;j++)a[j+1]=f.charCodeAt(j);return a;});
-  const FIELD_IDX=new Int32Array(geometryFields.length),FIELD_VAL=new Array(geometryFields.length);
+  const POINTS_FIELD=geometryFields.indexOf("points"),MIRROR_FIELD=geometryFields.length,POLY_FIELD=MIRROR_FIELD+1;
+  const geometryFieldWords=[...geometryFields,"mirror","poly"].map(f=>{const a=new Int32Array(f.length+1);a[0]=0x73000000|f.length;for(let j=0;j<f.length;j++)a[j+1]=f.charCodeAt(j);return a;});
+  const FIELD_IDX=new Int32Array(geometryFieldWords.length),FIELD_VAL=new Array(geometryFieldWords.length);
   // Reads all defined geometryFields of `i` in exact geometryFields order via static named loads
   // (polymorphic ICs instead of megamorphic i[geometryFields[k]]).
   function collectGeometryFields(i,hasFlatPoints){
@@ -7260,16 +7539,28 @@ globalThis.WafflePolygonPour=(()=>{
     if((v=i.backdrill)!==undefined){FIELD_IDX[n]=38;FIELD_VAL[n++]=v;}
     if((v=i.tent)!==undefined){FIELD_IDX[n]=39;FIELD_VAL[n++]=v;}
     if((v=i.ipc4761)!==undefined){FIELD_IDX[n]=40;FIELD_VAL[n++]=v;}
+    if(i.mirror){FIELD_IDX[n]=MIRROR_FIELD;FIELD_VAL[n++]=true;}
+    if(i.poly){FIELD_IDX[n]=POLY_FIELD;FIELD_VAL[n++]=i.poly;}
     return n;
   }
+  function polyRadius(poly){
+    let r=0;
+    if(Array.isArray(poly))for(let k=0,len=poly.length;k<len;k++){
+      const q=poly[k];if(q&&finite(q[0])&&finite(q[1])){const d=Math.hypot(q[0],q[1]);if(d>r)r=d;}
+    }
+    return r;
+  }
   function landExtent(p){
-    let size=Math.max(+p.w||0,+p.h||0,+p.diameter||0,+p.drill||0,+p.slotLength||0);
+    let size=Math.max(+p.w||0,+p.h||0,+p.diameter||0,+p.drill||0,+p.slotLength||0,polyRadius(p.poly)*2);
     if(p.backdrill){
       if(Array.isArray(p.backdrill))for(const b of p.backdrill)size=Math.max(size,+b?.diameter||0);
       else size=Math.max(size,+p.backdrill.diameter||0,+p.backdrill.top?.diameter||0,+p.backdrill.bottom?.diameter||0);
     }
     const stack=p.padStack;
-    if(stack)for(const k in stack){const row=stack[k];size=Math.max(size,+row?.diameter||0,+row?.w||0,+row?.h||0);}
+    if(stack)for(const k in stack){
+      const row=stack[k];if(!row)continue;
+      size=Math.max(size,+row.diameter||0,+row.w||0,+row.h||0,polyRadius(row.poly)*2);
+    }
     return size;
   }
   function pathBox(item,points,margin,parent){
@@ -7300,13 +7591,21 @@ globalThis.WafflePolygonPour=(()=>{
     }
     if(i.kind==="part"){
       const fp=fpOpt!==undefined?fpOpt:partFp(defs,i);
-      const ang=i.angle||0,rad=ang?ang*Math.PI/180:0,cs=ang?Math.cos(rad):1,sn=ang?Math.sin(rad):0,ix=i.x,iy=i.y;
+      const ang=i.angle||0,rad=ang?ang*Math.PI/180:0,cs=ang?Math.cos(rad):1,sn=ang?Math.sin(rad):0,ix=i.x,iy=i.y,mx=i.mirror?-1:1;
       let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
       const pads=fp?.pads;
       if(pads)for(let k=0,len=pads.length;k<len;k++){
-        const p=pads[k],s=landExtent(p)*.75,px=+p.x||0,py=+p.y||0;
+        const p=pads[k],s=landExtent(p)*.75,px=(+p.x||0)*mx,py=+p.y||0;
         const cx=ang?px*cs-py*sn+ix:px+ix,cy=ang?px*sn+py*cs+iy:py+iy;
         if(cx-s<x0)x0=cx-s;if(cy-s<y0)y0=cy-s;if(cx+s>x1)x1=cx+s;if(cy+s>y1)y1=cy+s;
+        const stack=p.padStack;
+        if(stack)for(const sk in stack){
+          const row=stack[sk];if(!row||(row.x==null&&row.y==null))continue;
+          const rx=(+(row.x??p.x)||0)*mx,ry=+(row.y??p.y)||0;
+          const rcx=ang?rx*cs-ry*sn+ix:rx+ix,rcy=ang?rx*sn+ry*cs+iy:ry+iy;
+          const rs=Math.max(+row.diameter||0,+row.w||0,+row.h||0,+p.w||0,+p.h||0,+p.diameter||0,polyRadius(row.poly??p.poly)*2)*.75;
+          if(rcx-rs<x0)x0=rcx-rs;if(rcy-rs<y0)y0=rcy-rs;if(rcx+rs>x1)x1=rcx+rs;if(rcy+rs>y1)y1=rcy+rs;
+        }
       }
       const shapes=fp?.shapes;
       if(shapes)for(let k=0,len=shapes.length;k<len;k++){
@@ -7315,13 +7614,13 @@ globalThis.WafflePolygonPour=(()=>{
           const pts=s.points;
           if(Array.isArray(pts)){
             for(let j=0,pl=pts.length;j<pl;j++){
-              const q=pts[j],px=+q[0]||0,py=+q[1]||0;
+              const q=pts[j],px=(+q[0]||0)*mx,py=+q[1]||0;
               const cx=ang?px*cs-py*sn+ix:px+ix,cy=ang?px*sn+py*cs+iy:py+iy;
               if(!finite(cx)||!finite(cy))continue;
               if(cx-m<x0)x0=cx-m;if(cy-m<y0)y0=cy-m;if(cx+m>x1)x1=cx+m;if(cy+m>y1)y1=cy+m;
             }
           }else if(finite(s.x)){
-            const px=+s.x||0,py=+s.y||0;
+            const px=(+s.x||0)*mx,py=+s.y||0;
             const cx=ang?px*cs-py*sn+ix:px+ix,cy=ang?px*sn+py*cs+iy:py+iy;
             if(finite(cx)&&finite(cy)){if(cx-m<x0)x0=cx-m;if(cy-m<y0)y0=cy-m;if(cx+m>x1)x1=cx+m;if(cy+m>y1)y1=cy+m;}
           }
@@ -7332,8 +7631,16 @@ globalThis.WafflePolygonPour=(()=>{
       }
       return x0===Infinity?[ix,iy,ix,iy]:[x0,y0,x1,y1];
     }
+    const ix=+i.x||0,iy=+i.y||0;
     const s=Math.max(landExtent(i),i.kind==="label"?(String(i.text||"").length+1)*(+i.size||1):0)*.75+.1;
-    return [(+i.x||0)-s,(+i.y||0)-s,(+i.x||0)+s,(+i.y||0)+s];
+    let x0=ix-s,y0=iy-s,x1=ix+s,y1=iy+s;
+    if(i.padStack)for(const sk in i.padStack){
+      const row=i.padStack[sk];if(!row||(row.x==null&&row.y==null))continue;
+      const rx=+(row.x??ix)||0,ry=+(row.y??iy)||0;
+      const rs=Math.max(+row.diameter||0,+row.w||0,+row.h||0,+i.w||0,+i.h||0,+i.diameter||0,polyRadius(row.poly??i.poly)*2)*.75+.1;
+      if(rx-rs<x0)x0=rx-rs;if(ry-rs<y0)y0=ry-rs;if(rx+rs>x1)x1=rx+rs;if(ry+rs>y1)y1=ry+rs;
+    }
+    return [x0,y0,x1,y1];
   }
   // The same with the plotted ink of the row's texts on copper, which can lie outside a box guessed from their length.
   function reachBox(i,doc,defs,options,memo){
@@ -7439,17 +7746,48 @@ globalThis.WafflePolygonPour=(()=>{
     return boxes[k]>area[2]||boxes[k+2]<area[0]||boxes[k+1]>area[3]||boxes[k+3]<area[1];
   }
   // Rows by layer in the order they come, each with a box (none: it meets no area); each(layer, area, fn): the rows of a
-  // layer whose box meets the area, or all of them without one.
+  // layer whose box meets the area, or all of them without one. Lazily reuses WaffleSpatial once a layer has >= 64 rows
+  // and receives a second spatial query (keeping single-pour layers zero-overhead), preserving exact insertion order.
   function layerRows(){
-    const layers=new Map(),nowhere=[Infinity,Infinity,-Infinity,-Infinity];
+    const layers=new Map(),nowhere=[Infinity,Infinity,-Infinity,-Infinity],S=globalThis.WaffleSpatial;
+    const addIndex=(l,k)=>{
+      const o=4*k,x0=l.boxes[o],y0=l.boxes[o+1],x1=l.boxes[o+2],y1=l.boxes[o+3];
+      if(x0<=x1&&y0<=y1&&Number.isFinite(x0)&&Number.isFinite(y0)&&Number.isFinite(x1)&&Number.isFinite(y1)){
+        l.spatial.insert(k,k);l.indexed.push(k);
+      }else if(!(x0===Infinity||x1===-Infinity||y0===Infinity||y1===-Infinity))l.special.push(k);
+    };
     return {count:layer=>layers.get(layer)?.rows.length||0,
       add(layer,row,box){
-        let l=layers.get(layer);if(!l)layers.set(layer,l={rows:[],boxes:[]});
-        const b=Array.isArray(box)?box:nowhere;l.rows.push(row);l.boxes.push(b[0],b[1],b[2],b[3]);
+        let l=layers.get(layer);if(!l)layers.set(layer,l={rows:[],boxes:[],queries:0,spatial:null,indexed:null,special:null});
+        const b=Array.isArray(box)?box:nowhere,k=l.rows.length;
+        l.rows.push(row);l.boxes.push(b[0],b[1],b[2],b[3]);
+        if(l.spatial)addIndex(l,k);
       },
       each(layer,area,fn){
         const l=layers.get(layer);if(!l)return;
-        for(let k=0;k<l.rows.length;k++)if(!area||!missesSignatureArea(l.boxes,4*k,area))fn(l.rows[k]);
+        const n=l.rows.length;
+        if(!area||n<64||!S?.create||!areaFiniteBox(area)){
+          for(let k=0;k<n;k++)if(!area||!missesSignatureArea(l.boxes,4*k,area))fn(l.rows[k]);
+          return;
+        }
+        if(!l.spatial){
+          if(++l.queries<2){
+            for(let k=0;k<n;k++)if(!missesSignatureArea(l.boxes,4*k,area))fn(l.rows[k]);
+            return;
+          }
+          l.spatial=S.create([],k=>[l.boxes[4*k],l.boxes[4*k+1],l.boxes[4*k+2],l.boxes[4*k+3]]);
+          l.indexed=[];l.special=[];
+          for(let k=0;k<n;k++)addIndex(l,k);
+        }
+        const hits=l.spatial.query(area,l.indexed),sp=l.special;
+        if(!sp.length){for(let i=0;i<hits.length;i++)fn(l.rows[hits[i]]);return;}
+        let i=0,j=0;
+        while(i<hits.length||j<sp.length){
+          while(j<sp.length&&missesSignatureArea(l.boxes,4*sp[j],area))j++;
+          if(j>=sp.length){while(i<hits.length)fn(l.rows[hits[i++]]);break;}
+          if(i>=hits.length||sp[j]<hits[i])fn(l.rows[sp[j++]]);
+          else fn(l.rows[hits[i++]]);
+        }
       }};
   }
   // Bound consecutive rows so skipping a disjoint page preserves the order of mixed words.
@@ -8001,7 +8339,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(hasTrackBox){
       if(tx0===Infinity){ROW_OUT.b0=Infinity;ROW_OUT.b1=Infinity;ROW_OUT.b2=-Infinity;ROW_OUT.b3=-Infinity;}
       else{const m=(+i.width||0)/2;ROW_OUT.b0=tx0-m;ROW_OUT.b1=ty0-m;ROW_OUT.b2=tx1+m;ROW_OUT.b3=ty1+m;}
-    }else if((kind==="via"||kind==="pad")&&ptsOpt===undefined&&!i.backdrill&&!i.padStack){
+    }else if((kind==="via"||kind==="pad")&&ptsOpt===undefined&&!i.backdrill&&!i.padStack&&!i.poly){
       const s=Math.max(+i.w||0,+i.h||0,+i.diameter||0,+i.drill||0,+i.slotLength||0)*.75+.1,ix=+i.x||0,iy=+i.y||0;
       ROW_OUT.b0=ix-s;ROW_OUT.b1=iy-s;ROW_OUT.b2=ix+s;ROW_OUT.b3=iy+s;
     }else{const box=itemBox(i,defs,fp,np,ptsOpt);ROW_OUT.b0=box[0];ROW_OUT.b1=box[1];ROW_OUT.b2=box[2];ROW_OUT.b3=box[3];}
@@ -8462,7 +8800,14 @@ globalThis.WafflePolygonPour=(()=>{
   function* regionSignatureSteps(basis,regions,chunk=Infinity){
     const byPolygon=new Map(),earlier=layerRows(),out={};
     const artwork=artworkOf(regions);
-    if(regions)for(const r of regions)if(r.polygon!=null){let rows=byPolygon.get(r.polygon);if(!rows)byPolygon.set(r.polygon,rows=[]);rows.push(r);}
+    let sameNetByLN=null;
+    if(regions)for(const r of regions)if(r.polygon!=null){
+      let rows=byPolygon.get(r.polygon);if(!rows)byPolygon.set(r.polygon,rows=[]);rows.push(r);
+      if(r.net&&r.layer&&Array.isArray(r.bounds)){
+        const k=r.layer+"\u0000"+r.net;
+        let list=(sameNetByLN||=new Map()).get(k);if(!list)sameNetByLN.set(k,list=[]);list.push(r);
+      }
+    }
     for(const {p,net,necks,area,words,regionGap,holes,bare,absent,ink} of basis){
       out[p.id]=null;
       if(!words)continue;
@@ -8481,6 +8826,19 @@ globalThis.WafflePolygonPour=(()=>{
       // (source): it was not poured here, and stays current as it was.
       const stored=byPolygon.get(p.id);
       const here=!stored?.some(r=>r.source!==undefined);
+      if(here&&net&&sameNetByLN&&settings(p).removeDeadCopper){
+        const peers=sameNetByLN.get(p.layer+"\u0000"+net);
+        if(peers?.length){
+          const o=outlineOf(p),pb=o.length>=3?clipBox(boxOf(o.flatMap(q=>[+q[0],+q[1]])),TOUCH):null;
+          if(pb){
+            const hits=peers.filter(r=>r.polygon!==p.id&&reachesArea(r.bounds,pb));
+            if(hits.length){
+              h.value("same-net anchors");
+              for(const r of hits){const w=regionWords(r,area,areaKey,old);h.mix(w[0]);h.mix(w[1]);}
+            }
+          }
+        }
+      }
       if(here&&necks&&nestedIslands(stored))h.value("necks of nested islands");
       // A pour used to keep no board clearance from a cutout outside the box it works in.
       if(here&&stored?.length&&basis.beside.has(p.id))h.value("clearance from cutouts beside the pour");
@@ -8746,7 +9104,13 @@ globalThis.WafflePolygonPour=(()=>{
     const {work}=workBox(rc.doc,outline);if(!(work[0]<work[2]&&work[1]<work[3]))return "-";
     const near=b=>b[0]<=work[2]&&b[2]>=work[0]&&b[1]<=work[3]&&b[3]>=work[1];
     const clearance=clearanceFor(rc.doc,P,rc.options),h=fastHasher();
-    for(const r of earlier)earlierRingsOf(r,P,P.layer,P.net,near,clearance,P.arcApproximation,(tag,k,c,box,held,j,frame,read)=>{h.value(tag);h.mix(k);h.value(c);const w=ringWords(read());h.mix(w[0]);h.mix(w[1]);h.mix(w[2]);});
+    for(const r of earlier){
+      earlierRingsOf(r,P,P.layer,P.net,near,clearance,P.arcApproximation,(tag,k,c,box,held,j,frame,read)=>{h.value(tag);h.mix(k);h.value(c);const w=ringWords(read());h.mix(w[0]);h.mix(w[1]);h.mix(w[2]);});
+      if(P.removeDeadCopper&&P.net&&r.layer===P.layer&&r.net===P.net&&r.polygon!==P.id&&Array.isArray(r.bounds)&&near([r.bounds[0]-TOUCH,r.bounds[1]-TOUCH,r.bounds[2]+TOUCH,r.bounds[3]+TOUCH])){
+        h.value("same-net");h.value(r.polygon??"imported");
+        for(const g of rings(r)){const w=ringWords(g);h.mix(w[0]);h.mix(w[1]);h.mix(w[2]);}
+      }
+    }
     return h.hex();
   }
   // Pour in pour-index order, one polygon per step. Each step yields the
@@ -8935,6 +9299,12 @@ globalThis.WafflePolygonPour=(()=>{
     again.stats.area={stage1:{mode:"stands"},stage2:L.stage2?{mode:"stands"}:null};
     return {regions,stats:again.stats};
   }
+  function earlierFor(ctx,j,p,net){
+    const cleared=clearedArtwork(p,net,ctx.artwork),above=depRegions(ctx.deps,j,ctx.regionsOf),extra=ctx.extraSameNet?.get(j);
+    let list=cleared.length||extra?.length?[...cleared,...above,...extra||[]]:above;
+    if(ctx.ungroundedSameNet?.size&&net)list=list.filter(r=>!(r.net===net&&ctx.ungroundedSameNet.has(r)));
+    return list;
+  }
   function* pourSteps(ctx,j){
     const {doc,defs,rc,list,deps,regionsOf}=ctx,o=ctx.options,p=list[j],slices=!!o.slices;
     const area=o.area?.sessions?o.area:null,previousArea=wholeSession(area?.sessions.get(p.id));
@@ -8975,7 +9345,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(area){
         // A preparation that stands with everything else the pour reads: its copper stands (below).
         if(job.stands&&deps[j].every(i=>regionsOf[i]!==undefined)&&!prerequisiteUnavailable(ctx,j)){
-          const last=standingPour(previousArea,depRegions(deps,j,regionsOf),job.P);
+          const last=standingPour(previousArea,earlierFor(ctx,j,p,job.P.net),job.P);
           if(last)return yield* stand(last,job);
         }
         // The same task as last time: the solution the session holds for it (it holds none made
@@ -8992,8 +9362,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(job.task)job={...job,task:null,regions:null};
     while(!deps[j].every(i=>regionsOf[i]!==undefined))yield WAIT;
     if(prerequisiteUnavailable(ctx,j))return deferredPour(ctx,j);
-    const cleared=clearedArtwork(p,job.P.net,ctx.artwork),above=depRegions(deps,j,regionsOf);
-    const earlier=cleared.length?[...cleared,...above]:above,ek=rc?earlierKey(rc,P,earlier):null;
+    const earlier=earlierFor(ctx,j,p,job.P.net),ek=rc?earlierKey(rc,P,earlier):null;
     if(area&&job.stands){
       const last=standingPour(previousArea,earlier,job.P);
       if(last)return yield* stand(last,job);
@@ -9008,7 +9377,7 @@ globalThis.WafflePolygonPour=(()=>{
     const offsets=area&&earlier.length?(previousArea?.offsets||new WeakMap()):null;
     // The island tests of the last solve (areaKeep), for an island the patch left alone or changed.
     const kept=area?{cache:previousArea?.kept||null}:null;
-    const s2=slices?yield* pauses(stage2Steps(job,solved1,earlier,false,offsets,kept)):drain(stage2Steps(job,solved1,earlier,false,offsets,kept));
+    const s2=slices?yield* pauses(stage2Steps(job,solved1,earlier,false,offsets,kept,ctx.ungroundedSameNet)):drain(stage2Steps(job,solved1,earlier,false,offsets,kept,ctx.ungroundedSameNet));
     let solved=s2.solved;
     if(s2.task){
       if(area&&!s2.task.morph){
@@ -9031,6 +9400,7 @@ globalThis.WafflePolygonPour=(()=>{
         solved=yield {task:s2.task,hash:rc?hash1+"/"+ek:null,stage:2,j,id:p.id};solvedHere=true;replies.push(solved);
       }
     }
+    if(s2.sameNetAnchors)solved=filterSameNetDead(solved,s2.job,s2.sameNetAnchors);
     // Stage 3 (spokeStage). An incremental (area) repour keeps each of its solutions while that task's
     // inputs are the same objects, so later pours still reuse their offsets of this copper.
     let stage3=null;
@@ -9186,7 +9556,33 @@ globalThis.WafflePolygonPour=(()=>{
       list.forEach((p,j)=>{if(pending.has(p.id)&&!selected.has(p.id))unavailable[j]=1;});
     }
     const deps=pourDependencies(doc,defs,list,options,unverified?.length?previous:null);
-    return {doc,defs,rc,list,deps,regionsOf:new Array(list.length),options,unsigned:hasScopedCopper(pourRules(doc,options)),unavailable,previous,copperOf,artwork:artworkOf(previous)};
+    // In a partial repour (`options.only`), retained same-net regions that are not independently
+    // grounded (connected to a retained region with real copper links, without going through any
+    // pour being repoured) must not bootstrap-anchor a repoured pour whose own anchor was removed.
+    let ungroundedSameNet=null;
+    if(options.only){
+      const selected=new Set(options.only),need=new Set();
+      for(const p of list)if(selected.has(p.id)&&p.net&&settings(p).removeDeadCopper)need.add(p.layer+"\u0000"+p.net);
+      if(need.size){
+        const byLN=new Map();
+        for(const p of list){
+          if(selected.has(p.id)||!p.net)continue;
+          const k=p.layer+"\u0000"+p.net;if(!need.has(k))continue;
+          for(const r of copperOf(p.id)){let l=byLN.get(k);if(!l)byLN.set(k,l=[]);l.push(r);}
+        }
+        let cache=null;
+        for(const regs of byLN.values()){
+          const grounded=new Set(),queue=[];
+          for(const r of regs)if(r.links?.length){grounded.add(r);queue.push(r);}
+          for(let q=0;q<queue.length;q++){
+            const a=queue[q];
+            for(const b of regs)if(!grounded.has(b)&&WafflePCBPours.regionsTouch(a,b,TOUCH,cache||=new Map())){grounded.add(b);queue.push(b);}
+          }
+          for(const r of regs)if(!grounded.has(r))(ungroundedSameNet||=new Set()).add(r);
+        }
+      }
+    }
+    return {doc,defs,rc,list,deps,regionsOf:new Array(list.length),options,unsigned:hasScopedCopper(pourRules(doc,options)),unavailable,previous,copperOf,artwork:artworkOf(previous),ungroundedSameNet};
   }
   // A failed root can leave a later pour's old signature unchanged (it still hashes the
   // retained copper). Carry this evidence even for dependents not selected in this run.
@@ -9206,6 +9602,40 @@ globalThis.WafflePolygonPour=(()=>{
     ctx.list.forEach((p,j)=>{if(ctx.unavailable[j])ids.push(p.id);});
     return ids;
   }
+  // Reverse-order same-net anchoring: when an earlier same-net pour with removeDeadCopper dropped
+  // islands (deadIslands > 0) and a later same-net pour on the same layer has copper overlapping
+  // its work box, supply those later regions as same-net anchors and return the pour indices to re-run.
+  function nextSameNetRevival(ctx,only,perPolygon,seen){
+    const {doc,list,regionsOf,deps}=ctx,revive=new Set();
+    for(let j=0;j<list.length;j++){
+      const p=list[j];
+      if(only&&!only.has(p.id)||ctx.unavailable[j])continue;
+      const st=perPolygon[p.id];
+      if(!st||!(st.deadIslands>0)||!p.net)continue;
+      const P=settings(p);if(!P.removeDeadCopper)continue;
+      const o=P.outline.filter(q=>Array.isArray(q)&&finite(q[0])&&finite(q[1]));if(o.length<3)continue;
+      const {work}=workBox(doc,o);if(!(work[0]<work[2]&&work[1]<work[3]))continue;
+      const found=[];
+      for(let k=j+1;k<list.length;k++){
+        const q=list[k];if(q.layer!==P.layer||q.net!==P.net)continue;
+        for(const r of regionsOf[k]||[]){
+          if(!ctx.ungroundedSameNet?.has(r)&&Array.isArray(r.bounds)&&r.bounds[0]-TOUCH<=work[2]&&r.bounds[2]+TOUCH>=work[0]&&r.bounds[1]-TOUCH<=work[3]&&r.bounds[3]+TOUCH>=work[1])found.push(r);
+        }
+      }
+      if(!found.length)continue;
+      const prev=seen.get(j);
+      if(prev&&prev.length===found.length&&found.every((r,i)=>r===prev[i]))continue;
+      seen.set(j,found);
+      (ctx.extraSameNet||=new Map()).set(j,found);
+      revive.add(j);
+    }
+    if(!revive.size)return [];
+    for(let j=0;j<list.length;j++){
+      if(revive.has(j)||only&&!only.has(list[j].id)||ctx.unavailable[j])continue;
+      if(deps[j].some(i=>revive.has(i)))revive.add(j);
+    }
+    return [...revive].sort((a,b)=>a-b);
+  }
   function* repourSteps(doc,defs,options={}){
     const t0=now(),only=options.only?new Set(options.only):null,previous=WaffleCopper.regions(doc);
     const ctx=runContext(doc,defs,options),{list,regionsOf,rc}=ctx,perPolygon={},failed=[],blocked=[];
@@ -9218,6 +9648,19 @@ globalThis.WafflePolygonPour=(()=>{
       const r=yield* guardedPourSteps(ctx,j);
       regionsOf[j]=r.regions;if(r.blocked)blocked.push(p.id);else perPolygon[p.id]=r.stats;
       if(r.failed)failed.push(failedPour(p,r.failed));
+    }
+    const seenSameNet=new Map();
+    for(let pass=0;pass<list.length;pass++){
+      const rerun=nextSameNetRevival(ctx,only,perPolygon,seenSameNet);
+      if(!rerun.length)break;
+      for(const j of rerun){
+        const p=list[j];
+        if(!paused)yield PAUSE;
+        paused=!options.slices;
+        const r=yield* guardedPourSteps(ctx,j);
+        regionsOf[j]=r.regions;if(r.blocked){if(!blocked.includes(p.id))blocked.push(p.id);}else perPolygon[p.id]=r.stats;
+        if(r.failed)failed.push(failedPour(p,r.failed));
+      }
     }
     const unverified=unverifiedPours(ctx,perPolygon,blocked);
     const poured=[];for(const r of regionsOf)poured.push(...r);
@@ -9393,7 +9836,11 @@ globalThis.WafflePolygonPour=(()=>{
         // No rule keeps a pour farther away than this. Where a rule can fail, all are asked: how near is then not known.
         const most=1.001+clearanceReach(P,reach),area=!c||c.measures?null:[w[0]-most,w[1]-most,w[2]+most,w[3]+most];
         copper.each(P.layer,area,({i,b,net,upstream})=>{
-          if(deps.at(-1)!==i&&(!P.net||net!==P.net)&&(!c||near(b,net,upstream)))deps.push(i);
+          if(deps.at(-1)===i)return;
+          const sameNet=!!P.net&&net===P.net;
+          if(sameNet){
+            if(P.removeDeadCopper&&b[0]-TOUCH<=w[2]&&b[2]+TOUCH>=w[0]&&b[1]-TOUCH<=w[3]&&b[3]+TOUCH>=w[1])deps.push(i);
+          }else if(!c||near(b,net,upstream))deps.push(i);
         });
       }
       if(pours)copper.add(P.layer,{i:j,b:w,net:P.net,upstream:owner},w);
@@ -9652,6 +10099,27 @@ globalThis.WafflePolygonPour=(()=>{
     if(!active())return null;
     const perPolygon={};
     for(let j=0;j<n;j++)if(statsOf[j])perPolygon[list[j].id]=statsOf[j];
+    const seenSameNet=new Map();
+    for(let pass=0;pass<n;pass++){
+      const rerun=nextSameNetRevival(ctx,only,perPolygon,seenSameNet);
+      if(!rerun.length)break;
+      for(const j of rerun){
+        if(!active())return null;
+        const gen=guardedPourSteps(ctx,j);
+        let step=gen.next();
+        while(!step.done){
+          if(step.value===PAUSE||step.value===WAIT){await yieldTurn();if(!active())return null;step=gen.next();continue;}
+          try{const v=await run(step.value.task,null,routeOf(step.value));if(!active())return null;step=gen.next(v);}
+          catch(e){if(!active())return null;step=gen.throw(e);}
+        }
+        const r=step.value;
+        regionsOf[j]=r.regions;
+        if(r.blocked){if(!blocked.includes(list[j].id))blocked.push(list[j].id);}
+        else if(r.stats)perPolygon[list[j].id]=r.stats;
+        if(r.failed)failed.push(failedPour(list[j],r.failed));
+        options.onDone?.(list[j].id,r.regions);
+      }
+    }
     const unverified=unverifiedPours(ctx,perPolygon,blocked),poured=[];
     for(const r of regionsOf)poured.push(...r);
     // main: this thread's time in the run (prepare, reuse checks, finish), for the energy figures.
@@ -9783,7 +10251,6 @@ globalThis.WafflePolygonPour=(()=>{
       // from the copper replaced here.
       if(!options.only){token.whole=doc;WaffleFollow.cancel("refill");live.client?.release();}
       if(up)main+=up.main;rev=revisionOf(H);if(rev!==rev0||H.drag?.()?.before)basis=null;
-      info("Repouring polygon pours…");
       let showing=false;try{showing=!!pool&&!!A?.begin?.({doc,ids:options.only||polygons(doc).map(p=>p.id),estimateMs:expectMs(doc),token});}catch{/* display only */}
       for(;;){
         await H.afterWorkspaceGesture?.(()=>{});
@@ -10238,6 +10705,7 @@ globalThis.WafflePolygonPour=(()=>{
     const n=before-earlierPours(doc).length;
     return "Polygon pours repoured"+(n>0?", including "+n+" last filled by an earlier version of Waffle":"");
   };
+  // info hears what came of it, never that it began: a run that is stopped would leave that in the status line for good.
   function repour(doc,defs,options={},edit,info){
     if(!(doc.items||[]).some(i=>i.kind==="polygon"))return info("This board has no polygon pours.");
     // An edit can restart the solver. A different draft or document cannot inherit the request.
@@ -10255,14 +10723,11 @@ globalThis.WafflePolygonPour=(()=>{
       specOnChange();
       const start=()=>{
         if(!owned())return;
-        if(pooled!=null)return info("Repouring polygon pours…");
+        if(pooled!=null)return;
         const pool=solvePool();
         return repourPooled(doc,H.defs?.()||defs,{...options,project:H.project?.()||options.project},edit,info,pool?.available?pool:null,owned);
       };
-      if(!workerPool()&&typeof Worker==="function"&&globalThis.WaffleLazy?.need){
-        info("Repouring polygon pours…");
-        return WaffleLazy.need("WaffleWorkerPool").then(start,start);
-      }
+      if(!workerPool()&&typeof Worker==="function"&&globalThis.WaffleLazy?.need)return WaffleLazy.need("WaffleWorkerPool").then(start,start);
       return start();
     }
     const before=earlierPours(doc).length;
@@ -10573,7 +11038,7 @@ globalThis.WafflePolygonPour=(()=>{
   }
   function contactRegions(doc,defs,options){
     const regions=doc.pcbDrawing?.pours;
-    if(!regions?.some(r=>r.links?.length>1))return [];
+    if(!WafflePCBPours.hasLinkedPours(regions))return [];
     const context=options?.rules!==undefined?{project:options.project,rules:options.rules}:
       options?.project?{project:options.project}:undefined;
     const report=inspectCopper(doc,defs,context);
@@ -10596,7 +11061,7 @@ globalThis.WafflePolygonPour=(()=>{
     for(const k of want){
       const p=byId.get(k);
       if(!p||p.kind!=="polygon")throw Error("That object is not a polygon pour.");
-      if(p.shelved)throw Error("This pour is shelved. Restore it in the Polygon Manager to pour it.");
+      if(p.shelved)throw Error("This pour is shelved. Restore it in the polygon pour manager to pour it.");
     }
     if(doc?.pcbDrawing?.sourceFill)adopt(doc,defs,options,false);
     const ids=affected(doc,want,defs);
@@ -10614,19 +11079,35 @@ globalThis.WafflePolygonPour=(()=>{
     const reach=ruleReach(doc,pourRules(doc,options),options);
     const list=polygons(doc),poured=WaffleCopper.evaluated(doc);
     const byId=new Map((doc.items||[]).map(i=>[i.id,i])),hit=new Set();
-    const after=p=>{const k=list.indexOf(p);for(const q of list.slice(k))if(q===p||q.layer===p.layer&&poured.has(q.id))hit.add(q.id);};
+    const indexOf=new Map(),areas=new Array(list.length);
+    for(let k=0;k<list.length;k++)indexOf.set(list[k],k);
+    const areaOf=k=>areas[k]||(areas[k]=signatureArea(settings(list[k]),reach));
+    const after=k=>{
+      const p=list[k];
+      for(let j=k;j<list.length;j++){const q=list[j];if(j===k||q.layer===p.layer&&poured.has(q.id))hit.add(q.id);}
+      if(p.net){
+        const o=outlineOf(p),pb=o.length>=3?clipBox(boxOf(o.flatMap(q=>[+q[0],+q[1]])),TOUCH):null;
+        if(pb)for(let j=0;j<k;j++){
+          const q=list[j];
+          if(hit.has(q.id)||q.layer!==p.layer||q.net!==p.net||!poured.has(q.id)||!settings(q).removeDeadCopper)continue;
+          const qo=outlineOf(q),qb=qo.length>=3?boxOf(qo.flatMap(r=>[+r[0],+r[1]])):null;
+          if(qb&&reachesArea(qb,pb))after(j);
+        }
+      }
+    };
     for(const id of ids||[]){
       const i=byId.get(id);if(!i)continue;
       if(i.kind==="polygon"){
         if(i.cutout){for(const p of list)if((i.layer==="Multi"||p.layer===i.layer)&&poured.has(p.id))hit.add(p.id);}
-        else if(list.includes(i))after(i);
+        else{const k=indexOf.get(i);if(k!==undefined)after(k);}
         continue;
       }
       const b=reachBox(i,doc,defs,options),only=(i.kind==="track"||i.kind==="graphic"||i.kind==="label")&&COPPER.test(i.layer||"")?i.layer:null;
-      for(const p of list){
-        if(!poured.has(p.id)||(only&&p.layer!==only))continue;
-        const a=signatureArea(settings(p),reach);
-        if(b[0]<=a[2]&&b[2]>=a[0]&&b[1]<=a[3]&&b[3]>=a[1])after(p);
+      for(let k=0;k<list.length;k++){
+        const p=list[k];
+        if(hit.has(p.id)||!poured.has(p.id)||(only&&p.layer!==only))continue;
+        const a=areaOf(k);
+        if(b[0]<=a[2]&&b[2]>=a[0]&&b[1]<=a[3]&&b[3]>=a[1])after(k);
       }
     }
     return list.filter(p=>hit.has(p.id)).map(p=>p.id);
@@ -10667,7 +11148,12 @@ globalThis.WafflePolygonPour=(()=>{
   // Same-net copper on each region's layer that the region's copper touches,
   // as connectivity keys [id, slot]. Writes region.links.
   function linkStored(doc,defs,regions){
-    const groups=new Map(),groupBox=new Map(),byNet=new Map(),index=new Map(),links=new Map(regions.map(r=>[r,new Map()]));
+    const groups=new Map(),groupBox=new Map(),groupGrid=new Map(),byNet=new Map(),index=new Map(),links=new Map(regions.map(r=>[r,new Map()]));
+    const gridFor=list=>{
+      let g=groupGrid.get(list);
+      if(!g)groupGrid.set(list,g=areaBoxGrid(null,list.length,(k,o)=>{const rb=list[k].bounds;o[0]=rb[0];o[1]=rb[1];o[2]=rb[2];o[3]=rb[3];},1e-6));
+      return g;
+    };
     for(const r of regions){
       if(!r.net||!COPPER.test(r.layer||""))continue;
       const k=r.layer+"\u0000"+r.net;
@@ -10699,14 +11185,16 @@ globalThis.WafflePolygonPour=(()=>{
       if(gb&&(x1<gb[0]||x0>gb[2]||y1<gb[1]||y0>gb[3]))return;
       visitBox[0]=x0;visitBox[1]=y0;visitBox[2]=x1;visitBox[3]=y1;
       const key=linkKey??(link[0]+"\u0000"+link[1]);
-      for(let ri=0;ri<list.length;ri++){
+      const testRegion=ri=>{
         const r=list[ri],rb=r.bounds;
-        if(x1<rb[0]||x0>rb[2]||y1<rb[1]||y0>rb[3])continue;
+        if(x1<rb[0]||x0>rb[2]||y1<rb[1]||y0>rb[3])return;
         const found=links.get(r);
-        if(found.has(key))continue;
+        if(found.has(key))return;
         let x=index.get(r);if(!x)index.set(r,x=WafflePCBPours.edgeBands(rings(r),null,rb));
         if(touchesStoredCopper(x,center,core,m,visitBox))found.set(key,link);
-      }
+      };
+      if(list.length>=16)areaVisit(gridFor(list),visitBox,testRegion);
+      else for(let ri=0;ri<list.length;ri++)testRegion(ri);
     }
     const {padLayer,onLayer}=WaffleLayers;
     const pad=(p,parent,link)=>{
@@ -10723,12 +11211,32 @@ globalThis.WafflePolygonPour=(()=>{
       }
     };
     const path=(item,net,link,parent,joined)=>{
-      const list=net&&(parent?(byNet.get(net)||[]).filter(g=>onLayer(item.layer,g[0].layer)&&joined(g[0].layer)).flat():groups.get(item.layer+"\u0000"+net));if(!list?.length)return;
-      const arc=pathArc(item),r=Math.max(0,+item.width||0)/2,key=link[0]+"\u0000"+link[1];
+      const lists=net?(parent?(byNet.get(net)||[]).filter(g=>onLayer(item.layer,g[0].layer)&&joined(g[0].layer)):groups.has(item.layer+"\u0000"+net)?[groups.get(item.layer+"\u0000"+net)]:null):null;
+      if(!lists?.length)return;
+      const arc=pathArc(item),r=Math.max(0,+item.width||0)/2,key=link[0]+"\u0000"+link[1],padM=r+TOUCH+TRACK_CHORD_ERROR;
       const seg=[null,null];
-      for(const group of arc?list.map(r=>[r]):[list])for(const pts of pathRuns(item,parent,arc,clipBox(group[0].bounds,r+TOUCH+TRACK_CHORD_ERROR))){
+      const runGroup=(group,pts)=>{
         if(item.fill&&(item.closed||!parent&&item.kind==="graphic")&&pts.length>2)visit(group,pts,r,pts[0],link,key);
         else for(let k=1;k<pts.length;k++){seg[0]=pts[k-1];seg[1]=pts[k];visit(group,seg,r,pts[k-1],link,key);}
+      };
+      if(!arc){
+        const runs=pathRuns(item,parent,null,null);
+        for(const group of lists)for(const pts of runs)runGroup(group,pts);
+        return;
+      }
+      const edge=curves.arcEdge(arc),b=edge&&[Infinity,Infinity,-Infinity,-Infinity];
+      if(edge)curves.edgeBounds(placedArc(edge,parent),b);
+      const ab=b&&areaFiniteBox(b)?clipBox(b,padM):null;
+      for(const group of lists){
+        const gb=groupBox.get(group);
+        if(ab&&gb&&(ab[2]<gb[0]||ab[0]>gb[2]||ab[3]<gb[1]||ab[1]>gb[3]))continue;
+        const one=ri=>{
+          const reg=group[ri],rb=reg.bounds;
+          if(ab&&(ab[2]<rb[0]||ab[0]>rb[2]||ab[3]<rb[1]||ab[1]>rb[3]))return;
+          for(const pts of pathRuns(item,parent,arc,clipBox(rb,padM)))runGroup([reg],pts);
+        };
+        if(ab&&group.length>=16)areaVisit(gridFor(group),ab,one);
+        else for(let ri=0;ri<group.length;ri++)one(ri);
       }
     };
     for(const i of doc.items||[]){
@@ -10805,16 +11313,20 @@ globalThis.WafflePolygonPour=(()=>{
       apply(doc,defs,{...options,only:ids});
       return true;
     }
-    // Stored islands of polygons that have no signature yet (the importer gives them links:[]).
+    // Stored islands of polygons that have no signature yet (the importer gives them links:[]),
+    // plus source-filled zones that legitimately produced 0 copper islands.
     const signed=storedSignatures(d);
     const regions=(d.pours||[]).filter(r=>r.polygon!=null&&signed[r.polygon]==null),ids=new Set(regions.map(r=>r.polygon));
     for(const i of doc.items)if(i.sourcePour!=null&&signed[i.sourcePour]==null)ids.add(i.sourcePour);
+    const emptyIds=(d.sourceEmptyPours||[]).filter(id=>signed[id]==null&&!ids.has(id));
+    for(const id of emptyIds)ids.add(id);
     if(regions.length)try{linkStored(doc,defs,regions);}catch(e){
       if(!(e instanceof RangeError)||e.message!=="Curve point budget exceeded.")throw e;
       return false;
     }
     delete d.sourceFill;
     delete d.sourceHatchSignature;
+    delete d.sourceEmptyPours;
     if(options.deferSignatures&&options.adopted){
       // designImport immediately runs quantize(), which re-certifies copper over the canonical
       // quantized board and discards live pourSignatures. Skip redundant pre-quantize hashing;
@@ -10828,11 +11340,14 @@ globalThis.WafflePolygonPour=(()=>{
     for(const id of ids)if(sigs[id]!=null)next[id]=sigs[id];
     WaffleLayers.signed.made([...ids].map(id=>sigs[id]),doc,defs,copperProject(doc,options));
     d.pourSignatures=next;d.pourSignatureVersion=SIGNATURE_VERSION;
+    let boardSigs=null;
     if(copperProject(doc,options)?.rules!=null&&doc.rules==null){
-      const boardSigs=polygonSignatures(doc,defs,{boardOnly:true}),nextBoard={...(d.pourBoardSignatures||{})};
+      boardSigs=polygonSignatures(doc,defs,{boardOnly:true});
+      const nextBoard={...(d.pourBoardSignatures||{})};
       for(const id of ids)if(boardSigs[id]!=null&&boardSigs[id]!==next[id])nextBoard[id]=boardSigs[id];
       if(Object.keys(nextBoard).length)d.pourBoardSignatures=nextBoard;
     }
+    if(emptyIds.length&&!options.detached)writeBases(doc,savedBases(doc,sigs,emptyIds,boardSigs));
     if(publication)publication.signatures=sigs;
     return true;
   }
@@ -10851,18 +11366,26 @@ globalThis.WafflePolygonPour=(()=>{
     commit();
     if(!before||!rulesReadyForEdit(doc,options))return {kept:0,repoured:0};
 
-    const after=inspectCopper(doc,defs,{...options,rules:pourRules(doc,options)});
+    const rules=pourRules(doc,options),mirrorSignatures=new WeakMap(),sharedTable={};
+    let afterSigs=null,afterStale;
+    if(!sourceMode(doc)){
+      afterSigs=polygonSignatures(doc,defs,{...options,rules,mirrorSignatures,sharedTable});
+      afterStale=staleFromSignatures(doc,afterSigs);
+    }else{
+      afterStale=inspectCopper(doc,defs,{...options,rules}).stale;
+    }
     const edited=new Set(before.stale),generated=new Set((drawing?.pours||[])
       .filter(r=>r.polygon!=null&&r.source==null).map(r=>r.polygon));
-    const keep=doc.sourceRulesReplaced||before.source?[]:after.stale.filter(id=>!edited.has(id)&&!generated.has(id));
-    const rest=after.stale.filter(id=>!keep.includes(id));
+    const planes=new Set(pendingPlanes(doc));
+    const keep=doc.sourceRulesReplaced||before.source?[]:afterStale.filter(id=>!edited.has(id)&&!generated.has(id));
+    const rest=afterStale.filter(id=>!keep.includes(id)&&!planes.has(id));
     if(keep.length){
-      const signatures=polygonSignatures(doc,defs,options),next={...storedSignatures(drawing)};
+      const signatures=afterSigs||polygonSignatures(doc,defs,{...options,rules,mirrorSignatures,sharedTable}),next={...storedSignatures(drawing)};
       for(const id of keep)if(signatures[id]!=null)next[id]=signatures[id];
       WaffleLayers.signed.made(keep.map(id=>signatures[id]),doc,defs,project);
       drawing.pourSignatures=next;drawing.pourSignatureVersion=SIGNATURE_VERSION;
       if(project?.rules!=null&&doc.rules==null){
-        const boardSigs=polygonSignatures(doc,defs,{boardOnly:true}),nextBoard={...(drawing.pourBoardSignatures||{})};
+        const boardSigs=polygonSignatures(doc,defs,{boardOnly:true,mirrorSignatures,sharedTable}),nextBoard={...(drawing.pourBoardSignatures||{})};
         for(const id of keep)if(boardSigs[id]!=null&&boardSigs[id]!==next[id])nextBoard[id]=boardSigs[id];
         if(Object.keys(nextBoard).length)drawing.pourBoardSignatures=nextBoard;
       }
@@ -11749,7 +12272,7 @@ globalThis.WafflePolygonPour=(()=>{
       wasVisible=state.visible;
       wakeSettle(); // (a hidden window's refill rests, so a Save stops waiting for it)
     });
-    host.registerAction?.("pour-live",()=>{const m=setLiveMode(liveMode()==="live"?"manual":"live");host.info?.(m==="live"?"Live pours on: pours repour after each edit.":"Live pours off: repour from Tools → Polygon pours or the Pour Manager.");});
+    host.registerAction?.("pour-live",()=>{const m=setLiveMode(liveMode()==="live"?"manual":"live");host.info?.(m==="live"?"Live pours on: pours repour after each edit.":"Live pours off: repour from Tools → Polygon pours or the polygon pour manager.");});
     noteKnown();
     specListen();
     bindDragPause();
@@ -11785,8 +12308,6 @@ globalThis.WafflePolygonPour=(()=>{
       prefs?.on?.("schematic.singleNegation",()=>schedule());
     }catch{/* no preferences */}
     try{
-      globalThis.WaffleNavCommon?.menuItem?.("tools","repour-selected","Polygon pours → Repour selected",{after:"repour",scope:"pcb"});
-      globalThis.WaffleNavCommon?.menuItem?.("tools","pour-live","Polygon pours → Live pours",{after:"repour-selected",scope:"pcb",checkable:true});
       globalThis.WaffleNavCommon?.setChecked?.("pour-live",liveMode()==="live");
     }catch{/* no menu */}
     // The board shown before this engine loaded.
@@ -12185,12 +12706,12 @@ globalThis.WafflePolygonPour=(()=>{
     const even=Math.sqrt(area/TILE_TARGET),dense=shapes?Math.sqrt(area*TILE_SHAPES/shapes):even;
     const mm=Math.max(TILE_MIN,minMm,2*(maxC+job.tol)+.1,Math.sqrt(area/TILE_MOST),Math.min(even,dense)),TS=Math.max(16,Math.ceil(mm*S));
     const P=job.P,net=P.net;
-    return {id:P.id,layer:P.layer,net,S,ox:job.ox,oy:job.oy,tol:job.tol,K:6+job.earlier.length,hasBoard:job.task.hasBoard,
+    return {id:P.id,layer:P.layer,net,S,ox:job.ox,oy:job.oy,tol:job.tol,K:6+job.earlier.filter(e=>!e.sameNet).length,hasBoard:job.task.hasBoard,
       removeDead:job.task.removeDead,minArea:job.task.minArea,minSize:job.task.minSize,earlier:job.earlier,
       gx0,gy0,TS,cols:Math.max(1,Math.ceil((gx1-gx0)/TS)),rows:Math.max(1,Math.ceil((gy1-gy0)/TS)),pack:packJob(job)};
   }
   // What an item contributes to a pour, compared field by field (references first).
-  const PRINT_FIELDS=[...new Set(["kind","x","y","angle","points","w","h","width","diameter","drill","slotLength","slotAngle","holeOnly","roundrectRadiusRatio","shape","layer","fromLayer","toLayer","plated","net","pinNets","closed","fill","size","text","keepout","keepoutRestrictions","cutout","stackMode","padStack","backdrill","tent","ipc4761","def","footprintName","sourcePour","r","style","pourIndex"])];
+  const PRINT_FIELDS=[...new Set(["kind","x","y","angle","mirror","points","poly","w","h","width","diameter","drill","slotLength","slotAngle","holeOnly","roundrectRadiusRatio","shape","layer","fromLayer","toLayer","plated","net","pinNets","closed","fill","size","text","keepout","keepoutRestrictions","cutout","stackMode","padStack","backdrill","tent","ipc4761","def","footprintName","sourcePour","r","style","pourIndex"])];
   const fpPrints=new WeakMap();
   function fpPrint(defs,i){
     if(i.kind!=="part")return null;
@@ -12204,8 +12725,8 @@ globalThis.WafflePolygonPour=(()=>{
   const KIND_FIELDS={
     track:["kind","points","width","layer","net","fill","closed","keepout","keepoutRestrictions","sourcePour"],
     via:["kind","x","y","diameter","drill","layer","fromLayer","toLayer","net","plated","stackMode","padStack","backdrill","tent","ipc4761"],
-    pad:["kind","x","y","w","h","diameter","angle","shape","drill","slotLength","slotAngle","holeOnly","roundrectRadiusRatio","layer","fromLayer","toLayer","net","plated","stackMode","padStack","backdrill"],
-    part:["kind","x","y","angle","def","footprintName","pinNets","layer","ref","value"],
+    pad:["kind","x","y","w","h","diameter","angle","shape","poly","drill","slotLength","slotAngle","holeOnly","roundrectRadiusRatio","layer","fromLayer","toLayer","net","plated","stackMode","padStack","backdrill"],
+    part:["kind","x","y","angle","mirror","def","footprintName","componentKind","pinNets","layer","ref","value"],
     label:["kind","x","y","angle","size","text","layer","font","fontWidth","width","strokeFont","family","bold","italic","justify","align","upright","mirrored","lineSpacing","inverted","frame","margin","barcode","sourceTextBox","keepout"],
     polygon:["kind","points","outline","layer","cutout"]};
   KIND_FIELDS.graphic=KIND_FIELDS.track;
@@ -12504,7 +13025,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(gone.length)bumpTiles(gone);
     return gone.length>0;
   }
-  // What the tile patches change on screen, for the canvas's retained board (WafflePCBPours.view and
+  // What the tile patches change on screen, for the canvas's retained board (WafflePourPaint.view and
   // viewDamage): every display version records the clip rectangles of the patches it shows, hides,
   // fades or replaces (null: unknown). A patch draws only inside its rectangles (paintPatch), and so
   // does the clipping out of the stored copper under it.
@@ -13050,7 +13571,7 @@ globalThis.WafflePolygonPour=(()=>{
     savedBases,adoptSource:adoptSourceCopper,showsFields,letterText,
   });
 
-  return Object.freeze({DEFAULTS,COPPER,PLANE_ID,partFp,boxOf,planesFull,make,validate,planeLayer,planeSource,planeOnLayer,settings,outline:outlineOf,failures,refills,regionsWarning,pour,copperBefore,repourAll,repourParallel,pourDependencies,repour,repourHint,apply,stale,current,state,inspectCopper,copperModules,ownerState,contactRegions,place,affected,checkOrder,stateOf,displayState,verifying,queryPending,queryReady,outputCopper,settle,onFill,
+  return Object.freeze({DEFAULTS,COPPER,PLANE_ID,partFp,boxOf,planesFull,make,validate,planeLayer,planeSource,planeOnLayer,settings,outline:outlineOf,failures,refills,regionsWarning,pour,copperBefore,repourAll,repourParallel,pourDependencies,repour,repourHint,apply,stale,current,state,inspectCopper,copperModules,ownerState,contactRegions,hasLinkedPours:WafflePCBPours.hasLinkedPours,place,affected,checkOrder,stateOf,displayState,verifying,queryPending,queryReady,outputCopper,settle,onFill,
     tiles:Object.freeze({engine:(core)=>PourTiles(core||CORE,offsetRing),spec:tileSpec,pack:packJob,build:(doc,defs,o={})=>{const g=tileBuildSteps(doc,defs,o);let r=g.next();while(!r.done)r=g.next();return r.value;},
       diff:tileDiff,message:tileMessage,displayPours,dragVisible,paint:paintPatch,rebuild:tileRebuild,schedule:tileSchedule,
       get version(){return tiles.version;},get corrections(){return tiles.corrections||0;},get state(){return tiles.state;},get last(){return tiles.last;},get history(){return tiles.history||[];},get patches(){return tiles.patches;},get busy(){return tiles.busy||!!tiles.building||!!tiles.quick||!!tiles.full;},get pending(){return tiles.busy||!!tiles.quick||!!tiles.only;},get waiting(){return tiles.worker?.waiting??0;},

@@ -203,9 +203,29 @@ const onGrid = v => Math.abs(v / G - Math.round(v / G)) < 1e-6;
   assert.ok(r.untrusted_design_text.issues.some(x => x.code === "no-pad"), "7 pins vs a 6-pad footprint");
   const made = project.library.find(d => d.id === r.def_id);
   assert.equal(made.footprint.name, fpDef.footprint.name); assert.equal(made.symbol.pins.find(p => p.number === "4").noConnect, true);
+  // Review 4 #8: rebuilding by def_id adopts PRESERVED_DEF_FIELDS (category, sourceName, datasheet, mpn, manufacturer, keywords, related, etc.).
+  Object.assign(made, {
+    category: "Power Management",
+    sourceName: "LDO_ORIG",
+    datasheet: "https://example.com/ldo.pdf",
+    mpn: "ATR1150-3V3",
+    manufacturer: "Atrium",
+    keywords: "ldo regulator 3.3v",
+    related: [{kind: "alt", id: "r2"}],
+    footprintModels: [{name: "SOT-23-6", file: "sot23.step"}]
+  });
   const again = W.headless({table: W.SAMPLES.opamp.text, def_id: r.def_id, layout: "gates", columns: {description: 3}}, ctx);
   assert.equal(again.added, false); assert.equal(again.gates, 3);
-  assert.equal(project.library.find(d => d.id === r.def_id).name, "LDO 1150");
+  const rebuilt = project.library.find(d => d.id === r.def_id);
+  assert.equal(rebuilt.name, "LDO 1150");
+  assert.equal(rebuilt.category, "Power Management");
+  assert.equal(rebuilt.sourceName, "LDO_ORIG");
+  assert.equal(rebuilt.datasheet, "https://example.com/ldo.pdf");
+  assert.equal(rebuilt.mpn, "ATR1150-3V3");
+  assert.equal(rebuilt.manufacturer, "Atrium");
+  assert.equal(rebuilt.keywords, "ldo regulator 3.3v");
+  assert.deepEqual(rebuilt.related, [{kind: "alt", id: "r2"}]);
+  assert.deepEqual(rebuilt.footprintModels, [{name: "SOT-23-6", file: "sot23.step"}]);
   assert.throws(() => W.headless({table: "1 A\n1 B"}, ctx), /appears 2 times/);
   assert.throws(() => W.headless({table: ""}, ctx), /pin table/);
   assert.throws(() => W.headless({table: "1 A", columns: {name: 9}}, ctx), /Column name/);
@@ -215,5 +235,29 @@ const onGrid = v => Math.abs(v / G - Math.round(v / G)) < 1e-6;
   const odd = W.headless({table: "1\tconstructor\n2\t__proto__\n3\t${alert(1)}"}, ctx);
   assert.equal(odd.pins, 3); assert.equal(({}).polluted, undefined);
   assert.ok(A.validate(JSON.parse(JSON.stringify(project))));
+
+  // S3 #6: explicit description:"" clears description, different footprint_def_id does not overwrite with base.model3d, and extended PRESERVED_DEF_FIELDS are preserved.
+  const fpA = {id: "fp-a-m3", name: "FP A", footprint: WaffleFootprintWizard.generate({family: "sot23", preset: "SOT-23-6"}).footprint, model3d: {file: "old-a.step", offset: [0, 0, 0], rotation: [0, 0, 0]}};
+  const fpB = {id: "fp-b-m3", name: "FP B", footprint: WaffleFootprintWizard.generate({family: "gullwing", preset: "SOIC-8"}).footprint, model3d: {file: "new-b.step", offset: [0, 0, 0], rotation: [0, 0, 0]}};
+  const fpC = {id: "fp-c-nom3", name: "FP C", footprint: WaffleFootprintWizard.generate({family: "gullwing", preset: "SOIC-8"}).footprint};
+  project.library.push(fpA, fpB, fpC);
+  const rBase = W.headless({table: W.SAMPLES.opamp.text, name: "OpAmp Base", description: "Old description", footprint_def_id: "fp-a-m3"}, ctx);
+  const baseDef = project.library.find(d => d.id === rBase.def_id);
+  baseDef.model3d = {file: "old-a.step", offset: [0, 0, 0], rotation: [0, 0, 0]};
+  Object.assign(baseDef, {componentKind: "Standard", excludeFromBOM: true, inBOM: false, catalogueId: "cat-sw", builtin: false, libRef: "OPAMP", footprintName: "SOT-23-6", symbolSource: "src-s", footprintSource: "src-f", library: "LibX", libraryName: "Lib X"});
+  // Clear description with "" and switch to fpB (which has its own model3d).
+  W.headless({table: W.SAMPLES.opamp.text, def_id: baseDef.id, description: "", footprint_def_id: "fp-b-m3"}, ctx);
+  const afterB = project.library.find(d => d.id === baseDef.id);
+  assert.equal(afterB.description, "", "explicit description:'' clears old description");
+  assert.equal(afterB.model3d?.file, "new-b.step", "different footprint_def_id keeps fpDef model3d instead of base.model3d");
+  assert.equal(afterB.componentKind, "Standard");
+  assert.equal(afterB.excludeFromBOM, true);
+  assert.equal(afterB.catalogueId, "cat-sw");
+  assert.equal(afterB.libRef, "OPAMP");
+  assert.equal(afterB.libraryName, "Lib X");
+  // Switch to fpC (no model3d) -> must NOT inherit base's model3d.
+  W.headless({table: W.SAMPLES.opamp.text, def_id: baseDef.id, footprint_def_id: "fp-c-nom3"}, ctx);
+  const afterC = project.library.find(d => d.id === baseDef.id);
+  assert.equal(afterC.model3d, undefined, "different footprint_def_id without model3d must not copy base.model3d");
   console.log("PASS headless: proposal-ready library edit, footprint link, rebuild by def_id, refusals, untrusted text");
 }

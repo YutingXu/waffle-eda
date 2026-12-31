@@ -104,7 +104,7 @@ MODULES = ModuleTable({
     "sch-semantics": _app("kernel/model/sch-semantics", "kernel-host", "geometry"),
     "model": _app("kernel/model/model", "kernel-host", "uuid-v7", "revision-record", "layers", "copper", "packed-board", "sch-semantics"),
     "packed-board": _app("kernel/model/packed-board"),
-    "sch-objects": _app("packages/schematic-authoring/sch-objects", "model"),
+    "sch-objects": _app("packages/schematic-authoring/sch-objects", "model", "spatial"),
     "placement": _app("packages/pcb-placement/placement", "model"),
     "layout-transplant": _app("packages/pcb-placement/layout-transplant", "model", "placement", "blocks", "rooms", "pcb-edit", "stackup", "polygon-pour", "impedance", "impedance-plan", "si", "ipc2152", "drc", "drc-waivers", "connectivity", "query"),
     "paste-plan": _app("packages/editor-tools/paste-plan", "placement", "body-models", "notebook", "calculations"),
@@ -313,18 +313,18 @@ MODULES = ModuleTable({
     "drawing-templates": _app("packages/drawings/drawing-templates", "stackup", "drawing-fab", optional=True),
     "drawing-views": _app("packages/drawings/drawing-views", "geometry", "print", "bom", "stackup", "viastack", "impedance", "board-shape", "step-export", "drawing-fab", "drawing-templates", optional=True),
     "drawing": _app("packages/drawings/drawing", "drawing-views", "drawing-fab", "drawing-templates", "zip", optional=True),
-    "messages": _app("shell/problems-diagnostics/messages"),
+    "messages": _app("shell/problems-diagnostics/messages", "findings"),
     "sexpr": _app("shared/parsers/sexpr"),
     "import-scrub": _app("packages/translator-worker/import-scrub"),
-    "import-formats-base": _app("packages/translator-worker/import-formats", "base64", "zip", "geometry", "sexpr", "import-scrub", "model", "geometry-curves"),
-    "import-kicad": _app("packages/import-export-kicad/import-kicad", "import-formats-base", "kicad-records", "kicad-copper", "sch-curves", "land-contours"),
+    "import-formats-base": _app("packages/translator-worker/import-formats", "base64", "zip", "geometry", "sexpr", "import-scrub", "kicad-records", "model", "geometry-curves"),
+    "import-kicad": _app("packages/import-export-kicad/import-kicad", "import-formats-base", "kicad-records", "kicad-copper", "sch-curves", "land-contours", "rules"),
     # KiCad symbol and footprint libraries paired into components; folder libraries (library-sources.js).
     "library-import-kicad": _app("packages/import-export-kicad/library-import-kicad", "kicad-records", "import-kicad", "library-store"),
     "catalogue": _app("packages/library/catalogue", "model", "component-families"),
     "library-sources": _app("packages/library/library-sources", "library", "catalogue", "library-import-kicad", "altium-io", "import-eagle"),
     "import-eagle": _app("packages/import-export-eagle-easyeda/import-eagle", "import-formats-base", "component-families"),
     "import-easyeda-log": _app("packages/import-export-eagle-easyeda/import-easyeda-log"),
-    "import-easyeda": _app("packages/import-export-eagle-easyeda/import-easyeda", "import-formats-base", "import-easyeda-log"),
+    "import-easyeda": _app("packages/import-export-eagle-easyeda/import-easyeda", "import-formats-base", "import-easyeda-log", "source-file"),
     "export-eagle": _app("packages/import-export-eagle-easyeda/export-eagle", "model", "erc", "board-shape", "flex-transfer", "import-eagle", "source-file", "translator-provenance"),
     "export-easyeda-standard": _app("packages/import-export-eagle-easyeda/export-easyeda-standard"),
     "export-easyeda-pro": _app("packages/import-export-eagle-easyeda/export-easyeda-pro"),
@@ -361,7 +361,7 @@ MODULES = ModuleTable({
     "translator-table": _app("translator-table"),
     "translator-registry": _app("shell/project-io-staging/translator-registry", "translator-table"),
     "translator-precision": _app("packages/translator-worker/translator-precision", "geometry", "format-2-model"),
-    "translator-provenance": _app("packages/translator-worker/translator-provenance"),
+    "translator-provenance": _app("packages/translator-worker/translator-provenance", "signals", "source-file"),
     "import-export": _app("shell/project-io-staging/import-export", "model", "translator-registry"),
     "translator-adapters": _app("packages/translator-worker/translator-adapters"),
     "translator-exports": _app("packages/translator-worker/translator-exports"),
@@ -370,19 +370,19 @@ MODULES = ModuleTable({
     "viastack": _app("packages/pcb-stackup/viastack", "stackup", optional=True),
     "via-fence": _app("packages/pcb-editing/via-fence", "geometry", "rules", "stackup", optional=True),
     "via-stubs": _app("packages/pcb-stackup/via-stubs", "rules", "stackup", "viastack", "pcb-pours", optional=True),
-    "si": _app("packages/si/si", "rules", "stackup", "impedance", "rigid-flex", "pcb-pours", optional=True),
+    "si": _app("packages/si/si", "rules", "stackup", "impedance", "rigid-flex", "pcb-pours", "variants", optional=True),
     "trace": _app("kernel/trace/trace"),
     "jobs": _app("kernel/jobs/jobs", "trace"),
     "copper-solver": _app("shared/geometry-graphics/copper-solver", "electrical-material", optional=True),
     "pdn": _app("packages/pdn/pdn", "model", "jobs", "copper-solver", "land-contours", "stackup", "pcb-pours", optional=True),
     "peec": _app("packages/peec/peec", "model", "copper-solver", "land-contours", "stackup", optional=True),
-    "emc": _app("packages/emc/emc", "model", "geometry", "stackup", "board-shape", "net-intent", "creepage", optional=True),
+    "emc": _app("packages/emc/emc", "model", "geometry", "stackup", "board-shape", "net-intent", "creepage", "variants", optional=True),
     # Thermal: IPC-2152 current capacity (also the Current Capacity DRC rule) and the temperature rise map.
     "ipc2152": _app("packages/thermal/ipc2152", "rules", "jobs", "stackup", "copper-solver", "pdn", optional=True),
     "thermal": _app("packages/thermal/thermal", "model", "jobs", "stackup", "pcb-pours", "copper-solver", "pdn", "variants", "board-shape", optional=True),
     "stress": _app("packages/stress/stress", "model", "sch-objects", "hierarchy", "variants", "electrical-material", optional=True),
     "rule-sets": _app("packages/drc/rule-sets", "rules", "fab-profiles", optional=True),
-    "impedance": _app("packages/impedance/impedance", "stackup-materials", optional=True),
+    "impedance": _app("packages/impedance/impedance", "copper", "stackup-materials", optional=True),
     # Impedance plan (app/packages/impedance/impedance-plan.js): per-layer solutions and ranked fixes for an impedance spec.
     "impedance-plan": _app("packages/impedance/impedance-plan", "stackup", "impedance", "rigid-flex", optional=True),
     "dfa": _app("packages/dfm-dfa/dfa", "model", "design-query-record"),
@@ -443,7 +443,7 @@ MODULES = ModuleTable({
     # fab-presets: Fab Capability Presets (data in app/fab-presets/) and the DFM check
     "fab-presets": _app("packages/fab-outputs/fab-presets", "rules", "query", "stackup", "impedance", optional=True),
     "fab-presets-jlcpcb": _app("packages/fab-outputs/presets/jlcpcb", "fab-presets", optional=True),
-    "dfm": _app("packages/dfm-dfa/dfm", "geometry", "fab-presets-jlcpcb", "board-shape", "polygon-pour", "pcb-text", "designator-place", "mask-openings", optional=True),
+    "dfm": _app("packages/dfm-dfa/dfm", "geometry", "fab-profiles", "board-shape", "polygon-pour", "pcb-text", "designator-place", "mask-openings", optional=True),
     # Design Insights (list_insights): the engine and its board and schematic checks; si/return-path/ipc2152 when present.
     "insights-core": _app("packages/insights/insights", "geometry", "model", "land-contours", "edit-summary", optional=True),
     "insights": _app("packages/insights/insights-sch", "insights-core", "insights-pcb", "sch-objects", "erc", optional=True),
@@ -451,7 +451,7 @@ MODULES = ModuleTable({
     # registered after the schematic checks, as the editor loads them.
     "net-intent-index": _app("packages/insights/net-intent-index", "net-intent", "model", "sch-objects", optional=True),
     "insights-intent": _app("packages/insights/insights-intent", "insights", "net-intent-index", optional=True),
-    "insights-pcb": _app("packages/insights/insights-pcb", "insights-core", "polygon-pour", "board-shape", "viastack", "rules", "stackup", "pcb-pours", "si", "return-path", optional=True),
+    "insights-pcb": _app("packages/insights/insights-pcb", "insights-core", "polygon-pour", "board-shape", "viastack", "rules", "stackup", "pcb-pours", "variants", "si", "return-path", optional=True),
     "timing": _app("packages/pcb-routing/timing-vision", "rules", "stackup", "impedance", optional=True),
     "length": _app("packages/pcb-routing/length-tuning", "geometry", "rules", "stackup", "region-limits", "timing", "xsignals", optional=True),
     # High-speed suite: rule query scopes (InxSignal...), xSignals, topology, parallel segments, return path, field solver.
@@ -483,7 +483,7 @@ MODULES = ModuleTable({
     # Each package's calls of WaffleAPI (api-calls.js). They load without their engine, which they name; a caller lists it.
     "api-calls": _app("kernel/runtime/api-calls", "model", "jobs", "proposal"),
     **{name: _app(path, "api-calls") for name, path in API_CALLS.items()},
-    "api": _app("kernel/runtime/atrium-api", "api-calls", *API_CALLS, "model", "commit-followers", "headless-keeper", "rules", "proposal", "sch-appearance", "board-shape-core", "pcb-edit", "sch-place", optional=True),  # sch-appearance, board-shape-core: setDocument sheet, outline
+    "api": _app("kernel/runtime/atrium-api", "api-calls", *API_CALLS, "model", "commit-followers", "headless-keeper", "rules", "proposal", "hierarchy", "sch-appearance", "board-shape-core", "pcb-edit", "sch-place", optional=True),  # sch-appearance, board-shape-core: setDocument sheet, outline
     "scripting": _app("shell/commands-keymap/scripting", "model", "api", optional=True),
     # Library tools (create_footprint, create_symbol, validate_library_def, update_parts_from_library).
     "component-families": _app("packages/library/component-families", "model"),

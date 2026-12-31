@@ -135,7 +135,7 @@ run("drop", async ({browser, profile, shot}) => {
     const pcbPt = await page.evaluate(() => { const b = WaffleNavHost.canvas().getBoundingClientRect(); return {x:b.left + 40, y:b.top + 40}; });
     await page.evaluate(pt => WaffleDropUI.nativeHover("over", pt.x, pt.y, [{name:"LMV321.pdf", mime:"application/pdf", directory:false}]), pcbPt);
     await page.locator("#editor-panes .split-pane[data-drop=over]").waitFor();
-    await status.getByText("Drop to open in Datasheet Reader").waitFor();
+    await status.getByText("Drop to open in the datasheet reader").waitFor();
     await page.evaluate(() => WaffleDropUI.nativeHover("leave", 0, 0, []));
 
     // Approval first: a STEP model replaces a footprint other parts share.

@@ -307,8 +307,9 @@ globalThis.WafflePourPaint = (() => {
 
   // ---- what a frame shows
   // view(stored) -> a token for the copper a frame shows now: the stored regions and, through
-  // the display slot (polygon-pour.js), the live pour tile patches drawn over them.
-  function view(stored) { return {list: P.listCopy(stored), none: !stored, hook: P.displaySlot()?.version?.() ?? null}; }
+  // the display slot (polygon-pour.js), the live pour tile patches drawn over them. A frame's list holds
+  // those patches too: they carry no stored copper to compare, and the slot says where they changed.
+  function view(stored) { return {list: P.listCopy(stored?.filter(r => !r.patch)), none: !stored, hook: P.displaySlot()?.version?.() ?? null}; }
   function viewDamage(a, b, k) {
     if (!a || !b || a.none !== b.none) return null;
     /** @type {any[] & {layers?: Set<string>}} */

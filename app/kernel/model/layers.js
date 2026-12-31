@@ -205,7 +205,7 @@ globalThis.WaffleLayers = (() => {
   let readRegions = null;
   const regionsFrom = read => { readRegions = read; };
   const splitStack = board => board?.stackup?.substacks?.length > 0 && board.stackup.regions?.length > 0;
-  const regionsOf = board => { if (!splitStack(board)) return null; if (!readRegions) throw Error("The board's regions have layer stacks of their own, and the module that reads them (rigid-flex.js) is not loaded."); return readRegions(board); };
+  const regionsOf = board => { if (!splitStack(board)) return null; if (!readRegions) throw Error("The board's regions have layer stacks of their own, and the module that reads them is not loaded."); return readRegions(board); };
   const regionAt = (item, parent, regions) => regions?.regionAt(parent ? globalThis.Waffle.world([item.x, item.y], parent) : [item.x, item.y]);
   function holeLayers(item, parent, board, regions = regionsOf(board)) {
     const via = item.kind === "via";

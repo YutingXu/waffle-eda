@@ -3,7 +3,8 @@
 // Loaded alongside assembly-dialogs.js in WaffleAssemblyDialogs.
 globalThis.WaffleAssemblyReleaseDialog = (() => {
   const G = globalThis, K = G.WaffleUIKit, Rows = G.WaffleAssemblyRows, PS = G.WaffleProjectSession;
-  const {plural, small, byName, metaOf, numbers, runChecked} = G.WaffleAssemblyForm;
+  const {plural, small, byName, metaOf, numbers, runChecked, named, titled} = G.WaffleAssemblyForm;
+  const when = at => at ? G.WaffleNavCommon.when(at) : "";
   const t = G.WaffleI18n.define({
     "assembly.rel.cancel": "Cancel",
     "assembly.rel.close": "Close",
@@ -24,11 +25,10 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
     "assembly.rel.check_again": "Check again",
     "assembly.rel.compare_btn": "Compare…",
     "assembly.rel.open_name": "Open {name}",
-    "assembly.rel.locate_btn": "Locate…",
     "assembly.rel.show": "Show",
     "assembly.rel.pass_reason": "Pass with a reason…",
     "assembly.rel.reason": "Reason",
-    "assembly.rel.reason_ph": "Reason to pass / waive…",
+    "assembly.rel.reason_ph": "Reason to pass or waive",
     "assembly.rel.reason_for": "Reason for {label}",
     "assembly.rel.also_base": "Also build the base design",
     "assembly.rel.products": "Products",
@@ -62,8 +62,32 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
     "assembly.rel.changed_since": "This product changed while this window was open. Open it again.",
     "assembly.rel.no_releases": "No assembly releases recorded yet.",
     "assembly.rel.matches_children": "{name} matches the current children.",
-    "assembly.rel.differs_children": "{name} differs ({count})."
+    "assembly.rel.differs_children": "{name} differs ({count}).",
+    "assembly.rel.state_released": "Released",
+    "assembly.rel.state_obsolete": "Obsolete",
+    "assembly.rel.state_waits": "Waits",
+    "assembly.rel.state_never": "Not released",
+    "assembly.rel.state_changed": "Changed",
+    "assembly.rel.state_draft": "Draft",
+    "assembly.rel.state_unpinned": "Not pinned",
+    "assembly.rel.state_unread": "Not read",
+    "assembly.rel.state_bought": "Bought",
+    "assembly.rel.state_none": "Not supplied",
+    "assembly.rel.check_failed": "Failed",
+    "assembly.rel.check_warning": "Warning",
+    "assembly.rel.check_passed": "Passed",
+    "assembly.rel.check_skipped": "Skipped"
   });
+
+  // One word for how a project of the product stands (state in assembly-tree.js) and for how a check ended (as in Board revisions).
+  const STATE = {
+    used: t("assembly.rel.state_released"), same: t("assembly.rel.state_released"), obsolete: t("assembly.rel.state_obsolete"), waits: t("assembly.rel.state_waits"),
+    never: t("assembly.rel.state_never"), changed: t("assembly.rel.state_changed"), merged: t("assembly.rel.state_changed"), unreleased: t("assembly.rel.state_draft"),
+    unpinned: t("assembly.rel.state_unpinned"), unread: t("assembly.rel.state_unread"),
+    bought: t("assembly.rel.state_bought"), none: t("assembly.rel.state_none")
+  };
+  const CHECK = {fail: t("assembly.rel.check_failed"), warn: t("assembly.rel.check_warning"), pass: t("assembly.rel.check_passed")};
+  const stateWord = s => STATE[s.state] ?? "";
 
   const STEP_TEXT = {
     never: () => "Has no released revision. Release it in its own window.",
@@ -153,7 +177,7 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
       const inside = below(s.source, depth + 1), tone = ["used", "same", "bought", "none"].includes(s.state) ? "success" : ["waits", "obsolete"].includes(s.state) ? "warning" : "danger";
       return [K.row({
         role: "listitem", depth, title: s.name, icon: inside.length || tab.state.model.sources.get(s.source)?.pcb === null ? "project" : "board",
-        meta: metaOf(taken.has(s.source) && K.badge(t("assembly.rel.takes_rev", {letter: taken.get(s.source)}), "info"), s.letter ? t("assembly.rel.rev_label", {letter: s.letter}) : s.state, K.dot(tone, {label: s.state}))
+        meta: metaOf(taken.has(s.source) && K.badge(t("assembly.rel.takes_rev", {letter: taken.get(s.source)}), "info"), s.letter ? t("assembly.rel.rev_label", {letter: s.letter}) : stateWord(s), K.dot(tone, {label: stateWord(s)}))
       }), ...inside];
     });
     return below("", 0);
@@ -167,9 +191,9 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
       if (blockedSteps.length) {
         const sRows = blockedSteps.map(s => K.row({
           role: "listitem",
-          title: s.name, detail: (STEP_TEXT[s.state] || (() => s.state))(s),
-          lead: K.dot(s.state === "waits" ? "warning" : "danger", {label: s.state}),
-          actions: s.state === "unread" ? tab.state.model.sources.has(s.source) ? [small(t("assembly.rel.locate_btn"), {run: () => locate(s.source)})] : []
+          title: s.name, detail: STEP_TEXT[s.state]?.(s) ?? stateWord(s),
+          lead: K.dot(s.state === "waits" ? "warning" : "danger", {label: stateWord(s)}),
+          actions: s.state === "unread" ? tab.state.model.sources.has(s.source) ? [small(named("assembly-locate"), {run: () => locate(s.source)})] : []
             : s.state !== "waits" ? [small(t("assembly.rel.open_name", {name: s.name}), {run: () => tab.openChild({name: s.name, project: {id: s.project, path: s.path}})})] : [],
           reveal: false
         }));
@@ -177,7 +201,7 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
         list.dataset.wrap = ""; list.classList.add("asm-checks-list");
         leftCol.append(K.section(t("assembly.rel.release_first"), {count: sRows.length}, list));
       } else if (emptyBuild) {
-        leftCol.append(K.section(t("assembly.rel.checks"), {}, K.statusLine(t("assembly.rel.choose_one"))));
+        leftCol.append(K.section(t("assembly.rel.checks"), {}, K.empty({text: t("assembly.rel.choose_one")})));
       } else {
         const rank = g => g.status === "fail" ? 0 : g.status === "warn" ? 1 : 2;
         const sorted = [...gateRows].sort((a, b) => rank(a) - rank(b));
@@ -196,7 +220,7 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
           if (canReason && !reasonOpen) {
             acts.push(small(t("assembly.rel.pass_reason"), {run: () => { openReasons.add(g.id); paintChecks(leftCol, tab, ctx); leftCol.querySelector(`[data-key="reason:${CSS.escape(g.id)}"]`)?.focus?.(); }}));
           }
-          box.append(K.row({role: null, title: g.label, detail, lead: K.dot(tone, {label: g.status}), actions: acts, reveal: false}));
+          box.append(K.row({role: null, title: g.label, detail, lead: K.dot(tone, {label: CHECK[g.status] ?? t("assembly.rel.check_skipped")}), actions: acts, reveal: false}));
           if (reasonOpen) {
             const rf = K.field({value: reasons.get(g.id) || "", placeholder: t("assembly.rel.reason_ph"), label: t("assembly.rel.reason_for", {label: g.label}), onInput: v => { reasons.set(g.id, v); updateFooter(); }});
             rf.dataset.key = "reason:" + g.id;
@@ -377,11 +401,11 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
       const build = currentBuildArg(), products = plural(Array.isArray(build) ? build.reduce((n, b) => n + b.quantity, 0) : build, "product");
       total.lastChild.textContent = boardOrderCount == null ? products : t("assembly.rel.build_total", {products, orders: plural(boardOrderCount, "board order")});
       const rows = wholeProductRows(tab, ladder), was = whole;
-      whole = K.section(t("assembly.rel.whole"), {note: t("assembly.rel.children_ref")}, rows.length ? K.list(rows, {role: "list", label: t("assembly.rel.whole")}) : K.statusLine(t("assembly.rel.no_children")));
+      whole = K.section(t("assembly.rel.whole"), {note: t("assembly.rel.children_ref")}, rows.length ? K.list(rows, {role: "list", label: t("assembly.rel.whole")}) : K.empty({text: t("assembly.rel.no_children")}));
       was.replaceWith(whole);
       updateFooter();
     };
-    dlg = G.WaffleShell.dialog({title: `${t("assembly.rel.release")} · ${product0.name || "Product"}`, size: "large", labelWidth: 96, body: [wrap], status: K.statusLine(t("assembly.rel.checking")), actions: [{label: t("assembly.rel.cancel"), role: "dismiss"}]});
+    dlg = G.WaffleShell.dialog({title: `${titled("assembly-release")} · ${product0.name || "Product"}`, size: "large", labelWidth: 96, body: [wrap], status: K.statusLine(t("assembly.rel.checking")), actions: [{label: t("assembly.rel.cancel"), role: "dismiss"}]});
     drawBuild(); paint(); void loadGate();
     await dlg.done;
     await releasing;
@@ -398,7 +422,7 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
       try {
         const res = await tab.reader.ask("assembly.compare", {before: a, after: b}, {signal: tab.signal});
         if (seq !== cmpSeq || tab.signal.aborted) return;
-        const opts = recs.map(r => [r.id, `${r.name} (${String(r.date || "").slice(0, 10)})`]), vNames = [...new Set((res.variants || []).map(v => v.name))];
+        const opts = recs.map(r => [r.id, `${r.name} (${when(r.date)})`]), vNames = [...new Set((res.variants || []).map(v => v.name))];
         K.keepFocus(bar, () => {
           bar.replaceChildren(...K.toolbar([
             K.toolbarField(t("assembly.rel.from"), K.select(opts, {value: a.id, label: t("assembly.rel.from_release"), onChange: id => { a = recs.find(r => r.id === id) || a; void runCompare(); }})),
@@ -407,15 +431,17 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
           ], {label: t("assembly.rel.compare")}).childNodes);
         });
         const lines = (res.lines || []).filter(l => filterVar === "all" || !l.only || l.only.includes(filterVar));
+        const counts = K.analysisTable([t("assembly.rel.variant"), a.name, b.name], res.variants || [], v => {
+          const tr = K.el("tr"); tr.append(K.el("td", null, v.name), K.el("td", "is-number", String(v.before ?? 0)), K.el("td", "is-number", String(v.after ?? 0))); return tr;
+        }, {tableClass: "ui-table asm-table"});
+        for (const th of [...counts.querySelectorAll("th")].slice(1)) th.classList.add("is-number");
         outBox.replaceChildren(
           K.section(t("assembly.rel.changed"), {count: lines.length}, K.analysisTable([t("assembly.rel.col_item"), t("assembly.rel.col_before"), t("assembly.rel.col_after"), t("assembly.rel.col_where"), t("assembly.rel.col_variants")], lines, l => {
             const tr = K.el("tr");
             tr.append(K.el("td", null, l.title), K.el("td", null, l.before || "–"), K.el("td", null, l.after || "–"), K.el("td", null, l.places?.length > 1 ? plural(l.places.length, "place") : (l.places?.[0] || "")), K.el("td", null, l.only?.length ? "Only in " + l.only.join(", ") : "All"));
             return tr;
           }, {tableClass: "ui-table asm-table", empty: t("assembly.rel.no_diffs")})),
-          K.section(t("assembly.rel.quantities"), {}, K.analysisTable([t("assembly.rel.variant"), a.name, b.name], res.variants || [], v => {
-            const tr = K.el("tr"); tr.append(K.el("td", null, v.name), K.el("td", "is-number", String(v.before ?? 0)), K.el("td", "is-number", String(v.after ?? 0))); return tr;
-          }, {tableClass: "ui-table asm-table"}))
+          K.section(t("assembly.rel.quantities"), {}, counts)
         );
       } catch (e) {
         if (seq !== cmpSeq || tab.signal.aborted || e?.name === "AbortError") return;
@@ -439,7 +465,10 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
       btns.append(small(t("assembly.rel.check_again"), {run: async () => {
         const seq = ++checkSeq;
         try {
-          const res = await tab.reader.ask("assembly.again", {product: tab.given(), record: r}, {signal: tab.signal});
+          const product = tab.given();
+          await tab.reader.load(product, {fresh: true, signal: tab.signal});
+          if (seq !== checkSeq || tab.signal.aborted) return;
+          const res = await tab.reader.ask("assembly.again", {product, record: r}, {signal: tab.signal});
           if (seq !== checkSeq || tab.signal.aborted) return;
           msgBox.replaceChildren(K.notice({tone: res.same ? "success" : "warning", text: res.same ? t("assembly.rel.matches_children", {name: r.name}) : t("assembly.rel.differs_children", {name: r.name, count: plural(res.lines.length, "change")})}));
         } catch (e) {
@@ -450,7 +479,7 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
         }
       }}));
       acts.append(btns);
-      tr.append(K.el("td", null, r.name), K.el("td", null, String(r.date || "").slice(0, 10)), K.el("td", null, (r.build.variants || []).map(v => `${v.name} × ${v.quantity}`).join(", ")), acts);
+      tr.append(K.el("td", null, r.name), K.el("td", null, when(r.date)), K.el("td", null, (r.build.variants || []).map(v => `${v.name} × ${v.quantity}`).join(", ")), acts);
       return tr;
     }, {tableClass: "ui-table asm-table", empty: t("assembly.rel.no_releases")});
     await G.WaffleShell.dialog({title: `${t("assembly.rel.releases")} · ${tab.host.project().name || "Product"}`, size: "large", labelWidth: 96, body: [msgBox, K.section(t("assembly.rel.releases"), {count: recs.length}, tbl)], actions: [{label: t("assembly.rel.close"), role: "dismiss"}]}).done;

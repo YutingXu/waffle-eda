@@ -1,6 +1,8 @@
 "use strict";
 if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 if (!globalThis.WaffleSchSemantics && typeof require === "function") require("../model/sch-semantics.js");
+if (!globalThis.WaffleHierarchy && typeof require === "function") require("../model/hierarchy.js");
+if (!globalThis.WaffleNetTies && typeof require === "function") require("../model/net-ties.js");
 if (!globalThis.WaffleAPICalls && typeof require === "function") require("./api-calls.js");
 if (!globalThis.WaffleBoardShape && typeof require === "function") require("../geometry/board-shape-core.js");
 if (!globalThis.WaffleCommit && typeof require === "function") require("../transactions/commit.js");
@@ -109,6 +111,23 @@ globalThis.WaffleAPI = (() => {
       emit(n, p) { for (const fn of [...(listeners.get(n) || [])]) { try { fn(p); } catch (e) { globalThis.console?.error?.(e); } /* silent: best-effort-cleanup */ } }};
   };
   const BUILTIN = "new open save undo redo copy cut paste duplicate select-all delete rotate fit fit-objects fit-document zoom-in zoom-out grid toggle-units library measure move-object select pan route via label junction split-wire layer-mode unrouted compare connectivity export symbols blocks eco rules mcp annotate bom drc erc fab-outputs stackup view-config add-schematic add-pcb rename-document split-right split-down split-close split-toggle toggle-left toggle-right shortcuts extensions scripting-console".split(" ");
+  const BUILTIN_SET = new Set(BUILTIN), COMMAND_ID = /^[\w.-]+$/;
+  const RESERVED_PREFIX = /^(?:power|menu|macro|command|bus):|^assist\./i;
+  const RESERVED_HOST_ID = /^(?:doc-tab-\d+|theme-[\w-]+|escape-[\w-]+|route-suggest-[\w-]+)$/i;
+  function reservedCommandReason(id, owner, lookup = Host.get("keymapCommand"), {hostOnly = false} = {}) {
+    if (typeof id !== "string" || !id) return "Command id expected.";
+    if (/^butter\./i.test(id)) return "Butter command IDs belong to Waffle (reserved command prefix).";
+    const ns = C.commandNamespace(id);
+    if (ns?.reservedMessage) return ns.reservedMessage;
+    if (/^(waffle|atrium)\./i.test(id)) return "Built-in command IDs belong to Waffle (reserved command prefix).";
+    if (RESERVED_PREFIX.test(id)) return "Reserved command prefix belongs to Waffle.";
+    if (!COMMAND_ID.test(id)) return "Command ids use letters, digits, dots, dashes and underscores.";
+    if (BUILTIN_SET.has(id) || RESERVED_HOST_ID.test(id)) return "Built-in command IDs belong to Waffle.";
+    const existing = typeof lookup === "function" ? lookup(id) : null;
+    if (existing && (existing.builtin || !existing.owner || (!hostOnly && (!owner || existing.owner !== owner))))
+      return "Command " + id + " belongs to " + (existing.owner || "Waffle") + ".";
+    return null;
+  }
   const VIEW_COMMANDS = new Set("fit fit-objects fit-document zoom-in zoom-out grid toggle-units select pan measure layer-mode unrouted split-right split-down split-close split-toggle toggle-left toggle-right".split(" "));
   const SCRIPT_PERMISSIONS = Object.freeze({"read:project": true, "write:edits": true, "outputs:write": true, "ui:dialog": true});
   const PERMISSION_DESCRIPTIONS = Object.freeze({
@@ -122,7 +141,7 @@ globalThis.WaffleAPI = (() => {
     "ui:widgets": "Render notebook widgets and update their own state on interaction",
     "ui:command": "Add commands, menu items, toolbar buttons, shortcuts and status items",
     "ui:decorations": "Draw read-only labels, probes and markers on the canvas (removed when it stops)",
-    "run:external": "Run programs you installed and choose in Preferences › External Tools (you approve each one)"
+    "run:external": "Run programs you installed and choose in Preferences › External tools (you approve each one)"
   });
   const PERMISSIONS = Object.freeze(Object.keys(PERMISSION_DESCRIPTIONS)), NETWORK_PERMISSION = /^network:(([a-z0-9-]+(\.[a-z0-9-]+)+)(:\d{1,5})?|localhost)$/;
   const isNetworkPermission = p => typeof p === "string" && NETWORK_PERMISSION.test(p), isManifestPermission = p => PERMISSIONS.includes(p) || isNetworkPermission(p);
@@ -359,8 +378,13 @@ globalThis.WaffleAPI = (() => {
     };
     const pose = (hit, change, n) => { const {d, item} = hit, list = poses.get(d) || poses.set(d, new Map()).get(d);
       if (d.kind === "schematic") sheetOf(d); list.set(item.id, {item, n, to: {...list.get(item.id)?.to, ...change}}); };
-    const labelOf = n => "Operation " + (n + 1) + " (" + ops[n].op + "): ";
-    const inKeys = (d, row, label) => (d.kind !== "pcb" ? row : WaffleLayers.withLayers(row, name => { const k = WaffleLayers.key(name) ?? (d.items.some(i => i.layer === name) ? name : null); if (!k) throw Error(label + JSON.stringify(name) + " is not a layer."); return k; }));
+    const labelOf = n => "Operation " + (n + 1) + " (" + ops[n].op + "): ", carriedLayers = new Map();
+    const inKeys = (d, row, label) => (d.kind !== "pcb" ? row : WaffleLayers.withLayers(row, name => {
+      let k = WaffleLayers.key(name);
+      if (!k) { let set = carriedLayers.get(d); if (!set) carriedLayers.set(d, set = new Set(d.items.map(i => i.layer))); if (set.has(name)) k = name; }
+      if (!k) throw Error(label + JSON.stringify(name) + " is not a layer.");
+      return k;
+    }));
     const checkItem = (d, item, n) => { const def = item.def != null ? defs.get(item.def) : null;
       try { A.validate({format: "atrium", version: 1, name: "check", library: def ? [def] : [], documents: [{id: d.id, kind: d.kind, name: "check", grid: d.grid, items: [item], outline: [], notes: []}]}); } catch { throw Error("Operation " + (n + 1) + " (" + ops[n].op + "): " + (item.kind || "object") + " " + item.id + " is not valid on a " + d.kind + " document."); } };
     const ctx = {A, project, where, defs, removed, added, steps, sheets, poses, copyOnWrite, WE, isNew, docFor, found, isolate, drop, sheetOf, placeNew, pose, finishing, labelOf, inKeys, checkItem};
@@ -397,32 +421,50 @@ globalThis.WaffleAPI = (() => {
     if (list.length > MAX_ITEMS && !f.count) throw Error(list.length + " objects match. Request at most " + MAX_ITEMS + " per call with limit and offset, or narrow the query.");
     return list;
   }
+  // The netlist of the compiled design (WaffleHierarchy): one component for each placement of a sheet, on the nets that its
+  // place gives it, whether a sheet repeats or two sheets use the same names.
   function buildNetlist(S, o = {}) {
-    const A = S.A, p = S.project(), sheets = o.doc ? [S.docOf(o.doc)] : p.documents.filter(d => d.kind === "schematic");
-    if (!sheets.length || sheets.some(d => d.kind !== "schematic")) throw Error("A netlist needs a schematic sheet.");
-    const comps = [], nets = new Map(), channels = !o.doc && Host.get("multichannel")?.netlist(p, S.defs());
-    for (const d of channels ? [] : sheets) {
-      const c = A.connectivity(d, S.defs());
-      for (const item of d.items) {
-        if (item.kind !== "part") continue;
-        const def = S.defs().get(item.def), pins = (A.geometries(def, "schematic")?.pins || []).filter(pin => !pin.hidden || pin.net);
-        const rows = pins.map(pin => { const net = c.byPin.get(item.id + "/" + pin.number) || pin.net || "NC_" + item.ref + "_" + pin.number; (nets.get(net) || nets.set(net, []).get(net)).push(item.ref + "." + pin.number); return {number: String(pin.number), name: pin.name || "", net, ...(typeof pin.fn === "string" && pin.fn ? {fn: pin.fn} : {}), ...(pin.part ? {unit: pin.part} : {})}; }).sort((a, b) => a.number.localeCompare(b.number, undefined, {numeric: true}));
-        comps.push({id: item.id, ref: item.ref, value: item.value || "", definition: def?.name || "", footprint: A.placedFootprint(S.defs(), item, d)?.name || null, sheet: d.id, pins: rows});
+    const A = S.A, p = S.project(), only = o.doc ? S.docOf(o.doc) : null;
+    if (only ? only.kind !== "schematic" : !p.documents.some(d => d.kind === "schematic")) throw Error("A netlist needs a schematic sheet.");
+    const comps = [], nets = new Map(), ties = globalThis.WaffleNetTies, {instances, byInstance, issues} = globalThis.WaffleHierarchy.compileCached(p, {defs: S.defs(), publish: false});
+    const limit = issues.find(i => i.kind === "channelLimit"), channels = Host.get("multichannel");
+    if (limit) throw Error(limit.text);
+    if (!channels && (instances.some(i => i.suffix) || new Set(instances.map(i => i.doc)).size < instances.length)) throw Error("Load multichannel design before listing the nets of a repeated sheet.");
+    for (const inst of instances) {
+      const d = inst.doc, {byPin} = byInstance.get(inst.id);
+      if (only && d.id !== only.id) continue;
+      for (const part of d.items) {
+        if (part.kind !== "part") continue;
+        const item = channels?.virtual(part, inst, p) || part, ref = item.ref, def = S.defs().get(item.def), pins = (A.geometries(def, "schematic")?.pins || []).filter(pin => !pin.hidden || pin.net);
+        const rows = pins.map(pin => {
+          const net = byPin.get(item.id + "/" + pin.number) || pin.net || "NC_" + ref + "_" + pin.number;
+          (nets.get(net) || nets.set(net, []).get(net)).push(ref + "." + pin.number);
+          return {number: String(pin.number), name: pin.name || "", net, ...(typeof pin.fn === "string" && pin.fn ? {fn: pin.fn} : {}), ...(pin.part ? {unit: pin.part} : {})};
+        }).sort((a, b) => a.number.localeCompare(b.number, undefined, {numeric: true}));
+        comps.push({id: item.id, ref, value: item.value || "", definition: def?.name || "", footprint: A.placedFootprint(S.defs(), item, d)?.name || null, sheet: d.id, ...(inst.suffix ? {channel: inst.suffix.slice(1)} : {}), ...(ties.isTieDef(def, item) ? {tied: ties.groups(def, "schematic")} : {}), pins: rows});
       }
     }
     comps.sort((a, b) => a.ref.localeCompare(b.ref, undefined, {numeric: true}));
-    const json = channels || {project: p.name, components: comps, nets: [...nets].map(([name, pins]) => ({name, pins})).sort((a, b) => a.name.localeCompare(b.name))};
+    const json = {project: p.name, components: comps, nets: [...nets].map(([name, pins]) => ({name, pins})).sort((a, b) => a.name.localeCompare(b.name))};
     if ((o.format || "json") === "json") return json;
     if (o.format !== "spice") throw Error("Netlist formats are json and spice.");
     const node = n => (/^(0|gnd|agnd|dgnd|pgnd|ground|vss)$/i.test(n) ? "0" : n.replace(/[^A-Za-z0-9_]/g, "_"));
     const val = v => String(v).replace(/\s+/g, "").replace(/[Ωω]|ohms?$/gi, "").replace(/^(\d+)([kKmMuUnNpPgGrR])(\d+)$/, (_, a, u, b) => a + "." + b + (/[rR]/.test(u) ? "" : u)).replace(/µ|μ/g, "u").replace(/([\d.]|[pnumkKMG])[FH]$/, "$1") || "0";
-    const byName = (pins, ord) => (ord.map(n => pins.find(q => q.name.toUpperCase() === n)).every(Boolean) ? ord.map(n => pins.find(q => q.name.toUpperCase() === n)) : pins);
+    // The pins in the order SPICE gives a device its nodes, by what they do or their name; null when that does not tell them
+    // all, or there are others.
+    const byRole = (pins, ord) => { const row = ord.map(n => pins.find(q => q.fn?.toUpperCase() === n) || pins.find(q => q.name.toUpperCase() === n)); return row.every(Boolean) && new Set(row).size === pins.length ? row : null; };
     const lines = ["* " + p.name + " (Waffle netlist)"];
-    for (const c of comps) {
+    for (const c of json.components) {
       const k = (c.ref.match(/^[A-Za-z]+/)?.[0] || "X").toUpperCase(), nodes = l => l.map(q => node(q.net)).join(" ");
-      if (/^(R|C|L)$/.test(k) && c.pins.length === 2) lines.push(c.ref + " " + nodes(c.pins) + " " + val(c.value));
-      else if (k === "D" && c.pins.length === 2) lines.push(c.ref + " " + nodes(byName(c.pins, ["A", "K"])) + " " + (c.value || "D"));
-      else if (k === "Q" && c.pins.length === 3) lines.push(c.ref + " " + nodes(byName(c.pins, ["C", "B", "E"])) + " " + (c.value || "Q"));
+      if (c.tied) {
+        const joined = c.tied.map(list => [...new Set(c.pins.filter(q => list.includes(q.number)).map(q => node(q.net)))]).flatMap(nets => nets.slice(1).map(n => nets[0] + " " + n));
+        joined.forEach((l, i) => lines.push("R" + c.ref + (joined.length > 1 ? "_" + (i + 1) : "") + " " + l + " 1u"));
+      }
+      else if (/^(R|C|L)$/.test(k) && c.pins.length === 2) lines.push(c.ref + " " + nodes(c.pins) + " " + val(c.value));
+      else if (k === "D" && byRole(c.pins, ["A", "K"])) lines.push(c.ref + " " + nodes(byRole(c.pins, ["A", "K"])) + " " + (c.value || "D"));
+      else if (k === "Q" && byRole(c.pins, ["C", "B", "E"])) lines.push(c.ref + " " + nodes(byRole(c.pins, ["C", "B", "E"])) + " " + (c.value || "Q"));
+      else if (k === "Q" && byRole(c.pins, ["D", "G", "S"])) lines.push("M" + c.ref + " " + nodes(byRole(c.pins, ["D", "G", "S", "S"])) + " " + (c.value || "M"));
+      else if (k === "D" && c.pins.length === 2 || k === "Q" && c.pins.length === 3) lines.push("* " + c.ref + " " + (c.value || c.definition).replace(/\s+/g, " ") + " left out: its pins do not say which is which. " + c.pins.map(q => q.number + ":" + node(q.net)).join(" "));
       else lines.push((k === "X" ? "" : "X") + c.ref + " " + nodes(c.pins) + " " + (c.value || c.definition || "SUBCKT").replace(/\s+/g, "_") + "  ; pins " + c.pins.map(q => q.number + (q.name ? ":" + q.name : "")).join(" "));
     }
     return {...json, text: lines.join("\n") + "\n.end\n"};
@@ -543,9 +585,23 @@ globalThis.WaffleAPI = (() => {
       else if (e.target === "project") { req(e.id == null, at + ": a project edit has no id."); fields = PROPOSE_FIELDS.project; owner = {target: "project"}; }
       else req(false, at + ": target must be item, definition or project.");
       req(fields.includes(e.path[0]), at + ": " + e.path[0] + " cannot be proposed here (allowed: " + fields.join(", ") + ").");
-      const key = owner.target + "/" + (owner.id || ""), prev = seen.get(key) || seen.set(key, []).get(key);
-      for (const path of prev) req(!path.slice(0, e.path.length).every((k, i) => k === e.path[i]), at + " overlaps an earlier edit of " + path.join(".") + ".");
-      prev.push(e.path); return {...owner, path: e.path, value: e.value ?? null};
+      const key = owner.target + "/" + (owner.id || "");
+      let prev = seen.get(key);
+      if (!prev) seen.set(key, prev = {exact: new Map(), ancestors: new Map()});
+      let cur = "", hit = null;
+      for (let i = 0; i < e.path.length; i++) {
+        cur = i ? cur + "\0" + e.path[i] : e.path[i];
+        if (prev.exact.has(cur)) { hit = prev.exact.get(cur); break; }
+      }
+      if (!hit && prev.ancestors.has(cur)) hit = prev.ancestors.get(cur);
+      req(!hit, at + " overlaps an earlier edit of " + hit + ".");
+      const pathText = e.path.join(".");
+      prev.exact.set(cur, pathText);
+      for (let i = 0, anc = ""; i < e.path.length - 1; i++) {
+        anc = i ? anc + "\0" + e.path[i] : e.path[i];
+        if (!prev.ancestors.has(anc)) prev.ancestors.set(anc, pathText);
+      }
+      return {...owner, path: e.path, value: e.value ?? null};
     });
     const after = fork(live, touched, library), items = new Map(), lib = library ? new Map(after.library.map(d => [d.id, d])) : null;
     for (const k of PROPOSE_FIELDS.project) if (checked.some(c => c.target === "project" && c.path[0] === k) && live[k] !== undefined) after[k] = clone(live[k]);
@@ -651,7 +707,11 @@ globalThis.WaffleAPI = (() => {
       if (!S.host.runAction) throw Error("Editor commands are unavailable in headless mode.");
       S.host.runAction(name, ...args); return true;
     }
-    const c = S.registry.commands.get(id); if (c?.handler) return c.handler(...args);
+    const c = S.registry.commands.get(id);
+    if (c?.handler) {
+      if (!S.options.trusted && c.owner !== S.ext.id) throw Error("Extensions can only run their own commands (" + id + " belongs to " + (c.owner || "no extension") + ").");
+      return c.handler(...args);
+    }
     if (S.options.dispatch) return S.options.dispatch(id, args);
     throw Error("Unknown command " + id + ".");
   }
@@ -701,7 +761,7 @@ globalThis.WaffleAPI = (() => {
       "proposals.discard": [N, id => S.forget(id)], "proposals.propose": [E, (edits, o = {}) => propose(S, edits, o)], "proposals.fields": [N, () => clone(PROPOSE_FIELDS)],
       "proposals.submit": [E, (proposal, label = "Proposal") => { if (!allowed(E)) throw Error(ext.id + " needs the propose:edits or write:edits permission to submit proposals."); if (!plain(proposal) || !jsonSafe(proposal)) throw Error("A proposal must be plain JSON data."); if (proposal.version !== 2) throw Error("Submit version 2 proposals."); return settle(S, JSON.parse(JSON.stringify(proposal)), String(label), {untrusted: true}); }],
       "motion.inspect": [MR, (action, args = {}) => (async () => { if (!options.inspectMotion) throw Error("Motion diagnostics need an interactive editor."); const r = await options.inspectMotion(action, args); if (!can(MR) || options.alive?.() === false) throw Error("The motion grant is no longer active."); return r; })()],
-      "commands.register": [UC, (id, meta = {}) => { const ns = C.commandNamespace(id); if (ns?.reservedMessage) throw Error(ns.reservedMessage); if (id.startsWith("butter.")) throw Error("Butter command IDs belong to Waffle."); const prior = registry.commands.get(id); if (prior && prior.owner !== ext.id) throw Error("Command " + id + " belongs to " + prior.owner + "."); registry.commands.set(id, {...prior, id, owner: ext.id, title: String(meta.title || prior?.title || id), when: meta.when ?? prior?.when ?? "", handler: options.localCommands?.get(id) || null}); registry.emit("commandsChanged", id); return true; }],
+      "commands.register": [UC, (id, meta = {}) => { const problem = reservedCommandReason(id, ext.id, options.keymapCommand ?? Host.get("keymapCommand")); if (problem) throw Error(problem); const prior = registry.commands.get(id); if (prior && prior.owner !== ext.id) throw Error("Command " + id + " belongs to " + prior.owner + "."); registry.commands.set(id, {...prior, id, owner: ext.id, title: String(meta?.title || prior?.title || id), when: meta?.when ?? prior?.when ?? "", handler: options.localCommands?.get(id) || null}); registry.emit("commandsChanged", id); return true; }],
       "commands.unregister": [N, id => { if (registry.commands.get(id)?.owner === ext.id) registry.commands.delete(id); return true; }], "commands.execute": [UC, (id, args = []) => execCommand(S, id, args)],
       "events.subscribe": [N, name => { if (!["panelShown", "panelHidden", "settingsChanged"].includes(String(name)) && !can(R)) throw Error(ext.id + " needs the read:project permission for design events."); options.subscribe?.(String(name)); return true; }],
       "commands.list": [N, () => [...BUILTIN.map(b => ({id: "waffle." + b, title: b, owner: "waffle"})), ...C.commandNamespaces().flatMap(ns => ns.list?.({ext, can, allowed}) || []), ...[...registry.commands.values()].map(c => ({id: c.id, title: c.title, owner: c.owner}))]],
@@ -828,5 +888,5 @@ globalThis.WaffleAPI = (() => {
     for (const [m, spec] of C.methods()) table.set(m, spec.permission || "none");
     return [...table.entries()].map(([method, permission]) => ({method, permission}));
   }
-  return Object.freeze({VERSION, BUILTIN, PERMISSIONS, isManifestPermission, isNetworkPermission, describePermission, SCRIPT_PERMISSIONS, VIEW_COMMANDS, MAX_ITEMS, PROPOSE_FIELDS, PROPOSE_LIMITS, DECORATION_LIMITS, EXTERNAL_LIMITS, cleanExternalRun, cleanBinaryPayload, facade, create, createRegistry, headless, applyOps, describe, toPlain});
+  return Object.freeze({VERSION, BUILTIN, PERMISSIONS, isManifestPermission, isNetworkPermission, describePermission, reservedCommandReason, SCRIPT_PERMISSIONS, VIEW_COMMANDS, MAX_ITEMS, PROPOSE_FIELDS, PROPOSE_LIMITS, DECORATION_LIMITS, EXTERNAL_LIMITS, cleanExternalRun, cleanBinaryPayload, facade, create, createRegistry, headless, applyOps, describe, toPlain});
 })();

@@ -26,7 +26,7 @@ globalThis.WaffleAltiumIO = (() => {
     if(!(bytes[0]===0xef&&bytes[1]===0xbb&&bytes[2]===0xbf)){
       try{return {stepText:new TextDecoder("utf-8",{fatal:true}).decode(bytes)};}catch{/* silent: probe (not UTF-8 text: kept as bytes below) */}
     }
-    if(!globalThis.WaffleZip?.stepZlib)throw Error("A STEP model that is not UTF-8 text requires WaffleZip.");
+    if(!globalThis.WaffleZip?.stepZlib)throw Error("A STEP model that is not UTF-8 text needs the ZIP reader.");
     return {zlib:globalThis.WaffleZip.stepZlib(bytes)};
   }
   function read(name,bytes,options = {}) {
@@ -39,7 +39,7 @@ globalThis.WaffleAltiumIO = (() => {
       const encoding=bytes[0]===0xff&&bytes[1]===0xfe?"utf-16le":bytes[0]===0xfe&&bytes[1]===0xff?"utf-16be":"utf-8";
       let data;
       try{data=new TextDecoder(encoding,{fatal:true}).decode(bytes);}catch{data=new TextDecoder("windows-1252").decode(bytes);}
-      const paths=[],modelPaths=[],seen=new Set();let documentSection=true,section="Project";
+      const paths=[],modelPaths=[],integratedLibraries=[],seen=new Set();let documentSection=true,section="Project";
       const evidence=options.fidelity,reportedSections=new Set();
       for(const line of data.split(/\r\n|\r|\n/)){
         const s=line.trim();
@@ -66,6 +66,7 @@ globalThis.WaffleAltiumIO = (() => {
           if(/\.(SchDoc|PcbDoc|SchLib|PcbLib)$/i.test(path))paths.push(path);
           else if(/^notebook-[0-9a-f]{64}\.png$/.test(path))modelPaths.push(path);
           else if(/\.(stp|step)$/i.test(path)&&!/^\/|:|(?:^|\/)\.\.(?:\/|$)/.test(key))modelPaths.push(path);
+          else if(/\.intlib$/i.test(path))integratedLibraries.push(path);
           else evidence?.add("Project member","dropped",{file:name,object:section+"/"+path},"Unsupported project member type or external model path.");
           seen.add(key);
         }
@@ -153,7 +154,7 @@ globalThis.WaffleAltiumIO = (() => {
       }
       const {drill:drillPlots,profile:profilePlots}=globalThis.WafflePCB?.gerberPlots?.(data)||{};
       return {manifest:{name:name.replace(/\.[^.]+$/,""),paths,...(drillPlots?.length?{drillPlots}:{}),
-        ...(profilePlots?.some(r=>r.options)?{profilePlots}:{}),...(modelPaths.length?{modelPaths}:{}),...(Object.keys(parameters).length?{parameters}:{}),
+        ...(profilePlots?.some(r=>r.options)?{profilePlots}:{}),...(modelPaths.length?{modelPaths}:{}),...(integratedLibraries.length?{integratedLibraries}:{}),...(Object.keys(parameters).length?{parameters}:{}),
         ...(variants.length?{variants}:{})},documents:[],library:[],notes:[]};
     }
     function unpackIntLibStream(raw) {
@@ -161,12 +162,12 @@ globalThis.WaffleAltiumIO = (() => {
       const inflator = globalThis.WaffleZip?.inflateZlib;
       const isZlibAt = i => raw.length >= i + 6 && (raw[i] & 15) === 8 && (raw[i] >> 4) <= 7 && !((raw[i] * 256 + raw[i + 1]) % 31) && !(raw[i + 1] & 32);
       if (raw[0] === 2 && isZlibAt(1)) {
-        if (!inflator) throw Error("Compressed IntLib streams require WaffleZip.");
+        if (!inflator) throw Error("Compressed IntLib streams need the ZIP reader.");
         return inflator(raw.subarray(1), 256 * 1048576, false, "IntLib stream");
       }
       if (raw[0] === 0 && raw.length >= 9) return raw.subarray(1);
       if (isZlibAt(0)) {
-        if (!inflator) throw Error("Compressed IntLib streams require WaffleZip.");
+        if (!inflator) throw Error("Compressed IntLib streams need the ZIP reader.");
         return inflator(raw, 256 * 1048576, false, "IntLib stream");
       }
       return raw;

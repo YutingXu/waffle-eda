@@ -172,12 +172,9 @@ globalThis.WafflePrefsControls = (() => {
       "prefs.restore.complete": "Restored the defaults for {page}."
     });
     const page = WaffleI18n.text(title, ["prefs"]);
-    const content = doc.createElement("p");
-    content.textContent = t(id === "keyboard" ? "prefs.restore.keyboard" : "prefs.restore.explanation", {page});
-    const accept = t("prefs.restore.action");
-    const warning = WaffleShell.dialog({scope:"app", title:t("prefs.restore.prompt", {page}), body:[content],
-      actions:[{label:WaffleI18n.text("Cancel", ["common"]), default:false}, {label:accept, variant:"danger", default:false}]});
-    return (await warning.done) === accept ? t("prefs.restore.complete", {page}) : null;
+    return await WaffleShell.confirm(t(id === "keyboard" ? "prefs.restore.keyboard" : "prefs.restore.explanation", {page}),
+      {scope:"app", title:t("prefs.restore.prompt", {page}), cancelLabel:WaffleI18n.text("Cancel", ["common"]), confirmLabel:t("prefs.restore.action"), danger:true})
+      ? t("prefs.restore.complete", {page}) : null;
   }
   return Object.freeze({enhance, follow, makeMovable, confirmDefaults, exportSettingsFile, importSettingsFile});
 })();

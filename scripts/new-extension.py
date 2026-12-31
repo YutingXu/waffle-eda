@@ -63,7 +63,7 @@ def scaffold(ext_id, out):
     print(f"Created {shown}/ ({', '.join(FILES)})")
     print("Next:")
     print(f"  test:     /System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc {ROOT}/tests/jsc-shim.js -- {out}/test.cjs")
-    print("  develop:  Preferences > Extension Development > Developer mode, then Tools > Extensions... > Load unpacked...")
+    print("  develop:  Preferences > Extension development > Developer mode, then Tools > Extensions... > Load unpacked...")
     print("  API:      docs/extension-api.md")
 
 

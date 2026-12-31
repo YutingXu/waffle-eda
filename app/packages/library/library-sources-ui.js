@@ -91,7 +91,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
     host.hidden = !host.children.length;
   }
   function kiCadCredit() {
-    const el = ui().el, line = el("span", null, "lib-credit");
+    const el = ui().el, line = el("p", null, "lib-credit");
     const link = el("a", "CC-BY-SA 4.0 with the KiCad libraries exception");
     link.href = KICAD.licenceUrl; link.target = "_blank"; link.rel = "noopener noreferrer";
     link.onclick = e => {

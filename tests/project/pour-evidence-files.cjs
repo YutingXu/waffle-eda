@@ -3,7 +3,7 @@
 if (!globalThis.process?.versions?.node) return; const assert = require("node:assert/strict"), path = require("node:path"), root = path.join(__dirname, "../..");
 const H = require("../support/project-test.cjs"), {loadApp, withGlobals, shelf, captureRestore, openFolder} = H; require("../e2e/modules.cjs").load(root);
 loadApp("format-2-closure", "import-sidecars", "project-archive", "browser-project", "folder-project-engine", "folder-project",
-  "proposal", "merge3", "pour-manager", "command-broker", "i18n", "leave-project", "project-session", "folder-drafts",
+  "proposal", "merge3", "pour-manager", "command-broker", "follow", "i18n", "leave-project", "project-session", "folder-drafts",
   "folder-project-ui", "revision-store", "revisions", "legacy-command-contract", "commands-headless", "wire-edit", "board-edit",
   "pcb-edit", "sch-author", "project-history-summary", "format-2-git", "window-workspace");
 require("../../mcp/folder-save.js"); const E = require("../support/earlier-copper.cjs"), F = WaffleFormat2, M = WaffleFormat2Model, P = WafflePolygonPour;
@@ -167,7 +167,9 @@ const cases = {
       edit(p => { boardOf(p).grid = .5; }); assert.deepEqual(states(), {top: "current", bottom: "current"}); assert.doesNotMatch(planned(), /pourUnverified|"inputs"/);
       load(); edit(p => Object.assign(p.library.find(d => d.id === "land").footprint.pads[0], {x: 5, y: 5})); assert.deepEqual(states(), {top: "stale", bottom: "stale"});
       assert.match(call("proposal", {tool: "test"}).body, /"after": "6:/); assert.equal(planned().match(/"inputs":"6:/g).length, 2);
-      load(); const p = open(given.files, given.manifestPath), q = structuredClone(p); boardOf(q).items.find(i => i.id === "part").value = "Changed";
+      // An edit that nothing follows (the project's name; the objects of a board with pours settle, as at any edit) reads the
+      // files it wrote again and keeps the rest of the loaded project.
+      load(); const p = open(given.files, given.manifestPath), q = structuredClone(p); q.name = "Changed";
       WaffleButter.register("evidence", {value: () => ({result: {}, ops: WaffleProposal.diff(p, q)})});
       const res = call("butter_command", {feature: "evidence", spec: {id: "value", kind: "edit", properties: {}}, args: {},
         mode: "write", allowWrite: true, sourceRevision: "a", enabled: ["evidence"], nested: {}}).result;

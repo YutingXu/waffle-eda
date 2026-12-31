@@ -295,13 +295,14 @@ globalThis.WaffleRuleSets = (() => {
     const libSplit = el("div", null, "ui-split-manager");
     const libSide = el("div", null, "ui-manager-side");
     const libMore = K.iconButton("more", "Library preset actions", {size: "sm"});
-    libMore.dataset.menuIndicator = "custom";
     const items = K.list([], {label: "Rule sets"});
-    const saveBtn = K.button("Save board rules…", {size: "sm", title: "Store the board's current rules as a named set in this project", run: safe(() => {
-      const name = globalThis.prompt?.("Rule set name", (board().name || "Board") + " rules");
-      if (!name) return;
-      Waffle.editOrThrow(ctx, () => save(project(), fromBoard(project(), board(), name.trim())), undefined, SETS);
-      selected = name.trim(); paint(); say("Saved rule set " + selected + ".");
+    const saveBtn = K.button("Save board rules…", {size: "sm", title: "Store the board's current rules as a named set in this project", run: safe(async () => {
+      // The new set is named in its place in the list.
+      const row = K.row({title: ""}); items.append(row);
+      const name = await K.nameRow(row, {value: (board().name || "Board") + " rules", label: "Rule set name"}); row.remove();
+      if (ctx.isCurrent?.() === false || !name) { saveBtn.focus(); return; }
+      Waffle.editOrThrow(ctx, () => save(project(), fromBoard(project(), board(), name)), undefined, SETS);
+      selected = name; paint(true); say("Saved rule set " + selected + ".");
     })});
     const libFoot = el("div", null, "ui-manager-side-foot"); libFoot.append(saveBtn);
     libSide.append(K.section("Presets", {quiet: true, actions: [libMore]}, items), libFoot);
@@ -366,9 +367,8 @@ globalThis.WaffleRuleSets = (() => {
       rows[next].click();
     });
 
-    function paint() {
+    function paint(refocus = items.contains(document.activeElement)) {
       boardPane?.refresh?.();
-      const refocus = items.contains(document.activeElement);
       const sets = list(project()), act = active(project(), board());
       setCount("library", sets.length);
       d?.update({meta: activeText()});

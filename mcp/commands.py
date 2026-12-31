@@ -478,6 +478,7 @@ VIEW = "view state only (zoom, panels, theme, overlays); no design change. Drawi
 LIVE_ROUTE = "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands."
 PLACE_TOOL = "pointer placement tool; covered by run_command add_items (and place_part, add_wire, add_net_label, add_power_port)."
 PREF = "per-user editor preference stored in the browser; no design change."
+WINDOWS = "opens, moves or closes windows of the desktop app; no design change."
 CURSOR = "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates."
 NAV = "navigation between documents; headless tools take document_id."
 COVERAGE = {
@@ -515,7 +516,7 @@ COVERAGE = {
     "fab": (T, "generate_fabrication"), "fab-outputs": (T, "generate_fabrication"), "output-jobs": (T, "run_output_job"), "step": (T, "export_step"),
     "print": (T, "export_pdf"), "export-pdf": (T, "export_pdf"), "export": (T, "export_kicad"), "export-altium": (T, "export_altium"), "export-schlib": (T, "export_design"), "export-pcblib": (T, "export_design"), "export-kicad-sym": (T, "export_design"), "export-kicad-mod": (T, "export_design"),
     "preferences": I(PREF), "preferences-page": I(PREF), "customise-active-bar": I(PREF),
-    "query-panel": (C, "query"), "design-query-panel": I(VIEW + " Run Design Query searches, counts, saved groups and rule applicability via run_command butter.query.*."), "query-clear": I(VIEW + " A filter mask is editor view state; query returns the matches."),
+    "query-panel": (C, "query"), "design-query-panel": I(VIEW + " Run design query searches, counts, saved groups and rule applicability via run_command butter.query.*."), "query-clear": I(VIEW + " A filter mask is editor view state; query returns the matches."),
     "sheet-overview": I("Read-only diagram of schematic hierarchy and connections. Headless net connections are available through read_netlist."),
     "navigator-panel": I(VIEW + " Navigator: list_nets, list_components and query."), "layer-sets": I(VIEW + " Layer visibility is view state; render takes layers."),
     "constraints": (T, "constraints"), "xsignal-wizard": (T, "xsignals"), "signals-panel": (T, "signals"), "export-settings": I(PREF), "import-settings": I(PREF), "import-vscode-theme": I(VIEW), "import-vscode-keybindings": I(PREF),
@@ -606,7 +607,6 @@ COVERAGE = {
     "drc-next": I(VIEW + " Violations and their locations come from run_drc."), "drc-prev": I(VIEW + " Violations and their locations come from run_drc."),
     "insights-panel": (T, "list_insights"), "insights-next": I(VIEW + " Insights and their locations come from list_insights."),
     "insights-prev": I(VIEW + " Insights and their locations come from list_insights."), "insights-markers": I(VIEW + " list_insights returns the same insights."),
-    "close": I("closes the Insights card open over the canvas (app/packages/insights/insights-ui.js). " + VIEW),
     "lasso-select": (C, "select"),
     "pin-swap": I("interactive two-click pad picking with a live airwire preview; headless pad nets sync with update_pcb, whose schematic direction back-annotates pin and gate swaps."),
     "gate-swap": I("interactive two-click gate picking with a live airwire preview; headless pad nets sync with update_pcb, whose schematic direction back-annotates gate swaps."),
@@ -662,11 +662,11 @@ COVERAGE = {
     "layout-manage": I(VIEW), "layout-default": I(VIEW), "layout-schematic": I(VIEW), "layout-pcb": I(VIEW), "layout-review": I(VIEW),
     "layout-agent": I(VIEW), "agent-toggle": I(VIEW), "agent-mode-toggle": I(VIEW),
     "layout-auto": I(VIEW),
-    "simulate": I("opens the SPICE Simulation extension panel; headless simulation is the extension's own spice.simulate command."),
-    "simulate-op": I("runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
-    "simulate-dc": I("runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
-    "simulate-ac": I("runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
-    "simulate-tran": I("runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
+    "simulate": I("opens the SPICE simulation extension panel; headless simulation is the extension's own spice.simulate command."),
+    "simulate-op": I("runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
+    "simulate-dc": I("runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
+    "simulate-ac": I("runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
+    "simulate-tran": I("runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
 }
 # Live collaboration and document locks are scoped to the open editor session.
 COVERAGE.update({
@@ -722,7 +722,7 @@ COVERAGE.update({"escape-done": I(CURSOR), "escape-cancel": I(CURSOR), "command-
                  **{"doc-tab-%d" % n: I(NAV) for n in range(1, 10)}})
 COVERAGE.update({"quick-open": I(NAV + " Quick open searches documents, recent files and components; headless tools take document_id and list parts (list_components, find_parts)."),
                  "doc-next": I(NAV), "doc-prev": I(NAV), "close-document": I(NAV + " Closing hides the tab; the document stays in the project."),
-                 "reopen-document": I(NAV), "focus-projects": I(VIEW), "cheatsheet": I(VIEW + " The key map is per-user; docs/shortcuts.md lists it."),
+                 "reopen-document": I(NAV), "focus-projects": I(VIEW),
                  "rename-object": I("focuses the Designator, label Text or Net field in Properties; headless designators come from annotate and nets from add_net_label.")})
 # Keys of the focused Saved views and Slides lists (lazy.js LIST_COMMANDS; app/packages/slides-views/views-panel.js). The panel runs the optional
 # Butter commands, which are not in COMMANDS: run_command offers them only when the server starts with --enable-butter savedViews / slides.
@@ -730,6 +730,8 @@ BUTTER_LIST = "acts on the row focused in the Views panel; headless, with --enab
 COVERAGE.update({
     "views-panel": I(VIEW + " Window › Panels › Views (or Slides) opens the Saved views and Slides panel; headless, run_command "
                    "butter.slides.list and (with --enable-butter savedViews) butter.savedViews.list return their contents."),
+    "butter.datasheets.reader": I(VIEW + " Window › Panels › Datasheet opens the reader."),
+    "butter.windows.list-windows": I(WINDOWS), "butter.windows.move-tab-to-new-window": I(WINDOWS), "butter.windows.merge-all-windows": I(WINDOWS),
     "views-rename": I(BUTTER_LIST % ("savedViews", "butter.savedViews.rename", "the view id and the new name")),
     "views-remove": I(BUTTER_LIST % ("savedViews", "butter.savedViews.remove", "one view id per call")),
     "views-copy-link": I("copies the focused saved view's waffle:// link to the system clipboard; headless, with --enable-butter savedViews, "
@@ -758,7 +760,7 @@ COVERAGE.update({
     "board-channel-overrides": I("edits per-channel designator overrides in a grid. No headless tool edits the overrides; replicate_layout copies channel rooms and edit_components sets designators."),
     "import-spice-model": I("imports a vendor SPICE model file and maps its pins to a library part in a visual dialog. No headless tool imports SPICE models."),
     "testpoint-manager": I("reviews testpoint coverage per net and assigns testpoints in a dialog. Headless run_drc checks the testpoint rules, and add_items places pads and vias with fabTestpoint and assyTestpoint."),
-    "simulate-noise": I("runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
+    "simulate-noise": I("runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
 })
 # Single-sheet channels (#373, app/packages/schematic-authoring/channels.js) and status bar customisation (#371).
 _CHANNELS = I("repeats a selection, frame or dragged region as linked channels on one sheet, with a live preview in a dialog. "

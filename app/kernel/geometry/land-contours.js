@@ -167,9 +167,18 @@ globalThis.WaffleLandContours = (() => {
   }
   function joinedToNet(part, defs, doc) {
     let fp = null; const layers = new Map();
-    return (s, j, layer) => { fp ||= Waffle.placedFootprint(defs, part, doc); if (s.layer !== "Multi" && fp.shapes[j].net) return true;
-      if (!layers.has(layer)) layers.set(layer, joinsOf(fp, part, doc, defs, layer));
-      return layers.get(layer).some(g => g.shapes.includes(j) && g.pads.some(k => padNet(part, fp.pads[k]) === s.net)); };
+    return (s, j, layer) => {
+      fp ||= Waffle.placedFootprint(defs, part, doc);
+      if (s.layer !== "Multi" && fp.shapes[j].net) return true;
+      let byShape = layers.get(layer);
+      if (!byShape) {
+        byShape = new Map();
+        for (const g of joinsOf(fp, part, doc, defs, layer)) for (const si of g.shapes) byShape.set(si, g.pads);
+        layers.set(layer, byShape);
+      }
+      const pads = byShape.get(j);
+      return !!pads && pads.some(k => padNet(part, fp.pads[k]) === s.net);
+    };
   }
   const angleAt = (p, a, b) => { const ux = a[0] - p[0], uy = a[1] - p[1], vx = b[0] - p[0], vy = b[1] - p[1], lu2 = ux * ux + uy * uy, lv2 = vx * vx + vy * vy;
     if (!(lu2 > 1e-12 && lv2 > 1e-12)) return 180; const c = (ux * vx + uy * vy) / Math.sqrt(lu2 * lv2);
@@ -208,52 +217,41 @@ globalThis.WaffleLandContours = (() => {
       const sweep = A.arcSweep(arc), proj = raw.length > 4 ? raw : A.arcProjection(arc, 4), pad = arc.r * (1 - Math.cos(2 * Math.PI / 180)) + 1e-3;
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of proj) { if (p[0] < x0) x0 = p[0];
         if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }
-      const binSegs = proj.slice(1).map((b, i) => { const a = proj[i]; return [Math.min(a[0], b[0]) - pad, Math.min(a[1], b[1]) - pad, Math.max(a[0], b[0]) + pad, Math.max(a[1], b[1]) + pad]; });
-      const box = [x0 - pad, y0 - pad, x1 + pad, y1 + pad], m = {idx, inList, tr, item, arc, sweep, layer, net, closed: false, pts: [raw[0], raw.at(-1)], binSegs, segCount: 1, box};
-      allSegs.push({m, k: 0, box, stamp: 0, arcMask: 0}); return m;
+      const box = [x0 - pad, y0 - pad, x1 + pad, y1 + pad], m = {idx, inList, tr, item, arc, sweep, layer, net, closed: false, pts: [raw[0], raw.at(-1)], segCount: 1, box};
+      allSegs.push({m, k: 0, box, arcMask: 0}); return m;
     }
     const closed = !!item.closed, pts = closed && raw.length > 2 && nearSq(raw[0][0], raw[0][1], raw.at(-1), 1e-18) ? raw.slice(0, -1) : raw;
     const n = pts.length, isClosed = closed && n >= 3, segCount = isClosed ? n : n - 1, segs = new Array(segCount);
     const m = {idx, inList, tr, item, arc: null, sweep: 0, layer, net, closed: isClosed, pts, segs, segCount};
     for (let k = 1; k <= segCount; k++) {
-      const a = pts[k - 1], b = pts[k === n ? 0 : k], seg = {m, k, a, b, box: [a[0] < b[0] ? a[0] : b[0], a[1] < b[1] ? a[1] : b[1], a[0] > b[0] ? a[0] : b[0], a[1] > b[1] ? a[1] : b[1]], stamp: 0};
+      const a = pts[k - 1], b = pts[k === n ? 0 : k], seg = {m, k, a, b, box: [a[0] < b[0] ? a[0] : b[0], a[1] < b[1] ? a[1] : b[1], a[0] > b[0] ? a[0] : b[0], a[1] > b[1] ? a[1] : b[1]]};
       segs[k - 1] = seg; allSegs.push(seg);
     }
     return m;
   }
-  function makeSegGrid(allSegs, nextStampRef) {
-    let bins = null, bigSegs = null;
-    const cellBox = q => [Math.floor(q[0] * .5), Math.floor(q[1] * .5), Math.floor(q[2] * .5), Math.floor(q[3] * .5)];
-    const validCells = (x0, y0, x1, y1) => x0 >= -1048576 && x1 < 1048576 && y0 >= -1048576 && y1 < 1048576;
+  function makeSegGrid(allSegs) {
     const hits = (b, q0, q1, q2, q3) => b[0] <= q2 && b[2] >= q0 && b[1] <= q3 && b[3] >= q1;
-    if (allSegs.length > 16) {
-      bins = new Map(); bigSegs = [];
-      const insertBox = (q, seg) => {
-        const [x0, y0, x1, y1] = cellBox(q); if (!validCells(x0, y0, x1, y1) || (x1 - x0 + 1) * (y1 - y0 + 1) > 64) return false;
-        for (let x = x0; x <= x1; x++) for (let y = y0, row = (x + 1048576) * 2097152 + 1048576; y <= y1; y++) { const b = bins.get(row + y);
-          if (!b) bins.set(row + y, [seg]); else if (b.at(-1) !== seg) b.push(seg); }
-        return true;
-      };
-      for (const seg of allSegs) {
-        if (seg.k !== 0) { if (!insertBox(seg.box, seg)) bigSegs.push(seg); }
-        else {
-          let cells = 0, ok = true; for (const q of seg.m.binSegs) { const [x0, y0, x1, y1] = cellBox(q);
-            if (!validCells(x0, y0, x1, y1) || (cells += (x1 - x0 + 1) * (y1 - y0 + 1)) > 64) { ok = false;
-              break; } }
-          if (!ok) bigSegs.push(seg); else for (const q of seg.m.binSegs) insertBox(q, seg);
-        }
-      }
+    if (allSegs.length <= 16) return (q, outArr) => {
+      outArr.length = 0; const [q0, q1, q2, q3] = q;
+      for (let i = 0; i < allSegs.length; i++) if (hits(allSegs[i].box, q0, q1, q2, q3)) outArr.push(allSegs[i]);
+    };
+    const {boxGrid, safeCell} = WaffleGeometry, levels = new Map();
+    const span = (b, s) => (Math.floor(b[2] / s) - Math.floor(b[0] / s) + 1) * (Math.floor(b[3] / s) - Math.floor(b[1] / s) + 1);
+    const walkable = (b, s) => safeCell(Math.floor(b[0] / s)) && safeCell(Math.floor(b[1] / s)) && safeCell(Math.floor(b[2] / s)) && safeCell(Math.floor(b[3] / s));
+    for (let i = 0; i < allSegs.length; i++) {
+      const b = allSegs[i].box;
+      if (!Number.isFinite(b[0] + b[1] + b[2] + b[3]) || !Number.isFinite(b[2] - b[0]) || !Number.isFinite(b[3] - b[1])) continue;
+      let size = 2;
+      while (span(b, size) > 24 || !walkable(b, size)) size *= 4;
+      let g = levels.get(size); if (!g) levels.set(size, g = boxGrid(size));
+      g.insert(i, b[0], b[1], b[2], b[3]);
     }
+    const grids = [...levels.values()];
+    let q0 = 0, q1 = 0, q2 = 0, q3 = 0, dest = null;
+    const visit = id => { const s = allSegs[id]; if (hits(s.box, q0, q1, q2, q3)) dest.push(s); };
     return (q, outArr) => {
-      outArr.length = 0; const [q0, q1, q2, q3] = q, [x0, y0, x1, y1] = cellBox(q);
-      if (!bins || (x1 - x0 + 1) * (y1 - y0 + 1) > allSegs.length) { for (const s of allSegs) if (hits(s.box, q0, q1, q2, q3)) outArr.push(s); return; }
-      const stamp = ++nextStampRef.n; for (const s of bigSegs) if (hits(s.box, q0, q1, q2, q3)) { s.stamp = stamp; outArr.push(s); }
-      if (x1 < -1048576 || x0 >= 1048576 || y1 < -1048576 || y0 >= 1048576) return;
-      const cx0 = Math.max(-1048576, x0), cx1 = Math.min(1048575, x1), cy0 = Math.max(-1048576, y0), cy1 = Math.min(1048575, y1), multi = cx0 !== cx1 || cy0 !== cy1;
-      for (let x = cx0; x <= cx1; x++) for (let y = cy0, row = (x + 1048576) * 2097152 + 1048576; y <= cy1; y++) {
-        const bucket = bins.get(row + y); if (!bucket) continue;
-        for (const s of bucket) { if (multi) { if (s.stamp === stamp) continue; s.stamp = stamp; } if (hits(s.box, q0, q1, q2, q3)) outArr.push(s); }
-      }
+      outArr.length = 0; q0 = q[0]; q1 = q[1]; q2 = q[2]; q3 = q[3]; dest = outArr;
+      for (let g = 0; g < grids.length; g++) grids[g].query(q0, q1, q2, q3, visit);
     };
   }
   function makeJunctionChecker(g, segsAt, opts, eps, eps2, segDist2, scratch, out) {
@@ -314,7 +312,7 @@ globalThis.WaffleLandContours = (() => {
     if (!groups.size) return [];
     if (opts.near) for (const tr of opts.near) { const layer = Array.isArray(tr?.points) && tr.points.length > 1 ? (tr.layer || "Top") : "", g = layer && WaffleLayers.index(layer) >= 0 ? groups.get(layer + "\u0001" + (tr.net || "")) : null;
       if (g && !targetSet.has(tr) && notKeepout(tr, layer)) (g.near ||= []).push(tr); }
-    let nextIdx = 0; const nextStampRef = {n: 0}, out = [], eps = G.tolerance.chord, eps2 = eps * eps;
+    let nextIdx = 0; const out = [], eps = G.tolerance.chord, eps2 = eps * eps;
     const scratch = {juncCand: [], crossCand: [], touching: [], arms: [], qBox: [0, 0, 0, 0]}, jOpts = {boxes: opts.boxes, dirty: opts.dirty, limit, limitOf, inBox};
     for (const g of groups.values()) {
       if (due?.()) yield;
@@ -334,7 +332,7 @@ globalThis.WaffleLandContours = (() => {
         }
       }
       if (allSegs.length < 2) continue;
-      const segsAt = makeSegGrid(allSegs, nextStampRef), checkJunction = makeJunctionChecker(g, segsAt, jOpts, eps, eps2, G.pointSegmentDistanceSquared, scratch, out);
+      const segsAt = makeSegGrid(allSegs), checkJunction = makeJunctionChecker(g, segsAt, jOpts, eps, eps2, G.pointSegmentDistanceSquared, scratch, out);
       for (const m of targets) { if (due?.()) yield; for (const p of m.pts) checkJunction(p, m, null); }
       for (const m of targets) {
         if (due?.()) yield;

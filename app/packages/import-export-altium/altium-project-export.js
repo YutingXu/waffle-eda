@@ -1,19 +1,19 @@
 "use strict";
 
-// File › Export › Altium Project. The worker returns the actual ASCII design files;
+// File › Export › Altium project. The worker returns the actual ASCII design files;
 // the editor only presents the review and packages their original encoded bytes.
 globalThis.WaffleAltiumProjectExport = (() => {
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   // A file's counts read as words: "1 arc", "3 classes", "2 sheet symbols" (the worker's keys are plural nouns).
   const words = key => key.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
-  const one = many => many.replace(/(ss|sh|ch|x)es$/, "$1").replace(/ies$/, "y").replace(/s$/, "");
+  const one = many => many.replace(/(ss|sh|ch|x)es$/, "$1").replace(/ies$/, "y").replace(/([^s])s$/, "$1");
   const counted = (n, key) => { const many = words(key); return WaffleI18n.plural(n, one(many), many); };
   async function open(host = globalThis.WaffleNavHost) {
     const PS = globalThis.WaffleProjectSession, held = PS.capture(host, {object: false});
     let unchanged = PS.holdRevision(host), pageMode;
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");
     const files = K.list([], {role: "list", label: "Files"}), guidance = el("p"), notes = K.section("Export details", {collapsible: true, open: false});
-    guidance.hidden = true;
+    guidance.hidden = notes.hidden = true;
     const changed = "The project changed. Open Export Altium Project again.";
     const check = () => { if (!held()) throw Error(changed); };
     const say = text => d.update({status: text});
@@ -42,8 +42,7 @@ globalThis.WaffleAltiumProjectExport = (() => {
       if (result?.files.length) split.button.hidden = true;
       return false;
     }};
-    // The focus starts on Cancel, as it did before the builder: Enter at the start writes nothing.
-    const cancel = {label: "Cancel", role: "dismiss", focus: true}, request = new AbortController(), session = host.folderProject?.();
+    const cancel = {label: "Cancel", role: "dismiss"}, request = new AbortController(), session = host.folderProject?.();
     const d = globalThis.WaffleShell.dialog({title: "Export Altium project (ASCII)", badges: [["Preview"]], status: "Preparing project files…",
       body: [el("p", "Extract the ZIP into one folder, then open the .PrjPcb in Altium Designer. It includes an ASCII SchDoc for each sheet and PcbDoc for each board."), files, guidance, notes],
       actions: [native, split, cancel, go], onClose() { request.abort(); }});
@@ -72,6 +71,7 @@ globalThis.WaffleAltiumProjectExport = (() => {
         const head = notes.querySelector(".ui-section-title");
         notes.replaceChildren(notes.firstChild, ...result.report.notes.map(note => el("p", note, "ui-section-note")));
         head.replaceChildren("Export details ", K.count(result.report.notes.length));
+        notes.hidden = !result.report.notes.length;
         go.button.disabled = !result.files.length; say("");
       } catch (error) { if (d.open) say(error.message); }
     }

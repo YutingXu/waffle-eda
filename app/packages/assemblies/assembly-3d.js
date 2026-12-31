@@ -6,7 +6,7 @@
 //   sections(tab, instance) -> [Element]   Fit and Position (with Seat from connection) for Properties
 // Pure helpers exported for tests: pickScene, nextPickTarget, buildAssemblyParts.
 globalThis.WaffleAssembly3D = (() => {
-  const G = globalThis, inlineNumber = spec => G.WaffleAssemblyForm.inlineNumber(spec);
+  const G = globalThis, inlineNumber = spec => G.WaffleAssemblyForm.inlineNumber(spec), severityWord = sev => G.WaffleAssemblyForm.severityWord(sev);
   const t = G.WaffleI18n.define({
     "assembly.3d.fit": "Fit",
     "assembly.3d.toolbar": "3D view",
@@ -16,16 +16,13 @@ globalThis.WaffleAssembly3D = (() => {
     "assembly.3d.clearance": "Clearance",
     "assembly.3d.clearanceUnit": "mm",
     "assembly.3d.severity": "Clearance severity",
-    "assembly.3d.sev.fatal": "Fatal",
-    "assembly.3d.sev.error": "Error",
-    "assembly.3d.sev.warning": "Warning",
-    "assembly.3d.sev.hint": "Hint",
     "assembly.3d.sev.off": "Off",
     "assembly.3d.empty.title": "No boards have a position yet.",
     "assembly.3d.empty.text": "Place the first board at the origin to start building the 3D view.",
     "assembly.3d.placeFirst": "Place first board at origin",
     "assembly.3d.noPos": "No position",
     "assembly.3d.placeOrigin": "Place at origin",
+    "assembly.3d.actions": "Actions",
     "assembly.3d.clearPos": "Clear position",
     "assembly.3d.noWebgl": "3D rendering needs WebGL, which is unavailable here. Export the product as STEP to inspect it in an MCAD viewer.",
     "assembly.3d.harnessesNote": "Cables are listed, not drawn.",
@@ -72,10 +69,10 @@ globalThis.WaffleAssembly3D = (() => {
   async function seat(tab, args) {
     try {
       const now = G.WaffleProjectSession.capture(tab.host, {revision: true, object: false});
-      const pose = await tab.reader.ask("assembly.seat", {product: productGiven(tab), variant: tab.state.variant?.id ?? null, ...args}, {signal: tab.signal});
+      const edit = await tab.reader.ask("assembly.seat", {product: productGiven(tab), variant: tab.state.variant?.id ?? null, ...args}, {signal: tab.signal});
       if (tab.signal?.aborted) return;
       if (!now()) throw Error(t("assembly.changed"));
-      await tab.edit([{op: "place", instance: args.instance, pose}]);
+      await tab.edit([edit]);
     } catch (err) { if (err?.name !== "AbortError") tab.host?.info?.(err?.message || String(err)); }
   }
   const fetchTab = (tab, name) => (tab.ensure || tab.need)(name);
@@ -172,7 +169,7 @@ globalThis.WaffleAssembly3D = (() => {
     if (chosen.kind === "instance") {
       expand(chosen.id);
     } else if (chosen.kind === "source") {
-      for (const [id, row] of model?.instances || []) if (row.source === chosen.id) expand(id);
+      for (const [id, row] of model?.instances || []) if (G.WaffleAssemblyRows.settled(row, tab.state.variant?.id ?? null).source === chosen.id) expand(id);
       for (const node of tab.state.report?.tree || []) if (node.source === chosen.id) expand(node.path);
     } else if (chosen.kind === "mate") {
       const m = model?.mates?.get(chosen.id);
@@ -283,7 +280,7 @@ globalThis.WaffleAssembly3D = (() => {
     const badge = hasErr ? K.badge(String(hits.length), "danger") : hasWarn ? K.badge(String(hits.length), "warning") : K.badge(t("assembly.3d.clear"), "success");
     const badgeWrap = K.el("span"); badgeWrap.style.justifySelf = "start"; badgeWrap.append(badge);
     rows.push(K.propRow(t("assembly.3d.status"), badgeWrap));
-    for (const f of hits.slice(0, 5)) rows.push(K.propRow(f.severity || t("assembly.3d.fitSection"), f.text || ""));
+    for (const f of hits.slice(0, 5)) rows.push(K.propRow(severityWord(f.severity), f.text || ""));
     const mates = tab.state.model?.mates;
     for (const m of fit.mates || []) {
       const row = mates?.get(m.mate);
@@ -303,8 +300,9 @@ globalThis.WaffleAssembly3D = (() => {
     }
     const row = model?.instances?.get(instance);
     if (!row) return null;
-    const pose = row.pose || null, rows = [];
-    const applyPose = next => tab.edit([{op: "place", instance, pose: next}]);
+    // A position is that of every variant, unless the shown one has its own.
+    const variant = tab.state.variant?.id ?? null, own = !!row.choices?.[variant]?.pose, pose = G.WaffleAssemblyRows.settled(row, variant).pose || null, rows = [];
+    const applyPose = next => tab.edit([!own ? {op: "place", instance, pose: next} : {op: "choose", id: instance, variant, ...(next ? {values: {pose: next}} : {clear: ["pose"]})}]);
     const headActions = pose
       ? [K.button(t("assembly.3d.clearPos"), {variant: "quiet", size: "sm", disabled: readOnly, run: () => applyPose(null)})]
       : [K.button(t("assembly.3d.placeOrigin"), {variant: "quiet", size: "sm", disabled: readOnly, run: () => applyPose({datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]})})];
@@ -356,8 +354,7 @@ globalThis.WaffleAssembly3D = (() => {
     gapField.classList.add("asm-mm");
     const gapInput = gapField.querySelector("input");
     const sevSelect = K.select([
-      ["fatal", t("assembly.3d.sev.fatal")], ["error", t("assembly.3d.sev.error")], ["warning", t("assembly.3d.sev.warning")],
-      ["hint", t("assembly.3d.sev.hint")], ["off", t("assembly.3d.sev.off")]
+      ...Object.keys(G.WaffleFindings.SEVERITY).map(id => [id, severityWord(id)]), ["off", t("assembly.3d.sev.off")]
     ], {value: sevValue, label: t("assembly.3d.severity"), disabled: !!tab.state.model?.readOnly, onChange: v => { sevValue = v; commit(); }});
     const apartCtrl = K.slider({value: 0, min: 0, max: 100, step: 2, label: t("assembly.3d.apart"), onInput: v => actions.apart?.(v / 100)});
     apartCtrl.classList?.add("asm-apart-slider");
@@ -570,7 +567,9 @@ globalThis.WaffleAssembly3D = (() => {
     }
   }
 
-  function renderUnplacedPanel(K, tab, {stage, emptyBox, unplacedBox}, installed, placedIds, hasScene) {
+  function renderUnplacedPanel(K, tab, panes, installed, placedIds, hasScene) {
+    const {stage, emptyBox, unplacedBox} = panes;
+    if (tab.signal.aborted || G.WaffleAssemblyForm.menuOpen(unplacedBox, () => renderUnplacedPanel(K, tab, panes, installed, placedIds, hasScene))) return;
     const unplaced = installed.filter(b => !placedIds.has(b.instance)), readOnly = !!tab.state.model?.readOnly;
     const firstTop = [...(tab.state.model?.instances?.values() || [])][0] || null;
     if (!placedIds.size && !hasScene) {
@@ -589,16 +588,16 @@ globalThis.WaffleAssembly3D = (() => {
       if (!b.instance.includes("/") && !readOnly) {
         const directMate = mates.find(m => (m.from[0] === b.instance && placedIds.has(m.to[0])) || (m.to[0] === b.instance && placedIds.has(m.from[0])));
         if (directMate) {
-          rowActs.push(K.button(t("assembly.3d.seat"), {variant: "quiet", size: "sm", run: () => seat(tab, {mate: directMate.id, instance: b.instance})}));
+          rowActs.push({label: t("assembly.3d.seat"), run: () => seat(tab, {mate: directMate.id, instance: b.instance})});
         }
-        rowActs.push(K.button(t("assembly.3d.placeOrigin"), {variant: "quiet", size: "sm",
-          run: () => tab.edit([{op: "place", instance: b.instance, pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]}}])}));
+        rowActs.push({label: t("assembly.3d.placeOrigin"),
+          run: () => tab.edit([{op: "place", instance: b.instance, pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]}}])});
       }
       const r = K.row({
         title: b.name || b.instance,
         selected: tab.state.chosen?.kind === "instance" && tab.state.chosen.id === b.instance,
         reveal: false,
-        actions: rowActs
+        actions: rowActs.length ? [K.menuButton(t("assembly.3d.actions"), rowActs)] : []
       });
       r.dataset.key = "unplaced:" + b.instance;
       r.addEventListener("click", ev => {
@@ -607,7 +606,7 @@ globalThis.WaffleAssembly3D = (() => {
       });
       return r;
     });
-    unplacedBox.replaceChildren(K.section(t("assembly.3d.noPos"), {quiet: true}, K.list(rows, {label: t("assembly.3d.noPos")})));
+    K.keepFocus(unplacedBox, () => unplacedBox.replaceChildren(K.section(t("assembly.3d.noPos"), {quiet: true}, K.list(rows, {label: t("assembly.3d.noPos")}))));
   }
 
   // ------------------------------------------------------------------ interactive viewer
@@ -651,7 +650,6 @@ globalThis.WaffleAssembly3D = (() => {
     try { renderer = V.createRenderer(canvas); } catch { renderer = null; } // silent: probe. The notice below reports WebGL unavailability.
     if (!renderer) {
       const notice = K.notice({tone: "info", text: t("assembly.3d.noWebgl"), floating: true});
-      notice.style.position = "absolute"; notice.style.left = "12px"; notice.style.top = "12px"; notice.style.right = "12px";
       stage.append(notice);
     }
 

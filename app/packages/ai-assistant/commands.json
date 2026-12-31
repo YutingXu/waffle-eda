@@ -1,7 +1,7 @@
 {
   "commands": [
-    {"command": "agent-toggle", "title": "Agent workbench", "category": "Window", "reach": "views", "order": 3360},
-    {"command": "agent-mode-toggle", "title": "Toggle EDA / Agent view", "category": "Window", "reach": "views"},
+    {"command": "agent-toggle", "title": "Agent workbench", "category": "Window", "short": "Agent", "reach": "views", "order": 3360},
+    {"command": "agent-mode-toggle", "title": "Toggle EDA / agent view", "category": "Window", "reach": "views"},
     {"command": "mcp", "title": "AI integration…", "category": "Project", "order": 3820}
   ],
   "keybindings": [

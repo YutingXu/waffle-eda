@@ -144,6 +144,12 @@ module.exports = async function analysisDialogs(browser) {
       await WaffleLazy.need("WaffleThermalView"); H.act("thermal-map");
     });
     const thermal = page.locator('[data-tool-surface="thermal"]'), status = thermal.locator(".ui-split-foot-start .ui-status-line"), map = thermal.getByRole("button", {name: "Analyse temperatures", exact: true});
+    // Without any heat there is no map: the reason stands in its place, whole, until an input changes.
+    await map.focus(); await page.keyboard.press("Enter"); await status.getByText("Not analysed.", {exact: true}).waitFor();
+    assert.match(await thermal.locator(".ui-empty[data-centred]").textContent(), /No heat source: .* or include the PDN analyser's losses\./);
+    assert.equal(await map.evaluate(b => b === document.activeElement), true, "the button keeps the focus");
+    await page.evaluate(() => { const H = WaffleNavHost, doc = H.doc(), heated = {...WaffleThermal.read(doc), power: {[doc.items.find(i => i.kind === "part").ref]: .5}}; H.edit(() => { WaffleThermal.write(doc, heated); }, "Part power", H.touchedAll); });
+    await thermal.getByText(/^Click Analyse temperatures/).waitFor();
     const net = await page.evaluate(() => WaffleNavHost.doc().pdn.nets[0].net);
     await page.evaluate(() => { Worker = class { postMessage() {} terminate() {} }; });
     await map.focus(); await page.keyboard.press("Enter"); await thermal.locator(".ui-progress-row").waitFor();
@@ -155,7 +161,7 @@ module.exports = async function analysisDialogs(browser) {
     await thermalFoot.getByRole("button", {name: "Cancel", exact: true}).focus(); await page.keyboard.press("Enter"); await thermal.getByText("Analysis cancelled.", {exact: true}).waitFor();
     await page.evaluate(() => { Worker = window.realWorker; });
     const messages = group => page.evaluate(group => WaffleMessages.messages().filter(m => m.group === group).map(m => m.class + ": " + m.text), group);
-    for (const [button, group] of [["Analyse temperatures", "Thermal"], ["Analyse current capacity", "Current Capacity"]]) {
+    for (const [button, group] of [["Analyse temperatures", "Thermal"], ["Analyse current capacity", "Current capacity"]]) {
       if (group !== "Thermal") await thermal.getByRole("tab", {name: /Current capacity/}).click();
       await thermal.getByRole("button", {name: button, exact: true}).focus(); await page.keyboard.press("Enter");
       await status.getByText(RegExp("^1 rail not solved: " + net + " · ")).waitFor({timeout: 30000});
@@ -183,12 +189,12 @@ module.exports = async function analysisDialogs(browser) {
     await over.locator("td").nth(3).hover(); await page.locator(".ui-tooltip").getByText("PDN, all rails together", {exact: true}).waitFor(); await page.mouse.move(0, 0);
     const returnTo = net => page.evaluate(net => { const H = WaffleNavHost, doc = H.doc(), saved = WafflePDN.read(doc); saved.nets[1].returnNet = net; H.edit(() => { WafflePDN.write(doc, saved); }, "PDN setup", H.touchedAll); }, net);
     await returnTo("GNDX"); await capacity.click(); await status.getByText(/^1 return net not solved: GNDX · Checked/).waitFor(); assert.equal(await status.getAttribute("data-tone"), "warning");
-    assert.ok((await messages("Current Capacity")).includes("Warning: 1 return net not solved: GNDX. J2 has no pin on GNDX. None of its current is counted.")); await returnTo("GND");
+    assert.ok((await messages("Current capacity")).includes("Warning: 1 return net not solved: GNDX. J2 has no pin on GNDX. None of its current is counted.")); await returnTo("GND");
     // J2 makes 3V3 from 5V, and J1 has no pin on GND: GND is checked for 3V3 alone, and the words say so.
     await page.evaluate(() => { const H = WaffleNavHost, part = ref => H.doc().items.find(i => i.ref === ref); window.pins = structuredClone([part("J1").pinNets, part("J2").pinNets]);
       H.edit(() => { delete part("J1").pinNets[2]; part("J2").pinNets[3] = "5V"; H.doc().items.push({id: "in", kind: "track", net: "5V", layer: "Top", width: 1, points: [[16, 22], [16, 10]]}); }, "Regulator", H.touchedAll); });
     await capacity.click(); await status.getByText(/^1 return net not checked for all rails together: GND · Checked/).waitFor();
-    assert.ok((await messages("Current Capacity")).includes("Warning: 1 return net not checked for all rails together: GND. No root source pin carries copper of shared return net GND. Checked for single rails only: 3V3."));
+    assert.ok((await messages("Current capacity")).includes("Warning: 1 return net not checked for all rails together: GND. No root source pin carries copper of shared return net GND. Checked for single rails only: 3V3."));
     await page.evaluate(() => { const H = WaffleNavHost; H.edit(() => { const items = H.doc().items; items.pop(); ["J1", "J2"].forEach((ref, k) => { items.find(i => i.ref === ref).pinNets = window.pins[k]; }); }, "Two supplies", H.touchedAll); });
 
     // An edit during a run is said with its answer; a run that ends when the user is on another board says whose it is; closing the panel ends the run.
@@ -200,8 +206,8 @@ module.exports = async function analysisDialogs(browser) {
       const stale = tool.getByText(/^Board changed since the analysis; analyse again/);
       await tool.getByRole("button", {name: button, exact: true}).click(); await page.waitForFunction(() => !WaffleTrace.openSpans().length); assert.equal(await stale.count(), 0, button + ": the board is as it was solved");
       await start(); await widen(); await release(); await stale.waitFor();
-      await start(); await page.evaluate(id => { WaffleMessages.set("Thermal", []); WaffleMessages.set("Current Capacity", []); return WaffleNavHost.selectDocument(id); }, boards[0]); await release(); await tool.locator(".ui-split-foot-start .ui-status-text").getByText(/^Two rails: /).waitFor();
-      if (tab) assert.deepEqual(await page.evaluate(() => [...new Set(WaffleMessages.messages().filter(m => ["Thermal", "Current Capacity"].includes(m.group)).map(m => m.document))]), ["Two rails"], button + ": and so do its messages");
+      await start(); await page.evaluate(id => { WaffleMessages.set("Thermal", []); WaffleMessages.set("Current capacity", []); return WaffleNavHost.selectDocument(id); }, boards[0]); await release(); await tool.locator(".ui-split-foot-start .ui-status-text").getByText(/^Two rails: /).waitFor();
+      if (tab) assert.deepEqual(await page.evaluate(() => [...new Set(WaffleMessages.messages().filter(m => ["Thermal", "Current capacity"].includes(m.group)).map(m => m.document))]), ["Two rails"], button + ": and so do its messages");
       await page.evaluate(() => WaffleNavHost.selectDocument("two-rails"));
       await start(); const ended = await page.evaluate(() => { window.held = null; return window.ended; }); await page.locator("[data-dock-tab=" + await tool.getAttribute("data-tool-surface") + "]").press("Delete"); await tool.waitFor({state: "detached"});
       assert.deepEqual(await page.evaluate(() => [window.ended, WaffleTrace.openSpans()]), [ended + 1, []], button + ": closing the panel ends its run");
@@ -240,6 +246,25 @@ module.exports = async function analysisDialogs(browser) {
       assert.deepEqual(held, recorded, name + " is for the recorded board");
       await page.evaluate(() => WaffleNavHost.setTool("select"));
     }
+
+    // 7d. One click in a list of findings marks that row alone, also when its net has more of them.
+    const si = page.locator(".si-dialog");
+    await page.evaluate(() => { const H = WaffleNavHost, d = H.doc(); H.edit(() => { for (let n = 0; n < 4; n++) d.items.push({id: "sig-" + n, kind: "track", layer: "Top", net: "SIG", width: .2, points: [[10 + 5 * n, 30 + n % 2], [15 + 5 * n, 31 - n % 2]]}); }, "Signal"); return H.act("si-analysis"); });
+    await page.waitForFunction(() => WaffleSI.state().result?.events.filter(e => e.net === "SIG").length > 2);
+    await si.getByRole("tab", {name: /^Reference/}).click();
+    const finding = si.locator(".si-main tbody tr"), found = await finding.count();
+    assert.ok(found > 2 && new Set(await finding.locator("td:first-child").allInnerTexts()).size < found, "a net has more than one finding");
+    assert.deepEqual((await finding.locator("td").allInnerTexts()).filter(text => /^[a-z]+(?:-[a-z]+)*$/.test(text.trim())), [], "no cell shows a code of the analysis (no-reference)");
+    await finding.last().focus(); await page.keyboard.press("Enter");
+    assert.deepEqual(await finding.evaluateAll(rows => rows.map((r, i) => r.getAttribute("aria-selected") === "true" ? i : -1).filter(i => i >= 0)), [found - 1], "Enter marks the one row");
+    assert.equal(await finding.last().evaluate(row => row === document.activeElement), true, "the keyboard stays in the list");
+    await finding.first().click();
+    assert.equal(await si.locator(".si-main tbody tr[aria-selected=true]").count(), 1, "a click moves the mark");
+    // Another net, analysed on its own: the detail shows it, so no finding of the first stays marked.
+    const other = await page.evaluate(() => { const H = WaffleNavHost, t = H.doc().items.find(i => i.kind === "track" && i.net && i.net !== "SIG"); H.select([t.id], t.id); return t.net; });
+    await si.getByRole("button", {name: "Analyse selected net"}).click();
+    assert.equal(await page.evaluate(() => WaffleSI.state().focus), other, "the detail shows the net of the selection");
+    assert.equal(await si.locator(".si-main tbody tr[aria-selected=true]").count(), 0, "no finding of the net before is marked");
 
     // 8. A dialog uses the same row: its action's run awaits the job, and its footer is as it was afterwards.
     for (const frame of ["plain", "banded"]) {

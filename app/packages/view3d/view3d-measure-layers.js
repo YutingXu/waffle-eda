@@ -1246,7 +1246,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       }
       if (bdBuf.i.length) {
         parts.push({
-          name: "Backdrill clearance bores",
+          name: "Back-drill clearance bores",
           kind: "backdrill-bore",
           side: "Multi",
           color: BACKDRILL_BORE_COLOR.slice(),
@@ -1381,7 +1381,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     return {
       vertices: c.map(p => ({point: p, kind: "body-vertex", priority: SNAP_PRIORITY["body-vertex"], label: labelBase + " vertex", ref: labelBase, id})),
       edges: edgePairs.map(([u, v]) => ({a: c[u], b: c[v], kind: "body-edge", priority: SNAP_PRIORITY["body-edge"], label: labelBase + " edge", ref: labelBase, id})),
-      faces: facePts.map(p => ({point: p, kind: "body-face", priority: SNAP_PRIORITY["body-face"], label: labelBase + " face center", ref: labelBase, id}))
+      faces: facePts.map(p => ({point: p, kind: "body-face", priority: SNAP_PRIORITY["body-face"], label: labelBase + " face centre", ref: labelBase, id}))
     };
   }
 
@@ -1439,11 +1439,12 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     // Group triangles of one plane that share edges into faces, each kept in its first triangle, and detect feature edges.
     // Two leads can lie in one plane, with nothing between them.
     const edgeMap = new Map(), tris = [];
-    const faceOf = t => { while (t.in) t = t.in; return t; };
+    const faceOf = t => { while (t.in) { if (t.in.in) t.in = t.in.in; t = t.in; } return t; };
     const join = (t, u) => {
-      const a = faceOf(t), b = faceOf(u);
+      let a = faceOf(t), b = faceOf(u);
       if (a === b) return;
-      b.in = a; a.w += b.w; for (let k = 0; k < 3; k++) a.s[k] += b.s[k];
+      if (a.sz < b.sz) { const tmp = a; a = b; b = tmp; }
+      b.in = a; a.sz += b.sz; a.w += b.w; for (let k = 0; k < 3; k++) a.s[k] += b.s[k];
     };
     for (let t = 0; t < I.length; t += 3) {
       const ia = vRemap[I[t]], ib = vRemap[I[t + 1]], ic = vRemap[I[t + 2]];
@@ -1454,7 +1455,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       const n = [cr[0] / area2, cr[1] / area2, cr[2] / area2];
       const planeD = dot3(n, a);
       const fKey = Math.round(n[0] * 50) + "," + Math.round(n[1] * 50) + "," + Math.round(n[2] * 50) + "," + Math.round(planeD * 50);
-      const tri = {fKey, in: null, w: area2, s: [0, 1, 2].map(k => (a[k] + b[k] + c[k]) / 3 * area2)};
+      const tri = {fKey, in: null, sz: 1, w: area2, s: [0, 1, 2].map(k => (a[k] + b[k] + c[k]) / 3 * area2)};
       tris.push(tri);
       for (const [u, v] of [[ia, ib], [ib, ic], [ic, ia]]) {
         const ek = u < v ? u + ":" + v : v + ":" + u;
@@ -1487,7 +1488,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       rawFaces = rawFaces.slice(0, maxFaces);
       truncated = true;
     }
-    const faces = rawFaces.map(f => ({point: f.s.map(v => v / f.w), kind: "body-face", priority: SNAP_PRIORITY["body-face"], label: labelBase + " face center", ref: labelBase, id}));
+    const faces = rawFaces.map(f => ({point: f.s.map(v => v / f.w), kind: "body-face", priority: SNAP_PRIORITY["body-face"], label: labelBase + " face centre", ref: labelBase, id}));
 
     let keptVerts;
     if (vList.length <= maxVertices) {
@@ -1607,7 +1608,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         const botLayer = botBd ? botBd.stopLayer : span.to;
         const topSuffix = topBd ? topBd.stopLayer + " stub" : span.from;
         const botSuffix = botBd ? botBd.stopLayer + " stub" : span.to;
-        const tag = item.net ? "Via " + item.net : "Via center";
+        const tag = item.net ? "Via " + item.net : "Via centre";
         if (layerSnapVisible(topLayer)) {
           points.push({point: mapPt([item.x, -item.y, zTop]), kind: "via", priority: SNAP_PRIORITY.via, label: tag + " (" + topSuffix + ")", layer: topLayer, id: item.id || null});
           stats.vias++;
@@ -1651,7 +1652,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
             const pts = round(s) ? BS.arcPoints(s, 0.05) : [s.a, s.b];
             // Two arcs of one circle meet without a corner.
             if (!sameCircle(s, contour.at(i - 1))) { point(pts[0], z(pts[0]), "corner"); stats.boardVertices++; }
-            if (round(s) && !contour.slice(0, i).some(o => sameCircle(s, o))) point(s.c, z(pts[0]), "arc center");
+            if (round(s) && !contour.slice(0, i).some(o => sameCircle(s, o))) point(s.c, z(pts[0]), "arc centre");
             for (let k = 1; k < pts.length; k++) {
               const h = z(pts[k - 1]);
               if (h !== z(pts[k])) continue;

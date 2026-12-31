@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Constraint Manager (Design › Constraint manager…), after Allegro's Constraint Manager:
 // one spreadsheet of every net, net class, differential pair and matched group with its
 // constraints, the actual values and live pass/fail; a Physical sheet (width and via
@@ -26,7 +27,7 @@
 //   WaffleConstraints.csv(M, tab, {keys, rows}); headless(args, host) (MCP `constraints`)
 // The Constraint manager tool is constraints-view.js (WaffleConstraintsView.open(ctx)).
 globalThis.WaffleConstraints = (() => {
-  const R = () => globalThis.WaffleRules || fail("Design rules (rules.js) are not loaded.");
+  const R = () => globalThis.WaffleRules || fail("Design rules are not loaded.");
   const fail = m => { throw Error(m); };
   const EPS = 1e-6, C0 = 0.299792458, DK = 4.2, MARK = "ECSet template";
   const clone = v => JSON.parse(JSON.stringify(v));
@@ -51,7 +52,7 @@ globalThis.WaffleConstraints = (() => {
   const eCol = (key, label, kind, type, field) => col(key, label, kind, {edit: [type, field]});
   const SCOPE_COLS = [col("name", "Scope", "text"), col("status", "Status", "status"), col("scopeKind", "Kind", "text")];
   const RULE_TABS = new Set(["mask", "plane", "manufacturing", "returnPath", "creepage"]);
-  const isNumCol = c => c.kind === "len" || c.kind === "num" || c.kind === "ps" || c.kind === "ohm";
+  const isNumCol = c => c.kind === "len" || c.kind === "num" || c.kind === "ps" || c.kind === "ohm" || c.key === "widthActual"; // a range, in text
   const COLUMNS = {
     nets: [col("name", "Net", "text"), col("status", "Status", "status"), col("classes", "Net classes", "text"), col("pair", "Diff pair", "text"),
       col("widthMin", "Width min", "len", {edit: ["width", "min"]}), col("widthMax", "Width max", "len", {edit: ["width", "max"]}),
@@ -506,18 +507,47 @@ globalThis.WaffleConstraints = (() => {
     // Coupled gap (length-weighted mean of near-parallel segment gaps) and uncoupled length (sampled, as DRC).
     function coupling(P, N, gapMax) {
       let gapSum = 0, gapLen = 0, uncoupled = 0;
-      const segs = ts => { const out = []; for (const t of ts) for (let k = 1; k < t.points.length; k++) out.push({a: t.points[k - 1], b: t.points[k], w: t.width || 0, layer: t.layer}); return out; };
-      const p = segs(P), n = segs(N);
+      const segs = ts => {
+        const out = [];
+        for (const t of ts) {
+          const w = t.width || 0, r = w / 2, layer = t.layer;
+          for (let k = 1; k < t.points.length; k++) {
+            const a = t.points[k - 1], b = t.points[k];
+            out.push({a, b, w, layer, box: [Math.min(a[0], b[0]) - r, Math.min(a[1], b[1]) - r, Math.max(a[0], b[0]) + r, Math.max(a[1], b[1]) + r]});
+          }
+        }
+        return out;
+      };
+      const groupByLayer = list => {
+        const m = new Map();
+        for (let i = 0; i < list.length; i++) {
+          const s = list[i]; let l = m.get(s.layer); if (!l) m.set(s.layer, l = []); l.push(s);
+        }
+        return m;
+      };
+      const p = segs(P), n = segs(N), pByLayer = groupByLayer(p), nByLayer = groupByLayer(n);
+      const limit = most(gapMax ?? .3, EPS) + EPS;
       const proj = (q, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy; let t = l ? ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / l : 0; t = Math.max(0, Math.min(1, t)); return Math.hypot(q[0] - a[0] - t * dx, q[1] - a[1] - t * dy); };
-      for (const [own, other] of [[p, n], [n, p]]) {
+      for (const {own, mateLayers} of [{own: p, mateLayers: nByLayer}, {own: n, mateLayers: pByLayer}]) {
         let un = 0;
+        const spatialByLayer = new Map();
         for (const s of own) {
           const len = Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]), steps = Math.max(1, Math.min(100, Math.ceil(len / .2)));
-          const mates = other.filter(o => o.layer === s.layer);
+          const mates = mateLayers.get(s.layer);
+          const reach = s.w / 2 + limit + EPS;
+          let nearMates = mates, sp = null;
+          if (mates && mates.length > 16 && Number.isFinite(reach) && globalThis.WaffleSpatial) {
+            sp = spatialByLayer.get(s.layer);
+            if (!sp) spatialByLayer.set(s.layer, sp = globalThis.WaffleSpatial.create(mates, o => o.box, 2));
+            nearMates = sp.query([Math.min(s.a[0], s.b[0]) - reach, Math.min(s.a[1], s.b[1]) - reach, Math.max(s.a[0], s.b[0]) + reach, Math.max(s.a[1], s.b[1]) + reach]);
+          }
+          if (!nearMates?.length) { un += len; continue; }
+          const perSample = sp && nearMates.length > 16 && steps > 4;
           for (let k = 0; k < steps; k++) {
             const qq = [s.a[0] + (s.b[0] - s.a[0]) * (k + .5) / steps, s.a[1] + (s.b[1] - s.a[1]) * (k + .5) / steps];
-            let g = Infinity; for (const o of mates) g = Math.min(g, proj(qq, o.a, o.b) - o.w / 2 - s.w / 2);
-            if (g <= most(gapMax ?? .3, EPS) + EPS) { gapSum += Math.max(0, g) * len / steps; gapLen += len / steps; } else un += len / steps;
+            const cands = perSample ? sp.query([qq[0] - reach, qq[1] - reach, qq[0] + reach, qq[1] + reach]) : nearMates;
+            let g = Infinity; for (let j = 0; j < cands.length; j++) { const o = cands[j]; g = Math.min(g, proj(qq, o.a, o.b) - o.w / 2 - s.w / 2); }
+            if (g <= limit) { gapSum += Math.max(0, g) * len / steps; gapLen += len / steps; } else un += len / steps;
           }
         }
         uncoupled = Math.max(uncoupled, un);
@@ -711,7 +741,7 @@ globalThis.WaffleConstraints = (() => {
     if (r) return promote(set, r);
     const src = base?.ruleId ? set.list.find(x => x.id === base.ruleId) : null;
     r = {id: uniqueId(set, type), type, name: uniqueName(set, T.altium + "_" + scopeLabel(scope) + (T.two && scope2 && scope2.kind !== "all" ? "_" + scopeLabel(scope2) : "")),
-      comment: comment || "Constraint Manager override", enabled: true, priority: .5, scope: globalThis.WaffleDesignQueryRecord.fromSelector(scope)};
+      comment: comment || "Constraint manager override", enabled: true, priority: .5, scope: globalThis.WaffleDesignQueryRecord.fromSelector(scope)};
     if (T.two) r.scope2 = globalThis.WaffleDesignQueryRecord.fromSelector(scope2);
     for (const f of T.fields) { const v = src && src[f.key] !== undefined ? src[f.key] : f.def; if (!(f.omitNull && v == null)) r[f.key] = v == null ? (f.optional ? null : v) : clone(v); }
     set.list.push(r);

@@ -146,11 +146,17 @@ globalThis.WaffleInsightsIntent = (() => {
     const {F} = P(ctx), out = [];
     for (const pr of pairsOf(ctx)) {
       const onPos = F.pins.get(pr.pos) || [], onNeg = F.pins.get(pr.neg) || [];
+      let negByPart = null;
+      if (onNeg.length > 8) {
+        negByPart = new Map();
+        for (const x of onNeg) { let l = negByPart.get(x.part); if (!l) negByPart.set(x.part, l = []); l.push(x); }
+      }
       for (const a of onPos) {
         if (a.doc !== ctx.doc.id) continue;
         const pa = a.name && N().polarity(a.name);
         if (!pa || pa.polarity !== -1) continue;
-        const b = onNeg.find(x => x.part === a.part && x.name && N().polarity(x.name)?.polarity === 1 && N().polarity(x.name).stem === pa.stem);
+        const pool = negByPart ? negByPart.get(a.part) || [] : onNeg;
+        const b = pool.find(x => x.part === a.part && x.name && N().polarity(x.name)?.polarity === 1 && N().polarity(x.name).stem === pa.stem);
         if (!b) continue;
         if (INVERTS.test(pr.protocol) && !CONNECTOR.test(a.ref)) continue;
         out.push({objects: [a.part.id], at: a.at.slice(), net: pr.pos, severity: "advice", message: t("insights.pairswap.message", {pos: pr.pos, neg: pr.neg, ref: a.ref, pinA: a.name, pinB: b.name}),

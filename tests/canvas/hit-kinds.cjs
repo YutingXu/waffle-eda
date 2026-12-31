@@ -220,6 +220,19 @@ for (const p of [[-2, -1], [-1, 0], [1, 0], [5, 0]]) assert.equal(view.hit(doc, 
   doc.items = [part("small"), part("copper")];
   assert.equal(at([0, 0]), "small", "a part in the cutout of another part's copper");
   assert.equal(at([-4.5, 0]), "copper");
+  // Clicking right on an unfilled region's edge keeps edge priority over a filled region underneath
+  const arcContour = [S.line([5, 5], [-5, 5]), S.line([-5, 5], [-5, -5]), S.line([-5, -5], [5, -5]), S.arc([5, 0], 5, 90, 270, false)];
+  const arcPts = S.flattenContour(arcContour);
+  doc.items = [
+    {id: "edge", kind: "graphic", layer: "Top", fill: false, closed: true, width: .2, points: arcPts,
+      regionShape: {version: 1, contour: arcContour, cutouts: [], sig: S.signature(arcPts)}},
+    {id: "bg", kind: "graphic", layer: "Top", fill: true, closed: true, width: 0, points: box(-10, -10, 10, 10)}
+  ];
+  assert.equal(at([-5, 0]), "edge", "exact edge hit beats underlying fill");
+  // Unfilled shape carrying regionShape.cutouts is not carved away by cutouts
+  doc.items = [{id: "open", kind: "graphic", layer: "Top", fill: false, closed: true, width: .2, points,
+    regionShape: {version: 1, contour: loop(points), cutouts: [loop(box(-6, -6, 6, 6))], sig: S.signature(points)}}];
+  assert.equal(at([-5, 0]), "open", "unfilled shape keeps its outline despite regionShape cutouts");
 }
 
 // A mil dimension is picked with the millimetre leader

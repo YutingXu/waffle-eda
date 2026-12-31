@@ -17,11 +17,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const {chromium} = require("../support/playwright.cjs");
-const {appFile} = require("../support/app-source-paths.cjs");
 const D = require("../support/assembly-demo.cjs");
 const N = require("../support/nested-demo.cjs");
 N.modules(true);
-for (const name of ["zipjs-deflate", "format-2-models"]) require(appFile(name + ".js"));
+const {serializeFolders, folderHost} = require("../support/assembly-folders.cjs");
 
 const editorUrl = pathToFileURL(path.resolve(__dirname, "../../app/index.html")).href;
 const shotsDir = process.env.WAFFLE_ASSEMBLY_SHOTS ? path.resolve(process.env.WAFFLE_ASSEMBLY_SHOTS) : null;
@@ -36,18 +35,6 @@ async function shot(page, name) {
 async function setTheme(page, preset) {
   await page.evaluate(p => WaffleTheme.set({preset: p, followSystem: false}, {persist: false}), preset);
   await page.waitForTimeout(100);
-}
-
-// Serialize real Format-2 folder bytes for each child project (manifest + docs + revision packs + models/assets).
-function serializeFolders(owners) {
-  const F = globalThis.WaffleFormat2, M = globalThis.WaffleFormat2Model, FM = globalThis.WaffleFormat2Models;
-  return owners.map(owner => {
-    const conv = M.fromEditor(owner, {encodeModel: FM.encode});
-    const files = [];
-    for (const {path: p, file} of conv.files) files.push([p, Buffer.from(F.serialize(file)).toString("base64")]);
-    for (const {path: p, bytes} of [...conv.models, ...conv.assets]) files.push([p, Buffer.from(bytes).toString("base64")]);
-    return {id: owner.id, name: owner.name, dir: owner.name, manifest: conv.manifestPath, files};
-  });
 }
 
 function buildStressProduct() {
@@ -99,7 +86,7 @@ require("../support/async-suite.cjs")(async () => {
   const nestedFolders = serializeFolders(nested.owners);
   const stressFolders = serializeFolders(stress.owners);
 
-  const browser = await chromium.launch({headless: true, ...(process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"})});
+  const browser = await chromium.launch({headless: true, args: ["--allow-file-access-from-files"], ...(process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"})});
   const context = await browser.newContext({viewport: {width: 1380, height: 860}});
   const page = await context.newPage();
   page.setDefaultTimeout(25000);
@@ -162,76 +149,8 @@ require("../support/async-suite.cjs")(async () => {
         return true;
       };
       window.__origExport = origExport;
-      window.__installFolderHost = rawFolders => {
-        const decodeB64 = b64 => {
-          const bin = atob(b64), out = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-          return out;
-        };
-        const byPath = new Map(), byId = new Map();
-        for (const f of rawFolders) {
-          const fileMap = new Map(f.files.map(([p, b64]) => [p, decodeB64(b64)]));
-          const entry = {id: f.id, name: f.name, dir: f.dir, manifest: f.manifest, files: fileMap};
-          byPath.set(f.dir + "/" + f.manifest, entry);
-          byPath.set(f.dir, entry);
-          byId.set(f.id, entry);
-        }
-        const grants = new Map();
-        let grantSeq = 0, leaseSeq = 0;
-        const stats = {childOpens: 0, openGrants: 0, peakOpenGrants: 0, closes: 0};
-        window.__folderStats = stats;
-        window.WaffleHost = {
-          folderGitGrant: "product-root",
-          async folderOpenChild({grant, path: relPath, projectId}) {
-            if (grant !== "product-root") throw Object.assign(Error("Invalid parent grant."), {code: "no-access"});
-            if (!relPath || relPath.startsWith("/") || relPath.split("/").includes("..")) throw Object.assign(Error("Path escapes parent."), {code: "no-access"});
-            const hit = byPath.get(relPath);
-            if (!hit) throw Object.assign(Error("Child not found: " + relPath), {code: "not-found"});
-            if (projectId && hit.id !== projectId) throw Object.assign(Error("Wrong project."), {code: "wrong-project"});
-            const g = "child-" + (++grantSeq);
-            grants.set(g, hit);
-            stats.childOpens++;
-            stats.openGrants++;
-            if (stats.openGrants > stats.peakOpenGrants) stats.peakOpenGrants = stats.openGrants;
-            return {grant: g, manifest: hit.manifest, name: hit.name, draftScope: "scope-" + hit.id};
-          },
-          async folderReadLease({grant}) {
-            const hit = grants.get(grant);
-            if (!hit) throw Object.assign(Error("Unknown grant."), {code: "no-access"});
-            return {lease: "lease-" + (++leaseSeq), manifestHash: WaffleFormat2.sha256(hit.files.get(hit.manifest))};
-          },
-          async folderRead({grant, paths}) {
-            const hit = grants.get(grant);
-            if (!hit) throw Object.assign(Error("Unknown grant."), {code: "no-access"});
-            const files = [];
-            for (const p of paths) {
-              const bytes = hit.files.get(p);
-              if (!bytes) throw Object.assign(Error("Missing " + p), {code: "not-found"});
-              files.push({path: p, bytes, sha256: WaffleFormat2.sha256(bytes), length: bytes.length});
-            }
-            return {files};
-          },
-          async folderRelease() { return true; },
-          async folderClose({grant}) {
-            if (grants.delete(grant)) { stats.openGrants--; stats.closes++; }
-            return true;
-          },
-          async linkRecentProjects(projectId) {
-            const hit = byId.get(projectId);
-            return hit ? [{path: hit.dir + "/" + hit.manifest, projectId: hit.id, name: hit.name}] : [];
-          },
-          async openRecent(row) {
-            const hit = byPath.get(row?.path);
-            if (!hit) return [];
-            const g = "recent-" + (++grantSeq);
-            grants.set(g, hit);
-            stats.openGrants++;
-            if (stats.openGrants > stats.peakOpenGrants) stats.peakOpenGrants = stats.openGrants;
-            return [{name: hit.manifest, folderProject: {grant: g, manifest: hit.manifest, name: hit.name}}];
-          }
-        };
-      };
     });
+    await page.evaluate("window.__installFolderHost = " + folderHost);
 
     // ------------------------------------------------------------------ 2. Draft 649 product via real WaffleAssemblySource + folderOpenChild
     await page.evaluate(async ({product, folders}) => {
@@ -313,6 +232,8 @@ require("../support/async-suite.cjs")(async () => {
     });
     assert.equal(connAfterNextArrow.inTbody, true, "ArrowDown after Enter still navigates inside tbody");
     assert.notEqual(connAfterNextArrow.r, connAfterEnter.r, "ArrowDown after Enter advanced to the next row");
+    // An answer of the worker draws the table again, as it can between two keys. The focus stays on its row, not on the chosen one.
+    assert.equal(await page.evaluate(async () => { await WaffleAssemblyUI.current().refresh(); return document.activeElement?.closest?.("tr[data-conn-row]")?.dataset.r; }), connAfterNextArrow.r);
 
     // Switch to Quantities for 5 products
     await page.locator(".asm .ui-tab", {hasText: "Quantities"}).click();
@@ -406,6 +327,25 @@ require("../support/async-suite.cjs")(async () => {
     });
     assert.equal(seatSelCheck.found, true, "P2-1: Seat from connection select rendered for direct mate");
     assert.ok(seatSelCheck.innerW >= 44, `P2-1: Seat select content width (${seatSelCheck.innerW.toFixed(1)} px, outer ${seatSelCheck.outerW.toFixed(1)} px) stays legible (>= 44 px)`);
+    // An open menu stays while results arrive, and what it stands in is drawn once it closes, with the focus where it was.
+    const menu = page.locator(".nav-menu"), noPosition = page.locator(".asm-3d-unplaced .ui-row"), unplaced = await noPosition.count();
+    const exportOf = bar => page.locator(bar).getByRole("button", {name: "Export", exact: true});
+    for (const [view, button] of [["3D", noPosition.first().getByRole("button", {name: "Actions"})], ["3D", page.locator(".asm-bar [data-key=bar-add]")], ["3D", exportOf(".asm-bar")], ["Quantities", exportOf(".asm-page > .ui-toolbar")]]) {
+      await page.locator(".asm .ui-tab", {hasText: view}).click();
+      await button.click(); await menu.waitFor();
+      await page.evaluate(async () => { const tab = WaffleAssemblyUI.current(); await tab.refresh({compare: true}); await tab.need("fit", {force: true}); await new Promise(r => setTimeout(r, 100)); });
+      assert.equal(await menu.count(), 1, "the menu stays open: " + view);
+      await page.keyboard.press("Escape"); await menu.waitFor({state: "detached"});
+      assert.equal(await button.evaluate(b => b === document.activeElement), true, "the focus is on the menu's button: " + view);
+    }
+    await page.locator(".asm .ui-tab", {hasText: "3D"}).click();
+    await noPosition.last().getByRole("button", {name: "Actions"}).click(); await menu.waitFor();
+    await page.evaluate(async () => { const tab = WaffleAssemblyUI.current(); await tab.edit([{op: "place", instance: document.querySelector(".asm-3d-unplaced .ui-row").dataset.key.slice("unplaced:".length), pose: {datum: null, on: null, at: [60, 5, 6], turn: [0, 0, 0]}}]); await tab.need("fit"); });
+    assert.deepEqual([await menu.count(), await noPosition.count()], [1, unplaced]);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(n => document.querySelectorAll(".asm-3d-unplaced .ui-row").length === n, unplaced - 1);
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    await page.waitForFunction(n => document.querySelectorAll(".asm-3d-unplaced .ui-row").length === n, unplaced);
     await setTheme(page, "light");
     await shot(page, "04-draft649-3d-light");
     await setTheme(page, "dark");
@@ -452,11 +392,11 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(reviewCheck.hasNotRead, false, "Review Update loaded target revision (no 'has not been read' or 'joined -> unknown')");
     assert.ok(reviewCheck.svgPads > 0, "Review Update draws real contact pads on board silhouettes (svgPads=" + reviewCheck.svgPads + ")");
 
-    // Accept for…, with no board selected, asks for one and writes nothing.
+    // Accept for selected boards…, with no board selected, asks for one and writes nothing.
     {
       const dlg = page.locator("dialog[open]").last(), stored = () => page.evaluate(() => JSON.stringify(WaffleNavHost.project())), was = await stored();
       await page.evaluate(() => { const tab = WaffleAssemblyUI.current(); void tab.command("assembly-review-update", [...tab.state.model.sources.values()].find(s => s.name === "Card").id); });
-      await dlg.locator("button", {hasText: "Accept for…"}).click();
+      await dlg.locator("button", {hasText: "Accept for selected boards…"}).click();
       const boxes = dlg.locator("input[type=checkbox]");
       for (let i = await boxes.count(); i--;) await boxes.nth(i).uncheck();
       await dlg.locator("[data-variant=primary]").click();
@@ -465,7 +405,7 @@ require("../support/async-suite.cjs")(async () => {
       while (await page.locator("dialog[open]").count()) { await page.keyboard.press("Escape"); await page.waitForTimeout(200); }
     }
 
-    // P1.1 & P1.2 & P2.1: Add… menu on simple product, Add Board lists real PCB boards & Copies stepper creates multiple copies, Products stepper updates tab.state.build
+    // P1.1 & P1.2 & P2.1: Add menu on simple product, Add Board lists real PCB boards & Copies stepper creates multiple copies, Products stepper updates tab.state.build
     const beforeBuild = await page.evaluate(() => WaffleAssemblyUI.current()?.state?.build);
     await page.locator(".asm .asm-bar button[aria-label='Increase Products']").click();
     await page.waitForFunction(want => WaffleAssemblyUI.current()?.state?.build === want, beforeBuild + 1);
@@ -500,7 +440,8 @@ require("../support/async-suite.cjs")(async () => {
       await page.evaluate(() => { window.__added = WaffleAssemblyUI.current().command("assembly-add-board"); });
       const add = page.locator("dialog[open] [data-variant=primary]"), project = page.locator("dialog[open] select[aria-label='Project']");
       await project.waitFor();
-      assert.equal(await project.evaluate(el => el === document.activeElement), true, "the dialog starts at the project");
+      // (Asked in one step: the form is drawn again as the project is read, so a select found a step earlier may be gone.)
+      assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Project", "the dialog starts at the project");
       const labelled = async name => ({label: (await project.locator("option").allInnerTexts()).find(o => o.startsWith(name))});
       await project.selectOption(await labelled("Card"));
       await page.waitForFunction(() => !document.querySelector("dialog[open] [data-variant=primary]").disabled);
@@ -528,8 +469,8 @@ require("../support/async-suite.cjs")(async () => {
       await page.evaluate(() => window.__added);
     }
 
-    // P2.1 + P1.2: Simple product Add… menu exposes Add loose part… and Quantity stepper saves > 1
-    await page.locator(".asm .asm-bar button", {hasText: "Add…"}).click();
+    // P2.1 + P1.2: Simple product Add menu exposes Add loose part… and Quantity stepper saves > 1
+    await page.locator(".asm .asm-bar button", {hasText: /^Add$/}).click();
     const addPartMenuItem = page.locator(".menu-items button, [role=menuitem]", {hasText: "Add loose part"});
     await addPartMenuItem.waitFor({state: "visible"});
     const addPartRun = addPartMenuItem.click();
@@ -676,7 +617,7 @@ require("../support/async-suite.cjs")(async () => {
       const tableSeg = [...dlg.querySelectorAll(".ui-segment")].find(b => b.textContent.trim() === "Table");
       tableSeg?.click();
       await new Promise(r => setTimeout(r, 60));
-      const wireSelects = dlg.querySelectorAll(".asm-wire-row select").length;
+      const wireSelects = dlg.querySelectorAll(".asm-pin-scroll select").length;
       const cancel = [...dlg.querySelectorAll("button")].find(b => b.textContent.trim() === "Cancel");
       cancel?.click();
       await p;
@@ -727,7 +668,7 @@ require("../support/async-suite.cjs")(async () => {
       ], "Connect Joined by segmented control cycles cleanly through all 5 options via ArrowRight");
     }
 
-    // Regression: Add… -> Publish connector… always opens "Publish a connector of this product" even when a PCB board is selected, pre-selecting that board
+    // Regression: Add -> Publish connector… always opens "Publish a connector of this product" even when a PCB board is selected, pre-selecting that board
     {
       const hostInstId = await page.evaluate(() => {
         const tab = WaffleAssemblyUI.current();
@@ -749,7 +690,7 @@ require("../support/async-suite.cjs")(async () => {
       });
       await page.locator("dialog[open] button", {hasText: "Cancel"}).click();
       await page.waitForFunction(() => !document.querySelector("dialog[open]"));
-      assert.ok(pubConnDlg.text.includes("Publish a connector of this product"), "Opened Publish a connector of this product dialog while PCB board was selected");
+      assert.ok(pubConnDlg.text.includes("Publish connector · "), "Opened the Publish connector dialog of the product while PCB board was selected");
       assert.equal(pubConnDlg.text.includes("Product-side contacts"), false, "Did not open child-board Product-side contacts dialog");
       assert.equal(pubConnDlg.hasInstalledSelect, true, "Installed board dropdown is present");
       assert.equal(pubConnDlg.selectedBoard, hostInstId, "Installed board dropdown pre-selected the chosen PCB board instance");
@@ -1121,17 +1062,30 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(qtySeg2.checked, "true");
     assert.equal(qtySeg2.tabIndex, 0);
 
-    // Blocker 4 regression: Quantities -> Change numbers… opens lightweight Build numbers dialog (NOT Release) and updates tab.state.build!
+    // Blocker 4 regression: Quantities -> Build numbers… opens lightweight Build numbers dialog (NOT Release) and updates tab.state.build!
     {
-      await page.locator(".asm button", {hasText: "Change numbers…"}).click();
+      await page.locator(".asm button", {hasText: "Build numbers…"}).click();
       await page.waitForSelector("dialog[open]");
       const bnTitle = await page.evaluate(() => document.querySelector("dialog[open] .ui-dialog-title, dialog[open] h2")?.textContent?.trim() || "");
-      assert.equal(bnTitle, "Build numbers", "Change numbers… opens lightweight Build numbers dialog instead of Release");
+      assert.equal(bnTitle, "Build numbers", "Build numbers… opens lightweight Build numbers dialog instead of Release");
       await page.locator("dialog[open] button[aria-label^='Increase ']").first().click();
       await page.locator("dialog[open] [data-variant=primary]").click();
       await page.waitForFunction(() => !document.querySelector("dialog[open]"));
       const updatedBuild = await page.evaluate(() => WaffleAssemblyUI.current()?.state?.build);
       assert.ok(Array.isArray(updatedBuild) && updatedBuild.some(b => b.quantity === 2), "Build numbers updated tab.state.build directly: " + JSON.stringify(updatedBuild));
+      // A variant that is not built stays so after an edit of the product, and in the dialog.
+      const number = page.locator("dialog[open] input[aria-label='US products']"), openNumbers = async () => { await page.locator(".asm button", {hasText: "Build numbers…"}).click(); await number.waitFor(); };
+      await openNumbers();
+      await page.locator("dialog[open] button[aria-label='Decrease US products']").click();
+      await page.locator("dialog[open] [data-variant=primary]").click();
+      await page.waitForFunction(() => !document.querySelector("dialog[open]"));
+      await page.evaluate(async id => { const tab = WaffleAssemblyUI.current(); await tab.edit([{op: "set", id, values: {name: "Reference again"}}]); await tab.refresh(); }, nested.ids.reference);
+      assert.equal(await page.evaluate(us => WaffleAssemblyUI.current().state.build.find(b => b.variant === us).quantity, nested.ids.us), 0, "an edit does not build US again");
+      await openNumbers();
+      assert.equal(await number.inputValue(), "0");
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => !document.querySelector("dialog[open]"));
+      await page.evaluate(() => WaffleNavHost.act("undo"));
       // Restore count back to 1 for clean screenshots
       await page.evaluate(() => {
         const tab = WaffleAssemblyUI.current();
@@ -1140,6 +1094,20 @@ require("../support/async-suite.cjs")(async () => {
       await page.waitForFunction(() => WaffleAssemblyUI.current()?.state?.quantities != null);
     }
 
+    // Beside the two docks the count of each build is whole in the font of the machine. The names of the parts share the room
+    // that is left, so theirs is measured in one font: Linux has the widths of Arial as Liberation Sans.
+    const cutQty = await page.evaluate(() => {
+      const cells = [...document.querySelectorAll(".asm-quantities :is(th.is-number, td)")], root = document.documentElement.style;
+      const cut = list => list.filter(c => {
+        const text = document.createRange(), style = getComputedStyle(c); text.selectNodeContents(c);
+        return text.getBoundingClientRect().width > c.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) + .1;
+      }).map(c => c.textContent);
+      const counts = cells.filter(c => c.matches("th")), names = cells.filter(c => /mains lead$/.test(c.textContent)), found = cut(counts);
+      root.setProperty("--font-ui", 'Arial, "Liberation Sans"');
+      try { return {counts: counts.length, names: names.length, cut: [...found, ...cut(names)]}; } finally { root.removeProperty("--font-ui"); }
+    });
+    assert.ok(cutQty.counts && cutQty.names, "Quantities shows the build counts and the mains leads");
+    assert.deepEqual(cutQty.cut, [], "no build count and no short part name is cut");
     await setTheme(page, "light");
     await shot(page, "10-nested-quantities-light");
 
@@ -1346,7 +1314,7 @@ require("../support/async-suite.cjs")(async () => {
       await new Promise(r => setTimeout(r, 100));
       const priAfterZero = dlg?.querySelector("[data-variant=primary]");
       const zeroDisabled = !!priAfterZero?.disabled;
-      const zeroStatus = dlg?.querySelector(".ui-status-line")?.textContent || "";
+      const zeroStatus = dlg?.querySelector(".ui-empty")?.textContent || "";
       // Step one back up, toggle freeze checkbox -> primary label must update
       dlg?.querySelector("button[aria-label^='Increase ']")?.click();
       await new Promise(r => setTimeout(r, 120));
@@ -1371,6 +1339,19 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(releaseCheck.zeroDisabled, true, "Release button disabled for 0-product build");
     assert.match(releaseCheck.zeroStatus, /at least one product/i, "0-product status prompts user");
     if (releaseCheck.hadFreeze) assert.notEqual(releaseCheck.labelBefore, releaseCheck.labelAfter, "Freeze checkbox updates primary Release label");
+    // A working board that is bought or not supplied does not block the release, and its row says why.
+    await page.evaluate(async () => {
+      const tab = WaffleAssemblyUI.current(), rows = [...tab.state.model.sources.values()].filter(s => s.pcb).slice(0, 2);
+      await tab.edit(rows.map((s, i) => ({op: "set", id: s.id, values: {revision: "working", supply: ["bought", "none"][i]}})));
+      void tab.command("assembly-release");
+    });
+    const whole = page.locator("dialog[open] [role=list][aria-label='Whole product'] .ui-row");
+    await whole.first().waitFor();
+    const supplied = await whole.evaluateAll(all => all.map(r => [r.querySelector(".ui-row-meta").textContent.trim(), r.querySelector(".ui-dot").getAttribute("aria-label")]));
+    for (const word of ["Bought", "Not supplied"]) assert.ok(supplied.some(([text, dot]) => text === word && dot === word), word + ": " + JSON.stringify(supplied));
+    assert.ok(supplied.every(([, dot]) => dot), "every state has a name");
+    await page.keyboard.press("Escape"); await page.waitForFunction(() => !document.querySelector("dialog[open]"));
+    await page.evaluate(() => WaffleNavHost.act("undo"));
     // ------------------------------------------------------------------ 3b. Each command, dialog and field acts on the row it stands at, and says what it did not do
     {
       const now = fn => page.evaluate(`(${fn})(WaffleAssembly.read(WaffleNavHost.project()), WaffleAssemblyUI.current())`), closed = () => page.waitForFunction(() => !document.querySelector("dialog[open]")).catch(async () => { throw Error("The dialog stayed: " + await page.locator("dialog[open] footer").innerText()); });
@@ -1396,7 +1377,7 @@ require("../support/async-suite.cjs")(async () => {
       // Escape gives the keyboard back to the button that opened the dialog, also when the tab was drawn again meanwhile. A second press opens no second dialog.
       const barButton = text => page.locator(".asm .asm-bar button", {hasText: text}), focusOn = text => page.waitForFunction(text => document.activeElement?.textContent.trim() === text, text).catch(async () => assert.equal(await focusedText(), text));
       const rename = name => page.evaluate(({id, name}) => WaffleAssemblyUI.current().edit([{op: "set", id, values: {name}}]), {id: before.W5.run, name});
-      for (const [button, text] of [[barButton("Connect…"), "Connect…"], [detail.locator("button", {hasText: "Edit…"}), "Edit…"], [barButton("Release…"), "Release…"]]) {
+      for (const [button, text] of [[barButton("Connect boards…"), "Connect boards…"], [detail.locator("button", {hasText: "Edit…"}), "Edit…"], [barButton("Release assembly…"), "Release assembly…"]]) {
         await button.focus(); await page.keyboard.press("Enter"); await page.keyboard.press("Enter"); await dlg.first().waitFor();
         assert.equal(await dlg.count(), 1);
         await rename("W5 again"); await page.waitForFunction(() => /W5 again/.test(document.querySelector(".asm .asm-side").textContent));
@@ -1437,6 +1418,44 @@ require("../support/async-suite.cjs")(async () => {
       }
       await active(null); await side("W1").click();
       assert.deepEqual(await cablesNow(), before);
+      // The joint window shows and writes the connector of the revision that the active variant has. US has the Reference at Rev A, with another connector.
+      const joint = async (variant, distance) => {
+        await active(variant); await page.evaluate(() => WaffleAssemblyUI.current().refresh());
+        await page.evaluate(id => { const tab = WaffleAssemblyUI.current(); void WaffleAssemblyDialogs.jointStatement(tab, id, tab.state.boards.find(b => b.instance === id).interfaces[0].id); }, sensors.inst);
+        const field = dlg.locator("input[aria-label='Mating distance']"); await field.waitFor();
+        const shown = await field.inputValue();
+        assert.match(await dlg.locator(".ui-section-note").textContent(), /every variant whose revision has the same connector/); await shot(page, "joint-statement");
+        if (distance) { await field.fill(distance); await save(); } else { await page.keyboard.press("Escape"); await closed(); }
+        return shown;
+      };
+      await joint(null, "4.5");
+      assert.notEqual(await joint(nested.ids.us, "7"), "4.5", "what is said of Rev B is not shown for Rev A");
+      assert.deepEqual([await joint(null), await joint(nested.ids.us)], ["4.5", "7"], "each revision keeps what is said of it");
+      await undo(); await undo();
+      // A board of the base design that uses the revision which US has of another board changes with it, and the window says so before Accept.
+      const second = await page.evaluate(async ({like, us}) => {
+        const tab = WaffleAssemblyUI.current(), {instances, sources} = tab.state.model, {source, choices, variant} = instances.get(like), {project, pcb, revision} = sources.get(choices[us].source);
+        await tab.apply([{op: "add_board", name: "Reference 2", project, pcb, revision, variant}]);
+        const {id} = [...tab.state.model.instances.values()].find(i => i.name === "Reference 2");
+        await tab.apply([{op: "choose", id, variant: us, values: {source}}]);
+        return choices[us].source;
+      }, {like: sensors.inst, us: nested.ids.us});
+      await active(nested.ids.us); await page.evaluate(() => WaffleAssemblyUI.current().refresh());
+      await page.evaluate(id => void WaffleAssemblyUI.current().command("assembly-review-update", id), second);
+      await dlg.locator("text=Also changed: Reference 2 in the base design.").waitFor(); await shot(page, "review-update-other-uses");
+      await page.keyboard.press("Escape"); await closed(); await undo(); await undo();
+      await page.evaluate(module => { const tab = WaffleAssemblyUI.current(); void tab.command("assembly-review-update", [...tab.state.model.sources.values()].find(s => s.project.id === module).id); }, nested.module.id);
+      await dlg.locator("button", {hasText: "Accept for selected boards…"}).click();
+      await page.locator("dialog[open] .ui-section-note", {hasText: "Variants without a revision of their own"}).waitFor(); await shot(page, "review-update-accept-for");
+      while (await page.locator("dialog[open]").count()) { await page.keyboard.press("Escape"); await page.waitForTimeout(200); }
+      // Another position does not touch what an update compares, so it is accepted.
+      await active(null); await page.evaluate(() => WaffleAssemblyUI.current().refresh());
+      await command("assembly-review-update")(); await dlg.locator("button", {hasText: "Accept"}).last().waitFor();
+      await edits([{op: "place", instance: sensors.inst, pose: {datum: null, on: null, at: [200, 0, 0], turn: [0, 0, 0]}}]);
+      await dlg.locator("button", {hasText: "Accept"}).last().click(); await closed();
+      assert.equal(await now(m => { const i = [...m.instances.values()].find(i => i.name === "Reference"); return [i.pose.at[0], m.sources.get(i.source).revision].join(); }), "200,working");
+      await undo(); await undo();
+      await page.evaluate(() => WaffleAssemblyUI.current().refresh()); await side("W1").click();
       // Another kind is another cable: nothing asks for whom, the others keep theirs, and the new one has a name of its own.
       await detail.locator("button", {hasText: "Edit…"}).click();
       assert.equal(await change.count(), 1, "a shared cable asks for whom the change is");
@@ -1511,10 +1530,12 @@ require("../support/async-suite.cjs")(async () => {
       // A STEP file says which boards it does not hold.
       const apart = await page.evaluate(async () => {
         const tab = WaffleAssemblyUI.current(), one = [...tab.state.model.instances.values()].find(i => i.pose && WaffleAssemblyRows.settled(i, tab.state.variant.id).installed !== false);
+        void tab.refresh(); // an edit that comes while the boards are read ends that reading
         await tab.edit([{op: "place", instance: one.id, pose: null}]);
         window.__exportedFiles.length = 0; window.__told.length = 0;
         return one.name;
       });
+      await page.waitForFunction(() => !WaffleAssemblyUI.current().state.reading);
       await page.locator(".asm .asm-bar button", {hasText: "Export"}).click();
       await page.locator(".ui-menu button, [role=menuitem]", {hasText: "Product 3D (.step)"}).click();
       await page.waitForFunction(() => window.__told.some(text => /\.step/.test(text)));
@@ -1553,7 +1574,7 @@ require("../support/async-suite.cjs")(async () => {
       await side("W1").click();
       assert.equal(await page.locator(".asm .asm-notice").innerText(), "");
       assert.equal(await page.locator(".asm .asm-detail").locator("button", {hasText: /^(Edit…|Remove)$/}).count(), 0, "nothing offers an edit");
-      assert.deepEqual(await page.locator(".asm .asm-bar button", {hasText: /^(Add…|Connect…)$/}).evaluateAll(all => all.map(b => b.disabled)), [true, true]);
+      assert.deepEqual(await page.locator(".asm .asm-bar button", {hasText: /^(Add|Connect boards…)$/}).evaluateAll(all => all.map(b => b.disabled)), [true, true]);
       // A command from the palette tells why, before a dialog asks for anything. Delete does nothing.
       await side("W1").focus(); await page.keyboard.press("Delete");
       for (const id of ["assembly-add-board", "assembly-connect"]) {
@@ -1595,7 +1616,7 @@ require("../support/async-suite.cjs")(async () => {
       assert.deepEqual(await openBoard(null), []);
       assert.match((await openBoard(nestedFolders.find(f => f.id !== lost.id).dir)).join(), /^The folder you chose is not /);
       await page.evaluate(dir => { window.__choose = dir; }, lost.dir);
-      await page.locator(".asm-notice button", {hasText: "Locate…"}).click();
+      await page.locator(".asm-notice button", {hasText: "Locate board…"}).click();
       await page.waitForFunction(() => window.__chosen && !WaffleAssemblyUI.current().state.reading && !WaffleAssemblyUI.current().state.missing.length);
       assert.equal(await field.innerText().then(text => text.replace(/\s+/g, " ")), "Variant Low cost");
       // A project's page names the variant that each installed one has, and no other while the variant is changed.
@@ -1603,13 +1624,15 @@ require("../support/async-suite.cjs")(async () => {
         const tab = WaffleAssemblyUI.current(), box = document.querySelector(".asm-page:not([hidden]) .asm-detail"), seen = new Set(), row = () => [...box.querySelectorAll(".ui-row")].find(r => /Module 3/.test(r.textContent))?.textContent;
         tab.switchVariant(demo); tab.choose({kind: "source", id: [...tab.state.model.sources.values()].find(s => s.project.id === module).id});
         while (!/Base design/.test(row())) await new Promise(r => setTimeout(r, 20));
+        const left = [...box.querySelectorAll(".ui-row")].find(r => /Module 2/.test(r.textContent))?.textContent;
         const watch = new MutationObserver(() => seen.add(row())); watch.observe(box, {childList: true, subtree: true});
         tab.switchVariant(us);
         while (!/Lite/.test(row())) await new Promise(r => setTimeout(r, 20));
         watch.disconnect();
-        return [...seen];
+        return {left, seen: [...seen]};
       }, {us: nested.ids.us, demo: nested.ids.demo, module: nested.module.id});
-      assert.ok(named.length && !named.some(text => /Base design/.test(text)), JSON.stringify(named));
+      assert.ok(named.seen.length && !named.seen.some(text => /Base design/.test(text)), JSON.stringify(named));
+      assert.match(named.left, /Not installed/, "Demo leaves Module 2 out, without a variant of its own");
     }
 
     // ------------------------------------------------------------------ 4. 200 boards / 500 connections smoothness + touch check

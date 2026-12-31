@@ -294,7 +294,7 @@ globalThis.WaffleCanvas = (() => {
     if(text && size>=5)textAt(ctx,text,0,size*c/2,size,ink,"center",600,true);
   }
   function drawRegionPath(ctx,item) {
-    const areas=PCB.regionAreas(item);
+    const areas=PCB.regionAreas(item,!!(item.fill||item.cutout));
     if(!areas)return false;
     ctx.beginPath();
     for(const {outer,holes} of areas)for(const contour of [outer,...holes])WaffleBoardShape.traceContour(ctx,contour,true);
@@ -1087,8 +1087,8 @@ globalThis.WaffleCanvas = (() => {
     }
     const ps=s.points;
     if(!ps?.length)return Infinity;
-    const areas=PCB.regionAreas(s);
-    if(areas)return Math.max(0,distanceToAreas(p,areas,s.fill)-(s.width||0)/2);
+    const areas=PCB.regionAreas(s,!!(s.fill||s.cutout));
+    if(areas){const {filled,distance}=distanceToAreas(p,areas,s.fill);return filled?0:Math.max(0,distance-(s.width||0)/2);}
     if(s.fill && WaffleBoardShape.polyContains(ps,p))return 0;
     let d=s.closed?A.nearSegment(p,ps[ps.length-1],ps[0]):Infinity;
     for(let n=1;n<ps.length;n++)d=Math.min(d,A.nearSegment(p,ps[n-1],ps[n]));
@@ -1100,7 +1100,7 @@ globalThis.WaffleCanvas = (() => {
     const [a,b]=S.ends(arc);
     return Math.min(gap(p,a),gap(p,b));
   }
-  // 0 inside a filled area.
+  // {filled, distance}: filled is true inside a filled area, distance is to the nearest contour segment.
   function distanceToAreas(p,areas,fill) {
     let filled=false,distance=Infinity;
     for(const {outer,holes} of areas)for(const contour of [outer,...holes]){
@@ -1108,7 +1108,7 @@ globalThis.WaffleCanvas = (() => {
       for(const segment of contour)distance=Math.min(distance,segment.kind==="arc"
         ?distanceToArc(p,segment):A.nearSegment(p,segment.a,segment.b));
     }
-    return filled?0:distance;
+    return {filled,distance};
   }
   function distanceToWireHop(i,p,doc,wireHops) {
     let last,distance=Infinity;
@@ -1139,10 +1139,10 @@ globalThis.WaffleCanvas = (() => {
         const distance=distanceToWireHop(i,p,doc,opts.wireHops);
         if(distance!==null)return distance-Math.max(1/scale,schematicStrokeWidth(i))/2;
       }
-      const areas=doc.kind==="pcb"&&PCB.regionAreas(i);
+      const areas=doc.kind==="pcb"&&PCB.regionAreas(i,!!(i.fill||i.cutout));
       if(areas){
-        const distance=distanceToAreas(p,areas,i.fill);
-        if(!distance)return tol;
+        const {filled,distance}=distanceToAreas(p,areas,i.fill);
+        if(filled)return tol;
         const width=PCB.boardStrokeWidth(i);
         return distance-(width===null?0:Math.max(1/scale,width)/2);
       }
@@ -1603,15 +1603,23 @@ globalThis.WaffleCanvas = (() => {
       while(lo<hi){const m=lo+hi>>1;if(R.get(all[m])<r)lo=m+1;else hi=m;}
       return lo;
     }
-    function leaveRanks(c,item){
-      const r=c.ranks.get(item);if(r===undefined)return;
-      const k=rankPlace(c,r);
-      if(c.all[k]===item)c.all.splice(k,1);
-      c.ranks.delete(item);
+    function flushRanks(c,leaving,inserted){
+      const all=c.all,R=c.ranks;
+      if(leaving.size){
+        let w=0;
+        for(let i=0;i<all.length;i++)if(!leaving.has(all[i]))all[w++]=all[i];
+        all.length=w;leaving.clear();
+      }
+      if(!inserted.length)return;
+      if(inserted.length>1)inserted.sort((a,b)=>R.get(a)-R.get(b));
+      let i=all.length-1,j=inserted.length-1,w=i+inserted.length;
+      all.length=w+1;
+      while(j>=0)all[w--]=i>=0 && R.get(all[i])>R.get(inserted[j])?all[i--]:inserted[j--];
+      inserted.length=0;
     }
-    // Puts an object that stands at place `at` of the document's list into c.all between the drawn
-    // objects around it, with a rank between theirs. false: too many objects without a rank around it.
-    function placeAt(c,item,at){
+    // Assigns an object at place `at` of the document's list a rank between the drawn objects around
+    // it, queuing it for one linear merge into c.all. false: too many objects without a rank around it.
+    function placeAt(c,item,at,leaving,inserted){
       const items=c.doc.items,R=c.ranks;
       let lo,hi,k=at-1,n=0;
       while(k>=0 && (lo=R.get(items[k]))===undefined){k--;if(++n>WALK_MAX)return false;}
@@ -1623,11 +1631,11 @@ globalThis.WaffleCanvas = (() => {
       else if(hi===undefined)r=Math.max(lo+1,c.rank);
       else{
         r=lo+(hi-lo)/2;
-        // No number left between the two: the ranks are read again from c.all (rare).
-        if(!(r>lo && r<hi)){c.ranks=null;ranksOf(c);return placeAt(c,item,at);}
+        // No number left between the two: flush pending list edits and read ranks again from c.all (rare).
+        if(!(r>lo && r<hi)){flushRanks(c,leaving,inserted);c.ranks=null;ranksOf(c);return placeAt(c,item,at,leaving,inserted);}
       }
       if(r>=c.rank)c.rank=Math.floor(r)+1;
-      c.all.splice(rankPlace(c,r),0,item);R.set(item,r);
+      R.set(item,r);inserted.push(item);
       c.index?.insert(item,r);
       return true;
     }
@@ -1682,6 +1690,7 @@ globalThis.WaffleCanvas = (() => {
     function apply(changed,poursChanged=false,known=false,removed=[],complete=known,exact=false,tidy=false,placed=null){
       const c=cache,priorBounds=c.bounds;let box=null,shrinking=false,sizeDelta=0;
       const added=changed.filter(i=>c.byId.get(i.id)!==i),moved=placed?changed.filter(i=>placed.has(i)&&c.byId.get(i.id)===i):[];
+      const fresh=added.length?new Set(added):null;
       // (Without places, an object the journal names that did not change may have moved in the list: it is compared.)
       const structural=!!(added.length || removed.length || moved.length || known && !tidy && !placed);
       const flipped=[];
@@ -1689,10 +1698,10 @@ globalThis.WaffleCanvas = (() => {
       let appendOnly=true,tail=false,inPlace=false;
       if(structural){
         if(!known){setCache();return;}
-        const items=c.doc.items,fresh=new Set(added);
+        const items=c.doc.items;
         if(tidy && !moved.length && removed.length<=TAIL_MAX && c.length-removed.length+added.length===items.length){
           tail=true;
-          for(let k=items.length-added.length;k<items.length;k++)if(!fresh.has(items[k])){tail=false;break;}
+          for(let k=items.length-added.length;k<items.length;k++)if(!fresh?.has(items[k])){tail=false;break;}
         }
         // Every object that came is one the journal placed: they are put where they stand.
         if(!tail && placed && removed.length<=TAIL_MAX && c.length-removed.length+added.length===items.length && added.every(i=>placed.has(i))){
@@ -1703,7 +1712,7 @@ globalThis.WaffleCanvas = (() => {
           const gone=new Set(removed.map(r=>r.item)),before=c.all.filter(i=>!gone.has(i));
           let pos=0,sawNew=false;
           for(const i of items){
-            if(fresh.has(i)){sawNew=true;continue;}
+            if(fresh?.has(i)){sawNew=true;continue;}
             if(!c.boxes.has(i))continue;
             if(before[pos++]!==i){setCache();return;}
             if(sawNew)appendOnly=false;
@@ -1729,7 +1738,7 @@ globalThis.WaffleCanvas = (() => {
         const b=objectBox(i,c.doc,c.defs);
         rememberProjectText(c.parameterLabels,c.doc,i,c.defs);
         const valid=b&&b.every(Number.isFinite);
-        if(!!old!==!!valid){if(!structural){setCache();return;}if(!added.includes(i))flipped.push(i);}
+        if(!!old!==!!valid){if(!structural){setCache();return;}if(!fresh?.has(i))flipped.push(i);}
         if(exact && old?.some((v,n)=>v===priorBounds[n] && v!==b[n]))shrinking=true;
         if(old)box=box?union(box,old):old.slice();
         if(valid){c.boxes.set(i,b);c.bounds=c.bounds?union(c.bounds,b):b.slice();box=box?union(box,b):b.slice();}
@@ -1757,8 +1766,17 @@ globalThis.WaffleCanvas = (() => {
         if(tail){
           // The list of drawn objects loses what went and gains what came, at its end. In the index an
           // object's rank only orders it among the others: what went leaves a gap, what came ranks last.
-          if(c.ranks)for(const {item} of removed)leaveRanks(c,item);
-          else for(const {item} of removed){const k=c.all.indexOf(item);if(k>=0)c.all.splice(k,1);}
+          if(removed.length===1){
+            const item=removed[0].item,r=c.ranks?.get(item),k=c.ranks?(r!==undefined?rankPlace(c,r):-1):c.all.indexOf(item);
+            if(k>=0 && c.all[k]===item)c.all.splice(k,1);
+            c.ranks?.delete(item);
+          }else if(removed.length>1){
+            const gone=new Set(removed.map(r=>r.item)),all=c.all;
+            if(c.ranks)for(const item of gone)c.ranks.delete(item);
+            let w=0;
+            for(let i=0;i<all.length;i++)if(!gone.has(all[i]))all[w++]=all[i];
+            all.length=w;
+          }
           let rank=Math.max(c.rank||0,c.length);
           for(let k=c.doc.items.length-added.length;k<c.doc.items.length;k++){
             const i=c.doc.items[k];
@@ -1768,19 +1786,22 @@ globalThis.WaffleCanvas = (() => {
           c.rank=rank;
         }else if(inPlace){
           // What went and what moved leave the list; what came and what moved take their places in
-          // the order of the document's list, each between the drawn objects around it.
-          for(const {item} of removed)leaveRanks(c,item);
-          for(const i of placed.keys())leaveRanks(c,i);
+          // the order of the document's list, each between the drawn objects around it, merged in one pass.
+          const leaving=new Set(),inserted=[],R=c.ranks;
+          const leave=item=>{if(R.delete(item))leaving.add(item);};
+          for(const {item} of removed)leave(item);
+          for(const i of placed.keys())leave(i);
           // An object that stayed where it was and gained or lost its drawing.
           for(const i of flipped)if(!placed.has(i)){
             if(c.boxes.has(i)){setCache();return;}
-            leaveRanks(c,i);c.index?.remove(i);
+            leave(i);c.index?.remove(i);
           }
           const end=c.doc.items.length-placed.size;
           for(const [i,at] of placed){
             if(at<end)appendOnly=false;
-            if(c.boxes.has(i) && !placeAt(c,i,at)){setCache();return;}
+            if(c.boxes.has(i) && !placeAt(c,i,at,leaving,inserted)){setCache();return;}
           }
+          flushRanks(c,leaving,inserted);
         }else{c.all=c.doc.items.filter(i=>c.boxes.has(i));c.index?.reorder(c.doc.items);c.ranks=null;}
         c.length=c.doc.items.length;
         if(c.preparation)c.preparation={next:0,index:null};}

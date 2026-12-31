@@ -207,6 +207,32 @@ function probeRegionCutouts(GPU) {
           wrong.push([outline, inPart ? "part" : "free", "width " + width, gpu ? "gpu" : "2d", ...point].join(" "));
       }
     }
+    // Stroked cutouts on translucent and two-tone package fills must not paint the GPU hole-bridging slit.
+    const hole = [box(-2,-2,2,2)], sq = box(-5,-5,5,5), sqPts = S.flattenContour(sq);
+    const prevTopAlpha = WafflePCBAppearance.layerAlpha("Top");
+    const slitCases = [
+      ["free-translucent", {id:"free", kind:"graphic", layer:"Top", fill:true, closed:true, width:.4, points:sqPts, regionShape:{version:1, contour:sq, cutouts:hole, sig:S.signature(sqPts)}}, new Map(), .5],
+      ["part-package", {id:"part", kind:"part", def:"pkg", layer:"Top", x:0, y:0, angle:0, showRef:false, showValue:false},
+        new Map([["pkg", {footprint:{pads:[], shapes:[{kind:"path", layer:"Top", style:"package", fill:true, width:.4, points:sqPts, regionShape:{version:1, contour:sq, cutouts:hole, sig:S.signature(sqPts)}}]}}]]), null],
+    ];
+    try {
+      for (const [label, item, defs, topAlpha] of slitCases) {
+        WafflePCBAppearance.setLayerOpacity("Top", topAlpha ?? prevTopAlpha);
+        const doc = Waffle.sheet("pcb", "Slit " + label); doc.items = [item];
+        for (const gpu of [false,true]) {
+          GPU.enable(gpu); view.render(doc, defs, {editorPane:true, noReuse:true, grid:false, origin:false, showUnrouted:false});
+          const surface = gpu ? GPU.composite(I) : canvas;
+          if (!surface) throw Error("no GPU frame for slit check");
+          const at = point => [...surface.getContext("2d").getImageData(...view.worldToScreen(point).map(v => Math.floor(v * I.cam()[6])),1,1).data].join(",");
+          const ground = at([-8,0]);
+          if (at([-3.5,-2]) === ground || at([0,0]) !== ground) wrong.push([label, gpu ? "gpu" : "2d", "fill-or-hole"].join(" "));
+          if (at([3.5,-2]) !== at([-3.5,-2])) wrong.push([label, gpu ? "gpu" : "2d", "slit", at([3.5,-2]), "!==", at([-3.5,-2])].join(" "));
+          if (at([3.5,2]) !== at([-3.5,2])) wrong.push([label, gpu ? "gpu" : "2d", "slit-bot", at([3.5,2]), "!==", at([-3.5,2])].join(" "));
+        }
+      }
+    } finally {
+      WafflePCBAppearance.setLayerOpacity("Top", prevTopAlpha);
+    }
     return wrong;
   } finally {
     GPU.release(I); GPU.enable(wasEnabled); host.remove();

@@ -1,15 +1,15 @@
 "use strict";
 // The one notice for failed background services (app/shell/problems-diagnostics/fault-notice.js):
-// Try Again retries every failed service and asks WaffleFollow to replan; an undo
+// Try again retries every failed service and asks WaffleFollow to replan; an undo
 // change event (source: "undo") triggers the same retry, while ordinary edits do not.
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 
 const G = globalThis;
-const saved = Object.fromEntries(["document", "WaffleUIKit", "WaffleFollow", "WaffleNavHost"].map(k => [k, G[k]]));
+const saved = Object.fromEntries(["WaffleToast", "WaffleUIKit", "WaffleFollow", "WaffleNavHost"].map(k => [k, G[k]]));
 const attached = [], changeListeners = [];
 let replans = 0;
-G.document = {body: {append(el) { el.isConnected = true; attached.push(el); }}};
+G.WaffleToast = {notice(el, gone) { gone?.remove(); if (el) { el.isConnected = true; attached.push(el); } }};
 G.WaffleUIKit = {
   button(label, opts) { return {label, ...opts}; },
   notice(opts) {
@@ -34,14 +34,14 @@ try {
   const key = F.service({id: "design-worker", owner: "test", recovery: "rebuild", restarts: 0, name: "design worker",
     says: "Search, navigation and the schematic checks stopped working.", retried: () => retried++});
 
-  // 1. Failing shows one notice; Try Again retries the service and plans checks now.
+  // 1. Failing shows one notice; Try again retries the service and plans checks now.
   F.lost(key, "crash");
   assert.equal(attached.length, 1);
   assert.equal(attached[0].title, "Search, navigation and the schematic checks stopped working.");
   assert.ok(attached[0].classes.has("fault-notice"));
-  action("Try Again").run();
-  assert.deepEqual([retried, F.failed().length, attached.length], [1, 0, 0], "Try Again retries the service and clears the notice");
-  assert.equal(replans, 1, "Try Again asks WaffleFollow to replan");
+  action("Try again").run();
+  assert.deepEqual([retried, F.failed().length, attached.length], [1, 0, 0], "Try again retries the service and clears the notice");
+  assert.equal(replans, 1, "Try again asks WaffleFollow to replan");
 
   // 2. Ordinary edits leave a failed service failed; an undo change retries it and plans checks.
   replans = 0;
@@ -60,12 +60,12 @@ try {
   emitChange({source: "undo"});
   assert.deepEqual([retried, replans], [2, 0]);
 
-  // 4. Dismiss hides the notice until a different failure arrives; closing clears it.
+  // 4. Close hides the notice until a different failure arrives; closing clears it.
   const other = F.service({id: "drc", owner: "test", recovery: "rebuild", restarts: 0, name: "drc", says: "DRC stopped."});
   F.lost(key, "crash");
   assert.equal(attached.length, 1);
-  action("Dismiss").run();
-  assert.equal(attached.length, 0, "Dismiss hides the notice");
+  action("Close").run();
+  assert.equal(attached.length, 0, "Close hides the notice");
   F.lost(key, "crash");
   assert.equal(attached.length, 0, "the same dismissed failure stays hidden");
   F.lost(other, "crash");
@@ -86,7 +86,7 @@ try {
   D.onFault(null);
   F.close(wired);
 
-  console.log("fault-notice: Try Again, check replan, undo retry, diagnostics hook and dismiss OK");
+  console.log("fault-notice: Try again, check replan, undo retry, diagnostics hook and dismiss OK");
 } finally {
   for (const [k, v] of Object.entries(saved)) if (v === undefined) delete G[k]; else G[k] = v;
 }

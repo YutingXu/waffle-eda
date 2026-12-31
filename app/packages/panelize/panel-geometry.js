@@ -1,6 +1,7 @@
 "use strict";
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleBoardShape && typeof require === "function") require("../../kernel/geometry/board-shape-core.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // The geometry of a panel's layout (panel.js layout): the routed profile, the tabs with their mouse bites, what stands on
 // the rails and the copper between it. Millimetres, Y down, panel frame from (0, 0) to (W, H).
 globalThis.WafflePanelGeometry = (() => {
@@ -34,13 +35,13 @@ globalThis.WafflePanelGeometry = (() => {
     }
     const loops = [];
     for (;;) {
-      let start = null;
-      for (const [k, list] of out) if (list.length) { start = k.split(",").map(Number); break; }
-      if (!start) break;
+      const first = out.keys().next();
+      if (first.done) break;
+      const start = first.value.split(",").map(Number);
       const loop = [start];
       let cur = start, dir = null;
       for (let guard = 0; guard < 4 * nx * ny + 8; guard++) {
-        const list = out.get(key(cur[0], cur[1]));
+        const curKey = key(cur[0], cur[1]), list = out.get(curKey);
         if (!list?.length) break;
         let pick = 0;
         if (list.length > 1 && dir) {
@@ -49,6 +50,7 @@ globalThis.WafflePanelGeometry = (() => {
           pick = list.reduce((best, n, i) => turn(n) < turn(list[best]) ? i : best, 0);
         }
         const next = list.splice(pick, 1)[0];
+        if (!list.length) out.delete(curKey);
         dir = [next[0] - cur[0], next[1] - cur[1]];
         cur = next;
         if (cur[0] === start[0] && cur[1] === start[1]) break;
@@ -116,12 +118,89 @@ globalThis.WafflePanelGeometry = (() => {
   // the other, chained into loops. Outer loops counter-clockwise on screen, holes clockwise, so material is on the left of
   // every piece. Edges that lie on each other are cut at each other's ends: a piece both have is boundary once when both
   // have material on the same side, and none when it is between them. open: some pieces do not close, which is a fault.
+  function ringBox(ring) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < ring.length; i++) {
+      const x = ring[i][0], y = ring[i][1];
+      if (x < x0) x0 = x; if (x > x1) x1 = x;
+      if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    return [x0, y0, x1, y1];
+  }
+  // Zero-allocation spatial lookup over bounding boxes using WaffleGeometry.boxGrid.
+  // Chooses cell pitch adaptively from the 75th-percentile box span so large boards (e.g. 100mm+) stay indexed.
+  function boxIndex(items, boxOf, minPitch) {
+    const {boxGrid, safeCell} = WaffleGeometry, boxes = new Array(items.length), spans = [];
+    for (let i = 0; i < items.length; i++) {
+      const b = boxOf(items[i]);
+      boxes[i] = b;
+      const s = Math.max(b[2] - b[0], b[3] - b[1]);
+      if (Number.isFinite(s) && s > 0) spans.push(s);
+    }
+    let pitch = minPitch;
+    if (spans.length) {
+      spans.sort((a, b) => a - b);
+      const p75 = spans[Math.min(spans.length - 1, Math.floor(spans.length * 0.75))];
+      if (p75 > 0) pitch = Math.max(minPitch, p75 / 4);
+    }
+    const grid = boxGrid(pitch), wide = [];
+    for (let i = 0; i < items.length; i++) {
+      const b = boxes[i];
+      const c0 = Math.floor(b[0] / pitch), c1 = Math.floor(b[2] / pitch), r0 = Math.floor(b[1] / pitch), r1 = Math.floor(b[3] / pitch);
+      if (!safeCell(c0) || !safeCell(c1) || !safeCell(r0) || !safeCell(r1) || (c1 - c0 + 1) * (r1 - r0 + 1) > 64) wide.push(i);
+      else grid.insert(i, b[0], b[1], b[2], b[3]);
+    }
+    return {
+      any(x0, y0, x1, y1, test) {
+        for (let k = 0; k < wide.length; k++) if (test(wide[k])) return true;
+        return !!grid.query(x0, y0, x1, y1, test);
+      },
+      each(x0, y0, x1, y1, visit) {
+        for (let k = 0; k < wide.length; k++) visit(wide[k]);
+        grid.query(x0, y0, x1, y1, visit);
+      }
+    };
+  }
+  function ringContains(p, entry) {
+    const [x, y] = p, b = entry.box;
+    if (x < b[0] || x > b[2] || y < b[1] || y > b[3]) return false;
+    const ring = entry.ring, n = ring.length;
+    if (n < 64 || !(b[3] > b[1])) return WaffleGeometry.inRingAt(x, y, ring);
+    if (!entry.rows) {
+      const ny = Math.min(256, Math.max(1, Math.ceil(Math.sqrt(n)))), rowH = (b[3] - b[1]) / ny;
+      if (!(rowH > 0) || !Number.isFinite(rowH)) return WaffleGeometry.inRingAt(x, y, ring);
+      const rows = Array.from({length: ny}, () => []);
+      const rowOf = v => Math.max(0, Math.min(ny - 1, Math.floor((v - b[1]) / rowH)));
+      for (let i = 0, j = n - 1; i < n; j = i++) {
+        const ay = ring[i][1], by = ring[j][1];
+        const r0 = rowOf(ay < by ? ay : by), r1 = rowOf(ay > by ? ay : by);
+        for (let r = r0; r <= r1; r++) rows[r].push(i);
+      }
+      entry.rows = rows; entry.rowOf = rowOf;
+    }
+    let odd = false;
+    const row = entry.rows[entry.rowOf(y)], crosses = WaffleGeometry.crosses;
+    for (let k = 0; k < row.length; k++) {
+      const i = row[k], j = i ? i - 1 : n - 1, a = ring[i], c = ring[j];
+      if (crosses(x, y, a[0], a[1], c[0], c[1])) odd = !odd;
+    }
+    return odd;
+  }
   const TOUCH = 2e-6; // two points on the 1e-6 grid of the panel are the same line within this
   function routed(rects, polys) {
     const U = trace(rects), {polyArea} = WaffleBoardShape, key = p => p[0] + "," + p[1];
-    const inRects = p => rects.some(r => p[0] > r[0] - 1e-9 && p[0] < r[2] + 1e-9 && p[1] > r[1] - 1e-9 && p[1] < r[3] + 1e-9);
+    const inRect = (p, r) => p[0] > r[0] - 1e-9 && p[0] < r[2] + 1e-9 && p[1] > r[1] - 1e-9 && p[1] < r[3] + 1e-9;
+    const ulp = p => Math.max(1e-9, (Math.abs(p[0]) + Math.abs(p[1])) * 1e-12);
+    const rectIdx = rects.length > 16 ? boxIndex(rects, r => r, 8) : null;
+    const inRects = rectIdx
+      ? p => { const s = 1e-9 + ulp(p); return rectIdx.any(p[0] - s, p[1] - s, p[0] + s, p[1] + s, i => inRect(p, rects[i])); }
+      : p => rects.some(r => inRect(p, r));
     const rings = polys.map(q => { const ring = q.map(p => p.map(r6)); return polyArea(ring) > 0 ? ring.reverse() : ring; });
-    const inPolys = p => rings.some(q => WaffleGeometry.inRing(p, q));
+    const ringEntries = rings.map(ring => ({ring, box: ringBox(ring), rows: null, rowOf: null}));
+    const ringIdx = ringEntries.length > 8 ? boxIndex(ringEntries, e => e.box, 12) : null;
+    const inPolys = ringIdx
+      ? p => { const s = ulp(p); return ringIdx.any(p[0] - s, p[1] - s, p[0] + s, p[1] + s, i => ringContains(p, ringEntries[i])); }
+      : p => ringEntries.some(e => ringContains(p, e));
     const edgesOf = loops => loops.flatMap(l => l.map((a, i) => ({a, b: l[(i + 1) % l.length], cuts: []}))), R = edgesOf([...U.outer, ...U.holes]), Q = edgesOf(rings);
     const box = e => [Math.min(e.a[0], e.b[0]) - TOUCH, Math.min(e.a[1], e.b[1]) - TOUCH, Math.max(e.a[0], e.b[0]) + TOUCH, Math.max(e.a[1], e.b[1]) + TOUCH];
     const qTree = Q.length > 24 && globalThis.WaffleSpatial?.create ? globalThis.WaffleSpatial.create(Q, box) : null;
@@ -178,6 +257,7 @@ globalThis.WafflePanelGeometry = (() => {
   function placeTabs(P, instances, rails, {gap: [gx, gy], railGap, routed}) {
     const tabs = [], bites = [], skipped = [], warnings = [], tw = P.tabs.width, n = P.tabs.perEdge, manual = P.tabs.manual || {};
     const targets = [...instances.map(i => ({rect: i.box, inst: i})), ...rails.map(r => ({rect: r.rect, rail: r.side}))];
+    const targetIdx = targets.length > 24 ? boxIndex(targets, tg => tg.rect, 12) : null;
     for (const inst of instances) for (const side of ["left", "right", "top", "bottom"]) {
       if (!routed(inst, side)) continue;
       const [x0, y0, x1, y1] = inst.box, horiz = side === "top" || side === "bottom", start = horiz ? x0 : y0;
@@ -189,17 +269,23 @@ globalThis.WafflePanelGeometry = (() => {
       if (!set && tw * n > len * .9) { skip(["edge too short for its tabs (" + n + " × ", tw, ")"]); continue; }
       const fracs = set ? set.map(f => len > tw ? Math.min(1 - tw / 2 / len, Math.max(tw / 2 / len, f)) : .5) : Array.from({length: n}, (_, t) => (t + 1) / (n + 1));
       const edge = side === "left" ? x0 : side === "right" ? x1 : side === "top" ? y0 : y1, sign = side === "left" || side === "top" ? -1 : 1;
+      const maxD = Math.max(gap > 0 ? gap : 0, rgap > 0 ? rgap : 0) + 2e-6;
+      const nLo = Math.min(edge, edge + sign * maxD) - 2e-6, nHi = Math.max(edge, edge + sign * maxD) + 2e-6;
+      const useIdx = targetIdx && Number.isFinite(maxD);
       // The tab centred at c: its two ends and how far each reaches in, or why it cannot be there. null: nothing to hold to.
       const fit = c => {
         const a = c - tw / 2, b = c + tw / 2;
         let best = null;
-        for (const tg of targets) {
-          if (tg.inst === inst) continue;
+        const consider = i => {
+          const tg = targets[i];
+          if (tg.inst === inst) return;
           const r = tg.rect, lo = horiz ? r[0] : r[1], hi = horiz ? r[2] : r[3];
-          if (lo > a + 1e-6 || hi < b - 1e-6) continue;
+          if (lo > a + 1e-6 || hi < b - 1e-6) return;
           const near = sign > 0 ? (horiz ? r[1] : r[0]) : (horiz ? r[3] : r[2]), dist = (near - edge) * sign;
-          if (dist > 1e-6 && dist <= (tg.inst ? gap : rgap) + 1e-6 && (!best || dist < best.dist)) best = {tg, dist, near};
-        }
+          if (dist > 1e-6 && dist <= (tg.inst ? gap : rgap) + 1e-6 && (!best || dist < best.dist || dist === best.dist && i < best.i)) best = {tg, dist, near, i};
+        };
+        if (useIdx) targetIdx.each(horiz ? a - 2e-6 : nLo, horiz ? nLo : a - 2e-6, horiz ? b + 2e-6 : nHi, horiz ? nHi : b + 2e-6, consider);
+        else for (let i = 0; i < targets.length; i++) consider(i);
         // A tab between two boards is made once, from the board on its left or above.
         if (!best || best.tg.inst && sign < 0) return null;
         // Tabs reach the real board edge (chamfers, arcs, notches): measure inward from the bounding box.

@@ -361,7 +361,7 @@ def lock_demo(cdp, out, shared):
     wait(cdp, 0, BAR + ".includes('asks to edit')", "Alice sees Bob's request")
     check(True, "Alice sees “Bob asks to edit Board”")
     cdp.shot(out / "collab-lock-ask.png")
-    cdp.run(0, "[...document.querySelectorAll('.collab-bar button')].find(b => b.textContent === 'Hand Over').click(); return true;")
+    cdp.run(0, "[...document.querySelectorAll('.collab-bar button')].find(b => b.textContent === 'Hand over').click(); return true;")
     wait(cdp, 0, "!WaffleCollabLock.manager().held().includes(%s)" % json.dumps(board), "Alice releases")
     cdp.run(1, "await WaffleCollabLock.manager().tick(); return true;")
     wait(cdp, 1, "WaffleCollabLock.manager().held().includes(%s)" % json.dumps(board), "Bob receives the board")
@@ -906,7 +906,7 @@ def shared_versions(cdp, url):
         cdp.run(i, "testClick(document.querySelector('.hist-timeline'),'Save checkpoint');return true;")
         wait(cdp, i, "WaffleHistoryPanel.timeline()?.some(e=>e.snapshot?.reason==='checkpoint')", "local checkpoint")
         cdp.run(i, """window.testVersion=WaffleHistoryPanel.timeline().find(e=>e.snapshot?.reason==='checkpoint');
-          window.testVersionRow=()=>[...document.querySelectorAll('.hist-time')].find(row=>row.querySelector('.hist-label')?.textContent==='Checkpoint');return true;""")
+          window.testVersionRow=()=>[...document.querySelectorAll('.hist-time')].find(row=>row.querySelector('.ui-row-title')?.textContent==='Checkpoint');return true;""")
     check(cdp.run(1, """try {await WaffleCollabLive.prepareRestore(testVersion);return false;} catch {}
         return testVersionRow().textContent.includes('Restore copy') && !testVersionRow().textContent.includes('Review restore');"""),
           "guests can restore a private copy and cannot publish a shared restore")

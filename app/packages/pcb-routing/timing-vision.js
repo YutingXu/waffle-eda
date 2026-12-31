@@ -1,5 +1,5 @@
 "use strict";
-// Timing Vision and time-domain tuning (Allegro Timing Vision, AiDT/AiPT; KiCad 10
+// Timing vision and time-domain tuning (Allegro Timing vision, AiDT/AiPT; KiCad 10
 // time-domain tuning).
 //
 //   Delay model   model(board, defs): propagation delay per copper layer (ps/mm, εeff from the
@@ -18,7 +18,7 @@
 //                 (o.targetDelay, ps) or the delay target of its group or rule.
 //   DRC           drc(doc, defs, {R, active, flag, notes}) checks Propagation Delay and Matched
 //                 Delays rules (rules.js calls it).
-//   UI            View → Timing vision colours constrained tracks blue (short), green (ok),
+//   UI            View → Overlays → Timing vision colours constrained tracks blue (short), green (ok),
 //                 red (long) while routing and tuning, or always; a HUD near the cursor shows
 //                 the length or delay against the target with the tolerance band.
 globalThis.WaffleTiming = (() => {
@@ -587,8 +587,8 @@ globalThis.WaffleTiming = (() => {
     if (active("relativeDelay")) {
       const relRules = R.byType.relativeDelay || [];
       if (relRules.some(r => isXsDep(r.scopePlan) || isXsDep(r.scope2Plan))) {
-        if (!globalThis.WaffleXSignals) notes?.push?.("xSignal rules need the xSignals module (xsignals.js).");
-        else if (!L()?.xSignalLength) notes?.push?.("xSignal rules need the length engine (length-tuning.js).");
+        if (!globalThis.WaffleXSignals) notes?.push?.("xSignal rules need the xSignals module.");
+        else if (!L()?.xSignalLength) notes?.push?.("xSignal rules need the length engine.");
       }
       for (const {rule: r, violation} of relativeDelayViolations(doc, defs, relRules, R, {...options, timingMap: timing, filterNets})) {
         flag(r, violation);
@@ -608,7 +608,7 @@ globalThis.WaffleTiming = (() => {
   const on = () => always || live && busy();
 
   function statusFor(d) {
-    try { return targets(d, host.defs(), {revision: host.revision?.() ?? 0}); } catch (e) { globalThis.console?.warn?.("Timing Vision", e); return new Map(); }
+    try { return targets(d, host.defs(), {revision: host.revision?.() ?? 0}); } catch (e) { globalThis.console?.warn?.("Timing vision", e); return new Map(); }
   }
   // While routing: the one net's entry of the revision's status map, the same Map object every frame
   // (paths() is keyed on it, so the tracks' paths are rebuilt once per revision and net, not per frame).
@@ -769,7 +769,7 @@ globalThis.WaffleTiming = (() => {
     C?.setChecked("timing-vision", always); C?.setChecked("timing-vision-live", live); host?.invalidate(); later();
   }
   function set(change) { if (shared) shared.change(change); else change(); showSettings(); }
-  function setAlways(v) { set(() => { always = !!v; }); host?.info?.(always ? "Timing Vision on: constrained tracks are coloured short (blue), OK (green) and long (red)." : "Timing Vision shows only while routing and tuning" + (live ? "." : " (off)."));}
+  function setAlways(v) { set(() => { always = !!v; }); host?.info?.(always ? "Timing vision on: constrained tracks are coloured short (blue), OK (green) and long (red)." : "Timing vision shows only while routing and tuning" + (live ? "." : " (off)."));}
   function setLive(v) { set(() => { live = !!v; }); }
 
   function attach(h) {
@@ -793,8 +793,6 @@ globalThis.WaffleTiming = (() => {
     const C = globalThis.WaffleNavCommon;
     C?.setChecked("timing-vision", always); C?.setChecked("timing-vision-live", live);
     if (typeof document === "undefined") return;
-    C?.menuItem("view", "timing-vision-live", "Timing vision while routing", {after: "timing-vision", scope: "pcb", checkable: true});
-    C?.setChecked("timing-vision-live", live);
     let hitAt = 0;
     document.addEventListener("pointermove", e => {
       if (e.target?.tagName !== "CANVAS") { if (lastPointer) { lastPointer = null; later(); } return; }

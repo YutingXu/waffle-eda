@@ -11,5 +11,9 @@
 .drc-fix-status[data-state="ok"] {border-left-color:var(--ok-line)}
 .drc-fix-status[data-state="warn"] {border-left-color:var(--warn-line)}
 .drc-fix-status[data-state="bad"] {border-left-color:var(--bad-line)}
-.drc-fix-row {margin-inline-end:var(--s-6);vertical-align:baseline}
+.msg-panel .msg-grid tbody > tr[data-no] > td:has(> .drc-fix-row) {padding-inline-end:48px}
+.drc-fix-row {position:absolute;inset-block-start:50%;inset-inline-end:var(--s-8);translate:0 -50%}
+/* It stands at the end of the message in the table, inside the row's line, and at the end of the whole row in the list. */
+.msg-panel:not(.msg-list) .drc-fix-row {--ui-control-height:calc(var(--msg-row) - 2px);line-height:1}
+.msg-panel:not(.msg-list) td:has(> .drc-fix-row),.msg-list tr:has(.drc-fix-row) {position:relative}
 .msg-panel tr[aria-selected="true"] .drc-fix-row {color:inherit;border-color:currentColor}

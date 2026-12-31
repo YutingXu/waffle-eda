@@ -105,14 +105,22 @@ async function testUI() {
     const list = container.querySelector("ul");
     assert.ok(list?.hasClass("ui-list") && list.getAttribute("role") === "list");
     assert.deepEqual(listTexts(container), summary);
-    const buttons = ["Clear timing data", "Clear all learned data…", "Export habits…", "Import habits…"].map(l => action(container, l));
+    const buttons = ["Clear timing data…", "Clear all learned data…", "Export habits…", "Import habits…"].map(l => action(container, l));
     assert.ok(buttons.every(Boolean));
     const learned = container.querySelectorAll("section")[1];
     for (const b of buttons.slice(2)) assert.ok(b.parentNode === learned && b.dataset.variant === "quiet");
     for (const b of buttons.slice(0, 2)) assert.ok(b.hasClass("ui-button") && b.dataset.variant === undefined && b.parentNode.hasClass("ui-settings-row"));
     assert.deepEqual(learned.querySelectorAll(".ui-settings-label").map(l => l.textContent), ["Timing data", "All learned data"]);
 
-    buttons[0].onclick();
+    // Both clears ask through WaffleShell.confirm, in red; anything but yes keeps the data.
+    const asked = [];
+    let answer = false;
+    globalThis.WaffleShell = {confirm: async (_, o) => { asked.push([o.title, o.danger]); return answer; }};
+    for (const b of buttons.slice(0, 2)) await b.onclick();
+    assert.deepEqual([asked, clearCalls.length], [[["Clear timing data?", true], ["Clear all learned data?", true]], 0]);
+    answer = true;
+
+    await buttons[0].onclick();
     assert.deepEqual(clearCalls[0], ["timing"]);
     assert.match(statusEl.textContent, /timing/i);
     assert.equal(list.querySelectorAll("li").length, 4);
@@ -140,18 +148,6 @@ async function testUI() {
     assert.deepEqual(importedPayload, {format: "waffle-adaptive-habits", version: 1, transitions: {wire: 9}});
     assert.deepEqual(listTexts(container), ["Imported 6 tool transitions."]);
 
-    const dialogSpecs = [];
-    let nextDialogResult = "Cancel";
-    await withGlobals({WaffleShell: {dialog(spec) { dialogSpecs.push(spec); return {done: Promise.resolve(nextDialogResult)}; }}}, async () => {
-      const before = clearCalls.length;
-      await buttons[1].onclick();
-      assert.deepEqual([dialogSpecs.length, dialogSpecs[0].actions[1].variant, clearCalls.length], [1, "danger", before]);
-      nextDialogResult = dialogSpecs[0].actions[1].label;
-      await buttons[1].onclick();
-      assert.equal(clearCalls.length, before + 1);
-      assert.deepEqual(clearCalls.at(-1), ["all", {includeDomains: true}]);
-    });
-
     const note = container.querySelector(".ui-settings-note");
     for (const re of [/never exported/i, /Design rules/i, /idle/i]) assert.match(note.textContent, re);
     assert.equal(adaptiveListeners.size, 1);
@@ -166,14 +162,14 @@ async function testUI() {
       suppression: [], naming: ["Rails: 3V3 (4)"], frecency: ["2 contextual search items remembered"],
       domains: [
         {id: "routing-habits", title: "Routing habits", lines: ["8 routes observed."]},
-        {id: "quick-search", title: "Quick Search ranking", lines: ["Quick Search ranking: 5 choices ranked.", "12 commands boosted."]},
+        {id: "quick-search", title: "Quick search ranking", lines: ["Quick search ranking: 5 choices ranked.", "12 commands boosted."]},
         {id: "empty-domain", title: "Empty domain", lines: []},
       ],
     });
     const disposeDom = AdaptivePrefs.renderPage(domContainer, P, fakePrefsApi(domContainer));
     assert.deepEqual(listTexts(domContainer), [
       "drag-pause: p50 180 ms (12 samples)", "wire -> label (75%, 6)", "Rails: 3V3 (4)", "2 contextual search items remembered",
-      "Routing habits: 8 routes observed.", "Quick Search ranking: 5 choices ranked.", "Quick Search ranking: 12 commands boosted.",
+      "Routing habits: 8 routes observed.", "Quick search ranking: 5 choices ranked.", "Quick search ranking: 12 commands boosted.",
     ]);
     const secs = domContainer.querySelectorAll("section");
     assert.equal(secs.length, 2);
@@ -190,7 +186,7 @@ async function testUI() {
     assert.equal(detachedBody.querySelectorAll(".prf-status").length, 0);
     dlg2.append(detachedBody);
     assert.equal(dlg2.querySelectorAll(".prf-status").length, 1);
-    action(detachedBody, "Clear timing data").onclick();
+    await action(detachedBody, "Clear timing data…").onclick();
     assert.match(dlg2Status.textContent, /timing/i);
     assert.equal(dlg2.querySelectorAll(".prf-status").length, 1);
     await Promise.resolve(); assert.equal(adaptiveListeners.size, 1);
@@ -217,18 +213,18 @@ async function testUI() {
     AdaptivePrefs.renderPage(container2, P, fakePrefsApi(container2));
     await Promise.resolve();
     assert.deepEqual([adaptiveListeners.size, container2.querySelector(".ui-status-line")], [1, null]);
-    action(container2, "Clear timing data").onclick();
+    await action(container2, "Clear timing data…").onclick();
     assert.equal(container2.querySelector(".ui-status-line")?.getAttribute("role"), "status");
     container2.parentNode = null; emitAdaptive();
     assert.equal(adaptiveListeners.size, 0);
   });
 
   // 8. Graceful behavior when WaffleAdaptive is not yet loaded
-  withGlobals({WaffleAdaptive: undefined, WaffleIO: undefined}, () => {
+  await withGlobals({WaffleAdaptive: undefined, WaffleIO: undefined}, async () => {
     const c3 = mount(), dispose3 = AdaptivePrefs.renderPage(c3, P, fakePrefsApi(c3));
     assert.equal(listTexts(c3).length, 1);
     assert.match(listTexts(c3)[0], /Adaptive processing is ready/i);
-    action(c3, "Clear timing data").onclick();
+    await action(c3, "Clear timing data…").onclick();
     assert.equal(c3.querySelector(".ui-status-line").dataset.tone, "danger");
     dispose3();
   });
@@ -279,7 +275,7 @@ async function testUI() {
       timing: ["drag.pause (select, mouse): p50 150 ms (10 samples)"], transitions: [], suppression: [], naming: [], frecency: [],
       domains: [
         {id: "routing-habits", title: "Routing habits", lines: ["Nothing learned yet. Accept suggestions or route by hand and your habits appear here."]},
-        {id: "palette-search", title: "Quick Search ranking", lines: ["No Quick Search history learned yet."]},
+        {id: "palette-search", title: "Quick search ranking", lines: ["No Quick search history learned yet."]},
       ],
     }),
     clear: () => { clearAfter++; }, exportHabits: () => habitsJson, importHabits: () => { importAfter++; }, onChange: () => () => {},
@@ -289,7 +285,7 @@ async function testUI() {
     {label: "Export habits…", globals: d => ({WaffleIO: {exportFile: () => d.promise}}), settle: d => d.reject(new Error("late failure"))},
     {label: "Import habits…", globals: d => ({WaffleIO: {pickFile: () => d.promise}}), settle: d => d.resolve({text: async () => habitsJson})},
     {label: "Import habits…", globals: d => ({WaffleIO: {pickFile: async () => ({text: () => d.promise})}}), tick: true, settle: d => d.resolve(habitsJson)},
-    {label: "Clear all learned data…", globals: d => ({WaffleShell: {dialog: () => ({done: d.promise})}}), settle: d => d.resolve("Clear all learned data")},
+    {label: "Clear all learned data…", globals: d => ({WaffleShell: {confirm: () => d.promise}}), settle: d => d.resolve(true)},
   ]) {
     const d = defer();
     await withGlobals({WaffleAdaptive: staleAdaptive, ...c.globals(d)}, async () => {

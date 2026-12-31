@@ -519,3 +519,157 @@ console.log("PASS pin-to-pad pairing: matched sibling, authored duplicate and ca
   }
   console.log("PASS parts by definition from the journal: usage after random edits, updateParts inside an edit");
 }
+
+// updateParts disconnected-pin detection: exact parity with naive startsWith scan (including slash part IDs and pin numbers).
+{
+  const defOld = {id: "def-slash", name: "R", prefix: "R", symbol: {pins: [{number: "1", x: -5, y: 0}, {number: "2/B", x: 5, y: 0}], shapes: []}};
+  const defNew = {id: "def-slash", name: "R", prefix: "R", symbol: {pins: [{number: "1", x: -5, y: 0}], shapes: []}};
+  const items = [
+    {id: "ch1/R1", kind: "part", def: "def-slash", ref: "R1", x: 0, y: 0, angle: 0},
+    {id: "w1", kind: "wire", points: [[5, 0], [5, 10]]},
+    {id: "l1", kind: "netlabel", text: "NET_A", x: 5, y: 10},
+    {id: "r2", kind: "part", def: "def-slash", ref: "R2", x: 40, y: 0, angle: 0},
+    {id: "w2", kind: "wire", points: [[45, 0], [45, 10]]},
+    {id: "l2", kind: "netlabel", text: "NET_B", x: 45, y: 10},
+  ];
+  const proj = {format: "atrium", version: 1, name: "slash-upd", library: [defNew], documents: [{id: "s1", kind: "schematic", name: "S", items}]};
+  const r = L.updateParts(proj, defNew, {oldDef: defOld});
+  assert.deepEqual(r.disconnected, ["R1.2/B", "R2.2/B"], "disconnected pins preserve document order and slash IDs/pin numbers");
+  assert.deepEqual(r.lostNets, [
+    {ref: "R1", pin: "2/B", net: "NET_A", doc: "S"},
+    {ref: "R2", pin: "2/B", net: "NET_B", doc: "S"},
+  ]);
+  // Round 2 regression: numeric part IDs still match before.byPin keys.
+  const projNum = {format: "atrium", version: 1, name: "num-upd", library: [defNew], documents: [{id: "s1", kind: "schematic", name: "S", items: [
+    {id: 42, kind: "part", def: "def-slash", ref: "R42", x: 0, y: 0, angle: 0},
+    {id: "w1", kind: "wire", points: [[5, 0], [5, 10]]},
+    {id: "l1", kind: "netlabel", text: "NET_NUM", x: 5, y: 10},
+  ]}]};
+  const rNum = L.updateParts(projNum, defNew, {oldDef: defOld});
+  assert.deepEqual(rNum.disconnected, ["R42.2/B"], "numeric part ID disconnected pin detected");
+}
+
+// P0-17a & Review 4 #8: createFootprint(replace_def_id) and Footprint Wizard (openWizard) preserve metadata,
+// sourceSymbolShapes (when keeping symbol), and cloneModels bodyModels.
+{
+  const meta = {
+    related: [{kind: "mate", id: "rel-1", note: "matching header"}],
+    source: {kind: "kicad-symbol", file: "Device.kicad_sym", entry: "R"},
+    rev: 4,
+    generic: {family: "resistor", role: "standard"},
+    package: "0603",
+    height: 0.55,
+    sourceName: "ORIG_RES_0603",
+    footprintModels: [{name: "0603_extra", file: "r0603.step"}],
+    datasheet: "https://example.com/r0603.pdf",
+    mpn: "RC0603FR-0710KL",
+    manufacturer: "Yageo",
+    keywords: "resistor thick-film 0603"
+  };
+  const srcShapes = [{kind: "path", style: "body", closed: true, points: [[-1, -1], [1, -1], [1, 1], [-1, 1]]}];
+  const extraBody = {id: "bm-1", file: "cap.step", stepText: "ISO-10303-21;\nEND-ISO-10303-21;\n"};
+  const makeProject = () => {
+    const p = A.project("MetaKeep", []);
+    const base = {
+      ...WaffleFootprintWizard.generate({family: "chip", preset: "0603", symbol: true}),
+      id: "def-meta", name: "R_Meta",
+      ...JSON.parse(JSON.stringify(meta)),
+      sourceSymbolShapes: JSON.parse(JSON.stringify(srcShapes)),
+      model3d: {file: "body.step", more: [{modelId: "bm-1", offset: [0, 0, 0], rotation: [0, 0, 0]}]}
+    };
+    base.footprint.bodyModels = [JSON.parse(JSON.stringify(extraBody))];
+    p.library.push(base);
+    return {p, base};
+  };
+  // 1. createFootprint with replace_def_id
+  {
+    require(require("../support/app-source-paths.cjs").appFile("part-body"));
+    const {p, base} = makeProject();
+    const {def} = L.createFootprint(p, {family: "chip", preset: "0805", replace_def_id: base.id});
+    for (const [k, v] of Object.entries(meta)) assert.deepEqual(def[k], v, "replace_def_id preserves " + k);
+    assert.deepEqual(def.sourceSymbolShapes, srcShapes, "replace_def_id preserves sourceSymbolShapes when keeping symbol");
+    assert.ok(def.footprint.bodyModels?.some(m => m.id === "bm-1"), "replace_def_id clones referenced bodyModels");
+  }
+  // 2. Footprint Wizard openWizard commit path (library-panel-ui.js)
+  {
+    for (const m of ["project-session", "library-panel-ui"]) require(require("../support/app-source-paths.cjs").appFile(m));
+    const {p, base} = makeProject();
+    const prevWiz = globalThis.WaffleFootprintWizardUI;
+    let openedSpec = null;
+    globalThis.WaffleFootprintWizardUI = {
+      open(opts) {
+        openedSpec = opts.spec;
+        const made = WaffleFootprintWizard.generate({family: "chip", preset: "0805", symbol: false});
+        opts.commit(made, false, false);
+        return {};
+      }
+    };
+    try {
+      const ctx = {project: p, currentProject: () => p, edit: fn => { fn(); return true; }, info() {}};
+      WaffleLibraryPanelUI.openWizard(ctx, base);
+      assert.ok(openedSpec && openedSpec.id === base.id);
+      const saved = p.library.find(d => d.id === base.id);
+      for (const [k, v] of Object.entries(meta)) assert.deepEqual(saved[k], v, "openWizard preserves " + k);
+      assert.deepEqual(saved.sourceSymbolShapes, srcShapes, "openWizard preserves sourceSymbolShapes when keeping symbol");
+      assert.ok(saved.footprint.bodyModels?.some(m => m.id === "bm-1"), "openWizard clones referenced bodyModels via WafflePartBody.cloneModels");
+    } finally { globalThis.WaffleFootprintWizardUI = prevWiz; }
+  }
+  console.log("PASS P0-17a & Review 4 #8: createFootprint(replace_def_id) and openWizard preserve PRESERVED_DEF_FIELDS, sourceSymbolShapes, and bodyModels");
+}
+
+// S3 #6 & #7: extended PRESERVED_DEF_FIELDS, wizard fresh package/height preservation, and cachedValidate with definitionVersion -> null.
+{
+  const extraMeta = {
+    componentKind: "Standard",
+    excludeFromBOM: true,
+    inBOM: false,
+    catalogueId: "cat-123",
+    builtin: true,
+    libRef: "RES_0603",
+    footprintName: "R_0603",
+    symbolSource: "lib-a",
+    footprintSource: "lib-b",
+    library: "MainLib",
+    libraryName: "Main Library"
+  };
+  const p = A.project("MetaS3", []);
+  const base = {
+    ...WaffleFootprintWizard.generate({family: "chip", preset: "0603", symbol: true}),
+    id: "def-s3", name: "R_S3", package: "OLD_PKG", height: 9.9,
+    ...extraMeta
+  };
+  p.library.push(base);
+  const {def} = L.createFootprint(p, {family: "chip", preset: "0805", replace_def_id: base.id});
+  for (const [k, v] of Object.entries(extraMeta)) assert.deepEqual(def[k], v, "createFootprint preserves " + k);
+
+  // openWizard preserves new fields AND does not overwrite freshly set wizard package/height with stale values.
+  const prevWiz = globalThis.WaffleFootprintWizardUI;
+  globalThis.WaffleFootprintWizardUI = {
+    open(opts) {
+      const made = WaffleFootprintWizard.generate({family: "chip", preset: "0805", symbol: false});
+      made.package = "FRESH_0805";
+      made.height = 1.25;
+      opts.commit(made, false, false);
+      return {};
+    }
+  };
+  try {
+    const ctx = {project: p, currentProject: () => p, edit: fn => { fn(); return true; }, info() {}};
+    WaffleLibraryPanelUI.openWizard(ctx, p.library[0]);
+    const saved = p.library[0];
+    for (const [k, v] of Object.entries(extraMeta)) assert.deepEqual(saved[k], v, "openWizard preserves " + k);
+    assert.equal(saved.package, "FRESH_0805", "openWizard does not overwrite fresh wizard package with stale package");
+    assert.equal(saved.height, 1.25, "openWizard does not overwrite fresh wizard height with stale height");
+  } finally { globalThis.WaffleFootprintWizardUI = prevWiz; }
+
+  // cachedValidate must not serve stale results when definitionVersion returns null.
+  const prevJ = globalThis.WaffleJournal;
+  globalThis.WaffleJournal = {definitionVersion: () => null};
+  try {
+    const d = {id: "cv-1", name: "ValidPart", prefix: "R", symbol: {pins: [{number: "1", name: "A", x: 0, y: 0}], shapes: []}};
+    assert.equal(L.cachedValidate(d).ok, true);
+    d.name = "";
+    assert.equal(L.cachedValidate(d).ok, false, "cachedValidate recomputes when definitionVersion is null");
+  } finally { globalThis.WaffleJournal = prevJ; }
+  console.log("PASS S3 #6 & #7: extended PRESERVED_DEF_FIELDS, fresh wizard package/height, cachedValidate null guard");
+}

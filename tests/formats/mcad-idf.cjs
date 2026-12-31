@@ -198,12 +198,12 @@ const DATE = "2026-11-19T12:00:00Z";
 {
   const p = mcadBoard(), d = p.documents[0];
   for (let i = 0; i < 10; i++) d.items.push({id: "m" + i, kind: "pad", number: "", x: 5 + i * 4, y: 10, w: 3.2, h: 3.2, drill: 3.2, shape: "round", layer: "Multi", net: "", plated: false});
-  const w = F.write(p, d, {date: DATE}), lines = w.emn.text.split("\n"), at = lines.findIndex(l => /^\.DRILLED_HOLES/.test(l)) + 1;
+  const w = F.write(p, d, {date: DATE}), lines = w.emn.text.split("\n"), at = lines.findIndex(l => / NPTH BOARD MTG /.test(l));
   for (const x of ["1e16", "3e16", "-1e16"]) {
     const f = lines[at].trim().split(/\s+/);
     f[1] = x;
     const edited = [...lines.slice(0, at), f.join(" "), ...lines.slice(at + 1)].join("\n");
-    assert.deepEqual(MC.compare(p, d, F.read(edited, w.emp.text)).map(o => [o.kind, /no board can hold: New non-plated hole/.test(o.label)]), [["info", true]], "a hole at X " + x);
+    assert.deepEqual(MC.compare(p, d, F.read(edited, w.emp.text)).map(o => [o.kind, /no board can hold: New non-plated hole/.test(o.label)]), [["info", true], ["hole-remove", false]], "a hole at X " + x);
   }
 }
 // A footprint that repeats a pad number (two "MH" mounting holes), two parts sharing the designator

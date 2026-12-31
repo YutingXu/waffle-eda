@@ -643,7 +643,7 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
 
   const w3Models = S.all(w3Parsed, "model");
   assert.equal(w3Models.length, 2, "deduped primary.step + second shield.step from bodies3d");
-  const shieldModel = w3Models.find(m => m[1] === "shield.step");
+  const shieldModel = w3Models.find(m => m[1] === "${KIPRJMOD}/shield.step");
   assert.ok(shieldModel, "followed asset.assetId in bodyModels");
   const shieldOff = S.one(S.one(shieldModel, "offset"), "xyz").slice(1).map(Number);
   assert.deepEqual(shieldOff, [3, 4, 0.25], "negated b.at[1] and read minZ fallback");

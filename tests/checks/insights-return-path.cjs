@@ -283,7 +283,7 @@ test("copper that is not a polygon's: the first region on a bare plane layer che
   same("last region gone", res, s.ed, doc);
 });
 
-test("a polygon that loses its regions is copper as drawn again, over its whole outline", () => {
+test("a polygon that is unpoured is copper as drawn again, over its whole outline", () => {
   const s = session(), doc = s.doc;
   // Inner 1 in two polygons. A wide track of another net cuts the left one in two, and only its
   // left island holds a GND via: the right island, under CLK2, is dead copper and is removed.
@@ -301,9 +301,9 @@ test("a polygon that loses its regions is copper as drawn again, over its whole 
   let res = s.c.pass();
   same("poured, one island removed", res, s.ed, doc);
   assert.ok(about(res, "CLK2", /gap/).length > 0, "CLK2 runs over the removed island");
-  // The regions of g1 go (the polygon is unpoured): it counts as drawn, solid to x = 60. The
+  // g1 is unpoured (its regions go with their evidence): it counts as drawn, solid to x = 60. The
   // copper that went lies left of x = 30, CLK2 at x = 34 is over the outline only.
-  s.ed.derive(() => { doc.pcbDrawing.pours = doc.pcbDrawing.pours.filter(r => r.polygon !== "g1"); });
+  s.ed.derive(() => { WaffleCopper.drop(doc, ["g1"]); });
   res = s.c.pass();
   assert.equal(res.mode, "incremental");
   assert.equal(about(res, "CLK2", /gap/).length, 0, "the outline covers CLK2 again");

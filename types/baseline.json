@@ -390,10 +390,6 @@
     "app/packages/drc/rule-sets.js": {
       "TS2554": 1
     },
-    "app/packages/drc/rules-editor.js": {
-      "TS2339": 2,
-      "why": "Expando data on objects built untyped (Map.sig, {} filled later, a union of result shapes). Reviewed 2026-11-19: no bug."
-    },
     "app/packages/drc/rules.js": {
       "TS2339": 4,
       "why": "Expando data on objects built untyped (Map.sig, {} filled later, a union of result shapes). Reviewed 2026-11-19: no bug."
@@ -432,7 +428,7 @@
       "TS2554": 1
     },
     "app/packages/import-export-altium/pcb-import.js": {
-      "TS2345": 2,
+      "TS2345": 1,
       "why": "Items built as plain objects (kind widens to string) and a {} record filled later."
     },
     "app/packages/import-export-altium/sch-patch.js": {

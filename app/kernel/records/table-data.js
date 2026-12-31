@@ -182,7 +182,8 @@ globalThis.WaffleTableData = (() => {
     const items = s[kind].slice(), key = kind === "rows" ? "rowId" : "columnId", other = kind === "rows" ? "columns" : "rows";
     if (insert && items.length + count > limits[kind] || !insert && (at + count > items.length || count === items.length)) fail("The table needs at least one axis within its size limit.");
     const added = insert ? Array.from({length: count}, (_, n) => (kind === "rows" ? {id: makeId()} : {id: makeId(), title: letters(at + n)})) : [], deleted = new Set(items.splice(at, insert ? 0 : count, ...added).map(x => x.id));
-    const merges = s.merges.map(m => { const old = m[kind], first = s[kind].findIndex(v => v.id === old[0]), axes = old.filter(id => !deleted.has(id)); if (insert && at > first && at < first + old.length) axes.splice(at - first, 0, ...added.map(x => x.id)); return {...m, [kind]: axes}; }).filter(m => m[kind].length * m[other].length > 1);
+    const axIx = axisIndex(s[kind]);
+    const merges = s.merges.map(m => { const old = m[kind], first = axIx.get(old[0]) ?? -1, axes = old.filter(id => !deleted.has(id)); if (insert && at > first && at < first + old.length) axes.splice(at - first, 0, ...added.map(x => x.id)); return {...m, [kind]: axes}; }).filter(m => m[kind].length * m[other].length > 1);
     const hdr = kind === "rows" ? "headerRows" : "headerColumns", next = {...s, [kind]: items, [hdr]: Math.min(s[hdr], items.length), cells: s.cells.filter(c => !deleted.has(c[key])), merges};
     if (kind === "columns" && s.query) { const fields = s.query.fields.filter(f => !deleted.has(f.columnId)); if (fields.length) next.query = {...s.query, fields}; else delete next.query; }
     return validate(next);

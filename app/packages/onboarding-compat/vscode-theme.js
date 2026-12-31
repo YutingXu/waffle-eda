@@ -863,7 +863,7 @@ globalThis.WaffleVSCode = (() => {
   function style() {
     if (doc.getElementById("vsc-style")) return;
     const s = el("style"); s.id = "vsc-style";
-    s.textContent = "textarea.vsc-json{inline-size:100%;font-family:var(--mono)}.vsc-swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:4px}.vsc-swatches:empty{display:none}" +
+    s.textContent = "textarea.vsc-json{font-family:var(--mono)}.vsc-swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:4px}.vsc-swatches:empty{display:none}" +
       ".vsc-sw{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}.vsc-sw i{flex:none;width:18px;height:18px;border:1px solid var(--swatch-edge)}" +
       ".vsc-report{margin:0;padding-inline-start:18px}";
     doc.head.append(s);

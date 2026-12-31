@@ -9,7 +9,7 @@
 //   - the actual and the required value;
 //   - the objects involved, each a button that selects it and frames it;
 //   - Fix (the suggested fixes of drc-fixes.js, previewed on the board as each is hovered or
-//     focused), Waive… (drc-waivers.js) or Remove Waiver, Show in Messages and Rules….
+//     focused), Waive… (drc-waivers.js) or Remove waiver, Show in messages and Rules….
 // Escape (in the Select tool) or a click on the board away from a marker closes it. Nothing is
 // modal: the board, the menus and the rest of Properties keep working while it is open.
 // After an edit the violation is looked up again; when online DRC no longer reports it the
@@ -22,7 +22,6 @@
 globalThis.WaffleDRCInspector = (() => {
   const C = () => globalThis.WaffleNavCommon, V = () => globalThis.WaffleDRCView, M = () => globalThis.WaffleDRCMarkers,
     F = () => globalThis.WaffleDRCFixes, FU = () => globalThis.WaffleDRCFixesUI, R = () => globalThis.WaffleRules;
-  const SEVERITY = {error: "Error", warning: "Warning", waived: "Waived"};
   let host = null, state = null;   // state: {v, el, hidRight, fixes, resolved}
   const el = (t, x, c) => C().el(t, x, c);
   const btn = (text, fn, cls, label) => { const b = C().button(text, fn, cls);
@@ -33,8 +32,9 @@ globalThis.WaffleDRCInspector = (() => {
   // Library parts for the head: the close button, the step arrows and the severity badge.
   const closeBtn = label => { const b = btn("×", () => closeInspector({reason: "button"}), "ui-close drc-insp-close", label); b.title = label; return b; };
   const stepBtn = (dir, label) => { const b = btn(null, () => step(dir), "ui-icon-button drc-insp-nav", label); b.dataset.size = "sm"; C().shortcutTitle(b, label, WaffleKeymap.hintKey(dir < 0 ? "drc-prev" : "drc-next", host.doc()?.kind)); b.append(C().icon(dir < 0 ? "left" : "right")); return b; };
-  const TONE = {error: "danger", warning: "warning", ok: "success"};
-  const badge = (text, sev) => { const b = el("span", text, "ui-badge drc-insp-sev"); b.dataset.sev = sev; if (TONE[sev]) b.dataset.tone = TONE[sev]; return b; };
+  const severityWord = sev => sev === "waived" ? "Waived" : globalThis.WaffleFindings.SEVERITY[sev].word;
+  const toneOf = sev => sev === "ok" ? "success" : globalThis.WaffleFindings.SEVERITY[sev]?.tone;
+  const badge = (text, sev) => { const b = el("span", text, "ui-badge drc-insp-sev"); b.dataset.sev = sev; if (toneOf(sev)) b.dataset.tone = toneOf(sev); return b; };
 
   // ------------------------------------------------------------------ pure helpers
   // Violations to step through on the current board, in Messages order.
@@ -91,7 +91,6 @@ globalThis.WaffleDRCInspector = (() => {
     node.append(...C().shortcutParts("{escape} or a click on the " + surface + " closes this[ · {drc-next} next, {drc-prev} previous]", {escape: "Escape"}));
     return node;
   }
-  const TIER = {fatal: "Fatal", error: "Error", warning: "Warning", hint: "Hint"};
   function placeLabel(project, pl) {
     const top = pl.path ? pl.path.split("/")[0] : pl.id;
     const row = project && top ? project["assembly." + top] || project["interface." + top] : null;
@@ -104,6 +103,7 @@ globalThis.WaffleDRCInspector = (() => {
     const W = globalThis.WaffleWaivers, p = host.project?.();
     return W && p ? W.match(p, [v]).waived[0]?.record || null : null;
   }
+  // A schematic or assembly problem: the same sections as a DRC violation.
   function renderProblem(root, v, list) {
     const d = host.doc(), p = host.project?.(), isAsm = v.domain === "assembly";
     const at = list.findIndex(x => x.key === v.key);
@@ -121,9 +121,8 @@ globalThis.WaffleDRCInspector = (() => {
       root.replaceChildren(head, el("p", what + " no longer reports this problem after the last edit." + (list.length ? " Next shows the next one." : none), "drc-insp-note"));
       return;
     }
-    const waivedRec = matchedUnifiedWaiver(v);
-    const sev = waivedRec ? "waived" : v.severity === "fatal" ? "error" : v.severity === "hint" ? "waived" : v.severity;
-    const chip = badge(waivedRec ? "Waived" : (TIER[v.severity] || v.severity), sev);
+    const waivedRec = matchedUnifiedWaiver(v), shown = waivedRec ? "waived" : v.severity;
+    const sev = shown === "fatal" ? "error" : shown, chip = badge(severityWord(shown), sev);
     root.dataset.sev = sev;
     title.append(chip, el("span", WaffleFindings.title(v.check)));
     head.append(title, count, prev, next, close);
@@ -155,17 +154,17 @@ globalThis.WaffleDRCInspector = (() => {
     if (waivedRec) {
       const from = waivedRec.from ? " in " + waivedRec.from : "";
       const note = waivedRec.note ? ": " + waivedRec.note : "";
-      const when = waivedRec.created ? " · " + String(waivedRec.created).slice(0, 10) : "";
+      const when = waivedRec.created ? " · " + WaffleNavCommon.when(waivedRec.created) : "";
       body.push(el("p", "Waived" + from + note + when, "drc-insp-note"));
     }
     const acts = el("div", null, "drc-insp-actions");
     const canWaive = !v.final && (isAsm ? Array.isArray(v.places) && v.places.length > 0 : objs.length > 0);
     if (waivedRec) {
-      if (waivedRec.store !== "child") acts.append(btn("Remove Waiver", () => unwaiveProblem(v, waivedRec), "drc-insp-action"));
+      if (waivedRec.store !== "child") acts.append(btn("Remove waiver", () => unwaiveProblem(v, waivedRec), "drc-insp-action"));
     } else if (canWaive) {
       acts.append(btn("Waive…", () => waiveProblem(v), "drc-insp-action is-primary"));
     }
-    acts.append(btn("Show in Messages", () => showInMessages(v), "drc-insp-action"));
+    acts.append(btn("Show in messages", () => showInMessages(v), "drc-insp-action"));
     if (v.source === "erc") acts.append(btn("Options…", () => host.act("erc"), "drc-insp-action"));
     body.push(acts);
     if (v.final) body.push(el("p", "This problem cannot be waived. Correct it.", "drc-insp-note"));
@@ -242,7 +241,7 @@ globalThis.WaffleDRCInspector = (() => {
       return;
     }
     const sev = M()?.severity?.(v) || "error", T = R()?.types?.[v.type], kind = T?.title || v.typeTitle || v.type;
-    const chip = badge(SEVERITY[sev], sev);
+    const chip = badge(severityWord(sev), sev);
     title.append(chip, el("span", kind));
     head.append(title, count, prev, next, close);
     const body = [head];
@@ -273,18 +272,18 @@ globalThis.WaffleDRCInspector = (() => {
     }
     const where = v.at || v.otherAt;
     if (where) { const f = x => { try { return R().units.format(x, unit); } catch { return x.toFixed(3); } }; body.push(el("p", "At " + f(where[0]) + ", " + f(where[1]), "drc-insp-where")); }
-    if (v.waived) body.push(el("p", "Waived" + (v.waived.note ? ": " + v.waived.note : "") + (v.waived.created ? " · " + String(v.waived.created).slice(0, 10) : ""), "drc-insp-note"));
+    if (v.waived) body.push(el("p", "Waived" + (v.waived.note ? ": " + v.waived.note : "") + (v.waived.created ? " · " + WaffleNavCommon.when(v.waived.created) : ""), "drc-insp-note"));
     // Actions: Fix and Waive… first, one click away.
     const acts = el("div", null, "drc-insp-actions"), fixable = !v.waived && !!F()?.hasFix?.(v);
     if (fixable) {
-      const fix = btn(state.fixes ? "Hide Fixes" : "Fix…", () => toggleFixes(), "drc-insp-action is-primary");
+      const fix = btn(state.fixes ? "Hide fixes" : "Fix…", () => toggleFixes(), "drc-insp-action is-primary");
       fix.title = "Suggested fix: " + (F().fixLabel?.(v) || "") + ". Previewed on the board before it is applied.";
       fix.setAttribute("aria-expanded", String(!!state.fixes));
       acts.append(fix);
     }
-    if (v.waived) acts.append(btn("Remove Waiver", () => unwaive(v), "drc-insp-action"));
+    if (v.waived) acts.append(btn("Remove waiver", () => unwaive(v), "drc-insp-action"));
     else if (v.id || v.otherId || v.copper) acts.append(btn("Waive…", () => waive(v), "drc-insp-action"));
-    acts.append(btn("Show in Messages", () => showInMessages(v), "drc-insp-action"), btn("Rules…", () => host.act("rules"), "drc-insp-action"));
+    acts.append(btn("Show in messages", () => showInMessages(v), "drc-insp-action"), btn("Design rules…", () => host.act("rules"), "drc-insp-action"));
     body.push(acts);
     if (state.fixes) body.push(state.fixes);
     else if (!fixable && !v.waived) body.push(el("p", "No automatic fix for this rule. Move or resize the objects, or waive it if it is acceptable.", "drc-insp-note"));

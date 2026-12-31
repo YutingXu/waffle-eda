@@ -17,6 +17,44 @@ globalThis.WaffleFormat2Model = (() => {
   const Layers = load("WaffleLayers", ["../../kernel/model/layers.js"], ["../model/layers.js"]);
   const queryRecords = () => load("WaffleDesignQueryRecord", ["../../kernel/records/design-query-record.js"], ["../records/design-query-record.js"]);
   const uuidAllocator = () => load("WaffleUUID", ["../../shared/encoding-crypto/uuid-v7.js"], ["../../shared/encoding-crypto/uuid-v7.js"]);
+  function boardShape() {
+    if (G.WaffleBoardShape) return G.WaffleBoardShape;
+    if (typeof importScripts === "function") {
+      if (!G.WaffleGeometry) importScripts("../../shared/geometry-graphics/geometry.js");
+      if (!G.WaffleGeometryCurves) importScripts("../../kernel/geometry/resolved-geometry-curves.js");
+      importScripts("../../kernel/geometry/board-shape-core.js");
+    }
+    // @ts-ignore CommonJS callers load the same kernel geometry module.
+    if (!G.WaffleBoardShape && typeof require === "function") require("../geometry/board-shape-core.js");
+    return G.WaffleBoardShape;
+  }
+  function refreshShapeSig(before, after, beforePts, afterPts) {
+    if (!object(before) || !object(after)) return;
+    const hasSig = typeof before.sig === "string" && typeof after.sig === "string" && Array.isArray(beforePts) && Array.isArray(afterPts);
+    const hasCutouts = object(before.cutoutRegions) && object(after.cutoutRegions) && Array.isArray(before.cutouts) && Array.isArray(after.cutouts);
+    if (!hasSig && !hasCutouts) return;
+    const S = boardShape();
+    if (!S) return;
+    if (hasSig && before.sig === S.signature(beforePts)) {
+      const next = S.signature(V.decode(afterPts, "points"));
+      if (next !== after.sig) after.sig = next;
+    }
+    if (hasCutouts) {
+      for (const [k, r] of Object.entries(before.cutoutRegions)) {
+        const ra = after.cutoutRegions[k], cb = before.cutouts[k], ca = after.cutouts[k];
+        if (!object(r) || !object(ra) || typeof r.sig !== "string" || !Array.isArray(cb) || !Array.isArray(ca)) continue;
+        if (r.sig === S.signature(S.flattenContour(cb))) {
+          const next = S.signature(S.flattenContour(V.decode(ca)));
+          if (next !== ra.sig) ra.sig = next;
+        }
+      }
+    }
+  }
+  function encodeSettings(values, onResidual) {
+    const encoded = V.encode(values, "", [], onResidual);
+    if (values.boardShape) refreshShapeSig(values.boardShape, encoded.boardShape, values.outline, encoded.outline);
+    return encoded;
+  }
   const wordSet = s => new Set(s.split(" ")), FORMAT = F.FORMAT, EDITOR_FORMAT = "1.5";
   const ITEM_KINDS = new Set(["part", "wire", "track", "graphic", "label", "netlabel", "junction", "via", "pad", "polygon", "power", "port", "offsheet", "sheetsymbol", "bus", "busentry", "harnessconnector", "signalharness", "noerc", "directive", "textframe", "image", "compilemask", "blanket", "frame", "richtext", "math", "calculation", "widget", "imageMarkup", "notesLayer", "sticky", "callout", "reviewItem", "inkStroke"]);
   const TABLE_ROWS = ["notebookTable","tableRow","tableColumn","tableCell","tableMerge"];
@@ -120,21 +158,23 @@ globalThis.WaffleFormat2Model = (() => {
     for (let i = 0; i < keys.length; i++) { const k = keys[i]; if (!has(b, k) || !sameNativeValue(a[k], b[k])) return false; }
     return true;
   }
-  function retainedValue(raw, before, after) {
+  function retainedValue(raw, before, after, ctx = 0) {
     if (before === after) return raw;
     if (object(raw) && object(before) && object(after)) {
       const rawKeys = Object.keys(raw);
       if (rawKeys.length === 1 && rawKeys[0] === "$number" && has(before, "$number") && has(after, "$number") &&
           typeof raw.$number === "string" && typeof before.$number === "string" && typeof after.$number === "string" &&
           Object.keys(before).length === 1 && Object.keys(after).length === 1) return before.$number === after.$number ? raw : after;
-      const out = {}; let same = true, kept = 0;
+      const out = {}, dict = V.isDictContext(ctx), settingKey = ctx === 0 && raw.kind === "projectSetting" && typeof raw.key === "string" ? raw.key : null;
+      let same = true, kept = 0;
       for (const k of new Set([...rawKeys, ...Object.keys(before), ...Object.keys(after)])) {
         const prev = get(raw, k), req = get(after, k);
-        if (prev !== absent && k.startsWith("x-")) {
+        if (!dict && prev !== absent && k.startsWith("x-")) {
           if (req !== absent && !sameNativeValue(get(before, k), req)) throw new F.FormatError("read-only-format", "This extension value requires its own reader.");
           out[k] = prev; kept++;
         } else {
-          const v = retainedValue(prev, get(before, k), req);
+          const nextCtx = Array.isArray(prev) || Array.isArray(req) ? V.arrayItemContext(k, ctx) : (settingKey && k === "value" ? V.childContext(settingKey, 0) : V.childContext(k, ctx));
+          const v = retainedValue(prev, get(before, k), req, nextCtx);
           if (v !== absent) {
             if (k === "__proto__") Object.defineProperty(out, k, {value: v, writable: true, enumerable: true, configurable: true});
             else out[k] = v;
@@ -163,11 +203,11 @@ globalThis.WaffleFormat2Model = (() => {
       }
       if (allHaveId && after.every(x => typeof x?.id === "string")) {
         const idx = new Map(); for (let i = 0; i < len; i++) idx.set(before[i].id, i);
-        if (idx.size === len) return after.map(x => { const i = idx.get(x.id); return i === undefined ? x : retainedValue(raw[i], before[i], x); });
+        if (idx.size === len) return after.map(x => { const i = idx.get(x.id); return i === undefined ? x : retainedValue(raw[i], before[i], x, ctx); });
       }
       if (after.length === len) {
         let same = true; const out = new Array(len);
-        for (let i = 0; i < len; i++) { const v = retainedValue(raw[i], before[i], after[i]); out[i] = v; if (!Object.is(v, raw[i])) same = false; }
+        for (let i = 0; i < len; i++) { const v = retainedValue(raw[i], before[i], after[i], ctx); out[i] = v; if (!Object.is(v, raw[i])) same = false; }
         return same ? raw : out;
       }
     }
@@ -269,10 +309,11 @@ globalThis.WaffleFormat2Model = (() => {
   function residual(state, owner, id, recordKind) {
     if (!state?.trackResiduals) return undefined;
     const report = (path, quantity, unit, value, number, physicalKind) => {
+      if (quantity && U.sweepRounding(Array.isArray(path) ? path.at(-1) : path.slice(path.lastIndexOf("/") + 1), quantity)) return;
       if (state.exact) return state.exact.add(owner, id, recordKind, path, number, physicalKind);
-      if (U.sweepRounding(path.at(-1), quantity)) return;
-      const property = U.pointer(path);
-      state.residuals.push({owner, id, recordKind, property, unit, nativeValue: value, ...quantity, fingerprint: residualFingerprint(owner, id, property, value)});
+      const property = U.pointer(path), row = {owner, id, recordKind, property, unit, nativeValue: value, ...quantity};
+      if (state.fingerprintResiduals !== false) row.fingerprint = residualFingerprint(owner, id, property, value);
+      state.residuals.push(row);
     };
     report.numberOnly = !!state.exact; return report;
   }
@@ -317,6 +358,7 @@ globalThis.WaffleFormat2Model = (() => {
     }
     const widget = kind === "widget" ? out.widget : undefined; if (widget !== undefined) delete out.widget;
     const value = V.encode(out, "", [], onResidual);
+    if (out.regionShape) refreshShapeSig(out.regionShape, value.regionShape, out.points, value.points);
     if (kind === "frame") validateFrame(value.name, value.w, value.h);
     if (widget !== undefined) value.widget = V.encodeOpaque(widget);
     if (hasPoint) value.at = V.point(item.x, item.y, onResidual);
@@ -360,6 +402,7 @@ globalThis.WaffleFormat2Model = (() => {
         const authored = typeof item.id === "string" && item.id ? item.id : null, exact = state?.trackResiduals && !authored ? [] : null;
         const report = authored ? residual(state, owner, authored, kind) : exact ? (path, quantity, unit, native, number, physical) => exact.push({path, quantity, unit, native, number, physical}) : undefined;
         const value = V.encode(terminalIdentity ? fields(item, terminalProjection) : item, "", [], report);
+        if (item.regionShape) refreshShapeSig(item.regionShape, value.regionShape, item.points, value.points);
         if (exact?.length) {
           let geom = kind === "copperRegion" && item.source === "altium" && item.polygon != null ? (({links, ...rest}) => (void links, rest))(value) : value;
           geom = Layers.withLayers(geom, k => k === "Mechanical" ? Layers.name(k) : k);
@@ -399,7 +442,7 @@ globalThis.WaffleFormat2Model = (() => {
     if (!Object.hasOwn(F.documentSuffix, doc.kind) || typeof doc.id !== "string" || !doc.id || !Array.isArray(doc.items)) fail("Invalid editor document.");
     const {state, blobs} = options, order = initialOrder(doc.items.length), recordId = options.allocate ?? idPool([doc.id, ...doc.items.map(i => i.id).filter(Boolean)], "owner/" + doc.id);
     const values = documentSettings(doc), outside = memberRecords(values, subdocuments, doc.id, recordId, state, blobs);
-    const settings = {kind: "documentSettings", id: recordId(), value: V.encode(values, "", [], residual(state, doc.id, doc.id, "documentSettings"))};
+    const settings = {kind: "documentSettings", id: recordId(), value: encodeSettings(values, residual(state, doc.id, doc.id, "documentSettings"))};
     const sheet = sheetSettings(doc), unverified = new Set(G.WaffleCopper.unverified(doc.pcbDrawing));
     let header = typed(doc.kind, doc.id, sheet ? {sheet} : {}); if (doc.items.some(tableItem)) header = F.withTable(header, true);
     function* records() {
@@ -442,6 +485,20 @@ globalThis.WaffleFormat2Model = (() => {
       if (reordered) continue;
       let left = ""; for (const [i, r] of g.entries()) { r.order = earlier.get(r.id)?.order ?? (left === anchors[i] ? left : between(left, anchors[i])); left = r.order; }
     }
+  }
+  // Position keys for a list the editor has in the order of ids, between the keys of what stands before and after it
+  // (null: nothing). The longest run whose saved keys already stand in this order keeps them; the others get new ones.
+  // tail: the last key in use, which what comes last follows.
+  function orderKeys(ids, saved, {before = null, after = null, tail = ""} = {}) {
+    const keys = ids.map(id => { const k = saved(id); return validOrder(k) && (before === null || k > before) && (after === null || k < after) ? k : null; });
+    const ends = [], prior = [], right = [];
+    for (const [i, k] of keys.entries()) if (k !== null) {
+      let low = 0, high = ends.length; while (low < high) { const mid = low + high >> 1; if (keys[ends[mid]] < k) low = mid + 1; else high = mid; }
+      prior[i] = ends[low - 1]; ends[low] = i;
+    }
+    let kept = ends.at(-1), next = after, left = before ?? "";
+    for (let i = keys.length - 1; i >= 0; i--) { right[i] = next; if (i === kept) { next = keys[i]; kept = prior[i]; } else keys[i] = null; }
+    return new Map(ids.map((id, i) => [id, left = keys[i] ?? between(right[i] === null && tail > left ? tail : left, right[i])]));
   }
   const emptyShell = v => Array.isArray(v) ? !v.length : object(v) && Object.values(v).every(emptyShell);
   function sameEncodedMember(kind, decoded, item) {
@@ -487,8 +544,8 @@ globalThis.WaffleFormat2Model = (() => {
       const oldDecoded = decodedEarlier.has(r.id) ? decodedEarlier.get(r.id) : V.decode(old.value);
       rows[i] = retainedValue(raw, {kind: old.kind, id: old.id, order: old.order, value: V.encode(oldDecoded)}, r);
     }
-    const value = V.encode(values);
-    if (current) rows.push(retainedValue(current, {kind: "documentSettings", id: current.id, value: V.encode(V.decode(projected.value))}, {kind: "documentSettings", id: current.id, value}));
+    const value = encodeSettings(values);
+    if (current) rows.push(retainedValue(current, {kind: "documentSettings", id: current.id, value: encodeSettings(V.decode(projected.value))}, {kind: "documentSettings", id: current.id, value}));
     else if (!emptyShell(value)) rows.push({kind: "documentSettings", id: allocate(), value});
     return {rows: rows.filter(r => { const prev = r.kind === "documentSettings" && current?.id === r.id ? current : earlier.get(r.id); return r !== prev && !sameNativeValue(prev, r); }),
       removed: [...earlier.keys()].filter(k => !claimed.has(k))};
@@ -581,23 +638,28 @@ globalThis.WaffleFormat2Model = (() => {
     if (!root) fail("A frozen revision needs its manifest."); return {root, members};
   }
   function dependencies(file, {archived = false} = {}) {
-    const members = file.header.kind === "project" && !archived ? F.manifestMembers(file) : [], seen = new Map(members.map(r => [r.path, r]));
+    const seen = new Map((file.header.kind === "project" && !archived ? F.manifestMembers(file) : []).map(r => [r.path, r]));
     const register = ref => {
       const prev = seen.get(ref.path);
-      if (prev?.optional && !ref.optional && prev.kind === ref.kind && prev.sha256 === ref.sha256) { members[members.indexOf(prev)] = ref; seen.set(ref.path, ref); return; }
+      if (prev?.optional && !ref.optional && prev.kind === ref.kind && prev.sha256 === ref.sha256) { seen.set(ref.path, ref); return; }
       if (prev && (prev.kind !== ref.kind || prev.sha256 !== ref.sha256 || prev.byteLength !== ref.byteLength || prev.mediaType !== ref.mediaType)) fail("Conflicting member data " + ref.path + ".");
-      if (!prev) { members.push(ref); seen.set(ref.path, ref); }
+      if (!prev) seen.set(ref.path, ref);
     };
-    function visit(v, optional = false) {
-      if (Array.isArray(v)) for (const x of v) visit(x, optional);
+    function visit(v, optional = false, ctx = 0) {
+      if (Array.isArray(v)) for (const x of v) visit(x, optional, ctx);
       else if (object(v)) {
         if (Object.hasOwn(v, "mediaType") && Object.hasOwn(v, "sha256") && Object.hasOwn(v, "byteLength")) {
           if (!optional) { register(binaryMember(v)); return; }
           let ref; try { ref = binaryMember(v); } catch { /* silent: probe (that revision is unavailable) */ return; }
           const prev = seen.get(ref.path); if (prev && (prev.kind !== ref.kind || prev.sha256 !== ref.sha256)) return;
-          if (prev?.optional && prev.byteLength !== ref.byteLength) { const {byteLength, ...rest} = prev; void byteLength; members[members.indexOf(prev)] = rest; seen.set(ref.path, rest); return; }
+          if (prev?.optional && prev.byteLength !== ref.byteLength) { const {byteLength, ...rest} = prev; void byteLength; seen.set(ref.path, rest); return; }
           if (!prev) register({...ref, optional: true});
-        } else for (const [k, x] of Object.entries(v)) if (!k.startsWith("x-")) visit(x, optional);
+        } else {
+          const dict = V.isDictContext(ctx), settingKey = ctx === 0 && v.kind === "projectSetting" && typeof v.key === "string" ? v.key : null;
+          for (const [k, x] of Object.entries(v)) if (dict || !k.startsWith("x-")) {
+            visit(x, optional, Array.isArray(x) ? V.arrayItemContext(k, ctx) : (settingKey && k === "value" ? V.childContext(settingKey, 0) : V.childContext(k, ctx)));
+          }
+        }
       }
     }
     if (file.header.kind === "snapshot") { for (const ref of snapshot(file).members) register(ref); for (const row of file.records()) if (row.kind === "snapshotModel") visit(row); }
@@ -610,7 +672,7 @@ globalThis.WaffleFormat2Model = (() => {
         visit(row);
       }
     }
-    return members.sort((a, b) => F.compare(a.path, b.path));
+    return [...seen.values()].sort((a, b) => F.compare(a.path, b.path));
   }
 
   function attribution(v) {
@@ -629,7 +691,14 @@ globalThis.WaffleFormat2Model = (() => {
     if (Array.isArray(data.footprints)) for (const fp of data.footprints) { if (fp?.model3d) fp.model3d = modelLink(fp.model3d, state, blobs); if (Array.isArray(fp?.bodyModels)) fp.bodyModels = resolveAliases(fp.bodyModels, state, blobs); }
     const leaves = [], prior = previous && priorMembers(previous);
     for (const m of libraryMembers) leaves.push(...memberRecords(data, [m], id, allocate, state, blobs, prior).map(r => m.side ? {...r, side: m.side} : r));
-    return [{kind: "librarySettings", id: allocate(prior?.("librarySettings", undefined, {}, 0)), value: V.encode(data)}, ...leaves];
+    const encoded = V.encode(data);
+    if (Array.isArray(data.footprints) && Array.isArray(encoded.footprints)) {
+      for (let i = 0; i < data.footprints.length; i++) {
+        const bs = data.footprints[i]?.shapes, as = encoded.footprints[i]?.shapes;
+        if (Array.isArray(bs) && Array.isArray(as)) for (let j = 0; j < bs.length; j++) if (bs[j]?.regionShape) refreshShapeSig(bs[j].regionShape, as[j]?.regionShape, bs[j].points, as[j]?.points);
+      }
+    }
+    return [{kind: "librarySettings", id: allocate(prior?.("librarySettings", undefined, {}, 0)), value: encoded}, ...leaves];
   }
   const createLibrary = (def, opts) => { const h = typed("library", def.id, {name: def.name}); return opts?.state?.valuesOnly ? valueFile(h, () => libraryRows(def, opts)) : F.create(h, libraryRows(def, opts), readOptions("library", def.id)); };
   function libraryEdits(base, def, opts) {
@@ -646,20 +715,31 @@ globalThis.WaffleFormat2Model = (() => {
     for (const t of [res, res.footprint, ...(Array.isArray(res.footprints) ? res.footprints : [])]) { restoreModel(t?.model3d, opts); if (Array.isArray(t?.bodyModels)) for (const m of t.bodyModels) restoreModel(m, opts); }
     delete res.layerSpellings; return Layers.readDefinition({...res, id: file.header.id, name: file.header.name});
   }
-  function createBlock(blk, id, {state, blobs} = {}) {
+  // previous: the saved file, whose rows keep their IDs and, where the order allows, their position keys.
+  function blockRows(blk, id, {state, blobs, previous} = {}) {
     const allocate = idPool([id, ...blk.items.map(i => i.id)], "owner/" + id), order = initialOrder(blk.items.length), extra = fields(blk, wordSet("format version id name size items library"));
     if (blk.format === "waffle-block" || blk.version >= 2) { extra.blockFormat = "waffle-block"; extra.blockVersion = blk.version || 2; }
-    const settings = {kind: "blockSettings", id: allocate(), value: V.encode(extra), size: V.encode(blk.size, "points")};
-    const items = blk.items.map((item, i) => itemRecord(item.id ? item : {...item, id: allocate()}, id, order[i], state, undefined, blobs));
-    const libRows = blk.library.map(d => { const f = createLibrary(d, {state, blobs}); return {kind: "blockLibrary", id: allocate(), header: f.header, records: Array.from(f.records())}; });
-    return F.create(typed("block", id, {name: blk.name}), [settings, ...items, ...libRows], readOptions("block", id));
+    const saved = previous ? [...previous.records()].filter(r => !previous.isOpaque(r.id)) : [], defs = new Map(saved.filter(r => r.kind === "blockLibrary").map(r => [r.header.id, r]));
+    const keys = previous && orderKeys(blk.items.map(i => i.id), k => previous.get(k)?.order);
+    const settings = {kind: "blockSettings", id: allocate(saved.find(r => r.kind === "blockSettings")?.id), value: V.encode(extra), size: V.encode(blk.size, "points")};
+    const items = blk.items.map((item, i) => itemRecord(item.id ? item : {...item, id: allocate()}, id, keys?.get(item.id) ?? order[i], state, undefined, blobs));
+    return [settings, ...items, ...blk.library.map(d => {
+      const old = defs.get(d.id), base = old && F.create(old.header, old.records);
+      const f = base ? F.applyDelta(base, libraryEdits(base, d, {state, blobs})).file : createLibrary(d, {state, blobs});
+      return {kind: "blockLibrary", id: allocate(old?.id), header: f.header, records: Array.from(f.records())};
+    })];
+  }
+  const createBlock = (blk, id, opts) => F.create(typed("block", id, {name: blk.name}), blockRows(blk, id, opts), readOptions("block", id));
+  function blockEdits(base, blk, opts) {
+    const {id, name} = base.header;
+    return {...retainedRows(base, blockRows(block(base), id, {previous: base}), blockRows(blk, id, {...opts, previous: base})), ...(blk.name !== name ? {header: {...base.header, name: blk.name}} : {})};
   }
   function block(file, opts = {}) {
     if (file.header.kind !== "block") fail("Expected a layout block.");
     const entries = Array.from(file.projectedRecords?.() ?? file.records()).filter(r => !file.isOpaque(r.id)), settings = entries.find(r => r.kind === "blockSettings");
     if (!settings) fail("Missing layout block settings.");
     const decoded = V.decode(settings.value) || {}, isV2 = decoded.blockFormat === "waffle-block" || decoded.blockVersion === 2, {blockFormat, blockVersion, ...rest} = decoded; void blockFormat;
-    return {...rest, ...(isV2 ? {format: "waffle-block", version: blockVersion || 2, id: file.header.id} : {format: "atrium-block", version: 1}), name: file.header.name, size: V.decode(settings.size, "points"),
+    return {...rest, ...(isV2 ? {format: "waffle-block", version: blockVersion || 2} : {format: "atrium-block", version: 1}), id: file.header.id, name: file.header.name, size: V.decode(settings.size, "points"),
       items: entries.filter(r => ITEM_KINDS.has(r.kind)).sort(ordered).map(r => Layers.withLayers(itemProjection(r, opts), Layers.keyed)),
       library: entries.filter(r => r.kind === "blockLibrary").map(r => library(F.create(r.header, r.records), opts))};
   }
@@ -802,6 +882,14 @@ globalThis.WaffleFormat2Model = (() => {
     if (project.revision?.status && !sameNativeValue(saved.project.revision, project.revision)) delete saved.project.revision?.status;
     return {...retainedRows(base, metadata(saved.project, saved.revisionPacksOf), metadata(project, revisionPacks, isSnap)), ...(project.name !== base.header.name ? {header: {...base.header, name: project.name}} : {})};
   }
+  // Whether a save of these settings would write nothing, whatever numbers and empty fields the editor holds them with.
+  // (Not the packs of the frozen revisions, which only a save can name.)
+  function sameManifest(base, project) {
+    const revisions = manifest(base).project.revisions ?? [];
+    if (!sameNativeValue(V.encode(revisions), V.encode(project.revisions ?? []))) return false;
+    try { const {put, remove, header} = manifestEdits(base, {...project, revisions}); return !put.length && !remove.length && !header; }
+    catch { return false; } // silent: probe (settings a save refuses are not what the file has)
+  }
   function manifest(file) { const members = F.manifestMembers(file), lists = new Map(), settings = Object.create(null), releases = [], revisionValues = [];
   for (const row of file.projectedRecords?.() ?? file.records()) { if (file.isOpaque(row.id)) continue; if (row.kind === "projectSetting") {
   if (typeof row.key !== "string" || !row.key || Object.hasOwn(settings, row.key)) fail("Duplicate or invalid project setting.");
@@ -841,7 +929,7 @@ globalThis.WaffleFormat2Model = (() => {
   importScripts("../../shared/encoding-crypto/zip.js", "../../kernel/format2/format-2-models.js", "../../shared/encoding-crypto/vendor/zipjs-deflate.js");
   // @ts-ignore Standalone CommonJS format tests use the same codec.
   if (typeof require === "function") for (const m of ["../../shared/encoding-crypto/zip.js", "./format-2-models.js", "../../shared/encoding-crypto/vendor/zipjs-deflate.js"])
-  if (!G.WaffleFormat2Models || !G.WaffleZipDeflate || !G.WaffleZip) require(m); return G.WaffleFormat2Models || fail("Load the chunk pack codec (format-2-models.js)."); }
+  if (!G.WaffleFormat2Models || !G.WaffleZipDeflate || !G.WaffleZip) require(m); return G.WaffleFormat2Models || fail("Load the chunk pack codec."); }
   function revisionPackRef(value) { const ref = assetRef(value); if (ref.mediaType !== MEDIA.revisionChunks) fail("Invalid revision chunk pack reference."); return ref; }
   const revisionKey = id => REVISION_KEY + (/^[A-Za-z0-9_.-]{1,48}$/.test(id) ? id : "h" + F.sha256(new TextEncoder().encode(id)).slice(0, 40));
   function readRevisions(values) { const ok = [], unavailable = [], packsOf = {}, all = new Map(); let key, value;
@@ -923,7 +1011,7 @@ globalThis.WaffleFormat2Model = (() => {
   if (flags & 2) at += 2; if (at > stored.length - 8) damaged();
   const trailer = new DataView(stored.buffer, stored.byteOffset + stored.length - 8, 8), n = trailer.getUint32(4, true); if (n > (stored.length - at) * 1032) damaged();
   if (n > PACK_READ) fail("A revision chunk pack is larger than this Waffle reads."); const Z = G.WaffleZip;
-  if (!Z?.inflate || !Z?.crc32) fail("Load the chunk pack codec (format-2-models.js)."); let raw;
+  if (!Z?.inflate || !Z?.crc32) fail("Load the chunk pack codec."); let raw;
   try { raw = Z.inflate(stored.subarray(at, -8), n, n, true); } catch { /* silent: probe (the stream is the answer) */ damaged(); }
   if (raw.length !== n || Z.crc32(raw) !== trailer.getUint32(0, true)) damaged(); return raw; }
   function revisionPackChunks(input, ref) { const bytes = byteView(input);
@@ -1101,7 +1189,7 @@ globalThis.WaffleFormat2Model = (() => {
     if (provSvc) { provenance = provenance ? clone(provenance) : {version: 1, notes: []}; project = provSvc.separate(project, provenance); }
     for (const item of provenance?.fields || []) if (item.type === "library" && !credits.get(item.id)) credits.set(item.id, librarySource(item.values?.source));
     for (const d of project.library) { const c = credits.get(d.id); if (c) d.source = c; }
-    const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: options.residuals !== false, owned: options.owned};
+    const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: options.residuals !== false || !!options.exact, fingerprintResiduals: options.residuals !== "unfingerprinted", exact: options.exact || null, owned: options.owned};
     const result = writeProject(project, options, state);
     if (provenance?.precision) { const {precision, ...rest} = provenance; void precision; provenance = rest; }
     const encodeModel = options.encodeModel ?? G.WaffleFormat2Models?.encode;
@@ -1117,6 +1205,6 @@ globalThis.WaffleFormat2Model = (() => {
 
   return Object.freeze({checkSavedView, savedViewLimit, checkSlide, slideLimit, optionalProjectField, manifestField, manifestChanges,
     parse, readOptions, createManifest, withIdMemo, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, revisionPackChunks, stageRevisionPacks, revisionPacksOf, heldBytes, stageHeld, revisionFiles, projectOfFiles, designManifest, withRevisionRecord, restoreResidual,
-    document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, staleTable, libraryEdits, manifestEdits, dependencies, snapshot, fromEditor, projectVersion, quantize, detachImports,
+    document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, staleTable, libraryEdits, blockEdits, orderKeys, manifestEdits, sameManifest, sameNativeValue, dependencies, snapshot, fromEditor, projectVersion, quantize, detachImports,
     assetRef, assetPath, modelRef, modelPath, revisionAssetPaths, pathPool, pathStem, MEDIA});
 })();

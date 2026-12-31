@@ -3,7 +3,7 @@
 // rewrite-while-editing, quota, isolated native folders, restore/copy, recent projects, checkpoints,
 // per-session states, and held-move protection. Runs under Node and JSC.
 const assert = require("node:assert/strict"); const {loadApp, clone, withGlobals, tick, fakeStorage, fakeIDB, simpleProject: project, fakeHost} = require("../support/project-test.cjs");
-loadApp("model", "project-session", "autosave"); const AS = WaffleAutosave, {KEEP, MAX_PER_SLOT} = AS.constants, MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR;
+loadApp("model", "project-session", "nav-common", "autosave"); const AS = WaffleAutosave, {KEEP, MAX_PER_SLOT} = AS.constants, MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 
 // Retention, startup decisions, fmtSize, and sliced serialisation
 {
@@ -47,7 +47,7 @@ async function nativeLaunchRecovery(now) {
     const et = {addEventListener(t, cb, {once = false} = {}) { listeners.set(t, {cb, once}); }, removeEventListener(t, cb) { if (listeners.get(t)?.cb === cb) listeners.delete(t); },
       dispatchEvent(ev) { const l = listeners.get(ev.type); if (l?.once) listeners.delete(ev.type); l?.cb(ev); }};
     const doc = {readyState: "interactive", body: {}, querySelector: () => dialog};
-    const ctx = vm.createContext({...et, document: doc, Waffle, WaffleProjectSession, clearTimeout, Event: class { constructor(type) { this.type = type; } },
+    const ctx = vm.createContext({...et, document: doc, Waffle, WaffleProjectSession, WaffleNavCommon, clearTimeout, Event: class { constructor(type) { this.type = type; } },
       WafflePref: {get: () => mode}, WaffleNavHost: host, window: {...et, webkit: {messageHandlers: {atriumHost: {postMessage: text => messages.push(JSON.parse(text).action)}}}},
       MutationObserver: class { constructor(cb) { mutation = cb; } observe() {} disconnect() { mutation = null; } }, setTimeout: cb => { poll = cb; }});
     vm.runInContext(autosave, ctx); const recovery = ctx.WaffleAutosave = ctx.WaffleAutosave.create({indexedDB: null, localStorage: storage, now, schedule() {}}); recovery.attach(host);

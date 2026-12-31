@@ -270,24 +270,6 @@ function cases(page) {
       },manifest);
       try {
         await run("merge-files");
-        for (const stage of [0,1,2]) {
-          await page.waitForFunction(stage => {
-            const chooser = document.querySelector('dialog[open][aria-label="Open project ZIP"]');
-            return window.geometryMergePicks.length > stage + 1 ||
-              (window.geometryMergePicks.length === stage + 1 && !!chooser) || !!document.querySelector(".mg-dialog[open]");
-          },stage);
-          const picker = modal("Open project ZIP");
-          if (await picker.isVisible()) {
-            const select = picker.getByRole("combobox");
-            const selected = await select.evaluate((node,name) => [...node.options]
-              .find(option => option.label === name || option.label.endsWith("/" + name))?.value, manifest);
-            assert.ok(selected !== undefined, "The fixture archive exposes its native project manifest.");
-            await select.selectOption(selected);
-            const handle = await picker.elementHandle();
-            await button(picker,"Open project").click();
-            await handle.waitForElementState("hidden");
-          }
-        }
         const target = modal(/^Resolve merge conflicts · /);
         await target.waitFor();
         await target.getByRole("listbox",{name:"Conflicts",exact:true}).getByRole("option").first().waitFor();
@@ -312,7 +294,9 @@ function cases(page) {
       });
       await run("history-panel");
       const panel = page.locator('.ui-dock-panel[data-dock="history"]'), slider = panel.getByRole("slider",{name:"Session and Git history"});
-      await page.waitForFunction(() => Number(document.querySelector(".hist-scrub input")?.max) >= 1);
+      // (one commit before the undo steps, which are there first)
+      await page.waitForFunction(() => document.querySelector(".hist-row") &&
+        Number(document.querySelector(".hist-scrub input").max) === document.querySelector(".hist-rail").offsetHeight / document.querySelector(".hist-row").offsetHeight);
       await slider.evaluate(input => {
         input.value = "0";
         input.dispatchEvent(new Event("input",{bubbles:true}));
@@ -356,7 +340,7 @@ function cases(page) {
     {name:"Open a saved transaction with an external conflict",async open() {
       assert.ok(await openWorkshop("journal"));
       await modal("Resolve external changes").getByRole("combobox").selectOption("merged");
-      await modal("Resolve external changes").getByRole("textbox",{name:"Merged records for Sensor.wsch"}).waitFor();
+      await modal("Resolve external changes").getByRole("textbox",{name:"Merged version of Sensor.wsch"}).waitFor();
     }},
     {name:"Open a folder with a retained private draft",async open() {
       await page.evaluate(() => { delete window.WaffleHost; });
@@ -382,7 +366,7 @@ function cases(page) {
       });
       await button(modal("Save changes in the other project files?"),"Save all").waitFor();
     }},
-    // The launch recovery prompt and the import details sheet (the two hand-built dialogs left in these files), and
+    // The launch recovery prompt and the import details sheet, and
     // the clean case of replacing the project.
     {name:"Recover unsaved work at launch",async open() {
       await restoreDemo();
@@ -392,13 +376,13 @@ function cases(page) {
         if (!snapshots.length) throw Error("The demo project left no recovery snapshot.");
         WaffleAutosave.openRecovery({action:"prompt",unclean:true,slot:snapshots[0].slot,snapshots});
       });
-      await button(modal("Recover unsaved work"),"Restore").waitFor();
+      await button(modal("Recover unsaved work?"),"Restore").waitFor();
     }},
     {name:"Import details of an older import",async open() {
       await page.evaluate(async () => {
         (await WaffleLazy.need("WaffleEditorFiles")).report(["Imported 12 tracks and 3 pads."],"Import details");
       });
-      await button(modal("Import details"),"Done").waitFor();
+      await button(modal("Import details"),"Close").waitFor();
     }},
     {name:"Replace a clean project in this window",async open() {
       await page.evaluate(async () => {

@@ -110,7 +110,7 @@ exports.activate = async function activate(api, context) {
     if (s.models.length) v.push({type: "buttons", items: s.models.map(m => ({label: (m === model() ? "● " : "") + m.replace(/^claude-/, ""), command: "ai.setModel", args: [m]}))});
     const fields = [{key: "model", label: "Model ID", type: "string", value: model(), placeholder: s.modelHint || s.defaultModel}];
     if (settings.provider === "local") fields.push({key: "endpoint", label: "Endpoint (this computer only)", type: "string", value: settings.endpoint});
-    fields.push({key: "key", label: s.keyed ? "API key" + (key ? " (saved ••••" + key.slice(-4) + ")" : "") : "API key (optional)", type: "password", value: "", placeholder: key ? "Leave blank to keep the saved key" : s.keyHint || ""});
+    fields.push({key: "key", label: s.keyed ? "API key" + (key ? " (saved ••••" + key.slice(-4) + ")" : "") : "API key", type: "password", value: "", placeholder: key ? "Leave blank to keep the saved key" : s.keyHint || "Optional"});
     fields.push({key: "askBeforeSend", label: "Ask before sending design data", type: "boolean", value: settings.askBeforeSend});
     fields.push({key: "maxTurns", label: "Tool rounds per reply", type: "number", value: settings.maxTurns});
     v.push({type: "form", retainDraft: true, id: state.chosen, fields, submit: {label: "Save", command: "ai.saveSettings"}});
@@ -119,7 +119,7 @@ exports.activate = async function activate(api, context) {
     if (s.keyed) notes.push("Get a key at " + s.keyUrl + ". It is stored on this computer in Waffle's extension storage, never in a project file or log, and sent only to " + s.host + ".");
     else notes.push("Runs a model on this computer (Ollama, LM Studio or llama.cpp). Nothing leaves the computer.");
     for (const n of notes) v.push({type: "text", text: n, muted: true});
-    const row = [{label: "Done", command: "ai.toggleSettings"}];
+    const row = [{label: "Close", command: "ai.toggleSettings"}];
     if (key) row.unshift({label: "Remove saved key", command: "ai.clearKey"});
     v.push({type: "buttons", items: row});
     return v;
@@ -139,7 +139,7 @@ exports.activate = async function activate(api, context) {
     if (state.retry) v.push({type: "text", level: "warn", text: state.retry});
     if (state.busy) v.push({type: "buttons", items: [{label: "■ Stop", command: "ai.stop"}]});
     else v.push({type: "form", retainDraft: true,
-      fields: [{key: "prompt", label: "Message", type: "textarea", rows: 3, enterSubmits: true, value: "", placeholder: "Ask about this design…"}],
+      fields: [{key: "prompt", label: "Message", type: "textarea", rows: 3, enterSubmits: true, value: "", placeholder: "Ask about this design"}],
       submit: {label: "Send", command: "ai.send"}});
     return {type: "stack", follow: true, children: v};
   }
@@ -149,7 +149,7 @@ exports.activate = async function activate(api, context) {
       ". " + (settings.askBeforeSend ? "You are asked before the first design data is sent in each chat. " : "") +
       "Edits come back as proposals you review. Chats are not saved.";
   }
-  const grantHint = () => "Network access is off. Open Tools › Extensions…, select AI Assistant and, under Permissions, turn on network:" +
+  const grantHint = () => "Network access is off. Open Tools › Extensions…, select AI assistant and, under Permissions, turn on network:" +
     (settings.provider === "local" ? "localhost" : spec().host) + ". Waffle contacts only that host.";
 
   // ---------------------------------------------------------------- tools
@@ -291,7 +291,7 @@ exports.activate = async function activate(api, context) {
     }
     await saveSettings();
     if (errors.length) await api.ui.showMessage(errors.join(" "));
-    else await api.ui.showMessage("AI Assistant settings saved.");
+    else await api.ui.showMessage("AI assistant settings saved.");
     render(true);
     return !errors.length;
   });

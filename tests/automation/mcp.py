@@ -41,6 +41,7 @@ HEADLESS_TOOLS |= {"mcad_status", "import_mcad_changes", "export_idx"}  # ECAD-M
 HEADLESS_TOOLS |= {"si_analysis", "stress_check"}  # SI-lite, component stress
 HEADLESS_TOOLS |= {"pdn_analyze"}  # PDN Analyzer
 HEADLESS_TOOLS |= {"thermal_map", "current_capacity_check"}  # thermal: temperature rise map, IPC-2152
+HEADLESS_TOOLS |= {"extract_parasitics", "emc_screen"}  # PEEC parasitics, EMC screening
 HEADLESS_TOOLS |= {"si_simulate"}  # Signal Integrity extension engine (extensions/si)
 HEADLESS_TOOLS |= {"xsignals", "topology", "field_solve"}  # high-speed suite
 HEADLESS_TOOLS |= {"signals"}  # signals and tags (signals-panel.js)
@@ -1253,6 +1254,9 @@ class HeadlessToolTests(HeadlessFixture):
         rule = self.tool("get_rule", {"rule_id": "width-1"})
         self.assertEqual(rule["rule"]["min"], 0.15)
         self.assertIn("min", [f["key"] for f in rule["type"]["fields"]])
+        # A number says its unit, and a value with a meaning of its own (0 = off) says that.
+        corner = next(f for f in self.tool("get_rule", {"rule_id": "bendCrossing-1"})["type"]["fields"] if f["key"] == "cornerAngle")
+        self.assertEqual((corner["unit"], corner["help"]), ("°", "0 turns the warning off."))
         self.assertEqual(self.tool("get_rule")["net_classes"], {})
         self.tool("get_rule", {"rule_id": "missing"}, error=True)
         lengths = self.tool("net_lengths", {"nets": ["GND"]})
@@ -4092,9 +4096,9 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
             ({"kind": "track", "points": [[0, 0], [5, 0]], "bulge": 0.5}, "arc:"),
             ({"kind": "graphic", "points": [[0, 0], [5, 0]], "isKeepout": True}, "keepout: true"),
             ({"kind": "via", "x": 5, "y": 5, "diameter": 0}, "diameter > 0"),
-            ({"kind": "via", "x": 5, "y": 5, "diameter": 0.6, "drillSize": 0.3}, "unknown key(s): drillSize"),
-            ({"kind": "graphic", "points": [[0, 0], [5, 0]], "keepoutRestriction": 31}, "unknown key(s): keepoutRestriction"),
-            ({"kind": "part", "x": 5, "y": 5, "def": any_def, "ref": "U9", "value": "X", "pin_nets": {"1": "GND"}}, "unknown key(s): pin_nets"),
+            ({"kind": "via", "x": 5, "y": 5, "diameter": 0.6, "drillSize": 0.3}, "unknown key: drillSize"),
+            ({"kind": "graphic", "points": [[0, 0], [5, 0]], "keepoutRestriction": 31}, "unknown key: keepoutRestriction"),
+            ({"kind": "part", "x": 5, "y": 5, "def": any_def, "ref": "U9", "value": "X", "pin_nets": {"1": "GND"}}, "unknown key: pin_nets"),
         ):
             err = self.tool("run_command", {"command": "add_items", "args": {"document_id": pcb_id, "items": [bad_item]}}, error=True)
             self.assertIn(needle, err)

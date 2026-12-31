@@ -22,8 +22,9 @@ const host = {
   on(t, fn) { if (!listeners.has(t)) listeners.set(t, new Set()); listeners.get(t).add(fn); return () => listeners.get(t).delete(fn); }, registerAction() {}, addRenderer: () => () => {}
 };
 loadApp("nav-common", "ui/dialog", "ui/kit"); Object.assign(WaffleNavCommon, {ready: fn => fn(host), toast() {}});
+let answer = false;
 Object.assign(globalThis, {
-  WaffleShell: {dialog: WaffleUI.dialog},
+  WaffleShell: {dialog: WaffleUI.dialog, confirm: async () => answer},
   localStorage: {getItem: k => stored.has(k) ? stored.get(k) : null, setItem: (k, v) => stored.set(k, String(v)), removeItem: k => stored.delete(k)},
   WafflePref: {get: (k, d) => prefs.has(k) ? prefs.get(k) : d, set: (k, v) => prefs.set(k, v)},
   WaffleCollabCursors: {create: () => ({refresh() {}, request() {}, sample() {}, stop() {}}), waypoints: () => ({move() {}, reset() {}})},
@@ -161,10 +162,10 @@ require("../support/async-suite.cjs")(async () => {
   project = clone(base); sent.length = 0; await Live.start("wss://relay.test", KEY); wire.onState("open", {peers: 1});
   const NEW = "p" + "N".repeat(22), newer = C.create({replica: NEW, snapshot: clone(Live.session().r.snapshot()), validate: null});
   say("ops", clone(H.collabChange(newer, q => q.documents[1].items.push({id: "odd", kind: "hologram"}))), NEW); assert.ok(Live.session().r.hiddenCount() === 1 && !item("odd"));
-  await Live.dialog(); const discard = btn(document, "Discard them"); assert.ok(discard && !discard.hidden && /1 object from a newer Waffle/.test(discard.parentElement.textContent));
-  sent.length = 0; discard.onclick(); assert.equal(sent.length, 0); discard.onclick();
+  await Live.dialog(); const discard = btn(document, "Discard them…"); assert.ok(discard && !discard.hidden && /1 object from a newer Waffle/.test(discard.parentElement.textContent));
+  sent.length = 0; await discard.onclick(); assert.equal(sent.length, 0, "Cancel keeps them"); answer = true; await discard.onclick();
   assert.ok(sent.find(m => m.kind === "ops")?.body.ops.some(op => op.t === "rem" && op.o === "odd") && Live.session().r.hiddenCount() === 0); closeDialogs(); Live.leave(true);
-  await Live.dialog({invite: "https://collab.example.org/host#atrium-host=1&r=x&t=y"}); await btn(document, "Join session").onclick({stopPropagation() {}});
+  await Live.dialog({invite: "https://collab.example.org/host#atrium-host=1&r=x&t=y"}); btn(document, "Join session").click(); await until(() => prefs.get("collab.relay") === "wss://collab.example.org");
   assert.deepEqual([prefs.get("collab.relay"), JSON.parse(stored.get("atrium.collab.hostToken")).name, [...prefs.keys()].some(k => /host/i.test(k)), Live.active()],
     ["wss://collab.example.org", "Alice", false, false]);
   assert.ok(notes.some(n => /You can now host live sessions/.test(n)));
@@ -174,7 +175,7 @@ require("../support/async-suite.cjs")(async () => {
     ["ws://10.0.0.5:8765", "address"], ["alice-mac.local", "address"], ["[fe80::1]:48765", "address"], ["hello there", null]])
     assert.equal(Live.recognise(text).kind, kind, text);
   await Live.dialog(); const joinField = document.querySelector("dialog[open] textarea"); joinField.value = "atrium-reply.z.AAAA"; joinField.dispatchEvent(new window.Event("input"));
-  assert.match(document.querySelector("dialog[open] .ui-prop-help[aria-live]").textContent, /pairing reply/); await btn(document, "Join session").onclick({stopPropagation() {}});
+  assert.match(document.querySelector("dialog[open] .ui-prop-help[aria-live]").textContent, /pairing reply/); btn(document, "Join session").click(); await until(() => document.querySelector("dialog[open] .ui-prop-error"));
   const refused = document.querySelector("dialog[open] .ui-prop-error");
   assert.ok(!Live.active() && /pairing reply/.test(refused.textContent) && refused.parentElement === joinField.closest(".ui-prop-row")); closeDialogs();
   const invites = [], origInv = WaffleCollabTransport.invitation; WaffleCollabTransport.invitation = o => (invites.push(o), origInv(o));

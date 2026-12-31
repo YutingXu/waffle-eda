@@ -23,14 +23,14 @@ Any saved Waffle project can hold a product assembly — either a project dedica
 Connections join published **interfaces** (connectors or pad groups) rather than raw pad numbers, so moving or updating a footprint on a board keeps every connection intact.
 
 - **On a board project:** open any PCB, optionally select the connector or pads, and choose **Tools › Publish interface…**. Name the interface, tick its contacts, optionally assign **roles** (for example `power`, `ground`, `spi_mosi`) and mark which contacts are **required**, then click **Publish**. This works directly from the board editor without opening the Assembly tab and applies in one undo step.
-- **On a sub-product:** inside a product that installs other boards, choose **Add… › Publish connector…** (or open **Contacts…**) and pick an installed board and one of its interfaces. Parent products connect to that published connector without naming boards inside the module.
-- **For an already-released board without interfaces:** choose **Contacts…** on that board's source in the product to store a fallback contact list inside the product (never modifying the child).
+- **On a sub-product:** inside a product that installs other boards, choose **Add › Publish connector…** (or open **Contacts…**) and pick an installed board and one of its interfaces. Parent products connect to that published connector without naming boards inside the module.
+- **For an already-released board without interfaces:** choose **Actions › Contacts…** on that board's source in the product to store a fallback contact list inside the product (never modifying the child).
 
 ---
 
 ## 3. Adding boards, sub-products and copies
 
-1. Click **Add board…** (or **Add… › Add board…** when variants or loose parts are present).
+1. Click **Add board…** (or **Add › Add board…** when variants or loose parts are present).
 2. Choose a child project (either a project inside the product folder, a recent project, or via **Choose folder…**).
 3. Choose either a **PCB** inside that project or **Whole product** (`pcb: null`) to install another product as a nested module (up to depth 8 and 2,000 boards).
 4. Pick a **revision** (a released revision for production, or **Working** during development), an explicit **variant** (or **Base design** — a child's active editor variant is never followed automatically), and **Supply**:
@@ -39,7 +39,7 @@ Connections join published **interfaces** (connectors or pad groups) rather than
    - **Not supplied**: present for mechanical fit and clearance only (for example a customer enclosure or host board); not ordered and not released.
 5. Set **Copies** to install multiple bays or modules at once (for example 4 copies named `Card 1` through `Card 4`). All copies share one **source** row and apply in a single undo step.
 
-If a child project moves on disk, click **Locate…** to point Waffle at its new folder. For a child inside a nested module, the located path is stored locally on your computer by project ID so the module itself is never modified. On desktop hosts, children stored inside the product folder are opened read-only via `folderOpenChild` without prompting again.
+If a child project moves on disk, click **Locate board…** to point Waffle at its new folder. For a child inside a nested module, the located path is stored locally on your computer by project ID so the module itself is never modified. On desktop hosts, children stored inside the product folder are opened read-only via `folderOpenChild` without prompting again.
 
 ---
 
@@ -49,14 +49,14 @@ A product uses the project's normal variants (**Project › Variants…**).
 
 - **Synced switcher:** when a product has variants, the Assembly tab toolbar shows the active variant selector, synced directly with the status bar.
 - **Variants matrix:** open the **Variants** tab to see every board, sub-product, connection, cable and loose part against **Base design** and each variant. Empty cells mean *As in the base design*.
-- **Scope of edits:** with a variant active, changing whether an item is **installed**, its **child variant**, **revision**, **cable**, **harness**, **empty slots** or **loose part** writes a choice for that variant only. This holds for the matrix, the details and the **Edit connection** dialog, which names the variant. The name, the position, the boards, the kind of a connection and the pairs of a lead belong to all variants.
-- **Not installed:** click **Leave out in \<Variant\>** to omit a board or cable in the active variant (shown struck out in the sidebar), or **Remove from all variants…** to delete it from the product. Its connections go with it, and so does a cable that then joins no two boards; the message names them. With a connection or a loose part selected, **Delete** does the same as **Remove**. Selecting an omitted item shows **Why \<name\> is not installed**, tracing the decision down the tree with **Decided here** on this product's choice.
+- **Scope of edits:** with a variant active, changing whether an item is **installed**, its **child variant**, **revision**, **cable**, **harness**, **empty slots** or **loose part** writes a choice for that variant only. This holds for the matrix, the details and the **Edit connection** dialog, which names the variant. The name, the position, the boards, the kind of a connection and the pairs of a lead belong to all variants. An edit reads the boards as the active variant has them: a **joint** or cable statement is for the connector of the revision shown, and another revision with other pads keeps its own. A joint statement also holds wherever the board has the same connector, and a note names the boards that changed with it. **Seat from connection** stores the position for that variant only when it is another one there than in the base design, and the **Position** section then edits that one.
+- **Not installed:** click **Leave out in \<Variant\>** to omit a board or cable in the active variant (shown struck out in the sidebar), or **Remove from all variants** to delete it from the product. Its connections go with it, and so does a cable that then joins no two boards; the message names them. With a connection or a loose part selected, **Delete** does the same as **Remove**. Selecting an omitted item shows **Why \<name\> is not installed**, tracing the decision down the tree with **Decided here** on this product's choice.
 
 ---
 
 ## 5. Connecting boards and cables
 
-Click **Connect…** to join two or more installed boards or sub-products. Waffle supports five connection kinds:
+Click **Connect boards…** to join two or more installed boards or sub-products. Waffle supports five connection kinds:
 
 | Kind | When to use | What Waffle checks |
 | --- | --- | --- |
@@ -69,7 +69,7 @@ Click **Connect…** to join two or more installed boards or sub-products. Waffl
 - **Connector statements:** Waffle never guesses physical connector orientation in silence. If a ribbon or FFC connector's entry side, contact side or pad-1 location is not stated, Waffle shows a proposal and asks you to confirm it once. If a ribbon key is unstated, Waffle marks it **Assumed** until confirmed.
 - **Accept wiring:** once you have reviewed a ribbon or FFC cable's wire table and laid-flat strip drawing, click **Accept wiring** to lock the expected nets and roles; later board revisions flag any wiring drift.
 - **Edit…:** changes how the boards are joined without losing the connection: its pairs, its variants and its loose parts stay. When several connections use one cable, **Change** says whether this connection gets a cable of its own or the cable changes everywhere. With a variant active, the dialog shows the cable or the lead of that variant and changes it for that variant only, unless you choose **Everywhere**. To join the boards in another way, switch to **Base design**.
-- **Copy pairing to…:** repeat a bay's contact pairing across other identical bays by contact name in one undo step.
+- **Copy pairing…:** repeat a bay's contact pairing across other identical bays by contact name in one undo step.
 - **Cable page…:** in **Quantities** or a cable's details panel, click **Cable page…** to export a standalone HTML specification sheet with the laid-flat drawing, socket table and wire-by-wire pinout.
 
 ---
@@ -81,7 +81,7 @@ Click **Connect…** to join two or more installed boards or sub-products. Waffl
 - **Mounted board as a host part:** mark a connection with `partIsBoard` when a footprint on the carrier board *is* the soldered module, so it is neither double-counted nor reported as colliding with itself.
 - **Empty slots (`Stays empty`):** mark an intentionally unused connector on an installed board (or per variant) as **Stays empty** so its required contacts do not raise open-contact errors.
 - **Folded rigid-flex boards:** child boards with valid rigid-flex bend lines are automatically folded via `WaffleFlexFold` when computing contact positions, seating, 3D meshes, clearance and whole-product STEP export.
-- **Loose parts:** click **Add… › Add loose part…** to add non-PCB items (mains leads, standoffs, compression interposers, busbars, magnets, labels). Give a loose part a quantity, part number, and optionally a connection (`on`), position (`pose`), `thickness`, or box/cylinder `body` so it appears in **Quantities**, **3D**, clearance checks and whole-product STEP export.
+- **Loose parts:** click **Add › Add loose part…** to add non-PCB items (mains leads, standoffs, compression interposers, busbars, magnets, labels). Give a loose part a quantity, part number, and optionally a connection (`on`), position (`pose`), `thickness`, or box/cylinder `body` so it appears in **Quantities**, **3D**, clearance checks and whole-product STEP export.
 
 ---
 
@@ -90,8 +90,8 @@ Click **Connect…** to join two or more installed boards or sub-products. Waffl
 When a child project publishes a new released revision:
 
 1. Select the child source in the sidebar and click **Review update…**.
-2. Pick the target revision. Waffle compares **Base design** and every product variant side by side, listing every contact, net, role and finding that comes or goes.
-3. Click **Accept** to update the source row for all bays that use it, **Accept for…** to split a subset of bays onto a new source row, or **Keep** to leave the product unchanged.
+2. Pick the target revision. Waffle compares the product before and after the update as the active variant has it, and names the other variants in which something else changes, and the boards that use the same revision in the base design or in another variant and change with it. It lists every contact, net, role and finding that comes or goes.
+3. Click **Accept** to update the source row for all bays that use it, **Accept for selected boards…** to split a subset of bays onto a new source row (in a variant that has a revision of its own, for that variant only), or **Keep** to leave the product unchanged.
 
 ---
 
@@ -119,7 +119,7 @@ Assembly checks run as an engine of the shared findings service (`domain: "assem
 
 ## 10. Nested releases and comparing builds
 
-Click **Release…** in the Assembly tab (board-only **Release revision** redirects you here on a product):
+Click **Release assembly…** in the Assembly tab (board-only **Release revision** redirects you here on a product):
 
 1. **Release ladder (deepest first):** every child project all the way down must be at a frozen released revision (or obsolete with a waiver). If any child is unreleased or changed, the dialog lists them deepest first with **Open \<Project\>** buttons so you release each child in its own window. A child left on **Working** whose saved design already equals its newest released revision is taken up automatically at that revision (shown in the dialog).
 2. **Build quantities:** enter how many products to build (a single count on simple products, or per-variant counts plus optional **Also build the base design** on products with variants).

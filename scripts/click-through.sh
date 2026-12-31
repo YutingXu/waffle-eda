@@ -41,7 +41,7 @@ fail=0
 gpuflag=--disable-gpu; [[ ${RENDERER:-} == gpu ]] && gpuflag=--ignore-gpu-blocklist
 wall=${CLICK_WALL_TIMEOUT:-300}
 cold_real=(save save-all save-as save-project-zip export-netlist-kicad export-netlist-protel export-netlist-csv export-idx-baseline export-idf
-  messages navigator-panel library-panel find-similar start-page)
+  messages navigator-panel library-panel find-similar start-page check-design)
 timeout_bin=${commands[timeout]:-${commands[gtimeout]:-}}
 for t in /opt/homebrew/bin/gtimeout /usr/local/bin/gtimeout; do
   [[ -z $timeout_bin && -x $t ]] && timeout_bin=$t
@@ -115,6 +115,8 @@ const QUIET=new Set(["open","close-dialog","copy","cut","duplicate","delete","pa
   "drc-clear", // drc-clear with no markers is a valid no-op
   // View-only camera commands: turning the view changes no DOM, and Zoom to Selected Object keeps a fitted view.
   "camera-zoom-selection","camera-turn-left","camera-turn-right","camera-turn-reset"]);
+// The menu rows of a feature that a browser has not (WaffleNavCommon.showMenuRow): project windows. Any other hidden row fails.
+const HIDDEN=new Set(["list-windows","move-tab-to-new-window","merge-all-windows"].map(command=>"butter.windows."+command));
 // A module that failed to load, or a feature reported missing, is a failure even with a status.
 const MISSING=/unavailable in this build|Couldn.t load|did not load|is not loaded|not available in this build|support is not loaded|on the way/i;
 // Board-only actions do nothing on a schematic, and schematic-only ones nothing on a board.
@@ -187,9 +189,11 @@ async function runOne(a,loadWait){
   const candidates=[...document.querySelectorAll('[data-action="'+a+'"]')].filter(node=>!node.closest("[data-extension]"));
   // The cold roster comes from the warm session. A nested menu may still contain
   // commands for another editor even though the active editor cannot offer them.
-  const otherScope='[data-scope]:not([data-scope="'+KIND+'"])';
-  const n=candidates.find(node=>!node.closest(otherScope));
-  if(!n && candidates.length)return {a,skip:"out-of-scope"};
+  const otherScope='[data-scope]:not([data-scope~="'+KIND+'"])';
+  const offered=candidates.filter(node=>!node.closest(otherScope));
+  if(!offered.length && candidates.length)return {a,skip:"out-of-scope"};
+  const n=offered.find(node=>!node.closest(".work-menu [hidden]"));
+  if(!n && offered.length)return HIDDEN.has(a)?{a,skip:"hidden"}:{a,ok:false,changed:false,status:"",missing:[],errors:["its menu row is hidden"]};
   const startPageVisible=()=>document.querySelector("dialog.sp-dialog[open]")?.getClientRects().length>0;
   const startPageWasOpen=a==="start-page"&&startPageVisible();
   const suffixes=EXPORTS[a] || (ONE&&COLD_SAVES.has(a)&&!globalThis.WaffleHost?.chooseProjectFolder ? [".zip"] : null);
@@ -243,6 +247,11 @@ async function runOne(a,loadWait){
     // The selection inspector-demand path does not write "Loading…" to the status.
     for(let i=0;i<loadWait&&!similarReady()&&__errs.length===errs;i++)await wait(10);
   }
+  // Check design says what it found once every check has run, some of them in workers (see tick).
+  const checked=()=>/^Check design/.test(st());
+  if(a==="check-design"){
+    for(let i=0;i<loadWait*100&&!checked()&&__errs.length===errs;i++)await(i%%100===99?wait(10):tick());
+  }
   if(a==="start-page"&&!startPageWasOpen){
     // Help > Start page opens through Preferences without setting a loading status.
     for(let i=0;i<loadWait&&!startPageVisible()&&__errs.length===errs;i++)await wait(10);
@@ -258,6 +267,7 @@ async function runOne(a,loadWait){
     panelId ? (panelStepped() ? (panelWas.front ? "panel closed" : "panel in front") : "") :
     insights ? (insightsInView() ? "Design Insights shown in the focused Messages dock" : "") :
     similar ? (similarReady() ? "selection hint or matching dialog shown" : "") :
+    a==="check-design" ? (checked() ? "design checked" : "") :
     a==="start-page" ? (!startPageWasOpen && startPageVisible() ? "Start Page opened" : "") :
     suffixes?exportOutcome(a,from,s,suffixes):null;
   const e=__errs.slice(errs);

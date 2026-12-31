@@ -3,7 +3,7 @@
 // and every context-menu entry with a job of its own runs on a board and on a sheet. When a dialog or a tool opens, text
 // is typed into its first field and another draft of the project is opened; the same with another project; and the same
 // with another draft while the dialog's primary action still runs.
-// What opened closes. Only a dialog marked as not about the open project stays. A dialog that closes says so in the
+// What opened closes. Only a dialog marked as not about the open project stays, and for another draft one marked as following it. A dialog that closes says so in the
 // status line. The design that comes to the front stays what it was, whatever still runs and whatever is typed and
 // pressed in what stays open. (A dialog may also hold the switch.)
 // browser-drafts-switch.cjs has the same for a draft that another window opens.
@@ -15,7 +15,7 @@ const {actions} = require("../../docs/headless-parity.json");
 
 // These open or leave a project themselves.
 const LEAVES = /^(new|open|start-page|add-existing|recover|save.*|close|close-document|close-project|undo|redo)$/;
-// Board revisions follows the draft in front and edits it. Live session closes by itself: joining one replaces the project.
+// Board revisions follows the draft in front and edits it, and closes with its project. Live session closes by itself: joining one replaces the project.
 const FOLLOWS = /^Board revisions/, SILENT = /^Live session/;
 const only = process.argv[2] && new RegExp(process.argv[2]);
 
@@ -106,7 +106,7 @@ async function open(browser) {
         type(top.d);
         if (route === "running") {
           const own = design(), primary = top.d.querySelector("button[data-variant=primary]");
-          if (primary && shown(primary) && top.d.dataset.uiScope !== "app") primary.click();
+          if (primary && shown(primary) && !top.d.dataset.uiScope) primary.click();
           if (!top.d.open || !top.d.querySelector("[aria-busy=true]")) { // Nothing runs on: not a case of this route.
             await wait(60);
             closeAll();
@@ -126,7 +126,7 @@ async function open(browser) {
           for (const s of closed) if (!lines.some(line => line.includes("“" + s.name + "” closed because"))) faults.push("“" + s.name + "” closed without a word: " + lines.join(" | "));
           // An action that had done its work may still report it. One that was stopped leaves no line of work under way.
           if (closed.length && /…$/.test(h.lastInfo())) faults.push("“" + closed.at(-1).name + "” left the line: " + h.lastInfo());
-          for (const s of all) if (isOpen(s) && s.d.dataset.uiScope !== "app") faults.push("“" + s.name + "” stayed open");
+          for (const s of all) if (isOpen(s) && s.d.dataset.uiScope !== "app" && !(route !== "project" && s.d.dataset.uiScope === "project")) faults.push("“" + s.name + "” stayed open");
           const same = what => {
             if (place() !== at) return false; // It opened another project or draft, as its button says.
             if (design() === stored && h.authoredRevision() === edits) return true;

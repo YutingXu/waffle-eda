@@ -2770,10 +2770,10 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         req = external_tools.check_run(run)
         tool = external_store.tool(req["tool"])
         if not tool:
-            raise ValueError(req["tool_name"] + " is not set up. Choose it in Preferences \u203a External Tools.")
+            raise ValueError(req["tool_name"] + " is not set up. Choose it in Preferences \u203a External tools.")
         path = external_tools.resolved(tool["path"])
         if not external_tools.executable(path):
-            raise ValueError(req["tool_name"] + " was not found at " + path + ". Choose it again in Preferences \u203a External Tools.")
+            raise ValueError(req["tool_name"] + " was not found at " + path + ". Choose it again in Preferences \u203a External tools.")
         # Approval per extension version (id@sha256), tool and resolved program, within the extension's
         # declared argument template; any other argument asks for the exact command (external_tools.py).
         need = external_tools.approval_needed(external_store, req, path)

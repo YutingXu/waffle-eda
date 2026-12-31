@@ -218,4 +218,238 @@ const clone=x=>JSON.parse(JSON.stringify(x));
   assert.deepEqual([waffleBot.r1, waffleBot.r2], [0, 270], "physical rotations exchanged under {side:false}");
   assert.deepEqual(waffleBot, altiumBot, "Waffle-flipped and Altium-imported bottom footprints match identically in world frame");
 }
+// ---------------------------------------------------------------- bulk retarget + apply across Top/Bottom parts & linked schematic
+{
+  const fpA = {name: "0402", pads: [{number: "1", x: -0.5, y: 0, w: 0.5, h: 0.5}, {number: "2", x: 0.5, y: 0, w: 0.5, h: 0.5}], shapes: []};
+  const fpB = {name: "0603", pads: [{number: "1", x: -0.8, y: 0, w: 0.8, h: 0.8}, {number: "2", x: 0.8, y: 0, w: 0.8, h: 0.8}], shapes: []};
+  const sym = {pins: [{number: "1", x: -5, y: 0}, {number: "2", x: 5, y: 0}], shapes: []};
+  const defA = {id: "dA", name: "R 0402", prefix: "R", symbol: sym, footprint: fpA};
+  const defB = {id: "dB", name: "R 0603", prefix: "R", symbol: sym, footprint: fpB};
+  const p = A.project("bulk-swap", [defA, defB]);
+  const [sch, pcb] = p.documents;
+  sch.items = []; pcb.items = [];
+  const ids = [];
+  for (let i = 0; i < 60; i++) {
+    const link = "lnk-" + i;
+    sch.items.push({id: "s" + i, kind: "part", def: "dA", ref: "R" + (i + 1), value: "10k", x: i * 20, y: 0, angle: 0, link});
+    const bot = i % 2 === 1;
+    const part = {id: "b" + i, kind: "part", def: "dA", ref: "R" + (i + 1), value: "10k", x: i * 5, y: 0, angle: 0, layer: bot ? "Bottom" : "Top", link, pinNets: {"1": "N" + i, "2": "GND"}};
+    if (bot) WaffleBoardEdit.redefine(pcb, p, part, defA);
+    pcb.items.push(part);
+    ids.push(part.id);
+  }
+  const defs = defsOf(p);
+  const plan = S.planVariant(pcb, defs, "b0", "dB", {project: p, ids});
+  assert.equal(plan.ok, true, plan.message);
+  assert.equal(plan.ops.length, 120, "all 60 PCB parts and 60 linked schematic parts planned");
+  S.apply(p, plan);
+  const afterDefs = defsOf(p);
+  for (const part of sch.items) assert.equal(part.def, "dB");
+  for (const part of pcb.items) {
+    const d = afterDefs.get(part.def);
+    assert.equal(d.mirrorOf || d.id, "dB", "top and bottom parts resolve to dB (or its newly added mirror)");
+    assert.equal(part.pinNets["2"], "GND");
+  }
+}
+// ---------------------------------------------------------------- Round 2: high-pin-count BGA pairing O(P) parity & scaling
+{
+  const N = 512;
+  const padsA = [], padsB = [], pinNets = {};
+  for (let i = 0; i < N; i++) {
+    const num = "P" + (i + 1);
+    padsA.push({number: num, x: (i % 32) * 0.8, y: Math.floor(i / 32) * 0.8, w: 0.4, h: 0.4});
+    const rev = N - 1 - i;
+    padsB.push({number: "P" + (rev + 1), x: (i % 32) * 0.8, y: Math.floor(i / 32) * 0.8, w: 0.45, h: 0.45});
+    pinNets[num] = "NET_" + (i + 1);
+  }
+  const defA = {id: "bgaA", name: "BGA 512A", prefix: "U", footprint: {name: "BGA512A", pads: padsA, shapes: []}};
+  const defB = {id: "bgaB", name: "BGA 512B", prefix: "U", footprint: {name: "BGA512B", pads: padsB, shapes: []}};
+  const p = A.project("bga-swap", [defA, defB]);
+  const pcb = p.documents.find(d => d.kind === "pcb");
+  pcb.items = [{id: "u1", kind: "part", def: "bgaA", ref: "U1", value: "FPGA", x: 0, y: 0, angle: 0, layer: "Top", pinNets}];
+  const defs = defsOf(p);
+  const t0 = Date.now();
+  const plan = S.planLibrary(pcb, defs, "u1", "bgaB", {project: p});
+  assert.equal(plan.ok, true, plan.message);
+  S.apply(p, plan);
+  assert.ok(Date.now() - t0 < 500, "512-pin BGA library swap stays linear");
+  assert.equal(pcb.items[0].def, "bgaB");
+  assert.equal(pcb.items[0].pinNets["P1"], "NET_1");
+  assert.equal(pcb.items[0].pinNets["P512"], "NET_512");
+}
+// ---------------------------------------------------------------- P0-17b: retarget never silently skips linked parts and keeps footprintName consistent
+{
+  // 1. Footprint-only target on PCB with linked schematic part: updates PCB def AND schematic footprintName (no silent skip).
+  const p = fresh(), [sch, pcb] = p.documents;
+  p.library.push({id: "fp-only-0805", name: "FP Only 0805", prefix: "R",
+    footprint: {name: "R_0805_ONLY", shapes: [], pads: [
+      {number: "1", x: -.9125, y: 0, w: 1.025, h: 1.4, drill: 0, shape: "rect", angle: 0},
+      {number: "2", x: .9125, y: 0, w: 1.025, h: 1.4, drill: 0, shape: "rect", angle: 0}
+    ]}});
+  const planFp = S.planVariant(pcb, defsOf(p), "b-R1", "fp-only-0805", {project: p});
+  assert.equal(planFp.ok, true, planFp.message);
+  assert.deepEqual(planFp.ops.map(o => o.id).sort(), ["b-R1", "s-R1"], "both PCB and linked schematic part are updated");
+  S.apply(p, planFp);
+  assert.equal(byRef(pcb, "R1").def, "fp-only-0805");
+  assert.equal(byRef(sch, "R1").def, "std-r", "schematic part keeps its symbol definition");
+  assert.equal(byRef(sch, "R1").footprintName, "R_0805_ONLY", "schematic footprintName stays in sync with PCB footprint");
+
+  // 2. Symbol-only target on schematic with linked PCB part: refuses explicitly instead of silently skipping PCB part.
+  const p2 = fresh(), [sch2, pcb2] = p2.documents;
+  p2.library.push({id: "sym-only", name: "Sym Only", prefix: "R", symbol: clone(p2.library[0].symbol)});
+  const planSym = S.planLibrary(sch2, defsOf(p2), "s-R1", "sym-only", {project: p2});
+  assert.equal(planSym.ok, false, "symbol-only target with linked PCB part must refuse instead of silently skipping PCB");
+  assert.match(planSym.message, /no footprint.*R1/i);
+  // With linked:false, schematic-only replacement still succeeds cleanly.
+  const planSymOnly = S.planLibrary(sch2, defsOf(p2), "s-R1", "sym-only", {project: p2, linked: false});
+  assert.equal(planSymOnly.ok, true, planSymOnly.message);
+
+  // 3. Stale footprintName override is cleared when retargeting to a new definition.
+  const p3 = fresh(), [sch3, pcb3] = p3.documents;
+  byRef(pcb3, "R1").footprintName = "OLD_ALT";
+  byRef(sch3, "R1").footprintName = "OLD_ALT";
+  const planClear = S.planVariant(pcb3, defsOf(p3), "b-R1", "std-r@0805", {project: p3});
+  assert.equal(planClear.ok, true, planClear.message);
+  S.apply(p3, planClear);
+  assert.equal(byRef(pcb3, "R1").footprintName, undefined, "stale PCB footprintName is cleared");
+  assert.equal(byRef(sch3, "R1").footprintName, undefined, "stale schematic footprintName is cleared");
+}
+// ---------------------------------------------------------------- Review 4 #7: split cross-domain defs, footprintName sync/clear, and placed-part terminals/signature
+{
+  const fp0603 = {name: "0603", shapes: [], pads: [
+    {number: "1", x: -.8, y: 0, w: .9, h: .95, drill: 0, shape: "rect", angle: 0},
+    {number: "2", x: .8, y: 0, w: .9, h: .95, drill: 0, shape: "rect", angle: 0}
+  ]};
+  const fp0805 = {name: "0805", shapes: [], pads: [
+    {number: "1", x: -.9, y: 0, w: 1.0, h: 1.4, drill: 0, shape: "rect", angle: 0},
+    {number: "2", x: .9, y: 0, w: 1.0, h: 1.4, drill: 0, shape: "rect", angle: 0}
+  ]};
+  const symA = {pins: [{number: "1", x: -5, y: 0}, {number: "2", x: 5, y: 0}], shapes: []};
+  const symB = {pins: [{number: "1", x: -7, y: 0}, {number: "2", x: 7, y: 0}], shapes: []};
+  const defSch = {id: "sym-R", name: "SchR", prefix: "R", symbol: symA, footprint: clone(fp0603)};
+  const defPcb0603 = {id: "fp-0603", name: "FP 0603", prefix: "R", footprint: clone(fp0603)};
+  const defBoth0805 = {id: "both-0805", name: "Both 0805", prefix: "R", symbol: symB, footprint: clone(fp0805)};
+  const defAltList = {id: "alt-only", name: "AltList", prefix: "R", footprints: [clone(fp0805)], activeFootprint: "0805"};
+  const p = A.project("SplitCrossSwap", [defSch, defPcb0603, defBoth0805, defAltList]);
+  const [sch, pcb] = p.documents;
+  sch.items = [{id: "s1", kind: "part", def: "sym-R", ref: "R1", value: "10k", x: 0, y: 0, angle: 0, link: "L-split"}];
+  pcb.items = [{id: "b1", kind: "part", def: "fp-0603", ref: "R1", value: "10k", x: 10, y: 10, angle: 0, layer: "Top", link: "L-split", pinNets: {"1": "A", "2": "B"}}];
+
+  // 1. PCB-initiated swap to a def that ALSO has a symbol must match linked sch part (even with different def)
+  //    and update sch footprintName WITHOUT clobbering sch.def ("sym-R").
+  const plan1 = S.planVariant(pcb, defsOf(p), "b1", "both-0805", {project: p});
+  assert.equal(plan1.ok, true, plan1.message);
+  assert.deepEqual(plan1.ops.map(o => o.id).sort(), ["b1", "s1"], "targets() matches linked cross-domain part with different def");
+  S.apply(p, plan1);
+  assert.equal(byRef(pcb, "R1").def, "both-0805");
+  assert.equal(byRef(sch, "R1").def, "sym-R", "PCB-initiated swap preserves linked schematic symbol def");
+  assert.equal(byRef(sch, "R1").footprintName, "0805", "linked schematic footprintName updated to 0805");
+
+  // 2. Switching PCB back to 0603 (matching sym-R's default footprint) clears schematic footprintName.
+  const plan2 = S.planVariant(pcb, defsOf(p), "b1", "fp-0603", {project: p});
+  assert.equal(plan2.ok, true, plan2.message);
+  S.apply(p, plan2);
+  assert.equal(byRef(pcb, "R1").def, "fp-0603");
+  assert.equal(byRef(sch, "R1").def, "sym-R");
+  assert.equal(byRef(sch, "R1").footprintName, undefined, "footprintName cleared when target matches schematic def default footprint");
+
+  // 3. Target whose footprint lives in footprints[] (geom(target, "pcb")?.name) updates schematic footprintName too.
+  const plan3 = S.planLibrary(pcb, defsOf(p), "b1", "alt-only", {project: p});
+  assert.equal(plan3.ok, true, plan3.message);
+  S.apply(p, plan3);
+  assert.equal(byRef(sch, "R1").footprintName, "0805", "retarget reads geom(target, 'pcb')?.name");
+
+  // 4. libraryCandidates & planLibrary pass `part` to terminals/signature when part overrides footprintName.
+  const fp3 = {name: "SOT23_3", shapes: [], pads: [
+    {number: "1", x: -1, y: 0, w: .5, h: .5}, {number: "2", x: 1, y: 0, w: .5, h: .5}, {number: "3", x: 0, y: 1, w: .5, h: .5}
+  ]};
+  const multiDef = {id: "multi-fp", name: "Multi", prefix: "Q", footprint: clone(fp0603), footprints: [clone(fp0603), clone(fp3)], activeFootprint: "0603"};
+  const target3 = {id: "t3", name: "ThreePad", prefix: "Q", footprint: clone(fp3)};
+  const p4 = A.project("PartTerm", [multiDef, target3, defPcb0603]);
+  const pcb4 = p4.documents.find(d => d.kind === "pcb");
+  pcb4.items = [{id: "q1", kind: "part", def: "multi-fp", footprintName: "SOT23_3", ref: "Q1", x: 0, y: 0, angle: 0, layer: "Top", pinNets: {"1": "A", "2": "B", "3": "C"}}];
+  const cands = S.libraryCandidates(pcb4, defsOf(p4), "q1");
+  assert.ok(cands.some(c => c.id === "t3" && c.exact), "libraryCandidates uses part's resolved 3-pad footprint");
+  assert.ok(!cands.some(c => c.id === "fp-0603"), "libraryCandidates rejects 2-pad def when placed part uses 3-pad footprintName");
+  const plan4 = S.planLibrary(pcb4, defsOf(p4), "q1", "t3", {project: p4});
+  assert.equal(plan4.ok, true, "planLibrary accepts 3-pad target for part using 3-pad footprintName");
+}
+// ---------------------------------------------------------------- S3 #4 & #5: planFootprint cross-domain PCB retarget, planVariant/variants after footprint-only swap & footprints-only defs, run("swap-library") pin count
+{
+  const fp0402 = {name: "0402", shapes: [], pads: [{number: "1", x: -.5, y: 0, w: .5, h: .5}, {number: "2", x: .5, y: 0, w: .5, h: .5}]};
+  const fp0603 = {name: "0603", shapes: [], pads: [{number: "1", x: -.8, y: 0, w: .8, h: .8}, {number: "2", x: .8, y: 0, w: .8, h: .8}]};
+  const fp0805 = {name: "0805", shapes: [], pads: [{number: "1", x: -.9, y: 0, w: 1.0, h: 1.2}, {number: "2", x: .9, y: 0, w: 1.0, h: 1.2}]};
+  const fpAK = {name: "AK_0603", shapes: [], pads: [{number: "A", x: -.8, y: 0, w: .8, h: .8}, {number: "K", x: .8, y: 0, w: .8, h: .8}]};
+  const fp3 = {name: "SOT23_3", shapes: [], pads: [{number: "1", x: -1, y: 0, w: .5, h: .5}, {number: "2", x: 1, y: 0, w: .5, h: .5}, {number: "3", x: 0, y: 1, w: .5, h: .5}]};
+  const sym2 = {pins: [{number: "1", x: -5, y: 0}, {number: "2", x: 5, y: 0}], shapes: []};
+
+  // #4a: planFootprint from schematic when linked PCB part has a different def lacking target.name -> retargets PCB item.def (never writes unresolvable footprintName).
+  const multi = {id: "r-multi", name: "R Multi", prefix: "R", symbol: sym2, footprint: clone(fp0402), footprints: [clone(fp0402), clone(fp0603), clone(fpAK)]};
+  const pcbOnly0805 = {id: "fp-only-0805", name: "FP 0805", prefix: "R", footprint: clone(fp0805)};
+  const pcbOnly3 = {id: "fp-only-3", name: "FP 3", prefix: "R", footprint: clone(fp3)};
+  const p = A.project("PlanFpCross", [multi, pcbOnly0805, pcbOnly3]);
+  const [sch, pcb] = p.documents;
+  sch.items = [{id: "s1", kind: "part", def: "r-multi", ref: "R1", value: "10k", x: 0, y: 0, angle: 0, link: "L1"}];
+  pcb.items = [{id: "b1", kind: "part", def: "fp-only-0805", ref: "R1", value: "10k", x: 10, y: 10, angle: 0, layer: "Top", link: "L1", pinNets: {"1": "N1", "2": "N2"}}];
+  const pf1 = S.planFootprint(sch, defsOf(p), "s1", "0603", {project: p});
+  assert.equal(pf1.ok, true, pf1.message);
+  S.apply(p, pf1);
+  assert.equal(byRef(pcb, "R1").def, "r-multi", "PCB part retargeted to def containing target footprint");
+  assert.equal(byRef(pcb, "R1").footprintName, "0603");
+  assert.equal(A.placedFootprint(defsOf(p), byRef(pcb, "R1"), pcb).name, "0603");
+  assert.deepEqual(byRef(pcb, "R1").pinNets, {"1": "N1", "2": "N2"});
+  // Reset PCB to fp-only-0805 and switch to AK_0603 (different pad numbers -> remaps nets).
+  byRef(pcb, "R1").def = "fp-only-0805"; delete byRef(pcb, "R1").footprintName;
+  const pfAK = S.planFootprint(sch, defsOf(p), "s1", "AK_0603", {project: p});
+  assert.equal(pfAK.ok, true, pfAK.message);
+  S.apply(p, pfAK);
+  assert.equal(byRef(pcb, "R1").def, "r-multi");
+  assert.equal(A.placedFootprint(defsOf(p), byRef(pcb, "R1"), pcb).name, "AK_0603");
+  assert.deepEqual(byRef(pcb, "R1").pinNets, {A: "N1", K: "N2"}, "planFootprint remaps pinNets when retargeting PCB def");
+  // #4b: incompatible pad count on linked PCB part -> refuses explicitly.
+  byRef(pcb, "R1").def = "fp-only-3"; delete byRef(pcb, "R1").footprintName; byRef(pcb, "R1").pinNets = {"1": "N1", "2": "N2", "3": "N3"};
+  const pfBad = S.planFootprint(sch, defsOf(p), "s1", "0603", {project: p});
+  assert.equal(pfBad.ok, false, "planFootprint refuses when linked PCB def lacks target and has incompatible pad count");
+  assert.match(pfBad.message, /pad count/i);
+
+  // #5a: After a footprint-only swap, swapping BACK from schematic succeeds (instead of falsely saying "already uses ...") and variants() marks actual placed footprint current.
+  const p5 = fresh(), [sch5, pcb5] = p5.documents;
+  p5.library.push({id: "fp-only-0805", name: "FP Only 0805", prefix: "R", footprint: clone(fp0805)});
+  const toFpOnly = S.planVariant(pcb5, defsOf(p5), "b-R1", "fp-only-0805", {project: p5});
+  assert.equal(toFpOnly.ok, true, toFpOnly.message);
+  S.apply(p5, toFpOnly);
+  assert.equal(byRef(sch5, "R1").def, "std-r");
+  assert.equal(byRef(sch5, "R1").footprintName, "0805");
+  const schVars = S.variants(sch5, defsOf(p5), "s-R1");
+  assert.equal(schVars.find(v => v.id === "std-r")?.current, false, "std-r is not current while footprintName overrides to 0805");
+  assert.equal(schVars.find(v => v.id === "fp-only-0805")?.current, true, "fp-only-0805 is marked current");
+  const backPlan = S.planVariant(sch5, defsOf(p5), "s-R1", "std-r", {project: p5});
+  assert.equal(backPlan.ok, true, "swapping back from schematic after footprint-only swap must succeed: " + backPlan.message);
+  S.apply(p5, backPlan);
+  assert.equal(byRef(sch5, "R1").footprintName, undefined, "schematic footprintName cleared on swap back");
+  assert.equal(byRef(pcb5, "R1").def, "std-r", "linked PCB part restored to std-r");
+
+  // #5b: footprints[]-only defs (without def.footprint) work in variants() and planVariant().
+  const fpArrA = {id: "arr-0603", name: "Arr 0603", prefix: "R", footprints: [clone(fp0603)], activeFootprint: "0603"};
+  const fpArrB = {id: "arr-0805", name: "Arr 0805", prefix: "R", footprints: [clone(fp0805)], activeFootprint: "0805"};
+  const pArr = A.project("FootprintsOnly", [fpArrA, fpArrB]);
+  const pcbArr = pArr.documents.find(d => d.kind === "pcb");
+  pcbArr.items = [{id: "ra", kind: "part", def: "arr-0603", ref: "R1", value: "10k", x: 0, y: 0, angle: 0, layer: "Top", pinNets: {"1": "A", "2": "B"}}];
+  const arrVars = S.variants(pcbArr, defsOf(pArr), "ra");
+  assert.ok(arrVars.some(v => v.id === "arr-0603" && v.current) && arrVars.some(v => v.id === "arr-0805" && !v.current), "footprints[]-only defs appear in variants()");
+  const arrPlan = S.planVariant(pcbArr, defsOf(pArr), "ra", "arr-0805", {project: pArr});
+  assert.equal(arrPlan.ok, true, "planVariant works with footprints[]-only source and target: " + arrPlan.message);
+  S.apply(pArr, arrPlan);
+  assert.equal(byRef(pcbArr, "R1").def, "arr-0805");
+
+  // #5c: run("swap-library") passes part to terminals() when reporting pin count on empty candidate list.
+  const multi3 = {id: "m-2-3", name: "M23", prefix: "Q", footprint: clone(fp0603), footprints: [clone(fp0603), clone(fp3)]};
+  const pRun = A.project("RunPinCount", [multi3]);
+  const pcbRun = pRun.documents.find(d => d.kind === "pcb");
+  pcbRun.items = [{id: "q1", kind: "part", def: "m-2-3", footprintName: "SOT23_3", ref: "Q1", value: "", x: 0, y: 0, angle: 0, layer: "Top", pinNets: {}}];
+  let infoMsg = "";
+  const okRun = S.run("swap-library", {project: pRun, doc: pcbRun, defs: defsOf(pRun), selection: () => ["q1"], info: m => { infoMsg = m; }, edit: () => true});
+  assert.equal(okRun, false);
+  assert.match(infoMsg, /3 pins\./, "swap-library empty message uses part's resolved 3-pad footprint, got: " + infoMsg);
+}
 console.log("PASS component swap: positions, rotation and side exchanged, centroid/origin anchors, cycle swap, nets preserved on boards, schematic wiring follows or stays, footprint variants with pin mapping, library replacement.");

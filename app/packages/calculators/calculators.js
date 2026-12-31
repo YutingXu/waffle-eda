@@ -35,7 +35,7 @@ globalThis.WaffleCalc = (() => {
   // Track width and via current come from WaffleIPC2152 (ipc2152.js, loaded with the calculators):
   // the IPC-2152 chart fits with their modifier clamping and warnings, the Brooks & Adam fit and
   // IPC-2221, the same numbers as the Current Capacity rule and check.
-  const IPC = () => globalThis.WaffleIPC2152 || fail("The IPC-2152 module (ipc2152.js) is not loaded.");
+  const IPC = () => globalThis.WaffleIPC2152 || fail("The IPC-2152 module is not loaded.");
   // Copper resistance (Ω) of a conductor of length L mm and cross-section A mm² at T °C.
   const rho = T => {
     const material = globalThis.WaffleElectricalMaterial;
@@ -106,7 +106,7 @@ globalThis.WaffleCalc = (() => {
     formula: ["IPC-2152 universal chart: A = (I / (0.0897·ΔT^0.394))^(1/(0.504·ΔT^0.0385)) × M_cu(oz, I) × M_board × M_plane × M_k   [mil²]",
       "Brooks & Adam: ΔT = K·I^a·W^b·Th^c (external K 215.3, a 2, b −1.15, c −1); IPC-2221: I = k·ΔT^0.44·A^0.725",
       "W = A / t; the unknown is solved exactly (closed forms) or by bisection (chart with the current-dependent copper modifier)"],
-    assumptions: ["One isolated conductor in still air with steady DC (or RMS) current; nearby heat adds to the rise (Tools › Thermal › Temperature Rise Map).",
+    assumptions: ["One isolated conductor in still air with steady DC (or RMS) current; nearby heat adds to the rise (Tools › Thermal analysis, Temperature rise map).",
       "The IPC-2152 chart is the conservative baseline for internal and external conductors; the modifier fits cover ½–3 oz, a 0.72–2.36 mm board, a plane 0.144–2.40 mm away and k 0.18–0.34 W/m·K, and inputs outside are clamped.",
       "IPC-2221 is the 1956 NBS data, shown for comparison."],
     sources: ["IPC-2152 (2009) Figure 5-1 and its modifier charts, as fitted by G. Hunter's NinjaCalc (blog.mbedded.ninja).",
@@ -136,7 +136,7 @@ globalThis.WaffleCalc = (() => {
     formula: ["A = π·(d + t)·t   (plated barrel, d = finished hole, t = plating)", "I_max: the IPC-2152 universal chart for the barrel cross-section A, no modifiers (as the Current Capacity rule)",
       "IPC-2221 external (comparison): I = 0.048·ΔT^0.44·A^0.725   [A mil²]",
       "R = ρ(T)·L / A,  ρ₂₀ = 1.724·10⁻⁸ Ω·m, α = 0.00393 /°C", "R_θ = L / (k·A), k = 385 W/m·K"],
-    assumptions: ["The barrel is treated as a conductor of its plated cross-section on the IPC-2152 baseline chart (IPC-2152's guidance; ipc2152.js via()); the pads and planes it joins sink heat, so this is conservative. KiCad and Saturn use IPC-2221 external, shown for comparison.",
+    assumptions: ["The barrel is treated as a conductor of its plated cross-section on the IPC-2152 baseline chart (IPC-2152's guidance); the pads and planes it joins sink heat, so this is conservative. KiCad and Saturn use IPC-2221 external, shown for comparison.",
       "Length is the plated span: the board thickness for a through via, or the stack-up distance between the two layers when they are given.",
       "Plating is uniform copper; real barrels thin towards the middle (IPC-6012 class 2 minimum average 20 µm)."],
     sources: ["IPC-2152 (2009) Figure 5-1 (current); IPC-2221B §6.2 (comparison); IPC-6012 Table 3-3 (plating).", "KiCad PCB Calculator, Via size panel."],
@@ -179,14 +179,14 @@ globalThis.WaffleCalc = (() => {
     formula: ["Microstrip: Hammerstad & Jensen (1980) with Kirschning–Jansen dispersion; coated by a filling-factor model",
       "Stripline: Cohn (1954) exact at t = 0, Wheeler (1978) for thick strips; offset stripline as two parallel halves",
       "Edge-coupled: Kirschning & Jansen (1984) microstrip; Cohn (1955) stripline with a 2D-solver calibration",
-      "Z_diff = 2·Z_odd;  delay = 3.336 ps/mm · √ε_eff;  target width by bisection (WaffleImpedance.synthesize)"],
+      "Z_diff = 2·Z_odd;  delay = 3.336 ps/mm · √ε_eff;  target width by bisection"],
     assumptions: ["Quasi-TEM, smooth copper, rectangular cross-section unless an etch factor is supplied.",
       "Heights and Dk come from the active board's stack-up for the chosen layer unless typed in.",
-      "Accuracy as stated in impedance.js: within about 1 % for the main models, 2–5 % for offset or coated lines."],
-    sources: ["WaffleImpedance (app/impedance.js) and its references: Hammerstad & Jensen 1980, Cohn 1954/1955, Wheeler 1978, Kirschning & Jansen 1982/1984.",
+      "Accuracy: within about 1 % for the main models, 2–5 % for offset or coated lines."],
+    sources: ["Hammerstad & Jensen 1980, Cohn 1954/1955, Wheeler 1978, Kirschning & Jansen 1982/1984.",
       "Pozar, Microwave Engineering 4th ed., Examples 3.5 and 3.7 (checked in tests)."],
     run(v, ctx, given) {
-      const I = globalThis.WaffleImpedance || fail("The impedance solver (impedance.js) is not loaded.");
+      const I = globalThis.WaffleImpedance || fail("The impedance solver is not loaded.");
       const warnings = [];
       let structure = v.structure, cover = v.mask > 0 ? {t: v.mask, er: v.mask_er} : null, h = v.height, h1 = v.h1, h2 = v.h2, er = v.er, t = v.thickness, from = null;
       const b = stack(ctx);

@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 if (!globalThis.WaffleRouter && typeof require === "function") require("./router.js");
 // Routing proposals: a planner around the autorouter (autorouter.js) and fanout (fanout.js).
@@ -92,24 +93,82 @@ globalThis.WaffleRoutePlanner = (() => {
   function mergeVias(doc, keepIds, project, defs) {
     let gap = 0.254;
     try { const r = globalThis.WaffleRules?.query?.(doc, "holeToHole", {project}); if (Number.isFinite(r?.gap)) gap = r.gap; } catch { /* default */ }
-    const vias = doc.items.filter(i => i.kind === "via" && !keepIds.has(i.id) && i.net), gone = new Set();
+    const vias = [], viaBuckets = new Map(), trackGrids = new Map(), gone = new Set();
+    const CELL = 0.1;
+    const cellKey = (cx, cy) => cx + "," + cy;
+    const indexTrackPt = (netGrid, entry, x, y) => {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      const k = cellKey(Math.floor(x / CELL), Math.floor(y / CELL));
+      let list = netGrid.get(k);
+      if (!list) netGrid.set(k, list = []);
+      list.push(entry);
+    };
+    const bucketKey = v => v.net + "\0" + (v.fromLayer ? v.fromLayer + "\0" + (v.toLayer || "") : "");
+    let trackOrd = 0;
+    for (const i of doc.items) {
+      if (keepIds.has(i.id) || !i.net) continue;
+      if (i.kind === "via" && Number.isFinite(i.x) && Number.isFinite(i.y)) {
+        const idx = vias.length, entry = {v: i, idx}, bk = bucketKey(i);
+        vias.push(entry);
+        let b = viaBuckets.get(bk);
+        if (!b) viaBuckets.set(bk, b = {list: [], spatial: null});
+        b.list.push(entry);
+      } else if (i.kind === "track" && Array.isArray(i.points) && i.points.length >= 2) {
+        const entry = {t: i, ord: trackOrd++};
+        let grid = trackGrids.get(i.net);
+        if (!grid) trackGrids.set(i.net, grid = new Map());
+        for (const p of i.points) indexTrackPt(grid, entry, p[0], p[1]);
+      }
+    }
+    if (vias.length < 2) return 0;
+    const spatialPitch = Math.max(1, gap * 2);
+    if (globalThis.WaffleSpatial?.create) {
+      for (const b of viaBuckets.values()) {
+        if (b.list.length > 16) b.spatial = globalThis.WaffleSpatial.create(b.list, e => {
+          const r = Math.max(0, +e.v.drill || 0) / 2;
+          return [e.v.x - r, e.v.y - r, e.v.x + r, e.v.y + r];
+        }, spatialPitch);
+      }
+    }
     const R = globalThis.WaffleRouter, C = R?.core, G = globalThis.WaffleGeometry;
     let W = null, rules = null;
     if (R && C) {
       try { rules = C.rulesFor(doc, {}, project, defs); W = C.buildWorld(doc, defs, !!rules.holes); } catch { W = null; rules = null; }
     }
     const degenerate = pts => !pts || pts.length < 2 || (pts.length === 2 && Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]) < 1e-6);
+    const tracksNear = (net, x, y) => {
+      const grid = trackGrids.get(net);
+      if (!grid) return [];
+      const cx0 = Math.floor((x - 1e-5) / CELL), cx1 = Math.floor((x + 1e-5) / CELL);
+      const cy0 = Math.floor((y - 1e-5) / CELL), cy1 = Math.floor((y + 1e-5) / CELL);
+      const seen = new Set(), out = [];
+      for (let cx = cx0; cx <= cx1; cx++) for (let cy = cy0; cy <= cy1; cy++) {
+        const list = grid.get(cellKey(cx, cy));
+        if (!list) continue;
+        for (const e of list) if (!seen.has(e)) { seen.add(e); out.push(e); }
+      }
+      if (out.length > 1) out.sort((u, v) => u.ord - v.ord);
+      return out;
+    };
     let merged = 0;
     for (let i = 0; i < vias.length; i++) {
-      const a = vias[i]; if (gone.has(a.id)) continue;
-      for (let j = i + 1; j < vias.length; j++) {
-        const b = vias[j];
-        if (gone.has(b.id) || b.net !== a.net || (b.fromLayer || a.fromLayer) && (b.fromLayer !== a.fromLayer || b.toLayer !== a.toLayer)) continue;
+      const a = vias[i].v; if (gone.has(a.id)) continue;
+      const bucket = viaBuckets.get(bucketKey(a));
+      // Each via b is indexed by its drill radius r_b, so expanding by r_a + gap captures every pair within gap.
+      const reach = Math.max(0, (+a.drill || 0) / 2) + Math.max(0, gap) + 1e-6;
+      const cands = bucket.spatial
+        ? bucket.spatial.query([a.x - reach, a.y - reach, a.x + reach, a.y + reach])
+        : bucket.list;
+      for (const entry of cands) {
+        if (entry.idx <= i) continue;
+        const b = entry.v;
+        if (gone.has(b.id) || (b.fromLayer || a.fromLayer) && (b.fromLayer !== a.fromLayer || b.toLayer !== a.toLayer)) continue;
         if (Math.hypot(a.x - b.x, a.y - b.y) - (+a.drill || 0) / 2 - (+b.drill || 0) / 2 >= gap - 1e-6) continue;
         const edits = [];
         let legal = true;
-        for (const t of doc.items) {
-          if (t.kind !== "track" || t.net !== a.net || keepIds.has(t.id) || !Array.isArray(t.points) || t.points.length < 2) continue;
+        for (const te of tracksNear(a.net, b.x, b.y)) {
+          const t = te.t;
+          if (!Array.isArray(t.points) || t.points.length < 2) continue;
           let hit = false;
           const moved = t.points.map(p => {
             if (Math.hypot(p[0] - b.x, p[1] - b.y) < 1e-6) { hit = true; return [a.x, a.y]; }
@@ -123,10 +182,14 @@ globalThis.WaffleRoutePlanner = (() => {
             const res = R.check(W, rules, {net: t.net, layer: t.layer, width: t.width, points: pts, selfOwner: W.ownerById.get(t.id)});
             if (!res.ok || !pts.every(p => C.insideOutline(W, p[0], p[1]))) { legal = false; break; }
           }
-          edits.push({t, pts, fallback: simp});
+          edits.push({te, t, pts, fallback: simp});
         }
         if (!legal) continue;
-        for (const e of edits) e.t.points = e.pts || e.fallback;
+        const netGrid = trackGrids.get(a.net);
+        for (const e of edits) {
+          e.t.points = e.pts || e.fallback;
+          if (e.pts && netGrid) indexTrackPt(netGrid, e.te, a.x, a.y);
+        }
         if (W) {
           try {
             const remove = [b.id, ...edits.filter(e => !e.pts).map(e => e.t.id)];

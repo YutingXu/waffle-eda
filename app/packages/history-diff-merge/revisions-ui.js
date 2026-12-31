@@ -1,6 +1,6 @@
 "use strict";
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
-// Board revisions in the editor (Project › Revisions…, the status-bar chip, the read-only banner).
+// Board revisions in the editor (Project › Board revisions…, the status-bar chip, the read-only banner).
 // The model lives in revisions.js (WaffleRevisions); this module is the UI and loads with it.
 //
 //   open(ctx, {view})   the Board revisions dialog: the working revision (label, notes, Release, New draft,
@@ -35,8 +35,8 @@ globalThis.WaffleRevisionsUI = (() => {
     "revisions.release_title": "Open Rev {letter} and release it",
     "revisions.delete": "Delete",
     "revisions.delete_title": "Delete the draft Rev {letter}",
-    "revisions.delete_confirm": "Delete the draft Rev {letter} and its edits?",
-    "revisions.delete_heading": "Delete draft",
+    "revisions.delete_confirm": "Its edits go with it. Undo brings it back.",
+    "revisions.delete_heading": "Delete the draft Rev {letter}?",
     "revisions.deleted": "Rev {letter} is deleted. Undo brings it back.",
     "revisions.opened": "Rev {letter} is open. Rev {parked} is parked with its edits.",
     "revisions.opened_only": "Rev {letter} is open.",
@@ -146,17 +146,17 @@ globalThis.WaffleRevisionsUI = (() => {
   }
   function paintBanner(p) {
     const R = RV(), w = R.working(p);
-    if (!G.WaffleRevisionRecord.locked(p)) { banner?.remove(); banner = null; return; }
+    if (!G.WaffleRevisionRecord.locked(p)) { if (banner) G.WaffleToast.notice(null, banner); banner = null; return; }
     if (!banner) {
       // A floating library notice over the canvas (shell/ui/components.css): dot, text, actions.
       banner = el("div", null, "ui-notice revision-banner", {role: "status", "data-floating": "", "data-tone": "success"});
-      document.body.append(banner);
+      G.WaffleToast.notice(banner);
     }
     const text = el("div", null, "ui-notice-text"), actions = el("div", null, "ui-notice-actions");
     text.append(el("span", "Rev " + w.letter, "ui-notice-title"), " " + R.statusLabel(w.status) + " · read-only. Edits start in a new revision.");
     // (A detached window has no revisions of its own to start from: the main window asks.)
     const fromHere = () => G.WaffleProjectWindowClient?.isMirror?.() ? host.act("revision-new") : newFrom({}, null);
-    actions.append(btn("New revision from " + w.letter, fromHere, "revision-banner-primary"), btn("Revisions…", () => host.act("revisions"), "revision-banner-more"));
+    actions.append(btn("New revision from " + w.letter, fromHere, "revision-banner-primary"), btn("Board revisions…", () => host.act("revisions"), "revision-banner-more"));
     for (const b of actions.children) delete /** @type {HTMLElement} */ (b).dataset.size; // the notice sizes its actions
     banner.replaceChildren(el("span", null, "ui-dot", {"aria-hidden": "true", "data-tone": "success"}), text, actions);
   }
@@ -185,7 +185,7 @@ globalThis.WaffleRevisionsUI = (() => {
     const report = (m, error) => { message = m || ""; bad = !!error; d.update({status: line()}); };
     const transition = {...ctx, info: m => { c.info(m); report(m); }};
     const run = (fn, label, done, touched, shared) => { try { const r = c.edit(fn, label, touched, shared); if (r === null) throw Error(T("revisions.edit_refused")); report(done ? done(r) : ""); } catch (e) { report(e.message, true); } paint(); };
-    const d = G.WaffleShell.dialog({scope: "app", title: "Board revisions", size: "large", frame: "banded", labelWidth: 120, className: "revisions-dialog",
+    const d = G.WaffleShell.dialog({scope: "project", title: "Board revisions", size: "large", frame: "banded", labelWidth: 120, className: "revisions-dialog",
       onClose() { session?.close(); if (releasing) G.WaffleToast.show("Release cancelled"); }});
     // The keyboard on the button that started the job goes to Cancel, and then to its successor in the footer: Save, once there are outputs.
     async function follow(job) {
@@ -589,7 +589,7 @@ globalThis.WaffleRevisionsUI = (() => {
     try {
       c.alone();
       const check = c.guard();
-      if (!await G.WaffleShell.confirm(T("revisions.delete_confirm", {letter: r.letter}), {title: T("revisions.delete_heading"), confirmLabel: T("revisions.delete"), danger: true})) return null;
+      if (!await G.WaffleShell.confirm(T("revisions.delete_confirm"), {title: T("revisions.delete_heading", {letter: r.letter}), confirmLabel: T("revisions.delete")})) return null;
       check();
       if (!c.edit(q => R.remove(q, r), "Delete revision " + r.letter, [{fields: ["revisions"]}])) throw Error(T("revisions.edit_refused"));
       c.info(T("revisions.deleted", {letter: r.letter}));
@@ -640,8 +640,8 @@ globalThis.WaffleRevisionsUI = (() => {
     for (const r of revs) opts.push({ref: r, text: "Rev " + r.letter + " · " + R.statusLabel(r.status) + " · " + r.date + (r.notes ? " — " + r.notes.slice(0, 60) : "")});
     let d, body, actions, list = null;
     if (!opts.length && !(withWorking && w)) {
-      body = [K.el("p", null, "No frozen revisions yet. Release the working revision first (Project › Release revision…).")];
-      actions = [{label: "Close", role: "dismiss"}, {label: "Open board revisions", role: "primary", run: () => { d.close(); if (c.current()) open(ctx); }}];
+      body = [K.el("p", null, "No frozen revisions yet. Release the working revision first.")];
+      actions = [{label: "Close", role: "dismiss"}, {label: "Release revision…", role: "primary", run: () => { d.close(); if (c.current()) release(ctx); }}];
     } else {
       let at = 0;
       const rows = opts.map((o, i) => {

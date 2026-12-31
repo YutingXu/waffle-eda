@@ -181,7 +181,9 @@ function compoundCopperRegions() {
   const halves=cut(box(4,-1,6,11)),ends=[pad("left","A",2,5),pad("right","A",8,5)];
   assert.equal(once(inspect([halves,...ends]),"A").missing,1,"a cutout across the region leaves two pieces");
   assert.equal(once(inspect([cut(box(4,1,6,9)),...ends]),"A").missing,0);
-  assert.equal(inspect([cut(box(-1,-1,11,11)),pad("p","B",5,5)]).shorts.length,0,"a cutout over the whole region leaves nothing");
+  const erased=inspect([cut(box(-1,-1,11,11)),pad("p","B",5,5)]);
+  assert.equal(erased.shorts.length,0,"a cutout over the whole region leaves nothing");
+  assert.equal(erased.excluded,0,"a cutout over the whole region is not reported as excluded copper");
 }
 separatedLayers();copperContacts();unassignedAndGeometry();ratTree();independentFootprintFeatures();compoundCopperRegions();defaultBoard();
 console.log("PCB connectivity tests passed: geometry, layer spans, drill holes, physical shorts, pad nets and stable ratsnest.");

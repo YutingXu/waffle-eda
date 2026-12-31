@@ -27,17 +27,24 @@ module.exports = async function uxConsistency(browser) {
         const h = WaffleNavHost, points = [[3,3],[9,3],[9,9],[3,9]];
         h.edit(() => h.doc().items.push(WafflePolygonPour.make(points, {name:"Isolated test plane", net:"ISOLATED", layer:"Top", removeDeadCopper:true})));
       });
-      await bulk.getByRole("button", {name:"Repour All"}).click();
+      await bulk.getByRole("button", {name:"Repour all"}).click();
       const option = pours.getByRole("option", {name:/Isolated test plane/});
       await option.getByText("Empty", {exact:true}).waitFor();
-      assert.equal(await page.locator('[aria-label="Close Pours"]:visible').count(), 1);
+      assert.equal(await page.locator('[aria-label="Close Polygon pour manager"]:visible').count(), 1);
       const more = bulk.getByRole("button", {name:"More pour actions"});
       await more.click();
       const menu = page.getByRole("menu", {name:"More pour actions"});
-      await menu.getByRole("menuitem", {name:"Shelve All"}).click();
+      await menu.getByRole("menuitem", {name:"Shelve all"}).click();
       await option.getByText("Shelved", {exact:true}).waitFor();
-      await more.click(); await menu.getByRole("menuitem", {name:"Restore All"}).click();
+      // The live refill ends after the panel has painted, with the copper as it was (its messages are held back for it).
+      await page.evaluate(() => {
+        const send = MessagePort.prototype.postMessage;
+        globalThis.sendAtOnce = () => { MessagePort.prototype.postMessage = send; };
+        MessagePort.prototype.postMessage = function (...args) { setTimeout(() => send.apply(this, args), 300); };
+      });
+      await more.click(); await menu.getByRole("menuitem", {name:"Restore all"}).click();
       await option.getByText("Empty", {exact:true}).waitFor();
+      await page.evaluate(() => sendAtOnce());
       await option.click();
       const selected = pours.getByRole("button", {name:/More actions for/});
       await selected.click();

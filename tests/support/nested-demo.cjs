@@ -47,6 +47,7 @@ function build({tidy = false} = {}) {
   revisions.power = D.release(power, "A");
   R.newFrom(sensor, revisions.sensor.id, {letter: "B"});
   boardOf(sensor).items.find(i => i.ref === "R6").x += 1;
+  sensor.library.find(l => l.footprint?.name === "HDR10").footprint.name = "HDR10-B"; // Another connector: what is said of that of Rev A does not count for it.
   revisions.sensorB = D.release(sensor, "B");
   const product = A.project("Instrument"), ids = {};
   ids.power = install(product, owners, "Power board", power, revisions.power, {at: [0, 0, 0]});

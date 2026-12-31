@@ -390,6 +390,12 @@ require("../support/async-suite.cjs")(async () => {
     const g = G.create({doc:{...cutDoc, items}, defs:new Map(), revision:1});
     almost(g.distanceMm({id:"nested"}, {id:"g-cut"}), .9);
     almost(g.distanceMm({id:"beside"}, {id:"g-cut"}), Math.hypot(.9,.9));
+    // Implicitly filled region items (polygon/keepout/region) without fill: true still honor regionShape cutouts.
+    const {fill: _omit, ...noFill} = items[0];
+    for (const [id, extra] of [["poly-ko", {kind:"polygon", layer:"Keepout", keepout:true}], ["ko-no-fill", {kind:"graphic", layer:"Keepout", keepout:true}], ["reg-no-fill", {kind:"region", layer:"Top"}]]) {
+      const gg = G.create({doc:{...cutDoc, items:[{...noFill, id, ...extra}, pad("nested",65,0,.2,.2)]}, defs:new Map(), revision:1});
+      almost(gg.distanceMm({id:"nested"}, {id}), .9);
+    }
   }
 
   // Without dfa.js the extent of an anchor cannot be worked out, and the answer is kept: a quiet null dropped the

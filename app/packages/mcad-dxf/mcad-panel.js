@@ -22,15 +22,9 @@ globalThis.WaffleMCADPanel = (() => {
   const hasDOM = () => !!G.document?.createElement;
   G.WaffleI18n?.scope?.(".panel-mcad", ["mcad"]); // scripts/i18n-extract.py extracts this file's literals under "mcad"
   const el = (tag, cls, text) => WaffleNavCommon.classedElement(document, tag, cls, text);
-  const btn = (text, cls, fn, title, variant = "") => {
-    const b = el("button", cls, text); b.type = "button";
-    if (b.classList.contains("mcad-btn")) { b.classList.add("ui-button"); b.dataset.size = "sm"; if (variant) b.dataset.variant = variant; } if (title) b.title = title;
-    b.addEventListener("click", e => { e.stopPropagation(); fn(e); });
-    return b;
-  };
-  const dot = tone => { const d = el("span", "ui-dot"); d.setAttribute("aria-hidden", "true"); if (tone) d.dataset.tone = tone; return d; };
-  const measure = (input, unit) => { const w = el("span", "ui-field-measure"); w.append(input, el("span", "ui-field-unit", unit)); return w; };
-  const propRow = (caption, control) => { const r = el("label", "ui-prop-row"); r.append(el("span", null, caption), control); return r; };
+  const K = G.WaffleUIKit;
+  // A small button of the panel; quiet in a section's head.
+  const btn = (text, run, title, variant) => K.button(text, {size: "sm", variant, title, run});
   const say = m => host?.info?.(m);
   const board = () => {
     const p = host.project(), d = host.doc?.();
@@ -70,10 +64,11 @@ globalThis.WaffleMCADPanel = (() => {
 
   // ---------------------------------------------------------------- exports
   // A short dialog when an export has nothing to send yet, with the step that would help: Cancel, and that step as
-  // the primary (the focus starts on Cancel); a lone Close when there is no step.
+  // the primary; a lone Close when there is no step.
   function notice(title, text, action, label) {
-    const current = capture();
-    const actions = action ? [{label: "Cancel", role: "dismiss", focus: true}, {label, role: "primary", run: d => { d.close(); if (current()) run(action); }}] : [{label: "Close", role: "primary"}];
+    // The step reads the project again, so another copy of the same draft (a workspace refresh) still takes it.
+    const current = G.WaffleProjectSession.capture(host, {document: true, object: false});
+    const actions = action ? [{label: "Cancel", role: "dismiss"}, {label, role: "primary", run: d => { d.close(); if (current()) run(action); }}] : [{label: "Close", role: "primary"}];
     return G.WaffleShell.dialog({title, body: [el("p", null, text)], actions});
   }
   const translator = () => G.WaffleLazy.need("WaffleTranslatorClient");
@@ -386,48 +381,41 @@ globalThis.WaffleMCADPanel = (() => {
     const side = document.getElementById("properties") || document.body;
     panel = el("section", "panel panel-mcad"); panel.hidden = true; panel.setAttribute("aria-labelledby", "mcad-heading");
     const head = el("header", "pane-heading"), h2 = el("h2", null, "MCAD"); h2.id = "mcad-heading";
-    const close = btn("×", "ui-close mcad-close", () => toggle(false), "Close MCAD"); close.setAttribute("aria-label", "Close MCAD");
-    head.append(h2, close);
-    const status = el("p", "mcad-status"); status.setAttribute("role", "status");
-    const tools = el("div", "mcad-tools");
-    tools.append(btn("Import…", "mcad-btn", () => run(importChanges), "Import MCAD changes (IDX, or IDF: choose the .emn and .emp files together to compare component heights)"), btn("Baseline", "mcad-btn", () => run(exportBaseline), "Export an IDX baseline"),
-      btn("Changes", "mcad-btn", () => run(exportChanges), "Export IDX changes since the baseline"), btn("Respond", "mcad-btn", () => run(exportResponse), "Export an IDX response to each received file with decisions not sent yet"));
-    const list = el("div", "mcad-list pane-scroll"); list.setAttribute("role", "list"); list.setAttribute("aria-label", "Incoming MCAD proposals");
-    const bulk = el("div", "mcad-bulk");
-    bulk.append(btn("Accept All", "mcad-btn mcad-accept", () => decideAll(true), "", "primary"), btn("Reject All", "mcad-btn", () => decideAll(false)), btn("Review…", "mcad-btn", () => run(review), "Compare the board with every pending proposal applied (Review Changes)", "quiet"));
-    const decided = el("details", "ui-section mcad-decided"), decHead = el("summary", "ui-section-head"), decTitle = el("h3", "ui-section-title", "Decided");
-    decHead.append(decTitle); decided.append(decHead);
-    const decidedList = el("div", "mcad-list"); decided.append(decidedList);
-    const encBox = el("div", "mcad-enclosure");
-    panel.append(head, status, tools, list, bulk, decided, encBox);
+    head.append(h2, WaffleUI.closeButton(() => toggle(false), "Close MCAD"));
+    const tools = K.toolbar([btn("Import…", () => run(importChanges), "Import MCAD changes (IDX, or IDF: choose the .emn and .emp files together to compare component heights)"), btn("Export baseline…", () => run(exportBaseline), "Export an IDX baseline"),
+      btn("Export changes…", () => run(exportChanges), "Export IDX changes since the baseline"), btn("Export response…", () => run(exportResponse), "Export an IDX response to each received file with decisions not sent yet")], {label: "MCAD exchange", wrap: true});
+    const status = el("p", "ui-section-note"); status.setAttribute("role", "status");
+    const body = el("div", "ui-panel-body"), live = el("div"), decided = el("div"), encBox = el("div");
+    body.append(status, live, decided, encBox);
+    panel.append(head, tools, body);
     side.append(panel);
-    ui = {status, list, bulk, decided, decTitle, decidedList, encBox, keys: G.WaffleEditorKeys.handsBack(encBox)};
+    ui = {status, live, decided, encBox, open: false, keys: G.WaffleEditorKeys.handsBack(encBox)};
     const spec = {id: "mcad", title: "MCAD", element: panel, area: "right", action: "mcad-panel"};
     if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
     return true;
   }
   const KIND = {place: "Component", outline: "Board", "hole-add": "Hole", "hole-change": "Hole", "hole-remove": "Hole", "keepout-add": "Keep-out", "keepout-change": "Keep-out", "keepout-remove": "Keep-out", info: "Note"};
   const labelOf = x => Waffle.units.told(x, "label", host.units?.());
-  const STATUS_TONE = {pending: "accent", accepted: "success", rejected: "danger", info: ""};
+  // Proposals and notes are sentences: they wrap.
+  const rows = (list, label) => { const l = K.list(list, {label}); l.dataset.wrap = ""; return l; };
+  const TONE = {pending: "accent", accepted: "success", rejected: "danger"};
   function row(x, live, stale) {
-    const current = ui.current, edited = [stale?.has(x.id) ? "Changed here since the import" : live && x.unsent && "Changed here since the last export", live && x.outdated && "MCAD worked on an older version", live && x.board && "Made for the board " + x.board].filter(Boolean).join(" · ");
-    const r = el("div", "ui-row mcad-row is-" + x.status); r.setAttribute("role", "listitem"); r.title = labelOf(x) + (x.ident?.number ? " · " + (x.ident.scope ? x.ident.scope + " " : "") + x.ident.number : "") + (edited && " · " + edited);
-    const text = el("span", "ui-row-text mcad-text");
-    text.append(el("span", "ui-row-title mcad-label", labelOf(x)), el("span", "ui-row-detail mcad-meta", [KIND[x.kind] || x.kind, x.source?.toUpperCase(), edited, x.status !== "pending" ? x.status : "", x.comment || ""].filter(Boolean).join(" · ")));
-    r.append(dot(STATUS_TONE[x.status] ?? ""), text);
+    const current = ui.current, edited = [stale?.has(x.id) ? "Changed here since the import" : live && x.unsent && "Changed here since the last export", live && x.outdated && "MCAD worked on an older version", live && x.board && "Made for the board " + x.board];
+    const choose = ok => {
+      if (!current()) return schedule();
+      const active = capture();
+      fade(r, () => decide(x, ok, active));
+    };
+    const r = K.row({title: labelOf(x), lead: K.dot(TONE[x.status]),
+      detail: [KIND[x.kind] || x.kind, x.source?.toUpperCase(), ...edited, x.status !== "pending" ? x.status : "", x.comment || ""].filter(Boolean).join(" · "),
+      actions: live ? [K.iconButton("check", "Accept", {size: "sm", run: () => choose(true)}), K.iconButton("close", "Reject", {size: "sm", run: () => choose(false)})] : []});
+    r.classList.add("mcad-row"); r.dataset.key = x.id;
+    if (x.ident?.number) r.title = labelOf(x) + " · " + (x.ident.scope ? x.ident.scope + " " : "") + x.ident.number;
     if (live) {
-      function choose(ok) {
-        if (!current()) return schedule();
-        const active = capture();
-        fade(r, () => decide(x, ok, active));
-      }
-      const actions = el("span", "ui-row-actions mcad-row-actions");
-      actions.append(btn("Accept", "mcad-btn mcad-accept", () => choose(true), "Apply this change (one undo step)", "secondary"), btn("Reject", "mcad-btn", () => choose(false), "Keep the board as it is; the response says rejected", "quiet"));
-      r.append(actions);
       r.onpointerenter = () => { hover = x; host.invalidate?.(); };
       r.onpointerleave = () => { if (hover === x) { hover = null; host.invalidate?.(); } };
     }
-    r.onclick = () => current() && locate(x);
+    r.onclick = e => { if (!e.target.closest(".ui-row-actions") && current()) locate(x); };
     return r;
   }
   // Accepted or rejected rows fade out with the motion system's timing before the list repaints.
@@ -441,53 +429,68 @@ globalThis.WaffleMCADPanel = (() => {
     setTimeout(go, Mo.duration("fast") + 40); // the decision never waits on a frame that does not come (hidden page)
   }
   const units = () => { const U = Waffle.units, unit = U.normal(host.units?.()); return {U, unit, len: mm => U.format(mm, unit)}; };
-  // Outline and keep-outs from a section or a horizontal face. What Derive is asked for is stored nowhere, so the row stays
-  // the same one over every redraw of an enclosure, with what Numeric fields shows beside its number.
-  function deriveRow(d, enc, e) {
+  const number = (label, value, unit, step) => {
+    const angle = unit === "°", field = K.field({type: "number", label, value, unit}), input = field.querySelector("input");
+    input.dataset.numericUnit = angle ? "deg" : unit; input.step = angle || unit === "mm" ? String(step) : "any";
+    return {field, input};
+  };
+  // Outline and keep-outs from a section or a horizontal face. What Derive is asked for is stored nowhere, so the section
+  // stays the same one over every redraw of an enclosure, with what Numeric fields shows beside its number.
+  function derive(d, enc, e) {
     const {U, unit, len} = units();
     if (ui.derive?.digest !== e.digest || ui.derive.unit !== unit || !ui.derive.current()) {
-      const row = el("div", "mcad-derive"), mode = el("select", "ui-field"), level = el("select", "ui-field"), inset = el("input", "ui-field"), {current} = ui;
-      mode.setAttribute("aria-label", "Derive from"); mode.add(new Option("Section", "section")); mode.add(new Option("Face", "face"));
-      level.setAttribute("aria-label", "Height");
-      inset.type = "number"; inset.dataset.numericUnit = unit; inset.step = unit === "mm" ? "0.1" : "any"; inset.value = String(U.value(.5, unit)); inset.setAttribute("aria-label", "Inset");
-      const insetWith = el("span", "ui-field-with");
-      insetWith.append(measure(inset, unit), btn("Derive", "mcad-btn", () => run(async () => {
+      const {current} = ui, mode = K.select([["section", "Section"], ["face", "Face"]], {label: "Derive from", value: "section"});
+      const level = K.select([], {label: "Height"}), inset = number("Inset", U.value(.5, unit), unit, 0.1);
+      const box = K.section("Board outline from the enclosure", {quiet: true, actions: [btn("Derive", () => run(async () => {
         const fields = G.WaffleNumericFields;
         if (fields && !await fields.flush(ui.encBox)) return; // the field says what is wrong with its text
         const now = current() && MC().peek(d)?.enclosure, shape = now && ST().current(d);
         if (!shape || now.digest !== e.digest) return schedule();
-        deriveRow(d, shape, now); // a height as it is now, when the enclosure was moved just before
+        derive(d, shape, now); // a height as it is now, when the enclosure was moved just before
         const [zs, up] = level.value.split("|"), m = mode.value;
-        const des = ST().derive(host.project(), d, shape, {mode: m, z: zs === "auto" ? undefined : +zs, up: up === "1", inset: U.toMm(+inset.value || 0, unit)});
+        const des = ST().derive(host.project(), d, shape, {mode: m, z: zs === "auto" ? undefined : +zs, up: up === "1", inset: U.toMm(+inset.input.value || 0, unit)});
         receive(des, now.name + " (" + (m === "face" ? "face" : "section") + ")", "enclosure");
-      }), "Propose a board outline and keep-outs from the enclosure at that height"));
-      row.append(propRow("Derive from", mode), propRow("Height", level), propRow("Inset", insetWith));
-      ui.derive = {digest: e.digest, unit, current, row, level, lift: e.offset?.[2] || 0};
+      }), "Propose a board outline and keep-outs from the enclosure at that height")]}, K.propRow("Derive from", mode), K.propRow("Height", level), K.propRow("Inset", inset.field));
+      ui.derive = {digest: e.digest, unit, current, box, level, lift: e.offset?.[2] || 0};
     }
     // The heights move with the enclosure, and the chosen face with them.
-    const {level, row} = ui.derive, lift = e.offset?.[2] || 0, [z, up] = level.value.split("|"), moved = lift - ui.derive.lift;
+    const {level, box} = ui.derive, lift = e.offset?.[2] || 0, [z, up] = level.value.split("|"), moved = lift - ui.derive.lift;
     level.replaceChildren();
     for (const lv of ST().levels(enc).slice(0, 24)) level.add(new Option("z " + len(lv.z) + " · " + (lv.up ? "up" : "down") + " · " + U.sentence([U.area(lv.area)], unit), lv.z + "|" + (lv.up ? 1 : 0)));
     level.add(new Option("Section " + len(.5) + " above the board", "auto|1"));
     level.value = [...level.options].map(o => o.value).find(v => { const at = v.split("|"); return at[1] === up && Math.abs(at[0] - z - moved) < .002; }) || "auto|1";
     ui.derive.lift = lift;
-    return row;
+    return box;
+  }
+  // What a clearance check found: the verdict, then what is too close, what was not checked in full and what a rule settles.
+  function clearanceRows(d, clear, len, current) {
+    if (clear.error) return [K.statusLine(clear.error, {tone: "danger"})];
+    const row = (f, told) => {
+      const r = K.row({title: f.ref, ...told});
+      if (f.id) r.onclick = () => current() && clearance(d) === clear && host.select?.([f.id]);
+      return r;
+    };
+    const {findings, incomplete, ruled} = clear, list = [
+      ...findings.slice(0, 50).map(f => row(f, {lead: K.dot("danger"), meta: (f.kind === "collision" ? "Collides" : len(f.distance)) + (f.folded ? " (folded)" : "")})),
+      ...incomplete.slice(0, 50).map(f => row(f, {lead: K.dot("warning"), detail: "Not checked in full: " + f.reason})),
+      ...ruled.slice(0, 50).map(f => row(f, {lead: K.dot(), detail: f.gap == null ? "Exempt from the enclosure check by a rule" : "Held to " + len(f.gap) + " by a rule"}))
+    ];
+    return [K.statusLine(verdict(clear) + " · " + clear.stats.ms + " ms", {tone: findings.length ? "danger" : incomplete.length ? "warning" : "success"}), ...list.length ? [rows(list, "Enclosure clearance")] : []];
   }
   function drawEnclosure() {
-    const box = ui.encBox, d = shown();
-    if (!d) return box.replaceChildren();
-    const current = ui.current, e = MC().peek(d)?.enclosure, enc = ST()?.current(d), {U, unit, len} = units();
-    box.replaceChildren(el("h3", "mcad-sub", "Enclosure"));
-    if (!e) { box.append(el("p", "mcad-note", "No enclosure. File › Import › Enclosure (STEP)… shows one in the 3D view and checks clearance.")); box.append(btn("Import Enclosure…", "mcad-btn", () => current() && run(() => importEnclosure()))); return; }
-    box.append(el("p", "mcad-note", e.name + (enc ? " · " + plural(enc.triangles, "triangle") : lost.get(d) === e.digest ? " · its STEP file is not in this project" : " · not loaded")));
+    const d = shown();
+    if (!d) return ui.encBox.replaceChildren();
+    const current = ui.current, e = MC().peek(d)?.enclosure, enc = ST()?.current(d), gone = !!e && lost.get(d) === e.digest, {U, unit, len} = units();
+    const again = () => btn("Import enclosure…", () => current() && run(() => importEnclosure()));
+    if (!e) return ui.encBox.replaceChildren(K.section("Enclosure", {}, K.empty({text: "No enclosure. File › Import › Enclosure (STEP)… shows one in the 3D view and checks clearance.", actions: [again()]})));
     if (!enc) run(async () => { if (await G.WaffleMCADEnclosure.once(d)) schedule(); });
-    if (!enc) box.append(lost.get(d) === e.digest ? btn("Import Enclosure…", "mcad-btn", () => current() && run(() => importEnclosure())) : btn("Load", "mcad-btn", () => current() && run(loadEnclosure)));
-    const num = (label, key, idx, step, wide = false) => {
-      const l = el("label", "ui-prop-row mcad-field" + (wide ? " mcad-field-wide" : "")), i = el("input", "ui-field"), angle = key === "rz"; i.type = "number"; i.dataset.numericUnit = angle ? "deg" : unit; i.step = angle || unit === "mm" ? String(step) : "any";
-      const cur = idx == null ? e[key] ?? (key === "gap" ? 1 : 0) : (e[key] || [0, 0, 0])[idx];
-      i.value = String(angle ? cur : U.value(cur, unit)); i.setAttribute("aria-label", label);
-      i.onchange = () => {
-        const v = angle ? +i.value : U.toMm(+i.value, unit); if (!Number.isFinite(v)) return;
+    const box = K.section("Enclosure", {note: e.name + (enc ? " · " + plural(enc.triangles, "triangle") : gone ? " · its STEP file is not in this project" : " · not loaded"),
+      actions: [enc ? btn("Check clearance", () => current() && runClearance(), null, "quiet") : gone ? again() : btn("Load", () => current() && run(loadEnclosure))]});
+    const num = (label, key, idx, step) => {
+      const angle = key === "rz", cur = idx == null ? e[key] ?? (key === "gap" ? 1 : 0) : (e[key] || [0, 0, 0])[idx];
+      const {field, input} = number(label, angle ? cur : U.value(cur, unit), angle ? "°" : unit, step);
+      input.onchange = () => {
+        const v = angle ? +input.value : U.toMm(+input.value, unit); if (!Number.isFinite(v)) return;
         const m = MC().peek(d)?.enclosure;
         if (!current() || !m || m.digest !== e.digest) return schedule();
         if (host.edit(() => {
@@ -496,32 +499,14 @@ globalThis.WaffleMCADPanel = (() => {
         }, "Place enclosure", record(d)) === false) { schedule(); return say(host.lastInfo()); }
         if (ST().current(d)) { if (key !== "gap") refresh3D(d); runClearance(); }
       };
-      l.append(el("span", null, label), measure(i, angle ? "°" : unit)); return l;
+      return K.propRow(label, field);
     };
-    const grid = el("div", "mcad-grid");
-    grid.append(num("X", "offset", 0, 0.1), num("Y", "offset", 1, 0.1), num("Z", "offset", 2, 0.1), num("Turn", "rz", null, 1), num("Clearance", "gap", null, 0.1, true));
-    box.append(grid);
+    box.append(num("X", "offset", 0, 0.1), num("Y", "offset", 1, 0.1), num("Z", "offset", 2, 0.1), num("Turn", "rz", null, 1), num("Clearance", "gap", null, 0.1));
     if (enc) {
-      box.append(btn("Check Clearance", "mcad-btn", () => current() && runClearance()));
       const clear = clearance(d);
-      if (clear) {
-        if (clear.error) box.append(el("p", "mcad-note is-bad", clear.error));
-        else {
-          const bad = clear.findings, open = clear.incomplete, ruled = clear.ruled;
-          box.append(el("p", "mcad-note" + (bad.length ? " is-bad" : ""), verdict(clear) + " · " + clear.stats.ms + " ms"));
-          const l = el("div", "mcad-list"), row = (f, tone, text) => {
-            const r = el("div", "ui-row mcad-row" + tone); r.append(dot(tone ? "danger" : ""), el("span", "ui-row-title mcad-label", f.ref + " · " + text));
-            if (f.id) r.onclick = () => current() && clearance(d) === clear && host.select?.([f.id]);
-            l.append(r);
-          };
-          for (const f of bad.slice(0, 50)) row(f, " is-bad", (f.kind === "collision" ? "collides" : len(f.distance)) + (f.folded ? " (folded)" : ""));
-          for (const f of open.slice(0, 50)) row(f, "", "not checked in full: " + f.reason);
-          for (const f of ruled.slice(0, 50)) row(f, "", f.gap == null ? "exempt from the enclosure check by a rule" : "held to " + len(f.gap) + " by a rule");
-          box.append(l);
-        }
-      }
-      box.append(deriveRow(d, enc, e));
+      box.append(...clear ? clearanceRows(d, clear, len, current) : [], derive(d, enc, e));
     }
+    ui.encBox.replaceChildren(box);
   }
   // The exchange status and the proposals under a later edit, measured over the whole board: once for each revision of it.
   function measured(d) {
@@ -534,25 +519,32 @@ globalThis.WaffleMCADPanel = (() => {
   // The board whose exchange is shown, if one is in front.
   const shown = () => { const d = host.doc(); return d?.kind === "pcb" ? d : null; };
   function drawProposals() {
-    const d = shown(), inbox = d && MC().peek(d)?.inbox || [], live = inbox.filter(x => x.status === "pending"), {stale} = d ? measured(d) : {};
-    ui.list.replaceChildren(...(live.length ? live.map(x => row(x, true, stale)) : d ? [el("p", "mcad-note", "No pending MCAD proposals. Import an IDX or IDF file from MCAD, or derive the outline from an enclosure.")] : []));
-    ui.bulk.hidden = !live.length;
+    const d = shown(), live = (d && MC().peek(d)?.inbox || []).filter(x => x.status === "pending"), {stale} = d ? measured(d) : {};
+    ui.live.replaceChildren(...!d ? [] : [!live.length ?
+      K.section("Proposals", {}, K.empty({text: "No pending MCAD proposals. Import an IDX or IDF file from MCAD, or derive the outline from an enclosure."})) :
+      K.section("Proposals", {count: live.length, actions: [btn("Review…", () => run(review), "Compare the board with every pending proposal applied (Review changes)", "quiet"),
+        btn("Reject all", () => decideAll(false), null, "quiet"), btn("Accept all", () => decideAll(true), null, "quiet")]}, rows(live.map(x => row(x, true, stale)), "Incoming MCAD proposals"))]);
+  }
+  function drawDecided() {
+    const d = shown(), done = (d && MC().peek(d)?.inbox || []).filter(x => x.status !== "pending").slice(-200).reverse();
+    const box = done.length ? K.section("Decided and notes", {collapsible: true, open: ui.open, count: done.length}, rows(done.map(x => row(x, false)), "Decided and notes")) : null;
+    box?.addEventListener("toggle", () => { ui.open = box.open; });
+    ui.decided.replaceChildren(...box ? [box] : []);
   }
   function paint() {
     clearTimeout(paintTimer); paintTimer = 0;
     if (!panel || panel.hidden || !host) return;
     // A delayed repaint must not select a board after the user switched to a sheet.
-    const d = shown(), K = G.WaffleUIKit, subject = () => [[shown()?.id, MC().peek(shown())?.enclosure?.digest].join(), host.project(), shown()];
+    const d = shown(), subject = () => [[shown()?.id, MC().peek(shown())?.enclosure?.digest].join(), host.project(), shown()];
     ui.current = d && capture(false);
     if (d) {
-      const {status: s, problem} = measured(d), ch = s?.changes_since_baseline, done = (MC().peek(d)?.inbox || []).filter(x => x.status !== "pending").slice(-200).reverse();
+      const {status: s, problem} = measured(d), ch = s?.changes_since_baseline;
       ui.status.textContent = problem || (s.baseline ? "Baseline " + s.baseline.sequence + (s.baseline.at ? " · " + s.baseline.at.replace("T", " ") : "") + (ch ? " · " + (ch.added + ch.changed + ch.removed) + " changed since" : "") : "No IDX baseline yet") +
         " · " + plural(s.inbox.pending, "pending proposal");
-      ui.decTitle.textContent = "Decided and notes (" + done.length + ")";
-      ui.decidedList.replaceChildren(...done.map(x => row(x, false)));
-      ui.decided.hidden = !done.length;
-    } else { ui.status.textContent = "Open a board layout to exchange it with MCAD."; ui.decided.hidden = true; }
-    K.redraw(ui.list, drawProposals, subject, {keep: () => false}); // after Accept the keys are the drawing's
+    } else ui.status.textContent = "Open a board layout to exchange it with MCAD.";
+    // After a click on Accept the keys are the drawing's; Tab users go on in the list.
+    K.redraw(ui.live, drawProposals, subject, {keep: () => document.documentElement.dataset.focusNav === "keys"});
+    K.keepFocus(ui.decided, drawDecided);
     K.redraw(ui.encBox, drawEnclosure, subject, {keep: ui.keys});
   }
   function schedule() { if (!panel || panel.hidden || paintTimer) return; paintTimer = setTimeout(paint, 60); }

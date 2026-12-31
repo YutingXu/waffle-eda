@@ -398,9 +398,11 @@ globalThis.WaffleDRCFixes = (() => {
       const ob = obsoletePartOf(doc, defs, part); if (ob) { st.byObsolete.set(id, ob); add(ob); }
     }
     // given: the board's objects at the journal's position (boardObjects); without them the extras keep their own.
-    function full(doc, defs, cursor, given, inputs) {
-      st = {cursor, defs, inputs, pours: pourStampOf(doc), own: null, twice: false, members: new Map(), loose: new Map(), late: new Map(), turn: 0, slack: 0, area: [Infinity, Infinity, -Infinity, -Infinity], maxW: 0,
-        byTrack: new Map(), byPart: new Map(), byObsolete: new Map(), out: [], at: new Map(), copper: WaffleLandContours.copperLookup(doc, defs)};
+    function full(doc, defs, cursor, given, inputs, later = false) {
+      const keptAntennae = later && st ? [...st.byTrack.values()].flat() : null;
+      st = {cursor, defs, inputs, pours: later && st ? st.pours : pourStampOf(doc), own: null, twice: false, members: new Map(), loose: new Map(), late: new Map(), turn: 0, slack: 0, area: [Infinity, Infinity, -Infinity, -Infinity], maxW: 0,
+        byTrack: new Map(), byPart: new Map(), byObsolete: new Map(), out: [], at: new Map(), copper: WaffleLandContours.copperLookup(doc, defs),
+        owedWhole: new Set(), owedLocal: new Map(), owedFull: later};
       const S = globalThis.WaffleEditSummary, court = courter(doc), seen = new Map(), boxes = new Map(), placed = new Map();
       const board = given || {box: id => boxes.get(id)};
       // Of two objects under one id the first counts (and every update checks the board again).
@@ -420,7 +422,8 @@ globalThis.WaffleDRCFixes = (() => {
       }
       // The list starts as a full pass gives it: track ends, then courtyards, then lifecycle.
       if (!given) st.own = globalThis.WaffleSpatial.boardObjects(globalThis.WaffleSpatial.boardOrder(doc), boxes);
-      put(antennae(danglingEnds(doc, defs, doc.items, null, placed), id => seen.get(id), labeller()));
+      if (later) { if (keptAntennae?.length) put(keptAntennae.filter(v => isTrack(seen.get(v.id)))); }
+      else put(antennae(danglingEnds(doc, defs, doc.items, null, placed), id => seen.get(id), labeller()));
       for (const v of st.byPart.values()) add(v);
       for (const v of st.byObsolete.values()) add(v);
     }
@@ -440,16 +443,20 @@ globalThis.WaffleDRCFixes = (() => {
       if (!tracks.size) return;
       // Everything of the net an end of these tracks can touch, and the tracks themselves. An end of a
       // track of half-width w touches only copper within w of it, and an object's box holds its copper.
-      const items = new Set();
+      const items = new Set(), liveTracks = new Set();
       for (const id of tracks) {
-        const i = board.order.get(id), {points} = i, g = (i.width || 0) / 2 + 1e-5; items.add(i);
+        const i = board.order.get(id);
+        if (!isTrack(i) || (i.net || "") !== n) continue;
+        liveTracks.add(id);
+        const {points} = i, g = (i.width || 0) / 2 + 1e-5; items.add(i);
         for (const q of [points[0], points.at(-1)]) {
           const b = [q[0] - g, q[1] - g, q[0] + g, q[1] + g];
           near(n, b, board, () => true, (other, o) => items.add(o));
         }
       }
-      for (const id of tracks) clearTrack(id);
-      const ends = danglingEnds(doc, defs, [...items], new Set([n])).filter(x => tracks.has(x.id));
+      if (!liveTracks.size) return;
+      for (const id of liveTracks) clearTrack(id);
+      const ends = danglingEnds(doc, defs, [...items], new Set([n])).filter(x => liveTracks.has(x.id));
       put(antennae(ends, id => board.order.get(id), label));
     }
     // What the extras read outside the objects: the library, the project, parameters and the board's own
@@ -461,15 +468,16 @@ globalThis.WaffleDRCFixes = (() => {
       const S = env && st?.cursor ? E.of(doc, st.cursor, env) : null, cursor = S ? S.cursor : env ? E.cursor(doc, env) : null;
       // (st.loose is by the boxes of the board's objects it was found with: given ones or its own.)
       const inputs = R().kit.boardInputs(doc, defs, {layers: journal?.board?.layers});
-      const pours = pourStampOf(doc);
-      if (!st || st.twice || !journal?.board === !st.own || !S?.outside || defs !== st.defs || !samePourStamp(st.pours, pours) || outsideMoved(S.outside) || R().kit.inputMoved(st.inputs, inputs))
-        full(doc, defs, cursor, journal?.board, inputs);
-      else if (S.objects.size) {
+      const later = journal?.copper === false, pours = later ? null : pourStampOf(doc);
+      if (!st || st.twice || !journal?.board === !st.own || !S?.outside || defs !== st.defs || (!later && (st.owedFull || !samePourStamp(st.pours, pours))) || outsideMoved(S.outside) || R().kit.inputMoved(st.inputs, inputs))
+        full(doc, defs, cursor, journal?.board, inputs, later);
+      else if (S.objects.size || (!later && (st.owedWhole.size || st.owedLocal.size))) {
         // The board's objects at this position, and the reach boxes read of them in this update.
-        if (st.own) st.own.order.follow(S.objects, store.orderedItemChanges?.(doc, st.cursor.seq, id => st.own.order.has(id)) ?? null);
+        if (st.own && S.objects.size) st.own.order.follow(S.objects, store.orderedItemChanges?.(doc, st.cursor.seq, id => st.own.order.has(id)) ?? null);
         const board = {...(journal.board || st.own), doc, defs, reach: new Map()};
         st.cursor = cursor;
-        const whole = new Set(), local = new Map(), parts = new Set(), label = labeller();
+        const whole = later ? st.owedWhole : new Set(st.owedWhole), local = later ? st.owedLocal : new Map(st.owedLocal), parts = new Set(), label = labeller();
+        if (!later) { st.owedWhole.clear(); st.owedLocal.clear(); }
         // A net with few members is checked whole. Of a larger one, the tracks with an end in the
         // object's old or new box, and the object itself when it is a track.
         const note = (n, box, track) => {
@@ -491,17 +499,19 @@ globalThis.WaffleDRCFixes = (() => {
           st.own?.set(id, live ? nowBox : undefined);
           st.late.set(id, ++st.turn);
           if (nowNets.length) index(id, live, nowNets, nowBox, board);
-          if (was?.kind === "track" || live?.kind === "track") clearTrack(id);
+          if (later ? was?.kind === "track" && !isTrack(live) : (was?.kind === "track" || live?.kind === "track")) clearTrack(id);
           if (was?.kind === "part" || live?.kind === "part") parts.add(id);
           for (const n of wasNets) note(n, wasBox, null);
           for (const n of nowNets) note(n, nowBox, isTrack(live) ? id : null);
         }
-        for (const n of whole) {
-          const tracks = new Set();
-          for (const id of st.members.get(n) || []) if (isTrack(board.order.get(id))) tracks.add(id);
-          recheck(doc, defs, n, tracks, board, label);
+        if (!later) {
+          for (const n of whole) {
+            const tracks = new Set();
+            for (const id of st.members.get(n) || []) if (isTrack(board.order.get(id))) tracks.add(id);
+            recheck(doc, defs, n, tracks, board, label);
+          }
+          for (const [n, l] of local) { if (whole.has(n)) continue; tracksNear(n, l.boxes, board, l.tracks); recheck(doc, defs, n, l.tracks, board, label); }
         }
-        for (const [n, l] of local) { if (whole.has(n)) continue; tracksNear(n, l.boxes, board, l.tracks); recheck(doc, defs, n, l.tracks, board, label); }
         if (parts.size) {
           const court = courter(doc);
           for (const id of parts) checkPart(doc, defs, id, S.items.get(id), court);
@@ -533,7 +543,15 @@ globalThis.WaffleDRCFixes = (() => {
   const mine = v => Object.hasOwn(EXTRA, v.type);
   // engine (optional, from extras()) with the journal it reads: only what the edits touched is checked again.
   function online(doc, defs, list, engine, journal) {
-    try { return list.filter(v => !mine(v)).concat(engine ? engine.update(doc, defs, journal) : checks(doc, defs)); } catch { engine?.reset(); return list; }
+    try {
+      if (engine) return list.filter(v => !mine(v)).concat(engine.update(doc, defs, journal));
+      if (journal?.copper === false) {
+        const live = new Map();
+        for (const i of doc.items || []) if (!live.has(i.id)) live.set(i.id, i);
+        return list.filter(v => !mine(v) || v.type === "netAntennae" && isTrack(live.get(v.id))).concat(checks(doc, defs, ["courtyard", "obsoletePart"]));
+      }
+      return list.filter(v => !mine(v)).concat(checks(doc, defs));
+    } catch { engine?.reset(); return list; }
   }
 
   // ------------------------------------------------------------------ fixes

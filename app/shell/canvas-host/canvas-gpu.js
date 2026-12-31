@@ -952,34 +952,278 @@ void main(){
   const netOf = (S, n) => { if (!n) return 0; let v = S.nets.get(n); if (v == null) { v = S.nets.size; S.nets.set(n, v); S.netNames.push(n); } return v; };
   function* bufs(S) { for (const l of S.layers.values()) { for (const k of ITEMS) yield l[k]; for (const k of PARTS) yield l[k]; for (const k of TEXT) yield l[k]; for (const k of CAPTIONS) yield l[k]; for (const k of GUIDES) yield l[k]; } yield S.edge; yield S.air; }
 
-  // The rings a filled shape triangulates, one for each area it paints. A hole joins its ring by a slit to the first edge
-  // to its right.
-  const fillRings = s => s.regionShape?.cutouts?.length && PCB.regionAreas(s)?.map(areaRing) || [s.points];
-  function areaRing(region) {
-    const B = G.WaffleBoardShape;
+  // Order-maintenance Treap with parent pointers over circular ring vertices:
+  // O(log V) spliceAfter and O(log V) exact ring-order comparison with zero float64 precision loss.
+  function makeRingOrder(n) {
+    let seed = 0x9e3779b9;
+    const rand = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return seed >>> 0; };
+    const left = [], right = [], parent = [], prio = [], stack = [];
+    const build = (base, count) => {
+      stack.length = 0;
+      for (let i = 0; i < count; i++) {
+        const u = base + i, p = rand();
+        left[u] = -1; right[u] = -1; parent[u] = -1; prio[u] = p;
+        let last = -1;
+        while (stack.length && prio[stack[stack.length - 1]] < p) last = stack.pop();
+        if (last >= 0) { left[u] = last; parent[last] = u; }
+        if (stack.length) { const top = stack[stack.length - 1]; right[top] = u; parent[u] = top; }
+        stack.push(u);
+      }
+      return stack[0];
+    };
+    const merge = (a, b) => {
+      if (a < 0) return b;
+      if (b < 0) return a;
+      if (prio[a] >= prio[b]) {
+        const r = merge(right[a], b);
+        right[a] = r; if (r >= 0) parent[r] = a;
+        return a;
+      }
+      const l = merge(a, left[b]);
+      left[b] = l; if (l >= 0) parent[l] = b;
+      return b;
+    };
+    let root = build(0, n);
+    const pu = [], pw = [];
+    return {
+      compare(u, w) {
+        if (u === w) return 0;
+        pu.length = 0; pw.length = 0;
+        for (let c = u; c >= 0; c = parent[c]) pu.push(c);
+        for (let c = w; c >= 0; c = parent[c]) pw.push(c);
+        let i = pu.length - 1, j = pw.length - 1;
+        while (i > 0 && j > 0 && pu[i - 1] === pw[j - 1]) { i--; j--; }
+        const a = pu[i];
+        if (i === 0) return pw[j - 1] === left[a] ? 1 : -1;
+        if (j === 0) return pu[i - 1] === left[a] ? -1 : 1;
+        return pu[i - 1] === left[a] ? -1 : 1;
+      },
+      spliceAfter(u, base, count) {
+        let L = u, R = right[u], cur = u, p = parent[u];
+        right[u] = -1;
+        if (R >= 0) parent[R] = -1;
+        while (p >= 0) {
+          const gp = parent[p];
+          if (left[p] === cur) {
+            left[p] = R; if (R >= 0) parent[R] = p;
+            R = p;
+          } else {
+            right[p] = L; if (L >= 0) parent[L] = p;
+            L = p;
+          }
+          cur = p; p = gp;
+        }
+        if (L >= 0) parent[L] = -1;
+        if (R >= 0) parent[R] = -1;
+        root = merge(merge(L, build(base, count)), R);
+        if (root >= 0) parent[root] = -1;
+      }
+    };
+  }
+
+  // Y-interval segment tree of linear-envelope edge Treaps for exact lossless horizontal ray shooting
+  // in O((V + H) log^2(V + H)) worst-case time across arbitrary (including overlapping-Y and slanted) cutouts.
+  function makeEdgeTree(ys, pts, compareOrder) {
+    const U = ys.length;
+    let S = 1, depth = 0, seed = 0x243f6a88;
+    while (S < U) { S <<= 1; depth++; }
+    const rand = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return seed >>> 0; };
+    const roots = new Int32Array(S * 2).fill(-1);
+    const nodeY0 = new Float64Array(S * 2), nodeY1 = new Float64Array(S * 2);
+    for (let i = 0; i < S; i++) nodeY0[S + i] = nodeY1[S + i] = ys[i < U ? i : U - 1];
+    for (let n = S - 1; n >= 1; n--) { nodeY0[n] = nodeY0[n << 1]; nodeY1[n] = nodeY1[(n << 1) | 1]; }
+    const eU = [], eW = [], eX0 = [], eX1 = [], eMin0 = [], eMax0 = [], eMin1 = [], eMax1 = [], eL = [], eR = [], ePrio = [], free = [];
+    let maxAbsX = 0, splitL = -1, splitR = -1;
+    const pull = t => {
+      let mn0 = eX0[t], mx0 = mn0, mn1 = eX1[t], mx1 = mn1;
+      const l = eL[t], r = eR[t];
+      if (l >= 0) {
+        if (eMin0[l] < mn0) mn0 = eMin0[l]; if (eMax0[l] > mx0) mx0 = eMax0[l];
+        if (eMin1[l] < mn1) mn1 = eMin1[l]; if (eMax1[l] > mx1) mx1 = eMax1[l];
+      }
+      if (r >= 0) {
+        if (eMin0[r] < mn0) mn0 = eMin0[r]; if (eMax0[r] > mx0) mx0 = eMax0[r];
+        if (eMin1[r] < mn1) mn1 = eMin1[r]; if (eMax1[r] > mx1) mx1 = eMax1[r];
+      }
+      eMin0[t] = mn0; eMax0[t] = mx0; eMin1[t] = mn1; eMax1[t] = mx1;
+    };
+    const cmpKey = (x0, x1, u, t) => x0 !== eX0[t] ? x0 - eX0[t] : x1 !== eX1[t] ? x1 - eX1[t] : u - eU[t];
+    const splitBy = (t, x0, x1, u) => {
+      if (t < 0) { splitL = -1; splitR = -1; return; }
+      if (cmpKey(x0, x1, u, t) > 0) {
+        splitBy(eR[t], x0, x1, u);
+        eR[t] = splitL; pull(t);
+        splitL = t;
+      } else {
+        splitBy(eL[t], x0, x1, u);
+        eL[t] = splitR; pull(t);
+        splitR = t;
+      }
+    };
+    const insertNode = (t, id) => {
+      if (t < 0) return id;
+      if (ePrio[id] > ePrio[t]) {
+        splitBy(t, eX0[id], eX1[id], eU[id]);
+        eL[id] = splitL; eR[id] = splitR; pull(id);
+        return id;
+      }
+      if (cmpKey(eX0[id], eX1[id], eU[id], t) < 0) eL[t] = insertNode(eL[t], id);
+      else eR[t] = insertNode(eR[t], id);
+      pull(t);
+      return t;
+    };
+    const mergeTreap = (a, b) => {
+      if (a < 0) return b;
+      if (b < 0) return a;
+      if (ePrio[a] >= ePrio[b]) { eR[a] = mergeTreap(eR[a], b); pull(a); return a; }
+      eL[b] = mergeTreap(a, eL[b]); pull(b); return b;
+    };
+    const eraseNode = (t, x0, x1, u) => {
+      if (t < 0) return -1;
+      const d = cmpKey(x0, x1, u, t);
+      if (d === 0) { const nextRoot = mergeTreap(eL[t], eR[t]); free.push(t); return nextRoot; }
+      if (d < 0) eL[t] = eraseNode(eL[t], x0, x1, u);
+      else eR[t] = eraseNode(eR[t], x0, x1, u);
+      pull(t);
+      return t;
+    };
+    const lowerBound = v => {
+      let lo = 0, hi = U;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (ys[mid] < v) lo = mid + 1; else hi = mid; }
+      return lo;
+    };
+    const xAt = (a, b, y) => a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
+    const walkRange = (u, w, fn) => {
+      const a = pts[u], b = pts[w], ay = a[1], by = b[1];
+      if (ay === by) return;
+      const lo = lowerBound(ay < by ? ay : by), hi = lowerBound(ay < by ? by : ay) - 1;
+      if (lo > hi) return;
+      let l = lo + S, r = hi + S;
+      while (l <= r) {
+        if (l & 1) { fn(l, a, b); l++; }
+        if (!(r & 1)) { fn(r, a, b); r--; }
+        l >>= 1; r >>= 1;
+      }
+    };
+    return {
+      add(u, w) {
+        const ax = Math.abs(pts[u][0]), bx = Math.abs(pts[w][0]);
+        if (ax > maxAbsX) maxAbsX = ax;
+        if (bx > maxAbsX) maxAbsX = bx;
+        walkRange(u, w, (node, a, b) => {
+          const y0 = nodeY0[node], y1 = nodeY1[node], x0 = xAt(a, b, y0), x1 = y1 === y0 ? x0 : xAt(a, b, y1);
+          const id = free.length ? free.pop() : eU.length;
+          eU[id] = u; eW[id] = w; eX0[id] = eMin0[id] = eMax0[id] = x0; eX1[id] = eMin1[id] = eMax1[id] = x1;
+          eL[id] = -1; eR[id] = -1; ePrio[id] = rand();
+          roots[node] = insertNode(roots[node], id);
+        });
+      },
+      remove(u, w) {
+        walkRange(u, w, (node, a, b) => {
+          const y0 = nodeY0[node], y1 = nodeY1[node], x0 = xAt(a, b, y0), x1 = y1 === y0 ? x0 : xAt(a, b, y1);
+          roots[node] = eraseNode(roots[node], x0, x1, u);
+        });
+      },
+      query(mx, my, qi) {
+        let bestX = Infinity, bestU = -1;
+        // Scale envelope tolerance by un-cancelled vertex magnitude so opposite-signed slanted edges cannot falsely prune.
+        const leaf = S + qi, eps = 1e-11 * (1 + maxAbsX);
+        for (let shift = depth; shift >= 0; shift--) {
+          const node = leaf >> shift, root = roots[node];
+          if (root < 0) continue;
+          const y0 = nodeY0[node], y1 = nodeY1[node], alpha = y1 === y0 ? 0 : (my - y0) / (y1 - y0), oneMinus = 1 - alpha;
+          const visit = t => {
+            const lo = oneMinus * eMin0[t] + alpha * eMin1[t], hi = oneMinus * eMax0[t] + alpha * eMax1[t];
+            if (hi + eps < mx || lo - eps > bestX) return;
+            const l = eL[t];
+            if (l >= 0) visit(l);
+            const u = eU[t], a = pts[u], b = pts[eW[t]];
+            const v = a[0] + (my - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
+            if (v >= mx && (v < bestX || v === bestX && compareOrder(u, bestU) < 0)) { bestX = v; bestU = u; }
+            const r = eR[t];
+            if (r >= 0) visit(r);
+          };
+          visit(root);
+        }
+        return bestU < 0 ? null : [bestU, bestX];
+      }
+    };
+  }
+
+  // Joins cutouts into an outer ring by horizontal slits to the right: direct linked-list scan
+  // for small hole counts (H <= 8) to avoid tree setup overhead, and an O((V + H) log^2(V + H))
+  // Y-interval edge tree + O(log V) ring order-maintenance tree for larger H with exact IEEE-754 parity.
+  function bridgeHoles(outer, holes) {
+    const n = outer.length;
+    if (!n || !holes.length) return outer;
+    const pts = outer.slice(), next = new Array(n);
+    for (let k = 0; k < n; k++) next[k] = k + 1 === n ? 0 : k + 1;
+    const splice = (bestU, x, q) => {
+      const M = q[0], w = next[bestU], H = [x, M[1]], L = q.length, m = L + 3, base = pts.length;
+      pts.push(H);
+      for (let j = 0; j < L; j++) pts.push(q[j]);
+      pts.push(M, H);
+      for (let t = 0; t < m; t++) next.push(t + 1 < m ? base + t + 1 : w);
+      next[bestU] = base;
+      return [base, m, w];
+    };
+    if (holes.length <= 8) {
+      for (const q of holes) {
+        const M = q[0], mx = M[0], my = M[1];
+        let bestX = Infinity, bestU = -1, cur = 0;
+        do {
+          const w = next[cur], a = pts[cur], b = pts[w], ay = a[1], by = b[1];
+          if (ay < by ? ay <= my && my < by : by <= my && my < ay) {
+            const v = a[0] + (my - ay) * (b[0] - a[0]) / (by - ay);
+            if (v >= mx && v < bestX) { bestX = v; bestU = cur; }
+          }
+          cur = w;
+        } while (cur !== 0);
+        if (bestU >= 0) splice(bestU, bestX, q);
+      }
+    } else {
+      const ys = [...new Set(holes.map(q => q[0][1]))].sort((a, b) => a - b);
+      const yIndex = new Map();
+      for (let i = 0; i < ys.length; i++) yIndex.set(ys[i], i);
+      const ringOrder = makeRingOrder(n);
+      const edges = makeEdgeTree(ys, pts, ringOrder.compare);
+      for (let k = 0; k < n; k++) edges.add(k, next[k]);
+      for (const q of holes) {
+        const M = q[0], mx = M[0], my = M[1];
+        const hit = edges.query(mx, my, yIndex.get(my));
+        if (!hit) continue;
+        const [bestU, x] = hit;
+        edges.remove(bestU, next[bestU]);
+        const [base, m, w] = splice(bestU, x, q);
+        ringOrder.spliceAfter(bestU, base, m);
+        edges.add(bestU, base);
+        edges.add(base + m - 1, w);
+        for (let j = 0; j < q.length; j++) edges.add(base + 1 + j, base + 2 + j);
+      }
+    }
+    const out = [];
+    let cur = 0;
+    do { out.push(pts[cur]); cur = next[cur]; } while (cur !== 0);
+    return out;
+  }
+
+  // The flattened outer and hole rings of each painted area of a shape with cutouts, or null when s.points alone
+  // draws it. Fill triangulates each area by bridging its holes with slits; strokes trace each loop without slits.
+  function regionLoops(s) {
+    const B = G.WaffleBoardShape, areas = s.regionShape?.cutouts?.length && B && PCB.regionAreas(s);
+    return areas ? areas.map(({outer, holes}) => ({outer: B.flattenContour(outer), holes: holes.map(c => B.flattenContour(c)).filter(h => h.length >= 3)})) : null;
+  }
+  function areaRing({outer, holes}) {
     const area = r => { let a = 0; for (let k = 0; k < r.length; k++) { const p = r[k], q = r[(k + 1) % r.length]; a += p[0] * q[1] - q[0] * p[1]; } return a; };
-    const outer = B.flattenContour(region.outer);
-    let ring = area(outer) >= 0 ? outer : outer.slice().reverse();
-    const holes = region.holes.map(c => B.flattenContour(c)).filter(h => h.length >= 3).map(h => {
+    const ring = area(outer) >= 0 ? outer : outer.slice().reverse();
+    if (!holes.length) return ring;
+    const bridged = holes.map(h => {
       const q = area(h) <= 0 ? h : h.slice().reverse();
       let m = 0;
       for (let k = 1; k < q.length; k++) if (q[k][0] > q[m][0] || q[k][0] === q[m][0] && q[k][1] < q[m][1]) m = k;
       return [...q.slice(m), ...q.slice(0, m)];
     }).sort((a, b) => b[0][0] - a[0][0]);
-    for (const q of holes) {
-      const M = q[0];
-      let x = Infinity, edge = -1;
-      for (let k = 0; k < ring.length; k++) {
-        const a = ring[k], b = ring[(k + 1) % ring.length];
-        if ((a[1] <= M[1]) === (b[1] <= M[1])) continue;
-        const v = a[0] + (M[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
-        if (v >= M[0] && v < x) { x = v; edge = k; }
-      }
-      if (edge < 0) continue;
-      const H = [x, M[1]];
-      ring = [...ring.slice(0, edge + 1), H, ...q, M, H, ...ring.slice(edge + 1)];
-    }
-    return ring;
+    return bridgeHoles(ring, bridged);
   }
 
   // A tangent-aligned quad encloses a short circular stroke and both round
@@ -1360,9 +1604,15 @@ void main(){
               if (s.fill) putBlob(E, l.pblob, cx, cy, s.r, s.r, 0, 0, legacySilk ? 1 : 0, 0, 0, 0, 0, 0, net);
               if (w !== null) putBlob(E, l.pblob, cx, cy, s.r + w / 2, s.r + w / 2, 0, 4, s.r, 0, 0, 0, w === 0 && !legacySilk ? 1 : 0, 0, net);
             } else if (s.points?.length) {
-              for (const ring of s.fill ? fillRings(s) : [s.points]) {
-                if (s.fill) emitFill(E, l.ptri, ring, s.style === "package", 0, net, ox, oy, fc, fs, mirror);
-                if (w !== null) emitSegs(E, l.pseg, ring, s.closed, w, .9, 0, net, ox, oy, fc, fs, mirror);
+              const loops = s.fill ? regionLoops(s) : null;
+              if (loops) {
+                for (const area of loops) {
+                  emitFill(E, l.ptri, areaRing(area), s.style === "package", 0, net, ox, oy, fc, fs, mirror);
+                  if (w !== null) for (const ring of [area.outer, ...area.holes]) emitSegs(E, l.pseg, ring, true, w, .9, 0, net, ox, oy, fc, fs, mirror);
+                }
+              } else {
+                if (s.fill) emitFill(E, l.ptri, s.points, s.style === "package", 0, net, ox, oy, fc, fs, mirror);
+                if (w !== null) emitSegs(E, l.pseg, s.points, s.closed, w, .9, 0, net, ox, oy, fc, fs, mirror);
               }
             }
           }
@@ -1444,13 +1694,16 @@ void main(){
           const sourceArc = track && !i.fill && i.arc && G.Waffle.pathArc(i);
           const edge = sourceArc && curves.arcEdge(sourceArc);
           let points = edge ? null : i.points;
-          const rings = i.fill ? fillRings(i) : [], whole = !i.fill || rings[0] === i.points;
-          for (const ring of rings) emitFill(E, l.tri, ring, false, 0, net);
+          const loops = i.fill ? regionLoops(i) : null;
+          if (i.fill) {
+            if (loops) for (const area of loops) emitFill(E, l.tri, areaRing(area), false, 0, net);
+            else emitFill(E, l.tri, i.points, false, 0, net);
+          }
           if (w !== null) {
             const width = w * (fault("trackWidth") && track ? .9 : 1), kind = +track;
             const arc = edge && arcInstance(edge, width, kind);
             if (arc) putSeg(E, l.seg, arc[0], arc[1], arc[2], arc[3], arc[4], arc[5], arc[6], arc[7], net);
-            else if (!whole) for (const ring of rings) emitSegs(E, l.seg, ring, true, width, 1, kind, net);
+            else if (loops) for (const area of loops) for (const ring of [area.outer, ...area.holes]) emitSegs(E, l.seg, ring, true, width, 1, kind, net);
             else {
               points ??= curves.pathPoints(i, TRACK_CHORD_ERROR);
               emitSegs(E, l.seg, points, points === i.points && (i.kind === "polygon" || i.closed), width, 1, kind, net);
@@ -1459,11 +1712,15 @@ void main(){
           const openings = PCB.traceOpenings(i, layer);
           for (let oi = 0; oi < openings.length; oi++) {
             const opening = openings[oi], film = L(S, opening.layer);
-            if (opening.fill) for (const ring of fillRings(opening)) emitFill(E, film.tri, ring, false, 0, 0);
+            const openLoops = opening.fill ? (opening.regionShape === i.regionShape ? loops : regionLoops(opening)) : null;
+            if (opening.fill) {
+              if (openLoops) for (const area of openLoops) emitFill(E, film.tri, areaRing(area), false, 0, 0);
+              else emitFill(E, film.tri, opening.points, false, 0, 0);
+            }
             if (opening.width > 0) {
               const arc = edge && arcInstance(edge, opening.width, 0);
               if (arc) putSeg(E, film.seg, arc[0], arc[1], arc[2], arc[3], arc[4], arc[5], arc[6], arc[7], 0);
-              else if (!whole) for (const ring of rings) emitSegs(E, film.seg, ring, true, opening.width, 1, 0, 0);
+              else if (openLoops) for (const area of openLoops) for (const ring of [area.outer, ...area.holes]) emitSegs(E, film.seg, ring, true, opening.width, 1, 0, 0);
               else {
                 points ??= curves.pathPoints(i, TRACK_CHORD_ERROR);
                 emitSegs(E, film.seg, points, points === i.points && (i.kind === "polygon" || i.closed), opening.width, 1, 0, 0);

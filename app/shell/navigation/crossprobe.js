@@ -57,9 +57,9 @@ globalThis.WaffleCrossProbe = (() => {
       }
     }
     hits.sort((a, b) => a[0] - b[0]);
-    const out = [];
-    for (const [, name] of hits) if (!out.includes(name)) out.push(name);
-    if (!out.includes(localNet)) out.push(localNet);
+    const out = [], seen = new Set();
+    for (const [, name] of hits) if (!seen.has(name)) { seen.add(name); out.push(name); }
+    if (!seen.has(localNet)) out.push(localNet);
     return out;
   }
   function netCandidates(project, defs, doc, net, instanceId, hierarchy) {
@@ -127,14 +127,17 @@ globalThis.WaffleCrossProbe = (() => {
   }
   // Probe target for a selection (keyboard / menu): the first part, else the first net.
   function targetForSelection(doc, defs, ids, highlight = "") {
-    const items = doc.items.filter(i => ids.includes(i.id));
+    const idSet = new Set(ids), items = doc.items.filter(i => idSet.has(i.id));
     const part = items.find(i => i.kind === "part");
     if (part) return targetAt(doc, defs, part, null);
     for (const i of items) {const t = targetAt(doc, defs, i, null); if (t) return t;}
     return highlight ? {kind:"net", net:highlight, docId:doc.id} : null;
   }
   // Every net the selected objects are on (a component names none).
-  const netsOf = (doc, defs, ids) => [...new Set(doc.items.filter(i => i.kind !== "part" && ids.includes(i.id)).map(i => netOf(doc, defs, i)).filter(Boolean))];
+  const netsOf = (doc, defs, ids) => {
+    const idSet = new Set(ids);
+    return [...new Set(doc.items.filter(i => i.kind !== "part" && idSet.has(i.id)).map(i => netOf(doc, defs, i)).filter(Boolean))];
+  };
 
   // ------------------------------------------------------------------ resolve
   function counterparts(project, from) {
@@ -629,7 +632,7 @@ globalThis.WaffleCrossProbe = (() => {
     }, probeTarget.kind !== "part");
   }
   function probeSelection() {
-    const d = host.doc(), sel = host.selection(), parts = d.items.filter(i => i.kind === "part" && sel.includes(i.id)).map(i => i.id);
+    const d = host.doc(), sel = host.selection(), selSet = new Set(sel), parts = d.items.filter(i => i.kind === "part" && selSet.has(i.id)).map(i => i.id);
     const target = targetForSelection(d, host.defs(), sel, host.highlight());
     return probe(parts.length > 1 ? {...target, parts} : target);
   }

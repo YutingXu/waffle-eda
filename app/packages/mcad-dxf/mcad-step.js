@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WafflePartBody && typeof require === "function") require("./part-body.js");
 // STEP round trip for ECAD-MCAD work (docs/mcad.md): an enclosure STEP as a reference body, 3D
 // clearance between the components and the enclosure, a board outline and keep-outs derived from
 // an enclosure face or section, and a board outline (with holes and cutouts) read back from a STEP
@@ -20,7 +21,7 @@
 globalThis.WaffleMCADStep = (() => {
   const G = globalThis, D2R = Math.PI / 180, Q = 1e3;
   const now = () => G.performance?.now ? performance.now() : Date.now();
-  const SI = () => G.WaffleSTEPImport || (() => { throw Error("Reading STEP needs the STEP reader (step-import.js)."); })();
+  const SI = () => G.WaffleSTEPImport || (() => { throw Error("Reading STEP needs the STEP reader."); })();
   function digest(text) {
     let a = 0x811c9dc5, b = 0x01000193 ^ text.length;
     for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = Math.imul(b ^ c, 2246822519) + (b >>> 13); }
@@ -77,7 +78,7 @@ globalThis.WaffleMCADStep = (() => {
   // bends (o.t: one fold state only). -> {findings, incomplete: [{id, ref, reason}], ruled (held to
   // another gap by a rule, or exempt: gap null), gap, stats, ...}
   function clearance(project, doc, enc, o = {}) {
-    const C = G.WaffleCollision3D || (() => { throw Error("Enclosure clearance needs the 3D collision module (collision-3d.js)."); })();
+    const C = G.WaffleCollision3D || (() => { throw Error("Enclosure clearance needs the 3D collision module."); })();
     const defs = new Map((project.library || []).map(d => [d.id, d]));
     return C.enclosureCheck(doc, defs, enc, {
       project, gap: o.gap, t: o.t, board: o.board, mode: o.mode, variant: o.variant, modelMesh: o.modelMesh
@@ -85,7 +86,7 @@ globalThis.WaffleMCADStep = (() => {
   }
   // Closed-solid containment test delegated to WaffleCollision3D's watertight 3-axis BVH test.
   function insideMesh(enc, p) {
-    const C = G.WaffleCollision3D || (() => { throw Error("Enclosure containment test needs the 3D collision module (collision-3d.js)."); })();
+    const C = G.WaffleCollision3D || (() => { throw Error("Enclosure containment test needs the 3D collision module."); })();
     if (!enc?.tris?.length) return false;
     const bvh = enc.bvh && enc.bvh.tris === enc.tris ? enc.bvh : (enc.bvh = C.buildBVH(enc.tris));
     return C.pointInsideBVH(bvh, p);
@@ -138,7 +139,19 @@ globalThis.WaffleMCADStep = (() => {
     return out;
   }
   const area = P => { let a = 0; for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length]; a += p[0] * q[1] - q[0] * p[1]; } return a / 2; };
-  function inside(P, x, y) { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; }
+  const ringCache = new WeakMap();
+  function inside(P, x, y) {
+    if (P.length > 32) {
+      let t = ringCache.get(P);
+      if (!t) {
+        const flat = new Float64Array(P.length * 2);
+        for (let i = 0; i < P.length; i++) { flat[2 * i] = P[i][0]; flat[2 * i + 1] = P[i][1]; }
+        ringCache.set(P, t = G.WafflePartBody.ringTester(flat));
+      }
+      return t.has(x, y);
+    }
+    let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c;
+  }
   function normalOf(T, t) {
     const ux = T[t + 3] - T[t], uy = T[t + 4] - T[t + 1], uz = T[t + 5] - T[t + 2], vx = T[t + 6] - T[t], vy = T[t + 7] - T[t + 1], vz = T[t + 8] - T[t + 2];
     const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx], l = Math.hypot(n[0], n[1], n[2]);
@@ -379,7 +392,14 @@ globalThis.WaffleMCADStep = (() => {
     if (P.length < 6) return null;
     const c = P.reduce((s, p) => [s[0] + p[0] / P.length, s[1] + p[1] / P.length], [0, 0]);
     const r = P.map(p => Math.hypot(p[0] - c[0], p[1] - c[1])), m = r.reduce((s, v) => s + v, 0) / r.length;
-    return r.every(v => Math.abs(v - m) <= Math.max(0.02, m * 0.02)) ? {c, d: 2 * m} : null;
+    if (!(m > 0)) return null;
+    const tol = Math.max(0.02, m * 0.02), midTol = Math.min(tol, m * 0.05);
+    if (!r.every(v => Math.abs(v - m) <= tol)) return null;
+    for (let i = 0; i < P.length; i++) {
+      const a = P[i], b = P[(i + 1) % P.length];
+      if (Math.abs(Math.hypot((a[0] + b[0]) / 2 - c[0], (a[1] + b[1]) / 2 - c[1]) - m) > midTol) return null;
+    }
+    return {c, d: 2 * m};
   }
 
   // ---------------------------------------------------------------- 3D view

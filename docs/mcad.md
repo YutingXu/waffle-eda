@@ -36,10 +36,10 @@ Each file but IDF states this in words, with the step between the two zeros for 
    - "MCAD worked on an older version" means that MCAD started from a version older than the last one you sent: your later change is not in it.
    - "Made for the board …" means that the file belongs to another board: one of the project, or one that is not in it.
    - What the file has but Waffle can't read, such as a hole without a shape, stays as it is on the board and is named in a note. It is not taken for a removal. An area with one unreadable shape stays as it is whole. With an unreadable cutout the board keeps all its cutouts and holes.
-   - A component that MCAD has in several places gives one proposal for each. Accept the right one on its own: Accept All leaves them, also when only one is waiting.
+   - A component that MCAD has in several places gives one proposal for each. Accept the right one on its own: Accept all leaves them, also when only one is waiting.
    - Hovering a proposal previews it on the canvas. Clicking it zooms there. For a component or a hole the status line then lists the nets of its pads and the nets whose copper is closer to it there than their Clearance rule allows. Poured copper is not counted, as it is poured again.
    - **Review…** opens the visual diff of the board with every pending proposal applied.
-   - **Accept All** and **Reject All** apply or reject everything in one undo step.
+   - **Accept all** and **Reject all** apply or reject everything in one undo step.
 4. **File › Export › IDX response…** sends the answer back: each change marked accepted or rejected, with the reason you typed. Each received file with decisions you have not sent yet gets its own response file.
 5. Later Waffle edits go out with **File › Export › IDX changes…**. This exports only what changed since the baseline or the last change set (added, changed and deleted objects, each a new version of its IDX item).
    - When the board's thickness changed, what stands on its top face goes out again too, as its height in the file is another. A change file without a board is read with the thickness MCAD was last sent.
@@ -96,7 +96,7 @@ Files are named after the board. Two boards of one name get their id in the name
   - The STEP file is stored with the project's imports. After the project is opened again, the MCAD panel, the 3D view, a full design rule check and a release read it from there. A project folder whose `.waffle/imports` was left out needs the file to be imported again.
   - Until the enclosure is loaded, the design rule check, `run_drc` and the release check say that it was not checked, and do not pass.
 - **Clearance.** Every component body and the board are measured against the enclosure's triangles, in the MCAD panel, the design rule check and `mcad_status` alike:
-  - A STEP model counts by its own shape. Other components count by their extruded body, or by an estimated one at the part height.
+  - A STEP model counts by its own shape. Other components count by their extruded body, or by an estimated one at the part height, which the 3D view and STEP do not always draw (see below).
   - Components closer than the clearance are listed and tinted red in 3D, and outlined on the canvas. A component wholly inside a wall counts as a collision.
   - The flat board may touch the enclosure it rests in, along a curved edge too. It is reported where it goes more than 0.03 mm into it.
   - The board's holes are open, so a pin or a screw post may stand in one. A mounting hole without plating, a body or a model has no part body of its own.
@@ -121,6 +121,7 @@ Files are named after the board. Two boards of one name get their id in the name
 - **Re-exporting STEP** keeps entity names stable so MCAD can re-link:
   - Each component's product and placement are named by designator, and the placement has the property `Waffle ID` with the ID of the part. The board's placement has the ID of the board document.
   - A 3D model that a KiCad part only names is read from the KiCad 3D model folders you chose (see [importing](importing.md#kicad)). The preview names a file that was not found, and a body drawn from the footprint stands in for it.
+  - A part that names no 3D model is drawn from the body outline of its footprint, or from the courtyard round its terminals. Where the footprint has neither, as for a hole, a fiducial, a test point or a connector of pads alone, the 3D view and STEP show the pads and no body, as Altium does. The 3D view says how many parts have no 3D body, and the STEP preview names them.
   - A STEP file holds a model at any size, but not stretched by a different amount in each direction. A box of the stretched size stands in for such a model, and the preview says so. The 3D view and GLB show it stretched.
   - The export is byte-stable for an unchanged design: the header date is fixed unless a date is given, as MCP `export_step` and Output Jobs do.
 

@@ -1069,6 +1069,13 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
     assert.equal(items.find(i => i.kind === "noerc").symbol, "thinCross", label);
     assert.equal(items.find(i => i.kind === "textframe").note, true, label);
   }
+  // The type a part has of its own is written, and each type in the field Altium reads it from.
+  const tie = project.library.find(d => d.id === project.documents[0].items.find(i => i.kind === "part").def);
+  for (const [kind, fields] of [["standardNoBom", "|COMPONENTKIND=0|COMPONENTKINDVERSION2=5"], ["jumper", "|COMPONENTKIND=0|COMPONENTKINDVERSION3=6"], ["mechanical", "|COMPONENTKIND=1"]]) {
+    const typed = Waffle.clone(project.documents[0]); typed.items.find(i => i.kind === "part").componentKind = kind;
+    const sheet = X.exportSchematic({...project, documents: [typed], library: [{...tie, symbol: {...tie.symbol, netTie: false}}]}, typed);
+    assert.ok(sheet.content.includes(fields + "\r\n"), kind); assert.equal(WaffleIO.read("Records.SchDoc", sheet.bytes).library[0].componentKind, kind);
+  }
   console.log("PASS Altium schematic export writes back parameters, component type, models, gates, harness types, No ERC symbols and notes");
 
   // The board footprint names the current model, except the designator a board component without

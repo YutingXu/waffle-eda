@@ -3,6 +3,14 @@
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 globalThis.WaffleFindings = (() => {
   const TIERS = Object.freeze(["fatal", "error", "warning", "hint"]), RANK = Object.freeze({fatal: 0, error: 1, warning: 2, hint: 3});
+  // How a severity is told, the same on every surface that shows one: its word, the word for several, the tone of the
+  // library part or token that colours it, its symbol, and its colour on the board's canvas (dark in every theme).
+  const SEVERITY = Object.freeze({
+    fatal: Object.freeze({word: "Fatal error", many: "fatal errors", tone: "danger", symbol: "octagon", canvas: "#ff5a52"}),
+    error: Object.freeze({word: "Error", many: "errors", tone: "danger", symbol: "cross", canvas: "#ff5a52"}),
+    warning: Object.freeze({word: "Warning", many: "warnings", tone: "warning", symbol: "triangle", canvas: "#ffb22e"}),
+    hint: Object.freeze({word: "Hint", many: "hints", tone: "insight", symbol: "diamond", canvas: "#b7a2ff"})
+  });
   const DOMAIN_OF = Object.freeze({schematic: "schematic", pcb: "layout"}), DOMAINS = new Set(["schematic", "layout", "assembly"]), EMPTY = Object.freeze([]);
   const OPT_FIELDS = ["ruleId", "ruleName", "ruleSet", "origin", "subject", "measure", "hint", "detail", "waiver", "places", "meaning", "final", "carried", "owner"];
   const hash = s => { const [a, b] = WaffleGeometry.fnvDjb2(s); return a.toString(16).padStart(8, "0") + b.toString(16).padStart(8, "0"); };
@@ -108,9 +116,10 @@ globalThis.WaffleFindings = (() => {
     const one = (engine, target, docs) => {
       try {
         const res = engine.run(ctx, target); if (!res) return;
+        out.notes.push(...res.notes || EMPTY); if (!res.raw) return; // {notes} alone says why it did not check
         out.engines.add(engine.id); for (const d of docs) out.documents.add(d);
         for (const raw of res.raw) { const v = engine.finding(raw, engine.per === "document" ? target : null, res); if (v) out.list.push(v); }
-        out.notes.push(...res.notes || EMPTY); out.diagnostics.push(...res.diagnostics || EMPTY);
+        out.diagnostics.push(...res.diagnostics || EMPTY);
         if (res.notChecked?.length) (out.notChecked ||= []).push(...res.notChecked);
       } catch (e) {
         if (!engine.label) throw e;
@@ -130,5 +139,5 @@ globalThis.WaffleFindings = (() => {
     }
     return out;
   }
-  return Object.freeze({TIERS, RANK, hash, keyRaw, keyOf, pairIds, padKeys, point, make, text, provide, engine: id => ENGINES.get(id) || null, engineOf, check, checks, title, takes, mayTake, mergedId, mergesOf, groupKeyOf, rowsOf, placeOf, merge, run});
+  return Object.freeze({TIERS, RANK, SEVERITY, hash, keyRaw, keyOf, pairIds, padKeys, point, make, text, provide, engine: id => ENGINES.get(id) || null, engineOf, check, checks, title, takes, mayTake, mergedId, mergesOf, groupKeyOf, rowsOf, placeOf, merge, run});
 })();

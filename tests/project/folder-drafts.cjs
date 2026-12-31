@@ -237,15 +237,19 @@ async function draftFailureWarningAndDiagnostics() {
       globalThis.WaffleLazy = {...prevLazy, need: n => n === "WaffleRecover" ? new Promise(r => { lazyResolve = r; }) : prevLazy.need(n)};
       store.fail = "Disk locked"; edit("t-fail-3"); await assert.rejects(flush(session), /Disk locked/);
       const beforeClose = warnings.length; await adoptClose(); activeSession = null; lazyResolve?.(recoverMock); await Promise.resolve(); assert.equal(warnings.length, beforeClose);
-      const children = [], makeEl = (tag, text, cls) => ({tag, textContent: text ?? "", className: cls || "", dataset: {}, children: [], isConnected: false, setAttribute() {},
+      const children = [], makeEl = (tag, text, cls) => ({tag, textContent: text ?? "", className: cls || "", dataset: {}, children: [], isConnected: false, setAttribute() {}, classList: {add() {}},
         append(...xs) { for (const x of xs) { this.children.push(x); if (this.isConnected) x.isConnected = true; } },
         remove() { this.isConnected = false; const i = children.indexOf(this); if (i >= 0) children.splice(i, 1); }, querySelector(sel) {
           const c = sel.slice(1), walk = n => (n.className || "").split(" ").includes(c) ? n : n.children.map(walk).find(Boolean) || null; return walk(this);
         }});
-      await withGlobals({document: {body: {append(n) { n.isConnected = true; children.push(n); }}}, WaffleNavCommon: {el: makeEl}}, () => {
+      await withGlobals({document: {body: {append(n) { n.isConnected = true; children.push(n); }}}, WaffleNavCommon: {el: makeEl},
+        WaffleToast: {notice(node, old) { old?.remove(); if (node) document.body.append(node); }},
+        WaffleUIKit: {button: (text, {run}) => Object.assign(makeEl("button", text), {onclick: run}), notice({text, actions}) {
+          const node = makeEl("div"), foot = makeEl("div"); foot.append(...actions); node.append(makeEl("div", text, "ui-notice-text"), foot); return node;
+        }}}, () => {
         const rp = require("../support/app-source-paths.cjs").appFile("recover.js"); delete require.cache[require.resolve(rp)]; require(rp);
         const R = globalThis.WaffleRecover, autoO = {id: "autosave"}, foldO = {id: "folder"}, bar1 = R.warning({}, host, "Autosave quota full", autoO);
-        const msg = () => bar1.querySelector(".recover-warning-text").textContent;
+        const msg = () => bar1.querySelector(".ui-notice-text").textContent;
         assert.deepEqual([msg(), children.length], ["Autosave quota full", 1]); R.hideWarning(foldO); assert.deepEqual([msg(), children.length], ["Autosave quota full", 1]);
         R.warning({}, host, "Folder draft failed", foldO); assert.equal(msg(), "Folder draft failed"); R.hideWarning(autoO); assert.deepEqual([msg(), children.length], ["Folder draft failed", 1]);
         R.warning({}, host, "Autosave quota full again", autoO); R.warning({}, host, "Folder draft failed again", foldO); assert.equal(msg(), "Folder draft failed again");
@@ -254,7 +258,7 @@ async function draftFailureWarningAndDiagnostics() {
           const mb = R.warning({}, {...host, act: a => acted.push(a)}, "Detached draft failed", foldO);
           mb.children.at(-1).children.find(b => b.textContent === "Recover…").onclick(); assert.deepEqual(acted, ["recover"]);
         });
-        bar1.children.at(-1).children.find(b => b.textContent === "Dismiss").onclick({type: "click"}); assert.equal(children.length, 0);
+        bar1.children.at(-1).children.find(b => b.textContent === "Close").onclick({type: "click"}); assert.equal(children.length, 0);
       });
     } finally { if (activeSession) await activeSession.close().catch(() => {}); }
   });
@@ -315,8 +319,71 @@ async function main() {
   } finally { Date.now = clock; await quiet.editor.close(); }
   recording.stop(); await restoreLayoutBlocks(); await recoverRevisions();
   for (const args of [["A", "B"], ["A", "E", "D"], ["REV-9999", "A"], ["99999999", "A"]]) await recoverReleasedDraft(...args);
-  await discardAndHeldChunks(); await restoredSheetSavedElsewhereThenUndone(); await draftFailureWarningAndDiagnostics();
+  await discardAndHeldChunks(); await restoredSheetSavedElsewhereThenUndone(); await draftFailureWarningAndDiagnostics(); await settingsAsASaveWritesThem();
   console.log("PASS private per-window draft lifecycle, durable acknowledgement, covered owners, conflicting bases, live-tab retirement, failed storage and copy isolation");
+}
+// What the editor holds of a project's settings is not what its file has: lengths are decimals in millimetres, and a field
+// can be undefined. A draft with a change of them is offered in the next session and restores, once a save wrote the same
+// it is not offered any more, and a draft that cannot be compared is offered with the reason, beside the others.
+async function settingsAsASaveWritesThem() {
+  const fs=require("node:fs"), path=require("node:path"), M=WaffleFormat2Model, notes="Kept in the draft";
+  loadApp("rules","browser-project","@revisions","folder-project");
+  const ruled=Waffle.project("Decimal rules");
+  ruled.rules=WaffleRules.normalize({list:[WaffleRules.make("width","Width",{min:.2,preferred:.25,max:2.54})]});
+  ruled.outputJobs=[{id:"job",name:"Job",outputs:[{id:"o",kind:"pdf",name:"PDF",options:{scale:.75}}]}];
+  WaffleRevisionStore.start(ruled,{letter:"A"}); WaffleRevisionStore.freeze(ruled); WaffleRevisionStore.newFrom(ruled,null);
+  const made=M.fromEditor(ruled,{}), files=new Map([...made.files.map(row=>[row.path,WaffleFormat2.serialize(row.file)]),...made.assets.map(a=>[a.path,a.bytes])]);
+  // (A project with a release of an older Waffle: its letter is undefined in the editor.)
+  const dir=path.join(__dirname,"../fixtures/format-2/instrument"), read=name=>new Uint8Array(fs.readFileSync(path.join(dir,name)));
+  const released=M.manifest(M.parse(read("Instrument.waffle"))).members.map(ref=>ref.path);
+  for (const [manifestPath,design] of [[made.manifestPath,files],["Instrument.waffle",new Map(["Instrument.waffle",...released].map(name=>[name,read(name)]))]]) {
+    const folder=Object.assign(WaffleBrowserProject.create(manifestPath,design,{temporary:false}),{draftScope:"decimals"}), store=shelf(), sessions=[];
+    const open=async () => {
+      const w={}, host={project:()=>w.session.project,info(){},markUnsaved(){},edit(fn) {
+        fn();
+        w.session.record(w.session.project.documents.map(d=>({id:d.id,kind:d.kind,put:d.items.map(clone)})).concat({id:w.session.project.id,kind:"project",settings:WaffleFolderProject.projectSettings(w.session.project)}),{atomic:true});
+        return true;
+      }};
+      const restoreDraft=await captureRestore(host,()=>w.session);
+      w.session=await openFolder(folder,{host:{...folder.host,folderClose(){}},draftStore:store,restoreDraft});
+      for (const d of w.session.documents()) await w.session.ensureDocument(d.id,{purpose:"test"});
+      sessions.push(w.session);
+      return Object.assign(w,{host,meaning:()=>clone({...WaffleFolderProject.projectSettings(w.session.project),documents:w.session.project.documents})});
+    };
+    try {
+      const lost=await open();
+      lost.host.edit(() => {
+        const p=lost.session.project, sheet=p.documents.find(d=>d.kind==="schematic");
+        sheet.items.push({id:"wire-1",kind:"wire",points:[[2.54,2.54],[5.08,2.54]]});
+        p.notes=notes;
+      });
+      await lost.session.flushDrafts({required:true});
+      const [draft]=[...store.data.values()], next=await open(), [offer,...more]=await next.session.listDrafts();
+      assert.deepEqual([offer?.state,more.length],["matches",0],"the draft is offered");
+      // A later draft that is damaged hides nothing, and says what is wrong with it.
+      const head={...clone(draft.head),writer:"damaged",stamp:"damaged",written:draft.head.written+1,rows:null};
+      store.data.set("damaged",{head,members:new Map(),originals:new Map()});
+      const offers=await next.session.listDrafts();
+      assert.deepEqual(offers.map(o=>[o.head.writer,o.state]),[["damaged","changed"],[draft.head.writer,"matches"]]);
+      assert.ok(offers[0].fault && !offers[1].fault);
+      store.data.delete("damaged");
+      // Settings that a save refuses are kept by their draft alone.
+      const {value}=draft.head.settings;
+      draft.head.settings.value={...value,savedViews:[{id:"no view"}]};
+      assert.equal((await next.session.listDrafts())[0]?.state,"matches");
+      draft.head.settings.value=value;
+      await next.session.resolveDraft(offer,"restore");
+      assert.equal(next.session.project.notes,notes);
+      assert.deepEqual(next.meaning(),lost.meaning(),"the draft restores what was lost");
+      const kept=new Map(store.data);
+      assert.ok((await next.session.save({all:true})).saved);
+      await next.session.flushDrafts();
+      assert.equal(store.data.size,0,"the save retires the draft");
+      // The same draft again: everything in it is in the folder now.
+      for (const [key,entry] of kept) store.data.set(key,entry);
+      assert.deepEqual((await (await open()).session.listDrafts()).map(o=>o.state),[],"what is saved is not offered");
+    } finally { for (const session of sessions) await session.close(); }
+  }
 }
 module.exports = {shelf, captureRestore};
 if (require.main === module) require("../support/async-suite.cjs")(main);

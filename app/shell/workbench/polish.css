@@ -4,20 +4,17 @@
    in the editor chrome. */
 
 /* ---- Shared dialog pattern (F13, #14) ------------------------------------------- */
-.shell-dialog ul {margin:0 0 4px;padding-inline-start:19px}
-.shell-dialog > p,.shell-dialog > form > p {margin:0 0 8px}
+.shell-dialog ul:where(:not(.ui-notice-text > ul)) {margin:0 0 4px;padding-inline-start:19px}
 .shell-dialog > form > input,.shell-dialog > input {display:block;width:100%}
 /* A busy dialog holds its running actions (WaffleUI.dialog): they look as a disabled button does (controls.css). */
 .ui-dialog-actions[aria-busy=true] button[inert] {opacity:.45;cursor:default}
 
 /* ---- Numbers use the UI font with tabular figures (#4, #13) ------------------------ */
-.polygon-pour-dialog .pp-status,.via-fence-panel .vf-stats,
+.via-fence-panel .vf-stats,
 .le-unit,.rev-values tbody td,.rule-properties {
   font-family:inherit!important;font-variant-numeric:tabular-nums}
-.ps-dialog input:not([type=checkbox]),.sp-pop input:not([type=checkbox]) {font-variant-numeric:tabular-nums} /* UX review 2 */
+.sp-pop input:not([type=checkbox]) {font-variant-numeric:tabular-nums} /* UX review 2 */
 
-/* Disabled radios stay readable (contrast >= 4.5:1 on the panel). */
-.polygon-pour-dialog input::placeholder {color:var(--muted)}
 
 /* ---- Focus is always visible (#20) -------------------------------------------------- */
 .msg-grid:focus-visible,.bom-dialog .ui-sheet-wrap:focus-visible,.lib-list:focus-visible,.fe-canvas:focus-visible,
@@ -67,7 +64,7 @@ button.sch-entry-remove {display:inline-flex;align-items:center;justify-content:
 /* Floating panels pop out of the dock. */
 .dock-float {animation:atrium-pop var(--motion-fast) var(--ease-decelerate)}
 /* Split view: the second pane fades in when the editor splits. */
-.editor-panes.is-split > .split-pane:last-child {animation:atrium-fade var(--motion-fast) linear}
+.editor-panes.is-split > .split-pane ~ .split-pane {animation:atrium-fade var(--motion-fast) linear}
 /* The outgoing workspace fades above the live, interactive editor. */
 :root[data-theme-live] {view-transition-name:none}
 :root[data-theme-fading]::view-transition {pointer-events:none}

@@ -120,7 +120,7 @@ globalThis.WaffleReleaseUI = (() => {
     }
     async function removeAfterConfirmation(message, title, confirmLabel, write, fields) {
       const unchanged = host && WaffleProjectSession.capture(host, {revision:true});
-      if (!await WaffleShell.confirm(message, {title, confirmLabel, danger: true})) return false;
+      if (!await WaffleShell.confirm(message, {title, confirmLabel})) return false;
       if (!active() || unchanged && !unchanged()) return false;
       if (typeof ctx.edit !== "function") write();
       else if (ctx.edit(write, undefined, fields) === false) { say(host.lastInfo(), true); return false; }
@@ -128,8 +128,8 @@ globalThis.WaffleReleaseUI = (() => {
     }
     async function deleteSet() {
       const name = current.original;
-      if (!await removeAfterConfirmation("Delete the job set " + name + "? Releases made with it stay in the history.",
-        "Delete job set", "Delete", () => J().remove(project, name), JOBS)) return;
+      if (!await removeAfterConfirmation("Releases made with it stay in the history.",
+        "Delete the job set " + name + "?", "Delete", () => J().remove(project, name), JOBS)) return;
       say("Deleted " + name + ".");
       pick(J().presets()[0], true);
     }
@@ -149,12 +149,12 @@ globalThis.WaffleReleaseUI = (() => {
     jobName.onchange = () => paintHead();
     jobs.onchange = async () => {
       const mine = J().list(project), back = () => { jobs.value = jobValue(); };
-      if (current.dirty && globalThis.WaffleShell?.confirm && !await globalThis.WaffleShell.confirm("Discard the changes to " + current.set.name + "?", {title: "Discard changes", confirmLabel: "Discard", danger: true})) { back(); return; }
+      if (current.dirty && !await WaffleShell.confirm("They are not saved in the project.", {title: "Discard the changes to " + current.set.name + "?", confirmLabel: "Discard", danger: true})) { back(); return; }
       if (!active()) return;
       const [k, i] = jobs.value.split(":");
       if (k === "p") pick(J().presets()[+i], true); else pick(J().normalise(mine[+i]), false);
     };
-    const jobValue = () => current.preset ? "p:" + J().presets().findIndex(x => x.name === current.original) : "j:" + J().list(project).findIndex(x => x.name === current.original);
+    const jobValue = () => current.preset ? "p:" + J().presets().findIndex(x => x.name === current.set.name) : "j:" + J().list(project).findIndex(x => x.name === current.original);
     function paintHead() {
       if (d) d.dataset.tab = tab;
       syncTabs();
@@ -199,13 +199,13 @@ globalThis.WaffleReleaseUI = (() => {
     const seg = el("div", null, "ui-segmented", {role: "radiogroup", "aria-label": "Package"});
     for (const [mode, label, title] of [["folder", "Folder", "Files in one folder (saved as a .zip of the folder in the app)"], ["zip", "Zip", "One .zip with everything"],
       ["vendor", "Vendor", "Laid out flat for a board house's upload form"]]) {
-      const b = button(label, () => { const s = current.set; s.package = mode === "vendor" ? {mode, vendor: s.package?.vendor || "JLCPCB"} : {mode}; s.zip = mode === "zip"; touch(true); }, "ui-segment", title);
+      const b = button(label, () => { current.set = J().repack(current.set, mode); touch(true); }, "ui-segment", title);
       b.setAttribute("role", "radio"); b.value = mode;
       seg.append(b);
     }
     const vendor = el("select", null, "ui-field rel-vendor", {"aria-label": "Board house"});
     for (const x of J().VENDORS) vendor.add(new Option(x, x));
-    vendor.onchange = () => { current.set.package.vendor = vendor.value; touch(true); };
+    vendor.onchange = () => { current.set = J().repack(current.set, "vendor", vendor.value); touch(true); };
     const variant = el("select", null, "ui-field rel-variant-select", {"aria-label": "Variant", id: "rel-variant"});
     variant.onchange = () => {
       const s = current.set;
@@ -497,9 +497,9 @@ globalThis.WaffleReleaseUI = (() => {
         };
         const tool = (text, fn, title) => button(text, fn, null, title, {variant: "quiet", size: "sm"});
         acts.replaceChildren(
-          tool("Inspect in viewer…", () => void launch("WaffleGerberViewer", (v, project, doc) => v.open({files: camFiles, project, doc, title: out.label || "Gerber Output"})), "Open generated CAM layers in the Gerber viewer"),
+          tool("Inspect in viewer…", () => void launch("WaffleGerberViewer", (v, project, doc) => v.open({files: camFiles, project, doc, title: out.label || "Gerber output"})), "Open generated CAM layers in the Gerber viewer"),
           tool("Overlay on PCB", () => void launch("WaffleGerberOverlay", (ov, project, doc) => ov.open({files: camFiles, project, doc})), "Overlay generated CAM layers over the live PCB layout"),
-          tool("Diff vs PCB…", () => void launch("WaffleGerberDiff", (df, project, doc) => df.open({afterFiles: camFiles, afterLabel: out.label || "Output Job", vsPcb: true, project, doc})), "Visual diff between output files and live PCB")
+          tool("Diff vs PCB…", () => void launch("WaffleGerberDiff", (df, project, doc) => df.open({afterFiles: camFiles, afterLabel: out.label || "Output job", vsPcb: true, project, doc})), "Visual diff between output files and live PCB")
         );
       } else acts.replaceChildren();
       entry.files.replaceChildren(...(row.files || []).slice(0, 8).map(f =>
@@ -705,36 +705,56 @@ globalThis.WaffleReleaseUI = (() => {
     }
     // A check's state as a tone dot: passed, warnings, failed, overridden, not applicable.
     const TONE = {pass: "success", warn: "warning", fail: "danger", skip: null};
+    // A list whose rows hold rows of their own, [{id, row, items}]: a row opens and closes by a press on it or its keys.
+    const folded = new Map();
+    function foldList(label, entries) {
+      const tree = K.list(entries.flatMap(e => [e.row, ...e.items]), {label, role: "tree"}), all = [...tree.children], entry = new Map();
+      const stop = row => { for (const r of all) r.tabIndex = r === row ? 0 : -1; };
+      const fold = (e, open) => { folded.set(e.id, open); e.row.setAttribute("aria-expanded", String(open)); for (const r of e.items) r.hidden = !open; };
+      for (const e of entries) {
+        for (const r of [e.row, ...e.items]) entry.set(r, e);
+        if (!e.items.length) continue;
+        fold(e, e.row.getAttribute("aria-expanded") === "true");
+        e.row.addEventListener("click", event => { if (!event.target.closest("button")) fold(e, e.items[0].hidden); });
+      }
+      stop(all[0]);
+      tree.addEventListener("focusin", event => { if (entry.has(event.target)) stop(event.target); });
+      tree.addEventListener("keydown", event => {
+        const row = event.target, e = entry.get(row), key = event.key;
+        if (!e || event.altKey || event.ctrlKey || event.metaKey) return;
+        const shown = all.filter(r => !r.hidden), at = shown.indexOf(row), parent = row === e.row && e.items.length > 0, open = parent && !e.items[0].hidden;
+        let to = null;
+        if (key === "ArrowDown") to = shown[at + 1]; else if (key === "ArrowUp") to = shown[at - 1];
+        else if (key === "Home") to = shown[0]; else if (key === "End") to = shown.at(-1);
+        else if (key === "ArrowRight") { if (open) to = e.items[0]; else if (parent) fold(e, true); }
+        else if (key === "ArrowLeft") { if (open) fold(e, false); else if (row !== e.row) to = e.row; }
+        else if (parent && (key === "Enter" || key === " ")) fold(e, !open);
+        else return;
+        event.preventDefault(); to?.focus();
+      });
+      return tree;
+    }
     function paintPreflight() {
       const wrap = el("div", null, "rel-pre");
       if (!pre) { wrap.append(K.empty({text: "Checks have not run yet.", actions: [button("Run checks", () => check())]})); return wrap; }
-      // Each check is a row; its items close under it, on the text edge.
-      const checks = el("div", null, null, {"aria-label": "Pre-flight checks"});
-      for (const c of pre.checks) {
+      // Each check is a row that holds what it found.
+      const checks = foldList("Pre-flight checks", pre.checks.map(c => {
         const ov = c.overridable !== false && pre.overrides.find(o => o.check === c.id), overridden = ov && c.status === "fail";
         const acts = [];
         if (c.fix && c.status !== "pass" && c.status !== "skip") acts.push(button(c.fix.label || "Fix", () => fix(c, null), null, c.fix.label + " for " + c.label, {size: "sm"}));
         if (c.status === "fail" && c.overridable !== false) acts.push(ov ? button("Undo override", () => { pre.overrides = pre.overrides.filter(o => o.check !== c.id); paint(); }, null, null, {size: "sm"})
           : button("Override…", () => overrideBox(row, c), null, null, {size: "sm"}));
-        // The tone dot leads the row; it waits on K.row's leading slot to keep its own size on the text edge.
-        const row = K.row({icon: K.dot(overridden ? "info" : TONE[c.status], {label: overridden ? "Overridden" : c.status}), title: c.label,
-          detail: Waffle.units.told(c, "summary", projectNow().units) + (overridden ? " · Overridden: " + ov.reason : ""), actions: acts, reveal: false, role: "listitem"});
+        const row = K.row({depth: 0, expanded: c.items.length ? folded.get(c.id) ?? (c.status === "fail" && c.items.length <= 6) : undefined, icon: K.dot(overridden ? "info" : TONE[c.status], {label: overridden ? "Overridden" : c.status}), title: c.label,
+          detail: Waffle.units.told(c, "summary", projectNow().units) + (overridden ? " · Overridden: " + ov.reason : ""), actions: acts, reveal: false});
         row.classList.add("rel-check", "is-" + (overridden ? "override" : c.status));
-        checks.append(K.list([row], {label: c.label, role: "list"}));
-        if (c.items.length) {
-          const items = K.list([], {label: c.label, role: "list"});
-          for (const it of c.items.slice(0, 30)) {
-            const text = Waffle.units.told(it, "text", projectNow().units);
-            const show = it.target?.id || it.target?.doc ? [button("Show", () => fix(c, it), null, "Show " + text, {variant: "quiet", size: "sm"})] : [];
-            const line = K.row({title: text, actions: show, role: "listitem"});
-            line.dataset.state = (it.level || (c.status === "fail" ? "fail" : "warn")) === "fail" ? "broken" : "";
-            if (!line.dataset.state) delete line.dataset.state;
-            items.append(line);
-          }
-          if (c.items.length + c.more > 30) items.append(K.row({title: "and " + (c.items.length + c.more - 30) + " more", role: "listitem"}));
-          checks.append(K.section(plural(c.items.length + c.more, "item"), {collapsible: true, open: c.status === "fail" && c.items.length <= 6, level: 4}, items));
-        }
-      }
+        const items = c.items.slice(0, 30).map(it => {
+          const text = Waffle.units.told(it, "text", projectNow().units);
+          const show = it.target?.id || it.target?.doc ? [button("Show", () => fix(c, it), null, "Show " + text, {variant: "quiet", size: "sm"})] : [];
+          return K.row({depth: 1, icon: K.dot(TONE[it.level || c.status]), title: text, actions: show});
+        });
+        if (c.items.length + c.more > 30) items.push(K.row({depth: 1, title: "and " + (c.items.length + c.more - 30) + " more"}));
+        return {id: c.id, row, items};
+      }));
       const notes = el("textarea", null, "ui-field", {rows: "3", "aria-label": "Release notes"});
       notes.value = memory.notes; notes.oninput = () => { memory.notes = notes.value; };
       const nl = el("label", null, "ui-prop-row");
@@ -744,14 +764,14 @@ globalThis.WaffleReleaseUI = (() => {
       return wrap;
     }
     function overrideBox(row, c) {
-      if (row.parentElement.nextElementSibling?.matches?.(".rel-override")) return;
+      if (row.nextElementSibling?.matches(".rel-override")) return;
       const why = el("input", null, "ui-field", {"aria-label": "Reason for overriding " + c.label, placeholder: "Reason (recorded in the release)", maxlength: "500"});
       why.value = reasons[c.id] || ""; // typed for this gate before the checks ran again: offered, never applied unseen
       const box = el("div", null, "rel-override");
       const ok = button("Override", () => { if (!why.value.trim()) { why.focus(); return; } reasons[c.id] = why.value.trim(); pre.overrides = [...pre.overrides.filter(o => o.check !== c.id), {check: c.id, reason: why.value.trim()}]; paint(); }, null, null, {size: "sm"});
       why.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); ok.click(); } };
       box.append(K.fieldWith(why, ok), button("Cancel", () => box.remove(), null, null, {variant: "quiet", size: "sm"}));
-      row.parentElement.after(box); why.focus();
+      row.after(box); why.focus();
     }
     function fix(c, item) {
       if (!active()) return;
@@ -808,44 +828,57 @@ globalThis.WaffleReleaseUI = (() => {
     function tellReleased() {
       const {name, ok, packages, saved} = released, left = packages.length - saved.length, one = packages.length === 1;
       say("Released " + name + (saved.length ? ". Saved " + saved.join(", ") + "." : ", not saved yet.") + (ok ? "" : " Some outputs failed (see Outputs).") +
-        (!left ? "" : saved.length ? " " + plural(left, "package") + " not saved yet." : one ? " Save the package below." : " Save the packages below."), !ok);
+        (!left ? "" : saved.length ? " " + plural(left, "package") + " not saved yet." : one ? " Save the package." : " Save the packages."), !ok);
     }
-    // Brings the release made into view, below the checks, and gives its first Save.
+    // Brings the release made into view, below the checks, and gives the button that saves it.
     function showResult() {
-      const box = d.querySelector(".rel-result");
-      box?.scrollIntoView({block: "nearest"});
-      return box?.querySelector("button");
+      d.querySelector(".rel-result")?.scrollIntoView({block: "nearest"});
+      return save.button;
     }
-    // The release made: one row per package with its Save, and its single files for upload forms.
+    const filesOf = pkg => released.files.filter(f => f.name === pkg.name + ".zip" || f.name.startsWith(pkg.name + "/"));
+    const packageFile = pkg => { const files = filesOf(pkg); return files.length === 1 ? files[0].name : pkg.name + ".zip"; };
+    const unsaved = () => released ? released.packages.filter(pkg => !released.saved.includes(packageFile(pkg))) : [];
+    // The release made: one row per package, which holds its single files. The footer saves what is not saved yet.
     function resultPanel() {
-      const list = K.list([], {label: "Released packages", role: "list"});
-      for (const pkg of released.packages) {
-        const files = released.files.filter(f => f.name === pkg.name + ".zip" || f.name.startsWith(pkg.name + "/"));
-        list.append(K.row({title: pkg.name, detail: plural(pkg.manifest.files.length + 1, "file") + (pkg.ok ? "" : " · some outputs failed"), role: "listitem", reveal: false,
-          actions: [button(files.length === 1 ? "Save " + files[0].name : "Save package (.zip)", () => saveFiles(files, pkg), null, null, {variant: "primary", size: "sm"})]}));
-        if (files.length > 1) {
-          const singles = K.list(files.map(f => K.row({title: f.name.slice(pkg.name.length + 1), role: "listitem",
-            actions: [button("Save", () => saveFiles([f]), null, "Save " + f.name, {size: "sm"})]})), {label: "Single files", role: "list"});
-          list.append(K.section("Save single files (for upload forms)", {collapsible: true, open: false, level: 4}, singles));
-        }
-      }
-      const box = K.section("Released: " + released.name, {}, list);
+      const singles = released.packages.some(pkg => filesOf(pkg).length > 1);
+      const list = foldList("Packages", released.packages.map(pkg => {
+        const files = filesOf(pkg), single = files.length === 1, id = "package:" + pkg.name;
+        return {id, row: K.row({depth: 0, expanded: single ? undefined : !!folded.get(id), title: pkg.name, reveal: false,
+          detail: plural(pkg.manifest.files.length + 1, "file") + (pkg.ok ? "" : " · some outputs failed"),
+          actions: [button("Save…", () => saveFiles(files, pkg), null, "Save " + packageFile(pkg), {size: "sm"})]}),
+        items: single ? [] : files.map(f => K.row({depth: 1, title: f.name.slice(pkg.name.length + 1),
+          actions: [button("Save…", () => saveFiles([f]), null, "Save " + f.name, {variant: "quiet", size: "sm"})]}))};
+      }));
+      const box = K.section("Released: " + released.name, {note: singles ? "Open a package to save single files, for upload forms." : undefined}, list);
       box.setAttribute("aria-label", "Released packages"); box.classList.add("rel-result");
       return box;
     }
+    // Resolves with true once the file is saved. A second press while it is being saved does nothing.
+    const saving = new Set();
     async function saveFiles(files, pkg) {
-      if (!active()) return;
-      const of = released;
+      const of = released, file = files.length === 1 ? files[0] : null, item = file || pkg;
+      if (!active() || saving.has(item)) return false;
+      saving.add(item);
       try {
-        const file = files.length === 1 ? files[0] : null;
         const name = file ? (pkg ? file.name : file.name.split("/").pop()) : pkg.name + ".zip";
         const data = file ? file.data : released.archives.find(a => a.name === pkg.name).data;
-        if (!await ctx.exportFile(name, data, {manufacturing:true}) || !active()) return;
+        if (!await ctx.exportFile(name, data, {manufacturing:true}) || !active()) return false;
         ctx.info?.("Saved " + name);
-        if (!pkg) return say("Saved " + name + ".");
+        if (!pkg) { say("Saved " + name + "."); return true; }
         if (!of.saved.includes(name)) of.saved.push(name);
-        if (of === released) tellReleased();
-      } catch (e) { say(e.message, true); }
+        if (of === released) {
+          // With nothing left to save its button goes, and the keyboard to Close: one more Enter must not release again.
+          const here = save.button === document.activeElement;
+          tellReleased(); paintActions();
+          if (here) (unsaved().length ? save : close).button.focus();
+        }
+        return true;
+      } catch (e) { say(e.message, true); return false; }
+      finally { saving.delete(item); }
+    }
+    async function savePackages() {
+      const of = released;
+      for (const pkg of unsaved()) if (of !== released || !await saveFiles(filesOf(pkg), pkg)) return;
     }
 
     // ------------------------------------------------------------ releases tab
@@ -872,8 +905,8 @@ globalThis.WaffleReleaseUI = (() => {
       const del = button("Remove record", async () => {
         const id = pickB || pickA, record = recs.find(r => r.id === id);
         if (!record) return;
-        if (!await removeAfterConfirmation("Remove this release from the history? Its files are not touched.",
-          "Remove release record", "Remove", () => R().remove(project, id), RELEASES)) return;
+        if (!await removeAfterConfirmation("Its files are not touched.",
+          "Remove this release from the history?", "Remove", () => R().remove(project, id), RELEASES)) return;
         memory.snapshots.delete(record);
         if (pickA === id) pickA = null; if (pickB === id) pickB = null; compareOut = null; paint();
       }, null, "Remove the B release (or A) from the history", {size: "sm"});
@@ -940,16 +973,19 @@ globalThis.WaffleReleaseUI = (() => {
 
     // ------------------------------------------------------------ paint
     // The footer: Refresh previews (and, while outputs are made, Cancel, which stops them) at the start; Run checks · Close ·
-    // Release at the end. Close is the dismiss in every view and cancels checks or a release that run. Releases has
+    // Release at the end. After a release, saving its packages is the main action until they are saved. Close is the dismiss in every view and cancels checks or a release that run. Releases has
     // only Close. The actions keep their objects, so an update keeps the buttons it keeps.
     const close = {label: "Close", role: "dismiss"};
     const again = {label: "Refresh previews", role: "utility", title: "Make every preview again", run: () => { refresh(); return false; }};
     const stop = {label: "Cancel", role: "utility", title: "Stop making outputs", run: () => { stopRun(); say("Cancelled."); paintActions(); return false; }};
     const checks = {label: "Run checks", run: () => { check(); return false; }};
     const release = {label: "Release", role: "primary", default: false, title: "Run pre-flight, then make the versioned release package", run: () => { doRelease(); return false; }};
+    const save = {label: "Save package…", role: "primary", default: false, run: () => { savePackages(); return false; }};
     function paintActions() {
       if (!d) return;
-      const list = tab === "releases" ? [close] : [again, ...(run ? [stop] : []), checks, close, release];
+      const left = busy ? 0 : unsaved().length;
+      release.role = left ? "alternative" : "primary"; save.label = left > 1 ? "Save packages…" : "Save package…";
+      const list = tab === "releases" ? [close] : [again, ...(run ? [stop] : []), checks, close, release, ...(left ? [save] : [])];
       d.update({actions: list});
       if (tab === "releases") return;
       let n = 1;

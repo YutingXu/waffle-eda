@@ -137,9 +137,9 @@ globalThis.WafflePartBody = (() => {
   // Whether nothing stands where a part is: it is left out of the bill of materials, or a net tie, and has no body, no model and
   // no height (a fiducial, a test point). shown: its bodySource.
   function isEmpty(part, shown) {
-    const def = shown.mDef, item = shown.item || part, kind = String(item.componentKind ?? def?.componentKind ?? "");
+    const def = shown.mDef, item = shown.item || part;
     if (!shown.fp || shown.records || shown.m3 || paramHeight(item, def)) return false;
-    return globalThis.Waffle.partParameters.notInBOM(item, def) || /^(3|net ?tie)$/i.test(kind) || globalThis.WaffleNetTies.isTieDef(def);
+    return globalThis.Waffle.partParameters.notInBOM(item, def) || globalThis.WaffleNetTies.isTieDef(def, item);
   }
 
   // ---------------------------------------------------------------- height
@@ -249,6 +249,10 @@ globalThis.WafflePartBody = (() => {
     return a;
   }
   const reverseLoop = loop => loop.slice().reverse().map(s => s.c ? ARC(s.c, s.r, s.b, s.a, !s.ccw) : L(s.b, s.a));
+  // A loop without area: a line, or arcs that go back on themselves.
+  const degenerateLoop = loop => Math.abs(loopArea(loop)) < 1e-10 && (loop.some(s => s.c) || (() => {
+    const a = loop[0].a, f = loop.reduce((b, s) => dist(a, s.a) > dist(a, b) ? s.a : b, a), span = dist(a, f);
+    return span < 1e-9 || loop.every(s => Math.abs((f[0] - a[0]) * (s.a[1] - a[1]) - (f[1] - a[1]) * (s.a[0] - a[0])) < Math.max(1e-7 * span, 2e-10)); })());
   const orient = (loop, ccw) => (loopArea(loop) > 0) === ccw ? loop : reverseLoop(loop);
   function polyLoop(points) {
     const p = points.filter((q, i, a) => dist(q, a[(i + a.length - 1) % a.length]) > 1e-7);
@@ -281,7 +285,7 @@ globalThis.WafflePartBody = (() => {
       const p = n.c ? n.a : s.b;
       s.b = p; n.a = p;
     }
-    return out.length >= 2 ? out : null;
+    return out.length > 2 || out.length === 2 && out.some(s => s.c) ? out : null;   // two lines enclose nothing
   }
   function shapeLoop(contour) {
     const S = globalThis.WaffleBoardShape, segs = [];
@@ -360,6 +364,139 @@ globalThis.WafflePartBody = (() => {
     return {loop: polyLoop([[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]), from: "pads"};
   }
 
+  // Bounding box + horizontal Y-strip edge buckets for O(1) expected point-in-polygon tests on large flat rings.
+  function ringTester(flat) {
+    const {inFlatRing, crosses} = globalThis.WaffleGeometry, n = flat.length >> 1;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < flat.length; i += 2) {
+      const x = flat[i], y = flat[i + 1];
+      if (x < x0) x0 = x; if (x > x1) x1 = x;
+      if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    const box = [x0, y0, x1, y1];
+    const numRows = Math.min(4096, Math.max(8, n >> 2)), invSpan = y1 > y0 ? (numRows - 1) / (y1 - y0) : Infinity;
+    if (n <= 32 || !(invSpan > 0 && Number.isFinite(invSpan))) return {box, flat, has: (x, y) => x >= x0 && x <= x1 && y >= y0 && y <= y1 && inFlatRing(x, y, flat)};
+    const rowOf = y => { const r = Math.floor((y - y0) * invSpan); return r > 0 ? (r < numRows ? r : numRows - 1) : 0; };
+    const rows = Array.from({length: numRows}, () => []);
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const ay = flat[2 * i + 1], by = flat[2 * j + 1];
+      if (ay === by) continue;
+      const r0 = rowOf(ay < by ? ay : by), r1 = rowOf(ay > by ? ay : by);
+      for (let r = r0; r <= r1; r++) rows[r].push(i);
+    }
+    return {
+      box, flat,
+      has(x, y) {
+        if (!(x >= x0 && x <= x1 && y >= y0 && y <= y1)) return false;
+        let inside = false;
+        const bucket = rows[rowOf(y)];
+        for (let k = 0; k < bucket.length; k++) {
+          const i = bucket[k], j = i ? i - 1 : n - 1;
+          if (crosses(x, y, flat[2 * i], flat[2 * i + 1], flat[2 * j], flat[2 * j + 1])) inside = !inside;
+        }
+        return inside;
+      }
+    };
+  }
+  // Spatial-indexed vertex-to-polygon-boundary proximity check for O(|pts| + |poly|) expected matching.
+  function polyWithin(pts, poly, tol, nearSeg, spatial) {
+    if (!(tol >= 0)) return !pts.length;
+    const n = poly.length, segs = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const u = poly[i], v = poly[i + 1 < n ? i + 1 : 0];
+      segs[i] = {a: u, b: v, box: [u[0] < v[0] ? u[0] : v[0], u[1] < v[1] ? u[1] : v[1], u[0] > v[0] ? u[0] : v[0], u[1] > v[1] ? u[1] : v[1]]};
+    }
+    const grid = spatial.create(segs, s => s.box, Number.isFinite(tol) ? Math.max(tol * 4, 0.5) : 4);
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i], pad = tol + 4 * Number.EPSILON * (Math.abs(p[0]) + Math.abs(p[1]) + tol) + 1e-12;
+      const hits = grid.query([p[0] - pad, p[1] - pad, p[0] + pad, p[1] + pad]);
+      let ok = false;
+      for (let j = 0; j < hits.length; j++) if (nearSeg(p, hits[j].a, hits[j].b) <= tol) { ok = true; break; }
+      if (!ok) return false;
+    }
+    return true;
+  }
+  // Spatial-indexed polygon-set lookup for O(1) expected matching/membership on large polygon sets.
+  function polySetIndex(polys, tol, bounds, same, spatial) {
+    const entries = [], empty = [];
+    for (let k = 0; k < polys.length; k++) {
+      const box = polys[k]?.length ? bounds(polys[k]) : null;
+      if (box) entries.push({k, q: polys[k], box}); else empty.push(k);
+    }
+    const grid = entries.length > 8 ? spatial.create(entries, e => e.box) : null;
+    const pad = tol >= 0 ? tol + 1e-9 : 0;
+    return {
+      find(p, used = null) {
+        if (!p?.length) { const k = empty.find(i => !used?.has(i)); return k ?? -1; }
+        if (!(tol >= 0)) return -1;
+        const pb = bounds(p);
+        if (!pb) return -1;
+        const list = grid ? grid.query([pb[0] - pad, pb[1] - pad, pb[2] + pad, pb[3] + pad]) : entries;
+        const hit = list.find(e => !used?.has(e.k) && same(p, e.q, tol));
+        return hit ? hit.k : -1;
+      },
+      query(box) { return grid ? grid.query(box) : entries; }
+    };
+  }
+  // Spatial-indexed unordered polygon-set equality for O(M) expected matching on large sets.
+  function matchPolySet(a, b, tol, bounds, same, spatial) {
+    const used = new Set(), index = polySetIndex(b, tol, bounds, same, spatial);
+    return a.every(p => { const k = index.find(p, used); if (k < 0) return false; used.add(k); return true; });
+  }
+
+  // Spatial-indexed board/cutout ring containment for O(1) expected hole-to-body lookup.
+  function bodyRingIndex(shapes, tol, spatial) {
+    const rings = shapes.map(({outer, cutouts}, body) => {
+      const outline = ringTester(flattenLoop(outer, tol)), cuts = cutouts.map(c => ringTester(flattenLoop(c, tol)));
+      return {body, outline, cuts, cutIndex: cuts.length > 4 ? spatial.create(cuts, c => c.box) : null};
+    });
+    const bodyIndex = rings.length > 4 ? spatial.create(rings, r => r.outline.box) : null;
+    return {
+      rings,
+      bodyAt(x, y) {
+        const pt = [x, y, x, y];
+        for (const e of bodyIndex ? bodyIndex.query(pt) : rings)
+          if (e.outline.has(x, y) && !(e.cutIndex ? e.cutIndex.query(pt) : e.cuts).some(c => c.has(x, y))) return e.body;
+        return -1;
+      }
+    };
+  }
+  // Batch item/area lookup context for O(P + N) multi-proposal application on a board document.
+  function itemBatch(doc, idsOf, identKey) {
+    const items = new Map((doc.items || []).map(i => [i.id, i])), removed = new Set();
+    let areas = null;
+    const areaItems = key => {
+      const ids = idsOf(doc) || {}, v = ids[key];
+      if (v?.i == null) return [key];
+      if (!areas) {
+        areas = new Map();
+        for (const [k, row] of Object.entries(ids)) if (row?.i != null) { const ik = identKey(row.s, row.n); (areas.get(ik) || areas.set(ik, []).get(ik)).push(k); }
+        for (const list of areas.values()) list.sort((a, b) => ids[a].i - ids[b].i);
+      }
+      return areas.get(identKey(v.s, v.n)) || [key];
+    };
+    return {
+      items, areaItems,
+      setAreaIds(s, n, keys) {
+        if (!areas) return;
+        const ids = idsOf(doc) || {}, ik = identKey(s, n), list = (areas.get(ik) || []).filter(k => ids[k]?.i != null);
+        for (const k of keys) if (ids[k]?.i != null && !list.includes(k)) list.push(k);
+        list.sort((a, b) => ids[a].i - ids[b].i);
+        if (list.length) areas.set(ik, list); else areas.delete(ik);
+      },
+      delAreaIds(s, n) {
+        if (!areas) return;
+        const ids = idsOf(doc) || {}, ik = identKey(s, n), list = areas.get(ik);
+        if (!list) return;
+        const next = list.filter(k => ids[k]?.i != null);
+        if (next.length) areas.set(ik, next); else areas.delete(ik);
+      },
+      add(list) { for (const it of list) { items.set(it.id, it); removed.delete(it.id); } },
+      drop(ids) { let n = 0; for (const id of ids) if (items.delete(id)) { removed.add(id); n++; } return n; },
+      flush() { if (removed.size) { doc.items = doc.items.filter(i => !removed.has(i.id)); removed.clear(); } }
+    };
+  }
+
   return Object.freeze({parseLength, paramHeight, bodySource, bodyAsset, catalogues, linkOf, isProjectLink, cloneModels, modelsOf, altiumModels, lacking, omitted, modelText, fileHolder, isEmpty, extent, heights, drc, partlyRead, UNREAD, PARTLY, LATER, UNDRAWN, NO_BODY,
-    L, ARC, dist, up, sweep, circleLoop, loopArea, reverseLoop, orient, polyLoop, flattenLoop, loopBounds, weld, shapeLoop, bodyLoop});
+    L, ARC, dist, up, sweep, circleLoop, loopArea, degenerateLoop, reverseLoop, orient, polyLoop, flattenLoop, loopBounds, weld, shapeLoop, bodyLoop, ringTester, bodyRingIndex, polyWithin, polySetIndex, matchPolySet, itemBatch});
 })();

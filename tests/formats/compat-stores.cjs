@@ -38,6 +38,9 @@ const fix = n => readFixture("compat/stores", n), same = (a, b, m) => deq(clone(
   const v1 = D.normalize(JSON.parse(fix("layout-v1.json"))), old = D.normalize(JSON.parse(fix("layout-unversioned.json")));
   deq([T.validate(JSON.parse(fix("theme-v1.atrium-theme.json"))).ok, T.validate(JSON.parse(fix("theme-unversioned.json"))).ok, newer.ok, v1.v, v1.name, old.v, old.name],
     [true, true, false, 1, "Mine", 1, "Old"]); match(newer.errors.join(" "), /Unsupported theme format 2/);
+  // A theme of 0.8.9 may colour tokens that are gone; the rest of it is read.
+  const older = T.validate({preset: "dark", fontSize: 13, tokens: {"msg-fatal": "#ff0000", "--msg-error": "#ff0000", accent: "#00ff00"}});
+  deq([older.ok, older.value.fontSize, {...older.value.tokens}], [true, 13, {accent: "#00ff00"}], older.errors.join(" "));
   const local = makeStorage({"atrium.clipboard.v1": fix("clip-history-v1.json"), "atrium.clipboard.v2": '{"from":"a newer Waffle"}'});
   const {WaffleClipHistory: H} = loadInContext(["theme.js", "geometry.js", "uuid-v7.js", "sch-semantics.js", "model.js", "parts.js",
     "edit-selection.js", "selection-clipboard.js", "clip-history.js"], {localStorage: local, document: {querySelector: () => null, addEventListener: () => {}},

@@ -116,6 +116,19 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual([said(), batch(), fab(), V.status()], [[], false, 0, null]);
   }
   console.log("ok - Check Design has every part, and another project ends them all");
+  // A board just opened, whose undo journal (WaffleJournal) is still loading: what comes meanwhile finds the check waiting.
+  for (const [what, act, left] of [["a tab change", () => emit("document"), 1], ["an edit", () => { board.items.push({id: "late", kind: "track", layer: "Top", width: .02, net: "E", points: [[5, 25], [15, 25]]}); emit("change", {}); }, 1],
+    ["its Cancel, then a DRC", () => { jobs[0].cancel(); return DRC(); }, 0]]) {
+    await afresh();
+    let arrive; const lazy = WaffleLazy, came = new Promise(done => { arrive = done; }).then(() => { globalThis.WaffleJournal = J; globalThis.WaffleUndoStore = U; U.reset(); });
+    globalThis.WaffleLazy = {...lazy, modules: () => ["WaffleUndoStore"], need: async names => { if (/Journal|UndoStore/.test(names)) await came; return lazy.need(names); }};
+    delete globalThis.WaffleJournal; delete globalThis.WaffleUndoStore;
+    const d = DFM(); await soon(3); assert.deepEqual(asked, [], "control: it waits"); V.status(); const other = act(); V.status(); await soon(3); arrive();
+    await Promise.all([d, other]); await quiet(); globalThis.WaffleLazy = lazy;
+    assert.deepEqual([fab() > 0, batch(), V.status()], [!!left, !left, null], what);
+    if (what === "an edit") assert.ok(K.violations({doc: board.id, source: "dfm"}).some(v => v.objects.some(o => o.id === "late")), "with the edit");
+  }
+  console.log("ok - a check that waits for the undo journal takes an edit, a tab change and its Cancel");
   {
     // Clear DRC markers during a Manual DRC does not leave "Checking…" stuck, and an edit resumes online checks.
     await afresh();

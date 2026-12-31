@@ -930,7 +930,9 @@ globalThis.WaffleAltiumRecords = (() => {
   const PAD_SHAPE_TO_BYTE = dict({round: 1, circle: 1, oval: 1, ellipse: 1, rect: 2, rectangle: 2, octagon: 3, octagonal: 3, rounded: 9, roundrect: 9, roundedrect: 9, roundedrectangle: 9});
   function padShapeFromAltium(value) {
     const s = String(value || "").toUpperCase();
-    return /^(1|ROUND|CIRCULAR|CIRCLE|OVAL)$/.test(s) ? "round" : /^(9|ROUNDEDRECTANGLE|ROUNDRECT)$/.test(s) ? "roundrect" : "rect";
+    return /^(1|ROUND|CIRCULAR|CIRCLE|OVAL)$/.test(s) ? "round"
+      : /^(3|OCTAGON|OCTAGONAL)$/.test(s) ? "octagon"
+      : /^(9|ROUNDEDRECTANGLE|ROUNDRECT)$/.test(s) ? "roundrect" : "rect";
   }
 
   // Altium pin electrical types: 0 Input, 1 I/O, 2 Output, 3 Open Collector, 4 Passive, 5 HiZ, 6 Open Emitter, 7 Power.
@@ -957,11 +959,14 @@ globalThis.WaffleAltiumRecords = (() => {
 
   const COMPONENT_KIND_TO_CODE = dict({mechanical: 1, graphical: 2, netTie: 3, netTieNoBom: 4, standardNoBom: 5, jumper: 6});
   const COMPONENT_KIND_FROM_CODE = Object.freeze([null, "mechanical", "graphical", "netTie", "netTieNoBom", "standardNoBom", "jumper"]);
-  // The kind of a component of a board, null for a standard one. Kinds from Standard (No BOM) on have a field of their own,
-  // for programs that do not know them.
+  // The part of a library that a placed component names as its source, as one key; null when it names none.
+  const libraryPart = (library, part) => library && part ? (String(library).split(/[\\/]/).pop() + "\n" + part).toLowerCase() : null;
+  // The kind of a component of a board, sheet or library, null for a standard one. Kinds from Standard (No BOM) on have a
+  // field of their own, for programs that do not know them.
   const componentKind = r => COMPONENT_KIND_FROM_CODE[Number(r.COMPONENTKINDVERSION3 ?? r.COMPONENTKINDVERSION2 ?? r.COMPONENTKIND)] || null;
-  function componentKindFields(kind) {
-    const code = COMPONENT_KIND_TO_CODE[kind] || 0;
+  // tie: a net tie by its symbol or footprint, also where no kind says so.
+  function componentKindFields(kind, tie = false) {
+    const code = COMPONENT_KIND_TO_CODE[kind] || (tie ? COMPONENT_KIND_TO_CODE.netTie : 0);
     return !code ? [] : code < 5 ? [["COMPONENTKIND", code]] : [["COMPONENTKIND", 0], [code === 5 ? "COMPONENTKINDVERSION2" : "COMPONENTKINDVERSION3", code]];
   }
   const DIM_UNIT_TO_ALTIUM = dict({mm: "Millimeters", mil: "Mils", in: "Inches", auto: "Automatic"});
@@ -1061,7 +1066,7 @@ globalThis.WaffleAltiumRecords = (() => {
     pcbLayerFromAltium, highMechanical, pcbLayerToName, pcbLayerToByte, pcbCopperCode, pcbCopperStackIndex,
     V7_LAYER_BY_BYTE, v7LayerId,
     PAD_SHAPE_TO_NAME, PAD_SHAPE_TO_BYTE, padShapeFromAltium,
-    pinElectricalCode, COMPONENT_KIND_TO_CODE, COMPONENT_KIND_FROM_CODE, componentKind, componentKindFields,
+    pinElectricalCode, componentKind, libraryPart, componentKindFields,
     DIM_UNIT_TO_ALTIUM, DIM_UNIT_FROM_ALTIUM,
     inscribedPadSize, resolveStepModel, expansionFields, edgeStrokes, bodyRotZ,
     typedRecord, trackRecord, arcRecord, fillRecord, viaRecord, padRecord, cornerPercent, padCornerPercent, wholeCornerPercent, CORNER_NOTE, legacyPadShape, isRoundRectShape, textPlacement, textRecord, contourRecord

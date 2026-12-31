@@ -31,8 +31,8 @@ signals and tags, and the Altium keywords keep working.
 - **Window › Panels › Signals** lists signals with their legs, nets and the series parts each one
   crosses, tags, suggestions and issues (span conflicts, a stage that does not pair, an assumed
   polarity). New, Make differential, Flip, Tag, Rename, Split at a part, Merge, Remove; each is
-  one undo step. On the board, right-click a net: **Show signal …** opens the panel on its signal,
-  **Declare Signal from …** declares one.
+  one undo step. On the board, right-click a net: **Net › Show signal …** opens the panel on its signal,
+  **Net › Declare signal from …** declares one.
 - **Design › Constraint manager** has **Signals** and **Tags** sheets: each row's nets, failing nets
   and length spread, and width, length, match tolerance, clearance and impedance profile constraints
   that edit rules scoped `InSignal('…')` / `HasTag('…')`.
@@ -83,7 +83,7 @@ Matched Delays and Propagation Delay rules work in picoseconds. The delay of eac
 from the stack-up: the effective permittivity of microstrip or stripline, from the impedance
 models (including frequency-dependent Dk/Df, glass weave resin content, copper foil roughness and
 surface finish loss). Each via adds its per-via-type delay (microvia, blind, buried or through,
-accounting for exact transition Z-span and un-backdrilled vs backdrilled stub capacitance, with
+accounting for exact transition Z-span and un-back-drilled vs back-drilled stub capacitance, with
 optional per-type, layer-pair or via-template delay overrides in `timing.viaDelays`). Imported
 package pin delays are added too.
 
@@ -110,7 +110,7 @@ commit:
   the straight track that is left. If the edit redraws the meander's own copper, it is no longer a tuning object,
   and the status line says so.
 
-## Stackup material library and dual-side backdrilling
+## Stackup material library and dual-side back-drilling
 
 - **Material library (`WaffleStackupMaterials`).** Pick laminates (FR-4, IS410, FR408HR, Megtron 6/7,
   RO4350B, RO4003C, Polyimide, etc.), glass styles (106–7628 with resin-content Dk/Df adjustment),
@@ -118,8 +118,8 @@ commit:
   Df) and surface finishes (ENIG, HASL, Immersion Silver/Tin, OSP) in the Layer Stack Manager. Both
   closed-form and 2D field solvers evaluate Djordjevic-Sarkar or tabular Dk(f)/Df(f) dispersion and
   per-layer roughness.
-- **Dual-side backdrilling.** Vias and via templates support independent top and bottom backdrills
-  with a board-level **Backdrill Pairs** table in the Layer Stack Manager's Via Types tab, feeding
+- **Dual-side back-drilling.** Vias and via templates support independent top and bottom back-drills
+  with a board-level **Back-drill pairs** table in the Layer stack manager's Via types tab, feeding
   through to DRC, Via Stubs, Gerber/Excellon, IPC-2581, ODB++, IPC-356, Altium export and 3D view.
 
 ### Neck-down and auto-shrink
@@ -155,7 +155,7 @@ The Return Path rule checks the reference plane under every track in its scope. 
   stitching via must lie within the distance. When it changes net, a stitching capacitor must
   lie within the capacitor distance.
 
-**Live return-path feedback while routing.** Toggle **View › Return path while routing** (or
+**Live return-path feedback while routing.** Toggle **View › Overlays › Return path while routing** (or
 **Preferences › Routing › Live return-path feedback**) to highlight reference voids (with live Z0
 discontinuity estimates), plane-split crossings and missing layer-change return vias directly on
 the in-progress route preview, with a one-click status-bar action to place a suggested companion
@@ -175,9 +175,9 @@ sums the runs per net pair. Tools › Signal integrity estimates the coupled noi
 
 ## Field solver
 
-The Layer Stack Manager's Impedance tab has a **Field solver** button. It solves each layer of
-the selected profile with the 2D quasi-static solver and compares the result with the
-closed-form model.
+Each profile on the Layer stack manager's Impedance tab has a **Solver**. **2D field solver** finds
+the widths of its layers with the 2D quasi-static solver. With **Closed-form**, **Compare 2D** solves
+each layer both ways and shows the difference.
 
 - **Solver.** It is a finite-volume solver: a graded mesh, the exact trapezoid for the etch
   factor, and solder mask as a conformal coat. It runs in a worker.

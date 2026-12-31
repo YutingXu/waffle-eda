@@ -5,7 +5,7 @@ if (!globalThis.WaffleKernelHost && typeof require === "function") require("../.
 globalThis.WafflePartChoices = (() => {
   const MAX = 50;
   const STATUSES = Object.freeze(["preferred", "approved", "alternate", "backup", "do-not-use"]);
-  const STATUS_LABELS = Object.freeze({preferred: "Preferred", approved: "Approved", alternate: "Alternate", backup: "Backup", "do-not-use": "Do Not Use"});
+  const STATUS_LABELS = Object.freeze({preferred: "Preferred", approved: "Approved", alternate: "Alternate", backup: "Backup", "do-not-use": "Do not use"});
   const STATUS_TONES = Object.freeze({preferred: "success", approved: "info", alternate: "", backup: "warning", "do-not-use": "danger"});
   const ALLOWED = new Set(["id", "mpn", "manufacturer", "supplier", "supplierPn", "rank", "status", "note"]);
   const OPT_FIELDS = [["manufacturer", 120, "manufacturer name"], ["supplier", 80, "supplier name"], ["supplierPn", 120, "supplier part number"], ["note", 500, "note"]];
@@ -87,8 +87,7 @@ globalThis.WafflePartChoices = (() => {
 
   function syncPrimaryParams(target, choices, options = {}) {
     const top = primary(choices);
-    if (!top || !target || (options.existingOnly && (!target.parameters || typeof target.parameters !== "object"))) return false;
-    if (!target.parameters || typeof target.parameters !== "object") target.parameters = {};
+    if (!target || (options.existingOnly && (!target.parameters || typeof target.parameters !== "object"))) return false;
     const {FIELD_KEYS: fk, paramKey} = globalThis.Waffle?.partParameters || {};
     const normKey = paramKey || (k => k.toUpperCase().replace(/[_\s]+/g, " "));
     const FIELDS = [
@@ -97,6 +96,15 @@ globalThis.WafflePartChoices = (() => {
       ["supplier", fk?.supplier || /^SUPPLIER$/, "Supplier"],
       ["supplierPn", fk?.supplierPn || /^SUPPLIER PART NUMBER$/, "Supplier Part Number"]
     ];
+    if (!top) {
+      if (!Array.isArray(choices) || !choices.length || !target.parameters || typeof target.parameters !== "object") return false;
+      let cleared = false;
+      for (const k of Object.keys(target.parameters)) {
+        if (FIELDS.some(([, re]) => re.test(normKey(k)))) { delete target.parameters[k]; cleared = true; }
+      }
+      return cleared;
+    }
+    if (!target.parameters || typeof target.parameters !== "object") target.parameters = {};
     let synced = false;
     const keys = Object.keys(target.parameters);
     for (const [f, re, fallback] of FIELDS) {
@@ -114,6 +122,7 @@ globalThis.WafflePartChoices = (() => {
     const next = validate(stripDerived(list));
     if (next.length) target.partChoices = next; else delete target.partChoices;
     if (options.syncPrimary !== false && next.length) syncPrimaryParams(target, next);
+    globalThis.WaffleLibraryStore?.invalidate?.(target);
     return next;
   }
   const curList = target => Array.isArray(target?.partChoices) ? normalise(target.partChoices) : [];

@@ -131,7 +131,15 @@ globalThis.WaffleStress = (() => {
     const variant = (() => { try { return globalThis.WaffleVariants?.current?.(project, options.variant) || null; } catch { return null; } })();
     const sheets = (project.documents || []).filter(d => d.kind === "schematic" && d.items.some(i => i.kind === "part"));
     const parts = new Map(), nets = new Map(), ports = new Set();
-    const addPin = (net, part, number, name) => { if (!net) return; if (!nets.has(net)) nets.set(net, []); nets.get(net).push({part, number: String(number), name: clean(name)}); };
+    const addPin = (net, part, number, name) => {
+      if (!net) return;
+      const num = String(number), rec = {part, number: num, net, name: clean(name)};
+      if (!nets.has(net)) nets.set(net, []);
+      nets.get(net).push(rec);
+      let list = part.pinEntries.get(num);
+      if (!list) part.pinEntries.set(num, list = []);
+      list.push(rec);
+    };
     const entryOf = (item, doc) => {
       const k = item.link || item.id;
       if (!parts.has(k)) {
@@ -139,13 +147,12 @@ globalThis.WaffleStress = (() => {
         const params = {};
         for (const src of [def?.parameters, item.parameters, r?.params]) if (src && typeof src === "object") for (const [pk, pv] of Object.entries(src)) if (pv != null && typeof pv !== "object") params[key(pk)] = clean(pv);
         parts.set(k, {key: k, id: item.id, docId: doc.id, ref: String(r?.ref || item.ref || ""), value: String(r?.value ?? item.value ?? ""), def, params, fitted: r ? r.fitted : !item.dnp,
-          at: [item.x, item.y], footprint: clean(def?.footprint?.name || def?.footprintName || params.FOOTPRINT || ""), pins: new Map(), description: clean(def?.description || params.DESCRIPTION || "")});
+          at: [item.x, item.y], footprint: clean(def?.footprint?.name || def?.footprintName || params.FOOTPRINT || ""), pins: new Map(), pinEntries: new Map(), description: clean(def?.description || params.DESCRIPTION || "")});
       }
       return parts.get(k);
     };
     if (sheets.length) {
-      let compiled = null;
-      try { compiled = globalThis.WaffleHierarchy?.compile?.(project, {defs}) || null; } catch { compiled = null; }
+      const compiled = globalThis.WaffleHierarchy?.compile?.(project, {defs}) || null;
       if (compiled) {
         for (const n of compiled.nets) for (const p of n.pins) { const e = entryOf(p.part, p.doc); e.pins.set(String(p.pin.number), n.name); addPin(n.name, e, p.pin.number, p.pin.name); }
       } else for (const doc of sheets) {
@@ -160,9 +167,12 @@ globalThis.WaffleStress = (() => {
         else if (i.kind === "power" && i.text) ports.add(i.text);
         else if (i.kind === "netlabel" && i.schPaint?.type === "power") ports.add(i.text);
       }
-      // Pin names from the symbols.
-      for (const e of parts.values()) for (const pin of e.def?.symbol?.pins || []) if (pin.name && e.pins.has(String(pin.number))) {
-        for (const p of nets.get(e.pins.get(String(pin.number))) || []) if (p.part === e && p.number === String(pin.number)) p.name = pin.name;
+      // Pin names from the symbols (O(1) via per-part pinEntries index).
+      for (const e of parts.values()) for (const pin of e.def?.symbol?.pins || []) {
+        const num = String(pin.number);
+        if (!pin.name || !e.pins.has(num)) continue;
+        const targetNet = e.pins.get(num);
+        for (const p of e.pinEntries.get(num) || []) if (p.net === targetNet) p.name = pin.name;
       }
     } else {
       const board = A.boardSelection(project, {}).board;
@@ -183,14 +193,23 @@ globalThis.WaffleStress = (() => {
     const D = design(project, o), notes = [...D.notes], rows = [];
     // Net voltages.
     const volts = new Map(), spiceNodes = o.spice?.nodes || null;
+    let spiceByLower = null;
+    if (spiceNodes) {
+      spiceByLower = new Map();
+      for (const k of Object.keys(spiceNodes)) {
+        const lk = k.toLowerCase();
+        if (!spiceByLower.has(lk)) spiceByLower.set(lk, spiceNodes[k]);
+      }
+    }
     for (const net of D.nets.keys()) {
       if (o.voltages && own(o.voltages, net) && Number.isFinite(+o.voltages[net])) { volts.set(net, {v: +o.voltages[net], source: "override"}); continue; }
-      if (spiceNodes) { const k = Object.keys(spiceNodes).find(x => x.toLowerCase() === net.toLowerCase()); if (k != null && Number.isFinite(spiceNodes[k])) { volts.set(net, {v: spiceNodes[k], source: "SPICE .op"}); continue; } }
+      if (spiceByLower) { const v = spiceByLower.get(net.toLowerCase()); if (v !== undefined && Number.isFinite(v)) { volts.set(net, {v, source: "SPICE .op"}); continue; } }
       const g = netVoltage(net);
       if (g) volts.set(net, {v: g.v === 0 ? 0 : g.v * (1 + o.supplyMargin / 100), source: g.how === "name" ? "net name" + (D.ports.has(net) ? " (power port)" : "") : g.how, nominal: g.v});
     }
-    const known = [...volts.values()].map(x => x.v), lo = Math.min(0, ...known), hi = Math.max(0, ...known);
-    const range = net => { const k = volts.get(net); return k ? {lo: k.v, hi: k.v, source: k.source, exact: true} : o.worstCase && known.length ? {lo, hi, source: "worst case", exact: false} : null; };
+    let lo = 0, hi = 0;
+    for (const x of volts.values()) { if (x.v < lo) lo = x.v; if (x.v > hi) hi = x.v; }
+    const range = net => { const k = volts.get(net); return k ? {lo: k.v, hi: k.v, source: k.source, exact: true} : o.worstCase && volts.size ? {lo, hi, source: "worst case", exact: false} : null; };
     // Largest |V(a) − V(b)| over the ranges.
     const across = (a, b) => { const A = range(a), B = range(b); if (!A || !B) return null; return {v: Math.max(Math.abs(A.hi - B.lo), Math.abs(A.lo - B.hi)), exact: A.exact && B.exact, source: A.exact && B.exact ? (A.source === B.source ? A.source : A.source + " / " + B.source) : "worst case", signed: A.exact && B.exact ? A.hi - B.hi : null}; };
     const row = (e, kind, check, extra) => {
@@ -235,14 +254,17 @@ globalThis.WaffleStress = (() => {
           basis: V ? V.source : "no net voltage", resistance: R, tolerance: tol, ratedPower: rated, ratingBasis: basis});
         if (!(R > 0)) r.detail = "Resistance not readable from the value “" + e.value + "”.";
         else if (!V) r.detail = "Voltage across it unknown.";
-        else r.detail = "V = " + r4(V.v) + " V across " + nets.join(" – ") + ", R min " + r4(Rmin) + " Ω (" + r4(tol * 100) + " %), rating " + (rated ?? "—") + " W " + basis + (o.ambient > o.knee ? ", derated at " + o.ambient + " °C" : "");
+        else r.detail = "V = " + r4(V.v) + " V across " + nets.join(" – ") + ", R min " + r4(Rmin) + " Ω (" + r4(tol * 100) + " %), rating " + (rated ?? "—") + " W" + (basis === "rating" ? "" : " " + basis) + (o.ambient > o.knee ? ", derated at " + o.ambient + " °C" : "");
         grade(r, V && !V.exact);
         const vText = param(e.params, "voltage");
         if (vText != null && V) { const vr = parseValue(vText, "V") ?? findUnit(vText, "V"); grade(row(e, kind, "voltage", {unit: "V", applied: r4(V.v), rating: vr, limit: vr, basis: V.source, detail: "Working voltage"}), !V.exact); }
       } else {
         // Diode / LED: anode and cathode by pin name, else pin 1 = K, pin 2 = A.
         const pins = [...e.pins.entries()];
-        const nameOf = num => (D.nets.get(e.pins.get(num)) || []).find(p => p.part === e && p.number === num)?.name || "";
+        const nameOf = num => {
+          const targetNet = e.pins.get(num);
+          return (e.pinEntries.get(num) || []).find(p => p.net === targetNet)?.name || "";
+        };
         let A = pins.find(([n]) => /^(A|AN|ANODE|\+|A1)$/i.test(nameOf(n))), K = pins.find(([n]) => /^(K|C|CA|CATHODE|-|−|K1)$/i.test(nameOf(n)));
         let assumed = false;
         if (!A || !K) { A = pins.find(([n]) => n === "2"); K = pins.find(([n]) => n === "1"); assumed = true; }
@@ -253,12 +275,17 @@ globalThis.WaffleStress = (() => {
         let I = null, basis = "", detail = "";
         if (spiceDev && Number.isFinite(spiceDev.id)) { I = Math.abs(spiceDev.id); basis = "SPICE .op"; detail = "Device current from the operating point"; }
         else {
-          // One series resistor from the unknown side to a known rail.
+          // One series resistor from the unknown side to a known rail (O(1) early-exit scan).
           const series = (net, other) => {
             if (volts.has(net)) return null;
-            const list = (D.nets.get(net) || []).filter(p => p.part !== e && p.part.fitted !== false);
-            if (list.length !== 1 || kindOf(list[0].part.ref, list[0].part.value) !== "resistor") return null;
-            const rp = list[0].part, far = [...rp.pins.values()].find(n => n !== net);
+            let sole = null;
+            for (const p of D.nets.get(net) || []) {
+              if (p.part === e || p.part.fitted === false) continue;
+              if (sole) return null;
+              sole = p;
+            }
+            if (!sole || kindOf(sole.part.ref, sole.part.value) !== "resistor") return null;
+            const rp = sole.part, far = [...rp.pins.values()].find(n => n !== net);
             return far && volts.has(far) && volts.has(other) ? {r: rp, R: parseValue(rp.value, "R"), v: volts.get(far).v} : null;
           };
           const sa = series(na, nk), sk = series(nk, na);
@@ -299,21 +326,29 @@ globalThis.WaffleStress = (() => {
     const rep = check(p, {variant: a.variant, ambient: a.ambient, voltages: a.voltages, derating, resistorMargin: a.resistor_margin, supplyMargin: a.supply_margin, worstCase: a.worst_case,
       spice: a.node_voltages ? {nodes: a.node_voltages} : undefined});
     let rows = rep.rows;
-    if (a.failing_only) rows = rows.filter(r => r.status === "fail" || r.status === "warn" || r.status === "missing");
     if (a.refs?.length) {
       // A ref that names no part is refused: a filter that matches nothing would read as a pass.
-      const up = x => String(x ?? "").trim().toUpperCase(), parts = (p.documents || []).flatMap(d => (d.items || []).filter(i => i.kind === "part"));
-      const hit = x => parts.find(i => i.id === x) || parts.find(i => up(i.ref) === up(x)), bad = a.refs.filter(x => !hit(x));
+      const up = x => String(x ?? "").trim().toUpperCase();
+      const byId = new Map(), byRef = new Map();
+      for (const d of p.documents || []) for (const i of d.items || []) {
+        if (i.kind !== "part") continue;
+        if (!byId.has(i.id)) byId.set(i.id, i);
+        const ur = up(i.ref);
+        if (!byRef.has(ur)) byRef.set(ur, i);
+      }
+      const hit = x => byId.get(x) || byRef.get(up(x)), bad = a.refs.filter(x => !hit(x));
       if (bad.length) throw Error("refs has no part " + bad.join(", ") + " in the project (by designator or ID). list_components lists the components with their designators.");
       const s = new Set(a.refs.map(x => up(hit(x).ref)));
       rows = rows.filter(r => s.has(up(r.ref)));
     }
+    const counts = Object.fromEntries(Object.keys(rep.counts).map(k => [k, rows.filter(r => r.status === k).length]));
+    if (a.failing_only) rows = rows.filter(r => r.status === "fail" || r.status === "warn" || r.status === "missing");
     const items = rows.map(r => ({ref: r.ref, id: r.id, document_id: r.docId, kind: r.kind, value: r.value, check: r.check, applied: r.applied, rating: r.rating, limit: r.limit,
       usage_pct: Number.isFinite(r.usage) ? r.usage : r.usage == null ? null : "inf", unit: r.unit, status: r.status, basis: r.basis, nets: r.nets, detail: r.detail}));
     const page = host.page || (x => ({items: x}));
     // The schematic sheets with parts (stress.js design), the stress checks that applied and the parts they read.
     const sheets = (p.documents || []).filter(d => d.kind === "schematic" && d.items.some(i => i.kind === "part"));
-    return {variant: rep.variant, counts: rep.counts, examined: globalThis.Waffle.examined(sheets, rep.rows.map(r => r.check), rep.stats.parts), net_voltages: rep.nets, unknown_nets: rep.unknownNets.slice(0, 200), options: rep.options, notes: rep.notes,
+    return {variant: rep.variant, counts, examined: globalThis.Waffle.examined(sheets, rep.rows.map(r => r.check), rep.stats.parts), net_voltages: rep.nets, unknown_nets: rep.unknownNets.slice(0, 200), options: rep.options, notes: rep.notes,
       spice: "SPICE operating points come from the SPICE extension in the editor; pass node_voltages to use one here.", ...page(items, a)};
   }
 
@@ -375,7 +410,7 @@ globalThis.WaffleStress = (() => {
     const d = globalThis.WaffleShell.dialog({title: "Component stress", size: "large", labelWidth: 120,
       toolbar: [K.toolbarField("Variant", varSel), wc, fl, "->", spiceBtn],
       body: [params, K.section("Results", {}, wrap), K.section("Net voltages", {collapsible: true, open: false}, netsBody)], status: " ",
-      actions: [{label: "Export CSV", role: "utility", run: async () => {
+      actions: [{label: "Export CSV…", role: "utility", run: async () => {
         if (!rep) return false;
         // Same rule as WaffleBOM.csvCell: text a spreadsheet would evaluate as a formula gets a leading ' (numbers pass).
         const q = v => { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s) && !/^[-+]?\d+(\.\d+)?(e[-+]?\d+)?$/i.test(s)) s = "'" + s; return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };

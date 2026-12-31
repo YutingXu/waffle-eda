@@ -9,7 +9,7 @@
 //      - Clicks a stale assembly waiver row (objects: [], point: null) -> clickable/locatable without TypeError,
 //        and reports "This board is no longer in the product." when the board is gone.
 //      - Opens Waive… dialog -> placeholder "Required", refuses empty note, accepts non-empty note -> waives in 1 undo step.
-//      - Inspects waived assembly finding -> shows "Waived" badge + "Remove Waiver" button -> removes waiver -> Undo restores.
+//      - Inspects waived assembly finding -> shows "Waived" badge + "Remove waiver" button -> removes waiver -> Undo restores.
 //      - Diagnostic banner (.ui-notice) shows for unassessed and worker-lost (never green "0 problems").
 //      - Healthy product with only assembly hints shows green "0 problems" in status bar while Problems lists hints.
 //      - Rules action on boardless product opens 2-field "Clearance between boards" dialog and writes 1-line clearance row.
@@ -186,7 +186,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(afterWaive.places.length, 2, "assembly waiver stores places");
     console.log("PASS 5. Waive dialog enforces required note and saves assembly waiver");
 
-    // Switch back to Messages tab, toggle Waived chip, click waived assembly row, inspect -> shows "Waived" badge & "Remove Waiver"
+    // Switch back to Messages tab, toggle Waived chip, click waived assembly row, inspect -> shows "Waived" badge & "Remove waiver"
     await page.locator('[data-dock-tab="messages"]').click();
     const waivedChip = page.locator(".msg-panel .msg-chips button", {hasText: "Waived"});
     await waivedChip.click();
@@ -194,7 +194,7 @@ require("../support/async-suite.cjs")(async () => {
     await waivedRow.waitFor({state: "visible"});
     await waivedRow.click();
     await page.locator('[data-dock-tab="properties"]').click();
-    const removeBtn = insp.getByRole("button", {name: "Remove Waiver"});
+    const removeBtn = insp.getByRole("button", {name: "Remove waiver"});
     await removeBtn.waitFor({state: "visible"});
     await removeBtn.click();
     await page.waitForFunction(() => !(WaffleNavHost.project().waivers?.list || []).some(x => x.note === "Mechanical clearance reviewed and accepted"));
@@ -204,7 +204,7 @@ require("../support/async-suite.cjs")(async () => {
     await page.evaluate(() => WaffleNavHost.act("undo"));
     await page.waitForFunction(() => !(WaffleNavHost.project().waivers?.list || []).some(x => x.note === "Mechanical clearance reviewed and accepted"));
     await page.locator('[data-dock-tab="messages"]').click();
-    console.log("PASS 6. inspect waived unified finding -> Remove Waiver -> Undo round-trip");
+    console.log("PASS 6. inspect waived unified finding -> Remove waiver -> Undo round-trip");
 
     // Re-waive the SAME published finding object (no republish) with a new note -> Messages rowCache.waived invalidates on report.stamp
     const rewaiveText = await page.evaluate(async () => {
@@ -287,6 +287,7 @@ require("../support/async-suite.cjs")(async () => {
     });
     const clearDlg = page.getByRole("dialog", {name: "Clearance between boards"});
     await clearDlg.waitFor({state: "visible"});
+    assert.equal(await clearDlg.getByLabel("Clearance between boards").inputValue(), "1", "the unit stands once, beside the number");
     await clearDlg.getByLabel("Clearance between boards").fill("2.5 mm");
     await clearDlg.getByLabel("Severity").selectOption("error");
     await clearDlg.getByRole("button", {name: "Save", exact: true}).click();

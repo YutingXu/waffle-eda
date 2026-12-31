@@ -89,9 +89,9 @@ module.exports = async function run(browser) {
     const flyout = page.locator("#active-bar-flyout");
     await flyout.waitFor({state: "visible"});
     const flyoutLabels = await flyout.locator('[role="menuitem"] > span:first-child').allTextContents();
-    assert.ok(flyoutLabels.includes("Board cutout (polygon)"), "Active Bar flyout includes Board cutout (polygon)");
-    assert.ok(flyoutLabels.includes("Board cutout (rectangle)"), "Active Bar flyout includes Board cutout (rectangle)");
-    await flyout.getByRole("menuitem", {name: "Board cutout (rectangle)"}).click();
+    assert.ok(flyoutLabels.includes("Place polygonal board cutout"), "Active Bar flyout includes Place polygonal board cutout");
+    assert.ok(flyoutLabels.includes("Place rectangular board cutout"), "Active Bar flyout includes Place rectangular board cutout");
+    await flyout.getByRole("menuitem", {name: "Place rectangular board cutout"}).click();
     await page.waitForFunction(() => globalThis.WafflePCBDrawUI?.session?.id === "board-cutout-rect");
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => !globalThis.WafflePCBDrawUI?.session);

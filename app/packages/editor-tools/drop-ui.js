@@ -122,9 +122,9 @@ globalThis.WaffleDropUI = (() => {
     const hasCamFile = entries.some(e => e.kind === "gerber" || e.kind === "cam");
     const allCamCompatible = entries.every((e, i) => isCamCompanion(e, offer.names?.[i]));
     if (hasCamFile && allCamCompatible)
-      return {state:"over", text:"Drop to open in Gerber Viewer"};
+      return {state:"over", text:"Drop to open in the Gerber viewer"};
     if (onGerber && entries.every((e, i) => isCamCompanion(e, offer.names?.[i]) || (e.kind === "other" && !offer.names?.[i])))
-      return {state:"over", text:"Drop to open in Gerber Viewer"};
+      return {state:"over", text:"Drop to open in the Gerber viewer"};
     if (onLogo && offer.count === 1 && (entries[0].kind === "image" || /\.(gif|bmp)$/i.test(offer.names?.[0] || "")))
       return {state:"over", text:"Drop to load logo image"};
     const usable = entries.filter(e => e.kind !== "unsupported");
@@ -137,9 +137,9 @@ globalThis.WaffleDropUI = (() => {
     const {kind:k} = entries[0], datasheets = G.WafflePrefs?.get("butter.datasheets") === true;
     const firstName = offer.names?.[0] || "";
     if (k === "pdf" && datasheets) {
-      if (event.target?.closest?.(".panel-datasheet")) return {state:"over", text:"Drop to open in Datasheet Reader"};
+      if (event.target?.closest?.(".panel-datasheet")) return {state:"over", text:"Drop to open in the datasheet reader"};
       if (onCanvas && kind === "schematic") return {state:"over", text:"Drop to reference the datasheet"};
-      return {state:"over", text:"Drop to open in Datasheet Reader"};
+      return {state:"over", text:"Drop to open in the datasheet reader"};
     }
     if (!onCanvas) return {state:"ready", text:k === "other" || k === "design" || k === "library" ? "Drop to open the file" : "Drop on the canvas to use the file"};
     if (k === "csv") return kind === "schematic" && item?.widget?.type === "table" ? {state:"over", text:"Drop to add rows to " + name(item)}
@@ -262,7 +262,7 @@ globalThis.WaffleDropUI = (() => {
   const subject = p => p.files?.length ? (p.files.length === 1 ? p.files[0].name : plural(p.files.length, "file")) : "the item";
   function targetName(p) {
     const t = p.target, doc = host()?.doc(), found = t.id && doc?.items.find(i => i.id === t.id);
-    if (t.kind === "reader") return "Datasheet Reader";
+    if (t.kind === "reader") return "Datasheet reader";
     if (t.kind === "part") return found?.ref || "the part";
     if (t.kind === "table") return found?.widget?.title || "the table";
     return doc?.name || "the document";
@@ -284,7 +284,7 @@ globalThis.WaffleDropUI = (() => {
     body.push(K.statusLine("Waffle reads the file after you choose " + verb + "."));
     const dialog = G.WaffleShell.dialog({title:verb + " " + (file ? file.kind === "step" ? "STEP model" : "file" : "item") + "?",
       label:"Approve drop", className:"drop-consent", labelWidth:120, body,
-      actions:[{label:"Cancel"}, {label:verb, primary:true, default:true, focus:true}]});
+      actions:[{label:"Cancel", role:"dismiss"}, {label:verb, role:"primary"}]});
     const abort = () => dialog.close();
     signal?.addEventListener("abort", abort, {once:true});
     dialog.showModal();

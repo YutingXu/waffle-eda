@@ -66,7 +66,7 @@ const board = file("main.kicad_pcb", `(kicad_pcb (version 20240108) (layers (0 "
  (net 1 "VCC") (net 2 "GND") (net 3 "Unused")
  (footprint "S:Pkg" (at 1 2) (layer F.Cu) (uuid face) (pad 1 smd rect (at 1 1) (size 1 1) (layers F.Cu) (net 1 VCC))
   (pad 2 thru_hole oval (at 1 3) (size 3 2) (layers "*.Cu") (drill oval 2 1 (offset .1 0)))
-  (pad 3 smd rect (at 3 3) (size 1 1) (layers F.Cu) (thermal_gap .5)) (model "missing.step"))
+  (pad 3 smd rect (at 3 3) (size 1 1) (layers F.Cu) (teardrops (best_length_ratio .5))) (model "missing.step"))
  (segment (start 1 1) (end 2 2) (width .25) (layer F.Cu) (net 2) (uuid d001))
  (segment (start 2 2) (end 3 3) (width .25) (layer "Unknown") (uuid d002))
  (segment (end 3 3) (width .25) (layer F.Cu) (uuid d003))
@@ -491,13 +491,13 @@ print(json.dumps([{'path': p, 'bytes': base64.b64encode(reader.bytes(tree[p])).d
   doc.items = [part];
   const defs = new Map([[def.id, def]]);
   const placed = WaffleKiCadFootprint.placedModels(part, def, def.footprint, doc, defs);
-  assert.deepEqual(placed.models.map(m => m.file), ["fp-native.step", "fp-native.step", "doc-inline.step"]);
+  assert.deepEqual(placed.models.map(m => m.file), ["${KIPRJMOD}/fp-native.step", "${KIPRJMOD}/fp-native.step", "${KIPRJMOD}/doc-inline.step"]);
   assert.equal(placed.models[0].asset?.file, "fp-native.step");
   assert.equal(placed.models[1].asset?.file, "fp-native.step");
   assert.equal(placed.models[2].asset?.file, "doc-inline.step");
   const exported = WaffleKiCad.exportProject(model);
   const pcbText = exported.files.find(f => f.name.endsWith(".kicad_pcb")).content;
-  assert.ok(pcbText.includes('(model "fp-native.step"'), "KiCad PCB emits fp-native.step");
+  assert.ok(pcbText.includes('(model "${KIPRJMOD}/fp-native.step"'), "KiCad PCB emits fp-native.step");
   assert.ok(pcbText.includes('doc-inline.step"') && exported.files.some(f => f.name.endsWith("/doc-inline.step")), "KiCad PCB emits doc-inline.step into .3dshapes");
   assert.ok(!pcbText.includes("unrelated-board-model.step"), "colliding doc.bodyModels must not shadow fp.bodyModels");
   console.log("PASS KiCad export placedModels() respects footprintModel: true on colliding bodyModel IDs");

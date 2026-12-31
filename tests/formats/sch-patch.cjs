@@ -58,7 +58,7 @@ assert.equal(WaffleSchPatch.plan(source,[]).replacements.size,0);
 {
   // An added component keeps its Comment, Value and empty parameters, and a gate copied from a
   // multi-part component shows its own part again.
-  const def={id:"mezz",name:"MEZZ",prefix:"J",value:"*",parameters:{Comment:"100P MEZZ",Value:"*",Tolerance:""},
+  const def={id:"mezz",name:"MEZZ",prefix:"J",value:"*",componentKind:"standardNoBom",parameters:{Comment:"100P MEZZ",Value:"*",Tolerance:""},
     symbol:{pins:[{number:"1",name:"A",x:0,y:0}],shapes:[{kind:"path",points:[[0,0],[2.54,0]]}]}};
   const added={id:"j9",kind:"part",def:def.id,ref:"J9",value:"*",x:20.32,y:-10.16,angle:0,pinNets:{},schPaint:{designatorUnit:2}};
   const plan=WaffleSchPatch.plan(source,[],{beforeDoc:sheet,afterDoc:{...sheet,items:[...sheet.items,added]},additions:[added],afterDefs:new Map([[def.id,def]])});
@@ -66,6 +66,7 @@ assert.equal(WaffleSchPatch.plan(source,[]).replacements.size,0);
   assert.equal(j9.value,"*");
   assert.deepEqual({...jDef.parameters},{Comment:"100P MEZZ",Value:"*",Tolerance:""},"Comment, Value and the empty parameter");
   assert.equal(j9.schPaint?.designatorUnit,2,"the copy shows part B again");
+  assert.equal(jDef.componentKind,"standardNoBom");assert.ok(Buffer.from(plan.replacements.get("fileheader")).includes("|COMPONENTKIND=0|COMPONENTKINDVERSION2=5|"),"in the field Altium reads this type from");
 }
 const fixtureDir=process.argv[process.argv.indexOf('--fixtures')+1];
 if(process.argv.includes('--fixtures')){

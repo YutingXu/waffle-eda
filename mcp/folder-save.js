@@ -1,10 +1,9 @@
 "use strict";
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../app/shared/encoding-crypto/base64.js");
-if (!globalThis.WaffleOrderKeys && typeof require === "function") require("../app/shared/encoding-crypto/order-keys.js");
 
 globalThis.WaffleMCPFolderSave = (() => {
   const F = globalThis.WaffleFormat2, M = globalThis.WaffleFormat2Model;
-  const P = globalThis.WaffleProposal, K = globalThis.WaffleOrderKeys;
+  const P = globalThis.WaffleProposal;
   const text = new TextDecoder();
   const owners = list => new Map(list.map(owner => [owner.id, owner]));
   const own = (file, path) => ({path, text: text.decode((F.serializePhysical || F.serialize)(file))});
@@ -60,54 +59,11 @@ globalThis.WaffleMCPFolderSave = (() => {
     for (const row of delta.file.records()) if (!file.get(row.id)) check(null, row);
   }
 
-  // Compare the same projection on both sides. Existing records preserve their
-  // original IDs and bytes if the authored value did not change.
-  function libraryRecordDelta(base, before, after) {
-    const key = row => row.kind === "projectSetting" ? row.kind + ":" + row.key :
-      ["documentSettings", "librarySettings"].includes(row.kind) ? row.kind : row.id;
-    const get = file => new Map(Array.from(file.records(), row => [key(row), row]));
-    const previous = get(before), desired = get(after), exact = get(base);
-    const put = [], remove = [];
-    for (const identity of new Set([...previous.keys(), ...desired.keys()])) {
-      const a = previous.get(identity), b = desired.get(identity);
-      if (P.equal(a, b)) continue;
-      let prior = exact.get(identity);
-      if (a && !prior) prior = Array.from(exact.values()).find(row => row.kind === a.kind && row.side === a.side &&
-        row.order === a.order && P.equal(row.value, a.value));
-      if (a && !prior) throw Error("A changed record could not be matched to its saved ID: " + a.id + ".");
-      if (b) {
-        if (!a && prior) throw Error("A new record would replace an existing ID: " + b.id + ".");
-        put.push(prior ? {...prior, ...b, id: prior.id,
-          ...(a.order === b.order && Object.hasOwn(prior, "order") && {order: prior.order})} : b);
-      } else remove.push(prior.id);
-    }
-    return {put, remove};
-  }
-
-  function orderKeys(next, saved) {
-    const anchors = next.map(item => saved(item.id));
-    const stable = anchors.filter(key => key != null);
-    if (stable.some((item, i) => !/^[0-9A-Za-z]*[1-9A-Za-z]$/.test(item) || i && stable[i - 1] >= item)) {
-      const spread = K.spread(next.length);
-      return new Map(next.map((item, i) => [item.id, spread[i]]));
-    }
-    const right = anchors.slice();
-    let later = null;
-    for (let i = right.length - 1; i >= 0; i--) { right[i] = later; later = anchors[i] ?? later; }
-    const keys = new Map();
-    let order = null;
-    for (const [i, item] of next.entries()) {
-      order = anchors[i] ?? K.between(order, right[i]);
-      keys.set(item.id, order);
-    }
-    return keys;
-  }
-
   function deltaDocument(file, before, after, changes, itemPositions, held) {
     const itemOps = changes.filter(op => op.target === "item");
     const put = new Set(itemOps.filter(op => op.op !== "remove").map(op => op.id ?? op.value.id));
     const remove = itemOps.filter(op => op.op === "remove").map(op => op.id);
-    const order = itemOps.some(op => op.op === "add") ? orderKeys(after.items, id => file.get(id)?.order) : null;
+    const order = itemOps.some(op => op.op === "add") ? M.orderKeys(after.items.map(item => item.id), id => file.get(id)?.order) : null;
     let items;
     if (!order && itemPositions) {
       const ids = [...put], known = ids.map(id => after.items[itemPositions.get(id)]);
@@ -207,14 +163,7 @@ globalThis.WaffleMCPFolderSave = (() => {
       let delta, file;
       if (old) {
         if (isDoc) delta = deltaDocument(old, prior, next, changes, itemPositions, held);
-        else if (changes.some(op => op.path?.includes("model3d") || op.path?.includes("bodyModels"))) {
-          const edits = M.libraryEdits(old, next, held);
-          delta = F.applyDelta(old,edits);
-        } else {
-          const desired = M.createLibrary(next);
-          delta = F.applyDelta(old, {...libraryRecordDelta(old, M.createLibrary(prior), desired),
-            header: {...old.header, name: desired.header.name}});
-        }
+        else delta = F.applyDelta(old, M.libraryEdits(old, next, held));
         file = delta.file;
       } else file = isDoc ? M.createDocument(next, held) : M.createLibrary(next, held);
       if (isDoc && F.tableFeature) {
@@ -239,6 +188,7 @@ globalThis.WaffleMCPFolderSave = (() => {
     }
     const blockOrderItems = [];
     if (layoutBlocksChanged) {
+      membershipChanged = true; // (their order is the manifest's)
       if (additive) throw readOnly();
       const oldBlockRefs = [...originalRefs.values()].filter(r => r?.kind === "layoutBlock");
       const oldBlockById = new Map(oldBlockRefs.map(r => [r.id, r]));
@@ -263,18 +213,14 @@ globalThis.WaffleMCPFolderSave = (() => {
         if (!ref) {
           if (root.get(id)) throw Error("A new record would replace an existing ID: " + id + ".");
           refs.set(id, {kind: "layoutBlock", id, path});
-          membershipChanged = true;
         }
-        const file = M.createBlock(blk, id, held);
-        if (!old || F.serialize(old) !== F.serialize(file)) {
-          plan.push(own(file, path));
-        }
+        const row = old ? changed(path, F.applyDelta(old, M.blockEdits(old, blk, held))) : own(M.createBlock(blk, id, held), path);
+        if (row) plan.push(row);
       }
       for (const r of oldBlockRefs) {
         if (!claimed.has(r.id)) {
           plan.push({path: r.path, remove: true});
           refs.delete(r.id);
-          membershipChanged = true;
         }
       }
     }
@@ -309,10 +255,9 @@ globalThis.WaffleMCPFolderSave = (() => {
             edits.remove.some(id => !F.isOptionalManifestKind(root.get(id)?.kind))) throw readOnly();
       }
       if (membershipChanged) {
-        for (const collection of [after.documents, after.library, ...(blockOrderItems.length ? [blockOrderItems] : [])]) {
-          if (!collection.some(item => !originalRefs.has(item.id))) continue;
-          const keys = orderKeys(collection, id => originalRefs.get(id)?.order);
-          for (const item of collection) refs.set(item.id, {...refs.get(item.id), order: keys.get(item.id)});
+        for (const collection of [after.documents, after.library, blockOrderItems]) {
+          const keys = M.orderKeys(collection.map(item => item.id), id => originalRefs.get(id)?.order);
+          for (const [id, order] of keys) if (refs.has(id)) refs.set(id, {...refs.get(id), order});
         }
         for (const [id, ref] of refs) if (!P.equal(ref, originalRefs.get(id))) edits.put.push(ref);
         for (const id of originalRefs.keys()) if (!refs.has(id)) edits.remove.push(id);

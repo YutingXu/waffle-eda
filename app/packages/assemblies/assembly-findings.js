@@ -43,8 +43,8 @@ globalThis.WaffleAssemblyFindings = (() => {
     {kind: "cable-length", title: "Cable lengths", waivable: true, stopsRelease: false},
     {kind: "supply", title: "Supply connection", waivable: true, stopsRelease: false},
     {kind: "pin-conflict", title: "Connection matrix", waivable: true, stopsRelease: false},
-    {kind: "boards-collide", title: "Component Clearance", waivable: true, stopsRelease: false},
-    {kind: "boards-close", title: "Component Clearance", waivable: true, stopsRelease: false},
+    {kind: "boards-collide", title: "Component clearance", waivable: true, stopsRelease: false},
+    {kind: "boards-close", title: "Component clearance", waivable: true, stopsRelease: false},
     {kind: "pose-unresolved", title: "Board positions", waivable: true, stopsRelease: false},
     {kind: "mounting-hole", title: "Mounting holes", waivable: true, stopsRelease: false},
     {kind: "fit-unchecked", title: "Clearance not fully checked", waivable: true, stopsRelease: false}

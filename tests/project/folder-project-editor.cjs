@@ -269,7 +269,7 @@ require("../support/async-suite.cjs")(async () => {
         paths.set(inv.manifest, C.serialize(C.create(owner, [sheet, ref, ...dormant.filter(r => r.id !== ref.id)])));
         assert.equal(await NH.openFiles([{name: inv.manifest, folderProject: inv}]), false); assert.match(statusText(), error);
         assert.deepEqual([reads.slice(bi), closed.at(-1), NH.folderProject(), NH.currentId()], [[inv.manifest], inv.grant, largeSession, target.id]);
-        [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Done").click();
+        [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Close").click();
       }
     } finally { stopObs(); WafflePower.setMode(power); }
   }
@@ -390,7 +390,7 @@ require("../support/async-suite.cjs")(async () => {
     Object.defineProperty(region, "data", {enumerable: true, get() { getterReads++; return "BASE64"; }});
     Object.defineProperty(region, "arcs", {enumerable: true, get() { getterReads++; return [0, 1, 2, 3, 4]; }});
     const insertedBoard = {id: "b-ins", kind: "pcb", name: "Board", items: [{id: "v1", kind: "via", x: 1, y: 2}], pcbDrawing: {pours: [region], pourSignatures: {p1: "sig"}}};
-    const changes = WaffleFolderProjectUI.ownerChanges([{node: {t: "l"}, t: "s", removed: [], inserted: [[0, insertedBoard]]}], 1, {id: "p"});
+    const changes = WaffleFolderProjectUI.ownerChanges([{node: {t: "l", refs: [insertedBoard]}, t: "s", removed: [], inserted: [[0, insertedBoard]]}], 1, {id: "p"});
     assert.deepEqual([getterReads, changes.length], [0, 1]);
     assert.ok(changes[0].owner.pcbDrawing.pours[0] === region && changes[0].owner.items[0] !== insertedBoard.items[0]);
     let prepareCalls = 0; const origFP = globalThis.WaffleFolderProject, pcbDoc = {id: "b-one", kind: "pcb", name: "Board", items: []};

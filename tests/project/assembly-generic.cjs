@@ -446,7 +446,7 @@ function makeProduct(list) {
   sockDef.footprint.pads = [{number: "1", x: -1.5, y: -4, w: 0.6, h: 0.6, layer: "Top", shape: "rect"}, {number: "2", x: -1.5, y: 0, w: 0.6, h: 0.6, layer: "Top", shape: "rect"},
     {number: "3", x: -1.5, y: 4, w: 0.6, h: 0.6, layer: "Top", shape: "rect"}, {number: "4", x: 1.5, y: 4, w: 0.6, h: 0.6, layer: "Top", shape: "rect"}];
   const cardDef = D.component("Fingers", ["1", "2", "3", "4"]);
-  cardDef.componentKind = 3; // bare edge fingers, no body
+  cardDef.componentKind = "mechanical"; // bare edge fingers, no body
   cardDef.footprint.pads = [{number: "1", x: 0, y: -4, w: 1, h: 0.6, layer: "Top", shape: "rect"}, {number: "2", x: 0, y: 0, w: 1, h: 0.6, layer: "Top", shape: "rect"},
     {number: "3", x: 0, y: 4, w: 1, h: 0.6, layer: "Top", shape: "rect"}, {number: "4", x: 0, y: 4, w: 1, h: 0.6, layer: "Bottom", shape: "rect"}];
   const pcieHost = board("PCIeHost", [part(sockDef, "J1", 20, 15, {1: "A", 2: "B", 3: "C", 4: "D"})], [sockDef], [40, 30]);
@@ -487,7 +487,7 @@ function makeProduct(list) {
       ...Array.from({length: nTop}, (_, i) => ({number: "T" + (i + 1), x: 1, y: (i - (nTop - 1) / 2) * pitch, w: 0.3, h: 0.3, layer: "Top", shape: "rect"})),
       ...Array.from({length: nBot}, (_, i) => ({number: "B" + (i + 1), x: -1, y: (i - (nTop - 1) / 2) * pitch, w: 0.3, h: 0.3, layer: "Top", shape: "rect"}))
     ];
-    const cDef = D.component(label + "Edge", names); cDef.componentKind = 3;
+    const cDef = D.component(label + "Edge", names); cDef.componentKind = "mechanical";
     cDef.footprint.pads = [
       ...Array.from({length: nTop}, (_, i) => ({number: "T" + (i + 1), x: 0, y: (i - (nTop - 1) / 2) * pitch, w: 1, h: 0.3, layer: "Top", shape: "rect"})),
       ...Array.from({length: nBot}, (_, i) => ({number: "B" + (i + 1), x: 0, y: (i - (nTop - 1) / 2) * pitch, w: 1, h: 0.3, layer: "Bottom", shape: "rect"}))

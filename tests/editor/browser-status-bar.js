@@ -148,7 +148,7 @@ async function snapGrid(page) {
   const view = page.locator('.menubar [data-menu="view"]');
   await view.locator(":scope > summary").click();
   await view.getByRole("menuitem", {name:"Grids",exact:true}).press("ArrowRight");
-  await view.getByRole("menuitem", {name:"Next snap grid",exact:true}).click();
+  await view.getByRole("menuitem", {name:"Next snap spacing",exact:true}).click();
   assert.equal(await state(),.01);
 
   await page.evaluate(() => WaffleNavCommon.openPalette("search"));
@@ -281,8 +281,13 @@ async function statusBarCustomization(page) {
   // Inside the bar's own open Grid menu the key stays with that menu.
   await bar.locator("#status-grid-menu > summary").click();
   const gridItem = page.locator("#status-grid-menu .menu-items [role=menuitemcheckbox], #status-grid-menu .menu-items button").first();
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".work-menu > .menu-items")]
+    .filter(menu => getComputedStyle(menu).color !== getComputedStyle(document.body).color).map(menu => menu.parentElement.id || menu.parentElement.dataset.menu)), [],
+    "every menu has the normal ink, whatever bar it hangs from");
   await gridItem.focus();
   await page.keyboard.press("Shift+F10");
+  // (Windows and Linux send this event with the key, a Mac does not)
+  await gridItem.dispatchEvent("contextmenu", {bubbles:true, cancelable:true, composed:true});
   await page.waitForTimeout(150);
   assert.equal(await menu.count(), 0, "no Status Bar menu from inside the Grid menu");
   assert.equal(await page.evaluate(() => !!document.activeElement?.closest("#status-grid-menu")), true, "focus stays in the Grid menu");
@@ -446,7 +451,7 @@ module.exports = async function statusBar(browser) {
       assert.equal(second.axes[1].left-second.axes[0].right,12);
 
       const grid = bar.locator("#status-grid-menu > summary"), menu = bar.getByRole("menu",{name:"Grid",exact:true});
-      const visibleGrid = menu.getByRole("menuitemcheckbox",{name:"Show grid",exact:true});
+      const visibleGrid = menu.getByRole("menuitemcheckbox",{name:"Visible grid",exact:true});
       const gridState = () => bar.locator('#status-grid-menu [data-action="grid"]').getAttribute("aria-checked");
       const pressed = await gridState();
       await grid.hover();

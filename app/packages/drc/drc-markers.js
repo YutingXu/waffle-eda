@@ -22,7 +22,7 @@ if (!globalThis.WaffleLandContours && typeof require === "function") require("..
 //
 // Markers follow layer visibility (a violation whose objects are all on hidden layers is
 // not drawn) and the selection filter (filtered-out objects draw dimmed and ignore the
-// pointer). View → DRC markers hides them all. Choosing a violation in Messages zooms to it.
+// pointer). View → Overlays → DRC markers hides them all. Choosing a violation in Messages zooms to it.
 
 globalThis.WaffleDRCMarkers = (() => {
   const C = () => globalThis.WaffleNavCommon, A = () => globalThis.Waffle, R = () => globalThis.WaffleRules;
@@ -931,13 +931,13 @@ globalThis.WaffleDRCMarkers = (() => {
       const x = Math.floor(at[0] / cell), y = Math.floor(at[1] / cell);
       let column = columns.get(x); if (!column) columns.set(x, column = new Map());
       let bin = column.get(y);
-      if (!bin) { bin = {x, y, first: -1, last: -1, witness: -1, bounds: [Infinity, Infinity, -Infinity, -Infinity], group: null, relevant: false}; column.set(y, bin); cells.push(bin); }
+      if (!bin) { bin = {x, y, cellIdx: cells.length, first: -1, last: -1, witness: -1, bounds: [Infinity, Infinity, -Infinity, -Infinity], group: null, relevant: false}; column.set(y, bin); cells.push(bin); }
       linkBinSorted(bin, i, next); slotHome[i] = bin; dirtyBins.add(bin);
     }
     for (const bin of dirtyBins) {
       if (bin.first < 0) {
         const column = columns.get(bin.x); if (column) { column.delete(bin.y); if (!column.size) columns.delete(bin.x); }
-        const ci = cells.indexOf(bin); if (ci >= 0) cells.splice(ci, 1);
+        const ci = bin.cellIdx; if (ci >= 0) { const last = cells.pop(); if (ci < cells.length) { cells[ci] = last; last.cellIdx = ci; } bin.cellIdx = -1; }
       } else refreshBin(prior, bin);
     }
     return prior;
@@ -979,7 +979,7 @@ globalThis.WaffleDRCMarkers = (() => {
         const x = Math.floor(at[0] / cell), y = Math.floor(at[1] / cell);
         let column = columns.get(x); if (!column) columns.set(x, column = new Map());
         let bin = column.get(y);
-        if (!bin) { bin = {x, y, first: i, last: i, witness: -1, bounds: [Infinity, Infinity, -Infinity, -Infinity], group: null, relevant: false}; column.set(y, bin); cells.push(bin); }
+        if (!bin) { bin = {x, y, cellIdx: cells.length, first: i, last: i, witness: -1, bounds: [Infinity, Infinity, -Infinity, -Infinity], group: null, relevant: false}; column.set(y, bin); cells.push(bin); }
         else { next[bin.last] = i; bin.last = i; }
         slotHome[i] = bin;
         if (bin.group !== undefined) {
@@ -1318,8 +1318,8 @@ globalThis.WaffleDRCMarkers = (() => {
   // Tooltip text: {title, measured, objects[], where}.
   function describe(v, unit = "mm") {
     const T = R()?.types?.[v.type], rule = T?.title || v.typeTitle || v.type;
-    // A length reads "0.15 mm", its unit after a non-breaking space; a rule's own unit (°, Ω) keeps its form.
-    const spaced = (x, u) => u != null ? fmtVal(x, unit, u) : fmtVal(x, unit, u).replace(/(\d)(mm|mil)$/, "$1\u00a0$2");
+    // A value reads "0.15 mm", its unit after a non-breaking space; ° and % stand at the number.
+    const spaced = (x, u) => fmtVal(x, unit, u).replace(/(\d)(\p{L}+)$/u, "$1\u00a0$2");
     const f = x => spaced(x), fv = x => spaced(x, v.unit);
     const detail = Waffle.units.told(v, "detail", unit);
     let measured = "";

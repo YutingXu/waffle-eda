@@ -56,7 +56,7 @@ run("odb", async ({browser, profile, shot}) => {
     await shot(card, "progress");
     const cases = [
       ["disabled", {status:"skipped", message:"ODB++ output is disabled in Experimental features."}, "ODB++ is turned off", null, null],
-      ["no-board", {status:"skipped", message:"The project has no PCB layout.", noBoard:true}, "This project has no PCB", "Add PCB…", "add-pcb"],
+      ["no-board", {status:"skipped", message:"The project has no PCB layout.", noBoard:true}, "This project has no PCB", "Add PCB layout…", "add-pcb"],
       ["no-outline", {status:"error", message:"Define a closed board shape before exporting ODB++."}, "Define a closed board shape", "Board shape…", "board-shape"],
       ["worker", {status:"error", message:"The output worker stopped."}, "The output worker is unavailable", "Try again", "retry"],
     ];

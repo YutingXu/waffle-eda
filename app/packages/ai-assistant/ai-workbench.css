@@ -17,3 +17,4 @@
 .agent-proposal-ops {display:grid;gap:var(--s-2)}
 .agent-proposal-op {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:var(--s-6);min-block-size:var(--chrome-row-height);padding:var(--s-2) var(--s-4)}
 .agent-proposal-actions {display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:var(--s-6);margin-block-start:var(--s-6)}
+.agent-body .ui-list[data-wrap] > .ui-row > .ui-row-text {grid-column:1 / 3}

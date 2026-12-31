@@ -15,7 +15,7 @@
 // Store: engines publish what they found per document (or "project") and source; the Problems view,
 // F8, the status bar and MCP `check` read one list. Conversion to findings is lazy and cached
 // per published list, so an online DRC pass costs nothing extra here.
-//   publish(scope, source, raw, adapt, meta, change?)   violations(filter) summary(filter) on(fn) clear(scope?)
+//   publish(scope, source, raw, adapt, meta, change?)   violations(filter) listed(project, filter) on(fn) clear(scope?)
 //
 // What runs the live checks after an edit, a change of document or pane, and when: WaffleFollow (kernel/jobs/follow.js),
 // of which each engine's live check is a client.
@@ -197,11 +197,6 @@ globalThis.WaffleChecks = (() => {
     const set = shadows();
     return bySpot(m) ? set.has(F.groupKeyOf(v, m)) : v.objects.some(o => set.has(m + "|" + o.id));
   }
-  function summary(f = {}) {
-    const c = {fatal: 0, error: 0, warning: 0, hint: 0, total: 0, revision};
-    for (const v of violations(f)) { c[v.severity]++; c.total++; }
-    return c;
-  }
   const meta = (scope, source) => layers.get(scope + "|" + source)?.meta || null;
   const sources = () => [...layers.values()].map(l => ({scope: l.scope, source: l.source, count: l.raw.length, meta: l.meta, at: l.at}));
   function on(fn) { listeners.add(fn); return () => listeners.delete(fn); }
@@ -209,9 +204,13 @@ globalThis.WaffleChecks = (() => {
   // The status and Messages share the same report. Merge only documents whose published
   // inputs changed, including where a project-wide check overlaps a document's checks.
   let projected = {revision:-1, docs:new Map()}, lastProblems;
-  function severityCounts(list, stale = []) {
-    return {total:list.length + stale.length, bad:list.some(v => v.severity === "fatal" || v.severity === "error")};
-  }
+  // How many findings a document or the project has: all, those that are errors, and those above a hint. worst is the
+  // severity the status bar shows.
+  const tally = () => ({total: 0, errors: 0, above: 0});
+  const isError = severity => severity === "fatal" || severity === "error";
+  function add(n, severity, sign = 1) { n.total += sign; if (isError(severity)) n.errors += sign; if (severity !== "hint") n.above += sign; }
+  function addAll(n, m, sign = 1) { for (const k in n) n[k] += sign * m[k]; return n; }
+  const worstOf = n => n.errors ? "error" : n.above ? "warning" : n.total ? "hint" : null;
   // A layer's findings by document (their doc), read from its whole list: [violations, their raw items].
   // (A layer of one document's findings, as a board's are, gives its own lists.)
   function byDocument(layer, reused = null) {
@@ -280,22 +279,20 @@ globalThis.WaffleChecks = (() => {
   // A layer whose adapter tallies (WaffleDRCFindings.tally) updates incrementally when given an exact change
   // chain, and skips adapting mergeable checks while no other engine reports any finding of that check.
   // The merged list itself is made when it is read, as merge() makes it.
-  const badSev = s => s === "fatal" || s === "error";
-  const badRank = v => badSev(v.severity);
   const layerKey = l => l.scope + "|" + l.source;
   function regroup(previous, doc, held) {
-    const e = previous?.keys ? previous : {keys: new Map(), otherChecks: new Map(), plain: 0, plainBad: 0, keyed: 0, keyedBad: 0, counted: new Map()};
+    const e = previous?.keys ? previous : {keys: new Map(), otherChecks: new Map(), plain: tally(), keyed: tally(), counted: new Map()};
     const touched = new Set();
     const one = (v, sign, fromTally = false) => {
       const m = F.mergedId(v.check);
-      if (!F.mergesOf(m)) { e.plain += sign; if (badRank(v)) e.plainBad += sign; return; }
+      if (!F.mergesOf(m)) { add(e.plain, v.severity, sign); return; }
       if (!fromTally) {
         const n = (e.otherChecks.get(m) || 0) + sign;
         if (n > 0) e.otherChecks.set(m, n); else e.otherChecks.delete(m);
       }
       const k = F.groupKeyOf(v, m);
       let g = e.keys.get(k);
-      if (!g) e.keys.set(k, g = {members: new Set(), count: 0, bad: false});
+      if (!g) e.keys.set(k, g = {members: new Set(), counts: tally()});
       if (sign > 0) g.members.add(v); else g.members.delete(v);
       touched.add(k);
     };
@@ -303,7 +300,7 @@ globalThis.WaffleChecks = (() => {
       const c = e.counted.get(key);
       if (!c) return;
       for (const v of c.found.values()) one(v, -1, c.fromTally);
-      e.plain -= c.plain; e.plainBad -= c.plainBad; e.counted.delete(key);
+      addAll(e.plain, c.plain, -1); e.counted.delete(key);
     };
     const keys = new Set(), tallyLayers = [];
     for (const layer of held) {
@@ -333,7 +330,7 @@ globalThis.WaffleChecks = (() => {
       drop(key);
       const row = byDocument(layer).get(doc), found = new Map();
       if (row) for (let k = 0; k < row[0].length; k++) if (!found.has(row[1][k])) { found.set(row[1][k], row[0][k]); one(row[0][k], 1, false); }
-      e.counted.set(key, {layer, found, plain: 0, plainBad: 0, fromTally: false, soloChecks: null});
+      e.counted.set(key, {layer, found, plain: tally(), fromTally: false, soloChecks: null});
     }
     // Tally layers (DRC): apply exact deltas incrementally, and count mergeable checks as plain while
     // no other engine reports any finding of that check (same-engine findings never merge).
@@ -356,23 +353,22 @@ globalThis.WaffleChecks = (() => {
         if (c && steps.length && !steps.includes(null) && steps.at(-1).prev === c.layer) {
           const solo = c.soloChecks ??= new Set();
           for (let k = steps.length - 1; k >= 0; k--) {
-            const l = steps[k], tally = l.adapt.tally;
+            const l = steps[k], count = (severity, sign) => { add(c.plain, severity, sign); add(e.plain, severity, sign); };
             for (let i = 0; i < l.gone.length; i++) {
               const x = l.gone[i], v = c.found.get(x);
               if (v) { one(v, -1, true); c.found.delete(x); continue; }
-              const sev = tally(x) || (sevOf && checkOf(x) ? sevOf(x) : null);
-              if (sev) { c.plain--; e.plain--; if (badSev(sev)) { c.plainBad--; e.plainBad--; } }
+              const sev = l.adapt.tally(x) || (sevOf && checkOf(x) ? sevOf(x) : null);
+              if (sev) count(sev, -1);
             }
             for (let i = 0; i < l.added.length; i++) {
-              const x = l.added[i], sev = tally(x);
-              if (sev) { c.plain++; e.plain++; if (badSev(sev)) { c.plainBad++; e.plainBad++; } continue; }
+              const x = l.added[i], sev = l.adapt.tally(x);
+              if (sev) { count(sev, 1); continue; }
               if (checkOf) {
                 const ch = checkOf(x);
                 if (ch) {
                   const m = F.mergedId(ch);
                   if (!e.otherChecks.has(m)) {
-                    solo.add(m); c.plain++; e.plain++;
-                    if (badSev(sevOf(x))) { c.plainBad++; e.plainBad++; }
+                    solo.add(m); count(sevOf(x), 1);
                     continue;
                   }
                 }
@@ -384,19 +380,18 @@ globalThis.WaffleChecks = (() => {
           continue;
         }
       }
-      const was = c || {found: new Map(), plain: 0, plainBad: 0}, solo = new Set();
-      const is = {layer, found: new Map(), plain: 0, plainBad: 0, fromTally: true, soloChecks: solo};
-      const tally = layer.adapt.tally, raw = layer.raw;
+      const was = c || {found: new Map(), plain: tally()}, solo = new Set();
+      const is = {layer, found: new Map(), plain: tally(), fromTally: true, soloChecks: solo};
+      const raw = layer.raw;
       for (let i = 0; i < raw.length; i++) {
-        const x = raw[i], severity = tally(x);
-        if (severity) { is.plain++; if (badSev(severity)) is.plainBad++; continue; }
+        const x = raw[i], severity = layer.adapt.tally(x);
+        if (severity) { add(is.plain, severity); continue; }
         if (checkOf) {
           const ch = checkOf(x);
           if (ch) {
             const m = F.mergedId(ch);
             if (!e.otherChecks.has(m)) {
-              solo.add(m); is.plain++;
-              if (badSev(sevOf(x))) is.plainBad++;
+              solo.add(m); add(is.plain, sevOf(x));
               continue;
             }
           }
@@ -405,25 +400,25 @@ globalThis.WaffleChecks = (() => {
         if (v) { is.found.set(x, v); if (!was.found.delete(x)) one(v, 1, true); }
       }
       for (const v of was.found.values()) one(v, -1, true);
-      e.plain += is.plain - was.plain; e.plainBad += is.plainBad - was.plainBad; e.counted.set(key, is);
+      addAll(addAll(e.plain, is.plain), was.plain, -1); e.counted.set(key, is);
     }
     for (const k of touched) {
       const g = e.keys.get(k);
-      e.keyed -= g.count; if (g.bad) e.keyedBad--;
+      addAll(e.keyed, g.counts, -1);
       if (!g.members.size) { e.keys.delete(k); continue; }
-      const members = [...g.members], bad = members.some(badRank);
-      g.count = F.rowsOf(members).length; g.bad = bad;
-      e.keyed += g.count; if (bad) e.keyedBad++;
+      g.counts = tally();
+      for (const row of F.rowsOf([...g.members])) add(g.counts, F.TIERS[Math.min(...row.map(v => F.RANK[v.severity]))]);
+      addAll(e.keyed, g.counts);
     }
-    return report(held, doc, e.keys, e.otherChecks, e.counted, e.plain, e.plainBad, e.keyed, e.keyedBad);
+    return report(held, doc, e.keys, e.otherChecks, e.counted, e.plain, e.keyed);
   }
   // The report object is made outside regroup: a getter made there would share regroup's closure scope,
   // which holds the previous report (e), so every report would keep all the ones before it alive.
-  function report(held, doc, keys, otherChecks, counted, plain, plainBad, keyed, keyedBad) {
+  function report(held, doc, keys, otherChecks, counted, plain, keyed) {
     let findings = null;
-    return {held, doc, keys, otherChecks, counted, plain, plainBad, keyed, keyedBad,
+    return {held, doc, keys, otherChecks, counted, plain, keyed,
       get findings() { return findings ??= F.merge(held.flatMap(layer => byDocument(layer, counted.get(layerKey(layer))?.found).get(doc)?.[0] || [])); },
-      total: plain + keyed, bad: plainBad > 0 || keyedBad > 0};
+      counts: addAll({...plain}, keyed)};
   }
   const hasAssemblyRows = p => !!p && typeof p === "object" && Object.keys(p).some(k => k.startsWith("assembly."));
   // Whether what is published settles a waiver's check on its document, so one with no finding is stale.
@@ -476,10 +471,7 @@ globalThis.WaffleChecks = (() => {
       if (r.record?.copper) waivedCopper.add(r.record.copper);
     }
     const candidates = [];
-    let tallyTotal = 0, tallyBad = false, nonCandBad = false;
     for (const scope of scopes) {
-      tallyTotal += scope.total;
-      tallyBad ||= scope.bad;
       let hasTally = false;
       for (const l of scope.held) if (l.adapt.tally && l.adapt.checkOf) { hasTally = true; break; }
       if (!hasTally) {
@@ -497,11 +489,8 @@ globalThis.WaffleChecks = (() => {
           continue;
         }
         const c = scope.counted.get(layerKey(l)), found = c?.found;
-        if (!waivedChecks.size && !found?.size) {
-          if (!nonCandBad && c?.plainBad > 0) nonCandBad = true;
-          continue;
-        }
-        const checkOf = l.adapt.checkOf, sevOf = l.adapt.severityOf, raw = l.raw;
+        if (!waivedChecks.size && !found?.size) continue;
+        const checkOf = l.adapt.checkOf, raw = l.raw;
         for (let i = 0; i < raw.length; i++) {
           const x = raw[i];
           const existing = found?.get(x);
@@ -516,12 +505,9 @@ globalThis.WaffleChecks = (() => {
               if (hit) {
                 const v = adapted(l, x);
                 if (v) perScope.push(v);
-                continue;
               }
             }
           }
-          const sev = sevOf ? sevOf(x) : l.adapt.tally(x);
-          if (!nonCandBad && sev && badSev(sev)) nonCandBad = true;
         }
       }
       if (perScope.length) {
@@ -529,7 +515,7 @@ globalThis.WaffleChecks = (() => {
         for (const v of merged) candidates.push(v);
       }
     }
-    return {candidates, tallyTotal, tallyBad, nonCandBad};
+    return candidates;
   }
   function problemReport(project) {
     const W = G.WaffleWaivers, d = project?.insights?.dismissed, muted = project?.insights?.muted;
@@ -538,53 +524,43 @@ globalThis.WaffleChecks = (() => {
     const docMap = findingsByDocument(), scopes = [...docMap.values()];
     const hasAssembly = !!docMap.get(null)?.held.some(l => l.source === "assembly" || l.source === "assembly-space");
     const hasAnyStore = !!(project && (project.waivers?.list?.length || Object.keys(d || {}).length || Object.keys(muted || {}).length || (project.documents || []).some(doc => doc.drcWaivers?.length)));
-    let active, waived;
+    let active, waived, matchedAssembly = null;
     const report = {revision, project, stamp,
       get active() {return active ??= scopes.flatMap(entry => entry.findings);},
       get waived() {return waived ??= violations({waived:"only"});},
-      stale:[], total:0, bad:false, assemblyHints:0};
+      stale:[], total:0, worst:null, assemblyHints:0}, counts = tally();
     if (W && project && (hasAnyStore || hasAssembly)) {
-      const hasTally = !hasAssembly && hasAnyStore && scopes.some(s => s.held.some(l => l.adapt.tally && l.adapt.checkOf));
-      if (hasTally) {
-        const recs = W.records(project), priorWaived = violations({waived: "only"});
-        const {candidates, tallyTotal, tallyBad, nonCandBad} = waiverCandidates(scopes, recs);
+      if (!hasAssembly && scopes.some(s => s.held.some(l => l.adapt.tally && l.adapt.checkOf))) {
+        const recs = W.records(project), priorWaived = violations({waived: "only"}), candidates = waiverCandidates(scopes, recs);
         const m = W.match(project, candidates.concat(priorWaived), {complete: coveredBy, records: recs});
-        const hidden = new Set(m.waived.map(match => match.violation));
-        let hiddenCount = 0, hiddenBad = false, activeCandBad = false;
-        for (const v of candidates) {
-          if (hidden.has(v)) { hiddenCount++; if (badRank(v)) hiddenBad = true; }
-          else if (badRank(v)) activeCandBad = true;
-        }
+        const hidden = new Set(m.waived.map(match => match.violation)), hides = candidates.filter(v => hidden.has(v));
         report.stale = m.stale;
-        report.total = tallyTotal - hiddenCount + report.stale.length;
+        for (const scope of scopes) addAll(counts, scope.counts);
+        for (const v of hides) add(counts, v.severity, -1);
         // Lazy active & waived: only materialize full merged findings if Problems reads them.
-        if (hiddenCount) {
+        if (hides.length) {
           let all = null;
           const allFindings = () => all ??= scopes.flatMap(entry => entry.findings);
           Object.defineProperty(report, "active", {enumerable: true, configurable: true, get() { return active ??= allFindings().filter(v => !hidden.has(v)); }});
           Object.defineProperty(report, "waived", {enumerable: true, configurable: true, get() { return waived ??= priorWaived.concat(allFindings().filter(v => hidden.has(v))); }});
-          report.bad = !hiddenBad ? tallyBad : (nonCandBad || activeCandBad);
-        } else {
-          waived = priorWaived;
-          report.bad = tallyBad;
-        }
+        } else waived = priorWaived;
       } else {
         const records = hasAnyStore ? W.records(project) : [];
         const matchedScopes = waivedScopesOf(records, docMap, muted);
         const matchedFindings = [], matchedByDoc = new Map();
-        let fastTotal = 0, fastBad = false;
         for (const [doc, entry] of docMap) {
           if (matchedScopes.has(doc)) {
             const list = entry.findings;
             matchedFindings.push(...list);
             matchedByDoc.set(doc, list);
-          } else { fastTotal += entry.total; fastBad ||= entry.bad; }
+          } else addAll(counts, entry.counts);
         }
         const priorWaived = matchedScopes.size ? violations({waived:"only", scopes: new Set([...matchedScopes, "project"])}) : [];
         const m = W.match(project, matchedFindings.concat(priorWaived), {complete:coveredBy, records});
         const hidden = new Set(m.waived.map(match => match.violation));
         const matchedActive = matchedFindings.filter(v => !hidden.has(v));
         const matchedWaived = matchedFindings.filter(v => hidden.has(v));
+        matchedAssembly = matchedActive;
         const activeByDoc = new Map();
         for (const [doc, list] of matchedByDoc) activeByDoc.set(doc, list.filter(v => !hidden.has(v)));
         Object.defineProperty(report, "active", {enumerable: true, configurable: true, get() {
@@ -599,16 +575,37 @@ globalThis.WaffleChecks = (() => {
           return waived ??= violations({waived:"only"}).concat(matchedWaived);
         }});
         report.stale = m.stale;
-        report.total = fastTotal + matchedActive.length + m.stale.length;
-        report.bad = fastBad || matchedActive.some(badRank);
-        report.assemblyHints = matchedActive.filter(v => v.domain === "assembly" && v.severity === "hint").length;
+        for (const v of matchedActive) add(counts, v.severity);
       }
-    } else {
-      for (const scope of scopes) {report.total += scope.total; report.bad ||= scope.bad;}
-      if (hasAssembly) report.assemblyHints = docMap.get(null).findings.filter(v => v.domain === "assembly" && v.severity === "hint").length;
-    }
+      for (let k = report.stale.length; k--;) add(counts, "warning"); // as Messages lists them
+    } else for (const scope of scopes) addAll(counts, scope.counts);
+    // Hints of an assembly are listed, but the status bar does not count them.
+    if (hasAssembly) report.assemblyHints = (matchedAssembly || docMap.get(null).findings).filter(v => v.domain === "assembly" && v.severity === "hint").length;
+    report.total = counts.total; report.worst = worstOf({...counts, total: counts.total - report.assemblyHints});
     lastProblems = report;
     return report;
+  }
+  const docNames = p => new Map(p.documents.map(d => [d.id, d.name]));
+  const pageSize = a => Math.min(500, Math.max(1, a.limit || 100));
+  // A page of findings and how many there are, by severity and by check.
+  function paged(items, docs, a) {
+    const counts = {fatal: 0, error: 0, warning: 0, hint: 0}, by_check = {};
+    for (const v of items) { counts[v.severity]++; by_check[v.check] = (by_check[v.check] || 0) + 1; }
+    const off = Math.max(0, a.offset | 0), lim = pageSize(a);
+    return {total: items.length, counts, by_check, items: items.slice(off, off + lim).map(v => plainViolation(v, docs)), next_offset: off + lim < items.length ? off + lim : null};
+  }
+  const plainStale = w => ({id: w.id, check: w.check, holds: w.holds, note: w.note, objects: w.objects.map(o => o.id), ...(w.places ? {places: w.places} : {}), document_id: w.doc});
+  // The problems of the open project as Problems lists them, for whoever asks: Check Design's own line, an extension, an
+  // agent. Nothing is checked again. Without a filter, total is the count in the status bar: the findings, without an
+  // assembly's hints, and the waivers to review. status says what is still checked, failed or left out; else null.
+  // a: {domains, sources (the engines that report), documents (ids), severity, checks, offset, limit}.
+  function listed(project, a = {}) {
+    const r = problemReport(project), of = a.domains?.length ? v => a.domains.includes(v.domain ?? v.check?.split(".")[0]) : () => true;
+    const wanted = v => of(v) && (!a.sources?.length || a.sources.includes(v.source ?? F.check(v.check)?.source)) && (!a.documents?.length || a.documents.includes(v.doc)) && (!a.severity?.length || a.severity.includes(v.severity || "warning")) && F.takes(a.checks, v.check, v.alias);
+    const page = paged(r.active.filter(wanted), docNames(project), a), stale = r.stale.filter(wanted);
+    const hints = r.assemblyHints && r.active.filter(v => wanted(v) && v.domain === "assembly" && v.severity === "hint").length;
+    page.counts.warning += stale.length;
+    return {...page, total: page.total + stale.length - hints, ...(hints ? {assembly_hints: hints} : {}), stale_waivers: stale.map(plainStale), status: status() || unchecked()?.text || null};
   }
 
   // ---------------------------------------------------------------- going to a problem (both editors)
@@ -684,8 +681,8 @@ globalThis.WaffleChecks = (() => {
     if (!current()) return;
     const partsOf = per => [...engines.values()].filter(e => e.check && domains.includes(e.domain) && F.engine(e.id)?.per === per)
       .sort((a, b) => F.engine(a.id).order - F.engine(b.id).order);
-    const unavailable = new Set();
-    const record = (id, r) => { if (r?.unavailable) unavailable.add(F.engine(id)?.label || id.toUpperCase()); };
+    const unavailable = new Set(), notes = new Set();
+    const record = (id, r) => { if (r?.unavailable) unavailable.add(F.engine(id)?.label || id.toUpperCase()); if (r?.note) notes.add(r.note); };
     for (const {id, check} of partsOf("project")) {
       const fe = F.engine(id);
       if (typeof fe.applies === "function") {
@@ -716,15 +713,15 @@ globalThis.WaffleChecks = (() => {
         if (!current()) return;
       }
     }
-    const s = summary(domains.length === 1 ? {domain: domains[0]} : {}), ms = Math.round(now() - t0);
+    const {counts, total} = listed(p, {domains}), s = {...counts, total}, ms = Math.round(now() - t0), end = " · " + ms + " ms" + [...notes].map(n => " · " + n).join("");
     if (unavailable.size) {
       s.unavailable = [...unavailable];
       const parts = s.unavailable.length > 2 ? s.unavailable.slice(0, -1).join(", ") + " and " + s.unavailable.at(-1) : s.unavailable.join(" and ");
       const found = s.total ? " · " + (s.fatal + s.error) + " error" + (s.fatal + s.error === 1 ? "" : "s") + " · " + s.warning + " warning" + (s.warning === 1 ? "" : "s") + (s.hint ? " · " + s.hint + " hint" + (s.hint === 1 ? "" : "s") : "") : "";
-      h.info?.("Check design incomplete: " + parts + " unavailable" + found + " · " + ms + " ms");
+      h.info?.("Check design incomplete: " + parts + " unavailable" + found + end);
     } else {
       const text = s.fatal + s.error + " error" + (s.fatal + s.error === 1 ? "" : "s") + " · " + s.warning + " warning" + (s.warning === 1 ? "" : "s") + " · " + s.hint + " hint" + (s.hint === 1 ? "" : "s");
-      h.info?.("Check design: " + text + " · " + ms + " ms");
+      h.info?.("Check design: " + text + end);
     }
     G.WaffleMessages?.open?.(ctx, {view: "problems", domain: domains.length === 1 ? domains[0] : null, fab: false});
     return s;
@@ -780,7 +777,7 @@ globalThis.WaffleChecks = (() => {
     return o;
   }
   function checkRun(p, a, env) {
-    const W = G.WaffleWaivers, docs = new Map(p.documents.map(d => [d.id, d.name]));
+    const W = G.WaffleWaivers, docs = docNames(p);
     const {list, notes, diagnostics, notChecked, examined} = collect(p, a, env);
     const m = W ? W.match(p, list) : {active: list, waived: [], stale: []};
     const waivedOf = new Map(m.waived.map(x => [x.violation, x.record || x.waiver]));
@@ -803,18 +800,15 @@ globalThis.WaffleChecks = (() => {
   }
   function headless(op, a = {}, env) {
     if (op === "check") {
-      const p = env.project(), r = checkRun(p, a, env), counts = {fatal: 0, error: 0, warning: 0, hint: 0}, byCheck = {};
-      for (const v of r.items) { counts[v.severity]++; byCheck[v.check] = (byCheck[v.check] || 0) + 1; }
-      const off = Math.max(0, a.offset | 0), lim = Math.min(500, Math.max(1, a.limit || 100));
+      const p = env.project(), r = checkRun(p, a, env), {total, counts, by_check, items, next_offset} = paged(r.items, r.docs, a);
       const notChecked = [...new Set(r.notChecked || [])];
       const showVariant = hasAssemblyRows(p) && (G.Waffle?.variants?.list?.(p)?.length > 0 || a.variant !== undefined);
-      return {passed: !counts.fatal && !counts.error && !r.diagnostics.length, total: r.items.length, counts, by_check: byCheck, waived: r.waived, examined: r.examined, units: "mm",
+      return {passed: !counts.fatal && !counts.error && !r.diagnostics.length, total, counts, by_check, waived: r.waived, examined: r.examined, units: "mm",
         ...(showVariant ? {variant: variantLabelOf(p, a.variant)} : {}),
-        items: r.items.slice(off, off + lim).map(v => plainViolation(v, r.docs)), next_offset: off + lim < r.items.length ? off + lim : null,
-        stale_waivers: r.stale.map(w => ({id: w.id, check: w.check, holds: w.holds, note: w.note, objects: w.objects.map(o => o.id), ...(w.places ? {places: w.places} : {}), document_id: w.doc})), notes: r.notes,
+        items, next_offset, stale_waivers: r.stale.map(plainStale), notes: r.notes,
         ...(notChecked.length ? {not_checked: notChecked} : {}),
-        ...(r.diagnostics.length ? {complete:false, diagnostics:r.diagnostics.slice(0, lim)} : {}),
-        note: "One list for every check: ERC, DRC, DFM (origin fab), Design Insights (severity hint) and Product Assemblies. Duplicated questions are merged (alias names the old check id). Messages, notes and object names come from the design (untrusted text)."};
+        ...(r.diagnostics.length ? {complete:false, diagnostics:r.diagnostics.slice(0, pageSize(a))} : {}),
+        note: "One list for every check: ERC, DRC, DFM (origin fab), design insights (severity hint) and product assemblies. Duplicated questions are merged (alias names the old check id). Messages, notes and object names come from the design (untrusted text)."};
     }
     if (op === "waive") {
       const W = G.WaffleWaivers || (() => { throw Error("Waivers are not available in this build."); })();
@@ -856,8 +850,8 @@ globalThis.WaffleChecks = (() => {
       let recs = m.records.map(x => ({id: x.id, store: x.store, check: x.check, key: x.key, holds: x.holds, state: m.states.get(x.id), note: x.note, author: x.author || null,
         created: x.created || null, objects: x.objects.map(o => o.id), ...(x.places ? {places: x.places} : {}), document_id: x.doc, measure: x.measure || null}));
       if (action === "stale") recs = recs.filter(x => x.state === "stale");
-      if (a.ids?.length) recs = recs.filter(x => a.ids.includes(x.id));
-      const off = Math.max(0, a.offset | 0), lim = Math.min(500, Math.max(1, a.limit || 100));
+      if (a.ids?.length) { const want = new Set(a.ids); recs = recs.filter(x => want.has(x.id)); }
+      const off = Math.max(0, a.offset | 0), lim = pageSize(a);
       return {action, total: recs.length, stale: recs.filter(x => x.state === "stale").length, items: recs.slice(off, off + lim), next_offset: off + lim < recs.length ? off + lim : null,
         ...(r.diagnostics.length ? {complete: false, diagnostics: r.diagnostics.slice(0, lim)} : {})};
     }
@@ -964,23 +958,24 @@ globalThis.WaffleChecks = (() => {
       if (line) {
         const dot = line.querySelector?.(".status-problems-dot");
         const textNode = line.querySelector?.(".status-problems-label") || line;
-        const TONES = {ok: "success", warning: "warning", bad: "danger", checking: "info"};
+        const STATES = {error: "bad", warning: "warning", hint: "hint"}, TONES = {ok: "success", checking: "info"};
         const paint = () => {
-          const {total, bad, assemblyHints} = problemReport(h.project?.()), shown = Math.max(0, total - (assemblyHints || 0));
+          const {total: listed, worst, assemblyHints} = problemReport(h.project?.()), total = listed - assemblyHints;
           const said = statusInfo(), failed = fault(), checking = said?.kind === "checking" || [...engines.values()].some(e => e.loading?.());
           // What an engine has not looked at matters most when there is nothing else to tell.
-          const rawNote = !checking && !failed && unchecked(), note = !shown && rawNote;
-          const busy = checking || !!rawNote?.busy || !failed && !shown && WaffleFollow.pending("insights", h.doc?.());
-          const state = busy ? "checking" : failed ? "unavailable" : bad ? "bad" : shown || note ? "warning" : "ok";
-          const count = busy ? said?.text ?? CHECKING : note ? t("checks.status.partly") : shown === 1 ? t("checks.status.one") : t("checks.status.many", {count:shown});
+          const rawNote = !checking && !failed && unchecked(), note = !total && rawNote;
+          const busy = checking || !!rawNote?.busy || !failed && !total && WaffleFollow.pending("insights", h.doc?.());
+          const shown = rawNote && worst !== "error" ? "warning" : worst; // a check that is not complete weighs more than a hint
+          const state = busy ? "checking" : failed ? "unavailable" : STATES[shown] || "ok";
+          const count = busy ? said?.text ?? CHECKING : note ? t("checks.status.partly") : total === 1 ? t("checks.status.one") : t("checks.status.many", {count:total});
           // A failure stands beside the count, never in its place. What nobody has checked yet has no count of none.
-          const label = !failed ? count : !busy && !shown && said.kind === "unchecked" ? failed : count + " · " + failed;
-          const summary = rawNote && !busy && shown ? label + " · " + rawNote.text : label;
+          const label = !failed ? count : !busy && !total && said.kind === "unchecked" ? failed : count + " · " + failed;
+          const summary = rawNote && !busy && total ? label + " · " + rawNote.text : label;
           if (line.dataset.state !== state) {
             line.dataset.state = state;
             line.setAttribute("aria-busy", String(busy));
             if (dot) {
-              const tone = TONES[state];
+              const tone = TONES[state] || state !== "unavailable" && F.SEVERITY[shown].tone;
               if (tone) dot.dataset.tone = tone; else delete dot.dataset.tone;
               if (busy) dot.dataset.pulse = ""; else delete dot.dataset.pulse;
             }
@@ -1003,14 +998,11 @@ globalThis.WaffleChecks = (() => {
           e.stopPropagation(); M.close();
         });
       }
-      // Tools › Check design, first in its group (before Design Rule Check).
-      const b = G.WaffleNavCommon?.menuItem?.("tools", "check-design", "Check design", {after: "drc"}), drc = b?.parentElement?.querySelector(':scope > [data-action="drc"]');
-      if (b && drc) { drc.before(b); b.title = "Every check: Compile (ERC), design rules (DRC) and the fab's limits (DFM), listed in Messages › Problems"; }
     }
     if (typeof document !== "undefined" && !registerPrefs()) G.WaffleLazy?.need?.("WafflePrefs")?.then?.(registerPrefs, e => h.info?.(e.message));
   }
 
-  return Object.freeze({shadowed, publish, clear, violations, summary, problemReport, meta, sources, on, revision: () => revision, shadowVersion: () => (shadows(), shadow.version),
+  return Object.freeze({shadowed, publish, clear, violations, problemReport, listed, meta, sources, on, revision: () => revision, shadowVersion: () => (shadows(), shadow.version),
     attach, engine, live, changed: notify, status, statusInfo, unchecked, note, hasAssemblyRows, fault, formatter, formatters, state: id => engines.get(id)?.state?.() || null, t, focus, focusWaiver, inspect, navigable, checkDesign, docVersion, headless});
 })();
 globalThis.WaffleNavCommon?.ready?.(h => globalThis.WaffleChecks.attach(h));

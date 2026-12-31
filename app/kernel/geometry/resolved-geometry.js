@@ -6,7 +6,7 @@ if (!globalThis.WaffleCopper && typeof require === "function") require("./copper
 globalThis.WaffleResolvedGeometry = (() => {
   const G = globalThis, Host = G.WaffleKernelHost, bindings = new WeakMap(), views = new WeakMap(), lineage = new WeakMap();
   const pourCopies = new WeakMap(), copperBoxes = new WeakMap(), layerLists = new Map();
-  const historyLimit = 24, historyRows = 4096, noRegions = Object.freeze([]);
+  const historyLimit = 24, historyRows = 4096, noRegions = Object.freeze([]), EMPTY_BORES = Object.freeze({query: () => []});
   const filmFields = ["maskExpansion", "pasteExpansion", "overrideExpansions", "tentVias", "tentTop", "tentBottom"];
   const FIXED_LAYERS = new Set(["Outline", "Top mask", "Bottom mask", "Top paste", "Bottom paste", "Silk", "Bottom silk"]);
   let generation = 0;
@@ -56,7 +56,8 @@ globalThis.WaffleResolvedGeometry = (() => {
   function graphic(ctx, shape, member, transform) {
     const width = module("WaffleResolvedLand").shapeStrokeWidth(shape), layer = shape.layer || "Top", net = shape.net || null;
     const role = shape.keepout || /^keep-?out/i.test(layer) ? "keepout" : /silk|overlay/i.test(layer) ? "legend" : "drawing", polarity = curves().artworkPolarity(shape);
-    curves().artworkInk(shape, width, (ink, part) => ctx.emit(part === "outline" ? [...member, "stroke"] : member, role, layer, mapInk(ink, transform), {polarity, net}));
+    let outlines = 0;
+    curves().artworkInk(shape, width, (ink, part) => ctx.emit(part === "outline" ? (outlines++ ? [...member, "stroke", String(outlines - 1)] : [...member, "stroke"]) : member, role, layer, mapInk(ink, transform), {polarity, net}));
   }
   function collectInk(ctx, geometry) {
     const {doc, item} = ctx, L = module("WaffleResolvedLand");
@@ -88,7 +89,7 @@ globalThis.WaffleResolvedGeometry = (() => {
       else graphic(ctx, item, []);
       for (const o of L.traceOpenings(item, item.layer)) {
         const role = o.layer.endsWith(" mask") ? "mask" : "paste";
-        if (o.fill) { curves().artworkInk(o, o.width, (ink, part) => ctx.emit(part === "outline" ? ["stroke"] : [], role, o.layer, ink)); continue; }
+        if (o.fill) { let outlines = 0; curves().artworkInk(o, o.width, (ink, part) => ctx.emit(part === "outline" ? (outlines++ ? ["stroke", String(outlines - 1)] : ["stroke"]) : [], role, o.layer, ink)); continue; }
         const centerline = curves().pathEdges(item); if (centerline.length) ctx.emit([], role, o.layer, {kind: "stroke", centerline, width: o.width});
       }
     } else if (item.kind === "polygon" && item.keepout) graphic(ctx, {...item, fill: true}, []);
@@ -303,11 +304,12 @@ globalThis.WaffleResolvedGeometry = (() => {
     for (const {before, after} of changes.values()) { if (before?.owner.kind === "board" && after?.owner.kind === "board") boards.push([before, after]); else { if (before) rows.push(before); if (after) rows.push(after); } }
     return dirty(rows, boards);
   }
-  function sameLayers(group, a, b, appended) {
+  function sameLayers(group, a, b, appended, layerNames) {
     if (a?.kind === "part" || b?.kind === "part" || a && !isFixedOrCopper(WaffleLayers.boardLayer(a))) return false;
     if (!b) return true;
     const layer = WaffleLayers.boardLayer(b);
-    return isFixedOrCopper(layer) || !a && appended.includes(b) && group.geometry.layers.some(r => r.name === layer);
+    return isFixedOrCopper(layer) || !a && (appended instanceof Set ? appended.has(b) : appended.includes(b)) &&
+      (layerNames ? layerNames.has(layer) : group.geometry.layers.some(r => r.name === layer));
   }
   function firstsStand(group, doc, delta, since, seq) {
     const U = G.WaffleJournal, M = material(), defs = group.geometry.defs ?? M.defsOf(group.input?.project);
@@ -357,8 +359,10 @@ globalThis.WaffleResolvedGeometry = (() => {
       const delta = ordered || (journal?.ids && {change: journal, append: [], reorder: true});
       if (itemsChanged && !delta) { cold(binding, plan); return null; }
       const placed = delta?.reorder ? U.placedItems?.(doc, old?.seq) : null;
-      const objectsMay = delta && ([...delta.change.ids].some(id => { const a = rows.get(id)?.item, b = delta.change.items.get(id); return ["kind", "layer", "fromLayer", "toLayer", "def"].some(k => a?.[k] !== b?.[k]) && !sameLayers(group, a, b, delta.append); })
-        || delta.reorder && (!placed || [...placed.keys()].some(i => !sameLayers(group, i, null, []))));
+      const appended = delta?.append?.length > 16 ? new Set(delta.append) : delta?.append;
+      const layerNames = delta ? new Set(group.geometry.layers.map(r => r.name)) : null;
+      const objectsMay = delta && ([...delta.change.ids].some(id => { const a = rows.get(id)?.item, b = delta.change.items.get(id); return ["kind", "layer", "fromLayer", "toLayer", "def"].some(k => a?.[k] !== b?.[k]) && !sameLayers(group, a, b, appended, layerNames); })
+        || delta.reorder && (!placed || [...placed.keys()].some(i => !sameLayers(group, i, null, [], layerNames))));
       const mayLayers = objectsMay && !firstsStand(group, doc, delta, old?.seq, v?.seq) || copperVersion(v) !== copperVersion(old) || defChanges?.size && [...defChanges].some(id => group.byDefinition.has(id));
       if (mayLayers && JSON.stringify(material().layers(input.doc, binding.project)) !== JSON.stringify(group.geometry.layers)) { const oldG = binding.groups; cold(binding, plan); return allRowsChanged(oldG, binding.groups); }
       deltas.push({group, delta});
@@ -472,9 +476,27 @@ globalThis.WaffleResolvedGeometry = (() => {
         for (const f of resolved(row).value.features) if ((!layer || f.key.layer === layer) && (!bounds || intersects(f.bounds, bounds))) yield f;
       }
     }
+    let boreIndex = null;
+    function viewBoreIndex() {
+      const dragging = !binding.detached && liveDrag(binding.project);
+      if (!dragging && boreIndex) return boreIndex;
+      const all = [];
+      for (const row of rows()) for (const {bore} of resolveDrilling(row).bores) all.push(bore);
+      const idx = all.length ? material().cutterIndex(all) : EMPTY_BORES;
+      if (!dragging) boreIndex = idx;
+      return idx;
+    }
     function* bores({crossesLayer, bounds} = {}) {
       const layer = crossesLayer && binding.layers.find(r => r.name === crossesLayer); if (crossesLayer && !layer) return;
-      for (const row of rows()) for (const {bore, bounds: b} of resolveDrilling(row).bores) if ((!layer || material().overlapsZ(bore.z, layer.z)) && (!bounds || intersects(bounds, b))) yield bore;
+      if (bounds) {
+        const hits = viewBoreIndex().query(bounds);
+        for (let i = 0; i < hits.length; i++) {
+          const {bore} = hits[i];
+          if (!layer || material().overlapsZ(bore.z, layer.z)) yield bore;
+        }
+        return;
+      }
+      for (const row of rows()) for (const {bore} of resolveDrilling(row).bores) if (!layer || material().overlapsZ(bore.z, layer.z)) yield bore;
     }
     const drillDiagnostics = () => iterable(function* () { for (const r of rows()) yield* resolveDrilling(r).diagnostics; });
     const view = Object.freeze({
@@ -486,12 +508,19 @@ globalThis.WaffleResolvedGeometry = (() => {
       area(key, stage) {
         assertCurrent(); const r = lookup(key.owner), res = r && resolved(r);
         const f = res?.keys ? res.keys.get(featureKey(key)) : res?.value.features.find(x => sameFeature(x.key, key));
-        return f ? immutable(material().featureArea(f, stage === "finished" ? [...bores({crossesLayer: key.layer, bounds: f.bounds})] : [], stage, binding)) : Object.freeze([]);
+        if (!f) return Object.freeze([]);
+        const occ = stage === "finished" ? binding.layers.find(o => o.name === key.layer) : null;
+        const opts = occ?.kind === "copper" ? {layers: binding.layers, index: viewBoreIndex()} : binding;
+        return immutable(material().featureArea(f, null, stage, opts));
       },
       layerArea(layer, stage, bounds, z) {
         assertCurrent();
-        if (binding.detached && binding.layers.some(o => o.name === layer && o.kind === "copper")) { const u = [...binding.groups.values()].find(g => g.board.geometry.copperProblem); if (u) throw Error("Settle copper before composing a detached copper layer (" + u.board.geometry.copperProblem + ")"); }
-        return immutable(material().layerArea([...features({layer, bounds})].filter(f => f.key.role !== "keepout"), stage === "finished" ? [...bores({bounds})] : [], layer, stage, bounds, z, binding));
+        const occ = binding.layers.find(o => o.name === layer);
+        if (binding.detached && occ?.kind === "copper") { const u = [...binding.groups.values()].find(g => g.board.geometry.copperProblem); if (u) throw Error("Settle copper before composing a detached copper layer (" + u.board.geometry.copperProblem + ")"); }
+        const artwork = [...features({layer, bounds})].filter(f => f.key.role !== "keepout");
+        if (!artwork.length) return Object.freeze([]);
+        const opts = stage === "finished" && (occ?.kind === "copper" || occ?.kind === "dielectric") ? {layers: binding.layers, index: viewBoreIndex()} : binding;
+        return immutable(material().layerArea(artwork, null, layer, stage, bounds, z, opts));
       }
     });
     views.set(view, {binding, token, rows: overlay || keyedRows(binding), lookup, assertCurrent, drillDiagnostics}); return view;
@@ -514,7 +543,7 @@ globalThis.WaffleResolvedGeometry = (() => {
   function captureDefinitions(binding) {
     const versions = new Map(), defs = new Map(), changed = new Set(binding.defs?.keys()), U = G.WaffleJournal;
     for (const def of binding.project.library) {
-      const version = U?.definitionVersion?.(def) ?? 0, prior = binding.definitionSources?.get(def.id), sameDef = prior?.def === def && prior.version === version;
+      const version = U?.definitionVersion?.(def) ?? null, prior = binding.definitionSources?.get(def.id), sameDef = version != null && prior?.def === def && prior.version === version;
       versions.set(def.id, {def, version}); defs.set(def.id, sameDef ? binding.defs.get(def.id) : clone(def)); if (sameDef) changed.delete(def.id); else changed.add(def.id);
     }
     binding.definitionSources = versions; binding.defs = defs; return changed;

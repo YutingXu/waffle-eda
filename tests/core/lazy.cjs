@@ -72,12 +72,18 @@ for (const f of [...pref(U, "navigation/crossprobe.js", "workbench/windowed-tabl
     "pcb-editing/board-shape-ui.js", "translator-worker/board-shape-sources.js", "pcb-editing/board-shape.js", "pcb-editing/pcb-text.js", "pcb-editing/pcb-text-rich.js",
     "schematic-authoring/sch-object-tools.js")]) assert.ok(allFiles.includes(f) && !eager.includes(f), f);
 assert.ok(!/[^.?\w]WaffleDesignReview\.connectivity\}/.test(read(U + "workbench/editor.js").replace(/globalThis\.WaffleDesignReview&&\{open:WaffleDesignReview\.connectivity\}/, "")));
+assert.ok(!/(?<![.\w])WaffleWireEdit\./.test(read(U + "workbench/editor.js")), "editor.js must guard every WaffleWireEdit dereference before lazy load");
 const pcbText = P + "pcb-editing/pcb-text.js";
 for (const [list, a, b] of [[eager, "lazy.js", U + "workbench/editor.js"], [eager, S + "geometry-graphics/path-record.js", U + "canvas-host/canvas.js"],
   [eager, S + "geometry-graphics/geometry.js", K + "model/spatial.js"], [L.files("WaffleHistoryView"), commitGraph, P + "history-diff-merge/history-view.js"],
   [L.files("WaffleImportFormats"), P + "schematic-authoring/sch-curves.js", P + "import-export-kicad/import-kicad.js"],
   [L.files("WaffleImportFormats"), P + "import-export-kicad/kicad-copper.js", P + "import-export-kicad/import-kicad.js"],
+  [L.files("WaffleImportFormats"), P + "drc/rules.js", P + "import-export-kicad/import-kicad.js"],
+  [L.files("WaffleImportFormats"), K + "format2/source-file.js", P + "import-export-eagle-easyeda/import-easyeda.js"],
   [L.files("WaffleKiCad"), P + "import-export-kicad/kicad-copper.js", P + "import-export-kicad/kicad-export.js"],
+  [L.files("WaffleKiCad"), S + "parsers/kicad-records.js", P + "import-export-kicad/kicad-export.js"],
+  [L.files("WaffleAgentBridge"), P + "pcb-editing/pcb-edit.js", P + "ai-assistant/agent-mcp-bridge.js"],
+  [L.files("WaffleAgentBridge"), P + "schematic-authoring/sch-place.js", P + "ai-assistant/agent-mcp-bridge.js"],
   ...[...pref(P, "pcb-routing/router.js", "drc/drc.js", "fab-outputs/fab-outputs.js", "pcb-routing/length-tuning.js", "pcb-stackup/rigid-flex.js", "import-export-kicad/kicad-export.js",
     "pcb-autorouter/autorouter.js", "fab-outputs/fab-profiles.js").map(x => [P + "drc/rules.js", x]), [P + "import-export-altium/io.js", P + "translator-worker/import-worker-client.js"],
   [S + "geometry-graphics/stroke-font.js", pcbText], [S + "geometry-graphics/stroke-font.js", P + "fab-outputs/fab-outputs.js"],
@@ -88,6 +94,7 @@ for (const [list, a, b] of [[eager, "lazy.js", U + "workbench/editor.js"], [eage
   ...pref(P, "bom/bom.js", "fab-outputs/fab-outputs.js", "mcad-dxf/step-export.js", "stress/stress.js").map(x => [P + "editor-tools/variants.js", x]),
   ...[...pref(P, "eco-netlist/eco.js", "erc/erc.js", "bom/bom.js", "pcb-editing/rooms.js", "annotate/annotate.js"), K + "runtime/atrium-api.js"]
     .map(x => [P + "schematic-authoring/multichannel.js", x])].map(([a, b]) => [allFiles, a, b])]) before(list, a, b);
+assert.ok(!L.files("WaffleKiCad").includes(P + "translator-worker/import-formats.js"), "WaffleKiCad must not pull in WaffleImportFormats");
 const scopeBook = (scope, ex = {}) => ({version: 3, list: [{id: "rule", type: "ercUnconnectedPins", enabled: true, scope, ...ex}]});
 const allSc = {languageVersion: 1, source: "object"}, scoped = {languageVersion: 1, source: 'object where component.designator = "J1"'};
 const bRd = ["WaffleRules", "WaffleGeometryCurves", "WaffleConnectivity"], doc = (kind, ex) => ({documents: [{kind, ...ex}]});
@@ -112,7 +119,8 @@ require("../support/async-suite.cjs")(async () => {
   const appended = [], cascade = styleSlots.map(href => ({id: "lazy-style:" + href})), stopped = [], alsoDefines = {}, readsAtLoad = {}, defines = {};
   const reg = (n, s, o, acts) => { L.register(n, {scripts: [s], ...o}, acts); defines[s] = n; }, clr = () => (appended.length = 0);
   let failNext = null, variantSheet, failedStyle;
-  const failRetry = async (mod, src, n = 2) => { failNext = src; await assert.rejects(L.need(mod), new RegExp("Couldn't load " + src.replace(/[/.]/g, "\\$&"))); await ticks(n); };
+  const failRetry = async (mod, src, n = 2) => { failNext = src; await assert.rejects(L.need(mod), {part: src, message: "Part of Waffle did not load. Try again, or restart Waffle."}); await ticks(n); };
+  const probes = {}; // a script that reads this global as it runs, and defines its own whether it is there or not
   const motionProviders = new Set([...pref(U, "ui/surface-motion.js", "workbench/editor-motion.js", "commands-keymap/command-broker.js", "commands-keymap/command-catalog.js"),
     P + "editor-tools/motion-service.js"]);
   const translator = L.files("WaffleTranslatorClient").filter(f => f.startsWith(P + "translator-worker/import-worker-client") || f.endsWith("translator-jobs.js"));
@@ -122,10 +130,12 @@ require("../support/async-suite.cjs")(async () => {
     if (node.href === P + "editor-tools/variants.css") { variantSheet = node; return; }
     setTimeout(() => {
       if (node.src === failNext || node.href === failedStyle && failedStyle) { failNext = failedStyle = null; node.onerror(); return; }
+      document.currentScript = node; void globalThis[probes[node.src]];
       if (motionProviders.has(node.src)) require(path.join(app, node.src));
       else if (translator.includes(node.src)) try { new Function(read(node.src))(); } catch { stopped.push(node.src); }
       else if (node.src && defines[node.src] && (!readsAtLoad[node.src] || globalThis[readsAtLoad[node.src]])) globalThis[defines[node.src]] = {from: node.src};
-      for (const n of alsoDefines[node.src] || []) globalThis[n] = {from: node.src}; (node.onload || (() => {}))();
+      for (const n of alsoDefines[node.src] || []) globalThis[n] = {from: node.src};
+      document.currentScript = null; (node.onload || (() => {}))();
     }, 0);
   };
   globalThis.document = {documentElement: {dataset: {}}, addEventListener() {}, head: {append: attach}, querySelectorAll: () => [],
@@ -170,8 +180,9 @@ require("../support/async-suite.cjs")(async () => {
   for (const [k, f] of [["mcad-idf", S + "encoding-crypto/zip.js"], ["mcad-idx", S + "encoding-crypto/zip.js"],
     ["kicad-schematic", S + "parsers/sexpr.js"], ["altium-io", P + "translator-worker/import-scrub.js"]]) assert.ok(WaffleTranslatorWorkerModules[k].includes(f), k);
   const core = new Set(appended); clr(); assert.equal((await L.need("WaffleRulesEditor")).from, P + "drc/rules-editor.js");
-  eq(appended, [P + "query/query-exchange.js", P + "drc/altium-rule-conversion.js", ...pref(U, "ui/motion.js", "ui/spatial-motion.js", "ui/spatial-motion.css",
-    "navigation/doc-views.js", "navigation/doc-views.css"), ...L.files("WaffleNumericFields").filter(f => !core.has(f)), P + "drc/rules-editor.js", P + "drc/rules-editor.css"]);
+  eq(appended, [K + "findings/findings.js", P + "query/query-exchange.js", P + "drc/altium-rule-conversion.js", ...pref(U, "ui/motion.js", "ui/spatial-motion.js", "ui/spatial-motion.css",
+    "navigation/doc-views.js", "navigation/doc-views.css"), ...L.files("WaffleNumericFields").filter(f => !core.has(f) && f !== K + "findings/findings.js")
+      .flatMap(f => f.endsWith("/calculation-checks.js") ? [f, f.replace(/js$/, "css")] : [f]), P + "drc/rules-editor.js", P + "drc/rules-editor.css"]);
   clr(); await failRetry("WaffleDRC", P + "drc/drc.js"); eq([loadCounts().failed, L.pending("WaffleDRC")], [1, false]);
   clr(); assert.equal((await L.need("WaffleDRC")).from, P + "drc/drc.js"); assert.ok(appended.includes(P + "drc/drc.js"));
   eq([globalThis.WaffleDesignators?.from, globalThis.WafflePCBTextRich?.from, globalThis.WaffleMaskOpenings?.from],
@@ -182,9 +193,22 @@ require("../support/async-suite.cjs")(async () => {
   clr(); eq([(await L.need("WaffleExampleWorkerSource")).from, appended], ["example-worker-source.js", ["example-worker-source.js"]]);
   reg("WaffleBundle", "bundle.js"); alsoDefines["bundle.js"] = ["WaffleBundleRecords"];
   const [recs, bun] = await L.need(["WaffleBundleRecords", "WaffleBundle"]); eq([recs.from, bun.from], ["bundle.js", "bundle.js"]);
-  await assert.rejects(L.need(["WaffleBundle", "WaffleNope"]), /WaffleNope is not available in this build/); assert.equal(loadCounts().failed, 1); session.stop();
+  await assert.rejects(L.need(["WaffleBundle", "WaffleNope"]), {part: "WaffleNope", message: "Part of Waffle is not available in this build."}); assert.equal(loadCounts().failed, 1); session.stop();
   reg("WaffleBase", "base.js"); reg("WaffleOnBase", "on-base.js", {deps: ["WaffleBase"]}); readsAtLoad["on-base.js"] = "WaffleBase";
   await failRetry("WaffleOnBase", "base.js"); assert.equal((await L.need("WaffleOnBase")).from, "on-base.js");
+  // One that reads it and runs all the same holds nothing of it: it runs again too, and so does what reads that one. One
+  // that does not read it as it runs stays, and so does a script that another module lists, which does without the failed one.
+  reg("WaffleHoldsBase", "holds-base.js", {deps: ["WaffleBase"]}); probes["holds-base.js"] = "WaffleBase";
+  reg("WaffleHoldsHolder", "holds-holder.js", {deps: ["WaffleHoldsBase"]}); probes["holds-holder.js"] = "WaffleHoldsBase";
+  L.register("WaffleUsesBase", {scripts: ["shared.js", "uses-base.js"], deps: ["WaffleBase"]}); L.register("WaffleAlone", {scripts: ["shared.js", "alone.js"]});
+  Object.assign(defines, {"shared.js": "WaffleShared", "uses-base.js": "WaffleUsesBase", "alone.js": "WaffleAlone"}); probes["shared.js"] = "WaffleBase";
+  L.release("WaffleBase"); failNext = "base.js"; clr();
+  const [holder, uses, alone] = await Promise.allSettled(["WaffleHoldsHolder", "WaffleUsesBase", "WaffleAlone"].map(n => L.need(n)));
+  eq([holder.reason.part, uses.reason.part, alone.value?.from], ["base.js", "base.js", "alone.js"]);
+  eq([["WaffleBase", "WaffleHoldsBase", "WaffleHoldsHolder", "WaffleAlone"].map(n => L.has(n)), globalThis.WaffleHoldsBase, globalThis.WaffleHoldsHolder, L.failed("WaffleHoldsHolder")],
+    [[false, false, false, true], undefined, undefined, true]);
+  const once = ["base.js", "holds-base.js", "holds-holder.js", "shared.js", "uses-base.js", "alone.js"]; eq(appended, once);
+  await L.need(["WaffleHoldsHolder", "WaffleUsesBase"]); eq(appended.slice(once.length), ["base.js", "holds-base.js", "holds-holder.js"]); // what read it ran again, in order, and nothing else
   for (const s of [U + "problems-diagnostics/checks.js", ...pref(P, "cross-checks/cross-findings.js", "drc/drc-findings.js", "erc/erc-findings.js")]) {
     delete globalThis[defines[s]]; readsAtLoad[s] = "WaffleFindings";
   }
@@ -196,7 +220,7 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(translator.length, 2); delete globalThis.WaffleJobs; new Function(read(K + "jobs/jobs.js"))(); const jobs = globalThis.WaffleJobs;
   for (const src of [translator[0], K + "jobs/jobs.js", translator[1]]) {
     if (translator.includes(src)) { globalThis.WaffleJobs = jobs; failNext = src; } else globalThis.WaffleJobs = {};
-    const ld = assert.rejects(L.need("WaffleTranslatorClient"), translator.includes(src) ? new RegExp("Couldn't load " + src) : /did not load/);
+    const ld = assert.rejects(L.need("WaffleTranslatorClient"), translator.includes(src) ? {part: src} : /did not load/);
     for (let i = 0; i < 6; i++) { eq([globalThis.WaffleTranslatorClient, L.has("WaffleTranslatorClient")], [undefined, false]); await tick(); }
     await ld;
   }

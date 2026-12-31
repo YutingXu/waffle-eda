@@ -9,14 +9,13 @@
 .si-tabs .ui-tab {display:inline-flex;align-items:center;gap:var(--s-6)}
 
 /* 2-pane Master-Detail workspace */
-.si-workspace {display:grid;grid-template-columns:minmax(0,1.35fr) 336px;flex:1 1 0;min-height:0;overflow:hidden}
+/* The table of nets needs 590 px; in a narrower tool the detail gives way first. */
+.si-workspace {display:grid;grid-template-columns:minmax(0,1fr) clamp(244px,100cqi - 590px,336px);flex:1 1 0;min-height:0;overflow:hidden}
 
 /* Left pane: tabbed results table */
 .si-main {display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--field)}
 .si-table-wrap {flex:1 1 0;overflow:auto;min-height:0}
 .si-row {cursor:default}
-.si-row:hover td {background:var(--hover)}
-.si-row[aria-selected="true"] td {background:color-mix(in srgb,var(--selection) 42%,var(--field));color:var(--ink)}
 .si-row:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w))}
 .si-detail-col {inline-size:100%;max-inline-size:0;color:var(--muted)}
 .si-empty-wrap {flex:1 1 auto;display:flex;align-items:center;justify-content:center;padding:var(--s-24)}
@@ -37,14 +36,9 @@
 .si-step.si-antipad {stroke:var(--muted)}
 .si-step.si-nomodel {stroke:var(--err-mark);stroke-dasharray:3 2}
 
-.si-dialog {--ui-prop-label:120px}
+.si-detail {--ui-prop-label:72px}
 .si-finding-note {margin:0;font-size:var(--fs-11);line-height:var(--lh)}
 .si-zoom-btn {width:100%;justify-content:center}
-
-/* Below the tool's own 840 px, the table keeps the width of its columns and the detail gives way. */
-@container ui-tool (min-width: 755px) and (max-width: 837px) {
-  .si-workspace {grid-template-columns:512px minmax(0,1fr)}
-}
 
 @container ui-tool (max-width: 754px) {
   .si-workspace {display:flex;flex-direction:column;overflow-y:auto}

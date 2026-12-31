@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"); const WaffleCommandsHeadless = require("../support/command-host.cjs");
 const {loadApp, clone, fakeStorage, checkThrows} = require("../support/project-test.cjs");
 loadApp("uuid-v7", "model", "project-session", "parts", "bom", "zip", "zipjs-deflate", "format-2-models", "translator-provenance",
-  "@format2", "format-2-upgrades", "revisions", "@commands", "widget-fallback", "widget-catalogue", "sheet-widgets", "table-data", "table-format", "diff", "autosave");
+  "@format2", "format-2-upgrades", "revisions", "@commands", "widget-fallback", "widget-catalogue", "sheet-widgets", "table-data", "table-format", "diff", "nav-common", "autosave");
 require("../../mcp/folder-save.js"); const F = WaffleFormat2, M = WaffleFormat2Model, RV = WaffleRevisions, P = WaffleProposal, Save = WaffleMCPFolderSave;
 const ROOT = path.join(__dirname, "../fixtures/format-2"); const WINDOW = new Set(["revision", "revisions", "revisionStore", "revisionAssets", "revisionsUnavailable"]);
 const walk = dir => fs.readdirSync(dir, {withFileTypes: true}).flatMap(e => e.isDirectory() ? walk(path.join(dir, e.name)).map(f => e.name + "/" + f) : [e.name]);

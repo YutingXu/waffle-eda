@@ -16,7 +16,7 @@ function bomTable(bom) {
   const rows = Array.isArray(bom?.rows) ? bom.rows : [];
   if (!columns.length && !rows.length) return null;
   return {
-    title: bom.title || "Bill of Materials",
+    title: bom.title || "Bill of materials",
     headerRows: columns.length ? 1 : 0,
     rows: [
       ...(columns.length ? [columns.map(c => String(c?.label ?? c?.key ?? ""))] : []),
@@ -90,7 +90,7 @@ exports.activate = function activate(api) {
       if (opts.includeBom) {
         await api.ui.setStatus("pptx.export", {
           text: "Exporting PowerPoint (BOM)\u2026",
-          tooltip: "Adding Bill of Materials table"
+          tooltip: "Adding the bill of materials"
         });
         const tbl = bomTable(await api.bom());
         if (tbl) extraTables.push(tbl);

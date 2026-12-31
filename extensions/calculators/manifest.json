@@ -1,6 +1,6 @@
 {
   "id": "waffle.calculators",
-  "name": "Engineering Calculators",
+  "name": "Engineering calculators",
   "publisher": "Waffle",
   "version": "1.0.0",
   "apiVersion": 1,
@@ -23,7 +23,7 @@
       {
         "command": "calculators.show",
         "title": "Engineering calculators",
-        "description": "Open the Engineering Calculators panel in the editor."
+        "description": "Open the engineering calculators panel in the editor."
       },
       {
         "command": "calculators.compute",

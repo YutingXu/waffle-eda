@@ -92,8 +92,8 @@ if (!isMainThread) {
     if(bundle)vm.runInContext(fileText("worker-source.js"),page);
     vm.runInContext(fileText("translator-table.js"),page);
     vm.runInContext(fileText("translator-registry.js"),page);
-    for (const file of ["kernel-host.js", "layers.js", "trace.js", ...(recording ? ["performance-diagnostics.js", "diagnostics.js"] : []), "worker-pool.js", "jobs.js", "job-host.js",
-      "import-worker-client.js", "translator-jobs.js"]) vm.runInContext(fileText(file),page);
+    for (const file of ["kernel-host.js", "layers.js", "trace.js", "faults.js", "holdings.js", "holdings-host.js", ...(recording ? ["performance-diagnostics.js", "diagnostics.js"] : []), "worker-pool.js", "jobs.js", "job-host.js",
+      "import-worker-client.js", "translator-jobs.js", "part-body.js", "part-models.js", "part-files.js"]) vm.runInContext(fileText(file),page);
     return {api:page.WaffleImport,page,stats,diagnostics:page.WaffleDiagnostics,enableOdb() {odbEnabled = true;},disableOdb() {odbEnabled = false;}};
   }
   function sourceBoard() {
@@ -215,6 +215,26 @@ if (!isMainThread) {
       const actual = await host({bundle:false}).api.export("netlist-"+format,project,{source:"schematic"});
       assert.equal(actual.files[0].text,expected,format+" netlist preserves channel designators and pin metadata");
     }
+    // Cold bundled (WaffleImportWorkerSource) KiCad board export with a net-scoped design rule must work without WaffleImportFormats.
+    {
+      const kProj = Waffle.project("WorkerKiCadRules", []);
+      const kBoard = kProj.documents.find(d => d.kind === "pcb");
+      kBoard.outline = [[0, 0], [20, 0], [20, 20], [0, 20]];
+      kBoard.items = [
+        {id: "kt1", kind: "track", layer: "Top", width: 0.2, net: "NET_ALPHA_1", points: [[1, 1], [5, 1]]},
+        {id: "kt2", kind: "track", layer: "Top", width: 0.2, net: "net*1", points: [[1, 3], [5, 3]]}
+      ];
+      kProj.rules = {format: "atrium-rules", version: 3, units: "mm", list: [
+        {id: "kr1", type: "clearance", name: "WildNet", enabled: true, severity: "error", priority: 1, gap: 0.25,
+          scope: WaffleDesignQueryRecord.selector("net", "net*1"), scope2: WaffleDesignQueryRecord.selector("all")}
+      ]};
+      const kWorker = host({bundle: true});
+      const kOut = await kWorker.api.export("kicad", kProj, {documentId: kBoard.id});
+      assert.deepEqual(kWorker.stats.opened, ["embedded"]);
+      const druFile = kOut.files.find(f => f.name.endsWith(".kicad_dru"));
+      assert.ok(druFile && druFile.text.includes("WildNet"), "embedded worker KiCad export emits .kicad_dru for net-scoped rule");
+      assert.ok((kOut.report?.notes || []).some(n => n.includes("nets net*1 and NET_ALPHA_1")), "embedded worker KiCad export notes wildcard net ambiguity");
+    }
   }
   async function verifyFrameExports(api) {
     for (const name of ["sch-objects","design-query-record","hierarchy"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
@@ -317,7 +337,7 @@ if (!isMainThread) {
       assert.equal(stats.fallback,0,"parse errors do not retry on the UI thread");
       const progress = [], [, imported] = await api.readSet(kiCadFiles, {onProgress: p => progress.push(p.done)});
       assert.deepEqual(progress, [0, 1, 2], "progress after each file");
-      await assert.rejects(api.readSet([{name:"bad.kicad_pcb",bytes:Buffer.from("(kicad_pcb")}]), /bad\.kicad_pcb.*truncated/);
+      await assert.rejects(api.readSet([{name:"bad.kicad_pcb",bytes:Buffer.from("(kicad_pcb")}]), /bad\.kicad_pcb.*ends too early/);
       require(appFile("import-link.js"));
       // The project the read joins signs the source's fill, over its own rules.
       const joined = ({documents, library}) => {

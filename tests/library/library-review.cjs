@@ -205,6 +205,12 @@ console.log("PASS library update preview and apply retain wire-interior contacts
   assert.match(L.diffDefs(old, next).join("\n"), /pad EP moved 3,0 → 5,0/);
   assert.match(L.diffDefs(old, next).join("\n"), /mask expansion/);
   assert.match(D.svg(old, next, "footprint"), /ld-mod/);
+  // Every built-in symbol is drawn with its leads, also where only a line of the drawing gives the lead.
+  for (const def of WaffleParts.catalogue) {
+    const leads = [...D.svg(def, def, "symbol").matchAll(/<line class="ld-[^"]*" x1="([^"]*)" y1="([^"]*)" x2="([^"]*)" y2="([^"]*)"/g)].map(m => Math.hypot(m[1] - m[3], m[2] - m[4]).toFixed(2));
+    assert.equal(leads.length, def.symbol?.pins?.length || 0, def.name);
+    assert.deepEqual(leads, (def.symbol?.pins || []).map(p => L.pinGeometry(p, def.symbol.shapes).length.toFixed(2)), def.name);
+  }
 }
 console.log("PASS identical reordered lands stay current and the second physical land shows move, plating, layer and mask edits");
 

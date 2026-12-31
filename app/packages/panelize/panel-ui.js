@@ -294,7 +294,7 @@ globalThis.WafflePanelUI = (() => {
     // Tabs: a grip on every tab; hover and the picked tab in the accent colour; dragged ones marked.
     for (const t of G.tabs) {
       const r = t.rect, on = (state.hover?.kind === "tab" && state.hover.tab.key === t.key && state.hover.tab.t === t.t) || t === tabSel;
-      c.globalAlpha = on ? .9 : .45; c.fillStyle = on ? accent : ink;
+      c.globalAlpha = on ? .9 : .45; c.fillStyle = on ? accent : WafflePCBAppearance.system.origin;
       const cx = (r[0] + r[2]) / 2, cy = (r[1] + r[3]) / 2, horiz = t.side === "top" || t.side === "bottom", gw = px(on ? 12 : 9), gh = px(3);
       c.fillRect(horiz ? cx - gw / 2 : cx - gh / 2, horiz ? cy - gh / 2 : cy - gw / 2, horiz ? gw : gh, horiz ? gh : gw);
       if (t.manual) { c.globalAlpha = .9; c.beginPath(); c.arc(cx, cy, px(2), 0, Math.PI * 2); c.fillStyle = accent; c.fill(); }
@@ -393,7 +393,7 @@ globalThis.WafflePanelUI = (() => {
       if (!doc) {
         doc = PN().create(project, {board: board.id});
         const preset = PN().PRESETS.find(x => x.id === PN().startPreset(board, new Map((project.library || []).map(d => [d.id, d]))));
-        doc.panel = PN().applyPreset(doc.panel, preset.id);
+        doc.panel = PN().applyPreset(doc.panel, preset.id, project);
         if (host.edit(() => { project.documents.push(doc); }, undefined, [{doc, items: [], fields: true}]) === false) return null;
         host.info("Panel " + doc.name + " created from the “" + preset.name + "” preset. Its boards stay linked: board edits show here.");
       }
@@ -418,6 +418,7 @@ globalThis.WafflePanelUI = (() => {
       rememberPosition: true,
       tearable: true,
       className: "ui-split-dialog panel-dialog",
+      labelWidth: 120,
       args: {...options, docId: doc.id},
       build(sctx) {
         if (!current()) return sctx.close();
@@ -454,7 +455,7 @@ globalThis.WafflePanelUI = (() => {
         presetSel.onchange = () => {
           const pr = presetList.find(x => x.id === presetSel.value);
           if (!pr) return;
-          set(next => { const q = PN().applyPreset(next, pr.id); Object.keys(next).forEach(k => delete next[k]); Object.assign(next, q); }, "Preset applied: " + pr.name + ".");
+          set(next => { const q = PN().applyPreset(next, pr.id, host.project()); Object.keys(next).forEach(k => delete next[k]); Object.assign(next, q); }, "Preset applied: " + pr.name + ".");
           pv.classList.remove("is-changing"); void pv.offsetWidth; pv.classList.add("is-changing");
         };
         const presetRow = row("Preset", presetSel, {help: " "}), presetHint = presetRow.querySelector(".ui-prop-help");
@@ -540,10 +541,10 @@ globalThis.WafflePanelUI = (() => {
 
         // Panel check: the fab profile it checks against and its findings (a finding with a place zooms to it).
         const FP = globalThis.WaffleFabProfiles, profs = FP?.list ? (() => { try { return FP.list(); } catch { return FP.BUILTIN || []; } })() : FP?.BUILTIN || [];
-        const fab = pSel([["", "From board (default JLCPCB 2-layer)"], ...profs.map(x => [x.id, x.name])], p0.fabProfile || "", "Check against");
+        const fab = pSel([["", "From board (default JLCPCB)"], ...profs.map(x => [x.id, x.name])], p0.fabProfile || "", "Check against");
         fab.onchange = () => set(p => { if (fab.value) p.fabProfile = fab.value; else delete p.fabProfile; });
-        const drcList = pel("ul", null, "panel-drc");
-        const chk = section("Panel check (approximate)", row("Fab profile", fab), drcList);
+        const findings = pel("div");
+        const chk = section("Panel check (approximate)", row("Fab profile", fab), findings);
         const more = K.section("Panel name", {collapsible: true, open: false}, row("Name", name));
 
         const form = pel("div", null, "ui-workspace-controls panel-form"), blocks = pel("div");
@@ -617,12 +618,15 @@ globalThis.WafflePanelUI = (() => {
             cadDim.textContent = size(...r.size) + sizeText;
             statusBadge.textContent = e ? e + " error" + (e === 1 ? "" : "s") : w ? w + " warning" + (w === 1 ? "" : "s") : "Ready for fab";
             statusBadge.dataset.tone = e ? "danger" : w ? "warning" : "success";
-            drcList.replaceChildren(...(r.items.length ? r.items : [{level: "ok", message: "No panel problems found."}]).map(i => {
-              const li = pel("li", null); li.dataset.level = i.level;
-              const text = (i.level === "error" ? "Error: " : i.level === "warning" ? "Warning: " : "") + Waffle.units.told(i, "message", unit());
-              if (i.at) { const b = K.button(text, {variant: "quiet", size: "sm", run: () => zoomTo(i.at)}); b.classList.add("panel-finding"); li.append(b); } else li.textContent = text;
-              return li;
-            }));
+            // One notice, errors first; a finding with a place has a button that zooms to it.
+            const rank = {error: 0, warning: 1}, found = [...r.items].sort((a, b) => (rank[a.level] ?? 2) - (rank[b.level] ?? 2));
+            const said = found.map(i => (i.level === "error" ? "Error: " : i.level === "warning" ? "Warning: " : "") + Waffle.units.told(i, "message", unit()));
+            const notice = K.notice({tone: e ? "danger" : w ? "warning" : found.length ? "info" : "success", ...(found.length ? {items: said} : {text: "No panel problems found."}), doc: tDoc()});
+            notice.querySelectorAll("li").forEach((li, k) => {
+              const {at} = found[k];
+              if (at) li.append(" ", K.button("Show", {variant: "quiet", size: "sm", ariaLabel: "Show: " + said[k], run: () => zoomTo(at)}));
+            });
+            findings.replaceChildren(notice);
           } catch (e) { sizeText = ""; cadDim.textContent = e.message; statusBadge.textContent = "Error"; statusBadge.dataset.tone = "danger"; }
         }
         function fill() {
@@ -722,7 +726,7 @@ globalThis.WafflePanelUI = (() => {
       wrap.append(input);
       return propRow(label, wrap, domDoc);
     };
-    box.append(cellHead, propRow("Board", b, domDoc), propRow("Rotation", rot, domDoc), flag("mirror", "Flipped (bottom side up)", skip), flag("skip", "Leave this cell empty"));
+    box.append(cellHead, propRow("Board", b, domDoc), propRow("Rotation", rot, domDoc), flag("mirror", "Flipped", skip), flag("skip", "Empty"));
     return [box];
   }
 
@@ -736,26 +740,26 @@ globalThis.WafflePanelUI = (() => {
     state.inspector = node;
     const doc = host.doc(), ui = host.ui;
     node.append(el("h2", doc.name));
+    const s = ui.section(node, "Panel");
     try {
       const r = checkOf(host.project(), doc), P = PN().normalize(doc.panel), names = [...new Set((layoutOf(doc)?.instances || []).map(i => i.board.name))];
       const e = r.items.filter(i => i.level === "error").length, w = r.items.filter(i => i.level === "warning").length;
-      const s = ui?.section ? ui.section(node, "Panel") : node;
-      const line = (label, value) => ui?.row ? ui.row(s, label, value) : s.append(el("p", label + ": " + value));
+      const line = (label, value) => ui.row(s, label, value);
       line("Boards", r.boards + " (" + (names.join(", ") || "none") + ", linked)");
       line("Array", P.rows + " × " + P.cols + (P.alternate ? ", alternating" : ""));
       line("Size", size(...r.size));
       line("Separation", P.separation === "vscore" ? "V-score, " + WaffleI18n.plural(r.vlines, "line") : "Mouse bites, " + WaffleI18n.plural(r.tabs, "tab"));
-      line("Check", e ? WaffleI18n.plural(e, "error") + ", " + WaffleI18n.plural(w, "warning") : w ? WaffleI18n.plural(w, "warning") : "ready for fab (approximate)");
-    } catch (e) { node.append(el("p", e.message)); }
-    if (state.sel) node.append(...cellEditor(doc, () => refreshInspector()));
+      line("Check", e ? WaffleI18n.plural(e, "error") + ", " + WaffleI18n.plural(w, "warning") : w ? WaffleI18n.plural(w, "warning") : "Ready for fab (approximate)");
+    } catch (e) { s.append(el("p", e.message)); }
+    if (state.sel) s.append(...cellEditor(doc, () => refreshInspector()));
     const G = layoutOf(doc), tab = state.tab && G?.tabs.find(t => t.key === state.tab.key && t.t === state.tab.t);
     if (tab) {
       const box = el("div", null, "panel-cell-editor");
       box.append(el("p", "Tab on board " + tab.instance + ", " + tab.side + " edge", "panel-cell-title"), el("p", "At " + len(tab.frac * tab.len) + " of " + len(tab.len) + (tab.manual ? " (dragged)" : " (automatic)"), "panel-hint"),
         WaffleNavCommon.actionButton("Remove tab", () => removeTab(doc, state.tab)));
-      node.append(box);
+      s.append(box);
     }
-    node.append(el("p", "Drag tabs, gaps and rails on the canvas; click a board to edit its cell.", "panel-hint"), WaffleNavCommon.actionButton("Edit panel…", () => open(host)));
+    s.append(el("p", "Drag tabs, gaps and rails on the canvas; click a board to edit its cell.", "panel-hint"), WaffleNavCommon.actionButton("Edit panel…", () => open(host)));
   }
 
   // ------------------------------------------------------------------ install
