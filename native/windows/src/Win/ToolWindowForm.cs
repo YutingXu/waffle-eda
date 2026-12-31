@@ -14,7 +14,6 @@ namespace Waffle.Windows
         readonly MainWindow owner;
         readonly string panelId;
         readonly string appFolder;
-        readonly IHostFs fs;
         CoreWebView2Controller controller;
         CoreWebView2 core;
         bool dark;
@@ -31,12 +30,11 @@ namespace Waffle.Windows
         internal CoreWebView2 Core => core;
         internal string PanelId => panelId;
 
-        internal ToolWindowForm(MainWindow owner, ToolWindowSpec spec, bool defaultDark, string appFolder, IHostFs fs)
+        internal ToolWindowForm(MainWindow owner, ToolWindowSpec spec, bool defaultDark, string appFolder)
         {
             this.owner = owner;
             this.panelId = spec.PanelId;
             this.appFolder = appFolder;
-            this.fs = fs;
             dark = spec.Theme != null ? spec.Theme == "dark" : defaultDark;
 
             ShowInTaskbar = false;
@@ -187,7 +185,7 @@ namespace Waffle.Windows
             Try(() => core.ScreenCaptureStarting += (o, a) => { a.Cancel = true; });
             Try(() => core.SaveAsUIShowing += (o, a) => { a.Cancel = true; });
             Try(() => core.NotificationReceived += (o, a) => { a.Handled = true; });
-            AppResourceHandler.Attach(core, environment, appFolder, fs);
+            core.SetVirtualHostNameToFolderMapping(Policy.VirtualHost, appFolder, CoreWebView2HostResourceAccessKind.Deny);
         }
 
         static void Try(Action set) { try { set(); } catch (Exception) { } }

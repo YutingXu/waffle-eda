@@ -182,7 +182,7 @@ namespace Waffle.Windows
                     toolWindows.Remove(spec.PanelId);
                     existing.CloseProgrammatically();
                 }
-                var form = new ToolWindowForm(this, spec, dark, Path.Combine(root, "app"), fs);
+                var form = new ToolWindowForm(this, spec, dark, Path.Combine(root, "app"));
                 toolWindows[spec.PanelId] = form;
                 await form.AttachWebViewAsync(webViewEnvironment);
                 if (IsDisposed || form.IsDisposed || form.Core == null)
@@ -595,7 +595,7 @@ namespace Waffle.Windows
             };
             core.ProcessFailed += OnProcessFailed;
 
-            AppResourceHandler.Attach(core, webViewEnvironment, Path.Combine(root, "app"), fs);
+            core.SetVirtualHostNameToFolderMapping(Policy.VirtualHost, Path.Combine(root, "app"), CoreWebView2HostResourceAccessKind.Deny);
             if (Native.GetSystemPowerStatus(out var status)) power.StatusFlag(status.SystemStatusFlag);
             var mcpServer = Path.Combine(root, "mcp", "server.py");
             var mcpSnippet = File.Exists(mcpServer) ? ";window.__waffleMcpServerPath=" + Json.Write(mcpServer) : "";

@@ -110,13 +110,7 @@ async function main() {
   assert.equal(opened.request("/", response()).status, 404, "Root boundary must reject before app-directory access");
   assert.equal(streams.length, beforeRoot);
   assert.deepEqual(opened.request("/bundle.js", response()), {
-    headers: {
-      "Cache-Control": "no-cache",
-      "Content-Type": "text/javascript",
-      "Cross-Origin-Opener-Policy": "same-origin",
-      "Cross-Origin-Embedder-Policy": "require-corp",
-      "Cross-Origin-Resource-Policy": "same-origin",
-    },
+    headers: {"Cache-Control": "no-cache", "Content-Type": "text/javascript"},
     body: "synthetic app bytes",
     destroyed: false,
     status: undefined,
@@ -125,8 +119,6 @@ async function main() {
   assert.equal(opened.request("/theme.css", response()).headers["Content-Type"], "text/css");
   assert.equal(opened.request("/note.json", response()).headers["Content-Type"], "application/json");
   assert.equal(opened.request("/page.html", response()).headers["Content-Type"], "text/html");
-  assert.equal(opened.request("/solver.wasm", response()).headers["Content-Type"], "application/wasm");
-  assert.equal(opened.request("/worker.mjs", response()).headers["Content-Type"], "text/javascript");
   assert.equal(opened.request("/picture.bin", response()).headers["Content-Type"], "application/octet-stream");
   assert.equal(opened.request("/missing.js", response()).status, 404);
   const heldResponse = response();
@@ -148,17 +140,7 @@ async function main() {
   const plainRow = quiet.request("/bundle.js", response());
   assert.equal(plainRow.headers["Cache-Control"], undefined);
   assert.equal(plainRow.headers["Content-Type"], "text/javascript");
-  assert.equal(plainRow.headers["Cross-Origin-Opener-Policy"], "same-origin");
-  assert.equal(plainRow.headers["Cross-Origin-Embedder-Policy"], "require-corp");
-  assert.equal(plainRow.headers["Cross-Origin-Resource-Policy"], "same-origin");
   await plain.close();
-
-  const nonIsolated = load(source, streamFs([]));
-  nonIsolated.module.exports.createStaticServer({isolated: false});
-  const nonIsolatedRow = nonIsolated.request("/bundle.js", response());
-  assert.equal(nonIsolatedRow.headers["Cross-Origin-Opener-Policy"], undefined);
-  assert.equal(nonIsolatedRow.headers["Cross-Origin-Embedder-Policy"], undefined);
-  assert.equal(nonIsolatedRow.headers["Cross-Origin-Resource-Policy"], undefined);
 
   const rejectedStreams = [];
   const rejected = load(source, streamFs(rejectedStreams));
@@ -248,9 +230,6 @@ async function main() {
   await Promise.resolve();
   assert.equal(hit.status, 200);
   assert.equal(hit.headers["Content-Type"], "application/javascript");
-  assert.equal(hit.headers["Cross-Origin-Opener-Policy"], "same-origin");
-  assert.equal(hit.headers["Cross-Origin-Embedder-Policy"], "require-corp");
-  assert.equal(hit.headers["Cross-Origin-Resource-Policy"], "same-origin");
   assert.equal(Buffer.from(hit.body).toString(), "buffered bytes");
   assert.equal(miss.status, undefined);
   assert.equal(reads.length, 2);
@@ -291,9 +270,6 @@ async function main() {
     const page = await fetch("http://127.0.0.1:" + server.address().port + "/app/index.html");
     assert.equal(page.status, 200);
     assert.equal(page.headers.get("content-type"), "text/html");
-    assert.equal(page.headers.get("cross-origin-opener-policy"), "same-origin");
-    assert.equal(page.headers.get("cross-origin-embedder-policy"), "require-corp");
-    assert.equal(page.headers.get("cross-origin-resource-policy"), "same-origin");
     assert.equal(await page.text(), fs.readFileSync(path.join(__dirname, "../../app/index.html"), "utf8"));
   } finally {
     await new Promise(resolve => server.close(resolve));

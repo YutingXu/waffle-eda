@@ -12,8 +12,7 @@ namespace Waffle.Windows
     public static class Policy
     {
         /// The editor is served from the app folder under this virtual host (never resolved on
-        /// the network: AppResourceHandler intercepts it with COOP/COEP/CORP headers, and
-        /// .example is reserved by RFC 2606).
+        /// the network: WebView2 maps it to the folder, and .example is reserved by RFC 2606).
         public const string VirtualHost = "app.waffle.example";
         public const string PageUri = "https://" + VirtualHost + "/index.html";
 
@@ -307,20 +306,14 @@ namespace Waffle.Windows
             var parts = rest.Split('\\');
             if (parts.Length < minimum) return false;
             foreach (var part in parts)
-                if (!AcceptableSegment(part)) return false;
+            {
+                if (part.Length == 0 || part == "." || part == ".." || part.IndexOf(':') >= 0) return false;
+                if (part[part.Length - 1] == '.' || part[part.Length - 1] == ' ') return false;
+                int dot = part.IndexOf('.');
+                var stem = (dot >= 0 ? part.Substring(0, dot) : part).TrimEnd(' ');
+                if (Reserved.Contains(stem)) return false;
+            }
             return true;
-        }
-
-        internal static bool AcceptableSegment(string part)
-        {
-            if (string.IsNullOrEmpty(part) || part == "." || part == ".." || part.IndexOf(':') >= 0) return false;
-            if (part[part.Length - 1] == '.' || part[part.Length - 1] == ' ') return false;
-            foreach (char c in part)
-                if (c < 0x20 || c == 0x7f || c == '/' || c == '\\' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|')
-                    return false;
-            int dot = part.IndexOf('.');
-            var stem = (dot >= 0 ? part.Substring(0, dot) : part).TrimEnd(' ');
-            return !Reserved.Contains(stem);
         }
 
         static bool IsLetter(char c) => (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');

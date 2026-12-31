@@ -34,7 +34,6 @@ src/Core/               platform-independent, shared with the tests
   LanRelay.cs           same-network sessions: the relay protocol in lan mode on TcpListener, which adapters count
   LanSockets.cs         the page's ws:// to this computer and the local network, opened by the host (ClientWebSocket)
   HostFiles.cs          Native file handles, Altium source copies, recent projects and library reads
-  AppResources.cs       the app's files as answers to https://app.waffle.example/, with their isolation headers
   FolderProject.cs      Durable format-2 folder transaction and staged assets
   WindowState.cs        remembered window frame and the off-screen rules
   SelfUpdate.cs         Install Update: Ed25519 and manifest checks, safe extraction, the swap worker, restore
@@ -42,7 +41,6 @@ src/Core/               platform-independent, shared with the tests
 src/Win/                Windows only
   Program.cs            entry point: Waffle.exe [Design.waffle]
   MainWindow.cs         window, WebView2 settings and events, accelerators, system menu, own title bar, theme, IHostUi
-  AppResourceHandler.cs AppResources attached to a WebView2
   WinFs.cs              IHostFs on Win32: GetFinalPathNameByHandle, reparse tags, MoveFileEx, owner-only ACLs, named mutex
   GitRunner.cs          python -I -B native/git_head.py (py launcher; skips the Store alias)
   Dialogs.cs            alert / confirm / prompt and the close confirmation
