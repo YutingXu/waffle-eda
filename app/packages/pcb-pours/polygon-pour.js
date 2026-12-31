@@ -10244,7 +10244,7 @@ globalThis.WafflePolygonPour=(()=>{
       const rev0=rev,up=await driveSlices(currentSteps(doc,defs,options,value=>{basis=value;}),still);
       if(!owned())return;
       const before=earlierPours(doc).length;
-      if(up?.value&&!before&&rev0===revisionOf(H)){info("Polygon pours are up to date");return;}
+      if(up?.value&&!before&&rev0===revisionOf(H)){clearRefillFault(doc);info("Polygon pours are up to date");return;}
       // This run fills every pour. A live refill beside it would fill them all twice, and its commit
       // would start this run again: the live refill is stopped, none is due until this run is over
       // (refillDue; a Save waits for this one: pendingSave), and the refill worker lets go of what it kept
@@ -10279,6 +10279,7 @@ globalThis.WafflePolygonPour=(()=>{
         const ta=now();let applied=null;
         edit(()=>{applied=apply(doc,currentDefs,{...opts,result,plan:plan.value},ahead.out.publication);});
         if(!applied)return;
+        clearRefillFault(doc);
         token.whole=null;
         restamp(doc,result.stats.reuseSeq);
         const commit=now()-ta,ms=now()-t0;main+=commit;
@@ -10731,10 +10732,11 @@ globalThis.WafflePolygonPour=(()=>{
       return start();
     }
     const before=earlierPours(doc).length;
-    if(!before&&current(doc,defs,options))return info(repouredText(null,"Polygon pours are up to date",doc,defs));
+    if(!before&&current(doc,defs,options)){clearRefillFault(doc);return info(repouredText(null,"Polygon pours are up to date",doc,defs));}
     specOnChange();
     const t0=now(),s0={...REUSE.stats};let res=null;
     edit(()=>{res=apply(doc,defs,options);});restamp(doc,res?.stats?.reuseSeq);
+    clearRefillFault(doc);
     const ms=now()-t0;REUSE.last={ms,main:ms,worker:0,solved:REUSE.stats.solved-s0.solved,inputHits:REUSE.stats.inputHits-s0.inputHits,taskHits:REUSE.stats.taskHits-s0.taskHits,joined:0,at:Date.now()};
     info(repouredText(res,repouredAll(doc,before),doc,defs));
     return res;
@@ -11746,6 +11748,11 @@ globalThis.WafflePolygonPour=(()=>{
   // asked for. While the window is hidden a refill rests, and whoever needs the copper does not wait for it.
   const refillPending=doc=>liveEnabled()&&(WaffleFollow.pending("refill",doc)||live.unplanned&&refillDue(doc));
   const refillFault=doc=>live.host?WaffleFollow.fault("refill",doc):null;
+  function clearRefillFault(doc){
+    if(!refillFault(doc)||Object.keys(failures(doc)).length)return;
+    WaffleFollow.cancel("refill",doc);
+    if(live.host?.doc?.()===doc)live.host.redraw?.();
+  }
   // A timed-out or interrupted job has no result whose signatures can be trusted.
   // Track its intended work on this exact revision before an ordinary Save can proceed.
   // Resolves to the step that writes the marks, or null when the board changed meanwhile.
@@ -12014,6 +12021,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(!still())throw "moved"; // (its board was left meanwhile)
       if(copper.store())return WaffleFollow.again({asked:true});
       if(live.asked===doc)live.asked=null;
+      if(!Object.keys(failures(doc)).length)return true;
     }catch(e){
       if(e?.cancelled||e==="moved"||!still()){if(!stillHere(H,doc)&&live.asked===doc)live.asked=null;return WaffleFollow.again(o);}
       const lost=e?.unavailable||e?.code==="service-failed";
@@ -12248,6 +12256,13 @@ globalThis.WafflePolygonPour=(()=>{
       // A board whose mirror worker is already open posts its refill before the edit's frame: the post
       // is the journal's delta, and the worker solves while the frame paints.
       dispatch:rank=>rank==="derive"&&!!live.client&&refillDocs().every(d=>canMirrorBoard(d,host.project?.())),
+      failed(d){
+        if(!d||live.host!==host)return;
+        if(tiles.state?.doc===d)tiles.state.unshown?.clear();
+        clearPatches([...tiles.patches].filter(([,pt])=>pt.doc===d).map(([id])=>id));
+        if(host.invalidateDocument&&(!host.docById||host.docById(d.id)===d))host.invalidateDocument(d.id,true);
+        else if(host.doc?.()===d){host.invalidate?.();host.redraw?.();}
+      },
       moved(){const d=host.doc?.();if(!live.asked&&WaffleFollow.pending("refill",d))live.asked=d;wakeSettle();}});
     host.on?.("replace",()=>{live.folderWait?.off?.();live.folderWait=null;live.withheld=null;cancelDragSpec("replace",false);bindProject();});
     // Read again from disk, by a module that loaded, or shown as it was: the board may be due with no edit.
@@ -12317,19 +12332,19 @@ globalThis.WafflePolygonPour=(()=>{
   // to be replaced, so the last copper stays visible instead of vanishing
   // between an edit and its repour; after a failed repour it is "stale".
   const ownDisplayOptions=options=>(!options?.project||options.project===live.host?.project?.())&&options?.rules==null&&!options?.boardOnly;
-  const sameLiveDisplay=(doc,options)=>liveMode()==="live"&&live.host&&live.host.doc?.()===doc&&ownDisplayOptions(options);
+  const sameLiveDisplay=(doc,options)=>liveMode()==="live"&&live.host&&live.host.doc?.()===doc&&ownDisplayOptions(options)&&!refillFault(doc);
   function displayState(doc,defs,options){
     const liveOwn=sameLiveDisplay(doc,options);
     // In live mode, with no failed repour, the answer is "source" whether or not the copper is stale (a stale
     // pour is about to be replaced), so the signature check moves out of the frame into the live job's idle slice.
-    if(liveOwn&&!refillFault(doc)&&!doc?.pcbDrawing?.sourceFill&&WaffleCopper.regions(doc).length)return "source";
+    if(liveOwn&&!doc?.pcbDrawing?.sourceFill&&WaffleCopper.regions(doc).length)return "source";
     // The kept report where it is current; true where its stale verdict stands over the edits since (staleStands).
     const opts=options||{};
     const kept=inspectCopper(doc,defs,opts,"stale"),report=kept===true?null:kept||inspectCopper(doc,defs,opts);
     if(report?.reason==="source-adoption")return "source";
     const s=!report?"stale":report.state==="current"?"source":report.state==="none"?"none":"stale";
     if(s!=="stale")return s;
-    if(liveOwn&&!refillFault(doc))return "source";
+    if(liveOwn)return "source";
     return (report?WaffleCopper.currentRegions(report).length:!doc?.pcbDrawing?.sourceFill&&WaffleCopper.regions(doc).some(r=>r.polygon==null))?"partial":"stale";
   }
   // A cold view can explicitly request preparation. Keep the initial graph
@@ -13072,7 +13087,7 @@ globalThis.WafflePolygonPour=(()=>{
     const own=ownDisplayOptions(options),l=own?displayTiles(doc):WaffleCopper.regions(doc),A=globalThis.WafflePourAnim;
     const shown=A?.display?A.display(doc,l):l;
     if(!defs||!shown.length||A?.active?.(doc))return shown;
-    if(sameLiveDisplay(doc,options)&&!(live.failed&&live.failed.doc===doc)&&!doc?.pcbDrawing?.sourceFill)return shown;
+    if(sameLiveDisplay(doc,options)&&!doc?.pcbDrawing?.sourceFill)return shown;
     const report=inspectCopper(doc,defs,options||{});
     if(report.state==="current"||report.reason==="source-adoption")return shown;
     const currentList=WaffleCopper.currentRegions(report);
@@ -13097,6 +13112,7 @@ globalThis.WafflePolygonPour=(()=>{
     return tiles.list;
   }
   function currentTilePreview(doc){
+    if(refillFault(doc))return false;
     const st=tiles.state;
     return !st?.mirror||st.doc===doc&&live.host?.doc?.()===doc&&st.previewRevision===revisionOf(live.host);
   }
@@ -13434,7 +13450,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(full&&revisionOf(H)===tiles.syncRev){const J=journalOf();st.at=(J?.recordedChanges?.(doc)??J?.changed?.(doc))?.seq;st.outer=J?.outer?.();}
       if(!d.diffs.length){
         if(record){st.at=record.changes.seq;st.outer=record.outer;}
-        if(revisionOf(H)!==tiles.syncRev||record&&!record.current())return;
+        if(revisionOf(H)!==tiles.syncRev||record&&!record.current()||refillFault(doc))return;
         if(st.mirror&&tiles.patches.size&&st.previewRevision!==tiles.syncRev){
           st.previewRevision=tiles.syncRev;bumpTiles(tiles.patches.values());H.redraw?.();
         }
@@ -13447,7 +13463,7 @@ globalThis.WafflePolygonPour=(()=>{
       const tDiff=only?now()-t0:tScan,tr=[];for(const x of d.diffs)tr.push(x.pack.data.buffer);
       let shown=false;
       const publish=(globalThis.WaffleDiagnostics?.performance?.carry??(f=>f))(r=>{
-        if(tiles.state!==st)return false;
+        if(tiles.state!==st||refillFault(doc))return false;
         if(H.doc?.()!==doc||revisionOf(H)!==tiles.syncRev||record&&!record.current()||!liveEnabled()){retainTileOut(st,r.out);return false;}
         const t1=now(),reveal=(!only||!!record)&&!shown;
         if(st.mirror)st.previewRevision=tiles.syncRev;
@@ -13537,7 +13553,7 @@ globalThis.WafflePolygonPour=(()=>{
   // Pours stay visible while dragging when the tiles follow the part (canvas.js asks).
   function dragVisible(doc){
     const st=tiles.state;
-    return !tiles.off&&liveMode()==="live"&&tileUse(doc).drag&&!!st&&st.doc===doc&&(!st.mirror||st.eligible);
+    return !tiles.off&&liveMode()==="live"&&!refillFault(doc)&&tileUse(doc).drag&&!!st&&st.doc===doc&&(!st.mirror||st.eligible);
   }
   globalThis.WaffleNavCommon?.ready?.(attachLive);
 

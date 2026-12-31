@@ -1304,6 +1304,196 @@ async function tileCap() {
   await cap.run({host:H, defs:H.defs(), options:{}, settled});
 }
 
+async function refillFaultDisplay() {
+  const defs = catalogue, id = itemIds("f"), lazy = globalThis.WaffleLazy, views = [];
+  const makeBoard = (name, pours, withArtwork = false) => {
+    const d = A.sheet("pcb", name);
+    d.outline = rect(0, 0, 44, 30);
+    d.rules = rules;
+    d.items.push(via(id(), 5, 10, "GND"), via(id(), 30, 10, "VCC"));
+    for (const spec of pours) d.items.push(PP.make(rect(...spec.box), {id: spec.id, net: spec.net, layer: spec.layer || "Top", pourIndex: spec.pourIndex, removeDeadCopper: false}));
+    PP.apply(d, defs, {});
+    let artwork = null;
+    if (withArtwork) {
+      artwork = WafflePCBPours.region([rect(2, 24, 14, 28)], "Top", "ART", {});
+      d.pcbDrawing.pours.push(artwork);
+    }
+    return {project: {format: "atrium", name, library: [], documents: [d]}, doc: d, artwork};
+  };
+  const makeView = doc => {
+    let fills = 0;
+    const ctx = new Proxy({fill(...args) { if (args.includes("evenodd")) fills++; }}, {get: (o, k) => o[k] ?? (() => {})});
+    const view = WaffleCanvas.create({getContext: () => ctx, getBoundingClientRect: () => ({width: 800, height: 600})});
+    view.fit(doc, defs, "board");
+    views.push(view);
+    return {
+      view,
+      render(project) {
+        fills = 0;
+        view.render(doc, defs, {grid: false, layer: "Top", project});
+        return {fills, state: view.pourState(doc, defs, project)};
+      }
+    };
+  };
+
+  try {
+    // 1. Mixed board (current pour + ownerless artwork + stale pour whose live refill fails):
+    //    fast path without fault, partial display on fault (including pre-warmed active & parked views),
+    //    dormant-failure preservation on partial edits, and real recovery via refill, in-place Undo, and repour.
+    {
+      const {project, doc, artwork} = makeBoard("FaultMixed", [
+        {id: "pourA", net: "GND", box: [2, 2, 18, 22], pourIndex: 0},
+        {id: "pourB", net: "VCC", box: [22, 2, 42, 22], pourIndex: 1},
+      ], true);
+      const activeView = makeView(doc), parkedView = makeView(doc);
+      const H = editor(project, defs);
+      let faultInvalidations = 0;
+      H.docById = docId => project.documents.find(d => d.id === docId) || null;
+      H.invalidateDocument = (docId, artworkFlag) => {
+        if (docId === doc.id && artworkFlag && WaffleFollow.fault("refill", doc)) faultInvalidations++;
+        if (artworkFlag) activeView.view.invalidate(doc);
+      };
+      PP.live.reset(); PP.live.setMode("live");
+      WaffleFollowHost.attach(H); PP.live.attach(H);
+      await settle();
+
+      // Pre-warm both canvas views BEFORE any fault so their pourCache holds "source".
+      assert.deepEqual(activeView.render(project), {fills: 3, state: "source"}, "active view pre-warmed before fault");
+      assert.deepEqual(parkedView.render(project), {fills: 3, state: "source"}, "parked view pre-warmed before fault");
+
+      // Hold the refill to verify the live-mode fast path when no refill fault exists.
+      const release = WaffleFollow.hold("derive", {owner: "test", reason: "check live fast path"});
+      try {
+        H.edit(() => { doc.items.push(via(id(), 10, 12, "SIG")); });
+        assert.equal(WaffleFollow.fault("refill", doc), null, "no refill fault before the refill runs");
+        assert.equal(PP.displayState(doc, defs), "source", "live mode without fault keeps displayState on fast path");
+        assert.equal(PP.displayPours(doc, defs), doc.pcbDrawing.pours, "live mode without fault returns shown directly on fast path");
+        globalThis.WaffleLazy = {engine: () => () => Promise.reject(Error("engine boom"))};
+      } finally {
+        release();
+      }
+      await until(() => !!WaffleFollow.fault("refill", doc) && !PP.live.busy, "live refill fails via WaffleFollow");
+
+      assert.match(WaffleFollow.fault("refill", doc).message, /engine boom/);
+      assert.match(PP.stateOf(doc, defs).failed || "", /engine boom/, "stateOf reports the refill fault");
+      assert.equal(PP.verifying(doc, defs), false, "verifying stops once the refill has failed");
+      assert.equal(PP.displayState(doc, defs), "partial", "displayState reports partial when current copper and a failed pour coexist");
+      const shown = PP.displayPours(doc, defs);
+      assert.ok(!shown.some(r => r.polygon === "pourA"), "displayPours hides the stale/failed pour after a live refill fault");
+      assert.ok(shown.some(r => r.polygon === "pourB"), "displayPours keeps the current pour after a live refill fault");
+      assert.ok(shown.includes(artwork), "displayPours keeps ownerless artwork after a live refill fault");
+      assert.ok(faultInvalidations > 0, "a failed refill invalidates the document after WaffleFollow records the fault");
+
+      assert.deepEqual(activeView.render(project), {fills: 2, state: "partial"}, "active view paints only current pour + artwork");
+      assert.deepEqual(parkedView.render(project), {fills: 2, state: "partial"}, "uninvalidated parked view updates pourCache on refill fault");
+
+      // Partial edit touching only pourB while pourA remains dormant in failures(doc):
+      // pourB refills cleanly, but pourA's fault must NOT be falsely cleared.
+      delete globalThis.WaffleLazy;
+      H.edit(() => { doc.items.push(via(id(), 32, 12, "SIG")); });
+      await settle();
+      assert.ok(PP.failures(doc).pourA, "pourA remains failed while untouched");
+      assert.ok(WaffleFollow.fault("refill", doc), "partial refill of another pour does not falsely clear refill fault");
+      assert.equal(PP.displayState(doc, defs), "partial", "displayState remains partial while pourA is still failed");
+      assert.ok(!PP.displayPours(doc, defs).some(r => r.polygon === "pourA"), "displayPours continues hiding still-failed pourA");
+      assert.ok(PP.displayPours(doc, defs).some(r => r.polygon === "pourB"), "displayPours shows newly refilled pourB");
+
+      // Real edit changing pourA's inputs -> live refill succeeds -> clears WaffleFollow fault automatically.
+      H.edit(() => { doc.items.push(via(id(), 12, 14, "SIG")); });
+      await settle();
+      assert.deepEqual(Object.keys(PP.failures(doc)), [], "successful refill clears pourA failure");
+      assert.equal(WaffleFollow.fault("refill", doc), null, "successful live refill clears WaffleFollow refill fault");
+      assert.equal(PP.displayState(doc, defs), "source", "displayState returns to source after live refill recovery");
+      assert.ok(PP.displayPours(doc, defs).some(r => r.polygon === "pourA"), "recovered pourA is displayed again");
+      assert.deepEqual(parkedView.render(project), {fills: 3, state: "source"}, "parked view recovers to source without manual invalidate");
+
+      // In-place Undo back to clean state on the same doc object clears the refill fault.
+      const cleanItems = JSON.parse(JSON.stringify(doc.items));
+      const cleanDrawing = JSON.parse(JSON.stringify(doc.pcbDrawing));
+      const cleanStamp = doc.sourcePourSignature;
+      globalThis.WaffleLazy = {engine: () => () => Promise.reject(Error("undo boom"))};
+      H.edit(() => { doc.items.push(via(id(), 8, 16, "SIG")); });
+      await until(() => !!WaffleFollow.fault("refill", doc) && !PP.live.busy, "second live refill fails");
+      assert.equal(PP.displayState(doc, defs), "partial");
+      delete globalThis.WaffleLazy;
+      H.edit(() => {
+        doc.items = cleanItems;
+        doc.pcbDrawing = cleanDrawing;
+        doc.sourcePourSignature = cleanStamp;
+      });
+      await settle();
+      assert.equal(WaffleFollow.fault("refill", doc), null, "in-place Undo back to clean copper clears WaffleFollow refill fault");
+      assert.equal(PP.displayState(doc, defs), "source");
+      assert.ok(PP.displayPours(doc, defs).some(r => r.polygon === "pourA"), "displayPours restores pourA after Undo recovery");
+
+      // Targeted PP.repour(only: ["pourA"]) clears the fault when no failed pours remain.
+      globalThis.WaffleLazy = {engine: () => () => Promise.reject(Error("repour boom"))};
+      H.edit(() => { doc.items.push(via(id(), 9, 17, "SIG")); });
+      await until(() => !!WaffleFollow.fault("refill", doc) && !PP.live.busy, "third live refill fails");
+      delete globalThis.WaffleLazy;
+      await PP.repour(doc, defs, {project, only: ["pourA"]}, fn => H.edit(fn), () => {});
+      await settle();
+      assert.equal(WaffleFollow.fault("refill", doc), null, "PP.repour clearing the failed pour clears WaffleFollow refill fault");
+      assert.equal(PP.displayState(doc, defs), "source");
+      assert.ok(PP.displayPours(doc, defs).some(r => r.polygon === "pourA"));
+
+      PP.live.reset();
+    }
+
+    // 2. All pours stale (no ownerless artwork) + real tile patch active when live refill fails:
+    //    failed(d) clears tiles.patches (no resurrection on recovery), displayState is "stale",
+    //    displayPours is [], and pre-warmed uninvalidated canvas view paints 0 fills.
+    {
+      const {project, doc} = makeBoard("FaultAllStale", [
+        {id: "pourOnly", net: "GND", box: [2, 2, 38, 22], pourIndex: 0},
+      ], false);
+      const parkedView = makeView(doc);
+      const H = editor(project, defs);
+      let faultRedraws = 0;
+      const origRedraw = H.redraw;
+      H.redraw = () => { if (WaffleFollow.fault("refill", doc)) faultRedraws++; origRedraw(); };
+      PP.live.reset(); PP.tiles.enable(true); PP.live.setMode("live");
+      WaffleFollowHost.attach(H); PP.live.attach(H);
+      PP.tiles.schedule();
+      await settle();
+      await until(() => PP.tiles.state, "tile sessions ready");
+      assert.deepEqual(parkedView.render(project), {fills: 1, state: "source"}, "all-stale parked view pre-warmed");
+
+      // Gate the refill engine load until the tile preview has published a real patch, then reject it.
+      let rejectEngine;
+      globalThis.WaffleLazy = {engine: () => () => new Promise((_, reject) => { rejectEngine = reject; })};
+      H.edit(() => { doc.items.push(via(id(), 15, 12, "SIG")); });
+      await until(() => !!rejectEngine && PP.tiles.patches.size > 0, "real tile patch shown while refill awaits engine");
+      assert.ok(PP.displayPours(doc).some(r => r.patch), "tile patch visible before refill fails");
+      rejectEngine(Error("worker boom"));
+      await until(() => !!WaffleFollow.fault("refill", doc) && !PP.live.busy, "all-stale live refill fails via WaffleFollow");
+
+      assert.equal(PP.tiles.patches.size, 0, "failed(d) clears unsettled tile patches for the faulted doc");
+      assert.equal(PP.displayState(doc, defs), "stale", "displayState reports stale when all pours failed");
+      assert.deepEqual(PP.displayPours(doc, defs), [], "displayPours returns [] when all pours are stale after a refill fault");
+      assert.ok(!PP.displayPours(doc).some(r => r.patch), "displayPours shows no tile patches while refill is faulted");
+      assert.equal(PP.tiles.dragVisible(doc), false, "dragVisible is false while refill is faulted");
+      assert.equal(PP.verifying(doc, defs), false, "verifying is false when all pours failed");
+      assert.ok(faultRedraws > 0, "host without invalidateDocument receives redraw after refill fault");
+      assert.deepEqual(parkedView.render(project), {fills: 0, state: "stale"}, "uninvalidated canvas paints 0 fills when all pours failed");
+
+      // Recovering via PP.repour clears the fault and does NOT resurrect any cleared tile patch.
+      delete globalThis.WaffleLazy;
+      await PP.repour(doc, defs, {project}, fn => H.edit(fn), () => {});
+      await settle();
+      assert.equal(WaffleFollow.fault("refill", doc), null, "PP.repour clears all-stale refill fault");
+      assert.equal(PP.tiles.patches.size, 0, "cleared tile patches are not resurrected after fault clears");
+      assert.equal(PP.displayState(doc, defs), "source");
+      assert.deepEqual(parkedView.render(project), {fills: 1, state: "source"});
+      PP.live.reset();
+    }
+  } finally {
+    for (const v of views) v.dispose?.();
+    if (lazy) globalThis.WaffleLazy = lazy;
+    else delete globalThis.WaffleLazy;
+  }
+}
+
 const engineMode = globalThis.ATRIUM_ENGINE ?? globalThis.process?.env?.ATRIUM_ENGINE;
 const tileModules = ["zip", "vectorize", "pcb-text-rich", "pcb-text", "stackup", "rules", "viastack"];
 const CASES = {
@@ -1314,6 +1504,7 @@ const CASES = {
   "pour-refill-starts": {run: refillStarts, modules:tileModules, engine:true},
   "pour-waits": {run: waits, modules:tileModules, engine:true},
   "pour-tiles-cap": {run: tileCap, modules:tileModules, engine:true},
+  "pour-refill-fault": {run: refillFaultDisplay, modules:[...tileModules, "copper", "pour-paint", "canvas"]},
   "repour-pooled": {run: pooled, modules:tileModules, engine:true},
   "pour-task-lifetime": {run: taskLifetime, modules:["copper"]},
   "pour-idle-solve": {run: idleSolve, modules:[...tileModules, "worker-pool", "drc-findings", "checks"], engine:true}

@@ -1918,11 +1918,12 @@ globalThis.WaffleCanvas = (() => {
       if(!WaffleCopper.regions(doc).length || !globalThis.WafflePCBPours)return "none";
       const {rev,pourSig}=sync(doc,defs),lettering=globalThis.WafflePCBText?.lettering();
       const owner=project===undefined ? textProject(doc) ?? null : project;
+      const fault=globalThis.WaffleFollow?.fault?.("refill",doc)??null;
       // A verdict from the board stamp alone is replaced once the pour engine has loaded.
-      if(!pourCache || pourCache.doc!==doc || pourCache.rev!==rev || pourCache.lettering!==lettering || pourCache.project!==owner || !pourCache.engine&&globalThis.WafflePolygonPour){
+      if(!pourCache || pourCache.doc!==doc || pourCache.rev!==rev || pourCache.lettering!==lettering || pourCache.project!==owner || pourCache.fault!==fault || !pourCache.engine&&globalThis.WafflePolygonPour){
         // The edit frame paints the changed objects with the retained artwork.
         // Recheck its copper signature when the save releases the projection.
-        if(writePending&&repaint&&pourCache?.doc===doc&&pourCache.project===owner&&pourCache.pourSig&&
+        if(writePending&&repaint&&pourCache?.doc===doc&&pourCache.project===owner&&pourCache.fault===fault&&pourCache.pourSig&&
           (pourCache.pourSig===pourSig||samePrint(pourCache.pourSig,pourSig))){
           heldPourDoc=doc;return pourCache.state;
         }
@@ -1930,7 +1931,7 @@ globalThis.WaffleCanvas = (() => {
         const state=globalThis.WafflePolygonPour?(WafflePolygonPour.displayState||WafflePolygonPour.state)(doc,defs,owner?{project:owner}:undefined):
           WaffleCopper.isArtwork(doc)||WafflePCBPours.matchesSignature(doc,defs,owner||undefined)?"source":
           WaffleCopper.regions(doc).some(r=>r.polygon==null)?"partial":"stale";
-        pourCache={doc,rev,lettering,project:owner,state,pourSig,engine:!!globalThis.WafflePolygonPour};
+        pourCache={doc,rev,lettering,project:owner,fault,state,pourSig,engine:!!globalThis.WafflePolygonPour};
         if(heldPourDoc===doc && (!last || last[0]!==doc || owner===(last[2]?.project ?? textProject(doc) ?? null)))heldPourDoc=null;
       }
       return pourCache.state;
