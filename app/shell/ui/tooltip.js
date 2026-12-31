@@ -338,7 +338,7 @@ globalThis.WaffleTooltip = (() => {
     if (!hit?.item || !canvasHover.preferred("object",canvas,x,y,hit)) return;
     const {doc:design,item,point,pane:{view}} = hit;
     const A = G.Waffle, defs = nav.defs(), board = design.kind === "pcb", origin = canvas.getBoundingClientRect();
-    const nets = board ? null : G.WaffleHierarchy.sheetNets(nav.project(),design,defs,nav,G.WaffleNavCommon.paletteInstance(nav,design.id));
+    const nets = board ? null : G.WaffleNavCommon.netsShown(nav,design);
     const netFor = row => A.itemNet(design,row,() => nets);
     const pinNet = (row,pin) => board ? row.pinNets?.[pin.number] ?? pin.net : nets?.byPin.get(row.id+"/"+pin.number);
     const definition = item.kind === "part" ? defs.get(item.def) : null;
@@ -353,7 +353,7 @@ globalThis.WaffleTooltip = (() => {
     const rawKind = {part:"Component",pad:"Pad",via:"Via",wire:"Wire",track:"Track",netlabel:"Net label",zone:"Copper area"}[item.kind] ||
       item.kind.replace(/^./,letter=>letter.toUpperCase());
     const kind = G.WaffleI18n?.text?.(rawKind) || rawKind;
-    const label = item.ref || item.text || net || kind;
+    const label = (board ? item : G.WaffleNavCommon.asShown(nav,design,item)).ref || item.text || net || kind;
     const detail = [item.ref && (item.value || definition?.name), pin && (pin.name || pin.number),
       item.layer && board && WaffleLayers.name(item.layer),
       net && net !== label && net].filter(Boolean).join(" · ");

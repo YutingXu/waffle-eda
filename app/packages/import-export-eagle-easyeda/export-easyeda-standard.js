@@ -246,10 +246,9 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
     if(pcb){
       if(extraBoardItems.length)out.push(...extraBoardItems);
       if(globalThis.WaffleStackup?.copperLayers)for(const cu of WaffleStackup.copperLayers(d,c.defs))layer(cu);
-      const shape=globalThis.WaffleBoardShape?.current(d), paths=shape ? WaffleBoardShape.flatten(shape) : {outline:d.outline || [],cutouts:[]};
-      for(const ps of [paths.outline,...paths.cutouts])if(ps.length>=3){
+      const shape=globalThis.WaffleBoardShape?.current(d), loops=shape ? WaffleBoardShape.profileContours(shape) : [], curved=loops.some(loop=>loop.some(s=>s.kind==="arc"));
+      for(const ps of shape ? loops.map(loop=>WaffleBoardShape.flattenContour(loop)) : [d.outline || []])if(ps.length>=3){
         out.push(row("TRACK",1,layer("Outline"),"",points([...ps,ps[0]]),id(),0));
-        const curved=shape && [shape.contour,...shape.cutouts || []].some(loop=>loop.some(s=>s.kind==="arc"));
         add("Board outline",curved?"approximated":"kept",curved?"Curved outline exported as a closed polyline.":undefined);
       }
     }

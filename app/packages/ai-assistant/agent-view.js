@@ -41,6 +41,10 @@ globalThis.WaffleAgentView = (() => {
       for (const i of d.items || []) if (i.kind === "part") add(i.ref, "ref");
       for (const net of new Set(netsOn(h, d))) add(net, "net");
     }
+    for (const d of open ? project.documents : []) for (const {inst, nets} of channelsOf(h, d)) {
+      for (const i of d.items) if (i.kind === "part" && i.ref) add(G.WaffleHierarchy.refIn(inst, i), "ref");
+      for (const net of nets) add(net, "net");
+    }
     known = {project, open, revision, map};
     return map;
   }
@@ -55,8 +59,16 @@ globalThis.WaffleAgentView = (() => {
   }
   /** The nets of a document by name: of a sheet also those that only its wires make, of a board also those of its pins alone. */
   const netsOn = (h, d) => d.kind === "schematic" ? G.Waffle.sheetNets(h.project(), d, h.defs(), h).nets.map(n => n.name) : (d.items || []).flatMap(i => i.pinNets ? Object.values(i.pinNets) : i.net || []);
-  /** Where a name leads now: {ref | net | itemId | bounds, documentId} as {documentId, id | kind: "net", net | bounds}, in the open
-   *  document if it is there, else in the first other one that has it, or null. What says its objects or its address already leads there. */
+  /** The channels of a repeated sheet with the nets that each has there, the one that is shown first. Their parts and nets go by other names than the sheet has. */
+  function channelsOf(h, d) {
+    const H = G.WaffleHierarchy, project = h.project(), shown = G.WaffleNavCommon.paletteInstance(h, d.id), insts = H?.projectChannels(project).byDoc.get(d.id) || [];
+    return insts.toSorted((a, b) => (b.id === shown) - (a.id === shown)).map(inst => {
+      const {byPin, byWire, byTag} = H.sheetNets(project, d, h.defs(), h, inst.id);
+      return {inst, nets: new Set([byPin, byWire, byTag].flatMap(names => [...names.values()]))};
+    });
+  }
+  /** Where a name leads now: {ref | net | itemId | bounds, documentId} as {documentId, id | kind: "net", net | bounds, instanceId: the channel that has the name},
+   *  in the open document if it is there, else in the first other one that has it, or null. What says its objects or its address already leads there. */
   function locate(h, target) {
     if (!target || target.id || target.ids || target.url) return target || null;
     const {documentId, itemId, ref, net, bounds} = target, open = h.doc(), docs = [open, ...h.project().documents.filter(d => d !== open)].filter(d => d && (!documentId || d.id === documentId));
@@ -65,6 +77,11 @@ globalThis.WaffleAgentView = (() => {
       const item = (itemId || ref) && d.items?.find(i => itemId ? i.id === itemId : i.kind === "part" && i.ref === ref);
       if (item) return {documentId: d.id, id: item.id};
       if (!itemId && !ref && netsOn(h, d).includes(net)) return {documentId: d.id, kind: "net", net};
+      for (const {inst, nets} of itemId ? [] : channelsOf(h, d)) {
+        const part = ref && d.items.find(i => i.kind === "part" && i.ref && G.WaffleHierarchy.refIn(inst, i) === ref);
+        if (part) return {documentId: d.id, id: part.id, instanceId: inst.id};
+        if (!ref && nets.has(net)) return {documentId: d.id, kind: "net", net, instanceId: inst.id};
+      }
     }
     return null;
   }
@@ -89,6 +106,8 @@ globalThis.WaffleAgentView = (() => {
       point(null);
       if (!target.url) await h.selectDocument(target.documentId); // the one that is left keeps the place it had before the look
       if (!owner()) return;
+      const tabs = G.WaffleChannelTabs;
+      if (target.instanceId && tabs?.activeInstance(h, target.documentId)) tabs.setActiveInstance(h, target.documentId, target.instanceId); // another channel's tab has it by another name
       G.WaffleAgentOverlay.stay();
       if (target.ids) h.select(h.doc().items.filter(i => target.ids.includes(i.id)).map(i => i.id));
       else if (target.net) h.select([]); // a net is lit and goes by its name: its copper is not what the user chose
@@ -736,12 +755,12 @@ globalThis.WaffleAgentView = (() => {
   /** Up to four first questions from the open design: its selection, its problems, its main part and its supply. */
   function starters(h) {
     const doc = h?.doc?.(), items = doc?.items || [], parts = items.filter(i => i.kind === "part" && i.ref), chosen = new Set(h?.selection?.() || []);
-    const picked = parts.filter(p => chosen.has(p.id)), problems = problemCount(h), board = doc?.kind === "pcb", chip = parts.find(p => /^U\d/.test(p.ref)), out = [];
+    const named = p => G.WaffleNavCommon.asShown(h, doc, p).ref, picked = parts.filter(p => chosen.has(p.id)).map(named), problems = problemCount(h), board = doc?.kind === "pcb", chip = parts.find(p => /^U\d/.test(p.ref)), out = [];
     const net = [...new Set(items.map(i => i.net).filter(n => n && SUPPLY.test(n)))][0];
-    if (picked.length === 1) out.push({icon: "chip", text: "What does " + picked[0].ref + " do in this circuit?"});
-    else if (picked.length) out.push({icon: "select", text: "How do " + listed(picked.map(p => p.ref)) + " work together?"});
+    if (picked.length === 1) out.push({icon: "chip", text: "What does " + picked[0] + " do in this circuit?"});
+    else if (picked.length) out.push({icon: "select", text: "How do " + listed(picked) + " work together?"});
     if (problems) out.push({icon: "checklist", text: problems === 1 ? "Explain the open problem and how to fix it" : "Which of the " + problems + " open problems should I fix first?"});
-    if (chip) out.push({icon: "chip", text: "Is " + chip.ref + " decoupled well?"});
+    if (chip) out.push({icon: "chip", text: "Is " + named(chip) + " decoupled well?"});
     if (net) out.push({icon: "netlabel", text: board ? "Is the " + net + " route wide enough?" : "What draws current from " + net + "?"});
     out.push({icon: board ? "board" : "schematic", text: board ? "Walk me through this board" : "Walk me through this schematic"});
     return out.slice(0, 4);

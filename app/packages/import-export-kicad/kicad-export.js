@@ -919,7 +919,7 @@ globalThis.WaffleKiCad = (() => {
       const S=WaffleBoardShape,writtenPt=p=>[+n(p[0]),+n(p[1])];
       // KiCad calls an outline with edges under a micrometre malformed: they are left out, and each other edge ends where the next begins.
       const kept=c=>c.length<2?c:c.filter(g=>g.kind==="arc"?Math.abs(S.sweep(g))*Math.PI/180*g.r>1e-3:Math.hypot(g.b[0]-g.a[0],g.b[1]-g.a[1])>1e-3);
-      [exact.contour,...(exact.cutouts||[])].map(kept).forEach(c=>c.forEach((g,i)=>{
+      S.profileContours(exact).map(kept).forEach(c=>c.forEach((g,i)=>{
         const whole=g.kind==="arc"&&Math.abs(S.sweep(g))>359.999,next=S.head(c[(i+1)%c.length]),end=Math.hypot(next[0]-S.tail(g)[0],next[1]-S.tail(g)[1])<1e-2?next:S.tail(g);
         if(whole)edge("(gr_circle (center "+point(g.c)+") (end "+point(S.pointAt(g.c,g.r,g.start))+")");
         else if(g.kind==="arc"){

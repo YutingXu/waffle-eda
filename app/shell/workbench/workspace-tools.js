@@ -98,7 +98,7 @@ globalThis.WaffleIntelUI = (() => {
       return {status:"missing-object"};
     }
     for (const step of order ?? ["select", "highlight", "zoom"]) {
-      if (step === "highlight" && hit.net) h.setHighlight(hit.net);
+      if (step === "highlight" && hit.net) h.setHighlight(hit.net, occurrence && key.kind === "net" ? ready.compiledHighlightScope(project, h.defs(), hit.net) : null); // in a channel the net has its name in the whole design
       else if (step === "select" && hit.ids.length) h.select(hit.ids);
       else if (step === "zoom") G.WaffleSplitFollow.glide(h.panes().find(p => p.active && !p.covered), hit.box, {kind:doc.kind, near:true});
       else if (step === "focus" && focus) G.WaffleShell?.focusEditor?.();

@@ -387,7 +387,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
       notes(sink, [snap.frame]);
       for (const part of snap.omitted) sink.add("Component placement", "dropped", ref(doc.name, part.key), part.reason);
     }
-    notes(sink, id === "idf" && snap.unreadable ? [snap.unreadable + " The file uses a stack derived from the board."] : (result.problems || []).map(p => p.message));
+    notes(sink, (result.problems || []).map(p => p.message));
     const baseline = id === "idx" && snap && opt.captureBaseline ? MC.recordSent(doc, snap, {at:opt.date, reset:mode === "baseline"}) : null;
     return {files, details:{stats:result.stats, problems:result.problems || [], ...(baseline ? {baseline} : {})}};
   }

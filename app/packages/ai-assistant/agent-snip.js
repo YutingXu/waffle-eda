@@ -24,35 +24,41 @@ globalThis.WaffleAgentSnip = (() => {
       Geo.polylineDistance(ring ? [...points, points[0]] : points, frame) <= half;
   }
 
+  /** Whether the whole box lies inside a ring. */
+  const holds = (ring, box) => reaches(ring, box, {ring: true}) && !reaches([...ring, ring[0]], box);
+
   /** What lies in the box: parts by their outline, and nets by the copper, wires, labels and pads that are in it themselves.
-   *  sheet: the nets of a sheet (WaffleHierarchy.sheetNets), whose wires and pins hold none of their own. */
-  function intersectRegion(doc, defs, bounds, sheet = null) {
+   *  sheet: the nets of a sheet (WaffleHierarchy.sheetNets), whose wires and pins hold none of their own. shown: a part with the name it is shown by. */
+  function intersectRegion(doc, defs, bounds, sheet = null, shown = part => part) {
     if (!doc || !Array.isArray(doc.items) || !Array.isArray(bounds) || bounds.length < 4 || !bounds.every(Number.isFinite)) return {parts: [], nets: []};
     const box = [Math.min(bounds[0], bounds[2]), Math.min(bounds[1], bounds[3]), Math.max(bounds[0], bounds[2]), Math.max(bounds[1], bounds[3])];
     const parts = new Set(), nets = new Set(), A = G.Waffle, Land = G.WaffleResolvedLand, poured = G.WaffleCopper.evaluated(doc);
     for (const item of doc.items) {
-      const b = G.WaffleAgentOverlay.itemBox(doc, defs, item), line = item.kind === "track" || item.kind === "wire", half = line && item.width / 2 || 0;
+      const b = G.WaffleAgentOverlay.itemBox(doc, defs, item), line = item.kind === "track" || item.kind === "wire" || item.kind === "graphic" && !item.fill, half = line && item.width / 2 || 0;
       if (!b || !boxesOverlap(box, [b[0] - half, b[1] - half, b[2] + half, b[3] + half])) continue;
       if (item.kind === "part") {
         const def = defs?.get(item.def), points = A.itemPoints(item, def, doc.kind);
         if (!reaches(points, box) && !reaches(G.WaffleGeometry.convexHull(points), box, {ring: true})) continue; // the box of a turned part is larger than the part
-        if (item.ref) parts.add(item.ref);
+        if (item.ref) parts.add(shown(item).ref);
         for (const pin of A.pins(item, def, doc.kind)) {
           const net = sheet ? sheet.byPin.get(item.id + "/" + pin.number) : Land.padNet(pin, item), [x, y] = pin.at;
           if (net && !nets.has(net) && reaches(pin.w ? A.itemPoints({...pin, kind: "pad", x, y, angle: Land.padTurn(pin, item)}) : [pin.at], box, {ring: true})) nets.add(net);
         }
         continue;
       }
-      const net = !poured.has(item.id) && A.itemNet(doc, item, () => sheet);
-      if (net && !nets.has(net) && reaches(A.itemPoints(item, null, doc.kind), box, {ring: !line, half})) nets.add(net);
+      // A pour that was filled is where its copper is (below). One that waits for that stands by its outline, as the drawing and the agent's tools have it.
+      const net = !poured.has(item.id) && (item.kind !== "polygon" || G.WaffleCopper.isPour(item)) && A.itemNet(doc, item, () => sheet);
+      if (!net || nets.has(net)) continue;
+      const points = A.itemPoints(item, null, doc.kind), flat = loop => G.WaffleBoardShape.flattenContour(loop);
+      if (line ? reaches(item.closed ? [...points, points[0]] : points, box, {half}) : (Land.regionAreas(item) || [null]).some(area =>
+        reaches(area ? flat(area.outer) : points, box, {ring: true}) && !area?.holes.some(hole => holds(flat(hole), box)))) nets.add(net);
     }
     for (const r of G.WaffleCopper.regions(doc)) if (r.net && !nets.has(r.net) && G.WafflePCBPours.holdsAny(r, box, box, (...edge) => reaches(edge, box))) nets.add(r.net);
     return {parts: [...parts], nets: [...nets]};
   }
 
-  /** The same for the document that is open, with the nets of the occurrence of the sheet that is shown. */
-  const regionOf = (host, doc, bounds) => intersectRegion(doc, host.defs(), bounds, doc.kind === "schematic" ?
-    G.WaffleHierarchy.sheetNets(host.project(), doc, host.defs(), host, G.WaffleNavCommon.paletteInstance(host, doc.id)) : null);
+  /** The same for the document that is open, by the names that it shows. */
+  const regionOf = (host, doc, bounds) => intersectRegion(doc, host.defs(), bounds, doc.kind === "schematic" ? G.WaffleNavCommon.netsShown(host, doc) : null, part => G.WaffleNavCommon.asShown(host, doc, part));
 
   function formatBoundsLabel(bounds, unit = "mm") {
     if (!Array.isArray(bounds) || bounds.length < 4 || !bounds.every(Number.isFinite)) return "Region snip";
@@ -141,6 +147,7 @@ globalThis.WaffleAgentSnip = (() => {
       return null;
     }
     if (host.addLiveTool?.(mode) === false) return null;
+    G.WaffleDocViews?.showCanvas(); // a tab over the drawing steps aside, as it does for a part that is placed
     const owner = G.WaffleProjectSession.capture(host, {document: true});
     const d = canvas.ownerDocument, win = d.defaultView || G;
     const parent = canvas.parentElement;

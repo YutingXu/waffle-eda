@@ -415,12 +415,15 @@ globalThis.WaffleMCAD = (() => {
         stiffeners.push({key: "stiffener:" + (s.region != null ? s.region + "/" + (n + 1) : s.id), id: s.region != null ? null : s.id, name: String(s.name || "Stiffener"), side: s.side, material: String(s.material || ""), area: points(s.points), z: up(s.z0, s.z1)});
       }
     }
-    // unreadable: why the heights and regions here are not those of the saved stack (stackup.js), or "".
-    const snap = {frame: G.WaffleGeometryMaterial.frame(datum, opts.single ? "idf" : "idx"), omitted, board, parts, holes, keepouts, bends, regions, stiffeners, variant, pinHoles: !!opts.pinHoles, vias: !!opts.vias, unreadable: flex?.unreadable || "", index: new Map()};
+    // unreadable: why the heights and regions here are not those of the saved stack (stackup.js), or "". islands: what
+    // the files make of one in a cutout (board-shape-core.js islandNote).
+    const boardShape = BS()?.fresh(doc), snap = {frame: G.WaffleGeometryMaterial.frame(datum, opts.single ? "idf" : "idx"), omitted, board, parts, holes, keepouts, bends, regions, stiffeners, variant, pinHoles: !!opts.pinHoles, vias: !!opts.vias, unreadable: flex?.unreadable || "", islands: boardShape ? BS().islandNote(boardShape) : "", index: new Map()};
     snap.index.set("board", board);
     for (const list of [parts, holes, keepouts, bends, regions, stiffeners]) for (const o of list) snap.index.set(o.key, o);
     return snap;
   }
+  // What the writers say of a file with the board in it.
+  const boardProblems = snap => [snap.unreadable && snap.unreadable + " The file uses a stack derived from the board.", snap.islands].filter(Boolean).map(message => ({message}));
   // Adds those pin and via holes a snapshot was made without whose centre is in one of the boxes, or whose key is asked for.
   function addHoles(project, doc, snap, boxes, keys) {
     const P = G.WafflePCBAppearance, defs = new Map((project.library || []).map(d => [d.id, d])), datum = G.WaffleGeometryMaterial.datum(doc, defs), added = [];
@@ -1492,6 +1495,6 @@ globalThis.WaffleMCAD = (() => {
     return WaffleGeometryCurves.project([{kind: "arc", center, radius, start: -start, sweep: -sweep}],
       0.005 * Math.min(1, radius / 0.01), {minSegments, maxSegments, maxStep: 360});
   }
-  return Object.freeze({VERSION, SCOPE, KINDS, projectArc, slotContour, contourOf, unreadCutouts, changedHere, validate, store, peek, enclosureFile, identOf, keyOf, remember, snapshot, baselineOptions, exportSnapshot, hashOf, hashes, versionsFor, recordSent, changesSince,
+  return Object.freeze({VERSION, SCOPE, KINDS, projectArc, slotContour, contourOf, unreadCutouts, changedHere, validate, store, peek, enclosureFile, identOf, keyOf, remember, snapshot, boardProblems, baselineOptions, exportSnapshot, hashOf, hashes, versionsFor, recordSent, changesSince,
     compare, receive, find, pending, decisions, unanswered, answered, apply, accept, acceptAll, reject, preview, affected, status, pcbOf, fileBase, areasOf, samePoly, keepoutOf, norm, r4});
 })();
