@@ -871,6 +871,7 @@ globalThis.WaffleHeadless = (() => {
   function keepOmitted(ST, given, old) {
     const left = new Set(old);
     return given.map(l => {
+      if (["Solder Mask", "Overlay"].includes(l.type) && l.color && !/^#[0-9a-f]{6}$/i.test(l.color)) fail(l.type + " color " + JSON.stringify(l.color) + " is not read. Give it as #rrggbb.");
       const was = [...left].find(o => ST.isCopper(l) ? ST.isCopper(o) && o.key === (l.source ?? l.key) : o.type === l.type && o.name === l.name);
       if (!was || l.material != null && l.material !== was.material) return l;
       left.delete(was);
