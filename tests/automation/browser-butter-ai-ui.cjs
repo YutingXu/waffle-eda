@@ -485,7 +485,11 @@ async function agentWalk(browser, profile, shots) {
     });
     assert.equal(wire.covered, false);
     const snipAt = async at => {
-      const middle = await page.evaluate(at => { const c = WaffleNavHost.canvas().getBoundingClientRect(), s = WaffleNavHost.view().worldToScreen(at); return [c.left + s[0], c.top + s[1]]; }, at);
+      const middle = await page.evaluate(async at => {
+        const place = () => { const c = WaffleNavHost.canvas().getBoundingClientRect(), s = WaffleNavHost.view().worldToScreen(at); return [c.left + s[0], c.top + s[1]]; };
+        for (let was = "", now = place(), still = 0; still < 3; was = String(now), now = place()) { still = String(now) === was ? still + 1 : 0; await new Promise(requestAnimationFrame); } // the sheet that opened has its place
+        return place();
+      }, at);
       await page.mouse.move(middle[0] - 10, middle[1] - 10);
       await page.mouse.down();
       await page.mouse.move(middle[0] + 10, middle[1] + 10, {steps:3});
