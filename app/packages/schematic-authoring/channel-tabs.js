@@ -60,7 +60,7 @@ globalThis.WaffleChannelTabs = (() => {
     const inst = instancesForDoc(project, doc).find(i => i.id === instanceId);
     if (!inst) return null;
     const instMap = H().compileCached(project, {defs: defsOf(project, defs)}).byInstance?.get(inst.id) || null;
-    const refOf = part => inst.designator ? inst.designator(part) : (part.ref + (inst.suffix || ""));
+    const refOf = part => H().refIn(inst, part);
     const partViews = new WeakMap();
     return {
       instance: inst, instanceId: inst.id, rev, label: labelOf(inst, doc.name), refOf,

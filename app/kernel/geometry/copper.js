@@ -42,7 +42,7 @@ globalThis.WaffleCopper = (() => {
     d[k] = k === "pourUnverified" ? owners : {format: markFormat, owners};
   }
   const why = i => i.kind !== "polygon" ? "deleted" : i.cutout ? "cutout" : i.shelved ? "shelved" : null;
-  /** Whether an object is a pour that has copper, or will have once it is filled. */
+  /** Whether an object is a polygon that stands on the board: no cutout, and not shelved. */
   const isPour = i => !!i && why(i) === null;
   const boardOf = doc => boards.get(doc) || doc, part = (doc, items) => { const v = {...doc, items}; boards.set(v, boardOf(doc)); return v; };
   function absentFrom(doc, items) {

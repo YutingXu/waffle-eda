@@ -745,6 +745,11 @@ require("../support/async-suite.cjs")(async () => {
     const [both] = await Store.listThreads(scopeA);
     assert.deepEqual(both.turns.slice(2).map(t => [t.prompt, t.result.text]), [["Asked here", "Answered later"], ["Asked there", "Asked there"]]);
     assert.deepEqual([both.turns.length, both.draftText], [4, "typed here"]);
+    // A question that is sent while its draft is still being stored, by the snapshot of then, leaves no draft.
+    here.draftText = ""; await Store.saveThread(here);
+    const [again] = await Store.listThreads(scopeA);
+    await Promise.all(["typed", ""].map(draftText => Store.saveThread({...again, draftText})));
+    assert.equal((await Store.listThreads(scopeA))[0].draftText, "");
     // A full thread lets its oldest go, and a copy that still has them does not bring them back.
     for (let i = 0; i < 60; i++) ask(here, "More " + i);
     await Store.saveThread(here); ask(there, "The last"); await Store.saveThread(there);

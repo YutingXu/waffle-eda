@@ -516,6 +516,20 @@ async function agentWalk(browser, profile, shots) {
     await view.getByText(/net VSENSE_CH2/).first().waitFor();
     await page.evaluate(() => WaffleNavHost.setHighlight(""));
     await page.locator("#channel-tab-bar [role=tab]", {hasText:"CH1"}).click();
+    // An answer that has these names leads to them, in the channel that each is of.
+    await page.evaluate(() => { WaffleAskUI.turns.push({prompt:"R9?", kind:"local", provider:"claude-code", providerLabel:"Claude Code", status:"answered", reads:[], artifacts:[], result:{status:"answered", text:"R9_CH2 sets VSENSE_CH2. On the sheet R9 sits on VSENSE.", citations:[]}}); return WaffleAskUI.refresh(); });
+    const named = view.locator(".ui-exchange").last().locator(".ui-mention"), channel = page.locator("#channel-tab-bar [aria-selected=true]");
+    assert.deepEqual(await named.allTextContents(), ["R9_CH2", "VSENSE_CH2", "R9", "VSENSE"]);
+    await page.evaluate(() => WaffleNavHost.select([]));
+    await named.first().click();
+    await page.waitForFunction(() => WaffleNavHost.selection()[0] === "amp-r");
+    assert.equal(await channel.textContent(), "CH2");
+    await page.locator("#channel-tab-bar [role=tab]", {hasText:"CH1"}).click();
+    await named.nth(1).click();
+    await page.waitForFunction(() => { const h = WaffleNavHost; return h.highlight() === "VSENSE_CH2" && h.highlightMembers(h.doc())?.ids.has("amp-l"); });
+    assert.equal(await channel.textContent(), "CH2");
+    await page.evaluate(() => { WaffleNavHost.setHighlight(""); WaffleNavHost.select([]); WaffleAskUI.turns.pop(); return WaffleAskUI.refresh(); });
+    await page.locator("#channel-tab-bar [role=tab]", {hasText:"CH1"}).click();
     await askAbout("amp-r");
     assert.deepEqual((await chips.allTextContents()).map(text => text.trim()), ["R9_CH2×", "VSENSE_CH2×", "R9_CH1×"]);
     while (await chips.count()) await chips.last().getByRole("button").last().click();
@@ -855,6 +869,28 @@ async function agentWalk(browser, profile, shots) {
     assert.deepEqual(await newest(), ["stale", "Review"]);
     await back(home);
     assert.deepEqual(await newest(), ["pending", "Review"]);
+    // A question that was typed before a look at another project, and is sent now, does not come back as a draft at the next start.
+    const scope = await page.evaluate(() => WaffleAgentStore.scopeKey(WaffleNavHost)), stored = draft => waitUntil(page, async ([scope, draft]) => (await WaffleAgentStore.listThreads(scope))[0].draftText === draft, [scope, draft]);
+    await other();
+    const away = await page.evaluate(() => WaffleNavHost.activeProjectId());
+    await back(home);
+    await stored("");
+    await page.evaluate(id => { const field = document.querySelector(".intel-composer-input"); field.value = "Typed before."; field.dispatchEvent(new Event("input", {bubbles:true})); return WaffleNavHost.activateProject(id); }, away); // before the typing is stored by itself
+    await stored("Typed before.");
+    await back(home);
+    await waitUntil(page, () => document.querySelector(".intel-composer-input").value === "Typed before.");
+    await input.press("Enter");
+    await stored("");
+    // A draft that could not be stored is stored by the next save.
+    await page.waitForFunction(() => WaffleAskUI.turns.at(-1).status !== "working");
+    await page.waitForTimeout(300); // what the answer still has to store
+    await page.evaluate(() => { const {put} = IDBObjectStore.prototype; IDBObjectStore.prototype.put = function (row) { IDBObjectStore.prototype.put = put; globalThis.unstored = row.draftText; const asked = put.call(this, row); this.transaction.abort(); return asked; }; });
+    await input.fill("A long question.");
+    await page.waitForFunction(() => globalThis.unstored === "A long question.");
+    await mode(/^Read/); await mode(/^Review/);
+    await stored("A long question.");
+    await input.fill("");
+    await stored("");
     // Both copies are open on one stored thread, also in two windows: what each asks is kept, once, whoever saves last. So it is with what was stored before a question had an ID.
     assert.deepEqual(await page.evaluate(async () => {
       const Store = WaffleAgentStore, thread = Store.createThreadRecord("two copies"), ask = (t, prompt) => t.turns.push({prompt, status:"answered"}), all = async () => (await Store.listThreads("two copies")).map(t => t.turns.map(x => x.prompt));

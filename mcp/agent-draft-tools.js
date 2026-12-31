@@ -52,7 +52,7 @@ globalThis.WaffleDraftTools = (() => {
   // The first edit of an imported board fills its pours again. What that alone brings or clears is no work of the draft:
   // the open design is compared with the same pours filled.
   function view(p, keep) {
-    const PP = WafflePolygonPour, poured = d => d.kind === "pcb" && d.items.some(i => i.kind === "polygon" && !i.cutout && !i.shelved);
+    const PP = WafflePolygonPour, poured = d => d.kind === "pcb" && d.items.some(WaffleCopper.isPour);
     if (!p.documents.some(poured)) return;
     const made = {...p}, boards = [];
     made.documents = p.documents.map(d => {
@@ -71,7 +71,7 @@ globalThis.WaffleDraftTools = (() => {
     return made;
   }
   function refill(doc, project, also = []) {
-    const defs = defsOf(project), there = new Set(doc.items.filter(i => i.kind === "polygon" && !i.cutout && !i.shelved).map(i => i.id));
+    const defs = defsOf(project), there = new Set(doc.items.filter(WaffleCopper.isPour).map(i => i.id));
     const stale = [...new Set([...WafflePolygonPour.stale(doc, defs, {project}), ...also])].filter(id => there.has(id));
     if (stale.length) WafflePolygonPour.repourOne(doc, defs, stale, {project});
     return stale;
@@ -223,17 +223,20 @@ globalThis.WaffleDraftTools = (() => {
     const channels = WaffleHierarchy.projectChannels(p);
     return docs.filter(d => channels.byDoc.has(d.id) && !holds(d, key)).flatMap(doc => doc.items.filter(i => i.kind === "part").flatMap(i => {
       const inst = WaffleHierarchy.channelInstance(channels, doc, i, key);
-      return inst ? {doc, part: {...i, ref: up(key)}, inst} : [];
+      return inst ? {doc, part: {...i, ref: WaffleHierarchy.refIn(inst, i)}, inst} : [];
     }));
   }
-  /** A part to change. A sheet has the parts of all its channels in one, so none is changed by its name in one of them. */
+  /** Refuses to change a part of a sheet by its name in one channel: the sheet has one part for all of them. on: the documents that have a part of that name as well. */
+  function ofAll({doc, part}, on = []) {
+    const {ref} = doc.items.find(i => i.id === part.id);
+    refuse(part.ref + " is " + (on.length ? "on " + on.map(called_).join(" and on ") + ", and it is " : "") + ref + " on the sheet " + doc.name + ", which all its channels share. To change all of them, ask the user, then name " + ref + "."
+      + (on.length ? " To change only " + on.map(d => d.name).join(" or ") + ", give its document_id." : ""));
+  }
+  /** A part to change. */
   function partOf(p, key, id) {
     if (key == null || key === "") refuse("Name the part by its designator or ID.");
     const docs = id != null ? [documentOf(p, id)] : p.documents, [shared] = docs.some(d => holds(d, key)) ? [] : inChannel(p, key, docs);
-    if (shared) {
-      const {ref} = shared.doc.items.find(i => i.id === shared.part.id);
-      refuse(key + " is " + ref + " on the sheet " + shared.doc.name + ", which all its channels share. Name " + ref + " to change it in all of them.");
-    }
+    if (shared) ofAll(shared);
     const doc = documentOf(p, id, d => holds(d, key), "No part " + key + " is in the project.");
     return {doc, part: A.findPart(doc, key)};
   }
@@ -293,7 +296,7 @@ globalThis.WaffleDraftTools = (() => {
   // A net by its name on one document: {name, items, rows, pins: [{part, pin, all}]}. at: one place of a sheet, with the names there.
   function netOn(doc, same, defs, at) {
     const graph = at || graphOf(doc, defs), nameOn = i => at ? A.itemNet(doc, i, () => at) : netOf(i), items = doc.items.filter(i => same(nameOn(i)));
-    const rows = new Map(doc.items.filter(i => i.kind === "part").map(i => [at?.instance.designator ? {...i, ref: at.instance.designator(i)} : i, pinsOf(doc, i, defs, graph)]));
+    const rows = new Map(doc.items.filter(i => i.kind === "part").map(i => [at ? {...i, ref: WaffleHierarchy.refIn(at.instance, i)} : i, pinsOf(doc, i, defs, graph)]));
     const pins = [...rows].flatMap(([part, all]) => all.filter(x => same(x.net)).map(pin => ({part, pin, all})));
     return {name: pins[0]?.pin.net || items[0] && nameOn(items[0]), doc, items, rows, pins};
   }
@@ -660,9 +663,14 @@ globalThis.WaffleDraftTools = (() => {
   function setValues({changes: asked, document_id, all_documents = false}) {
     const p = seen(), rows = [], others = [], names = [], objects = [], ids = [], named = document_id != null, stale = new Map(), ordered = {};
     const changes = asked.flatMap(row => row.where != null ? found(row, documentOf(p, document_id), named) : [row]);
+    const placesOf = key => {
+      const has = d => d.items.some(i => i.id === key), on = named ? [documentOf(p, document_id)] : p.documents.filter(d => holds(d, key) || has(d));
+      const [shared] = on.some(has) ? [] : inChannel(p, key, named ? on : undefined);
+      if (shared) ofAll(shared, on.filter(d => holds(d, key)));
+      return on;
+    };
     const targets = ({object_id, component_id, designator}) => {
-      const key = object_id ?? component_id ?? designator, on = named ? [documentOf(p, document_id)] : p.documents.filter(d => holds(d, key) || d.items.some(i => i.id === key));
-      if (!on.some(d => d.items.some(i => i.id === key) || holds(d, key)) && inChannel(p, key, named ? on : undefined).length) partOf(p, key, document_id);
+      const key = object_id ?? component_id ?? designator, on = placesOf(key);
       if (!on.length) refuse("Nothing in the project is called " + key + ".");
       if (on.length > 1 && !all_documents) refuse(key + " is on " + on.map(called_).join(" and on ") + ". Say which one with document_id, or all_documents for each.");
       return on.map(doc => ({doc, item: doc.items.find(i => i.id === key) || A.findPart(doc, key)}));
@@ -671,6 +679,7 @@ globalThis.WaffleDraftTools = (() => {
     for (const {object_id, like, ...row} of changes) if (like != null) {
       const key = row.component_id ?? row.designator, more = Object.keys(row).find(k => !["component_id", "designator"].includes(k));
       if (key == null || more) refuse("like takes the whole library part. Name the part with it, and change " + (more || "values") + " in a row of its own after it.");
+      placesOf(key);
       edit(q => { const made = become(q, key, like, notes); names.push(made.ref); ids.push(...made.ids); alike.push(made.value); });
     } else for (const {doc, item} of targets({object_id, ...row})) {
       const wrong = object_id == null && OBJECT_FIELDS.find(k => k in row);

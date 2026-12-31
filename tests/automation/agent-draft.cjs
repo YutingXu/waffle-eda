@@ -60,23 +60,29 @@ require("../support/async-suite.cjs")(async () => {
   // A sheet that is placed twice: its parts and nets go by the names that a channel's tab and the board show. All channels share a part, so a change is refused by one's name.
   const amp = Waffle.sheet("schematic", "Amp"), resistor = project.library.find(d => d.prefix === "R"), r9 = {id: "amp-r", kind: "part", ref: "R9", def: resistor.id, value: "10k", x: 50, y: 50, angle: 0}, [[x, y]] = Waffle.pins(r9, resistor, "schematic").map(p => p.at);
   amp.items.push(r9, {id: "amp-l", kind: "netlabel", text: "VSENSE", x, y, angle: 0});
-  project.documents.find(d => d.kind === "schematic").items.push(WaffleSchObjects.make("sheetsymbol", [250, 150], {name: "Repeat(CH,1,2)", sheet: amp.id, entries: []}));
+  project.documents.find(d => d.kind === "schematic").items.push(WaffleSchObjects.make("sheetsymbol", [250, 150], {name: "Repeat(Ch,1,2)", sheet: amp.id, entries: []}));
   project.documents.push(amp);
   const square = [[1, 1], [4, 1], [4, 4], [1, 4]]; front.items.push({id: "bare", kind: "polygon", net: "BARE", layer: "Top", points: square}, {id: "shelf", kind: "polygon", net: "SHELF", layer: "Top", shelved: true, points: square});
   epoch++;
   const repeated = WaffleAgentDraft.open(), was = JSON.stringify(amp.items);
   try {
     for (const document_id of [undefined, amp.id]) {
-      const {places: [there]} = await repeated.run("inspect_part", {component_id: "R9_CH2", ...(document_id && {document_id})});
-      assert.deepEqual([there.id, there.name, there.pins[0].net], ["amp-r", "R9_CH2", "VSENSE_CH2"]);
+      const {places: [there]} = await repeated.run("inspect_part", {component_id: "R9_Ch2", ...(document_id && {document_id})});
+      assert.deepEqual([there.id, there.name, there.pins[0].net], ["amp-r", "R9_Ch2", "VSENSE_Ch2"]);
     }
-    const {net, places: [on]} = await repeated.run("inspect_net", {net: "VSENSE_CH2"});
-    assert.deepEqual([net, on.document_id, on.pins.items.map(p => p.part)], ["VSENSE_CH2", "Amp", ["R9_CH2"]]);
-    for (const what of [{part: "R9_CH1"}, {net: "VSENSE_CH1"}, {document_id: amp.id, highlight: ["R9_CH1"]}]) assert.equal((await repeated.run("show_picture", {width: 200, ...what})).document_id, "Amp");
-    for (const [tool, args] of [["set_values", {changes: [{designator: "R9_CH2", value: "1k"}]}], ["set_values", {document_id: amp.id, changes: [{designator: "R9_CH2", value: "1k"}]}], ["move_parts", {component: "R9_CH2", dx: 5}]])
-      assert.equal((await repeated.run(tool, args)).reason, "R9_CH2 is R9 on the sheet Amp, which all its channels share. Name R9 to change it in all of them.");
-    assert.match((await repeated.run("inspect_part", {component_id: "R9_CH3", document_id: amp.id})).reason, /No component R9_CH3 is on Amp/, "not an empty answer");
+    const {net, places: [on]} = await repeated.run("inspect_net", {net: "VSENSE_Ch2"});
+    assert.deepEqual([net, on.document_id, on.pins.items.map(p => p.part)], ["VSENSE_Ch2", "Amp", ["R9_Ch2"]]);
+    for (const what of [{part: "R9_Ch1"}, {net: "VSENSE_Ch1"}, {document_id: amp.id, highlight: ["R9_Ch1"]}]) assert.equal((await repeated.run("show_picture", {width: 200, ...what})).document_id, "Amp");
+    for (const [tool, args] of [["set_values", {changes: [{designator: "R9_Ch2", value: "1k"}]}], ["set_values", {document_id: amp.id, changes: [{designator: "R9_Ch2", value: "1k"}]}], ["move_parts", {component: "R9_Ch2", dx: 5}]])
+      assert.equal((await repeated.run(tool, args)).reason, "R9_Ch2 is R9 on the sheet Amp, which all its channels share. To change all of them, ask the user, then name R9.");
+    assert.match((await repeated.run("inspect_part", {component_id: "R9_Ch3", document_id: amp.id})).reason, /No component R9_Ch3 is on Amp/, "not an empty answer");
     assert.equal(JSON.stringify(amp.items), was);
+    // On the board as well, the name is of a part there and of the one on the sheet: neither is changed alone in silence. The board can be named.
+    front.items.push({...structuredClone(front.items.find(i => i.ref === "R1")), id: "amp-r2", ref: "R9_Ch2", link: "amp-r@ch2", value: "10k"}); epoch++;
+    const laid = "R9_Ch2 is on " + front.name + " (board, " + front.id + "), and it is R9 on the sheet Amp, which all its channels share. To change all of them, ask the user, then name R9. To change only " + front.name + ", give its document_id.";
+    for (const args of [{changes: [{designator: "R9_Ch2", value: "1k"}]}, {all_documents: true, changes: [{designator: "R9_Ch2", value: "1k"}]}, {changes: [{designator: "R9_Ch2", like: "R1"}]}])
+      assert.equal((await repeated.run("set_values", args)).reason, laid);
+    assert.deepEqual((await repeated.run("set_values", {document_id: front.id, changes: [{designator: "R9_Ch2", value: "1k"}]})).step.documents, [front.name]);
     assert.deepEqual([(await repeated.run("inspect_net", {net: "BARE"})).places[0].pours, (await repeated.run("inspect_net", {net: "SHELF"})).places[0].pours], [[{id: "bare", layer: "Top", filled: false}], [{id: "shelf", layer: "Top", shelved: true}]]);
   } finally { repeated.close(); }
   // An imported board keeps the copper of its file until something fills it: the first step says that it is filled again.

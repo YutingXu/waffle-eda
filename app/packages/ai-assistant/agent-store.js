@@ -115,17 +115,18 @@ globalThis.WaffleAgentStore = (() => {
       t.proposalBaseRevision = null;
       t.proposalError = RELOADED;
     }
-    kept.set(t, JSON.stringify(serializeTurn(t)));
+    kept.set(t, mark(JSON.stringify(serializeTurn(t))));
     return t;
   }
 
   // Two copies of a project that are open, here or in another window, have one thread, and each saves what it asked itself.
   // So a save brings what is new or changed since this copy read or kept it, and leaves the rest as it is stored.
-  const kept = new WeakMap(); // a turn as this copy last read or kept it
+  // The draft is one text for both: `held` of a thread, which its snapshots share, has it as this copy last read or stored it.
+  const kept = new WeakMap(), mark = text => G.WaffleGeometry.textDigest(text) + "." + text.length; // a turn as this copy last read or kept it
   /** The turns to store: those that are stored, with what this copy changed in them, then its new ones. */
   function merged(stored, turns, texts) {
     if (!stored) return turns.map(turn => JSON.parse(texts.get(turn)));
-    const changed = new Map(turns.filter(turn => kept.get(turn) !== texts.get(turn)).map(turn => [turn.id, turn])), take = turn => { changed.delete(turn.id); return JSON.parse(texts.get(turn)); };
+    const changed = new Map(turns.filter(turn => kept.get(turn) !== mark(texts.get(turn))).map(turn => [turn.id, turn])), take = turn => { changed.delete(turn.id); return JSON.parse(texts.get(turn)); };
     const old = (stored.turns || []).map((t, n) => { const id = t.id ?? "turn-" + n; return changed.has(id) ? take(changed.get(id)) : {...t, id}; });
     return [...old, ...[...changed.values()].filter(turn => !kept.has(turn)).map(take)]; // one that is stored no more made room for newer ones
   }
@@ -165,6 +166,7 @@ globalThis.WaffleAgentStore = (() => {
       createdAt: now,
       updatedAt: now,
       draftText: cleanStr(opts.draftText, MAX_QUESTION),
+      held: {draft: null},
       trustMode: opts.trustMode === "read" || opts.trustMode === "write" ? opts.trustMode : "review",
       turns: []
     };
@@ -240,7 +242,7 @@ globalThis.WaffleAgentStore = (() => {
     const rows = await rawScopeRows(key);
     return rows
       .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
-      .map(r => ({...r, draftKept: r.draftText, turns: (r.turns || []).map(hydrateTurn).filter(Boolean)}));
+      .map(r => ({...r, held: {draft: r.draftText}, turns: (r.turns || []).map(hydrateTurn).filter(Boolean)}));
   }
 
   async function saveThread(thread, {checkRetention = false} = {}) {
@@ -256,7 +258,7 @@ globalThis.WaffleAgentStore = (() => {
         title: deriveTitle(all, cleanStr(thread.title, 80) || "New thread"),
         createdAt: Number.isFinite(thread.createdAt) ? thread.createdAt : Date.now(),
         updatedAt: Date.now(),
-        draftText: cleanStr(stored && thread.draftText === thread.draftKept ? stored.draftText : thread.draftText, MAX_QUESTION),
+        draftText: cleanStr(stored && thread.draftText === thread.held?.draft ? stored.draftText : thread.draftText, MAX_QUESTION),
         trustMode: thread.trustMode === "read" || thread.trustMode === "write" ? thread.trustMode : "review",
         turns: all
       });
@@ -266,6 +268,7 @@ globalThis.WaffleAgentStore = (() => {
     if (db) {
       try {
         const tx = db.transaction(STORE_NAME, "readwrite"), done = txDone(tx), rows = tx.objectStore(STORE_NAME);
+        done.catch(() => { /* silent: optional-cache, a failed read below says it first */ });
         record = recordOver(await reqPromise(rows.get(id))); // in one transaction with the writing, so no other window comes between
         rows.put(record);
         await done;
@@ -276,7 +279,10 @@ globalThis.WaffleAgentStore = (() => {
     }
     record ??= recordOver(memoryStore.get(id));
     memoryStore.set(id, cloneJson(record));
-    if (!persistError) for (const [turn, text] of texts) kept.set(turn, text);
+    if (!persistError) {
+      for (const [turn, text] of texts) kept.set(turn, mark(text));
+      if (thread.held) thread.held.draft = thread.draftText;
+    }
     if (isNew || checkRetention) await enforceRetention(record.scopeKey);
     return persistError ? {...record, persistError} : record;
   }

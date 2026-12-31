@@ -120,7 +120,6 @@ globalThis.WaffleAskUI = (() => {
     if (live) {
       live.title = saved.title;
       live.updatedAt = saved.updatedAt;
-      live.draftKept = snap.draftText;
       if (isOpen()) renderThreadList();
     }
   }
@@ -446,8 +445,8 @@ globalThis.WaffleAskUI = (() => {
 
   function addAttachment(item) {
     if (!item?.token) return;
-    // A part is another one in each channel of its sheet.
-    if (attachments.some(a => a.token.toLowerCase() === item.token.toLowerCase() && (!item.itemId || a.itemId === item.itemId && a.docId === item.docId))) return;
+    // A part is another one in each channel of its sheet. A net is one, whichever of its wires was pointed at.
+    if (attachments.some(a => a.token.toLowerCase() === item.token.toLowerCase() && (!item.itemId || a.docId === item.docId && (a.itemId === item.itemId || a.kind === "net" && item.kind === "net")))) return;
     attachments.push(item);
     renderChips();
   }
