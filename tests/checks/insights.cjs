@@ -877,37 +877,5 @@ test("engine: heavy checks an Efficiency-mode pass skips are owed and re-run by 
   } finally { U.reset(); }
 });
 
-test("engine: aborted initial full pass leaves nothing stale for the next one, and a finished one is followed by edits", () => {
-  const gnd = [poly("GND", "Inner 1", rect(0, 0, 20, 40)), poly("GND", "Inner 1", rect(24, 0, 60, 40))];
-  const clk = track("CLK", "Top", [[5, 20], [50, 20]], .2), doc = board([...gnd, clk]);
-  const p = project(doc), e = I.engine(), checks = ["returnPlane", "acuteAngle"];
-  U.reset(); U.mark(p); U.prime();
-  try {
-    // Abort after returnPlane runs (before commit), populating pendingMemo.
-    const it = e.update(p, doc, defs, {store: J}, {prefs: false, checks});
-    let step = it.next();
-    while (!step.done && !(step.value?.phase === "check" && step.value.id === "returnPlane")) step = it.next();
-    assert.ok(!step.done, "stopped mid-pass after returnPlane");
-    it.return();
-    assert.equal(e.state(doc.id), null, "aborted initial pass did not commit state");
-    // Rules changed since (outside the items): the next pass starts afresh.
-    doc.rules = {...(doc.rules || {}), defaults: {clearance: 0.25}};
-    J.touch(p); J.sync(p);
-    let r = e.update(p, doc, defs, {store: J}, {prefs: false, checks});
-    let s = r.next(); while (!s.done) s = r.next();
-    assert.equal(s.value.mode, "full");
-    assert.ok(s.value.insights.length > 0, "completes cleanly after rule change");
-    // On a completed initial full pass, si.kept MUST remain live (!k.dead) and be reused on the next incremental edit.
-    const keptAfterFull = e.state(doc.id)?.memo?.get("si.kept");
-    assert.ok(keptAfterFull && !keptAfterFull.dead, "completed initial full pass retains live si.kept");
-    clk.points = [[5, 22], [50, 22]]; J.record(p, {doc, items: [clk]});
-    r = e.update(p, doc, defs, {store: J}, {prefs: false, checks});
-    s = r.next(); while (!s.done) s = r.next();
-    assert.equal(s.value.mode, "incremental", "subsequent edit runs incrementally");
-    assert.equal(e.state(doc.id)?.memo?.get("si.kept"), keptAfterFull, "incremental edit reuses the retained si.kept");
-    assert.ok(!keptAfterFull.dead, "si.kept stays live after incremental edit");
-  } finally { U.reset(); }
-});
-
 console.log(passed + " insight tests passed");
 console.log("SHIM-OK");

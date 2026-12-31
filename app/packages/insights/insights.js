@@ -607,8 +607,6 @@ globalThis.WaffleInsights = (() => {
     const docs = new Map(); // docId → {at, cursor, optsSig, ix, found:Map(checkId→store), listing, memo, project}
     // Project-wide name groups reference the shared per-sheet results.
     const sheetMemo = new WeakMap();
-    // Preserves per-document memos (e.g. si.copper, neck) across an interrupted initial full pass.
-    const pendingMemo = new Map();
     // The engine's view of a document between passes (st.ix): per object, in a slot of its own, the
     // live object, its kind and its box; a net index; and grids of the boxes by kind. All of it is
     // updated per changed object, so an incremental pass never walks the whole board. An object's
@@ -957,17 +955,7 @@ globalThis.WaffleInsights = (() => {
       if (!full && !dirty.size && !refill && !others && !changedInputs.size && !opts.force && !owed) { st.at = cursor.seq; st.cursor = cursor; return {insights: list(doc.id), mode: "none", ms: now() - t0, at: st.at, owed: [...(st.owed || [])]}; }
       if (others && !full) { full = true; why = "other sheets"; }
       if (full) {
-        const pending = !st && pendingMemo.get(doc.id);
-        let reusePending = false;
-        if (pending && pending.project === project && pending.doc === doc && env && cursor && pending.cursor && pending.cursor.floor === cursor.floor) {
-          const po = E.of(doc, pending.cursor, env)?.outside;
-          reusePending = !!po && !rulesMoved(po);
-        }
-        const prevMemo = st?.project === project && outside && !rulesMoved(outside) ? st.memo
-          : reusePending ? pending.memo : new Map();
-        if (env && cursor) pendingMemo.set(doc.id, {project, doc, cursor, memo: prevMemo});
-        else pendingMemo.delete(doc.id);
-        st = {at: cursor?.seq ?? null, cursor, optsSig, found: new Map(), memo: prevMemo, project};
+        st = {at: cursor?.seq ?? null, cursor, optsSig, found: new Map(), memo: st?.project === project && outside && !rulesMoved(outside) ? st.memo : new Map(), project};
         yield* snapshot(st, doc, defs);
         // The walk read the objects as they were when it passed them. Where the journal has moved on
         // since, the indexes belong to no one position, and the next pass starts over.
@@ -1019,7 +1007,6 @@ globalThis.WaffleInsights = (() => {
       const concerns = check => check.scope === "pour" ? !!refill || (check.dirtyKinds ? hit(check.dirtyKinds) : !!dirty?.size) :
         check.scope === "doc" && check.dirtyKinds ? hit(check.dirtyKinds) : !!dirty?.size || !!refill && !!check.copper;
       const ran = [], results = [], errors = []; // [check, its findings dropped (null: all of them), its findings found]
-      let completed = false;
       try {
         for (const check of active) {
           const prev = st.found.get(check.id);
@@ -1073,14 +1060,8 @@ globalThis.WaffleInsights = (() => {
           ran.push({id: check.id, ms: r3(now() - t1), count: fresh.length, ...(scope?.nets ? {nets: scope.nets.size} : null)});
           yield {phase: "check", id: check.id};
         }
-        completed = true;
       } finally {
         if (kind === "pcb") G.WaffleInsightsPCB?.releaseSI(ctx);
-        // Never retain si.kept in pendingMemo if an initial full pass is aborted/stopped before committing.
-        if (!completed) {
-          const pend = pendingMemo.get(doc.id);
-          if (pend?.memo === st.memo) pend.memo.delete("si.kept");
-        }
       }
       // The pass ran to its end: its results go into the stores, and the list follows them.
       const gone = new Set(), added = [];
@@ -1101,7 +1082,6 @@ globalThis.WaffleInsights = (() => {
       st.notes = ctx.notes; st.inputStamps = inputStamps; st.pours = pours; st.ruleFacts = ruleFacts;
       st.signals = full ? (kind === "pcb" ? signalsOf(project, doc) : null) : signals;
       docs.set(doc.id, st);
-      pendingMemo.delete(doc.id);
       return {insights: list(doc.id), mode: full ? "full" : "incremental", why, ms: now() - t0, at: st.at, ran, dirty: dirty?.size ?? doc.items.length, notes: ctx.notes, errors, owed: [...st.owed]};
     }
     // The findings of a document, sorted: the list the last pass left (relist). It is never changed
@@ -1124,8 +1104,7 @@ globalThis.WaffleInsights = (() => {
       for (const l of ix.big.values()) big.push(...ids(l));
       return {live, boxes, nets, cells, big: big.sort()};
     }
-    function reset(docId) { if (docId == null) { docs.clear(); pendingMemo.clear(); } else { docs.delete(docId); pendingMemo.delete(docId); } }
-    return {update, list, delta, reset, state: docId => docs.get(docId) || null, indexes, notes: docId => docs.get(docId)?.notes || []};
+    return {update, list, delta, reset(docId) { if (docId == null) docs.clear(); else docs.delete(docId); }, state: docId => docs.get(docId) || null, indexes, notes: docId => docs.get(docId)?.notes || []};
   }
   // A reader's own list made from an engine's list (the findings it keeps, keep(x), in the list's
   // order) after a pass: the findings the pass took out of the engine's list taken out of it, and
