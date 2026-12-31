@@ -134,7 +134,7 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 :is(.ui-chip)[data-invalid=true] {border-color:var(--error);color:var(--error)}
 :is(.ui-chip):focus-visible {outline:var(--focus-w) solid var(--accent);outline-offset:1px}
 :is(.ui-chip-remove) {
-  position:relative;display:inline-grid;place-items:center;flex:none;inline-size:var(--s-16);block-size:var(--s-16);margin-inline:var(--s-2) calc(-1 * var(--s-4));
+  position:relative;display:inline-grid;place-content:center;flex:none;inline-size:var(--s-16);block-size:var(--s-16);margin-inline:var(--s-2) calc(-1 * var(--s-4));
   padding:0;border:0;border-radius:var(--r-sm);background:transparent;color:var(--faint);font-size:0;line-height:0;
 }
 :is(.ui-chip-remove)::before {content:"";inline-size:var(--s-12);block-size:var(--s-12);background:currentColor;

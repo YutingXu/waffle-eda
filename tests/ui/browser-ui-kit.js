@@ -756,6 +756,9 @@ async function renderedPairs(page) {
       const check = K.checkbox("HHHH"), toggle = K.switchRow("HHHH"), search = K.search({value:"HHHH", label:"Find"});
       const wrap = n => { const d = K.el("div"); d.style.display = "flow-root"; d.append(n); return d; };
       host.append(wrap(K.list([row], {label:"Rows"})), wrap(check), wrap(toggle), wrap(search));
+      const chip = K.chip("HHHH", {onRemove() {}}), keys = K.el("span", "ui-chip ui-shortcut-chip"), edit = K.el("button", "ui-shortcut-edit"), keyed = K.row({title:"HHHH", meta:WaffleShortcut.render("H", {variant:"inline"})});
+      edit.append(WaffleShortcut.render("H", {variant:"inline"})); keys.append(edit, K.el("button", "ui-chip-remove", "×"));
+      host.append(wrap(chip), wrap(keys), wrap(K.list([keyed], {label:"Keys"})));
       const frame = K.popover({title:"Pixels", body:[host], onClose() {}});
       frame.style.cssText = `position:fixed;inset:${top}px auto auto 40px;inline-size:320px`;
       document.body.append(frame);
@@ -766,6 +769,9 @@ async function renderedPairs(page) {
       return {"row glyph":[run(row.querySelector(".ui-row-title")), r(row.querySelector(".ui-row-actions svg"))],
         "checkbox":[run(check.querySelector("span")), r(check.querySelector("input"))],
         "switch":[run(toggle.querySelector("span")), r(toggle.querySelector("input"))],
+        "chip ×":[run(chip.querySelector(".ui-chip-label")), r(chip.querySelector(".ui-chip-remove"))],
+        "shortcut chip ×":[run(keys.querySelector(".ui-shortcut-visual")), r(keys.querySelector(".ui-chip-remove"))],
+        "row shortcut":[run(keyed.querySelector(".ui-row-title")), run(keyed.querySelector(".ui-shortcut-visual"))],
         "search glyph":[{x:si.left + 4, y:sb.top + 2, width:40, height:sb.height - 4}, r(search.querySelector(":scope > svg"))]};
     }, 40 + step / 8);
     for (const [pairing, [text, control]] of Object.entries(rects)) {
@@ -917,10 +923,10 @@ async function alignmentScales(browser, touch) {
       // Rendered (scale 2, eight sub-pixel heights): the capitals rule lowers the mean (branch point 0.38, 0.38, 0.38 in
       // this frame); the worst stays at the engine's 0.75 px floor. The search glyph renders on its text's capitals.
       if (deviceScaleFactor === 2) {
-        const px = await renderedPairs(page), means = {"row glyph":.35, "checkbox":.3, "switch":.3};
-        for (const [pairing, limit] of Object.entries(means)) {
-          assert.ok(px[pairing].mean <= limit, `rendered: ${pairing} averages ${px[pairing].mean} px off its text's capitals ${where}`);
-          assert.ok(px[pairing].worst <= .75, `rendered: ${pairing} is ${px[pairing].worst} px off at worst ${where}`);
+        const px = await renderedPairs(page), limits = {"row glyph":[.35, .75], "checkbox":[.3, .75], "switch":[.3, .75], "chip ×":[.3, 1], "shortcut chip ×":[.3, 1], "row shortcut":[.45, .75]};
+        for (const [pairing, [mean, worst]] of Object.entries(limits)) {
+          assert.ok(px[pairing].mean <= mean, `rendered: ${pairing} averages ${px[pairing].mean} px off its text's capitals ${where}`);
+          assert.ok(px[pairing].worst <= worst, `rendered: ${pairing} is ${px[pairing].worst} px off at worst ${where}`);
         }
         assert.ok(px["search glyph"].worst <= .125, `rendered: the search glyph is ${px["search glyph"].worst} px off its field's text ${where}`);
       }

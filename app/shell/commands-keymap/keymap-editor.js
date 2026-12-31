@@ -41,7 +41,7 @@ globalThis.WaffleKeymapEditor = (() => {
 
     const grid=el("table",null,"ui-table km-table"),thead=el("thead"),body=el("tbody");
     const hr=el("tr");
-    for(const h of ["Command","Shortcut","Context","Actions"]){
+    for(const h of ["Command","Shortcut","When it works","Actions"]){
       const th=el("th");th.scope="col";th.append(el("span",h,h==="Actions"?"visually-hidden":""));hr.append(th);
     }
     thead.append(hr);grid.append(thead,body);
@@ -180,7 +180,7 @@ globalThis.WaffleKeymapEditor = (() => {
           category=e.cmd.category;
           const g=el("tr",null,"km-group"),th=el("th",category);th.colSpan=4;g.append(th);body.append(g);
         }
-        body.append(row(e.cmd,e.recs,e.title,e.modified,e.flagged));
+        body.append(...rows(e.cmd,e.recs,e.title,e.modified,e.flagged));
       }
       if(!matching.length){
         const tr=el("tr"),td=el("td"),box=K.empty({text:activeCat==="__conflicts__"?"No shortcut conflicts.":"No commands match.",centred:true});
@@ -193,51 +193,45 @@ globalThis.WaffleKeymapEditor = (() => {
       showStatus();
       searchWrap.setCount(String(matching.length));
     }
-    // One row per command: its name over its id, each binding a library .ui-shortcut-chip (click to re-record, × to
-    // remove), each context one quiet button that edits it (muted static text when unbound), then its actions.
-    function row(cmd,shown,title,modified,flagged){
-      const recs=shown.map(({key,when,row})=>({key,when,row:{key:row.key,when:row.when||""}})); // `row`: what the controls change. It follows an edit made here
-      const tr=el("tr");tr.dataset.command=cmd.id;
-      const name=el("td",null,"km-name"),nameText=el("span",null,"ui-row-text");
-      nameText.append(el("span",title,"ui-row-title"),el("span",cmd.id,"ui-row-detail"));
-      name.append(nameText);
-      const keyCell=el("td",null,"km-key"),chips=el("div",null,"km-chips");
-      // A long set of bindings may run past the visible column. Each chip can reveal the whole set.
-      const bindings=recs.map(rec=>api.display(rec.key,true)),summary=bindings.length>1?bindings.join(" · ")+"\n":"";
-      recs.forEach((rec,n)=>{
-        const expr=api.contextOf(cmd.when,rec.when),words=api.describeWhen(expr);
+    // One row per shortcut: the command's name over its id (in its first row), the binding as a library .ui-shortcut-chip
+    // (click to re-record, × to remove), when it works as one quiet button that edits it (muted text when unbound), then
+    // the command's actions (in its first row).
+    function rows(cmd,shown,title,modified,flagged){
+      // `row`: what the controls change. It follows an edit made here.
+      const recs=shown.map(({key,when,row})=>({key,when,row:{key:row.key,when:row.when||""}}));
+      return (recs.length?recs:[null]).map((rec,n)=>{
+        const tr=el("tr"),name=el("td",null,"km-name"),keyCell=el("td",null,"km-key"),whenCell=el("td",null,"km-when"),act=el("td",null,"km-actions");
+        tr.append(name,keyCell,whenCell,act);
+        if(n){tr.dataset.more=cmd.id;name.append(el("span",title,"visually-hidden"));}
+        else{
+          tr.dataset.command=cmd.id;
+          const text=el("span",null,"ui-row-text");text.append(el("span",title,"ui-row-title"),el("span",cmd.id,"ui-row-detail"));name.append(text);
+          // + shows on hover and keyboard focus (always on touch); a modified command keeps its User badge and reset in view.
+          const reveal=el("span",null,"ui-row-actions");reveal.dataset.reveal="";
+          if(modified)act.append(K.badge("User","accent"));
+          const add=K.iconButton("plus","Add a key for "+title,{size:"sm",run:()=>record(tr,keyCell,cmd,null,add)});
+          add.classList.add("km-add");reveal.append(add);act.append(reveal);
+          if(modified){const kept=el("span",null,"ui-row-actions");kept.append(K.iconButton("undo","Reset "+title,{size:"sm",run:()=>{api.resetCommand(cmd.id);status(title+" reset.");}}));act.append(kept);}
+        }
+        if(!rec){
+          const base=api.describeWhen(cmd.when);
+          keyCell.append(el("span","Not set","ui-shortcut-none"));whenCell.append(base?el("span",base,"km-ctx-static"):el("span","—","km-dash"));
+          return tr;
+        }
+        const expr=api.contextOf(cmd.when,rec.when),words=api.describeWhen(expr),spoken=api.display(rec.key,true);
         const chip=el("span",null,"ui-chip ui-shortcut-chip"),keys=el("button",null,"ui-shortcut-edit");keys.type="button";
-        const spoken=bindings[n];
-        keys.append(WaffleShortcut.render(rec.key, {variant:"inline"}));
+        keys.append(WaffleShortcut.render(rec.key,{variant:"inline"}));
         keys.setAttribute("aria-label","Change "+spoken+" for "+title+(words?", "+words:""));
-        keys.title=summary+(words||"Always")+(expr?" ("+expr+")":"")+"\nClick to record a new key.";
+        keys.title="Click to record a new key.";
         keys.onclick=()=>record(tr,keyCell,cmd,rec,keys);
         chip.append(keys,button("×",()=>status(api.removeBinding(cmd.id,rec.row)?"Removed "+spoken+" from "+title+".":GONE),"ui-chip-remove","Remove "+spoken+" for "+title));
         if(flagged[n]){const why=api.checkKey(rec.key,rec.when,cmd.id).problems.join(" ");chip.dataset.invalid="true";keys.title=why+"\n"+keys.title;keys.setAttribute("aria-description",why);tr.dataset.state="conflict";}
-        chips.append(chip);
-      });
-      if(!recs.length)chips.append(el("span","Not set","ui-shortcut-none"));
-      keyCell.append(chips);
-      const whenCell=el("td",null,"km-when"),contexts=new Map(),whenWrap=el("div",null,"km-contexts");
-      for(const rec of recs)if(!contexts.has(rec.when))contexts.set(rec.when,rec);
-      if(!recs.length){
-        const base=api.describeWhen(cmd.when);
-        whenWrap.append(base?el("span",base,"km-ctx-static"):el("span","—","km-dash"));
-      }
-      for(const [w,rec] of contexts){
-        const expr=api.contextOf(cmd.when,w),words=api.describeWhen(expr);
-        const label="Edit the context of "+api.display(rec.key,true)+": "+(expr||"always");
+        keyCell.append(chip);
+        const label="Edit when "+spoken+" works: "+(expr||"always");
         const b=K.button(words||"Always",{variant:"quiet",size:"sm",title:words?words+"\n"+label:label,run:()=>editWhen(whenCell,cmd,rec,b)});
-        b.setAttribute("aria-label",label);b.classList.add("km-ctx");whenWrap.append(b);
-      }
-      whenCell.append(whenWrap);
-      // + shows on hover and keyboard focus (always on touch); a modified command keeps its User badge and reset in view.
-      const act=el("td",null,"km-actions"),reveal=el("span",null,"ui-row-actions");reveal.dataset.reveal="";
-      if(modified)act.append(K.badge("User","accent"));
-      const add=K.iconButton("plus","Add a key for "+title,{size:"sm",run:()=>record(tr,keyCell,cmd,null,add)});
-      add.classList.add("km-add");reveal.append(add);act.append(reveal);
-      if(modified){const kept=el("span",null,"ui-row-actions");kept.append(K.iconButton("undo","Reset "+title,{size:"sm",run:()=>{api.resetCommand(cmd.id);status(title+" reset.");}}));act.append(kept);}
-      tr.append(name,keyCell,whenCell,act);return tr;
+        b.setAttribute("aria-label",label);b.classList.add("km-ctx");whenCell.append(b);
+        return tr;
+      });
     }
     function record(tr,cell,cmd,rec,opener){
       stopEditing();

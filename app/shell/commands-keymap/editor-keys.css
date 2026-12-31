@@ -16,12 +16,12 @@
 .km-group th {color:var(--head-ink);font-weight:var(--fw-semibold);font-size:var(--fs-12);background:var(--surface)}
 /* The command's name over its id: the id in the code face (the library's code face is a filled chip; none is plain). */
 .km-name .ui-row-detail {font-family:var(--mono)}
-.km-chips,.km-contexts {display:flex;align-items:center;gap:var(--s-4)}
+/* A command's further shortcuts, one row each, belong to the row above: no hairline between them. */
+.km-table tbody tr:has(+ [data-more]) > td {border-block-end-color:transparent}
 .km-dash {color:var(--faint)}
-.km-ctx-static {min-inline-size:0;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
-/* A long context ends in an ellipsis; its button's tooltip holds the whole expression. */
-.km-ctx {max-inline-size:180px;overflow:hidden;text-overflow:ellipsis}
-@media (max-width:800px) {.km-contexts {flex-wrap:wrap}} /* several contexts keep their words in the smallest window */
+.km-ctx-static {color:var(--muted)}
+/* The words stand on their column's text line. Long ones end in an ellipsis; the button's tooltip holds the whole expression. */
+.km-when > .km-ctx {margin-inline-start:calc(-1 * (var(--ctl-px) + 1px));max-inline-size:calc(100% + var(--ctl-px) + 1px)}
 .km-when input {width:100%;min-width:120px;font:var(--fs-11) var(--mono)}
 .km-table td.km-actions {text-align:end;width:1%}
 @media (max-width:680px) {

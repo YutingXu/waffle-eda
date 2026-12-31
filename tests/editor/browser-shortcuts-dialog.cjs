@@ -147,7 +147,7 @@ const {pathToFileURL} = require("node:url");
     const said = async (id, ...presses) => { await record(id); for (const k of presses) await page.keyboard.press(k); await page.keyboard.press("Enter"); await page.waitForTimeout(80); return status(); };
     await test("a key that starts many sequences is one sentence", async () => {
       const text = await said("toggle-units", "p"); assert.match(text, /\d+ sequences/); assert.ok(text.length < 160, text.length + " characters");
-      const title = await row("toggle-units").locator('.ui-chip[data-invalid] .ui-shortcut-edit').getAttribute("aria-description"); assert.ok(title.length < 160, title.length + " characters on the key");
+      const title = await page.locator('.keymap-dialog [data-more="toggle-units"] .ui-chip[data-invalid] .ui-shortcut-edit').getAttribute("aria-description"); assert.ok(title.length < 160, title.length + " characters on the key");
     });
     await test("a taken key names the command that has it", async () => { const text = await said("toggle-units", "Control+z"); assert.match(text, /Undo/); });
     await test("a key that macOS keeps says so", async () => { const text = await said("toggle-units", "Meta+q"); assert.match(text, /macOS/); }, true);
