@@ -85,6 +85,22 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual((await repeated.run("set_values", {document_id: front.id, changes: [{designator: "R9_Ch2", value: "1k"}]})).step.documents, [front.name]);
     assert.deepEqual([(await repeated.run("inspect_net", {net: "BARE"})).places[0].pours, (await repeated.run("inspect_net", {net: "SHELF"})).places[0].pours], [[{id: "bare", layer: "Top", filled: false}], [{id: "shelf", layer: "Top", shelved: true}]]);
   } finally { repeated.close(); }
+  // A sheet that is placed once, with a port of another name than its net has in the design: the net is found by both names, and the sheet's own one, which connect_pins needs there, is told.
+  const sense = Waffle.sheet("schematic", "Sense"), r20 = {...r9, id: "sense-r", ref: "R20", link: "sense-r"}, r21 = {...r20, id: "sense-r2", ref: "R21", y: 80, link: "sense-r2"}, top = project.documents.find(d => d.kind === "schematic");
+  const box = WaffleSchObjects.make("sheetsymbol", [250, 220], {name: "Sense", sheet: sense.id, entries: [{id: "e0", name: "SENSED", io: "input", side: "left", offset: 2.54}]}), entry = WaffleSchObjects.entryPoint(box, box.entries[0]);
+  sense.items.push(r20, r21, WaffleSchObjects.make("port", [x, y], {text: "SENSED", io: "input"}));
+  top.items.push(box, {id: "main-l", kind: "netlabel", text: "MAIN_IN", x: entry[0], y: entry[1], angle: 0});
+  project.documents.push(sense); front.items.push({...structuredClone(front.items.find(i => i.ref === "R1")), id: "sense-b", ref: "R20", link: "sense-r", pinNets: {[Waffle.pins(r20, resistor, "schematic")[0].number]: "MAIN_IN"}});
+  epoch++;
+  const once = WaffleAgentDraft.open(), rowsOf = ({places}) => places.map(f => [f.document_id, f.name_on_sheet, f.pins.items.map(x => x.part)]);
+  try {
+    assert.deepEqual(rowsOf(await once.run("inspect_net", {net: "MAIN_IN"})).filter(([d]) => d !== top.name), [[front.name, undefined, ["R20"]], ["Sense", "SENSED", ["R20"]]]);
+    assert.deepEqual(rowsOf(await once.run("inspect_net", {net: "MAIN_IN", document_id: sense.id})), [["Sense", "SENSED", ["R20"]]]);
+    assert.deepEqual((await once.run("inspect_net", {net: "SENSED"})).named_elsewhere, [{document_id: front.name, net: "MAIN_IN"}]);
+    assert.equal((await once.run("inspect_net", {net: "VSENSE_Ch2"})).places[0].name_on_sheet, "VSENSE");
+    await once.run("connect_pins", {sheet: sense.id, net: "SENSED", pins: [{designator: "R21", pin: "1"}]});
+    assert.deepEqual(rowsOf(await once.run("inspect_net", {net: "MAIN_IN", document_id: sense.id})), [["Sense", "SENSED", ["R20", "R21"]]]);
+  } finally { once.close(); }
   // An imported board keeps the copper of its file until something fills it: the first step says that it is filled again.
   const bytes = require("node:fs").readFileSync(require("node:path").join(__dirname, "../fixtures/import/demo.kicad_pcb"));
   project = (await WaffleTranslatorClient.import([{name: "demo.kicad_pcb", bytes}], {})).model; front = project.documents.find(d => d.kind === "pcb"); epoch++;

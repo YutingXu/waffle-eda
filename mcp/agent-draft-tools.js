@@ -293,12 +293,13 @@ globalThis.WaffleDraftTools = (() => {
         pins: rows.map(({at, size, ...pin}) => ({...pin, ...(size && {at}), ...(size && String(size) !== String(usual) && {size})}))};
     })};
   }
-  // A net by its name on one document: {name, items, rows, pins: [{part, pin, all}]}. at: one place of a sheet, with the names there.
+  // A net by its name on one document: {name, items, rows, pins: [{part, pin, all}]}. at: one place of a sheet, with the names there; on it, `own` are the names that the sheet itself has for it.
   function netOn(doc, same, defs, at) {
-    const graph = at || graphOf(doc, defs), nameOn = i => at ? A.itemNet(doc, i, () => at) : netOf(i), items = doc.items.filter(i => same(nameOn(i)));
+    const graph = at || graphOf(doc, defs), sheet = at && graphOf(doc, defs), nameOn = (i, nets = at) => nets ? A.itemNet(doc, i, () => nets) : netOf(i), items = doc.items.filter(i => same(nameOn(i)));
     const rows = new Map(doc.items.filter(i => i.kind === "part").map(i => [at ? {...i, ref: WaffleHierarchy.refIn(at.instance, i)} : i, pinsOf(doc, i, defs, graph)]));
     const pins = [...rows].flatMap(([part, all]) => all.filter(x => same(x.net)).map(pin => ({part, pin, all})));
-    return {name: pins[0]?.pin.net || items[0] && nameOn(items[0]), doc, items, rows, pins};
+    const own = at && [...new Set([...pins.map(x => sheet.byPin.get(x.part.id + "/" + x.pin.number)), ...items.map(i => nameOn(i, sheet))])].filter(Boolean);
+    return {name: pins[0]?.pin.net || items[0] && nameOn(items[0]), doc, items, rows, pins, at, own};
   }
   /** A net on each of these documents: by its name on them, else on a sheet by its name in the whole design, in each channel of the sheet. */
   function netIn(p, docs, same, defs) {
@@ -335,7 +336,7 @@ globalThis.WaffleDraftTools = (() => {
     const places = found.map(f => {
       const {doc: d, items} = f, filled = d.kind === "pcb" && WaffleCopper.evaluated(d), of = kind => items.filter(i => i.kind === kind), tracks = of("track"), each = (rows, k) => [...new Set(rows.map(i => i[k]).filter(Boolean))];
       const open = d.kind === "pcb" ? WaffleConnectivity.inspect(d, defs, undefined, {project: p}).airwires.filter(w => up(w.net) === up(net)) : [];
-      return {document_id: docOf(d), document_kind: d.kind, pins: {total: f.pins.length, items: more(pins(f), 40)},
+      return {document_id: docOf(d), document_kind: d.kind, ...(f.own?.length && {name_on_sheet: f.own.join(", ")}), pins: {total: f.pins.length, items: more(pins(f), 40)},
         ...(d.kind === "pcb" && {tracks: {total: tracks.length,
           ...(tracks.length && {length: round(tracks.reduce((n, t) => n + A.pathLength(t), 0)), widths: each(tracks, "width").map(round).sort((a, b) => a - b),
           layers: each(tracks, "layer")})},
