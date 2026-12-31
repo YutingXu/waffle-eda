@@ -307,7 +307,7 @@ async function sample(s, start) {
   const row = {t: (performance.now() - start) / 1000, heapMiB: heapBytes / mib,
     domNodes: dom.nodes, detachedNodes: detached, documents: dom.documents, listeners: dom.jsEventListeners,
     workers: page.workers().length, ...u, frames, frameP95: percentile(frames, .95),
-    frameMean: mean(frames), workMean: mean(work), workP95: percentile(work, .95)};
+    frameMean: mean(frames), workMean: mean(work), workTop: mean([...work].sort((a, b) => b - a).slice(0, Math.ceil(work.length / 10)))};
   if (s.model === "schematic") row.settledSheets = s.visited.size;
   s.samples.push(row);
   s.counts.frames += frames.length;
@@ -325,7 +325,7 @@ async function exercise(s, round, start, ci) {
   const row = await sample(s, start);
   console.log(s.model, "round", round + 1, "elapsed", row.t.toFixed(1), "heap MiB", row.heapMiB.toFixed(1),
     "DOM", row.domNodes, "detached", row.detachedNodes, "undo bytes", row.undoBytes, "workers", row.workers, "frame p95 ms", row.frameP95,
-    "mean", row.frameMean.toFixed(1), "work", row.workMean.toFixed(1), "work p95", row.workP95.toFixed(1));
+    "mean", row.frameMean.toFixed(1), "work", row.workMean.toFixed(1), "slowest tenth", row.workTop.toFixed(1));
 }
 
 async function main() {

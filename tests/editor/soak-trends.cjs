@@ -5,13 +5,13 @@ const {assess} = require("./soak-trends.js");
 // Unit tests for the gate using constructed numbers. The real browser workload is a separate CI job.
 const rows = Array.from({length: 26}, (_, i) => ({
   t: i * 12, heapMiB: Math.min(i, 10) + 100, domNodes: 4000, detachedNodes: 2, workers: 0,
-  steps: 500, undoBytes: 6e6, shadowBytes: 5e6, undoBudget: 64 * 1048576, frameP95: 16.7, frames: Array(24).fill(16.7), frameMean: 16.7, workMean: 5, workP95: 6
+  steps: 500, undoBytes: 6e6, shadowBytes: 5e6, undoBudget: 64 * 1048576, frameP95: 16.7, frames: Array(24).fill(16.7), frameMean: 16.7, workMean: 5, workTop: 6
 }));
 const failures = values => assess(values, 300, "schematic", 500).failures;
 assert.deepEqual(failures(rows), [], "warm-up growth is outside the final half");
 
 for (const [metric, perSample] of Object.entries({
-  heapMiB: 1, domNodes: 10, detachedNodes: .4, undoBytes: 20000, shadowBytes: 20000, workers: 1, frameMean: .5, workMean: .3, workP95: .3
+  heapMiB: 1, domNodes: 10, detachedNodes: .4, undoBytes: 20000, shadowBytes: 20000, workers: 1, frameMean: .5, workMean: .3, workTop: .3
 })) {
   const growing = rows.map((s, i) => ({...s, [metric]: s[metric] + Math.max(0, i - 12) * perSample}));
   assert.ok(failures(growing).some(message => message.startsWith(metric + " increased")), metric);
@@ -26,7 +26,7 @@ assert.ok(failures(rows.map(s => ({...s, undoBytes: s.undoBudget + 1}))).some(me
 const refreshes = [33.3, 16.7, 50, 16.7, 16.7, 33.3, 33.3, 33.3, 33.3, 33.3, 16.7, 16.7, 33.3];
 assert.deepEqual(failures(rows.map((s, i) => ({...s, frameP95: refreshes[i % 13], frameMean: refreshes[i % 13] > 17 ? 18.1 : 17.4}))), [], "frames at the edge of a refresh");
 // Rounds that take turns: 14 of them hold the slower ones three times in the first half and four times in the second.
-const work = values => [...rows.slice(0, 12), ...values.map((v, i) => ({...rows[12], t: 150 + i * 12, workP95: v}))];
+const work = values => [...rows.slice(0, 12), ...values.map((v, i) => ({...rows[12], t: 150 + i * 12, workTop: v}))];
 assert.deepEqual(failures(work(Array.from({length: 14}, (_, i) => [10, 20, 12, 19, 11, 20][i % 6]))), [], "slower rounds that come in turn");
 // Another program slowed six rounds; then the machine was quiet again. That asks for one more cycle, and passes with it.
 const quiet = [13, 27, 12, 15, 12, 14], busy = quiet.map(v => v + 7);

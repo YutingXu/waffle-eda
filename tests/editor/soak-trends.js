@@ -62,7 +62,8 @@ function assess(samples, seconds, model, stepLimit) {
   check("workers", 0);
   // A frame lasts whole screen refreshes, so its 95th percentile jumps between one and two on a machine near the
   // edge, and says nothing below it. The work inside a frame shows both; the mean also has what other processes draw.
-  for (const key of ["workMean", "workP95", "frameMean"]) checkFrames(key);
+  // workTop is the mean of a round's slowest tenth: unlike a percentile it has no edge, and one long stall shows in it.
+  for (const key of ["workMean", "workTop", "frameMean"]) checkFrames(key);
   const frameP95 = percentile(tail.flatMap(s => s.frames), .95);
   if (frameP95 > 34) failures.push("sustained " + model + " pan p95 exceeds 34 ms");
   // Only the frames became slower: another program on the machine does that too, for a while. The caller goes on for one
