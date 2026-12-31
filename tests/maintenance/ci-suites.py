@@ -177,7 +177,7 @@ def reached(root, files):
     if seen & DISCOVERY:
         steps = (root / "scripts/ci/linux-steps.sh").read_text(encoding="utf-8")
         skipped = set(NODE_SKIP.search(steps).group(1).split())
-        named = set(" ".join(NODE_NAMED.findall(steps)).split())
+        named = set(" ".join(NODE_NAMED.findall(code(steps, ".sh"))).split())
         finder = runpy.run_path(str(root / "tests/support/suite-paths.py"))
         seen = walk(entries + [target for _, target, report, _ in finder["suites"]() if report not in skipped or report in named])
     return seen, loaded
