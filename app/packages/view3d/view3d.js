@@ -191,14 +191,14 @@ globalThis.Waffle3D = (() => {
   // Batches of instances that share one body. Board, stiffener and layer meshes are
   // single instances with an identity matrix; components group by shared arrays.
   // Bare copper is metal. A body only has a colour: greys, also bluish ones, and pale golds are what models give leads,
-  // shields and contacts; white, black, yellow and orange are plastics. Models that name no colours are all one grey, and
+  // shields and contacts; white, black, yellow and orange are plastics, and so is the tan of resistor and capacitor bodies. Models that name no colours are all one grey, and
   // so are generated boxes, so a part of a single colour says nothing. shown: the colours of the body's part.
   function isMetal(kind, color, shown) {
     if (kind === "opening" || kind === "barrel") return true;
     if (!color || !(shown?.size > 1)) return false;
     const [red, green, blue] = color, hi = Math.max(...color), lo = Math.min(...color);
     if (hi - lo < (blue === hi ? 0.15 : 0.06)) return hi > 0.55 && hi < 0.94;
-    return hi > 0.6 && hi - lo > 0.25 && lo > hi / 3 && red === hi && blue === lo && green > (hi + lo) / 2;
+    return hi > 0.6 && hi - lo > 0.25 && lo > hi / 3 && red === hi && blue === lo && green > lo + 0.6 * (hi - lo);
   }
   function buildScene(meshed) {
     const batches = [], byArray = new Map(), parts = [], colors = new Map(), owner = x => x.id ?? x.ref;
@@ -302,19 +302,19 @@ attribute vec3 aPos;attribute vec3 aNor;attribute vec4 aM0;attribute vec4 aM1;at
 uniform mat4 uVP;varying vec3 vN;varying vec3 vW;varying vec4 vC;varying float vWall;
 void main(){vWall=aWall;mat4 M=mat4(aM0,aM1,aM2,aM3);vec4 w=M*vec4(aPos,1.0);vW=w.xyz;vN=mat3(M)*aNor;vC=aCol;gl_Position=uVP*w;}`;
   // Light is reckoned in linear light; the square of a colour is near enough and spares software drawing the powers.
-  // With uShade it holds shadows and the shade between parts, baked for the side looked at (bakeShade). Heights are
-  // over the board's middle plane towards the viewer; uFloor is the board's face.
+  // With uShade it holds shadows and the shade between parts, baked for the side looked at (bakeShade). uFloor: half the
+  // thickness of the board, 0 without shade. uPart: 1 for what stands on the board, 0 for the board and what lies in its faces.
   const FS = `
 precision highp float;
 uniform vec3 uEye;uniform vec3 uLight;uniform vec3 uHemi;uniform vec4 uClip;uniform float uEdge;uniform vec4 uCore;uniform float uMetal;
-uniform sampler2D uShade;uniform vec4 uArea;uniform float uFloor;
+uniform sampler2D uShade;uniform vec4 uArea;uniform float uFloor;uniform float uPart;
 varying vec3 vN;varying vec3 vW;varying vec4 vC;varying float vWall;
 // How much of the sky and of the lamp reaches a point: the board's face has its own, a part's top has its own (read
 // a little inside its edge), and a wall goes from that of the board beside it to full light above.
 vec2 reach(float up){
   if(uFloor<=0.0)return vec2(1.0);
   vec2 at=(vW.xy+vN.xy*(up>0.5?-0.2:0.15)-uArea.xy)*uArea.zw;float rise=(vW.z-uFloor)*uHemi.z-uFloor;vec4 t=texture2D(uShade,at);
-  return rise<0.1?t.rg:mix(mix(t.rg,vec2(1.0),clamp(rise/2.5,0.0,1.0)),t.ba,smoothstep(0.5,0.9,up));
+  return uPart<0.5?t.rg:mix(mix(t.rg,vec2(1.0),clamp(rise/2.5,0.0,1.0)),t.ba,smoothstep(0.5,0.9,up));
 }
 // What a surface mirrors: a room with a dim floor and a bright ceiling, and the lamp.
 float room(vec3 R){return mix(0.16,0.88,smoothstep(-0.25,0.9,R.z*uHemi.z))+0.9*smoothstep(0.80,0.99,dot(R,uLight));}
@@ -334,7 +334,7 @@ void main(){
 }`;
   // Two passes over the scene seen straight from above or below bake the shade. RELIEF_FS writes heights; their square
   // root keeps the steps of a byte fine near the board, where most parts are. SHADE_FS reads them around each point:
-  // the parts that hide the sky (red or blue) and the lamp (green or alpha). uHeight: middle plane, span, side.
+  // the parts that hide the sky (red or blue) and the lamp (green or alpha). uHeight: the plane heights count from, span, side.
   const RELIEF_FS = `
 precision highp float;uniform vec3 uHeight;varying vec3 vN;varying vec3 vW;varying vec4 vC;varying float vWall;
 void main(){gl_FragColor=vec4(sqrt(clamp((vW.z-uHeight.x)*uHeight.z/uHeight.y,0.0,1.0)));}`;
@@ -357,6 +357,7 @@ void main(){
 }`;
   // Returns null when neither WebGL2 nor WebGL1 with the needed extensions is available.
   // info: tells the user what the view goes without.
+  const STANDS = new Set(["component", "stiffener", "enclosure", "preview"]);
   function createRenderer(canvas, info = null) {
     const attrs = {antialias: true, depth: true, stencil: true, alpha: false, premultipliedAlpha: false, preserveDrawingBuffer: false, powerPreference: "default"};
     let gl = canvas.getContext("webgl2", attrs), version = 2, inst = null;
@@ -398,7 +399,7 @@ void main(){
         if (!inst || !gl.getExtension("OES_element_index_uint")) { dispose(); return null; }
       }
       shader(gl.VERTEX_SHADER, VS);
-      main = program(FS, "uVP", "uEye", "uLight", "uHemi", "uClip", "uEdge", "uCore", "uMetal", "uShade", "uArea", "uFloor");
+      main = program(FS, "uVP", "uEye", "uLight", "uHemi", "uClip", "uEdge", "uCore", "uMetal", "uShade", "uArea", "uFloor", "uPart");
       gl.useProgram(main.p); enableAttributes(); gl.vertexAttrib1f(7, -1);
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
       samples = gl.getParameter(gl.SAMPLES) || 0;
@@ -501,15 +502,17 @@ void main(){
     }
     // Bakes the shade of one side (1 above, -1 below) for draw: once for a scene, on the first frame that shows the
     // side. floor: half the board's thickness. Its texture is null where the context cannot draw to one.
+    // Heights count from the board's middle plane, or from the face of a flex region that lies beyond it.
     function bakeShade({box, floor, light}, side, list) {
-      const span = Math.max(side * ((side > 0 ? box[5] : box[2]) - floor), 1e-3), width = Math.max(box[3] - box[0], box[4] - box[1]) * 1.06;
+      const base = side * list.reduce((z, b) => b.kind === "board" ? Math.min(z, side * b.box[side > 0 ? 5 : 2]) : z, side * floor);
+      const span = Math.max(side * ((side > 0 ? box[5] : box[2]) - base), 1e-3), width = Math.max(box[3] - box[0], box[4] - box[1]) * 1.06;
       const n = 2 ** Math.max(8, Math.min(11, Math.round(Math.log2(width * 10)))), x = (box[0] + box[3] - width) / 2, y = (box[1] + box[4] - width) / 2;
       const area = [x, y, 1 / width, 1 / width], k = 2 / width, d = -side / span, solids = list.filter(b => b.gl?.count && ["board", "stiffener", "component"].includes(b.kind));
-      const vp = new Float32Array([k, 0, 0, 0, 0, k, 0, 0, 0, 0, d, 0, -1 - x * k, -1 - y * k, -floor * d, 1]);
+      const vp = new Float32Array([k, 0, 0, 0, 0, k, 0, 0, 0, 0, d, 0, -1 - x * k, -1 - y * k, -base * d, 1]);
       if (!shadeReady()) return {texture: null, area, floor: 0};
       const frame = gl.createFramebuffer(), depth = gl.createRenderbuffer();
       const pass = bodies => { for (const b of bodies) { bind(b); drawInst(b.indices.length, b.gl.indexType, b.gl.count); } };
-      const use = ({p, U}) => { gl.useProgram(p); gl.uniformMatrix4fv(U.uVP, false, vp); gl.uniform3f(U.uHeight, floor, span, side); };
+      const use = ({p, U}) => { gl.useProgram(p); gl.uniformMatrix4fv(U.uVP, false, vp); gl.uniform3f(U.uHeight, base, span, side); };
       gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
       gl.bindRenderbuffer(gl.RENDERBUFFER, depth); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, n, n);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
@@ -524,8 +527,8 @@ void main(){
         // Off the board, where copper may stick out over its edge, is in full light.
         gl.clearColor(1, 1, 0.75, 0.75); gl.clear(gl.COLOR_BUFFER_BIT);
         use(shade); gl.uniform3fv(shade.U.uLight, light); gl.uniform4fv(shade.U.uArea, area); gl.uniform1f(shade.U.uTexels, n / width);
-        // Part tops where they are the highest, then the board's whole face, under the parts too.
-        gl.colorMask(false, false, true, true); pass(solids.filter(b => b.kind === "component"));
+        // The tops of parts and stiffeners where they are the highest, then the board's whole face, under them too.
+        gl.colorMask(false, false, true, true); pass(solids.filter(b => b.kind !== "board"));
         gl.disable(gl.DEPTH_TEST); gl.colorMask(true, true, false, false); pass(solids.filter(b => b.kind === "board"));
         gl.enable(gl.DEPTH_TEST); gl.colorMask(true, true, true, true); gl.cullFace(gl.BACK);
         gl.bindTexture(gl.TEXTURE_2D, texture); gl.generateMipmap(gl.TEXTURE_2D);
@@ -564,7 +567,7 @@ void main(){
           // Closed solids: cull back faces unless a section shows their insides.
           if (clipped || blend && b.kind !== "board") gl.disable(gl.CULL_FACE); else gl.enable(gl.CULL_FACE);
           gl.uniform4fv(U.uCore, b.kind === "board" && f.core ? f.core : [0, 0, 0, 0]);
-          gl.uniform1f(U.uMetal, b.metal ? 1 : 0);
+          gl.uniform1f(U.uMetal, b.metal ? 1 : 0); gl.uniform1f(U.uPart, STANDS.has(b.kind) ? 1 : 0);
           bind(b); drawInst(b.indices.length, b.gl.indexType, b.gl.count); calls++;
         }
       };

@@ -84,10 +84,13 @@ globalThis.WaffleDrawingViews = (() => {
     if (!F) throw Error("Drawings need the fabrication outputs module.");
     const model = F.analyse(project, board.id, options.variant !== undefined ? {variant: options.variant} : undefined);
     const outline = outlineOf(model.outline), BS = globalThis.WaffleBoardShape;
-    let cutouts = [], arcs = [];
+    // cutouts: what sections cut and saved dimensions point at. profile: the same as closed lines to draw, where a cutout round
+    // an island is two and not one that is cut in to it.
+    let cutouts = [], profile = null, arcs = [];
     const shape = model.boardShape;
     if (shape && BS?.flatten) {
       try { cutouts = BS.flatten(shape).cutouts.map(outlineOf).filter(c => c.length >= 3); } catch { cutouts = []; }
+      if (shape.cutoutRegions) profile = BS.profileContours(shape).slice(1).map(c => outlineOf(BS.flattenContour(c))).filter(c => c.length >= 3);
       const seg = (s, where, i) => s.kind === "arc" && fin(s.r) && s.r > 0 && arcs.push({c: [s.c[0], s.c[1]], r: s.r, where, i, full: s.start === s.end});
       (shape.contour || []).forEach((s, i) => seg(s, "contour", i));
       (shape.cutouts || []).forEach((c, k) => c.forEach((s, i) => seg(s, k, i)));
@@ -133,7 +136,7 @@ globalThis.WaffleDrawingViews = (() => {
       parts.push({id: item.id, ref: String(item.ref ?? ""), value: String(item.value ?? ""), side, at: [item.x, item.y], angle: item.angle || 0,
         body, circles, pads, box, dnp: !!model.dnp?.has?.(item), outline: !body.length && !circles.length});
     }
-    return {board, project, model, outline, cutouts, arcs, extents, holes, backdrills, drill, backdrillGroups, parts, stack, stacked, flex, stacks, thickness: stacks?.length === 1 ? stacks[0].thickness : stack ? stack.layers.reduce((s, l) => s + (l.thickness || 0), 0) : null};
+    return {board, project, model, outline, cutouts, profile: profile || cutouts, arcs, extents, holes, backdrills, drill, backdrillGroups, parts, stack, stacked, flex, stacks, thickness: stacks?.length === 1 ? stacks[0].thickness : stack ? stack.layers.reduce((s, l) => s + (l.thickness || 0), 0) : null};
   }
 
   // ------------------------------------------------------------------ isometric
@@ -688,7 +691,7 @@ globalThis.WaffleDrawingViews = (() => {
     c.strokeStyle = env.ink; c.fillStyle = env.ink; c.lineJoin = "round"; c.lineCap = "round";
     if (G.outline.length >= 3) { c.lineWidth = lw(env, LW.heavy); poly(c, G.outline.map(M), true); c.stroke(); }
     c.lineWidth = lw(env, LW.thick);
-    for (const cut of G.cutouts) { poly(c, cut.map(M), true); c.stroke(); }
+    for (const cut of G.profile) { poly(c, cut.map(M), true); c.stroke(); }
     if (G.flex) flexContent(c, G, F, env);
     if (o.drillSymbols !== false) {
       c.lineWidth = lw(env, LW.thin);
@@ -747,7 +750,7 @@ globalThis.WaffleDrawingViews = (() => {
     c.strokeStyle = env.ink; c.fillStyle = env.ink; c.lineJoin = "round"; c.lineCap = "round";
     if (G.outline.length >= 3) { c.lineWidth = lw(env, LW.thick); poly(c, G.outline.map(M), true); c.stroke(); }
     c.lineWidth = lw(env, LW.medium);
-    for (const cut of G.cutouts) { poly(c, cut.map(M), true); c.stroke(); }
+    for (const cut of G.profile) { poly(c, cut.map(M), true); c.stroke(); }
     const mine = G.parts.filter(p => p.side === side);
     if (o.pads !== false) {
       c.fillStyle = env.faint || "#c8c8c8";

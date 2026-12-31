@@ -118,6 +118,27 @@ assert.doesNotThrow(() => A.validate(clone(base)), "projects without drawings ar
   assert.throws(() => A.validate(bad2));
 }
 
+// A cutout round an island is stored as one contour that is cut in to it. The views draw the void and the island and not the
+// cut between them, and a dimension still finds the stored corners.
+{
+  const S = WaffleBoardShape, p = clone(base), b = p.documents.find(d => d.kind === "pcb"), ring = q => q.map((a, i) => S.line(a, q[(i + 1) % q.length]));
+  const [x, y] = A.bounds(b.outline), at = q => q.map(v => [x + v[0], y + v[1]]), outer = at([[2, 2], [8, 2], [8, 8], [2, 8]]), island = at([[4, 4], [6, 4], [6, 6], [4, 6]]);
+  const cutIn = at([[2, 2], [8, 2], [8, 4], [6, 4], [4, 4], [4, 6], [6, 6], [6, 4], [8, 4], [8, 8], [2, 8]]);
+  S.apply(b, {version: 1, contour: ring(b.outline), cutouts: [ring(cutIn)]}, "altium");
+  b.boardShape.cutoutRegions = {0: {version: 1, contour: ring(outer), cutouts: [ring(island)], sig: S.signature(S.flattenContour(b.boardShape.cutouts[0]))}};
+  const G = DV.geometry(p, b);
+  assert.equal(G.cutouts[0].length, cutIn.length);
+  for (const type of ["board", "assembly"]) {
+    const lines = []; let from = null;
+    const c = new Proxy({}, {get: (_, k) => k === "moveTo" ? (...q) => { from = q; } : k === "lineTo" ? (...q) => { lines.push([from, q]); from = q; } : k === "measureText" ? () => ({width: 1}) : () => {}, set: () => true});
+    const view = {id: "v", type, side: "Top", x: 0, y: 0, scale: 1, options: {}};
+    DV.paintView(c, view, {...DR.contextFor(p, DR.create(p, {board: b.id, preset: "empty", name: "Island " + type}), {date}), geometry: () => G}, {ink: "#000", px: 0});
+    const map = DV.frame(view, G).map, near = (q, r) => Math.hypot(q[0] - r[0], q[1] - r[1]) < 1e-6;
+    const drawn = (q, r) => { const [f, t] = at([q, r]).map(map); return lines.some(l => near(l[0], f) && near(l[1], t) || near(l[0], t) && near(l[1], f)); };
+    assert.deepEqual([drawn([8, 2], [8, 8]), drawn([4, 4], [6, 4]), drawn([6, 4], [8, 4])], [true, true, false], type + " view: the void's edge, the island's edge, the cut between them");
+  }
+}
+
 // ---- live dimensions ----
 let s = DR.summary(project, doc, {date});
 assert.deepEqual(s.problems, []);
