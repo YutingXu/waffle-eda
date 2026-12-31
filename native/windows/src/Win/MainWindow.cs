@@ -1412,8 +1412,10 @@ namespace Waffle.Windows
             readonly MainWindow owner;
             internal CoreWebView2SharedBuffer Raw;
             readonly IntPtr basePtr;
+            // Closing the window unmaps the memory while a background thread may be copying into it.
+            readonly object gate = new object();
             long position;
-            int disposed;
+            bool disposed;
             public long Size { get; }
 
             internal WinSharedBuffer(MainWindow owner, CoreWebView2SharedBuffer raw, IntPtr basePtr, long size)
@@ -1427,10 +1429,13 @@ namespace Waffle.Windows
             public void Write(byte[] buffer, int offset, int count)
             {
                 if (count == 0) return;
-                if (System.Threading.Volatile.Read(ref disposed) != 0) throw new ObjectDisposedException(nameof(WinSharedBuffer));
-                if (position + count > Size) throw new InvalidOperationException("Shared buffer write exceeded capacity.");
-                Marshal.Copy(buffer, offset, new IntPtr(basePtr.ToInt64() + position), count);
-                position += count;
+                lock (gate)
+                {
+                    if (disposed) throw new ObjectDisposedException(nameof(WinSharedBuffer));
+                    if (position + count > Size) throw new InvalidOperationException("Shared buffer write exceeded capacity.");
+                    Marshal.Copy(buffer, offset, new IntPtr(basePtr.ToInt64() + position), count);
+                    position += count;
+                }
             }
 
             static void CloseRaw(CoreWebView2SharedBuffer raw)
@@ -1441,7 +1446,11 @@ namespace Waffle.Windows
 
             public void Dispose()
             {
-                if (System.Threading.Interlocked.Exchange(ref disposed, 1) != 0) return;
+                lock (gate)
+                {
+                    if (disposed) return;
+                    disposed = true;
+                }
                 lock (owner.sharedBuffersGate) owner.liveSharedBuffers.Remove(this);
                 var raw = Raw;
                 Raw = null;
