@@ -404,12 +404,23 @@ assert.throws(()=>S.validate({version:2,contour:[]}),/Invalid board shape/);
   assert.equal(rmLast.cutoutRegions,undefined,"empty cutoutRegions deleted");
   // A cutout with an island keeps it: its corners are left as they are, and an edit of it is refused with the reason.
   const region={version:1,contour:r1,cutouts:[S.rect({x:33,y:27,width:3,height:2}).contour]},joined=S.addCutout(board,S.cutInContours(r1,region.cutouts));
-  const held={...joined,cutoutRegions:{0:{...region,sig:S.signature(S.flattenContour(joined.cutouts[0]))}}},rounded=S.roundCorners(held,"all",{style:"radius",size:1});
-  assert.equal(rounded.applied.length,4,"the corners of the board");
-  assert.ok(rounded.skipped.length&&rounded.skipped.every(x=>/island/.test(x.reason)));
-  assert.equal([...S.profileCutouts(rounded.shape)][0].cutouts.length,1,"the island is kept");
-  assert.match(S.cutoutProblem(held,S.moveVertex(held,{contour:0,index:0},[29,31]).cutouts[0],0),/island/);
-  assert.equal(S.cutoutProblem(held,r1,0),null,"another shape can take its place");
+  for(const shape of [joined,S.addCutout(board,r1)]){ // cut in to the island, and the void alone as older projects have it
+    const held={...shape,cutoutRegions:{0:{...region,sig:S.signature(S.flattenContour(shape.cutouts[0]))}}},rounded=S.roundCorners(held,"all",{style:"radius",size:1});
+    assert.equal(rounded.applied.length,4,"the corners of the board");
+    assert.ok(rounded.skipped.length&&rounded.skipped.every(x=>/island/.test(x.reason)));
+    assert.equal([...S.profileCutouts(rounded.shape)][0].cutouts.length,1,"the island is kept");
+    assert.match(S.cutoutProblem(held,S.moveVertex(held,{contour:0,index:0},[29,31]).cutouts[0],0),/island/);
+  }
+  // Rounding a corner of an imported board over MCP keeps the islands too: welding moves an arc's end by up to 1e-6.
+  require(require("../support/app-source-paths.cjs").appFile("sch-author.js"));
+  for(let n=0,seed=7;n<400;n++){
+    const next=()=>(seed=seed*16807%2147483647)/2147483647,x=30+next()*.01,y=25+next()*.01,c={style:"radius",size:1.27+next()};
+    const outer=S.rect({x:x-10,y:y+10,width:20.123456,height:20.7,corners:{bl:c,br:c,tl:c,tr:c}}).contour,shape=S.addCutout(board,outer);
+    shape.cutoutRegions={0:{version:1,contour:outer,cutouts:[S.circle(6,[x,y]).contour],sig:S.signature(S.flattenContour(shape.cutouts[0]))}};
+    const outline=S.flattenContour(shape.contour),doc={id:"b",kind:"pcb",name:"b",items:[],outline,boardShape:{...shape,sig:S.signature(outline)}};
+    WaffleSchAuthor.setBoardOutline({name:"p",documents:[doc],library:[],nets:[]},{board:"b",corners:[{style:"radius",size:1,at:[0,40]}]});
+    assert.equal([...S.profileCutouts(S.fresh(doc))][0].cutouts.length,1,"board "+n+" keeps its island");
+  }
   // cutoutProblem edge cases.
   assert.equal(S.cutoutProblem(board,r1),null,"valid cutout inside board");
   assert.match(S.cutoutProblem(board,[]),/no area/);

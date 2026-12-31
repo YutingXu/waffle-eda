@@ -143,7 +143,7 @@ globalThis.WaffleBoardShapeEditing = (() => {
     if (ref.contour == null || ref.contour < 0) return {...shape, contour: c};
     const cut = shape.cutouts.slice(); cut[ref.contour] = c; return {...shape, cutouts: cut};
   }
-  // A cutout with an island is one contour cut in to the island, beside a record of the two: an edit of the one loses the other.
+  // The island in a cutout is in a record beside the contour, which holds for that contour alone: an edit would lose it.
   const ISLAND = "The cutout has an island of material inside, so its shape cannot be changed.";
   const holdsIsland = (shape, i) => !!geometry.cutoutRegion(shape, i)?.cutouts?.length;
   function rebuild(g, a, b) { return g.kind === "arc" ? fromBulge(a, b, bulgeOf(g)) : line(a, b); }
@@ -202,8 +202,8 @@ globalThis.WaffleBoardShapeEditing = (() => {
       const ref = k => ({contour: ci, index: idx[k]}), skip = (k, reason) => skipped.push({ref: ref(k), reason});
       for (const k of [...new Set([...set].map(clean))].filter(k => k >= 0).sort((x, y) => x - y)) {
         const g0 = c[(k - 1 + n) % n], g1 = c[k];
-        if (holdsIsland(shape, ci)) { skip(k, ISLAND); continue; }
         if (style === "sharp") { skip(k, "A sharp corner is left as it is; a cut corner cannot be restored."); continue; }
+        if (holdsIsland(shape, ci)) { skip(k, ISLAND); continue; }
         if (g0.kind !== "line" || g1.kind !== "line" || n < 3) {
           const u = dir(g0, true), v = dir(g1, false);
           skip(k, Math.abs(u[0] * v[1] - u[1] * v[0]) < 1e-4 && u[0] * v[0] + u[1] * v[1] > 0 ? "The corner is already smooth: a line meets an arc tangentially." : "Only a corner where two straight edges meet can be rounded or chamfered.");
@@ -349,12 +349,13 @@ globalThis.WaffleBoardShapeEditing = (() => {
     if (!Array.isArray(contour) || !contour.length) return "The cutout encloses no area.";
     const cutCount = (shape.cutouts || []).length;
     const replacing = Number.isInteger(ignoreIndex) && ignoreIndex >= 0 && ignoreIndex < cutCount;
+    if (replacing && holdsIsland(shape, ignoreIndex)) return ISLAND;
     const preMisplaced = new Set(misplacedCutouts(shape));
     if (replacing) preMisplaced.delete(ignoreIndex);
     const next = replacing ? replaceCutout(shape, ignoreIndex, contour) : addCutout(shape, contour);
     const targetIdx = replacing ? ignoreIndex : cutCount;
     const cross = crossingProblem(next, next.cutouts[targetIdx]);
-    if (cross) return replacing && holdsIsland(shape, ignoreIndex) ? ISLAND : cross;
+    if (cross) return cross;
     if (!(Math.abs(signedArea(contour)) >= 1e-9)) return "The cutout encloses no area.";
     const bad = misplacedCutouts(next);
     if (bad.includes(targetIdx)) return "The cutout must lie inside the board outline and outside other cutouts.";
