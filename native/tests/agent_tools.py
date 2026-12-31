@@ -291,17 +291,17 @@ def test_python_live_mcp_relay_and_security(tmp: Path):
     assert len([e for e in events.snapshot() if e.get("type") == "mcp_request"]) == 3
     assert not os.path.exists(res["scratchDir"]), "scratchDir must be deleted after exit"
 
-    # Pi, with a tool that works longer than the CLI may be silent
+    # Pi, with a tool that works longer than the CLI may be silent. Its limit leaves a slow computer time to start both programs.
     def slowly(ev):
-        if ev.get("type") == "mcp_request":
-            time.sleep(1.3)
+        if ev.get("type") == "mcp_request" and ev["message"].get("method") == "tools/call":
+            time.sleep(4.4)
         on_event(ev)
 
     store.choose("pi", "Pi", str(fake_cli))
     events = EventCollector(slowly)
     runner_ref[0] = runner = agent_tools.Runner(store, events, host_mcp_cmd=runner.host_mcp_cmd)
-    runner.start({"turnId": "turn-pi", "agentId": "pi", "args": [], "stdinText": "Hello", "includeWaffleMcpConfig": True, "idleTimeoutMs": 1000})
-    assert events.wait_exit(timeout=10.0)["code"] == 0, events.text("stderr")
+    runner.start({"turnId": "turn-pi", "agentId": "pi", "args": [], "stdinText": "Hello", "includeWaffleMcpConfig": True, "idleTimeoutMs": 4000})
+    assert events.wait_exit(timeout=30.0)["code"] == 0, events.text("stderr")
 
 
 def test_python_stdin_cancel_and_timeout(tmp: Path):
@@ -381,7 +381,7 @@ tools.setEventSink { ev in
     guard let kind = ev["type"] as? String else { return }
     if kind == "mcp_request", let reqId = ev["requestId"] as? String, let msg = ev["message"] as? [String: Any] {
         lock.withLock { mcpCount += 1 }
-        if ev["turnId"] as? String == "swift-pi" { usleep(1_300_000) }  // a tool that works longer than the CLI may be silent
+        if ev["turnId"] as? String == "swift-pi", msg["method"] as? String == "tools/call" { usleep(4_400_000) }  // a tool that works longer than the CLI may be silent
         let mid = msg["id"] ?? NSNull()
         let method = msg["method"] as? String ?? ""
         let reply: [String: Any] = method == "initialize"
@@ -414,8 +414,8 @@ precondition(!FileManager.default.fileExists(atPath: scratchDir), "Swift scratch
 
 // Pi reads .pi/mcp.json in its working folder
 _ = try! tools.choose("pi", name: "Pi", path: cliPath)
-_ = try! tools.start(["turnId": "swift-pi", "agentId": "pi", "args": [], "stdinText": "Hello", "includeWaffleMcpConfig": true, "idleTimeoutMs": 1000], hostMcpCmd: [exe, "--mcp-stdio"])
-precondition(sem.wait(timeout: .now() + 10) == .success, "Swift Pi turn timed out")
+_ = try! tools.start(["turnId": "swift-pi", "agentId": "pi", "args": [], "stdinText": "Hello", "includeWaffleMcpConfig": true, "idleTimeoutMs": 4000], hostMcpCmd: [exe, "--mcp-stdio"])
+precondition(sem.wait(timeout: .now() + 30) == .success, "Swift Pi turn timed out")
 precondition((exitEvent?["code"] as? Int) == 0, "Swift Pi run failed: \(stderrAll)")
 
 // 3. Binary drift refusal
