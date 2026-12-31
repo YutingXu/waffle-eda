@@ -1108,11 +1108,11 @@ globalThis.WafflePanel = (() => {
     if (rules) flat.rules = rules;  // the flattened panel is a board outside the project: it carries its rules
     if (pours.length) {
       flat.pcbDrawing = {annotations:{},pours};
-      flat.sourcePourSignature = globalThis.WafflePCBPours.signature(flat, projectedDefs);
+      flat.sourcePourSignature = globalThis.WafflePCBPours.signature(flat, projectedDefs, project);
     }
     if (artwork) flat.panelCopper = copperError ? {error:copperError} : joinedCopper(G.instances.map(i => copperOf.get(i.board)), pours.length);
     const result={doc:flat,layout:G,defs:projectedDefs};
-    projections.set(flat,{doc:flat,defs:projectedDefs,root:doc,records,instances,mirrored:projectedDefs!==defs});
+    projections.set(flat,{doc:flat,defs:projectedDefs,root:doc,project,records,instances,mirrored:projectedDefs!==defs});
     return result;
   }
   function projectedItem(projection, owner) {
@@ -1149,29 +1149,30 @@ globalThis.WafflePanel = (() => {
   // The editor keeps its projected item identities across a local source edit.
   const views = new WeakMap();
   function bindGeometry(doc,geometry) {
-    const projected=views.get(doc);
-    if(projected && !projected.geometry && geometry?.revision.rootId===doc.id && projected.rev===globalThis.WaffleNavHost?.revision?.()){
+    const host=globalThis.WaffleNavHost, projected=views.get(doc);
+    if(projected && !projected.geometry && projected.project===host?.project?.() && geometry?.revision.rootId===doc.id && projected.rev===host?.revision?.()){
       projected.geometry=geometry;projected.revision=geometry.revision;projected.provider=globalThis.WaffleResolvedGeometry;
     }
   }
   function view(doc, defs, project) {
-    const host=globalThis.WaffleNavHost;
-    project ||= host?.project?.();
+    const host=globalThis.WaffleNavHost, active=host?.project?.();
+    project ||= globalThis.WaffleSignals?.projectOf?.(doc) || (active?.documents?.includes?.(doc) ? active : null);
     if(!project)return null;
-    const rev=host?.revision?.(), prior=views.get(doc), provider=globalThis.WaffleResolvedGeometry;
+    const isHost=active===project, rev=isHost ? host?.revision?.() : undefined;
+    const prior=isHost ? views.get(doc) : null, provider=globalThis.WaffleResolvedGeometry;
     const same=prior?.project===project && prior.parameters===doc.panel;
     defs ||= same ? prior.sourceDefs : defsOf(project);
     const unchanged=same && prior.sourceDefs===defs && Number.isFinite(rev) && prior.rev===rev;
     if(unchanged && prior.provider===provider)return prior.doc;
     try{
-      const geometry=host?.project?.()===project ? host.boardGeometry?.(doc) : null, revision=geometry?.revision;
+      const geometry=isHost ? host.boardGeometry?.(doc) : null, revision=geometry?.revision;
       const from=same?prior.revision:null;
       const delta=from && revision!==from ? geometry?.changes(from) : null;
       const reuse=unchanged || same && (from && from===revision || delta && updateProjection(prior,delta,defs));
       const next=reuse?prior:projectionOf(flatten(project,doc,defs,{canvas:true}).doc);
       if(reuse && !next.mirrored)next.defs=defs;
       Object.assign(next,{rev,project,parameters:doc.panel,sourceDefs:defs,provider,geometry,revision,deltaFrom:from,delta});
-      views.set(doc,next);
+      if(isHost)views.set(doc,next);
       return next.doc;
     }catch(e){
       return {id:doc.id+":view",kind:"pcb",name:doc.name,grid:1,items:[],outline:[],notes:[String(e.message)]};

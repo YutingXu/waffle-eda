@@ -29,8 +29,8 @@ globalThis.WaffleCanvas = (() => {
   const silkLayer = WaffleLayers.overlay, shapeLayer=WaffleLayers.shapeLayer, copperIndex=WaffleLayers.index;
   const chosen=(item,opts)=>item.id===opts.selected || opts.selectedIds?.has(item.id);
   const {boardLayer}=WaffleLayers, {layerRank}=PCB;
-  function projectedPanel(doc,defs){
-    const flat=WafflePanel.view(doc,defs)||doc;
+  function projectedPanel(doc,defs,project){
+    const flat=WafflePanel.view(doc,defs,project)||doc;
     return [flat,WafflePanel.definitionsFor(flat,defs)];
   }
   // The board side a layer belongs to; inner, multi and mechanical layers take the side in view.
@@ -467,6 +467,8 @@ globalThis.WaffleCanvas = (() => {
   const page=()=>globalThis.WaffleNavHost, textProjects=new WeakMap(),textRevisions=new WeakMap();
   function textProject(doc){
     const explicit=textProjects.get(doc);if(explicit)return explicit;
+    const panel=doc?.panelView && globalThis.WafflePanel?.projectionOf?.(doc)?.project;
+    if(panel)return panel;
     const active=page()?.project?.();return active?.documents?.includes(doc)?active:null;
   }
   function boardText(i,doc){
@@ -2243,8 +2245,17 @@ globalThis.WaffleCanvas = (() => {
       for(let k=Math.round((rotation?.rad||0)/(Math.PI/2))&3;k--;)[x,y]=[y,-x];
       return [flipped?-x:x,y];
     }
-    function fit(doc,defs,scope,measured) {
-      if(doc.kind==="panel" && globalThis.WafflePanel)[doc,defs]=projectedPanel(doc,defs);
+    const panelProject=(doc,project)=>{
+      if(project)return project;
+      if(last){
+        if(last[0]===doc && last[2]?.project)return last[2].project;
+        const prior=globalThis.WafflePanel?.projectionOf?.(last[0]);
+        if(prior?.root===doc)return last[2]?.project || prior.project || null;
+      }
+      return textProject(doc);
+    };
+    function fit(doc,defs,scope,measured,project) {
+      if(doc.kind==="panel" && globalThis.WafflePanel)[doc,defs]=projectedPanel(doc,defs,panelProject(doc,project||measured?.project));
       dimensions(measured);
       let b;
       if(scope==="board" && doc.kind==="pcb" && doc.outline?.length>=3)b=A.bounds(doc.outline);
@@ -2634,7 +2645,7 @@ globalThis.WaffleCanvas = (() => {
         globalThis.WaffleKernelHost?.get?.("power")?.visible?.()===false || globalThis.document?.visibilityState==="hidden" ? "completed" : "visible");
     }
     function renderFrame(doc,defs,opts,span,measured) {
-      if(doc.kind==="panel" && globalThis.WafflePanel)[doc,defs]=projectedPanel(doc,defs);
+      if(doc.kind==="panel" && globalThis.WafflePanel)[doc,defs]=projectedPanel(doc,defs,opts?.project);
       const g=gesture, cold=last?.[0]!==doc;
       const overview=cold && !g && !opts.noReuse && !opts.print && !rotation && repaint &&
         doc.kind==="pcb" && doc.items.length>=OPEN_OVERVIEW_MIN && !openedBoards.has(doc) && doc.outline?.length>=3 &&
@@ -2876,7 +2887,7 @@ globalThis.WaffleCanvas = (() => {
     // One spatial query. Limit one keeps the scalar best; a longer stack ranks that same walk.
     const NO_OPENINGS=Object.freeze([]);
     function rankHits(doc,defs,p,opts,limit){
-      if(doc.kind==="panel" && globalThis.WafflePanel)[doc,defs]=projectedPanel(doc,defs);
+      if(doc.kind==="panel" && globalThis.WafflePanel)[doc,defs]=projectedPanel(doc,defs,panelProject(doc,opts?.project));
       finishOpeningOverview(doc);
       const tol=5/scale,kinds=opts.kinds?new Set(opts.kinds):null,scalar=limit===0; // kinds: only these item kinds (track tools)
       const area=expand([p[0],p[1],p[0],p[1]],tol);

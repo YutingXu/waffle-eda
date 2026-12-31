@@ -795,4 +795,209 @@ for(const separation of ["vscore","mousebite"]) {
   for(const i of botOnly.b.items)if(i.kind==="part")i.layer="Top";
   assert.match(P.orderNotes(botOnly.p,botOnly.d).text,/Assembly sides:\s+bottom, /,"all-flipped panel orderNotes reports bottom-only assembly");
 }
+
+// ---- panel canvas projection & project ownership (headless, explicit project, WaffleSignals, live host isolation) ----
+{
+  const appFile = require("../support/app-source-paths.cjs").appFile;
+  for (const m of ["signals", "pcb-text", "pcb-draw", "path-record", "pdf", "print", "canvas"]) require(appFile(m + ".js"));
+  const PP = WafflePolygonPour, C = WaffleCanvas, PDF = WafflePDF, S = WaffleSignals;
+  const defsOf = p => new Map(p.library.map(d => [d.id, d]));
+  function makePouredPanelProject(name, width, height, trackY) {
+    const p = A.project(name, []);
+    const board = p.documents.find(d => d.kind === "pcb");
+    board.outline = [[0, 0], [width, 0], [width, height], [0, height]];
+    const def = {id: "pkg1", footprint: {
+      pads: [{number: "1", x: 0, y: 0, w: 2, h: 2, shape: "rect", layer: "Top"}],
+      shapes: [{kind: "rect", x: -1.5, y: -1.5, w: 3, h: 3, layer: "Silk"}]
+    }};
+    p.library.push(def);
+    board.items = [
+      {id: "part1", kind: "part", def: "pkg1", ref: "U1", x: 6, y: 6, angle: 0, layer: "Top"},
+      {id: "via1", kind: "via", net: "GND", x: 14, y: 6, diameter: .8, drill: .4, layer: "Multi"},
+      {id: "trk1", kind: "track", layer: "Top", width: .4, net: "SIG", points: [[3, trackY], [width - 3, trackY]]},
+      {...PP.make([[1, 1], [width - 1, 1], [width - 1, height - 1], [1, height - 1]], {layer: "Bottom", net: "GND", pourIndex: 0}), id: "pour1"}
+    ];
+    const defs = defsOf(p);
+    PP.apply(board, defs, {project: p});
+    assert.ok(board.pcbDrawing?.pours?.length > 0, "source board has poured copper");
+    const panel = P.create(p, {board: board.id, rows: 1, cols: 2, spacing: 2,
+      rails: {top: false, bottom: false, left: false, right: false},
+      fiducials: {enabled: false}, tooling: {enabled: false}, text: {enabled: false}});
+    p.documents.push(panel);
+    return {p, board, panel, defs};
+  }
+  const pathsOf = rec => rec.list.filter(op => op.k === "p").length;
+  const savedHost = globalThis.WaffleNavHost;
+  try {
+    delete globalThis.WaffleNavHost;
+    // 1. Completely headless (no WaffleNavHost, unattached JSON-cloned project): fit, render (with pours), hit/hits.
+    const base = makePouredPanelProject("Headless", 20, 14, 10);
+    const cloned = JSON.parse(JSON.stringify(base.p));
+    const clonedPanel = cloned.documents.find(d => d.kind === "panel");
+    const clonedDefs = defsOf(cloned);
+    assert.equal(S.projectOf(clonedPanel), null, "JSON-cloned panel is not attached in WaffleSignals");
+    const layoutCloned = P.layout(cloned, clonedPanel, clonedDefs);
+    const cell2PartAt = layoutCloned.instances[1].T([6, 6]);
+    const rec = PDF.recorder(400, 240), view = C.create(rec.canvas);
+    view.fit(clonedPanel, clonedDefs, undefined, undefined, cloned);
+    const fitCam = view.camera();
+    assert.ok(Math.abs(fitCam.cx - layoutCloned.W / 2) < 1e-6 && Math.abs(fitCam.cy - layoutCloned.H / 2) < 1e-6,
+      "fit() with explicit project centers on the flattened panel bounds");
+    view.render(clonedPanel, clonedDefs, {project: cloned, grid: false, origin: false, noReuse: true});
+    const drawnWithPours = pathsOf(rec);
+    const flatCached = view.internals().cache?.doc;
+    assert.equal(flatCached?.kind, "pcb", "headless render flattens panel to pcb view");
+    assert.equal(flatCached?.panelView, clonedPanel.id);
+    assert.ok(flatCached.items.some(i => i.id === "P1:part1") && flatCached.items.some(i => i.id === "P2:part1"),
+      "flattened panel contains occurrences for both cells");
+    assert.ok(["source", "partial"].includes(view.pourState(flatCached, view.internals().cache.defs, cloned)),
+      "flattened panel pours read as drawable against explicit project");
+    assert.equal(view.internals().pourFrame(flatCached, view.internals().cache.defs, {project: cloned}).pours.length, 2,
+      "flattened panel exposes poured copper for both cells");
+    const recNoPour = PDF.recorder(400, 240), viewNoPour = C.create(recNoPour.canvas);
+    viewNoPour.restoreCamera(fitCam);
+    viewNoPour.render(clonedPanel, clonedDefs, {project: cloned, grid: false, origin: false, noReuse: true, hidden: new Set(["Source pours"])});
+    assert.ok(drawnWithPours > pathsOf(recNoPour), "headless render draws the panel's pours when not hidden");
+    assert.equal(view.hit(clonedPanel, clonedDefs, cell2PartAt, {project: cloned, kinds: ["part"]})?.id, "P2:part1",
+      "hit() with explicit project resolves cell 2 part");
+    assert.deepEqual(view.hits(clonedPanel, clonedDefs, cell2PartAt, {project: cloned, kinds: ["part"]}).map(i => i.id), ["P2:part1"],
+      "hits() with explicit project resolves cell 2 part");
+    assert.equal(view.hit(clonedPanel, clonedDefs, cell2PartAt, {kinds: ["part"]})?.id, "P2:part1",
+      "hit() after render() remembers rendered panel project via last[2].project");
+    view.restoreCamera({cx: 0, cy: 0, scale: 1, referenceScale: 1});
+    view.fit(clonedPanel, clonedDefs);
+    assert.ok(Math.abs(view.camera().cx - layoutCloned.W / 2) < 1e-6,
+      "fit() after render() reuses rendered panel project via last[2].project");
+
+    // 2. While WaffleNavHost is open on a DIFFERENT project: explicit project, WaffleSignals owner, and refusal on unattached foreign panel.
+    const hostData = makePouredPanelProject("HostProject", 50, 30, 20);
+    let hostRev = 7;
+    globalThis.WaffleNavHost = {project: () => hostData.p, revision: () => hostRev, boardGeometry: () => null};
+    // 2a. Unattached foreign panel with no explicit project must NOT silently use hostData.p.
+    assert.equal(P.view(clonedPanel, clonedDefs), null,
+      "WafflePanel.view refuses to fall back to an unrelated host project");
+    // 2b. Explicit project still wins over WaffleNavHost.
+    const rec2 = PDF.recorder(400, 240), view2 = C.create(rec2.canvas);
+    view2.fit(clonedPanel, clonedDefs, undefined, undefined, cloned);
+    assert.ok(Math.abs(view2.camera().cx - layoutCloned.W / 2) < 1e-6,
+      "fit() with explicit project ignores unrelated WaffleNavHost");
+    view2.render(clonedPanel, clonedDefs, {project: cloned, grid: false, origin: false, noReuse: true});
+    assert.equal(view2.internals().cache?.doc?.outline && A.bounds(view2.internals().cache.doc.outline)[2], layoutCloned.W,
+      "render() with explicit project draws cloned panel width, not host panel width");
+    assert.equal(view2.hit(clonedPanel, clonedDefs, cell2PartAt, {project: cloned, kinds: ["part"]})?.id, "P2:part1");
+    // 2c. Attached panel via WaffleSignals works without explicit project even when WaffleNavHost is open on a different project.
+    const attached = JSON.parse(JSON.stringify(base.p));
+    S.attach(attached);
+    const attachedPanel = attached.documents.find(d => d.kind === "panel"), attachedDefs = defsOf(attached);
+    const rec3 = PDF.recorder(400, 240), view3 = C.create(rec3.canvas);
+    view3.fit(attachedPanel, attachedDefs);
+    assert.ok(Math.abs(view3.camera().cx - layoutCloned.W / 2) < 1e-6,
+      "fit() resolves attached WaffleSignals project even when WaffleNavHost holds another project");
+    view3.render(attachedPanel, attachedDefs, {grid: false, origin: false, noReuse: true});
+    assert.equal(view3.internals().cache?.doc?.panelView, attachedPanel.id);
+    assert.ok(["source", "partial"].includes(view3.pourState(view3.internals().cache.doc, view3.internals().cache.defs)),
+      "pourState() resolves attached panel project through projection owner");
+    assert.equal(view3.internals().pourFrame(view3.internals().cache.doc, view3.internals().cache.defs, {}).pours.length, 2,
+      "pourFrame() exposes poured copper for attached panel without explicit opts.project");
+    assert.equal(view3.hit(attachedPanel, attachedDefs, cell2PartAt, {kinds: ["part"]})?.id, "P2:part1",
+      "hit() resolves attached WaffleSignals project without explicit opts.project");
+
+    // 3. views WeakMap cache & host.revision() isolation when the same panel doc is rendered under a second (variant/shallow) project.
+    const hostFlat1 = P.view(hostData.panel, hostData.defs);
+    assert.ok(hostFlat1 && hostFlat1.kind === "pcb");
+    const altBoard = JSON.parse(JSON.stringify(hostData.board));
+    altBoard.items.find(i => i.id === "trk1").points = [[3, 5], [47, 5]];
+    const variantProject = {...hostData.p, documents: hostData.p.documents.map(d => d === hostData.board ? altBoard : d)};
+    const v1 = P.view(hostData.panel, hostData.defs, variantProject);
+    assert.notEqual(v1, hostFlat1, "non-host project does not reuse host cached projection");
+    assert.equal(v1.items.find(i => i.id === "P1:trk1").points[0][1], 5, "variant project renders its own board");
+    // Mutate variantProject while hostRev stays 7: must NOT return stale cached view!
+    altBoard.items.find(i => i.id === "trk1").points = [[3, 12], [47, 12]];
+    const v2 = P.view(hostData.panel, hostData.defs, variantProject);
+    assert.equal(v2.items.find(i => i.id === "P1:trk1").points[0][1], 12,
+      "non-host project must not trust host.revision() as unchanged");
+    // Host project's cached projection must remain intact!
+    const hostFlat2 = P.view(hostData.panel, hostData.defs);
+    assert.equal(hostFlat2, hostFlat1, "rendering a non-host project with the same panel doc does not clobber host views cache");
+    // bindGeometry must only bind when host.project() matches the cached projection's project.
+    const fakeGeom = {revision: {rootId: hostData.panel.id}, changes: () => null};
+    globalThis.WaffleNavHost = {project: () => cloned, revision: () => hostRev, boardGeometry: () => null};
+    P.bindGeometry(hostData.panel, fakeGeom);
+    assert.equal(P.projectionOf(hostFlat1).geometry, null, "bindGeometry ignores a mismatched host project");
+    globalThis.WaffleNavHost = {project: () => hostData.p, revision: () => hostRev, boardGeometry: () => null};
+    P.bindGeometry(hostData.panel, fakeGeom);
+    assert.equal(P.projectionOf(hostFlat1).geometry, fakeGeom, "bindGeometry binds when host project and revision match");
+    // WafflePrint.build presentation viewportPage on a panel succeeds while WaffleNavHost holds a different project.
+    const pres = WafflePrint.build(cloned, {date, attachments: false, presentation: [{
+      id: "pv1", title: "Panel view", documentId: clonedPanel.id,
+      viewport: {pixelWidth: 400, pixelHeight: 240},
+      camera: {cx: layoutCloned.W / 2, cy: layoutCloned.H / 2, scale: 6, referenceScale: 6}
+    }]});
+    assert.equal(pres.pages.length, 1, "presentation viewportPage renders a panel document");
+    assert.ok(pres.pages[0].list.filter(op => op.k === "p").length > 0, "presentation viewportPage draws panel geometry");
+
+    // 4. Prove textProject(flat) resolves projectionOf(flat).project for dynamic board labels (canvas.js panelView branch)
+    //    and direct flatten() populates projectionOf(flat).project (including pre-flattened renders without opts.project).
+    cloned.parameters = {Revision: "CLONED-R2"};
+    hostData.p.parameters = {Revision: "HOST-R9"};
+    const clonedBoard = cloned.documents.find(d => d.kind === "pcb");
+    clonedBoard.items.push({id: "revLbl", kind: "label", layer: "Silk", x: 10, y: 10, size: 1.2, text: "Rev .Revision"});
+    const directFlat = P.flatten(cloned, clonedPanel, clonedDefs, {canvas: true});
+    assert.equal(P.projectionOf(directFlat.doc)?.project, cloned, "direct flatten() records owning project on projection");
+    const flatLabel = directFlat.doc.items.find(i => i.id === "P1:revLbl");
+    assert.equal(C.boardText(flatLabel, directFlat.doc).text, "Rev CLONED-R2",
+      "boardText() resolves flattened panel label against projectionOf(flat).project, not WaffleNavHost");
+    // Pre-flattened render without opts.project still lets subsequent hit() / fit() resolve panel project via prior.project.
+    const recPre = PDF.recorder(400, 240), viewPre = C.create(recPre.canvas);
+    viewPre.restoreCamera(fitCam);
+    viewPre.render(directFlat.doc, directFlat.defs, {grid: false, origin: false, noReuse: true});
+    assert.equal(viewPre.hit(clonedPanel, clonedDefs, cell2PartAt, {kinds: ["part"]})?.id, "P2:part1",
+      "hit() after pre-flattened render without opts.project resolves project via projectionOf(last[0]).project");
+
+    // 5. Prove flatten() passes project to WafflePCBPours.signature (when WaffleRules is absent and project.rules is set).
+    const rulesWithGap = WaffleRules.kit.migrate(WaffleRules.defaults());
+    rulesWithGap.list = rulesWithGap.list.map(r => r.type === "clearance" ? {...r, gap: .45} : r);
+    const ruledProj = JSON.parse(JSON.stringify(base.p));
+    ruledProj.rules = rulesWithGap;
+    const ruledBoard = ruledProj.documents.find(d => d.kind === "pcb");
+    const ruledPanel = ruledProj.documents.find(d => d.kind === "panel");
+    const ruledDefs = defsOf(ruledProj);
+    ruledBoard.pcbDrawing = {annotations: {}, pours: [WafflePCBPours.region([[[2, 2], [18, 2], [18, 12], [2, 12]]], "Bottom", "GND")]};
+    const savedRules = globalThis.WaffleRules;
+    try {
+      delete globalThis.WaffleRules;
+      const ruledFlat = P.flatten(ruledProj, ruledPanel, ruledDefs, {canvas: true});
+      assert.equal(ruledFlat.doc.rules, undefined, "without WaffleRules, flat.rules is unset");
+      assert.ok(ruledFlat.doc.pcbDrawing?.pours?.length > 0, "board pours produce panel pours without WaffleRules");
+      assert.equal(WafflePCBPours.matchesSignature(ruledFlat.doc, ruledFlat.defs, ruledProj), true,
+        "flatten() signs panel pours with project so matchesSignature(..., project) matches without WaffleRules");
+    } finally { globalThis.WaffleRules = savedRules; }
+
+    // 6. Prove isHost gates rev/prior when WaffleNavHost switches to another project at the SAME revision.
+    globalThis.WaffleNavHost = {project: () => hostData.p, revision: () => hostRev, boardGeometry: () => null};
+    const cachedHostFlat = P.view(hostData.panel, hostData.defs);
+    assert.equal(cachedHostFlat.items.find(i => i.id === "P1:trk1").points[0][1], 20);
+    // Switch WaffleNavHost to another project at the SAME revision, then mutate hostData.board.
+    globalThis.WaffleNavHost = {project: () => cloned, revision: () => hostRev, boardGeometry: () => null};
+    hostData.board.items.find(i => i.id === "trk1").points = [[3, 25], [47, 25]];
+    const rebuiltAfterSwitch = P.view(hostData.panel, hostData.defs, hostData.p);
+    assert.notEqual(rebuiltAfterSwitch, cachedHostFlat,
+      "switching host project at same revision must not reuse stale cached host projection");
+    assert.equal(rebuiltAfterSwitch.items.find(i => i.id === "P1:trk1").points[0][1], 25,
+      "rebuilt projection reflects board mutation after host switched away");
+
+    // 7. Lock down consecutive renderFrame non-reuse: render({project: variant}) then render({}) returns to host project.
+    globalThis.WaffleNavHost = {project: () => hostData.p, revision: () => ++hostRev, boardGeometry: () => null};
+    const recSeq = PDF.recorder(400, 240), viewSeq = C.create(recSeq.canvas);
+    viewSeq.fit(hostData.panel, hostData.defs);
+    viewSeq.render(hostData.panel, hostData.defs, {project: variantProject, grid: false, origin: false, noReuse: true});
+    assert.equal(viewSeq.internals().cache?.doc?.items.find(i => i.id === "P1:trk1").points[0][1], 12,
+      "first render uses explicit variantProject");
+    viewSeq.render(hostData.panel, hostData.defs, {grid: false, origin: false, noReuse: true});
+    assert.equal(viewSeq.internals().cache?.doc?.items.find(i => i.id === "P1:trk1").points[0][1], 25,
+      "subsequent render without opts.project returns to hostData.p instead of keeping stale variantProject");
+  } finally {
+    if (savedHost === undefined) delete globalThis.WaffleNavHost; else globalThis.WaffleNavHost = savedHost;
+  }
+}
 console.log("PASS panel: layout, profile, embedded array, Gerber/drill/PnP (gerber-check), V-score, mixed boards, check, order notes, jobs, STEP");
