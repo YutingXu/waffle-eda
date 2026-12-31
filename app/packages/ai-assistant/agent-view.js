@@ -409,7 +409,7 @@ globalThis.WaffleAgentView = (() => {
   // ------------------------------------------------------------------ a suggested change, told by what it does
   const LAYER = l => /^(top|f\.cu)$/i.test(l || "") ? "top" : /^(bottom|b\.cu)$/i.test(l || "") ? "bottom" : l || "";
   const lengthOf = pts => (pts || []).slice(1).reduce((sum, p, i) => sum + Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]), 0);
-  const longOf = mm => Waffle.units.sentence(Waffle.units.length(mm, 2), G.WaffleNavHost?.units());
+  const longOf = mm => Waffle.units.sentence(Waffle.units.length(mm, 2), G.WaffleNavHost.units());
   const FIELD = {def: "library part", x: "position X", y: "position Y", angle: "rotation", w: "width", h: "height"};
   function opName(item, op) {
     if (item?.ref) return item.ref;

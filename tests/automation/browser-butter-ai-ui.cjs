@@ -473,6 +473,22 @@ async function agentWalk(browser, profile, shots) {
     }
     await page.evaluate(() => WafflePrefs.set("display.renderer", "auto"));
     await chips.last().getByRole("button").last().click();
+    // A wire holds no net of its own: the snip names the one that its sheet gives it.
+    const wire = await page.evaluate(async () => {
+      const h = WaffleNavHost, board = h.currentId(), sheet = h.project().documents.find(d => d.kind === "schematic");
+      await h.selectDocument(sheet.id);
+      const {byWire} = WaffleHierarchy.sheetNets(h.project(), sheet, h.defs(), h), item = sheet.items.find(i => i.kind === "wire" && byWire.get(i.id)), [a, b] = item.points;
+      WaffleAgentSnip.start(h, {onCapture:snip => { globalThis.snipped = snip; }});
+      return {board, net:byWire.get(item.id), at:[(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]};
+    });
+    const middle = await page.evaluate(at => { const c = WaffleNavHost.canvas().getBoundingClientRect(), s = WaffleNavHost.view().worldToScreen(at); return [c.left + s[0], c.top + s[1]]; }, wire.at);
+    await page.mouse.move(middle[0] - 10, middle[1] - 10);
+    await page.mouse.down();
+    await page.mouse.move(middle[0] + 10, middle[1] + 10, {steps:3});
+    await page.mouse.up();
+    await page.waitForFunction(() => globalThis.snipped);
+    assert.ok((await page.evaluate(() => snipped.nets)).includes(wire.net), wire.net);
+    await page.evaluate(id => WaffleNavHost.selectDocument(id), wire.board);
 
     // Write mode asks first and then is on, and a thread with questions asks before it goes.
     const modal = name => page.getByRole("dialog", {name, exact:true}), trust = view.locator(".agent-trust");

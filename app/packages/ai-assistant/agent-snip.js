@@ -24,11 +24,12 @@ globalThis.WaffleAgentSnip = (() => {
       Geo.polylineDistance(ring ? [...points, points[0]] : points, frame) <= half;
   }
 
-  /** What lies in the box: parts by their outline, and nets by the copper, wires, labels and pads that are in it themselves. */
-  function intersectRegion(doc, defs, bounds) {
+  /** What lies in the box: parts by their outline, and nets by the copper, wires, labels and pads that are in it themselves.
+   *  sheet: the nets of a sheet (WaffleHierarchy.sheetNets), whose wires and pins hold none of their own. */
+  function intersectRegion(doc, defs, bounds, sheet = null) {
     if (!doc || !Array.isArray(doc.items) || !Array.isArray(bounds) || bounds.length < 4 || !bounds.every(Number.isFinite)) return {parts: [], nets: []};
     const box = [Math.min(bounds[0], bounds[2]), Math.min(bounds[1], bounds[3]), Math.max(bounds[0], bounds[2]), Math.max(bounds[1], bounds[3])];
-    const parts = new Set(), nets = new Set(), A = G.Waffle, Land = G.WaffleResolvedLand;
+    const parts = new Set(), nets = new Set(), A = G.Waffle, Land = G.WaffleResolvedLand, poured = G.WaffleCopper.evaluated(doc);
     for (const item of doc.items) {
       const b = G.WaffleAgentOverlay.itemBox(doc, defs, item), line = item.kind === "track" || item.kind === "wire", half = line && item.width / 2 || 0;
       if (!b || !boxesOverlap(box, [b[0] - half, b[1] - half, b[2] + half, b[3] + half])) continue;
@@ -37,16 +38,21 @@ globalThis.WaffleAgentSnip = (() => {
         if (!reaches(points, box) && !reaches(G.WaffleGeometry.convexHull(points), box, {ring: true})) continue; // the box of a turned part is larger than the part
         if (item.ref) parts.add(item.ref);
         for (const pin of A.pins(item, def, doc.kind)) {
-          const net = Land.padNet(pin, item), [x, y] = pin.at;
+          const net = sheet ? sheet.byPin.get(item.id + "/" + pin.number) : Land.padNet(pin, item), [x, y] = pin.at;
           if (net && !nets.has(net) && reaches(pin.w ? A.itemPoints({...pin, kind: "pad", x, y, angle: Land.padTurn(pin, item)}) : [pin.at], box, {ring: true})) nets.add(net);
         }
         continue;
       }
-      const net = item.net || A.netTagName(item);
+      const net = !poured.has(item.id) && A.itemNet(doc, item, () => sheet);
       if (net && !nets.has(net) && reaches(A.itemPoints(item, null, doc.kind), box, {ring: !line, half})) nets.add(net);
     }
+    for (const r of G.WaffleCopper.regions(doc)) if (r.net && !nets.has(r.net) && G.WafflePCBPours.holdsAny(r, box, box, (...edge) => reaches(edge, box))) nets.add(r.net);
     return {parts: [...parts], nets: [...nets]};
   }
+
+  /** The same for the document that is open, with the nets of the occurrence of the sheet that is shown. */
+  const regionOf = (host, doc, bounds) => intersectRegion(doc, host.defs(), bounds, doc.kind === "schematic" ?
+    G.WaffleHierarchy.sheetNets(host.project(), doc, host.defs(), host, G.WaffleNavCommon.paletteInstance(host, doc.id)) : null);
 
   function formatBoundsLabel(bounds, unit = "mm") {
     if (!Array.isArray(bounds) || bounds.length < 4 || !bounds.every(Number.isFinite)) return "Region snip";
@@ -100,7 +106,7 @@ globalThis.WaffleAgentSnip = (() => {
     const thumb = thumbnail(canvas, gpuCanvas, rectCss);
     const bounds = worldBoundsForRect(view, rectCss);
     const unit = host.units?.() || "mm";
-    const hit = bounds ? intersectRegion(doc, host.defs?.(), bounds) : {parts: [], nets: []};
+    const hit = bounds ? regionOf(host, doc, bounds) : {parts: [], nets: []};
     const label = formatBoundsLabel(bounds, unit);
     const token = "@region:" + (doc.name || doc.id).replace(/\s+/g, "_") + "(" +
       (bounds ? bounds.map(n => Math.round(n * 10) / 10).join(",") : "view") + ")";
@@ -184,7 +190,7 @@ globalThis.WaffleAgentSnip = (() => {
       sizeEl.toggleAttribute("data-inside", y < 28);
       const said = banner.querySelector(".ui-notice-title"), doc = host.doc?.();
       if (said && bnd && doc) {
-        const {parts} = intersectRegion(doc, host.defs?.(), bnd), shown = parts.slice(0, parts.length > 5 ? 4 : 5), more = parts.length - shown.length;
+        const {parts} = regionOf(host, doc, bnd), shown = parts.slice(0, parts.length > 5 ? 4 : 5), more = parts.length - shown.length;
         said.textContent = !parts.length ? "No parts here." : "Holds " + (more ? shown.join(", ") + " and " + more + " more" : shown.length > 1 ? shown.slice(0, -1).join(", ") + " and " + shown.at(-1) : shown[0]) + ".";
         if (said.nextSibling?.nextSibling) said.nextSibling.nextSibling.textContent = "Release to attach the region.";
       }
