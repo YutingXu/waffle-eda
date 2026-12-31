@@ -409,6 +409,7 @@ globalThis.WaffleAgentView = (() => {
   // ------------------------------------------------------------------ a suggested change, told by what it does
   const LAYER = l => /^(top|f\.cu)$/i.test(l || "") ? "top" : /^(bottom|b\.cu)$/i.test(l || "") ? "bottom" : l || "";
   const lengthOf = pts => (pts || []).slice(1).reduce((sum, p, i) => sum + Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]), 0);
+  const longOf = mm => Waffle.units.sentence(Waffle.units.length(mm, 2), G.WaffleNavHost?.units());
   const FIELD = {def: "library part", x: "position X", y: "position Y", angle: "rotation", w: "width", h: "height"};
   function opName(item, op) {
     if (item?.ref) return item.ref;
@@ -466,7 +467,7 @@ globalThis.WaffleAgentView = (() => {
     }
     function thingsDetail() {
       if (!things.length) return counts(of);
-      const length = things.reduce((sum, {op, item}) => sum + (op.op === "add" && item.kind === "track" ? lengthOf(item.points) : 0), 0), made = counts(things.filter(x => !gone.includes(x))), long = length && Math.round(length * 10) / 10 + " mm";
+      const length = things.reduce((sum, {op, item}) => sum + (op.op === "add" && item.kind === "track" ? lengthOf(item.points) : 0), 0), made = counts(things.filter(x => !gone.includes(x))), long = length && longOf(length);
       if (did.size === 2 && did.has("add") && gone.length) return [capital(t("agentView.adds", {what: listed(made)})) + (long ? " (" + long + ")" : ""), t("agentView.removes", {what: listed(counts(gone))})];
       return [...made, long && long + " long", gone.length && counts(gone).join(", ") + " removed"];
     }
@@ -494,7 +495,7 @@ globalThis.WaffleAgentView = (() => {
       const doc = project?.documents?.find(d => d.id === (op.document ?? op.id));
       const item = op.op === "add" ? op.value : items.get(op.id) || op.before;
       const field = String(op.path?.[0] || ""), caption = FIELD[field] || field, said = figures(op, proposal.ops), name = opName(item, op);
-      const track = item?.kind === "track" && item.points, length = track ? Math.round(lengthOf(item.points) * 10) / 10 + " mm long" : "";
+      const track = item?.kind === "track" && item.points, length = track ? longOf(lengthOf(item.points)) + " long" : "";
       const row = {index, ops: [index], needs: [], op, name, said, target: op.target === "item" && op.op !== "add" ? {documentId: op.document, id: op.id} : null,
         detail: track ? [capital(LAYER(item.layer)), length].filter(Boolean).join(", ") : capital(caption)}, own = keptBy(project, doc, item, op, defs);
       each.push({...row, item, doc, keeps: own});
