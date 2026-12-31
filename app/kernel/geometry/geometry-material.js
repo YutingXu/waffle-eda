@@ -184,6 +184,15 @@ globalThis.WaffleGeometryMaterial = (() => {
     const [outer, ...others] = loops.map(l => ({outer: l, holes: []})), size = a => Math.abs(B.polyArea(polygon(a.outer)));
     return (plain ? carve([outer], loops.slice(1)) : withArcs(boolean([[outer], others], w => w[0] !== 0 && w[1] === 0), loops)).sort((a, b) => size(b) - size(a));
   }
+  // The areas a drawn region paints, as board-shape contours. Kept by its shape: one that changes is a new object.
+  const painted = new WeakMap();
+  function regionAreas(region) {
+    if (!painted.has(region)) {
+      const contour = loop => loop.flatMap(s => !s.center ? [s] : Math.abs(s.sweep) > 1e-9 ? [{kind: "arc", c: s.center, r: s.radius, start: s.start, end: s.start + s.sweep, ccw: s.sweep > 0}] : []);
+      painted.set(region, profile(region.contour, region.cutouts).map(({outer, holes}) => ({outer: contour(outer), holes: holes.map(contour)})));
+    }
+    return painted.get(region);
+  }
   function solid({outer, holes}) {
     const rs = [outer, ...holes].map(polygon), sz = rs.map(p => Math.abs(G.WaffleBoardShape.polyArea(p))), a = sz[0] - sz.slice(1).reduce((s, v) => s + v, 0);
     return a > 1e-6 && 2 * a > 5e-4 * rs.reduce((s, p) => s + p.reduce((l, q, i) => l + Math.hypot(q[0] - p[(i || p.length) - 1][0], q[1] - p[(i || p.length) - 1][1]), 0), 0);
@@ -460,5 +469,5 @@ globalThis.WaffleGeometryMaterial = (() => {
     if (box && area.length && !strictlyContains(box, areaBox(area))) { const [a, b, c, d] = box; area = boolean([area, [{outer: ring([[a, b], [c, b], [c, d], [a, d]]), holes: []}]], w => w[0] !== 0 && w[1] !== 0); }
     const l = occ?.find(x => x.name === name); return stage === "finished" && (l?.kind === "copper" || l?.kind === "dielectric") ? clip(area, index || cutterIndex(bores), Number.isFinite(z) ? [z, z] : l.z) : area;
   }
-  return Object.freeze({datum, frame, layers, itemLayers, defsOf, copperLayers, collect, spanOf, visitPad, featureArea, layerArea, datumFromLayers, cutterArea, cutterBounds, cutterIndex, clip, slice, overlapsZ, cutoutsClear, profile, simple, crossed, places, drillOf, split, carve, pointsOf, CLEARED, filmPieces: f => filmArea(f, true)});
+  return Object.freeze({datum, frame, layers, itemLayers, defsOf, copperLayers, collect, spanOf, visitPad, featureArea, layerArea, datumFromLayers, cutterArea, cutterBounds, cutterIndex, clip, slice, overlapsZ, cutoutsClear, profile, regionAreas, simple, crossed, places, drillOf, split, carve, pointsOf, CLEARED, filmPieces: f => filmArea(f, true)});
 })();

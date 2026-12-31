@@ -906,19 +906,19 @@ globalThis.WaffleConnectivity = (() => {
       if(s.regionShape&&!globalThis.WaffleBoardShape&&typeof require==="function")require("../../kernel/geometry/board-shape-core.js");
       const C=WaffleGeometryCurves;
       let accepted=false;
-      C.artworkInk(s,s.width||0,(ink,part)=>{
+      const handled=C.artworkInk(s,s.width||0,(ink,part)=>{
         if(ink.kind==="stroke"){
           if(s.fill||!(ink.width>0))return;
           accepted=true;
           addEntity({...plainRow(s),kind:"track",points:C.project(ink.centerline,.001,{closed:!!s.closed||part==="ring"}),arc:undefined},parent,slot);
         }else{
           // An unassigned fill can conduct through any pads it touches.
-          const {outer,holes}=ink.islands[0],project=loop=>C.project(loop,.001,{closed:true}).slice(0,-1);
+          const project=loop=>C.project(loop,.001,{closed:true}).slice(0,-1);
           accepted=true;
-          addEntity({...plainRow(s),kind:"region",points:project(outer),width:part==="disk"?0:s.width},parent,slot,holes.map(project));
+          ink.islands.forEach(({outer,holes},n)=>addEntity({...plainRow(s),kind:"region",points:project(outer),width:part==="disk"?0:s.width},parent,n?slot+"/"+n:slot,holes.map(project)));
         }
       });
-      if(!accepted)b.excluded++;
+      if(!accepted&&handled!=="empty")b.excluded++;
     }
     b.copper=(r,idx)=>addCopperRegion(b,r,idx);
     // (k: an entity's place among those of its object)

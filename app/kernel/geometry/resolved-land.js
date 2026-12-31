@@ -43,9 +43,19 @@ globalThis.WaffleResolvedLand = (() => {
     return out;
   }
   const curvedRegion = s => { const r = s.regionShape && globalThis.WaffleBoardShape?.regionOf?.(s); return r && [r.contour, ...r.cutouts].some(c => c.some(g => g.kind === "arc")) ? r : null; };
-  const shapeStrokeWidth = (s, exact) => s.width ? s.width : s.cutout ? 0
+  // The areas a shape paints, as board-shape contours, where its points alone do not give them: a region with arcs
+  // or cutouts. null for any other shape. Pass withCutouts = false for an unfilled outline that does not carve cutouts.
+  // A preview that draws before WaffleGeometryMaterial is loaded gets the cutouts as they are stored.
+  function regionAreas(shape, withCutouts = true) {
+    const region = shape.regionShape && globalThis.WaffleBoardShape?.regionOf?.(shape);
+    if (!region) return null;
+    const cut = withCutouts && region.cutouts?.length;
+    if (!cut && !region.contour.some(g => g.kind === "arc")) return null;
+    return cut && globalThis.WaffleGeometryMaterial?.regionAreas(region) || [{outer: region.contour, holes: cut ? region.cutouts : []}];
+  }
+  const shapeStrokeWidth = s => s.width ? s.width : s.cutout ? 0
     : (s.closed || s.fill) && s.style !== "package" && s.style !== "silk" && !/silk|overlay/i.test(s.layer || "") ? (s.fill ? null : 0)
-    : s.width === 0 && (s.fill || (exact ?? curvedRegion(s))) ? null : .11;
+    : s.width === 0 && (s.fill || curvedRegion(s)) ? null : .11;
   const boardStrokeWidth = i => i.kind === "track" ? (i.width > 0 ? i.width : null)
     : i.fill && !i.width ? null : i.kind === "polygon" || i.closed && !i.width ? 0 : i.width || i.schPaint?.width || .18;
   const padShapes = new Map([["round", "round circle circular oval oblong obround"], ["rect", "rect rectangle square"],
@@ -179,6 +189,6 @@ globalThis.WaffleResolvedLand = (() => {
     mayBeBare, wallRing, bare: bareOn, bareLayers, mayBore, bores, viaOn, shape: padShape, profile: padProfile, place: padPlacement,
     ellipse, core: landCore, spine: landSpine, distance: landDistance, radius: landRadius, fromSource: geometry, setViaLandProvider, setFlatten,
     hasPadRows, padPlanes, padPolygon, padCenter, footprintPlacement, padTurn, padDrillCore, padHole, padNet, partVia, viaLand, padPlated,
-    readDefinition, sourceLabelRows, sourceLabels, traceOpenings, curvedRegion, shapeStrokeWidth, boardStrokeWidth});
+    readDefinition, sourceLabelRows, sourceLabels, traceOpenings, curvedRegion, regionAreas, shapeStrokeWidth, boardStrokeWidth});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleResolvedLand;
