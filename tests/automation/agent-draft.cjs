@@ -57,6 +57,26 @@ require("../support/async-suite.cjs")(async () => {
   const imported = WaffleAgentDraft.open(), given = await imported.run("set_values", {changes: [{designator: "C1", like: "CAP-47N"}]}), after = (await imported.run("inspect_part", {component_id: "C1"})).places; imported.close();
   assert.ok(given.notes.includes("C1 keeps its footprint " + has + " on " + front.name + ". Its new library part calls for CAPC3216."), JSON.stringify(given));
   assert.deepEqual(after.map(x => [x.value, x.pins.length]), [["47 nF", 2], ["47 nF", 2]]);
+  // A sheet that is placed twice: its parts and nets go by the names that a channel's tab and the board show. All channels share a part, so a change is refused by one's name.
+  const amp = Waffle.sheet("schematic", "Amp"), resistor = project.library.find(d => d.prefix === "R"), r9 = {id: "amp-r", kind: "part", ref: "R9", def: resistor.id, value: "10k", x: 50, y: 50, angle: 0}, [[x, y]] = Waffle.pins(r9, resistor, "schematic").map(p => p.at);
+  amp.items.push(r9, {id: "amp-l", kind: "netlabel", text: "VSENSE", x, y, angle: 0});
+  project.documents.find(d => d.kind === "schematic").items.push(WaffleSchObjects.make("sheetsymbol", [250, 150], {name: "Repeat(CH,1,2)", sheet: amp.id, entries: []}));
+  project.documents.push(amp);
+  epoch++;
+  const repeated = WaffleAgentDraft.open(), was = JSON.stringify(amp.items);
+  try {
+    for (const document_id of [undefined, amp.id]) {
+      const {places: [there]} = await repeated.run("inspect_part", {component_id: "R9_CH2", ...(document_id && {document_id})});
+      assert.deepEqual([there.id, there.name, there.pins[0].net], ["amp-r", "R9_CH2", "VSENSE_CH2"]);
+    }
+    const {net, places: [on]} = await repeated.run("inspect_net", {net: "VSENSE_CH2"});
+    assert.deepEqual([net, on.document_id, on.pins.items.map(p => p.part)], ["VSENSE_CH2", "Amp", ["R9_CH2"]]);
+    for (const what of [{part: "R9_CH1"}, {net: "VSENSE_CH1"}, {document_id: amp.id, highlight: ["R9_CH1"]}]) assert.equal((await repeated.run("show_picture", {width: 200, ...what})).document_id, "Amp");
+    for (const [tool, args] of [["set_values", {changes: [{designator: "R9_CH2", value: "1k"}]}], ["set_values", {document_id: amp.id, changes: [{designator: "R9_CH2", value: "1k"}]}], ["move_parts", {component: "R9_CH2", dx: 5}]])
+      assert.equal((await repeated.run(tool, args)).reason, "R9_CH2 is R9 on the sheet Amp, which all its channels share. Name R9 to change it in all of them.");
+    assert.match((await repeated.run("inspect_part", {component_id: "R9_CH3", document_id: amp.id})).reason, /No component R9_CH3 is on Amp/, "not an empty answer");
+    assert.equal(JSON.stringify(amp.items), was);
+  } finally { repeated.close(); }
   // An imported board keeps the copper of its file until something fills it: the first step says that it is filled again.
   const bytes = require("node:fs").readFileSync(require("node:path").join(__dirname, "../fixtures/import/demo.kicad_pcb"));
   project = (await WaffleTranslatorClient.import([{name: "demo.kicad_pcb", bytes}], {})).model; front = project.documents.find(d => d.kind === "pcb"); epoch++;

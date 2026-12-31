@@ -32,7 +32,7 @@ globalThis.WaffleSignalsPanelUI = (() => {
     paint();
   }
   function selectedNets() {
-    const d = host.doc(), ids = new Set(host.selection?.() || []), nets = [], sheet = () => G.WaffleHierarchy.sheetNets(host.project(), d, host.defs(), host, G.WaffleNavCommon.paletteInstance(host, d.id));
+    const d = host.doc(), ids = new Set(host.selection?.() || []), nets = [], sheet = () => G.WaffleNavCommon.netsShown(host, d);
     for (const i of d.items || []) if (ids.has(i.id)) { const net = G.Waffle.itemNet(d, i, sheet); if (net) nets.push(net.trim()); else for (const n of Object.values(i.pinNets || {})) if (n) nets.push(n); }
     return [...new Set(nets.filter(Boolean))];
   }

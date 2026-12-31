@@ -445,10 +445,8 @@ globalThis.WaffleAskUI = (() => {
 
   function addAttachment(item) {
     if (!item?.token) return;
-    const duplicate = item.itemId
-      ? attachments.some(a => a.itemId === item.itemId && a.docId === item.docId)
-      : attachments.some(a => a.token.toLowerCase() === item.token.toLowerCase());
-    if (duplicate) return;
+    // A part is another one in each channel of its sheet.
+    if (attachments.some(a => a.token.toLowerCase() === item.token.toLowerCase() && (!item.itemId || a.itemId === item.itemId && a.docId === item.docId))) return;
     attachments.push(item);
     renderChips();
   }
@@ -468,10 +466,19 @@ globalThis.WaffleAskUI = (() => {
     for (const id of ids) {
       const item = doc.items?.find(row => row.id === id);
       if (!item) continue;
-      attachObject(item, item.net, doc.id);
+      attachObject(item, null, doc.id);
     }
   }
+  /** A net by its name on the sheet, as the tab of a channel has it. */
+  function netShown(net, doc) {
+    const h = host(), channel = net && doc && G.WaffleNavCommon.paletteInstance(h, doc.id);
+    return channel ? G.WaffleCrossProbe.netCandidates(h.project(), h.defs(), doc, net, channel)[0] : net;
+  }
+  /** net: a net, or the one at the pin that was pointed at. */
   function attachObject(item, net, docId) {
+    const h = host(), doc = h.project().documents.find(d => d.id === docId);
+    if (item && doc) item = G.WaffleNavCommon.asShown(h, doc, item);
+    net = item?.net || netShown(net, doc);
     const kind = item?.kind === "part" ? "part" : net ? "net" : "item", token = "@" + (item?.ref || net || item.kind + ":" + String(item.id).slice(-4));
     addAttachment({kind, token, label: token, icon: {part: "chip", net: "netlabel", item: "locate"}[kind], docId: docId ?? null, itemId: item?.id ?? null, net: net || null});
   }
@@ -575,7 +582,7 @@ globalThis.WaffleAskUI = (() => {
 
   // ------------------------------------------------------------------ Ask view, cached artifacts & inline proposals
   // What goes with a question: the open document, what is selected and attached.
-  const litNet = () => chosen()?.kind === "local" && host()?.highlight?.() || ""; // it sees what the user sees lit
+  const litNet = () => chosen()?.kind === "local" && netShown(host()?.highlight?.(), host()?.doc?.()) || ""; // it sees what the user sees lit
   function contextLine() {
     const doc = host()?.doc?.(), selection = host()?.selection?.() || [], parts = [doc?.name || "the open document", litNet() && "net " + litNet()];
     if (selection.length) parts.push(selection.length > MAX_SELECTION ? MAX_SELECTION + " of " + selection.length + " selected objects" : View.plural(selection.length, "selected object"));
@@ -967,7 +974,7 @@ globalThis.WaffleAskUI = (() => {
     const h = host(), project = h.project(), doc = h.doc(), past = pastTurns(provider), chosenIds = new Set(h.selection().slice(0, MAX_SELECTION));
     restate();
     return Brief.context({turns: past, project, open: from, attachments: [...attachments, ...about], trust, ...(provider.kind === "local" && {doc, net: litNet(), problems: View.problemCount(h),
-      selection: chosenIds.size ? doc.items.filter(i => chosenIds.has(i.id)) : []})});
+      selection: chosenIds.size ? doc.items.filter(i => chosenIds.has(i.id)).map(i => G.WaffleNavCommon.asShown(h, doc, i)) : []})});
   }
 
   // ------------------------------------------------------------------ request

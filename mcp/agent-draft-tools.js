@@ -218,8 +218,22 @@ globalThis.WaffleDraftTools = (() => {
     const nets = netsOf(board);
     if (net && !nets.has(net)) refuse("The board has no net " + net + "." + near(nets, net));
   }
+  /** A part of a repeated sheet by its designator in one channel, as a tab of that sheet and the board have it: [{doc, part, inst}]. part has that designator. */
+  function inChannel(p, key, docs = p.documents) {
+    const channels = WaffleHierarchy.projectChannels(p);
+    return docs.filter(d => channels.byDoc.has(d.id) && !holds(d, key)).flatMap(doc => doc.items.filter(i => i.kind === "part").flatMap(i => {
+      const inst = WaffleHierarchy.channelInstance(channels, doc, i, key);
+      return inst ? {doc, part: {...i, ref: up(key)}, inst} : [];
+    }));
+  }
+  /** A part to change. A sheet has the parts of all its channels in one, so none is changed by its name in one of them. */
   function partOf(p, key, id) {
     if (key == null || key === "") refuse("Name the part by its designator or ID.");
+    const docs = id != null ? [documentOf(p, id)] : p.documents, [shared] = docs.some(d => holds(d, key)) ? [] : inChannel(p, key, docs);
+    if (shared) {
+      const {ref} = shared.doc.items.find(i => i.id === shared.part.id);
+      refuse(key + " is " + ref + " on the sheet " + shared.doc.name + ", which all its channels share. Name " + ref + " to change it in all of them.");
+    }
     const doc = documentOf(p, id, d => holds(d, key), "No part " + key + " is in the project.");
     return {doc, part: A.findPart(doc, key)};
   }
@@ -260,12 +274,13 @@ globalThis.WaffleDraftTools = (() => {
   }
   const numbersOf = (...of) => of.map(x => x && WaffleAuthorV2.partNumbers(x).map(n => n.value).join(", ")).find(Boolean) || "";
   const graphOf = (doc, defs) => doc.kind === "schematic" ? A.connectivity(doc, defs) : null;
+  const placed = (p, defs) => WaffleHierarchy.compileCached(p, {defs}).byInstance;   // the nets of each place of a sheet in the design
   function inspectPart({component_id, document_id}) {
-    const p = seen(), docs = document_id != null ? [documentOf(p, document_id)] : p.documents.filter(d => holds(d, component_id));
-    if (!docs.length) partOf(p, component_id);
-    const defs = defsOf(p), other = [...otherwise(p)];
-    return {places: docs.flatMap(d => called(d, component_id).map(part => {   // each gate of a part that a sheet draws in pieces
-      const def = defs.get(part.def), rows = pinsOf(d, part, defs, graphOf(d, defs));
+    const p = seen(), docs = document_id != null ? [documentOf(p, document_id)] : p.documents, defs = defsOf(p), other = [...otherwise(p)];
+    const found = [...docs.flatMap(d => called(d, component_id).map(part => ({doc: d, part}))), ...inChannel(p, component_id, docs)];   // each gate of a part that a sheet draws in pieces
+    if (!found.length) partOf(p, component_id, document_id);
+    return {places: found.map(({doc: d, part, inst}) => {
+      const def = defs.get(part.def), rows = pinsOf(d, part, defs, inst ? placed(p, defs).get(inst.id) : graphOf(d, defs));
       const usual = [...Map.groupBy(rows, x => String(x.size)).values()].sort((a, b) => b.length - a.length)[0]?.[0].size;   // what most of its pads measure
       const fits = other.flatMap(([variant, rows]) => rows.filter(r => r.key === A.partParameters.keyOf(part)).map(({key, part: _, ...r}) => ({variant, ...r})));
       return {...facts(d, part), document_kind: d.kind, ...(fits.length && {variants: fits}), ...(part.gate != null && d.kind === "schematic" && {gate: part.gate}), angle: part.angle || 0,
@@ -273,13 +288,22 @@ globalThis.WaffleDraftTools = (() => {
         library_part: def?.name || part.def, footprint: A.placedFootprint(defs, part, d)?.name || null, ...(d.kind === "schematic" && pickFull(data(p, part, defs), def?.description)),
           ...(d.kind === "pcb" && rows.length && {pad_size: usual}),
         pins: rows.map(({at, size, ...pin}) => ({...pin, ...(size && {at}), ...(size && String(size) !== String(usual) && {size})}))};
-    }))};
+    })};
   }
-  // A net by its name on one document: {name, items, pins: [{part, pin}], pinsOf(part)}.
-  function netOn(doc, same, defs) {
-    const items = doc.items.filter(i => same(netOf(i))), graph = graphOf(doc, defs), rows = new Map(doc.items.filter(i => i.kind === "part").map(i => [i, pinsOf(doc, i, defs, graph)]));
+  // A net by its name on one document: {name, items, rows, pins: [{part, pin, all}]}. at: one place of a sheet, with the names there.
+  function netOn(doc, same, defs, at) {
+    const graph = at || graphOf(doc, defs), nameOn = i => at ? A.itemNet(doc, i, () => at) : netOf(i), items = doc.items.filter(i => same(nameOn(i)));
+    const rows = new Map(doc.items.filter(i => i.kind === "part").map(i => [at?.instance.designator ? {...i, ref: at.instance.designator(i)} : i, pinsOf(doc, i, defs, graph)]));
     const pins = [...rows].flatMap(([part, all]) => all.filter(x => same(x.net)).map(pin => ({part, pin, all})));
-    return {doc, items, rows, pins};
+    return {name: pins[0]?.pin.net || items[0] && nameOn(items[0]), doc, items, rows, pins};
+  }
+  /** A net on each of these documents: by its name on them, else on a sheet by its name in the whole design, in each channel of the sheet. */
+  function netIn(p, docs, same, defs) {
+    const has = f => f.pins.length || f.items.length;
+    return docs.flatMap(d => {
+      const own = netOn(d, same, defs);
+      return has(own) ? own : d.kind !== "schematic" ? [] : [...placed(p, defs).values()].filter(at => at.instance.doc.id === d.id && [at.byPin, at.byWire, at.byTag].some(names => [...names.values()].some(same))).map(at => netOn(d, same, defs, at)).filter(has);
+    });
   }
   // Where the net has another name: a sheet and the board name it apart, and the pins of the same parts say which it is.
   function elsewhere(p, found, defs) {
@@ -290,7 +314,7 @@ globalThis.WaffleDraftTools = (() => {
     });
   }
   function inspectNet({net, document_id}) {
-    const p = seen(), defs = defsOf(p), docs = document_id != null ? [documentOf(p, document_id)] : p.documents, on = same => docs.map(d => netOn(d, same, defs)).filter(f => f.pins.length || f.items.length);
+    const p = seen(), defs = defsOf(p), docs = document_id != null ? [documentOf(p, document_id)] : p.documents, on = same => netIn(p, docs, same, defs);
     let found = on(name => name === net);
     if (!found.length) found = on(name => up(name) === up(net));
     if (!found.length) {
@@ -316,7 +340,7 @@ globalThis.WaffleDraftTools = (() => {
           open_connections: more(open.map(w => ({from: w.fromLabel, to: w.toLabel, from_at: point(w.from), to_at: point(w.to)})), 20)})};
     });
     const names = elsewhere(p, found, defs);
-    return {net: found[0].pins[0]?.pin.net || netOf(found[0].items[0]), places, ...(names.length && {named_elsewhere: names})};
+    return {net: found[0].name, places, ...(names.length && {named_elsewhere: names})};
   }
   // A quantity comes in its base unit: 2.7e-10 F is told as 270 pF.
   const STEPS = [[1e9, "G"], [1e6, "M"], [1e3, "k"], [1, ""], [1e-3, "m"], [1e-6, "µ"], [1e-9, "n"], [1e-12, "p"], [1e-15, "f"]];
@@ -483,17 +507,17 @@ globalThis.WaffleDraftTools = (() => {
   function showPicture(a) {
     const p = seen(), defs = defsOf(p), marked = [];
     let doc, region = a.region;
+    const named = (key, docs) => docs.some(d => holds(d, key)) ? null : inChannel(p, key, docs)[0];
     const around = (points, least) => {
       const [x0, y0, x1, y1] = A.bounds(points), m = Math.max(least, Math.max(x1 - x0, y1 - y0) * .25);
       region = [x0 - m, y0 - m, x1 + m, y1 + m];
     };
     if (a.part != null) {
-      const hit = partOf(p, a.part, a.document_id);
+      const hit = named(a.part, a.document_id != null ? [documentOf(p, a.document_id)] : p.documents) || partOf(p, a.part, a.document_id);
       doc = hit.doc; marked.push(hit.part.id);
       around(A.itemPoints(hit.part, defs.get(hit.part.def), doc.kind), doc.kind === "pcb" ? 2 : 5);
     } else if (a.net != null) {
-      const same = net => up(net) === up(a.net), found = [A.boardSelection(p, {}).board, ...p.documents].filter(d => d && (a.document_id == null || d.id === a.document_id))
-        .map(d => netOn(d, same, defs)).find(f => f.pins.length || f.items.length);
+      const same = net => up(net) === up(a.net), [found] = netIn(p, [A.boardSelection(p, {}).board, ...p.documents].filter(d => d && (a.document_id == null || d.id === a.document_id)), same, defs);
       if (!found) refuse("No net " + a.net + " is " + (a.document_id != null ? "on " + documentOf(p, a.document_id).name : "in the project") + ".");
       doc = found.doc;
       const {items, pins} = found;
@@ -501,7 +525,7 @@ globalThis.WaffleDraftTools = (() => {
       around([...pins.map(x => x.pin.at), ...items.flatMap(i => A.itemPoints(i, defs.get(i.def), doc.kind))], doc.kind === "pcb" ? 2 : 5);
     } else doc = documentOf(p, a.document_id);
     for (const key of a.highlight || []) {
-      const hits = doc.items.filter(i => i.id === key || i.kind === "part" && up(i.ref) === up(key));
+      const own = doc.items.filter(i => i.id === key || i.kind === "part" && up(i.ref) === up(key)), hits = own.length ? own : inChannel(p, key, [doc]).map(c => c.part);
       if (!hits.length) refuse("highlight: nothing on " + doc.name + " is called " + key + ". Name parts by designator, and other objects by ID.");
       marked.push(...hits.map(i => i.id));
     }
@@ -638,6 +662,7 @@ globalThis.WaffleDraftTools = (() => {
     const changes = asked.flatMap(row => row.where != null ? found(row, documentOf(p, document_id), named) : [row]);
     const targets = ({object_id, component_id, designator}) => {
       const key = object_id ?? component_id ?? designator, on = named ? [documentOf(p, document_id)] : p.documents.filter(d => holds(d, key) || d.items.some(i => i.id === key));
+      if (!on.some(d => d.items.some(i => i.id === key) || holds(d, key)) && inChannel(p, key, named ? on : undefined).length) partOf(p, key, document_id);
       if (!on.length) refuse("Nothing in the project is called " + key + ".");
       if (on.length > 1 && !all_documents) refuse(key + " is on " + on.map(called_).join(" and on ") + ". Say which one with document_id, or all_documents for each.");
       return on.map(doc => ({doc, item: doc.items.find(i => i.id === key) || A.findPart(doc, key)}));

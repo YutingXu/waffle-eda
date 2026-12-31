@@ -219,7 +219,7 @@ globalThis.WaffleAgentBridge = (() => {
     async get_context(rt, input) {
       const answer = await onDraft(rt, "get_context", input), {host} = rt, project = rt.current(), open = host.doc?.(), chosen = new Set(host.selection?.() || []);
       if (answer.refused) return answer;
-      const picked = (open?.items || []).filter(i => chosen.has(i.id)), lock = writeLockReason(project, host), mode = rt.mode();
+      const picked = (open?.items || []).filter(i => chosen.has(i.id)).map(i => G.WaffleNavCommon.asShown(host, open, i)), lock = writeLockReason(project, host), mode = rt.mode();
       return {...answer, open: open && {id: open.id, kind: open.kind, name: open.name},
         selected: {total: picked.length, items: picked.slice(0, MAX_ROWS).map(i => ({id: i.id, kind: i.kind, name: i.ref || itemNet(i) || i.name || i.text, value: i.value, layer: i.layer}))},
         mode, may_change: mode !== "read" && !lock, ...(lock && {why_not: lock.message})};

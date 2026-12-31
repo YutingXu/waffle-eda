@@ -484,14 +484,42 @@ async function agentWalk(browser, profile, shots) {
       return {board, covered, net:byWire.get(item.id), at:[(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]};
     });
     assert.equal(wire.covered, false);
-    const middle = await page.evaluate(at => { const c = WaffleNavHost.canvas().getBoundingClientRect(), s = WaffleNavHost.view().worldToScreen(at); return [c.left + s[0], c.top + s[1]]; }, wire.at);
-    await page.mouse.move(middle[0] - 10, middle[1] - 10);
-    await page.mouse.down();
-    await page.mouse.move(middle[0] + 10, middle[1] + 10, {steps:3});
-    await page.mouse.up();
-    await page.waitForFunction(() => globalThis.snipped);
-    assert.ok((await page.evaluate(() => snipped.nets)).includes(wire.net), wire.net);
-    await page.evaluate(id => WaffleNavHost.selectDocument(id), wire.board);
+    const snipAt = async at => {
+      const middle = await page.evaluate(at => { const c = WaffleNavHost.canvas().getBoundingClientRect(), s = WaffleNavHost.view().worldToScreen(at); return [c.left + s[0], c.top + s[1]]; }, at);
+      await page.mouse.move(middle[0] - 10, middle[1] - 10);
+      await page.mouse.down();
+      await page.mouse.move(middle[0] + 10, middle[1] + 10, {steps:3});
+      const says = await page.locator(".agent-preview-bar .ui-notice-title").textContent();
+      await page.mouse.up();
+      return page.waitForFunction(() => { const s = globalThis.snipped; globalThis.snipped = null; return s && {parts:s.parts, nets:s.nets}; }).then(async h => ({says, ...await h.jsonValue()}));
+    };
+    assert.ok((await snipAt(wire.at)).nets.includes(wire.net), wire.net);
+    // In the tab of a channel everything goes by the names that are drawn there: the snip, the menu, the chips, and each channel's part is another one.
+    const pin = await page.evaluate(async () => {
+      const h = WaffleNavHost, p = h.project(), top = h.doc(), child = Waffle.sheet("schematic", "Amp"), def = p.library.find(d => d.prefix === "R"), part = {id:"amp-r", kind:"part", ref:"R9", def:def.id, value:"10k", x:50, y:50, angle:0};
+      const [x, y] = Waffle.pins(part, def, "schematic")[0].at;
+      child.items.push(part, {id:"amp-l", kind:"netlabel", text:"VSENSE", x, y, angle:0});
+      h.edit(() => { p.documents.push(child); top.items.push(WaffleSchObjects.make("sheetsymbol", [250, 150], {name:"Repeat(CH,1,2)", sheet:child.id, entries:[]})); });
+      await h.selectDocument(child.id);
+      return [x, y];
+    });
+    await page.locator("#channel-tab-bar [role=tab]", {hasText:"CH2"}).click();
+    await page.evaluate(() => WaffleAgentSnip.start(WaffleNavHost, {onCapture:snip => { globalThis.snipped = snip; }}));
+    assert.deepEqual(await snipAt(pin), {says:"Holds R9_CH2.", parts:["R9_CH2"], nets:["VSENSE_CH2"]});
+    const askAbout = id => page.evaluate(async id => { const h = WaffleNavHost, item = h.doc().items.find(i => i.id === id); await WaffleAskUI.open({item, documentId:h.doc().id}); }, id);
+    for (const [n, [id, name]] of [["amp-r", "R9_CH2"], ["amp-l", "VSENSE_CH2"]].entries()) {
+      await page.evaluate(id => { const h = WaffleNavHost; h.select([id], id); h.canvas().focus(); h.act("context-menu"); }, id);
+      await page.getByRole("menuitem", {name:"Ask agent about " + name}).click();
+      await chips.nth(n).waitFor();
+    }
+    await page.evaluate(() => WaffleNavHost.setHighlight("VSENSE"));
+    await view.getByText(/net VSENSE_CH2/).first().waitFor();
+    await page.evaluate(() => WaffleNavHost.setHighlight(""));
+    await page.locator("#channel-tab-bar [role=tab]", {hasText:"CH1"}).click();
+    await askAbout("amp-r");
+    assert.deepEqual((await chips.allTextContents()).map(text => text.trim()), ["R9_CH2×", "VSENSE_CH2×", "R9_CH1×"]);
+    while (await chips.count()) await chips.last().getByRole("button").last().click();
+    await page.evaluate(id => { WaffleNavHost.act("undo"); return WaffleNavHost.selectDocument(id); }, wire.board);
 
     // Write mode asks first and then is on, and a thread with questions asks before it goes.
     const modal = name => page.getByRole("dialog", {name, exact:true}), trust = view.locator(".agent-trust");

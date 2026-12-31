@@ -747,7 +747,8 @@ globalThis.WaffleAgentOverlay = (() => {
   function nameOf(mark) {
     if (mark.net) return mark.net;
     const doc = mark.itemIds.length === 1 && host?.project?.()?.documents.find(d => d.id === mark.docId);
-    return doc ? doc.items.find(i => i.id === mark.itemIds[0])?.ref || "" : "";
+    const item = doc && doc.items.find(i => i.id === mark.itemIds[0]);
+    return item && G.WaffleNavCommon.asShown(host, doc, item).ref || "";
   }
 
   // ------------------------------------------------------------------ the views go to it

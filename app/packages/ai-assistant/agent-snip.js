@@ -25,8 +25,8 @@ globalThis.WaffleAgentSnip = (() => {
   }
 
   /** What lies in the box: parts by their outline, and nets by the copper, wires, labels and pads that are in it themselves.
-   *  sheet: the nets of a sheet (WaffleHierarchy.sheetNets), whose wires and pins hold none of their own. */
-  function intersectRegion(doc, defs, bounds, sheet = null) {
+   *  sheet: the nets of a sheet (WaffleHierarchy.sheetNets), whose wires and pins hold none of their own. shown: a part with the name it is shown by. */
+  function intersectRegion(doc, defs, bounds, sheet = null, shown = part => part) {
     if (!doc || !Array.isArray(doc.items) || !Array.isArray(bounds) || bounds.length < 4 || !bounds.every(Number.isFinite)) return {parts: [], nets: []};
     const box = [Math.min(bounds[0], bounds[2]), Math.min(bounds[1], bounds[3]), Math.max(bounds[0], bounds[2]), Math.max(bounds[1], bounds[3])];
     const parts = new Set(), nets = new Set(), A = G.Waffle, Land = G.WaffleResolvedLand, poured = G.WaffleCopper.evaluated(doc);
@@ -36,7 +36,7 @@ globalThis.WaffleAgentSnip = (() => {
       if (item.kind === "part") {
         const def = defs?.get(item.def), points = A.itemPoints(item, def, doc.kind);
         if (!reaches(points, box) && !reaches(G.WaffleGeometry.convexHull(points), box, {ring: true})) continue; // the box of a turned part is larger than the part
-        if (item.ref) parts.add(item.ref);
+        if (item.ref) parts.add(shown(item).ref);
         for (const pin of A.pins(item, def, doc.kind)) {
           const net = sheet ? sheet.byPin.get(item.id + "/" + pin.number) : Land.padNet(pin, item), [x, y] = pin.at;
           if (net && !nets.has(net) && reaches(pin.w ? A.itemPoints({...pin, kind: "pad", x, y, angle: Land.padTurn(pin, item)}) : [pin.at], box, {ring: true})) nets.add(net);
@@ -50,9 +50,8 @@ globalThis.WaffleAgentSnip = (() => {
     return {parts: [...parts], nets: [...nets]};
   }
 
-  /** The same for the document that is open, with the nets of the occurrence of the sheet that is shown. */
-  const regionOf = (host, doc, bounds) => intersectRegion(doc, host.defs(), bounds, doc.kind === "schematic" ?
-    G.WaffleHierarchy.sheetNets(host.project(), doc, host.defs(), host, G.WaffleNavCommon.paletteInstance(host, doc.id)) : null);
+  /** The same for the document that is open, by the names that it shows. */
+  const regionOf = (host, doc, bounds) => intersectRegion(doc, host.defs(), bounds, doc.kind === "schematic" ? G.WaffleNavCommon.netsShown(host, doc) : null, part => G.WaffleNavCommon.asShown(host, doc, part));
 
   function formatBoundsLabel(bounds, unit = "mm") {
     if (!Array.isArray(bounds) || bounds.length < 4 || !bounds.every(Number.isFinite)) return "Region snip";

@@ -736,12 +736,12 @@ globalThis.WaffleAgentView = (() => {
   /** Up to four first questions from the open design: its selection, its problems, its main part and its supply. */
   function starters(h) {
     const doc = h?.doc?.(), items = doc?.items || [], parts = items.filter(i => i.kind === "part" && i.ref), chosen = new Set(h?.selection?.() || []);
-    const picked = parts.filter(p => chosen.has(p.id)), problems = problemCount(h), board = doc?.kind === "pcb", chip = parts.find(p => /^U\d/.test(p.ref)), out = [];
+    const named = p => G.WaffleNavCommon.asShown(h, doc, p).ref, picked = parts.filter(p => chosen.has(p.id)).map(named), problems = problemCount(h), board = doc?.kind === "pcb", chip = parts.find(p => /^U\d/.test(p.ref)), out = [];
     const net = [...new Set(items.map(i => i.net).filter(n => n && SUPPLY.test(n)))][0];
-    if (picked.length === 1) out.push({icon: "chip", text: "What does " + picked[0].ref + " do in this circuit?"});
-    else if (picked.length) out.push({icon: "select", text: "How do " + listed(picked.map(p => p.ref)) + " work together?"});
+    if (picked.length === 1) out.push({icon: "chip", text: "What does " + picked[0] + " do in this circuit?"});
+    else if (picked.length) out.push({icon: "select", text: "How do " + listed(picked) + " work together?"});
     if (problems) out.push({icon: "checklist", text: problems === 1 ? "Explain the open problem and how to fix it" : "Which of the " + problems + " open problems should I fix first?"});
-    if (chip) out.push({icon: "chip", text: "Is " + chip.ref + " decoupled well?"});
+    if (chip) out.push({icon: "chip", text: "Is " + named(chip) + " decoupled well?"});
     if (net) out.push({icon: "netlabel", text: board ? "Is the " + net + " route wide enough?" : "What draws current from " + net + "?"});
     out.push({icon: board ? "board" : "schematic", text: board ? "Walk me through this board" : "Walk me through this schematic"});
     return out.slice(0, 4);
