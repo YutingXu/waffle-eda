@@ -1,7 +1,7 @@
 "use strict";
 // A cutout with an island is stored as one outline that is cut in to the island, with the void and the island beside it
 // (boardShape.cutoutRegions). KiCad, EAGLE and EasyEDA files hold two closed loops and no line between them: the void is
-// there when the file is read back, and the readers say that they leave the island out. 
+// there when the file is read back, and the readers say that they leave the island out.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 for (const n of ["model", "sch-objects", "hierarchy", "spatial", "board-shape", "board-shape-sources", "net-intent", "signals", "altium-rules", "altium-ids", "component-classes",
   "query", "pcb-appearance", "pcb-draw", "pcb-pours", "stackup", "viastack", "rules", "project-rules", "polygon-pour", "pcb-text-rich", "pcb-text", "rigid-flex", "flex-fold", "zip",
