@@ -361,7 +361,7 @@ function mockGL(version,{exts={},samples=4,allocateVertexArray=()=>true,renderTo
   const metals=(...colors)=>V.buildScene({parts:colors.map((color,i)=>({kind:"component",id:"a",sub:i>0,color,...box()}))}).batches.map(b=>b.metal);
   const dark=[.3,.3,.3];
   for(const c of [[.734,.773,.797],[.792,.82,.933],[.753,.753,.753],[.898,.918,.929],[.859,.738,.496],[.957,.898,.655],[.83,.68,.32]])assert.deepEqual(metals(dark,c),[false,true],c+" beside a dark body is metal");
-  for(const c of [[.8,.6,.2],[1,.745,.085],[1,.6,0],[1,1,0],[.812,.788,.71],[.99,.99,.99],[.5,.5,.5]])assert.deepEqual(metals(dark,c),[false,false],c+" is plastic or ceramic");
+  for(const c of [[.8,.6,.2],[.883,.711,.492],[.76,.58,.36],[1,.745,.085],[1,.6,0],[1,1,0],[.812,.788,.71],[.99,.99,.99],[.5,.5,.5]])assert.deepEqual(metals(dark,c),[false,false],c+" is plastic or ceramic");
   assert.deepEqual(metals([.55,.55,.57]),[false],"a generated box");assert.deepEqual(metals([.62,.62,.64],[.62,.62,.64]),[false,false],"a model that names no colours");
   assert.deepEqual(V.buildScene({parts:["opening","barrel","copper"].map(kind=>({kind,color:[.83,.68,.32],...box()}))}).batches.map(b=>b.metal),[true,true,false]);
 }
