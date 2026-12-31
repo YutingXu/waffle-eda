@@ -35,14 +35,52 @@ const cpuNow = typeof process.threadCpuUsage === "function" ? () => {
   return (user + system) / 1000;
 } : now;
 
+// Work that never changes and uses none of the app's code, but the same things as the app: objects, a map of cells, boxes,
+// floating point and sorting. The usual runner takes REFERENCE_MS for it. (tests/pcb/designator-place.cjs took 68 to 168 ms
+// on ten runners, idle and busy; divided by the reference it stayed alike.)
+const REFERENCE_MS = 12;
+function reference() {
+  const start = cpuNow();
+  let seed = 1, sum = 0;
+  const random = () => (seed = Math.imul(seed, 48271) >>> 0) / 4294967296;
+  const boxes = Array.from({length: 12000}, (_, id) => {
+    const x = random() * 400, y = random() * 400;
+    return {id: "b" + id, x, y, box: [x, y, x + 1 + random() * 3, y + 1 + random() * 3]};
+  });
+  const cells = new Map(), cell = (x, y) => (y >> 2) * 128 + (x >> 2);
+  for (const b of boxes) for (let j = b.box[1] >> 2; j <= b.box[3] >> 2; j++) for (let i = b.box[0] >> 2; i <= b.box[2] >> 2; i++) {
+    const k = j * 128 + i;
+    if (cells.has(k)) cells.get(k).push(b); else cells.set(k, [b]);
+  }
+  for (const b of boxes) for (const o of cells.get(cell(b.x, b.y))) {
+    sum += Math.hypot(Math.max(0, o.box[0] - b.box[2], b.box[0] - o.box[2]), Math.max(0, o.box[1] - b.box[3], b.box[1] - o.box[3]));
+  }
+  boxes.sort((a, b) => a.x - b.x || a.y - b.y);
+  assert.ok(sum > 0 && new Set(boxes.map(b => b.id)).size === boxes.length);
+  return cpuNow() - start;
+}
+// How many times slower than usual this machine is now: from 1, so a fast one keeps the budget, to 3.
+function slowness() {
+  const rounds = Array.from({length: 15}, reference).slice(4).sort((a, b) => a - b);   // (the first four compile it)
+  return Math.min(3, Math.max(1, rounds[5] / REFERENCE_MS));
+}
+
 // `measure` keeps within its budget, and its time does not grow as the square of its input: `small` is the same measure of
 // an input `scale` times smaller, and the limit is twice what linear growth takes. The two are taken in turns, and the
 // small one as often as makes it as long, so a slow or busy machine changes both alike.
-// The budget itself needs a clock of the thread's own work. JavaScriptCore has a wall clock only, on which a slower machine
-// reads like slower code, so there it is three times as long: for code that became slower throughout.
+// The budget is for the usual processor of GitHub's Linux runners. They are not all alike, and the neighbours on a processor
+// slow a thread's own work too: when a measure is over the budget, slowness() says by how much the machine is slower, and
+// the budget is as many times longer.
+// JavaScriptCore has a wall clock only, on which a slower machine reads like slower code, so there it is three times as long:
+// for code that became slower throughout.
 function checkThroughput(measure, label, budget, small, scale = 8) {
-  const limit = cpuNow === now ? 3 * budget : budget;
-  const result = retryTiming(() => measure(cpuNow), ({ms}) => ms < limit ? "" : label + " " + ms.toFixed(1) + " ms (limit " + limit + " ms)");
+  const result = retryTiming(() => measure(cpuNow), ({ms}) => {
+    if (ms < budget) return "";
+    const slower = cpuNow === now ? 3 : slowness(), limit = budget * slower;
+    if (ms >= limit) return label + " " + ms.toFixed(1) + " ms (limit " + limit.toFixed(0) + " ms)";
+    if (cpuNow !== now) console.log("  " + label + " " + ms.toFixed(1) + " ms, on a machine " + slower.toFixed(2) + " times slower than usual (limit " + limit.toFixed(0) + " ms)");
+    return "";
+  });
   // (The middle one of the rounds: an interruption, or code that is not compiled yet, falls into one half of a round.)
   const rounds = [];
   for (let start = now(); rounds.length < 5 || now() - start < 1500;) {
@@ -57,4 +95,4 @@ function checkThroughput(measure, label, budget, small, scale = 8) {
   return result;
 }
 
-module.exports = {now, cpuNow, retryTiming, retrySamples, checkThroughput};
+module.exports = {now, cpuNow, retryTiming, retrySamples, checkThroughput, slowness};
