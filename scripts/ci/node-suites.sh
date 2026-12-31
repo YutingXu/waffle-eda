@@ -4,6 +4,7 @@
 # The inventory exits 1 on any failure. CI filters known failures with scripts/ci/check-results.py node LOG.
 # Usage: scripts/ci/node-suites.sh [name ...]   Env: NODE_TEST_TIMEOUT seconds per suite (default 300)
 #        SKIP="name ..." suites to leave out (integration-browser runs in the browser image).
+#        WAFFLE_SHARD=K/N runs every Nth suite from the Kth on; suites asked for by name all run.
 #        WAFFLE_ASSETS_READY=1 when prepare-assets.py has run (two runs side by side must not write them under each other).
 #        ATRIUM_TEST_FIXTURES=/directory for the three UI suites using external Altium files.
 fixture_dir=${ATRIUM_TEST_FIXTURES:-}
@@ -31,7 +32,7 @@ run_live_operations() {
 }
 
 shard_idx=0 shard_total=0 shard_seen=0
-if [ -n "${WAFFLE_SHARD:-}" ]; then
+if [ -n "${WAFFLE_SHARD:-}" ] && [ $# -eq 0 ]; then
   case "$WAFFLE_SHARD" in
     */*) ;;
     *) echo "node-suites: invalid WAFFLE_SHARD=$WAFFLE_SHARD (expected K/N)" >&2; exit 2 ;;

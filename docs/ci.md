@@ -295,7 +295,7 @@ Hosted jobs (`macos-jsc` and `macos-mcp`, sharded `1/2`, `2/2`, `macos-core`, an
 list below. `macos-core` and the release's `macos` job use the `xcode-27` image (macOS 27): `native/macos` needs the macOS 27 SDK, which the
 `macos-15` and `macos-26` images do not have.
 
-- JS suites under JavaScriptCore (`scripts/test-jsc.sh`), each shard as two halves side by side. Only failures not listed in `tests/known-failures.txt` fail the job. `WAFFLE_SHARD=K/N` runs one part of the `jsc` or `mcp` step.
+- JS suites under JavaScriptCore (`scripts/test-jsc.sh`), each shard as two halves side by side. Only failures not listed in `tests/known-failures.txt` fail the job. `WAFFLE_SHARD=K/N` runs one part of the `jsc` or `mcp` step. The suite runners divide only a whole list: a suite asked for by name runs in every shard.
 - `tests/automation/mcp.py`, `mcp_runner.py`, `headless-parity.py`, `eco-e2e.py`.
 - **Format Equivalency (`equiv`, alias `e2e`)** covers import, edit round-trip, pour fidelity, and mutation self-tests across five sub-stages (fast tier runs offline on vendored fixtures; full tier adds the fetched pinned corpora under `~/.cache/waffle/altium-fidelity` and optional `WAFFLE_E2E_PRIVATE`):
 

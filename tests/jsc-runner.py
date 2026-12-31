@@ -45,6 +45,12 @@ def check_discovery(root):
         run = subprocess.run([root / script], cwd=root.parent, text=True, capture_output=True)
         if run.returncode or run.stdout.splitlines() != [f"ok    {name}" for name in ids]:
             raise AssertionError(f"{script} exited {run.returncode}\n{run.stdout}{run.stderr}")
+        # A share divides the whole list. A suite that a test asks for by name inside such a job runs in every share.
+        for args, expected in (([], ids[1::2]), (["existing"], ["existing"])):
+            run = subprocess.run([root / script, *args], cwd=root.parent, text=True, capture_output=True,
+                                 env={**os.environ, "WAFFLE_SHARD": "2/2"})
+            if run.returncode or run.stdout.splitlines() != [f"ok    {name}" for name in expected]:
+                raise AssertionError(f"{script} {args} in share 2/2 exited {run.returncode}\n{run.stdout}{run.stderr}")
 
     for runner, suite, target in (
         ("jsc", "new-standalone", "tests/new-feature/new-standalone.cjs"),
