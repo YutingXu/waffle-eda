@@ -221,7 +221,7 @@ globalThis.WaffleAgentBridge = (() => {
       if (answer.refused) return answer;
       const picked = (open?.items || []).filter(i => chosen.has(i.id)), lock = writeLockReason(project, host), mode = rt.mode();
       return {...answer, open: open && {id: open.id, kind: open.kind, name: open.name},
-        selected: {total: picked.length, items: picked.slice(0, MAX_ROWS).map(i => ({id: i.id, kind: i.kind, name: i.ref || itemNet(i) || i.name || i.text, value: i.value, layer: i.layer}))},
+        selected: {total: picked.length, items: picked.slice(0, MAX_ROWS).map(i => G.WaffleNavCommon.asShown(host, open, i)).map(i => ({id: i.id, kind: i.kind, name: i.ref || itemNet(i) || i.name || i.text, value: i.value, layer: i.layer}))},
         mode, may_change: mode !== "read" && !lock, ...(lock && {why_not: lock.message})};
     },
     /** The problems of the open design, as the status bar counts them and the Messages panel names them. */

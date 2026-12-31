@@ -473,24 +473,75 @@ async function agentWalk(browser, profile, shots) {
     }
     await page.evaluate(() => WafflePrefs.set("display.renderer", "auto"));
     await chips.last().getByRole("button").last().click();
-    // A wire holds no net of its own: the snip names the one that its sheet gives it.
+    // A wire holds no net of its own: the snip names the one that its sheet gives it. A tab over the drawing steps aside for the snip.
     const wire = await page.evaluate(async () => {
       const h = WaffleNavHost, board = h.currentId(), sheet = h.project().documents.find(d => d.kind === "schematic");
       await h.selectDocument(sheet.id);
       const {byWire} = WaffleHierarchy.sheetNets(h.project(), sheet, h.defs(), h), item = sheet.items.find(i => i.kind === "wire" && byWire.get(i.id)), [a, b] = item.points;
+      const over = (await WaffleLazy.need("WaffleDocViews")).open("over-the-drawing", {title:"Over", mount() {}});
       WaffleAgentSnip.start(h, {onCapture:snip => { globalThis.snipped = snip; }});
-      return {board, net:byWire.get(item.id), at:[(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]};
+      const covered = !over.hidden; WaffleDocViews.close("over-the-drawing");
+      return {board, covered, net:byWire.get(item.id), at:[(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]};
     });
-    // (The canvas takes the sheet's size a few frames after the switch, and the view follows it.)
-    await page.evaluate(async at => { for (let was = "", same = 0; same < 10;) { await new Promise(requestAnimationFrame); const h = WaffleNavHost, r = h.canvas().getBoundingClientRect(), now = [r.x, r.y, r.width, r.height, ...h.view().worldToScreen(at)].join(); same = now === was ? same + 1 : 0; was = now; } }, wire.at);
-    const middle = await page.evaluate(at => { const c = WaffleNavHost.canvas().getBoundingClientRect(), s = WaffleNavHost.view().worldToScreen(at); return [c.left + s[0], c.top + s[1]]; }, wire.at);
-    await page.mouse.move(middle[0] - 10, middle[1] - 10);
-    await page.mouse.down();
-    await page.mouse.move(middle[0] + 10, middle[1] + 10, {steps:3});
-    await page.mouse.up();
-    await page.waitForFunction(() => globalThis.snipped);
-    assert.ok((await page.evaluate(() => snipped.nets)).includes(wire.net), wire.net);
-    await page.evaluate(id => WaffleNavHost.selectDocument(id), wire.board);
+    assert.equal(wire.covered, false);
+    const snipAt = async at => {
+      const middle = await page.evaluate(async at => {
+        const place = () => { const c = WaffleNavHost.canvas().getBoundingClientRect(), s = WaffleNavHost.view().worldToScreen(at); return [c.left + s[0], c.top + s[1]]; };
+        for (let was = "", now = place(), still = 0; still < 3; was = String(now), now = place()) { still = String(now) === was ? still + 1 : 0; await new Promise(requestAnimationFrame); } // the sheet that opened has its place
+        return place();
+      }, at);
+      await page.mouse.move(middle[0] - 10, middle[1] - 10);
+      await page.mouse.down();
+      await page.mouse.move(middle[0] + 10, middle[1] + 10, {steps:3});
+      const says = await page.locator(".agent-preview-bar .ui-notice-title").textContent();
+      await page.mouse.up();
+      return page.waitForFunction(() => { const s = globalThis.snipped; globalThis.snipped = null; return s && {parts:s.parts, nets:s.nets}; }).then(async h => ({says, ...await h.jsonValue()}));
+    };
+    assert.ok((await snipAt(wire.at)).nets.includes(wire.net), wire.net);
+    // In the tab of a channel everything goes by the names that are drawn there: the snip, the menu, the chips, and each channel's part is another one.
+    const pin = await page.evaluate(async () => {
+      const h = WaffleNavHost, p = h.project(), top = h.doc(), child = Waffle.sheet("schematic", "Amp"), def = p.library.find(d => d.prefix === "R"), part = {id:"amp-r", kind:"part", ref:"R9", def:def.id, value:"10k", x:50, y:50, angle:0};
+      const [x, y] = Waffle.pins(part, def, "schematic")[0].at;
+      child.items.push(part, {id:"amp-l", kind:"netlabel", text:"VSENSE", x, y, angle:0});
+      h.edit(() => { p.documents.push(child); top.items.push(WaffleSchObjects.make("sheetsymbol", [250, 150], {name:"Repeat(CH,1,2)", sheet:child.id, entries:[]})); });
+      await h.selectDocument(child.id);
+      return [x, y];
+    });
+    await page.locator("#channel-tab-bar [role=tab]", {hasText:"CH2"}).click();
+    await page.evaluate(() => WaffleAgentSnip.start(WaffleNavHost, {onCapture:snip => { globalThis.snipped = snip; }}));
+    assert.deepEqual(await snipAt(pin), {says:"Holds R9_CH2.", parts:["R9_CH2"], nets:["VSENSE_CH2"]});
+    const [overX, overY] = await page.evaluate(() => { const h = WaffleNavHost, canvas = h.canvas(), c = canvas.getBoundingClientRect(), i = h.doc().items.find(i => i.id === "amp-r");
+      const on = Array.from({length:81}, (_, n) => h.view().worldToScreen([i.x + n % 9 - 4, i.y + Math.floor(n / 9) / 2 - 2])).map(s => [c.left + s[0], c.top + s[1]]); return on.find(([x, y]) => h.hit(canvas, x, y)?.item?.id === "amp-r"); }); // beside its label
+    await page.mouse.move(overX + 60, overY + 60); await page.mouse.move(overX, overY);
+    await page.locator(".ui-tooltip.is-card", {hasText:"R9_CH2"}).waitFor();
+    const askAbout = id => page.evaluate(async id => { const h = WaffleNavHost, item = h.doc().items.find(i => i.id === id); await WaffleAskUI.open({item, documentId:h.doc().id}); }, id);
+    for (const [n, [id, name]] of [["amp-r", "R9_CH2"], ["amp-l", "VSENSE_CH2"]].entries()) {
+      await page.evaluate(id => { const h = WaffleNavHost; h.select([id], id); h.canvas().focus(); h.act("context-menu"); }, id);
+      await page.getByRole("menuitem", {name:"Ask agent about " + name}).click();
+      await chips.nth(n).waitFor();
+    }
+    await page.evaluate(() => WaffleNavHost.setHighlight("VSENSE"));
+    await view.getByText(/net VSENSE_CH2/).first().waitFor();
+    await page.evaluate(() => WaffleNavHost.setHighlight(""));
+    await page.locator("#channel-tab-bar [role=tab]", {hasText:"CH1"}).click();
+    // An answer that has these names leads to them, in the channel that each is of.
+    await page.evaluate(() => { WaffleAskUI.turns.push({prompt:"R9?", kind:"local", provider:"claude-code", providerLabel:"Claude Code", status:"answered", reads:[], artifacts:[], result:{status:"answered", text:"R9_CH2 sets VSENSE_CH2. On the sheet R9 sits on VSENSE.", citations:[]}}); return WaffleAskUI.refresh(); });
+    const named = view.locator(".ui-exchange").last().locator(".ui-mention"), channel = page.locator("#channel-tab-bar [aria-selected=true]");
+    assert.deepEqual(await named.allTextContents(), ["R9_CH2", "VSENSE_CH2", "R9", "VSENSE"]);
+    await page.evaluate(() => WaffleNavHost.select([]));
+    await named.first().click();
+    await page.waitForFunction(() => WaffleNavHost.selection()[0] === "amp-r");
+    assert.equal(await channel.textContent(), "CH2");
+    await page.locator("#channel-tab-bar [role=tab]", {hasText:"CH1"}).click();
+    await named.nth(1).click();
+    await page.waitForFunction(() => { const h = WaffleNavHost; return h.highlight() === "VSENSE_CH2" && h.highlightMembers(h.doc())?.ids.has("amp-l"); });
+    assert.equal(await channel.textContent(), "CH2");
+    await page.evaluate(() => { WaffleNavHost.setHighlight(""); WaffleNavHost.select([]); WaffleAskUI.turns.pop(); return WaffleAskUI.refresh(); });
+    await page.locator("#channel-tab-bar [role=tab]", {hasText:"CH1"}).click();
+    await askAbout("amp-r");
+    assert.deepEqual((await chips.allTextContents()).map(text => text.trim()), ["R9_CH2×", "VSENSE_CH2×", "R9_CH1×"]);
+    while (await chips.count()) await chips.last().getByRole("button").last().click();
+    await page.evaluate(id => { WaffleNavHost.act("undo"); return WaffleNavHost.selectDocument(id); }, wire.board);
 
     // Write mode asks first and then is on, and a thread with questions asks before it goes.
     const modal = name => page.getByRole("dialog", {name, exact:true}), trust = view.locator(".agent-trust");
@@ -826,6 +877,42 @@ async function agentWalk(browser, profile, shots) {
     assert.deepEqual(await newest(), ["stale", "Review"]);
     await back(home);
     assert.deepEqual(await newest(), ["pending", "Review"]);
+    // A question that was typed before a look at another project, and is sent now, does not come back as a draft at the next start.
+    const scope = await page.evaluate(() => WaffleAgentStore.scopeKey(WaffleNavHost)), stored = draft => waitUntil(page, async ([scope, draft]) => (await WaffleAgentStore.listThreads(scope))[0].draftText === draft, [scope, draft]);
+    await other();
+    const away = await page.evaluate(() => WaffleNavHost.activeProjectId());
+    await back(home);
+    await stored("");
+    await page.evaluate(id => { const field = document.querySelector(".intel-composer-input"); field.value = "Typed before."; field.dispatchEvent(new Event("input", {bubbles:true})); return WaffleNavHost.activateProject(id); }, away); // before the typing is stored by itself
+    await stored("Typed before.");
+    await back(home);
+    await waitUntil(page, () => document.querySelector(".intel-composer-input").value === "Typed before.");
+    await input.press("Enter");
+    await stored("");
+    // A draft that could not be stored is stored by the next save.
+    await page.waitForFunction(() => WaffleAskUI.turns.at(-1).status !== "working");
+    await page.waitForTimeout(300); // what the answer still has to store
+    await page.evaluate(() => { const {put} = IDBObjectStore.prototype; IDBObjectStore.prototype.put = function (row) { IDBObjectStore.prototype.put = put; globalThis.unstored = row.drafts.at(-1)?.text; const asked = put.call(this, row); this.transaction.abort(); return asked; }; });
+    await input.fill("A long question.");
+    await page.waitForFunction(() => globalThis.unstored === "A long question.");
+    await mode(/^Read/); await mode(/^Review/);
+    await stored("A long question.");
+    await input.fill("");
+    await stored("");
+    // Both copies are open on one stored thread, also in two windows: what each asks is kept, once, whoever saves last. So it is with what was stored before a question had an ID and each copy a text of its own.
+    assert.deepEqual(await page.evaluate(async () => {
+      const Store = WaffleAgentStore, thread = Store.createThreadRecord("two copies"), ask = (t, prompt) => t.turns.push({prompt, status:"answered"}), all = async () => (await Store.listThreads("two copies")).map(t => t.turns.map(x => x.prompt));
+      ask(thread, "First");
+      const old = structuredClone(await Store.saveThread(thread)); delete old.turns[0].id; delete old.drafts; old.draftText = "From before";
+      const db = await new Promise(done => { const r = indexedDB.open("waffle-agent-sessions-v1"); r.onsuccess = () => done(r.result); });
+      await new Promise(done => { const tx = db.transaction("threads", "readwrite"); tx.objectStore("threads").put(old); tx.oncomplete = done; }); db.close();
+      const [[one], [two]] = [await Store.listThreads("two copies"), await Store.listThreads("two copies")];
+      const texts = [one.draftText]; two.draftText = "Typed";
+      ask(one, "Second"); ask(two, "Third");
+      await Promise.all([Store.saveThread(one), Store.saveThread(two)]); await Store.saveThread(one);
+      texts.push((await Store.listThreads("two copies"))[0].draftText);
+      const kept = await all(); await Store.deleteThread(thread.id); return [kept, texts];
+    }), [[["First", "Second", "Third"]], ["From before", "Typed"]]);
 
     // Access says plainly which agents Waffle cannot confine.
     await page.evaluate(() => WaffleAskUI.setTab("access"));
@@ -1482,4 +1569,45 @@ async function folderWalk(browser) {
   } finally { fs.rmSync(dir, {recursive:true, force:true}); }
 }
 
-H.runWalk(async (...args) => { await walk(...args); await agentWalk(...args); await stepsWalk(...args); await folderWalk(args[0]); }, "SKIP Ask AI panel walk: Playwright Core unavailable.", "PASS Ask AI panel: off, no provider, approval, opt-out, access and keychain, working, stopped, answered with cross-probing citations, reviewed suggestion with one Undo, out of date, failed, activity and retention; a local agent's changes chosen in part and reviewed as chosen, a saved folder project, names that lead to their objects, a suggestion in steps with locks, a refusal and a large one, questions that wait, a stopped answer kept, the panel closed and open again, Write mode and a deleted thread, problems by sentence, a streamed answer, the record of the thread, an expired login, a question over the limit, pours by outline, focus after Apply and Undo, Stop at once, the cost of marking a net at rest and in a drag, and tags off the writing.");
+// One project in several windows. What is typed in one outlives a question that another sends, and a thread that has questions of another window asks before it goes.
+async function windowsWalk(browser, profile) {
+  const context = await browser.newContext({viewport:profile.viewport, hasTouch:profile.touch, reducedMotion:"reduce", deviceScaleFactor:1}), failed = [];
+  let project;
+  const open = async () => {
+    const {page, errors} = await H.openDemo(context, profile, []), view = page.locator('[data-tool-surface="agent"]');
+    failed.push(errors);
+    project = await page.evaluate(id => WaffleNavHost.project().id = id ?? WaffleNavHost.project().id, project); // each demo is a project of its own
+    await page.evaluate(agentHost, {});
+    await page.evaluate(async () => { await WaffleLazy.need("WaffleAskUI"); await WaffleAskUI.open(); await WaffleAskUI.refresh(); });
+    return {page, view, input:view.locator("textarea")};
+  };
+  try {
+    const a = await open(), stored = (page, want) => waitUntil(page, async want => { const {draftText, turns} = (await WaffleAgentStore.listThreads(WaffleAgentStore.scopeKey(WaffleNavHost)))[0] ?? {}; return JSON.stringify([draftText, turns?.map(t => t.prompt)]) === want; }, JSON.stringify(want));
+    await a.input.fill("x"); await stored(a.page, ["x", []]);
+    await a.input.fill(""); await stored(a.page, ["", []]);
+    const b = await open();
+    await a.input.fill("Unsent plan of A"); await stored(a.page, ["Unsent plan of A", []]);
+    await b.input.fill("Question of B"); await stored(b.page, ["Question of B", []]);
+    await a.input.evaluate(field => new Promise(done => { // A stores its text again
+      const {put} = IDBObjectStore.prototype;
+      IDBObjectStore.prototype.put = function (row) { IDBObjectStore.prototype.put = put; this.transaction.addEventListener("complete", () => done()); return put.call(this, row); };
+      field.dispatchEvent(new Event("input", {bubbles:true}));
+    }));
+    await b.input.press("Enter");
+    await stored(b.page, ["Unsent plan of A", ["Question of B"]]);
+    const c = await open();
+    assert.deepEqual([await c.input.inputValue(), await c.page.evaluate(() => WaffleAskUI.turns.map(t => t.prompt))], ["Unsent plan of A", ["Question of B"]]);
+    assert.equal(await a.page.evaluate(async id => { await WaffleAskUI.newThread(); await WaffleAskUI.selectThread(id); return WaffleAskUI.turns.length; }, await a.view.locator("[data-thread-id]").first().getAttribute("data-thread-id")), 0);
+    await a.view.getByRole("button", {name:"More", exact:true}).click();
+    await a.page.getByRole("menuitem", {name:"Delete thread…"}).click();
+    const asks = a.page.getByRole("dialog", {name:"Delete this thread?", exact:true});
+    await asks.getByText("removes its 1 saved turn from").waitFor();
+    await asks.getByRole("button", {name:"Cancel"}).click();
+    await stored(a.page, ["Unsent plan of A", ["Question of B"]]);
+    await a.input.press("Enter");
+    await stored(c.page, ["", ["Question of B", "Unsent plan of A"]]);
+    assert.deepEqual(failed.flat(), []);
+  } finally { await context.close(); }
+}
+
+H.runWalk(async (...args) => { await walk(...args); await agentWalk(...args); await stepsWalk(...args); await folderWalk(args[0]); await windowsWalk(...args); }, "SKIP Ask AI panel walk: Playwright Core unavailable.", "PASS Ask AI panel: off, no provider, approval, opt-out, access and keychain, working, stopped, answered with cross-probing citations, reviewed suggestion with one Undo, out of date, failed, activity and retention; a local agent's changes chosen in part and reviewed as chosen, a saved folder project, names that lead to their objects, a suggestion in steps with locks, a refusal and a large one, questions that wait, a stopped answer kept, the panel closed and open again, Write mode and a deleted thread, problems by sentence, a streamed answer, the record of the thread, an expired login, a question over the limit, pours by outline, focus after Apply and Undo, Stop at once, the cost of marking a net at rest and in a drag, and tags off the writing.");

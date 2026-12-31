@@ -254,7 +254,7 @@ globalThis.WaffleHierarchy = (() => {
       const r = root(key(inst, g.index)); let n = groups.get(r);
       if (!n) { n = {key: r, parts: [], pins: [], candidates: [], wires: 0, conflict: false, local: []}; groups.set(r, n); list.push(n); }
       n.local.push({inst, net: g}); n.wires += g.wires.length; if (g.names.length > 1) n.conflict = true; if (g.entries.length) n.hierarchical = true;
-      for (const c of g.pins) n.pins.push({doc: inst.doc, instance: inst.id, part: c.i, pin: c.pin, ref: inst.designator ? inst.designator(c.i) : c.i.ref + inst.suffix, order: [inst.order, c.order]});
+      for (const c of g.pins) n.pins.push({doc: inst.doc, instance: inst.id, part: c.i, pin: c.pin, ref: refIn(inst, c.i), order: [inst.order, c.order]});
       for (const s of g.sources) { const c = {name: s.name, rank: RANK[s.type], depth: inst.depth, order: [inst.order, s.order], inst, type: s.type, overruled: isOverruled(inst, key(inst, g.index), s.type)};
         if (s.type === "label" && s.item.kind === "netlabel" && s.item.autoName) { c.autoName = s.item.autoName;
           n.hasAutoName = true; } n.candidates.push(c); }
@@ -323,7 +323,9 @@ globalThis.WaffleHierarchy = (() => {
   }
   const docSuffixes = (ch, id) => [...new Set((ch.byDoc.get(id) || []).map(i => upper(i.suffix)).filter(Boolean))].sort((a, b) => b.length - a.length);
   const stripChannelSuffix = (ref, suffixes) => !ref ? "" : suffixes?.length ? ((hit => hit ? ref.slice(0, -hit.length) : ref)(suffixes.find(s => ref.length > s.length && ref.endsWith(s)))) : (/^(.*?)((?:_CH\d+)+)$/i.exec(ref)?.[1] || ref);
-  const instanceRef = (inst, part) => cleanRef(inst.designator ? inst.designator(part) : cleanRef(part.ref) + inst.suffix);
+  /** The designator of a part in one place of its sheet, as the tab of that channel and the board have it. */
+  const refIn = (inst, part) => inst.designator ? inst.designator(part) : part.ref + (inst.suffix || "");
+  const instanceRef = (inst, part) => cleanRef(refIn(inst, inst.designator ? part : {ref: cleanRef(part.ref)}));
   function channelRefsFor(channels, doc, part, prefId) {
     const insts = cleanRef(part?.ref) && channels.byDoc.get(doc.id); if (!insts?.length) return [];
     const ordered = prefId ? [...insts.filter(i => i.id === prefId), ...insts.filter(i => i.id !== prefId)] : insts, out = new Set();
@@ -351,5 +353,5 @@ globalThis.WaffleHierarchy = (() => {
     return out;
   };
   A.provideSheetInstances({peek, instances});
-  return {SCOPES, dsu, joinSegments, local, instances, instancesCached, cleanRef, projectChannels, docSuffixes, stripChannelSuffix, channelRefsFor, channelInstance, boardRefs, boardMatch, effectiveScope, foregroundSchematic, canRefreshAfterFrame, scopeRule, withScope, scopeSetting, sourceAutomatic, compile, compileCached, publish, peek, invalidatePublished, parentOf, subtree, sheetNets, tree, sourceType, projectWide};
+  return {SCOPES, dsu, joinSegments, local, instances, instancesCached, cleanRef, projectChannels, docSuffixes, stripChannelSuffix, channelRefsFor, channelInstance, refIn, boardRefs, boardMatch, effectiveScope, foregroundSchematic, canRefreshAfterFrame, scopeRule, withScope, scopeSetting, sourceAutomatic, compile, compileCached, publish, peek, invalidatePublished, parentOf, subtree, sheetNets, tree, sourceType, projectWide};
 })();

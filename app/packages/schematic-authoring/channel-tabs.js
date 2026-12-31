@@ -60,7 +60,7 @@ globalThis.WaffleChannelTabs = (() => {
     const inst = instancesForDoc(project, doc).find(i => i.id === instanceId);
     if (!inst) return null;
     const instMap = H().compileCached(project, {defs: defsOf(project, defs)}).byInstance?.get(inst.id) || null;
-    const refOf = part => inst.designator ? inst.designator(part) : (part.ref + (inst.suffix || ""));
+    const refOf = part => H().refIn(inst, part);
     const partViews = new WeakMap();
     return {
       instance: inst, instanceId: inst.id, rev, label: labelOf(inst, doc.name), refOf,
@@ -142,16 +142,19 @@ globalThis.WaffleChannelTabs = (() => {
     }).count;
   }
 
+  /** The compiledView of the channel whose tab is chosen on this sheet, or null. */
+  function shownView(host, doc) {
+    const project = host.project(), defs = host.defs?.(), instId = activeInstance(host, doc.id), rev = host.revision?.() ?? null;
+    if (!instId) return null;
+    const st = stateFor(host, project), vc = st.viewCache;
+    if (vc && rev != null && vc.rev === rev && vc.docId === doc.id && vc.instanceId === instId && vc.defs === defs) return vc.view;
+    const view = compiledView(project, doc, instId, defs, rev);
+    if (rev != null) st.viewCache = {rev, docId: doc.id, instanceId: instId, defs, view};
+    return view;
+  }
   function canvasOptions(host, doc) {
     if (!host || doc?.kind !== "schematic") return {};
-    const project = host.project(), defs = host.defs?.(), instId = activeInstance(host, doc.id), rev = host.revision?.() ?? null;
-    let view = null;
-    if (instId) {
-      const st = stateFor(host, project), vc = st.viewCache;
-      if (vc && rev != null && vc.rev === rev && vc.docId === doc.id && vc.instanceId === instId && vc.defs === defs) view = vc.view;
-      else { view = compiledView(project, doc, instId, defs, rev); if (rev != null) st.viewCache = {rev, docId: doc.id, instanceId: instId, defs, view}; }
-    }
-    const xrefs = liveCrossRefs(project, doc, instId, rev, host);
+    const view = shownView(host, doc), xrefs = liveCrossRefs(host.project(), doc, activeInstance(host, doc.id), host.revision?.() ?? null, host);
     return {...(view ? {compiledView: view} : {}), ...(xrefs ? {liveCrossRefs: xrefs} : {})};
   }
 
@@ -237,5 +240,5 @@ globalThis.WaffleChannelTabs = (() => {
     }
   }
 
-  return {crossRefsEnabled, crossRefsChanged, toggleCrossRefs, instancesForDoc, activeInstance, setActiveInstance, compiledView, liveCrossRefs, updateCrossReferences, clearCrossReferences, canvasOptions, sync, hide, act};
+  return {crossRefsEnabled, crossRefsChanged, toggleCrossRefs, instancesForDoc, activeInstance, setActiveInstance, compiledView, shownView, liveCrossRefs, updateCrossReferences, clearCrossReferences, canvasOptions, sync, hide, act};
 })();

@@ -162,6 +162,14 @@ globalThis.WaffleNavCommon = (() => {
     const occ = globalThis.WaffleConnectionPreview?.location()?.occurrence;
     return host?.instanceId?.() || (occ?.docId === docId ? occ?.instanceId : undefined);
   }
+  /** The nets of a sheet as it is shown: in the tab of a channel those of that channel. */
+  const netsShown = (host, doc) => globalThis.WaffleHierarchy.sheetNets(host.project(), doc, host.defs(), host, paletteInstance(host, doc.id));
+  /** An object of a document with the name it is shown by: in the tab of a channel J1 is J1_CH2, and a wire is on VIN_CH2. */
+  function asShown(host, doc, item) {
+    if (item.kind === "part") return globalThis.WaffleChannelTabs?.shownView(host, doc)?.displayPart(item) ?? item;
+    const net = globalThis.Waffle.itemNet(doc, item, () => netsShown(host, doc));
+    return net === (item.net || "") ? item : {...globalThis.WafflePackedBoard.plain(item), net};
+  }
   function syncPaletteScopes(d) {
     const scope = d.hasAttribute("data-palette-commands") ? "commands" : d.dataset.paletteScope || "";
     for (const tab of d.querySelectorAll(".nav-palette-scopes [data-palette-filter]")) {
@@ -508,7 +516,7 @@ globalThis.WaffleNavCommon = (() => {
       if (given && current()) await ui.open({...given, focusMoved});
     } catch (error) { host.info?.(error.message); }
   }
-  return {askAgent, inScope, documentName, documentIcon, crossSelectEnabled, onGrip, objectUnder, press, when, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, setPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, statusSnap, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
+  return {askAgent, inScope, documentName, documentIcon, crossSelectEnabled, onGrip, objectUnder, press, when, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, setPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, statusSnap, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, netsShown, asShown, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
     toast, floatNotice, rowHeight, ready, hostReady, showMenuRow, commandName, menuLabel, setMenuLabel, setChecked};
 })();
 globalThis.WaffleToast = {show:(t, o) => WaffleNavCommon.toast(t, o), notice: (node, gone) => WaffleNavCommon.floatNotice(node, gone)};

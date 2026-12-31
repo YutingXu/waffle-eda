@@ -58,7 +58,7 @@ globalThis.WaffleContextMenu = (() => {
   const PROBE = ["Cross probe", "cross-probe", {enabled:ctx => !!ctx.target, label:ctx => ctx.kind === "pcb" ? "Show in schematic" : "Show on board", run:ctx => XP()?.probe(ctx.target)}];
   const CROSS_SELECT = ["cross-select", {check:() => !!XP()?.crossSelect?.()}];
   const COMMENT = ["comment-add", {run:addComment}];
-  const ASK_AGENT = ["Ask agent…", "agent-toggle", {borrowed:true, when:ctx => !!(ctx.item || ctx.net), label:ctx => t("ctx.ask_agent", {target:ctx.item?.ref || ctx.net || "selection"}), run:askAgent}];
+  const ASK_AGENT = ["Ask agent…", "agent-toggle", {borrowed:true, when:ctx => !!(ctx.item || ctx.net), label:ctx => { const shown = ctx.item && NC().asShown(ctx.host, ctx.doc, ctx.item); return t("ctx.ask_agent", {target:shown?.ref || shown?.net || ctx.net || "selection"}); }, run:askAgent}];
   // Filter panel (query-view.js): the query that matches this object and objects like it.
   const FILTER = ["Filter by this", "query-panel", {borrowed:true, run:filterByThis, enabled:ctx => ctx.item !== null}];
   const meanderIdOf = ctx => ctx._meanderId !== undefined ? ctx._meanderId : (ctx._meanderId = ctx.doc && ctx.item ? globalThis.WaffleLength?.meanderOfItem?.(ctx.doc, ctx.item, ctx.point) || null : null);

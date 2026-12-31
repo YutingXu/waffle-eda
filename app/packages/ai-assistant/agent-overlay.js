@@ -424,7 +424,7 @@ globalThis.WaffleAgentOverlay = (() => {
 
   // ------------------------------------------------------------------ marks along copper
   const isRun = item => (item?.kind === "track" || item?.kind === "wire") && Array.isArray(item.points);
-  const isPour = item => item?.kind === "polygon" && !item.cutout && !item.shelved;
+  const {isPour} = G.WaffleCopper;
   const netOf = item => String(item.net || G.Waffle?.netTagName?.(item) || "").toLowerCase();
   /** What a mark follows, as one path for each width of its tracks or wires, one for its vias and pads and one for the
    *  outlines of its pours: `list` holds {item, before} (before: the same track with its old width) and {item, part} (a pad).
@@ -747,7 +747,8 @@ globalThis.WaffleAgentOverlay = (() => {
   function nameOf(mark) {
     if (mark.net) return mark.net;
     const doc = mark.itemIds.length === 1 && host?.project?.()?.documents.find(d => d.id === mark.docId);
-    return doc ? doc.items.find(i => i.id === mark.itemIds[0])?.ref || "" : "";
+    const item = doc && doc.items.find(i => i.id === mark.itemIds[0]);
+    return item && G.WaffleNavCommon.asShown(host, doc, item).ref || "";
   }
 
   // ------------------------------------------------------------------ the views go to it

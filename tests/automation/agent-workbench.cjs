@@ -23,9 +23,11 @@ require("../../app/packages/ai-assistant/cli-adapters.js");
 require("../../app/packages/ai-assistant/agent-mcp-bridge.js");
 require("../../app/kernel/geometry/copper.js");
 require("../../app/kernel/geometry/pcb-pours.js");
+require("../../app/kernel/geometry/board-shape-core.js");
 require("../../app/shell/navigation/split-follow.js");
 require("../../app/packages/pcb-editing/pcb-appearance.js");
 globalThis.WaffleNavHost = {units: () => "mm"};
+require("../../app/shell/workbench/nav-common.js");
 require("../../app/packages/ai-assistant/agent-overlay.js");
 require("../../app/packages/ai-assistant/agent-artifact.js");
 require("../../app/packages/ai-assistant/agent-store.js");
@@ -733,6 +735,61 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual([(await Store.listThreads(scopeA, "open"))[0], t1.turns[0].proposal, (await Store.listThreads(scopeA, "other"))[0].turns[0].proposal], [t1, "pending", "stale"]);
     owner = null;
     assert.equal((await Store.listThreads(scopeA, "open"))[0].turns[0].proposal, "stale");
+
+    // Two copies of the project are open on this thread. What each asks, changes and types is kept, once, whoever saves last.
+    const [[here], [there]] = [await Store.listThreads(scopeA), await Store.listThreads(scopeA)], ask = (thread, prompt) => thread.turns.push({prompt, status: "answered", result: {status: "answered", text: prompt}});
+    ask(here, "Asked here"); ask(there, "Asked there");
+    await Promise.all([Store.saveThread(here), Store.saveThread(there)]);
+    here.turns.at(-1).result.text = "Answered later"; here.draftText = "typed here";
+    await Store.saveThread(here); await Store.saveThread(there);
+    const [both] = await Store.listThreads(scopeA);
+    assert.deepEqual(both.turns.slice(2).map(t => [t.prompt, t.result.text]), [["Asked here", "Answered later"], ["Asked there", "Asked there"]]);
+    assert.deepEqual([both.turns.length, both.draftText], [4, "typed here"]);
+    // A question that is sent while its draft is still being stored, by the snapshot of then, leaves no draft.
+    here.draftText = ""; await Store.saveThread(here);
+    const [again] = await Store.listThreads(scopeA);
+    await Promise.all(["typed", ""].map(draftText => Store.saveThread({...again, draftText})));
+    assert.equal((await Store.listThreads(scopeA))[0].draftText, "");
+    // What one copy typed outlives what the other types over it and sends, whether or not the first one saves again. What was sent, by either, is no draft.
+    const type = (thread, draftText) => { thread.draftText = draftText; return Store.saveThread(thread); }, draft = async () => (await Store.listThreads(scopeA))[0].draftText, send = (thread, prompt) => { ask(thread, prompt); return type(thread, ""); };
+    for (const saves of [false, true]) {
+      const [[a], [b]] = [await Store.listThreads(scopeA), await Store.listThreads(scopeA)], plan = "Unsent plan " + saves;
+      await type(a, plan); await type(b, "Question"); await type(b, "Question of B");
+      if (saves) await Store.saveThread(a);
+      assert.equal(await draft(), "Question of B");
+      await send(b, "Question of B");
+      assert.equal(await draft(), plan);
+      if (saves) await Store.saveThread(a);
+      await Store.saveThread(b);
+      assert.equal(await draft(), plan);
+      const [c] = await Store.listThreads(scopeA); // a third copy starts with that text
+      await type(b, "Next of B"); await send(a, plan);
+      assert.equal(await draft(), "Next of B");
+      await type(b, ""); await Store.saveThread(c);
+      assert.equal(await draft(), "", "asked, so no draft of any copy");
+    }
+    // Each copy takes back only its own text, however often the others saved and whatever was asked before.
+    const copies = async (n = 3) => { const all = []; while (n--) all.push((await Store.listThreads(scopeA))[0]); return all; };
+    for (const [why, left, walk] of [
+      ["a question that the other copy stored over", "", async (a, b) => { await type(a, "Of A"); await type(b, "Of B"); await Store.saveThread(a); await send(b, "Of B"); await send(a, "Of A"); }],
+      ["two that waited", "", async (a, b) => { await type(a, "One\nTwo"); await type(b, "Of B"); ask(a, "One"); await type(a, "Two"); await send(a, "Two"); await send(b, "Of B"); }],
+      ["an earlier wording", "", async (a, b) => { await type(a, "Chek U3"); await type(b, "Of B"); await type(a, "Check U3"); await send(a, "Check U3"); await send(b, "Of B"); }],
+      ["an older question begins with it", "Why", async (a, b) => { await send(a, "Why is U3 hot?"); await type(a, "Why"); await type(b, "Of B"); await send(b, "Of B"); }],
+      ["each of three, two of them closed", "Of A", async (a, b, c) => { await type(a, "Of A"); await type(b, "Of B"); await type(c, "Of C"); await send(c, "Of C"); const [d] = await copies(1); await send(d, "Of B"); }],
+      // A copy that starts with a text takes it over with its first change, and not what was typed since.
+      ["typed back", "Of A", async a => { await type(a, "Of A"); const [d] = await copies(1); await type(d, "Of A, and more"); await type(d, "Of A"); }],
+      ["typed since", "Next of A", async a => { await type(a, "Of A"); const [d] = await copies(1); await new Promise(done => setTimeout(done, 2)); await type(a, "Next of A"); await type(d, ""); }]
+    ]) {
+      await walk(...await copies());
+      const [last] = await copies(1);
+      assert.equal(last.draftText, left, why);
+      await type(last, "");
+      assert.equal(await draft(), "", why);
+    }
+    // A full thread lets its oldest go, and a copy that still has them does not bring them back.
+    for (let i = 0; i < 60; i++) ask(here, "More " + i);
+    await Store.saveThread(here); ask(there, "The last"); await Store.saveThread(there);
+    assert.deepEqual((await Store.listThreads(scopeA))[0].turns.map(t => t.prompt).filter((_, i, all) => !i || i === all.length - 1).concat((await Store.listThreads(scopeA))[0].turns.length), ["More 1", "The last", 60]);
     await Store.deleteThread(t1.id);
     assert.equal((await Store.listThreads(scopeA)).length, 0);
   }
@@ -750,18 +807,22 @@ require("../support/async-suite.cjs")(async () => {
     const pads = Array.from({length: 40}, (_, i) => ({number: String(i + 1), x: i % 2 ? -8 : 8, y: i / 2 - 10, w: 1, h: .3}));
     const defs = new Map([["big", {id: "big", footprint: {name: "QFP", shapes: [{kind: "rect", points: [[-9, -11], [9, -11], [9, 11], [-9, 11]]}], pads}}]]);
     const part = {id: "u9", kind: "part", ref: "U9", def: "big", x: 0, y: 0, angle: 90, pinNets: Object.fromEntries(pads.map(p => [p.number, "N" + p.number]))};
-    const line = (id, net, points, width = .2) => ({id, kind: "track", net, layer: "Top", width, points}), corners = [[-50, -50], [50, -50], [50, 50], [-50, 50]];
+    const line = (id, net, points, width = .2) => ({id, kind: "track", net, layer: "Top", width, points}), corners = [[-50, -50], [50, -50], [50, 50], [-50, 50]], edges = ring => ring.map((a, i) => ({kind: "line", a, b: ring[(i + 1) % ring.length]}));
     const board = {id: "b", kind: "pcb", items: [part, line("t1", "IN", [[0, -5], [0, 5]]), line("t2", "PAST", [[-12, 0], [0, -12]]), line("t3", "WIDE", [[3, -9], [3, 9]], 2.2),
       {id: "p1", kind: "polygon", net: "GND", layer: "Top", points: corners}, {id: "p2", kind: "polygon", net: "BESIDE", layer: "Top", points: [[-20, -20], [20, -20], [-20, 20]].map(([x, y]) => [x - 12, y - 12])},
-      {id: "p3", kind: "polygon", net: "POURED", layer: "Bottom", points: corners}]};
+      {id: "p3", kind: "polygon", net: "POURED", layer: "Bottom", points: corners},
+      // No copper: a pour that is shelved and the cutout of one. A drawn region has none in its own cutout, and a line only on its course.
+      {id: "p4", kind: "polygon", net: "SHELVED", layer: "Top", shelved: true, points: corners}, {id: "p5", kind: "polygon", net: "CUTOUT", layer: "Top", cutout: true, points: corners},
+      {id: "g1", kind: "graphic", net: "REGION", layer: "Top", fill: true, closed: true, points: corners, regionShape: {version: 1, contour: edges(corners), cutouts: [edges([[-5, -5], [-5, 5], [5, 5], [5, -5]])], sig: WaffleBoardShape.signature(corners)}}, {id: "g2", kind: "graphic", net: "LINE", layer: "Top", width: .2, points: [[-30, 0], [0, 30], [30, 0]]}]};
     board.pcbDrawing = {pours: [globalThis.WafflePCBPours.region([corners, [[-5, -5], [-5, 5], [5, 5], [5, -5]]], "Bottom", "POURED", {polygon: "p3"})]}; // a pour is where its copper is
     assert.deepEqual(Snip.intersectRegion(board, defs, [-2, -2, 2, 2]), {parts: ["U9"], nets: ["IN", "WIDE", "GND"]});
-    assert.deepEqual(Snip.intersectRegion(board, defs, [4.5, 1, 5.5, 2]).nets, ["GND", "POURED"]);
-    assert.deepEqual(Snip.intersectRegion(board, defs, [9.8, 7.4, 10.2, 7.6]).nets, ["N1", "GND", "POURED"], "the edge of a pad is enough, on the part as it is turned");
+    assert.deepEqual(Snip.intersectRegion(board, defs, [4.5, 1, 5.5, 2]).nets, ["GND", "REGION", "POURED"]);
+    assert.deepEqual(Snip.intersectRegion(board, defs, [-16, 14, -14, 16]).nets, ["GND", "REGION", "LINE", "POURED"]);
+    assert.deepEqual(Snip.intersectRegion(board, defs, [9.8, 7.4, 10.2, 7.6]).nets, ["N1", "GND", "REGION", "POURED"], "the edge of a pad is enough, on the part as it is turned");
     assert.deepEqual(Snip.intersectRegion({...board, items: [{...part, angle: 45}]}, defs, [10, 10, 12, 12]), {parts: [], nets: []}, "beside a turned part, in its box");
     const all = Snip.intersectRegion(board, defs, [-12, -12, 12, 12]), told = Brief.context({project, attachments: [{kind: "snip", token: "@region", ...all}]});
-    assert.equal(all.nets.length, 46);
-    assert.match(told, /"N24","22 more, not listed"\]/);
+    assert.equal(all.nets.length, 47);
+    assert.match(told, /"N24","23 more, not listed"\]/);
     assert.equal(Snip.formatBoundsLabel([0, 0, 10, 5], "mm"), "Snip 10×5 mm");
     assert.ok(Snip.formatBoundsLabel([0, 0, 2.54, 2.54], "mil").includes("100×100 mil"));
   }

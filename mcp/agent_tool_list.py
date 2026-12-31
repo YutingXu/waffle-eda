@@ -264,7 +264,8 @@ APP_ONLY = [
          "severity": {"enum": ["fatal", "error", "warning", "hint"], "description": "Only this severity."},
          "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Default 20."}, "offset": {"type": "integer", "minimum": 0, "maximum": 1000000}}, []),
     ("inspect_net", "read", "Read one net by name, on every sheet and board that has it: its pins with the value of their part and the net at its other end, the length, width and layers of its tracks, its vias and pours, "
-        "and what is not connected yet. Of a large net the largest parts come first. named_elsewhere is what the same connection is called on the board or a sheet.",
+        "and what is not connected yet. Of a large net the largest parts come first. named_elsewhere is what the same connection is called on the board or a sheet, "
+        "and name_on_sheet of a place what that sheet itself calls the net: connect_pins there takes this name.",
         {"net": S(256, "Net name, as in the design.", minLength=1), "document_id": S(256, DOCUMENT + " Default: every one that has the net.")}, ["net"]),
     ("decoupling", "read", "Read how far the decoupling of a board is from the ICs, in mm between the centres of the pads, the farthest first: each capacitor from a supply net to ground with the nearest supply pin of an IC, "
         "and each supply pin with the nearest such capacitor. too_far counts what is farther than advised_mm, or has none at all.",
