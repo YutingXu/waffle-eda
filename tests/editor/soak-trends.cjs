@@ -25,6 +25,16 @@ assert.ok(failures(rows.map(s => ({...s, undoBytes: s.undoBudget + 1}))).some(me
 // Rounds of a slow machine: two of the 24 frames, or one, took a second refresh, at the same work.
 const refreshes = [33.3, 16.7, 50, 16.7, 16.7, 33.3, 33.3, 33.3, 33.3, 33.3, 16.7, 16.7, 33.3];
 assert.deepEqual(failures(rows.map((s, i) => ({...s, frameP95: refreshes[i % 13], frameMean: refreshes[i % 13] > 17 ? 18.1 : 17.4}))), [], "frames at the edge of a refresh");
+// Rounds that take turns: 14 of them hold the slower ones three times in the first half and four times in the second.
+const work = values => [...rows.slice(0, 12), ...values.map((v, i) => ({...rows[12], t: 150 + i * 12, workP95: v}))];
+assert.deepEqual(failures(work(Array.from({length: 14}, (_, i) => [10, 20, 12, 19, 11, 20][i % 6]))), [], "slower rounds that come in turn");
+// Another program slowed six rounds; then the machine was quiet again. That asks for one more cycle, and passes with it.
+const quiet = [13, 27, 12, 15, 12, 14], busy = quiet.map(v => v + 7);
+const verdict = values => { const {failures: list, again} = assess(work(values), 300, "schematic", 500); return {again, failed: list.length > 0}; };
+assert.deepEqual(verdict([...quiet, ...busy]), {again: true, failed: true}, "slower rounds at the end");
+assert.deepEqual(verdict([...quiet, ...busy, ...quiet]), {again: false, failed: false}, "slower rounds that pass");
+assert.deepEqual(verdict([...quiet, ...busy, ...busy]), {again: true, failed: true}, "slower rounds that stay");
+assert.equal(assess(work([...quiet, ...busy]).map((s, i) => ({...s, heapMiB: 100 + i})), 300, "schematic", 500).again, false, "a growing heap is not asked about again");
 const slow = rows.map(s => ({...s, frames: Array(24).fill(40), frameP95: 40}));
 assert.ok(failures(slow).some(message => message.includes("pan p95")), "consistently slow frames");
 assert.ok(failures(rows.slice(0, 13)).length, "missing tail");

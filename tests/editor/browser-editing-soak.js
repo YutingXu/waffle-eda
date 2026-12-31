@@ -12,7 +12,7 @@ const {once} = require("node:events");
 const {parseArgs} = require("node:util");
 const {chromium} = require("../support/playwright.cjs");
 const {openSoakPage, collectHeap} = require("./browser-soak.js");
-const {assess, percentile} = require("./soak-trends.js");
+const {assess, percentile, CYCLE} = require("./soak-trends.js");
 const {projectZIP, readProjectZIP} = require("../support/browser-native-project.cjs");
 const {projectFromRecords} = require("../support/native-cad.cjs");
 
@@ -310,7 +310,7 @@ async function sample(s, start) {
 
 async function exercise(s, round, start, ci) {
   const change = await edit(s, round, ci);
-  const phase = round % 6;
+  const phase = round % CYCLE;
   if (s.model === "board" && phase === 0) await repour(s);
   if (s.model === "board" && phase === 1) await drc(s);
   await autosave(s, change, phase === 2);
@@ -344,18 +344,28 @@ async function main() {
     report.started = new Date().toISOString();
     console.log("START", report.started, JSON.stringify(report.fixtures), "Chrome", report.chrome, "duration", seconds);
     let round = 0;
+    const exerciseAll = async () => { for (const s of sessions) await exercise(s, round, start, ci); round++; };
+    const pause = async until => { await sleep(Math.max(0, Math.min(Math.max(start + round * cadence, performance.now() + 1000), until) - performance.now())); };
     while (true) {
-      for (const s of sessions) await exercise(s, round, start, ci);
-      round++;
+      await exerciseAll();
       if (sessions.every(s => s.samples.at(-1).t >= seconds)) break;
-      const next = Math.max(start + round * cadence, performance.now() + 1000);
-      await sleep(Math.max(0, Math.min(next, end) - performance.now()));
+      await pause(end);
+    }
+    const judge = async s => {
+      s.summary = assess(s.samples, seconds, s.model, await s.page.evaluate(() => WaffleUndoStore.limits.MAX_STEPS));
+      return s.summary;
+    };
+    for (const s of sessions) await judge(s);
+    const unsure = sessions.filter(s => s.summary.again);
+    if (unsure.length) {
+      for (const s of unsure) console.log("AGAIN after one more cycle:", s.model, s.summary.failures.join("; "), JSON.stringify(s.summary.trends));
+      for (let i = 0; i < CYCLE; i++) { await pause(Infinity); await exerciseAll(); }
+      for (const s of unsure) await judge(s);
     }
     report.elapsedSeconds = (performance.now() - start) / 1000;
     report.ended = new Date().toISOString();
     for (const s of sessions) {
-      const stepLimit = await s.page.evaluate(() => WaffleUndoStore.limits.MAX_STEPS);
-      const summary = assess(s.samples, seconds, s.model, stepLimit);
+      const {summary} = s;
       report.results[s.model] = {...summary, counts: s.counts, visitedDocuments: s.visited.size, maxUndoChain: s.maxUndoChain, workerLifecycle: s.workers};
       const {failures} = summary;
       for (const key of ["edits", "undos", "redos", "comparisons", "saves", "autosaves", "frames",
