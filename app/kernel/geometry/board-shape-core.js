@@ -49,6 +49,7 @@ globalThis.WaffleBoardShape = (() => {
   };
   function* profileCutouts(s) { for (const [i, contour] of (s.cutouts || []).entries()) { const r = cutoutRegion(s, i); yield r?.cutouts ? r : {contour: r?.contour || contour, cutouts: []}; } }
   const profileContours = s => s.cutoutRegions ? [s.contour, ...[...profileCutouts(s)].flatMap(r => [r.contour, ...r.cutouts])] : [s.contour, ...(s.cutouts || [])];
+  const hasIslands = s => [...profileCutouts(s)].some(r => r.cutouts.length);
   function splitArc(s, angles) {
     const w = sweep(s), sign = Math.sign(w), aw = Math.abs(w), cuts = [];
     for (const a of angles) { const t = s.ccw ? n360(a - s.start) : n360(s.start - a); if (t > 1e-9 && t < aw - 1e-9) cuts.push(t); }
@@ -445,7 +446,7 @@ globalThis.WaffleBoardShape = (() => {
   return {TOL, CHAIN_TOL, roundPoint: P, roundScalar: r6, validSegment: validSeg, validPoint: pt, boundsOf, mapCutoutRegions,
     line, arc, ends, head, tail, reverse, sweep, segLength, arcPoints, splitArc, within, angleOf, pointAt: at, cornerCut,
     flatten, flattenContour, signedArea, polyArea, contourLength, crossingProblem, misplacedCutouts, outlineProblem, contourBounds, area, perimeter, bounds, contains, crossings, polyContains,
-    orient, translate, validate, signature, fresh, setOutline, placeContour, regionOf, cutoutRegion, profileCutouts, profileContours, screenProfile, holes, inCutout, clipOutsideCutouts, clipPolyline,
+    orient, translate, validate, signature, fresh, setOutline, placeContour, regionOf, cutoutRegion, profileCutouts, profileContours, hasIslands, screenProfile, holes, inCutout, clipOutsideCutouts, clipPolyline,
     toUser, fromUser, traceContour};
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleBoardShape;

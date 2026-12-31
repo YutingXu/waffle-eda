@@ -384,7 +384,8 @@ globalThis.WaffleTranslatorManufacturing = (() => {
     } else for (const p of MC.peek(doc)?.inbox || []) if (p.batch === result.stats.batch && p.ident?.number && ["accepted","rejected"].includes(p.status))
       sink.add("Proposal response", "kept", ref(doc.name, p.id));
     if (snap) {
-      notes(sink, [snap.frame]);
+      const shape = G.WaffleBoardShape.fresh(doc);
+      notes(sink, [snap.frame, ...(shape && G.WaffleBoardShape.hasIslands(shape) ? ["A cutout with an island is written as one outline, with a line of no width joining the two."] : [])]);
       for (const part of snap.omitted) sink.add("Component placement", "dropped", ref(doc.name, part.key), part.reason);
     }
     notes(sink, id === "idf" && snap.unreadable ? [snap.unreadable + " The file uses a stack derived from the board."] : (result.problems || []).map(p => p.message));

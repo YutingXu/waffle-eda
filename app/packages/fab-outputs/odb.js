@@ -516,7 +516,7 @@ globalThis.WaffleODB = (() => {
     const profile=model.boardShape ? S.profileContours(model.boardShape) : [linear(model.outline)];
     if (!profile[0].length) throw Error("Define a closed board shape before exporting ODB++.");
     const islandError="The board shape contains a material island inside a cutout. Export Gerber for this shape, or revise the board to have one connected outline for ODB++.";
-    if (model.boardShape?.cutouts?.some((_,i)=>S.cutoutRegion(model.boardShape,i)?.cutouts.length)) throw Error(islandError);
+    if (model.boardShape && S.hasIslands(model.boardShape)) throw Error(islandError);
     const info=inspectProfileRings(profile,xy), encloses=profileEncloses(profile);
     const needsNormalization=info.outlineSelfCross || info.outlineCutouts.size>0 || profile.some((_,i)=>i>0 && !encloses(0,i));
     if (!needsNormalization) {

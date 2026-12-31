@@ -455,9 +455,9 @@ globalThis.WaffleEagleExport = (() => {
   function outline(doc,sink) {
     const S = globalThis.WaffleBoardShape, shape = S.current(doc), result = [];
     if (!shape) return result;
-    const cutoutOrder = (shape.cutouts || []).map(ring => ({ring, area: Math.abs(S.signedArea(ring)), box: S.contourBounds(ring)}))
+    const [contour, ...inner] = S.profileContours(shape), cutoutOrder = inner.map(ring => ({ring, area: Math.abs(S.signedArea(ring)), box: S.contourBounds(ring)}))
       .sort((a,b) => Math.abs(b.area - a.area) > 1e-6 ? b.area - a.area : a.box[0] - b.box[0] || a.box[1] - b.box[1]).map(x => x.ring);
-    for (const [ringIndex,ring] of [shape.contour,...cutoutOrder].entries()) {
+    for (const [ringIndex,ring] of [contour,...cutoutOrder].entries()) {
       const before = result.length, L = ring.length;
       // Weld adjacent contour vertices to adjoining line endpoints so quantized arc centers do not drift across round-trips.
       const verts = L > 1 ? ring.map((seg,i) => {
