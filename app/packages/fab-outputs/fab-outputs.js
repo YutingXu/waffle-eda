@@ -588,7 +588,7 @@ globalThis.WaffleFabOutputs = (() => {
         for (const stroke of outlineStrokes(ink)) yield {...stroke, polarity};
       } else yield {...trackPlot(feature, item), polarity};
     } else if (ink.kind === "region") {
-      for (const island of ink.islands) for (const area of inkAreas(island)) yield {...regionPlot(area, null, true), polarity};
+      for (const island of ink.islands) yield {...regionPlot(island, null, true), polarity};
     }
   }
   const outputCopper = (project, doc, defs, options) =>
@@ -762,7 +762,7 @@ globalThis.WaffleFabOutputs = (() => {
           const arc = plotArc(placed, C.arcEndAngle(placed));
           add(layer, {t:"stroke", points:s.points.map(place), arc, width:ink.width, ...attributes});
         } else if (kind === "region") {
-          for (const area of inkAreas(ink.islands[0]))
+          for (const area of ink.islands)
             add(layer, {...(analytic ? regionPlot(area, placement, !!clear) : {t:"region", points:area.outer.map(edge => edge.a)}), ...attributes});
         } else if (kind === "outline" && analytic) {
           for (const stroke of outlineStrokes(ink, placement, true)) add(layer, {...stroke, ...attributes});

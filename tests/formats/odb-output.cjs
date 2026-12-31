@@ -376,7 +376,40 @@ function clearAndSplitCutouts() {
   addPos("curved-edge", 72, 32, m => lines(rect(0, 0, 12, 10).map(m)),
     m => [disk(...m([11, 5]), 2.5)],
     [[10, 5], [12.5, 5]], [[2, 2], [2, 8], [8, 1]]);
+  // Stroked split and fully-erased regions (with maskExpansion): strokeOutline must follow carved islands, never bridge
+  // across a splitting cutout or emit strokes around an erased region, and resolved-geometry must assign distinct keys.
+  {
+    const mv = (x, y) => ([px, py]) => [px + x, py + y];
+    const mSplit = mv(92, 32), mErase = mv(108, 32);
+    board.items.push(
+      {id:"stroked-split", kind:"graphic", layer:"Top", fill:true, closed:true, strokeOutline:true, width:.2, maskExpansion:.1,
+        ...makeShape(lines(rect(0, 0, 10, 8).map(mSplit)), [lines(rect(4, -1, 6, 9).map(mSplit))])},
+      {id:"erased-stroked", kind:"graphic", layer:"Top", fill:true, closed:true, strokeOutline:true, width:.2, maskExpansion:.1,
+        ...makeShape(lines(rect(0, 0, 8, 8).map(mErase)), [lines(rect(-1, -1, 9, 9).map(mErase))])}
+    );
+    samples.push(
+      {id:"stroked-split", layer:"Top", open:[[5, 0], [5, 4], [5, 8]].map(mSplit), ink:[[2, 4], [8, 4]].map(mSplit)},
+      {id:"erased-stroked", layer:"Top", open:[[0, 0], [4, 0], [4, 4], [8, 8]].map(mErase), ink:[]}
+    );
+  }
   const {result, model} = verify(project, board), step = result.steps.get("pcb");
+  const maskFilm = F.gerberLayers(model).find(row => row.key === "Top mask");
+  const maskGerber = parseGerber(F.gerber(model, maskFilm, F.settle({date, origin:"absolute"})).content);
+  for (const [format, {shapes}] of [["Gerber mask", maskGerber], ["ODB++ mask", step.layers.get("solder_mask_top")]]) {
+    const lit = ([x, y]) => rasterize(shapes, {x0:x-.005, y0:-y-.005, w:1, h:1, s:.01})[0];
+    assert.deepEqual([[97, 32], [97, 36], [97, 40], [108, 32], [112, 32], [112, 36]].map(lit), [0, 0, 0, 0, 0, 0],
+      format + ": split/erased mask strokes stay open");
+    assert.deepEqual([[94, 36], [100, 36]].map(lit), [1, 1], format + ": split islands open solder mask");
+  }
+  const view = G.WaffleResolvedGeometry.read({kind:"snapshot", project, root:board,
+    revision:{kind:"snapshot", projectId:project.id, rootId:board.id, generation:"split-cutouts"}});
+  const splitFeatures = view.owner({kind:"item", id:"stroked-split", documentId:board.id, instancePath:[]}).features;
+  assert.equal(splitFeatures.filter(f => f.key.role === "drawing" && f.ink.kind === "stroke").length, 2,
+    "resolved geometry emits one distinct outline stroke per carved island");
+  assert.equal(splitFeatures.filter(f => f.key.role === "mask" && f.ink.kind === "stroke").length, 2,
+    "resolved geometry emits one distinct mask stroke per carved island");
+  assert.equal(view.owner({kind:"item", id:"erased-stroked", documentId:board.id, instancePath:[]}).features.length, 0,
+    "resolved geometry emits nothing for a region erased by a cutout");
   const film = F.gerberLayers(model).find(row => row.key === "Top");
   const gerber = parseGerber(F.gerber(model, film, F.settle({date, origin:"absolute"})).content);
   for (const [format, {shapes}] of [["Gerber", gerber], ["ODB++", step.layers.get("top")]]) {

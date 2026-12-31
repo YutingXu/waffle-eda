@@ -1,6 +1,6 @@
 "use strict";
 // Oracle-parity and batch-scaling regression tests for the shell algorithmic upgrades:
-//   1. canvas-gpu.js fillRing / bridgeHoles: O((V + H) log^2(V + H)) cutout bridging vs naive O(H * V) oracle
+//   1. canvas-gpu.js regionLoops / areaRing / bridgeHoles: O((V + H) log^2(V + H)) cutout bridging vs naive O(H * V) oracle
 //   2. save-cache.js patched(): O(R + K + P) doubly-linked region patching vs full canonical draft
 //   3. canvas.js apply(): O(N + P log P) in-place rank merge and batch tail removal vs fresh view
 //   4. commands-headless.js targets / add_items / set_values: O(N + C + L) indexed batch edits
@@ -20,19 +20,19 @@ for (const name of [
   "query-fields", "query", "sch-author", "sch-appearance", "erc", "panel", "drawing"
 ]) require(appFile(name + ".js"));
 
-// ---- 1. canvas-gpu.js fillRing() oracle parity -------------------------------------------------
+// ---- 1. canvas-gpu.js regionLoops / areaRing / bridgeHoles oracle parity -----------------------
 {
   const gpuSrc = fs.readFileSync(appFile("canvas-gpu.js"), "utf8");
-  const match = gpuSrc.match(/function makeRingOrder\(n\) \{[\s\S]*?function fillRing\(s\) \{[\s\S]*?\n  \}/);
-  assert.ok(match, "canvas-gpu.js must define makeRingOrder, makeEdgeTree, bridgeHoles, and fillRing");
-  const fastFillRing = new Function("PCB", "G", match[0] + "; return fillRing;")(
-    {curvedRegion: s => s.region},
+  const match = gpuSrc.match(/function makeRingOrder\(n\) \{[\s\S]*?function areaRing\(\{outer, holes\}\) \{[\s\S]*?\n  \}/);
+  assert.ok(match, "canvas-gpu.js must define makeRingOrder, makeEdgeTree, bridgeHoles, regionLoops, and areaRing");
+  const fastFillRing = new Function("PCB", "G", match[0] + "; return s => { const loops = regionLoops(s); return loops ? areaRing(loops[0]) : s.points; };")(
+    {regionAreas: s => [{outer: s.region.contour, holes: s.region.cutouts}]},
     {WaffleBoardShape: {flattenContour: c => c}}
   );
   const countFillRing = new Function("PCB", "G",
     "let __visits = 0; " + match[0].replace("const visit = t => {", "const visit = t => { __visits++;") +
-    "; return s => { __visits = 0; const ring = fillRing(s); return {ring, visits: __visits}; };"
-  )({curvedRegion: s => s.region}, {WaffleBoardShape: {flattenContour: c => c}});
+    "; return s => { __visits = 0; const loops = regionLoops(s); const ring = loops ? areaRing(loops[0]) : s.points; return {ring, visits: __visits}; };"
+  )({regionAreas: s => [{outer: s.region.contour, holes: s.region.cutouts}]}, {WaffleBoardShape: {flattenContour: c => c}});
   // Naive O(H * V) reference oracle matching the original specification.
   function naiveFillRing(s) {
     const region = s.region;
@@ -61,7 +61,7 @@ for (const name of [
     return ring;
   }
   const verify = (label, outer, cutouts) => {
-    const s = {points: outer, region: {contour: outer, cutouts}};
+    const s = {points: outer, regionShape: {cutouts}, region: {contour: outer, cutouts}};
     assert.deepEqual(fastFillRing(s), naiveFillRing(s), "fillRing parity: " + label);
   };
   verify("empty cutouts", [[0, 0], [10, 0], [10, 10], [0, 10]], []);
@@ -130,7 +130,7 @@ for (const name of [
       [50 + k * 8, 60 + (k % 3) * 15], [54 + k * 8, 60 + (k % 3) * 15],
       [54 + k * 8, 65 + (k % 3) * 15], [50 + k * 8, 65 + (k % 3) * 15]
     ]);
-    const res = countFillRing({points: outer, region: {contour: outer, cutouts}});
+    const res = countFillRing({points: outer, regionShape: {cutouts}, region: {contour: outer, cutouts}});
     assert.deepEqual(res.ring, naiveFillRing({points: outer, region: {contour: outer, cutouts}}), "small/boundary H=" + H + " parity");
     if (H <= 8) assert.equal(res.visits, 0, "H=" + H + " uses direct linked-list fast path without edge tree");
     else assert.ok(res.visits > 0, "H=" + H + " uses O((V+H) log^2(V+H)) edge tree");
@@ -173,7 +173,7 @@ for (const name of [
     const [oSmall, cSmall] = gen(80);
     verify(label + " (H=80)", oSmall, cSmall);
     const [oLarge, cLarge] = gen(400);
-    const {ring, visits} = countFillRing({points: oLarge, region: {contour: oLarge, cutouts: cLarge}});
+    const {ring, visits} = countFillRing({points: oLarge, regionShape: {cutouts: cLarge}, region: {contour: oLarge, cutouts: cLarge}});
     assert.deepEqual(ring, naiveFillRing({points: oLarge, region: {contour: oLarge, cutouts: cLarge}}), label + " (H=400) parity");
     assert.ok(visits / cLarge.length < 40, label + ": expected O(log^2 H) visits/hole, got " + (visits / cLarge.length).toFixed(1));
   }

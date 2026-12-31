@@ -294,10 +294,10 @@ globalThis.WaffleCanvas = (() => {
     if(text && size>=5)textAt(ctx,text,0,size*c/2,size,ink,"center",600,true);
   }
   function drawRegionPath(ctx,item) {
-    const region=PCB.curvedRegion(item);
-    if(!region)return false;
+    const areas=PCB.regionAreas(item,!!(item.fill||item.cutout));
+    if(!areas)return false;
     ctx.beginPath();
-    for(const contour of [region.contour,...region.cutouts])WaffleBoardShape.traceContour(ctx,contour,true);
+    for(const {outer,holes} of areas)for(const contour of [outer,...holes])WaffleBoardShape.traceContour(ctx,contour,true);
     return true;
   }
   function drawShape(ctx, s, kind, scale, selected, substrate, boardInk, layer) {
@@ -328,7 +328,7 @@ globalThis.WaffleCanvas = (() => {
       ctx.fillStyle = pcb ? (packageBody ? (boardInk ? PCB.system.board : color.package) : ink) : (selected ? "#e0f4ee" : "#fafbf8");
       if(exact)ctx.fill("evenodd");else ctx.fill();
     }
-    const stroke=pcb?PCB.shapeStrokeWidth(s,!!exact):s.width||.24;
+    const stroke=pcb?PCB.shapeStrokeWidth(s):s.width||.24;
     if(stroke!==null){ctx.lineWidth=Math.max(.9/scale,stroke);ctx.stroke();}
   }
   function referencePositions(item, def, kind, scale) {
@@ -1092,6 +1092,8 @@ globalThis.WaffleCanvas = (() => {
     }
     const ps=s.points;
     if(!ps?.length)return Infinity;
+    const areas=PCB.regionAreas(s,!!(s.fill||s.cutout));
+    if(areas){const {filled,distance}=distanceToAreas(p,areas,s.fill);return filled?0:Math.max(0,distance-(s.width||0)/2);}
     if(s.fill && WaffleBoardShape.polyContains(ps,p))return 0;
     let d=s.closed?A.nearSegment(p,ps[ps.length-1],ps[0]):Infinity;
     for(let n=1;n<ps.length;n++)d=Math.min(d,A.nearSegment(p,ps[n-1],ps[n]));
@@ -1102,6 +1104,16 @@ globalThis.WaffleCanvas = (() => {
     if(S.within(arc,S.angleOf(arc.c,p)))return Math.abs(gap(p,arc.c)-arc.r);
     const [a,b]=S.ends(arc);
     return Math.min(gap(p,a),gap(p,b));
+  }
+  // {filled, distance}: filled is true inside a filled area, distance is to the nearest contour segment.
+  function distanceToAreas(p,areas,fill) {
+    let filled=false,distance=Infinity;
+    for(const {outer,holes} of areas)for(const contour of [outer,...holes]){
+      if(fill && WaffleBoardShape.crossings(contour,p))filled=!filled;
+      for(const segment of contour)distance=Math.min(distance,segment.kind==="arc"
+        ?distanceToArc(p,segment):A.nearSegment(p,segment.a,segment.b));
+    }
+    return {filled,distance};
   }
   function distanceToWireHop(i,p,doc,wireHops) {
     let last,distance=Infinity;
@@ -1132,15 +1144,9 @@ globalThis.WaffleCanvas = (() => {
         const distance=distanceToWireHop(i,p,doc,opts.wireHops);
         if(distance!==null)return distance-Math.max(1/scale,schematicStrokeWidth(i))/2;
       }
-      const region=doc.kind==="pcb"&&PCB.curvedRegion(i);
-      if(region){
-        const contours=[region.contour,...region.cutouts];
-        let filled=false,distance=Infinity;
-        for(const contour of contours){
-          if(i.fill && WaffleBoardShape.crossings(contour,p))filled=!filled;
-          for(const segment of contour)distance=Math.min(distance,segment.kind==="arc"
-            ?distanceToArc(p,segment):A.nearSegment(p,segment.a,segment.b));
-        }
+      const areas=doc.kind==="pcb"&&PCB.regionAreas(i,!!(i.fill||i.cutout));
+      if(areas){
+        const {filled,distance}=distanceToAreas(p,areas,i.fill);
         if(filled)return tol;
         const width=PCB.boardStrokeWidth(i);
         return distance-(width===null?0:Math.max(1/scale,width)/2);
