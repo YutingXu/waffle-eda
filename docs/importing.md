@@ -108,6 +108,7 @@ The same native PCB check preserved PiDP-11’s two polygons, five stored copper
 - The sheets inside hierarchical blocks are not imported yet. The block, its pins and a note in the import report show where they belong. Until they are, a designator in such a design can differ from the one Capture shows.
 - When a file has a record that Waffle cannot read, or a newer format than Waffle knows, the import report says so and names the sheet. Check the nets there. A part whose symbol does not fit its pins becomes a box that keeps its nets.
 - Objects of other programs that are embedded in a page (OLE) are left out, and the import report names the sheet.
+- A pin that has no number in the design gets its position in the symbol as its number, and a note names the package. Check these against the footprint.
 - Save a design from before Capture 10 (file format 1 or 2) again in a newer version first. Remove a password before you import. OrCAD libraries (`.olb`) and Allegro boards (`.brd`) are not read.
 
 ## EasyEDA
