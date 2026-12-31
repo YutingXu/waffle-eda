@@ -80,6 +80,8 @@ globalThis.WaffleMCADPanel = (() => {
     check();
     return {...r.files[0], ...r.details, files:r.files};
   }
+  // What a file could not hold comes before what is in it: the status line has room for one.
+  const sayExported = (names, r, counts) => say("Exported " + names + (r.problems.length ? ". " + G.Waffle.units.sentence(r.problems[0].message) : " · " + counts));
   // An edit of the board's MCAD exchange record (doc.mcad) and nothing else, for the undo journal.
   const record = d => [{doc: d, items: [], fields: ["mcad"]}];
   // What accepting proposals changes, from the results MC().accept returns: the exchange record, the
@@ -120,12 +122,11 @@ globalThis.WaffleMCADPanel = (() => {
     if (changes && !previous) { notice("Export IDX changes", "Changes are sent relative to an IDX baseline, and this board has none yet. Export the baseline first and send it to MCAD.", exportBaseline, "Export baseline…"); return; }
     const r = await exchange("idx", selected, {date:nowISO(), mode, captureBaseline:true});
     if (changes && !r.stats.added && !r.stats.changed && !r.stats.removed) { notice("Export IDX changes", "Nothing changed since the last IDX baseline or change set.", null); return; }
-    if (r.problems.length) say("IDX check: " + r.problems[0].message);
     if (!await host.exportFile(r.name, r.text)) return;
     check(); // an edit during the save: this file's baseline is not the board's
     if (host.edit(() => setSent(d, r.baseline), changes ? "Export IDX changes" : "Export IDX baseline", record(d), {documents: [d.id]}) === false) return say(host.lastInfo());
-    if (changes) say("Exported " + r.name + " · " + r.stats.changed + " changed, " + r.stats.added + " added, " + r.stats.removed + " removed.");
-    else say("Exported " + r.name + " · " + plural(r.stats.parts, "component") + ", " + plural(r.stats.holes, "hole") + ", " + plural(r.stats.keepouts, "keep-out") + ". Later changes go out with File › Export › IDX changes….");
+    if (changes) sayExported(r.name, r, r.stats.changed + " changed, " + r.stats.added + " added, " + r.stats.removed + " removed.");
+    else sayExported(r.name, r, plural(r.stats.parts, "component") + ", " + plural(r.stats.holes, "hole") + ", " + plural(r.stats.keepouts, "keep-out") + ". Later changes go out with File › Export › IDX changes….");
     schedule();
   }
   async function exportResponse() {
@@ -154,7 +155,7 @@ globalThis.WaffleMCADPanel = (() => {
     const [emn, emp] = r.files;
     if (!await host.exportFile(emn.name, emn.text)) return;
     if (!await host.exportFile(emp.name, emp.text) || !selected.here()) return;
-    say("Exported " + emn.name + " and " + emp.name + " · " + plural(r.stats.parts, "component") + ", " + plural(r.stats.packages, "package") + ".");
+    sayExported(emn.name + " and " + emp.name, r, plural(r.stats.parts, "component") + ", " + plural(r.stats.packages, "package") + ".");
   }
 
   // ---------------------------------------------------------------- imports
