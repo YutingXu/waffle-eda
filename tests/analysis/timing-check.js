@@ -36,8 +36,8 @@ const cpuNow = typeof process.threadCpuUsage === "function" ? () => {
 } : now;
 
 // Work that never changes and uses none of the app's code, but the same things as the app: objects, a map of cells, boxes,
-// floating point and sorting. The usual runner takes REFERENCE_MS for it. (tests/pcb/designator-place.cjs took 68 to 168 ms
-// on ten runners, idle and busy; divided by the reference it stayed alike.)
+// floating point and sorting. The usual runner takes REFERENCE_MS for it. (On ten runners, idle and busy, the plan of
+// tests/pcb/designator-place.cjs took 68 to 168 ms, 2.5 times; divided by the reference it varied 1.9 times.)
 const REFERENCE_MS = 12;
 function reference() {
   const start = cpuNow();

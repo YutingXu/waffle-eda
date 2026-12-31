@@ -34,6 +34,7 @@ const verdict = values => { const {failures: list, again} = assess(work(values),
 assert.deepEqual(verdict([...quiet, ...busy]), {again: true, failed: true}, "slower rounds at the end");
 assert.deepEqual(verdict([...quiet, ...busy, ...quiet]), {again: false, failed: false}, "slower rounds that pass");
 assert.deepEqual(verdict([...quiet, ...busy, ...busy]), {again: true, failed: true}, "slower rounds that stay");
+assert.deepEqual(verdict(Array.from({length: 20}, (_, i) => i < 4 ? 20 : 28)), {again: true, failed: true}, "a step early in the final half");
 assert.equal(assess(work([...quiet, ...busy]).map((s, i) => ({...s, heapMiB: 100 + i})), 300, "schematic", 500).again, false, "a growing heap is not asked about again");
 const slow = rows.map(s => ({...s, frames: Array(24).fill(40), frameP95: 40}));
 assert.ok(failures(slow).some(message => message.includes("pan p95")), "consistently slow frames");

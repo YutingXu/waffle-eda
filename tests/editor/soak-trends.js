@@ -28,8 +28,9 @@ function assess(samples, seconds, model, stepLimit) {
     if (enforce && (to - from > tolerance || projectedGrowth > tolerance)) failures.push(key + " increased beyond " + tolerance);
   }
   // What a frame takes depends on the round: one that follows a refill or a design check is slower. So only whole cycles are
-  // compared, and rounds that do the same. Growth of G moves the two medians apart by half of G or more: one sign is over
-  // the limit and the other over half of it.
+  // compared, and rounds that do the same. Steady growth of G moves the two medians apart by half of G: one sign is over the
+  // limit and the other over half of it. A step that stays can leave most pairs of rounds on one side of it and their
+  // slopes at nothing, so from three cycles on the medians decide alone.
   function checkFrames(key) {
     const whole = length < CYCLE ? length : length - length % CYCLE, slopes = [];
     const from = median(tail.slice(0, whole).map(s => s[key])), to = median(tail.slice(-whole).map(s => s[key]));
@@ -38,8 +39,9 @@ function assess(samples, seconds, model, stepLimit) {
     }
     const projectedGrowth = median(slopes) * (seconds / 2), tolerance = Math.max(2, .2 * from);
     trends[key] = {from, to, projectedGrowth, tolerance, enforced: true};
-    const signs = [to - from, projectedGrowth];
-    if (Math.max(...signs) > tolerance && Math.min(...signs) > tolerance / 2) slower.push(key + " increased beyond " + tolerance);
+    const apart = to - from;
+    if (apart > tolerance && (tail.length >= 3 * CYCLE || projectedGrowth > tolerance / 2) ||
+        projectedGrowth > tolerance && apart > tolerance / 2) slower.push(key + " increased beyond " + tolerance);
   }
   check("heapMiB", 6);
   check("domNodes", 64);
