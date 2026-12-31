@@ -120,6 +120,7 @@ globalThis.WaffleAskUI = (() => {
     if (live) {
       live.title = saved.title;
       live.updatedAt = saved.updatedAt;
+      live.draftKept = snap.draftText;
       if (isOpen()) renderThreadList();
     }
   }

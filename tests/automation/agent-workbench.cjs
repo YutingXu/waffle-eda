@@ -735,6 +735,20 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual([(await Store.listThreads(scopeA, "open"))[0], t1.turns[0].proposal, (await Store.listThreads(scopeA, "other"))[0].turns[0].proposal], [t1, "pending", "stale"]);
     owner = null;
     assert.equal((await Store.listThreads(scopeA, "open"))[0].turns[0].proposal, "stale");
+
+    // Two copies of the project are open on this thread. What each asks, changes and types is kept, once, whoever saves last.
+    const [[here], [there]] = [await Store.listThreads(scopeA), await Store.listThreads(scopeA)], ask = (thread, prompt) => thread.turns.push({prompt, status: "answered", result: {status: "answered", text: prompt}});
+    ask(here, "Asked here"); ask(there, "Asked there");
+    await Promise.all([Store.saveThread(here), Store.saveThread(there)]);
+    here.turns.at(-1).result.text = "Answered later"; here.draftText = "typed here";
+    await Store.saveThread(here); await Store.saveThread(there);
+    const [both] = await Store.listThreads(scopeA);
+    assert.deepEqual(both.turns.slice(2).map(t => [t.prompt, t.result.text]), [["Asked here", "Answered later"], ["Asked there", "Asked there"]]);
+    assert.deepEqual([both.turns.length, both.draftText], [4, "typed here"]);
+    // A full thread lets its oldest go, and a copy that still has them does not bring them back.
+    for (let i = 0; i < 60; i++) ask(here, "More " + i);
+    await Store.saveThread(here); ask(there, "The last"); await Store.saveThread(there);
+    assert.deepEqual((await Store.listThreads(scopeA))[0].turns.map(t => t.prompt).filter((_, i, all) => !i || i === all.length - 1).concat((await Store.listThreads(scopeA))[0].turns.length), ["More 1", "The last", 60]);
     await Store.deleteThread(t1.id);
     assert.equal((await Store.listThreads(scopeA)).length, 0);
   }

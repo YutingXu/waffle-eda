@@ -52,6 +52,7 @@ globalThis.WaffleAgentStore = (() => {
     const status = turn.status === "working" ? "failed" : (turn.status || "answered");
     const code = turn.status === "working" ? "cancelled" : (turn.code || null);
     const out = {
+      ...(turn.id && {id: turn.id}),
       prompt: cleanStr(turn.prompt, MAX_QUESTION),
       provider: cleanStr(turn.provider, 120),
       providerLabel: cleanStr(turn.providerLabel, 120),
@@ -101,10 +102,11 @@ globalThis.WaffleAgentStore = (() => {
     return out;
   }
 
-  function hydrateTurn(raw) {
+  function hydrateTurn(raw, n) {
     if (!raw || typeof raw !== "object") return null;
     const t = cloneJson(raw);
     if (!t) return null;
+    t.id ??= "turn-" + n; // kept before turns had one: every copy that reads it gives it the same
     if (Array.isArray(t.enabledOps)) t.enabledOps = new Set(t.enabledOps);
     if (!Array.isArray(t.reads)) t.reads = [];
     if (!Array.isArray(t.artifacts)) t.artifacts = [];
@@ -113,7 +115,19 @@ globalThis.WaffleAgentStore = (() => {
       t.proposalBaseRevision = null;
       t.proposalError = RELOADED;
     }
+    kept.set(t, JSON.stringify(serializeTurn(t)));
     return t;
+  }
+
+  // Two copies of a project that are open, here or in another window, have one thread, and each saves what it asked itself.
+  // So a save brings what is new or changed since this copy read or kept it, and leaves the rest as it is stored.
+  const kept = new WeakMap(); // a turn as this copy last read or kept it
+  /** The turns to store: those that are stored, with what this copy changed in them, then its new ones. */
+  function merged(stored, turns, texts) {
+    if (!stored) return turns.map(turn => JSON.parse(texts.get(turn)));
+    const changed = new Map(turns.filter(turn => kept.get(turn) !== texts.get(turn)).map(turn => [turn.id, turn])), take = turn => { changed.delete(turn.id); return JSON.parse(texts.get(turn)); };
+    const old = (stored.turns || []).map((t, n) => { const id = t.id ?? "turn-" + n; return changed.has(id) ? take(changed.get(id)) : {...t, id}; });
+    return [...old, ...[...changed.values()].filter(turn => !kept.has(turn)).map(take)]; // one that is stored no more made room for newer ones
   }
 
   function enforceThreadBudget(record) {
@@ -141,10 +155,11 @@ globalThis.WaffleAgentStore = (() => {
     return oneLine.length > 48 ? oneLine.slice(0, 47) + "…" : oneLine;
   }
 
+  const newId = kind => kind + "-" + (++seq) + "-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6);
   function createThreadRecord(scope, opts = {}) {
     const now = Date.now();
     return {
-      id: "thr-" + (++seq) + "-" + now.toString(36) + "-" + Math.random().toString(36).slice(2, 6),
+      id: newId("thr"),
       scopeKey: scopeKey(scope),
       title: cleanStr(opts.title, 80) || "New thread",
       createdAt: now,
@@ -225,39 +240,43 @@ globalThis.WaffleAgentStore = (() => {
     const rows = await rawScopeRows(key);
     return rows
       .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
-      .map(r => ({...r, turns: (r.turns || []).map(hydrateTurn).filter(Boolean)}));
+      .map(r => ({...r, draftKept: r.draftText, turns: (r.turns || []).map(hydrateTurn).filter(Boolean)}));
   }
 
   async function saveThread(thread, {checkRetention = false} = {}) {
     if (!thread || !thread.id) return null;
-    const isNew = !memoryStore.has(String(thread.id));
-    const serializedTurns = (thread.turns || [])
-      .slice(-MAX_TURNS_PER_THREAD)
-      .map(serializeTurn)
-      .filter(Boolean);
-    const record = enforceThreadBudget({
-      id: String(thread.id),
-      scopeKey: scopeKey(thread.scopeKey),
-      title: deriveTitle(serializedTurns, cleanStr(thread.title, 80) || "New thread"),
-      createdAt: Number.isFinite(thread.createdAt) ? thread.createdAt : Date.now(),
-      updatedAt: Date.now(),
-      draftText: cleanStr(thread.draftText, MAX_QUESTION),
-      trustMode: thread.trustMode === "read" || thread.trustMode === "write" ? thread.trustMode : "review",
-      turns: serializedTurns
-    });
-    memoryStore.set(record.id, cloneJson(record));
+    const id = String(thread.id), isNew = !memoryStore.has(id), turns = (thread.turns || []).filter(turn => turn && typeof turn === "object");
+    for (const turn of turns) turn.id ??= newId("turn");
+    const texts = new Map(turns.map(turn => [turn, JSON.stringify(serializeTurn(turn))]));
+    const recordOver = stored => {
+      const all = merged(stored, turns, texts).slice(-MAX_TURNS_PER_THREAD);
+      return enforceThreadBudget({
+        id,
+        scopeKey: scopeKey(thread.scopeKey),
+        title: deriveTitle(all, cleanStr(thread.title, 80) || "New thread"),
+        createdAt: Number.isFinite(thread.createdAt) ? thread.createdAt : Date.now(),
+        updatedAt: Date.now(),
+        draftText: cleanStr(stored && thread.draftText === thread.draftKept ? stored.draftText : thread.draftText, MAX_QUESTION),
+        trustMode: thread.trustMode === "read" || thread.trustMode === "write" ? thread.trustMode : "review",
+        turns: all
+      });
+    };
     const db = await openDb();
-    let persistError = null;
+    let persistError = null, record;
     if (db) {
       try {
-        const tx = db.transaction(STORE_NAME, "readwrite");
-        tx.objectStore(STORE_NAME).put(record);
-        await txDone(tx);
+        const tx = db.transaction(STORE_NAME, "readwrite"), done = txDone(tx), rows = tx.objectStore(STORE_NAME);
+        record = recordOver(await reqPromise(rows.get(id))); // in one transaction with the writing, so no other window comes between
+        rows.put(record);
+        await done;
       } catch (err) {
         // silent: optional-cache
         persistError = err?.message || "Unable to save agent thread to local storage.";
       }
     }
+    record ??= recordOver(memoryStore.get(id));
+    memoryStore.set(id, cloneJson(record));
+    if (!persistError) for (const [turn, text] of texts) kept.set(turn, text);
     if (isNew || checkRetention) await enforceRetention(record.scopeKey);
     return persistError ? {...record, persistError} : record;
   }

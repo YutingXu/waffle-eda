@@ -855,6 +855,18 @@ async function agentWalk(browser, profile, shots) {
     assert.deepEqual(await newest(), ["stale", "Review"]);
     await back(home);
     assert.deepEqual(await newest(), ["pending", "Review"]);
+    // Both copies are open on one stored thread, also in two windows: what each asks is kept, once, whoever saves last. So it is with what was stored before a question had an ID.
+    assert.deepEqual(await page.evaluate(async () => {
+      const Store = WaffleAgentStore, thread = Store.createThreadRecord("two copies"), ask = (t, prompt) => t.turns.push({prompt, status:"answered"}), all = async () => (await Store.listThreads("two copies")).map(t => t.turns.map(x => x.prompt));
+      ask(thread, "First");
+      const old = structuredClone(await Store.saveThread(thread)); delete old.turns[0].id;
+      const db = await new Promise(done => { const r = indexedDB.open("waffle-agent-sessions-v1"); r.onsuccess = () => done(r.result); });
+      await new Promise(done => { const tx = db.transaction("threads", "readwrite"); tx.objectStore("threads").put(old); tx.oncomplete = done; }); db.close();
+      const [[one], [two]] = [await Store.listThreads("two copies"), await Store.listThreads("two copies")];
+      ask(one, "Second"); ask(two, "Third");
+      await Promise.all([Store.saveThread(one), Store.saveThread(two)]); await Store.saveThread(one);
+      const kept = await all(); await Store.deleteThread(thread.id); return kept;
+    }), [["First", "Second", "Third"]]);
 
     // Access says plainly which agents Waffle cannot confine.
     await page.evaluate(() => WaffleAskUI.setTab("access"));
