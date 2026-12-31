@@ -506,6 +506,10 @@ async function agentWalk(browser, profile, shots) {
     await page.locator("#channel-tab-bar [role=tab]", {hasText:"CH2"}).click();
     await page.evaluate(() => WaffleAgentSnip.start(WaffleNavHost, {onCapture:snip => { globalThis.snipped = snip; }}));
     assert.deepEqual(await snipAt(pin), {says:"Holds R9_CH2.", parts:["R9_CH2"], nets:["VSENSE_CH2"]});
+    const [overX, overY] = await page.evaluate(() => { const h = WaffleNavHost, canvas = h.canvas(), c = canvas.getBoundingClientRect(), i = h.doc().items.find(i => i.id === "amp-r");
+      const on = Array.from({length:81}, (_, n) => h.view().worldToScreen([i.x + n % 9 - 4, i.y + Math.floor(n / 9) / 2 - 2])).map(s => [c.left + s[0], c.top + s[1]]); return on.find(([x, y]) => h.hit(canvas, x, y)?.item?.id === "amp-r"); }); // beside its label
+    await page.mouse.move(overX + 60, overY + 60); await page.mouse.move(overX, overY);
+    await page.locator(".ui-tooltip.is-card", {hasText:"R9_CH2"}).waitFor();
     const askAbout = id => page.evaluate(async id => { const h = WaffleNavHost, item = h.doc().items.find(i => i.id === id); await WaffleAskUI.open({item, documentId:h.doc().id}); }, id);
     for (const [n, [id, name]] of [["amp-r", "R9_CH2"], ["amp-l", "VSENSE_CH2"]].entries()) {
       await page.evaluate(id => { const h = WaffleNavHost; h.select([id], id); h.canvas().focus(); h.act("context-menu"); }, id);

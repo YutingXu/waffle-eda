@@ -345,7 +345,7 @@ globalThis.WaffleTooltip = (() => {
     const rawKind = {part:"Component",pad:"Pad",via:"Via",wire:"Wire",track:"Track",netlabel:"Net label",zone:"Copper area"}[item.kind] ||
       item.kind.replace(/^./,letter=>letter.toUpperCase());
     const kind = G.WaffleI18n?.text?.(rawKind) || rawKind;
-    const label = item.ref || item.text || net || kind;
+    const label = (board ? item : G.WaffleNavCommon.asShown(nav,design,item)).ref || item.text || net || kind;
     const detail = [item.ref && (item.value || definition?.name), pin && (pin.name || pin.number),
       item.layer && board && WaffleLayers.name(item.layer),
       net && net !== label && net].filter(Boolean).join(" · ");
