@@ -152,6 +152,35 @@ assert.equal(BS.holes(board([], withCutout(.6))).length, 1, "the cutout is read"
 {
   const p = D.run(board([], withCutout(.6)), new Map(), L, {checks: ["slot"]}).issues, n = D.run(board([], withCutout(3)), new Map(), L, {checks: ["slot"]}).issues;
   assert.equal(p.length, 1); assert.equal(n.length, 0); assert.match(p[0].text, /0\.6 mm wide/);
+  //    the width is from wall to wall: a curve, a corner and the material beside a cutout are no slot; an island makes one.
+  const width = (...rings) => {
+    const all = [rings, rings.map(r => Array.isArray(r[0]) ? r.toReversed() : BS.orient(r, true)), rings.map(r => Array.isArray(r[0]) ? r : BS.orient(r, false))].map(measured);
+    assert.ok(all.every(w => w === all[0]), "the same drawn either way round: " + all);
+    return all[0];
+  };
+  const measured = rings => {
+    const o = rect(0, 0, 50, 40), s = BS.fromPolygon(o), [contour, ...cutouts] = rings.map(r => Array.isArray(r[0]) ? BS.fromPolygon(r).contour : r);
+    s.cutouts = [contour]; s.cutoutRegions = {0: {version: 1, contour, cutouts, sig: BS.signature(BS.flattenContour(contour))}};
+    const found = D.run(board([], {outline: o, boardShape: s}), new Map(), L, {checks: ["slot"]}).issues;
+    return found.length ? +/cutout ([\d.]+) mm/.exec(found[0].text)[1] : null;
+  };
+  const arc = (c, r, start, end) => ({kind: "arc", c, r, start, end, ccw: true});
+  const circle = d => [arc([25, 20], d / 2, 0, 180), arc([25, 20], d / 2, 180, 360)], near = (got, want) => assert.ok(Math.abs(got - want) < .02, got + " is not " + want);
+  for (const d of [1, 10, 38]) assert.equal(width(circle(d)), null, "a round cutout " + d + " mm across");
+  near(width(circle(.6)), .6);
+  const chamfered = [[10.3, 10], [29.7, 10], [30, 10.3], [30, 29.7], [29.7, 30], [10.3, 30], [10, 29.7], [10, 10.3]];
+  assert.equal(width(chamfered), null, "small corners");
+  assert.equal(width([[10, 10], [30, 10], [30, 30], [10, 30], [10, 20.5], [20, 20.5], [20, 20], [10, 20]]), null, "0.5 mm of material between two arms");
+  assert.equal(width(rect(10, 10, 30, 30), rect(20, 20, 20.3, 20.3)), null, "a small island");
+  near(width(rect(10, 10, 30, 30), rect(10.6, 15, 25, 25)), .6);
+  near(width(circle(20), circle(19)), .5);
+  near(width([[10, 10], [30, 11.25], [30, 11.75], [10, 13]]), .5);
+  near(width([[10, 10], [30, 10], [30, 20], [20.4, 20], [20, 28], [19.6, 20], [10, 20]]), .8);
+  assert.equal(width([[10, 10], [10.3, 10], [30, 10], [30, 21.5]]), null, "a sharp corner, with a point more on its side");
+  assert.equal(width([[14.768, 16.098], [14.452, 16.094], [13.582, 11.451], [10.872, 15.004], [10.177, 16.696], [14.257, 17.057]]), null, "a corner beside a small end wall");
+  near(width([[11.1, 13.1], [15.5, 10.6], [10.2, 12.2], [11.8, 14.5], [13.2, 13.8], [15, 13.5], [13.2, 12.5]]), .22);
+  near(width([[10, 10], [20, 14.8], [30, 10], [30, 20], [20, 15.2], [10, 20]]), .4);
+  near(width([[10, 10], [30, 10], [30, 20], [22, 20], [20, 10.4], [18, 20], [10, 20]]), .4);
 }
 // 9. starved thermals: other-net tracks cut three of four spokes (as tests/pcb/polygon-connect.cjs).
 {
