@@ -629,6 +629,32 @@ else await test("the design worker's mirror gives the same summary as the editor
   console.log("  " + checked + " ranges compared, " + objects + " edited objects");
 });
 
+await test("escaped ids and nested kind fields are read accurately without misparsing", () => {
+  const project = A.project("Escaped and nested"), doc = project.documents.find(d => d.kind === "pcb");
+  const esc = {id: "a\\", kind: "via", x: 1, y: 2};
+  const nested = {id: "x1", kind: null, sub: {kind: "part"}};
+  doc.items = [esc, nested];
+  U.reset(); J.touch(project); J.sync(project);
+  const env = {defs, project};
+  const c0 = E.cursor(doc, env);
+  esc.id = "a\\\\";
+  nested.kind = "track";
+  J.record(project, {doc, items: [esc, nested]});
+  const S = E.of(doc, c0, env);
+  assert.ok(S);
+  const oOld = S.objects.get("a\\"), oNew = S.objects.get("a\\\\");
+  assert.ok(oOld && oOld.was && !oOld.now, "escaped old id reported as removed");
+  assert.ok(oNew && !oNew.was && oNew.now, "escaped new id reported as added");
+  const oNested = S.objects.get("x1");
+  assert.ok(oNested && oNested.was && oNested.now);
+  assert.equal(oNested.was.kind, null, "nested sub.kind does not override null top-level kind");
+  assert.equal(oNested.now.kind, "track");
+  // A store that keeps text (a worker's mirror): the id is the object's own, not one that ends alike or lies inside it.
+  const inner = {id: "x2", kind: "via", from: {id: "x1"}}, text = [[esc, "a\\"], [nested, "x2"]].map(([item, id]) => ({item, was: JSON.stringify({...inner, id}), now: undefined, present: true}));
+  const told = E.of(doc, 1, {store: {recordedChanges: () => ({seq: 2}), recordedSides: () => ({seq: 2, sides: text})}, project});
+  assert.deepEqual([...told.objects].map(([id, o]) => [id, !!o.was, !!o.now]), [["a\\", true, false], ["a\\\\", false, true], ["x2", true, false], ["x1", false, true]]);
+});
+
 await test("extent box fast paths match uncached itemPoints union and lazy recordedSides stay exact strings", () => {
   const T = setup(409), {doc, project, env} = T, copper = WaffleLandContours.copperLookup(doc, defs);
   const rotatedPad = {id: "rot-pad", kind: "pad", net: "N1", layer: "Top", x: 15, y: 12, w: 2.4, h: .8, angle: 37, shape: "rect"};

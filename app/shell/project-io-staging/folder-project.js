@@ -627,6 +627,8 @@ globalThis.WaffleFolderProject = (() => {
       }
       return low;
     }
+    // What stays of a read beside the project: not the owner as it was read, or the design is held twice once it was edited.
+    const cursorOf = result => ({...result,owner:undefined});
     function install(result, isExternal = false, batch = false) {
       const began = stamp();
       const list = result.kind === "block" ? project.layoutBlocks || [] : listOf(project,result.kind);
@@ -636,7 +638,7 @@ globalThis.WaffleFolderProject = (() => {
       // What a read brings back is no longer deleted here.
       if (dirty.deleted(result.id)) { dirty.delete(result.id); conflicts.delete(result.id); }
       // The editor made or placed it before this read: its copy, edits included, is the project's.
-      if (live && !old) { owners.set(result.id, live); saved.set(result.id, result); return live; }
+      if (live && !old) { owners.set(result.id, live); saved.set(result.id, cursorOf(result)); return live; }
       const at = old ? -1 : insertion(list, result.id);
       const followed = follow(result.owner);
       const owner = o.install?.({result,old,list,at,project,external:isExternal,batch}) || result.owner;
@@ -645,7 +647,7 @@ globalThis.WaffleFolderProject = (() => {
         if (previous >= 0) list[previous] = owner; else list.splice(old ? list.length : at,0,owner);
         if (result.kind === "block") project.layoutBlocks = list;
       }
-      owners.set(result.id, owner); saved.set(result.id, {...result,followed}); baseless.delete(result.id);
+      owners.set(result.id, owner); saved.set(result.id, {...cursorOf(result),followed}); baseless.delete(result.id);
       if (owner.kind === "pcb") WaffleLayers.signed.reads(owner, project);
       if (result.formatDiagnostic) notify("diagnostic",{id:result.id,path:result.path,message:result.formatDiagnostic});
       if (hydrationSlices.length < 2048) hydrationSlices.push(stamp()-began);
@@ -797,7 +799,7 @@ globalThis.WaffleFolderProject = (() => {
         if (!tolerant.has(purpose)) {
           const loaded = saved.get(id);
           if (member(id)?.missing) throw Object.assign(Error(member(id).path + " is missing from the project folder."), {path:member(id).path});
-          if (loaded) await loadMemberDefinitions(reader,{...loaded,deps:{...loaded.deps,definitions:neededDefinitions(id)}},signal);
+          if (loaded) await loadMemberDefinitions(reader,{...loaded,owner:owners.get(id),deps:{...loaded.deps,definitions:neededDefinitions(id)}},signal);
         }
         return owners.get(id);
       }
@@ -1584,7 +1586,7 @@ globalThis.WaffleFolderProject = (() => {
         // The images and 3D models the revisions name come too.
         const optional = path => reader.read([path]).then(files => files[0],error => { if (closed) throw error; return null; });
         const revisions = [...(copyProject.revisions || []),...(drafted?.value.revisions || [])], records = [];
-        for (const ref of packs) records.push(await optional("assets/" + ref.sha256));
+        for await (const [,file] of readFiles(reader,packs.map(packFile))) records.push(file);
         const {store,assetPaths} = await worker.run("revisionPacks",{refs:packs,records,revisions});
         if (packs.length) copyProject.revisionStore = store;
         const R = copyProject.revisions?.length && await revisionModel();
@@ -1763,7 +1765,7 @@ globalThis.WaffleFolderProject = (() => {
       const result = await worker.run("savedOwner",{id});
       if (!result) return;
       if (!owners.has(id)) owners.set(id,result.owner);
-      saved.set(id,result);
+      saved.set(id,cursorOf(result));
     }));
     // The definitions a save of these rows reads before it writes. A deleted one that is still used stays in the folder and
     // comes back to the library: returns the IDs of these. One placed here that another window saved meanwhile is read, as
@@ -2035,17 +2037,35 @@ globalThis.WaffleFolderProject = (() => {
       const {store} = await readRevisions();
       return store;
     }
-    async function readPacks(reader, refs, revisions) {
-      // One pack at a time: a host refuses one that is missing or whose bytes are not its name, and that leaves
-      // only the revisions that read it unavailable.
-      const records = [], refused = [];
-      for (const ref of refs) {
-        try { records.push((await reader.read(["assets/" + ref.sha256]))[0]); }
+    // Reads files in groups, given as [path, size], and yields [path, file] in their order, or [path, null, error] for
+    // one the host refuses. It refuses the whole group for that one, or for the size of the group: each half is read
+    // again then. (A file of unknown size is read by itself.)
+    const GROUP_FILES = 64, GROUP_BYTES = 16 * 1024 * 1024, packFile = ref => ["assets/" + ref.sha256,ref.byteLength];
+    async function* readFiles(reader, files) {
+      async function read(paths) {
+        try { return (await reader.read(paths)).map((file,i) => [paths[i],file]); }
         catch (error) {
           if (closed || error?.name === "AbortError") throw error;
-          records.push(null);
-          refused.push({ref,reason:error?.state === "conflict" || /changed|differ|verification/i.test(String(error?.message)) ? "damaged" : "missing"});
+          const half = paths.length >> 1;
+          if (half) return [...await read(paths.slice(0,half)),...await read(paths.slice(half))];
+          // (Without the manifest it is the lease or the folder that is gone, which says nothing of this file.)
+          await reader.read([manifestPath]).catch(() => { throw error; });
+          return [[paths[0],null,error]];
         }
+      }
+      let group = [], bytes = 0;
+      for (const [path,size = GROUP_BYTES] of files) {
+        if (group.length && (group.length === GROUP_FILES || bytes + size > GROUP_BYTES)) { yield* await read(group); group = []; bytes = 0; }
+        group.push(path); bytes += size;
+      }
+      if (group.length) yield* await read(group);
+    }
+    async function readPacks(reader, refs, revisions) {
+      // A pack that is missing, or whose bytes are not its name, leaves only the revisions that read it unavailable.
+      const records = [], refused = [];
+      for await (const [,file,error] of readFiles(reader,refs.map(packFile))) {
+        if (error) refused.push({ref:refs[records.length],reason:error.state === "conflict" || /changed|differ|verification/i.test(String(error.message)) ? "damaged" : "missing"});
+        records.push(file);
       }
       const out = await worker.run("revisionPacks",{refs,records,revisions});
       const named = new Set(refused.map(x => x.ref.sha256));
@@ -2053,11 +2073,9 @@ globalThis.WaffleFolderProject = (() => {
       // unavailable (Start from it would bring back a reference the project cannot find). Not one this window has for the
       // next save.
       const missingAssets = new Set(), waiting = new Set([...staged.values()].map(a => "assets/" + a.assetRef.sha256));
-      for (const path of out.assetPaths) {
-        if (project.revisionAssets?.[path] || waiting.has(path)) continue;
-        try { await reader.read([path]); }
-        catch (error) { if (closed || error?.name === "AbortError") throw error; missingAssets.add(path); }
-      }
+      const sizes = new Map((revisions || []).flatMap(r => r.assets || []).map(ref => [ref.sha256,ref.byteLength]));
+      const elsewhere = out.assetPaths.filter(path => !project.revisionAssets?.[path] && !waiting.has(path));
+      for await (const [path,,error] of readFiles(reader,elsewhere.map(path => [path,sizes.get(path.match(/[0-9a-f]{64}/)?.[0])]))) if (error) missingAssets.add(path);
       return {...out,failed:[...out.failed.filter(x => !named.has(x.ref.sha256)),...refused],missingAssets};
     }
     function checkPacks(R, target, store, read, packsOf) {
@@ -2313,7 +2331,7 @@ globalThis.WaffleFolderProject = (() => {
       const entry = next.project.revisions?.find(row => row.id === id);
       if (!entry) return null;
       const refs = next.revisionPacksOf?.[id] || [], records = [];
-      for (const ref of refs) records.push((await reader.read(["assets/" + ref.sha256]))[0]);
+      for await (const [,file,error] of readFiles(reader,refs.map(packFile))) { if (error) throw error; records.push(file); }
       const {store} = await worker.run("revisionPacks",{refs,records}), documents = new Map(), {files} = R.decode(store, entry.root);
       // (A document by its ID: another one can have its path there.)
       const design = R.designOf({...next.project,revisionStore:store}, id, undefined, documents);

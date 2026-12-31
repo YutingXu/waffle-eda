@@ -69,9 +69,9 @@ globalThis.WaffleJournal = (() => {
   }
   function capSubObj(e, depth) {
     if (depth > 64) return undefined;
-    const base = snapTmp.length, eks = Object.keys(e); snapBytes += 2;
-    for (let j = 0; j < eks.length; j++) {
-      const k = eks[j], x = e[k], t = typeof x;
+    const base = snapTmp.length; snapBytes += 2;
+    for (const k of Object.keys(e)) {
+      const x = e[k], t = typeof x;
       if (t === "string") { snapBytes += k.length + x.length + 6; snapTmp.push(x); snapKTmp.push(k); continue; }
       if (t === "number") { snapBytes += k.length + 12; snapTmp.push(Number.isFinite(x) ? (x === 0 ? 0 : x) : null); snapKTmp.push(k); continue; }
       if (x === undefined || t === "function" || t === "symbol") continue;
@@ -84,26 +84,11 @@ globalThis.WaffleJournal = (() => {
     out[0] = OBJ_TAG; out[1] = ks; for (let i = 0; i < count; i++) out[i + 2] = snapTmp[base + i];
     snapTmp.length = base; snapKTmp.length = base; return out;
   }
+  // The snapshot of an element has the layout of a nested object's, with its size and lock where that has its keys.
   function captureSnap(e) {
     if (!isPlainObj(e) || e.toJSON !== undefined && typeof e.toJSON === "function") return null;
-    snapBytes = 2; snapLocked = false; const base = snapTmp.length;
-    try {
-      for (const k in e) {
-        if (!snapCleanProto && !hasOwn.call(e, k)) continue;
-        const x = e[k], t = typeof x;
-        if (t === "string") { snapBytes += k.length + x.length + 6; snapTmp.push(x); snapKTmp.push(k); continue; }
-        if (t === "number") { snapBytes += k.length + 12; snapTmp.push(Number.isFinite(x) ? (x === 0 ? 0 : x) : null); snapKTmp.push(k); continue; }
-        if (x === undefined || t === "function" || t === "symbol") continue;
-        if (t === "boolean" || x === null) { if (k === "locked" && x === true) snapLocked = true; snapBytes += k.length + 9; snapTmp.push(x); snapKTmp.push(k); continue; }
-        snapBytes += k.length + 4;
-        const cv = capVal(x, 1); if (cv === undefined) return null;
-        snapTmp.push(cv); snapKTmp.push(k);
-      }
-      const count = snapTmp.length - base, ks = matchRecentKeys(base, count), out = new Array(count + 2);
-      out[0] = ks; out[1] = snapBytes * 2 + (snapLocked ? 1 : 0);
-      for (let i = 0; i < count; i++) out[i + 2] = snapTmp[base + i];
-      return out;
-    } finally { snapTmp.length = base; snapKTmp.length = base; }
+    snapBytes = snapTmp.length = snapKTmp.length = 0; snapLocked = false; const out = capSubObj(e, 1); if (!out) return null;
+    out[0] = out[1]; out[1] = snapBytes * 2 + (snapLocked ? 1 : 0); return out;
   }
   function sameVal(x, sv) {
     if (sv === null) return x === null || (typeof x === "number" && !Number.isFinite(x));
@@ -254,10 +239,7 @@ globalThis.WaffleJournal = (() => {
   function elements(r) {
     if (r.t === "e") return [r.ref];
     if (r.t !== "s") return [];
-    const {removed, inserted} = opsOf(r), out = new Array(removed.length + inserted.length); let k = 0;
-    for (let i = 0; i < removed.length; i++) out[k++] = removed[i][1];
-    for (let i = 0; i < inserted.length; i++) out[k++] = inserted[i][1];
-    return out;
+    const {removed, inserted} = opsOf(r); return removed.concat(inserted).map(op => op[1]);
   }
   const docInfo = d => d ? {id: d.ref.id, name: d.ref.name || "", kind: d.ref.kind || ""} : null;
   const stretchSize = st => st ? 64 + 48 * (st.base.length + st.path.length) : 0;
@@ -334,16 +316,24 @@ globalThis.WaffleJournal = (() => {
     const kh = n.kh ??= new Map(), c = kh.get(k); if (c && c[0] === kid) return c[1];
     const x = hstr(kid); kh.set(k, [kid, x]); return x;
   };
-  const drop = (n, i) => { const hp = n.hp; if (i < hp.length && hp[i] !== undefined) { n.sum = (n.sum - hp[i] + HM) % HM; hp[i] = undefined; n.todo.push(i); } };
+  // n.hs and n.hp, a list's element hashes and what each adds to n.sum, are flat doubles; -1: not known.
+  const blankHashes = n => new Float64Array(n).fill(-1);
+  function editHashes(arr, removed, inserted) {
+    const out = blankHashes(arr.length - removed.length + inserted.length); let i = 0, j = 0, r = 0, q = 0;
+    while (j < out.length) if (inserted[q]?.[0] === j) { q++; j++; } else if (removed[r]?.[0] === i) { r++; i++; }
+      else { const to = i + Math.min((removed[r]?.[0] ?? arr.length) - i, (inserted[q]?.[0] ?? out.length) - j); out.set(arr.subarray(i, to), j); j += to - i; i = to; }
+    return out;
+  }
+  const drop = (n, i) => { const hp = n.hp; if (i < hp.length && hp[i] >= 0) { n.sum = (n.sum - hp[i] + HM) % HM; hp[i] = -1; n.todo.push(i); } };
   function listHash(n) {
-    const V = n.vals, N = V.length, hs = n.hs ??= new Array(N), of = i => hs[i] ??= valHash(V[i]);
+    const V = n.vals, N = V.length, hs = n.hs ??= blankHashes(N), of = i => hs[i] < 0 ? (hs[i] = valHash(V[i])) : hs[i];
     if (n.sum === undefined) {
-      const hp = n.hp = new Array(N); let sum = 0;
+      const hp = n.hp = blankHashes(N); let sum = 0;
       for (let i = 0; i < N; i++) { hp[i] = link(i ? hs[i - 1] : 19, of(i)); sum = (sum + hp[i]) % HM; }
       n.sum = sum; n.todo = [];
     } else if (n.todo.length) {
       const hp = n.hp; let sum = n.sum;
-      for (const i of n.todo) if (i < N && hp[i] === undefined) { hp[i] = link(i ? of(i - 1) : 19, of(i)); sum = (sum + hp[i]) % HM; }
+      for (const i of n.todo) if (i < N && hp[i] < 0) { hp[i] = link(i ? of(i - 1) : 19, of(i)); sum = (sum + hp[i]) % HM; }
       n.sum = sum; n.todo.length = 0;
     }
     return mix(mix(11, N), n.sum);
@@ -445,12 +435,13 @@ globalThis.WaffleJournal = (() => {
     arr.length = kept.length + inserted.length;
     for (let j = 0, a = 0, q = 0; j < arr.length; j++) arr[j] = q < inserted.length && inserted[q][0] === j ? inserted[q++][pick] : kept[a++];
   }
-  const trackAt = (n, e, i) => { if (!isObj(e)) return; n.at.set(e, i); if (typeof e.id === "string") { if (n.at.has(e.id)) (n.twins ??= new Set()).add(e.id); n.at.set(e.id, i); } };
+  // Places by object (n.at) and by id (n.atId); each map is made when it is first asked for.
+  const trackAt = (n, e, i, byId) => { if (!isObj(e)) return; if (!byId) n.at.set(e, i); else if (typeof e.id === "string") { if (n.atId.has(e.id)) (n.twins ??= new Set()).add(e.id); n.atId.set(e.id, i); } };
   function place(n, h) {
-    let at = n.at; const R = n.refs;
-    if (!at) { at = n.at = new Map(); n.drift = 0; n.twins = null; for (let i = R.length - 1; i >= 0; i--) trackAt(n, R[i], i); }
+    const R = n.refs, byId = typeof h === "string", map = byId ? "atId" : "at"; let at = n[map];
+    if (!at) { if (!n.at && !n.atId) n.drift = 0; at = n[map] = new Map(); if (byId) n.twins = null; for (let i = R.length - 1; i >= 0; i--) trackAt(n, R[i], i, byId); }
     const i = at.get(h); if (i === undefined) return -1;
-    const is = j => { const e = R[j]; return e === h || typeof h === "string" && isObj(e) && e.id === h; };
+    const is = j => { const e = R[j]; return e === h || byId && isObj(e) && e.id === h; };
     if (is(i)) return i;
     for (let d = 1; d <= n.drift; d++) { if (i - d >= 0 && is(i - d)) { at.set(h, i - d); return i - d; } if (i + d < R.length && is(i + d)) { at.set(h, i + d); return i + d; } }
     at.delete(h); return -1;
@@ -509,10 +500,10 @@ globalThis.WaffleJournal = (() => {
   const emptyTuning = v => v?.t === "o" && [...v.kids].every(([k, x]) => k === "meanders" || k === "version" || k === "groups" && x?.t === "a" && !x.refs.length || k === "targets" && x === "{}");
   const meanderRecord = r => { const p = r.node.path;
     return p === "lengthTuning.meanders" || p.startsWith("lengthTuning.meanders.") || r.t === "k" && (p === "lengthTuning" ? r.key === "meanders" : p === "" && r.key === "lengthTuning" && [r.before, r.after].every(v => v === undefined || emptyTuning(v))); };
-  function updateProjection(entry, id, item) {
-    const before = entry.kinds.get(id), after = item?.kind;
+  function updateProjection(entry, id, item, oldKinds) {
+    const before = oldKinds?.has(id) ? oldKinds.get(id) : entry.byId.get(id)?.kind, after = item?.kind;
     if (before !== after) { if (before) entry.counts.set(before, entry.counts.get(before) - 1); if (after) entry.counts.set(after, (entry.counts.get(after) || 0) + 1); }
-    if (item) { entry.byId.set(id, item); entry.kinds.set(id, after); } else { entry.byId.delete(id); entry.kinds.delete(id); }
+    if (item) entry.byId.set(id, item); else entry.byId.delete(id);
     const labelled = entry.labels.get(id), r = item && typeof item.ref === "string" && item.ref ? item.ref : null, nm = item && typeof item.name === "string" && item.name ? item.name : null;
     const sameLabels = !labelled ? (!r && !nm) : (r && nm ? labelled.length === 2 && labelled[0] === r && labelled[1] === nm : r || nm ? labelled.length === 1 && labelled[0] === (r || nm) : false);
     if (!sameLabels) {
@@ -607,32 +598,32 @@ globalThis.WaffleJournal = (() => {
     // ---- shadow hashing & invalidation ---------------------------------------------------------
     rootHash() { return this.kept.root === this.root && this.kept.gen === this.shadowGen ? this.kept.hash : (this.kept.root = this.root, this.kept.gen = this.shadowGen, this.kept.hash = nodeHash(this.root)); }
     unkey(n) { n.hr = undefined; this.shadowGen++; }
-    leaf(n, i) { n.hr = undefined; this.shadowGen++; if (n.locked) holdLock(n, i); if (!n.hs) return; n.hs[i] = undefined; if (n.sum !== undefined) { drop(n, i); drop(n, i + 1); } }
+    leaf(n, i) { n.hr = undefined; this.shadowGen++; if (n.locked) holdLock(n, i); if (!n.hs) return; n.hs[i] = -1; if (n.sum !== undefined) { drop(n, i); drop(n, i + 1); } }
     reshape(n, removed, inserted) {
       n.hr = undefined; this.shadowGen++;
       if (n.locked) { for (const op of removed) n.locked.delete(op[1]); for (const op of inserted) holdLock(n, op[0]); }
-      if (n.at) {
-        const at = n.at, was = n.refs.length - inserted.length;
-        for (const op of removed) if (isObj(op[1])) { at.delete(op[1]); if (typeof op[1].id === "string") at.delete(op[1].id); }
-        for (const op of inserted) trackAt(n, op[1], op[0]);
+      if (n.at || n.atId) {
+        const was = n.refs.length - inserted.length;
+        for (const op of removed) if (isObj(op[1])) { n.at?.delete(op[1]); n.atId?.delete(op[1].id); }
+        for (const op of inserted) { if (n.at) trackAt(n, op[1], op[0], false); if (n.atId) trackAt(n, op[1], op[0], true); }
         if (removed.length || inserted.length && inserted[0][0] < was) n.drift += removed.length + inserted.length;
-        if (n.drift > 4096) n.at = null;
+        if (n.drift > 4096) n.at = n.atId = null;
       }
       if (!n.hs) return;
       if (n.sum !== undefined && n.todo.length * (removed.length + inserted.length) > 4096) n.sum = undefined;
-      if (n.sum === undefined) { edit(n.hs, removed, inserted, 4); n.hp = null; return; }
+      if (n.sum === undefined) { n.hs = editHashes(n.hs, removed, inserted); n.hp = null; return; }
       for (const op of removed) { drop(n, op[0]); drop(n, op[0] + 1); }
       const gone = new Set(removed.map(op => op[0])), todo = [];
       for (const i of n.todo) { if (gone.has(i)) continue; let x = i; for (const op of removed) { if (op[0] < i) x--;
           else break; } for (const op of inserted) { if (op[0] <= x) x++; else break; } todo.push(x); }
-      edit(n.hs, removed, inserted, 4); edit(n.hp, removed, inserted, 4); n.todo = todo;
+      n.hs = editHashes(n.hs, removed, inserted); n.hp = editHashes(n.hp, removed, inserted); n.todo = todo;
       for (const op of inserted) { todo.push(op[0]); drop(n, op[0] + 1); }
     }
     forget(n) {
       n.hr = undefined; this.shadowGen++;
       if (n.t === "o") { n.kh = undefined; for (const kid of n.kids.values()) if (typeof kid === "object") this.forget(kid); return; }
       if (n.t === "l") { for (const v of n.vals) if (v?.t) this.forget(v); return; }
-      n.sum = undefined; n.hp = null; if (n.hs) n.hs = new Array(n.vals.length);
+      n.sum = undefined; n.hp = n.hs = null;
       for (const v of n.vals) if (v?.sh) v.hash = undefined;
     }
     prime(deadline) {
@@ -641,8 +632,8 @@ globalThis.WaffleJournal = (() => {
       const walk = n => {
         if (n.t === "o") { for (const kid of n.kids.values()) if (typeof kid === "object" && !walk(kid)) return false; return true; }
         if (n.t === "l") { for (const v of n.vals) if (v?.t && !walk(v)) return false; return true; }
-        const V = n.vals, hs = n.hs ??= new Array(V.length); if (n === n.doc?.kids.get("items")) lockedOf(n);
-        for (let i = 0; i < V.length; i++) if (hs[i] === undefined) { hs[i] = valHash(V[i]); if (deadline && ++k % 256 === 0 && deadline.timeRemaining() < 1) return false; }
+        const V = n.vals, hs = n.hs ??= blankHashes(V.length); if (n === n.doc?.kids.get("items")) lockedOf(n);
+        for (let i = 0; i < V.length; i++) if (hs[i] < 0) { hs[i] = valHash(V[i]); if (deadline && ++k % 256 === 0 && deadline.timeRemaining() < 1) return false; }
         return true;
       };
       if (!walk(this.root)) return false;
@@ -713,7 +704,7 @@ globalThis.WaffleJournal = (() => {
           n.kids.set(k, s ? this.build(x, s, s === "o" ? depth + 1 : depth, childPath(n, k), n.doc, typeof was === "object" ? was : null) : ((j => j === was ? was : j)(js(x)))); }
         return n;
       }
-      n.refs = v.slice(); n.vals = new Array(v.length); n.sh = t === "a" && /(^|\.)pours$/.test(path); if (t === "a") n.hs = new Array(v.length);
+      n.refs = v.slice(); n.vals = new Array(v.length); n.sh = t === "a" && /(^|\.)pours$/.test(path);
       const oldAt = old && old.t === t ? new Map() : null;
       if (oldAt) for (let i = 0; i < old.refs.length; i++) if (isObj(old.refs[i])) oldAt.set(old.refs[i], old.vals[i]);
       for (let i = 0; i < v.length; i++) { const e = v[i]; n.vals[i] = this.element(n, e, oldAt?.get(e)); if (isWire(n, e)) this.wire(e, this.host.wireStretch?.(e)); }
@@ -899,7 +890,7 @@ globalThis.WaffleJournal = (() => {
     commit(out) {
       if (!out.length) return; if (this.peerDepth) for (const r of out) r.peer = true;
       const prevLib = this.libraryVersion; this.host.weigh?.(out);
-      for (const r of out) { this.journal(r, 1); this.replayNotify(r); }
+      for (const r of out) { this.journal(r, 1); this.replayNotify(r); } this.trimItems();
       for (const r of out) this.log.push(r);
       this.host.recorded?.(out); out.length = 0;
       if (prevLib !== this.libraryVersion) for (const f of libraryListeners) try { f(); } catch (e) { G.console?.error?.(e); } // silent: best-effort-cleanup (isolate listener failure)
@@ -947,13 +938,7 @@ globalThis.WaffleJournal = (() => {
       const kids = new Map(); for (const k of ks) if (n.kids.has(k)) kids.set(k, n.kids.get(k)); for (const [k, v] of n.kids) if (!kids.has(k)) kids.set(k, v);
       n.kids = kids; this.unkey(n);
     }
-    indexOf(n, ref) {
-      if (n.t === "a" && n.refs.length >= 512 && isObj(ref)) { const i = place(n, ref); return i >= 0 ? i : n.refs.indexOf(ref); }
-      let m = this.index.get(n); if (!(m instanceof Map)) { const c = (m || 0) + 1; if (c < 4 || n.refs.length < 512) { this.index.set(n, c);
-          return n.refs.indexOf(ref); } m = new Map(); n.refs.forEach((r, j) => { if (isObj(r)) m.set(r, j); });
-        this.index.set(n, m); }
-      const i = m.get(ref); return i === undefined ? -1 : i;
-    }
+    indexOf(n, ref) { const i = n.refs.length < 512 || !isObj(ref) ? -1 : place(n, ref); return i >= 0 ? i : n.refs.indexOf(ref); }
     gap(libraryChanged = true) { this.sheetCaches = new WeakMap(); this.jbase = this.floor = this.jend() + 1;
       this.jlog = []; this.outer++; this.sheetTreeVersion++; this.parameterVersion++; if (libraryChanged) { this.libraryVersion++;
         this.libLog = []; this.libBase = this.inPlaceBase = this.libraryVersion; this.definitionVersions = new WeakMap(); this.libSet = null; } }
@@ -982,8 +967,9 @@ globalThis.WaffleJournal = (() => {
       if (isObj(ref)) { this.jlog.push([doc, ref, was?.table ? {table: true, id: was.id} : was, present, next?.table ? {table: true, id: next.id} : next, at]);
         if (ref.kind === "part" || partValue(was) || partValue(next)) this.assemblyVersion++;
         if (doc.kind === "schematic" && sheetTreeValue(was) !== sheetTreeValue(next)) this.sheetTreeVersion++; }
-      if (this.jlog.length > 8192) this.gap();
     }
+    // The item journal keeps its newest entries. An older position then reads as unknown; floor and outer stand, as nothing else changed.
+    trimItems() { const cut = this.jlog.length - 16384; if (cut > 16384) { this.jlog = this.jlog.slice(cut); this.jbase += cut; } }
     bumpDocument(doc, key, top) { const v = getOr(this.docVersions, doc, () => ({items: 0, outer: 0, pours: 0, meanders: 0, sourceFill: 0, keys: null}));
       v[key]++; if (key === "items") this.everyItems++; else if (key === "outer") this.everyOuter++;
       if (top != null) (v.keys ??= Object.create(null))[top] = (v.keys[top] || 0) + 1; }
@@ -1050,9 +1036,9 @@ globalThis.WaffleJournal = (() => {
       for (const id of ids) { const def = cache.index.get(id); if (defs && defs.get(id) !== def) return null; deps.push([id, def, this.definitionVersion(def)]); }
       const e = {items: doc.items, count: doc.items.length, source: doc.sourceName, objects, harness, deps, v, projectCache: cache}; cache.sheets.set(doc, e); return e;
     }
-    _range(since) { return !this.dirty && !this.scope && this.root && since != null && since >= this.floor && since <= this.jend() ? since - this.jbase : -1; }
+    _range(since) { return !this.dirty && !this.scope && this.root && since != null && since >= this.jbase && since <= this.jend() ? since - this.jbase : -1; }
     changed(doc, since, limit) { if (this.dirty || this.scope) this.sync(); return this.recordedChanges(doc, since, limit); }
-    _scanSides(doc, since, limit = 2000, trackIds = false) {
+    _scanSides(doc, since, limit = 8192, trackIds = false) {
       if (this.dirty || this.scope) return {seq: null, first: null};
       const seq = this.jend(), from = this._range(since); if (from < 0) return {seq, first: null};
       const first = new Map(), ids = trackIds ? new Set() : null;
@@ -1065,20 +1051,20 @@ globalThis.WaffleJournal = (() => {
           ids.add(ref.id);
           if (isSnap(was)) { const oldId = snapField(was, "id"); if (oldId !== undefined && oldId !== ref.id) ids.add(oldId); }
           else if (was?.table) ids.add(was.id);
-          else if (typeof was === "string" && !was.includes('"id":' + JSON.stringify(ref.id))) { const prev = JSON.parse(was);
+          else if (typeof was === "string" && !was.startsWith('{"id":' + JSON.stringify(ref.id) + ",")) { const prev = JSON.parse(was);
             if (!isObj(prev)) return {seq, first: null}; ids.add(prev.id); }
         }
       }
       return {seq, first, ids};
     }
-    recordedSides(doc, since, limit = 2000) {
+    recordedSides(doc, since, limit = 8192) {
       const {seq, first} = this._scanSides(doc, since, limit); if (!first) return {seq, sides: null};
       const sides = [];
       for (const e of first.values()) { if (e.was === undefined && !e.present) continue;
         sides.push(isSnap(e.was) || isSnap(e.now) ? new SnapSide(e.item, e.was, e.now, e.present) : e); }
       return {seq, sides};
     }
-    recordedChanges(doc, since, limit = 2000) { const {seq, first, ids} = this._scanSides(doc, since, limit, true);
+    recordedChanges(doc, since, limit = 8192) { const {seq, first, ids} = this._scanSides(doc, since, limit, true);
       if (!first) return {seq, ids: null, items: null}; const items = new Map(); for (const [ref, e] of first) if (e.present) items.set(ref.id, ref);
       return {seq, ids, items}; }
     onlyRecordedItemUpdates(doc, since, matches) { const from = this._range(since); if (from < 0) return false;
@@ -1156,7 +1142,7 @@ globalThis.WaffleJournal = (() => {
 
     // ---- item projections, locks, places -------------------------------------------------------
     placeOf(doc, item) { const n = this.itemsNode(doc); if (!n || n.ref !== doc.items || !(isObj(item) || typeof item === "string")) return -1;
-      const i = place(n, item); if (i < 0 || n.twins?.has(isObj(item) ? item.id : item)) return -1;
+      const i = place(n, item); if (i < 0 || n.twins?.has(item)) return -1;
       const e = doc.items[i]; return e === item || typeof item === "string" && isObj(e) && e.id === item ? i : -1; }
     declaredItems(doc, named) {
       const n = this.itemsNode(doc), told = n && Array.isArray(doc.items) ? declaredStructure(n, named, doc.items) : null; if (!told) return null;
@@ -1204,16 +1190,23 @@ globalThis.WaffleJournal = (() => {
             }
           }
         }
-        if (ordered) { for (const id of change.ids) updateProjection(entry, id, change.items.get(id));
+        if (ordered) { const oldKinds = this.oldKinds(doc, since, entry); for (const id of change.ids) updateProjection(entry, id, change.items.get(id), oldKinds);
           for (let k = end; k < doc.items.length; k++) { const item = doc.items[k];
             if (item.kind === "part" && entry.parts.delete(item.id)) updateProjection(entry, item.id, item); } }
-        else if (!entry || !change?.ids || !this.placedItemChanges(entry, doc, change)) { entry = {project, source: doc.items, byId: new Map(), kinds: new Map(), counts: new Map(), parts: new Map(), components: null, named: new Map(), labels: new Map(), defs: new Map(), uses: new Map()};
+        else if (!entry || !change?.ids || !this.placedItemChanges(entry, doc, change)) { entry = {project, source: doc.items, byId: new Map(), counts: new Map(), parts: new Map(), components: null, named: new Map(), labels: new Map(), defs: new Map(), uses: new Map()};
           for (const item of doc.items) updateProjection(entry, item.id, item); this.itemProjections.set(doc, entry); }
       }
       entry.version = version; entry.source = doc.items; entry.components ??= [...entry.parts.values()]; return entry;
     }
+    // The kind that an object of the projection had at `since`, by id, where an edit changed it.
+    oldKinds(doc, since, entry) {
+      const out = new Map(); for (const {item, was} of this._scanSides(doc, since, Infinity).first.values()) if (was !== undefined) {
+        const {id, kind} = isSnap(was) ? {id: snapField(was, "id"), kind: snapField(was, "kind")} : was.table ? {id: was.id, kind: "textframe"} : JSON.parse(was);
+        if (kind !== item.kind && entry.byId.get(id) === item) out.set(id, kind); }
+      return out;
+    }
     placedItemChanges(entry, doc, change) {
-      for (const id of change.ids) updateProjection(entry, id, change.items.get(id));
+      const oldKinds = this.oldKinds(doc, entry.version.seq, entry); for (const id of change.ids) updateProjection(entry, id, change.items.get(id), oldKinds);
       let parts = false, n;
       const inOrder = list => { if (n === undefined) n = this.itemsNode(doc); if (!n) return null;
         const placed = []; for (const item of list) { const i = place(n, item); if (i < 0 || doc.items[i] !== item) return null;
@@ -1273,7 +1266,7 @@ globalThis.WaffleJournal = (() => {
           if (n.t === "a" && isObj(op[1]) && (op[2]?.table || (isSnap(op[2]) ? !sameSnap(op[1], op[2]) : typeof op[2] === "string" ? JSON.stringify(op[1]) !== op[2] : op[2]?.sh && !this.sameShallow(op[1], op[2])))) this.patch(op[1], op[2]);
           if (isWire(n, op[1])) this.wire(op[1], this.wireSplices.get(op), true);
         }
-        edit(n.ref, rem, ins, 1); edit(n.refs, rem, ins, 1); edit(n.vals, rem, ins, 2); this.reshape(n, rem, ins); this.index.delete(n); return;
+        edit(n.ref, rem, ins, 1); edit(n.refs, rem, ins, 1); edit(n.vals, rem, ins, 2); this.reshape(n, rem, ins); return;
       }
       if (r.t === "k") {
         const n = r.node, o = n.ref, to = dir > 0 ? r.after : r.before;
@@ -1285,9 +1278,8 @@ globalThis.WaffleJournal = (() => {
     }
     replayNotify(r) { if (r.t === "r" || !r.node.doc || !pathReplayHooks.size) return; const n = r.node, key = r.t === "k" ? r.key : null; for (const fn of [...pathReplayHooks.values()]) try { fn(n.doc.ref, n.path, key); } catch (e) { G.console?.error?.(e); } /* silent: best-effort-cleanup */ }
     run(recs, dir, held = true) {
-      this.index = new Map();
-      try { if (dir > 0) for (const r of recs) { this.play(r, 1); this.replayNotify(r); } else for (let i = recs.length - 1; i >= 0; i--) { this.play(recs[i], -1);
-          this.replayNotify(recs[i]); } } finally { this.index = new Map(); }
+      for (const r of dir > 0 ? recs : recs.slice().reverse()) { this.play(r, dir); this.replayNotify(r); }
+      this.trimItems();
       if (held) { const came = new Set(); for (const r of recs) for (const n of broughtBack(r, dir)) came.add(n); for (const n of came) if (this.inPlace(n)) this.seat(n, true); }
     }
     seat(n, deep) {
@@ -1330,7 +1322,7 @@ globalThis.WaffleJournal = (() => {
       for (const r of out) { if (r.t === "s" && elements(r).every(e => e?.id != null)) { r.node.shared = true;
           for (const op of opsOf(r).removed) this.outsideLeft.set(op[1], op[3]); } if (documentsOnly && r.t === "s" && r.node === documents) this.gap(false);
         else this.journal(r, 1); this.replayNotify(r); }
-      this.diskEpoch++; return out;
+      this.trimItems(); this.diskEpoch++; return out;
     }
     describe(recs, summary = false) {
       const arrays = new Map(), out = [], keyed = new Map(), at = (n, ref) => getOr(getOr(arrays, n, () => new Map()), ref, () => ({}));
@@ -1448,7 +1440,7 @@ globalThis.WaffleJournal = (() => {
     activate() { this.owed = this.later = false; this.only = null; }
     clear(verifiedProject = null) { this.kept.root = this.root = this.scope = this.only = this.pending = this.libSet = null;
       this.log = []; this.base = 0; this.dirty = this.settled = this.owed = this.later = this.open = this.uncompared = false;
-      this.told = []; this.cleanFolder = verifiedProject; this.index = new Map(); }
+      this.told = []; this.cleanFolder = verifiedProject; }
     reset(verifiedProject) { for (const k in this.vs) this.vs[k] = 0; this.clear(verifiedProject); this.gap(); }
     dispose() { this.clear(); this.jlog = []; this.libLog = []; this.sheetCaches = new WeakMap(); }
   }
@@ -1474,7 +1466,7 @@ globalThis.WaffleJournal = (() => {
       recordAt: pos => j.log[pos - j.base], records: (from = j.base, to = j.end()) => j.log.slice(from - j.base, to - j.base),
       cut: from => j.log.splice(from - j.base), dropFirst: n => { j.log.splice(0, n); j.base += n; },
       prepend: recs => { if (!recs.length) return; j.base -= recs.length; j.log = recs.concat(j.log); }, extend: recs => { for (const r of recs) j.log.push(r); },
-      entries: (from, to) => from < j.floor ? null : j.jlog.slice(from - j.jbase, to - j.jbase),
+      entries: (from, to) => from < j.jbase ? null : j.jlog.slice(from - j.jbase, to - j.jbase),
       node: () => j.root, libraryRefs: () => j.root?.kids.get("library")?.refs || [],
       markLibraryShared() { const l = j.root?.kids.get("library"); if (l) l.shared = true; },
       capture: (p, like) => j.build(p, "o", 0, "", null, like), shadowBytes: () => j.root ? contents(j.root) : 0,

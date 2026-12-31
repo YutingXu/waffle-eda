@@ -124,6 +124,7 @@ require("../support/async-suite.cjs")(async () => {
     const file = files.find(r => r.path === ref.path).file, phys = makeRec(ref.path, file);
     opened.push({ref, file, phys, proj: await engine.run({op: "owner", record: phys, ref})});
   }
+  await new Promise(r => setTimeout(r, 20)); // (the worker packs the rows of what it read after it answered)
   for (const {ref, file, phys, proj} of opened) {
     const existing = new Set(Array.from(F.lines(file), t => t.trimEnd())), moved = Waffle.clone(proj.owner), change = {id: moved.id, kind: ref.kind, put: [], remove: []}; let full;
     if (ref.kind === "library") { moved.footprint.pads[1].x += 0.127; change.owner = moved; full = fileText(M.createLibrary(moved, {previous: file, allocate: id => id})); }

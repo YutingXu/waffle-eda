@@ -587,4 +587,21 @@ for (const layers of [S.preset("6").layers, S.build(["Signal", "Signal", "Signal
   assert.equal(R.compiled(doc, {defs: own, project: p}), compiled, "the context compiled the rules once more");
   U.reset();
 }
+// ---- published SI piece / event / diff-pair coordinates do not alias live item.points ----------
+{
+  const dpRules = R.create();
+  dpRules.diffPairs = [{name: "DP", positive: "DP_P", negative: "DP_N"}];
+  const tp = track("dp", "DP_P", "Top", .2, [[5, 10], [40, 10]]), tn = track("dn", "DP_N", "Top", .2, [[5, 10.35], [15, 10.35], [15, 12], [25, 12], [25, 10.35], [40, 10.35]]);
+  const doc = board([poly("g1", "GND", "Inner 1", 0, 0, 20, 40), poly("g2", "GND", "Inner 1", 24, 0, 60, 40), tp, tn]);
+  const res = SI.analyzeNet(SI.context(doc, defs, {project: projectOf(doc, dpRules)}), "DP_P");
+  assert.ok(res.events.length > 0 && res.diff?.runs.length > 0, "has return-path events and uncoupled diff-pair runs");
+  const snapPieces = JSON.stringify([...res.results.values()].flat().map(p => [p.a, p.b]));
+  const snapEvents = JSON.stringify(res.events.map(e => e.at));
+  const snapRuns = JSON.stringify(res.diff.runs.map(r => [r.a, r.b, r.points]));
+  for (const pt of tp.points) { pt[0] += 7; pt[1] += 3; }
+  for (const pt of tn.points) { pt[0] += 7; pt[1] += 3; }
+  assert.equal(JSON.stringify([...res.results.values()].flat().map(p => [p.a, p.b])), snapPieces, "in-place point edit must not mutate published piece endpoints");
+  assert.equal(JSON.stringify(res.events.map(e => e.at)), snapEvents, "in-place point edit must not mutate published event positions");
+  assert.equal(JSON.stringify(res.diff.runs.map(r => [r.a, r.b, r.points])), snapRuns, "in-place point edit must not mutate published diff-pair run coordinates");
+}
 console.log("si ok");

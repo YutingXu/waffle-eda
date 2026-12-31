@@ -601,4 +601,54 @@ test("the signals model follows the journal across a replaced item list", () => 
   console.log("  kept " + kept + " times, built again " + rebuilt);
 });
 
+test("tally({members: true}) preserves counts when an unkeyed twin shares an id with a keyed item", () => {
+  const project = Waffle.project("Twin members"), doc = project.documents.find(d => d.kind === "pcb");
+  const keys = (item, _d, _defs, add) => { if (item.kind === "teardrop" && item.tag) add(item.tag); };
+  const T = E.tally({keys, members: true, outside: () => false});
+
+  // Case 1: duplicate id present on initial scan (keyed teardrop + unkeyed track sharing id "dup").
+  const td1 = {id: "dup", kind: "teardrop", tag: "k1"}, tr1 = {id: "dup", kind: "track", x: 1};
+  doc.items = [td1, tr1];
+  U.reset(); J.touch(project); J.sync(project);
+  const env = {defs, project};
+  let st = T.read(doc, env);
+  assert.deepEqual(plain(st.counts), ["k1=1"]);
+  tr1.x = 2; J.record(project, {doc, items: [tr1]});
+  st = T.read(doc, env);
+  assert.deepEqual(plain(st.counts), ["k1=1"], "mutating unkeyed twin preserves keyed count");
+  assert.deepEqual([...st.members.get("k1")], ["dup"]);
+
+  // Case 2: starts unique with unkeyed track, keyed twin is added later, then unkeyed twin is mutated or removed.
+  const tr2 = {id: "dup2", kind: "track", x: 1};
+  doc.items = [tr2];
+  U.reset(); J.touch(project); J.sync(project);
+  T.forget(doc);
+  st = T.read(doc, env);
+  assert.deepEqual(plain(st.counts), []);
+  const td2 = {id: "dup2", kind: "teardrop", tag: "k1"};
+  doc.items.push(td2); J.record(project, {doc, items: [td2]});
+  st = T.read(doc, env);
+  assert.deepEqual(plain(st.counts), ["k1=1"]);
+  tr2.x = 2; J.record(project, {doc, items: [tr2]});
+  st = T.read(doc, env);
+  assert.deepEqual(plain(st.counts), ["k1=1"], "mutating unkeyed twin after keyed twin arrived preserves count");
+  assert.deepEqual([...st.members.get("k1")], ["dup2"]);
+  doc.items.splice(doc.items.indexOf(tr2), 1); J.record(project, {doc, items: [tr2]});
+  st = T.read(doc, env);
+  assert.deepEqual(plain(st.counts), ["k1=1"], "removing unkeyed twin preserves keyed twin");
+  assert.deepEqual([...st.members.get("k1")], ["dup2"]);
+
+  // Case 3: starts unique with keyed item, unkeyed twin arrives later.
+  const td3 = {id: "dup3", kind: "teardrop", tag: "k2"};
+  doc.items = [td3];
+  U.reset(); J.touch(project); J.sync(project);
+  T.forget(doc);
+  st = T.read(doc, env);
+  assert.deepEqual(plain(st.counts), ["k2=1"]);
+  const tr3 = {id: "dup3", kind: "track", x: 1};
+  doc.items.push(tr3); J.record(project, {doc, items: [tr3]});
+  st = T.read(doc, env);
+  assert.deepEqual(plain(st.counts), ["k2=1"], "adding unkeyed twin with existing keyed id preserves count");
+});
+
 console.log(passed + " tests passed");

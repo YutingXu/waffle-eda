@@ -67,6 +67,8 @@ for (const size of [.5, 3]) {
   const g4 = boxGrid(4), pt = {box: [1e17, 1, 1e17, 1]}; g4.insert(0, 1, 1, 2, 2); g4.query(4e17, .5, 4e17 + .5, 1, id => hotSeen.push(id));
   boxPairs(far, 1, .1, (i, j) => hotGot.push(i + ">" + j));
   assert.deepEqual([seen, got, hotSeen, hotGot, WaffleSpatial.create([pt], i => i.box, 4).query([1e17 - 1, 0, 1e17 + 1, 2])], [[0], ["0>2", "1>3"], [], ["0>2", "1>3"], [pt]]);
+  const huge = {box: [1e200, 0, 1e200, 0]}, coarse = WaffleSpatial.create([huge], i => i.box, 4), about = [9e199, -1, 1.1e200, 1]; // over 256 levels up
+  assert.deepEqual([coarse.query(about), coarse.remove(huge), coarse.query(about)], [[huge], 0, []]);
   const kept = boxGrid(1), allIds = g => { const ids = []; g.walk(-20, -20, 20, 20, i => ids.push(i)); return ids; };
   for (let round = 0; round < 400; round++) {
     kept.clear(); assert.equal(kept.cells, 0);

@@ -5,8 +5,8 @@ if (!globalThis.WaffleCopper && typeof require === "function") require("./copper
 // Revisioned board & panel geometry resolver shared by editor, workers and output jobs.
 globalThis.WaffleResolvedGeometry = (() => {
   const G = globalThis, Host = G.WaffleKernelHost, bindings = new WeakMap(), views = new WeakMap(), lineage = new WeakMap();
-  const pourCopies = new WeakMap(), copperBoxes = new WeakMap(), layerLists = new Map();
-  const historyLimit = 24, historyRows = 4096, noRegions = Object.freeze([]), EMPTY_BORES = Object.freeze({query: () => []});
+  const pourCopies = new WeakMap(), copperBoxes = new WeakMap();
+  const historyLimit = 24, historyRows = 4096, bulkRows = 2000, noRegions = Object.freeze([]), EMPTY_BORES = Object.freeze({query: () => []});
   const filmFields = ["maskExpansion", "pasteExpansion", "overrideExpansions", "tentVias", "tentTop", "tentBottom"];
   const FIXED_LAYERS = new Set(["Outline", "Top mask", "Bottom mask", "Top paste", "Bottom paste", "Silk", "Bottom silk"]);
   let generation = 0;
@@ -38,7 +38,8 @@ globalThis.WaffleResolvedGeometry = (() => {
   const stale = () => Object.assign(Error("The resolved board geometry revision has expired"), {name: "StaleGeometryError", code: "STALE_GEOMETRY"});
   const isFixedOrCopper = n => !n || n === "Multi" || WaffleLayers.index(n) >= 0 || FIXED_LAYERS.has(n);
   const arcsKey = pour => module("WafflePCBPours").heldField?.(pour, "arcs") || pour.arcs;
-  const extent = row => row.result || row.extent || resolved(row);
+  const extent = row => row.result || (row.ext >= 0 ? row.geometry.extents.get(row.ext) : resolved(row));
+  const sameJSON = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
   function mapInk(ink, transform) {
     if (!transform) return ink;
@@ -80,7 +81,7 @@ globalThis.WaffleResolvedGeometry = (() => {
       return;
     }
     if (item.kind === "track") {
-      const centerline = curves().pathEdges(item); if (!centerline.length) return;
+      const centerline = curves().pathEdges(ctx.live ? {arc: jsonValue(item.arc), points: livePath(item)} : item); if (!centerline.length) return;
       const layer = WaffleLayers.boardLayer(item), width = L.boardStrokeWidth(item);
       if (width !== null) ctx.emit([], "track", layer, {kind: "stroke", centerline, width}, {net: item.net || null}); else ctx.diagnose([], "zero-width-track");
       for (const o of L.traceOpenings(item, layer)) ctx.emit([], o.layer.endsWith(" mask") ? "mask" : "paste", o.layer, {kind: "stroke", centerline, width: o.width});
@@ -98,7 +99,7 @@ globalThis.WaffleResolvedGeometry = (() => {
       for (const [i, s] of (fp?.shapes || noRegions).entries()) if (s.kind !== "text" && s.kind !== "label") graphic(ctx, {...s, layer: WaffleLayers.shapeLayer(item, s)}, ["artwork", String(i)], tf);
     }
   }
-  function resolveDrilling(row, read = null, owner = null) {
+  function resolveDrilling(row, read = null, owner = null, keep = true) {
     if (row.drilling) return row.drilling;
     if (!["pad", "via", "part"].includes(row.item?.kind)) return noDrilling;
     const {geometry} = row, item = read || itemOf(row), {doc, defs, defaults, layers, transform, boreCopper} = geometry, M = material(), bores = [], diagnostics = [];
@@ -118,7 +119,7 @@ globalThis.WaffleResolvedGeometry = (() => {
       },
       diagnose(member, code) { diagnostics.push({owner, member: [...member], code}); }
     });
-    const drilling = immutable({bores, diagnostics}); if (keeps(row)) row.drilling = drilling; return drilling;
+    const drilling = immutable({bores, diagnostics}); if (keep && keeps(row)) row.drilling = drilling; return drilling;
   }
   function resolved(row, artworkOnly = false, keep = true) {
     if (row.result) return artworkOnly ? row.result.value.features : row.result;
@@ -127,7 +128,7 @@ globalThis.WaffleResolvedGeometry = (() => {
     const extentAdd = (b, layer) => { if (!boxes) return; boxes[0] = Math.min(boxes[0], b[0]); boxes[1] = Math.min(boxes[1], b[1]); boxes[2] = Math.max(boxes[2], b[2]); boxes[3] = Math.max(boxes[3], b[3]); if (layer) affected.add(layer); };
     const priorInks = !item && !artworkOnly ? row.prior?.result?.pourInks : null, pourInks = !item && !artworkOnly ? new Map() : null;
     if (pourInks) row.prior = null;
-    const ctx = {project, doc, defs, defaults, owner, item, layers, landRules, priorPour: priorInks ? p => priorInks.get(p) : null,
+    const ctx = {project, doc, defs, defaults, owner, item, live: row.shared, layers, landRules, priorPour: priorInks ? p => priorInks.get(p) : null,
       emit(member, role, layer, artwork, {net = null, polarity = "add", text, source, prior} = {}) {
         const ink = prior ? prior.ink : mapInk(artwork, transform), bounds = prior ? prior.bounds : bounded(inkBounds(ink), owner);
         if (source && pourInks) pourInks.set(source, {ink, bounds});
@@ -140,7 +141,7 @@ globalThis.WaffleResolvedGeometry = (() => {
     };
     collectInk(ctx, geometry);
     if (!artworkOnly && item?.kind !== "track") { module("WaffleMaskOpenings").collect(ctx); service("pcbText", "Board text support").collect(ctx); }
-    const {bores, diagnostics: drilling} = artworkOnly ? noDrilling : resolveDrilling(row, item, owner);
+    const {bores, diagnostics: drilling} = artworkOnly ? noDrilling : resolveDrilling(row, item, owner, keep);
     if (bores.length) { const M = material(); for (const {bore, bounds} of bores) { extentAdd(bounds); for (const l of layers) if (M.overlapsZ(bore.z, l.z)) affected.add(l.name); } }
     for (const d of drilling) diagnostics.push(d);
     let keys;
@@ -150,14 +151,27 @@ globalThis.WaffleResolvedGeometry = (() => {
     const value = immutable({owner, features, bores: bores.map(({bore}) => bore), nominalLands});
     const result = {value, keys, bores, diagnostics: immutable(diagnostics), bounds: boxes.every(Number.isFinite) ? Object.freeze(boxes) : null,
       layers: [...affected], pourInks: pourInks && !pourInks.size && priorInks ? priorInks : pourInks};
-    if (keeps(row)) { if (keep) row.result = result; else row.extent = extentOf(result); }
+    if (keeps(row)) { if (keep) row.result = result; else row.ext = geometry.extents.put(result, row.ext); }
     return result;
   }
-  function extentOf({bounds, layers}) {
-    const key = layers.join("\u0001"); let list = layerLists.get(key);
-    if (!list) { if (layerLists.size > 4096) layerLists.clear(); layerLists.set(key, list = Object.freeze(layers.slice())); }
-    return {bounds, layers: list};
+  // What the rows read once keep: a box and the layers it is on, in columns. The lists of layers are few, each is held once.
+  class Extents {
+    constructor() { this.boxes = new Float64Array(0); this.layers = new Uint32Array(0); this.end = 0; this.free = []; this.lists = []; this.ids = new Map(); }
+    put({bounds, layers}, slot = -1) {
+      if (slot < 0) slot = this.free.length ? this.free.pop() : this.end++;
+      if (slot >= this.layers.length) {
+        const {boxes, layers: ids} = this, room = slot + (slot >> 1) + 16;
+        (this.boxes = new Float64Array(4 * room)).set(boxes); (this.layers = new Uint32Array(room)).set(ids);
+      }
+      const key = layers.join("\u0001"); let id = this.ids.get(key);
+      if (id === undefined) { this.ids.set(key, id = this.lists.length); this.lists.push(Object.freeze([...layers])); }
+      for (let k = 0; k < 4; k++) this.boxes[4 * slot + k] = bounds ? bounds[k] : NaN;
+      this.layers[slot] = id; return slot;
+    }
+    get(slot) { const box = Array.from(this.boxes.subarray(4 * slot, 4 * slot + 4)); return {bounds: Number.isNaN(box[0]) ? null : Object.freeze(box), layers: this.lists[this.layers[slot]]}; }
+    misses(slot, q) { const i = 4 * slot, b = this.boxes; return b[i] > q[2] || b[i + 2] < q[0] || b[i + 1] > q[3] || b[i + 3] < q[1]; }
   }
+  const dropExtent = row => { if (row?.ext >= 0) { row.geometry.extents.free.push(row.ext); row.ext = -1; } };
   function stamp(project, doc, sources, shown = false) {
     const U = G.WaffleJournal; if (!U) return null;
     const docs = [doc, ...sources.filter(s => s !== doc)], vs = docs.map(d => U.documentVersions(d, project, true) || U.verifiedDocumentVersions(d, project));
@@ -180,22 +194,28 @@ globalThis.WaffleResolvedGeometry = (() => {
     }
     pourCopies.set(r, {fields, copy}); return copy;
   }
+  const keepsPours = d => Array.isArray(d?.pours) && d.pours.length > 0 && typeof d.toJSON !== "function";
+  function drawingCopy(d) {
+    if (!keepsPours(d)) return jsonValue(d);
+    const next = {}; for (const k of Object.keys(d)) if (!skipVal(d[k])) next[k] = k === "pours" ? d.pours.map(pourCopy) : jsonValue(d[k]);
+    return next;
+  }
   function sourceCopy(meta) {
-    const d = meta.pcbDrawing, pours = d?.pours;
-    if (!Array.isArray(pours) || !pours.length || typeof d.toJSON === "function") return clone(meta);
-    const {pcbDrawing, ...rest} = meta, copy = clone(rest), next = {};
-    for (const k of Object.keys(d)) if (!skipVal(d[k])) next[k] = k === "pours" ? pours.map(pourCopy) : jsonValue(d[k]);
-    return Object.fromEntries(Object.keys(meta).filter(k => k === "pcbDrawing" || Object.hasOwn(copy, k)).map(k => [k, k === "pcbDrawing" ? next : copy[k]]));
+    if (!keepsPours(meta.pcbDrawing)) return clone(meta);
+    const {pcbDrawing, ...rest} = meta, copy = clone(rest);
+    return Object.fromEntries(Object.keys(meta).filter(k => k === "pcbDrawing" || Object.hasOwn(copy, k)).map(k => [k, k === "pcbDrawing" ? drawingCopy(pcbDrawing) : copy[k]]));
   }
   function boardGeometry(project, doc, binding, transform, instancePath, panelProfile) {
     const {defs, defaults} = binding, {items, ...meta} = doc, source = binding.detached ? meta : sourceCopy(meta);
     const layers = immutable(material().layers(doc, project)), substrateTop = layers.find(l => l.kind === "dielectric" && l.z)?.z[1];
-    return {doc: source, project, defs, defaults, layers, transform, substrateTop, boreCopper: new Map(layers.filter(l => l.kind === "copper").map(l => [l.name, l.z])),
+    return {doc: source, project, defs, defaults, layers, transform, extents: new Extents(), substrateTop, boreCopper: new Map(layers.filter(l => l.kind === "copper").map(l => [l.name, l.z])),
       landRules: module("WaffleMaskOpenings").rulesForView(doc, project), documentId: panelProfile ? binding.root.id : doc.id, instancePath: Object.freeze(instancePath), panelProfile};
   }
   const sourceBoard = (project, doc, binding, tf, ip, pp) => withCopper(boardGeometry(project, doc, binding, tf, ip, pp), project, doc, binding);
-  function sourceBoardAgain(geometry, project, doc, binding) {
+  // The board after an edit of its items or its copper alone: nothing else of it is copied, walked or compiled again.
+  function sourceBoardAgain(geometry, project, doc, binding, copperChanged) {
     const next = {}; for (const [k, f] of Object.entries(Object.getOwnPropertyDescriptors(geometry))) if (!f.get) next[k] = f.value;
+    if (copperChanged) next.doc = {...geometry.doc, pcbDrawing: drawingCopy(doc.pcbDrawing), sourcePourSignature: jsonValue(doc.sourcePourSignature)};
     return withCopper(next, project, doc, binding);
   }
   function withCopper(geometry, project, doc, binding) {
@@ -215,11 +235,22 @@ globalThis.WaffleResolvedGeometry = (() => {
   class Row {
     constructor(geometry, item, hold) {
       this.id = item?.id; this.item = item && hold === "copy" ? clone(item) : item; this.geometry = geometry;
-      this.result = null; this.extent = null; this.shared = !!item && hold === "share";
+      this.result = null; this.ext = -1; this.shared = !!item && hold === "share";
     }
     get owner() { const {documentId, instancePath} = this.geometry; return Object.freeze(this.item ? {documentId, instancePath, kind: "item", id: this.id} : {documentId, instancePath, kind: "board"}); }
   }
-  const rowFor = (g, item, hold = "copy") => new Row(g, item, hold), itemOf = r => r.shared ? clone(r.item) : r.item, keeps = r => !r.shared || !liveDrag(r.geometry.project);
+  // A live item for collectInk() to read. A feature freezes what it holds, so nested values are copied, but not the path of
+  // a track (livePath) nor what no ink reads: a pour polygon's fields and a part's 3D bodies.
+  function itemOf({item, shared}) {
+    if (!shared || item.kind === "track" || item.kind === "polygon" && !item.keepout) return item;
+    const out = {}, own = G.WafflePackedBoard.plain(item); for (const k of Object.keys(own)) if (k !== "bodies3d") out[k] = k === "points" ? livePath(item) : jsonValue(own[k]);
+    return out;
+  }
+  function livePath(item) {
+    const flat = [], n = G.WafflePackedBoard.readPoints(item, flat);
+    return n < 0 ? jsonValue(item.points) : Array.from({length: n}, (_, i) => [jsonValue(flat[2 * i]), jsonValue(flat[2 * i + 1])]);
+  }
+  const rowFor = (g, item, hold = "copy") => new Row(g, item, hold), keeps = r => !r.shared || !liveDrag(r.geometry.project);
   function pathPlan({root, project, defs}) {
     if (root.kind === "pcb") return [{doc: root, instancePath: []}];
     const panel = service("panel", "Panelization support").resolvedPlacement(project, root, defs);
@@ -347,10 +378,26 @@ globalThis.WaffleResolvedGeometry = (() => {
     }
     return true;
   }
+  // The definitions are the live ones too. A row made before one was edited in place, and never resolved, reads it as
+  // the journal recorded it; false where the journal does not know.
+  function holdDefinitions(binding, since, changed) {
+    const was = G.WaffleJournal?.definitionsChanged?.(since), rows = [];
+    for (const g of binding.groups.values()) for (const def of changed) for (const id of g.byDefinition.get(def) || []) rows.push(g.rows.get(id));
+    for (const {owners} of binding.history) for (const {before, after} of owners.values()) rows.push(before, after);
+    for (const r of rows) {
+      if (r?.item?.kind !== "part" || r.result || r.ext >= 0 || !changed.has(r.item.def)) continue;
+      const {defs} = r.geometry, def = defs.get(r.item.def);
+      if (!def || def !== binding.defs.get(r.item.def) || was && !was.has(def)) continue;
+      const text = was?.get(def); if (typeof text !== "string") return false;
+      defs.set(r.item.def, JSON.parse(text));
+    }
+    return true;
+  }
   function advance(binding, next, plan, defChanges) {
     const U = G.WaffleJournal, previous = binding.stamp;
     if (!previous || !U || next.versions.get(binding.root).floor !== previous.versions.get(binding.root)?.floor || !holdRecorded(binding, previous, next)) { cold(binding, plan); return null; }
     if (plan !== binding.activePlan || [...next.versions].some(([doc, v]) => geometryRebuilds(previous.versions.get(doc), v))) { const old = binding.groups; cold(binding, plan); return allRowsChanged(old, binding.groups); }
+    if (defChanges?.size && !holdDefinitions(binding, previous.versions.get(binding.root).library, defChanges)) { cold(binding, plan); return null; }
     const deltas = [];
     for (const group of binding.groups.values()) {
       const {doc, rows, input} = group, old = previous.versions.get(doc), v = next.versions.get(doc), itemsChanged = v?.items !== old?.items;
@@ -363,7 +410,9 @@ globalThis.WaffleResolvedGeometry = (() => {
       const layerNames = delta ? new Set(group.geometry.layers.map(r => r.name)) : null;
       const objectsMay = delta && ([...delta.change.ids].some(id => { const a = rows.get(id)?.item, b = delta.change.items.get(id); return ["kind", "layer", "fromLayer", "toLayer", "def"].some(k => a?.[k] !== b?.[k]) && !sameLayers(group, a, b, appended, layerNames); })
         || delta.reorder && (!placed || [...placed.keys()].some(i => !sameLayers(group, i, null, [], layerNames))));
-      const mayLayers = objectsMay && !firstsStand(group, doc, delta, old?.seq, v?.seq) || copperVersion(v) !== copperVersion(old) || defChanges?.size && [...defChanges].some(id => group.byDefinition.has(id));
+      const defsMay = defChanges?.size && [...defChanges].some(id => group.byDefinition.has(id));
+      if (defsMay) group.firsts = null; // the layers its parts had are not known any more
+      const mayLayers = objectsMay && !firstsStand(group, doc, delta, old?.seq, v?.seq) || copperVersion(v) !== copperVersion(old) || defsMay;
       if (mayLayers && JSON.stringify(material().layers(input.doc, binding.project)) !== JSON.stringify(group.geometry.layers)) { const oldG = binding.groups; cold(binding, plan); return allRowsChanged(oldG, binding.groups); }
       deltas.push({group, delta});
     }
@@ -371,8 +420,8 @@ globalThis.WaffleResolvedGeometry = (() => {
     for (const {group, delta} of deltas) {
       const {rows, input} = group, old = previous.versions.get(group.doc), v = next.versions.get(group.doc);
       if (copperVersion(v) !== copperVersion(old) || !input.panelProfile && (v?.items !== old?.items || defChanges?.size) && (input.doc.pcbDrawing?.pours?.length || group.board.geometry.copper || group.board.geometry.copperProblem)) {
-        const {doc: authored, instancePath, transform, panelProfile} = input, itemsOnly = !defChanges?.size && copperVersion(v) === copperVersion(old) && outside(v) === outside(old);
-        const nextBoard = rowFor(itemsOnly ? sourceBoardAgain(group.board.geometry, binding.project, authored, binding) : sourceBoard(binding.project, authored, binding, transform, instancePath, panelProfile), null);
+        const {doc: authored, instancePath, transform, panelProfile} = input, stands = !defChanges?.size && outside(v) === outside(old);
+        const nextBoard = rowFor(stands ? sourceBoardAgain(group.board.geometry, binding.project, authored, binding, copperVersion(v) !== copperVersion(old)) : sourceBoard(binding.project, authored, binding, transform, instancePath, panelProfile), null);
         nextBoard.prior = group.board.result ? group.board : group.board.prior; remember(changed, group.board, nextBoard); group.board = nextBoard;
       }
       if (defChanges?.size) {
@@ -391,7 +440,7 @@ globalThis.WaffleResolvedGeometry = (() => {
           if (before) {
             unindexItem(group, before.item);
             if (!item) { remember(changed, before, undefined); rows.delete(id); }
-            else { const row = rowFor(group.geometry, item, "share"); indexItem(group, row); if (samePolygonGeometry(before.item, row.item)) { row.result = before.result; row.extent = before.extent; } else remember(changed, before, row); }
+            else { const row = rowFor(group.geometry, item, "share"); indexItem(group, row); if (samePolygonGeometry(before.item, row.item)) { row.result = before.result; row.ext = before.ext; before.ext = -1; } else remember(changed, before, row); }
           } else if (reorder && item) addRow(item, undefined);
         }
         for (const item of append) { addRow(item, undefined); sides.push(item); }
@@ -420,7 +469,7 @@ globalThis.WaffleResolvedGeometry = (() => {
   }
   function* changedFeatures(before, after) {
     const left = new Map(before.map(f => [featureKey(f.key), f])), right = new Map(after.map(f => [featureKey(f.key), f]));
-    for (const id of new Set([...left.keys(), ...right.keys()])) { const a = left.get(id), b = right.get(id); if (JSON.stringify(a) !== JSON.stringify(b)) { if (a) yield a; if (b) yield b; } }
+    for (const id of new Set([...left.keys(), ...right.keys()])) { const a = left.get(id), b = right.get(id); if (!sameJSON(a, b)) { if (a) yield a; if (b) yield b; } }
   }
   function sameCopperInk(a, b) {
     const P = module("WafflePCBPours");
@@ -440,10 +489,18 @@ globalThis.WaffleResolvedGeometry = (() => {
   }
   function boardDamage(before, after, note) {
     const a = before.geometry, b = after.geometry;
-    if (!a.transform && !b.transform && !a.panelProfile && !b.panelProfile && JSON.stringify(a.doc.outline) === JSON.stringify(b.doc.outline) && JSON.stringify(a.doc.boardShape) === JSON.stringify(b.doc.boardShape)) {
+    if (!a.transform && !b.transform && !a.panelProfile && !b.panelProfile && sameJSON(a.doc.outline, b.doc.outline) && sameJSON(a.doc.boardShape, b.doc.boardShape)) {
       const prior = a.copper?.regions || noRegions, next = b.copper?.regions || noRegions;
       if (prior.length === next.length && prior.every((p, i) => p === next[i] || sameCopperInk(p, next[i]))) return;
-      if (!prior.length || !next.length) { const row = prior.length ? before : after; for (const p of prior.length ? prior : next) { const box = copperBounds(p, row); if (box) note(p.layer, box); } return; }
+      // Only the regions that came or went are damage. Their boxes need no resolved features.
+      const left = new Map(), key = p => [p.layer, p.net || "", p.count].join("\u0000"), damage = (p, row) => { const box = copperBounds(p, row); if (box) note(p.layer, box); };
+      for (const p of prior) { const k = key(p); if (left.has(k)) left.get(k).push(p); else left.set(k, [p]); }
+      for (const p of next) {
+        const alike = left.get(key(p)) || []; let at = alike.indexOf(p); if (at < 0) at = alike.findIndex(q => sameCopperInk(q, p));
+        if (at < 0) damage(p, after); else alike.splice(at, 1);
+      }
+      for (const gone of left.values()) for (const p of gone) damage(p, before);
+      return;
     }
     const was = resolved(before);
     if (!after.result && !after.prior?.result?.pourInks?.size && a.transform === b.transform) after.prior = before;
@@ -471,8 +528,7 @@ globalThis.WaffleResolvedGeometry = (() => {
     const iterable = build => ({[Symbol.iterator]() { assertCurrent(); const src = build(); return {[Symbol.iterator]() { return this; }, next() { assertCurrent(); return src.next(); }}; }});
     function* features({layer, bounds} = {}) {
       for (const row of rows()) {
-        const known = (row.result || row.extent)?.bounds;
-        if (!mayBeOnLayer(row, layer) || bounds && known && !intersects(known, bounds)) continue;
+        if (!mayBeOnLayer(row, layer) || bounds && (row.result ? row.result.bounds && !intersects(row.result.bounds, bounds) : row.ext >= 0 && row.geometry.extents.misses(row.ext, bounds))) continue;
         for (const f of resolved(row).value.features) if ((!layer || f.key.layer === layer) && (!bounds || intersects(f.bounds, bounds))) yield f;
       }
     }
@@ -544,7 +600,7 @@ globalThis.WaffleResolvedGeometry = (() => {
     const versions = new Map(), defs = new Map(), changed = new Set(binding.defs?.keys()), U = G.WaffleJournal;
     for (const def of binding.project.library) {
       const version = U?.definitionVersion?.(def) ?? null, prior = binding.definitionSources?.get(def.id), sameDef = version != null && prior?.def === def && prior.version === version;
-      versions.set(def.id, {def, version}); defs.set(def.id, sameDef ? binding.defs.get(def.id) : clone(def)); if (sameDef) changed.delete(def.id); else changed.add(def.id);
+      versions.set(def.id, {def, version}); defs.set(def.id, def); if (sameDef) changed.delete(def.id); else changed.add(def.id);
     }
     binding.definitionSources = versions; binding.defs = defs; return changed;
   }
@@ -579,8 +635,12 @@ globalThis.WaffleResolvedGeometry = (() => {
     if (!edited) binding.history.length = 0;
     else {
       binding.history.push({previous, owners: edited});
-      const count = (ls, of) => { let n = 0; for (const x of ls) n += of(x); return n; }, most = Math.max(historyRows, count(binding.groups.values(), g => g.rows.size) / 2);
-      let held = count(binding.history, e => e.owners.size); while (binding.history.length > historyLimit || held > most && binding.history.length > 1) held -= binding.history.shift().owners.size;
+      const count = (ls, of) => { let n = 0; for (const x of ls) n += of(x); return n; };
+      // (An edit of very many objects lets the steps before it go: a reader further behind reads the board again.)
+      const most = edited.size > bulkRows ? 0 : Math.max(historyRows, count(binding.groups.values(), g => g.rows.size) / 2);
+      let held = count(binding.history, e => e.owners.size); while (binding.history.length > historyLimit || held > most && binding.history.length > 1) {
+        const {owners} = binding.history.shift(); held -= owners.size; for (const {before} of owners.values()) dropExtent(before);
+      }
     }
     const assertCurrent = () => { const v = stamp(project, root, binding.sources, next.shown); if (binding.token !== token || !v || !same(next.key, v.key)) throw stale(); };
     return binding.view = makeView(binding, token, assertCurrent, since => { const i = binding.history.findIndex(e => e.previous === since); return i < 0 ? filmChanges(binding, since) : journalChanges(binding.history, i); });
@@ -611,11 +671,11 @@ globalThis.WaffleResolvedGeometry = (() => {
       }
     }
     const rows = overlayRows(fromRows, replace);
-    if (definitions.size) for (const [k, r] of rows) if (definitions.has(r.item?.def)) put(k, r.owner, rowFor({...r.geometry, defs: binding.defs}, r.item));
+    if (definitions.size) for (const [k, r] of rows) if (definitions.has(r.item?.def)) put(k, r.owner, rowFor({...r.geometry, defs: binding.defs, extents: new Extents()}, r.item));
     for (const e of edits) if (e.kind === "item") {
       const g = binding.groups.get(occurrenceKey(e.owner));
       if (!g || e.owner.kind !== "item" || e.value && e.value.id !== e.owner.id) throw TypeError("Invalid preview item owner");
-      put(ownerKey(e.owner), e.owner, e.value ? rowFor({...g.geometry, defs: binding.defs}, e.value) : undefined);
+      put(ownerKey(e.owner), e.owner, e.value ? rowFor({...g.geometry, defs: binding.defs, extents: new Extents()}, e.value) : undefined);
     }
     const changed = []; for (const [k, r] of replace) { const b = beforeRows.owner(owners.get(k)); if (b) changed.push(b); if (r) changed.push(r); }
     const ticket = ++orig.preview, token = revision(binding, "preview");
@@ -668,7 +728,7 @@ globalThis.WaffleResolvedGeometry = (() => {
   function keptRows(project, root) {
     const out = {};
     for (const b of bindings.get(project)?.get(root)?.values() || []) for (const g of b.groups?.values() || [])
-      for (const r of g.rows.values()) { const k = out[r.item.kind] ??= {rows: 0, results: 0, extents: 0, shared: 0}; k.rows++; if (r.result) k.results++; if (r.extent) k.extents++; if (r.shared) k.shared++; }
+      for (const r of g.rows.values()) { const k = out[r.item.kind] ??= {rows: 0, results: 0, extents: 0, shared: 0}; k.rows++; if (r.result) k.results++; if (r.ext >= 0) k.extents++; if (r.shared) k.shared++; }
     return out;
   }
   return Object.freeze({read, preview, readEditor, prepareEditor, keptFirsts, keptRows,

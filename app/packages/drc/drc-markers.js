@@ -1284,6 +1284,30 @@ globalThis.WaffleDRCMarkers = (() => {
     ctx.restore();
   }
   const revOf = host => { try { return host?.revision?.() ?? null; } catch { return null; } };
+  // Whether a small exact change of a board's published findings can show in one of its panes. left: those no longer
+  // published, came: those that are, or that moved in the list (drc-view.js diffLists). A finding shows where its box
+  // reaches a pane's view, and in an overview where the box of its cell does: the cell draws a finding alone in it with
+  // its objects. True when a place is not known. The box of a finding that came unseen is kept for when it leaves.
+  const CHANGE_MAX = 64, unseen = new WeakMap();
+  function changeShows(host, doc, left, came) {
+    if (left.length + came.length > CHANGE_MAX) return true;
+    const defs = host.defs(), g = geometry(doc, defs, revOf(host)), arrived = came.map(v => box(doc, defs, v, g.ids));
+    const boxes = arrived.concat(left.map(v => {
+      const t = g.latest[v.waived ? "waived" : "active"], k = !t || t.columns.table !== t ? -1 : t.slotOf ? t.slotOf.get(v) ?? -1 : t.found.indexOf(v);
+      return k < 0 ? unseen.get(v) : boxAt(t, k);
+    }));
+    for (const {docId, view, canvas} of host.panes?.() || []) if (docId === doc.id) {
+      const seen = view?.worldViewport?.(null, PADDING), cells = () => paneEligibility.get(canvas)?.get(doc)?.index;
+      if (!seen || boxes.some(b => !b || reaches(b, seen)) || P.pcbCell({scale: view.scale?.(), worldToScreen: view.worldToScreen}) && boxes.some(b => cellsReach(cells(), b, seen))) return true;
+    }
+    came.forEach((v, k) => unseen.set(v, arrived[k])); return false;
+  }
+  function cellsReach(index, b, view) {
+    const [x0, y0, x1, y1] = b.map(n => Math.floor(n / index?.cell));
+    if (!((x1 - x0 + 1) * (y1 - y0 + 1) <= CHANGE_MAX)) return true; // (also without an index)
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) if (reaches(index.columns.get(x)?.get(y)?.bounds, view)) return true;
+    return false;
+  }
   // drc-view.js renderer: null when markers are off.
   function renderFor(host, doc, list, {focused = null, hover = null, waived = null, publication = null, preview = false} = {}) {
     if (!list?.length && !waived?.length && boards.has(doc)) boards.get(doc).latest = {};
@@ -1471,6 +1495,6 @@ globalThis.WaffleDRCMarkers = (() => {
     go();
   }
 
-  return Object.freeze({overviewStats: () => ({...layerStats}), COLORS, glyph, severity, shapes, box, visibleList, overlay, renderFor, markerAt, groupAt, describe, statusText, shortObject, zoom, fly, pick:(...args) => globalThis.WaffleDRCView.pick(...args),
+  return Object.freeze({overviewStats: () => ({...layerStats}), COLORS, glyph, severity, shapes, box, visibleList, overlay, renderFor, changeShows, markerAt, groupAt, describe, statusText, shortObject, zoom, fly, pick:(...args) => globalThis.WaffleDRCView.pick(...args),
     hovered, clicked, clickedEmpty, setLine, lightShort});
 })();

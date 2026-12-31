@@ -14,7 +14,7 @@ const fileText = name => fs.readFileSync(appFile(name), "utf8");
 
 if (!isMainThread) {
   // Run the browser worker entry on a real OS worker without exposing CommonJS globals.
-  const w = vm.createContext({TextDecoder, TextEncoder, atob, btoa, URL, crypto:require("node:crypto").webcrypto});
+  const w = vm.createContext({TextDecoder, TextEncoder, atob, btoa, URL, setTimeout, crypto:require("node:crypto").webcrypto});
   // A browser deserializes each message in the receiving worker, including plain records and binary transfers.
   const port = moveMessagePortToContext(parentPort, w);
   w.self = w;

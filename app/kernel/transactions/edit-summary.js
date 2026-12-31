@@ -171,7 +171,7 @@ globalThis.WaffleEditSummary = (() => {
     return out;
   }
   const copperFor = (doc, defs, stamp) => { const old = stamp && coppers.get(doc); if (old && old.key === stamp.text && old.defs === defs) return old.lookup; const lookup = G.WaffleLandContours?.copperLookup?.(doc, defs); if (stamp && lookup) coppers.set(doc, {key: stamp.text, defs, lookup}); return lookup; };
-  const idIn = (v, id) => typeof v === "string" ? (v.includes('"id":"' + id + '"') ? id : recorded(v).id) : v.id;
+  const idIn = (v, id) => typeof v !== "string" ? v.id : v.startsWith('{"id":' + JSON.stringify(id) + ",") ? id : recorded(v).id;
   function of(doc, from, env = {}) {
     const store = env.store || G.WaffleJournal, since = typeof from === "number" ? from : from?.seq;
     if (!store?.recordedSides || !doc || since == null) return null;
