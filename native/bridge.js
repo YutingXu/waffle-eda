@@ -426,17 +426,21 @@
     receive(id, result, error, false);
   }
   webview?.addEventListener("sharedbufferreceived", event => {
-    const buffer = event.getBuffer();
+    const meta = event.additionalData;
+    let buffer = null;
     try {
-      const meta = event.additionalData;
-      if (!buffer || !meta || meta.type !== "folderReadBuffer" || typeof meta.id !== "number" || typeof meta.index !== "number") return;
-      if (!getPending(meta.id)) return;
+      buffer = event.getBuffer();
+      if (meta?.type !== "folderReadBuffer" || typeof meta.id !== "number" || typeof meta.index !== "number" || !getPending(meta.id)) return;
+      if (!buffer) throw Error("it is empty");
       const copy = new Uint8Array(buffer.byteLength);
       copy.set(new Uint8Array(buffer));
       let entry = sharedBuffers.get(meta.id);
       if (!entry) sharedBuffers.set(meta.id, entry = {expected: 0, buffers: new Map(), reply: null});
       entry.buffers.set(meta.index, copy);
       deliverSharedReply(meta.id, entry);
+    } catch (error) { // The read ends here: its reply would wait for this buffer for ever.
+      sharedBuffers.delete(meta?.id);
+      receive(meta?.id, null, "The shared project read buffer could not be read: " + error.message, false);
     } finally {
       if (buffer) webview.releaseBuffer?.(buffer);
     }
@@ -478,7 +482,7 @@
       const result = message.result ?? null, error = message.error ?? null;
       const sharedCount = !error && Array.isArray(result?.files)
         ? result.files.reduce((n, f) => n + (typeof f?.__sharedBuffer === "number" ? 1 : 0), 0) : 0;
-      if (sharedCount > 0) {
+      if (sharedCount > 0 && getPending(message.id)) {
         let entry = sharedBuffers.get(message.id);
         if (!entry) sharedBuffers.set(message.id, entry = {expected: sharedCount, buffers: new Map(), reply: null});
         else entry.expected = sharedCount;

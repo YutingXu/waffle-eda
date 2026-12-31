@@ -529,6 +529,17 @@ async function sharedBufferReads() {
   assert.equal(releasedBuffers.length, 5, "stray buffer for unknown id is released without copying");
   sharedBuffer(null, {type:"folderReadBuffer", id:999999, index:0});
   assert.equal(releasedBuffers.length, 5, "null shared buffer does not invoke releaseBuffer");
+
+  // 4. A buffer that cannot be taken ends its read with an error, before or after the reply, and nothing waits for it.
+  const tooLarge = {get byteLength() { throw RangeError("Array buffer allocation failed"); }};
+  for (const buffer of [null, tooLarge]) for (const first of ["buffer", "reply"]) {
+    const read = api.folderRead({grant:"g1", lease:"l1", paths:["Large.wpcb"]}), id = calls.at(-1).id;
+    const send = {buffer: () => sharedBuffer(buffer, {type:"folderReadBuffer", id, index:0}),
+      reply: () => host({id, result:{files:[{path:"Large.wpcb", sha256:"e".repeat(64), length:9, __sharedBuffer:0}]}, error:null})};
+    send[first](); send[first === "buffer" ? "reply" : "buffer"]();
+    await assert.rejects(Promise.race([read, new Promise(r => setTimeout(r, 200))]), /could not be read/);
+  }
+  assert.equal(releasedBuffers.length, 7);
 }
 
 async function main() {
