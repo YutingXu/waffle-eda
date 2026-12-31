@@ -1,5 +1,5 @@
 "use strict";
-// Canonical Format 2.0 bytes and immutable, byte-indexed owner rows.
+// Canonical Format 2.0 bytes and immutable owner rows in blocks.
 globalThis.WaffleFormat2 = (() => {
   const FORMAT = "2.0";
   const tableFeature = "notebook.table.v1", tableKinds = new Set(["notebookTable", "tableRow", "tableColumn", "tableCell", "tableMerge"]);
@@ -173,8 +173,8 @@ globalThis.WaffleFormat2 = (() => {
   function unsupportedMessage(file) { return (file.unsupportedFeatures ?? []).map(requirement => featureMessage(requirement,file.header.formatVersion)).join(" "); }
   function byteLength(line) { return ascii.test(line) ? line.length : enc.encode(line).byteLength; }
 
-  class Row {
-    constructor(rec, text, bytes = byteLength(text) + 1) { this.held = rec; this.text = text; this.bytes = bytes; this.id = rec.id; this.kind = rec.kind; this.order = rec.order; this.crlf = false; }
+  class Row { // order: what counts for the tail order, "" for none
+    constructor(rec, text, bytes = byteLength(text) + 1, {id, kind, order} = rec) { this.held = rec; this.text = text; this.bytes = bytes; this.id = id; this.kind = kind; this.order = typeof order === "string" ? order : ""; this.crlf = false; }
     get record() { return this.held ?? freeze(JSON.parse(this.text)); }
     get line() { return this.text + "\n"; }
     get physical() { return this.text + (this.crlf ? "\r\n" : "\n"); }
@@ -287,52 +287,98 @@ globalThis.WaffleFormat2 = (() => {
     const root = before.syntax; return readRow(text.slice(0, root.start) + render(root, before.record, next) + text.slice(root.end, -1), header ? 1 : 2, options);
   }
 
-  // Persistent AVL tree indexed by record ID with byte-offset aggregates.
-  const height = n => n?.height ?? 0, size = n => n?.size ?? 0, bytesBelow = n => n?.bytes ?? 0, physicalBytes = r => r ? r.bytes + Number(r.crlf) : 0;
-  function node(value, left = null, right = null) {
-    let tailOrder = !value.opaque && typeof value.order === "string" ? value.order : "";
-    if (left?.tailOrder > tailOrder) tailOrder = left.tailOrder; if (right?.tailOrder > tailOrder) tailOrder = right.tailOrder;
-    return {value, left, right, height: 1 + Math.max(height(left), height(right)), size: 1 + size(left) + size(right), bytes: value.bytes + bytesBelow(left) + bytesBelow(right),
-      tailOrder, retainsSyntax: !!(value.retained || left?.retainsSyntax || right?.retainsSyntax), crlf: Number(value.crlf) + (left?.crlf ?? 0) + (right?.crlf ?? 0)};
-  }
-  const rotL = r => { const p = r.right; return node(p.value, node(r.value, r.left, p.left), p.right); }, rotR = r => { const p = r.left; return node(p.value, p.left, node(r.value, p.right, r.right)); };
-  const balance = r => height(r.left) - height(r.right) > 1 ? rotR(height(r.left.left) < height(r.left.right) ? node(r.value, rotL(r.left), r.right) : r)
-    : height(r.right) - height(r.left) > 1 ? rotL(height(r.right.right) < height(r.right.left) ? node(r.value, r.left, rotR(r.right)) : r) : r;
-  const treeFromSorted = (arr, s = 0, e = arr.length) => s === e ? null : ((m => node(arr[m], treeFromSorted(arr, s, m), treeFromSorted(arr, m + 1, e)))(s + ((e - s) >> 1)));
-  function locate(root, id) {
-    let offset = 0;
-    while (root) {
-      const o = compare(id, root.value.id); if (o < 0) root = root.left;
-      else { offset += bytesBelow(root.left) + (root.left?.crlf ?? 0); if (o === 0) return {offset, row: root.value}; offset += physicalBytes(root.value); root = root.right; }
+  // One LZ4 block: src itself where it does not get smaller. expand() tells the two by their length.
+  const lz4Seen = new Int32Array(4096);
+  function squeeze(src) {
+    const n = src.length, out = new Uint8Array(n); let ip = 0, from = 0, op = 0;
+    const extra = v => { for (v -= 15; v >= 0; v -= 255) out[op++] = Math.min(v, 255); };
+    const put = (back, match) => {
+      const lits = ip - from; if (op + lits + lits / 255 + match / 255 + 8 > n) return false;
+      out[op++] = Math.min(lits, 15) << 4 | Math.min(match, 15); extra(lits);
+      if (lits < 32) for (let i = from; i < ip; i++) out[op++] = src[i]; else { out.set(src.subarray(from, ip), op); op += lits; }
+      if (back) { out[op++] = back & 255; out[op++] = back >> 8; extra(match); }
+      return true;
+    };
+    lz4Seen.fill(-1);
+    while (ip < n - 12) {
+      const h = Math.imul(src[ip] | src[ip + 1] << 8 | src[ip + 2] << 16 | src[ip + 3] << 24, 2654435761) >>> 20, ref = lz4Seen[h]; lz4Seen[h] = ip;
+      if (ref < 0 || ip - ref > 65535 || src[ref] !== src[ip] || src[ref + 1] !== src[ip + 1] || src[ref + 2] !== src[ip + 2] || src[ref + 3] !== src[ip + 3]) { ip += 1 + (ip - from >> 6); continue; }
+      let len = 4; while (ip + len < n - 5 && src[ref + len] === src[ip + len]) len++;
+      if (!put(ip - ref, len - 4)) return src;
+      from = ip += len;
     }
-    return {offset, row: null};
+    ip = n; return put(0, 0) ? out.slice(0, op) : src;
   }
-  const countBefore = (r, id) => { let c = 0; while (r) { if (compare(r.value.id, id) < 0) { c += 1 + size(r.left); r = r.right; } else r = r.left; } return c; };
-  function setRow(root, id, rep) {
-    if (!root) return rep ? node(rep) : null;
-    const o = compare(id, root.value.id);
-    if (o < 0) return balance(node(root.value, setRow(root.left, id, rep), root.right));
-    if (o > 0) return balance(node(root.value, root.left, setRow(root.right, id, rep)));
-    if (rep) return node(rep, root.left, root.right);
-    if (!root.left || !root.right) return root.left || root.right;
-    let next = root.right; while (next.left) next = next.left;
-    return balance(node(next.value, root.left, setRow(root.right, next.value.id, null)));
+  function expand(src, length) {
+    if (src.length === length) return src;
+    const out = new Uint8Array(length); let ip = 0, op = 0;
+    const count = v => { if (v === 15) { let b; do v += b = src[ip++]; while (b === 255); } return v; };
+    while (ip < src.length) {
+      const token = src[ip++], lits = count(token >> 4);
+      if (lits < 32) for (let i = 0; i < lits; i++) out[op++] = src[ip++]; else { out.set(src.subarray(ip, ip += lits), op); op += lits; }
+      if (ip === src.length) break;
+      let from = op - (src[ip] | src[ip + 1] << 8); ip += 2;
+      for (let n = count(token & 15) + 4; n > 0; n--) out[op++] = out[from++];
+    }
+    return out;
   }
-  function* rows(root) { const st = []; while (root || st.length) { while (root) { st.push(root); root = root.left; } root = st.pop(); yield root.value; root = root.right; } }
-  function* records(root, kinds) { for (const r of rows(root)) if (!kinds || kinds.has(r.kind)) yield r.record; }
-  const get = file => stored.get(file) || invalid("Expected a parsed native file."), release = file => { for (const r of rows(get(file).root)) r.held = null; };
-  function handle(header, root, options, policy, opaque) {
-    const find = id => id === header.id ? header : locate(root, id).row;
+
+  // The rows of a file, sorted by ID, in blocks that the files before and after an edit share. release() packs a block
+  // into its bytes on disk. Rows read from a packed block live as long as what reads them: a job that edits many finds
+  // each block unpacked once (a WeakRef holds until the job ends), and nothing stays behind it.
+  const BLOCK_ROWS = 128, BLOCK_BYTES = 16384, physicalBytes = r => r ? r.bytes + Number(r.crlf) : 0;
+  function blockOf(rows) {
+    const b = {last: rows.at(-1).id, count: rows.length, bytes: 0, crlf: 0, tailOrder: "", retained: false, kinds: new Set(), rows, view: null, data: null, length: 0, orders: ""};
+    for (const r of rows) { b.bytes += r.bytes; if (r.crlf) b.crlf++; if (r.order > b.tailOrder) b.tailOrder = r.order; if (r.retained) b.retained = true; b.kinds.add(r.kind); }
+    return b;
+  }
+  // Even parts, so that a full block that gets one more row leaves room in both; a row larger than a block starts its own.
+  function blocksOf(rows) {
+    const out = []; let bytes = 0, start = 0, held = 0; for (const r of rows) bytes += r.bytes;
+    const parts = Math.ceil(Math.max(rows.length / BLOCK_ROWS, bytes / BLOCK_BYTES)), most = Math.ceil(rows.length / parts);
+    for (let i = 0; i < rows.length; i++) {
+      if (i > start && (i - start >= most || held >= bytes / parts || rows[i].bytes > BLOCK_BYTES)) { out.push(blockOf(rows.slice(start, i))); start = i; held = 0; }
+      held += rows[i].bytes;
+    }
+    if (rows.length) out.push(blockOf(rows.slice(start))); return out;
+  }
+  function pack(b) {
+    if (b.retained) for (const r of b.rows) r.held = null;
+    if (b.retained || !b.rows) return;
+    const raw = enc.encode(b.rows.map(r => r.physical).join(""));
+    b.orders = b.rows.map(r => r.order).join("\n"); b.length = raw.length; b.data = squeeze(raw); b.rows = null;
+  }
+  const release = file => { for (const b of get(file).blocks) pack(b); };
+  function unpack(b) {
+    const text = decode(expand(b.data, b.length)), plain = text.length === b.length, orders = b.orders.split("\n"), out = new Array(b.count);
+    for (let i = 0, start = 0; i < b.count; i++) {
+      const lf = text.indexOf("\n", start), crlf = text.charCodeAt(lf - 1) === 13, line = text.slice(start, crlf ? lf - 1 : lf);
+      const [, kind, id] = /^\{"kind":"([^"\\]+)","id":"([^"\\]+)"/.exec(line) || (r => [, r.kind, r.id])(JSON.parse(line));
+      out[i] = new Row(null, line, plain ? line.length + 1 : undefined, {id, kind, order: orders[i]}); out[i].crlf = crlf; start = lf + 1;
+    }
+    return out;
+  }
+  const seen = b => b.rows ?? b.view?.deref();
+  function rowsOf(b) { let out = seen(b); if (!out) b.view = new WeakRef(out = unpack(b)); return out; }
+  // The first item of a sorted list that is not before id.
+  function firstFrom(list, id, key) { let lo = 0, hi = list.length; while (lo < hi) { const mid = lo + hi >> 1; if (compare(list[mid][key], id) < 0) lo = mid + 1; else hi = mid; } return lo; }
+  function locate(blocks, id) { const b = blocks[firstFrom(blocks, id, "last")]; if (!b) return null; const list = rowsOf(b), r = list[firstFrom(list, id, "id")]; return r.id === id ? r : null; }
+  function countBefore(blocks, id) { const at = firstFrom(blocks, id, "last"); let c = at < blocks.length ? firstFrom(rowsOf(blocks[at]), id, "id") : 0; for (let i = 0; i < at; i++) c += blocks[i].count; return c; }
+  function* rows(blocks, kinds) { for (const b of blocks) if (!kinds || [...kinds].some(k => b.kinds.has(k))) for (const r of seen(b) ?? unpack(b)) if (!kinds || kinds.has(r.kind)) yield r; }
+  function* records(blocks, kinds) { for (const r of rows(blocks, kinds)) yield r.record; }
+  const get = file => stored.get(file) || invalid("Expected a parsed native file.");
+  function handle(header, blocks, options, policy, opaque) {
+    const find = id => id === header.id ? header : locate(blocks, id), sum = key => blocks.reduce((n, b) => n + b[key], 0);
     const file = Object.freeze({
-      header: header.record, projectedHeader: header.projected ?? header.record, size: size(root), byteLength: header.bytes + bytesBelow(root),
-      tailOrder: root?.tailOrder ?? "", transport: header.crlf || root?.crlf ? "crlf" : "lf", readOnly: policy.readOnly, newer: policy.newer,
-      unsupportedFeatures: policy.unsupportedFeatures, retainsSyntax: !!(header.syntax || root?.retainsSyntax),
-      get: id => locate(root, id).row?.record, countRange: (a, b) => countBefore(root, b) - countBefore(root, a), records: kinds => records(root, kinds),
-      *projectedRecords() { for (const e of rows(root)) yield e.projected ?? e.record; },
+      header: header.record, projectedHeader: header.projected ?? header.record, size: sum("count"), byteLength: header.bytes + sum("bytes"),
+      tailOrder: blocks.reduce((tail, b) => b.tailOrder > tail ? b.tailOrder : tail, ""), transport: header.crlf || sum("crlf") ? "crlf" : "lf", readOnly: policy.readOnly, newer: policy.newer,
+      unsupportedFeatures: policy.unsupportedFeatures, retainsSyntax: !!header.syntax || blocks.some(b => b.retained),
+      get: id => locate(blocks, id)?.record, countRange: (a, b) => countBefore(blocks, b) - countBefore(blocks, a), records: kinds => records(blocks, kinds),
+      *projectedRecords() { for (const e of rows(blocks)) yield e.projected ?? e.record; },
       isOpaque: id => opaque.has(id), hasRetainedSyntax: id => !!find(id)?.retained, rawRecord: id => find(id)?.physical,
       projectRecord: id => { const e = find(id); return e && (e.projected ?? e.record); },
     });
-    stored.set(file, {header, root, options, policy, opaque}); return file;
+    stored.set(file, {header, blocks, options, policy, opaque}); return file;
   }
   function checkedRows(header, entries, options, policy) {
     let past = null; const opaque = new Set(), headerId = header.id, headerKind = header.kind, hasTable = !!header.record.requires?.includes(tableFeature);
@@ -340,9 +386,9 @@ globalThis.WaffleFormat2 = (() => {
       const {id, kind} = e;
       if (id === headerId || past !== null && compare(past, id) >= 0) invalid("Native record IDs must be unique and sorted.");
       if (tableKinds.has(kind) && (headerKind !== "schematic" || !hasTable)) invalid("Table records require the notebook.table.v1 schematic feature.");
-      if (options.knownKinds && !options.knownKinds.has(kind)) { e.opaque = true; opaque.add(id); } past = id;
+      if (options.knownKinds && !options.knownKinds.has(kind)) { e.order = ""; opaque.add(id); } past = id;
     }
-    return handle(header, treeFromSorted(entries), options, policy, opaque);
+    return handle(header, blocksOf(entries), options, policy, opaque);
   }
   const parseOptions = opts => ({...opts, knownKinds: opts.knownKinds == null ? null : new Set(opts.knownKinds)});
   function create(header, data = [], options = {}) {
@@ -366,28 +412,33 @@ globalThis.WaffleFormat2 = (() => {
     if (lf === -1) invalid("A native file needs a bounded first-line header and final LF.");
     const header = str ? limit.slice(0, lf) : decode(limit.subarray(0, lf));
     if (header.charCodeAt(0) === 0xfeff || byteLength(header) >= headerLimit) invalid("A native file needs a bounded UTF-8 header without a BOM.");
-    return {header, body: () => str ? input.slice(lf + 1) : decode(input.subarray(lf + 1))};
+    return {header, ended: str ? input.endsWith("\n") : input.at(-1) === 10, body: str ? [input.slice(lf + 1)] : pieces(input.subarray(lf + 1))};
   }
+  // Text in pieces of whole lines, so that no text of the whole file is ever held.
+  function* pieces(bytes) { for (let at = 0, end; at < bytes.length; at = end) { end = bytes.indexOf(10, Math.min(at + 1048576, bytes.length) - 1) + 1; yield decode(bytes.subarray(at, end)); } }
   function parse(input, {onDecoded, ...options} = {}) {
     const settings = parseOptions(options), parts = splitHeader(input), crlfHeader = parts.header.endsWith("\r");
     const header = readRow(crlfHeader ? parts.header.slice(0, -1) : parts.header, 1, settings); header.crlf = crlfHeader;
     const policy = checkHeader(header.record, settings);
     if (!settings.knownKinds && settings.kindsByFile && own(settings.kindsByFile, header.record.kind)) settings.knownKinds = new Set(settings.kindsByFile[header.record.kind]);
-    const text = parts.body(); if (text && !text.endsWith("\n")) invalid("A native file needs final LF.");
-    onDecoded?.(parts.header, text);
-    const entries = [];
-    for (let start = 0, line = 1; start < text.length;) {
-      const lf = text.indexOf("\n", start), crlf = text.charCodeAt(lf - 1) === 13;
-      const v = readRow(text.slice(start, crlf ? lf - 1 : lf), ++line, settings); v.crlf = crlf; entries.push(v); start = lf + 1;
+    if (!parts.ended) invalid("A native file needs final LF.");
+    onDecoded?.(parts.header); const entries = [];
+    for (const text of parts.body) {
+      onDecoded?.(text);
+      for (let start = 0; start < text.length;) {
+        const lf = text.indexOf("\n", start), crlf = text.charCodeAt(lf - 1) === 13;
+        const v = readRow(text.slice(start, crlf ? lf - 1 : lf), entries.length + 2, settings); v.crlf = crlf; entries.push(v); start = lf + 1;
+      }
     }
     return checkedRows(header, entries, settings, policy);
   }
-  function* lines(file, physical = false) { const {header, root} = get(file); yield physical ? header.physical : header.line; for (const r of rows(root)) yield physical ? r.physical : r.line; }
-  function rowTokens(file, id) { const {header, root} = get(file), e = header.id === id ? header : locate(root, id).row; return e ? freeze({text: e.physical, ...(e.syntax ?? retainedSyntax(e.line, e.record, e === header ? 1 : 2))}) : null; }
+  function* lines(file, physical = false) { const {header, blocks} = get(file); yield physical ? header.physical : header.line; for (const r of rows(blocks)) yield physical ? r.physical : r.line; }
+  function rowTokens(file, id) { const {header, blocks} = get(file), e = header.id === id ? header : locate(blocks, id); return e ? freeze({text: e.physical, ...(e.syntax ?? retainedSyntax(e.line, e.record, e === header ? 1 : 2))}) : null; }
   function serializeRows(file, physical) {
-    const {header, root} = get(file), out = new Array(1 + size(root)); out[0] = physical ? header.physical : header.line; let i = 1;
-    const append = n => { if (!n) return; append(n.left); out[i++] = physical ? n.value.physical : n.value.line; append(n.right); };
-    append(root); return enc.encode(out.join(""));
+    const {header, blocks} = get(file), form = physical ? "physical" : "line", first = enc.encode(header[form]);
+    const out = new Uint8Array(blocks.reduce((n, b) => n + b.bytes + (physical ? b.crlf : 0), first.length)); out.set(first); let at = first.length;
+    for (const b of blocks) { const part = b.data && (physical || !b.crlf) ? expand(b.data, b.length) : enc.encode((seen(b) ?? unpack(b)).map(r => r[form]).join("")); out.set(part, at); at += part.length; }
+    return out;
   }
   const addSplice = (splices, offset, remove, insert) => { const last = splices.at(-1); if (last && last.offset + last.remove === offset) { last.remove += remove; last.insert += insert; } else splices.push({offset, remove, insert}); };
   function applyDelta(file, {put = [], remove = [], header, featureChange} = {}) {
@@ -415,20 +466,30 @@ globalThis.WaffleFormat2 = (() => {
       if (id === file.header.id || replacements.has(id)) invalid("The patch repeats a record ID.");
       if (tableKinds.has(kind) && (head.record.kind !== "schematic" || !head.record.requires?.includes(tableFeature))) invalid("Table records require the notebook.table.v1 schematic feature.");
       if (base.options.knownKinds && !base.options.knownKinds.has(kind)) readonly("The record kind cannot be authored.");
-      const prior = locate(base.root, id).row, updated = prior?.syntax ? rewriteRetained(prior, rec, false, base.options) : writeRow(rec);
+      const prior = locate(base.blocks, id), updated = prior?.syntax ? rewriteRetained(prior, rec, false, base.options) : writeRow(rec);
       updated.crlf = (prior ?? base.header).crlf; replacements.set(id, updated);
     }
     const headerChanged = head.text !== base.header.text, splices = []; if (headerChanged) addSplice(splices, 0, physicalBytes(base.header), head.physical);
-    let root = base.root, changedRows = 0;
-    for (const id of Array.from(replacements.keys()).sort(compare)) {
-      if (base.opaque.has(id)) readonly("This record requires a newer reader.");
-      const before = locate(base.root, id), after = replacements.get(id); if (before.row?.text === after?.text) continue;
-      root = setRow(root, id, after); addSplice(splices, physicalBytes(base.header) + before.offset, physicalBytes(before.row), after?.physical ?? ""); changedRows++;
+    const ids = Array.from(replacements.keys()).sort(compare), blocks = []; let offset = physicalBytes(base.header), changedRows = 0, at = 0;
+    for (const [i, b] of (base.blocks.length ? base.blocks : [null]).entries()) {
+      const until = i + 1 < base.blocks.length ? b.last : null, mine = () => at < ids.length && (until === null || compare(ids[at], until) <= 0);
+      if (!mine()) { if (b) { blocks.push(b); offset += b.bytes + b.crlf; } continue; }
+      const old = b ? rowsOf(b) : [], next = [], before = changedRows; let r = 0;
+      const keep = () => { offset += physicalBytes(old[r]); next.push(old[r++]); };
+      for (; mine(); at++) {
+        const id = ids[at], after = replacements.get(id); if (base.opaque.has(id)) readonly("This record requires a newer reader.");
+        while (r < old.length && compare(old[r].id, id) < 0) keep();
+        const prior = old[r]?.id === id ? old[r] : null; if (prior?.text === after?.text) { if (prior) keep(); continue; }
+        addSplice(splices, offset, physicalBytes(prior), after?.physical ?? ""); changedRows++;
+        if (prior) { offset += physicalBytes(prior); r++; } if (after) next.push(after);
+      }
+      while (r < old.length) keep();
+      if (changedRows === before) { if (b) blocks.push(b); } else blocks.push(...blocksOf(next));
     }
-    if (changedFeature && !head.record.requires?.includes(tableFeature) && head.record.kind === "schematic")
-      for (const r of rows(root)) if (tableKinds.has(r.kind)) invalid("Remove all of the owned table records before removing notebook.table.v1.");
+    if (changedFeature && !head.record.requires?.includes(tableFeature) && head.record.kind === "schematic" && blocks.some(b => [...tableKinds].some(k => b.kinds.has(k))))
+      invalid("Remove all of the owned table records before removing notebook.table.v1.");
     if (!headerChanged && !changedRows) return {file, splices: [], physicalSplices: [], changedRows, headerChanged};
-    return {file: handle(head, root, base.options, policy, base.opaque), splices: file.transport === "lf" ? splices : null, physicalSplices: splices, changedRows, headerChanged};
+    return {file: handle(head, blocks, base.options, policy, base.opaque), splices: file.transport === "lf" ? splices : null, physicalSplices: splices, changedRows, headerChanged};
   }
   const pathKey = path => ascii.test(path) ? path.toLowerCase() : Array.from(path, ch => ch === "\u0131" ? ch : ch === "\u00df" || ch === "\u1e9e" ? "ss" : ch.toUpperCase().toLowerCase()).join("").normalize("NFC");
   function portablePath(path) {

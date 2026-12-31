@@ -2639,6 +2639,7 @@ void main(){
     st.canvas.style.display = "none";
     I.canvas.style.position = st.position;
     releaseOverlayCopy(st); releaseCanvas(st, "overlayWorld"); releaseRevealCopy(st); freeWide(st); releaseCanvas(st, "wideCanvas");
+    freeUnion(st);
     dropExact(st);
     st.shown = false;
   }
@@ -2668,7 +2669,7 @@ void main(){
     st.empty = gl.createVertexArray(); st.grid = null;
     st.area = null; st.areaNear = areaSupport(gl);
     st.scene = null; st.parked = new Map(); st.pours = new Map(); st.pourAlternates = new Map(); st.pourList = null;
-    st.union = null; st.rects = null; st.wide = null;
+    st.union = null; st.unionIdle = 0; st.rects = null; st.wide = null;
     st.tint = {key: "", byNet: null, tex: null, map: null};
     st.glyphs = null;
     st.camFbos = null;
@@ -3247,10 +3248,12 @@ void main(){
       v3(u.u_color, color); gl.uniform1f(u.u_alpha, alpha);
       geometry(b, first, end);
     };
+    let usedUnion = false;
     // Segments under an opacity below 1: their union (MAX blending into a texture) composited once, so a
     // track's joints are not blended twice (a Canvas stroke covers each pixel once).
     const unionSegs = (b, color, alpha, o) => {
       if (!b.n) return;
+      usedUnion = true;
       let U = st.union;
       if (!U || U.w !== W || U.h !== H) {
         freeTarget(st, "union");
@@ -3485,6 +3488,9 @@ void main(){
     if (camOverlay?.layers?.length) {
       renderCamOverlay(st, camOverlay, cameraX + ox, cameraY, k, flipped ? -1 : 1, W, H);
     }
+    // (A texture of the view's size: four frames at rest without it let it go.)
+    if (usedUnion) st.unionIdle = 0;
+    else if (st.union && !moving && ++st.unionIdle >= 4) freeTarget(st, "union");
     gl.bindVertexArray(null);
     st.stats.frameUpload = bytes;
     st.stats.submitted = submitted; st.stats.culled = skipped;

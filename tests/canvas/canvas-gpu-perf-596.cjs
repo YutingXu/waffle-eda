@@ -407,6 +407,21 @@ function makeView(doc, defs, docObj, {isConnected = true, parentNode = {}, wires
   console.log("ok - props-5k states(), overlayKey(), overlayWorld() and track handles scale cleanly");
 }
 
+// ------------------------------------------------------------------ the union texture of translucent tracks
+{
+  const {GPU, docObj} = makeGPUContext(), was = WafflePCBAppearance.opacity.track;
+  const doc = {id: "b5", kind: "pcb", outline: [[0, 0], [50, 0], [50, 40], [0, 40]], items: [{id: "t1", kind: "track", layer: "Top", width: .2, points: [[1, 1], [10, 1]]}]};
+  const I = makeView(doc, new Map(), docObj), frame = () => { assert.equal(GPU.render(I, doc, new Map(), {noReuse: true, reuseBase: false, layer: "Top", grid: false, origin: false}, false), true); return GPU.stats(I).gpuBytes; };
+  try {
+    const plain = frame(); WafflePCBAppearance.opacity.track = .5;
+    assert.equal(frame() - plain, 400 * 300 * 4, "translucent tracks take a texture of the view's size"); for (let i = 0; i < 6; i++) frame();
+    assert.equal(frame() - plain, 400 * 300 * 4, "it stays while they are drawn");
+    WafflePCBAppearance.opacity.track = was; const after = Array.from({length: 4}, frame);
+    assert.deepEqual(after.map(n => n - plain), [480000, 480000, 480000, 0], "four frames without it let it go");
+  } finally { WafflePCBAppearance.opacity.track = was; }
+  console.log("ok - the union texture goes once nothing is translucent");
+}
+
 // ------------------------------------------------------------------ (d) fitZoom pour LOD stability & settle/edit refinement
 {
   // Build 4 dense curved pour regions (>= 1500 verts each so display LOD applies across levels 7, 6, 5, 4, -1).

@@ -179,5 +179,15 @@ globalThis.WaffleDRCWorker = (() => {
       ...(doc.mcad?.enclosure || rules.list?.some(r => (r.impedanceProfile || ["componentClearance","returnPath","currentCapacity"].includes(r.type)) && r.enabled !== false) ? {unfit:WaffleVariants.leftOut(project,doc,defs).join()} : null)},
       [["list","serials"],["pours","pourSerials"]],false);
   }
-  return {check, rememberEnclosure, forget:doc => {boards.delete(doc); enclosures.delete(doc);}};
+  return {check, rememberEnclosure, forget:doc => {
+    const st = boards.get(doc);
+    if (st) {
+      st.engine?.reset?.();
+      st.features?.release?.();
+      if (st.sent) for (const list of st.sent.values()) Waffle.freeBuffer?.(list.buffer);
+      st.sent?.clear();
+      boards.delete(doc);
+    }
+    enclosures.delete(doc);
+  }};
 })();

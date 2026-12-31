@@ -28,7 +28,7 @@ globalThis.WaffleLandContours = (() => {
         const c = cs[i], nx = cs[(i + 1) % 4]; outer.push(arc(c, r, 90 - 90 * i, -90));
         if (c[0] !== nx[0] || c[1] !== nx[1]) { const d = i < 2 ? r : -r, dx = i % 2 ? 0 : d, dy = i % 2 ? d : 0; outer.push(line([c[0] + dx, c[1] + dy], [nx[0] + dx, nx[1] + dy])); }
       }
-    } else { const poly = L.padPolygon(g); outer = poly.map((pt, i) => line(pt, poly[(i + 1) % poly.length])); }
+    } else { const pts = L.padPolygon(g), poly = pts === g.poly ? pts.map(([px, py]) => [px, py]) : pts; outer = poly.map((pt, i) => line(pt, poly[(i + 1) % poly.length])); }
     return [{outer, holes: []}];
   }
   const outline = (g, tol = .002) => { const a = aperture(g); if (!a.length) return []; const es = a[0].outer;
