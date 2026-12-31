@@ -845,6 +845,10 @@ require("../support/async-suite.cjs")(async () => {
     doc.outline = rect(-20, -20, 60, 60);
     const result = PP.apply(doc, new Map(), {project});
     assert.deepEqual([result.failed.map(f => f.id), PP.stale(doc, new Map(), {project})], [all, all], "9j: pours that never agree fail, and read stale");
+    assert.throws(() => PP.outputCopper(doc, new Map(), {project}), /^Error: 4 pours \(G on Top, V on Top, W on Top, …\) could not be filled, so no outputs were made: .* Turn off Remove Dead Copper for the first of them/, "9j: the outputs name them, and say what to do");
+    doc.items[3].removeDeadCopper = false;
+    assert.deepEqual(PP.repourAll(doc, new Map(), {project}).failed, [], "9j: and that helps");
+    doc.items[3].removeDeadCopper = true;
     assert.deepEqual((await PP.repourParallel(doc, new Map(), {project, reuse: false}, null)).failed, result.failed, "9j: the pooled run says the same");
     doc.items = doc.items.filter(i => i.kind !== "via" || i.id !== "v");
     assert.deepEqual([PP.apply(doc, new Map(), {project}).failed, PP.stale(doc, new Map(), {project})], [[], []], "9j: they pour once they agree");

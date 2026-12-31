@@ -9556,12 +9556,17 @@ globalThis.WafflePolygonPour=(()=>{
     return {...pourOutcome(result),touched:result?.only||ids};
   }
   const failedPour=(p,reason)=>({id:p.id,name:p.name||"",layer:p.layer,net:p.net||"",reason});
+  // Failed pours in a message: "The GND on Top pour", or their number and the first three.
+  function poursNamed(f){
+    const name=x=>x.name||((x.net||"no net")+" on "+x.layer);
+    return f.length===1?"The "+name(f[0])+" pour":f.length+" pours ("+f.slice(0,3).map(name).join(", ")+(f.length>3?", …":"")+")";
+  }
   // The editor's message after a run that committed with failed pours (else the given text).
   function repouredText(result,text,doc,defs){
     const f=result?.failed||[],warning=doc?regionsWarning(doc,defs):"",more=warning&&" · Warning: "+warning;
     if(!f.length)return (result?.blocked?.length?"Dependent pours were not filled: an earlier pour needs a refill.":text)+more;
-    const name=x=>x.name||((x.net||"no net")+" on "+x.layer),one=f.length===1,regions=new Set((result.regions||[]).map(r=>r.polygon)),had=f.filter(x=>regions.has(x.id)).length;
-    return (f.length===1?"The "+name(f[0])+" pour":f.length+" pours ("+f.slice(0,3).map(name).join(", ")+(f.length>3?", …":"")+")")+
+    const one=f.length===1,regions=new Set((result.regions||[]).map(r=>r.polygon)),had=f.filter(x=>regions.has(x.id)).length;
+    return poursNamed(f)+
       (!had?(one?" has":" have")+" no copper: ":had<f.length?" were not filled: ":" kept "+(one?"its":"their")+" previous copper and stay"+(one?"s":"")+" stale: ")+f[0].reason+
       (result.blocked?.length?". Dependent pours were not filled either.":Object.values(result.stats?.polygons||{}).some(p=>p&&!p.failed)?". The other pours were repoured.":".")+more;
   }
@@ -9699,28 +9704,61 @@ globalThis.WafflePolygonPour=(()=>{
     return added;
   }
   // Pours those pours again, and the pours of other nets that clear them, until the copper stays as it is. Copper of one
-  // net needs one round. Pours of several nets can change each other's islands without end, which a state that comes back
-  // tells: then no copper is right, and they fail (guardedPourSteps) with what their nets hold.
+  // net needs one round. Pours of several nets, all poured from the copper of the round before, can swap for ever between
+  // two states, which one that comes back tells: they are then poured one at a time (settleSinglySteps).
   function* settleIslandsSteps(ctx,fill){
     const {list,regionsOf,deps,rounds,only}=ctx,open=j=>!(only&&!only.has(list[j].id))&&!ctx.unavailable[j];
     const next=()=>paced(ctx.options,unsettledSteps(ctx,open)),as=round=>round.open===only?.size&&round.every((rows,j)=>sameRows(rows,regionsOf[j]));
+    const clearing=(j,of)=>open(j)&&deps[j].some(i=>of.has(i)&&(list[i].net||"")!==(list[j].net||""));
+    const kept=()=>Object.assign(regionsOf.slice(),{open:only?.size}),most=()=>2*(list.length+[...regionsOf,...ctx.dropped].reduce((n,rows)=>n+(rows?.length||0),0));
     for(;;){
       const added=yield* paced(ctx.options,widenSteps(ctx));
       let due=yield* next();
       for(const j of added)due.add(j);
       // (Copper a round left as it was is settled: a contact at the limit of TOUCH can read otherwise once it is stored.)
       if(!due.size||rounds.length&&as(rounds.at(-1)))return;
-      const islands=[...regionsOf,...ctx.dropped].reduce((n,rows)=>n+(rows?.length||0),0),endless=rounds.some(as)||rounds.length>2*(list.length+islands);
-      if(!endless)rounds.push(Object.assign(regionsOf.slice(),{open:only?.size}));
+      const again=rounds.some(as)||rounds.length>most();
+      if(again)due=yield* settleSinglySteps(ctx,fill,{due,added,next,as,clearing,kept,most});
+      else rounds.push(kept());
+      if(!due.size)return;
       ctx.due=new Set(due);
-      list.forEach((p,j)=>{if(open(j)&&deps[j].some(i=>due.has(i)&&(list[i].net||"")!==(p.net||"")))due.add(j);});
-      if(!endless){yield* fill([...due].sort((a,b)=>a-b));continue;}
-      for(;due.size;due=yield* next())for(const j of due){
-        const id=list[j].id,reason="the pours change each other's islands without end";
+      list.forEach((p,j)=>{if(clearing(j,due))due.add(j);});
+      if(!again){yield* fill([...due].sort((a,b)=>a-b));continue;}
+      // (A failed pour has its previous copper back: the pours that clear what this changed are wrong with it, and fail too.)
+      for(let changed;due.size;list.forEach((p,j)=>{if(clearing(j,changed))due.add(j);})){changed=new Set();for(const j of due){
+        const id=list[j].id,before=regionsOf[j],reason="the pours change each other's islands without end. Turn off Remove Dead Copper for the first of them, or change an outline";
         ctx.unavailable[j]=1;ctx.dropped[j]=null;
         takePour(ctx,j,{regions:ctx.copperOf(id),stats:{polygon:id,failed:reason},failed:reason});
-      }
+        if(!sameRows(before,regionsOf[j]))changed.add(j);
+      }due=yield* next();}
       return;
+    }
+  }
+  // One pour at a time, the islands judged again after each: the first pour whose islands do not agree, or (waiting) that
+  // clears copper changed since it was poured. What comes next follows from the copper, the pours that wait and what those
+  // had dropped, so where all three come back they come back for ever. Returns the pours that do not agree then, and those
+  // that wait (their copper is of a state that is gone): none where all do.
+  function* settleSinglySteps(ctx,fill,{due,added,next,as,clearing,kept,most}){
+    const {list,regionsOf,rounds,dropped}=ctx,seen=[],waiting=new Set(added),tried=new Set(),limit=list.length*most();
+    const lost=()=>[...waiting].sort((a,b)=>a-b).flatMap(j=>[j,...(dropped[j]||[]).map(r=>r.bounds.join())]).join("|");
+    for(;;){
+      // (Poured from the same copper, a pour that came out as it was would again: tried.)
+      const j=Math.min(...waiting,...[...due].filter(i=>!tried.has(i)));
+      if(j===Infinity)return new Set();
+      if(!tried.size){
+        const words=lost();
+        if(seen.some(s=>s.words===words&&as(s.round))||seen.length>limit)return new Set([...due,...waiting]);
+        seen.push({words,round:kept()});
+      }
+      const before=regionsOf[j];
+      rounds.push(kept());ctx.due=new Set([j]);
+      yield* fill([j]);
+      const changed=!sameRows(before,regionsOf[j]);
+      if(changed||waiting.has(j))tried.clear();else tried.add(j);
+      waiting.delete(j);
+      if(changed)list.forEach((p,k)=>{if(clearing(k,ctx.due))waiting.add(k);});
+      for(const k of yield* paced(ctx.options,widenSteps(ctx)))waiting.add(k);
+      due=yield* next();
     }
   }
   function* repourSteps(doc,defs,options={}){
@@ -12495,7 +12533,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(report.source==="fill")delete drawing.sourceFill;
     // (The run takes in every pour its copper would leave stale: widenSteps.)
     const {signatures,failed,only}=apply(view,defs,{...viewOptions,only:ids,detached:true,reuse:false,onProgress:options.onProgress});
-    if(failed.length)throw Error("The copper pours could not be filled, so no outputs were made: "+failed[0].reason+".");
+    if(failed.length)throw Error(poursNamed(failed)+" could not be filled, so no outputs were made: "+failed[0].reason+".");
     if(requested(staleFromSignatures(view,signatures)).length)throw Error("The copper pours did not settle to one fill, so no outputs were made. Run Repour all and check the pours.");
     const filled=new Set(only);
     const regions=[...WaffleCopper.regions(view)];

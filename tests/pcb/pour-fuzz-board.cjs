@@ -8,6 +8,8 @@
 //     one;
 //   * dead copper removal, island area threshold and minimum primitive length hold per region, and
 //     dead copper removal takes no island that is joined to the net;
+//   * pours of two nets that overlap and cut each other off from their vias settle to one fill; where pours of three nets
+//     have none, those pours fail, and no other pour is wrong;
 //   * the JS core, the Rust/WebAssembly core and the pooled run (repourParallel on a pool that
 //     answers in shuffled order) store identical copper.
 // Boards range from 10 mm to 1.4 m (the integer frame's resolution drops below 10 nm past about
@@ -89,6 +91,37 @@ function chain(seed) {
   for (let k = 0; k < count; k++) pour(Math.max(1, size * k / count - .5), 1, Math.min(size - 1, size * (k + 1) / count + .5), size - 1, "N0", k);
   if (R() < .5) { const x = R.range(5, 40), y = R.range(5, 40); pour(x, y, x + R.range(5, 15), y + R.range(5, 15), "N1", count); }
   return {d, defs: new Map(), polys, size};
+}
+// Overlapping pours of two nets: each takes the ground another needs to reach its via, so what one keeps decides what the
+// next one keeps. Some boards never settle when all are poured again together (LATCHES), and settle one pour at a time.
+const LATCHES = [1761, 9442, 10170, 24835, 27309].map(k => k * 7919 + 13);
+function latch(seed) {
+  const R = rng(seed), size = 60, d = A.sheet("pcb", "Latch " + seed), count = 3 + R.int(3), polys = [];
+  d.outline = [[0, 0], [size, 0], [size, size], [0, size]];
+  for (let k = 2 + R.int(4); k > 0; k--) d.items.push({id: "v" + k, kind: "via", x: R.range(2, size - 2), y: R.range(2, size - 2), diameter: .8, drill: .4, layer: "Multi", net: k % 2 ? "N0" : "N1"});
+  for (let k = 0; k < count; k++) {
+    const x0 = R.range(0, 40), y0 = R.range(0, 40), x1 = Math.min(size, x0 + R.range(15, 45)), y1 = Math.min(size, y0 + R.range(15, 45));
+    const p = PP.make([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], {id: "p" + k, layer: "Top", net: R() < .5 ? "N0" : "N1", pourIndex: k}); polys.push(p); d.items.push(p);
+  }
+  return {d, defs: new Map(), polys, size};
+}
+// The board of polygon-boolean-actions 9j with every corner moved a little and more pours around it: three nets cut each
+// other in a ring. Many of these have no fill that agrees with itself, and their pours fail; no other pour may be wrong then.
+// (KNOTS: with the waiting pours forgotten, the first two ended with copper of two nets overlapping and nothing said; the last two
+// ended wrong where a failed pour gave its new copper back and the pours that clear it did not fail with it.)
+const KNOTS = [2571, 2607, 2, 46, 87, 1530].map(k => k * 7919 + 13);
+function knot(seed) {
+  const R = rng(seed), d = A.sheet("pcb", "Knot " + seed), off = () => (R() - .5) * (R() < .3 ? 6 : 1), list = [], polys = [];
+  d.outline = [[-20, -20], [60, -20], [60, 60], [-20, 60]];
+  [["V", 15, -6], ["W", 25, 27], ["G", 35, 5]].forEach(([net, x, y]) => d.items.push({id: "v" + net, kind: "via", x: x + off() / 2, y: y + off() / 2, diameter: .8, drill: .4, layer: "Multi", net}));
+  const rect = (x0, y0, x1, y1) => [[x0 + off(), y0 + off()], [x1 + off(), y0 + off()], [x1 + off(), y1 + off()], [x0 + off(), y1 + off()]];
+  list.push(["G", rect(10, 0, 20, 10)], ["V", [[13, -8], [17, -8], [17, 12], [30, 12], [30, 16], [13, 16]]], ["W", rect(24, -5, 26, 30)], ["G", rect(19.5, 0, 40, 10)]);
+  for (let k = R.int(5); k > 0; k--) {
+    const x = R.range(5, 30), y = R.range(-8, 20), [w, h] = R.pick([[R.range(10, 30), R.range(1.5, 4)], [R.range(1.5, 4), R.range(10, 30)], [R.range(5, 20), R.range(5, 20)]]);
+    list.splice(R.int(list.length + 1), 0, ["VWGX"[R.int(4)], [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]]);
+  }
+  list.forEach(([net, points], k) => { const p = PP.make(points, {id: "p" + k, layer: "Top", net, pourIndex: k}); polys.push(p); d.items.push(p); });
+  return {d, defs: new Map(), polys, size: 80};
 }
 
 // ---------------------------------------------------------------- independent geometry
@@ -209,8 +242,10 @@ require("../support/async-suite.cjs")(async () => {
   const cases = +(env("ATRIUM_POUR_FUZZ_BOARDS") || 0) || 40, seed0 = +(env("ATRIUM_POUR_FUZZ_SEED") || 0) || 0xb0a2d;
   const failed = [], times = [];
   let regions = 0, maxScale = 0, minScale = Infinity, shapedPours = 0, keptWhole = 0;
-  for (let c = 0; c < 2 * cases; c++) {
-    const s = (seed0 + Math.imul(c, 0x9e3779b1)) >>> 0, b = c < cases ? board(s) : chain(s), errors = [];
+  const kinds = [board, chain, latch, knot], pinned = [...LATCHES.map(s => [latch, s]), ...KNOTS.map(s => [knot, s])], total = kinds.length * cases + pinned.length;
+  let knots = 0;
+  for (let c = 0; c < total; c++) {
+    const [make, s] = pinned[c - kinds.length * cases] || [kinds[c / cases | 0], (seed0 + Math.imul(c, 0x9e3779b1)) >>> 0], b = make(s), errors = [];
     const t0 = performance.now();
     let js;
     if (env("ATRIUM_POUR_FUZZ_VERBOSE")) console.log("board " + s.toString(16) + " " + b.size + " mm: " + b.polys.map(P => P.id.slice(-4) + (P.neckWidth ? " neck " + P.neckWidth.toFixed(3) : "") + (P.fillMode === "outline" ? " outline " + P.hatchWidth.toFixed(3) : "") + " arc " + P.arcApproximation).join(", "));
@@ -218,6 +253,9 @@ require("../support/async-suite.cjs")(async () => {
     times.push(performance.now() - t0);
     for (const st of Object.values(js.stats.polygons || {})) if (st.scale) { maxScale = Math.max(maxScale, st.scale); minScale = Math.min(minScale, st.scale); }
     regions += js.regions.length;
+    const unfilled = new Set([...js.failed.map(f => f.id), ...js.blocked]);
+    if (make !== knot) errors.push(...js.failed.map(f => f.id + ": not filled, " + f.reason));
+    else if (js.failed.length) knots++;
     errors.push(...check(b, js.regions, id => js.stats.polygons?.[id]?.scale || 1e5));
     if (wasm && json(withEngine(wasm, () => PP.repourAll(b.d, b.defs, {})).regions) !== json(js.regions)) errors.push("Rust/WebAssembly copper differs from the JS core's");
     // Remove Necks and Outlines Only only take copper away: each such pour's copper, with every
@@ -235,20 +273,29 @@ require("../support/async-suite.cjs")(async () => {
     // Remove Dead Copper takes nothing that is joined to the net: the pour alone, with its dead copper kept and beside the
     // copper of every other pour as it is, has no such island that the board lacks.
     for (const P of b.polys) {
-      if (!P.removeDeadCopper || !P.net) continue;
+      if (!P.removeDeadCopper || !P.net || unfilled.has(P.id)) continue;
       const others = js.regions.filter(r => r.polygon !== P.id), name = r => regionRings(r).join(";"), had = new Set(js.regions.filter(r => r.polygon === P.id).map(name));
-      let all; try { P.removeDeadCopper = false; all = withEngine(null, () => PP.repourAll({...b.d, pcbDrawing: {annotations: {}, pours: js.regions}}, b.defs, {reuse: false, only: [P.id]})).regions.filter(r => r.polygon === P.id); } finally { P.removeDeadCopper = true; }
+      let all; try { P.removeDeadCopper = false; all = withEngine(null, () => PP.repourAll({...b.d, pcbDrawing: {annotations: {}, pours: js.regions}}, b.defs, {reuse: false, only: [P.id], alone: true})).regions.filter(r => r.polygon === P.id); } finally { P.removeDeadCopper = true; }
       const joined = live([...others, ...all]);
       if (all.some(r => joined.has(r) && !had.has(name(r)))) errors.push(P.id + ": live island dropped");
       keptWhole += all.length;
     }
     const pooled = await withEngine(null, () => PP.repourParallel(b.d, b.defs, {}, pool));
     if (json(pooled.regions) !== json(js.regions)) errors.push("the pooled run's copper differs from the serial run's");
+    withEngine(null, () => PP.apply(b.d, b.defs, {}));
+    if (json(b.d.pcbDrawing.pours || []) !== json(js.regions)) errors.push("the stored copper differs");
+    if (json(PP.stale(b.d, b.defs)) !== json(b.polys.map(P => P.id).filter(id => unfilled.has(id)))) errors.push("not filled: " + [...unfilled] + ", but stale once stored: " + PP.stale(b.d, b.defs));
+    // Every pour reported as filled is what it is beside the others: poured again alone, it comes out the same.
+    for (const P of b.polys) {
+      if (unfilled.has(P.id)) continue;
+      const again = withEngine(null, () => PP.repourAll(b.d, b.defs, {reuse: false, only: [P.id], alone: true})), of = r => json(r.filter(x => x.polygon === P.id));
+      if (of(again.regions) !== of(js.regions)) errors.push(P.id + ": comes out otherwise when it is poured again alone");
+    }
     if (env("ATRIUM_POUR_FUZZ_VERBOSE")) console.log("board " + s.toString(16) + " " + b.size + " mm: pour " + times[times.length - 1].toFixed(0) + " ms, total " + (performance.now() - t0).toFixed(0) + " ms, " + js.regions.length + " regions");
     if (errors.length) { failed.push(s); console.log("FAIL board " + s.toString(16) + " (" + b.size + " mm): " + errors.slice(0, 4).join("; ")); }
   }
   times.sort((a, b) => a - b);
-  console.log("pour-fuzz-board: " + 2 * cases + " boards (half with chains of islands) from seed " + seed0.toString(16) + ", " + regions + " regions, scale " + minScale.toFixed(0) + ".." + maxScale.toFixed(0) +
+  console.log("pour-fuzz-board: " + total + " boards (a quarter each: random, chains of islands, pours that cut each other off, pours of three nets in a ring, of which " + knots + " boards have no fill) from seed " + seed0.toString(16) + ", " + regions + " regions, scale " + minScale.toFixed(0) + ".." + maxScale.toFixed(0) +
     " units/mm, per board median " + times[times.length >> 1].toFixed(1) + " ms (serial pour); " + shapedPours + " pours with necks removed or outlines only; " + keptWhole + " islands before dead copper removal; " + failed.length + " failures");
   assert.equal(failed.length, 0, "failing boards: " + failed.map(s => s.toString(16)).join(", "));
 });
