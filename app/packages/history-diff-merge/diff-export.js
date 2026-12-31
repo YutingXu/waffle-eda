@@ -136,9 +136,10 @@ globalThis.WaffleDiffExport = (() => {
     const hw = Math.max((b[2] - b[0]) / 2 * 1.8 + 1, min), hh = Math.max((b[3] - b[1]) / 2 * 1.8 + 1, min);
     return [cx - hw, cy - hh, cx + hw, cy + hh];
   }
-  function optsFor(doc) {
-    return doc.kind === "pcb" ? {grid: false, origin: false, hidden: new Set(), layer: "Top", layerMode: "all", showUnrouted: false, selectedIds: new Set()}
-      : {grid: false, hidden: new Set(), selectedIds: new Set()};
+  const sideProject = (S, side) => side === "before" ? S.b?.project ?? S.model.P0 : S.a?.project ?? S.model.P1;
+  function optsFor(doc, project) {
+    return doc.kind === "pcb" ? {...(project !== undefined ? {project} : {}), grid: false, origin: false, hidden: new Set(), layer: "Top", layerMode: "all", showUnrouted: false, selectedIds: new Set()}
+      : {...(project !== undefined ? {project} : {}), grid: false, hidden: new Set(), selectedIds: new Set()};
   }
 
   // ------------------------------------------------------------------ PDF
@@ -207,11 +208,11 @@ globalThis.WaffleDiffExport = (() => {
     flush();
     // Per document: an overview with numbered markers, then its numbered change list.
     const ordered = m.ordered(m.changes, "document"), number = new Map(ordered.map((ch, i) => [ch, i + 1]));
-    const render = (d, defs, box, x0, y0, w, h, overlays) => {
+    const render = (d, defs, project, box, x0, y0, w, h, overlays) => {
       const r2 = PDF.recorder(w * R, h * R, {unit: 1 / (R * dpr)}), v = G.WaffleCanvas.create(r2.canvas);
       const s = Math.min(w / Math.max(1e-3, box[2] - box[0]), h / Math.max(1e-3, box[3] - box[1])) * R;
       v.restoreCamera({cx: (box[0] + box[2]) / 2, cy: (box[1] + box[3]) / 2, scale: s, referenceScale: s, flipped: false});
-      const o = optsFor(d); o.overlay = overlays;
+      const o = optsFor(d, project); o.overlay = overlays;
       try { v.render(d, defs, o); } catch { /* an empty frame */ }
       for (const op of PDF.shift(r2.list, x0, y0, [x0, y0, x0 + w, y0 + h])) rec.list.push(op);
       c.strokeStyle = "#888"; c.lineWidth = .5; c.strokeRect(x0, y0, w, h);
@@ -219,13 +220,13 @@ globalThis.WaffleDiffExport = (() => {
     for (const d of m.docs) {
       const mine = ordered.filter(ch => ch.doc === d.id);
       if (!mine.length) continue;
-      const sides = m.sides(d.id), dd = sides.after || sides.before, defs = sides.after ? m.defs1 : m.defs0;
+      const sides = m.sides(d.id), dd = sides.after || sides.before, defs = sides.after ? m.defs1 : m.defs0, sideProj = sideProject(S, sides.after ? "after" : "before");
       let box = null;
       try { box = G.Waffle.docBounds(dd, defs); } catch { box = null; }
       if (dd && box) {
         text(T(mine.length === 1 ? "diff.report.overview_one" : "diff.report.overview", {doc: d.name, count: mine.length}), MARGIN, 11, true); y += 16;
         const ow = W - 2 * MARGIN, oh = H - y - MARGIN - 6;
-        render(dd, defs, box, MARGIN, y, ow, oh, [(ctx, {scale}) => {
+        render(dd, defs, sideProj, box, MARGIN, y, ow, oh, [(ctx, {scale}) => {
           const u = 1 / scale * R;
           for (const ch of mine) {
             if (AREA.has(ch.objectKind)) continue;
@@ -263,7 +264,7 @@ globalThis.WaffleDiffExport = (() => {
       for (const [i, side] of [[0, "before"], [1, "after"]]) {
         const d = sides[side], tx = x0 + i * (thumbW + 8);
         if (!d) { c.strokeStyle = "#999"; c.lineWidth = .5; c.strokeRect(tx, y0, thumbW, thumbH); y = y0 + thumbH / 2 - 4; text(T("diff.report.not_in_revision"), tx + 8, 8, false, "#666", thumbW - 16); continue; }
-        render(d, side === "before" ? m.defs0 : m.defs1, cameraBox(geo, d.kind === "pcb" ? 3 : 8), tx, y0, thumbW, thumbH, [overlay(ch, geo, side, palette(d), R)]);
+        render(d, side === "before" ? m.defs0 : m.defs1, sideProject(S, side), cameraBox(geo, d.kind === "pcb" ? 3 : 8), tx, y0, thumbW, thumbH, [overlay(ch, geo, side, palette(d), R)]);
         y = y0 + thumbH + 2; text(side === "before" ? T("diff.report.before", {rev: m.from}) : T("diff.report.after", {rev: m.to}), tx, 7, false, "#555", thumbW);
       }
       y = y0 + thumbH + 12;
@@ -302,7 +303,7 @@ globalThis.WaffleDiffExport = (() => {
     try {
       const v = G.WaffleCanvas.create(cv), geo = m.geometry(ch), cam = cameraBox(geo, d.kind === "pcb" ? 3 : 8), s = Math.min(280 / (cam[2] - cam[0]), 170 / (cam[3] - cam[1]));
       v.restoreCamera({cx: (cam[0] + cam[2]) / 2, cy: (cam[1] + cam[3]) / 2, scale: s, referenceScale: s, flipped: false});
-      const o = optsFor(d); o.overlay = [overlay(ch, geo, side, palette(d), 1)];
+      const o = optsFor(d, sideProject(S, side)); o.overlay = [overlay(ch, geo, side, palette(d), 1)];
       v.render(d, side === "before" ? m.defs0 : m.defs1, o);
       return cv.toDataURL("image/png");
     } catch { return ""; } finally { holder.remove(); }

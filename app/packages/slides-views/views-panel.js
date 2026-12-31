@@ -414,7 +414,7 @@ globalThis.WaffleViewsPanel = (() => {
       if (!v) return;
       bounds = F().cameraBounds(v.camera, v.viewport);
     }
-    F().drawRegion(canvas, d, host.defs?.(), bounds);
+    F().drawRegion(canvas, d, host.defs?.(), bounds, project);
   }
   function paintDetail() {
     const box = ui.slides.detail, s = slides.rows.find(x => x.id === slides.current), raw = (host.project().slides || []).find(x => x.id === slides.current);

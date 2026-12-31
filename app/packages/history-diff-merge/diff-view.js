@@ -706,10 +706,10 @@ globalThis.WaffleDiffView = (() => {
     const s = S.model.sides(d.id);
     return {d, d0: s.before || (S.b.project.documents || []).find(x => x.id === (d.before ?? d.id)) || null, d1: s.after || (S.a.project.documents || []).find(x => x.id === (d.after ?? d.id)) || null};
   }
-  function renderOpts(doc) {
+  function renderOpts(doc, project) {
     const hid = S.hidden.get(S.doc) || new Set();
-    return doc.kind === "pcb" ? {hidden: hid, layer: "Top", layerMode: "all", grid: true, showUnrouted: false, selectedIds: new Set(), origin: false} // i18n-ignore
-      : {hidden: new Set(), selectedIds: new Set(), grid: true};
+    return doc.kind === "pcb" ? {project, hidden: hid, layer: "Top", layerMode: "all", grid: true, showUnrouted: false, selectedIds: new Set(), origin: false} // i18n-ignore
+      : {project, hidden: new Set(), selectedIds: new Set(), grid: true};
   }
   let frame = 0, moving = false;
   function renderSoon(gesture = false) {
@@ -733,7 +733,7 @@ globalThis.WaffleDiffView = (() => {
       if (hide) continue;
       if (S.cam) p.view.restoreCamera(S.cam);
       if (gesture) p.view.moving?.();
-      try { p.view.render(doc, p.side === "before" ? S.defs[0] : S.defs[1], renderOpts(doc)); } catch (e) { G.console?.error?.(e); }
+      try { p.view.render(doc, p.side === "before" ? S.defs[0] : S.defs[1], renderOpts(doc, p.side === "before" ? S.b.project : S.a.project)); } catch (e) { G.console?.error?.(e); }
       if (!p.bg || p.bgKind !== doc.kind) { p.bg = sample(p.base); p.bgKind = doc.kind; p.pal = paletteFor(p.bg, doc.kind); p.palAt = now(); }
       else if (now() - p.palAt > 1500) { p.pal = paletteFor(p.bg, doc.kind); p.palAt = now(); }
       if (whole) {

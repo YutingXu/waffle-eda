@@ -60,7 +60,7 @@ globalThis.WaffleThemePicker = (() => {
     if (sample) return sample;
     const P = globalThis.WaffleParts?.example?.();
     if (!P) return null;
-    sample = {defs: new Map(P.library.map(d => [d.id, d])), pcb: P.documents.find(d => d.kind === "pcb"), sch: P.documents.find(d => d.kind === "schematic")};
+    sample = {project: P, defs: new Map(P.library.map(d => [d.id, d])), pcb: P.documents.find(d => d.kind === "pcb"), sch: P.documents.find(d => d.kind === "schematic")};
     return sample;
   }
   const thumbs = new Map();
@@ -75,7 +75,7 @@ globalThis.WaffleThemePicker = (() => {
     try {
       const view = V.create(c), d = S[kind];
       const draw = () => { view.fit(d, S.defs, kind === "pcb" ? "board" : "document");
-        view.render(d, S.defs, {grid: false, origin: false, hidden: new Set(), selectedIds: new Set(), showUnrouted: false, layer: "Top", layerMode: "all"}); }; // i18n-ignore: layer name
+        view.render(d, S.defs, {project: S.project, grid: false, origin: false, hidden: new Set(), selectedIds: new Set(), showUnrouted: false, layer: "Top", layerMode: "all"}); }; // i18n-ignore: layer name
       if (kind === "pcb") PCB.withPalette?.({...r.canvas.pcb.system, layers: r.canvas.pcb.layers}, draw);
       else { try { SCH?.setTheme?.(r.canvas.sch); draw(); } finally { SCH?.setTheme?.(T.canvasPalette("sch")); } }
       return c.toDataURL("image/png");

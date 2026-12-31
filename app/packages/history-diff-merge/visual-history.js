@@ -42,12 +42,12 @@ globalThis.WaffleVisualHistory = (() => {
         const pair=change.modified?.[0]||[change.removed?.[0],change.added?.[0]];
         for(const [i,def] of pair.entries())if(def){G.WaffleCanvas.preview(canvases[i],def,host.doc().kind);canvases[i].dataset.ready="true";}
       }else for(const [i,mark] of [previous,current].entries()) {
-        const owner=U().viewState(mark)?.doc(did);
-        if(owner?.items?.length)A().copy(canvases[i],A().render(owner,defsAt(host,mark),{w:58,h:34}));
+        const state=U().viewState(mark), owner=state?.doc(did);
+        if(owner?.items?.length)A().copy(canvases[i],A().render(owner,defsAt(host,mark),{w:58,h:34,project:state.project()}));
       }
       return;
     }
-    const layers=affected(info,did,changes),sides=["before","after"],definitions=[previous,current].map(mark=>defsAt(host,mark)),boxes=[];
+    const layers=affected(info,did,changes),sides=["before","after"],marks=[previous,current],definitions=marks.map(mark=>defsAt(host,mark)),boxes=[];
     for(const [i,side] of sides.entries())for(const item of layers[side]){
       const box=G.WaffleNavCommon.itemBox(doc,definitions[i],item);if(box)boxes.push(box);
     }
@@ -56,7 +56,7 @@ globalThis.WaffleVisualHistory = (() => {
     for(const [i,side] of sides.entries()){
       const sample={kind:doc.kind,id:doc.id,name:doc.name,items:layers[side],outline:[],grid:doc.grid};
       if(doc.kind==="schematic")sample.schDrawing={width:200,height:200,border:false,zones:false,showGrid:false,frame:[]};
-      A().copy(canvases[i],A().render(sample,definitions[i],{w:58,h:34},bounds));
+      A().copy(canvases[i],A().render(sample,definitions[i],{w:58,h:34,project:U().viewState(marks[i])?.project()},bounds));
     }
   }
   function mount(host,ui,api){
@@ -148,7 +148,7 @@ globalThis.WaffleVisualHistory = (() => {
         chosen.docId=d.id;documents.value=d.id;
         const defs=model.library===host.project().library?host.defs():new Map((model.library||[]).map(def=>[def.id,def]));
         canvas.dataset.kind=d.kind;
-        A().copy(canvas,A().render(d,defs,{w:canvas.clientWidth||300,h:canvas.clientHeight||120}));
+        A().copy(canvas,A().render(d,defs,{w:canvas.clientWidth||300,h:canvas.clientHeight||120,project:model}));
       }
       if(d){
         const count=d.items?.length||0,kind=d.kind==="pcb"?"PCB":d.kind==="schematic"?"Schematic":d.kind;

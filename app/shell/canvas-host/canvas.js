@@ -2214,13 +2214,19 @@ globalThis.WaffleCanvas = (() => {
       if(layers){c.lod.layers=layers;c.lod.refreshLayers=false;}
       return {info:c.lod.info,layers:c.lod.layers,chunks,skip};
     }
+    function clearTextProject(){
+      const doc=last?.[0], project=last?.[2]?.project;
+      if(!doc || !project)return;
+      if(textProjects.get(doc)===project)textProjects.delete(doc);
+      if(textRevisions.get(doc)?.project===project)textRevisions.delete(doc);
+    }
     function invalidate(doc,changed){
       globalThis.WaffleCanvasFast?.invalidate(I,doc,!!changed?.length);
       const matches=d=>!doc||d===doc||(!!d&&globalThis.WafflePanel?.projectionOf?.(d)?.root===doc);
       if(matches(deferred?.doc))cancelAirwires();
       if(matches(connectivity?.doc))connectivity=null;
       if(matches(pourCache?.doc))pourCache=null;
-      if(!changed && matches(last?.[0]))last=null;
+      if(!changed && matches(last?.[0])){clearTextProject();last=null;}
       if(matches(firstMet?.doc))firstMet=null;
       if(!cache || !matches(cache.doc))return;
       if(!changed){cancelPreparation();setCache();return;}
@@ -3094,6 +3100,7 @@ globalThis.WaffleCanvas = (() => {
     }
     function dispose(){
       onRepaint(null);finishGesture();
+      clearTextProject();
       last=shown=connectivity=pourCache=null;setCache();
       globalThis.WaffleCanvasFast?.release(I);
       globalThis.WaffleCanvasGPU?.release(I);
