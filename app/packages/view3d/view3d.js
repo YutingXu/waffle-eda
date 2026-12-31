@@ -308,7 +308,7 @@ void main(){vWall=aWall;mat4 M=mat4(aM0,aM1,aM2,aM3);vec4 w=M*vec4(aPos,1.0);vW=
   const FS = `
 precision highp float;
 uniform vec3 uEye;uniform vec3 uLight;uniform vec3 uHemi;uniform vec4 uClip;uniform float uEdge;uniform vec4 uCore;uniform float uMetal;
-uniform sampler2D uShade;uniform vec4 uArea;uniform float uFloor;uniform float uOwn;
+uniform sampler2D uShade;uniform vec4 uArea;uniform float uFloor;uniform float uOwn;uniform float uCoat;
 varying vec3 vN;varying vec3 vW;varying vec4 vC;varying float vWall;
 // How much of the sky and of the lamp reaches a point: the board's face has its own, a part's top has its own (read
 // a little inside its edge), and a wall goes from that of the board beside it to full light above.
@@ -325,12 +325,16 @@ void main(){
   // Back faces are only visible through a section: paint them as the cut material.
   if(!gl_FrontFacing){gl_FragColor=vec4(uCore.a>0.0?uCore.rgb*0.8:vC.rgb*0.5,vC.a);return;}
   // A board's walls show its core. A folded board says which they are (vWall); a flat one's stand upright.
-  if(uCore.a>0.0&&(vWall<0.0?abs(N.z)<0.5:vWall>0.5))base=uCore.rgb;
+  float coat=uCoat;
+  if(uCore.a>0.0&&(vWall<0.0?abs(N.z)<0.5:vWall>0.5)){base=uCore.rgb;coat=0.0;}
   base*=base;
   float up=N.z*uHemi.z,facing=abs(dot(N,V)),graze=1.0-facing;vec2 open=reach(up);
   float dull=(mix(0.12,0.34,0.5+0.5*up)+0.08*facing)*open.x+0.72*max(dot(N,uLight),0.0)*open.y;
-  float mirror=room(reflect(-V,N))*mix(0.35,1.0,open.x)*mix(0.6,1.0,open.y),gloss=0.004+0.12*graze*graze*graze*graze*graze;
+  float mirror=room(reflect(-V,N))*mix(0.35,1.0,open.x)*mix(0.6,1.0,open.y),shallow=graze*graze*graze*graze*graze,gloss=0.004+0.12*shallow;
   vec3 c=mix(base*dull+gloss*mirror,base*(0.25*dull+mirror),uMetal)*mix(1.0-uEdge,1.0,sqrt(facing));
+  // The solder mask is glossy: it mirrors the lamp as a glint with a soft edge, which travels as the board turns.
+  float lamp=max(dot(reflect(-V,N),uLight),0.0);
+  c+=coat*open.y*(0.035+shallow)*(1.2*pow(lamp,9.0)+5.0*pow(lamp,110.0));
   gl_FragColor=vec4(sqrt(min(c,1.0)),vC.a);
 }`;
   // Two passes over the scene seen straight from above or below bake the shade. RELIEF_FS writes heights; their square
@@ -400,7 +404,7 @@ void main(){
         if (!inst || !gl.getExtension("OES_element_index_uint")) { dispose(); return null; }
       }
       shader(gl.VERTEX_SHADER, VS);
-      main = program(FS, "uVP", "uEye", "uLight", "uHemi", "uClip", "uEdge", "uCore", "uMetal", "uShade", "uArea", "uFloor", "uOwn");
+      main = program(FS, "uVP", "uEye", "uLight", "uHemi", "uClip", "uEdge", "uCore", "uMetal", "uShade", "uArea", "uFloor", "uOwn", "uCoat");
       gl.useProgram(main.p); enableAttributes(); gl.vertexAttrib1f(7, -1);
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
       samples = gl.getParameter(gl.SAMPLES) || 0;
@@ -569,7 +573,7 @@ void main(){
           // Closed solids: cull back faces unless a section shows their insides.
           if (clipped || blend && b.kind !== "board") gl.disable(gl.CULL_FACE); else gl.enable(gl.CULL_FACE);
           gl.uniform4fv(U.uCore, b.kind === "board" && f.core ? f.core : [0, 0, 0, 0]);
-          gl.uniform1f(U.uMetal, b.metal ? 1 : 0); gl.uniform1f(U.uOwn, shadow && STANDS.has(b.kind) ? shadow.own : 1e6);
+          gl.uniform1f(U.uMetal, b.metal ? 1 : 0); gl.uniform1f(U.uCoat, b.coat || 0); gl.uniform1f(U.uOwn, shadow && STANDS.has(b.kind) ? shadow.own : 1e6);
           bind(b); drawInst(b.indices.length, b.gl.indexType, b.gl.count); calls++;
         }
       };
@@ -1061,10 +1065,10 @@ void main(){
     };
     if (retain) dropTimers.set(d, setTimeout(drop, 60000)); else drop();
   }
-  // What the 3D view keeps of each board, its last camera (cameras3d) and a mask colour picked in it (masks3d): for this
+  // What the 3D view keeps of each board, its last camera (cameras3d) and the colours picked in it (masks3d, silks3d, finishes3d): for this
   // session by document, and for a folder project in the folder's local workspace state (session.setView, by document id)
   // beside the 2D cameras, so it survives a reopen. UI state only: the design files are never written.
-  const kept3d = {cameras3d: new WeakMap(), masks3d: new WeakMap()};
+  const kept3d = {cameras3d: new WeakMap(), masks3d: new WeakMap(), silks3d: new WeakMap(), finishes3d: new WeakMap()};
   const recall = (ctx, d, kind) => d && (kept3d[kind].has(d) ? kept3d[kind].get(d) : ctx.folder?.()?.localState?.[kind]?.[d.id]) || null;
   function keep3d(ctx, d, kind, value) {
     if (!d) return;
@@ -1072,8 +1076,11 @@ void main(){
     const session = ctx.folder?.();
     if (typeof session?.setView === "function" && d.id) Promise.resolve(session.setView({[kind]: {...session.localState?.[kind], [d.id]: value}})).catch(() => {});
   }
-  // The mask colour a board is drawn in: the one picked in its view, else its layer stack's, else green.
-  const maskOf = (ctx, d) => recall(ctx, d, "masks3d") || globalThis.WaffleStackup?.maskColor(d) || MASKS[0][1];
+  // The colours a board is drawn in (WaffleStackup.boardColors): those picked in its view, else its layer stack's, else a green mask.
+  function colorsOf(ctx, d) {
+    const c = WaffleStackup.boardColors(d, {mask: recall(ctx, d, "masks3d"), silk: recall(ctx, d, "silks3d"), finish: recall(ctx, d, "finishes3d")});
+    return {...c, mask: c.mask || MASKS[0][1]};
+  }
   // The inner layers hidden on each board, for this session, as the 2D view keeps its own.
   const hiddenInnerLayers = new WeakMap(), hiddenInner = d => hiddenInnerLayers.get(d) || [];
   // Body meshes arrive one asset at a time (a whole batch at once from the cache): one rebuild per frame.
@@ -1392,11 +1399,12 @@ void main(){
       hiddenInnerLayers.set(d, hidden.includes(key) ? hidden.filter(k => k !== key) : [...hidden, key]);
       recolorAll(d);
     }
-    function setMask(color) {
+    function setColor(kind, color) {
       const d = docOf();
-      keep3d(ctx, d, "masks3d", color); recolorAll(d);
-      return maskOf(ctx, d);
+      keep3d(ctx, d, kind, color); recolorAll(d);
+      return colorsOf(ctx, d);
     }
+    const setMask = color => setColor("masks3d", color).mask;
     // The options popover: its head (title and ×), then sections of check rows and captioned rows on one value column.
     function renderPop() {
       const K = globalThis.WaffleUIKit;
@@ -1427,9 +1435,15 @@ void main(){
         if (!value || preset) { custom?.remove(); mask.value = preset ? preset[1] : ""; pick.value = setMask(preset ? preset[1] : null); }
         else { const optEl = custom || mask.appendChild(el("option", null, "Custom")); optEl.value = value; mask.value = value; pick.value = setMask(value); }
       };
-      const pick = K.colorWell({value: maskOf(ctx, docOf()), label: "Custom solder mask colour", onInput: syncMask, onChange: syncMask});
+      const pick = K.colorWell({value: colorsOf(ctx, docOf()).mask, label: "Custom solder mask colour", onInput: syncMask, onChange: syncMask});
       mask.addEventListener("change", () => syncMask(mask.value));
-      body.push(section("Board", K.propRow("Opacity", opacity), check("xray", "X-ray (translucent)"), K.propRow("Solder mask", K.fieldWith(mask, pick)), check("edge", "Edge shading")));
+      const swatches = (label, kind, list) => {
+        const s = K.select([["", "Layer stack"], ...list.map(([name, c]) => [c, name])], {value: recall(ctx, docOf(), kind) || "", label: label + " colour"});
+        s.addEventListener("change", () => setColor(kind, s.value || null));
+        return K.propRow(label, s);
+      };
+      body.push(section("Board", K.propRow("Opacity", opacity), check("xray", "X-ray (translucent)"), K.propRow("Solder mask", K.fieldWith(mask, pick)),
+        swatches("Silkscreen", "silks3d", WaffleStackupMaterials.PRINTS), swatches("Bare copper", "finishes3d", WaffleStackupMaterials.FINISH_COLORS), check("edge", "Edge shading")));
       const innerElev = cachedElevations();
       if (innerElev?.innerKeys?.length) {
         const hidden = hiddenInner(docOf());
@@ -1637,7 +1651,7 @@ void main(){
         if (wantLayers() && !layersCurrent(c)) layersSoon(c, d, project);
         if (d.stackup && toldStack !== d.stackup) {
           toldStack = d.stackup;
-          const why = globalThis.WaffleStackup?.unreadable(d);
+          const why = WaffleStackup.unreadable(d);
           if (why) ctx.info?.(why + " The 3D view shows a stack derived from the board.");
         }
         bodiesSoon(c, d);
@@ -1706,14 +1720,14 @@ void main(){
       return opt.components && (opt.sides === "all" || x.side === opt.sides);
     }
     function colors() {
-      const mask = rgb(maskOf(ctx, built.doc)), over = x => x.cover ? rgb(x.cover, mask) : mask, selC = rgb(cssVar("--v3d-selection") || "#3d8bff", [0.24, 0.55, 1]), markC = rgb(cssVar("--agent-mark"), selC), errC = rgb(cssVar("--error") || "#f0706a", [0.94, 0.44, 0.42]);
+      const look = colorsOf(ctx, built.doc), mask = rgb(look.mask), silk = rgb(look.silk), finish = rgb(look.finish, COPPER), over = x => x.cover ? rgb(x.cover, mask) : mask, selC = rgb(cssVar("--v3d-selection") || "#3d8bff", [0.24, 0.55, 1]), markC = rgb(cssVar("--agent-mark"), selC), errC = rgb(cssVar("--error") || "#f0706a", [0.94, 0.44, 0.42]);
       scene.flagged = globalThis.WaffleMCADPanel?.clearance?.(built.doc)?.flagged;
       const boardAlpha = opt.xray ? Math.min(opt.boardOpacity, 0.22) : opt.boardOpacity;
       for (const b of scene.batches) {
         const list = [];
         for (const x of b.instances) {
           if (!visibleInst(x)) continue;
-          let c = x.kind === "board" ? over(x) : x.kind === "copper" && opt.board ? coveredCopper(over(x)) : x.color || [0.5, 0.5, 0.5], a = x.kind === "board" || (x.kind === "stiffener" && opt.xray) ? boardAlpha : x.kind === "enclosure" ? 0.3 : x.opacity ?? 1;
+          let c = x.kind === "board" ? over(x) : x.kind === "copper" && opt.board ? coveredCopper(over(x)) : x.kind === "silk" ? silk : x.kind === "opening" || x.kind === "barrel" ? finish : x.color || [0.5, 0.5, 0.5], a = x.kind === "board" || (x.kind === "stiffener" && opt.xray) ? boardAlpha : x.kind === "enclosure" ? 0.3 : x.opacity ?? 1;
           if (x.id && (coll.ids.has(x.id) || scene.flagged?.has(x.id))) c = c.map((v, i) => v * 0.2 + errC[i] * 0.8);
           if (x.id && selected.has(x.id)) c = c.map((v, i) => v * 0.35 + selC[i] * 0.65);
           else if (x.draft === "made" || !x.draft && x.id && marked.has(x.id)) c = c.map((v, i) => v * 0.1 + markC[i] * 0.9); // pale: on a black body it would pass for a grey part
@@ -1721,9 +1735,11 @@ void main(){
           if (x === hover) c = c.map(v => v + (1 - v) * 0.28);
           x.rgba = [c[0], c[1], c[2], a]; list.push(x);
         }
+        b.coat = opt.board && (b.kind === "board" || b.kind === "copper") ? look.matte && !b.instances[0].cover ? 0.15 : 1 : 0;
         b.translucent = list.some(x => x.rgba[3] < .999);
         R.instances(b, list);
       }
+      scene.core = [...rgb(look.core), 1];
       colorsDirty = false;
     }
     function cssVar(n) { try { return getComputedStyle(root).getPropertyValue(n).trim(); } catch { return ""; } }
@@ -1807,7 +1823,7 @@ void main(){
       for (const b of scene.batches) (b.translucent ? blend : b.kind === "opening" ? openings : opaque).push(b);
       for (const b of openings) opaque.push(b);
       lastStats.draws = R.draw({w, h, bg: background(), m, light: lightOver(side), hemi: [0, 0, side], shade: shaded ? {box: scene.box, floor: scene.thickness / 2} : null, dragging: !!editCtrl?.isDragging?.(),
-        clip: clipPlane(), edge: opt.edge ? 0.38 : 0, core: [0.78, 0.71, 0.5, 1], opaque, blend});
+        clip: clipPlane(), edge: opt.edge ? 0.38 : 0, core: scene.core, opaque, blend});
       renderedSize = cssSize; renderedDpr = dpr;
       lastStats.ms = now() - t; v.lastMatrices = m; dirty = false;
       if (cam !== savedCam && !anim && !camTimer) camTimer = setTimeout(saveCamera, 400);
@@ -2384,7 +2400,7 @@ void main(){
     Object.assign(v, {command, refresh, close, stats, renderNow, invalidate, screenshot, doc: () => built.doc, visible, wantLayers, progress, pending: pendingText,
       // Test and automation hooks.
       renderPending: () => !!(rafId || rebuildTimer || journalTimer || refreshQueue.has(built.doc)),
-      camera: (c, instant = true) => { if (c) goTo({...cam, ...c}, instant); return cam; }, scene: () => scene, options: () => opt, setOption: setOpt, setMask,
+      camera: (c, instant = true) => { if (c) goTo({...cam, ...c}, instant); return cam; }, scene: () => scene, options: () => opt, setOption: setOpt, setMask, setColor,
       setClip: (axis, p) => { setClip(axis); if (clip && p != null) clip.pos = p; invalidate(); }, pickAt, toggleMeasure, measureClick, snapAt, measureState: () => measure, hover: (x, y) => { pointer = [x, y]; updateHover(); return hover; },
       clickSelect, togglePop, goToPlace, fold: setFold, foldState: () => fold.t, refold, recolor: () => { colorsDirty = true; invalidate(); },
       edit: () => editCtrl, ensureEdit,

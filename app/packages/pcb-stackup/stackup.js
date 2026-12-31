@@ -155,7 +155,7 @@ globalThis.WaffleStackup = (() => {
       const rc = num(raw.resinPct, 10, 95, 2);
       if (rc != null) layer.resinPct = rc;
     }
-    if (raw.type === "Solder Mask" && typeof raw.color === "string" && /^#[0-9a-fA-F]{6}$/.test(raw.color)) layer.color = raw.color;
+    if ((raw.type === "Solder Mask" || raw.type === "Overlay") && typeof raw.color === "string" && /^#[0-9a-fA-F]{6}$/.test(raw.color)) layer.color = raw.color;
     if (raw.type === "Surface Finish") {
       const cond = num(raw.conductivity, 0, Infinity);
       if (cond != null && cond > 0) layer.conductivity = cond;
@@ -658,6 +658,15 @@ globalThis.WaffleStackup = (() => {
   const get = (doc, defs, index) => stored(doc) || derive(doc, defs, index);
   // The colour of the board's solder mask as "#rrggbb", or null where its stack states none. Both sides count as the top one.
   const maskColor = doc => stored(doc)?.layers.find(l => l.type === "Solder Mask" && l.color)?.color || null;
+  // The colours a board is drawn in, as "#rrggbb": mask, print, finish of the bare copper and core, and whether the mask is
+  // matte. picked: colours that stand in for those of the stack. null: the stack does not say. Print is black on a light mask.
+  function boardColors(doc, picked = {}) {
+    const layers = stored(doc)?.layers || [], of = type => layers.find(l => l.type === type), M = WaffleStackupMaterials;
+    const mask = picked.mask || maskColor(doc), light = mask && [1, 3, 5].every(i => parseInt(mask.slice(i, i + 2), 16) > 160);
+    const core = layers.filter(l => l.type === "Dielectric").reduce((a, l) => a?.thickness >= l.thickness ? a : l, null);
+    return {mask, matte:!picked.mask && /matt/i.test(of("Solder Mask")?.material || ""), silk:picked.silk || layers.find(l => l.type === "Overlay" && l.color)?.color || M.PRINTS[light ? 1 : 0][1],
+      finish:picked.finish || M.finishColor(of("Surface Finish")?.material), core:M.coreColor(core?.material)};
+  }
   const copperOf = stack => stack.layers.filter(isCopper);
   // Names of the layers only a flexible circuit has: coverlay, and dielectric whose material or colour is polyimide.
   const flexMaterials = stack => stack.layers.filter(l => l.type === "Coverlay" || l.type === "Dielectric" && /polyimide|kapton/i.test(l.material + " " + (l.color || ""))).map(l => l.name);
@@ -1454,7 +1463,7 @@ globalThis.WaffleStackup = (() => {
   }, "stackup-touch");
 
   return Object.freeze({VERSION, OZ, TYPES, PRESETS, UNASSIGNED_PLANE, unreadable, guard, copperIndex, keyAt, weight, isCopper, isReferenceNet, copperFill, referenceCopper, references, boardNets, planeNet, build, preset, blank, normalize, problems,
-    stored, derive, get, flexMaterials, copperLayers, copperStack, layerNames, thickness, maskColor, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, turnedOver, plan, apply, kicad,
+    stored, derive, get, flexMaterials, copperLayers, copperStack, layerNames, thickness, maskColor, boardColors, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, turnedOver, plan, apply, kicad,
     substacks, flexCopper, flexLayers, flexRows, keepUnread, keepSaved, cleanFlex, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, fieldSignature, packFieldResult, delay, pairDelay,
     fabLimits, SOLVER_POLICY, LEGACY_POLICY, DEFAULT_FAB,
     // Shared with the Layer Stack Manager dialog (stackup-ui.js).

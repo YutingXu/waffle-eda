@@ -112,6 +112,8 @@ globalThis.WaffleStackupMaterials = (() => {
     {id:"lpi-blue", name:"LPI Blue", color:"#1d4f91", thickness:0.015, thicknessOverCopper:0.015, dk:3.5, df:0.025, dkFreq:1},
     {id:"lpi-red", name:"LPI Red", color:"#9e2a2b", thickness:0.015, thicknessOverCopper:0.015, dk:3.6, df:0.025, dkFreq:1},
     {id:"lpi-white", name:"LPI White", color:"#e8eaed", thickness:0.018, thicknessOverCopper:0.018, dk:3.9, df:0.026, dkFreq:1},
+    {id:"lpi-purple", name:"LPI Purple", color:"#4a2270", thickness:0.015, thicknessOverCopper:0.015, dk:3.5, df:0.025, dkFreq:1},
+    {id:"lpi-yellow", name:"LPI Yellow", color:"#b49512", thickness:0.015, thicknessOverCopper:0.015, dk:3.5, df:0.025, dkFreq:1},
     {id:"lpi-rf-lowloss", name:"RF Low-Loss LPI", color:"#246b45", thickness:0.015, thicknessOverCopper:0.015, dk:3.2, df:0.015, dkFreq:10},
     {id:"coverlay-pi", name:"Polyimide Coverlay", color:"#b3762c", thickness:0.025, thicknessOverCopper:0.025, dk:3.4, df:0.004, dkFreq:1}
   ].map(m => Object.freeze(m)));
@@ -127,6 +129,14 @@ globalThis.WaffleStackupMaterials = (() => {
     {id:"OSP", name:"OSP", thickness:0.0003, conductivity:5.8e7, rfLossFactor:1.0, leadFree:true, note:"Organic coating over bare copper; lowest RF loss"},
     {id:"HardGold", name:"Electrolytic Hard Gold", thickness:0.001, conductivity:4.1e7, rfLossFactor:1.18, leadFree:true, note:"Wear-resistant edge-connector fingers"}
   ].map(f => Object.freeze(f)));
+
+  // What a board shows besides its mask. A material is known by the words of its name, as imported stacks have their own.
+  const PRINTS = Object.freeze([["White", "#f0f0f0"], ["Black", "#1a1a1c"], ["Yellow", "#e3c52b"]].map(Object.freeze));
+  const FINISH_COLORS = Object.freeze([["Gold", "#d4ad52", /gold|\ben[ei]pig\b|\benig\b|\bau\b/i], ["Tin or silver", "#a8abb0", /hasl|\bhal\b|\btin\b|silver|solder|pbsn|snpb|\bag\b|\bsn\b/i],
+    ["Copper", "#a8683f", /\bosp\b|organic|copper/i]].map(Object.freeze));
+  const CORE_COLORS = Object.freeze([["#b8782b", /polyimide|kapton/i], ["#dbd6c2", /rogers|\bro\d{4}|ptfe|duroid/i], ["#c7b580", /./]].map(Object.freeze));
+  const finishColor = material => FINISH_COLORS.find(([, , words]) => words.test(material || ""))?.[1] || null;
+  const coreColor = material => CORE_COLORS.find(([, words]) => words.test(material || " "))[0];
 
   const CATEGORIES = Object.freeze({
     laminate:LAMINATES,
@@ -365,7 +375,7 @@ globalThis.WaffleStackupMaterials = (() => {
   }
 
   return Object.freeze({
-    LAMINATES, GLASS_STYLES, COPPER_FOILS, SOLDER_MASKS, SURFACE_FINISHES,
+    LAMINATES, GLASS_STYLES, COPPER_FOILS, SOLDER_MASKS, SURFACE_FINISHES, PRINTS, FINISH_COLORS, finishColor, coreColor,
     DISPERSION_MODES, FOIL_MODELS, FOIL_NUM_FIELDS,
     hasDk, hasDf, num, cleanDkTable, cleanRoughness,
     list, find, glassAdjusted, roughnessFromFoil, applyToLayer, cleanCustomMaterials

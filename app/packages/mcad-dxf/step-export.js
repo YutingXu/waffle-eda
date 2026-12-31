@@ -417,10 +417,10 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     if (size <= 96 * 1048576) { parsedAssets.set(key, result); cachedBytes += size; }
     return result;
   }
-  // The board has the colour asked for, else that of its layer stack's solder mask.
+  // The board has the colour asked for, else that of its layer stack's solder mask, and print to go with it.
   function settle(opts, doc) {
-    const o = {...DEFAULTS, ...(opts || {})};
-    o.boardColor = colorOf(o.boardColor) || colorOf(WaffleStackup.maskColor(doc)) || COLORS.board;
+    const o = {...DEFAULTS, ...(opts || {})}, asked = colorOf(o.boardColor), look = WaffleStackup.boardColors(doc, {mask: asked && "#" + asked.map(v => Math.round(v * 255).toString(16).padStart(2, "0")).join("")});
+    o.boardColor = asked || colorOf(look.mask) || COLORS.board; o.silkColor = colorOf(look.silk);
     return o;
   }
   function colorOf(c) {
@@ -806,8 +806,8 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       if (copper?.imported && !copper.imported.fresh) note("Imported copper without an editable pour is exported as stored, although the board has changed since import.");
     }
     if (o.silk) {
-      yield* add("Top silkscreen", "Silk", "silk", "Top", COLORS.silk, s => { const z = foil("Top")(s) || places && s.body; return z && [z[1], z[1] + ts]; });
-      yield* add("Bottom silkscreen", "Bottom silk", "silk", "Bottom", COLORS.silk, s => { const z = foil("Bottom")(s) || places && s.body; return z && [z[0] - ts, z[0]]; });
+      yield* add("Top silkscreen", "Silk", "silk", "Top", o.silkColor, s => { const z = foil("Top")(s) || places && s.body; return z && [z[1], z[1] + ts]; });
+      yield* add("Bottom silkscreen", "Bottom silk", "silk", "Bottom", o.silkColor, s => { const z = foil("Bottom")(s) || places && s.body; return z && [z[0] - ts, z[0]]; });
     }
     if (layers.length) note("Copper and silkscreen are separate overlapping solids per track segment, pad and region; they are not merged.");
     return {layers, layerWarnings};

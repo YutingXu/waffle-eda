@@ -563,7 +563,13 @@ globalThis.WaffleStackupUI = (() => {
       // Material and its library preset
       const ML = WaffleStackupMaterials;
       if (shared) addProp("Material", "Copper");
-      else if (l.type !== "Overlay") {
+      else if (l.type === "Overlay") {
+        const known = !l.color || ML.PRINTS.some(([, c]) => c === l.color);
+        const s = pick("Print colour", [["", "To suit the mask"], ...ML.PRINTS.map(([name, c]) => [c, name]), ...(known ? [] : [[l.color, "Custom"]])], l.color || "");
+        s.onchange = () => {if (s.value) row.layer.color = s.value; else delete row.layer.color; changed(); paintRows();};
+        addProp("Colour", s);
+      }
+      else {
         const matList = l.type === "Dielectric" || l.type === "Adhesive" ? ML.list("laminate", customMaterials)
           : l.type === "Coverlay" ? [...ML.list("laminate", customMaterials), ...ML.list("mask", customMaterials).filter(m => /coverlay/i.test(m.id + " " + m.name))]
           : l.type === "Solder Mask" ? ML.list("mask", customMaterials)
