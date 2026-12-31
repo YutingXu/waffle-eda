@@ -465,6 +465,7 @@ globalThis.WaffleCanvas = (() => {
     return {size,dx:0,dy:net ? (i.at==="below" ? 1.4*size : -.52*size) : 0,align:net ? "center" : "left"};
   }
   const page=()=>globalThis.WaffleNavHost, textProjects=new WeakMap(),textRevisions=new WeakMap();
+  const livePourAnim=(project,print)=>!print&&(!project||!page()?.project||project===page().project());
   function textProject(doc){
     const explicit=textProjects.get(doc);if(explicit)return explicit;
     const active=page()?.project?.();return active?.documents?.includes(doc)?active:null;
@@ -935,11 +936,12 @@ globalThis.WaffleCanvas = (() => {
       if (clip) {ctx.save();boardPath(ctx,clip,WaffleBoardShape);ctx.clip("evenodd");}
       if(pass.pours.length){
         ctx.save();ctx.globalAlpha=base*see.pour;
+        const animDoc=livePourAnim(opts.project,opts.print)?doc:null;
         for(const region of pass.pours){
           ctx.fillStyle=PCB.ink(region.layer,region,opts,opts.highlight && opts.highlight===region.net);
-          if(!(viewport&&hasPath2D&&globalThis.WaffleCanvasFast?.paintPour(ctx,region,viewport))){
+          if(!(viewport&&hasPath2D&&globalThis.WaffleCanvasFast?.paintPour(ctx,region,viewport,animDoc))){
             const drawPour=globalThis.WafflePCBPours?.painter?.();
-            if(drawPour)drawPour(ctx,region);
+            if(drawPour)drawPour(ctx,region,animDoc);
             else{
               let rings;try{rings=globalThis.WafflePCBPours?.contours?.(region);}catch{rings=null;} // silent: optional-cache: unreadable region skips canvas fill
               if(rings){ctx.beginPath();for(const xy of rings){ctx.moveTo(xy[0],xy[1]);for(let i=2;i<xy.length;i+=2)ctx.lineTo(xy[i],xy[i+1]);ctx.closePath();}ctx.fill("evenodd");}
@@ -1913,25 +1915,26 @@ globalThis.WaffleCanvas = (() => {
       }
       return cache;
     }
-    function pourState(doc,defs,project){
-      if(globalThis.WafflePourAnim?.active?.(doc))return "source";
+    function pourState(doc,defs,project,print=false){
+      const owner=project===undefined ? textProject(doc) ?? null : project, isPrint=!!print;
+      if(livePourAnim(owner,isPrint)&&globalThis.WafflePourAnim?.active?.(doc))return "source";
       if(!WaffleCopper.regions(doc).length || !globalThis.WafflePCBPours)return "none";
       const {rev,pourSig}=sync(doc,defs),lettering=globalThis.WafflePCBText?.lettering();
-      const owner=project===undefined ? textProject(doc) ?? null : project;
       // A verdict from the board stamp alone is replaced once the pour engine has loaded.
-      if(!pourCache || pourCache.doc!==doc || pourCache.rev!==rev || pourCache.lettering!==lettering || pourCache.project!==owner || !pourCache.engine&&globalThis.WafflePolygonPour){
+      if(!pourCache || pourCache.doc!==doc || pourCache.rev!==rev || pourCache.lettering!==lettering || pourCache.project!==owner || pourCache.print!==isPrint || !pourCache.engine&&globalThis.WafflePolygonPour){
         // The edit frame paints the changed objects with the retained artwork.
         // Recheck its copper signature when the save releases the projection.
-        if(writePending&&repaint&&pourCache?.doc===doc&&pourCache.project===owner&&pourCache.pourSig&&
+        if(writePending&&repaint&&pourCache?.doc===doc&&pourCache.project===owner&&pourCache.print===isPrint&&pourCache.pourSig&&
           (pourCache.pourSig===pourSig||samePrint(pourCache.pourSig,pourSig))){
           heldPourDoc=doc;return pourCache.state;
         }
         // The pour engine also flags settings-only polygon changes as stale.
-        const state=globalThis.WafflePolygonPour?(WafflePolygonPour.displayState||WafflePolygonPour.state)(doc,defs,owner?{project:owner}:undefined):
+        const opts=owner||isPrint?{...(owner?{project:owner}:null),...(isPrint?{print:true}:null)}:undefined;
+        const state=globalThis.WafflePolygonPour?(WafflePolygonPour.displayState||WafflePolygonPour.state)(doc,defs,opts):
           WaffleCopper.isArtwork(doc)||WafflePCBPours.matchesSignature(doc,defs,owner||undefined)?"source":
           WaffleCopper.regions(doc).some(r=>r.polygon==null)?"partial":"stale";
-        pourCache={doc,rev,lettering,project:owner,state,pourSig,engine:!!globalThis.WafflePolygonPour};
-        if(heldPourDoc===doc && (!last || last[0]!==doc || owner===(last[2]?.project ?? textProject(doc) ?? null)))heldPourDoc=null;
+        pourCache={doc,rev,lettering,project:owner,print:isPrint,state,pourSig,engine:!!globalThis.WafflePolygonPour};
+        if(heldPourDoc===doc && (!last || last[0]!==doc || owner===(last[2]?.project ?? textProject(doc) ?? null) && isPrint===!!last[2]?.print))heldPourDoc=null;
       }
       return pourCache.state;
     }
@@ -1939,16 +1942,17 @@ globalThis.WaffleCanvas = (() => {
     // this frame. Do not resolve live copper for views that never paint it.
     function pourFrame(doc,defs,opts){
       let state,pours;
-      const hasProject=!!opts && "project" in opts, project=hasProject ? opts.project ?? null : undefined;
+      const hasProject=!!opts && "project" in opts, project=hasProject ? opts.project ?? null : undefined, print=!!opts?.print;
       return {
-        get state(){return state??=pourState(doc,defs,project);},
+        get state(){return state??=pourState(doc,defs,project,print);},
         get pours(){
           if(pours!==undefined)return pours;
           const live=globalThis.WafflePolygonPour;
           const show=!opts.hidden?.has("Source pours") &&
             (!opts.transientGeometry || !!live?.tiles?.dragVisible?.(doc)) && (this.state==="source"||this.state==="partial");
           const owner=hasProject ? project : textProject(doc);
-          return pours=show?(live?.displayPours?live.displayPours(doc,defs,owner?{project:owner}:undefined):this.state==="partial"?WaffleCopper.regions(doc).filter(r=>r.polygon==null):WaffleCopper.regions(doc)):null;
+          const displayOpts=owner||print?{...(owner?{project:owner}:null),...(print?{print:true}:null)}:undefined;
+          return pours=show?(live?.displayPours?live.displayPours(doc,defs,displayOpts):this.state==="partial"?WaffleCopper.regions(doc).filter(r=>r.polygon==null):WaffleCopper.regions(doc)):null;
         }
       };
     }

@@ -39,9 +39,10 @@ const board = {id: "pcb1", kind: "pcb", items: [
   {id: "b", kind: "polygon", points: [[20, 0], [30, 0], [30, 10], [20, 10]]},
   {id: "c", kind: "polygon", points: [[60, 0], [70, 0], [70, 10], [60, 10]]}],
   pcbDrawing: {pours: [oldA, oldB, other]}};
+let currentDoc = board;
 globalThis.WaffleNavHost = {
   addRenderer: f => { renderers.push(f); return () => {}; }, on: (t, f) => { (listeners[t] ||= []).push(f); return () => {}; },
-  doc: () => board, defs: () => new Map(), view: () => ({pourState: () => "source"}),
+  doc: () => currentDoc, defs: () => new Map(), view: () => ({pourState: () => "source"}),
   redraw: () => { redraws++; }, redrawOverlay: () => { overlays++; },
 };
 require("../../app/shell/workbench/editor-motion.js");
@@ -205,6 +206,69 @@ const shown = () => A.display(board, board.pcbDrawing.pours);
   assert.equal(P.simplify(dot, .01).length, 6, "a sub-tolerance ring keeps a triangle");
   assert.equal(typeof P.lod.enabled, "boolean");
   assert.equal(P.lodRings({}, {count: 1, data: ""}), null, "no Canvas context: no LOD");
+}
+
+// ---- document identity: clones with same doc.id never inherit or stop the live run -----------------
+{
+  const P = globalThis.WafflePourPaint;
+  const liveOldA = R("a", 0, 10), liveOldB = R("b", 20, 30), cloneA = R("a", 0, 10);
+  board.pcbDrawing = {pours: [liveOldA, liveOldB, other]};
+  const deepClone = {...board, pcbDrawing: {pours: [cloneA]}};
+  const shallowClone = {...board, items: [...board.items]};   // like WaffleVariants.apply: shares pcbDrawing & regions
+  const cam = [5, 5, 10, false, 100, 100, 2];
+  const tok = {}, newA = [R("a", 1, 9)], newB = [R("b", 21, 29)], newC = [R("c", 61, 69)];
+  assert.equal(A.begin({doc: board, ids, estimateMs: 1000, token: tok}), true);
+  A.solving(tok, "a"); A.done(tok, "a", newA);
+  step(16, 2);
+  // Mid-run reveal: live board animates, clones with same doc.id are untouched.
+  assert.equal(A.active(board), true, "live board is active");
+  assert.equal(A.active(), true, "active() with no arg reports whether any run is active");
+  assert.equal(A.active(null), false, "active(null) explicitly opts out of animation");
+  assert.equal(A.active(deepClone), false, "deep clone with same doc.id is not active");
+  assert.equal(A.active(shallowClone), false, "shallow clone with same doc.id is not active");
+  assert.equal(A.display(deepClone, deepClone.pcbDrawing.pours), deepClone.pcbDrawing.pours, "deep clone keeps its own pours mid-run");
+  assert.equal(A.display(shallowClone, shallowClone.pcbDrawing.pours), shallowClone.pcbDrawing.pours, "shallow clone keeps its own pours mid-run");
+  assert.equal(renderers.at(-1)(deepClone, {active: true}), null, "overlay does not attach to a cloned doc with same id");
+  assert.ok(A.of(liveOldA, board)?.clip, "live board's revealing region keeps its sweep clip");
+  assert.equal(A.of(liveOldA, shallowClone), null, "shallow clone sharing region object gets no sweep clip/alpha");
+  assert.equal(A.of(liveOldA, null), null, "explicit non-animated paint gets no sweep clip/alpha");
+  assert.ok(A.gpu(liveOldA, cam, 200, board), "GPU scissor applies on live board");
+  assert.equal(A.gpu(liveOldA, cam, 200, shallowClone), null, "GPU scissor does not leak to shallow clone sharing region");
+  assert.equal(A.gpu(liveOldA, cam, 200, null), null, "GPU scissor does not leak to non-animated paint");
+  // paintWith forwards doc so shared regions on clones/print do not get clipped or faded.
+  const paintCheck = docArg => {
+    let clips = 0, fills = 0;
+    const ctx = {globalAlpha: 1, save() {}, restore() {}, beginPath() {}, rect() {}, clip() { clips++; }};
+    P.paintWith(ctx, liveOldA, () => { fills++; }, docArg);
+    return {clips, fills, alpha: ctx.globalAlpha};
+  };
+  assert.deepEqual(paintCheck(board), {clips: 1, fills: 1, alpha: 1}, "live board paintWith applies sweep clip");
+  assert.deepEqual(paintCheck(shallowClone), {clips: 0, fills: 1, alpha: 1}, "shallow clone paintWith skips live sweep clip");
+  assert.deepEqual(paintCheck(null), {clips: 0, fills: 1, alpha: 1}, "print/null paintWith skips live sweep clip");
+
+  // Post-commit reveal tail (R.ended === true): rendering a clone with a different pcbDrawing.pours
+  // array must NOT stop() the live board's animation.
+  A.done(tok, "b", newB); A.done(tok, "c", newC);
+  board.pcbDrawing.pours = [other, ...newA, ...newB, ...newC];
+  A.end(tok, {committed: true});
+  assert.ok(A.run && A.run.ended, "post-commit reveal tail is running");
+  assert.equal(A.active(deepClone), false, "deep clone is still inactive during post-commit reveal");
+  assert.equal(A.display(deepClone, deepClone.pcbDrawing.pours), deepClone.pcbDrawing.pours, "deep clone display returns its own list during reveal tail");
+  assert.ok(A.run && A.active(board), "displaying a clone during post-commit reveal must not stop the live run");
+  // Undoing/editing the live board itself still stops the post-commit reveal cleanly.
+  const undonePours = [liveOldA, liveOldB, other];
+  board.pcbDrawing.pours = undonePours;
+  assert.equal(A.display(board, undonePours), undonePours, "live board undo/edit shows the document immediately");
+  assert.equal(A.run, null, "live board undo/edit stops the post-commit reveal");
+
+  // Replacing the active project with another board sharing doc.id stops an active run.
+  const tok2 = {};
+  assert.equal(A.begin({doc: board, ids, estimateMs: 1000, token: tok2}), true);
+  assert.ok(A.active(board));
+  currentDoc = {...board};
+  for (const fn of listeners.replace || []) fn({switched: true});
+  assert.equal(A.run, null, "project replace with a different board object of same id stops the run");
+  currentDoc = board;
 }
 
 console.log("pour-anim: ok");

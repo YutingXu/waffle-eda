@@ -10897,7 +10897,7 @@ globalThis.WafflePolygonPour=(()=>{
   function inspectCopper(doc,defs,options={},cachedOnly=false){
     const G=globalThis,H=live.host,project=copperProject(doc,options);
     const d=doc.pcbDrawing,pours=d?.pours,unverified=G.WaffleCopper.unverified(d);
-    const plain=Object.keys(options).every(k=>k==="project"),shown=H?.doc?.()===doc;
+    const plain=Object.keys(options).every(k=>k==="project"||k==="print"),shown=H?.doc?.()===doc;
     const rev=project&&shown&&H.project?.()===project&&plain&&!H.drag?.()?.before?revisionOf(H):null;
     // A board the undo store follows is remembered by its versions whether or not the editor shows it
     // (a second board in a split view, read by every connectivity pass): its versions move with every
@@ -12316,7 +12316,7 @@ globalThis.WafflePolygonPour=(()=>{
   // What the canvas should show. In live mode, stale engine pours are about
   // to be replaced, so the last copper stays visible instead of vanishing
   // between an edit and its repour; after a failed repour it is "stale".
-  const ownDisplayOptions=options=>(!options?.project||options.project===live.host?.project?.())&&options?.rules==null&&!options?.boardOnly;
+  const ownDisplayOptions=options=>(!options?.project||options.project===live.host?.project?.())&&options?.rules==null&&!options?.boardOnly&&!options?.print;
   const sameLiveDisplay=(doc,options)=>liveMode()==="live"&&live.host&&live.host.doc?.()===doc&&ownDisplayOptions(options);
   function displayState(doc,defs,options){
     const liveOwn=sameLiveDisplay(doc,options);
@@ -13069,7 +13069,7 @@ globalThis.WafflePolygonPour=(()=>{
   // shown. Stored regions of a patched pour are clipped out of its patch (pcb-pours.js paint).
   // What the canvas paints: displayTiles, through the Repour All progress display (pour-anim.js) when loaded.
   function displayPours(doc,defs,options){
-    const own=ownDisplayOptions(options),l=own?displayTiles(doc):WaffleCopper.regions(doc),A=globalThis.WafflePourAnim;
+    const own=ownDisplayOptions(options),l=own?displayTiles(doc):WaffleCopper.regions(doc),A=own?globalThis.WafflePourAnim:null;
     const shown=A?.display?A.display(doc,l):l;
     if(!defs||!shown.length||A?.active?.(doc))return shown;
     if(sameLiveDisplay(doc,options)&&!(live.failed&&live.failed.doc===doc)&&!doc?.pcbDrawing?.sourceFill)return shown;
@@ -13101,9 +13101,9 @@ globalThis.WafflePolygonPour=(()=>{
     return !st?.mirror||st.doc===doc&&live.host?.doc?.()===doc&&st.previewRevision===revisionOf(live.host);
   }
   // pcb-pours.js paint hook: how to paint `region`, or null for a plain fill.
-  function paintPatch(ctx,region,fill){
+  function paintPatch(ctx,region,fill,doc){
     const pt=region.patch||tiles.clipped.get(region);
-    if(!pt||!pt.rects||tiles.hold||tiles.patches.get(pt.id)!==pt||!currentTilePreview(pt.doc))return false;
+    if(!pt||!pt.rects||tiles.hold||tiles.patches.get(pt.id)!==pt||(doc!==undefined&&pt.doc!==doc)||!currentTilePreview(pt.doc))return false;
     const m=typeof ctx.getTransform==="function"?ctx.getTransform():null;
     // Snap the clip rectangles to device pixels, so a clip edge covers whole pixels.
     const axis=m&&Math.abs(m.b)<1e-12&&Math.abs(m.c)<1e-12;

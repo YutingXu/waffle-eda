@@ -378,7 +378,17 @@ function worldBoxOf(project, doc, item) {
     WafflePolygonPour.live.setMode("live");
     WafflePolygonPour.live.attach({doc: () => board, defs: () => defs, project: () => liveProject, derive() {}, revision: () => 1, drag: () => null});
     assert.equal(WafflePolygonPour.displayState(board, defs, {project: stricterLive}), "source", "live fast path engages for the attached project");
+    // Same view toggling print: false <-> true must invalidate pourCache.print on a stale board in live mode.
+    const liveView = WaffleCanvas.create(P.recorder(400, 300).canvas);
+    assert.equal(liveView.pourState(board, defs, stricterLive, false), "source", "live mode returns source for screen frame");
+    assert.equal(liveView.pourState(board, defs, stricterLive, true), "stale", "same view invalidates pourCache.print when print=true");
+    assert.equal(liveView.pourState(board, defs, stricterLive, false), "source", "same view restores source when print=false returns");
     liveProject = boardProject;
+    // {project, print: true} must keep inspectCopper's plain/stateMemo fast path across repeated print pages.
+    const memoPrint1 = WafflePolygonPour.inspectCopper(board, defs, {project: boardProject, print: true});
+    const memoPrint2 = WafflePolygonPour.inspectCopper(board, defs, {project: boardProject, print: true});
+    assert.equal(memoPrint2, memoPrint1, "inspectCopper reuses stateMemo for {project, print: true}");
+    assert.equal(WafflePolygonPour.inspectCopper(board, defs, {project: boardProject}), memoPrint1, "print and screen inspectCopper share stateMemo");
     assert.equal(WafflePolygonPour.displayState(board, defs, {project: boardProject}), "source");
     assert.equal(WafflePolygonPour.displayState(board, defs, {project: stricterLive}), "stale", "live displayState respects explicit options.project");
     assert.equal(WafflePolygonPour.displayPours(board, defs, {project: stricterLive}).length, 0, "live displayPours respects explicit options.project");
@@ -390,9 +400,102 @@ function worldBoxOf(project, doc, item) {
     WafflePolygonPour.tiles.patches.set("gndpour", {id: "gndpour", doc: board, shown: new Set([0]), region: {patch: true, polygon: "gndpour", layer: "Bottom", net: "GND"}});
     assert.equal(WafflePolygonPour.displayPours(board, defs, {project: stricterLive}).length, 0, "live tile patches do not leak to another options.project");
     assert.equal(WafflePolygonPour.displayPours(board, defs, {project: boardProject, rules: stricterRules}).length, 0, "live tile patches do not leak to explicit options.rules");
+    WafflePolygonPour.tiles.patches.clear();
   } finally {
     WafflePolygonPour.live.reset();
     WafflePolygonPour.live.setMode(prevMode);
+  }
+
+  // Active Repour All animation on the live editor board must never leak into cloned/variant/print renders
+  // sharing the same doc.id, and rendering a clone during post-commit reveal must not stop the live run.
+  const prevNavHost = globalThis.WaffleNavHost, prevPower = globalThis.WafflePower, prevDoc = globalThis.document;
+  const prevMotion = globalThis.WaffleMotion, prevAnim = globalThis.WafflePourAnim, prevPaint = globalThis.WafflePourPaint, prevPainter = WafflePCBPours.painter();
+  const prevRaf = globalThis.requestAnimationFrame, prevPerf = globalThis.performance;
+  const originalPours = board.pcbDrawing.pours;
+  let animClock = 1000, navProject = boardProject;
+  const animFrames = [];
+  try {
+    globalThis.performance = {now: () => animClock};
+    globalThis.requestAnimationFrame = fn => { animFrames.push(fn); return animFrames.length; };
+    globalThis.document = {documentElement: {getAttribute: k => k === "data-motion" ? "full" : null}};
+    globalThis.WafflePower = {efficient: () => false, visible: () => true, frame: fn => requestAnimationFrame(fn)};
+    globalThis.WaffleNavHost = {
+      addRenderer: () => () => {}, on: () => () => {}, doc: () => board, defs: () => defs,
+      project: () => navProject, view: () => ({pourState: () => "source"}), redraw() {}, redrawOverlay() {},
+    };
+    require(appFile("editor-motion.js"));
+    require(appFile("pour-paint.js"));
+    require(appFile("pour-anim.js"));
+    const Anim = globalThis.WafflePourAnim;
+    const stepAnim = (ms = 16, n = 1) => { for (let k = 0; k < n; k++) { animClock += ms; for (const f of animFrames.splice(0)) f(animClock); } };
+    const restingBaseOps = JSON.stringify(PR.build(boardProject, {date, documents: [board.id], layerSets: ["bottom"], variant: null}).pages[0].list);
+    const restingVarOps = JSON.stringify(PR.build(boardProject, {date, documents: [board.id], layerSets: ["bottom"], variant: "Test"}).pages[0].list);
+
+    const tok = {};
+    const fakeNew = [{...originalPours[0], bounds: [2, 2, 18, 12]}];
+    assert.equal(Anim.begin({doc: board, ids: ["gndpour"], estimateMs: 1000, token: tok}), true);
+    Anim.solving(tok, "gndpour");
+    Anim.done(tok, "gndpour", fakeNew);
+    stepAnim(16, 2);   // mid-sweep reveal: originalPours[0] has an active sweep clip in Anim
+    assert.ok(Anim.active(board) && Anim.of(originalPours[0], board)?.clip, "live board is mid-sweep");
+
+    // 1. Stale cloned board (same doc.id) and foreign opts.project must not short-circuit pourState to "source".
+    const staleCloneRender = renderFilled(stricter, clonedBoard, clonedDefs);
+    assert.equal(staleCloneRender.state, "stale", "active animation on live board does not make stale clone report source");
+    assert.equal(staleCloneRender.fills, hiddenRender.fills, "stale clone does not paint live board's animated pour");
+    const animView = WaffleCanvas.create(P.recorder(400, 300).canvas);
+    assert.equal(animView.pourState(board, defs, stricterLive, false), "stale", "foreign opts.project on live board skips WafflePourAnim shortcut");
+
+    // Switching print=false <-> print=true on the SAME view while WafflePourAnim is active on a stale board.
+    navProject = stricterLive;
+    assert.equal(animView.pourState(board, defs, stricterLive, false), "source", "active animation reports source on screen frame");
+    assert.equal(animView.pourState(board, defs, stricterLive, true), "stale", "same view reports stale when print=true bypasses animation");
+    assert.equal(animView.pourState(board, defs, stricterLive, false), "source", "same view returns source when print=false resumes");
+    // WaffleCanvasFast.keyOf: live board uses Anim.version, print=true / foreign project / clone use 0 and forward print to pourState.
+    const fastAnimKey = (doc, libDefs, extra) => WaffleCanvasFast.keyOf(animView.internals(), doc, libDefs,
+      {visibleLayers: ["Bottom", "Multi", "Mechanical"], layer: "Bottom", ...extra});
+    const kLive = fastAnimKey(board, defs, {project: stricterLive, print: false});
+    const kPrint = fastAnimKey(board, defs, {project: stricterLive, print: true});
+    const kClone = fastAnimKey(clonedBoard, clonedDefs, {project: cloned, print: false});
+    assert.equal(kLive[4], "source", "keyOf sees source pourState on live animated screen frame");
+    assert.equal(kLive[24], Anim.version, "keyOf includes Anim.version on live animated screen frame");
+    assert.ok(Anim.version > 0);
+    assert.equal(kPrint[4], "stale", "keyOf forwards print: true to pourState");
+    assert.equal(kPrint[24], 0, "keyOf uses anim=0 when print: true");
+    assert.equal(kClone[24], 0, "keyOf uses anim=0 for cloned board sharing doc.id");
+    navProject = boardProject;
+    const kForeign = fastAnimKey(board, defs, {project: stricterLive, print: false});
+    assert.equal(kForeign[4], "stale", "keyOf sees stale pourState for foreign opts.project on live board");
+    assert.equal(kForeign[24], 0, "keyOf uses anim=0 for foreign opts.project on live board");
+
+    // 2. Variant PDF (shallow clone sharing region objects) and base PDF (print: true) must match resting PDFs without sweep clips.
+    const varPdfOps = JSON.stringify(PR.build(boardProject, {date, documents: [board.id], layerSets: ["bottom"], variant: "Test"}).pages[0].list);
+    assert.equal(varPdfOps, restingVarOps, "variant PDF during mid-sweep reveal is not clipped or faded by live animation");
+    const basePdfOps = JSON.stringify(PR.build(boardProject, {date, documents: [board.id], layerSets: ["bottom"], variant: null}).pages[0].list);
+    assert.equal(basePdfOps, restingBaseOps, "base PDF during mid-sweep reveal is not clipped or faded by live animation");
+
+    // 3. Post-commit reveal tail: rendering a deep clone (different pcbDrawing.pours) must NOT stop the live run.
+    board.pcbDrawing.pours = [...originalPours];
+    Anim.end(tok, {committed: true});
+    assert.ok(Anim.run && Anim.run.ended, "post-commit reveal is active");
+    const clonedDuringTail = renderFilled(cloned, clonedBoard, clonedDefs);
+    assert.equal(clonedDuringTail.fills, baseRender.fills, "deep clone renders its own pours during post-commit reveal");
+    assert.ok(Anim.run && Anim.active(board), "rendering deep clone during post-commit reveal does not stop live animation");
+    PR.build(cloned, {date, documents: [clonedBoard.id], layerSets: ["bottom"], variant: null});
+    assert.ok(Anim.run && Anim.active(board), "printing deep clone during post-commit reveal does not stop live animation");
+    Anim.stop();
+  } finally {
+    globalThis.WafflePourAnim?.stop?.();
+    board.pcbDrawing.pours = originalPours;
+    if (prevNavHost === undefined) delete globalThis.WaffleNavHost; else globalThis.WaffleNavHost = prevNavHost;
+    if (prevPower === undefined) delete globalThis.WafflePower; else globalThis.WafflePower = prevPower;
+    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+    if (prevMotion === undefined) delete globalThis.WaffleMotion; else globalThis.WaffleMotion = prevMotion;
+    if (prevAnim === undefined) delete globalThis.WafflePourAnim; else globalThis.WafflePourAnim = prevAnim;
+    if (prevPaint === undefined) delete globalThis.WafflePourPaint; else globalThis.WafflePourPaint = prevPaint;
+    WafflePCBPours.setPainter(prevPainter);
+    if (prevRaf === undefined) delete globalThis.requestAnimationFrame; else globalThis.requestAnimationFrame = prevRaf;
+    if (prevPerf === undefined) delete globalThis.performance; else globalThis.performance = prevPerf;
   }
 }
 

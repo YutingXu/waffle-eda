@@ -47,7 +47,7 @@ globalThis.WafflePourAnim = (() => {
   const stats = {runs: 0, animated: 0, frames: 0, boardFrames: 0, overlayFrames: 0, reveals: 0, cheapReveals: 0, maxTickMs: 0, lastTickMs: 0, slowTicks: 0};
 
   // ---------------------------------------------------------------- run lifecycle
-  const sameDoc = (R, doc) => !!doc && (doc === R.doc || (R.docId != null && doc.id === R.docId));
+  const sameDoc = (R, doc) => !!doc && doc === R.doc;
   function boundsOf(regions, into) {
     for (const r of regions || []) {
       const b = r?.bounds;
@@ -91,7 +91,7 @@ globalThis.WafflePourAnim = (() => {
       outline: outlineOf(items.get(id)), path: null, start: -1, ms: 0, p: 0, x0: 0, x1: 0, y0: 0, y1: 0, edge: 0, flash: 0, flashMs: 0,
       aNew: {alpha: 1, clip: null}, aOld: {alpha: 1, clip: null}, aPrev: {alpha: .45, clip: null},
     }));
-    run = {token: o.token, doc, docId: doc.id ?? null, list, byId: new Map(list.map(s => [s.id, s])), next: 0, struct: 0,
+    run = {token: o.token, doc, list, byId: new Map(list.map(s => [s.id, s])), next: 0, struct: 0,
       committed: null, ended: false, cached: null, cachedKey: null, cachedStruct: -1, lastStart: null, level: level(), cheapAt: -Infinity};
     stats.animated++;
     attach();
@@ -187,11 +187,11 @@ globalThis.WafflePourAnim = (() => {
     return out;
   }
   // How a region paints during the run: {alpha, clip: [x0, x1] in board mm or null}, or null for as stored.
-  const of = region => run && region ? anims.get(region) || null : null;
+  const of = (region, doc) => run && region && (doc === undefined || sameDoc(run, doc)) ? anims.get(region) || null : null;
   // The same for the GPU renderer, in its framebuffer's pixels: {alpha, x0, x1} (scissor columns, full
   // height), false to skip the region, null for as stored. cam: canvas.js I.cam().
-  function gpu(region, cam, W) {
-    const a = of(region);
+  function gpu(region, cam, W, doc) {
+    const a = of(region, doc);
     if (!a) return null;
     if (!(a.alpha > 0)) return false;
     if (!a.clip) return {alpha: a.alpha, x0: 0, x1: W};
@@ -200,7 +200,7 @@ globalThis.WafflePourAnim = (() => {
     const p = px(a.clip[0]), q = px(a.clip[1]), x0 = Math.min(p, q), x1 = Math.max(p, q);
     return x1 > x0 ? {alpha: a.alpha, x0, x1} : false;
   }
-  const active = doc => !!run && (doc == null || sameDoc(run, doc));
+  const active = doc => !!run && (doc === undefined || sameDoc(run, doc));
 
   // ---------------------------------------------------------------- the frame loop
   function slowBoard() {
@@ -369,7 +369,7 @@ globalThis.WafflePourAnim = (() => {
     H.addRenderer((d, info) => run && info?.active && sameDoc(run, d) ? OVERLAY : null);
     // Another document on screen: its frames never show the run, so the run ends there (the document keeps
     // whatever the pipeline commits).
-    H.on?.("document", () => { if (run && !sameDoc(run, H.doc?.())) stop(); });
+    for (const type of ["document", "replace"]) H.on?.(type, () => { if (run && !sameDoc(run, H.doc?.())) stop(); });
     G.WafflePower?.onChange?.(state => { if (!state.visible || state.efficient) stop(); });
   }
 

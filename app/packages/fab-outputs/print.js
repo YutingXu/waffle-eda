@@ -393,7 +393,7 @@ globalThis.WafflePrint = (() => {
   function boardOptions(ctx, job, rec) {
     const {doc, o, project, geometry, defs} = ctx, {set} = job, active = set.active || "Top";
     const opts = {project, grid:false, origin:false, viaMarks:false, hideRegionGuides:true, exactProfile:true,
-      visibleLayers:set.layers, layer:active, showUnrouted:false, selectedIds:new Set(), netNames:false};
+      visibleLayers:set.layers, layer:active, showUnrouted:false, selectedIds:new Set(), netNames:false, print:true};
     if (o.viewerLayers) opts.recordLayer = name => rec.setLayer(name ? layerOf(doc,name) : null);
     if (!set.layers?.includes(active) || WaffleLayers.index(active) < 0) return opts;
     opts.copperPage = true;

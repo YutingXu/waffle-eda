@@ -38,6 +38,7 @@ globalThis.WaffleCanvasGPU = (() => {
   const START_WAIT_MS = 6000, START_GESTURE_MS = 300;
   const views = new Map(), preparing = new Map(), camSurfaces = new Set(), glCamCaches = new WeakMap();
   const docKey = doc => String(G.WafflePanel?.projectionOf?.(doc)?.root?.id || doc?.id || "");
+  const liveAnimAllowed = opts => { const H = G.WaffleNavHost; return !opts?.print && (!opts?.project || !H || typeof H.project !== "function" || opts.project === H.project()); };
   const gpuRanker = () => G.WaffleAdaptive?.sharedRanker?.("canvas-gpu-parked") || null;
   let camOverlayProvider = null;
   let appearanceVersion = 0;
@@ -3419,7 +3420,7 @@ void main(){
       for (const r of rs || []) {
         const ink = PCB.ink(r.layer, r, opts, !!opts.highlight && opts.highlight === r.net), v = rgb(ink);
         // A Repour All reveal (pour-anim.js): the region's alpha, and its sweep as scissor columns.
-        const A = G.WafflePourAnim?.gpu?.(r, cam, W);
+        const A = liveAnimAllowed(opts) ? G.WafflePourAnim?.gpu?.(r, cam, W, doc) : null;
         if (A === false) continue;
         if (!A && st.areaNear && !r.patch && !(r.polygon != null && patches.has(r.polygon))) {
           const f = pourFan(st, r, k, deferPourLod);
@@ -3838,7 +3839,7 @@ void main(){
     // A Repour All reveal frame (pour-anim.js) changes only how pours paint. The selection, Board Planning and
     // settled wires below the tools are then the pixels the frame before it painted: copy them back
     // instead of stroking every wire again.
-    const reveal = exactWires && G.WafflePourAnim?.active?.(doc) && !fault("wireGeometry") && !fault("wireTintOrder") ?
+    const reveal = exactWires && liveAnimAllowed(opts) && G.WafflePourAnim?.active?.(doc) && !fault("wireGeometry") && !fault("wireTintOrder") ?
       {doc, wires: exactWires, at: [st.scene.cache.rev, ...cam, I.canvas.width, I.canvas.height, key, opts.highlight ?? "",
         st.tint.key, PCB.system.selection, PCB.system.connection, opts.planning?.selected ?? ""].join("|")} : null;
     const kept = st.revealCopy;
@@ -3885,7 +3886,7 @@ void main(){
       opts.visibleLayers ? "v:" + opts.visibleLayers.join("\u0001") : ""].join("|");
   }
   function baseFrameKey(st, doc, opts, cam, c, frame, list) {
-    if (opts.boardHandles?.length || G.WafflePourAnim?.active?.(doc) || list?.some(r => r?.patch)) return null;
+    if (opts.boardHandles?.length || liveAnimAllowed(opts) && G.WafflePourAnim?.active?.(doc) || list?.some(r => r?.patch)) return null;
     if (!opts.noCamOverlay && camOverlayProvider?.(doc)?.layers?.length) return null;
     const hidden = goneIds(opts), sys = PCB.system, nc = opts.netColors, pourPaint = list?.length ? G.WafflePourPaint : null;
     const netColors = nc?.size ? (st.tint?.map === nc && st.tint.size === nc.size ? st.tint.key : [...nc].map(([n, k]) => n + "=" + k).join(";")) : "";
