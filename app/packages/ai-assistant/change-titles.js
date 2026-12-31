@@ -17,7 +17,7 @@ globalThis.WaffleChangeTitles = (() => {
     "changeTitle.pour": "pour {what}", "changeTitle.pourRoute": "route and pour {what}", "changeTitle.nets": "update the nets of {what}",
     "changeTitle.rename": "rename {what}", "changeTitle.renameTo": "rename {name} to {after}", "changeTitle.renamed": "now {name}", "changeTitle.moved": "moved {far}",
       "changeTitle.turned": "turned", "changeTitle.fitted": "fitted", "changeTitle.unfitted": "not fitted",
-    "changeTitle.onSheet": "moved on its sheet", "changeTitle.otherNets": "on other nets", "changeTitle.texts": "its texts", "changeTitle.number": "part number {number}",
+    "changeTitle.onSheet": "moved on its sheet", "changeTitle.otherNets": "on other nets", "changeTitle.texts": "its texts", "changeTitle.number": "part number {number}", "changeTitle.footprint": "footprint {name}",
       "changeTitle.parameters": "{count, plural, one {# parameter} other {# parameters}}",
     "changeTitle.top": "{title} to the top", "changeTitle.bottom": "{title} to the bottom", "changeTitle.from": "{name} {before} to {after}", "changeTitle.to": "{name} to {after}", "changeTitle.of": "{name} {what}",
     "changeTitle.width": "{net} tracks to {after}", "changeTitle.and": "{names} and {last}", "changeTitle.andMore": "{names} and {count} more",
@@ -84,6 +84,8 @@ globalThis.WaffleChangeTitles = (() => {
       for (const [key,, now] of parametersOf(sets("parameters").filter(p => p.id === op.id))) if (now == null) delete parameters[key]; else parameters[key] = now;
       const number = short(Part().orderNumber(defs.get(op.after), {parameters}));
       say(null, t("changeTitle.to", {name, after: number}), t("changeTitle.number", {number}));
+      const land = id => G.Waffle.placedFootprint(defs, {def: plain(id, defs)})?.name;
+      for (const now of distinct(swap.filter(op => !sheets.has(op.document) && land(op.before) !== land(op.after)).map(op => land(op.after)).filter(Boolean))) say("change", null, t("changeTitle.footprint", {name: short(now)}));
     } else for (const what of parametersSay(sets("parameters"), values.map(op => value(op.after)))) say(null, t("changeTitle.of", {name, what}), what);
     if (dnp) say(dnp.after ? "unfit" : "fit", null, t(dnp.after ? "changeTitle.unfitted" : "changeTitle.fitted"));
     // Where it is on the board, or on its sheet when only that is new.

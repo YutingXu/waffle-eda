@@ -640,6 +640,7 @@ async function checkNavigation(page) {
   assert.deepEqual(await camera(), near, "Top returns to the same fitted camera");
   // A turn that is asked for during another one starts from where that one goes, not from the angle it passes.
   await page.emulateMedia({reducedMotion:"no-preference"});
+  await page.waitForFunction(() => WaffleMotion.level() === "full"); // (the browser tells the page a frame later)
   await buttons.flip.evaluate(async button => {
     const pitch = () => [...Waffle3D.viewers.values()][0].camera().pitch, start = pitch();
     button.click(); while (pitch() === start) await new Promise(requestAnimationFrame);

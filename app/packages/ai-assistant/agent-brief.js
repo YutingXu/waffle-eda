@@ -6,7 +6,7 @@
 globalThis.WaffleAgentBrief = (() => {
   // MAX_QUESTION is also the limit of butter.ai.ask (descriptors/ai.json). A host takes 4,096 characters in an argument.
   // CLIPS: how much of each earlier question is kept, the first length with which all of them fit into MAX_ASKED.
-  const MAX_QUESTION = 8000, MAX_RECORD = 24000, MAX_ASKED = 12000, CLIPS = [300, 120, 60], MAX_ROWS = 40;
+  const MAX_QUESTION = 8000, MAX_RECORD = 24000, MAX_ASKED = 12000, CLIPS = [300, 120, 60], MAX_ROWS = 40, MAX_IN_SNIP = 24;
 
   const INSTRUCTIONS = `You are the assistant inside Waffle EDA, a schematic and PCB editor. You work on the project the user has open, in a narrow panel beside the drawing. Waffle's tools are all you have: no files, no shell, no web.
 
@@ -167,7 +167,8 @@ Safety
   }
 
   function attached(a) {
-    if (a.kind === "snip") return known({region: a.label || a.token, bounds: a.bounds, parts: a.parts?.slice(0, 40), nets: a.nets?.slice(0, 40), document_id: a.docId});
+    const some = list => list?.length > MAX_IN_SNIP ? [...list.slice(0, MAX_IN_SNIP), list.length - MAX_IN_SNIP + " more, not listed"] : list;
+    if (a.kind === "snip") return known({region: a.label || a.token, bounds: a.bounds, parts: some(a.parts), nets: some(a.nets), document_id: a.docId});
     if (a.kind === "finding") return known({problem: a.finding?.title || a.label, mention: a.token, text: a.finding?.text, severity: a.finding?.severity, at: a.finding?.at, document_id: a.docId});
     return known({[a.kind || "object"]: a.token, about: a.summary || a.detail, net: a.net, item_id: a.itemId, datasheet_id: a.datasheetId, page: a.page, document_id: a.docId});
   }

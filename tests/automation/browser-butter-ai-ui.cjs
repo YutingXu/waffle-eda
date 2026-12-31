@@ -447,7 +447,7 @@ async function agentWalk(browser, profile, shots) {
       await page.mouse.move(...box[1], {steps:4});
       await finish();
       await page.mouse.up();
-      assert.equal(await page.locator(".agent-snip-shield").count(), 0);
+      await page.locator(".agent-snip-shield").waitFor({state:"detached"}); // (the picture is taken in the next frame)
       return await chips.count() - n;
     };
     assert.equal(await region(() => page.keyboard.press("Escape")), 0);
@@ -459,7 +459,19 @@ async function agentWalk(browser, profile, shots) {
       assert.equal(await page.evaluate(() => !!document.activeElement?.closest(".ui-composer")), false, tool + " keeps the keyboard");
       await page.evaluate(() => WaffleNavHost.act("select"));
     }
-    assert.equal(await region(() => {}), 1);
+    // Delete is the snip's while it is open. The chip shows what was drawn there, by either renderer.
+    const items = () => page.evaluate(() => { const h = WaffleNavHost; return [h.doc().items.length, h.selection().length]; }), selected = await page.evaluate(() => { const h = WaffleNavHost, part = h.doc().items.find(i => i.kind === "part"); h.select([part.id], part.id); return [h.doc().items.length, 1]; });
+    for (const renderer of ["gpu", "2d"]) {
+      await page.evaluate(renderer => WafflePrefs.set("display.renderer", renderer), renderer);
+      await page.waitForFunction(gpu => [...document.querySelectorAll("canvas.atrium-gpu-board")].some(c => c.style.display !== "none") === gpu, renderer === "gpu");
+      assert.equal(await region(() => page.keyboard.press("Delete")), 1);
+      assert.deepEqual(await items(), selected);
+      const drawn = await chips.last().locator("img").evaluate(async img => { await img.decode(); const c = Object.assign(document.createElement("canvas"), {width:64, height:64}), g = c.getContext("2d"); g.drawImage(img, 0, 0, 64, 64);
+        const seen = new Map(), d = g.getImageData(0, 0, 64, 64).data; for (let i = 0; i < d.length; i += 4) { const key = d.slice(i, i + 3).join(); seen.set(key, (seen.get(key) || 0) + 1); } return 4096 - Math.max(...seen.values()); });
+      assert.ok(drawn > 200, renderer + ": " + drawn + " of 4096 pixels are not the background");
+      if (renderer === "gpu") await chips.last().getByRole("button").last().click();
+    }
+    await page.evaluate(() => WafflePrefs.set("display.renderer", "auto"));
     await chips.last().getByRole("button").last().click();
 
     // Write mode asks first and then is on, and a thread with questions asks before it goes.
@@ -786,6 +798,16 @@ async function agentWalk(browser, profile, shots) {
     await back(home);
     await waitUntil(page, () => document.querySelector(".intel-composer-input").value === "Kept too.");
     await input.fill("");
+    // A copy of the project has its ID and its threads, and what waits was made for the other design.
+    const newest = () => page.evaluate(() => [WaffleAskUI.turns.findLast(t => t.proposal).proposal, document.querySelector(".agent-trust").textContent]);
+    await trust.click();
+    await page.getByRole("menuitemradio", {name:/^Write/}).click();
+    await modal("Allow changes?").getByRole("button", {name:"Allow changes"}).click();
+    assert.deepEqual(await newest(), ["pending", "Write"]);
+    await page.evaluate(async () => { WaffleAskUI.close(); await WaffleNavHost.openProject(structuredClone(WaffleNavHost.project()), {forceNewSlot:true, dirty:false}); await WaffleAskUI.open(); });
+    assert.deepEqual(await newest(), ["stale", "Review"]);
+    await back(home);
+    assert.deepEqual(await newest(), ["pending", "Review"]);
 
     // Access says plainly which agents Waffle cannot confine.
     await page.evaluate(() => WaffleAskUI.setTab("access"));
@@ -1059,6 +1081,15 @@ async function stepsWalk(browser, profile, shots) {
     assert.deepEqual(await sees(parts), ["pcb true", "schematic true"]);
     await shot(page, "15-steps-split");
     await page.evaluate(() => WaffleNavHost.act("split-close"));
+    // On a document without a change the button goes to one, and it says so as soon as the document changes.
+    const front = await page.evaluate(() => { const h = WaffleNavHost, p = h.project(), id = h.currentId(); h.edit(() => { p.documents.push({...structuredClone(p.documents.find(d => d.kind === "schematic")), id:"aside", name:"Aside", items:[]}); }, "Add a sheet"); return id; });
+    for (const press of [false, true]) {
+      await page.evaluate(id => WaffleNavHost.selectDocument(id), "aside");
+      await change.getByRole("button", {name:"Show on canvas"}).waitFor();
+      if (press) await change.getByRole("button", {name:"Show on canvas"}).click(); else await page.evaluate(id => WaffleNavHost.selectDocument(id), front);
+      await change.getByRole("button", {name:"Hide preview"}).waitFor();
+    }
+    await page.evaluate(id => { const h = WaffleNavHost; h.act("undo"); return h.selectDocument(id); }, front);
     // The user goes on working: what is beside the suggestion leaves it be, and what is against a step takes that step only.
     await edit(["VIN", .9]);
     await page.waitForTimeout(250);

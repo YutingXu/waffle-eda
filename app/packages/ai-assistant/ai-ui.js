@@ -44,6 +44,8 @@ globalThis.WaffleAskUI = (() => {
     ["write", "Write", "Applies each answer's changes by itself, as one Undo step, unless they bring new problems.", "Write: applies its changes by itself"]];
   const {agentName} = View;
   const currentScopeKey = () => Store.scopeKey(host());
+  /** Whether the threads in the view are those of the project in front. A copy of a project has its ID too, but not its session. */
+  const loadedHere = () => currentScopeKey() === loadedScopeKey && (!loadedOwner || loadedOwner()?.id === host().activeProjectId());
   /** Whether the same project is still in front. draft: and the same draft of it. */
   function scopeHeld({draft = false} = {}) {
     const h = host(), owner = h && G.WaffleProjectSession.capture(h, {document: false, object: false, draft}), scope = currentScopeKey();
@@ -156,7 +158,7 @@ globalThis.WaffleAskUI = (() => {
   function leaveThread(why) {
     leaveDraft(why);
     void persistActiveThread();
-    if (loadedOwner) Store.park(threads.sort((a, b) => (b.id === activeThreadId) - (a.id === activeThreadId)), loadedOwner); // it opens on the one in view
+    if (loadedOwner && activeThreadId) Store.park(threads.sort((a, b) => (b.id === activeThreadId) - (a.id === activeThreadId)), loadedOwner); // it opens on the one in view
     queue.length = turns.length = attachments.length = 0;
     threads = []; activeThreadId = loadedScopeKey = loadedOwner = loadedDraft = null;
     setDraft("");
@@ -177,15 +179,16 @@ globalThis.WaffleAskUI = (() => {
 
   async function loadThreadsForScope(force = false) {
     const scope = currentScopeKey();
-    if (!force && scope === loadedScopeKey) return;
+    if (!force && loadedHere()) return;
     if (loadedScopeKey != null) leaveThread();
     const seq = ++loadSeq;
-    loadedScopeKey = scope;
     const h = host(), here = scopeHeld();
+    loadedScopeKey = scope;
+    loadedOwner = h && G.WaffleProjectSession.hold(h);
     const loaded = await Store.listThreads(scope, h?.activeProjectId()).catch(() => { /* silent: optional-cache */ return []; });
     if (seq !== loadSeq || !here()) return;
     threads = loaded.length ? loaded : [makeThread(scope)];
-    if (h) { loadedOwner = G.WaffleProjectSession.hold(h); loadedDraft = G.WaffleProjectSession.holdDraft(h); }
+    loadedDraft = h && G.WaffleProjectSession.holdDraft(h);
     if (ui?.input.value) threads[0].draftText = [threads[0].draftText, ui.input.value].filter(Boolean).join("\n"); // typed meanwhile
     activateThread(threads[0]);
   }
@@ -712,7 +715,7 @@ globalThis.WaffleAskUI = (() => {
   /** What a question suggests, whether or not it was answered to the end. */
   function changePart(turn, add) {
     const {proposal, suggestionRefused: refused} = turn.result || {};
-    if (proposal) add("change", [turn.proposal, !!turn.applying, !!turn.ghostHidden, turn.proposalError, turn.refused, turn.unfit, turn.waits, Change.standing()], () => View.change(turn, host()?.project?.(), Change.acts));
+    if (proposal) add("change", [turn.proposal, !!turn.applying, !!turn.ghostHidden, turn.proposalError, turn.refused, turn.unfit, turn.waits, Change.standing(), turn.proposal === "pending" && Change.acts.covered(turn)], () => View.change(turn, host()?.project?.(), Change.acts));
     if (refused) add("refused", "", () => K.section("Suggested change", {quiet: true}, K.notice({tone: "warning", title: "Left out.", text: refused})));
   }
 
@@ -724,7 +727,7 @@ globalThis.WaffleAskUI = (() => {
     streamWindow = w;
     w.requestAnimationFrame(() => {
       if (streamWindow === w) streamWindow = null;
-      if (ui && isOpen() && tab === "ask" && currentScopeKey() === loadedScopeKey) renderPage();
+      if (ui && isOpen() && tab === "ask" && loadedHere()) renderPage();
     });
   }
 
@@ -968,7 +971,7 @@ globalThis.WaffleAskUI = (() => {
   }
 
   // ------------------------------------------------------------------ request
-  const ready = () => !!ui?.input && !!chosen() && !blocker() && !!activeThread() && currentScopeKey() === loadedScopeKey;
+  const ready = () => !!ui?.input && !!chosen() && !blocker() && !!activeThread() && loadedHere();
   // What is asked goes out now or, while an answer or its changes are on their way, waits in sight until those are in.
   function ask(text, about = []) {
     if (!isBusy()) { void send(text, about); return; }
@@ -1111,7 +1114,7 @@ globalThis.WaffleAskUI = (() => {
 
   async function render() {
     if (!ui || !isOpen()) return;
-    if (currentScopeKey() !== loadedScopeKey) { void loadThreadsForScope(); return; }
+    if (!loadedHere()) { void loadThreadsForScope(); return; }
     const version = ++render.version, asking = tab === "ask", code = blocker()?.code;
     if (asking) {
       const notice = stateNotice();
@@ -1252,7 +1255,7 @@ globalThis.WaffleAskUI = (() => {
         if (event === "change") {
           Change.refitLater();
           followDraft();
-          if (detail?.source === "undo") queueMicrotask(() => { if (currentScopeKey() === loadedScopeKey && restate(U.authored(h))) { scheduleSaveThread(); render(); } }); // after the receipt that is drawn
+          if (detail?.source === "undo") queueMicrotask(() => { if (loadedHere() && restate(U.authored(h))) { scheduleSaveThread(); render(); } }); // after the receipt that is drawn
           return;
         }
         if (isOpen()) render();
@@ -1331,7 +1334,7 @@ globalThis.WaffleAskUI = (() => {
     h.registerAction("agent-toggle", () => toggle());
     h.registerAction("agent-mode-toggle", () => toggleMode());
     h.registerAction("agent-new-thread", () => open().then(() => newThread()));
-    h.registerAction("agent-snip-region", () => open().then(() => startRegionSnip()));
+    h.registerAction("agent-snip-region", () => { const moved = h.watchFocus(); return open({focusMoved: moved}).then(shown => shown && h.afterWait(moved, startRegionSnip)); });
   });
 
   return Object.freeze({

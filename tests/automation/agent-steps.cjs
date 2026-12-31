@@ -219,7 +219,7 @@ assert.ok(partly > 200, "enough sets are partial: " + partly + " of " + subsets)
   for (const [change, rows] of [
     [both(part => Object.assign(part("C1"), {value: "22 nF", def: "cap-22n"})), ["C1 10 nF to 22 nF, part number CL10B223KB8"]],
     [both((part, d) => { Object.assign(part("C1"), {value: "22 nF", def: "cap-22n"}); if (d.kind === "pcb") part("C1").x += 1; }), ["C1 10 nF to 22 nF, part number CL10B223KB8, moved 1 mm"]],
-    [both(part => { for (const ref of ["C1", "R1"]) part(ref).def = "cap-22n"; }), ["R1 to CL10B223KB8", "C1 to CL10B223KB8"]],
+    [both(part => { for (const ref of ["C1", "R1"]) part(ref).def = "cap-22n"; }), ["R1 to CL10B223KB8, footprint C_0603", "C1 to CL10B223KB8"]],
     [both(part => Object.assign(part("C1"), {value: "15 nF", dnp: true})), ["C1 10 nF to 15 nF, not fitted"]],
     [both((part, d) => { part("C1").x += d.kind === "pcb" ? 1 : 20; }), ["Move C1 1 mm, moved on its sheet"]],
     [both((part, d) => { part("R1").ref = "R9"; if (d.kind === "pcb") part("R9").x += 1; }), ["Move R1 1 mm, now R9"]],

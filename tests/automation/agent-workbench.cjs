@@ -741,10 +741,22 @@ require("../support/async-suite.cjs")(async () => {
     const doc = project.documents[0];
     const hit = Snip.intersectRegion(doc, new Map(), [38, 18, 44, 24]);
     assert.deepEqual(hit.parts, ["U3"]);
-    assert.ok(hit.itemIds.includes("p1"));
     const wide = Snip.intersectRegion(doc, new Map(), [0, 0, 50, 30]);
     assert.ok(wide.parts.includes("U3") && wide.parts.includes("R1"));
     assert.ok(wide.nets.includes("USB_DP") && wide.nets.includes("GND"));
+    // A net is there by the copper that lies in the region, not by a part whose outline reaches into it. The agent hears how many are not listed.
+    const pads = Array.from({length: 40}, (_, i) => ({number: String(i + 1), x: i % 2 ? -8 : 8, y: i / 2 - 10, w: 1, h: .3}));
+    const defs = new Map([["big", {id: "big", footprint: {name: "QFP", shapes: [{kind: "rect", points: [[-9, -11], [9, -11], [9, 11], [-9, 11]]}], pads}}]]);
+    const part = {id: "u9", kind: "part", ref: "U9", def: "big", x: 0, y: 0, angle: 90, pinNets: Object.fromEntries(pads.map(p => [p.number, "N" + p.number]))};
+    const line = (id, net, points, width = .2) => ({id, kind: "track", net, layer: "Top", width, points}), corners = [[-50, -50], [50, -50], [50, 50], [-50, 50]];
+    const board = {id: "b", kind: "pcb", items: [part, line("t1", "IN", [[0, -5], [0, 5]]), line("t2", "PAST", [[-12, 0], [0, -12]]), line("t3", "WIDE", [[3, -9], [3, 9]], 2.2),
+      {id: "p1", kind: "polygon", net: "GND", layer: "Top", points: corners}, {id: "p2", kind: "polygon", net: "BESIDE", layer: "Top", points: [[-20, -20], [20, -20], [-20, 20]].map(([x, y]) => [x - 12, y - 12])}]};
+    assert.deepEqual(Snip.intersectRegion(board, defs, [-2, -2, 2, 2]), {parts: ["U9"], nets: ["IN", "WIDE", "GND"]});
+    assert.deepEqual(Snip.intersectRegion(board, defs, [9.8, 7.4, 10.2, 7.6]).nets, ["N1", "GND"], "the edge of a pad is enough, on the part as it is turned");
+    assert.deepEqual(Snip.intersectRegion({...board, items: [{...part, angle: 45}]}, defs, [10, 10, 12, 12]), {parts: [], nets: []}, "beside a turned part, in its box");
+    const all = Snip.intersectRegion(board, defs, [-12, -12, 12, 12]), told = Brief.context({project, attachments: [{kind: "snip", token: "@region", ...all}]});
+    assert.equal(all.nets.length, 45);
+    assert.match(told, /"N24","21 more, not listed"\]/);
     assert.equal(Snip.formatBoundsLabel([0, 0, 10, 5], "mm"), "Snip 10×5 mm");
     assert.ok(Snip.formatBoundsLabel([0, 0, 2.54, 2.54], "mil").includes("100×100 mil"));
   }

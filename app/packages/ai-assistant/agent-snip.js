@@ -7,48 +7,45 @@
 globalThis.WaffleAgentSnip = (() => {
   const G = globalThis;
   const MIN_DRAG_PX = 12;
-  const MAX_PARTS = 24;
-  const MAX_NETS = 24;
 
   let activeCancel = null;
   // A mode of the editor (editor.js liveTools): Select, Annotate and Lasso end it, as they end each other.
-  const mode = {name: "region snip", mode: true, live: () => !!activeCancel, cancel};
+  const mode = {name: "region snip", mode: true, live: () => !!activeCancel, cancel,
+    get commands() { return activeCancel ? {delete: () => G.WaffleNavHost.info("Nothing is deleted while you snip a region. Escape ends it.")} : null; }};
 
   function boxesOverlap(a, b) {
     return a && b && a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
   }
 
+  /** Whether a line, or a filled ring, comes into the box. half: half the width of the line. */
+  function reaches(points, [x0, y0, x1, y1], {ring = false, half = 0} = {}) {
+    const frame = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]], Geo = G.WaffleGeometry;
+    return points.some(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1) || ring && Geo.inRing(frame[0], points) ||
+      Geo.polylineDistance(ring ? [...points, points[0]] : points, frame) <= half;
+  }
+
+  /** What lies in the box: parts by their outline, and nets by the copper, wires, labels and pads that are in it themselves. */
   function intersectRegion(doc, defs, bounds) {
-    if (!doc || !Array.isArray(doc.items) || !Array.isArray(bounds) || bounds.length < 4 || !bounds.every(Number.isFinite)) {
-      return {parts: [], nets: [], itemIds: []};
-    }
-    const norm = [Math.min(bounds[0], bounds[2]), Math.min(bounds[1], bounds[3]), Math.max(bounds[0], bounds[2]), Math.max(bounds[1], bounds[3])];
-    const parts = [], seenParts = new Set();
-    const nets = [], seenNets = new Set();
-    const itemIds = [];
+    if (!doc || !Array.isArray(doc.items) || !Array.isArray(bounds) || bounds.length < 4 || !bounds.every(Number.isFinite)) return {parts: [], nets: []};
+    const box = [Math.min(bounds[0], bounds[2]), Math.min(bounds[1], bounds[3]), Math.max(bounds[0], bounds[2]), Math.max(bounds[1], bounds[3])];
+    const parts = new Set(), nets = new Set(), A = G.Waffle, Land = G.WaffleResolvedLand;
     for (const item of doc.items) {
-      const b = G.WaffleAgentOverlay.itemBox(doc, defs, item);
-      if (!b || !boxesOverlap(norm, b)) continue;
-      if (itemIds.length < 64) itemIds.push(item.id);
-      if (item.kind === "part" && item.ref && !seenParts.has(item.ref)) {
-        seenParts.add(item.ref);
-        if (parts.length < MAX_PARTS) parts.push(item.ref);
-      }
-      const netName = item.net || (G.Waffle?.netTagName ? G.Waffle.netTagName(item) : "");
-      if (netName && !seenNets.has(netName)) {
-        seenNets.add(netName);
-        if (nets.length < MAX_NETS) nets.push(netName);
-      }
-      if (item.pinNets && typeof item.pinNets === "object") {
-        for (const pn of Object.values(item.pinNets)) {
-          if (pn && !seenNets.has(pn)) {
-            seenNets.add(pn);
-            if (nets.length < MAX_NETS) nets.push(pn);
-          }
+      const b = G.WaffleAgentOverlay.itemBox(doc, defs, item), line = item.kind === "track" || item.kind === "wire", half = line && item.width / 2 || 0;
+      if (!b || !boxesOverlap(box, [b[0] - half, b[1] - half, b[2] + half, b[3] + half])) continue;
+      if (item.kind === "part") {
+        const def = defs?.get(item.def), points = A.itemPoints(item, def, doc.kind);
+        if (!reaches(points, box) && !reaches(G.WaffleGeometry.convexHull(points), box, {ring: true})) continue; // the box of a turned part is larger than the part
+        if (item.ref) parts.add(item.ref);
+        for (const pin of A.pins(item, def, doc.kind)) {
+          const net = Land.padNet(pin, item), [x, y] = pin.at;
+          if (net && !nets.has(net) && reaches(pin.w ? A.itemPoints({...pin, kind: "pad", x, y, angle: Land.padTurn(pin, item)}) : [pin.at], box, {ring: true})) nets.add(net);
         }
+        continue;
       }
+      const net = item.net || A.netTagName(item);
+      if (net && !nets.has(net) && reaches(A.itemPoints(item, null, doc.kind), box, {ring: !line, half})) nets.add(net);
     }
-    return {parts, nets, itemIds};
+    return {parts: [...parts], nets: [...nets]};
   }
 
   function formatBoundsLabel(bounds, unit = "mm") {
@@ -95,16 +92,15 @@ globalThis.WaffleAgentSnip = (() => {
     ];
   }
 
+  /** The region with its picture. Called in the frame that paints the board: its canvas is empty at any other time. */
   function capture(host, rectCss) {
     const canvas = host?.canvas?.(), view = host?.view?.(), doc = host?.doc?.();
     if (!canvas || !view || !doc) return null;
-    // Force a synchronous redraw immediately before copying so WebGL2's backbuffer is live in this frame.
-    try { host.redraw?.(true); } catch { /* silent: probe */ }
     const gpuCanvas = canvas.parentElement?.querySelector?.("canvas.atrium-gpu-board") || null;
     const thumb = thumbnail(canvas, gpuCanvas, rectCss);
     const bounds = worldBoundsForRect(view, rectCss);
     const unit = host.units?.() || "mm";
-    const hit = bounds ? intersectRegion(doc, host.defs?.(), bounds) : {parts: [], nets: [], itemIds: []};
+    const hit = bounds ? intersectRegion(doc, host.defs?.(), bounds) : {parts: [], nets: []};
     const label = formatBoundsLabel(bounds, unit);
     const token = "@region:" + (doc.name || doc.id).replace(/\s+/g, "_") + "(" +
       (bounds ? bounds.map(n => Math.round(n * 10) / 10).join(",") : "view") + ")";
@@ -119,8 +115,7 @@ globalThis.WaffleAgentSnip = (() => {
       bounds,
       unit,
       parts: hit.parts,
-      nets: hit.nets,
-      itemIds: hit.itemIds
+      nets: hit.nets
     };
   }
 
@@ -167,7 +162,7 @@ globalThis.WaffleAgentSnip = (() => {
     banner.classList.add("agent-preview-bar");
     G.WaffleToast.notice(banner);
 
-    let startPt = null, stopDrag = null, tapFirst = null, done = false;
+    let startPt = null, stopDrag = null, offFrame = null, tapFirst = null, done = false;
     const rel = ev => {
       const r = canvas.getBoundingClientRect();
       return [
@@ -211,6 +206,7 @@ globalThis.WaffleAgentSnip = (() => {
       done = true;
       if (activeCancel === stopFn) activeCancel = null;
       stopDrag?.();
+      offFrame?.();
       offLeft();
       offTool();
       d.removeEventListener("keydown", onKey, true);
@@ -223,17 +219,14 @@ globalThis.WaffleAgentSnip = (() => {
     activeCancel = stopFn;
 
     const finishRect = rect => {
-      cleanup(false);
-      if (!owner()) { onCancel?.(); return; }
-      const result = capture(host, rect);
-      if (result) {
-        if (result.bounds) {
-          G.WaffleAgentOverlay.setInspectionHalo({docId: result.docId, bounds: result.bounds});
-        }
+      offFrame ??= host.on("frame", () => {
+        const result = owner() && capture(host, rect);
+        cleanup(!result);
+        if (!result) return;
+        if (result.bounds) G.WaffleAgentOverlay.setInspectionHalo({docId: result.docId, bounds: result.bounds});
         onCapture?.(result);
-      } else {
-        onCancel?.();
-      }
+      });
+      host.redraw(true);
     };
 
     shield.addEventListener("pointerdown", ev => {
