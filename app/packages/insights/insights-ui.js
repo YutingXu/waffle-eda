@@ -73,7 +73,7 @@ globalThis.WaffleInsightsUI = (() => {
   const PM = () => G.WaffleProblemMarks, HOVER_MS = 350, LEAVE_MS = 280, LOD = 300, PAUSE_MS = 3000;
   let planFor;
   const pref = (k, d) => { try { return G.WafflePref?.get?.(k, d) ?? d; } catch { return d; } };
-  let host = null, engine = null, nowNext = false, holding = null, holdingProject = null;
+  let host = null, engine = null, nowNext = false;
   // What an insight says, its lengths in the reader's unit.
   const messageOf = x => Waffle.units.told(x, "message", host?.units?.()), fixLabel = x => Waffle.units.sentence(x.fix.label, host?.units?.());
   let enabled = pref("insights.enabled", true) !== false, markers = pref("insights.markers", true) !== false;
@@ -214,7 +214,6 @@ globalThis.WaffleInsightsUI = (() => {
       };
       // The engine reads the journal from where its last pass ended. A sheet the worker also checks
       // leaves an edit that is not recorded yet alone.
-      holding?.used();
       const work = engine.update(project, d, host.defs(), U ? {store:U, settle:!remote} : null, opts);
       let step = work.next();
       try { for (; !step.done; step = work.next()) yield; } finally { work.return(); }
@@ -244,11 +243,6 @@ globalThis.WaffleInsightsUI = (() => {
   function finish(d, r, seq) {
     if (seq != null) seqs.set(d.id, seq);
     lastPass = {docId: d.id, ms: r.ms, mode: r.mode, why: r.why, ran: r.ran};
-    if (engine?.cacheBytes?.() > 0) {
-      const proj = host?.project?.() ?? null, had = !!holding && holdingProject === proj;
-      const h = ensureHolding(proj);
-      if (h) { h.used(); if (!had || r.mode === "full") h.built(r.ms || 0); }
-    }
     host.invalidate?.({overlay:true});
     publishTo(d);
     refreshMessages(d);
@@ -741,11 +735,10 @@ globalThis.WaffleInsightsUI = (() => {
   function registerPrefs() { const P = G.WafflePrefs; if (!P?.registerPage) return false; prefsPage(P); return true; }
 
   // ---------------------------------------------------------------- toggles and install
-  function endHolding() { holding?.end(); holding = null; holdingProject = null; }
   function setEnabled(on, o = {}) {
     enabled = !!on;
     if (!o.quiet) try { G.WafflePref?.set?.("insights.enabled", enabled); } catch { /* storage */ }
-    if (!enabled) { closeCard(); if (host) WaffleFollow.cancel("insights"); endHolding(); engine?.reset(); seqs.clear(); shown.clear(); stamps.clear(); workerResults.clear(); G.WaffleChecks?.clear?.(null, "insights"); } else schedule({now: true});
+    if (!enabled) { closeCard(); if (host) WaffleFollow.cancel("insights"); engine?.reset(); seqs.clear(); shown.clear(); stamps.clear(); workerResults.clear(); G.WaffleChecks?.clear?.(null, "insights"); } else schedule({now: true});
     host?.invalidate?.();
   }
   function setMarkers(on) {
@@ -756,29 +749,8 @@ globalThis.WaffleInsightsUI = (() => {
     host?.invalidate?.();
     host?.info?.(t(markers ? "insights.ui.shown" : "insights.ui.hidden"));
   }
-  function ensureHolding(project) {
-    if (!host || !G.WaffleHoldingsHost) return null;
-    if (holding && holdingProject !== project) endHolding();
-    if (holding) return holding;
-    const projRef = G.WeakRef && project ? new G.WeakRef(project) : null;
-    holdingProject = project;
-    holding = G.WaffleHoldingsHost.hold({
-      id: "insights-si", owner: "insights",
-      of: () => projRef ? projRef.deref() ?? null : project || null,
-      bytes: () => engine?.cacheBytes?.() || 0,
-      busy: () => !!WaffleFollow.running("insights"),
-      needed: () => false,
-      letGo(why) {
-        holding = null; holdingProject = null;
-        if (why === "left") { engine?.reset(); seqs.clear(); shown.clear(); stamps.clear(); workerResults.clear(); }
-        else engine?.releaseCaches?.();
-      }
-    });
-    return holding;
-  }
   function attach(h) {
     host = h; engine = E().engine();
-    endHolding();
     canvasHover.register("insight", {
       hide(reason) {
         if (!pinned) closeCard({instant: true, focus: reason === "escape" && card?.contains(doc.activeElement)});
@@ -797,7 +769,7 @@ globalThis.WaffleInsightsUI = (() => {
     // (In the edit's task: a card opened after the edit stays.)
     h.on("change", () => { if (!pinned) closeCard(); });
     h.on("replace", () => {
-      WaffleFollow.cancel("insights"); endHolding(); engine.reset(); seqs.clear(); shown.clear(); stamps.clear(); workerResults.clear(); closeCard();
+      WaffleFollow.cancel("insights"); engine.reset(); seqs.clear(); shown.clear(); stamps.clear(); workerResults.clear(); closeCard();
     });
     h.on("folder-owner", () => {const d = h.doc(); if (workerSchematic(d) || workerCreepage(d)) schedule();});
     client(h);

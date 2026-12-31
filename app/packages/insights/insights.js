@@ -1079,10 +1079,7 @@ globalThis.WaffleInsights = (() => {
         // Never retain si.kept in pendingMemo if an initial full pass is aborted/stopped before committing.
         if (!completed) {
           const pend = pendingMemo.get(doc.id);
-          if (pend?.memo === st.memo) {
-            const k = pend.memo.get("si.kept");
-            if (k) { k.drop?.(); pend.memo.delete("si.kept"); }
-          }
+          if (pend?.memo === st.memo) pend.memo.delete("si.kept");
         }
       }
       // The pass ran to its end: its results go into the stores, and the list follows them.
@@ -1127,64 +1124,8 @@ globalThis.WaffleInsights = (() => {
       for (const l of ix.big.values()) big.push(...ids(l));
       return {live, boxes, nets, cells, big: big.sort()};
     }
-    // Fast O(1) estimate of working caches held across passes (for WaffleHoldings).
-    function cacheBytes(docId) {
-      let bytes = 0;
-      const seenMemo = new Set();
-      const visitMemo = memo => {
-        if (!memo || seenMemo.has(memo)) return;
-        seenMemo.add(memo);
-        const k = memo.get("si.kept");
-        if (k && !k.dead) bytes += k.bytes ? k.bytes() : 4 * 1048576;
-        const cu = memo.get("si.copper");
-        if (cu?.size) for (const c of cu.values()) bytes += 256 + (c.index?.edges || 0) * 24;
-      };
-      const visit = st => {
-        if (!st) return;
-        visitMemo(st.memo);
-        if (st.lands?.size) bytes += st.lands.size * 4096;
-        if (st.landBoxes?.size) bytes += st.landBoxes.size * 256;
-      };
-      if (docId != null) { visit(docs.get(docId)); visitMemo(pendingMemo.get(docId)?.memo); }
-      else { for (const st of docs.values()) visit(st); for (const p of pendingMemo.values()) visitMemo(p.memo); }
-      return bytes;
-    }
-    // Releases working SI/copper/land caches while preserving published findings (WaffleHoldings).
-    function releaseCaches(docId) {
-      const clearMemo = memo => {
-        if (!memo) return;
-        const k = memo.get("si.kept");
-        if (k) { k.drop?.(); memo.delete("si.kept"); }
-        memo.delete("si.copper");
-      };
-      const clear = st => {
-        if (!st) return;
-        clearMemo(st.memo);
-        st.lands?.clear(); st.landBoxes?.clear();
-        st.ruleFacts = null;
-      };
-      if (docId != null) {
-        clear(docs.get(docId));
-        clearMemo(pendingMemo.get(docId)?.memo);
-        pendingMemo.delete(docId);
-      } else {
-        for (const st of docs.values()) clear(st);
-        for (const p of pendingMemo.values()) clearMemo(p.memo);
-        pendingMemo.clear();
-      }
-    }
-    function reset(docId) {
-      if (docId == null) {
-        for (const st of docs.values()) st.memo?.get("si.kept")?.drop?.();
-        for (const p of pendingMemo.values()) p.memo?.get("si.kept")?.drop?.();
-        docs.clear(); pendingMemo.clear();
-      } else {
-        docs.get(docId)?.memo?.get("si.kept")?.drop?.();
-        pendingMemo.get(docId)?.memo?.get("si.kept")?.drop?.();
-        docs.delete(docId); pendingMemo.delete(docId);
-      }
-    }
-    return {update, list, delta, reset, state: docId => docs.get(docId) || null, indexes, notes: docId => docs.get(docId)?.notes || [], cacheBytes, releaseCaches};
+    function reset(docId) { if (docId == null) { docs.clear(); pendingMemo.clear(); } else { docs.delete(docId); pendingMemo.delete(docId); } }
+    return {update, list, delta, reset, state: docId => docs.get(docId) || null, indexes, notes: docId => docs.get(docId)?.notes || []};
   }
   // A reader's own list made from an engine's list (the findings it keeps, keep(x), in the list's
   // order) after a pass: the findings the pass took out of the engine's list taken out of it, and

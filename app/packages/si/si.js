@@ -3200,12 +3200,6 @@ globalThis.WaffleSI = (() => {
       for (const m of victims.values()) victimNets += m.size;
       return {nets: nets.size, tracks, vias, results, contributions, sugs: sugs.size, aggressors: aggr.size, links, victimNets, caps: capAt.size, drawn: drawnAt.size, bigHoles: bigHoles.size, read: K.read};
     };
-    // Fast O(1) memory estimate for WaffleHoldings (no board walk).
-    K.bytes = () => {
-      const bs = B.stats();
-      return bs.cap * 16 + bs.entries * 4 + bs.cells * 24 + bs.tracks * 48 + bs.kept * 160 + nets.size * 8192 + aggr.size * 256 + sugs.size * 256;
-    };
-    K.drop = () => { K.dead = true; K.bc = null; K.pc = null; nets.clear(); aggr.clear(); sugs.clear(); victims.clear(); };
     // A net's result as kept, when it is current (no mark waits on it); null otherwise.
     K.result = net => { const N = nets.get(net); return N && N.result && !N.stale && !N.segs && !N.xks && !N.all ? N.result : null; };
     return K;
