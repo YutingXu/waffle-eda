@@ -5,7 +5,7 @@
 #
 #   sh native/tests/updater/run.sh
 #   sh native/tests/updater/run.sh --host [universal-harness.app]
-# The latter runs the WebKit install and rollback in a logged-in GUI session. Without a bundle it builds its own.
+# The latter runs a quit at the question, the WebKit install and rollback in a logged-in GUI session. Without a bundle it builds its own.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/waffle-updater-test.XXXXXX")
@@ -132,7 +132,7 @@ if [ "${1:-}" = --host ]; then
         HOME="$home" codesign --force --sign "Waffle Updater Test" --keychain "$keychain" --timestamp=none "$1"
     }
     host_sign "$installed" 1.1.0
-    for scenario in rollback install; do
+    for scenario in quit rollback install; do
         ditto "$installed" "$candidate"
         if [ "$scenario" = rollback ]; then
             # An incomplete launch: the start dialog appears without a workbench. The real
