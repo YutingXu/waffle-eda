@@ -564,6 +564,7 @@ globalThis.WaffleStackupUI = (() => {
       const ML = WaffleStackupMaterials;
       if (shared) addProp("Material", "Copper");
       else if (l.type === "Overlay") {
+        if (view) return; // the board's print is the main stack's
         const known = !l.color || ML.PRINTS.some(([, c]) => c === l.color);
         const s = pick("Print colour", [["", "To suit the mask"], ...ML.PRINTS.map(([name, c]) => [c, name]), ...(known ? [] : [[l.color, "Custom"]])], l.color || "");
         s.onchange = () => {if (s.value) row.layer.color = s.value; else delete row.layer.color; changed(); paintRows();};

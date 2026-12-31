@@ -798,7 +798,7 @@ async function viewerLifetime(){
       const sides=build(null);sides.stackup.layers.at(-1).color=dark;assert.deepEqual(C(sides).silk,{Top:null,Bottom:dark},"each side has its own print");
       const named=build("");named.stackup.layers[0].name="Immersion Silver";assert.equal(C(named).finish,tin);assert.equal(C(build(null,{core:"\n"})).core,fr4);
       const board=make("Tin","#0d5426");board.stackup.layers.unshift({type:"Surface Finish",name:"Finish",material:"HASL",thickness:.0001});
-      board.items.push({id:"t1",kind:"track",points:[[5,5],[15,5]],width:2,layer:"Top"},{id:"m1",kind:"track",points:[[8,5],[12,5]],width:1,layer:"Top mask"},{id:"s1",kind:"track",points:[[20,5],[30,5]],width:.3,layer:"Silk"});
+      board.items.push({id:"t1",kind:"track",points:[[5,5],[15,5]],width:2,layer:"Top"},{id:"m1",kind:"track",points:[[8,5],[12,5]],width:1,layer:"Top mask"},{id:"s1",kind:"track",points:[[20,5],[30,5]],width:.3,layer:"Silk"},{id:"s2",kind:"track",points:[[20,5],[30,5]],width:.3,layer:"Bottom silk"});
       const w=openOn(board,{project:{...project,documents:[board]}}),got=kind=>{w.renderNow();return w.scene().batches.flatMap(b=>b.instances).find(x=>x.kind===kind)?.rgba.slice(0,3).map(x=>Math.round(x*255));};
       assert.deepEqual([got("opening"),got("silk")],[[168,171,176],[240,240,240]]);
       const coat=()=>{w.renderNow();return w.scene().batches.find(x=>x.kind==="board").coat;},core=()=>w.scene().core.map(x=>Math.round(x*255));
@@ -809,6 +809,10 @@ async function viewerLifetime(){
       w.setColor("finishes3d",null);w.setColor("silks3d",null);w.setMask("#e6e6e2");assert.deepEqual([got("opening"),got("silk")],[[168,171,176],[26,26,28]]);
       const print=o=>WaffleSTEP.model({...project,documents:[board]},board,{silk:true,...o}).layers.find(l=>l.kind==="silk").color.map(x=>Math.round(x*255));
       assert.deepEqual([print(),print({boardColor:"#e6e6e2"})],[[240,240,240],[26,26,28]],"an exported board has the print of its mask");
+      w.setMask(null);board.stackup.layers.findLast(l=>l.type==="Overlay").color="#e3c52b";revision++;w.refresh();run(timers);run(frames);w.renderNow();
+      const both=list=>Object.fromEntries(list.filter(x=>x.kind==="silk").map(x=>[x.side,(x.rgba||x.color).slice(0,3).map(v=>Math.round(v*255))])),each={Top:[240,240,240],Bottom:[227,197,43]};
+      assert.deepEqual(both(w.scene().batches.flatMap(b=>b.instances)),each);
+      assert.deepEqual(both(WaffleSTEP.model({...project,documents:[board]},board,{silk:true}).layers),each);
       w.close();run(timers);
       for(const v of [a,b,c])v.close();run(timers);
       Object.defineProperty(globalThis,"localStorage",{configurable:true,writable:true,value:real});
