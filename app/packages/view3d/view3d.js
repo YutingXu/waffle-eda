@@ -303,18 +303,19 @@ uniform mat4 uVP;varying vec3 vN;varying vec3 vW;varying vec4 vC;varying float v
 void main(){vWall=aWall;mat4 M=mat4(aM0,aM1,aM2,aM3);vec4 w=M*vec4(aPos,1.0);vW=w.xyz;vN=mat3(M)*aNor;vC=aCol;gl_Position=uVP*w;}`;
   // Light is reckoned in linear light; the square of a colour is near enough and spares software drawing the powers.
   // With uShade it holds shadows and the shade between parts, baked for the side looked at (bakeShade). uFloor: half the
-  // thickness of the board, 0 without shade. uPart: 1 for what stands on the board, 0 for the board and what lies in its faces.
+  // thickness of the board, 0 without shade. uOwn: from which height over the board a face has a shade of its own, out of
+  // reach for the board and what lies in its faces.
   const FS = `
 precision highp float;
 uniform vec3 uEye;uniform vec3 uLight;uniform vec3 uHemi;uniform vec4 uClip;uniform float uEdge;uniform vec4 uCore;uniform float uMetal;
-uniform sampler2D uShade;uniform vec4 uArea;uniform float uFloor;uniform float uPart;
+uniform sampler2D uShade;uniform vec4 uArea;uniform float uFloor;uniform float uOwn;
 varying vec3 vN;varying vec3 vW;varying vec4 vC;varying float vWall;
 // How much of the sky and of the lamp reaches a point: the board's face has its own, a part's top has its own (read
 // a little inside its edge), and a wall goes from that of the board beside it to full light above.
 vec2 reach(float up){
   if(uFloor<=0.0)return vec2(1.0);
   vec2 at=(vW.xy+vN.xy*(up>0.5?-0.2:0.15)-uArea.xy)*uArea.zw;float rise=(vW.z-uFloor)*uHemi.z-uFloor;vec4 t=texture2D(uShade,at);
-  return uPart<0.5?t.rg:mix(mix(t.rg,vec2(1.0),clamp(rise/2.5,0.0,1.0)),t.ba,smoothstep(0.5,0.9,up));
+  return rise<uOwn?t.rg:mix(mix(t.rg,vec2(1.0),clamp(rise/2.5,0.0,1.0)),t.ba,smoothstep(0.5,0.9,up));
 }
 // What a surface mirrors: a room with a dim floor and a bright ceiling, and the lamp.
 float room(vec3 R){return mix(0.16,0.88,smoothstep(-0.25,0.9,R.z*uHemi.z))+0.9*smoothstep(0.80,0.99,dot(R,uLight));}
@@ -355,9 +356,9 @@ void main(){
   }
   hidden=1.0-hidden/16.0;hidden*=hidden;gl_FragColor=vec4(hidden,lit,hidden,lit);
 }`;
+  const STANDS = new Set(["component", "stiffener", "enclosure"]);
   // Returns null when neither WebGL2 nor WebGL1 with the needed extensions is available.
   // info: tells the user what the view goes without.
-  const STANDS = new Set(["component", "stiffener", "enclosure", "preview"]);
   function createRenderer(canvas, info = null) {
     const attrs = {antialias: true, depth: true, stencil: true, alpha: false, premultipliedAlpha: false, preserveDrawingBuffer: false, powerPreference: "default"};
     let gl = canvas.getContext("webgl2", attrs), version = 2, inst = null;
@@ -399,7 +400,7 @@ void main(){
         if (!inst || !gl.getExtension("OES_element_index_uint")) { dispose(); return null; }
       }
       shader(gl.VERTEX_SHADER, VS);
-      main = program(FS, "uVP", "uEye", "uLight", "uHemi", "uClip", "uEdge", "uCore", "uMetal", "uShade", "uArea", "uFloor", "uPart");
+      main = program(FS, "uVP", "uEye", "uLight", "uHemi", "uClip", "uEdge", "uCore", "uMetal", "uShade", "uArea", "uFloor", "uOwn");
       gl.useProgram(main.p); enableAttributes(); gl.vertexAttrib1f(7, -1);
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
       samples = gl.getParameter(gl.SAMPLES) || 0;
@@ -502,7 +503,8 @@ void main(){
     }
     // Bakes the shade of one side (1 above, -1 below) for draw: once for a scene, on the first frame that shows the
     // side. floor: half the board's thickness. Its texture is null where the context cannot draw to one.
-    // Heights count from the board's middle plane, or from the face of a flex region that lies beyond it.
+    // Heights count from the board's middle plane, or from the face of a flex region that lies beyond it: what lies
+    // lower, seen past the edge or through a hole, has no shade of its own (own, as uOwn).
     function bakeShade({box, floor, light}, side, list) {
       const base = side * list.reduce((z, b) => b.kind === "board" ? Math.min(z, side * b.box[side > 0 ? 5 : 2]) : z, side * floor);
       const span = Math.max(side * ((side > 0 ? box[5] : box[2]) - base), 1e-3), width = Math.max(box[3] - box[0], box[4] - box[1]) * 1.06;
@@ -536,7 +538,7 @@ void main(){
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.deleteFramebuffer(frame); gl.deleteRenderbuffer(depth); gl.deleteTexture(heights);
-      return {texture, area, floor: texture ? floor : 0};
+      return {texture, area, floor: texture ? floor : 0, own: side * (base - floor) - floor};
     }
     function dropShades() {
       for (const {texture} of shades.values()) if (texture) { sizes.delete(texture); gl.deleteTexture(texture); }
@@ -567,7 +569,7 @@ void main(){
           // Closed solids: cull back faces unless a section shows their insides.
           if (clipped || blend && b.kind !== "board") gl.disable(gl.CULL_FACE); else gl.enable(gl.CULL_FACE);
           gl.uniform4fv(U.uCore, b.kind === "board" && f.core ? f.core : [0, 0, 0, 0]);
-          gl.uniform1f(U.uMetal, b.metal ? 1 : 0); gl.uniform1f(U.uPart, STANDS.has(b.kind) ? 1 : 0);
+          gl.uniform1f(U.uMetal, b.metal ? 1 : 0); gl.uniform1f(U.uOwn, shadow && STANDS.has(b.kind) ? shadow.own : 1e6);
           bind(b); drawInst(b.indices.length, b.gl.indexType, b.gl.count); calls++;
         }
       };

@@ -86,11 +86,11 @@ globalThis.WaffleDrawingViews = (() => {
     const outline = outlineOf(model.outline), BS = globalThis.WaffleBoardShape;
     // cutouts: what sections cut and saved dimensions point at. profile: the same as closed lines to draw, where a cutout round
     // an island is two and not one that is cut in to it.
-    let cutouts = [], profile = null, arcs = [];
+    let cutouts = [], profile = [], arcs = [];
     const shape = model.boardShape;
     if (shape && BS?.flatten) {
-      try { cutouts = BS.flatten(shape).cutouts.map(outlineOf).filter(c => c.length >= 3); } catch { cutouts = []; }
-      if (shape.cutoutRegions) profile = BS.profileContours(shape).slice(1).map(c => outlineOf(BS.flattenContour(c))).filter(c => c.length >= 3);
+      const rings = contours => contours.map(c => outlineOf(BS.flattenContour(c))).filter(c => c.length >= 3);
+      try { cutouts = rings(shape.cutouts || []); profile = rings(BS.profileContours(shape).slice(1)); } catch { cutouts = []; profile = []; }
       const seg = (s, where, i) => s.kind === "arc" && fin(s.r) && s.r > 0 && arcs.push({c: [s.c[0], s.c[1]], r: s.r, where, i, full: s.start === s.end});
       (shape.contour || []).forEach((s, i) => seg(s, "contour", i));
       (shape.cutouts || []).forEach((c, k) => c.forEach((s, i) => seg(s, k, i)));
@@ -136,7 +136,7 @@ globalThis.WaffleDrawingViews = (() => {
       parts.push({id: item.id, ref: String(item.ref ?? ""), value: String(item.value ?? ""), side, at: [item.x, item.y], angle: item.angle || 0,
         body, circles, pads, box, dnp: !!model.dnp?.has?.(item), outline: !body.length && !circles.length});
     }
-    return {board, project, model, outline, cutouts, profile: profile || cutouts, arcs, extents, holes, backdrills, drill, backdrillGroups, parts, stack, stacked, flex, stacks, thickness: stacks?.length === 1 ? stacks[0].thickness : stack ? stack.layers.reduce((s, l) => s + (l.thickness || 0), 0) : null};
+    return {board, project, model, outline, cutouts, profile, arcs, extents, holes, backdrills, drill, backdrillGroups, parts, stack, stacked, flex, stacks, thickness: stacks?.length === 1 ? stacks[0].thickness : stack ? stack.layers.reduce((s, l) => s + (l.thickness || 0), 0) : null};
   }
 
   // ------------------------------------------------------------------ isometric
