@@ -195,7 +195,7 @@ globalThis.WaffleCanvasFast = (() => {
   function keyOf(I, doc, defs, opts, v = I.cam(), frame) {
     watchLooks();
     const P = globalThis.WafflePCBAppearance, d = globalThis.document, pcb = doc.kind === "pcb";
-    const pours = pcb && !opts.hidden?.has("Source pours") && doc.pcbDrawing?.pours?.length ? frame?.state ?? I.pourState(doc, defs) : null;
+    const pours = pcb && !opts.hidden?.has("Source pours") && doc.pcbDrawing?.pours?.length ? frame?.state ?? I.pourState(doc, defs, opts.project) : null;
     const airwires = pcb && opts.showUnrouted && !opts.transientGeometry ? I.connectivity : null;
     const labels = globalThis.WaffleNavHost?.units?.() + (pcb ? "" : new Date().toDateString());
     const lod = pcb ? globalThis.WafflePourPaint?.lod : null, scale = v[2] * v[6];

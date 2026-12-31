@@ -5,8 +5,9 @@ const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of [
   "model", "parts", "spatial", "connectivity", "pcb-appearance", "pcb-pours", "board-shape", "stackup",
-  "sch-appearance", "sch-objects", "hierarchy", "vectorize", "pcb-text-rich", "pcb-text", "canvas",
-  "zip", "bom", "variants", "fab-outputs", "path-record", "pdf", "print", "output-jobs"
+  "sch-appearance", "sch-objects", "hierarchy", "vectorize", "pcb-text-rich", "pcb-text", "canvas", "canvas-fast",
+  "zip", "bom", "variants", "fab-outputs", "path-record", "pdf", "print", "output-jobs", "follow", "polygon-pour",
+  "source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"
 ]) {
   require(appFile(m + ".js"));
 }
@@ -301,6 +302,98 @@ function worldBoxOf(project, doc, item) {
   const off = runJob({notFitted: false});
   assert.equal(off.report.ok, true);
   assert.ok(!latin1(off.files[0].data).toLowerCase().includes(utf16Hex("Not fitted")), "Output Jobs PDF honors notFitted: false");
+}
+
+// ------------------------------------------------------------------ 8. Current pours stay filled on variant copies and cloned canvas renders (#1009)
+{
+  const fs = require("node:fs"), path = require("node:path");
+  const {projectFromRecords} = require("../support/native-cad.cjs");
+  const dir = path.join(__dirname, "../../mcp/examples/sensor-interface");
+  const read = file => new Uint8Array(fs.readFileSync(path.join(dir, file)));
+  const boardProject = projectFromRecords(WaffleFormat2Model.parse(read("Board.waffle")), read, {nativeAssets: true});
+  const board = boardProject.documents.find(d => d.kind === "pcb");
+  const defs = new Map(boardProject.library.map(d => [d.id, d]));
+  WafflePolygonPour.apply(board, defs, {project: boardProject, reuse: false});
+  assert.equal(WaffleCopper.regions(board).length, 1, "sensor board pour is current before export");
+
+  const v = V.create(boardProject, {name: "Test"});
+  const vCopy = V.apply(boardProject, v.id);
+  const vBoard = vCopy.documents.find(d => d.kind === "pcb");
+  assert.equal(WaffleSignals.projectOf(vBoard), vCopy, "variants.apply attaches copied documents to the variant copy");
+  assert.equal(WaffleSignals.projectOf(board), boardProject, "variants.apply keeps source document ownership intact");
+
+  const filled = variant => {
+    const built = PR.build(boardProject, {date, documents: [board.id], layerSets: ["bottom"], variant, attachments: false});
+    assert.deepEqual(built.notes, []);
+    const page = built.pages.find(p => p.kind === "pcb");
+    return page.list.filter(op => op.k === "p" && op.fill).length;
+  };
+  const baseFilled = filled(null);
+  assert.ok(baseFilled > 0, "base bottom page draws the filled pour");
+  assert.equal(filled("Test"), baseFilled, "empty variant keeps the same filled copper as the base board");
+
+  V.setActive(boardProject, v.id);
+  assert.equal(filled(null), baseFilled, "explicit base export while a variant is active keeps filled copper");
+
+  // Unattached project clone rendered directly through WaffleCanvas with opts.project must still show current pours,
+  // and switching opts.project on the same view must re-evaluate pourState against the new project's rules.
+  const cloned = A.clone(boardProject);
+  const clonedBoard = cloned.documents.find(d => d.kind === "pcb");
+  const clonedDefs = new Map(cloned.library.map(d => [d.id, d]));
+  assert.equal(WaffleSignals.projectOf(clonedBoard), null, "Waffle.clone leaves copied boards unattached");
+  const renderFilled = (proj, doc, libDefs, extra = {}) => {
+    const rec = P.recorder(400, 300);
+    const view = WaffleCanvas.create(rec.canvas);
+    view.restoreCamera({cx: 18, cy: 11, scale: 8, referenceScale: 8, flipped: false});
+    view.render(doc, libDefs, {project: proj, grid: false, origin: false, visibleLayers: ["Bottom", "Multi", "Mechanical"], layer: "Bottom", showUnrouted: false, selectedIds: new Set(), ...extra});
+    return {fills: rec.list.filter(op => op.k === "p" && op.fill).length, state: view.pourState(doc, libDefs, proj), view};
+  };
+  const baseRender = renderFilled(boardProject, board, defs);
+  const hiddenRender = renderFilled(boardProject, board, defs, {hidden: new Set(["Source pours"])});
+  assert.ok(baseRender.fills > hiddenRender.fills, "the rendered bottom page actually draws the filled pour");
+  const clonedRender = renderFilled(cloned, clonedBoard, clonedDefs);
+  assert.equal(clonedRender.state, "source", "unattached cloned board reports source pourState with opts.project");
+  assert.equal(clonedRender.fills, baseRender.fills,
+    "WaffleCanvas forwards opts.project so unattached cloned boards keep filled pours");
+
+  // Reusing one view with a stricter project must invalidate pourCache and hide stale pours.
+  const stricterRules = A.clone(WaffleRules.stored(board, boardProject));
+  stricterRules.list.find(r => r.type === "clearance").gap = 0.8;
+  const stricter = {...cloned};
+  WaffleRules.store(clonedBoard, stricter, stricterRules);
+  assert.equal(clonedRender.view.pourState(clonedBoard, clonedDefs, stricter), "stale", "pourCache invalidates when opts.project changes");
+  assert.equal(clonedRender.view.pourState(clonedBoard, clonedDefs, cloned), "source", "pourCache restores source when original project returns");
+  assert.equal(clonedRender.view.pourState(clonedBoard, clonedDefs, null), "stale", "explicit null project does not reuse cached project owner");
+  const fastKey = proj => WaffleCanvasFast.keyOf(clonedRender.view.internals(), clonedBoard, clonedDefs, {project: proj, visibleLayers: ["Bottom", "Multi", "Mechanical"], layer: "Bottom"});
+  assert.equal(fastKey(cloned)[4], "source", "WaffleCanvasFast.keyOf forwards opts.project when frame is absent");
+  assert.equal(fastKey(stricter)[4], "stale", "WaffleCanvasFast.keyOf reflects stricter opts.project");
+  assert.equal(WafflePolygonPour.displayPours(clonedBoard, clonedDefs, null).length, 0, "displayPours handles null options safely");
+
+  // Live-mode display fast paths must still respect explicit options.project, options.rules, options.boardOnly,
+  // and must not leak live tile patches into non-owning project/rule reads.
+  const stricterLive = {...boardProject, rules: stricter.rules};
+  const prevMode = WafflePolygonPour.live.mode();
+  let liveProject = stricterLive;
+  try {
+    WafflePolygonPour.live.setMode("live");
+    WafflePolygonPour.live.attach({doc: () => board, defs: () => defs, project: () => liveProject, derive() {}, revision: () => 1, drag: () => null});
+    assert.equal(WafflePolygonPour.displayState(board, defs, {project: stricterLive}), "source", "live fast path engages for the attached project");
+    liveProject = boardProject;
+    assert.equal(WafflePolygonPour.displayState(board, defs, {project: boardProject}), "source");
+    assert.equal(WafflePolygonPour.displayState(board, defs, {project: stricterLive}), "stale", "live displayState respects explicit options.project");
+    assert.equal(WafflePolygonPour.displayPours(board, defs, {project: stricterLive}).length, 0, "live displayPours respects explicit options.project");
+    assert.equal(WafflePolygonPour.displayState(board, defs, {project: boardProject, rules: stricterRules}), "stale", "live displayState respects explicit options.rules");
+    assert.equal(WafflePolygonPour.displayPours(board, defs, {project: boardProject, rules: stricterRules}).length, 0, "live displayPours respects explicit options.rules");
+    assert.equal(WafflePolygonPour.displayState(board, defs, {boardOnly: true}), "stale", "live displayState respects options.boardOnly");
+    assert.equal(WafflePolygonPour.displayPours(board, defs, {boardOnly: true}).length, 0, "live displayPours respects options.boardOnly");
+    // Simulate an active live tile patch on the editor board and verify it does not leak to a different project/rules read.
+    WafflePolygonPour.tiles.patches.set("gndpour", {id: "gndpour", doc: board, shown: new Set([0]), region: {patch: true, polygon: "gndpour", layer: "Bottom", net: "GND"}});
+    assert.equal(WafflePolygonPour.displayPours(board, defs, {project: stricterLive}).length, 0, "live tile patches do not leak to another options.project");
+    assert.equal(WafflePolygonPour.displayPours(board, defs, {project: boardProject, rules: stricterRules}).length, 0, "live tile patches do not leak to explicit options.rules");
+  } finally {
+    WafflePolygonPour.live.reset();
+    WafflePolygonPour.live.setMode(prevMode);
+  }
 }
 
 console.log("print-variants: ok");

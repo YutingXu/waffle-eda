@@ -12359,17 +12359,20 @@ globalThis.WafflePolygonPour=(()=>{
   // What the canvas should show. In live mode, stale engine pours are about
   // to be replaced, so the last copper stays visible instead of vanishing
   // between an edit and its repour; after a failed repour it is "stale".
-  function displayState(doc,defs){
+  const ownDisplayOptions=options=>(!options?.project||options.project===live.host?.project?.())&&options?.rules==null&&!options?.boardOnly;
+  const sameLiveDisplay=(doc,options)=>liveMode()==="live"&&live.host&&live.host.doc?.()===doc&&ownDisplayOptions(options);
+  function displayState(doc,defs,options){
+    const liveOwn=sameLiveDisplay(doc,options);
     // In live mode, with no failed repour, the answer is "source" whether or not the copper is stale (a stale
     // pour is about to be replaced), so the signature check moves out of the frame into the live job's idle slice.
-    if(liveMode()==="live"&&live.host&&live.host.doc?.()===doc&&!refillFault(doc)&&!doc?.pcbDrawing?.sourceFill&&
-      WaffleCopper.regions(doc).length)return "source";
+    if(liveOwn&&!refillFault(doc)&&!doc?.pcbDrawing?.sourceFill&&WaffleCopper.regions(doc).length)return "source";
     // The kept report where it is current; true where its stale verdict stands over the edits since (staleStands).
-    const kept=inspectCopper(doc,defs,{},"stale"),report=kept===true?null:kept||inspectCopper(doc,defs);
+    const opts=options||{};
+    const kept=inspectCopper(doc,defs,opts,"stale"),report=kept===true?null:kept||inspectCopper(doc,defs,opts);
     if(report?.reason==="source-adoption")return "source";
     const s=!report?"stale":report.state==="current"?"source":report.state==="none"?"none":"stale";
     if(s!=="stale")return s;
-    if(liveMode()==="live"&&live.host?.doc?.()===doc&&!refillFault(doc))return "source";
+    if(liveOwn&&!refillFault(doc))return "source";
     return (report?WaffleCopper.currentRegions(report).length:!doc?.pcbDrawing?.sourceFill&&WaffleCopper.regions(doc).some(r=>r.polygon==null))?"partial":"stale";
   }
   // A cold view can explicitly request preparation. Keep the initial graph
@@ -13106,12 +13109,12 @@ globalThis.WafflePolygonPour=(()=>{
   // The pours the canvas paints: the stored regions plus a patch region per pour with tiles
   // shown. Stored regions of a patched pour are clipped out of its patch (pcb-pours.js paint).
   // What the canvas paints: displayTiles, through the Repour All progress display (pour-anim.js) when loaded.
-  function displayPours(doc,defs){
-    const l=displayTiles(doc),A=globalThis.WafflePourAnim;
+  function displayPours(doc,defs,options){
+    const own=ownDisplayOptions(options),l=own?displayTiles(doc):WaffleCopper.regions(doc),A=globalThis.WafflePourAnim;
     const shown=A?.display?A.display(doc,l):l;
     if(!defs||!shown.length||A?.active?.(doc))return shown;
-    if(liveMode()==="live"&&live.host&&live.host.doc?.()===doc&&!(live.failed&&live.failed.doc===doc)&&!doc?.pcbDrawing?.sourceFill)return shown;
-    const report=inspectCopper(doc,defs);
+    if(sameLiveDisplay(doc,options)&&!(live.failed&&live.failed.doc===doc)&&!doc?.pcbDrawing?.sourceFill)return shown;
+    const report=inspectCopper(doc,defs,options||{});
     if(report.state==="current"||report.reason==="source-adoption")return shown;
     const currentList=WaffleCopper.currentRegions(report);
     if(shown===report.regions)return currentList;

@@ -106,6 +106,7 @@ class SigningTest(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()) as warning:
             release.main(["sign", "--key", str(old), self.manifest])
         self.assertIn("unencrypted", warning.getvalue())
+        self.assertIn("pins another public key", warning.getvalue())
         self.assertEqual(release.main(["verify", "--public", public, self.manifest]), 1)
         self.assertEqual(release.main(["verify", "--public", release.public_hex(old, b"\n"), self.manifest]), 0)
 
