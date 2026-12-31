@@ -7,7 +7,6 @@ const {appFile} = require("../support/app-source-paths.cjs");
 require(appFile("gerber-parse.js"));
 require(appFile("gerber-diff.js"));
 require(appFile("zip.js"));
-require(appFile("sexpr.js"));
 require(appFile("drop-receiver.js"));
 
 const P = globalThis.WaffleGerberParser;
@@ -28,10 +27,10 @@ const cases = [
   ["Board.GKO", "", "gerber", {pcbLayer: "Mechanical", group: "Profile", polarity: "Positive"}],
   ["Board.G1", "", "gerber", {pcbLayer: "Inner 1", group: "Copper", polarity: "Positive"}],
   ["Board.G4", "", "gerber", {pcbLayer: "Inner 4", group: "Copper", polarity: "Positive"}],
-  ["Board.GP1", "", "gerber", {pcbLayer: "Inner 1", group: "Copper", polarity: "Negative"}],
-  ["Board.GP2", "", "gerber", {pcbLayer: "Inner 2", group: "Copper", polarity: "Negative"}],
+  ["Board.GP1", "", "gerber", {pcbLayer: "Plane 1", group: "Copper", polarity: "Negative"}],
+  ["Board.GP2", "", "gerber", {pcbLayer: "Plane 2", group: "Copper", polarity: "Negative"}],
   ["Board_pos_plane.GP1", "%TF.FilePolarity,Positive*%\n%FSLAX36Y36*%\n%MOMM*%\nM02*", null,
-    {pcbLayer: "Inner 1", group: "Copper", polarity: "Positive"}],
+    {pcbLayer: "Plane 1", group: "Copper", polarity: "Positive"}],
   ["Board.GD1", "", "gerber", {pcbLayer: "Drill drawing", group: "Drillmap", polarity: "Positive"}],
   ["Board.GD2", "", "gerber", {pcbLayer: "Drill drawing", group: "Drillmap", polarity: "Positive"}],
   ["Board-In2_Cu.gbr", "", "gerber", {pcbLayer: "Inner 2", group: "Copper", polarity: "Positive"}],
@@ -224,7 +223,7 @@ require("../support/async-suite.cjs")(async () => {
   // Suspend before mount. Replacement opens a copy with identical saved IDs.
   const board = {id:"pcb",kind:"pcb"}, source = {id:"project",documents:[board]};
   let active = source, selected = board, revision = 0, resume, opens = 0;
-  for (const mod of ["revision-record.js", "project-session.js", "gerber-parse.js"])
+  for (const mod of ["kernel-host.js", "revision-record.js", "project-session.js", "gerber-parse.js"])
     new Function("globalThis", fs.readFileSync(appFile(mod), "utf8"))(sandbox);
   sandbox.WaffleNavHost = {project:()=>active, doc:()=>selected, authoredRevision:()=>revision, watchFocus:()=>()=>false};
   sandbox.WaffleLazy = {need:()=>new Promise(resolve=>{resume=resolve;})};

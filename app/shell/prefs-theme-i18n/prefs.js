@@ -1,23 +1,8 @@
 "use strict";
 // WafflePrefs: application preferences and the Preferences dialog (File › Preferences…, Mod+,).
-//
-//   WafflePrefs.get("pcb.smartGuides")      -> value (or the default)
-//   WafflePrefs.get()                       -> every value
-//   WafflePrefs.set("pcb.hud", true)        WafflePrefs.set({"general.units": "mil", ...})
-//   WafflePrefs.on(fn)                      fn({key, value, old, remote: another window's}) after each change; returns off()
-//   WafflePrefs.on("pcb.", fn)              only keys starting with "pcb."
-//   WafflePrefs.exportJSON() / importJSON(text)   WafflePrefs.reset(keys?)
-//   WafflePrefs.registerPage({id, title, order, keywords, render(container, api)})
-//     render may return a cleanup, run when its body is discarded; a search renders into a detached one
-//   WafflePrefs.open(pageId?)               WafflePrefs.openStartPage()
-//
-// Storage: one versioned object in localStorage ("atrium.prefs"), shared with the other windows:
-//   {format:"atrium-prefs", version:1, values:{key: value}} with the values that differ from the defaults. The first
-//   load migrates the object snap ("atrium.snap.v1"), which stays for the modules that still read it.
-// Secrets never enter prefs: keys that look like credentials are refused by set() and dropped
-// from exports and imports (AI and supplier keys stay with their own modules).
-// Appearance is WaffleTheme's own versioned store; the dialog shows its page and an export
-// includes it under "appearance".
+// Storage: versioned JSON in localStorage ("atrium.prefs"); secrets are refused and stripped.
+// Appearance lives in WaffleTheme and is included under "appearance" on export.
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (!globalThis.WafflePref && typeof require === "function") require("./theme.js");
 globalThis.WafflePrefs = (() => {
   const STORE = "atrium.prefs", FORMAT = "atrium-prefs", VERSION = 1, SCH_PLACE = "atrium-sch-place";
@@ -37,7 +22,7 @@ globalThis.WafflePrefs = (() => {
     "routing.spaceCyclesCorner": false, "routing.padEntry": "centre", "routing.snapLabels": true, "routing.cornerGlyph": true,
     "routing.cornerStyle": "last", "routing.conflictMode": "last", "routing.glossEffort": "weak", "routing.pushVias": true,
     "routing.neckDown": true, "routing.jitterTolerance": 100, "routing.liveReturnPath": true,
-    "routing.dragReroute": "on", "routing.dragRerouteCap": 32, "routing.dragRerouteDepth": 2,
+    "routing.dragReroute": "on", "routing.dragRerouteLast": "on", "routing.dragRerouteCap": 32, "routing.dragRerouteDepth": 2,
     "checks.courtyard": false, "library.starterInNewProjects": true, "general.layoutByKind": false, "keyboard.peekCheatsheet": false,
     "adaptive.enabled": true, "adaptive.timing": true, "adaptive.prewarm": true, "adaptive.suppression": true, "adaptive.namingPrior": true, "adaptive.contextualSearch": true
   });
@@ -45,7 +30,7 @@ globalThis.WafflePrefs = (() => {
   const GRADUATED = Object.freeze(["links", "query", "tables", "slides", "datasheets", "drop", "odb"]);
   const CHOICES = {"general.units": ["mm", "mil"], "general.startPage": ["auto", "always", "never"], "schematic.orientation": ["landscape", "portrait"],
     "schematic.titleBlock": ["standard", "ansi", "iso", "none"], "schematic.visibleGridStyle": ["lines", "dots"], "schematic.afterUpdatePcb": ["show", "stay"],
-    "pcb.importRules": ["ask", "use", "keep"], "pcb.livePours": ["live", "manual"], "pcb.livePourDrag": ["live", "drop"], "routing.padEntry": ["centre", "edge", "any"], "routing.dragReroute": ["on", "off", "shift"],
+    "pcb.importRules": ["ask", "use", "keep"], "pcb.livePours": ["live", "manual"], "pcb.livePourDrag": ["live", "drop"], "routing.padEntry": ["centre", "edge", "any"], "routing.dragReroute": ["on", "off", "shift"], "routing.dragRerouteLast": ["on", "shift"],
     "routing.cornerStyle": ["last", "45", "45arc", "90", "90arc", "any"],
     "routing.conflictMode": ["last", "walkaround", "hug", "push", "stop", "ignore"],
     "routing.glossEffort": ["weak", "strong", "off"]};
@@ -96,7 +81,7 @@ globalThis.WafflePrefs = (() => {
     const was = told; told = changed();
     for (const key of new Set([...Object.keys(was), ...Object.keys(told)])) {
       const old = read(was, key), value = get(key);
-      if (!same(old, value)) for (const l of [...listeners]) if (key.startsWith(l.prefix)) try { l.fn({key, value, old, remote}); } catch (e) { globalThis.console?.warn?.(e); }
+      if (!same(old, value)) for (const l of [...listeners]) if (key === l.prefix || (!l.prefix || l.prefix.endsWith(".")) && key.startsWith(l.prefix)) try { l.fn({key, value, old, remote}); } catch (e) { globalThis.console?.warn?.(e); }
     }
   }
   function set(key, value) {
@@ -191,7 +176,7 @@ globalThis.WafflePrefs = (() => {
   // same state write back through WafflePref.set, so both stay in step.
   const LIVE = /^(pcb\.(rerouteOnDrag|smartGuides|hud|designatorsFollow|trackWidth|showRatsnest)|schematic\.hopOvers|routing\.liveReturnPath)$/;
   // Where each preference is read (tests/editor/prefs-wiring.cjs: every key a page shows is here, and each file reads it).
-  const RP = "shell/prefs-theme-i18n/prefs.js", RF = "packages/pcb-routing/route-feel.js", RA = Object.freeze(["kernel/runtime/adaptive.js"]);
+  const RP = "shell/prefs-theme-i18n/prefs.js", RF = "packages/pcb-routing/route-feel.js", RA = Object.freeze(["shell/workbench/adaptive.js"]);
   const READERS = Object.freeze({
     "general.units": ["shell/workbench/editor.js", "packages/editor-tools/templates.js"], "general.autosave": ["shell/project-io-staging/autosave.js", "shell/project-io-staging/folder-drafts.js"], "general.autosaveMinutes": ["shell/project-io-staging/folder-drafts.js"],
     "general.autoIncrement": ["packages/schematic-authoring/sch-place.js", "shell/workbench/editor.js"], "general.startPage": [RP], "general.language": ["shell/prefs-theme-i18n/i18n.js"],
@@ -214,11 +199,12 @@ globalThis.WafflePrefs = (() => {
     return globalThis.WaffleWireEdit?.autoJunctions?.(doc, wire, {...opts, force: true}) ?? [];
   }
   on(({key, value, remote}) => { if (!remote || key !== "schematic.hopOvers") apply(key, value); }); // that edits the open sheet
-  // Dynamic re-route on drag: Off here and the PCB page's (and the menu's) re-route toggle are the same switch.
-  on("routing.dragReroute", e => { const v = e.value !== "off"; if (get("pcb.rerouteOnDrag") !== v) set("pcb.rerouteOnDrag", v); });
-  on("pcb.rerouteOnDrag", e => { const m = get("routing.dragReroute"); if (!e.value && m !== "off") set("routing.dragReroute", "off"); else if (e.value && m === "off") set("routing.dragReroute", "on"); });
+  // Dynamic re-route on drag has one setting, on the Routing page. The Route menu's toggle is the same switch: it turns the
+  // setting off, and back on to the choice it had. The window where it changed stores both sides.
+  on("routing.dragReroute", e => { if (e.remote) return; const v = e.value !== "off"; if (!v) set("routing.dragRerouteLast", e.old); if (get("pcb.rerouteOnDrag") !== v) set("pcb.rerouteOnDrag", v); });
+  on("pcb.rerouteOnDrag", e => { if (e.remote) return; const m = get("routing.dragReroute"); if (!e.value && m !== "off") set("routing.dragReroute", "off"); else if (e.value && m === "off") set("routing.dragReroute", get("routing.dragRerouteLast")); });
   // i18n: switch the locale live; text already on screen in other modules follows on its next render.
-  on("general.language", e => { globalThis.WaffleI18n?.setLocale?.(e.value).then(() => { if (dialog?.open) status("Language changed. Some text changes the next time it is shown; restart Waffle to switch everything."); }, err => { if (dialog?.open) status(err.message, true); }); });
+  on("general.language", e => { globalThis.WaffleI18n?.setLocale?.(e.value).then(() => { resetSearchCache(); globalThis.WafflePalette?.invalidateCommands(); if (dialog?.open) status("Language changed. Some text changes the next time it is shown; restart Waffle to switch everything."); }, err => { if (dialog?.open) status(err.message, true); }); });
 
   // ------------------------------------------------------------------ pages
   const pages = [];
@@ -234,15 +220,20 @@ globalThis.WafflePrefs = (() => {
     ["Connect", {extensions:"chip", collaboration:"comment"}],
     ["Advanced", {}]
   ];
+  let searchEpoch = 0, lastSearch = null;
+  const pageSearchCache = new Map(), pageCache = new Map(), CACHEABLE = new Set(["schematic", "pcb", "library", "mouse"]);
+  const resetSearchCache = () => { searchEpoch++; lastSearch = null; pageSearchCache.clear(); pageCache.clear(); };
+  on(resetSearchCache);
   function registerPage(spec) {
     if (!spec?.id || typeof spec.render !== "function") throw Error("A preferences page needs an id and render().");
     const i = pages.findIndex(p => p.id === spec.id), page = {order: 100, keywords: "", ...spec};
     if (i >= 0) pages[i] = page; else pages.push(page);
     pages.sort((a, b) => a.order - b.order);
-    return {dispose() { const k = pages.indexOf(page); if (k >= 0) pages.splice(k, 1); }};
+    resetSearchCache();
+    return {dispose() { const k = pages.indexOf(page); if (k >= 0) { pages.splice(k, 1); resetSearchCache(); } }};
   }
   // Whether a page or its sections show a preference.
-  const shows = (page, key) => key === "general.efficiency" ? page.id === "display"
+  const shows = (page, key) => key === "general.efficiency" ? page.id === "display" : key === "pcb.rerouteOnDrag" ? page.id === "routing"
     : [page, ...childPages(page.id)].some(p => p.resetKeys?.includes(key) ?? key.startsWith(p.id + "."));
   function resetPage(page) {
     if (!page) return;
@@ -262,12 +253,11 @@ globalThis.WafflePrefs = (() => {
   /** @param {{help?:string, search?:string, id?:string, [option:string]:any}} [options] */
   function setting(container, caption, control, options = {}) {
     const {help, search, id} = options, r = kit().settingRow(caption, control, options);
-    // .prf-* marks it as a hand-built row is (tests, controls.css's caption rule).
     r.classList.add("prf-row");
-    for (const part of ["label", "help", "control"]) r.querySelector(".ui-settings-" + part)?.classList.add("prf-" + part);
+    const h = help && r.querySelector(".ui-settings-help"), k = r.querySelector(".ui-settings-control");
+    r.querySelector(".ui-settings-label")?.classList.add("prf-label"); h?.classList.add("prf-help"); k?.classList.add("prf-control");
     r.dataset.search = (search ?? caption + " " + (help || "")).toLowerCase();
-    const h = help && r.querySelector(".ui-settings-help");
-    if (h) { h.id = (id || "prf-row-" + ++uid) + "-help"; r.querySelector(".ui-settings-control :is(input,select,button)")?.setAttribute("aria-describedby", h.id); }
+    if (h) { h.id = (id || "prf-row-" + ++uid) + "-help"; k?.querySelector("input,select,button")?.setAttribute("aria-describedby", h.id); }
     container.append(r);
     return r;
   }
@@ -324,6 +314,15 @@ globalThis.WafflePrefs = (() => {
     container.append(section);
     return section;
   }
+  // What a group has learned, a row each ([caption, text]), or its empty state. Returns the function that shows the rows.
+  function facts(group, empty) {
+    const list = el("ul", "ui-list"), none = kit().empty(empty);
+    list.setAttribute("role", "list"); group.append(list, none);
+    return rows => {
+      list.replaceChildren(...rows.map(([caption, help]) => { const li = el("li"); li.append(kit().settingRow(caption, null, {help})); return li; }));
+      list.hidden = !rows.length; none.hidden = !!rows.length;
+    };
+  }
   const headAction = (label, run, title) => kit().button(label, {variant: "quiet", size: "sm", run, title});
   function links(container, items) {
     for (const [caption, action, help] of items) actionRow(container, caption, "Open", () => act(action), {help, name: "Open " + caption});
@@ -379,20 +378,19 @@ globalThis.WafflePrefs = (() => {
     const u = group(c, "Update PCB");
     row(u, "schematic.afterUpdatePcb", "After update PCB", "Fit the board in view after updating it.", {options: [["show", "Show the board"], ["stay", "Stay on the schematic"]], keywords: "eco engineering change order update pcb document"});
   }});
-  registerPage({id: "pcb", title: "PCB", order: 2, keywords: "grid snap reroute drag smart guides hud designators via track width import rules", render(c) {
+  registerPage({id: "pcb", title: "PCB", order: 2, keywords: "grid snap smart guides hud designators via track width import rules", render(c) {
     const g = group(c, "Grid and snap");
     row(g, "pcb.grid", "Snap grid for new boards", null, {unit: "mm", step: .005});
     row(g, "pcb.snapGrid", "Snap to grid");
     row(g, "pcb.snapObjects", "Snap to objects (pads, vias, track ends, outline)");
     row(g, "pcb.snapRadius", "Object snap distance", null, {unit: "px", step: 1});
     const m = group(c, "Interactive editing");
-    row(m, "pcb.rerouteOnDrag", "Re-route connected tracks when dragging a component");
     row(m, "pcb.smartGuides", "Smart guides (alignment and spacing hints while moving)");
     row(m, "pcb.hud", "Heads-up display at the cursor");
     row(m, "pcb.showRatsnest", "Show connection lines (ratsnest)", "Toggle on the board."); // key help: prefs-controls.js
     row(m, "pcb.designatorsFollow", "Designators follow moved and rotated parts");
     row(m, "pcb.livePours", "Repour polygons after each edit", "Repour the affected copper after each edit.",
-      {options: [["live", "Automatically (live pours)"], ["manual", "Only with Repour"]], keywords: "polygon pour repour live copper fill plane dynamic shape"});
+      {options: [["live", "Automatically (live pours)"], ["manual", "Only with repour"]], keywords: "polygon pour repour live copper fill plane dynamic shape"});
     row(m, "pcb.livePourDrag", "Polygon pours while dragging", "Large pours update when you drop the part.",
       {options: [["live", "Follow the part"], ["drop", "Repour on drop"]], keywords: "polygon pour drag realtime preview copper"});
     const r = group(c, "Routing defaults");
@@ -409,11 +407,7 @@ globalThis.WafflePrefs = (() => {
     if (page) {
       page.classList.add("prf-appearance"); c.append(page);
       // The gallery (theme-picker.js) has Import/Export theme, Customise… and the Colour theme picker.
-      const bar = el("div", "prf-inline-actions");
-      bar.append(button("Reset appearance", () => { T.reset(); status("Restored the default appearance."); }, null, "The Dark theme, theme accent, default density, font size, motion and canvas"));
-      const vs = el("div", "prf-inline-actions"); vs.dataset.search = "vs code vscode theme import color theme json vsix";
-      vs.append(button("Import VS Code theme…", () => vscode("themeDialog"), null, "Paste or open a VS Code colour theme (.json or .vsix), or try a built-in example"));
-      c.append(bar, vs);
+      actionRow(group(c, "Import"), "VS Code theme", "Import…", () => vscode("themeDialog"), {help: "Paste or open a VS Code colour theme (.json or .vsix), or try a built-in example.", search: "vs code vscode theme import color theme json vsix", name: "Import VS Code theme…"});
     }
   }});
   registerPage({id: "keyboard", title: "Keyboard", order: 4, keywords: "shortcuts keys bindings keymap preset", render(c) {
@@ -422,7 +416,7 @@ globalThis.WafflePrefs = (() => {
     pick.id = "prf-key-preset";
     pick.onchange = () => { try { K.setPreset(pick.value); status((K.presets().find(p => p.id === pick.value)?.title || pick.value) + " keys on."); } catch (e) { status(e.message, true); pick.value = K.preset(); } };
     setting(group(c, "Presets"), "Key preset", pick, {id: pick.id, help: "Changes defaults and keeps your custom shortcuts.", search: "key preset keymap vscode kicad allegro modern mac"});
-    row(group(c, "Cheat sheet"), "keyboard.peekCheatsheet", "Peek the cheat sheet while holding the primary modifier", "Hold Command or Ctrl for about half a second.");
+    row(group(c, "Shortcut reference"), "keyboard.peekCheatsheet", "Peek the shortcut reference while holding the primary modifier", "Hold Command or Ctrl for about half a second.", {keywords: "cheat sheet"});
     const shortcuts = group(c, "Shortcuts");
     links(shortcuts, [["Keyboard shortcuts", "keyboard-shortcuts", "Rebind, import or export keyboard shortcuts."], ["Shortcut reference", "shortcuts", "Look up keys and command sequences."]]);
     actionRow(shortcuts, "VS Code keybindings", "Import…", () => vscode("keysDialog"), {help: "Review conflicts before assigning matching shortcuts.", search: "vs code vscode keybindings json import", name: "Import VS Code keybindings…"});
@@ -431,20 +425,21 @@ globalThis.WafflePrefs = (() => {
     links(group(c, "Integrations", {note: "API keys stay with each integration and never appear in a preferences export."}),
       [["Extensions", "extensions", "Install, enable and configure extensions."], ["AI integration", "mcp", "Connect an AI client through MCP or the built-in assistant."], ["Scripting console", "scripting-console"]]);
   }});
-  registerPage({id: "search", title: "Quick Search", order: 4.5, keywords: "palette quick search aliases command shortcuts keyboard hotkeys quicklinks browser snippets clipboard templates",
+  registerPage({id: "search", title: "Quick search", order: 4.5, keywords: "palette quick search aliases command shortcuts keyboard hotkeys quicklinks browser snippets clipboard templates",
     follows: true, resetKeys: ["search.commandAliases", "search.quicklinks"], render(c) {
     const P = globalThis.WafflePalettePersonal;
     if (P) return P.renderPreferences(c,api);
     let stop;
     const note = el("p","prf-note","Loading search preferences…");
     c.append(note);
+    c.setAttribute("aria-busy","true");
     queueMicrotask(() => {
-      if (!c.isConnected) return;
-      c.setAttribute("aria-busy","true");
+      if (!c.isConnected) { c.removeAttribute("aria-busy"); return; }
       globalThis.WaffleLazy.need("WafflePalettePersonal").then(personal => {
         if (c.isConnected) {
           stop = personal.renderPreferences(c,api);
           prepareFields(c);
+          resetSearchCache();
         }
       }, error => {note.textContent = error.message;}).finally(() => c.removeAttribute("aria-busy"));
     });
@@ -454,7 +449,7 @@ globalThis.WafflePrefs = (() => {
     const g = group(c, "Starter library");
     row(g, "library.starterInNewProjects", "Add the starter library to new projects", "Start with common electronic and mechanical parts.");
     actionRow(g, "This project", "Add starter library", addStarter, {search: "add starter library current project"});
-    links(group(c, "Libraries"), [["Library sources (.atrlib)", "library-sources", "Library files this computer knows, with their paths."], ["Library panel", "library-panel"]]);
+    links(group(c, "Libraries"), [["Library sources", "library-sources", "Library files this computer knows, with their paths."], ["Library panel", "library-panel"]]);
   }});
   async function addStarter() {
     try {
@@ -476,6 +471,7 @@ globalThis.WafflePrefs = (() => {
   function extend(name, extra) {
     const fresh = !extras.has(name);
     extras.set(name, extra);
+    resetSearchCache();
     if (dialog?.open) {
       const group = ui.main.querySelector("#prf-settings-sync");
       if (fresh && group) extra.render(group, api);
@@ -567,6 +563,7 @@ globalThis.WafflePrefs = (() => {
     const dismiss = button("×", () => close(), "ui-close prf-close", "Close Preferences", "quiet");
     dismiss.setAttribute("aria-label", "Close Preferences");
     if (globalThis.WaffleKeymap?.mac) head.append(dismiss, title); else head.append(title, dismiss);
+    const km = globalThis.WaffleKeymap; if (km?.onChange) km.onChange(resetSearchCache);
     const search = el("input", "prf-search ui-field");
     search.type = "search"; search.placeholder = "Search preferences"; search.setAttribute("aria-label", "Search preferences");
     const searchBox = WaffleUI.searchField(search); searchBox.classList.add("prf-search-box");
@@ -583,7 +580,8 @@ globalThis.WafflePrefs = (() => {
     const st = el("p", "ui-status-line prf-status"); st.setAttribute("role", "status");
     d.append(body, st);
     WaffleShell.adoptDialog(d, {title, body:[body, st], modeless:true, scope:"app", defaultAction:false});
-    d.addEventListener("close", () => discard(main.querySelector(".prf-page-body"))); // the next open builds it again
+    d.addEventListener("close", () => { resetSearchCache(); discard(main.querySelector(".prf-page-body")); });
+    for (const ev of ["click", "change"]) main.addEventListener(ev, resetSearchCache, true);
     d.addEventListener("keydown", event => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault(); event.stopPropagation(); close();
@@ -609,9 +607,10 @@ globalThis.WafflePrefs = (() => {
     WaffleLazy.need("WafflePrefsControls").then(controls => {
       if (ui.controls) return;
       ui.controls = controls;
+      pageCache.clear();
       controls.makeMovable(dialog, ui.head);
       controls.follow(ui.main, {on, shows, redraw: render, shown: () => dialog.open && pages.find(p => p.id === current && !p.follows)});
-      if (dialog.open) controls.enhance(ui.main);
+      if (dialog.open) { controls.enhance(ui.main); ui.main.querySelector(".prf-page-body")?.setAttribute("data-prf-enhanced", "1"); }
     }, error => status(error.message, true));
   }
   async function confirmRestore(p) {
@@ -622,17 +621,17 @@ globalThis.WafflePrefs = (() => {
     resetPage(p); render(); status(message);
     ui.main.querySelector(".prf-restore-link")?.focus({preventScroll:true});
   }
-  // Rows other modules build by hand (.prf-row and its parts) take the settings classes, checkboxes the switch face.
-  function prepareFields(container) {
-    for (const part of ["row", "label", "help", "control"]) for (const n of container.querySelectorAll(".prf-" + part)) n.classList.add("ui-settings-" + part);
-    for (const i of container.querySelectorAll('.prf-check>label>input[type=checkbox],.prf-appearance .thp-check>input[type=checkbox]')) {
+  function prepareFields(c) {
+    for (const p of ["row", "label", "help", "control"]) for (const n of c.querySelectorAll(".prf-" + p + ":not(.ui-settings-" + p + ")")) n.classList.add("ui-settings-" + p);
+    for (const i of c.querySelectorAll('.prf-check>label>input[type=checkbox],.prf-appearance .thp-check>input[type=checkbox]')) {
       i.setAttribute("role", "switch");
       i.classList.replace("ui-checkbox", "ui-switch") || i.classList.add("ui-switch");
       i.parentElement.classList.replace("ui-checkbox-row", "ui-switch-row") || i.parentElement.classList.add("ui-switch-row");
     }
-    ui.controls?.enhance(container);
+    if (ui.controls) { ui.controls.enhance(c); c.dataset.prfEnhanced = "1"; }
   }
   const cleanups = new WeakMap();
+  const hasCleanup = b => [b, ...b.querySelectorAll(":scope > [data-prf-section]")].some(n => typeof cleanups.get(n) === "function");
   function mount(part, into) {
     try { cleanups.set(into, part.render(into, api)); }
     catch (e) { into.append(el("p", "prf-note", "This page failed to load: " + e.message)); }
@@ -667,9 +666,6 @@ globalThis.WafflePrefs = (() => {
       next = section;
     }
   }
-  // A search renders each page its title does not match on every keystroke: rows read state outside
-  // preferences. Only the shown page gets its title row and field controls (finish).
-  // `kept`: the body to replace, whose sections that keep themselves current (`follows`) move over with what is typed there.
   function pageBody(p, kept) {
     const c = el("div", "prf-page-body");
     mount(p, c);
@@ -679,12 +675,20 @@ globalThis.WafflePrefs = (() => {
   }
   // The page title row ends in its one page action, a quiet small button.
   function finish(c, p) {
-    const head = el("div", "prf-content-head"), restore = headAction("Restore defaults…", () => confirmRestore(p));
+    const head = el("div", "prf-content-head"), actions = el("div", "ui-section-actions"), restore = headAction("Restore defaults…", () => confirmRestore(p));
     restore.classList.add("prf-restore-link");
-    head.append(el("h3", "prf-page-title", p.title), restore);
+    actions.append(restore);
+    head.append(el("h3", "prf-page-title", p.title), actions);
     c.prepend(head); prepareFields(c);
   }
   function pageNavigation(list, shown) {
+    const sig = shown.map(({p}) => p.id + "\x01" + p.title).join("\x02");
+    if (ui.navSig === sig) {
+      const next = ui.navItems?.get(current) || null;
+      if (ui.activeNav !== next) { ui.activeNav?.removeAttribute("aria-current"); next?.setAttribute("aria-current", "page"); ui.activeNav = next; }
+      return false;
+    }
+    ui.navSig = sig; ui.navItems = new Map(); ui.activeNav = null;
     const remaining = new Map(shown.map(({p}) => [p.id, p]));
     const addGroup = (title, entries) => {
       if (!entries.length) return;
@@ -692,66 +696,86 @@ globalThis.WafflePrefs = (() => {
       group.append(el("div", "prf-nav-label", title), options);
       for (const [p, symbol] of entries) {
         const li = el("li"), item = button("", event => ui.show(p.id, event), "prf-nav-item", p.title, "quiet");
-        item.append(icon(symbol), el("span", null, p.title));
-        if (p.id === current) item.setAttribute("aria-current", "page");
+        item.dataset.page = p.id; item.append(icon(symbol), el("span", null, p.title));
+        ui.navItems.set(p.id, item);
+        if (p.id === current) { item.setAttribute("aria-current", "page"); ui.activeNav = item; }
         li.append(item); options.append(li);
       }
       list.append(group);
     };
     list.replaceChildren();
     for (const [title, items] of sections) {
-      const entries = Object.entries(items).flatMap(([id, symbol]) => {
-        const p = remaining.get(id); remaining.delete(id); return p ? [[p, symbol]] : [];
-      });
+      const entries = Object.entries(items).flatMap(([id, symbol]) => { const p = remaining.get(id); remaining.delete(id); return p ? [[p, symbol]] : []; });
       if (title === "Advanced") entries.push(...[...remaining.values()].map(p => [p, "settings"]));
       addGroup(title, entries);
     }
+    return true;
+  }
+  function indexPage(p, c) {
+    const texts = [...c.querySelectorAll("[data-search]")].map(n => n.dataset.search);
+    if (!c.hasAttribute("aria-busy") && !c.querySelector('[aria-busy="true"]')) pageSearchCache.set(p.id, texts);
+    return texts;
   }
   function render(refresh = false, fade = false, again = false) {
-    const q = ui.search.value.trim().toLowerCase(), list = ui.list, main = ui.main;
+    if (refresh || again) resetSearchCache();
+    const q = ui.search.value.trim().toLowerCase(), list = ui.list, main = ui.main, hadScroll = main.scrollTop > 0, r = doc.documentElement, ds = r.dataset;
+    const ctxKey = [searchEpoch, host()?.units?.() || "", host()?.doc?.()?.kind || "", ds.theme || "", ds.density || "", ds.fontSize || "", r.dir || ""].join("\x01");
     const navFocused = list.contains(doc.activeElement), shown = [], old = main.querySelector(".prf-page-body"), built = [];
     const kept = p => again && main.dataset.shown === p.id && old;
+    const narrow = q && lastSearch?.epoch === searchEpoch && q.startsWith(lastSearch.q) ? lastSearch.ids : null;
     for (const p of catalog()) {
+      if (narrow && !narrow.has(p.id)) continue;
       const titleMatch = !q || titleText(p).includes(q);
       let c = refresh && main.dataset.shown === p.id ? old : null;
       if (c) refreshSections(c, p);
       if (!titleMatch) {
-        if (!c) built.push(c = pageBody(p, kept(p)));
-        if (![...c.querySelectorAll("[data-search]")].some(n => n.dataset.search.includes(q))) continue;
+        const cached = !c && !again ? pageSearchCache.get(p.id) : null;
+        if (cached) { if (!cached.some(t => t.includes(q))) continue; }
+        else { if (!c) built.push(c = pageBody(p, kept(p))); if (!indexPage(p, c).some(t => t.includes(q))) continue; }
       }
       shown.push({p, c, titleMatch});
     }
-    ui.searchBox.setCount?.(q ? String(shown.length) : null);
+    lastSearch = q ? {epoch: searchEpoch, q, ids: new Set(shown.map(({p}) => p.id))} : null;
+    const count = q ? String(shown.length) : null;
+    if (ui.searchCount !== count) { ui.searchCount = count; ui.searchBox.setCount?.(count); }
     if (!shown.some(x => x.p.id === current)) current = shown[0]?.p.id || current;
-    pageNavigation(list, shown);
-    const options = shown.map(({p}) => {
-      const option = el("option", null, p.title); option.value = p.id; return option;
-    });
-    ui.jump.replaceChildren(...options);
-    ui.jump.value = current;
-    ui.jump.disabled = !shown.length;
-    if (navFocused) list.querySelector('[aria-current="page"]')?.focus();
-    const page = shown.find(x => x.p.id === current);
-    // The shown page keeps the body it matched in; the others are released.
-    const body = page && (page.c || pageBody(page.p, kept(page.p)));
-    for (const c of [old, ...built]) if (c !== body) discard(c);
+    if (pageNavigation(list, shown)) ui.jump.replaceChildren(...shown.map(({p}) => { const o = el("option", null, p.title); o.value = p.id; return o; }));
+    if (ui.jump.value !== current) ui.jump.value = current;
+    if (ui.jump.disabled !== !shown.length) ui.jump.disabled = !shown.length;
+    if (navFocused && ui.activeNav && doc.activeElement !== ui.activeNav) ui.activeNav.focus({preventScroll: true});
+    const page = shown.find(x => x.p.id === current), prevId = main.dataset.shown;
+    const reuse = !!(page && !page.c && !again && !refresh && old && prevId === page.p.id && old.dataset.prfKey === ctxKey);
+    const s = !reuse && page && !page.c && !again && !refresh ? pageCache.get(page.p.id) : null;
+    const hit = s && s.dataset.prfKey === ctxKey ? s : null;
+    if (hit) pageCache.delete(page.p.id);
+    const body = page && (page.c || (reuse ? old : hit || pageBody(page.p, kept(page.p))));
+    if (q && page && !pageSearchCache.has(page.p.id)) indexPage(page.p, body);
+    const keepOld = old && old !== body && prevId && CACHEABLE.has(prevId) && !q && !again && !refresh
+      && old.dataset.prfKey === ctxKey && !childPages(prevId).length && !hasCleanup(old) && !old.querySelector('[aria-busy="true"]');
+    if (keepOld) { old.classList.remove("prf-enter"); pageCache.set(prevId, old); }
+    for (const c of [keepOld ? null : old, ...built]) if (c && c !== body) discard(c);
     if (!page) {
       main.removeAttribute("aria-label"); delete main.dataset.shown;
       const empty = el("div", "ui-empty"); empty.append(el("p", null, "No preferences match “" + ui.search.value + "”."));
       main.replaceChildren(empty); return;
     }
     if (body.parentNode !== main) {
-      finish(body, page.p);
+      if (!hit) finish(body, page.p);
+      else if (ui.controls && !body.dataset.prfEnhanced) { ui.controls.enhance(body); body.dataset.prfEnhanced = "1"; }
       main.setAttribute("aria-label", page.p.title);
-      if (main.dataset.shown !== page.p.id) {
-        main.dataset.shown = page.p.id; main.scrollTop = 0;
-        if (fade) body.classList.add("prf-enter");
-      }
+      if (prevId !== page.p.id) { main.dataset.shown = page.p.id; if (hadScroll) main.scrollTop = 0; body.classList.toggle("prf-enter", !!fade); }
       main.replaceChildren(body);
     }
+    body.dataset.prfKey = ctxKey;
     if (!page.titleMatch) {
       const matches = [...body.querySelectorAll("[data-search]")].filter(n => n.dataset.search.includes(q));
-      for (const n of body.querySelectorAll("[data-search],.ui-settings-group")) n.hidden = !matches.some(match => n.contains(match) || match.contains(n));
+      for (const n of body.querySelectorAll("[data-search],.ui-settings-group")) {
+        const hide = !matches.some(match => n.contains(match) || match.contains(n));
+        if (hide) { if (!n.hidden) { n.dataset.prfFiltered = "1"; n.hidden = true; } }
+        else if (n.dataset.prfFiltered) { delete n.dataset.prfFiltered; n.hidden = false; }
+      }
+    } else if (reuse || refresh || hit) {
+      for (const n of body.querySelectorAll("[data-prf-filtered]")) { delete n.dataset.prfFiltered; n.hidden = false; }
     }
   }
   function selectPage(page) {
@@ -769,7 +793,7 @@ globalThis.WafflePrefs = (() => {
     if (!doc?.body) return null;
     if (!dialog) build();
     loadWindowControls();
-    const request = ++opening; pendingPage = page;
+    const request = ++opening; pendingPage = page; resetSearchCache();
     if (page) { ui.search.value = ""; selectPage(page); }
     render(); status("");
     const stay = host()?.focusMoved?.(); // the keyboard is elsewhere since this was asked for
@@ -811,11 +835,11 @@ globalThis.WafflePrefs = (() => {
   function openStartPage(o = {}) {
     return globalThis.WaffleLazy.need("WaffleStartPage").then(S => o.launch ? S.launch() : S.open(o)).catch(e => host()?.info?.(e.message));
   }
-  // File › New from template…: the start page on its templates.
+  // File › New project from template…: the start page on its templates.
   function newProject() { openStartPage({focus: "templates"}); return true; }
 
   // ------------------------------------------------------------------ boot
-  const api = {get, set, on, reset, changed, row, group, links, setting, actionRow, headAction, kit, el, button, act};
+  const api = {get, set, on, reset, changed, row, group, links, setting, actionRow, headAction, facts, kit, el, button, act, confirm: (text, o) => WaffleShell.confirm(text, {scope: "app", ...o})};
   load();
   globalThis.WaffleLabs?.bind(api);
   function syncDropPreference() {
@@ -847,16 +871,17 @@ globalThis.WafflePrefs = (() => {
       add("import-vscode-keybindings", "Import VS Code keybindings…", () => vscode("keysDialog"));
       add("export-settings", "Export settings…", exportAll);
       add("import-settings", "Import settings…", () => { importAll(); });
-      globalThis.WaffleNavCommon?.menuItem("file", "new-from-template", "New from template…", {after: "new"});
       globalThis.WaffleAutosave?.launchHome?.(() => openStartPage({launch:true}));
     };
     if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", ready, {once: true}); else ready();
   }
-  return Object.freeze({STORE, FORMAT, VERSION, DEFAULTS, READERS, GUARDED, GRADUATED, get, set, on, reset, changed, exportJSON, importJSON, sheetDefaults, registerPage,
+  const exported = Object.freeze({STORE, FORMAT, VERSION, DEFAULTS, READERS, GUARDED, GRADUATED, get, set, on, reset, changed, exportJSON, importJSON, sheetDefaults, registerPage,
     junctions, exportSettings, importSettings, scrub, extend,
     pages: () => catalog().map(p => ({id: p.id, title: p.title})), open, close, openStartPage, newProject,
     // Tests: reload from storage.
     reload: load});
+  WaffleKernelHost.provide("prefs", exported);
+  return exported;
 })();
 
 globalThis.WaffleExternalTools?.prefsPage?.(WafflePrefs);

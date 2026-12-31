@@ -5,7 +5,7 @@
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 
-for (const f of ["model", "sexpr", "kicad-records", "pcb-appearance", "import-kicad", "library-pairing", "library-import-kicad"]) {
+for (const f of ["model", "sexpr", "import-formats", "kicad-records", "pcb-appearance", "import-kicad", "library-pairing", "library-import-kicad"]) {
   require(appFile(f + ".js"));
 }
 
@@ -167,6 +167,15 @@ const S = globalThis.WaffleSexpr;
   assert.ok(Date.now() - start < 10000, "the filters are matched without backtracking");
   const evilDef = paired.library.find(d => d.name === "EvilPart");
   assert.ok(evilDef && !evilDef.footprint, "no footprint is found through those filters");
+
+  // S4-2: wildcard must not truncate pattern/text asymmetrically (256 vs 255), and WaffleImportFormats.wildcard delegates to WaffleKiCadRecords.wildcard.
+  assert.equal(KR.wildcard("a".repeat(255), "a".repeat(255) + "X"), false, "255-char pattern must not match 256-char string with trailing X");
+  assert.equal(KR.wildcard("a".repeat(256), "a".repeat(256)), true, "256-char exact pattern matches 256-char string");
+  assert.equal(KR.wildcard("a".repeat(256), "a".repeat(256) + "X"), false, "256-char exact pattern rejects 257-char string");
+  assert.equal(KR.wildcard("a".repeat(300) + "*", "a".repeat(300) + "XYZ"), true, "long wildcard matches full string");
+  assert.equal(KR.wildcard("a".repeat(300) + "*", "a".repeat(299) + "XYZ"), false, "long wildcard checks full prefix");
+  assert.equal(WaffleImportFormats.wildcard("a".repeat(255), "a".repeat(255) + "X"), false, "WaffleImportFormats.wildcard matches WaffleKiCadRecords.wildcard");
+  assert.equal(WaffleImportFormats.wildcard("a".repeat(256), "a".repeat(256)), true, "WaffleImportFormats.wildcard handles 256-char exact match");
 }
 
 console.log("PASS KiCad codec: numbers and strings, older spellings, escaped names, layers, parametric pads and footprint filters");

@@ -2,6 +2,7 @@
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
 if (!globalThis.WafflePref && typeof require === "function") require("../prefs-theme-i18n/theme.js");
 if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../../kernel/records/revision-record.js");
+if (!globalThis.WaffleDiagnostics && typeof require === "function") require("../problems-diagnostics/diagnostics.js");
 // Private to this WebView profile. A native grant's stable directory identity scopes independent
 // copies of a design. Each editor has its own key and can retire only the version it reviewed.
 globalThis.WaffleFolderDrafts = (() => {
@@ -119,8 +120,21 @@ globalThis.WaffleFolderDrafts = (() => {
     return {open:new Set(open.values()), drafts:offered(heads).filter(h => !open.has(h.writer)),
       discard:h => storage.write(h.scope,h.writer,h.stamp,null)};
   }
+  function draftDelay(now, first, lastWrite, took) {
+    const constants = globalThis.WaffleAutosave?.constants || {};
+    const debounce = constants.DEBOUNCE || 1500, quiet = globalThis.WafflePower?.delay?.(debounce) ?? debounce;
+    const firstDue = Math.min(now + quiet, first + (constants.MAX_WAIT || 20000));
+    return Math.max(0, (lastWrite === undefined ? firstDue : Math.max(lastWrite + pause(took), firstDue)) - now);
+  }
+  // A draft that cannot be compared is offered as one that changed, with the reason (fault): it hides no other, and its
+  // work can still be opened as a separate copy.
+  async function review(head,classify) {
+    if (!reads(head.version)) return {state:"unsupported"};
+    try { return {state:await classify(head)}; }
+    catch (e) { if (e?.name === "AbortError") throw e; return {state:"changed",fault:message(e)}; }
+  }
   function bind(options) {
-    const {scope,projectId,snapshot,cursor,classify,restore,diagnose} = options;
+    const {scope,projectId,snapshot,cursor,classify,restore,diagnose,onFailure} = options;
     const store = options.store || storage, writer = uuid();
     const key = JSON.stringify([scope,projectId]), pins = new Map(), refused = new Set(), release = hold(writer,key);
     let timer, first = null, queue = Promise.resolve(), own, requested = 0, completed = 0, disposed = false;
@@ -128,12 +142,9 @@ globalThis.WaffleFolderDrafts = (() => {
     const stop = () => { clearTimeout(timer); timer = undefined; first = null; };
     function schedule(immediate = false) {
       if (!enabled || disposed) return;
-      const now = Date.now(), constants = globalThis.WaffleAutosave?.constants || {};
+      const now = Date.now();
       first ??= now; clearTimeout(timer);
-      const debounce = constants.DEBOUNCE || 1500, quiet = globalThis.WafflePower?.delay?.(debounce) ?? debounce;
-      const firstDue = Math.min(now + quiet, first + (constants.MAX_WAIT || 20000));
-      const nextDue = lastWrite === undefined ? firstDue : Math.max(lastWrite + pause(took), firstDue);
-      timer = setTimeout(() => flush(false,!immediate).catch(() => {}), immediate ? 0 : Math.max(0,nextDue - now));
+      timer = setTimeout(() => flush(false,!immediate).catch(() => {}), immediate ? 0 : draftDelay(now, first, lastWrite, took));
     }
     function configure() {
       const prior = enabled, prefs = globalThis.WafflePref;
@@ -175,9 +186,9 @@ globalThis.WaffleFolderDrafts = (() => {
       const rows = [...before.values()].filter(r => active.has(r.id) && !capture.covered?.(r.id,r.seq));
       let settings = capturing ? capture.settings && {...capture.settings,originals:fresh.originals,own:fresh.own} : own?.settings;
       if (!capture.settings || settings && capture.covered?.(projectId,settings.seq)) settings = undefined;
-      const assets = [...new Set([...rows,settings].flatMap(r => r?.originals || []))];
+      const assets = [...new Set([...rows,settings].flatMap(r => r?.originals || []))], lists = (capturing ? capture : own)?.lists;
       const head = rows.length || settings ? {version:rows.some(r => r.spliced) ? SPLICED : VERSION,scope:key,writer,stamp:uuid(),name:options.name?.(),...state,
-        rows,settings,assets,...(restored?.length && {restored}),written:capturing ? Date.now() : own.written} : null;
+        rows,settings,assets,...(lists?.length && {lists}),...(restored?.length && {restored}),written:capturing ? Date.now() : own.written} : null;
       if ((own || head) && (capturing || rows.length !== before.size || (settings ?? undefined) !== (own?.settings ?? undefined))) {
         timing?.ready();
         try { await store.write(key,writer,own?.stamp,head,fresh.rows,fresh.assets); }
@@ -219,15 +230,20 @@ globalThis.WaffleFolderDrafts = (() => {
           if (required && !stored) throw Error("The saved project changed before the detached edit could be kept in recovery.");
           if (stored) {
             if (capturing) { completed = target; took = Date.now() - began; }
-            failure = null;
+            const had = failure; failure = null;
+            if (had) onFailure?.(null);
           }
           outcome = stored ? "completed" : "cancelled";
         }
         catch (e) {
           if (e?.name === "AbortError") outcome = "cancelled";
-          const detail = "Private draft could not be saved. Your changes are still open. " + message(e);
-          if (failure !== detail) diagnose(detail);
-          failure = detail; throw e;
+          const detail = "Private draft could not be saved. Your changes are still open. " + message(e), fresh = failure !== detail;
+          failure = detail;
+          if (fresh) {
+            if (e?.name !== "AbortError") WaffleDiagnostics.autosaveFailure("error");
+            diagnose(detail); onFailure?.(detail);
+          }
+          throw e;
         } finally { timing?.end(outcome); }
       });
       return queue;
@@ -236,8 +252,8 @@ globalThis.WaffleFolderDrafts = (() => {
       const here = inHand(), heads = offered(await store.list(key),refused).filter(h => h.writer !== writer && !here.some(r => same(r,h))), open = heads.length && await writers();
       const result = [];
       for (const h of heads) {
-        const state = reads(h.version) ? await classify(h) : "unsupported";
-        if (state !== "saved") result.push({head:h,state,open:open.has(h.writer)});
+        const reviewed = await review(h,classify);
+        if (reviewed.state !== "saved") result.push({head:h,...reviewed,open:open.has(h.writer)});
       }
       return result;
     }
@@ -249,7 +265,7 @@ globalThis.WaffleFolderDrafts = (() => {
       const timing = globalThis.WaffleDiagnostics?.performance?.begin("project","load");
       let outcome = "failed";
       try {
-        const bundle = await store.read(offer.head), state = await classify(bundle.header);
+        const bundle = await store.read(offer.head), {state} = await review(bundle.header,classify);
         if (disposed || state === "saved" || choice !== "separate" && state !== "matches") {
           outcome = "cancelled";
           throw Error("The saved or working document changed. Review the draft separately.");

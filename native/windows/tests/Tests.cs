@@ -615,6 +615,13 @@ namespace Waffle.Windows.Tests
             host.Receive(page, Msg("id", 21, "action", "pick", "extensions", new List<object> { ".csv" }));
             Check(((string)ui.Last["error"]).Contains("requested document types"), "a mismatched pick is refused");
 
+            // MCAD files: a board and its library are chosen together.
+            string emn = Path.Combine(work, "b.emn"), emp = Path.Combine(work, "b.emp");
+            File.WriteAllText(emn, "board"); File.WriteAllText(emp, "library");
+            ui.Opens.Enqueue(new[] { emn, emp });
+            host.Receive(page, Msg("id", 60, "action", "pick", "multiple", true, "extensions", new List<object> { ".idx", ".xml", ".emn", ".idf", ".brd", ".emp" }));
+            Check(ui.LastOpen.Multiple && ((List<object>)ui.Last["result"]).Count == 2, "several MCAD files are picked together");
+
             // Altium copy export: only to the picked source's extension, never over the source.
             var sch = Path.Combine(work, "design.SchDoc");
             File.WriteAllBytes(sch, new byte[] { 1 });

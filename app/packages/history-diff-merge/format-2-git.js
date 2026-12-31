@@ -188,6 +188,110 @@ globalThis.WaffleFormat2Git = (() => {
     return misfit && (!why("ours") || !why("theirs")) ? misfit : "";
   }
 
+  const WAIVER_KEYS = new Set(["format", "version", "list"]);
+  const SETTING_KEYS = new Set(["kind", "id", "key", "value"]);
+  const plainObj = v => !!v && typeof v === "object" && !Array.isArray(v);
+  const waiverTarget = w => F.canonical([w.key ?? null, w.meaning ?? null]);
+  const waiverPayload = w => F.canonical({check: w.check ?? null, title: w.title ?? null, holds: w.holds ?? null,
+    note: w.note ?? null, measure: w.measure ?? null, geometry: w.geometry ?? null, objects: w.objects ?? null, places: w.places ?? null});
+
+  function mergeWaiversSetting([b, o, t], eol) {
+    const sides = [b, o, t].filter(Boolean);
+    let format = undefined;
+    for (const row of sides) {
+      if (Object.keys(row.record).some(k => !SETTING_KEYS.has(k))) return {conflict: true};
+      const val = row.record.value;
+      if (!plainObj(val) || val.version !== 1 || !Array.isArray(val.list)) return {conflict: true};
+      if (Object.keys(val).some(k => !WAIVER_KEYS.has(k))) return {conflict: true};
+      if (val.format !== undefined) {
+        if (format !== undefined && format !== val.format) return {conflict: true};
+        format = val.format;
+      }
+    }
+    const toMap = row => {
+      const m = new Map();
+      if (!row) return m;
+      for (const w of row.record.value.list) {
+        if (!plainObj(w) || typeof w.id !== "string" || !w.id || m.has(w.id)) return null;
+        m.set(w.id, w);
+      }
+      return m;
+    };
+    const [bm, om, tm] = [b, o, t].map(toMap);
+    if (!bm || !om || !tm) return {conflict: true};
+    const allIds = [...new Set([...bm.keys(), ...om.keys(), ...tm.keys()])].sort(F.compare);
+    const kept = [], oursTouched = [], theirsTouched = [];
+    for (const id of allIds) {
+      const bv = bm.get(id), ov = om.get(id), tv = tm.get(id);
+      const bc = bv ? F.canonical(bv) : null, oc = ov ? F.canonical(ov) : null, tc = tv ? F.canonical(tv) : null;
+      if (oc === tc) { if (ov) kept.push(ov); }
+      else if (bc === tc) { if (ov) { kept.push(ov); oursTouched.push(ov); } }
+      else if (bc === oc) { if (tv) { kept.push(tv); theirsTouched.push(tv); } }
+      else return {conflict: true};
+    }
+    const drop = new Set();
+    if (oursTouched.length && theirsTouched.length) {
+      const oursByTarget = new Map();
+      for (const ow of oursTouched) {
+        const key = waiverTarget(ow);
+        let list = oursByTarget.get(key);
+        if (!list) oursByTarget.set(key, list = []);
+        list.push({w: ow, payload: waiverPayload(ow)});
+      }
+      for (const tw of theirsTouched) {
+        const matches = oursByTarget.get(waiverTarget(tw));
+        if (!matches) continue;
+        const tp = waiverPayload(tw);
+        for (const {w: ow, payload: op} of matches) {
+          if (ow.id === tw.id) continue;
+          if (op !== tp) return {conflict: true};
+          drop.add(F.compare(ow.id, tw.id) <= 0 ? tw.id : ow.id);
+        }
+      }
+    }
+    const list = kept.filter(w => !drop.has(w.id)).sort((a, b) => F.compare(a.id, b.id));
+    if (!list.length) return {conflict: false, row: null};
+    const id = b ? b.record.id : o && t ? (F.compare(o.record.id, t.record.id) <= 0 ? o.record.id : t.record.id) : (o || t).record.id;
+    const value = {...(format !== undefined && {format}), version: 1, list};
+    const record = {kind: "projectSetting", id, key: "waivers", value};
+    return {conflict: false, row: {id, bytes: F.canonical(record) + eol}};
+  }
+
+  function mergeProjectSettings(byKey, mergeRow, conflicts, report) {
+    const out = [], keys = [...new Set(byKey.flatMap(m => [...m.keys()]))].sort(F.compare);
+    const sameContent = (x, y) => x === y || !!x && !!y && F.canonical({...x.record, id: ""}) === F.canonical({...y.record, id: ""});
+    for (const key of keys) {
+      const rows = byKey.map(m => m.get(key) ?? null), [b, o, t] = rows;
+      const eol = (o || t || b).bytes.endsWith("\r\n") ? "\r\n" : "\n";
+      const ids = new Set(rows.filter(Boolean).map(r => r.record.id));
+      if (ids.size === 1) {
+        if (o?.line === t?.line || b?.line === t?.line) { if (o) out.push({id: o.record.id, bytes: o.bytes}); continue; }
+        if (b?.line === o?.line) { if (t) out.push({id: t.record.id, bytes: t.bytes}); continue; }
+      } else {
+        if (sameContent(o, t)) {
+          if (o) {
+            const pick = b && b.record.id === o.record.id ? o : b && b.record.id === t.record.id ? t : F.compare(o.record.id, t.record.id) <= 0 ? o : t;
+            out.push({id: pick.record.id, bytes: pick.bytes});
+          }
+          continue;
+        }
+        if (sameContent(b, t)) { if (o) out.push({id: o.record.id, bytes: o.bytes}); continue; }
+        if (sameContent(b, o)) { if (t) out.push({id: t.record.id, bytes: t.bytes}); continue; }
+      }
+      if (key === "waivers") {
+        const res = mergeWaiversSetting(rows, eol);
+        if (res.conflict) conflicts.push(report((o || t || b).record, !b ? "added differently" : !o || !t ? "deleted and changed" : "different values", b && o && t ? ["value"] : []));
+        else if (res.row) out.push(res.row);
+      } else if (ids.size === 1) {
+        const merged = mergeRow(rows);
+        if (merged !== undefined) out.push({id: (o || t || b).record.id, bytes: merged});
+      } else {
+        conflicts.push(report((o || t || b).record, !b ? "added differently" : !o || !t ? "deleted and changed" : "different values", b && o && t ? ["value"] : []));
+      }
+    }
+    return out;
+  }
+
   function mergeOwners(sources, files) {
     const owner = files.find(Boolean)?.header;
     if (!owner) throw Error("The merge has no native Waffle file.");
@@ -236,12 +340,31 @@ globalThis.WaffleFormat2Git = (() => {
     });
     lines.push(mergeRow(take(owner.id), true));
     const stackRows = [];
-    while (next.some(Boolean)) {
-      const id = next.reduce((lowest, row) => row && (lowest === null || F.compare(row.record.id, lowest) < 0) ? row.record.id : lowest, null);
-      const rows = take(id), merged = mergeRow(rows), {record} = rows.find(Boolean);
-      if (merged !== undefined) lines.push(merged);
-      if (owner.kind === "pcb" && STACK_ROWS.has(record.kind))
-        stackRows.push({record, merged, ours: rows[1]?.bytes, theirs: rows[2]?.bytes});
+    if (owner.kind === "project") {
+      const byKey = [new Map(), new Map(), new Map()], byId = [new Map(), new Map(), new Map()];
+      for (let i = 0; i < 3; i++) {
+        for (let row = next[i]; row; row = iterators[i].next().value) {
+          if (row.record.kind === "projectSetting" && typeof row.record.key === "string" && row.record.key && !byKey[i].has(row.record.key))
+            byKey[i].set(row.record.key, row);
+          else byId[i].set(row.record.id, row);
+        }
+      }
+      const mergedRows = [];
+      for (const id of [...new Set(byId.flatMap(m => [...m.keys()]))].sort(F.compare)) {
+        const merged = mergeRow(byId.map(m => m.get(id) ?? null));
+        if (merged !== undefined) mergedRows.push({id, bytes: merged});
+      }
+      mergedRows.push(...mergeProjectSettings(byKey, mergeRow, conflicts, report));
+      mergedRows.sort((a, b) => F.compare(a.id, b.id));
+      for (const row of mergedRows) lines.push(row.bytes);
+    } else {
+      while (next.some(Boolean)) {
+        const id = next.reduce((lowest, row) => row && (lowest === null || F.compare(row.record.id, lowest) < 0) ? row.record.id : lowest, null);
+        const rows = take(id), merged = mergeRow(rows), {record} = rows.find(Boolean);
+        if (merged !== undefined) lines.push(merged);
+        if (owner.kind === "pcb" && STACK_ROWS.has(record.kind))
+          stackRows.push({record, merged, ours: rows[1]?.bytes, theirs: rows[2]?.bytes});
+      }
     }
     if (conflicts.length) return {text: null, conflicts};
     const text = lines.join("");
@@ -249,7 +372,7 @@ globalThis.WaffleFormat2Git = (() => {
     // are checked by the folder reader, since a file driver has no view of the merged tree.
     try {
       const merged = M.parse(text, {kind: owner.kind});
-      if (owner.kind === "project") F.manifestMembers(merged);
+      if (owner.kind === "project") { F.manifestMembers(merged); M.manifest(merged); }
     }
     catch (error) { return conflict(owner, error.message); }
     if (!stackMixed(stackRows)) return {text, conflicts};

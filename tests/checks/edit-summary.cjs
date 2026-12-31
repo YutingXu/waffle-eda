@@ -582,7 +582,7 @@ else await test("the design worker's mirror gives the same summary as the editor
   const replies = [];
   ctx.postMessage = m => replies.push(m);
   vm.runInContext(require("../support/packed-mirror.cjs").prelude, ctx);
-  for (const m of ["uuid-v7", "layers", "model", "geometry", "resolved-land", "pcb-appearance", "land-contours", "design-worker", "edit-summary"]) run(appFile(m + ".js"));
+  for (const m of ["kernel-host", "geometry", "uuid-v7", "layers", "sch-semantics", "model", "resolved-land", "pcb-appearance", "land-contours", "design-worker", "edit-summary"]) run(appFile(m + ".js"));
   let jobs = 0;
   globalThis.WaffleWorkerPool = {start: file => WaffleWorkerPool.script(file), script() {
     const worker = {terminate() {}, postMessage(packet) {
@@ -627,6 +627,37 @@ else await test("the design worker's mirror gives the same summary as the editor
   }
   assert.ok(checked > (quick ? 20 : 80) && objects > 30 && jobs > 20, JSON.stringify({checked, objects, jobs}));
   console.log("  " + checked + " ranges compared, " + objects + " edited objects");
+});
+
+await test("extent box fast paths match uncached itemPoints union and lazy recordedSides stay exact strings", () => {
+  const T = setup(409), {doc, project, env} = T, copper = WaffleLandContours.copperLookup(doc, defs);
+  const rotatedPad = {id: "rot-pad", kind: "pad", net: "N1", layer: "Top", x: 15, y: 12, w: 2.4, h: .8, angle: 37, shape: "rect"};
+  const strSizePad = {id: "str-pad", kind: "pad", net: "N1", layer: "Top", x: 10, y: 20, w: "4", h: "2", shape: "rect"};
+  const negTrack = {id: "neg-trk", kind: "track", net: "N2", layer: "Top", width: -.5, points: [[1, 2], [4, 6]]};
+  doc.items.push(rotatedPad, strSizePad, negTrack);
+  J.touch(project); J.sync(project);
+  for (const item of doc.items) {
+    const got = E.box("extent", item, doc, defs, copper);
+    const pts = A.bounds(A.itemPoints(item, defs.get(item.def), doc.kind));
+    const lands = E.box("copper", item, doc, defs, copper);
+    const want = !pts ? lands : !lands ? pts : [Math.min(pts[0], lands[0]), Math.min(pts[1], lands[1]), Math.max(pts[2], lands[2]), Math.max(pts[3], lands[3])];
+    if (want) for (let k = 0; k < 4; k++) assert.ok(Math.abs(got[k] - want[k]) < 1e-12, item.id + " extent[" + k + "]: " + got[k] + " vs " + want[k]);
+  }
+  // Repeated edits of the same object serialize nothing for recordedSides when carried over,
+  // yet reading .was / .now directly still returns exact JSON strings.
+  let c = E.cursor(doc, env);
+  const v = doc.items.find(i => i.kind === "via");
+  v.x += 1; J.record(project, {doc, items: [v]});
+  const s1 = E.of(doc, c, env);
+  void s1.objects.get(v.id).now.box("extent");
+  c = s1.cursor;
+  v.x += 1; J.record(project, {doc, items: [v]});
+  const sides = J.recordedSides(doc, c.seq).sides;
+  assert.equal(sides.length, 1);
+  assert.equal(typeof sides[0].was, "string");
+  assert.equal(typeof sides[0].now, "string");
+  assert.equal(JSON.parse(sides[0].now).x, v.x);
+  assert.equal(JSON.parse(sides[0].was).x, v.x - 1);
 });
 
 console.log(passed + " tests passed");

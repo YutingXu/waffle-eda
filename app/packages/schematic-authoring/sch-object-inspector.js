@@ -28,6 +28,7 @@ globalThis.WaffleSchObjectInspector = (() => {
   const el=(...args)=>globalThis.WaffleSchObjects.toolHost.el(...args);
   // A property row (docs/ui-library.md › Property rows). A check is a switch; a unit suffix in the label,
   // as in "Width (mm)", moves from the caption into the field. The label stays the field's name.
+  // update(v) returns false when it refuses the entry; the field then shows its value again (as inspector-host's field).
   function defaultField(parent, label, value, update, opt = {}) {
     if (opt.check) return WaffleNavCommon.appendSwitchRow(parent, label, !!value, update);
     const m = / \(([^()]{1,4})\)$/.exec(label), l = el("label", null, "ui-prop-row"); l.append(el("span", m ? label.slice(0, m.index) : label));
@@ -37,9 +38,12 @@ globalThis.WaffleSchObjectInspector = (() => {
     else if (opt.color) {input = el("input", null, "ui-color-well"); input.type = "color"; input.value = /^#[0-9a-f]{6}$/i.test(value) ? value : (opt.fallback || "#ff0000");}
     else {input = el("input", null, "ui-field"); input.type = "text"; input.value = value ?? "";}
     input.setAttribute("aria-label", label);
-    input.onchange = () => update(input.value);
+    const shown = input.value;
+    input.onchange = () => { if (update(input.value) === false) input.value = shown; };
     l.append(m && !opt.options && !opt.color ? WaffleNavCommon.measure(input, m[1]) : input); parent.append(l); return input;
   }
+  // For a name that cannot be empty: change(v) gets the trimmed entry, and an empty one is refused.
+  const named = change => v => v.trim() ? change(v.trim()) : false;
   // Web links. Altium's component Links are parameter pairs ComponentLink<N>URL and
   // ComponentLink<N>Description, and HelpURL is the part's help page; datasheet and supplier links
   // are ordinary parameters with an http(s) value. The parameters stay the record and export as
@@ -167,15 +171,15 @@ globalThis.WaffleSchObjectInspector = (() => {
     const editWires = fn => editEntries(c, item, fn);
     const dim = (key, fallback) => [item[key] ? A.units.value(item[key], c.unit()) : fallback ? A.units.value(fallback, c.unit()) : "", v => {
       const n = A.units.parse(v, c.unit());
-      if (n > 0) edit(() => { item[key] = n; });
-      else if (!fallback) edit(() => { delete item[key]; });
+      if (!(n > 0) && fallback) return false;
+      return edit(() => { if (n > 0) item[key] = n; else delete item[key]; });
     }];
     const put = (key, v) => globalThis.WaffleNavHost.setField([item], key, v, {doc: c.doc()});
     const rot = () => field(s, "Rotation (°)", String((A.offsheetAngle(item) % 360 + 360) % 360), v => put("angle", v), {options: ["0", "90", "180", "270"].map(a => [a, a + "°"])});
     const flag = (key, def = false) => [def ? item[key] !== false : !!item[key],
       v => edit(() => { if (!!v === def) delete item[key]; else item[key] = !!v; }), {check: true}];
     const len = (label, key, obj = item, min = 0) => {const input=field(s, uLabel(label), A.units.value(obj[key], c.unit()), v => {
-      const n = A.units.parse(v, c.unit()); if (!(n > min)) {c.info("Enter a length such as 0.25mm or 10mil."); return;}
+      const n = A.units.parse(v, c.unit()); if (!(n > min)) {c.info("Enter a length such as 0.25mm or 10mil."); return false;}
       if (WaffleSchObjects.hasEntries(obj)) {put(key, n); return;}
       edit(() => {
         if (obj.widget && globalThis.WaffleSheetWidgets) {const [w,h]=WaffleSheetWidgets.size(obj.widget.type,key==="w"?n:obj.w,key==="h"?n:obj.h);obj.w=w;obj.h=h;}
@@ -191,7 +195,7 @@ globalThis.WaffleSchObjectInspector = (() => {
       const list = el("div", null, "sch-entries");
       for (const e of entries) {
         const r = el("div", null, "sch-entry-row");
-        const name = el("input"); name.value = e.name; name.setAttribute("aria-label", label + " name"); name.onchange = () => name.value.trim() && edit(() => {e.name = name.value.trim();});
+        const name = el("input"); name.value = e.name; name.setAttribute("aria-label", label + " name"); name.onchange = () => { if (named(v => edit(() => {e.name = v;}))(name.value) === false) name.value = e.name; };
         const side = el("select"); for (const v of SIDES) side.add(new Option(v, v)); side.value = e.side; side.setAttribute("aria-label", label + " side");
         side.onchange = () => editWires(() => {item.entries.find(x => x.id === e.id).side = side.value; onReflow?.();});
         const rm = button("×", () => {
@@ -215,24 +219,24 @@ globalThis.WaffleSchObjectInspector = (() => {
     };
     switch (item.kind) {
       case "power":
-        complete(field(s, "Net", item.text, v => v.trim() && edit(() => {
-          const f = WaffleSchObjects.powerStyleFor, was = f(item.text) || "gnd", now = f(v);
-          item.text = v.trim();
-          if (now && now !== item.style && item.style === was) {const down = x => ["gnd", "signal", "earth"].includes(x) ? 3 : 1; if (item.direction === down(was)) item.direction = down(now); item.style = now;}
-        })), "power", c);
-        field(s, "Style", item.style, v => edit(() => {item.style = v;}), {options:Object.entries(POWER_TITLES)});
         field(s, "Rotation (°)", String(item.direction), v => put("direction", v), {options:[["0", "0° · Right"], ["1", "90° · Up"], ["2", "180° · Left"], ["3", "270° · Down"]]});
+        complete(field(s, "Net", item.text, named(v => edit(() => {
+          const f = WaffleSchObjects.powerStyleFor, was = f(item.text) || "gnd", now = f(v);
+          item.text = v;
+          if (now && now !== item.style && item.style === was) {const down = x => ["gnd", "signal", "earth"].includes(x) ? 3 : 1; if (item.direction === down(was)) item.direction = down(now); item.style = now;}
+        }))), "power", c);
+        field(s, "Style", item.style, v => edit(() => {item.style = v;}), {options:Object.entries(POWER_TITLES)});
         field(s, "Show net name", item.showName !== false, v => edit(() => {item.showName = v;}), {check:true});
         break;
       case "port": case "offsheet":
-        complete(field(s, "Name", item.text, v => v.trim() && edit(() => {item.text = v.trim();})), item.kind, c);
+        rot();
+        complete(field(s, "Name", item.text, named(v => edit(() => {item.text = v;}))), item.kind, c);
         ioField(s, item, c, field);
         field(s, "Harness type", item.harnessType || "", v => edit(() => {const t = v.trim(); if (t) item.harnessType = t; else delete item.harnessType;}));
         if (item.kind === "port") field(s, uLabel("Width"), ...dim("width"));
-        rot();
         break;
       case "sheetsymbol": {
-        field(s, "Designator", item.name, v => v.trim() && edit(() => {item.name = v.trim();}));
+        field(s, "Designator", item.name, named(v => edit(() => {item.name = v;})));
         const sheets = A.everyDocument(project).filter(d => d.kind === "schematic" && d.id !== c.doc().id);
         field(s, "Child sheet", item.sheet, v => edit(() => {item.sheet = v;}), {options:[["", "— None —"], ...sheets.map(d => [d.id, d.name])]});
         len("Width", "w"); len("Height", "h");
@@ -253,7 +257,7 @@ globalThis.WaffleSchObjectInspector = (() => {
       }
       case "harnessconnector": {
         const H = globalThis.WaffleSchHarness;
-        field(s, "Harness type", item.harnessType || "", v => v.trim() && edit(() => { item.harnessType = v.trim(); }));
+        field(s, "Harness type", item.harnessType || "", named(v => edit(() => { item.harnessType = v; })));
         field(s, "Pin side", item.side || "right", v => editWires(() => { item.side = v; H?.fitConnector(item); }),
           {options: SIDES.map(v => [v, v[0].toUpperCase() + v.slice(1)])});
         len("Width", "w"); len("Height", "h");
@@ -273,8 +277,8 @@ globalThis.WaffleSchObjectInspector = (() => {
       case "textframe":
         if (globalThis.WaffleSchObjects.isFrame(item)) {
           const name = field(s, "Name", item.text, v => {
-            if (v.trim() && v.length <= 300) edit(() => {item.text = v.trim();});
-            else {name.value = item.text; c.info("Enter a frame name of 1 to 300 characters.");}
+            if (v.trim() && v.length <= 300) return edit(() => {item.text = v.trim();});
+            c.info("Enter a frame name of 1 to 300 characters."); return false;
           });
           name.maxLength = 300;
           len("Width", "w"); len("Height", "h");
@@ -309,20 +313,18 @@ globalThis.WaffleSchObjectInspector = (() => {
         field(s, "Fill colour", item.fill || (item.note ? "#ffffd5" : "#ffffff"), v => edit(() => {item.fill = v;}), {color:true, fallback:item.note ? "#ffffd5" : "#ffffff"});
         break;
       case "image":
+        if (item.asset) rot();
         len("Width", "w"); len("Height", "h");
-        if (item.asset) {
-          rot();
-          s.append(button("Edit image…", editNotebookObject));
-        }
+        if (item.asset) s.append(button("Edit image…", editNotebookObject));
         break;
       case "directive": {
         const set = (k, v) => edit(() => {if (v == null || v === "") delete item[k]; else item[k] = v;}, [item]);
         const unit = c.unit();
+        rot();
         field(s, "Type", item.directiveKind || "parameterSet", v => set("directiveKind", v), {
           options:[["netClass","Net class"],["diffPair","Differential pair"],["rule","PCB rule"],["parameterSet","Parameter set"]]
         });
         field(s, "Label", item.text || "", v => set("text", v.trim()));
-        rot();
         signalFields(s, item, set, field, {all: true});
         field(s, "Target net", item.net || "", v => set("net", v.trim()));
         // Structured PCB rules on this directive (flow to PCB via Update PCB / ECO).
@@ -362,17 +364,20 @@ globalThis.WaffleSchObjectInspector = (() => {
         field(s, uLabel("Width"), ...dim("width"));
         break;
       case "bus":
-        field(s, "Net / Bus", item.net || "", v => edit(() => {if (v.trim()) item.net = v.trim(); else delete item.net;}));
+        field(s, "Net / bus", item.net || "", v => edit(() => {if (v.trim()) item.net = v.trim(); else delete item.net;}));
         field(s, uLabel("Width"), ...dim("width", 0.6));
         break;
       case "busentry":
         rot();
         field(s, uLabel("Size"), ...dim("size", 2.54));
         break;
-      case "label": case "netlabel":
+      case "label": case "netlabel": {
         rot();
+        const text = field(s, "Text", item.text, named(v => put("text", v)));
+        if (item.kind === "netlabel") complete(text, "netlabel", c);
         field(s, uLabel("Text height"), ...dim("size", 2.032));
         break;
+      }
       case "junction":
         field(s, uLabel("Size"), ...dim("size"));
         break;
@@ -441,7 +446,7 @@ globalThis.WaffleSchObjectInspector = (() => {
         field(s, "Show designator", ...flag("showRef", true));
         field(s, "Show comment", ...flag("showValue", true));
         const kindNames = {standard:"Standard", mechanical:"Mechanical", graphical:"Graphical", netTie:"Net tie", netTieNoBom:"Net tie (no BOM)", standardNoBom:"Standard (no BOM)", jumper:"Jumper"};
-        field(s, "Component type", componentKind(item, def), v => edit(() => {if (v === "standard") delete item.componentKind; else item.componentKind = v;}), {options:COMPONENT_KINDS.map(k => [k, kindNames[k] || k])});
+        field(s, "Component type", componentKind(item, def), v => put("componentKind", v), {options:COMPONENT_KINDS.map(k => [k, kindNames[k] || k])});
         break;
       }
     }
@@ -523,8 +528,6 @@ globalThis.WaffleSchObjectInspector = (() => {
       if (webURL(item.url)) s.append(linkRow(el, {title: "Open link", url: webURL(item.url)}));
     }
     if (item.kind === "label" || item.kind === "textframe" || item.kind === "directive") return;
-    // The editor's Text field of a net label, above these fields (once a lazily built fragment is in place).
-    if (item.kind === "netlabel") Promise.resolve().then(() => complete(s.querySelector?.('input[aria-label="Text"]') || s.ownerDocument?.getElementById?.("inspector")?.querySelector?.('input[aria-label="Text"]'), "netlabel", c));
     if (item.kind === "netlabel" && Waffle.isOffsheet(item)) ioField(s, item, c, field);
     s.append(el("h4", "Signal", "sch-subhead"));
     signalFields(s, item, (k, v) => c.edit(() => { if (v == null || v === "") delete item[k]; else item[k] = v; }, undefined, [item]), field);

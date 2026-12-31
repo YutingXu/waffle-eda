@@ -14,5 +14,7 @@
 .hdi-swatch.is-laser {background:var(--accent);margin-inline-start:8px}
 .hdi-hint {color:var(--faint)}
 .hdi-bad {color:var(--error)}
+/* The pair takes the rest of the row: narrow, its layer numbers stay and its layer names give way. */
+.hdi-table td:first-child {inline-size:100%;max-inline-size:0}
 /* In the smallest window the rail gives the drill pairs' table the room its five columns need. */
 @container ui-split (max-width:754px) {.hdi-dialog .ui-split-workspace {--ui-workspace-side:50%}}

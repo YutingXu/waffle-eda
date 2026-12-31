@@ -113,7 +113,7 @@ async function checkSettle({page, errors}) {
     // The synthetic board breaks every clearance rule: thousands of DRC markers, repainted at screen size for
     // each zoom frame, are a separate cost (drc-markers.js, problem-marks.js). This measures the board's own.
     await WaffleLazy.need("WaffleDRCMarkers").catch(() => null);
-    globalThis.WaffleDRCMarkers?.setVisible?.(false, H); H.redraw(true); await wait(800);
+    globalThis.WaffleProblemMarks?.setVisible(false); H.redraw(true); await wait(800);
     return G.status(v.internals());
   });
   if (ready.unavailable) { console.log("SKIP browser-zoom-settle: " + ready.unavailable); return; }

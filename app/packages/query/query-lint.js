@@ -18,6 +18,7 @@ if (typeof module !== "undefined" && typeof require === "function") {
 
 globalThis.WaffleQueryLint = (() => {
   const G = globalThis;
+  const PARTS = new Set(["part", "component", "resistor", "capacitor", "inductor", "led"]);
   const lower = s => String(s ?? "").trim().toLowerCase();
   const closeNum = (a, b) => a === b || (Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 1e-12 * Math.max(Math.abs(a), Math.abs(b)));
 
@@ -135,7 +136,7 @@ globalThis.WaffleQueryLint = (() => {
     const parts = [];
     for (const d of docs) {
       const v = store?.documentVersions?.(d, project);
-      if (v) { hasStore = true; parts.push(d.id, v.seq, v.outer, v.library); }
+      if (v) { hasStore = true; parts.push(d.id, v.seq, v.floor, v.outer, v.project, v.library); }
       else parts.push(d.id, d.items?.length || 0, d.rooms?.length || 0);
     }
     if (!hasStore && opts.revision == null) return null;
@@ -412,6 +413,7 @@ globalThis.WaffleQueryLint = (() => {
       const compiled = opts.compiled && !classicNormalized ? opts.compiled :
         G.WaffleDesignQuery.compile(parseSource, {
           project, doc,
+          retainGeometry: false,
           ...(authority ? {authority} : {}),
           ...(opts.revision != null ? {revision: opts.revision} : {}),
           ...(opts.store ? {store: opts.store} : {}),
@@ -584,6 +586,7 @@ globalThis.WaffleQueryLint = (() => {
       }
     }
 
+    const onNet = (node, net, negated) => { if (!negated && PARTS.has(parsed.kind)) push("warning", "part-net", "A part is on no net itself, its pads are. Ask for pad in net " + net + " instead.", node.span); };
     function walk(node, negated = false) {
       if (!node) return;
       if (node.type === "not") {
@@ -613,6 +616,9 @@ globalThis.WaffleQueryLint = (() => {
             }
           }
         }
+        if (node.op === "=" && fKey.split(".")[0] === "net") onNet(node, node.value, negated);
+        if ((node.op === "=" || node.op === "!=") && typeof node.value === "string" && ["layer", "net"].includes(fKey.split(".")[0]))
+          checkEntity(fKey.split(".")[0], node.value, node.right?.span || node.span);
         if (node.field && !project && F?.describe) {
           if (decl && (decl.type === "unavailable" || decl.type === "invalid" || decl.type === "undeclared")) {
             const sug = suggestName(node.field, getAllFields());
@@ -622,6 +628,7 @@ globalThis.WaffleQueryLint = (() => {
         return;
       }
       if (node.type === "relation") {
+        if (node.family === "net") onNet(node, node.name, negated);
         checkEntity(node.family, node.name, node.nameSpan || node.span);
         return;
       }

@@ -123,7 +123,7 @@ async function propertyEdits(browser) {
       for (const id of ["kept", "via", "locked-via", "pad", "pour", "keepout"]) {
         h.select([id]);
         const ctx = C.context(h);
-        out[id] = C.TYPES[ctx.type].filter(e => Array.isArray(e) && /^(un)?lock$/.test(e[1]) && e[2].when(ctx)).map(e => e[0]).join();
+        out[id] = C.TYPES[ctx.type].filter(e => Array.isArray(e) && /^(un)?lock$/.test(e.at(-2)) && e.at(-1).when(ctx)).map(e => WaffleNavCommon.commandName(e.at(-2))).join();
       }
       return out;
     });
@@ -157,7 +157,7 @@ async function oneChange(browser) {
   };
   const menu = label => page.evaluate(label => {
     const h = WaffleNavHost, C = WaffleContextMenu, ctx = C.context(h);
-    h.act(C.TYPES[ctx.type].find(e => Array.isArray(e) && e[0] === label && e[2].when(ctx))[1]);
+    h.act(C.TYPES[ctx.type].find(e => Array.isArray(e) && WaffleNavCommon.commandName(e.at(-2)) === label && e.at(-1).when(ctx)).at(-2));
   }, label);
   const PARTS = ["R1", "R2", "R3"], VIAS = ["v1", "v2"], MIXED = ["R1", "R2", "t1", "v1"];
   // What is selected and what is done to it.

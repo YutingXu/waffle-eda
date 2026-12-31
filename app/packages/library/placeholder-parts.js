@@ -183,7 +183,7 @@ globalThis.WafflePlaceholders = (() => {
   }
   function make(n) {
     const F = FAMILIES[n.family], p = n.params;
-    if (!SW()?.build || !W()?.generate) fail("Placeholders need the Symbol Wizard and the footprint wizard (symbol-wizard.js, footprint-wizard.js).");
+    if (!SW()?.build || !W()?.generate) fail("Placeholders need the symbol wizard and the footprint wizard.");
     const rows = numbered(F, p, n.package);
     const units = Math.max(0, ...rows.map(r => r.unit));
     const gates = units > 1 || (p.power === "separate" && units >= 1 && n.family !== "mcu");
@@ -239,7 +239,7 @@ globalThis.WafflePlaceholders = (() => {
   };
   const GROUP = {opamp: "analog", comparator: "analog"};
   function infer(raw, family) {
-    let s = String(raw ?? "").normalize("NFKC").toUpperCase().replace(/\s+/g, "").replace(/̅/g, "");
+    let s = WaffleParts.fold(raw).toUpperCase().replace(/\s+/g, "").replace(/̅/g, "");
     let m;
     if ((m = /^~\{(.+)\}$/.exec(s))) s = m[1];
     s = s.replace(/^[~!/]/, "").replace(/(#|_N|_B)$/, "");

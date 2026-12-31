@@ -46,7 +46,7 @@ function setup() {
     "kernel/geometry/resolved-land.js", "packages/pcb-editing/pcb-appearance.js", "packages/pcb-stackup/stackup.js", "packages/schematic-authoring/sch-objects.js", "packages/schematic-authoring/wire-edit.js", "packages/schematic-authoring/auto-wire.js",
     "shell/workbench/edit-selection.js", "packages/schematic-authoring/sch-place.js", "kernel/model/board-edit.js", "packages/pcb-editing/pcb-edit.js", "packages/pcb-editing/board-followers.js", "packages/schematic-authoring/sheet-followers.js",
     "shell/problems-diagnostics/diagnostics.js", "shell/problems-diagnostics/messages.js", "kernel/runtime/atrium-api.js", "packages/drc/drc-calls.js", "packages/connectivity/connectivity-calls.js", "packages/pcb-stackup/stackup-calls.js",
-    "kernel/runtime/extension-host-worker.js", "shell/extension-host/extensions.js", "shell/extension-host/extension-jobs.js", "shell/commands-keymap/scripting.js", "extensions/manifests.js"]) require(APP + f);
+    "shell/extension-host/extension-host-worker.js", "shell/extension-host/extensions.js", "shell/extension-host/extension-jobs.js", "shell/commands-keymap/scripting.js", "extensions/manifests.js"]) require(APP + f);
   const {__enc, __dec} = new Function(CODEC + ";return {__enc,__dec};")();
   const X = globalThis.WaffleExtensions, A = globalThis.Waffle;
   const realms = [];

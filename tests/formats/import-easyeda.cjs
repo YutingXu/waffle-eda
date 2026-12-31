@@ -3,7 +3,7 @@
 // Professional line format inside an .epro ZIP, and the V3 record log. Fixtures in tests/fixtures/import are
 // synthetic documents written for this test (MIT, like the rest of the repository).
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-for (const f of ["model", "sch-objects", "board-shape", "board-shape-sources", "stackup", "polygon-pour", "kicad-export", "sexpr", "import-easyeda-log", "import-easyeda", "net-intent", "signals", "rules", "import-link", "hierarchy", "zip"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+for (const f of ["model", "sch-objects", "board-shape", "board-shape-sources", "stackup", "polygon-pour", "kicad-export", "sexpr", "import-formats", "import-easyeda-log", "import-easyeda", "net-intent", "signals", "rules", "import-link", "hierarchy", "zip"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const A = Waffle, I = WaffleImportFormats, enc = new TextEncoder();
 const bytes = n => new Uint8Array(fs.readFileSync(path.join(__dirname, "../fixtures/import", n)));
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;

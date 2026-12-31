@@ -74,12 +74,10 @@ globalThis.WaffleAutosave = (() => {
     return {action: prompt ? "prompt" : "none", slot, unclean: true, restarted: true, dismissed, snapshots: prompt ? snapshots : []};
   }
   const fmtSize = n => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : n >= 1024 ? Math.round(n / 1024) + " KB" : n + " B";
-  // When a snapshot was taken: its clock time (with the date after the first hour) and, within the hour, its age.
-  function when(ts, now = Date.now()) {
-    const d = new Date(ts), age = now - ts, clock = d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"});
-    if (age < MIN) return {age: "just now", clock};
-    if (age < HOUR) return {age: Math.round(age / MIN) + " min ago", clock};
-    return {age: null, clock: d.toLocaleDateString([], {month: "short", day: "numeric", year: new Date(now).getFullYear() === d.getFullYear() ? undefined : "numeric"}) + " " + clock};
+  // When a snapshot was taken and, within the hour, its age.
+  function when(ts, now = Date.now(), seconds = false) {
+    const age = now - ts;
+    return {age: age < MIN ? "just now" : age < HOUR ? Math.round(age / MIN) + " min ago" : null, clock: WaffleNavCommon.when(ts, {now, seconds})};
   }
   const fmtTime = (ts, now = Date.now()) => { const {age, clock} = when(ts, now); return age ? age + " · " + clock : clock; };
   const REASONS = {auto: "autosave", exit: "on close", saved: "after save", open: "on open", hidden: "autosave"};
@@ -674,7 +672,8 @@ globalThis.WaffleAutosave = (() => {
       const loadingFile = {action: "none", slot: null, unclean: false, snapshots: [], openingFile: true};
       if (explicitOpen()) return loadingFile;
       if (G.document && host?.isStarter?.() !== false) {
-        const heads=await foreignHeads();
+        // (Imported drafts that cannot be listed do not keep this project's snapshots from being offered.)
+        const heads=await foreignHeads().catch(e => { host?.info?.("Imported drafts could not be listed. " + e.message); return []; });
         if (heads.length && !G.__waffleOpeningProject && host?.isStarter?.()!==false) {
           G.WaffleForeignDraftUI.prompt(heads,host);
           return {action:"foreign-drafts",snapshots:[],slot:null};
@@ -746,8 +745,8 @@ globalThis.WaffleAutosave = (() => {
     }
     const openBrowser = () => G.document ? shown(ui().then(U => U.browser(self, host))) : Promise.resolve(null);
     const openDiagnostics = () => G.document ? shown(ui({measure:false}).then(U => U.diagnostics(self, host))) : Promise.resolve(null);
-    const showWarning = text => { if (G.document?.body) ui().then(U => U.warning(self, host, text), () => {}); };
-    const hideWarning = () => G.WaffleRecover?.hideWarning();
+    const showWarning = text => { if (G.document?.body) ui().then(U => { if (warned && stats.error === text) U.warning(self, host, text, self); }, () => {}); };
+    const hideWarning = () => G.WaffleRecover?.hideWarning(self);
     function dismiss(id) {
       const v = readIndex();
       v.dismissedSnapshots = [...dismissals(v).filter(other => other !== id), id].slice(-32);
@@ -776,8 +775,6 @@ globalThis.WaffleAutosave = (() => {
       });
       h.registerAction?.("recover", () => { openBrowser(); });
       h.registerAction?.("crash-diagnostics", () => { openDiagnostics(); });
-      G.WaffleNavCommon?.menuItem?.("file", "save-as", "Save as…", {after: "save"});
-      G.WaffleNavCommon?.menuItem?.("file", "recover", "Recover…", {after: "save-as"});
       // After first paint; the deadline keeps busy pages from postponing the prompt.
       const later = env.schedule || (cb => (G.WaffleIdle ? G.WaffleIdle.idle(cb, {timeout: 400}) : G.requestIdleCallback ? G.requestIdleCallback(cb, {timeout: 400}) : setTimeout(cb, 1)));
       later(() => boot().catch(e => host.info?.("Recovery storage: " + e.message)));
@@ -790,7 +787,7 @@ globalThis.WaffleAutosave = (() => {
       foreignHeads, folderDrafts: async () => (await draftStore())?.left(), list: allMetas, remove: removeIds, recent: () => { const open = openSlots(); return recentCache.filter(r => !open.has(r.slot)); }, refreshRecent, stats: () => ({...stats, backend, pending: !!timer}),
       slot: () => state.slot, session: SESSION, backend: () => backend, describe: m => { const f = facts(m); return [fmtTime(m.ts, now()), fmtSize(m.size), f.objects, f.reason, f.state].join(" · "); },
       // One snapshot as a list row: its time; its age and size; why it was taken, what it holds and its state.
-      parts: m => { const {age, clock} = when(m.ts, now()), f = facts(m), detail = [f.reason, f.objects, f.state].join(" · ");
+      parts: (m, {seconds} = {}) => { const {age, clock} = when(m.ts, now(), seconds), f = facts(m), detail = [f.reason, f.objects, f.state].join(" · ");
         return {time: clock, meta: [age, fmtSize(m.size)].filter(Boolean).join(" · "), detail: detail[0].toUpperCase() + detail.slice(1)}; },
       fmtTimeNow: ts => fmtTime(ts, now())};
     return self;

@@ -106,7 +106,7 @@ function board(bends){
 // Folding a real mesh: board bodies curve, components follow.
 {
   const project=A.project("Fold"),doc=board([{a:[50,0],b:[50,30],angle:90,radius:3,name:"B1"}]);
-  const fp={id:"fp",name:"R",footprint:{shapes:[],pads:[{x:-1,y:0,w:.8,h:.8,number:"1",shape:"rect",layer:"Top"},{x:1,y:0,w:.8,h:.8,number:"2",shape:"rect",layer:"Top"}]}};
+  const fp={id:"fp",name:"R",footprint:{shapes:[{kind:"path",style:"package",closed:true,points:[[-1,-.5],[1,-.5],[1,.5],[-1,.5]]}],pads:[{x:-1,y:0,w:.8,h:.8,number:"1",shape:"rect",layer:"Top"},{x:1,y:0,w:.8,h:.8,number:"2",shape:"rect",layer:"Top"}]}};
   project.library.push(fp);project.documents.push(doc);
   doc.items.push({id:"R1",kind:"part",def:"fp",ref:"R1",value:"",x:10,y:15,angle:0,pinNets:{}},{id:"R2",kind:"part",def:"fp",ref:"R2",value:"",x:90,y:15,angle:0,pinNets:{}});
   const model=WaffleSTEP.model(project,doc,{copper:true,silk:false}),meshed=WaffleSTEP.mesh(model,{tolerance:.02});

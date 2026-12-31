@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleFindings && typeof require === "function") require("../../kernel/findings/findings.js");
 // One size for every problem marker on sheets and boards: ERC and check markers (sch-markers.js), DRC
 // markers (drc-markers.js), Design Insight diamonds (insights-ui.js) and the badge a problem shows on
 // the other document (checks-cross.js, drawn here). A marker is sized in world units, so it grows with
@@ -28,7 +29,8 @@ globalThis.WaffleProblemMarks = (() => {
   const scaleOf = view => (typeof view?.scale === "function" ? view.scale() : view?.scale) || 1;
   // Board canvas palette (the board is dark in every theme). Severity first; ring is the focus ring
   // of the pinned problem, halo the dark edge that keeps glyphs readable on copper.
-  const BOARD = Object.freeze({error: "#ff5a52", warning: "#ffb22e", waived: "#a3acb6", hint: "#b7a2ff", halo: "rgba(0,0,0,.7)", ring: "#ffffff", dim: "#7f8a7f"});
+  const {error, warning, hint} = globalThis.WaffleFindings.SEVERITY;
+  const BOARD = Object.freeze({error: error.canvas, warning: warning.canvas, waived: "#a3acb6", hint: hint.canvas, halo: "rgba(0,0,0,.7)", ring: "#ffffff", dim: "#7f8a7f"});
 
   // ---------------------------------------------------------------- merging close markers
   // cluster(rows, atOf, scale, kind, rank) -> [{rep, first, members, at}]: markers closer on screen than
@@ -259,10 +261,33 @@ globalThis.WaffleProblemMarks = (() => {
     hoverLine.textContent = message; hoverLine.hidden = !message;
     bar?.classList.toggle("drc-hovering", !!message);
   }
+  // Shown or not: one setting for the problems of sheets and boards (View › Overlays › Problem markers). Messages lists
+  // them either way, and Design insights has its own.
+  const SETTING = "atrium-drc-markers", ACTION = "drc-markers";
+  let shown = true, shared = null, host = null;
+  function follow() {
+    globalThis.WaffleNavCommon.setChecked(ACTION, shown);
+    if (!shown && hoverOwner) hoverStatus(hoverOwner, null);
+    host?.invalidate?.();
+  }
+  function setVisible(on) {
+    const set = () => { shown = !!on; };
+    if (shared) shared.change(set); else set();
+    follow();
+    host?.info?.(shown ? "Problem markers shown." : "Problem markers hidden. Messages still lists the problems.");
+  }
+  function attach(h) {
+    host = h;
+    shared = h.shared?.(SETTING, {changed: follow, text: () => JSON.stringify({visible: shown}), read(text) { shown = JSON.parse(text || "{}").visible !== false; }});
+    shared?.sync();
+    h.registerAction(ACTION, () => setVisible(!shown));
+    globalThis.WaffleNavCommon.setChecked(ACTION, shown);
+  }
+  globalThis.WaffleNavCommon.ready(attach);
   function badgeDetail(at, scale, kind) {
     const p = badgeAt(at, scale, kind);
     return {at: [p.x, p.y], radius: hit(p.z.screen)};
   }
   return Object.freeze({STROKE, size, hit, scaleOf, cluster, cells, pcbCell, visibleWinner, screenBox, groupPanDamage, register, release, paneFrame, pick, count,
-    mirrored, badge, paintBadges, badgeAt, badgeUnder, badgeDetail, hoverStatus, BOARD, MIN, MAX});
+    mirrored, badge, paintBadges, badgeAt, badgeUnder, badgeDetail, hoverStatus, visible: () => shown, setVisible, BOARD, MIN, MAX});
 })();

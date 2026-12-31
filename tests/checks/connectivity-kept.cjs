@@ -207,8 +207,7 @@ function compact() {
   const library = [...new Set(d.items.filter(i => i.kind === "part").map(i => i.def))].map(id => A.clone(catalogue.get(id))), defs = new Map(library.map(x => [x.id, x])), project = {documents: [d], library};
   U.reset(); U.mark(project);
   const cache = new WeakMap(), pass = () => { const w = L.stages(d, defs, J, cache); let s = w.next(); while (!s.done) s = w.next(); return s.value; };
-  let gc = null;
-  try { require("v8").setFlagsFromString("--expose-gc"); gc = require("vm").runInNewContext("gc"); } catch {}
+  const gc = process.versions?.node && globalThis.gc;
   const heap = () => { gc(); gc(); return process.memoryUsage().heapUsed; };
   pass(); cache.delete(d);
   const before = gc && heap(), result = pass(), held = gc && heap() - before;
@@ -530,10 +529,32 @@ function joinedNet(count) {
   edit("the edit that splits it", [mid], 2, true, () => { d.items.splice(d.items.indexOf(mid), 1); });
   edit("a via moved away", [v], 3, true, () => { v.y -= 5; });
   jump("undo", -1, 2); jump("undo the split", -1, 1); jump("redo the split", 1, 2);
+  // Multi-net board: initial kept pass leaves every net's wire tree lazy (ready === false); editing
+  // one net materialises edit structures only for that net while untouched nets stay lazy.
+  const d2 = A.sheet("pcb", "Lazy nets"), p2 = {documents: [d2], library: []}, cache2 = new WeakMap();
+  d2.items.push(
+    {id: "a1", kind: "via", x: 0, y: 0, net: "A", diameter: .4, drill: .2, layer: "Multi"},
+    {id: "a2", kind: "via", x: 5, y: 0, net: "A", diameter: .4, drill: .2, layer: "Multi"},
+    {id: "b1", kind: "via", x: 0, y: 5, net: "B", diameter: .4, drill: .2, layer: "Multi"},
+    {id: "b2", kind: "via", x: 5, y: 5, net: "B", diameter: .4, drill: .2, layer: "Multi"}
+  );
+  U.reset(); U.mark(p2);
+  const run2 = () => { const w = L.stages(d2, defs, J, cache2); let s = w.next(); while (!s.done) s = w.next(); return s.value; };
+  assert.deepEqual(fields(run2()), fields(C.inspectFull(A.clone(d2), defs)), "lazy nets: first pass equals full");
+  assert.equal(cache2.get(d2).kept.nets.get("A").wires.ready, false, "net A starts lazy");
+  assert.equal(cache2.get(d2).kept.nets.get("B").wires.ready, false, "net B starts lazy");
+  d2.items[0].x = 1; J.record(p2, {doc: d2, items: [d2.items[0]]});
+  assert.deepEqual(fields(run2()), fields(C.inspectFull(A.clone(d2), defs)), "lazy nets: edit equals full");
+  assert.equal(cache2.get(d2).kept.nets.get("A").wires.ready, true, "edited net A prepared its tree");
+  assert.equal(cache2.get(d2).kept.nets.get("B").wires.ready, false, "untouched net B stays lazy");
   U.reset();
   console.log("ok - a joined net of " + d.items.length + " objects: the edit that splits it makes its airwire tree");
 }
-compact();
+// The heap is measured in a process of its own, started without compilation in the background: on a busy machine that
+// still holds the board of the pass before, and V8 does not take the flag once it runs.
+if (process.argv.includes("--compact")) return compact();
+if (process.versions?.node) require("node:child_process").execFileSync(process.execPath, ["--expose-gc", "--no-concurrent-recompilation", __filename, "--compact"], {stdio: "inherit"});
+else compact();
 joinedNet(3000);
 const verify = globalThis.ATRIUM_UNDO_VERIFY;
 globalThis.ATRIUM_UNDO_VERIFY = false; // These two leave changes unrecorded on purpose, which a strict run (scripts/test-undo-verified.py) throws.

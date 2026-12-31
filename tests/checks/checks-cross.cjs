@@ -1,5 +1,5 @@
 "use strict";
-// Cross-domain checks and projection (app/shell/problems-diagnostics/checks-cross.js):
+// Cross-domain checks and projection (app/packages/cross-checks/cross-findings.js, checks-cross.js):
 // cross.sync (Update PCB differences), cross.pinMatrix (the ERC matrix on board nets the schematic keeps
 // apart), cross.intent (signals missing on the board; the intent-source adapter seam),
 // cross.footprintPins (pads without pins and the reverse), and board problems projected onto the sheet
@@ -42,6 +42,50 @@ test("footprint pads without symbol pins, and the board net the schematic keeps 
   WaffleERCLive.compiled(p, E.run(p));
   assert.equal(X.run(p).list.filter(v => v.check === "cross.pinMatrix").length, 0);
   for (const v of r.list) { assert.ok(WaffleFindings.check(v.check), v.check); assert.ok(v.key.startsWith(v.check + ":")); }
+});
+
+test("P0-9: cross.pinMatrix headless (without WaffleChecks UI state) compiles hierarchy and avoids false positives", () => {
+  const prevChecks = globalThis.WaffleChecks;
+  globalThis.WaffleChecks = undefined;
+  try {
+    const p = design();
+    // Schematic keeps OUT1 and OUT2 apart, board shorts them -> 1 finding.
+    assert.equal(WaffleCrossFindings.run(p, {checks: ["cross.pinMatrix"]}).list.length, 1, "board-only short detected headless");
+    // Schematic joins both outputs on OUT1 -> ERC owns it, cross.pinMatrix must stay quiet (0 false positives).
+    p.documents[0].items[3].text = "OUT1";
+    assert.equal(WaffleCrossFindings.run(p, {checks: ["cross.pinMatrix"]}).list.length, 0, "schematic-joined outputs must not false-positive headless");
+  } finally { globalThis.WaffleChecks = prevChecks; }
+});
+
+test("Review 3 #3: cross.pinMatrix guards missing WaffleHierarchy, catches pinConflicts errors, and passes publish:false", () => {
+  const p = design();
+  // 1. Missing WaffleHierarchy without precomputed conflicts records engine-failed instead of throwing.
+  const prevH = globalThis.WaffleHierarchy;
+  globalThis.WaffleHierarchy = undefined;
+  try {
+    const r = WaffleCrossFindings.run(p, {checks: ["cross.pinMatrix"]});
+    assert.equal(r.list.length, 0);
+    assert.ok(r.diagnostics.some(d => d.code === "engine-failed" && /hierarchy/i.test(d.message)), JSON.stringify(r.diagnostics));
+  } finally { globalThis.WaffleHierarchy = prevH; }
+  // 2. Throwing pinConflicts routes to fail(notes, diagnostics, ...) before resolveHierarchy.
+  const prevClashes = WaffleERC.pinClashes;
+  WaffleERC.pinClashes = () => { throw Error("clashes boom"); };
+  try {
+    const r = WaffleCrossFindings.run(p, {checks: ["cross.pinMatrix"]});
+    assert.equal(r.list.length, 0);
+    assert.ok(r.diagnostics.some(d => d.code === "engine-failed" && /clashes boom/.test(d.message)), JSON.stringify(r.diagnostics));
+  } finally { WaffleERC.pinClashes = prevClashes; }
+  // 3. Headless compileCached receives {publish: false} and never mutates published editor hierarchy cache.
+  const origCompileCached = WaffleHierarchy.compileCached;
+  let seenOpts = null;
+  WaffleHierarchy.invalidatePublished?.(p);
+  WaffleHierarchy.compileCached = (proj, opts) => { seenOpts = opts; return origCompileCached(proj, opts); };
+  try {
+    const r = WaffleCrossFindings.run(p, {checks: ["cross.pinMatrix"]});
+    assert.equal(r.list.length, 1);
+    assert.equal(seenOpts?.publish, false, "compileCached must be called with publish: false");
+    assert.equal(WaffleHierarchy.peek?.(p), null, "headless pinMatrix must not publish into editor cache");
+  } finally { WaffleHierarchy.compileCached = origCompileCached; }
 });
 
 test("sync differences: what Update PCB would change", () => {
@@ -125,6 +169,16 @@ test("intent: the adapter seam for other modules' intent checks", () => {
   assert.equal(a.severity, "error"); assert.equal(a.measure.unit, "Ω"); assert.deepEqual(a.raw.origin, {kind: "intent", source: "test"});
   assert.equal(list.find(v => v.check === "cross.intent.width").subject.net, "OUT1");
   assert.equal(WaffleFindings.engineOf("cross.intent.width"), "cross", "a source's own kind is the cross checks', so its waiver can go stale");
+  // A throwing intent source or ECO plan records an engine-failed diagnostic so MCP `check` reports passed: false.
+  X.intentSource({id: "boom", run() { throw Error("intent broke"); }});
+  try {
+    const failed = K.headless("check", {checks: ["cross.intent"], hints: false}, {project: () => p, mutable: () => p, touched() {}, drcOf: () => ({violations: [], flexNotes: []})});
+    assert.equal(failed.passed, false, "a throwing intent source must fail MCP check");
+    assert.equal(failed.complete, false);
+    assert.ok(failed.diagnostics.some(d => d.code === "engine-failed" && d.engine === "cross" && /intent broke/.test(d.message)), JSON.stringify(failed.diagnostics));
+  } finally {
+    X.intentSource({id: "boom", run: () => []});
+  }
 });
 
 test("projection: board problems as one badge per net on the sheet, schematic problems on the footprint", () => {
@@ -170,6 +224,24 @@ test("multichannel: channel designators find their schematic part in the pin che
     K.clear(); WaffleERCLive.compiled(p, E.run(p));
     assert.deepEqual(X.run(p).list.filter(v => v.check === "cross.footprintPins").map(v => v.objects.map(o => o.id)), [["su1", "bu1"]], "plain U1 is checked against U1's symbol");
   } finally { K.clear(); }
+});
+
+test("cross.footprintPins guards missing WaffleHierarchy and catches hierarchy errors without throwing", () => {
+  const p = design();
+  const savedH = globalThis.WaffleHierarchy;
+  try {
+    delete globalThis.WaffleHierarchy;
+    const res = X.run(p);
+    assert.ok(res.notes.some(n => n.includes("cross.footprintPins: sheet hierarchy is not loaded.")), "missing hierarchy noted for footprintPins: " + JSON.stringify(res.notes));
+    assert.ok(res.diagnostics.some(d => d.message.includes("cross.footprintPins: sheet hierarchy is not loaded.")), "missing hierarchy diagnostic for footprintPins");
+
+    globalThis.WaffleHierarchy = {projectChannels() { throw Error("broken channels"); }, boardRefs() { return []; }};
+    const res2 = X.run(p, {checks: ["cross.footprintPins"]});
+    assert.ok(res2.notes.some(n => n.includes("cross.footprintPins: broken channels")), "thrown error in footprintPins caught and surfaced in notes");
+    assert.ok(res2.diagnostics.some(d => d.message.includes("cross.footprintPins: broken channels")), "thrown error in footprintPins surfaced in diagnostics");
+  } finally {
+    globalThis.WaffleHierarchy = savedH;
+  }
 });
 
 test("PCB projection ignores board-owned ERC and pending schematic hints without removing findings", () => {
@@ -310,7 +382,7 @@ async function live() {
   const G = globalThis, U = WaffleUndoStore, J = WaffleJournal, p = design(), asked = [];
   const old = Object.fromEntries(["document", "Worker", "WaffleNavHost", "WafflePrefs", "WafflePower", "WaffleDesignWorker"].map(k => [k, G[k]]));
   let revision = 1, opened = p;
-  const now = [], framed = [], host = {project: () => opened, revision: () => revision, authoredRevision: () => revision, defs: () => null, doc: () => opened.documents[0], panes: () => [], info() {},
+  const now = [], framed = [], host = {project: () => opened, revision: () => revision, authoredRevision: () => revision, defs: () => null, doc: () => opened.documents[0], panes: () => [], info() {}, registerAction() {},
     on(name, f, o) { if (name === "change") (o?.frame ? framed : now).push(f); return () => {}; }};
   const until = async (is, n = 2000) => { while (!is() && n--) await new Promise(done => setTimeout(done, 1)); }, say = list => { for (const f of list) f({}); };
   Object.assign(G, {document: {hidden: false, addEventListener() {}, getElementById: () => null, querySelector: () => null}, Worker: function () {}, WaffleNavHost: host,
@@ -356,6 +428,14 @@ async function live() {
     assert.ok(of(sync(), board.id).some(row => row.includes("X2")), "the board that can be compared");
     assert.equal(K.status(), "Cross checks (Board 2): results out of date");
     passed++; console.log("ok - live, a board that cannot be compared leaves the findings of the others");
+
+    // A throwing intent source in live mode surfaces as a cross-check fault rather than silently marking current.
+    X.intentSource({id: "boom", run() { throw Error("live intent broke"); }});
+    console.warn = () => {};
+    try { second.items[0].pinNets["1"] = "Q3"; edit(second, second.items[0]); await conflicts(); }
+    finally { X.intentSource({id: "boom", run: () => []}); console.warn = warn; }
+    assert.equal(K.status(), "Cross checks unavailable");
+    passed++; console.log("ok - live, a failing intent source marks cross checks unavailable");
 
     // An edit of what ERC does not read, while its check is under way: the answer counts.
     const {check} = WaffleLiveSchematic, answers = [];

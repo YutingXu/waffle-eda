@@ -11,11 +11,11 @@ Both IDs are the record identities Waffle saves with the project. A link carries
 
 ## Copy a link
 
-Save the project once so its objects have identities. Then select one object and choose **Copy link** under **Properties → Links**, or run **Copy Link** from the command palette. With nothing selected, Copy Link copies a link to the current document.
+Save the project once so its objects have identities. Then select one object and choose **Copy link** under **Properties → Links**, or run **Copy link** from the command palette. With nothing selected, Copy link copies a link to the current document.
 
 ## Open a link
 
-- **Inside Waffle.** Paste the link into the command palette and choose **Open link**, or run **Open Waffle Link…**. In a notebook note, Ctrl-click (⌘-click on macOS) or tap a link.
+- **Inside Waffle.** Paste the link into the command palette and choose **Open link**, or run **Open Waffle link…**. In a notebook note, Ctrl-click (⌘-click on macOS) or tap a link.
 - **From another app.** Click the link in a browser, a chat or a document. Your browser may ask whether to open Waffle first.
 
 Waffle selects and frames the object. When its project is not open, Waffle looks for it in **Recent projects**. If exactly one recent project has that identity, Waffle opens it and asks first if the current project has unsaved changes. Otherwise Waffle asks you to choose the project folder, and refuses a folder whose project identity does not match the link. A link never opens a project by itself from a path.

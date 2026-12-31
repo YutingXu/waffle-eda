@@ -14,7 +14,7 @@ const APP = path.join(__dirname, "../../app");
 // Static policies over every stylesheet: the pointing hand only on text links, and box-shadow
 // focus rings only under the keyboard-navigation marker.
 function stylesheetPolicies() {
-  const LINK_CURSORS = [/(^|,)\s*:where\(a\[href\]\)$/, /\.blame-link$/, /\.netlist-source \[role=link\]$/, /\.sync-hint-link$/, /\.tut-link$/];
+  const LINK_CURSORS = [/(^|,)\s*:where\(a\[href\]\)$/, /\.blame-link$/, /\.netlist-source \[role=link\]$/, /\.tut-link$/];
   const FIELDS = /(textarea|input|\[contenteditable)/;
   const problems = [];
   const files = [...fs.readdirSync(APP).filter(f => f.endsWith(".css")).map(f => path.join(APP, f)),

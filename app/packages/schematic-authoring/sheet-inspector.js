@@ -43,7 +43,7 @@ globalThis.WaffleSheetInspector = (() => {
       WaffleNavCommon.appendSwitchRow(container,"Sheet border",current.border,on=>change(sheet=>{if(on)delete sheet.border;else sheet.border=false;}));
       if(current.border)WaffleNavCommon.appendSwitchRow(container,"Reference zones",current.showZones,on=>change(sheet=>{if(on)delete sheet.showZones;else sheet.showZones=false;}));
     }
-    const tplBtn=WaffleNavCommon.actionButton("Templates & title block…",()=>globalThis.WaffleNavHost?.act?.("sch-sheet-template"),"ui-button");
+    const tplBtn=WaffleNavCommon.actionButton("Sheet templates and title blocks…",()=>globalThis.WaffleNavHost?.act?.("sch-sheet-template"),"ui-button");
     tplBtn.dataset.size="sm"; container.append(tplBtn);
     if(current.size!=="none"&&current.border&&current.showZones)for(const [axis,label,max] of [["x","Zones across",32],["y","Zones down",26]]){
       const input=node("input");input.type="number";input.min="1";input.max=String(max);input.step="1";

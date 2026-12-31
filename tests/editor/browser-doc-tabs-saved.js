@@ -93,20 +93,20 @@ module.exports = async function test(browser) {
       return {ok, back: json(board) === __t.saved, freshGone: !board.items.includes(fresh), oldBack: !!restored, missed: __t.U.stats().missed};
     });
     assert.deepEqual(items, {ok: true, back: true, freshGone: true, oldBack: true, missed: 0}, "Don't Save after items came and went");
-    // One changed document: the question guards unsaved work, so it keeps main's keys: it starts on Cancel and Enter
-    // keeps the tab and the change (nothing is saved). The project's save is stubbed: only a request would be recorded.
+    // One changed document: the question starts on its primary, so Enter asks for the save. The project's save is
+    // stubbed and refuses, which keeps the tab: only the request is recorded.
     await page.evaluate(async () => {
       const {h, T, board} = __t, asked = [], via = board.items.find(i => i.kind === "via");
       await WaffleVSKeys?.show?.(board.id); await h.selectDocument(board.id);
       h.edit(() => { via.x += 1; }, "Move", [via]);
-      const save = h.saveProject; h.saveProject = async o => { asked.push(o.only); return true; };
+      const save = h.saveProject; h.saveProject = async o => { asked.push(o.only.includes(board.id)); return false; };
       const closed = T.run(h, "close", {id: board.id});
       await new Promise(r => setTimeout(r, 50));
       const focused = document.activeElement?.closest("dialog.doc-tabs-dialog") ? document.activeElement.textContent : null;
       __t.finish = async () => { const ok = await closed; h.saveProject = save; return {focused, asked, closed: ok, modified: T.modified(board.id)}; };
     });
     await page.keyboard.press("Enter");
-    assert.deepEqual(await page.evaluate(() => __t.finish()), {focused: "Cancel", asked: [], closed: false, modified: true}, "Enter on the save question keeps the tab and its change");
+    assert.deepEqual(await page.evaluate(() => __t.finish()), {focused: "Save", asked: [true], closed: false, modified: true}, "Enter on the save question saves");
     // A journal mark from before the first draft cannot supply its documents.
     const switched = await page.evaluate(async () => {
       const {h, T, board, json} = __t, before = json(board);

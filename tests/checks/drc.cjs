@@ -139,6 +139,16 @@ close(of(out,"holeToHole")[0].actual,.2);
   close(of(check(2.3),"clearance")[0]?.actual,.1);
   close(of(check(2.1),"clearance")[0]?.actual,0);
   assert.equal(of(check(2.1),"short").length,1);
+  const box=(x,y,X,Y)=>[[x,y],[X,y],[X,Y],[x,Y]];
+  const among=(holes,x,y=5)=>{
+    const cut={...fill,regionShape:{...fill.regionShape,cutouts:holes.map(contour)}};
+    return run([cut,pad("in","B",x,y,.4,.4,"round")],base,{types:["clearance","short"]});
+  };
+  for(const [x,y] of [[5,5],[4,5],[7.5,4],[-1.5,5]])
+    assert.deepEqual(among([hole,box(4,4,6,6),box(7,3,9,5),box(-2,4,1,6)],x,y).violations,[],"cutouts that meet leave no copper at "+[x,y]);
+  close(of(among([box(-2,4,1,6)],.7),"clearance")[0]?.actual,.1);
+  for(const x of [2,8])assert.equal(of(among([box(4,-1,6,11)],x),"short").length,1,"both pieces of a divided region are copper");
+  assert.deepEqual(among([box(-1,-1,11,11)],5).violations,[],"a cutout over the whole region leaves nothing");
 }
 // Routing layers.
 rules=withRules(c=>{c.list.find(r=>r.type==="routingLayers").excluded=["Bottom"];});
@@ -645,9 +655,12 @@ lengths=R.netLengths(board([...items,via("vx","D2",4,2)],{thickness:1.6}),defs);
 close(lengths.get("D2").length,4);close(lengths.get("D2").viaLength,0);assert.equal(lengths.get("D2").vias,1);
 lengths=R.netLengths(board([...items,via("vx","D2",4,2),down("b1","D2",4,2)],{thickness:1.6}),defs,{viaHeights:false});
 close(lengths.get("D2").length,4.4,"via_heights:false leaves the barrel out");
-globalThis.WaffleStackup={thickness:()=>2};
+const mockStackup = {thickness:()=>2};
+globalThis.WaffleStackup=mockStackup;
+const prevStackup = WaffleKernelHost.provide("stackup", mockStackup);
 close(R.netLengths(board([via("v","N",0,0),track("a","N",[[0,0],[1,0]]),down("b","N",0,0,1)],{thickness:1.6}),defs).get("N").length,4,"WaffleStackup.thickness wins over board.thickness");
 delete globalThis.WaffleStackup;
+WaffleKernelHost.provide("stackup", prevStackup);
 const blind={...via("bv","N",0,0),fromLayer:"Top",toLayer:"Inner 1"};
 close(R.netLengths(board([blind,track("t","N",[[0,0],[1,0]]),track("u","N",[[0,0],[0,1]],.2,"Inner 1"),track("i","X",[[0,0],[1,0]],.2,"Inner 2")],{thickness:1.5}),defs).get("N").viaLength,.5,"blind via spans one of three layer gaps");
 
@@ -707,8 +720,8 @@ assert.throws(()=>R.drc({kind:"schematic",items:[]},defs,base),/PCB/);
 out=run([track("a","A",[[0,0],[3,0]]),track("b","B",[[0,.35],[3,.35]]),track("thin","C",[[0,5],[1,5]],.1)]);
 const html=WaffleDRC.report(out,{board:"Main <board>",project:"P",unit:"mil",rules:base,date:new Date(0)});
 assert.match(html,/^<!doctype html>/);assert.match(html,/Main &lt;board&gt;/);assert.match(html,/Rule violations: <b>2<\/b>/);
-assert.match(html,/Clearance Constraint \(Minimum clearance=7\.874mil\) \(All\),\(All\)/);assert.match(html,/5\.906mil &lt; 7\.874mil/);
-assert.equal(WaffleDRC.message(of(out,"width")[0],"mm"),"Width Constraint: (0.1mm < 0.15mm) Track (Top Layer) C");
+assert.match(html,/Clearance Constraint \(Minimum clearance=7\.874mil\) \(All\),\(All\)/);assert.match(html,/5\.906 mil &lt; 7\.874 mil/);
+assert.equal(WaffleDRC.message(of(out,"width")[0],"mm"),"Width Constraint: (0.1 mm < 0.15 mm) Track (Top Layer) C");
 
 // Performance: a dense 25k-object board stays well under a few seconds.
 const dense=[];let seed=3;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;

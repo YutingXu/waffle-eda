@@ -29,6 +29,9 @@ async function setup() {
   const at = S.hotspots(s.items.find(i => i.id === "sym"))[0];
   s.items.push({id: "ewire", kind: "wire", points: [[at[0] - 10, at[1]], at]});
   s.items.find(i => i.id === "R1").parameters = {MPN: "RC0402"};
+  // Parts whose symbol has a component type of its own.
+  p.library.push({...A.clone(p.library.find(d => d.id === "std-c")), id: "typed", componentKind: "standardNoBom"});
+  for (const [n, id] of ["T1", "T2", "T3"].entries()) s.items.push({id, kind: "part", ref: id, def: "typed", value: "1u", x: n * 13, y: 60, angle: 0, pinNets: {}});
   h.selectDocument("sheet"); h.setTool("select"); h.view().fit(s, h.defs()); h.redraw();
   WaffleJournal.record(p);
 }
@@ -139,6 +142,15 @@ async function parts(page) {
   });
   await select(page, ["R1"]);
   await step(page, "remove a parameter", () => page.locator("#inspector .sch-param-grid .sch-entry-remove:not([disabled])").first().click());
+  // A part takes another component type than its symbol's, Standard too: one part, and several.
+  for (const ids of [["T1"], ["T2", "T3"]]) {
+    const shown = () => page.locator('#inspector [aria-label="Component type"]').inputValue();
+    await select(page, ids);
+    assert.equal(await shown(), "standardNoBom");
+    await step(page, "component type of " + ids.join(" and "), () => row(page, "Component type", "standard"));
+    await select(page, []); await select(page, ids);
+    assert.equal(await shown(), "standard");
+  }
   // A part's designator text, selected on the canvas: its text, visibility, position, rotation and size.
   const field = async (id, key = "ref") => {
     await select(page, []);
@@ -293,7 +305,7 @@ async function multichannel(browser) {
   const page = await open(browser, {setup: channelSetup});
   try {
     await step(page, "update the board from channels", async () => { await act(page, "mc-sync"); await page.waitForFunction(() => WaffleNavHost.doc().rooms?.length === 2); });
-    const manager = page.getByRole("dialog", {name: "Multichannel", exact: true}), replicate = page.locator("dialog.mc-dialog[open]");
+    const manager = page.getByRole("dialog", {name: "Multichannel", exact: true}), replicate = page.getByRole("dialog", {name: "Copy room formats", exact: true});
     await act(page, "multichannel");
     await step(page, "channel naming", async () => { await manager.getByLabel("Channel naming").selectOption("index"); await manager.getByRole("button", {name: "Apply naming"}).click(); });
     // A changed naming is stored in one step and the board follows in the next.
@@ -324,7 +336,7 @@ async function drawings(page) {
   await step(page, "add a drawing sheet", () => act(page, "drawing-sheet"));
   await step(page, "drawing sheet size", () => row(page, "Sheet 1 size", "A4"));
   await step(page, "drawing sheet name", () => row(page, "Sheet 1 name", "Outline and drills"));
-  await step(page, "drawing note", () => press(page, "Add Note"));
+  await step(page, "drawing note", () => press(page, "Add note"));
 }
 
 // Copies retain their project, sheet and item IDs. An unanswered form belongs to just one copy.
@@ -352,7 +364,7 @@ async function pendingForms(page) {
       await h.activateProject(copy);
       await h.selectDocument(sheet.id);
       if (h.doc() === source || h.doc().id !== source.id || h.project().id !== project.id) throw Error("Expected the other copy");
-      form.querySelector("button[type=submit]").click();
+      form.querySelector(".is-primary").click();
       await answer;
       results.push(unchanged(project) && unchanged(h.project()) && !h.isDirty() && !placed);
     }

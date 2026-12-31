@@ -1,5 +1,5 @@
 "use strict";
-// Shared surface for the Butter intelligence features: Ask AI, Query, Macros and Links.
+// Shared surface for the Butter intelligence features: Agent, Query, Macros and Links.
 // One entry model (the "/" palette and the Command list), one dock-panel shell, one
 // cross-probe for every result, citation and link target, and one proposal review that
 // shows before and after values and applies the reviewed operations as one Undo step.
@@ -9,7 +9,9 @@ globalThis.WaffleIntelUI = (() => {
   const G = globalThis, D = G.document, L = G.WaffleLazy;
   const FEATURES = {ai:"WaffleAskUI", query:"WaffleQueryUI", macros:"WaffleMacrosUI", links:"WaffleLinksUI"};
   const SCRIPTS = {ai:"packages/ai-assistant/ai-ui.js", query:"packages/query/query-ui.js", macros:"packages/macros/macros-ui.js", links:"packages/slides-views/links-ui.js"};
-  for (const [feature, name] of Object.entries(FEATURES)) L.register(name, {scripts:[SCRIPTS[feature]], deps:["WaffleIntelUI", ...(feature === "query" ? ["WaffleUIKit"] : [])]}, feature === "query" ? ["design-query-panel"] : []);
+  for (const [feature, name] of Object.entries(FEATURES)) {
+    if (!L.modules().includes(name)) L.register(name, {scripts:[SCRIPTS[feature]], deps:["WaffleIntelUI", ...(feature === "query" ? ["WaffleUIKit"] : [])]}, feature === "query" ? ["design-query-panel"] : []);
+  }
   const enabled = feature => G.WaffleButter?.state(feature).enabled === true;
   const host = () => G.WaffleNavHost;
   let K = G.WaffleUIKit;
@@ -55,7 +57,8 @@ globalThis.WaffleIntelUI = (() => {
 
   // ------------------------------------------------------------------ cross-probe
   // One behaviour for a query row, an AI citation, a link target and a palette jump:
-  // open the document, activate the occurrence, select the object, frame it and light its net.
+  // open the document, activate the occurrence, select the object, light its net and bring it into view as
+  // Follow does (split-follow.js): what is well in view and large enough to read stays, and nothing comes closer than it reads.
   // Focus stays where the user is working, so a list can be walked with the arrow keys
   // while the canvas follows. current() is the caller's project and revision guard.
   // status(hit, doc) owns the success text. order and focus keep each caller's sequence.
@@ -81,8 +84,8 @@ globalThis.WaffleIntelUI = (() => {
       return {status:"missing-document"};
     }
     if (h.currentId() !== doc.id) await h.selectDocument(doc.id);
-    const ready = G.WaffleCrossProbe ?? await L.need("WaffleCrossProbe");
-    const key = qualifiedKey(target);
+    if (!G.WaffleSplitFollow) await L.need("WaffleSplitFollow"); // with WaffleCrossProbe
+    const ready = G.WaffleCrossProbe, key = qualifiedKey(target);
     const occurrence = target.instanceId ?? key.instanceId;
     const preview = activateOccurrence && occurrence && (G.WaffleConnectionPreview ?? await L.need("WaffleConnectionPreview"));
     if (stale()) return {status:"stale"};
@@ -97,7 +100,7 @@ globalThis.WaffleIntelUI = (() => {
     for (const step of order ?? ["select", "highlight", "zoom"]) {
       if (step === "highlight" && hit.net) h.setHighlight(hit.net);
       else if (step === "select" && hit.ids.length) h.select(hit.ids);
-      else if (step === "zoom" && hit.box) h.zoomTo(hit.box);
+      else if (step === "zoom") G.WaffleSplitFollow.glide(h.panes().find(p => p.active && !p.covered), hit.box, {kind:doc.kind, near:true});
       else if (step === "focus" && focus) G.WaffleShell?.focusEditor?.();
     }
     if (focus && !order) G.WaffleShell?.focusEditor?.();
@@ -106,9 +109,9 @@ globalThis.WaffleIntelUI = (() => {
   }
 
   // A result row named the way the canvas names it: designator, then net, then kind.
-  function describe(row) {
+  function describe(row, item) {
     const project = host().project(), doc = project.documents.find(d => d.id === row.documentId);
-    const item = row.kind !== "net" && doc?.items?.find(i => i.id === (row.ownerId ?? row.id));
+    item ??= row.kind !== "net" && doc?.items?.find(i => i.id === (row.ownerId ?? row.id));
     return G.WaffleQueryPresentation.describe(row,doc,item);
   }
   // Engineering notation for a typed quantity: 10000 Ω → 10 kΩ.
@@ -126,26 +129,54 @@ globalThis.WaffleIntelUI = (() => {
   // AI suggestions and macro replays share this sheet. It lists every guarded operation as
   // the object, the field and its before and after values, states where the change came
   // from and against which revision, and applies the reviewed operations as one Undo step.
-  const short = value => value === undefined ? "—" : typeof value === "string" ? value || "“”" :
+  const short = (value, field) => value === undefined ? "—" : typeof value === "string" ? value || "“”" :
+    Waffle.units.isLength(field) && (Number.isFinite(value) || Array.isArray(value) && value.length === 2 && value.every(Number.isFinite)) ?
+      Waffle.units.sentence([Array.isArray(value) ? Waffle.units.point(value) : value], host().units()) :
     typeof value === "number" ? String(Math.round(value * 1e4) / 1e4) :
     Array.isArray(value) ? (value.length && value.every(Array.isArray) ? WaffleI18n.plural(value.length, "point") : JSON.stringify(value).slice(0, 48)) :
-    value && typeof value === "object" ? (value.kind ? "New " + value.kind : "Record") : String(value);
-  function changeRows(rows) {
-    return rows.map(row => {
-      const op = row.op, d = op.target === "item" && describe({documentId:op.document, id:op.op === "add" ? op.value?.id : op.id});
-      const object = d && !d.missing ? (d.label.startsWith(d.kind) ? d.label : d.kind + " " + d.label) : String(row.label).split(" · ")[0];
+    value && typeof value === "object" ? (value.kind ? "New " + value.kind : told(value)) : String(value);
+  /** A few plain fields in words ("MPN GRM188R71H104KA93D"), else that it is a record. */
+  function told(record) {
+    const fields = Object.entries(record);
+    return fields.length && fields.length < 4 && fields.every(([, v]) => v !== null && typeof v !== "object") ? fields.map(field => field.join(" ")).join(", ") : "Record";
+  }
+  /** The before and after values of one operation, a length in the project's unit and a library part by its order number. ops: those that it is one of, which may bring the part along. */
+  function opDiff(op, ops = []) {
+    const say = value => {
+      if (op.path?.[0] !== "def" || value === undefined) return short(value, op.path?.at(-1));
+      const def = host().project().library.find(d => d.id === value) ?? ops.find(o => o.target === "library" && o.op === "add" && o.value.id === value)?.value;
+      return Waffle.partParameters.orderNumber(def) || "Another part";
+    };
+    return K.diff(say(op.before), say(op.after));
+  }
+  const isRecord = value => !!value && typeof value === "object" && !Array.isArray(value);
+  /** An operation on a record (the parameters of a part) as one for each entry that it changes. */
+  function entries(op) {
+    if (op.op !== "set" || !isRecord(op.before ?? op.after) || !isRecord(op.after ?? op.before)) return [op];
+    const {before = {}, after = {}} = op, keys = Object.keys({...before, ...after}).filter(key => JSON.stringify(before[key]) !== JSON.stringify(after[key]));
+    return keys.map(key => ({...op, path:[...op.path, key], before:before[key], after:after[key]}));
+  }
+  function changeRows(rows, all = rows) {
+    const where = new Map(new Set(all.map(({op}) => op.document)).size > 1 ? host().project().documents.map(d => [d.id, d.name]) : []);
+    const {isRecord, isBeside} = G.WaffleProposal, ops = all.map(row => row.op), beside = new Set();
+    // The texts beside a part are one row of it: each of their coordinates is no change that anyone reads.
+    const told = rows.filter(({op}) => !isRecord(op) && !(isBeside(op) && beside.size === beside.add(op.document + "\0" + op.id).size));
+    return told.flatMap(row => isBeside(row.op) ? [row] : entries(row.op).map(op => ({...row, op}))).map(row => {
+      const op = row.op, whole = op.op !== "set", one = whole ? op.value ?? op.before : null;
+      const d = op.target === "item" && describe({documentId:op.document, id:op.id}, one);
+      const object = d && !d.missing ? (d.label.startsWith(d.kind) ? d.label : d.kind + " " + d.label) : one?.name || String(row.label).split(" · ")[0];
       // The detail is the field's caption, the way a dialog captions it ("Width"); the path stays as stored.
-      const path = op.path?.join(".") || op.target, field = path.charAt(0).toUpperCase() + path.slice(1);
+      const path = isBeside(op) ? "texts" : op.path?.[0] === "def" ? "library part" : (op.path?.[0] === "parameters" ? op.path.slice(-1) : op.path)?.join(".") || op.target, field = path.charAt(0).toUpperCase() + path.slice(1);
       const change = op.op === "add" ? K.badge("Added", "success") : op.op === "remove" ? K.badge("Removed", "danger") :
-        K.diff(short(op.before), short(op.after));
-      return K.row({title:object, detail:field, meta:change, role:"listitem"});
+        isBeside(op) ? K.badge("Moved") : opDiff(op, ops);
+      return K.row({title:object, detail:[d && whole ? "" : field, where.get(op.document)].filter(Boolean).join(" · "), meta:change, role:"listitem"});
     });
   }
   // A step of a replay as a quiet section: the command's title, its result (a count, or why it stopped) muted at the
   // head's end, and the change rows it made.
-  function stepSection({title, state, result}, rows) {
+  function stepSection({title, state, result}, rows, all) {
     const head = result ? [K.statusLine(result, {tone:state === "failed" ? "danger" : undefined})] : [];
-    const section = K.section(title, {quiet:true, actions:head}, ...(rows.length ? [K.list(changeRows(rows), {role:"list", label:title})] : []));
+    const section = K.section(title, {quiet:true, actions:head}, ...(rows.length ? [K.list(changeRows(rows, all), {role:"list", label:title})] : []));
     section.dataset.state = state;
     return section;
   }
@@ -164,7 +195,7 @@ globalThis.WaffleIntelUI = (() => {
       const groups = steps.map(step => { const mine = shown.slice(at, at + Math.max(0, step.changes ?? 0)); at += mine.length; return mine; });
       // Rows beyond the counted ones (a count that fell short) stay with the last step that made changes.
       if (at < shown.length) (groups.findLast(g => g.length) ?? groups.at(-1))?.push(...shown.slice(at));
-      parts.push(...steps.map((step, i) => stepSection(step, groups[i])));
+      parts.push(...steps.map((step, i) => stepSection(step, groups[i], shown)));
     } else if (checked.length) {
       const list = K.list(changeRows(shown), {role:"list", label:"Changes"});
       list.classList.add("intel-review-list");
@@ -207,19 +238,29 @@ globalThis.WaffleIntelUI = (() => {
     return G.WaffleNavCommon.actionMenu(K.iconButton("chevron", label, {size:"sm"}),
       commands.map(c => c === "-" ? c : {enabled:true, ...c}));
   }
-  // After an apply: one quiet receipt in the surface with Undo, then "Undone".
-  function receipt(slot, {count, what = "change", revision = host()?.revision?.()}, onUndo) {
-    const h = host(), session = G.WaffleProjectSession.hold(h);
-    const current = () => session()?.id === h.activeProjectId();
-    const text = count + " " + what + (count === 1 ? "" : "s") + " applied as one step.";
-    const undo = K.button("Undo", {variant:"quiet", size:"sm", run: async () => {
-      if (!current() || h.revision() !== revision) { h.info("Other edits followed. Use Edit › Undo to step back."); return; }
-      await h.act("undo");
-      if (!current() || h.revision() === revision) return;
+  const authored = (h = host()) => h?.authoredRevision?.() ?? h?.revision?.();
+  // After an apply: one quiet receipt in the surface, with Undo while the change is the last edit. rest: a sentence on what was left out. Undone, here or in the
+  // editor, it says so; once another edit follows it has no Undo of its own. revision: authored() after the apply, null where it is not known.
+  function receipt(slot, {count, what = "change", rest = "", tone = "success", revision = authored()}, onUndo) {
+    const h = host(), session = G.WaffleProjectSession.hold(h), mine = () => session()?.id === h.activeProjectId(), last = () => mine() && authored(h) === revision;
+    const text = count + " " + what + (count === 1 ? "" : "s") + " applied as one step." + (rest && " " + rest);
+    const followed = () => slot.replaceChildren(K.notice({tone, text:text + (revision == null ? "" : " Other edits followed: step back with Edit › Undo.")}));
+    if (!last()) { followed(); return; }
+    let pressed = false;
+    const off = h.onEdit(edit => {
+      if (slot.isConnected && (!mine() || last())) return; // an edit of another project is not one that follows
+      off();
+      if (!slot.isConnected) return;
+      if (!pressed && edit?.source !== "undo") { followed(); return; }
       slot.replaceChildren(K.notice({text:"Undone."}));
-      onUndo?.();
+      onUndo?.(pressed);
+    });
+    const undo = K.button("Undo", {variant:"quiet", size:"sm", run: async () => {
+      if (!mine()) { h.info("This change is in another project. Open that project to undo it."); return; }
+      pressed = true;
+      try { await h.act("undo"); } finally { pressed = false; }
     }});
-    slot.replaceChildren(K.notice({tone:"success", text, actions:[undo], live:true}));
+    slot.replaceChildren(K.notice({tone, text, actions:[undo], live:true}));
   }
   // Apply the exact reviewed guarded operations to the live project as one editor step.
   function applyOps(project, proposal, label) {
@@ -234,10 +275,10 @@ globalThis.WaffleIntelUI = (() => {
   // classic palette, the menus' command search and shortcuts reach it too.
   const commands = new Map(), installed = new Set();
   const SURFACES = {
-    ai:[{id:"assist.ask-ai", title:"Ask AI…", run:() => open("ai")}],
-    query:[{id:"assist.design-query", title:"Design Query", run:() => open("query")}],
+    ai:[{id:"assist.ask-ai", title:"Ask agent…", run:() => open("ai")}],
+    query:[{id:"assist.design-query", title:"Design query", run:() => open("query")}],
     macros:[{id:"assist.macros", title:"Macros", run:() => open("macros")}],
-    links:[{id:"assist.open-link", title:"Open Waffle Link…", run:() => view("links").then(ui => ui.openPrompt())}]
+    links:[{id:"assist.open-link", title:"Open Waffle link…", run:() => view("links").then(ui => ui.openPrompt())}]
   };
   const CATEGORY = {ai:"AI", query:"Query", macros:"Macros", links:"Links"};
   async function open(feature, options) {
@@ -255,7 +296,7 @@ globalThis.WaffleIntelUI = (() => {
     registerPalette.done = P;
     P.registerProvider("intel", {label:"Assist", entries:() => [], stream(request, emit) { emit(paletteRows(request.query)); }});
   }
-  // Free text offers Ask AI (it only fills the composer); a pasted waffle:// address offers Open link.
+  // Free text offers Ask agent (it only fills the composer); a pasted waffle:// address offers Open link.
   function paletteRows(query) {
     const text = String(query || "").trim();
     if (!text || /^[>@:]/.test(text)) return [];
@@ -263,16 +304,16 @@ globalThis.WaffleIntelUI = (() => {
     const url = /^waffle:\/\/\S+$/i.test(text) ? text : null;
     if (url && enabled("links")) rows.push({key:"intel:link", kind:"command", source:"Links", label:"Open link", detail:url,
       run:() => probe({url}, {focus:true})});
-    if (!url && enabled("ai") && text.length > 2) rows.push({key:"intel:ask", kind:"command", source:"Ask AI",
-      label:"Ask AI: " + text.slice(0, 120), detail:"Opens Ask AI with this question. Nothing is sent until you choose Ask.",
-      run:() => open("ai", {prompt:text})});
+    if (!url && enabled("ai") && text.length > 2) rows.push({key:"intel:ask", kind:"command", source:"Agent",
+      label:"Ask agent: " + text.slice(0, 120), detail:"Opens Agent with this question. Nothing is sent until you choose Ask.",
+      run:() => G.WaffleNavCommon.askAgent(host(), {prompt:text})});
     return rows;
   }
   // The palette's design-query results end with one row that opens the same query in the panel.
   function queryRows(source, result, scope) {
     if (!enabled("query")) return [];
     const more = result?.complete && result.count > (result.rows?.length ?? 0);
-    return [{key:"query:panel", kind:"command", label:more ? "Show all " + result.count + " in Query" : "Open in Query",
+    return [{key:"query:panel", kind:"command", label:more ? "Show all " + result.count + " in Query" : "Open in query",
       detail:source, run:() => open("query", {source,scope})}];
   }
   function sync(feature) {
@@ -355,7 +396,10 @@ globalThis.WaffleIntelUI = (() => {
       const details = D.createElement("details"), summary = D.createElement("summary"),
         collapse = D.createElement("div"), content = D.createElement("div"), body = D.createElement("div");
       details.className = "inspector-disclosure intel-links";
-      summary.textContent = "Links";
+      // The head links-ui.js builds, so it does not change when that arrives.
+      const heading = D.createElement("span");
+      heading.className = "ui-section-title"; heading.textContent = "Links";
+      summary.className = "ui-disclosure-marker"; summary.append(heading);
       summary.dataset.t = "Links";
       collapse.className = "ui-collapse";
       content.className = "ui-collapse-content";
@@ -383,6 +427,6 @@ globalThis.WaffleIntelUI = (() => {
   }
 
   async function install(feature) { await kit(); sync(feature); }
-  return Object.freeze({install, sync, open, view, dockPanel, probe, review, receipt, applyOps, changeRows,
-    queryRows, paletteRows, showRecording, kit, enabled, host, refreshRecording, short, describe, quantity, more});
+  return Object.freeze({install, sync, open, view, dockPanel, probe, review, receipt, authored, applyOps, changeRows,
+    queryRows, paletteRows, showRecording, kit, enabled, host, refreshRecording, opDiff, describe, quantity, more});
 })();

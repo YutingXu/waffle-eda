@@ -151,7 +151,7 @@ async function okDevGuards(h) {
   await assert.rejects(X.installDev(pkg(manifest("g.one", "G", ["ui:command"]), "")), /Developer mode is off/);
   h.developerMode = true;
   // Cannot take a built-in, installed or project id; a manifest id with '@' cannot forge a grant key.
-  await assert.rejects(X.installDev(pkg(manifest("waffle.calculators", "C", ["ui:command"]), "")), /built into Waffle/);
+  await assert.rejects(X.installDev(pkg(manifest("waffle.calculators", "C", ["ui:command"], {activationEvents: [], contributes: {}}), "")), /built into Waffle/);
   assert.throws(() => X.validateManifest(manifest("a.b@sha256:00", "x", []), {"main.js": ""}), /id must look like/);
   // Every fresh load prompts even if a grant for the same id@sha256 already exists.
   const files = pkg(manifest("g.two", "G", ["ui:command"]), `exports.activate = api => api.commands.register("g.two.run", () => 2);`);

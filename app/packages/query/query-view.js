@@ -350,7 +350,7 @@ globalThis.WaffleQueryView = (() => {
     if (!nav) return false;
     panel = el("section", null, "panel panel-query"); panel.setAttribute("aria-labelledby", "query-heading"); panel.hidden = true;
     const head = el("header", null, "pane-heading"), h2 = el("h2", "Filter"); h2.id = "query-heading";
-    head.append(h2, button("×", () => toggle(false), "ui-close query-close", "Close Filter panel"));
+    head.append(h2, button("×", () => toggle(false), "ui-close query-close", "Close filter panel"));
     const input = el("textarea", null, "query-input ui-field"); input.rows = 3; input.spellcheck = false; input.maxLength = MAX_LENGTH;
     input.placeholder = "IsTrack And OnLayer('Top') And Width < 0.2mm"; input.setAttribute("aria-label", "Query expression");
     const error = el("div", null, "query-error"); error.setAttribute("role", "status"); error.id = "query-error"; input.setAttribute("aria-describedby", error.id);
@@ -656,7 +656,7 @@ globalThis.WaffleQueryView = (() => {
     inspectBtn.className = "ui-button rules-query-inspect";
     inspectBtn.dataset.variant = "quiet";
     inspectBtn.dataset.size = "sm";
-    inspectBtn.textContent = "Inspect in Query…";
+    inspectBtn.textContent = "Inspect in query…";
     inspectBtn.hidden = true;
     let lastLoweredSource = "";
     inspectBtn.addEventListener("click", async () => {
@@ -890,7 +890,7 @@ globalThis.WaffleQueryView = (() => {
 
       if (!result || needsCaseCheck) {
         const overlay = matchesCommitted ? undefined : workingOverlayRelation(project, doc, defs, working);
-        const previewCtx = D.context(project, doc, {defs, revision: editorHost?.revision?.(), signal, ...(overlay ? {relation: overlay} : {})});
+        const previewCtx = D.context(project, doc, {defs, revision: editorHost?.revision?.(), signal, retainGeometry: false, ...(overlay ? {relation: overlay} : {})});
         const localPrepared = await Q.prepare(lowered.scope, previewCtx);
         if (!isCurrent() || !localPrepared?.ok) return;
         const localRes = await I.runDocument(localPrepared.plan, previewCtx, {
@@ -922,7 +922,7 @@ globalThis.WaffleQueryView = (() => {
       const overlay = workingMatchesCommitted(project, doc, working) ? undefined : workingOverlayRelation(project, doc, defs, working);
       const baseCtx = doc ? context(project, doc, {defs}) : null;
       return overlay && doc
-        ? D.context(project, doc, {defs, revision: editorHost?.revision?.(), relation: overlay})
+        ? D.context(project, doc, {defs, revision: editorHost?.revision?.(), retainGeometry: false, relation: overlay})
         : queryContext(raw, baseCtx);
     }
 

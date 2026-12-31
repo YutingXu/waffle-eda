@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 if (!globalThis.WaffleLandContours && typeof require === "function") require("../../kernel/geometry/land-contours.js");
 // Design Insights for boards (insights.js is the engine). Each check is advice with a short why,
@@ -35,7 +36,7 @@ globalThis.WaffleInsightsPCB = (() => {
     "insights.neck.current": " At {amps} A, IPC-2152 suggests at least {need} here.",
     "insights.neck.why": "All the current between the two areas, and the return current of the signals above them, has to squeeze through this neck: it has many times the resistance and inductance of the copper around it, heats first, and a thin bridge between wide copper is easily over-etched. Widen the gap the copper flows through, move what blocks it, or stitch both sides to another layer of the same net.",
     "insights.neck.pref_help": "Flag copper necks that may carry too little current.",
-    "insights.neck.learn": "Planes and pours behave like wide, low-impedance conductors only where they are wide. A neck is found from the poured copper itself: the narrowest place on the widest path between two areas that are each much wider than the neck, when there is no other path between them. Parallel paths (a row of antipads, two bridges) are not reported. Threshold and sensitivity: Preferences › Design Insights.",
+    "insights.neck.learn": "Planes and pours behave like wide, low-impedance conductors only where they are wide. A neck is found from the poured copper itself: the narrowest place on the widest path between two areas that are each much wider than the neck, when there is no other path between them. Parallel paths (a row of antipads, two bridges) are not reported. Threshold and sensitivity: Preferences › Design insights.",
     "insights.return.title": "Return path interrupted",
     "insights.return.void": "{net} runs {length} over a gap in its {ref} reference.",
     "insights.return.partial": "{net} runs {length} along the edge of its {ref} reference, partly off the copper.",
@@ -46,7 +47,7 @@ globalThis.WaffleInsightsPCB = (() => {
     "insights.return.unassigned": "{net} changes layer {from} → {to} across an unassigned reference plane on {layers}; assign a board net to each plane layer to verify return-path stitching.",
     "insights.return.why": "A fast signal's return current flows in the reference plane right under the track. A gap or split forces it around: the loop area grows, the impedance jumps, and the signal radiates and couples into its neighbours. At a layer change the return current changes planes too; a stitching via (same net) or a capacitor (different nets) next to the signal via gives it a short path.",
     "insights.return.pref_help": "Flag gaps in the signal return path.",
-    "insights.return.learn": "Checked for high-speed nets: differential pairs, nets with an impedance profile or a high-speed net class, and names such as CLK, USB, DDR, HDMI, PCIe, ETH or MIPI (Preferences › Design Insights can include every signal net). The analysis is the board's own copper (Tools › Signal integrity). Nets covered by a Return Path design rule are left to DRC.",
+    "insights.return.learn": "Checked for high-speed nets: differential pairs, nets with an impedance profile or a high-speed net class, and names such as CLK, USB, DDR, HDMI, PCIe, ETH or MIPI (Preferences › Design insights can include every signal net). The analysis is the board's own copper (Tools › Signal integrity). Nets covered by a Return Path design rule are left to DRC.",
     "insights.return.fix_via": "Add a {net} stitching via",
     "insights.acute.title": "Acute copper angle",
     "insights.acute.corner": "This {layer} track turns through a {angle}° corner.",
@@ -65,7 +66,7 @@ globalThis.WaffleInsightsPCB = (() => {
     "insights.width.marginal": "{net} is set to carry {amps} A; this {width} track has only {margin} % margin over the {need} IPC-2152 width.",
     "insights.width.why": "Undersized copper heats, drops voltage and ages faster. A little margin covers etch tolerance, plating variation and neighbours that warm the track.",
     "insights.width.pref_help": "Compare track widths with expected current.",
-    "insights.width.learn": "Currents come from Design › Rules › Net Currents (or Class Currents). Widths use IPC-2152 with this board's copper thickness. Nets covered by a Current Capacity rule are checked by DRC below the limit; the insight only adds the marginal case.",
+    "insights.width.learn": "Currents come from Design › Design rules › Net currents (or Class currents). Widths use IPC-2152 with this board's copper thickness. Nets covered by a Current Capacity rule are checked by DRC below the limit; the insight only adds the marginal case.",
     "insights.width.fix": "Widen to {width}",
     "insights.thermal.title": "Thermal relief starves the current",
     "insights.thermal.message_one": "{count} relief pad on {net} ({label}) has spokes for about {spokes} of copper; the net is set to carry {amps} A ({need} by IPC-2152).", "insights.thermal.message": "{count} relief pads on {net} ({label}) have spokes for about {spokes} of copper; the net is set to carry {amps} A ({need} by IPC-2152).",
@@ -90,14 +91,14 @@ globalThis.WaffleInsightsPCB = (() => {
     "insights.pair.skew": "{pair}: {p} and {n} differ by {skew} in length.",
     "insights.pair.why": "A differential pair rejects noise and keeps its impedance only while the two tracks stay together; uncoupled stretches and length skew turn part of the signal into common mode, which radiates.",
     "insights.pair.pref_help": "Flag pair spacing and length mismatch.",
-    "insights.pair.learn": "From the Signal Integrity analysis of each pair (Design › Rules › Differential Pairs). Pairs over their Max Uncoupled Length are reported by DRC; this tip appears from 80 % of it.",
+    "insights.pair.learn": "From the signal integrity analysis of each pair (Design › Design rules › Differential pairs routing). Pairs over their max uncoupled length are reported by DRC; this tip appears from 80 % of it.",
     "insights.xtalk.title": "Long parallel run (crosstalk)",
     "insights.xtalk.message": "{victim} runs {length} beside {aggressor} ({gap} gap, {relation}): about {pct} % near-end crosstalk.",
     "insights.xtalk.same": "same layer",
     "insights.xtalk.adjacent": "adjacent layers",
     "insights.xtalk.why": "Tracks side by side couple through their mutual capacitance and inductance; the longer the run and the smaller the gap, the more of one signal appears on the other. Increase the gap (3× the height to the plane is a common rule), shorten the run, or route on layers at right angles.",
     "insights.xtalk.pref_help": "Flag parallel tracks likely to couple.",
-    "insights.xtalk.learn": "A screening estimate from the Signal Integrity crosstalk model (Tools › Signal integrity), for high-speed nets only.",
+    "insights.xtalk.learn": "A screening estimate from the signal integrity crosstalk model (Tools › Signal integrity), for high-speed nets only.",
     "insights.silk.title": "Silkscreen over a pad",
     "insights.silk.message": "Silkscreen crosses pad {pad}.",
     "insights.silk.why": "The fab clips silkscreen away from exposed copper, so the marking comes out broken, and ink left on a pad spoils the solder joint.",
@@ -115,7 +116,7 @@ globalThis.WaffleInsightsPCB = (() => {
     "insights.dead.message": "An island of the {name} pour ({area}) touches nothing on {net}.",
     "insights.dead.why": "Copper that connects to nothing of its net floats: it couples noise between the signals around it, can act as an antenna, and carries no current. Altium and most fabs expect it removed unless it is there on purpose (thieving, shielding stitched elsewhere).",
     "insights.dead.pref_help": "Flag copper left isolated after a pour.",
-    "insights.dead.learn": "Reported for pours with a net whose Remove Dead Copper is off (Pours panel, or the pour's properties). Remove it there, stitch the island with a via, or keep it on purpose.",
+    "insights.dead.learn": "Reported for pours with a net whose Remove dead copper is off (Pours panel, or the pour's properties). Remove it there, stitch the island with a via, or keep it on purpose.",
     "insights.dead.fix": "Remove dead copper",
     "insights.pour.title": "Pour could not be refilled",
     "insights.pour.message": "The {name} pour kept its previous copper because {reason}. It stays stale until it repours.",
@@ -194,6 +195,59 @@ globalThis.WaffleInsightsPCB = (() => {
     }
     if (src !== a) a.set(src.subarray(0, n));
   }
+  // Plain helpers keep necksOf's inner cell loops out of the generator's resumable state machine.
+  function edt1d(g, d, v, z, len, INF) {
+    let k = 0; v[0] = 0; z[0] = -INF; z[1] = INF;
+    for (let q = 1; q < len; q++) {
+      let s = ((g[q] + q * q) - (g[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+      while (s <= z[k]) { k--; s = ((g[q] + q * q) - (g[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]); }
+      k++; v[k] = q; z[k] = s; z[k + 1] = INF;
+    }
+    k = 0;
+    for (let q = 0; q < len; q++) { while (z[k + 1] < q) k++; d[q] = (q - v[k]) * (q - v[k]) + g[v[k]]; }
+  }
+  function edtCols(inside, f, g, d, v, z, W, H, x0, x1, INF) {
+    for (let x = x0; x < x1; x++) {
+      for (let y = 0, idx = x; y < H; y++, idx += W) g[y] = inside[idx] ? INF : 0;
+      edt1d(g, d, v, z, H, INF);
+      for (let y = 0, idx = x; y < H; y++, idx += W) f[idx] = d[y];
+    }
+  }
+  function edtRows(f, g, d, v, z, W, y0, y1, INF) {
+    for (let y = y0; y < y1; y++) {
+      const b = y * W;
+      for (let x = 0; x < W; x++) g[x] = f[b + x];
+      edt1d(g, d, v, z, W, INF);
+      for (let x = 0; x < W; x++) f[b + x] = d[x];
+    }
+  }
+  function mergeSlice(order, f, par, size, peak, NB, C, T, h, ratio, minSide, area, minArea, cands, k0, k1) {
+    let lastF = -1, ws = 0;
+    for (let k = k0; k < k1; k++) {
+      const c = order[k];
+      par[c] = c; size[c] = 1; peak[c] = c;
+      const fc = f[c];
+      if (fc !== lastF) { lastF = fc; ws = 2 * (Math.sqrt(fc) - .5) * h; }
+      let ra = c;
+      for (let q = 0; q < 8; q++) {
+        const m = c + NB[q];
+        if (m < 0 || m >= C || par[m] === -1) continue;
+        let rb = m;
+        while (par[rb] !== rb) { par[rb] = par[par[rb]]; rb = par[rb]; }
+        if (ra === rb) continue;
+        if (ws < T && size[ra] * area >= minArea && size[rb] * area >= minArea) {
+          const wa = 2 * (Math.sqrt(f[peak[ra]]) - .5) * h, wb = 2 * (Math.sqrt(f[peak[rb]]) - .5) * h;
+          const need = Math.max(ratio * Math.max(ws, h), minSide);
+          if (wa >= need && wb >= need) cands.push({c, pa: peak[ra], pb: peak[rb], w: ws, sides: [wa, wb]});
+        }
+        let big, small;
+        if (size[ra] >= size[rb]) { big = ra; small = rb; } else { big = rb; small = ra; }
+        par[small] = big; size[big] += size[small];
+        if (f[peak[small]] > f[peak[big]]) peak[big] = peak[small];
+        ra = big;
+      }
+    }
+  }
   function* necksOf(rings, T, o = {}) {
     const MAX = o.maxCells || 700000, ratio = o.ratio || 2.5, minSide = o.minSide || 2 * T, minArea = o.minArea || 2 * minSide * minSide, verify = o.verify ?? 12;
     // o.due(): whether it is time to yield (the Insights engine's clock). Without it the loops
@@ -245,19 +299,9 @@ globalThis.WaffleInsightsPCB = (() => {
     // Squared Euclidean distance (in cells) to the nearest outside cell centre (Felzenszwalb).
     const INF = 1e20, f = cells("f", Float64Array, C), n = Math.max(W, H), g = new Float64Array(n), d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
     if (due) yield;
-    for (let c = 0; c < C; c++) f[c] = inside[c] ? INF : 0;
-    const edt = len => {
-      let k = 0; v[0] = 0; z[0] = -INF; z[1] = INF;
-      for (let q = 1; q < len; q++) {
-        let s = ((g[q] + q * q) - (g[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
-        while (s <= z[k]) { k--; s = ((g[q] + q * q) - (g[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]); }
-        k++; v[k] = q; z[k] = s; z[k + 1] = INF;
-      }
-      k = 0;
-      for (let q = 0; q < len; q++) { while (z[k + 1] < q) k++; d[q] = (q - v[k]) * (q - v[k]) + g[v[k]]; }
-    };
-    for (let x = 0; x < W; x++) { for (let y = 0; y < H; y++) g[y] = f[y * W + x]; edt(H); for (let y = 0; y < H; y++) f[y * W + x] = d[y]; if (pause((x & 255) === 255)) yield; }
-    for (let y = 0; y < H; y++) { const b = y * W; for (let x = 0; x < W; x++) g[x] = f[b + x]; edt(W); for (let x = 0; x < W; x++) f[b + x] = d[x]; if (pause((y & 255) === 255)) yield; }
+    const colStep = due ? 64 : 256, rowStep = due ? 64 : 256;
+    for (let x = 0; x < W; x += colStep) { edtCols(inside, f, g, d, v, z, W, H, x, Math.min(W, x + colStep), INF); if (due ? due() : x + colStep < W) yield; }
+    for (let y = 0; y < H; y += rowStep) { edtRows(f, g, d, v, z, W, y, Math.min(H, y + rowStep), INF); if (due ? due() : y + rowStep < H) yield; }
     if (due) yield;
     // Cells in decreasing distance (counting sort on the integer squared distance).
     let maxF = 0, count = 0;
@@ -279,30 +323,13 @@ globalThis.WaffleInsightsPCB = (() => {
     // Merge tree of the distance maxima: a cell joining two components that are each wide (peak width and
     // area) at a level narrower than T is a neck candidate (the saddle of the widest path between them).
     const par = cells("par", Int32Array, C).fill(-1, 0, C), size = cells("size", Int32Array, C), peak = cells("peak", Int32Array, C);
-    const find = c => { while (par[c] !== c) { par[c] = par[par[c]]; c = par[c]; } return c; };
-    const widthAt = c => 2 * (Math.sqrt(f[c]) - .5) * h, cands = [], area = h * h;
-    // Neighbour offsets: the four sides first. The loops below index them: inside a generator a
-    // for-of over an array allocates an iterator result per step (hundreds of megabytes of garbage
-    // for one large island), and so does a destructured swap.
+    const cands = [], area = h * h;
+    // Neighbour offsets: the four sides first.
     const NB = Int32Array.of(-1, 1, -W, W, -W - 1, -W + 1, W - 1, W + 1);
-    for (let k = 0; k < count; k++) {
-      const c = order[k];
-      par[c] = c; size[c] = 1; peak[c] = c;
-      const ws = widthAt(c);
-      for (let q = 0; q < 8; q++) {
-        const m = c + NB[q];
-        if (m < 0 || m >= C || par[m] === -1) continue;
-        const ra = find(c), rb = find(m);
-        if (ra === rb) continue;
-        if (ws < T) {
-          const wa = widthAt(peak[ra]), wb = widthAt(peak[rb]), need = Math.max(ratio * Math.max(ws, h), minSide);
-          if (wa >= need && wb >= need && size[ra] * area >= minArea && size[rb] * area >= minArea) cands.push({c, pa: peak[ra], pb: peak[rb], w: ws, sides: [wa, wb]});
-        }
-        const big = size[ra] >= size[rb] ? ra : rb, small = big === ra ? rb : ra;
-        par[small] = big; size[big] += size[small];
-        if (f[peak[small]] > f[peak[big]]) peak[big] = peak[small];
-      }
-      if (due ? (k & 1023) === 1023 && due() : (k & 65535) === 65535) yield;
+    const mStep = due ? 4096 : 65536;
+    for (let k = 0; k < count; k += mStep) {
+      mergeSlice(order, f, par, size, peak, NB, C, T, h, ratio, minSide, area, minArea, cands, k, Math.min(count, k + mStep));
+      if (due ? due() : k + mStep < count) yield;
     }
     if (!cands.length) return [];
     cands.sort((a, b) => a.w - b.w);
@@ -314,18 +341,22 @@ globalThis.WaffleInsightsPCB = (() => {
     for (const cd of cands.slice(0, verify)) {
       stamp++;
       const sx = cd.c % W, sy = (cd.c / W) | 0, rr = cd.w / 2 / h + 2.5, rr2 = rr * rr;
-      const blocked = c => { const dx = c % W - sx, dy = ((c / W) | 0) - sy; return dx * dx + dy * dy <= rr2; };
       let head = 0, tail = 0, reached = false;
-      if (blocked(cd.pa) || blocked(cd.pb)) continue;
+      const pax = cd.pa % W - sx, pay = ((cd.pa / W) | 0) - sy, pbx = cd.pb % W - sx, pby = ((cd.pb / W) | 0) - sy;
+      if (pax * pax + pay * pay <= rr2 || pbx * pbx + pby * pby <= rr2) continue;
       queue[tail++] = cd.pa; seen[cd.pa] = stamp;
       while (head < tail) {
         const c = queue[head++];
         if (c === cd.pb) { reached = true; break; }
-        for (let q = 0; q < 4; q++) {
-          const m = c + NB[q];
-          if (m < 0 || m >= C || !inside[m] || seen[m] === stamp || blocked(m)) continue;
-          seen[m] = stamp; queue[tail++] = m;
-        }
+        const cx = c % W, cy = (c / W) | 0;
+        let m = c - 1;
+        if (m >= 0 && inside[m] && seen[m] !== stamp) { const dx = cx - 1 - sx, dy = cy - sy; if (dx * dx + dy * dy > rr2) { seen[m] = stamp; queue[tail++] = m; } }
+        m = c + 1;
+        if (m < C && inside[m] && seen[m] !== stamp) { const dx = cx + 1 - sx, dy = cy - sy; if (dx * dx + dy * dy > rr2) { seen[m] = stamp; queue[tail++] = m; } }
+        m = c - W;
+        if (m >= 0 && inside[m] && seen[m] !== stamp) { const dx = cx - sx, dy = cy - 1 - sy; if (dx * dx + dy * dy > rr2) { seen[m] = stamp; queue[tail++] = m; } }
+        m = c + W;
+        if (m < C && inside[m] && seen[m] !== stamp) { const dx = cx - sx, dy = cy + 1 - sy; if (dx * dx + dy * dy > rr2) { seen[m] = stamp; queue[tail++] = m; } }
         if (due ? (head & 4095) === 4095 && due() : (head & 262143) === 262143) yield;
       }
       if (reached) continue;
@@ -396,45 +427,42 @@ globalThis.WaffleInsightsPCB = (() => {
       const net = poly?.net || reg.net || "";
       let memo = memos.get(reg);
       if (!memo || memo.key !== key) {
-        let rings;
+        const T = s.width, minSide = 2 * T, tol = Math.min(.01, Math.max(.002, T / 24));
+        // Skip regions whose exact ring bounds already put them past necksOf's cell budget (or below
+        // its minimum side when there are no arcs to bulge outward), before expanding true arcs.
+        let rings = null, skip = 0;
         try {
-          rings = P.contours(reg);
           const c = P.heldField?.(reg, "arcs"), hasArcs = c ? !!c.arcs : !!reg.arcs?.length;
-          if (rings?.length && hasArcs && P.contourEdges) {
-            const tol = Math.min(.01, Math.max(.002, s.width / 24)), RAD = Math.PI / 180;
-            const edgeRings = P.contourEdges(reg, rings);
-            rings = rings.map((raw, ri) => {
-              const edges = edgeRings[ri];
-              if (!edges || !edges.some(e => e.kind === "arc")) return raw;
-              let pts = 0;
-              for (const e of edges) {
-                if (e.kind === "arc" && e.radius > 0 && e.sweep) {
-                  const step = e.radius > tol ? 2 * Math.acos(Math.max(-1, 1 - tol / e.radius)) : Math.PI / 2;
-                  pts += Math.max(1, Math.min(256, Math.ceil(Math.abs(e.sweep * RAD) / Math.max(step, 1e-3))));
-                } else pts++;
+          if (P.runEntries) {
+            const entries = P.runEntries(reg);
+            let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+            for (let ei = 0; ei < entries.length; ei++) {
+              const b = entries[ei].boxes;
+              for (let j = 0; j < b.length; j += 4) {
+                if (b[j] < x0) x0 = b[j];
+                if (b[j + 1] < y0) y0 = b[j + 1];
+                if (b[j + 2] > x1) x1 = b[j + 2];
+                if (b[j + 3] > y1) y1 = b[j + 3];
               }
-              const out = new Float64Array(2 * pts);
-              let k = 0;
-              for (const e of edges) {
-                if (e.kind === "arc" && e.radius > 0 && e.sweep) {
-                  const sw = e.sweep * RAD, step = e.radius > tol ? 2 * Math.acos(Math.max(-1, 1 - tol / e.radius)) : Math.PI / 2;
-                  const segs = Math.max(1, Math.min(256, Math.ceil(Math.abs(sw) / Math.max(step, 1e-3))));
-                  const a0 = e.start * RAD, [cx, cy] = e.center, r = e.radius;
-                  for (let j = 0; j < segs; j++) {
-                    const a = a0 + sw * (j / segs);
-                    out[k++] = cx + r * Math.cos(a); out[k++] = cy - r * Math.sin(a);
-                  }
-                } else { out[k++] = e.a[0]; out[k++] = e.a[1]; }
-              }
-              return out;
-            });
+            }
+            const bw = x1 - x0, bh = y1 - y0;
+            if (!hasArcs) {
+              if (!(bw > 0 && bh > 0) || Math.min(bw, bh) < minSide) skip = 1;
+              else if (Math.max(T / 6, Math.sqrt(bw * bh / 700000)) > T / 2.5) skip = 2;
+            } else if (bw > 4 * tol && bh > 4 * tol && Math.max(T / 6, Math.sqrt((bw - 4 * tol) * (bh - 4 * tol) / 700000)) > T / 2.5) {
+              skip = 2;
+            }
           }
-        } catch { rings = null; }
+          if (!skip) {
+            rings = P.contours(reg);
+            if (rings?.length && hasArcs && P.contourRingsSteps) rings = yield* P.contourRingsSteps(reg, tol, rings, ctx.due);
+          }
+        } catch { rings = null; skip = 0; }
         if (ctx.due()) yield;
-        const necks = rings?.length ? yield* necksOf(rings, s.width, {ratio: s.ratio, due: ctx.due, scratch}) : [];
+        const necks = skip === 2 ? null : skip === 1 || !rings?.length ? [] : yield* necksOf(rings, T, {ratio: s.ratio, due: ctx.due, scratch});
         memo = {key, necks, sig: null, raw: null};
         memos.set(reg, memo);
-        yield;
+        if (ctx.due()) yield;
       }
       if (memo.necks == null) { skipped++; continue; }
       const p0 = poly?.points?.[0] || [0, 0], layer = poly?.layer || reg.layer || "";
@@ -470,6 +498,10 @@ globalThis.WaffleInsightsPCB = (() => {
     const s = I().settingsFor(I().check("returnPlane"), ctx.opts);
     return {returnRadius: s.viaDistance ?? 2, capRadius: s.capDistance ?? 5, minVoid: s.minVoid ?? .3};
   }
+  // What the kept analysis was started with: another answer to either starts it again.
+  const siSig = ctx => JSON.stringify([siOptions(ctx), ctx.opts.inputStamps?.get("returnPlane")]);
+  // The parts that are not fitted, which the active variant and the schematic say too.
+  const leftOut = (project, doc, defs) => G.WaffleVariants ? G.WaffleVariants.leftOut(project, doc, defs).join() : "";
   const viewOf = ctx => ({itemsIn: (b, keep, kinds, any) => ctx.itemsIn(b, keep, kinds, any), netItems: n => ctx.netItemsOf(n), rank: ctx.rank, has: ctx.netHas});
   // The stitching via a missing-via row suggests (return-path.js), worked out with the analysis that
   // found the row (it reads only the board and the distance, not the pass).
@@ -506,7 +538,7 @@ globalThis.WaffleInsightsPCB = (() => {
     if (!K || K.dead || !p || !change) return null;
     if (K.followed?.token === p.to) return K.followed.sets;
     let sets = null;
-    if (K.sig === JSON.stringify(siOptions(ctx)) && p.from && (K.token === p.from || K.prev === p.from)) {
+    if (K.sig === siSig(ctx) && p.from && (K.token === p.from || K.prev === p.from)) {
       // A pass that stopped before it ended left the analysis ahead of the engine's findings: it follows what
       // changed since that pass, and the nets that pass was to read again are still to be read.
       const ahead = K.token !== p.from;
@@ -536,7 +568,7 @@ globalThis.WaffleInsightsPCB = (() => {
     try {
       if (ctx.pass && SI.kept) {
         const k = SI.kept(ctx.doc, ctx.defs, {...o, suggest: suggester(ctx)});
-        k.sig = JSON.stringify(siOptions(ctx));
+        k.sig = siSig(ctx);
         k.start(ctx.doc.items);
         ctx._si = yield* reading(ctx, k, k.context());
         at(k, ctx.pass); k.prev = null; k.followed = {token: ctx.pass.to, sets: null};
@@ -603,10 +635,15 @@ globalThis.WaffleInsightsPCB = (() => {
         if ((e.length || 0) > (g.best.length || 0)) g.best = e;
       }
       // The gap of a split is the split itself: a short void next to a crossing of the same track is not reported twice.
-      const crossings = [...groups.values()].filter(g => g.e.kind === "split-crossing");
+      const crossingsByKey = new Map();
+      for (const g of groups.values()) if (g.e.kind === "split-crossing") {
+        const ck = g.e.id + "\0" + g.e.ref;
+        let list = crossingsByKey.get(ck); if (!list) crossingsByKey.set(ck, list = []); list.push(g);
+      }
       for (const g of groups.values()) {
         const e = g.best, kind = e.kind, length = g.length;
-        if ((kind === "void" || kind === "partial") && crossings.some(c => c.e.id === e.id && c.e.ref === e.ref && I().geometry.dist(c.e.at, e.at) <= length / 2 + 1)) continue;
+        const nearCrossings = (kind === "void" || kind === "partial") ? crossingsByKey.get(e.id + "\0" + e.ref) : null;
+        if (nearCrossings && nearCrossings.some(c => I().geometry.dist(c.e.at, e.at) <= length / 2 + 1)) continue;
         if ((kind === "void") && length < s.minVoid) continue;
         if (kind === "partial" && length < s.minPartial) continue;
         const message = kind === "void" ? say("insights.return.void", {net, length: mm(length), ref: layerName(e.ref)})
@@ -644,11 +681,11 @@ globalThis.WaffleInsightsPCB = (() => {
   function* acuteCheck(ctx, scope) {
     // (a pass over some boxes reads the tracks a hair around them once: those in them, and those that
     // meet an end in them)
-    const boxes = scope?.boxes, near = boxes ? tracksIn(ctx, boxes.map(b => ctx.grow(b, 2e-3))) : null;
-    const s = ctx.settings, out = [], tracks = boxes ? near.filter(i => { const b = ctx.boxOf(i); return b && boxes.some(q => ctx.overlaps(b, q)); }) : tracksIn(ctx, null);
+    const boxes = scope?.boxes, search = ctx.areaBoxes(boxes), near = boxes ? tracksIn(ctx, boxes.map(b => ctx.grow(b, 2e-3))) : null;
+    const s = ctx.settings, out = [], tracks = search ? near.filter(i => { const b = ctx.boxOf(i); return b && search.some(q => ctx.overlaps(b, q)); }) : tracksIn(ctx, null);
     const gen = WaffleLandContours.acuteAnglesGen(tracks, {
       near, boxes, dirty: scope?.dirty, limit: s.angle, due: () => ctx.due(),
-      inBox: (p, b) => ctx.inBox(p, b)
+      inBox: (p, b) => ctx.inArea(p, b)
     });
     let step = gen.next();
     while (!step.done) { yield; step = gen.next(); }
@@ -669,11 +706,11 @@ globalThis.WaffleInsightsPCB = (() => {
   }
 
   // ---------------------------------------------------------------- stubs on high-speed nets
-  // The track of `tracks` that q lies on the interior of a segment of (a T), not at its ends, on b's
-  // layer. Nearly every segment is nowhere near q, and its box says so: only the few that pass are
-  // measured. A plain function with indexed loops, so a net of thousands of segments makes no garbage.
+  // The first track of `tracks` (in document order) that q lies on the interior of a segment of (a T),
+  // not at its ends, on b's layer. Larger nets use a per-layer spatial index (WaffleSpatial preserves
+  // insertion order, so the first matching track is identical to a linear scan).
   const TOUCH = .01;
-  function teeHost(ctx, tracks, b, q) {
+  function teeHostLinear(ctx, tracks, b, q) {
     const x = q[0], y = q[1];
     for (let i = 0; i < tracks.length; i++) {
       const a = tracks[i];
@@ -688,6 +725,16 @@ globalThis.WaffleInsightsPCB = (() => {
     }
     return null;
   }
+  function teeHostIndexed(ctx, layerGrids, b, q) {
+    const g = layerGrids.get(b.layer);
+    if (!g) return null;
+    for (const seg of g.query([q[0] - TOUCH, q[1] - TOUCH, q[0] + TOUCH, q[1] + TOUCH])) {
+      if (seg.track === b) continue;
+      const r = ctx.segDist(q, seg.u, seg.v);
+      if (r.d < TOUCH && r.t > .001 && r.t < .999) return seg.track;
+    }
+    return null;
+  }
   function* stubCheck(ctx, scope) {
     const s = ctx.settings, out = [];
     for (const net of trackNets(ctx, scope?.nets)) {
@@ -697,12 +744,30 @@ globalThis.WaffleInsightsPCB = (() => {
       if (tracks.length < 2) continue;
       const stops = ctx.netItemsOf(net).filter(i => i.kind === "via" || i.kind === "pad").map(i => [i.x, i.y]);
       for (const p of ctx.netPads(net)) stops.push(p.at);
-      const atStop = q => stops.some(x => Math.hypot(x[0] - q[0], x[1] - q[1]) < .05);
+      const stopGrid = stops.length > 16 ? I().geometry.spatialIndex(stops, p => [p[0], p[1], p[0], p[1]], 1) : null;
+      const atStop = stopGrid
+        ? q => stopGrid.query([q[0] - .05, q[1] - .05, q[0] + .05, q[1] + .05]).some(x => Math.hypot(x[0] - q[0], x[1] - q[1]) < .05)
+        : q => stops.some(x => Math.hypot(x[0] - q[0], x[1] - q[1]) < .05);
+      let layerGrids = null;
+      if (tracks.length > 8) {
+        const byLayer = new Map();
+        for (const tr of tracks) {
+          let list = byLayer.get(tr.layer);
+          if (!list) byLayer.set(tr.layer, list = []);
+          const pts = tr.points;
+          for (let k = 1; k < pts.length; k++) {
+            const u = pts[k - 1], v = pts[k];
+            list.push({track: tr, u, v, box: [Math.min(u[0], v[0]), Math.min(u[1], v[1]), Math.max(u[0], v[0]), Math.max(u[1], v[1])]});
+          }
+        }
+        layerGrids = new Map();
+        for (const [layer, segs] of byLayer) if (segs.length) layerGrids.set(layer, I().geometry.spatialIndex(segs, e => e.box, 2));
+      }
       const len = tr => tr.points.reduce((L, p, k) => k ? L + Math.hypot(p[0] - tr.points[k - 1][0], p[1] - tr.points[k - 1][1]) : 0, 0);
       for (const b of tracks) for (const end of [0, b.points.length - 1]) {
         const q = b.points[end];
         if (atStop(q)) continue;
-        const host = teeHost(ctx, tracks, b, q);
+        const host = layerGrids ? teeHostIndexed(ctx, layerGrids, b, q) : teeHostLinear(ctx, tracks, b, q);
         if (!host) continue;
         const L = len(b);
         if (L < s.length) continue;
@@ -763,14 +828,15 @@ globalThis.WaffleInsightsPCB = (() => {
   // ---------------------------------------------------------------- vias in pads
   const padContains = (p, q, grow = 0) => WaffleLandContours.padContains(p, q, grow);
   function vipCheck(ctx, scope) {
-    const out = [], among = ctx.landsIn(scope?.boxes || null);
-    const vias = ctx.itemsIn(scope?.boxes || null, null, VIAS, true);
+    const boxes = scope?.boxes, search = ctx.areaBoxes(boxes);
+    const out = [], among = ctx.landsIn(search);
+    const vias = ctx.itemsIn(search, null, VIAS, true);
     WaffleLandContours.viasUnderSmd(
       vias,
       (v, fn) => ctx.landsAt(among, [v.x - .01, v.y - .01, v.x + .01, v.y + .01], fn),
       {
         requirePart: true,
-        inBounds: scope?.boxes ? p => scope.boxes.some(b => ctx.inBox(p, b)) : null,
+        inBounds: boxes ? p => boxes.some(b => ctx.inArea(p, b)) : null,
         skipVia: (v, filled) => filled || ctx.ruleCovers("hdiVias", {net: v.net || ""})
       },
       ({via: v, pad: hit}) => {
@@ -787,41 +853,109 @@ globalThis.WaffleInsightsPCB = (() => {
   }
 
   // ---------------------------------------------------------------- decoupling
+  // Exact 2D KD-tree for nearest decoupling capacitor (ties break by original index, matching linear scan).
+  function kdSelect(pts, lo, hi, k, axis) {
+    while (lo < hi) {
+      const p = pts[(lo + hi) >> 1][axis];
+      let i = lo, j = hi;
+      while (i <= j) {
+        while (pts[i][axis] < p) i++;
+        while (pts[j][axis] > p) j--;
+        if (i <= j) { const t = pts[i]; pts[i] = pts[j]; pts[j] = t; i++; j--; }
+      }
+      if (j < k) lo = i;
+      if (k < i) hi = j;
+    }
+  }
+  function kdBuild(pts, lo, hi, depth) {
+    if (lo > hi) return null;
+    const axis = depth & 1, mid = (lo + hi) >> 1;
+    if (lo < hi) kdSelect(pts, lo, hi, mid, axis);
+    return {p: pts[mid], axis, left: kdBuild(pts, lo, mid - 1, depth + 1), right: kdBuild(pts, mid + 1, hi, depth + 1)};
+  }
+  function kdNearest(root, q, dist) {
+    let bestD = Infinity, bestIdx = Infinity, bestC = null;
+    const visit = node => {
+      if (!node) return;
+      const p = node.p, d = dist(q, p.c.pad.at);
+      if (d < bestD || (d === bestD && p.idx < bestIdx)) { bestD = d; bestIdx = p.idx; bestC = p.c; }
+      const diff = q[node.axis] - p[node.axis];
+      visit(diff <= 0 ? node.left : node.right);
+      if (Math.abs(diff) <= bestD) visit(diff <= 0 ? node.right : node.left);
+    };
+    visit(root);
+    return bestC ? {d: bestD, c: bestC} : null;
+  }
   // Per supply net: each IC (U…, IC…, three pads or more) with pins on it, and the capacitors (C…, two
   // pads) between it and a ground. An edit of a part or pad concerns the nets of its pins, as they
   // were and as they are; only those nets' pads are placed.
+  function decouplingOf(ctx, net, fits, supply = ctx.isPower(net)) {
+    const caps = [], ics = [];
+    if (supply) for (const part of ctx.netItemsOf(net).filter(i => i.kind === "part" && fits(i))) {
+      const ref = part.ref || "", ic = /^(U|IC)\d/i.test(ref);
+      if (!ic && !/^C\d/i.test(ref)) continue;
+      const all = ctx.partPads(part);
+      if (ic ? all.length < 3 : all.length !== 2) continue;
+      const mine = all.filter(p => p.net === net);
+      if (!mine.length) continue;
+      if (ic) { ics.push({part, pins: mine}); continue; }
+      // A capacitor between this supply and a ground: its pad on the supply.
+      const [a, b] = all;
+      for (const [x, y] of [[a, b], [b, a]]) if (x.net === net && ctx.isGround(y.net)) caps.push({part, pad: x});
+    }
+    // The capacitor nearest to a pin: {d, c}, or null.
+    const tree = caps.length > 16 && caps.every(c => Number.isFinite(c.pad.at[0]) && Number.isFinite(c.pad.at[1]))
+      ? kdBuild(caps.map((c, idx) => ({0: c.pad.at[0], 1: c.pad.at[1], idx, c})), 0, caps.length - 1, 0) : null;
+    const nearest = pin => {
+      if (tree && Number.isFinite(pin.at[0]) && Number.isFinite(pin.at[1])) return kdNearest(tree, pin.at, ctx.dist);
+      let best = null;
+      for (const c of caps) { const d = ctx.dist(pin.at, c.pad.at); if (!best || d < best.d) best = {d, c}; }
+      return best;
+    };
+    return {caps, ics, nearest};
+  }
   function decapCheck(ctx, scope) {
     const s = ctx.settings, out = [];
+    if (!G.WaffleVariants) { ctx.notes.push("Decoupling capacitors were not checked (the assembly variants module is not loaded)."); return out; }
+    const fits = G.WaffleVariants.fitter(ctx.project, ctx.doc, ctx.defs);
     for (const net of scope?.nets ?? ctx.netNames()) {
-      if (!ctx.isPower(net)) continue;
-      const parts = ctx.netItemsOf(net).filter(i => i.kind === "part");
-      const caps = [], ics = [];
-      for (const part of parts) {
-        const ref = part.ref || "", ic = /^(U|IC)\d/i.test(ref);
-        if (!ic && !/^C\d/i.test(ref)) continue;
-        const all = ctx.partPads(part);
-        if (ic ? all.length < 3 : all.length !== 2) continue;
-        const mine = all.filter(p => p.net === net);
-        if (!mine.length) continue;
-        if (ic) { ics.push({part, pins: mine}); continue; }
-        // A capacitor between this supply and a ground: its pad on the supply.
-        const [a, b] = all;
-        for (const [x, y] of [[a, b], [b, a]]) if (x.net === net && ctx.isGround(y.net)) caps.push({part, pad: x});
-      }
+      const {caps, ics, nearest} = decouplingOf(ctx, net, fits);
       if (!caps.length) continue;
       for (const {part, pins} of ics) {
         let worst = null;
-        for (const pin of pins) {
-          let best = null;
-          for (const c of caps) { const d = ctx.dist(pin.at, c.pad.at); if (!best || d < best.d) best = {d, c}; }
-          if (best && (!worst || best.d > worst.d)) worst = {...best, pin};
-        }
+        for (const pin of pins) { const best = nearest(pin); if (best && (!worst || best.d > worst.d)) worst = {...best, pin}; }
         if (!worst || worst.d <= s.distance) continue;
         out.push({objects: [part.id, worst.c.part.id], at: worst.pin.at.slice(), net, value: worst.d, line: [worst.pin.at, worst.c.pad.at],
           message: say("insights.decap.message", {net, cap: worst.c.part.ref, distance: mm(worst.d), ref: part.ref, pin: worst.pin.number}), sig: ["decap", worst.pin.number, Math.round(worst.d / 2)].join("|")});
       }
     }
     return out;
+  }
+  /** The supply nets of a board: by their name, and those that a pin of an IC names or marks as its supply on the sheet (PVDD on DCBUS). */
+  function suppliesOf(ctx) {
+    const out = new Set(ctx.netNames().filter(ctx.isPower)), POWER = 7;
+    const sheet = new Map(ctx.project.documents.flatMap(d => d.kind === "schematic" ? d.items : []).filter(i => i.kind === "part" && /^(U|IC)\d/i.test(i.ref || "")).map(i => [i.link || i.id, i]));
+    for (const part of ctx.doc.items) for (const pin of part.kind === "part" && ctx.defs.get(sheet.get(part.link)?.def)?.symbol?.pins || []) {
+      const net = part.pinNets?.[pin.number];
+      if (net && !ctx.isGround(net) && !ctx.isGround(pin.name) && (pin.electrical === POWER || ctx.isPower(pin.name))) out.add(net);
+    }
+    return [...out].sort();
+  }
+  /** The decoupling of a board, the farthest first: each supply pin of an IC with its nearest capacitor, and each capacitor
+   *  with its nearest supply pin. {supplies, limit, pins: [{part, pin, net, d?, cap?}], caps: [{part, pad, net, d?, to?, pin?}]}; no d: there is none on that net. */
+  function decoupling(project, doc, defs) {
+    if (!G.WaffleVariants) throw Error("The assembly variants module is not loaded.");
+    const ctx = I().context(project, doc, defs), supplies = suppliesOf(ctx), fits = G.WaffleVariants.fitter(project, doc, defs), pins = [], caps = [], first = (a, b) => (b.d ?? Infinity) - (a.d ?? Infinity) || 0;
+    for (const net of supplies) {
+      const found = decouplingOf(ctx, net, fits, true);
+      for (const {part, pins: own} of found.ics) for (const pin of own) { const best = found.nearest(pin); pins.push({part, pin, net, ...(best && {d: best.d, cap: best.c.part})}); }
+      for (const {part, pad} of found.caps) {
+        let best = null;
+        for (const ic of found.ics) for (const pin of ic.pins) { const d = ctx.dist(pin.at, pad.at); if (!best || d < best.d) best = {d, to: ic.part, pin}; }
+        caps.push({part, pad, net, ...best});
+      }
+    }
+    return {supplies, limit: I().settingsFor(I().check("decap")).distance, pins: pins.sort(first), caps: caps.sort(first)};
   }
 
   // ---------------------------------------------------------------- differential pairs and crosstalk (si.js)
@@ -870,11 +1004,13 @@ globalThis.WaffleInsightsPCB = (() => {
     for (const x of scope?.kept || []) if (x.netPair) seen.add(x.netPair.join("\u0001"));
     for (const n of trackNets(ctx, scope?.nets)) { if (ctx.highSpeed(n)) nets.push(n); if (ctx.due()) yield; }
     if (!nets.length || !(yield* siContext(ctx))) return out;
+    const pairKeys = new Set();
+    for (const p of ctx.pairs) if (p.positive && p.negative) { pairKeys.add(p.positive + "\0" + p.negative); pairKeys.add(p.negative + "\0" + p.positive); }
     for (const net of nets) {
       const r = yield* siNet(ctx, net);
       yield;
       for (const x of r?.crosstalk || []) {
-        if (!(x.nextPct >= s.next) || ctx.pairNets.has(x.aggressor) && G.WaffleRules && ctx.pairs.some(p => (p.positive === net && p.negative === x.aggressor) || (p.negative === net && p.positive === x.aggressor))) continue;
+        if (!(x.nextPct >= s.next) || ctx.pairNets.has(x.aggressor) && G.WaffleRules && pairKeys.has(net + "\0" + x.aggressor)) continue;
         if (x.length < s.length) continue;
         const k = [net, x.aggressor].sort().join("\u0001");
         if (seen.has(k)) continue;
@@ -946,17 +1082,17 @@ globalThis.WaffleInsightsPCB = (() => {
   function ringCheck(ctx, scope) {
     const rules = ctx.compiledRules, kit = G.WaffleRules?.kit, out = [];
     if (!rules?.byType.annularRing.length || !kit) return out;
-    const boxes = scope?.boxes, margin = ctx.settings.margin;
+    const boxes = scope?.boxes, search = ctx.areaBoxes(boxes), margin = ctx.settings.margin;
     // Only the edited neighborhood is measured on an area pass. The rule is
     // compiled against the whole board, with the same hole subjects as DRC.
-    const items = ctx.itemsIn(boxes || null, null, HOLED).filter(i => i.kind === "part" || i.kind === "pad" && i.drill > 0 && i.plated !== false ||
+    const items = ctx.itemsIn(search, null, HOLED).filter(i => i.kind === "part" || i.kind === "pad" && i.drill > 0 && i.plated !== false ||
       i.kind === "via" && i.drill > 0 && !i.padStack && !i.stackMode);
     const {holes} = kit.extract(ctx.doc, ctx.defs, {items, holesOnly: true});
     const platedHoles = new Map();
     for (const hole of holes) if (hole.parent && hole.plated) platedHoles.set(hole.id, (platedHoles.get(hole.id) || 0) + 1);
     for (const hole of holes) {
       const {id, at, drill, net, item, parent, padIndex, padCount} = hole;
-      if (!at.every(Number.isFinite) || boxes && !boxes.some(b => ctx.inBox(at, b))) continue;
+      if (!at.every(Number.isFinite) || boxes && !boxes.some(b => ctx.inArea(at, b))) continue;
       const via = hole.kind === "via";
       // The advisory measures the authored land, including for stacked pads.
       const fallback = hole.parent ? +item.diameter || .5 : 0;
@@ -1034,15 +1170,15 @@ globalThis.WaffleInsightsPCB = (() => {
     const rings = [O];
     try { for (const h of G.WaffleBoardShape?.holes?.(ctx.doc) || []) if (Array.isArray(h) && h.length > 2) rings.push(h); } catch { /* outline only */ }
     for (const r of rings) for (let k = 0; k < r.length; k++) edges.push([r[k], r[(k + 1) % r.length]]);
-    const g = ctx.grid(4);
-    for (const e of edges) g.insert([Math.min(e[0][0], e[1][0]), Math.min(e[0][1], e[1][1]), Math.max(e[0][0], e[1][0]), Math.max(e[0][1], e[1][1])], e);
-    const reach = gap + s.margin + 2;
+    const g = I().geometry.spatialIndex(edges, e => [Math.min(e[0][0], e[1][0]), Math.min(e[0][1], e[1][1]), Math.max(e[0][0], e[1][0]), Math.max(e[0][1], e[1][1])], Math.max(4, gap + s.margin));
     const nearEdge = (a, b, half) => {
+      const reach = Math.max(0, gap + s.margin + half);
+      if (!Number.isFinite(reach)) return null;
       let best = null;
-      g.query([Math.min(a[0], b[0]) - reach, Math.min(a[1], b[1]) - reach, Math.max(a[0], b[0]) + reach, Math.max(a[1], b[1]) + reach], e => {
+      for (const e of g.query([Math.min(a[0], b[0]) - reach, Math.min(a[1], b[1]) - reach, Math.max(a[0], b[0]) + reach, Math.max(a[1], b[1]) + reach])) {
         const d = ctx.segSeg(a, b, e[0], e[1]) - half;
         if (!best || d < best.d) best = {d, e};
-      });
+      }
       return best;
     };
     const flag = (id, a, b, half, net) => {
@@ -1052,7 +1188,7 @@ globalThis.WaffleInsightsPCB = (() => {
       const p = a === b ? a : ctx.segDist(at, a, b).at;
       out.push({objects: [id], at: p.slice(), net: net || null, value: r.d, message: say("insights.edge.message", {distance: mm(r.d), above: mm(r.d - gap), min: mm(gap)}), sig: ["edge", Math.round(r.d * 20)].join("|")});
     };
-    for (const i of ctx.itemsIn(scope?.boxes || null, null, TRACKS_VIAS)) {
+    for (const i of ctx.itemsIn(ctx.areaBoxes(scope?.boxes), null, TRACKS_VIAS)) {
       if (i.kind === "track" && COPPER.test(i.layer || "Top") && !i.keepout && Array.isArray(i.points)) {
         const done = out.length;
         for (let k = 1; k < i.points.length && out.length === done; k++) flag(i.id, i.points[k - 1], i.points[k], (+i.width || 0) / 2, i.net);
@@ -1068,7 +1204,7 @@ globalThis.WaffleInsightsPCB = (() => {
     R({id: "neck", kind: "pcb", severity: "advice", title: t("insights.neck.title"), why: t("insights.neck.why"), prefHelp: () => t("insights.neck.pref_help"), learnMore: t("insights.neck.learn"), scope: "pour", dirtyKinds: ["polygon"], heavy: true, copper: true, needs: ["WafflePolygonPour"],
       defaults: {width: {low: .3, normal: .5, high: .8}, ratio: 2.5}, settings: [{key: "width", label: "Neck narrower than", unit: "mm", min: .05, max: 5, step: .05}], run: neckCheck});
     R({id: "returnPlane", kind: "pcb", severity: "advice", title: t("insights.return.title"), why: t("insights.return.why"), prefHelp: () => t("insights.return.pref_help"), learnMore: t("insights.return.learn"), scope: "net", heavy: true,
-      needs: ["WaffleSI", "WaffleReturnPath"], alsoNets: returnAlsoNets, follow: followed, copper: true,
+      needs: ["WaffleSI", "WaffleReturnPath"], schematicInputs: true, inputStamp: leftOut, alsoNets: returnAlsoNets, follow: followed, copper: true,
       defaults: {viaDistance: {low: 3, normal: 2, high: 1}, capDistance: {low: 8, normal: 5, high: 3}, minVoid: {low: 1, normal: .3, high: .1}, minPartial: {low: 3, normal: 1, high: .5}},
       settings: [{key: "viaDistance", label: "Stitching via within", unit: "mm", min: .2, max: 20, step: .1}, {key: "capDistance", label: "Stitching capacitor within", unit: "mm", min: .5, max: 50, step: .5}],
       run: returnCheck});
@@ -1082,7 +1218,7 @@ globalThis.WaffleInsightsPCB = (() => {
     R({id: "thermalCurrent", kind: "pcb", severity: "advice", title: t("insights.thermal.title"), why: t("insights.thermal.why"), prefHelp: () => t("insights.thermal.pref_help"), learnMore: t("insights.thermal.learn"), scope: "net", needs: ["WafflePolygonPour"], alsoKinds: ["part", "pad"],
       run: thermalCheck});
     R({id: "viaInPad", kind: "pcb", severity: "advice", title: t("insights.vip.title"), why: t("insights.vip.why"), prefHelp: () => t("insights.vip.pref_help"), learnMore: t("insights.vip.learn"), scope: "area", reach: 3, run: vipCheck});
-    R({id: "decap", kind: "pcb", severity: "tip", title: t("insights.decap.title"), why: t("insights.decap.why"), prefHelp: () => t("insights.decap.pref_help"), learnMore: t("insights.decap.learn"), scope: "net", dirtyKinds: ["part", "pad"],
+    R({id: "decap", kind: "pcb", severity: "tip", title: t("insights.decap.title"), why: t("insights.decap.why"), prefHelp: () => t("insights.decap.pref_help"), learnMore: t("insights.decap.learn"), scope: "net", dirtyKinds: ["part", "pad"], needs: ["WaffleVariants"], schematicInputs: true, inputStamp: leftOut,
       defaults: {distance: {low: 10, normal: 5, high: 3}}, settings: [{key: "distance", label: "Capacitor farther than", unit: "mm", min: .5, max: 50, step: .5}], run: decapCheck});
     R({id: "diffPair", kind: "pcb", severity: "tip", title: t("insights.pair.title"), why: t("insights.pair.why"), prefHelp: () => t("insights.pair.pref_help"), learnMore: t("insights.pair.learn"), scope: "net", heavy: true, needs: ["WaffleSI"], alsoNets: pairAlsoNets, follow: followed, copper: true,
       defaults: {near: .8, uncoupled: {low: 10, normal: 5, high: 2.5}, skew: {low: 2.5, normal: 1, high: .5}},
@@ -1100,5 +1236,5 @@ globalThis.WaffleInsightsPCB = (() => {
     return true;
   }
   install();
-  return Object.freeze({necksOf, install, releaseSI});
+  return Object.freeze({necksOf, decoupling, install, releaseSI});
 })();

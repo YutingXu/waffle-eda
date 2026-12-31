@@ -28,9 +28,10 @@ globalThis.WaffleDesignQueryGeometry = (() => {
     return finiteBox(bounds) ? bounds : undefined;
   };
 
-  function create({doc, defs, lookup, searchOwners, journal, revision, definitionSource, projectId, occurrence, canRead, allows} = {}) {
+  function create({doc, defs, lookup, searchOwners, journal, revision, definitionSource, projectId, occurrence, canRead, allows, retained, isDragging} = {}) {
     const projected = new Map(), definitions = new Map();
     const currentDefs = () => (typeof defs === "function" ? defs() : defs) || noDefinitions;
+    const dragLive = store => !!(isDragging ? isDragging() : store?.dragging?.(doc));
     let owners, names, frame, index, stackKeys = {};
 
     const stackKinds = new Set(["via", "part", "pad", "polygon"]), outerLayers = new Set([undefined, null, "", "Top", "Bottom", "Multi"]);
@@ -39,7 +40,7 @@ globalThis.WaffleDesignQueryGeometry = (() => {
     function sync() {
       if (!doc || doc.kind !== "pcb" || !K() || canRead?.() === false) return null;
       const store = typeof journal === "function" ? journal() : journal;
-      if (store?.unrecorded?.()) return null;
+      if (store?.unrecorded?.() || retained && dragLive(store)) return null;
       const token = typeof revision === "function" ? revision() : revision;
       const state = store?.documentVersions?.(doc, undefined, true);
       const cold = !state && token != null ? store?.verifiedDocumentVersion?.(doc) : undefined;
@@ -298,16 +299,17 @@ globalThis.WaffleDesignQueryGeometry = (() => {
     }
 
     function regionFeatures(item) {
-      const S = globalThis.WaffleBoardShape, exact = item.regionShape && S?.regionOf?.(item);
+      const S = globalThis.WaffleBoardShape, areas = globalThis.WaffleResolvedLand?.regionAreas(item);
       const span = spanOf(item), r = Math.max(0, (item.width || 0) / 2);
-      if (exact?.contour) {
-        const outer = S.flattenContour(exact.contour, .001), holes = (exact.cutouts || []).map(loop => S.flattenContour(loop, .001));
-        if (outer.length < 3 || !outer.every(finitePoint)) return null;
-        if (!holes.length) {
-          const pieces = globalThis.WaffleRules?.fillPieces?.(outer);
-          if (pieces?.length) return {basis:"clearance", features:pieces.map(piece => K().feature({span}, piece, r))};
-        }
-        return filledOutline(span, r, outer, holes.filter(ring => ring.length >= 3 && ring.every(finitePoint)));
+      if (areas) {
+        const features = areas.flatMap(area => {
+          const outer = S.flattenContour(area.outer, .001), holes = area.holes.map(loop => S.flattenContour(loop, .001));
+          if (outer.length < 3 || !outer.every(finitePoint)) return [];
+          const pieces = !holes.length && globalThis.WaffleRules?.fillPieces?.(outer);
+          if (pieces?.length) return pieces.map(piece => K().feature({span}, piece, r));
+          return filledOutline(span, r, outer, holes.filter(ring => ring.length >= 3 && ring.every(finitePoint)))?.features || [];
+        });
+        return features.length ? {basis:"clearance", features} : null;
       }
       let pts = item.points || item.outline;
       if (!pts && (item.fillRect || item.kind === "keepout" || item.kind === "fill") &&
@@ -487,7 +489,7 @@ globalThis.WaffleDesignQueryGeometry = (() => {
       // answer is unknown (null).
       const measured = () => {
         const now = sync(), store = typeof journal === "function" ? journal() : journal;
-        if (!now && (canRead?.() === false || store?.root?.()?.documents?.includes(doc))) return null;
+        if (!now && (canRead?.() === false || store?.root?.()?.documents?.includes(doc) || retained && dragLive(store))) return null;
         if (now !== at) { const found = now && resolve(); anchor = found && resolveAnchor(found, mode); at = now; }
         if (!anchor) throw Error("The nearby anchor is unavailable in this view.");
         return anchor;
@@ -508,16 +510,20 @@ globalThis.WaffleDesignQueryGeometry = (() => {
 
   function context(project, doc, opts = {}) {
     if (!project || doc?.kind !== "pcb") return undefined;
-    const {authority, store, defs:explicitDefs, getRevision:readRevision, revision, allows, lookup, searchOwners} = opts;
+    const {authority, store, defs:explicitDefs, getRevision:readRevision, revision, allows, lookup, searchOwners, retainGeometry} = opts;
     const occurrence = opts.instanceId ?? opts.occurrenceId;
     const canRead = () => !authority || !authority.revoked && authority.readProject !== false &&
       (!authority.projectId || authority.projectId === project.id) && (!authority.canReadDocument || authority.canReadDocument(doc.id)) &&
       (!authority.documentIds || (authority.documentIds.has?.(doc.id) ?? authority.documentIds.includes(doc.id)));
     const getStore = () => store || (globalThis.WaffleJournal?.root?.() === project ? globalThis.WaffleJournal : undefined);
+    const isDragging = () => !!(store || globalThis.WaffleJournal)?.dragging?.(doc);
     const getRevision = () => readRevision?.() ?? (typeof revision === "function" ? revision() : revision);
     const definitionSource = () => explicitDefs || project.library;
+    // Never read from or write into a cross-edit retained geometry while a live drag or unrecorded edit is active.
+    const retain = retainGeometry !== false && !allows && !lookup && !searchOwners && canRead() &&
+      !isDragging() && !getStore()?.unrecorded?.();
     let entry, partition;
-    if (!allows && !lookup && !searchOwners && canRead()) {
+    if (retain) {
       let byDocument = contexts.get(project);
       if (!byDocument) contexts.set(project, byDocument = new WeakMap());
       let cache = byDocument.get(doc);
@@ -542,7 +548,7 @@ globalThis.WaffleDesignQueryGeometry = (() => {
       return definitions;
     };
     entry.geometry = create({doc, defs, definitionSource, projectId:project.id, occurrence, journal:getStore,
-      revision:() => entry.revision(), canRead, allows, lookup, searchOwners});
+      revision:() => entry.revision(), canRead, allows, lookup, searchOwners, retained:retain, isDragging});
     if (partition && partition.size >= 8 && !partition.has(occurrence)) partition.delete(partition.keys().next().value);
     partition?.set(occurrence, entry);
     return entry.geometry;

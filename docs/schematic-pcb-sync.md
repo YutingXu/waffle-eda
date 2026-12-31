@@ -1,6 +1,6 @@
 # Schematic ↔ PCB sync and support placement
 
-Waffle keeps the schematic and the board in step the way Altium does: **Design › Update PCB from schematics** and **Design › Update schematics from PCB**. Both open one dialog, the Engineering Change Order (ECO): the list of differences, which you tick and then apply.
+Waffle keeps the schematic and the board in step the way Altium does: **Design › Update PCB document** and **Design › Update schematics from PCB**. Both open one dialog, the Engineering Change Order (ECO): the list of differences, which you tick and then apply.
 
 ![The sync dialog](images/sync-dialog.png)
 
@@ -44,7 +44,7 @@ After each Execute, Waffle remembers the values that both sides agreed on (desig
 
 ![The out-of-sync indicator](images/sync-status.png)
 
-While the schematic and the board differ, the status bar shows **Board out of sync: 3 changes** (with "· 1 conflict" when there is one). When only the board changed, it shows **Schematic out of sync**. Click it to open the matching update.
+While the schematic and the board differ, the status bar shows **Board out of sync: 3 changes** (with "· 1 conflict" when there is one). When only the board changed, it shows **Schematic out of sync**. A net that has another name on the board counts once, whatever number of rows the update has for its pads. Click it to open the matching update.
 
 The check is cheap. When the editor is idle after an edit, Waffle takes a fingerprint of the board's parts (designators, comments, footprints, links, pad nets and parameters, but not positions or copper) and of the schematic sheets. It compares the two designs only when a fingerprint changed, so moving parts and routing never trigger a comparison.
 
@@ -57,7 +57,7 @@ The check is cheap. When the editor is idle after an edit, Waffle takes a finger
 - **Moving a group.** Each group is labelled with its sheet name. Drag the label to move the whole group (one undo step). The label disappears once the group's parts are on the board.
 - **Rooms.** **Create a room per sheet** (remembered between sessions) adds a room around each group, as Altium does.
 - **Arranging inside the board.** **Arrange new parts inside the board** packs the parts inside the outline instead (off by default).
-- **The hint.** A small hint explains the groups the first time. It has a "Don't show again" box. **Sync settings › Show the grouping hint again** brings it back.
+- **The hint.** A small hint explains the groups the first time. It has a "Don’t show again" box. **Sync settings › Show the grouping hint again** brings it back.
 
 ## Place support components
 

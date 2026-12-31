@@ -38,7 +38,7 @@ namespace Waffle.Windows
         bool launchFailed;
         bool fullScreen;
         bool active = true;
-        // Efficiency mode's Automatic follows energy saver / battery saver (PowerSaving.cs, app/kernel/runtime/power.js).
+        // Efficiency mode's Automatic follows energy saver / battery saver (PowerSaving.cs, app/shell/loader-workers/power.js).
         readonly PowerSaving power = new PowerSaving();
         readonly List<IntPtr> powerNotifications = new List<IntPtr>();
         // Waffle draws its own title bar (window-caption.js): the system caption is removed and the page's
@@ -312,7 +312,7 @@ namespace Waffle.Windows
             foreach (var form in forms) form.CloseProgrammatically();
         }
 
-        public MainWindow(string root, string support, IList<string> startup, Action<IList<string>> openProjectWindow, TranslatorFiles translators, RecentProjects recent, string startupLink = null, bool qualification = false)
+        public MainWindow(string root, string support, IList<string> startup, Action<IList<string>> openProjectWindow, TranslatorFiles translators, RecentProjects recent, string startupLink = null, bool qualification = false, LocatedProjects located = null)
         {
             this.root = root;
             this.support = support;
@@ -320,7 +320,7 @@ namespace Waffle.Windows
             this.translators = translators;
             this.startupLink = startupLink;
             this.qualification = qualification;
-            host = new Host(fs, this, new GitRunner(root), support, translators, recent, supportArchitecture: Native.SupportArchitecture);
+            host = new Host(fs, this, new GitRunner(root), support, translators, recent, supportArchitecture: Native.SupportArchitecture, located: located);
             host.ExternalUi = this;
             host.Lan = new LanRelay(new DnsSdDiscovery(), () => LanNetworks.Inventory(Native.HardwareInterface));
             host.ToolWindowMessage = HandleToolWindowMessage;

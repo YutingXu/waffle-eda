@@ -19,7 +19,7 @@ globalThis.WafflePalettePersonal = (() => {
     "personal.removed":"Removed.",
     "personal.aliasGroup":"Command aliases and shortcuts",
     "personal.command":"Command",
-    "personal.preferences":"Search Preferences",
+    "personal.preferences":"Search preferences",
     "personal.aliases":"Aliases",
     "personal.aliasHint":"Separate aliases with commas.",
     "personal.saveAliases":"Save aliases",
@@ -33,12 +33,12 @@ globalThis.WafflePalettePersonal = (() => {
     "personal.remove":"Remove",
     "personal.edit":"Edit",
     "personal.snippets":"Saved snippets",
-    "personal.snippetHint":"Use Save Selection as Snippet in Search to save objects here.",
+    "personal.snippetHint":"Use Save selection as snippet in search to save objects here.",
     "personal.clipboard":"Browse clipboard history",
     "personal.clipboardEmpty":"Copy objects to see them in the clipboard history.",
     "personal.thumbnailUnavailable":"Preview unavailable.",
     "personal.paste":"Place",
-    "personal.saveSnippet":"Save Selection as Snippet",
+    "personal.saveSnippet":"Save selection as snippet",
     "personal.renameSnippet":"Rename snippet",
     "personal.saveClip":"Save as snippet",
     "personal.snippetName":"Snippet name",
@@ -49,11 +49,11 @@ globalThis.WafflePalettePersonal = (() => {
     "personal.targetChanged":"Return to the document where you opened Search.",
     "personal.missingClip":"This clipboard entry is no longer available.",
     "personal.clipFull":"This selection does not fit in the clipboard history.",
-    "personal.searchLibrary":"Search Library",
-    "personal.searchHelp":"Search Docs",
-    "personal.searchProvider":"Search Extension Providers",
-    "personal.newNet":"Create Net Label",
-    "personal.newText":"Create Text",
+    "personal.searchLibrary":"Search library",
+    "personal.searchHelp":"Search docs",
+    "personal.searchProvider":"Search extension providers",
+    "personal.newNet":"Create net label",
+    "personal.newText":"Create text",
     "personal.netName":"Net name",
     "personal.text":"Text",
     "personal.nonEmpty":"Enter text to place.",
@@ -174,6 +174,7 @@ globalThis.WafflePalettePersonal = (() => {
       const plan = selection.prepare(project,doc,clip,h.defs());
       let ids, wired = [];
       if (h.edit(() => { ids = plan.commit(point); wired = G.WafflePastePlan?.finish(doc, h, ids) || []; }, undefined, () => G.WafflePastePlan?.touched(doc, ids, plan, wired)) === false) return;
+      if (plan.left) h.info(plan.left);
       h.select(ids); h.canvas()?.focus();
     }
     const pending=selection.demand(clip,project);
@@ -184,7 +185,8 @@ globalThis.WafflePalettePersonal = (() => {
     function place() {
       if (!held()) throw Error(t("personal.targetChanged"));
       const plan = G.WaffleBlocks.prepare(h.project(),block,point);
-      if (h.edit(() => {h.project().library.push(...plan.library); doc.items.push(...plan.items);}, undefined, [{doc, items: plan.items}, {library: plan.library}]) === false) return;
+      if (h.edit(() => {h.project().library.push(...plan.library); WaffleBodyModels.add(doc, plan.items, plan.models); doc.items.push(...plan.items);}, undefined, [{doc, items: plan.items, fields: ["bodyModels"]}, {library: plan.library}]) === false) return;
+      if (plan.left) h.info(plan.left);
       h.select(plan.items.map(i => i.id)); h.canvas()?.focus();
     }
     const pending = G.WaffleLazy.forContent(h.project(),{documents:[{kind:"pcb",items:block.items}],library:block.library});
@@ -317,7 +319,7 @@ globalThis.WafflePalettePersonal = (() => {
     const buttons = menuButtons(key), first = buttons[0];
     if (!first) return null;
     const power = key.startsWith("power:"), scopeOf = b => b.closest("[data-scope]")?.dataset.scope || "";
-    const scopes = [...new Set(buttons.map(scopeOf))];
+    const scopes = [...new Set(buttons.flatMap(b => scopeOf(b).split(" ")))];
     const when = scopes.includes("") ? "" : scopes.map(k => "kind == " + JSON.stringify(k)).join(" || ");
     const title = power ? "Place power port: " + first.dataset.powerNet : G.WaffleNavCommon.menuLabel(first);
     const category = first.closest(".work-menu")?.querySelector("summary")?.textContent.trim() || "View";
@@ -468,5 +470,5 @@ globalThis.WafflePalettePersonal = (() => {
     install();
     if (!prefs()) G.WaffleLazy.need("WafflePrefs").then(() => {install(); invalidate();},() => {});
   }
-  return Object.freeze({aliases, saveAliases, templateURL, saveLink, removeLink, links, entries, fallback, actions, install, renderPreferences, restoreShortcuts});
+  return Object.freeze({aliases, allAliases, saveAliases, templateURL, saveLink, removeLink, links, entries, fallback, actions, install, renderPreferences, restoreShortcuts});
 })();

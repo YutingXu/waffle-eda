@@ -818,7 +818,7 @@ require("../support/async-suite.cjs")(async () => {
     // 12. prefs.js LIVE forwarding & WaffleRouteFeel lazy-load trigger for routing.liveReturnPath.
     delete globalThis.document;
     const setPrefCalls = [];
-    globalThis.WaffleNavCommon = {setChecked: () => {}, menuItem: () => {}, icon: () => ({})};
+    globalThis.WaffleNavCommon = {setChecked: () => {}, icon: () => ({})};
     globalThis.WaffleNavHost = {
       doc: () => make4LayerBoard(), defs: () => defs, revision: () => 1, units: () => "mm",
       view: () => ({scale: () => 10}), redrawOverlay: () => {},

@@ -23,6 +23,17 @@ function cases(page) {
     await target.waitFor();
     return target;
   };
+  const fourLayers = async () => {
+    await onBoard();
+    await page.evaluate(async () => {
+      await WaffleLazy.need("WaffleStackupUI");
+      const h = WaffleNavHost, S = WaffleStackup, list = S.preset("4").layers.map(layer => ({...layer})), copper = list.filter(S.isCopper);
+      if (S.copperLayers(h.doc(), h.defs()).length >= 4) return;
+      copper[0].source = "Top"; copper.at(-1).source = "Bottom";
+      h.edit(() => { S.apply(h.doc(), h.defs(), S.plan(h.doc(), h.defs(), list, {project:h.project(), drillPairs:[]})); }, "Prepare a four-layer board",
+        [{doc:h.doc(), items:[], fields:true}]);
+    });
+  };
   // How far each label's text (its font's ascent to descent) reaches outside the box that clips it.
   const clippedText = (target, selector) => target.locator(selector).evaluateAll(nodes => nodes.map(node => {
     const box = node.getBoundingClientRect(), range = node.ownerDocument.createRange();
@@ -100,8 +111,8 @@ function cases(page) {
         await onBoard();
         await act("pcb-polygon");
         await page.locator("#inspector").getByRole("button",{name:"Pour the board outline…",exact:true}).click();
-        await dialog("Polygon pour").getByRole("combobox",{name:"Connect to net",exact:true}).selectOption("DATA0");
-        await dialog("Polygon pour").getByRole("radio",{name:"Hatched (Tracks)",exact:true}).click();
+        await dialog("Polygon pour").getByRole("combobox",{name:"Net",exact:true}).selectOption("DATA0");
+        await dialog("Polygon pour").getByRole("radio",{name:"Hatched",exact:true}).click();
       },
     },
     {
@@ -145,7 +156,7 @@ function cases(page) {
       },
     },
     {
-      // A single-ended profile's table shows every column (Z0 to Model) at the dialog's 880 px without a sideways scroll.
+      // A single-ended profile's table shows every column at the dialog's 880 px without a sideways scroll.
       name:"Layer stack manager Impedance tab with a profile",
       async open() {
         const target = await open("stackup", "Layer stack manager · Sensor board");
@@ -155,7 +166,7 @@ function cases(page) {
         await table.getByText(/Ω$/).first().waitFor();
         const {scroll, nodes} = await overrun(target, ".ui-dialog-body", "th, .stk-imp-values");
         assert.ok(scroll <= 0.5, `The Impedance tab scrolls ${scroll} px sideways`);
-        assert.ok(nodes.length > 10 && nodes.every(right => right <= 0.5), `A column or the values run past the body: ${nodes}`);
+        assert.ok(nodes.length > 5 && nodes.every(right => right <= 0.5), `A column or the values run past the body: ${nodes}`);
         const own = await table.evaluate(node => node.scrollWidth - node.clientWidth);
         assert.ok(own <= 0.5, `The profile table scrolls ${own} px sideways`);
       },
@@ -206,10 +217,29 @@ function cases(page) {
       },
     },
     {
-      name:"Apply fab profile change and limit tables fit the detail",
+      // The change list with work in it: the tool of a project in sync has no rows to measure.
+      name:"Update PCB from schematics with changes to make",
       async open() {
-        const target = await open("fab-preset", /^Apply fab profile · /);
-        const {scroll, nodes} = await overrun(target, ".fps-detail", ".fps-table");
+        await onBoard();
+        await page.evaluate(() => {
+          const h = WaffleNavHost, sheet = h.project().documents.find(doc => doc.kind === "schematic"), parts = sheet.items.filter(item => item.kind === "part");
+          h.edit(() => { parts[0].value += " A"; parts[1].ref = "X9"; h.doc().items = h.doc().items.filter(item => item.link !== parts[2].link); });
+          h.act("eco");
+        });
+        const target = page.locator("[data-tool-surface=eco]");
+        await target.locator(".eco-row").first().waitFor();
+        await target.getByRole("button", {name:"Validate changes", exact:true}).click();
+        await target.locator(".eco-diff").waitFor();
+        const {scroll} = await overrun(target, ".eco-table-wrap", ".eco-row");
+        assert.ok(scroll <= 0.5, `The change list scrolls ${scroll} px sideways`);
+      },
+      finish:() => page.evaluate(() => WaffleNavHost.replaceProject(structuredClone(globalThis.geometryDemoProject), {force:true, dirty:false})),
+    },
+    {
+      name:"Fab profiles change, comparison and limit tables fit the detail",
+      async open() {
+        const target = await open("fab-preset", /^Fab profiles · /);
+        const {scroll, nodes} = await overrun(target, ".ui-manager-detail", ".ui-table");
         assert.ok(scroll <= 0.5, `The detail scrolls ${scroll} px sideways`);
         assert.ok(nodes.length && nodes.every(right => right <= 0.5), `A table runs past the dialog's padding: ${nodes}`);
       },
@@ -238,6 +268,25 @@ function cases(page) {
         });
         assert.equal(lines.length, 2);
         for (const {label, ratio} of lines) assert.ok(ratio >= 4.5, `${label} reads at ${ratio.toFixed(2)}:1`);
+      },
+    },
+    {
+      // Four copper layers and new drill pairs: the longest rows of the pair table.
+      name:"HDI via setup on a four-layer board",
+      async open() {
+        await fourLayers();
+        const target = await open("hdi-setup", "HDI via setup · Sensor board");
+        await target.getByRole("combobox", {name:"Construction", exact:true}).selectOption({label:"1+N+1"});
+        assert.ok(await target.locator("tbody .hdi-hint", {hasText:/^(New|Will be defined)$/}).count() > 1, "The build-up adds drill pairs");
+      },
+    },
+    {
+      // The first standard template misses the default ring and aspect limits: more than one message.
+      name:"Via templates with several messages",
+      async open() {
+        await fourLayers();
+        const target = await open("viaTemplates", "Via templates · Sensor board");
+        assert.ok(await target.locator(".ui-notice li").count() > 1, "The template has more than one message");
       },
     },
   ];

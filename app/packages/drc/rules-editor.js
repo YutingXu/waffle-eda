@@ -1,5 +1,5 @@
 "use strict";
-// The Rules and Constraints Editor (Design › Rules…, rules-editor.css): the dialog that edits a board's design rules.
+// The Rules and Constraints Editor (Design › Design rules…, rules-editor.css): the dialog that edits a board's design rules.
 // The rule engine is rules.js (WaffleRules), which loads first; workers and the MCP server load only the engine.
 //   WaffleRulesEditor.open(ctx)          the editor, non-modal and one at a time
 //   WaffleRulesEditor.rulesFor(subject)  "Rules for this…": the next open() shows the rules for {net, component, layer} first
@@ -14,23 +14,48 @@ globalThis.WaffleRulesEditor = (() => {
   const {replaceWithSource,sourceOrigin,sourceOrigins,sourceCheckSelection,withoutDefaults,defaultsNote,adoptSourcePours,sourceConversions}=globalThis.WaffleAltiumRuleConversion;
   const legacyCandidate={trackWidth:["width","min"],viaDrill:["viaStyle","holeMin"],clearance:["clearance","gap"]};
   // ---------------------------------------------------------------- editor dialog
+  const severityWord=s=>globalThis.WaffleFindings.SEVERITY[s].word;
   function el(tag,text,cls){ return WaffleNavCommon.el(tag, text, cls); }
   function button(text,click,cls){const b=el("button",text,cls);if(cls!=="ui-segment")b.classList.add("ui-button");b.type="button";b.onclick=click;return b;}
+  // A cell that is one check box: all of the cell ticks it (the library's .ui-check-cell).
+  function checkCell(box){const l=el("label",null,"ui-check-cell");l.append(box);return l;}
   function unitToggle(get,set){
     const box=el("div",null,"rules-units ui-segmented");box.setAttribute("role","group");box.setAttribute("aria-label","Display units");
     const buttons=["mm","mil"].map(u=>button(u,()=>{set(u);paint();},"ui-segment"));
     function paint(){buttons.forEach(b=>b.setAttribute("aria-pressed",String(b.textContent===get())));}
     box.append(...buttons);paint();return {node:box,paint};
   }
-  function field(label,control,note){
-    const l=el("label",null,"rules-field");control.classList.add(control.type==="checkbox"?"ui-checkbox":"ui-field");l.append(el("span",label,"rules-field-label"),control);
-    if(note)l.append(el("small",note,"rules-note"));return l;
-  }
   const keyOf=s=>s.kind+":"+(s.category||s.type||s.id||s.what||"");
 
   // "Rules for this…" (context-menu.js): the next open() shows the rules that apply to this object first.
   let nextSubject=null,openEditor=null,ercTurn=0;
   function rulesFor(subject){nextSubject=subject&&typeof subject==="object"?subject:null;}
+  const ASM_SEVS=[...["fatal","error","warning","hint"].map(s=>[s,severityWord(s)]),["off","Off"]];
+  function assemblyClearanceDialog(ctx,K,P){
+    const project=ctx.project,cur=P.betweenBoards(project),unit=initialUnit(ctx);
+    const gap=el("input",null,"ui-field");gap.type="text";gap.value=String(lengthValue(cur.gap,unit));gap.setAttribute("aria-label","Clearance between boards");
+    const sev=K.select(ASM_SEVS,{value:cur.severity,label:"Severity"});
+    const body=[el("p","Minimum gap between installed boards in this product. Collisions are always reported as errors.","rules-help"),
+      K.propRow("Clearance",WaffleNavCommon.measure(gap,unit),{help:"Minimum distance between boards."}),
+      K.propRow("Severity",sev,{help:"Off turns off clearance warnings without disabling collisions."})];
+    const S=globalThis.WaffleShell;
+    if(!S?.dialog)return null;
+    const held=WaffleProjectSession.capture(globalThis.WaffleNavHost,{object:false});
+    return S.dialog({title:"Clearance between boards",className:"rules-asm-clearance-dialog",labelWidth:120,body,
+      actions:[{label:"Cancel",role:"dismiss"},{label:"Save",role:"primary",run:async dlg=>{
+        const report=e=>{dlg.update({status:e?.message||String(e)});return false;};
+        const parsed=parseLength(gap.value,unit);
+        if(!Number.isFinite(parsed)||parsed<0||parsed>1e6){gap.focus();return report("Enter a non-negative clearance.");}
+        let Asm;
+        try{Asm=await globalThis.WaffleLazy.need("WaffleAssembly");}catch(e){return report(e);}
+        if(ctx.isCurrent?.()===false||!held())return false;
+        let keys=[];
+        try{A.editOrThrow(ctx,()=>{keys=Asm.edit(ctx.project,{op:"set_clearance",gap:parsed,severity:sev.value}).keys;},"Set clearance between boards",()=>[{fields:keys}]);}
+        catch(e){return report(e);}
+        ctx.info?.("Clearance between boards updated.");
+        return true;
+      }}]});
+  }
   // The Rules and Constraints Editor: non-modal, from the schematic or the layout (the project's board), one
   // at a time. With project rules (project-rules.js) it edits the project's rule book: this board's rules,
   // their severity and boards, and the schematic (ERC) rules; Signals and Tags are the signal model's.
@@ -40,6 +65,11 @@ globalThis.WaffleRulesEditor = (() => {
     if(!globalThis.WaffleQueryView && lazy?.modules?.().includes("WaffleQueryView"))return lazy.need("WaffleQueryView").then(()=>open(ctx,focusMoved),e=>ctx.info?.(e.message));
     if(!globalThis.WaffleUIKit && lazy)return lazy.need("WaffleUIKit").then(()=>open(ctx,focusMoved),e=>ctx.info?.(e.message));
     const K=globalThis.WaffleUIKit;
+    // A library property row; unit: a number's unit, inside its box.
+    function field(label,control,{note=null,unit=null}={}){
+      if(control.matches?.("input,select"))control.classList.add(control.type==="checkbox"?"ui-checkbox":"ui-field");
+      return K.propRow(label,unit?WaffleNavCommon.measure(control,unit):control,{help:note});
+    }
     let {project}=ctx;
     const D=globalThis.WaffleAltiumRules,emptySources=[],P=globalThis.WaffleProjectRules,E=globalThis.WaffleERC;
     const subject=nextSubject;nextSubject=null;
@@ -49,7 +79,11 @@ globalThis.WaffleRulesEditor = (() => {
       return globalThis.WaffleERCUI?WaffleERCUI.options(ctx):lazy.need("WaffleERCUI").then(()=>turn===ercTurn?WaffleERCUI.options(ctx):null,e=>ctx.info?.(e.message));
     };
     let doc=A.currentBoard(project,ctx.doc);
-    if(!doc){if(E)return ercOptions();ctx.info?.("Rules apply to a board layout; this project has none yet.");return null;}
+    if(!doc){
+      if(globalThis.WaffleLazy.hasAssemblyRows(project)&&P)return assemblyClearanceDialog(ctx,K,P);
+      if(E)return ercOptions();
+      ctx.info?.("Rules apply to a board layout; this project has none yet.");return null;
+    }
     const V=globalThis.WaffleDocViews;
     if(openEditor){
       if(openEditor.open&&openEditor.unsaved?.()){
@@ -69,6 +103,8 @@ globalThis.WaffleRulesEditor = (() => {
     let ercWork=book?copyRules(book.list.filter(r=>P.isErc(r.type)&&r.type!==P.CALCULATION)):[];
     const calcRules=book?copyRules(book.list.filter(r=>r.type===P.CALCULATION)):[],calcDefaults={...book?.calculationTolerances};
     let calcBase=copyRules(calcRules),calcDefaultsBase={...calcDefaults},calcLoading=null;
+    const hasAsm=globalThis.WaffleLazy.hasAssemblyRows(project)&&!!P;
+    let asmClear=hasAsm?P.betweenBoards(project):null,asmBase=JSON.stringify(asmClear);
     let extrasBase=JSON.stringify([...extras]),ercBase=JSON.stringify(ercWork),sourceAdoption=null;
     let openedRules=stored(doc,project);
     let working=migrate(openedRules),baseline=JSON.stringify(working);
@@ -127,8 +163,8 @@ globalThis.WaffleRulesEditor = (() => {
     const head=K.toolbar(["->",K.menuButton("Open",[{label:"Constraint manager…",run:()=>act("constraints")},{label:"Rule sets…",run:()=>act("rule-sets")},
       {label:"Signals panel",run:()=>act("signals-panel")}]),units.node],{label:"Rules and constraints"});
     head.classList.add("rules-head");
-    const body=el("div",null,"rules-body ui-dialog-body"),nav=el("div",null,"rules-nav"),tree=el("div",null,"rules-tree"),pane=el("section",null,"rules-pane");
-    const treeSearch=el("input",null,"ui-field");treeSearch.type="search";treeSearch.placeholder="Filter rules…";treeSearch.setAttribute("aria-label","Filter rules");
+    const body=el("div",null,"rules-body ui-dialog-body"),nav=el("div",null,"rules-nav"),tree=el("div",null,"rules-tree"),pane=el("section",null,"rules-pane");pane.dataset.labelWidth="160";
+    const treeSearch=el("input",null,"ui-field");treeSearch.type="search";treeSearch.placeholder="Filter rules";treeSearch.setAttribute("aria-label","Filter rules");
     let treeQuery="";
     const treeFindWrap=el("div",null,"rules-tree-find");
     const searchBox=globalThis.WaffleUI?.searchField?globalThis.WaffleUI.searchField(treeSearch,{cls:"rules-tree-search",type:true}):treeSearch;
@@ -208,7 +244,7 @@ globalThis.WaffleRulesEditor = (() => {
     const place=(r,position)=>placeRule(working.list,r,position);
     // The keyboard goes to what is chosen: the pane now shows another thing than the button that chose it was in.
     function select(s){
-      sel=s;feedback.textContent="";paintTree();paintPane();
+      sel=s;status.textContent=feedback.textContent="";paintTree();paintPane();
       [...tree.querySelectorAll(".rules-node")].find(row=>row.dataset.key===keyOf(s))?.focus();
     }
 
@@ -253,6 +289,7 @@ globalThis.WaffleRulesEditor = (() => {
       // Net classes, differential pairs and their classes are signals and tags (signals.js), edited there.
       if(!q||matches("Signals and tags"))add("Signals and tags",{kind:"signals"},1);
       if(E&&(!q||matches("Schematic")))add("Schematic",{kind:"schematic"},1,{count:ercWork.length});
+      if(hasAsm&&(!q||matches("Clearance between boards")))add("Clearance between boards",{kind:"assembly-clearance"},1);
       if(project.documents.some(d=>d.kind==="schematic")&&(!q||matches("Calculations"))){
         const calc={kind:"calculations"};
         add("Calculations",calc,1,{expandable:calcRules.length>0,count:calcRules.length});
@@ -308,12 +345,13 @@ globalThis.WaffleRulesEditor = (() => {
       if(sel.kind==="rule")return ruleView(byId(sel.id));
       if(sel.kind==="signals")return signalsView();
       if(sel.kind==="schematic")return schematicView();
+      if(sel.kind==="assembly-clearance")return assemblyClearanceView();
       if(sel.kind==="calculations"||sel.kind==="calculation-sheet")return calculationView();
       if(sel.kind==="for")return forView();
       if(sel.kind==="newer")return newerView();
       sourcesView();
     }
-    function ruleTable(rules,{type,order}={}){
+    function ruleTable(rules,{type=null,order=null}={}){
       const table=el("table",null,"ui-table rules-table rules-list"),thead=el("thead"),hr=el("tr"),tbody=el("tbody");
       for(const [h,cls] of [["Name","rules-name-col"],["Priority","is-number rules-priority-col"],["Enabled","rules-col-center rules-enabled-col"],...(type?[["Type","rules-type-col"]]:[]),["Scope","rules-scope-col"],["Attributes","rules-attr-col"],...(order?[["Order","rules-order-col"]]:[])]){
         const th=el("th",h);if(cls)th.className=cls;hr.append(th);
@@ -328,7 +366,7 @@ globalThis.WaffleRulesEditor = (() => {
         prioCell.className="is-number rules-priority-col";
         const on=el("input");on.type="checkbox";on.checked=r.enabled;on.setAttribute("aria-label","Enable "+r.name);
         on.onchange=()=>{r.enabled=on.checked;tr.classList.toggle("is-muted",!r.enabled);paintTree();};
-        const enCell=cell(on);
+        const enCell=cell(checkCell(on));
         enCell.className="rules-col-center";
         if(type)cell(sentence(TYPES[r.type].title));
         const first=scopeQuery(r.scope),scopeCell=cell(/^[a-z]+$/.test(first)?first[0].toUpperCase()+first.slice(1):first);
@@ -378,7 +416,7 @@ globalThis.WaffleRulesEditor = (() => {
       pane.append(rules.length?ruleTable(rules,{type:true}):el("p","No rules in this category.","rules-help"));
     }
     function checksView(){
-      pane.append(el("h3","Check selection"),el("p","Choose which rule types run live while editing (Online) and during Run Design Rule Check (Batch). Active rules still govern interactive routing, polygon pours and Release pre-flight checks.","rules-help"));
+      pane.append(el("h3","Check selection"),el("p","Choose which rule types run live while editing (Online) and during a design rule check (Batch). Active rules still govern interactive routing, polygon pours and Release pre-flight checks.","rules-help"));
       const tools=el("div",null,"rules-toolbar");
       const updateAll=fn=>{fn();paintTree();paintPane();};
       tools.append(
@@ -390,12 +428,13 @@ globalThis.WaffleRulesEditor = (() => {
       );
       pane.append(tools);
       const table=el("table",null,"ui-table rules-table rules-checks-table"),thead=el("thead"),hr=el("tr"),tbody=el("tbody");
-      for(const [h,cls] of [["Check / Rule Type"],["Active Rules","rules-col-center"],["Online","rules-col-center"],["Batch","rules-col-center"]]){
+      for(const [h,cls] of [["Check or rule type"],["Active rules","rules-col-center"],["Online","rules-col-center"],["Batch","rules-col-center"]]){
         const th=el("th",h);if(cls)th.className=cls;hr.append(th);
       }
       thead.append(hr);table.append(thead,tbody);
       const courtyardOff=!optedIn("courtyard",{});
-      const addRow=({type,title,help,builtin})=>{
+      const addRow=({type,title:name,help,builtin})=>{
+        const title=sentence(name);
         const batchOnly=BATCH_ONLY.has(type);
         const rowMuted=()=>isBatchExcluded(type)&&(batchOnly||isOnlineExcluded(type));
         const tr=el("tr",null,rowMuted()?"is-muted":"");
@@ -405,14 +444,14 @@ globalThis.WaffleRulesEditor = (() => {
           if(type==="courtyard"&&courtyardOff){
             if(globalThis.WafflePrefs?.open||globalThis.WaffleLazy?.modules?.().includes("WafflePrefs")){
               const note=el("div",null,"rules-check-note");
-              const prefBtn=button("Off in Preferences › Design Checks",safe(async()=>{
+              const prefBtn=button("Off in Preferences › Design checks",safe(async()=>{
                 const prefs=globalThis.WafflePrefs||await globalThis.WaffleLazy?.need?.("WafflePrefs");
                 prefs?.open?.("checks");
               }));
               prefBtn.dataset.variant="quiet";prefBtn.dataset.size="sm";
               note.append(prefBtn);nameCell.append(note);
             }else{
-              nameCell.append(el("span","Off in Preferences › Design Checks","rules-check-note"));
+              nameCell.append(el("span","Off in Preferences › Design checks","rules-check-note"));
             }
           }
         }else{
@@ -425,20 +464,20 @@ globalThis.WaffleRulesEditor = (() => {
           const box=el("label",null,"ui-checkbox-row rules-check-batch-only");
           const cb=el("input",null,"ui-checkbox");cb.type="checkbox";cb.disabled=true;cb.checked=false;
           cb.setAttribute("aria-label",title+" Online DRC (batch only)");
-          box.title="Only checked during batch Design Rule Check.";
+          box.title="Only checked during a batch design rule check.";
           box.append(cb,el("span","Batch only"));
           onlineCell.append(box);
         }else{
           const cb=el("input",null,"ui-checkbox");cb.type="checkbox";showCheck(cb,"online",type);
           cb.setAttribute("aria-label",title+" Online DRC");
           cb.onchange=()=>{selectCheck("online",type,cb.checked);tr.classList.toggle("is-muted",rowMuted());paintTree();};
-          onlineCell.append(cb);
+          onlineCell.append(checkCell(cb));
         }
         const batchCell=el("td",null,"rules-col-center");
         const bcb=el("input",null,"ui-checkbox");bcb.type="checkbox";showCheck(bcb,"batch",type);
         bcb.setAttribute("aria-label",title+" Batch DRC");
         bcb.onchange=()=>{selectCheck("batch",type,bcb.checked);tr.classList.toggle("is-muted",rowMuted());paintTree();};
-        batchCell.append(bcb);
+        batchCell.append(checkCell(bcb));
         tr.append(nameCell,activeCell,onlineCell,batchCell);
         tbody.append(tr);
       };
@@ -449,15 +488,15 @@ globalThis.WaffleRulesEditor = (() => {
       };
       for(const category of CATEGORIES){
         const rows=CHECKABLE_TYPES.filter(t=>TYPES[t].category===category).map(t=>({type:t,title:TYPES[t].title,builtin:false}));
-        addGroup(category,rows);
+        addGroup(sentence(category),rows);
       }
-      addGroup("Built-in Checks",BUILTIN_CHECKS.map(c=>({...c,builtin:true})));
+      addGroup("Built-in checks",BUILTIN_CHECKS.map(c=>({...c,builtin:true})));
       const wrap=el("div",null,"rules-table-wrap");wrap.append(table);pane.append(wrap);
     }
     function typeView(type){
-      const t=TYPES[type],rs=rulesOf(type),tools=el("div",null,"rules-toolbar");
+      const t=TYPES[type],title=sentence(t.title),rs=rulesOf(type),tools=el("div",null,"rules-toolbar");
       tools.append(button("New rule",()=>newRule(type)));
-      pane.append(el("h3",t.title),el("p",t.help,"rules-help"));
+      pane.append(el("h3",title),el("p",t.help,"rules-help"));
       if(isCheckableType(type)){
         const modes=el("div",null,"rules-check-modes"),batchOnly=BATCH_ONLY.has(type);
         modes.setAttribute("role","group");modes.setAttribute("aria-label","Design rule check modes");
@@ -465,18 +504,18 @@ globalThis.WaffleRulesEditor = (() => {
         onlineCb.type="checkbox";
         if(batchOnly){
           onlineCb.disabled=true;onlineCb.checked=false;
-          onlineCb.setAttribute("aria-label",t.title+" Online DRC (batch only)");
-          onlineRow.title="Only checked during batch Design Rule Check.";
+          onlineCb.setAttribute("aria-label",title+" Online DRC (batch only)");
+          onlineRow.title="Only checked during a batch design rule check.";
           onlineRow.append(onlineCb,el("span","Online DRC (batch only)"));
         }else{
           showCheck(onlineCb,"online",type);
-          onlineCb.setAttribute("aria-label",t.title+" Online DRC");
+          onlineCb.setAttribute("aria-label",title+" Online DRC");
           onlineCb.onchange=()=>{selectCheck("online",type,onlineCb.checked);paintTree();};
           onlineRow.append(onlineCb,el("span","Online DRC"));
         }
         const batchRow=el("label",null,"ui-checkbox-row"),batchCb=el("input",null,"ui-checkbox");
         batchCb.type="checkbox";showCheck(batchCb,"batch",type);
-        batchCb.setAttribute("aria-label",t.title+" Batch DRC");
+        batchCb.setAttribute("aria-label",title+" Batch DRC");
         batchCb.onchange=()=>{selectCheck("batch",type,batchCb.checked);paintTree();};
         batchRow.append(batchCb,el("span","Batch DRC"));
         modes.append(onlineRow,batchRow);
@@ -484,7 +523,7 @@ globalThis.WaffleRulesEditor = (() => {
         const reason=defaultReason(type);if(reason)pane.append(el("p",reason,"rules-help"));
       }
       pane.append(tools);
-      pane.append(rs.length?ruleTable(rs,{order:true}):el("p","No "+t.title+" rules. Nothing is checked for this rule type.","rules-help"));
+      pane.append(rs.length?ruleTable(rs,{order:true}):el("p","No "+title+" rules. Nothing is checked for this rule type.","rules-help"));
     }
     function newRule(type){
       const r=make(type,uniqueName(TYPES[type].altium));place(r,1);
@@ -495,7 +534,7 @@ globalThis.WaffleRulesEditor = (() => {
       [rs[i].priority,rs[j].priority]=[rs[j].priority,rs[i].priority];paintTree();paintPane();
     }
     function ruleView(r){
-      const t=TYPES[r.type],count=rulesOf(r.type).length,heading=el("h3",r.name),tools=el("div",null,"rules-toolbar");
+      const t=TYPES[r.type],title=sentence(t.title),count=rulesOf(r.type).length,heading=el("h3",r.name),tools=el("div",null,"rules-toolbar");
       const dup=button("Duplicate",()=>{
         const copy=canonical(r);copy.id=newId();copy.name=uniqueName(r.name);place(copy,r.priority);
         select({kind:"rule",id:copy.id});status.textContent=copy.name+" added above "+r.name+".";
@@ -506,15 +545,15 @@ globalThis.WaffleRulesEditor = (() => {
       });
       const up=button("Increase priority",()=>move(r,-1)),down=button("Decrease priority",()=>move(r,1));
       up.disabled=r.priority===1;down.disabled=r.priority===count;tools.append(dup,del,up,down);
-      pane.append(heading,el("p",t.category+" › "+t.title+". "+t.help,"rules-help"),tools);
+      pane.append(heading,el("p",sentence(t.category)+" › "+title+". "+t.help,"rules-help"),tools);
       const unheld=stockRule(r)&&!!defaultReason(r.type);
       if(isCheckableType(r.type)&&(isOnlineExcluded(r.type)||isBatchExcluded(r.type)||unheld)){
         const onlineOff=isOnlineExcluded(r.type),batchOff=isBatchExcluded(r.type);
         const notice=el("div",null,"ui-notice rules-check-notice");notice.dataset.tone="warning";notice.setAttribute("role","status");
         const dot=el("span",null,"ui-dot");dot.setAttribute("aria-hidden","true");
-        const msg=onlineOff&&batchOff?"Online and Batch DRC are off for "+t.title+" on this board."
-          :onlineOff?"Online DRC is off for "+t.title+" on this board."
-          :batchOff?"Batch DRC is off for "+t.title+" on this board.":"",reason=defaultReason(r.type);
+        const msg=onlineOff&&batchOff?"Online and Batch DRC are off for "+title+" on this board."
+          :onlineOff?"Online DRC is off for "+title+" on this board."
+          :batchOff?"Batch DRC is off for "+title+" on this board.":"",reason=defaultReason(r.type);
         const actions=el("div",null,"ui-notice-actions"),jump=button("Check selection",()=>select({kind:"checks"}));
         jump.dataset.variant="quiet";jump.dataset.size="sm";actions.append(jump);
         notice.append(dot,el("div",[msg,reason].filter(Boolean).join(" "),"ui-notice-text"),actions);
@@ -533,7 +572,7 @@ globalThis.WaffleRulesEditor = (() => {
       form.append(field("Name",name),field("Comment",comment),field("Enabled",enabled),
         ...(working.ruleSets?.length?[field("Rule set",(()=>{const s=el("select");s.setAttribute("aria-label","Rule set");for(const g of working.ruleSets)s.add(new Option(g.name+(g.enabled===false?" (disabled)":""),g.name));
           s.value=working.ruleSets.find(g=>g.name.toLowerCase()===ruleSetOf(r).toLowerCase())?.name||DEFAULT_RULE_SET;s.onchange=()=>{if(s.value.toLowerCase()==="default")delete r.set;else r.set=s.value;paintTree();};return s;})())]:[]),
-        field("Priority",el("span",r.priority+" of "+count,"rules-value")),...v3Fields(r));
+        field("Priority",r.priority+" of "+count),...v3Fields(r));
       pane.append(form);
       const scopes=t.two?[scopeEditor(r,"scope","Where the first object matches"),scopeEditor(r,"scope2","Where the second object matches")]:[scopeEditor(r,"scope","Where the object matches")];
       const warn=el("p",null,"ui-notice rules-scope-warning");warn.dataset.tone="warning";warn.setAttribute("role","status");warn.setAttribute("aria-live","polite");
@@ -554,7 +593,7 @@ globalThis.WaffleRulesEditor = (() => {
       const builtin=(name,list)=>[name,...list.filter(n=>n.toLowerCase()!==name.toLowerCase())];
       const choices=k=>k==="net"?netList():k==="netclass"?builtin("All Nets",Object.keys(working.netClasses||{})):k==="diffpair"?(working.diffPairs||[]).map(p=>p.name):
         k==="diffpairclass"?builtin("All Differential Pairs",Object.keys(working.diffPairClasses||{})):k==="layer"?[...copperLayers,...otherLayers]:k==="component"?components:k==="componentclass"?builtin("All Components",componentClassNames):k==="signal"?signalNames.signals:k==="tag"?signalNames.tags:[];
-      const empty={signal:"Declare a signal in the Signals panel first.",tag:"Tag a signal or net first.",componentclass:"Create a component class first (Design → Classes…).",component:"This board has no components.",net:"This board has no named nets.",netclass:"Create a net class under Net Classes first.",diffpair:"Define a differential pair under Differential Pairs first.",diffpairclass:"Create a differential pair class first."};
+      const empty={signal:"Declare a signal in the Signals panel first.",tag:"Tag a signal or net first.",componentclass:"Create a component class first (Design → Component classes…).",component:"This board has no components.",net:"This board has no named nets.",netclass:"Create a net class under Net classes first.",diffpair:"Define a differential pair under Differential pairs first.",diffpairclass:"Create a differential pair class first."};
       function fill(){
         value.replaceChildren();const k=kind.value,list=choices(k),choice=selected(),current=choice?.kind===k?choice.value:undefined;value.hidden=k==="all"||!choice;
         if(current!=null&&!list.includes(current))value.add(new Option(current+" (not on this board)",current));
@@ -628,29 +667,29 @@ globalThis.WaffleRulesEditor = (() => {
         catch(e){if(had)obj[key]=before;else delete obj[key];target(false);return bad(Waffle.units.told(e,"message",unit));}
         target(false);input.removeAttribute("aria-invalid");delete input.dataset.numericError;feedback.textContent="";show();
       };
-      const wrap=el("span",null,"rules-length");wrap.append(input,el("span",unit,"rules-unit"));return wrap;
+      input.classList.add("ui-field");return WaffleNavCommon.measure(input,unit);
     }
     function constraintsEditor(r){
       const t=TYPES[r.type],fs=el("fieldset",null,"rules-constraints"),grid=el("div",null,"rules-form"),extras=[];
       fs.append(el("legend","Constraints"));
-      if(!t.fields.length){fs.append(el("p","This rule has no values. Every net in scope is checked.","rules-help"));return fs;}
+      if(!t.fields.length){fs.append(el("p","This rule has no values to set. Everything in its scope is checked.","rules-help"));return fs;}
       for(const f of t.fields){
-        if(f.kind==="length")grid.append(field(f.label,lengthInput(r,f,()=>r,f.key,f.label),f.info?"Used by routing tools. Not checked.":null));
-        else if(f.kind==="ps"){const n=el("input");n.type="number";n.min=f.signed?"-1000000":"0";n.max="1000000";n.step="0.1";n.value=r[f.key]==null?"":String(r[f.key]);n.placeholder=f.optional?"none":"";n.setAttribute("aria-label",f.label);
-          numberField(n,r,[f.key],{unit:"ps",min:f.signed?-1e6:0,max:1e6,optional:!!f.optional});
+        if(f.kind==="length")grid.append(field(f.label,lengthInput(r,f,()=>r,f.key,f.label),f.info?{note:"Used by routing tools. Not checked."}:{}));
+        else if(f.kind==="ps"){const n=el("input");n.type="number";n.min=f.signed?"-1000000":"0";n.max="1000000";n.step="0.1";n.value=r[f.key]==null?"":String(r[f.key]);n.placeholder=f.optional?"none":"";n.setAttribute("aria-label",f.label+" ("+f.unit+")");
+          numberField(n,r,[f.key],{unit:f.unit,min:f.signed?-1e6:0,max:1e6,optional:!!f.optional});
           n.onchange=()=>{const t=n.value.trim(),had=own(r,f.key),before=r[f.key],v=!t?null:Number(t);
             if(v==null)r[f.key]=null;else r[f.key]=v;
             try{checkField(f,v,f.label);checkRanges(r);}
             catch(e){if(had)r[f.key]=before;else delete r[f.key];n.value=before==null?"":String(before);n.setAttribute("aria-invalid","true");n.dataset.numericError=e.message;return report(e);}
             n.removeAttribute("aria-invalid");delete n.dataset.numericError;feedback.textContent="";};
-          grid.append(field(f.label,n));}
-        else if(f.kind==="volts"){const n=el("input");n.type="number";n.step="any";n.value=String(r[f.key]);n.setAttribute("aria-label",f.label);
-          numberField(n,r,[f.key],{unit:"V"});
-          n.onchange=()=>{const v=n.valueAsNumber;if(!Number.isFinite(v)){n.value=String(r[f.key]);return report(Error("Enter a finite supply voltage."));}r[f.key]=v;};grid.append(field(f.label,n));}
-        else if(f.kind==="amps"){const n=el("input");n.type="number";n.min="0";n.max="1000";n.step="0.1";n.value=String(r[f.key]??0);n.setAttribute("aria-label",f.label);
-          numberField(n,r,[f.key],{unit:"A",min:0,max:1000});
+          grid.append(field(f.label,n,{unit:f.unit,note:f.help}));}
+        else if(f.kind==="volts"){const n=el("input");n.type="number";n.step="any";n.value=String(r[f.key]);n.setAttribute("aria-label",f.label+" ("+f.unit+")");
+          numberField(n,r,[f.key],{unit:f.unit});
+          n.onchange=()=>{const v=n.valueAsNumber;if(!Number.isFinite(v)){n.value=String(r[f.key]);return report(Error("Enter a finite supply voltage."));}r[f.key]=v;};grid.append(field(f.label,n,{unit:f.unit,note:f.help}));}
+        else if(f.kind==="amps"){const n=el("input");n.type="number";n.min="0";n.max="1000";n.step="0.1";n.value=String(r[f.key]??0);n.setAttribute("aria-label",f.label+" ("+f.unit+")");
+          numberField(n,r,[f.key],{unit:f.unit,min:0,max:1000});
           n.onchange=()=>{const v=Number(n.value.trim()||0);if(!Number.isFinite(v)||v<0||v>1000){n.value=String(r[f.key]??0);return report(Error(f.label+" must be a current from 0 to 1000 A."));}r[f.key]=v;feedback.textContent="";};
-          grid.append(field(f.label,n,"0 uses the Net currents or Class currents in the rule file, if any."));}
+          grid.append(field(f.label,n,{unit:f.unit,note:f.help}));}
         else if(f.kind==="bool"&&f.optional){
           const c=el("select");for(const [label,value] of [["Unspecified",""],["Yes","true"],["No","false"]])c.add(new Option(label,value));
           c.value=r[f.key]==null?"":String(r[f.key]);c.setAttribute("aria-label",f.label);
@@ -660,21 +699,17 @@ globalThis.WaffleRulesEditor = (() => {
         else if(f.kind==="choice"){const s=el("select");s.setAttribute("aria-label",f.label);for(const [k,label] of f.options)s.add(new Option(label,k));s.value=String(r[f.key]);
           s.onchange=()=>{r[f.key]=f.options.find(([k])=>String(k)===s.value)[0];};grid.append(field(f.label,s));}
         else if(f.kind==="integer"){
-          const n=el("input");n.type="number";n.min=String(f.min);n.max=String(f.max);n.step="1";n.value=String(r[f.key]);n.setAttribute("aria-label",f.label);
+          const n=el("input");n.type="number";n.min=String(f.min);n.max=String(f.max);n.step="1";n.value=String(r[f.key]);n.setAttribute("aria-label",f.label+(f.unit?" ("+f.unit+")":""));
           numberField(n,r,[f.key],{unit:"",min:f.min,max:f.max,integer:true});
           n.onchange=()=>{const v=Number(n.value);if(!Number.isInteger(v)||v<f.min||v>f.max){n.value=String(r[f.key]);return report(Error(f.label+" must be a whole number from "+f.min+" to "+f.max+"."));}r[f.key]=v;feedback.textContent="";};
-          grid.append(field(f.label,n));
+          grid.append(field(f.label,n,{unit:f.unit,note:f.help}));
         }
-        else if(f.kind==="profile")grid.append(field(f.label,profileSelect(r,f),"Min, preferred and max come from the stack-up profile on each layer."));
-        else if(f.kind==="layers")extras.push(layersEditor(r,f));
+        else if(f.kind==="profile")grid.append(field(f.label,profileSelect(r,f),{note:"Min, preferred and max come from the stack-up profile on each layer."}));
+        else if(f.kind==="layers")grid.append(field(f.label,layersEditor(r,f)));
         else if(f.kind==="connectTable")extras.push(connectTable(r,f));
         else if(f.kind==="dfaMatrix")extras.push(el("p",WaffleI18n.plural((r[f.key]||[]).length, "package pair")+". Edit the matrix in Design → Constraint manager → DFA.","rules-help"));
         else if(f.kind==="clearanceMatrix")extras.push(clearanceMatrix(r,f));
         else if(f.kind==="layerTable"&&(!f.optional||r[f.key]&&Object.keys(r[f.key]).length))extras.push(layerTable(r,f));
-      }
-      for(const extra of extras){
-        const label=extra.querySelector(".rules-field-label");
-        if(label)WaffleUI.nameTables(extra,label);
       }
       fs.append(grid,...extras);
       // A new minimum clearance shows at once in the matrix's empty cells.
@@ -685,16 +720,17 @@ globalThis.WaffleRulesEditor = (() => {
     // or a lower-triangular grid of gaps; an empty cell uses the minimum clearance.
     const SHORT={track:"Track",arc:"Arc",smd:"SMD",th:"TH",via:"Via",fill:"Fill",poly:"Poly",region:"Region",text:"Text",hole:"Hole"};
     function clearanceMatrix(r,f){
-      const box=el("div",null,"rules-matrix-box"),mode=el("div",null,"rules-units rules-matrix-mode"),note=el("small",null,"rules-note");
-      const wrap=el("div",null,"rules-table-wrap rules-matrix-wrap"),table=el("table",null,"rules-matrix ui-matrix");
+      const box=el("div"),mode=el("div",null,"ui-segmented"),row=field(f.label,mode,{note:" "}),note=row.querySelector(".ui-prop-help");
+      const wrap=el("div",null,"rules-table-wrap"),table=el("table",null,"rules-matrix ui-matrix");
       mode.setAttribute("role","group");mode.setAttribute("aria-label",f.label);wrap.append(table);
       let stash=r.objects?{...r.objects}:{};
-      const single=button("Single value for all",()=>use(false)),perKind=button("Per object kind",()=>use(true));
+      const single=button("Single value for all",()=>use(false),"ui-segment"),perKind=button("Per object kind",()=>use(true),"ui-segment");
       mode.append(single,perKind);
       function use(on){
         if(on===!!r.objects)return;
         if(on)r.objects={...stash};else{stash={...r.objects};r.objects=null;}
-        status.textContent=on?"Per object kind: set a cell to override the minimum clearance for that pair.":"Single value: the minimum clearance applies to every pair."+(Object.keys(stash).length?" Switch back before closing to keep the "+WaffleI18n.plural(Object.keys(stash).length, "cell value")+".":"");
+        const kept=on?0:Object.keys(stash).length;
+        status.textContent=kept?"Switch back before closing to keep the "+WaffleI18n.plural(kept, "cell value")+".":"";
         paint();(on?perKind:single).focus();
       }
       function cellInput(a,b){
@@ -731,7 +767,7 @@ globalThis.WaffleRulesEditor = (() => {
         table.append(thead,tbody);
       }
       box.refresh=paint;
-      box.append(el("span",f.label,"rules-field-label"),mode,note,wrap);paint();
+      box.append(row,wrap);WaffleUI.nameTables(box,row.firstElementChild);paint();
       return box;
     }
     function profileSelect(r,f){
@@ -740,15 +776,14 @@ globalThis.WaffleRulesEditor = (() => {
       for(const p of list.filter(p=>f.profileTypes.includes(p.type)))s.add(new Option(p.name+" · "+p.target+" Ω "+(p.type.includes("diff")?"differential":"single-ended"),p.id));
       if(r.impedanceProfile&&!list.some(p=>p.id===r.impedanceProfile))s.add(new Option(r.impedanceProfile+" (not in the stack-up)",r.impedanceProfile));
       s.value=r.impedanceProfile||"";
-      if(!list.length)s.title="Define profiles in the Layer Stack Manager, Impedance tab.";
+      if(!list.length)s.title="Define profiles in the Impedance tab of the Layer stack manager.";
       s.onchange=()=>{r.impedanceProfile=s.value||null;};
       return s;
     }
     function layersEditor(r,f){
       const box=el("div",null,"rules-checks");box.setAttribute("role","group");box.setAttribute("aria-label",f.label);
-      box.append(el("span",f.label,"rules-field-label"));
       for(const layer of [...new Set([...copperLayers,...r.excluded])]){
-        const c=el("input"),l=el("label",null,"rules-check");c.type="checkbox";c.checked=!r.excluded.includes(layer);
+        const c=el("input",null,"ui-checkbox"),l=el("label",null,"rules-check");c.type="checkbox";c.checked=!r.excluded.includes(layer);
         c.onchange=()=>{r.excluded=c.checked?r.excluded.filter(x=>x!==layer):[...r.excluded,layer];};
         l.append(c,el("span",layerLabel(layer)));box.append(l);
       }
@@ -757,7 +792,7 @@ globalThis.WaffleRulesEditor = (() => {
     // Polygon Connect Style rows for through-hole pads, SMD pads and vias. An
     // empty cell inherits the rule value.
     function connectTable(r,f){
-      const wrap=el("div",null,"rules-table-wrap"),table=el("table",null,"ui-table rules-table rules-layer-table"),hr=el("tr"),tbody=el("tbody");
+      const wrap=el("div",null,"rules-table-wrap"),table=el("table",null,"ui-table rules-table"),hr=el("tr"),tbody=el("tbody");
       const fields=CONNECT_KEYS.map(k=>TYPES.polygonConnect.fields.find(x=>x.key===k));
       for(const h of ["Object",...fields.map(x=>x.label)])hr.append(el("th",h));
       const thead=el("thead");thead.append(hr);table.append(thead,tbody);
@@ -786,8 +821,7 @@ globalThis.WaffleRulesEditor = (() => {
         tbody.append(tr);
       }
       wrap.append(table);
-      const box=el("div",null,"rules-layer-box");box.append(el("span",f.label,"rules-field-label"),el("small","Leave a cell empty to use the rule value. Rows apply to through-hole pads, surface-mount pads and vias respectively.","rules-note"),wrap);
-      return box;
+      return K.section(f.label,{quiet:true,level:4,note:"Leave a cell empty to use the rule value."},wrap);
     }
     function disclosure(title,cls){
       const box=el("details",null,cls),summary=el("summary",title);
@@ -795,10 +829,10 @@ globalThis.WaffleRulesEditor = (() => {
       box.append(summary);return box;
     }
     function connectHelp(){
-      const box=disclosure("How Auto (smart) decides","rules-auto-help");box.open=true;
+      const box=disclosure("How “Auto (smart)” decides","rules-auto-help");box.open=true;
       const list=el("ol");
       for(const line of [
-        "Per-pad overrides stored on the polygon win, then the highest-priority matching rule, then the polygon's Connect Style.",
+        "Per-pad overrides stored on the polygon win, then the highest-priority matching rule, then the polygon's connect style.",
         "Vias connect directly: they are not soldered, and a direct joint has the lowest impedance.",
         "Exposed and thermal pads (EP, PAD, or the largest pad of a QFN or DPAK) connect directly for heat transfer, with a via-array hint.",
         "Small SMD passives (0201 to 0805) get reliefs on every net, so both ends heat evenly and do not tombstone.",
@@ -811,7 +845,7 @@ globalThis.WaffleRulesEditor = (() => {
     // Net currents (A) used by Auto spoke sizing. Class currents are set under Net Classes.
     function currentsEditor(){
       const fs=el("fieldset",null,"rules-scope rules-currents"),list=el("div",null,"rules-form");
-      fs.append(el("legend","Net currents"),el("small","Amperes each net carries. Auto widens relief spokes to carry it and treats 0.5 A or more as a power net.","rules-note"));
+      fs.append(el("legend","Net currents"),el("p","The current each net carries. Auto widens relief spokes to carry it and treats 0.5 A or more as a power net.","rules-help"));
       const currents=working.netCurrents||(working.netCurrents={});
       function paint(){
         list.replaceChildren();
@@ -819,18 +853,19 @@ globalThis.WaffleRulesEditor = (() => {
           const amps=el("input");amps.type="number";amps.min="0.001";amps.step="any";amps.dataset.numericUnit="A";amps.value=String(currents[net]);amps.setAttribute("aria-label","Current of "+net+" in amperes");
           amps.onchange=()=>{const v=Number(amps.value);if(!(v>0)||v>10000){amps.value=String(currents[net]);return report(Error("Enter a current between 0 and 10000 A."));}currents[net]=v;feedback.textContent="";};
           const remove=button("Remove",()=>{delete currents[net];paint();});remove.setAttribute("aria-label","Remove current of "+net);
-          const row=el("span",null,"rules-length");row.append(amps,el("span","A","rules-unit"),remove);list.append(field(net,row));
+          amps.classList.add("ui-field");list.append(field(net,K.fieldWith(WaffleNavCommon.measure(amps,"A"),remove)));
         }
-        const pick=el("select"),amps=el("input");pick.setAttribute("aria-label","Net");amps.type="number";amps.min="0.001";amps.step="any";amps.dataset.numericUnit="A";amps.placeholder="A";amps.setAttribute("aria-label","Current in amperes");
+        const pick=el("select"),amps=el("input");pick.setAttribute("aria-label","Net");amps.type="number";amps.min="0.001";amps.step="any";amps.dataset.numericUnit="A";amps.setAttribute("aria-label","Current in amperes");
         for(const n of netList().filter(n=>!own(currents,n)))pick.add(new Option(n,n));
         const add=button("Add",()=>{const v=Number(amps.value);if(!pick.value)return report(Error("This board has no other named nets."));
           if(!(v>0)||v>10000)return report(Error("Enter a current between 0 and 10000 A."));setOwn(currents,pick.value,v);feedback.textContent="";paint();});
-        const row=el("span",null,"rules-length");row.append(pick,amps,add);list.append(field("Add net",row));
+        pick.classList.add("ui-field");amps.classList.add("ui-field");
+        const row=K.fieldWith(pick,WaffleNavCommon.measure(amps,"A"));row.append(add);list.append(field("Add net",row));
       }
       paint();fs.append(list);return fs;
     }
     function layerTable(r,f){
-      const wrap=el("div",null,"rules-table-wrap"),table=el("table",null,"ui-table rules-table rules-layer-table"),hr=el("tr"),tbody=el("tbody");
+      const wrap=el("div",null,"rules-table-wrap"),table=el("table",null,"ui-table rules-table"),hr=el("tr"),tbody=el("tbody");
       const keys=f.keys,labels=keys.map(k=>TYPES[r.type].fields.find(x=>x.key===layerValueKey(r.type,k)));
       for(const h of ["Layer",...labels.map(x=>x.label)])hr.append(el("th",h));
       const thead=el("thead");thead.append(hr);table.append(thead,tbody);
@@ -847,8 +882,7 @@ globalThis.WaffleRulesEditor = (() => {
         tbody.append(tr);
       }
       wrap.append(table);
-      const box=el("div",null,"rules-layer-box");box.append(el("span",f.label,"rules-field-label"),el("small","Leave a cell empty to use the rule value shown in grey.","rules-note"),wrap);
-      return box;
+      return K.section(f.label,{quiet:true,level:4,note:"Leave a cell empty to use the rule value shown in grey."},wrap);
     }
 
     // Altium source rules: browse, copy a minimum, or convert whole records.
@@ -940,7 +974,10 @@ globalThis.WaffleRulesEditor = (() => {
       const nextCheckSel=normalizeCheckSel(checkSel),checkSelNow=JSON.stringify(nextCheckSel),checkSelChanged=checkSelNow!==checkSelBase;
       const limitsChanged=json!==baseline||extrasNow!==extrasBase||ercNow!==ercBase,sourcesChanged=sources!==openedSources;
       const calculationChanged=JSON.stringify([calcRules,calcDefaults])!==JSON.stringify([calcBase,calcDefaultsBase]);
+      const asmChanged=hasAsm&&JSON.stringify(asmClear)!==asmBase;
       const writesRules=limitsChanged||calculationChanged||fieldDrafts.size;
+      let AsmMod=null;
+      if(asmChanged)AsmMod=await globalThis.WaffleLazy.need("WaffleAssembly");
       if(!current()||sourcesNow()!==openedSources||
           (writesRules&&stored(doc,project)!==openedRules)||
           (checkSelChanged&&JSON.stringify(normalizeCheckSel(readCheckSel(doc.ruleCheckSelection)))!==checkSelBase))
@@ -953,7 +990,7 @@ globalThis.WaffleRulesEditor = (() => {
         else delete doc.ruleCheckSelection;
       };
       let ids=null;
-      if(writesRules||sourcesChanged||checkSelChanged)A.editOrThrow(ctx,()=>{
+      if(writesRules||sourcesChanged||checkSelChanged||asmChanged)A.editOrThrow(ctx,()=>{
         let adopted;
         if(sourcesChanged){
           const positions=sourcePositions(sources);
@@ -973,9 +1010,10 @@ globalThis.WaffleRulesEditor = (() => {
         }else if(checkSelChanged){
           applyCheckSel();
         }
-        const at=t=>({...t,ruleId:ids.get(t.ruleId)??t.ruleId});
+        const at=t=>({...t,ruleId:ids?.get(t.ruleId)??t.ruleId});
         for(const {target,entry} of fieldDrafts.values())globalThis.WaffleNumericFields.remember(project,at(target),entry&&{...entry,target:at(entry.target)});
         if(calculationChanged)P.edit(project,b=>P.setCalculationOptions(b,calcRules,calcBase,calcDefaults,calcDefaultsBase));
+        if(asmChanged&&AsmMod)AsmMod.edit(project,{op:"set_clearance",gap:asmClear.gap,severity:asmClear.severity});
         if(adopted){
           if(sources.length!==openedSources.length||sources.some((line,i)=>line!==openedSources[i]))doc.sourceRulesReplaced=true;
           if(doc.sourceRules!==undefined)doc.sourceRules=sources.slice();
@@ -999,23 +1037,23 @@ globalThis.WaffleRulesEditor = (() => {
         if(sel.kind==="rule")sel={...sel,id:ids.get(sel.id)??sel.id};
         paintTree();paintPane();
       }
-      calcBase=copyRules(calcRules);calcDefaultsBase={...calcDefaults};
+      calcBase=copyRules(calcRules);calcDefaultsBase={...calcDefaults};asmBase=JSON.stringify(asmClear);
       baseline=JSON.stringify(normalize(working));extrasBase=JSON.stringify([...extras]);savedDraft=snapshot();ercBase=ercNow;checkSelBase=checkSelNow;sourceAdoption=null;return true;
     }
     // ---- project rule fields: severity, and (with several boards) the boards a rule applies to
     function v3Fields(r){
       if(!P)return [];
       const x=extras.get(r.id)||{},out=[],sev=el("select");sev.setAttribute("aria-label","Severity");
-      for(const [v,label] of [["","Error (default)"],["fatal","Fatal"],["error","Error"],["warning","Warning"],["hint","Hint"],["off","Off"]])sev.add(new Option(label,v));
+      for(const [v,label] of [["",severityWord("error")+" (default)"],...["fatal","error","warning","hint"].map(s=>[s,severityWord(s)]),["off","Off"]])sev.add(new Option(label,v));
       sev.value=x.severity||"";sev.onchange=()=>{const y={...(extras.get(r.id)||{})};if(sev.value)y.severity=sev.value;else delete y.severity;extras.set(r.id,y);};
-      out.push(field("Severity",sev,"Off turns the rule off; Warning and Hint report without failing the check."));
+      out.push(field("Severity",sev,{note:"Off turns the rule off; Warning and Hint report without failing the check."}));
       if(allBoards.length>1){
         const box=el("div",null,"rules-boards"),now=allBoards.filter(b=>P.appliesToBoard(x,b.id)).map(b=>b.id);
         for(const b of allBoards){const l=el("label"),c=el("input");c.type="checkbox";c.checked=now.includes(b.id);c.disabled=b===doc;
           c.onchange=()=>{const y={...(extras.get(r.id)||{})},set=new Set(allBoards.filter(b=>P.appliesToBoard(y,b.id)).map(b=>b.id));y.exceptBoards=null;if(c.checked)set.add(b.id);else set.delete(b.id);set.add(doc.id);
             y.boards=allBoards.map(q=>q.id).filter(id=>set.has(id));if(y.boards.length===allBoards.length)delete y.boards;extras.set(r.id,y);};
           l.append(c," "+b.name);box.append(l);}
-        out.push(field("Boards",box,"The boards this rule applies to."));
+        out.push(field("Boards",box,{note:"The boards this rule applies to."}));
       }
       return out;
     }
@@ -1028,7 +1066,7 @@ globalThis.WaffleRulesEditor = (() => {
       let n=0;
       for(const type of ORDER){
         const hits=R2.byType[type].filter(r=>r.m1(o)||(r.m2&&r.m2(o)));
-        hits.forEach((r,i)=>{n++;const tr=el("tr",null,i?"is-muted":"");tr.append(el("td",TYPES[type].title));const td=el("td");td.append(button(r.name,()=>select({kind:"rule",id:r.id}),"rules-link"));tr.append(td,el("td",scopeQuery(r.scope)+(r.scope2?" , "+scopeQuery(r.scope2):"")),el("td",i?"Shadowed by "+hits[0].name:"Applies"));tbody.append(tr);});
+        hits.forEach((r,i)=>{n++;const tr=el("tr",null,i?"is-muted":"");tr.append(el("td",sentence(TYPES[type].title)));const td=el("td");td.append(button(r.name,()=>select({kind:"rule",id:r.id}),"rules-link"));tr.append(td,el("td",scopeQuery(r.scope)+(r.scope2?" , "+scopeQuery(r.scope2):"")),el("td",i?"Shadowed by "+hits[0].name:"Applies"));tbody.append(tr);});
       }
       const wrap=el("div",null,"rules-table-wrap");wrap.append(table);pane.append(n?wrap:el("p","No rule applies to this object.","rules-help"));
     }
@@ -1036,7 +1074,7 @@ globalThis.WaffleRulesEditor = (() => {
     // ---- Signals and Tags: the signal model's view (signals.js); edits in the Signals panel
     function signalsView(){
       pane.append(el("h3","Signals and tags"),el("p","Net classes, differential pairs, their classes and xSignals are signals and tags. Rules scope to them with Signal and Tag (InSignal, HasTag); Net class, Differential pair and xSignal scopes read the same model. Edit them in the Signals panel.","rules-help"));
-      pane.append(button("Open the Signals panel",()=>act("signals-panel")));
+      pane.append(button("Open the signals panel",()=>act("signals-panel")));
       const S=globalThis.WaffleSignals;if(!S)return;
       let M=null;try{M=S.model(project,doc);}catch(e){pane.append(el("p",e.message,"rules-help"));return;}
       const table=el("table",null,"ui-table rules-table"),hr=el("tr"),tbody=el("tbody"),thead=el("thead");
@@ -1058,7 +1096,7 @@ globalThis.WaffleRulesEditor = (() => {
       for(const h of ["Group","Check","Severity","Scoped rules"])hr.append(el("th",h));thead.append(hr);table.append(thead,tbody);
       for(const c of E.CHECKS.filter(c=>!c.authored)){
         const type=P.ercType(c.id),sev=el("select");sev.setAttribute("aria-label",c.name+" severity");
-        for(const [v,label] of [["off","Off"],["warning","Warning"],["error","Error"],["fatal","Fatal"]])sev.add(new Option(label,v));
+        for(const [v,label] of [["off","Off"],...["warning","error","fatal"].map(s=>[s,severityWord(s)])])sev.add(new Option(label,v));
         sev.value=P.LEVEL_SEVERITY[levels[c.id]]||"warning";
         const records=globalThis.WaffleDesignQueryRecord;
         sev.onchange=()=>{ercWork=ercWork.filter(r=>!(r.type===type&&records.isAll(r.scope)));if(sev.value!==P.LEVEL_SEVERITY[c.level])ercWork.push({id:"erc-"+c.id,type,name:type.slice(3),enabled:true,priority:1,scope:records.selector("all"),severity:sev.value,where:"schematic"});paintTree();};
@@ -1067,6 +1105,15 @@ globalThis.WaffleRulesEditor = (() => {
       }
       const wrap=el("div",null,"rules-table-wrap");wrap.append(table);
       pane.append(wrap,button("Connection matrix and options…",ercOptions,"rules-view-link"));
+    }
+    function assemblyClearanceView(){
+      pane.append(el("h3","Clearance between boards"),el("p","Minimum gap between installed boards in this product. Collisions are always reported as errors.","rules-help"));
+      const gap=el("input",null,"ui-field");gap.type="text";gap.value=String(lengthValue(asmClear.gap,unit));gap.setAttribute("aria-label","Clearance between boards");
+      gap.onchange=()=>{const v=parseLength(gap.value,unit);if(!Number.isFinite(v)||v<0||v>1e6){gap.value=String(lengthValue(asmClear.gap,unit));return report(Error("Enter a non-negative clearance."));}asmClear={...asmClear,gap:v};gap.value=String(lengthValue(v,unit));feedback.textContent="";};
+      const sev=K.select(ASM_SEVS,{value:asmClear.severity,label:"Severity"});
+      sev.onchange=()=>{asmClear={...asmClear,severity:sev.value};};
+      pane.append(K.propRow("Clearance",WaffleNavCommon.measure(gap,unit),{help:"Minimum distance between boards."}),
+        K.propRow("Severity",sev,{help:"Off turns off clearance warnings without disabling collisions."}));
     }
     function calculationView(){
       const C=globalThis.WaffleCalculationChecks,L=globalThis.WaffleLazy;
@@ -1077,8 +1124,8 @@ globalThis.WaffleRulesEditor = (() => {
         return;
       }
       const documentId=sel.kind==="calculation-sheet"?sel.id:null;
-      if(!documentId)pane.append(el("h2",C.t("calculations.rules.title")));
-      C.render(pane,{project,rules:calcRules,defaults:calcDefaults,documentId,showDefaults:!documentId,
+      pane.append(el("h3",documentId?project.documents.find(x=>x.id===documentId)?.name:C.t("calculations.rules.title")));
+      C.render(pane,{project,rules:calcRules,defaults:calcDefaults,documentId,kit:K,
         onEdit:safe(target=>C.focus(globalThis.WaffleNavHost,target))});
     }
     async function loadRuleFile(f){
@@ -1129,14 +1176,14 @@ globalThis.WaffleRulesEditor = (() => {
       d.close();
       if(host)await host.act("drc");
       else if(globalThis.WaffleEditorWorkflows)await WaffleEditorWorkflows.checkDRC(ctx);
-      else ctx.info("Open a board in the editor to run Design Rule Check.");
+      else ctx.info("Open a board in the editor to run the design rule check.");
     })}),K.button("Apply",{run:safe(async()=>{if(!await store()||!current())return;status.textContent="Rules applied.";ctx.info("Rules updated");})}),
     K.button("Save",{variant:"primary",run:safe(saveRules)}));
     footer.append(footStart,footEnd);
     // What Save would write: the rules, their project fields, the schematic and calculation rules, the check selection,
     // adopted source rules and typed field values.
     const snapshot=()=>JSON.stringify([working,[...extras],ercWork,normalizeCheckSel(checkSel),sources===openedSources?null:sources,
-      [...fieldDrafts],calcRules,calcDefaults]);
+      [...fieldDrafts],calcRules,calcDefaults,asmClear]);
     let savedDraft=snapshot();
     const tabbed=!!(V&&globalThis.document&&ctx.tab!==false);
     const guard=tabbed&&WaffleLeaveProject.editor(d,{name:()=>"Rules and constraints",reveal:()=>V.show("rules"),save:safe(saveRules),

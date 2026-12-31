@@ -129,6 +129,8 @@ try{
     const attr=r=>r.all("attr").map(a=>a.slice(1).join(" "))[0];
     const smd=probe([part(20,20)],[{pads:[land("1",0),land("2",2),land("2",2,{drill:.4,layer:"Multi"})]}]);
     assert.equal(attr(smd),"smd");assert.equal(attr(probe([part(20,20,{excludeFromBOM:true})],[{pads:[land("1",0,{drill:.4,layer:"Multi"})]}])),"through_hole exclude_from_bom");
+    const typed=kind=>attr(probe([part(20,20,kind&&{componentKind:kind})],[{}],{},{library:[{id:"f0",name:"F0",prefix:"U",componentKind:"standardNoBom",symbol:{pins:[],shapes:[]},footprint:{name:"F0",pads:[land("1",0)],shapes:[]}}]}));
+    assert.deepEqual([typed(),typed("standard")],["smd exclude_from_bom","smd"],"the part's own type stands before its definition's");
     assert.equal(attr(probe([part(20,20)],[{pads:[land("",0,{drill:1,layer:"Multi",plated:false})]}])),undefined);
     const tie=probe([part(20,20,{pinNets:{1:"A",2:"B"}})],[{netTie:true,pads:[land("1",0),land("2",2)],shapes:[bridge]}]);
     assert.deepEqual(tie.all("net_tie_pad_groups").map(g=>g.slice(1)),[["1,2"]]);
@@ -185,7 +187,7 @@ try{
     assert.deepEqual([one(one(offset.all("pad")[0],"drill"),"offset").slice(1).map(Number),version(offset)],[[0,-.5],20211014],"a land off its hole is the drill's offset, along the pad's axes");
     const gone=padsOf([stack(row(3),{w:0,h:0,shape:"round"},row(3)),stack(row(3),row(3),{w:0,h:0,shape:"round"})]),[bare,ended]=gone.all("pad");
     assert.deepEqual([items(bare,"remove_unused_layers").length,items(bare,"keep_end_layers").length,items(bare,"padstack").length],[1,1,0],"an inner layer without a land is one KiCad leaves out");
-    assert.equal(+one(items(one(ended,"padstack"),"layer").at(-1),"size")[1],1,"an outer layer without a land gets one the drill takes");
+    assert.deepEqual([items(ended,"remove_unused_layers").length,items(ended,"keep_end_layers").length,items(ended,"padstack").length,one(ended,"zone_layer_connections")?.slice(1)],[1,0,0,["F.Cu","In1.Cu","In2.Cu"]],"an outer layer without a land omits keep_end_layers instead of writing a drill-sized row");
     const inner=probe([{kind:"via",x:5,y:5,diameter:1,drill:.4,net:"A",stackMode:"tmb",padStack:{Top:{diameter:1},Mid:{diameter:.6},Bottom:{diameter:.8}}},inside]);
     assert.deepEqual(items(one(inner.all("via")[0],"padstack"),"layer").map(l=>[l[1],+one(l,"size")[1]]),[["In1.Cu",.6],["In2.Cu",.6],["B.Cu",.8]]);
     const via=(Top,Mid,Bottom,more)=>({kind:"via",x:5,y:5,diameter:Math.max(Top,Mid,Bottom),drill:.4,net:"A",stackMode:"tmb",padStack:{Top:{diameter:Top},Mid:{diameter:Mid},Bottom:{diameter:Bottom}},...more});
@@ -352,6 +354,153 @@ try{
     // A connect rule is above KiCad's zone setting, so each overridden pad says it itself.
     r=joined([pour("a",{connectOverrides:smd})],[],{rules:{format:"atrium-rules",version:2,units:"mm",list:[R.make("polygonConnect","C",{id:"c",style:"relief"})]}});
     assert.deepEqual([r.zones,r.pads],[[""],["2","","2","","2","2"]]);
+  }
+  { // Issue #874: remove_unused_layers / keep_end_layers / zone_layer_connections export and round-trip.
+    for (const f of ["sexpr", "import-formats", "import-kicad"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+    const vNoEnd = {id: "v-no-end", kind: "via", x: 10, y: 10, diameter: 0.8, drill: 0.3, layer: "Multi", net: "A", stackMode: "full",
+      padStack: {Top: {diameter: 0}, "Inner 1": {diameter: 0}, "Inner 2": {diameter: 0.8}, Bottom: {diameter: 0.8}}};
+    const vTrack = {id: "v-track", kind: "via", x: 20, y: 10, diameter: 0.8, drill: 0.3, layer: "Multi", net: "A", stackMode: "full",
+      padStack: {Top: {diameter: 0.8}, "Inner 1": {diameter: 0.8}, "Inner 2": {diameter: 0}, Bottom: {diameter: 0.8}}};
+    const vZone = {id: "v-zone", kind: "via", x: 15, y: 15, diameter: 0.8, drill: 0.3, layer: "Multi", net: "A", stackMode: "full",
+      padStack: {Top: {diameter: 0.8}, "Inner 1": {diameter: 0}, "Inner 2": {diameter: 0.8}, Bottom: {diameter: 0.8}}};
+    const tBot = {id: "t-bot", kind: "track", layer: "Bottom", width: 0.2, net: "A", points: [[10, 10], [10, 18]]};
+    const tIn1 = {id: "t-in1", kind: "track", layer: "Inner 1", width: 0.2, net: "A", points: [[20, 10], [24, 10]]};
+    const zIn2 = {id: "z-in2", kind: "polygon", layer: "Inner 2", net: "A", name: "Z2", points: box(8, 8, 10, 10), closed: true, connectStyle: "direct", pourIndex: 0};
+    const r = probe([vNoEnd, vTrack, vZone, tBot, tIn1, zIn2]);
+    const viaByX = x => r.all("via").find(v => Math.abs(+one(v, "at")[1] - x) < 1e-6);
+
+    const eNoEnd = viaByX(10);
+    assert.deepEqual([+one(eNoEnd, "size")[1], items(eNoEnd, "remove_unused_layers").length, items(eNoEnd, "keep_end_layers").length,
+      items(eNoEnd, "padstack").length, one(eNoEnd, "zone_layer_connections")?.slice(1)],
+      [0.8, 1, 0, 0, ["In2.Cu"]], "missing end layer omits keep_end_layers and drill-sized padstack; Bottom kept by track, In2.Cu by zone");
+
+    const eTrack = viaByX(20);
+    assert.deepEqual([items(eTrack, "remove_unused_layers").length, items(eTrack, "keep_end_layers").length,
+      one(eTrack, "zone_layer_connections"), items(eTrack, "padstack").length],
+      [1, 1, undefined, 0], "inner layer connected only by a track omits zone_layer_connections");
+
+    const eZone = viaByX(15);
+    assert.deepEqual([items(eZone, "remove_unused_layers").length, items(eZone, "keep_end_layers").length,
+      one(eZone, "zone_layer_connections")?.slice(1)],
+      [1, 1, ["In2.Cu"]], "inner layer connected by zone lists zone_layer_connections");
+
+    // Track-only board stays KiCad 6 compatible (20211014) without zone_layer_connections.
+    const rTrackOnly = probe([vTrack, tIn1]);
+    assert.equal(version(rTrackOnly), 20211014, "track-connected inner land needs no KiCad 9 zone_layer_connections");
+
+    // Round-trip back through import-kicad.js preserves every per-layer land identically.
+    const re = WaffleKiCadImport.readBoard("roundtrip-874.kicad_pcb", r.out.content).documents[0];
+    const reVia = x => re.items.find(i => i.kind === "via" && Math.abs(i.x - x) < 1e-6);
+    const layers = ["Top", "Inner 1", "Inner 2", "Bottom"];
+    assert.deepEqual(layers.map(l => reVia(10).padStack[l].diameter), [0, 0, 0.8, 0.8], "v-no-end round-trip");
+    assert.deepEqual(layers.map(l => reVia(20).padStack[l].diameter), [0.8, 0.8, 0, 0.8], "v-track round-trip");
+    assert.deepEqual(layers.map(l => reVia(15).padStack[l].diameter), [0.8, 0, 0.8, 0.8], "v-zone round-trip");
+
+    // Round 1 review regressions: footprint-owned vias, hollow fp_circle, NPTH holeOnly, and #padIndex / standalone overrides.
+    const fpVia = {kind: "via", x: 0, y: 0, diameter: 0.8, drill: 0.3, layer: "Multi", net: "A", stackMode: "full",
+      padStack: {Top: {diameter: 0.8}, "Inner 1": {diameter: 0}, "Inner 2": {diameter: 0.8}, Bottom: {diameter: 0.8}}};
+    const fpViaPlain = {...fpVia, padStack: {Top: {diameter: 0.8}, "Inner 1": {diameter: 0}, "Inner 2": {diameter: 0}, Bottom: {diameter: 0.8}}};
+    const rFpVia = probe([part(10, 10), inside], [{pads: [fpVia]}]);
+    const eFpVia = rFpVia.all("via")[0];
+    assert.deepEqual([items(eFpVia, "remove_unused_layers").length, items(eFpVia, "keep_end_layers").length,
+      items(eFpVia, "padstack").length, one(eFpVia, "zone_layer_connections")?.slice(1)],
+      [1, 1, 0, ["In2.Cu"]], "footprint-owned via does not self-hit in barrelJoins");
+    const rFpVia6 = probe([part(10, 10), inside], [{pads: [fpViaPlain]}]);
+    assert.deepEqual([version(rFpVia6), items(rFpVia6.all("via")[0], "padstack").length, one(rFpVia6.all("via")[0], "zone_layer_connections")],
+      [20211014, 0, undefined], "footprint-owned via without kept inner lands stays KiCad 6 with no padstack");
+
+    const hollowPad = {number: "1", x: 0, y: 0, w: 1.2, h: 1.2, drill: 0.4, shape: "round", layer: "Multi", net: "A", stackMode: "full",
+      padStack: {Top: {w: 1.2, h: 1.2}, "Inner 1": {w: 0, h: 0}, "Inner 2": {w: 0, h: 0}, Bottom: {w: 1.2, h: 1.2}}};
+    const rHollow = probe([part(15, 15), inside], [{pads: [hollowPad], shapes: [{kind: "circle", x: 0, y: 0, r: 4, width: 0.1, fill: false, layer: "Inner 1"}]}]);
+    assert.equal(items(rHollow.all("pad")[0], "padstack").length, 0, "hollow fp_circle around pad does not cause drill-sized padstack row");
+
+    const mh = {number: "", x: 0, y: 0, w: 3.2, h: 3.2, drill: 3.2, shape: "round", layer: "Multi", plated: false};
+    const netlessVia = {id: "v-npth", kind: "via", x: 16.5, y: 15, diameter: 0.8, drill: 0.3, layer: "Multi", net: "", stackMode: "full",
+      padStack: {Top: {diameter: 0.8}, "Inner 1": {diameter: 0}, "Inner 2": {diameter: 0}, Bottom: {diameter: 0.8}}};
+    const rNpth = probe([part(15, 15), netlessVia, inside], [{pads: [mh]}]);
+    assert.equal(items(rNpth.all("via")[0], "padstack").length, 0, "NPTH holeOnly pad does not trigger drill-sized padstack on netless via");
+
+    const dupStack = {Top: {w: 1.6, h: 1.6}, "Inner 1": {w: 0, h: 0}, "Inner 2": {w: 1.6, h: 1.6}, Bottom: {w: 1.6, h: 1.6}};
+    const dupPads = [0, 3].map(x => ({number: "1", x, y: 0, w: 1.6, h: 1.6, drill: 0.8, shape: "round", layer: "Multi", stackMode: "full", padStack: dupStack}));
+    const zDup = {id: "z-dup", kind: "polygon", layer: "Inner 2", net: "A", name: "Z2", points: box(8, 8, 25, 10), closed: true, connectStyle: "direct", pourIndex: 0,
+      connectOverrides: {"o0:#0": "none", sp1: "none"}};
+    const tDup0 = {id: "t-dup0", kind: "track", layer: "Inner 2", width: 0.2, net: "A", points: [[10, 10], [10, 16]]};
+    const tSp1 = {id: "t-sp1", kind: "track", layer: "Inner 2", width: 0.2, net: "A", points: [[20, 10], [20, 16]]};
+    const sp1 = {id: "sp1", kind: "pad", number: "1", x: 20, y: 10, w: 1.6, h: 1.6, drill: 0.8, shape: "round", layer: "Multi", net: "A", stackMode: "full", padStack: dupStack};
+    const rOv = probe([part(10, 10, {pinNets: {"1": "A"}}), sp1, zDup, tDup0, tSp1], [{pads: dupPads}]);
+    const [eP0, eP1, eSp1] = rOv.all("pad");
+    assert.deepEqual([one(eP0, "zone_connect")?.[1], one(eP0, "zone_layer_connections")], ["0", undefined], "#padIndex none override omits zone_layer_connections");
+    assert.deepEqual([one(eP1, "zone_connect"), one(eP1, "zone_layer_connections")?.slice(1)], [undefined, ["In2.Cu"]], "sibling pad keeps In2.Cu zone_layer_connections");
+    assert.deepEqual([one(eSp1, "zone_connect")?.[1], one(eSp1, "zone_layer_connections")], ["0", undefined], "standalone pad none override omits zone_layer_connections");
+  }
+  { // P0-10 & P0-22 & P0-25: linear wildcard in isNet (no ReDoS), no silent drop of poured copper / rule resolver errors, and custom mask opening guards.
+    const R = WaffleRules, SC = WaffleDesignQueryRecord;
+    const redosPat = "a*".repeat(14) + "b";
+    const redosBoard = A.project("KiCadWildcardReDoS", []);
+    const redosDoc = redosBoard.documents[1];
+    redosDoc.outline = box(0, 0, 20, 20);
+    redosDoc.items = [
+      {id: "t1", kind: "track", layer: "Top", width: 0.2, net: redosPat, points: [[1, 1], [5, 1]]},
+      {id: "t2", kind: "track", layer: "Top", width: 0.2, net: "a".repeat(28) + "c", points: [[1, 3], [5, 3]]},
+      {id: "t3", kind: "track", layer: "Top", width: 0.2, net: "NET_ALPHA_1", points: [[1, 5], [5, 5]]},
+      {id: "t4", kind: "track", layer: "Top", width: 0.2, net: "gnd", points: [[1, 7], [5, 7]]}
+    ];
+    redosBoard.rules = {format: "atrium-rules", version: 2, units: "mm", list: [
+      R.make("clearance", "ReDoSNet", {id: "r-redos", priority: 1, gap: 0.3, scope: SC.selector("net", redosPat)}),
+      R.make("clearance", "CaseWild", {id: "r-wild", priority: 2, gap: 0.25, scope: SC.selector("net", "net*1")}),
+      R.make("clearance", "CaseExact", {id: "r-case", priority: 3, gap: 0.22, scope: SC.selector("net", "GND")})
+    ]};
+    const savedImportFormats = globalThis.WaffleImportFormats;
+    globalThis.WaffleImportFormats = undefined;
+    let dru, elapsed;
+    try {
+      const t0 = Date.now();
+      dru = K.designRules(redosDoc, redosBoard, [redosPat, "a".repeat(28) + "c", "net*1", "NET_ALPHA_1", "GND", "gnd"], "redos");
+      elapsed = Date.now() - t0;
+    } finally { globalThis.WaffleImportFormats = savedImportFormats; }
+    assert.ok(elapsed < 100, "isNet wildcard matching must be linear, not exponential ReDoS (took " + elapsed + " ms)");
+    assert.ok(dru.notes.some(s => s.includes("nets net*1 and NET_ALPHA_1")), "wildcard matching remains case-insensitive without WaffleImportFormats");
+    assert.ok(dru.notes.some(s => s.includes("nets GND and gnd")), "case-only net ambiguity still noted");
+
+    // WaffleRules.resolver error must surface a diagnostic note instead of being silently swallowed.
+    const savedResolver = WaffleRules.resolver;
+    try {
+      const pErr = A.project("KiCadRuleErr", []);
+      pErr.documents[1].outline = box(0, 0, 20, 20);
+      WaffleRules.resolver = (d, opts) => { if (!opts?.rules) throw Error("synthetic resolver failure"); return savedResolver(d, opts); };
+      const outErr = K.exportBoard(pErr, pErr.documents[1]);
+      assert.ok(outErr.diagnostics.some(s => /synthetic resolver failure/i.test(s)), "resolver failure surfaced in diagnostics");
+    } finally { WaffleRules.resolver = savedResolver; }
+
+    // Unowned stored pour with unreadable contours must surface a diagnostic note instead of silently dropping copper.
+    const pPour = A.project("KiCadBadPour", []);
+    const dPour = pPour.documents[1];
+    dPour.outline = box(0, 0, 20, 20);
+    dPour.pcbDrawing = {pours: [{layer: "Top", net: "GND", contours: "corrupt-not-base64!!!"}]};
+    const savedContours = WafflePCBPours.contours;
+    try {
+      WafflePCBPours.contours = r => { if (r.contours === "corrupt-not-base64!!!") throw Error("corrupt contour"); return savedContours(r); };
+      const outPour = K.exportBoard(pPour, dPour);
+      assert.ok(outPour.diagnostics.some(s => /pour fill could not be read/i.test(s)), "dropped unreadable pour surfaced in diagnostics");
+    } finally { WafflePCBPours.contours = savedContours; }
+
+    // kicad-footprint.js: guard landRecord() returning null and open.min === 0 (NaN) in custom mask openings.
+    const pMask = A.project("KiCadCustomMask", []);
+    const dMask = pMask.documents[1];
+    dMask.outline = box(0, 0, 20, 20);
+    const badMaskPad = {number: "1", x: 0, y: 0, w: 1.6, h: 1.6, drill: 0.8, shape: "round", layer: "Multi", stackMode: "full",
+      padStack: {Top: {w: 0, h: 0}, Bottom: {w: 1.6, h: 1.6}}};
+    const savedMask = globalThis.WaffleMaskOpenings;
+    try {
+      // Case 1: open.min === 0 with roundrect must not produce NaN.
+      globalThis.WaffleMaskOpenings = {...savedMask, expandPad: () => ({x: 0, y: 0, w: 1.2, h: 1.2, min: 0, r: 0, shape: "roundrect", angle: 0})};
+      const rZero = probe([part(10, 10), inside], [{pads: [badMaskPad]}]);
+      assert.ok(!rZero.out.content.includes("NaN"), "open.min === 0 must not emit NaN");
+      // Case 2: landRecord() returning null (unsupported shape) must not crash with TypeError.
+      globalThis.WaffleMaskOpenings = {...savedMask, expandPad: () => ({x: 0, y: 0, w: 1.2, h: 1.2, min: 1.2, r: 0, shape: "unsupported_shape", angle: 0})};
+      const rNull = probe([part(10, 10), inside], [{pads: [badMaskPad]}]);
+      assert.ok(rNull.out.diagnostics.some(s => /Unsupported pad shape/i.test(s)), "null landRecord omitted cleanly with note");
+    } finally { globalThis.WaffleMaskOpenings = savedMask; }
   }
   console.log("PASS rules over several net classes, exact net names, and every rule left out by name");
   const demo=path.join(temp,"demo.kicad_pcb"),rotated=path.join(temp,"rotated.kicad_pcb");

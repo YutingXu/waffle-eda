@@ -52,6 +52,7 @@
 .sp-dialog .sp-hint {margin:var(--s-8) 0 0}
 .sp-filter {flex:0 1 220px;min-inline-size:0}
 .sp-recent-section {margin-block-start:var(--s-24)}
+.sp-recent-section > .ui-empty {margin:0}
 .sp-recent {list-style:none;margin:0;padding:0;max-block-size:calc(6 * 52px + 2px);overflow:auto;border:1px solid var(--sp-rule);border-radius:var(--r-card);background:var(--sp-card)}
 .sp-recent li + li {position:relative}
 .sp-recent li + li::before {content:"";position:absolute;inset:0 0 auto 72px;border-top:1px solid var(--sp-rule);pointer-events:none}

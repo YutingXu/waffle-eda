@@ -46,7 +46,6 @@ PSEUDO = "en-XA"
 # see ui_like(); "a" + b concatenation fragments are counted as remaining instead), or call patterns
 # whose first group is UI text. Add your module here, and its DOM root with WaffleI18n.scope().
 STR = r'"((?:[^"\\\n]|\\.)*)"'
-MENU_ITEM = r'menuItem\??\.?\(\s*(?:"[\w-]+"|\w+)\s*,\s*(?:"[\w-]+"|\w+)\s*,\s*' + STR
 SOURCES = [
     # (glob, namespace, pattern, "literals" or "status-choices")
     ("app/shell/prefs-theme-i18n/prefs.js", "prefs", "literals"),
@@ -55,9 +54,8 @@ SOURCES = [
     ("app/shell/workbench/start-page.js", "start", "literals"),
     ("app/packages/onboarding-compat/welcome.js", "start", "literals"),
     ("app/packages/editor-tools/templates.js", "start", "literals"),
-    ("app/*.js", "menu", MENU_ITEM),
-    ("app/lazy.js", "menu", r'\[\s*"[a-z]+"\s*,\s*"[\w-]+"\s*,\s*' + STR + r'\s*(?:,\s*\{|\])'),
     ("app/shell/workbench/nav-common.js", "shell", r'"nav-command-centre", ' + STR),
+    ("app/shell/workbench/nav-common.js", "status", r'\[' + STR + r', "#i-'),
     ("app/shell/workbench/nav-common.js", "shell", r'cc\.append\(svg, el\("span", ' + STR + r'\)'),
     ("app/shell/workbench/editor.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
     ("app/shell/workbench/pane-host.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
@@ -92,8 +90,8 @@ SOURCES = [
     ("app/shell/workbench/update-check.js", "update", "literals"),
     ("app/shell/workbench/update-check.js", "update", r'\bError\(\s*' + STR + r'\s*\)'),
     ("app/shell/extension-host/extension-dev.js", "prefs", "literals"),
-    # energy: Preferences › Energy (power.js registers the page).
-    ("app/kernel/runtime/power.js", "prefs", r'(?:api\.el\("(?:label|small)", "prf-(?:label|help)", |api\.group\(c, |\["(?:auto|always|off)", |textContent = efficient\(\) \? |: )' + STR),
+    # energy: Preferences › Energy (canvas-gpu-pref.js registers the section under Display and energy).
+    ("app/shell/canvas-host/canvas-gpu-pref.js", "prefs", r'(?:\["(?:auto|always|off)", ' + STR + r'\]|(?:mac|windows|linux|""): ' + STR + r'|textContent = power\.efficient\(\) \? ' + STR + r' : ' + STR + r')'),
     ("app/shell/extension-host/extension-dev.js", "prefs", r'\bError\(\s*' + STR + r'\s*\)'),
     # menus/i18n pass: themes (picker, editor, library names, presets) and VS Code keys.
     ("app/shell/prefs-theme-i18n/theme-picker.js", "themes", "literals"),
@@ -114,6 +112,7 @@ SOURCES = [
     # preview polish (2026-11-19): dialogs and panels of the last wave. Their DOM roots are scoped in
     # app/shell/prefs-theme-i18n/i18n-dom.js (SCOPES), which loads only for other locales, so English pays nothing.
     ("app/packages/fab-outputs/fab-presets.js", "fab", "literals"),
+    ("app/packages/fab-outputs/fab-profiles-ui.js", "fab", "literals"),
     ("app/packages/fab-outputs/fab-presets-start.js", "fab", "literals"),
     ("app/packages/dfm-dfa/dfm.js", "dfm", "literals"),
     ("app/packages/dfm-dfa/dfm-live.js", "dfm", "literals"),
@@ -143,7 +142,10 @@ SOURCES = [
     ("app/packages/collab-ui/collab-presence.js", "prefs", r'(?:check\(PREF_\w+, "[^"\n]+", |field\(PREF_\w+, "[^"\n]+", (?:input|path|nameInput\(\)), )' + STR),
     *((source, "prefs", r'(?:title: |api\.group\(c, |api\.el\("(?:label|small)", "prf-(?:label|help)", )' + STR) for source in
       ("app/shell/canvas-host/canvas-gpu-pref.js", "app/packages/editor-tools/clip-history.js", "app/packages/history-diff-merge/history-panel.js")),
+    *(("app/packages/ai-assistant/" + name + ".js", "agent", "literals") for name in
+      ("ai-ui", "agent-view", "agent-access-ui", "agent-change", "agent-snip", "agent-overlay", "agent-artifact")),
     ("app/shell/problems-diagnostics/messages.js", "messages", "literals"),
+    ("app/kernel/findings/findings.js", "messages", r'\bword: ' + STR),
     ("app/shell/workbench/inspector-host.js", "props", r'\bsection\(\s*panel\s*,\s*(?:pcb\s*\?\s*' + STR + r'\s*:\s*)?' + STR + r'\s*\)'),
     ("app/shell/workbench/inspector-host.js", "props", r'\b(?:disclosure|documentControls)\(\s*\w+\s*,\s*' + STR),
     *((source, "props", r'\b(?:row|field)\(\s*s\s*,\s*' + STR) for source in
@@ -152,8 +154,8 @@ SOURCES = [
     ("app/shell/workbench/editor-workflows.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
 ]
 # Shared dialog buttons: every scope, every dialog.
-COMMON = ["OK", "Cancel", "Apply", "Close", "Yes", "No", "Save", "Don’t Save", "Done", "Reset", "Back", "Next", "Continue",
-          "Browse…", "Add", "Remove", "Delete", "Edit", "Help", "Retry", "Discard"]
+COMMON = ["OK", "Cancel", "Apply", "Close", "Yes", "No", "Save", "Don’t save", "Reset", "Back", "Next", "Continue",
+          "Browse…", "Add", "Remove", "Delete", "Edit", "Help", "Try again", "Discard"]
 # index.html: element ids whose text is data, numbers or units (replaced at runtime).
 HTML_SKIP_IDS = {"project-name", "doc-name", "coords", "zoom-value", "grid-value", "unit-toggle", "tool-value", "part-count"}
 HTML_NS_BY_ID = {"status": "status", "doc-kind": "status"}
@@ -349,7 +351,7 @@ class Shell(html.parser.HTMLParser):
 
 def harvest_commands(cat):
     categories, commands, _ = load_commands(APP)
-    titles, lines = {}, {}
+    names, lines = {}, {}  # action -> (what a menu calls it, its names by kind of document)
     for row in commands:
         cid, p = row["command"], os.path.join(APP, row["file"])
         if p not in lines:
@@ -357,46 +359,50 @@ def harvest_commands(cat):
                 lines[p] = f.read()
         where = "%s:%d" % (rel(p), line_of(lines[p], lines[p].index('"command": "%s"' % cid)))
         cat.put("cmd." + cid, row["title"], where)
-        if "titles" not in row and "param" not in row and row.get("action", cid) == cid:
-            titles[cid] = row["title"]
+        action = row.get("action", cid)
+        if "param" not in row and (action == cid or action not in names):
+            short = row.get("short")
+            names[action] = (short + ("…" if row["title"].endswith("…") else "") if short else row["title"], row.get("titles", {}))
         for kind, title in row.get("titles", {}).items():
             cat.put("cmd.%s.%s" % (cid, kind), title, where)
         if "short" in row:
             cat.put("cmd.%s.short" % cid, row["short"], where)
     for v in categories:
         cat.add("category", v, rel(os.path.join(APP, "shell/commands-keymap/commands.json")) + ":2")
-    return titles
+    return names
 
 
 # A define({...}) table up to its closing "})": strings (either quote, with escapes) and comments are
 # skipped whole, so "Filters ({count})" or a "}" inside a value does not end the table (tests/maintenance/i18n-extract.py).
-DEFINE = re.compile(r"WaffleI18n\??\.define\??\.?\(\s*\{((?:\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*'|//[^\n]*|/\*.*?\*/|[^\"'}/]|/(?![/*]))*)\}\s*\)", re.S)
+DEFINE = re.compile(r"(?:WaffleI18n|WaffleKernelHost)\??\.define\??\.?\(\s*\{((?:\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*'|//[^\n]*|/\*.*?\*/|[^\"'}/]|/(?![/*]))*)\}\s*\)", re.S)
 
 
-def project_command_labels(source, titles):
-    """Share identical built-in captions and preserve the rest of each menu button."""
+def project_command_labels(source, names):
+    """The menu bar's captions: each row of a registry command says its short name, or its title (WaffleKeymap.nameOf). A
+    row that serves several kinds of document, whose command has a name for each, is marked for active-bar.js to rename."""
     def label(match):
         attrs, content = match.groups()
-        menu = re.search(r'\srole="menuitem(?:checkbox|radio)?"', attrs)
+        attrs = attrs.replace(" data-kind-label", "")
         action = re.search(r'\sdata-action="([\w-]+)"', attrs)
-        title = titles.get(action.group(1)) if menu and action and "<" not in content else None
-        marked = re.search(r'\sdata-command-label(?:\s|$)', attrs)
-        if marked and title is None:
-            raise SystemExit("i18n-extract: data-command-label needs a built-in menu action and a plain-text caption: " + attrs)
-        if not marked:
-            if title is None or html.unescape(content) != title:
-                return match.group()
-            attrs += " data-command-label"
-        return "<button" + attrs + ">" + html.escape(title, quote=False) + "</button>"
+        name = names.get(action.group(1)) if action and re.search(r'\srole="menuitem', attrs) else None
+        if not name or "<" in content or "data-power-net" in attrs or "aria-labelledby" in attrs:
+            return match.group()
+        caption, titles = name
+        scope = re.search(r'\sdata-scope="([^"]*)"', attrs)
+        if scope and scope.group(1) in titles:
+            caption = titles[scope.group(1)]
+        elif titles:
+            attrs += " data-kind-label"
+        return "<button" + attrs + ">" + html.escape(caption, quote=False) + "</button>"
 
     return re.sub(r'<button\b([^>]*)>(.*?)</button>', label, source, flags=re.S)
 
 
 def harvest(cat):
-    titles = harvest_commands(cat)
+    names = harvest_commands(cat)
     html_path = os.path.join(APP, "index.html")
     with open(html_path, encoding="utf-8") as f:
-        shell = project_command_labels(f.read(), titles)
+        shell = project_command_labels(f.read(), names)
     Shell(cat, rel(html_path)).feed(shell)
     for t in COMMON:
         cat.add("common", t, "scripts/i18n-extract.py:COMMON")

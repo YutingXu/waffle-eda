@@ -16,7 +16,7 @@ const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const {appFile} = require("../support/app-source-paths.cjs"), {nativeRoundTrip} = require("../support/native-cad.cjs");
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "vectorize", "stackup", "net-intent", "signals", "rules", "viastack", "board-shape",
-  "rigid-flex", "polygon-pour", "pour-manager", "zip", "fab-outputs", "bom", "variants", "resolved-geometry", "step-export", "step-import", "panel"]) require(appFile(m + ".js"));
+  "rigid-flex", "polygon-pour", "pour-manager", "zip", "fab-outputs", "bom", "variants", "resolved-geometry", "step-export", "step-import", "board-edit", "panel"]) require(appFile(m + ".js"));
 try { require("../../app/engine-core.js"); } catch { /* the JS core */ }
 const A = Waffle, P = WafflePolygonPour, S = WaffleStackup, RF = WaffleRigidFlex, engine = globalThis.WaffleEngine?.available ? globalThis.WaffleEngine : null;
 const cores = engine ? [["JS", undefined], ["WebAssembly", engine]] : [["JS", undefined]];
@@ -517,7 +517,7 @@ for (const [holds, one] of [[["Top", "Bottom"], 2016], [["Inner 1"], 936]]) {
   for (const holds of [["Top"], ["Top", "Inner 1"], ["Inner 1", "Inner 2"], ["Inner 2", "Bottom"], ["Top", "Inner 1", "Inner 2"], ["Top", "Inner 1", "Inner 2", "Bottom"]]) {
     const {p, d} = board([], {outline: wide, lines, holds}), options = {copper: false};
     RF.addStiffener(d, {side: "Top", thickness: .2, points: rect(20, 5, 25, 15)});
-    p.library.push({id: "r", name: "R", prefix: "R", footprint: {name: "R", height: 1, pads: [{number: "1", x: 0, y: 0, w: .8, h: 1}], shapes: []}});
+    p.library.push({id: "r", name: "R", prefix: "R", footprint: {name: "R", height: 1, pads: [{number: "1", x: 0, y: 0, w: .8, h: 1}], shapes: [{kind: "circle", layer: "F.Fab", x: 0, y: 0, r: .5}]}});
     d.items.push({id: "u", kind: "part", def: "r", ref: "R1", x: 30, y: 10, angle: 0, layer: "Top", pinNets: {}});
     const panel = WafflePanel.create(p, {board: d.id, rows: 1, cols: 2, cells: {"0,1": {mirror: true}}}); p.documents.push(panel);
     const input = WafflePanel.stepInput(p, panel, options), {board: own, parts: [part]} = WaffleSTEP.model(p, d, options), {board: flat, parts} = WaffleSTEP.model(input.project, input.doc, options);

@@ -37,7 +37,7 @@ globalThis.WaffleMacrosUI = (() => {
     if (lastDraft && !lastDraft.steps.length) out.push(K.notice({title:"Nothing recorded.", text:"Run commands from the palette, change a track width or run DRC while recording."}));
     if (!records.length) {
       out.push(K.empty({title:"No macros yet", text:"Record a few commands, then name the macro and give it an alias or a shortcut.",
-        actions:[K.button("Record", {variant:"primary", size:"sm", run:toggleRecording}), K.button("Import…", {size:"sm", run:importRecord})], centred:true}));
+        actions:[K.button("Import…", {size:"sm", run:importRecord})]}));
       return out;
     }
     const rows = records.map(m => {
@@ -313,11 +313,11 @@ globalThis.WaffleMacrosUI = (() => {
       rows:() => { if (failed) throw Object.assign(Error("Stopped at step " + (r.stoppedAt + 1) + ". Nothing would change."), {code:"failed"});
         return proposal ? G.WaffleProposal.inspect(proposal, project) : []; },
       note:r.selected ? "Ends with " + WaffleI18n.plural(r.selection.length, "object") + " selected." : undefined,
-      applyLabel:proposal ? undefined : r.selected ? "Select" : "Done",
+      applyLabel:proposal ? undefined : r.selected ? "Select" : "Close",
       apply:async () => {
         if (!owner() || !current()) throw Object.assign(Error("The design changed after this preview. Run the macro again."), {code:"stale_source"});
         const count = proposal ? U.applyOps(project, proposal, m.name) : 1;
-        appliedRevision = h.revision();
+        appliedRevision = U.authored(h);
         if (r.selected && count) await G.WaffleMacros.reveal(h, r);
         return count;
       }});
@@ -358,8 +358,7 @@ globalThis.WaffleMacrosUI = (() => {
     const message = K.el("div");
     const d = G.WaffleShell.dialog({title:"Export macro", labelWidth:120, body:[K.propRow("Package", plan.name), K.propRow("Command", m.name),
       K.propRow("Permissions", perms, {help:"Installing it asks for these permissions. Each run goes through Review before it changes a design."}), message],
-    // Focus starts on Cancel, as before the builder: Enter there cancels rather than exports.
-    actions:[{label:"Cancel", role:"dismiss", focus:true}, {label:"Export…", role:"primary", run:async () => {
+    actions:[{label:"Cancel", role:"dismiss"}, {label:"Export…", role:"primary", run:async () => {
       try {
         if (!current()) return;
         const receipt = await apply("export", {id:m.id});

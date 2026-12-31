@@ -33,7 +33,7 @@ G03 = {
     "app/packages/mcad-dxf/mcad-idf.js": "",
     "app/packages/mcad-dxf/mcad-idx.js": "",
     "app/packages/import-export-altium/pcb-import.js": "",
-    "app/shared/parsers/sexpr.js": "arcPoints",
+    "app/packages/translator-worker/import-formats.js": "arcPoints",
     "app/packages/mcad-dxf/step-export.js": "arcSteps",
     "app/kernel/geometry/board-shape-core.js": "",
     "app/packages/pcb-editing/board-shape-editing.js": "",
@@ -306,7 +306,7 @@ ADAPTERS.update({
     "MH03": adapter_sites("appendMarkerInterior(", r'\bctx\.arc\(at\[0\], at\[1\], r, 0|const inner = st\.sev',
         "app/packages/drc/drc-markers.js"),
     "UI02": adapter_sites(("WaffleShell.openDialog(", "WaffleShell.dialog("), r'\bd\.showModal\s*\(',
-        """app/shell/workbench/about.js app/packages/import-export-altium/altium-project-export.js app/packages/fab-outputs/fab-presets.js app/packages/fab-outputs/fab-profiles.js
+        """app/shell/workbench/about.js app/packages/import-export-altium/altium-project-export.js app/packages/fab-outputs/fab-profiles-ui.js
            app/packages/mcad-dxf/mcad-panel.js app/packages/history-diff-merge/diff-view.js app/packages/history-diff-merge/git-picker.js app/packages/history-diff-merge/merge-ui.js"""),
     "UI04": {
         **adapter_sites("WaffleUIKit.analysisTable(", r'colspan:\s*String\(cols\.length\)',
@@ -343,7 +343,7 @@ ADAPTERS.update({
     "HS05": adapter_sites("netTransition(", r"""\b(?:objects\.push|e\.objects\.push)\([^\n]*["'] joined["']""",
         "app/packages/history-diff-merge/blame.js"),
     "MH05": adapter_sites(".badgeAt", r"\.badgeUnder\s*\(", "app/shell/problems-diagnostics/problem-hover.js app/packages/schematic-authoring/sch-markers.js"),
-    "MH06": adapter_sites(".paintBadges(", r"\b(?:M|P\(\))\.badge\(ctx, a, b\.at", "app/shell/problems-diagnostics/checks-cross.js app/packages/schematic-authoring/sch-markers.js"),
+    "MH06": adapter_sites(".paintBadges(", r"\b(?:M|P\(\))\.badge\(ctx, a, b\.at", "app/packages/cross-checks/checks-cross.js app/packages/schematic-authoring/sch-markers.js"),
     "PF03": adapter_sites(".reportInput(", r"\bconst run = globalThis\.WaffleDRC\?", "app/shell/project-io-staging/output-jobs.js app/shell/project-io-staging/release.js"),
     "PK03": {
         **adapter_sites("first_matching_row(", r"csv\.DictReader\(", "scripts/format-2-qa/archive.py"),
@@ -405,7 +405,7 @@ ADAPTERS.update({
     "CR02": {
         **adapter_sites("WaffleBase64", r'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\+/|\bfunction\s+(?:toBase64|fromBase64)\s*\(',
             "app/shell/extension-host/extensions.js app/shell/project-io-staging/external-tools.js app/packages/history-diff-merge/diff.js app/packages/datasheets/datasheet-commands.js app/packages/notebook-authoring/math-font.js app/packages/notebook-authoring/notebook-fonts.js"
-            " app/shared/pdf-fonts/pdf-fonts.js app/shared/parsers/sexpr.js app/kernel/format2/format-2-model.js app/kernel/geometry/pcb-pours.js app/packages/notebook-authoring/notebook-media.js"),
+            " app/shared/pdf-fonts/pdf-fonts.js app/shared/encoding-crypto/zip.js app/packages/translator-worker/import-formats.js app/kernel/format2/format-2-model.js app/kernel/geometry/pcb-pours.js app/packages/notebook-authoring/notebook-media.js"),
         **adapter_sites("WaffleBase64.pngDataUri", r'0x49484452|IHDR',
             "app/shell/palette-search/palette-view.js app/shell/workbench/start-page.js app/shell/extension-host/extension-palette-view.js"),
     },
@@ -492,7 +492,7 @@ ENFORCED["G03"] = (
     "app/packages/mcad-dxf/mcad-idf.js",
     "app/packages/mcad-dxf/mcad-idx.js",
     "app/packages/import-export-altium/pcb-import.js",
-    "app/shared/parsers/sexpr.js",
+    "app/packages/translator-worker/import-formats.js",
     "app/packages/mcad-dxf/step-export.js",
     "app/kernel/geometry/board-shape-core.js",
     "app/packages/pcb-editing/board-shape-editing.js",
@@ -524,12 +524,12 @@ KIT_FAMILIES = {
         "packages/connectivity/connectivity-live.js": 1, "packages/connectivity/connectivity.js": 1,
         "packages/import-export-eagle-easyeda/import-eagle.js": 2, "packages/insights/insights-pcb.js": 2, "packages/pcb-autorouter/autorouter.js": 2,
         "packages/pcb-pours/polygon-pour.js": 2, "packages/pcb-pours/pour-preview.js": 2, "packages/pcb-routing/length-tuning.js": 2,
-        "packages/pdn/pdn.js": 2, "packages/schematic-authoring/sch-clusters.js": 2, "packages/schematic-authoring/sch-objects.js": 2,
+        "packages/pdn/pdn.js": 2, "packages/schematic-authoring/sch-clusters.js": 2,
         "packages/schematic-authoring/wire-edit.js": 1,
         "packages/si/si.js": 2, "packages/translator-worker/board-shape-sources.js": 2, "shared/geometry-graphics/geometry.js": 2,
     }),
     "KIT04": ("FNV constants", "WaffleGeometry.fnv1a / fnvDjb2 / textDigest", re.compile(r'(?i)\b(?:16777619|0x0?1000193|2166136261|0x811c9dc5)\b'), {
-        "kernel/model/signals.js": 1, "kernel/journal/journal.js": 5, "packages/bom/bom-optimiser.js": 2,
+        "kernel/model/signals.js": 1, "kernel/journal/journal.js": 2, "packages/bom/bom-optimiser.js": 2,
         "packages/collab-ui/collab-lock.js": 2, "packages/connectivity/connectivity-live.js": 2, "packages/drawings/drawing.js": 2,
         "packages/drc/rules.js": 2, "packages/eco-netlist/eco.js": 2, "packages/fab-outputs/fab-presets.js": 3, "packages/fab-outputs/ipc2581.js": 2,
         "packages/history-diff-merge/history-view.js": 2, "kernel/model/revision-store.js": 2,

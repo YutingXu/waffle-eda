@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 
 // Appearance: colour theme, accent, UI density, UI font size, motion and the canvas
 // palettes. The theme is a data-theme attribute plus a few custom properties on
@@ -110,7 +111,7 @@ globalThis.WaffleTheme = (() => {
   // Formerly optional tokens (danger, warning) are now in TOKENS; kept for API stability.
   const OPTIONAL = Object.freeze([]);
   // Severity colours scoped to the Messages panel and Error Reporting options.
-  const SCOPED = Object.freeze(["msg-fatal","msg-error","erc-none","erc-warning","erc-error","erc-fatal"]);
+  const SCOPED = Object.freeze(["erc-none","erc-warning","erc-error","erc-fatal"]);
   const SCOPE_SELECTOR = ".msg-panel,.erc-options";
 
   const DARK = {
@@ -155,7 +156,7 @@ globalThis.WaffleTheme = (() => {
     "swatch-edge":"#00000059","preview-edge":"#00000033","shadow-side":"#00000022","shadow-vc":"#0000002e",
     "swatch-line":"#0000004d",
     danger:"#b42318",warning:"#7f5200",info:"#0b62b0","danger-fill":"#c4281c","on-danger":"#ffffff",
-    "msg-fatal":"#b3261e","msg-error":"#c4281c","erc-none":"#d3ead3","erc-warning":"#f6e2b3","erc-error":"#f6d0ba","erc-fatal":"#f4c4c4"
+    "erc-none":"#d3ead3","erc-warning":"#f6e2b3","erc-error":"#f6d0ba","erc-fatal":"#f4c4c4"
   };
   // High contrast on black: bright ink, cyan outlines, orange focus (VS Code HC).
   const HC = {
@@ -178,7 +179,7 @@ globalThis.WaffleTheme = (() => {
     "swatch-edge":"#ffffff80","preview-edge":"#ffffff80","shadow-side":"#000000cc","shadow-vc":"#000000cc",
     "swatch-line":"#ffffff99",
     danger:"#ff6b5e",warning:"#ffb340",info:"#75beff","danger-fill":"#b3261e","on-danger":"#ffffff",
-    "msg-fatal":"#ff6b5e","msg-error":"#ff8a80","erc-none":"#1f4d1f","erc-warning":"#6b5210","erc-error":"#7a3a12","erc-fatal":"#7a1f1f"
+    "erc-none":"#1f4d1f","erc-warning":"#6b5210","erc-error":"#7a3a12","erc-fatal":"#7a1f1f"
   };
   // Classic grey: a lighter, cooler Windows-era grey workspace with steel headings.
   const CLASSIC = {
@@ -201,7 +202,7 @@ globalThis.WaffleTheme = (() => {
     "swatch-edge":"#00000066","preview-edge":"#00000040","shadow-side":"#00000030","shadow-vc":"#00000040",
     "swatch-line":"#00000059",
     danger:"#911f18",warning:"#6a4500",info:"#1b4b8a","danger-fill":"#b3261e","on-danger":"#ffffff",
-    "msg-fatal":"#a1160d","msg-error":"#b3261e","erc-none":"#cfe5cf","erc-warning":"#f0dca8","erc-error":"#f1c8b0","erc-fatal":"#efbcbc"
+    "erc-none":"#cfe5cf","erc-warning":"#f0dca8","erc-error":"#f1c8b0","erc-fatal":"#efbcbc"
   };
   // Canvas palettes per theme. PCB keys are WafflePCBAppearance system colours; only
   // the keys listed differ from its Altium defaults. Copper colours never change.
@@ -368,6 +369,8 @@ globalThis.WaffleTheme = (() => {
   const clone = s => JSON.parse(JSON.stringify(s));
   const plain = v => !!v && typeof v === "object" && !Array.isArray(v);
   const TOKEN_KEYS = new Set([...TOKENS, ...OPTIONAL, ...SCOPED]);
+  // Tokens of older versions that colour nothing now: a theme that has one is read without it.
+  const RETIRED = new Set(["msg-fatal", "msg-error"]);
   const TOP_KEYS = new Set(["atrium-theme","name","preset","followSystem","systemLight","systemDark","accent","density",
     "fontSize","motion","canvas","tokens"]);
   const CANVAS_KEYS = new Set(["follow","pcbBackground","schBackground","schSheet"]);
@@ -424,6 +427,7 @@ globalThis.WaffleTheme = (() => {
       if (!plain(t)) bad("\"tokens\" must be an object.");
       else for (const [k, v] of Object.entries(t)) {
         const name = k.replace(/^--/, "");
+        if (RETIRED.has(name)) continue;
         if (!TOKEN_KEYS.has(name)) { bad("Unknown token \"" + k + "\"."); continue; }
         if (typeof v !== "string" || !HEX.test(v.trim())) { bad("Token \"" + k + "\" must be a hex colour."); continue; }
         out.tokens[name] = v.trim().toLowerCase();
@@ -684,7 +688,11 @@ globalThis.WaffleTheme = (() => {
   function appearancePage() {
     if (!dom || !doc.body) return null;
     const page = doc.createElement("div"); page.className = "thp-page";
-    lazyUI("WaffleThemePicker").then(G => G.appearancePage(page), e => { page.textContent = e.message; });
+    // Detached search probes discard the page before the microtask runs; build the gallery only once shown.
+    queueMicrotask(() => {
+      if (!page.isConnected) return;
+      lazyUI("WaffleThemePicker").then(G => { if (page.isConnected) G.appearancePage(page); }, e => { if (page.isConnected) page.textContent = e.message; });
+    });
     return page;
   }
   const say = e => globalThis.WaffleNavHost?.info?.(e.message);
@@ -729,7 +737,7 @@ globalThis.WaffleTheme = (() => {
     const km = globalThis.WaffleKeymap;
     if (!km?.registerCommand) return;
     const add = spec => { try { if (!km.command?.(spec.id)) km.registerCommand(spec); } catch {} };
-    add({id:"theme-toggle", title:"Toggle light/dark theme", category:"View", run:ACTIONS["theme-toggle"]});
+    add({id:"theme-toggle", title:"Toggle light/dark theme", short:"Toggle light/dark", category:"View", run:ACTIONS["theme-toggle"]});
     add({id:"theme-preferences", title:"Appearance preferences…", category:"View", run:() => open()});
   }
   function run(action) { const fn = typeof action === "string" && Object.hasOwn(ACTIONS, action) && ACTIONS[action]; if (!fn) return false; try { fn(); } catch (e) { globalThis.console?.warn?.(e); } return true; }
@@ -800,6 +808,8 @@ globalThis.WafflePref = (() => {
     early.change(() => { held ??= {format:FORMAT, version:1, values:{}, migrate:true}; held.values[key] = value; }, 0); // prefs.js reads what is stored
     return value;
   }
-  return Object.freeze({get, set, envelope, parse, legacyValue});
+  const prefApi = Object.freeze({get, set, envelope, parse, legacyValue});
+  if (!WaffleKernelHost.get("prefs")) WaffleKernelHost.provide("prefs", prefApi);
+  return prefApi;
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WafflePref;

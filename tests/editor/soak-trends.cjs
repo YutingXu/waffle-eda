@@ -11,11 +11,12 @@ const failures = values => assess(values, 300, "schematic", 500).failures;
 assert.deepEqual(failures(rows), [], "warm-up growth is outside the final half");
 
 for (const [metric, perSample] of Object.entries({
-  heapMiB: 1, domNodes: 10, detachedNodes: 2, undoBytes: 20000, shadowBytes: 20000, workers: 1, frameP95: .5
+  heapMiB: 1, domNodes: 10, detachedNodes: .4, undoBytes: 20000, shadowBytes: 20000, workers: 1, frameP95: .5
 })) {
   const growing = rows.map((s, i) => ({...s, [metric]: s[metric] + Math.max(0, i - 12) * perSample}));
   assert.ok(failures(growing).some(message => message.startsWith(metric + " increased")), metric);
 }
+assert.ok(failures(rows.map((s, i) => ({...s, detachedNodes: i % 6 === 1 ? 4 : 484}))).some(message => message.includes("it has replaced")), "a replaced list still held");
 const trimmed = rows.map((s, i) => ({...s, steps: 40, undoBytes: .96 * s.undoBudget + i * 20000}));
 assert.ok(failures(trimmed).some(message => message.startsWith("undoBytes increased")), "a history at its budget may not grow");
 const buildingHistory = rows.map((s, i) => ({...s, steps: i + 1, undoBytes: s.undoBytes + i * 20000}));

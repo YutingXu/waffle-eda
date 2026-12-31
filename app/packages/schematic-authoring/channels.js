@@ -1,4 +1,6 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Channeled schematics (single-sheet inline repeater): select a region, frame, or
 // components/wires/nets on a schematic sheet and repeat them N times as self-contained
 // channels — no separate child schematic sheet needed.
@@ -65,7 +67,19 @@ globalThis.WaffleSchChannels = (() => {
     const baseSet = new Set(baseItems.map(i => i.id));
     const anchorPts = [];
     const anchorKeys = new Set();
-    const wires = [];
+    const segs = [];
+    let segIndex = null;
+    const slack = (x, y) => Math.max(1e-9, (Math.abs(x) + Math.abs(y)) * 1e-12);
+    const addWireSegs = w => {
+      for (let idx = 1; idx < w.points.length; idx++) {
+        const p0 = w.points[idx - 1], p1 = w.points[idx];
+        const m = 1e-4 + slack(Math.max(Math.abs(p0[0]), Math.abs(p1[0])), Math.max(Math.abs(p0[1]), Math.abs(p1[1])));
+        const seg = {a: p0, b: p1, box: [Math.min(p0[0], p1[0]) - m, Math.min(p0[1], p1[1]) - m, Math.max(p0[0], p1[0]) + m, Math.max(p0[1], p1[1]) + m]};
+        segs.push(seg);
+        if (segIndex) segIndex.insert(seg, segs.length - 1);
+      }
+      if (!segIndex && segs.length > 8) segIndex = WaffleSpatial.create(segs, s => s.box, 25.4);
+    };
     const notePt = p => {
       const k = a.pointKey(p);
       if (!anchorKeys.has(k)) { anchorKeys.add(k); anchorPts.push(p); }
@@ -74,7 +88,7 @@ globalThis.WaffleSchChannels = (() => {
       if (i.kind === "part") {
         for (const pin of a.pins(i, defs?.get?.(i.def), "schematic")) notePt(pin.at);
       } else if (i.kind === "wire" && i.points?.length) {
-        wires.push(i);
+        addWireSegs(i);
         for (const p of i.points) notePt(p);
       } else if (i.kind === "junction" || i.kind === "netlabel") {
         notePt([i.x, i.y]);
@@ -83,9 +97,12 @@ globalThis.WaffleSchChannels = (() => {
       }
     }
     if (!anchorPts.length) return [];
-    const touchesBase = p => {
+    const touchesSegs = p => {
       if (anchorKeys.has(a.pointKey(p))) return true;
-      return wires.some(w => w.points.some((q, idx) => idx && pointOnSegment(p, w.points[idx - 1], q)));
+      const s = slack(p[0], p[1]);
+      const cands = segIndex ? segIndex.query([p[0] - s, p[1] - s, p[0] + s, p[1] + s]) : segs;
+      for (const seg of cands) if (pointOnSegment(p, seg.a, seg.b)) return true;
+      return false;
     };
     const attached = [];
     const attachedSet = new Set();
@@ -94,17 +111,17 @@ globalThis.WaffleSchChannels = (() => {
     for (const item of doc.items) {
       if (baseSet.has(item.id) || isFrame(item)) continue;
       if (item.kind === "wire" && item.points?.length >= 2) {
-        if (touchesBase(item.points[0]) && touchesBase(item.points.at(-1))) {
+        if (touchesSegs(item.points[0]) && touchesSegs(item.points.at(-1))) {
           attached.push(item.id);
           attachedSet.add(item.id);
           attachedWires.push(item);
         }
       }
     }
-    const touchesAny = p => touchesBase(p) || attachedWires.some(w => w.points.some((q, idx) => idx && pointOnSegment(p, w.points[idx - 1], q)));
+    for (const w of attachedWires) addWireSegs(w);
     for (const item of doc.items) {
       if (baseSet.has(item.id) || attachedSet.has(item.id) || isFrame(item)) continue;
-      if (tagKinds.has(item.kind) && touchesAny([item.x, item.y])) {
+      if (tagKinds.has(item.kind) && touchesSegs([item.x, item.y])) {
         attached.push(item.id);
         attachedSet.add(item.id);
       }
@@ -211,9 +228,9 @@ globalThis.WaffleSchChannels = (() => {
     return ref;
   }
 
-  // A designator's prefix, number (null for "?") and gate suffix: "U12B" -> U, 12, B.
+  // A designator's prefix, number (null for "?") and trailing gate/sheet suffix: "U12B" -> U, 12, B; "R1_A" -> R, 1, _A.
   function refParts(ref, prefixFallback) {
-    const m = /^([A-Za-z_]*?)(\d+|\?)([A-Za-z]*)$/.exec(String(ref || ""));
+    const m = /^([^\d?]*?)(\d+|\?)(.*)$/.exec(String(ref || ""));
     return m ? {pre: m[1] || prefixFallback, num: m[2] === "?" ? null : m[2], gate: m[3]}
       : {pre: String(ref || "").replace(/[^A-Za-z_]+/g, "") || prefixFallback, num: null, gate: ""};
   }
@@ -225,6 +242,53 @@ globalThis.WaffleSchChannels = (() => {
     const ref = pre + n + gate;
     used.add(ref.toUpperCase());
     return ref;
+  }
+
+  function peekSequentialRef(srcRef, used, skipUpper = "", prefixFallback = "U") {
+    const {pre, num, gate} = refParts(srcRef, prefixFallback);
+    let n = num ? +num : 1;
+    for (;;) {
+      const ref = pre + n + gate, up = ref.toUpperCase();
+      if (!used.has(up) || (skipUpper && up === skipUpper)) return ref;
+      n++;
+    }
+  }
+
+  function collectUsedRefCounts(project, doc) {
+    const counts = new Map();
+    for (const d of project ? A().everyDocument(project) : [doc]) {
+      if (d?.kind !== "schematic") continue;
+      for (const item of d.items || []) {
+        if (item.kind === "part" && item.ref) {
+          const k = item.ref.toUpperCase();
+          counts.set(k, (counts.get(k) || 0) + 1);
+        }
+      }
+    }
+    return counts;
+  }
+
+  function refCounter(project, doc) {
+    let counts = null;
+    return {
+      get: () => counts ||= collectUsedRefCounts(project, doc),
+      rename(oldRef, newRef) {
+        if (!counts) return;
+        const oldUp = oldRef ? String(oldRef).toUpperCase() : "";
+        const newUp = newRef ? String(newRef).toUpperCase() : "";
+        if (oldUp === newUp) return;
+        if (oldUp) {
+          const n = (counts.get(oldUp) || 0) - 1;
+          if (n > 0) counts.set(oldUp, n); else counts.delete(oldUp);
+        }
+        if (newUp) counts.set(newUp, (counts.get(newUp) || 0) + 1);
+      }
+    };
+  }
+
+  function docIndex(doc) {
+    const byId = new Map((doc.items || []).map(i => [i.id, i]));
+    return [byId, new Set(byId.keys())];
   }
 
   function baseIndexParts(srcRef, prefixFallback = "U", stripOrdinal = null) {
@@ -295,6 +359,13 @@ globalThis.WaffleSchChannels = (() => {
     return nextFreeRef(cleanRef + "_" + label, usedRefs);
   }
 
+  // Multi-unit package key within a channel: gates of the same package (same def and ref) share one ref & link.
+  function multiUnitKey(src, defs) {
+    if (src?.kind !== "part" || !src.ref) return null;
+    const def = defs?.get?.(src.def);
+    return (A().unitCount?.(def) || 1) > 1 ? src.def + "\0" + String(src.ref).trim().toUpperCase() : null;
+  }
+
   function cloneMemberItem(src, newId, cfg) {
     const a = A();
     const target = a.clone(src);
@@ -306,7 +377,14 @@ globalThis.WaffleSchChannels = (() => {
     a.moveItem(target, cfg.dx, cfg.dy);
     if (src.kind === "part") {
       const def = cfg.defs?.get?.(src.def);
-      target.ref = allocateChannelRef(src.ref, def, cfg.label, cfg.ordinal, cfg.prefix, cfg.designatorMode, cfg.usedRefs, false, cfg.masterOrdinal);
+      const pk = multiUnitKey(src, cfg.defs);
+      if (pk && cfg.pkgRefs?.has(pk)) {
+        target.ref = cfg.pkgRefs.get(pk);
+        if (cfg.pkgLinks?.has(pk)) target.link = cfg.pkgLinks.get(pk);
+      } else {
+        target.ref = allocateChannelRef(src.ref, def, cfg.label, cfg.ordinal, cfg.prefix, cfg.designatorMode, cfg.usedRefs, false, cfg.masterOrdinal);
+        if (pk) { cfg.pkgRefs?.set(pk, target.ref); if (target.link) cfg.pkgLinks?.set(pk, target.link); }
+      }
       target.sourceLink = src.sourceLink || src.link || src.id;
       target.channel = cfg.channelId;
       target.channelGroup = cfg.groupId;
@@ -329,7 +407,7 @@ globalThis.WaffleSchChannels = (() => {
   // Copies of Master items for an existing channel, by Master item id. Parts and images get their
   // ids first so a copied image markup or auto-named label points at the channel's own copy.
   function cloneIntoChannel(srcItems, group, ch, defs, usedRefs) {
-    const partIdMap = new Map(), clonedImageIds = new Map(), out = new Map();
+    const partIdMap = new Map(), clonedImageIds = new Map(), pkgRefs = new Map(), pkgLinks = new Map(), out = new Map();
     for (const src of srcItems) {
       if (src.kind === "part") partIdMap.set(src.id, A().id());
       if (src.kind === "image") clonedImageIds.set(src.id, A().id());
@@ -338,7 +416,7 @@ globalThis.WaffleSchChannels = (() => {
       out.set(src.id, cloneMemberItem(src, partIdMap.get(src.id) || clonedImageIds.get(src.id) || A().id(), {
         dx: ch.dx, dy: ch.dy, label: ch.label, ordinal: ch.ordinal, prefix: group.prefix,
         designatorMode: group.designatorMode, netMode: group.netMode, sharedSet: new Set(group.sharedNets || []),
-        defs, usedRefs, partIdMap, clonedImageIds, channelId: ch.id, groupId: group.id, masterOrdinal: group.startIndex ?? 1
+        defs, usedRefs, partIdMap, clonedImageIds, pkgRefs, pkgLinks, channelId: ch.id, groupId: group.id, masterOrdinal: group.startIndex ?? 1
       }));
     }
     return out;
@@ -351,7 +429,8 @@ globalThis.WaffleSchChannels = (() => {
     const includeAttached = !!opts.includeAttached;
     const {items, sourceFrame, attachedIds, bounds} = collectSelection(doc, defs, seedIds, {includeAttached});
     if (!items.length || !bounds) throw Error("Select components, wires, or a region on the schematic first.");
-    if ((sourceFrame && findOwner(doc, sourceFrame.id)) || items.some(i => findOwner(doc, i.id) || (i.channel && i.channelGroup))) {
+    const owners = doc.channelGroups?.length ? ownerMap(doc) : null;
+    if ((sourceFrame && owners?.has(sourceFrame.id)) || items.some(i => owners?.has(i.id) || (i.channel && i.channelGroup))) {
       throw Error("Selection already belongs to an existing channel group. Click its channel pill to adjust count or unlink it.");
     }
 
@@ -414,6 +493,8 @@ globalThis.WaffleSchChannels = (() => {
 
       const chItems = [];
       const partIdMap = new Map();
+      const pkgRefs = new Map();
+      const pkgLinks = new Map();
       const memberPairs = [];
       if (k > 0) {
         clonedImageIds.clear();
@@ -428,7 +509,10 @@ globalThis.WaffleSchChannels = (() => {
         if (k === 0) {
           const patch = {};
           if (src.kind === "part") {
-            const nextRef = allocateChannelRef(src.ref, defs?.get?.(src.def), label, ordinal, prefix, designatorMode, usedRefs, true);
+            const pk = multiUnitKey(src, defs);
+            const nextRef = pk && pkgRefs.has(pk) ? pkgRefs.get(pk)
+              : allocateChannelRef(src.ref, defs?.get?.(src.def), label, ordinal, prefix, designatorMode, usedRefs, true);
+            if (pk && !pkgRefs.has(pk)) pkgRefs.set(pk, nextRef);
             const srcLink = src.sourceLink || src.link || src.id;
             if (nextRef !== src.ref) patch.ref = nextRef;
             if (src.sourceLink !== srcLink) patch.sourceLink = srcLink;
@@ -449,7 +533,7 @@ globalThis.WaffleSchChannels = (() => {
           const id = partIdMap.get(src.id) || clonedImageIds.get(src.id) || a.id();
           const target = cloneMemberItem(src, id, {
             dx, dy, label, ordinal, prefix, designatorMode, netMode, sharedSet,
-            defs, usedRefs, partIdMap, clonedImageIds, channelId, groupId: channelGroupId
+            defs, usedRefs, partIdMap, clonedImageIds, pkgRefs, pkgLinks, channelId, groupId: channelGroupId
           });
           chItems.push(target);
           memberPairs.push([src.id, target.id]);
@@ -623,6 +707,19 @@ globalThis.WaffleSchChannels = (() => {
     return WE.finish(doc, defs, items.filter(i => kept.has(i)), {beforePolys: before});
   }
 
+  function ownerMap(doc) {
+    const map = new Map();
+    for (const group of channelGroupsOf(doc)) {
+      for (const ch of group.channels) {
+        if (ch.frameId && !map.has(ch.frameId)) map.set(ch.frameId, {group, channel: ch, masterId: null, isFrame: true});
+        for (const [mId, cId] of Object.entries(ch.members || {})) {
+          if (!map.has(cId)) map.set(cId, {group, channel: ch, masterId: mId, isFrame: false});
+        }
+      }
+    }
+    return map;
+  }
+
   function findOwner(doc, itemId) {
     if (!doc || !itemId) return null;
     for (const group of channelGroupsOf(doc)) {
@@ -698,9 +795,66 @@ globalThis.WaffleSchChannels = (() => {
     return out;
   }
 
-  function deriveExpected(project, doc, defs, group, ch, masterItem, field, curChItem, usedRefs) {
+  // Single owner of channel-group designator naming (shared by deriveExpected and WaffleAnnotate).
+  function stripTrailing(str, suffix) {
+    if (!suffix) return {core: str, tail: ""};
+    return str.toUpperCase().endsWith(suffix.toUpperCase())
+      ? {core: str.slice(0, str.length - suffix.length), tail: suffix}
+      : {core: str, tail: ""};
+  }
+
+  function deriveChannelRef(group, ch, masterRef, def, curRef, sheetSuffix = "") {
+    const preFallback = def?.prefix || "U";
+    const masterOrd = group.startIndex ?? 1;
+    if (group.designatorMode === "suffix") {
+      const base = stripChannelSuffix(masterRef || "", group.prefix);
+      return base ? base + "_" + ch.label : curRef;
+    }
+    if (group.designatorMode === "index") {
+      const cleanRef = stripChannelSuffix(masterRef || preFallback + "?", group.prefix);
+      const {core, tail} = stripTrailing(cleanRef, sheetSuffix);
+      const {pre, num, gate} = baseIndexParts(core, preFallback, masterOrd);
+      return /\?/.test(String(masterRef || "")) ? pre + "?" : pre + ch.ordinal + num + gate + tail;
+    }
+    return null;
+  }
+
+  function masterChannelRef(group, master, baseRef, def, sheetSuffix = "") {
+    const preFallback = def?.prefix || "U";
+    if (group.designatorMode === "suffix") {
+      const base = stripChannelSuffix(baseRef || "", group.prefix);
+      return base ? base + "_" + master.label : baseRef;
+    }
+    if (group.designatorMode === "index") {
+      const cleanRef = stripChannelSuffix(baseRef || preFallback + "?", group.prefix);
+      const {core, tail} = stripTrailing(cleanRef, sheetSuffix);
+      const {pre, num, gate} = baseIndexParts(core, preFallback, null);
+      return /\?/.test(String(baseRef || "")) ? pre + "?" : pre + master.ordinal + num + gate + tail;
+    }
+    return baseRef;
+  }
+
+  function annotateInfo(doc, item) {
+    if (!doc || !item || item.kind !== "part") return null;
+    const own = findOwner(doc, item.id);
+    if (!own || own.isFrame || !own.masterId || own.channel.role === "unlinked") return null;
+    const master = own.group.channels.find(c => c.role === "master");
+    if (!master) return null;
+    return {
+      group: own.group,
+      channel: own.channel,
+      master,
+      role: own.channel.role,
+      masterId: own.masterId,
+      masterPartId: master.members?.[own.masterId] || null,
+      mode: own.group.designatorMode || "suffix",
+      overridden: own.channel.role === "linked" && !!own.channel.overrides?.[own.masterId]?.includes("ref")
+    };
+  }
+
+  function deriveExpected(project, doc, defs, group, ch, masterItem, field, curChItem, usedRefs, ctx = null) {
     if (!masterItem) return undefined;
-    const sharedSet = new Set(group.sharedNets || []);
+    const sharedSet = ctx?.sharedSet || new Set(group.sharedNets || []);
     if (field === "pos") return [(masterItem.x ?? 0) + ch.dx, (masterItem.y ?? 0) + ch.dy];
     if (field === "points") return (masterItem.points || []).map(p => [p[0] + ch.dx, p[1] + ch.dy]);
     if (field === "text") {
@@ -715,22 +869,23 @@ globalThis.WaffleSchChannels = (() => {
     if (field === "ref") {
       const def = defs?.get?.(masterItem.def);
       const preFallback = def?.prefix || "U";
-      const masterOrd = group.startIndex ?? 1;
-      let candidate = null;
-      if (group.designatorMode === "suffix") {
-        const base = stripChannelSuffix(masterItem.ref || "", group.prefix);
-        candidate = base ? base + "_" + ch.label : curChItem?.ref;
-      } else if (group.designatorMode === "index") {
-        const cleanRef = stripChannelSuffix(masterItem.ref || preFallback + "?", group.prefix);
-        const {pre, num, gate} = baseIndexParts(cleanRef, preFallback, masterOrd);
-        candidate = pre + ch.ordinal + num + gate;
-      } else {
+      let candidate = deriveChannelRef(group, ch, masterItem.ref, def, curChItem?.ref);
+      if (candidate == null) {
         // sequence mode: preserve channel ref unless Master prefix changed (e.g. R -> C)
         const mCurPre = /^([A-Za-z_]*)/.exec(String(curChItem?.ref || ""))?.[1] || "";
         const mNewPre = /^([A-Za-z_]*)/.exec(String(masterItem.ref || ""))?.[1] || "";
         if (!curChItem || (mCurPre && mNewPre && mCurPre.toUpperCase() !== mNewPre.toUpperCase())) {
-          const tempUsed = usedRefs ? new Set(usedRefs) : collectUsedRefs(project, doc, curChItem ? new Set([curChItem.id]) : null);
-          candidate = sequentialRef(masterItem.ref, tempUsed, preFallback);
+          if (usedRefs) {
+            candidate = peekSequentialRef(masterItem.ref, usedRefs, "", preFallback);
+          } else if (ctx?.getRefCounts) {
+            const counts = ctx.getRefCounts();
+            const curUp = curChItem?.ref ? String(curChItem.ref).toUpperCase() : "";
+            const skipUp = curUp && (counts.get(curUp) || 0) <= 1 ? curUp : "";
+            candidate = peekSequentialRef(masterItem.ref, counts, skipUp, preFallback);
+          } else {
+            const tempUsed = collectUsedRefs(project, doc, curChItem ? new Set([curChItem.id]) : null);
+            candidate = sequentialRef(masterItem.ref, tempUsed, preFallback);
+          }
         } else {
           return curChItem.ref;
         }
@@ -775,40 +930,41 @@ globalThis.WaffleSchChannels = (() => {
   }
 
   // Inside an edit, which declares the group: what it no longer has goes, and the rest is the new baseline.
-  function captureGroupBaseline(doc, group) {
+  function captureGroupBaseline(doc, group, itemById = null, itemIds = null) {
     if (!doc || !group) return null;
-    pruneGroup(group, new Map((doc.items || []).map(i => [i.id, i])));
-    return readBaseline(doc, group);
+    const byId = itemById || new Map((doc.items || []).map(i => [i.id, i]));
+    pruneGroup(group, byId);
+    return readBaseline(doc, group, byId, itemIds);
   }
 
   // The group and its items as they are. Writes nothing to the sheet.
-  function readBaseline(doc, group) {
-    const itemById = new Map((doc.items || []).map(i => [i.id, i]));
+  function readBaseline(doc, group, itemById = null, itemIds = null) {
+    const byId = itemById || new Map((doc.items || []).map(i => [i.id, i]));
     const master = group.channels.find(c => c.role === "master");
     if (!master) return null;
-    const mf = master.frameId ? itemById.get(master.frameId) : null;
+    const mf = master.frameId ? byId.get(master.frameId) : null;
     const masterFrame = mf ? {x: mf.x, y: mf.y, w: mf.w, h: mf.h} : null;
     const masterItems = new Map();
     for (const [mId, cId] of Object.entries(master.members || {})) {
-      const snap = snapshotItem(itemById.get(cId));
+      const snap = snapshotItem(byId.get(cId));
       if (snap) masterItems.set(mId, snap);
     }
     const channelFrames = new Map();
     const channelItems = new Map();
     for (const ch of group.channels) {
       if (ch.role === "master") continue;
-      const cf = ch.frameId ? itemById.get(ch.frameId) : null;
+      const cf = ch.frameId ? byId.get(ch.frameId) : null;
       if (cf) channelFrames.set(ch.id, {x: cf.x, y: cf.y, w: cf.w, h: cf.h});
       if (ch.role !== "linked") continue;
       const m = new Map();
       for (const [mId, cId] of Object.entries(ch.members || {})) {
-        const snap = snapshotItem(itemById.get(cId));
+        const snap = snapshotItem(byId.get(cId));
         if (snap) m.set(mId, snap);
       }
       channelItems.set(ch.id, m);
     }
     // itemIds: what the sheet held, so settle() tells items this edit added or deleted from the rest.
-    const entry = {masterFrame, masterItems, channelFrames, channelItems, itemIds: new Set(itemById.keys())};
+    const entry = {masterFrame, masterItems, channelFrames, channelItems, itemIds: itemIds || new Set(byId.keys())};
     groupBaselines.set(group.id, entry);
     return entry;
   }
@@ -818,7 +974,10 @@ globalThis.WaffleSchChannels = (() => {
   function captureBaselines(doc) {
     if (!doc || doc.kind !== "schematic") return;
     groupsBefore.set(doc, groupsText(doc));
-    for (const group of channelGroupsOf(doc)) readBaseline(doc, group);
+    const groups = channelGroupsOf(doc);
+    if (!groups.length) return;
+    const [itemById, itemIds] = docIndex(doc);
+    for (const group of groups) readBaseline(doc, group, itemById, itemIds);
   }
 
   // The same at the start of an edit, which then works on groups without stale references: settle()
@@ -826,8 +985,11 @@ globalThis.WaffleSchChannels = (() => {
   function prepareSettle(doc) {
     if (!doc || doc.kind !== "schematic") return;
     groupsBefore.set(doc, groupsText(doc));
+    const groups = channelGroupsOf(doc);
+    if (!groups.length) return;
     claimOnce(doc);
-    for (const group of channelGroupsOf(doc)) captureGroupBaseline(doc, group);
+    const [itemById, itemIds] = docIndex(doc);
+    for (const group of groups) captureGroupBaseline(doc, group, itemById, itemIds);
   }
 
   // An item two groups claim stays with the first.
@@ -889,7 +1051,8 @@ globalThis.WaffleSchChannels = (() => {
     const wrote = () => globalThis.WaffleJournal?.wrote?.({doc, items: touched, ...(before !== groupsText(doc) && {fields: ["channelGroups"]})});
     if (!doc.channelGroups?.length) { wrote(); return touched; }
     claimOnce(doc);
-    const markTouched = item => { if (item && !touched.includes(item)) touched.push(item); };
+    const touchedSet = new Set();
+    const markTouched = item => { if (item && !touchedSet.has(item)) { touchedSet.add(item); touched.push(item); } };
     const wireBefore = [], moved = new Set();
     let itemById = new Map(doc.items.map(i => [i.id, i]));
     const ownedIds = new Set();
@@ -905,7 +1068,7 @@ globalThis.WaffleSchChannels = (() => {
       const master = group.channels.find(c => c.role === "master");
       if (!master) continue;
       let base = groupBaselines.get(group.id);
-      if (!base) base = captureGroupBaseline(doc, group);
+      if (!base) base = captureGroupBaseline(doc, group, itemById);
 
       // Clean up dangling frameId references if user deleted a frame directly
       for (const ch of group.channels) {
@@ -1069,6 +1232,9 @@ globalThis.WaffleSchChannels = (() => {
 
       // 4. Property/geometry sync & direct-edit auto-override detection
       const usedRefs = collectUsedRefs(project, doc);
+      const refs = refCounter(project, doc);
+      const expectCtx = {sharedSet: new Set(group.sharedNets || []), getRefCounts: refs.get};
+      const toSnapshot = new Set(), pendingWrites = [];
       for (const mId of Object.keys(master.members || {})) {
         const mItem = itemById.get(master.members[mId]);
         if (!mItem) continue;
@@ -1093,17 +1259,23 @@ globalThis.WaffleSchChannels = (() => {
           // (PCB Annotate, Update Schematic from PCB) rename Master and its copies together.
           for (const f of fields) {
             const cur = readField(cItem, f);
-            if (bCh && !sameVal(cur, bCh[f])) {
-              if (sameVal(cur, deriveExpected(project, doc, defs, group, ch, mItem, f, cItem))) ovrSet.delete(f);
+            if (bCh && !fieldSame(f, cur, bCh[f])) {
+              if (fieldSame(f, cur, deriveExpected(project, doc, defs, group, ch, mItem, f, cItem, null, expectCtx))) ovrSet.delete(f);
               else {
                 if (!ovrSet.has(f)) own.set(ch, [...(own.get(ch) || []), (cItem.ref || cItem.text || cItem.kind) + " " + (FIELD_LABELS[f] || f).toLowerCase()]);
                 ovrSet.add(f);
               }
             } else if (masterChanged.has(f) && !ovrSet.has(f)) {
-              const exp = deriveExpected(project, doc, defs, group, ch, mItem, f, cItem, usedRefs);
-              if (!sameVal(cur, exp)) {
-                if (f === "pos" || f === "points") { wireBefore.push(...wiresBefore(doc, defs, [cItem])); moved.add(cItem); }
-                writeField(cItem, f, exp);
+              if (f === "ref" && cItem.designatorLocked === true) continue;
+              const exp = deriveExpected(project, doc, defs, group, ch, mItem, f, cItem, usedRefs, expectCtx);
+              if (!fieldSame(f, cur, exp)) {
+                if (f === "ref") {
+                  writeField(cItem, f, exp);
+                  refs.rename(cur, exp);
+                } else {
+                  if (f === "pos" || f === "points") { toSnapshot.add(cItem); moved.add(cItem); }
+                  pendingWrites.push([cItem, f, exp]);
+                }
                 markTouched(cItem);
               }
             }
@@ -1116,13 +1288,16 @@ globalThis.WaffleSchChannels = (() => {
           }
         }
       }
+      if (toSnapshot.size) wireBefore.push(...wiresBefore(doc, defs, toSnapshot));
+      for (const [cItem, f, exp] of pendingWrites) writeField(cItem, f, exp);
 
-      captureGroupBaseline(doc, group);
+      captureGroupBaseline(doc, group, itemById);
     }
     const wired = finishWires(doc, defs, wireBefore, [...moved]);
     if (wired.length) {
       wired.forEach(markTouched);
-      for (const group of doc.channelGroups) captureGroupBaseline(doc, group);
+      const [postById, postIds] = docIndex(doc);
+      for (const group of doc.channelGroups) captureGroupBaseline(doc, group, postById, postIds);
     }
     if (emptyGroups.size) {
       doc.channelGroups = doc.channelGroups.filter(g => !emptyGroups.has(g.id));
@@ -1137,14 +1312,244 @@ globalThis.WaffleSchChannels = (() => {
     return touched;
   }
 
+  const normVal = v => JSON.stringify(v ?? null, (_, x) => typeof x === "number" ? +x.toFixed(6) : x); // to the rounding of a saved position
+  const fieldSame = (f, a, b) => f === "pos" || f === "points" ? normVal(a) === normVal(b) : sameVal(a, b);
+
+  // Read-only drift inspection: fields (or missing members) where a linked channel differs from what its Master
+  // gives it without a recorded override. Writes nothing to the sheet.
+  function outOfStep(project, doc, defs, onlyGroup = null) {
+    const out = [];
+    if (!doc || doc.kind !== "schematic") return out;
+    const groups = onlyGroup ? [onlyGroup] : channelGroupsOf(doc);
+    if (!groups.length) return out;
+    const byId = new Map((doc.items || []).map(i => [i.id, i]));
+    const dMap = defs || new Map((project?.library || []).map(d => [d.id, d]));
+    const refs = refCounter(project, doc);
+    for (const group of groups) {
+      const master = group.channels.find(c => c.role === "master");
+      if (!master) continue;
+      const expectCtx = {sharedSet: new Set(group.sharedNets || []), getRefCounts: refs.get};
+      const members = Object.entries(master.members || {});
+      for (const ch of group.channels) {
+        if (ch.role !== "linked") continue;
+        for (const [mId, id] of members) {
+          const m = byId.get(id), c = byId.get(ch.members?.[mId]), own = ch.overrides?.[mId] || [];
+          if (!m) continue;
+          if (!c) { out.push({group, channel: ch, masterItem: m, item: null, field: null, missing: true}); continue; }
+          for (const f of syncFieldsOf(m)) {
+            if (own.includes(f) || (f === "ref" && c.designatorLocked === true)) continue;
+            const exp = deriveExpected(project, doc, dMap, group, ch, m, f, c, null, expectCtx);
+            const cur = readField(c, f);
+            if (normVal(cur) !== normVal(exp)) out.push({group, channel: ch, masterItem: m, item: c, field: f, expected: exp, actual: cur});
+          }
+        }
+      }
+    }
+    return out;
+  }
+
   // Whether the linked channels of a group have all that their Master gives them, but for what they override.
   function inStep(project, doc, defs, group) {
-    const byId = new Map(doc.items.map(i => [i.id, i])), members = Object.entries(group.channels.find(c => c.role === "master")?.members || {});
-    const value = v => JSON.stringify(v ?? null, (_, x) => typeof x === "number" ? +x.toFixed(6) : x); // to the rounding of a saved position
-    return group.channels.every(ch => ch.role !== "linked" || members.every(([mId, id]) => {
-      const m = byId.get(id), c = byId.get(ch.members?.[mId]), own = ch.overrides?.[mId] || [];
-      return m && c && syncFieldsOf(m).every(f => own.includes(f) || value(readField(c, f)) === value(deriveExpected(project, doc, defs, group, ch, m, f, c)));
-    }));
+    return outOfStep(project, doc, defs, group).length === 0;
+  }
+
+  // Plain-language warnings for any out-of-step linked channels across the project (or given docs / group). Never mutates.
+  function driftNotes(project, defs = null, docs = null, onlyGroup = null) {
+    if (!project) return [];
+    const list = docs ? [docs].flat().filter(Boolean) : (project.documents || []);
+    const dMap = defs || new Map((project.library || []).map(d => [d.id, d]));
+    const notes = [];
+    for (const doc of list) {
+      if (doc?.kind !== "schematic" || !doc.channelGroups?.length) continue;
+      const byCh = new Map();
+      for (const d of outOfStep(project, doc, dMap, onlyGroup)) {
+        const key = d.group.id + ":" + d.channel.id;
+        if (!byCh.has(key)) byCh.set(key, {group: d.group, ch: d.channel, items: []});
+        const name = d.item?.ref || d.masterItem?.ref || d.masterItem?.text || d.masterItem?.kind || "item";
+        byCh.get(key).items.push(d.missing ? name + " missing" : name + " " + (FIELD_LABELS[d.field] || d.field).toLowerCase());
+      }
+      for (const {group, ch, items} of byCh.values()) {
+        const master = group.channels.find(c => c.role === "master");
+        const shown = items.slice(0, 4).join(", ") + (items.length > 4 ? " and " + (items.length - 4) + " more" : "");
+        notes.push(ch.label + " on " + (doc.name || "schematic") + " is out of step with " + (master?.label || "Master") +
+          " (" + shown + "). Open its channel pill to relink or review.");
+      }
+    }
+    return notes;
+  }
+
+  // Non-commit arrival hook (WaffleCommit.arrived):
+  // - Without `touched` (File Open, Format 2 open, Git merge replaceProject): never mutates the design; only
+  //   refreshes read-only baselines so saved files open unchanged.
+  // - With `touched` (collaborative peer patch): propagates a changed Master field to a linked channel ONLY when
+  //   that linked field has no override, was untouched by the arriving patch, and was in step before the patch.
+  //   Any concurrent override or pre-existing drift is preserved untouched (refuse rather than lose overrides).
+  function reconcileArrived(project, touched, defs = null) {
+    if (!project || G.WaffleRevisionRecord?.locked?.(project)) return [];
+    const schDocs = (project.documents || []).filter(d => d?.kind === "schematic" && d.channelGroups?.length);
+    if (!schDocs.length) return [];
+    if (!touched) {
+      for (const doc of schDocs) {
+        const [byId, ids] = docIndex(doc);
+        for (const group of doc.channelGroups) readBaseline(doc, group, byId, ids);
+      }
+      return [];
+    }
+    const hints = [touched].flat().filter(Boolean);
+    const dMap = defs || new Map((project.library || []).map(d => [d.id, d]));
+    const targets = new Set();
+    for (const h of hints) {
+      const doc = typeof h.doc === "string" ? project.documents.find(d => d.id === h.doc) : h.doc;
+      if (doc?.kind === "schematic" && doc.channelGroups?.length) targets.add(doc);
+    }
+    const out = [];
+    for (const doc of targets) {
+      const changed = [], changedSet = new Set(), wireBefore = [], moved = new Set();
+      const markChanged = it => { if (it && !changedSet.has(it)) { changedSet.add(it); changed.push(it); } };
+      const [itemById, itemIds] = docIndex(doc);
+      const usedRefs = collectUsedRefs(project, doc);
+      const refs = refCounter(project, doc);
+      for (const group of doc.channelGroups) {
+        const master = group.channels.find(c => c.role === "master");
+        if (!master) continue;
+        const base = groupBaselines.get(group.id);
+        if (!base) { readBaseline(doc, group, itemById, itemIds); continue; }
+        const expectCtx = {sharedSet: new Set(group.sharedNets || []), getRefCounts: refs.get};
+        const toSnapshot = new Set(), pendingWrites = [];
+        for (const mId of Object.keys(master.members || {})) {
+          const mItem = itemById.get(master.members[mId]), bMaster = base.masterItems.get(mId);
+          if (!mItem || !bMaster) continue;
+          const fields = syncFieldsOf(mItem).filter(f => !fieldSame(f, readField(mItem, f), bMaster[f]));
+          if (!fields.length) continue;
+          const baseMasterItem = {...mItem, ...bMaster, ...(Array.isArray(bMaster.pos) ? {x: bMaster.pos[0], y: bMaster.pos[1]} : {})};
+          for (const ch of group.channels) {
+            if (ch.role !== "linked") continue;
+            const cItem = itemById.get(ch.members?.[mId]), bCh = base.channelItems.get(ch.id)?.get(mId);
+            if (!cItem || !bCh) continue;
+            const ovr = new Set(ch.overrides?.[mId] || []);
+            const baseChItem = {...cItem, ...bCh, ...(Array.isArray(bCh.pos) ? {x: bCh.pos[0], y: bCh.pos[1]} : {})};
+            for (const f of fields) {
+              if (ovr.has(f) || (f === "ref" && cItem.designatorLocked === true)) continue;
+              const cur = readField(cItem, f);
+              if (!fieldSame(f, cur, bCh[f])) continue;
+              const wasExp = deriveExpected(project, doc, dMap, group, ch, baseMasterItem, f, baseChItem, null, expectCtx);
+              if (normVal(bCh[f]) !== normVal(wasExp)) continue;
+              const exp = deriveExpected(project, doc, dMap, group, ch, mItem, f, cItem, usedRefs, expectCtx);
+              if (fieldSame(f, cur, exp)) continue;
+              if (f === "ref") {
+                writeField(cItem, f, exp);
+                refs.rename(cur, exp);
+              } else {
+                if (f === "pos" || f === "points") { toSnapshot.add(cItem); moved.add(cItem); }
+                pendingWrites.push([cItem, f, exp]);
+              }
+              markChanged(cItem);
+            }
+          }
+        }
+        if (toSnapshot.size) wireBefore.push(...wiresBefore(doc, dMap, toSnapshot));
+        for (const [cItem, f, exp] of pendingWrites) writeField(cItem, f, exp);
+        readBaseline(doc, group, itemById, itemIds);
+      }
+      const wired = finishWires(doc, dMap, wireBefore, [...moved]);
+      for (const w of wired) markChanged(w);
+      if (wired.length) {
+        const [postById, postIds] = docIndex(doc);
+        for (const group of doc.channelGroups) readBaseline(doc, group, postById, postIds);
+      }
+      if (changed.length) out.push({doc, items: changed});
+    }
+    return out;
+  }
+
+  // Pin & gate swap channel-group peer resolution (WafflePinSwap):
+  // Given a swap plan on a Master board footprint, returns eligible linked channels' board footprints to
+  // swap together, skips linked channels with a full override on the swapped gates/connections, and refuses
+  // (throws unless opts.throwOnRefusal === false) when a linked channel has a partial override, incompatible
+  // definition, or locked footprint that would lose overrides or desync.
+  function swapPeers(project, board, defs, plan, opts = {}) {
+    const refuse = msg => { if (opts.throwOnRefusal === false) return {isMaster: true, peers: [], refused: msg}; throw Error(msg); };
+    if (!project || !board || !plan?.partId) return {isMaster: false, peers: []};
+    const bp = board.items.find(i => i.id === plan.partId && i.kind === "part");
+    if (!bp) return {isMaster: false, peers: []};
+    const dMap = defs || new Map((project.library || []).map(d => [d.id, d]));
+    let schDoc = null, schParts = [];
+    for (const d of project.documents || []) {
+      if (d.kind !== "schematic" || !d.channelGroups?.length) continue;
+      const matches = (d.items || []).filter(i => i.kind === "part" && (
+        (bp.link && i.link === bp.link) ||
+        (!bp.link && bp.channelGroup && i.channelGroup === bp.channelGroup && i.channel === bp.channel && i.ref === bp.ref)
+      ));
+      if (matches.length) { schDoc = d; schParts = matches; break; }
+    }
+    if (!schDoc || !schParts.length) return {isMaster: false, peers: []};
+    const own = findOwner(schDoc, schParts[0].id);
+    if (!own || own.isFrame || !own.masterId || own.channel.role !== "master") return {isMaster: false, peers: []};
+    const {group, channel: master} = own;
+    const itemById = new Map((schDoc.items || []).map(i => [i.id, i]));
+    const masterIdOf = id => Object.entries(master.members || {}).find(([, cId]) => cId === id)?.[0] || null;
+    const affected = [], partKeys = [];
+    if (plan.kind === "gate") {
+      for (const u of plan.units || []) {
+        const g = schParts.find(p => (A().unitOf(p) || 1) === u);
+        const mId = g && masterIdOf(g.id);
+        if (mId) { affected.push([mId, "unit"]); partKeys.push(mId); }
+      }
+    } else if (plan.kind === "pin") {
+      const eq = (p, q) => Math.abs(p[0] - q[0]) < 1e-4 && Math.abs(p[1] - q[1]) < 1e-4;
+      const pinPts = [], partIds = new Set(schParts.map(p => p.id));
+      for (const sp of schParts) {
+        const mId = masterIdOf(sp.id);
+        if (mId) partKeys.push(mId);
+        const def = dMap.get(sp.def);
+        const pinNums = new Set((plan.pairs || []).flat().map(n => def?.pinMap && A().pinForPad ? A().pinForPad(def, String(n)) : String(n)));
+        for (const pin of A().pins(sp, def, "schematic")) if (pinNums.has(String(pin.number))) pinPts.push(pin.at);
+      }
+      for (const [mId, cId] of Object.entries(master.members || {})) {
+        if (partIds.has(cId)) continue;
+        const it = itemById.get(cId);
+        if (!it) continue;
+        if (it.kind === "wire" && it.points?.length > 1) {
+          if (pinPts.some(pt => eq(it.points[0], pt) || eq(it.points.at(-1), pt))) affected.push([mId, "points"]);
+        } else if (it.kind !== "part" && Number.isFinite(it.x) && Number.isFinite(it.y)) {
+          if (pinPts.some(pt => eq([it.x, it.y], pt))) affected.push([mId, "pos"]);
+        }
+      }
+    }
+    const peers = [];
+    for (const ch of group.channels) {
+      if (ch.role !== "linked") continue;
+      const ovCount = affected.filter(([mId, f]) => ch.overrides?.[mId]?.includes(f)).length;
+      if (affected.length && ovCount === affected.length) continue;
+      if (ovCount > 0) {
+        return refuse("Cannot swap " + (plan.label || bp.ref) + ": " + ch.label + " has channel-specific overrides on some of the swapped " +
+          (plan.kind === "gate" ? "gates" : "connections") + ". Reset the overrides or unlink " + ch.label + " first.");
+      }
+      const chSch = itemById.get(ch.members?.[own.masterId]);
+      if (!chSch) continue;
+      const defChanged = partKeys.some(mId => {
+        const m = itemById.get(master.members?.[mId]), c = itemById.get(ch.members?.[mId]);
+        return ch.overrides?.[mId]?.includes("def") || (m && c && m.def !== c.def);
+      });
+      const peerBp = board.items.find(i => i.kind === "part" && i !== bp && (
+        (chSch.link && i.link === chSch.link) ||
+        (i.channelGroup === group.id && i.channel === ch.id && i.ref === chSch.ref)
+      ));
+      if (!peerBp) {
+        if (defChanged && opts.canSwapPeer && !opts.canSwapPeer(chSch, true)) {
+          return refuse("Cannot swap " + (plan.label || bp.ref) + ": linked channel part " + (chSch.ref || ch.label) + " (" + ch.label + ") has an incompatible definition. Reset overrides or unlink " + ch.label + " first.");
+        }
+        continue;
+      }
+      if (opts.canSwapPeer && (!opts.canSwapPeer(peerBp, false) || !opts.canSwapPeer(chSch, true)) || defChanged && !opts.canSwapPeer) {
+        return refuse("Cannot swap " + (plan.label || bp.ref) + ": linked channel part " + peerBp.ref + " (" + ch.label + ") has an incompatible or non-swappable definition. Reset overrides or unlink " + ch.label + " first.");
+      }
+      if (peerBp.locked) {
+        return refuse("Cannot swap " + (plan.label || bp.ref) + ": linked channel footprint " + peerBp.ref + " (" + ch.label + ") is locked. Unlock it or unlink " + ch.label + " first.");
+      }
+      peers.push({channel: ch, part: peerBp});
+    }
+    return {isMaster: true, doc: schDoc, group, peers};
   }
 
   function resetOverride(project, doc, defs, itemId, field) {
@@ -1870,8 +2275,9 @@ globalThis.WaffleSchChannels = (() => {
       ctx.strokeStyle = accent;
       ctx.lineWidth = 1.6 * px;
       ctx.globalAlpha = 0.85;
+      const byId = new Map(doc.items.map(i => [i.id, i]));
       for (const id of s.hits) {
-        const item = doc.items.find(i => i.id === id);
+        const item = byId.get(id);
         const b = item && itemBox(doc, defs, item);
         if (!b) continue;
         ctx.strokeRect(b[0] - 2 * px, b[1] - 2 * px, b[2] - b[0] + 4 * px, b[3] - b[1] + 4 * px);
@@ -2422,8 +2828,8 @@ globalThis.WaffleSchChannels = (() => {
 
     if (target) {
       const hiddenSet = hiddenItems(doc);
-      const sel = HOST.selection?.() || [];
-      if (hiddenSet && sel.some(id => doc.items.some(i => i.id === id && hiddenSet.has(i)))) {
+      const selSet = new Set(HOST.selection?.() || []);
+      if (hiddenSet && selSet.size && doc.items.some(i => selSet.has(i.id) && hiddenSet.has(i))) {
         const master = group.channels.find(c => c.role === "master");
         const nextIds = master ? (master.frameId ? [master.frameId] : Object.values(master.members || {}).slice(0, 1)) : [];
         HOST.select?.(nextIds, nextIds[0] || null);
@@ -2445,7 +2851,8 @@ globalThis.WaffleSchChannels = (() => {
   // The group Stack or expand channels acts on: a selected channel's, the open popover's, or the sheet's only one.
   function groupToStack() {
     const doc = HOST.doc(), groups = doc?.kind === "schematic" ? channelGroupsOf(doc) : [];
-    const own = groups.length && HOST.selection().map(id => findOwner(doc, id)?.group).find(g => g?.channels.length > 1);
+    const owners = groups.length ? ownerMap(doc) : null;
+    const own = owners && HOST.selection().map(id => owners.get(id)?.group).find(g => g?.channels.length > 1);
     return own ? own.id : groups.length && groupPopover?.groupId || (groups.length === 1 && groups[0].channels.length > 1 ? groups[0].id : "");
   }
 
@@ -2584,7 +2991,8 @@ globalThis.WaffleSchChannels = (() => {
         reopen();
       }
     });
-    const status = (groupPopover.status || []).map(text => warningLine(K, text));
+    const drift = driftNotes(project, defs, [doc], liveGroup);
+    const status = [...(groupPopover.status || []), ...drift].map(text => warningLine(K, text));
     groupPopover.status = null;
     const sections = [K.section("Channels " + channelSpan(liveGroup), {actions: [K.closeButton(() => closeGroupPopover(true))]},
       K.propRow("Channels", stepper), ...status, K.propRow("Display", displaySeg), K.propRow("Layout", layoutSeg))];
@@ -2681,7 +3089,7 @@ globalThis.WaffleSchChannels = (() => {
       title: chLabel + " is linked to " + masterLabel,
       body: [p],
       actions: [
-        {label: "Cancel", role: "dismiss", focus: true},
+        {label: "Cancel", role: "dismiss"},
         {label: "Unlink and " + verb.toLowerCase() + " here", role: "alternative", run: () => {
           choice = () => {
             remove(() => {
@@ -2695,7 +3103,7 @@ globalThis.WaffleSchChannels = (() => {
             }, "Unlink " + chLabel + " and " + verb.toLowerCase(), targetIds);
           };
         }},
-        {label: verb + " in all channels", role: "primary", variant: "danger", run: () => {
+        {label: verb + " in all channels", role: "primary", run: () => {
           choice = () => {
             // A channel frame goes in every channel; any other object goes from the master and settles out of the rest.
             const dropIds = new Set();
@@ -2704,8 +3112,9 @@ globalThis.WaffleSchChannels = (() => {
               if (own.isFrame) { for (const c of own.group.channels) if (c.frameId) dropIds.add(c.frameId); }
               else if (own.masterId && m?.members?.[own.masterId]) dropIds.add(m.members[own.masterId]);
             }
+            const owners = ownerMap(doc);
             for (const t of targets) {
-              const o = findOwner(doc, t.id);
+              const o = owners.get(t.id);
               if (!o?.channel || o.channel.role !== "linked") dropIds.add(t.id);
             }
             remove(() => {
@@ -2722,7 +3131,15 @@ globalThis.WaffleSchChannels = (() => {
   }
 
   // The linked channels that hold any of `targets`: their master decides what they hold.
-  const linkedOwners = (doc, targets) => doc?.channelGroups?.length ? (targets || []).map(i => findOwner(doc, i.id)).filter(own => own?.channel.role === "linked") : [];
+  function linkedOwners(doc, targets) {
+    if (!doc?.channelGroups?.length || !targets?.length) return [];
+    const owners = ownerMap(doc), out = [];
+    for (const i of targets) {
+      const own = owners.get(i.id);
+      if (own?.channel.role === "linked") out.push(own);
+    }
+    return out;
+  }
   function guardDelete(doc, free, opts) {
     const owners = linkedOwners(doc, free.items);
     if (!owners.length) return false;
@@ -2867,14 +3284,17 @@ globalThis.WaffleSchChannels = (() => {
     if (s.obstacles?.key !== key) {
       const own = new Set(plan.channels[0].items.map(i => i.id));
       if (plan.sourceFrame) own.add(plan.sourceFrame.id);
-      s.obstacles = {key, boxes: doc.items.filter(i => !own.has(i.id)).map(i => itemBox(doc, defs, i)).filter(Boolean)};
+      const boxes = doc.items.filter(i => !own.has(i.id)).map(i => itemBox(doc, defs, i)).filter(Boolean);
+      const index = boxes.length > 16 ? WaffleSpatial.create(boxes, b => b, 25.4) : null;
+      s.obstacles = {key, boxes, index};
     }
     const SA = G.WaffleSchAppearance, page = SA && !SA.isInfinite?.(doc) ? SA.pageBounds?.(doc, defs) : null;
     const overlap = [], offSheet = [], issues = new Set();
     for (const ch of plan.channels.slice(1)) {
       const r = ch.frameRect, b = [r.x, r.y, r.x + r.w, r.y + r.h];
       if (page && (b[0] < page[0] || b[1] < page[1] || b[2] > page[2] || b[3] > page[3])) { offSheet.push(ch.label); issues.add(ch.index); }
-      if (s.obstacles.boxes.some(o => o[0] < b[2] && o[2] > b[0] && o[1] < b[3] && o[3] > b[1])) { overlap.push(ch.label); issues.add(ch.index); }
+      const cands = s.obstacles.index ? s.obstacles.index.query(b) : s.obstacles.boxes;
+      if (cands.some(o => o[0] < b[2] && o[2] > b[0] && o[1] < b[3] && o[3] > b[1])) { overlap.push(ch.label); issues.add(ch.index); }
     }
     return {overlap, offSheet, issues};
   }
@@ -3149,7 +3569,7 @@ globalThis.WaffleSchChannels = (() => {
       if (fitBounds) HOST.zoomTo?.(fitBounds, {margin: 0.14});
       startExplosion(doc, plan);
       const hasPcb = HOST.project()?.documents?.some(d => d.kind === "pcb");
-      HOST.info("Created " + plural(plan.count, "channel") + " (" + plan.channels.map(c => c.label).join(", ") + ")." + (hasPcb ? " Update PCB will create channel rooms for Copy Room Formats." : ""));
+      HOST.info("Created " + plural(plan.count, "channel") + " (" + plan.channels.map(c => c.label).join(", ") + ")." + (hasPcb ? " Update PCB will create channel rooms for Copy room formats." : ""));
     }
 
     // Enter repeats from any field, as the Repeat button does.
@@ -3198,8 +3618,16 @@ globalThis.WaffleSchChannels = (() => {
       const d = host.doc?.();
       if (d?.kind === "schematic" && channelGroupsOf(d).length) ensureRenderer();
     };
+    const refreshBaselines = () => {
+      groupBaselines.clear();
+      for (const d of host.project?.()?.documents || []) {
+        if (d?.kind !== "schematic" || !d.channelGroups?.length) continue;
+        const [byId, ids] = docIndex(d);
+        for (const g of d.channelGroups) readBaseline(d, g, byId, ids);
+      }
+    };
     const onChange = info => {
-      if (info?.source === "undo") stopExplosion();
+      if (info?.source === "undo") { stopExplosion(); refreshBaselines(); }
       if (groupPopover?.groupId) openGroupPopover(groupPopover.groupId, groupPopover.channelId);
     };
     // The Edit menu entry says what it does to the selection, as the canvas menu and Properties do.
@@ -3218,9 +3646,16 @@ globalThis.WaffleSchChannels = (() => {
     // As reopening its folder) keeps them, as it keeps Lasso, Annotate and the tool surfaces (#381): the editor's
     // reset after it calls cancel(replaced) once that project is current (a branch switch announces its replace
     // before), and they follow it there. Another project ends them here, before that reset.
-    const offRep = host.on?.("replace", replaced => { if (!replaced?.sameProject) { groupBaselines.clear(); onDocChange(); } syncMenuLabel(); });
-    followReplace = () => { groupBaselines.clear(); onDocChange(true); };
+    const offRep = host.on?.("replace", replaced => {
+      if (!replaced?.sameProject) {
+        onDocChange();
+        refreshBaselines();
+      }
+      syncMenuLabel();
+    });
+    followReplace = () => { refreshBaselines(); onDocChange(true); };
     host.on?.("selection", syncMenuLabel);
+    refreshBaselines();
     onDocChange();
     syncMenuLabel();
 
@@ -3293,6 +3728,10 @@ globalThis.WaffleSchChannels = (() => {
   if (G.WaffleNavCommon) boot();
   else if (G.document?.addEventListener) G.document.addEventListener("DOMContentLoaded", boot, {once: true});
 
+  WaffleKernelHost.when("model", W => W.registerValidator("schChannels", {
+    document(d, {invalid, lenient}) { if (!lenient && d.channelGroups != null) validateGroups(d.channelGroups, invalid); }
+  }), "validator:schChannels");
+
   return Object.freeze({
     collectSelection,
     analyzeSelection,
@@ -3307,6 +3746,13 @@ globalThis.WaffleSchChannels = (() => {
     resolveChannelForPart,
     prepareSettle,
     inStep,
+    outOfStep,
+    driftNotes,
+    reconcileArrived,
+    deriveChannelRef,
+    masterChannelRef,
+    annotateInfo,
+    swapPeers,
     captureBaselines,
     settle,
     itemOverrides,

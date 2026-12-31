@@ -22,7 +22,7 @@ globalThis.WaffleRichTextEditor = (() => {
       node.classList.add("rn-field");node.classList.toggle("broken",v.broken);node.contentEditable="false";
       node.dataset.expression=r.expression;if(r.binding)node.dataset.binding=JSON.stringify(r.binding);
       node.textContent=v.text;node.title=v.broken?"Broken reference · "+r.expression:v.label;
-      node.onclick=e=>{if(e.ctrlKey||e.metaKey){e.preventDefault();Fields.follow(s.host,v);}};
+      node.onclick=e=>{if(e.ctrlKey||e.metaKey){e.preventDefault();WaffleMentions.followField(s.host,v);}};
     } else if(r.type==="math") {
       node.classList.add("rn-equation");node.contentEditable="false";node.dataset.tex=r.tex;node.setAttribute("aria-label",r.tex);
       function render(m) {
@@ -229,7 +229,7 @@ globalThis.WaffleRichTextEditor = (() => {
   function toolset(s, {select}) {
     const styles = select(Object.entries(options), {label:"Paragraph style", native:true, onChange:value=>setStyle(s,value)}); s.styles = styles;
     const more=button("Aa",()=>{s.bar.hidden=!s.bar.hidden;if(!s.bar.hidden)resume(s);position(s,false);},null,"Formatting","Formatting");
-    const save=button("Done",()=>close(true),null,"Finish editing","Finish editing");s.tools.append(styles,more,save,s.bar);
+    const save=button("Close",()=>close(true),null,"Finish editing","Finish editing");s.tools.append(styles,more,save,s.bar);
     for(const [label,glyph,cmd] of [["Bold","B","bold"],["Italic","I","italic"],["Underline","U","underline"],["Strikethrough","S","strikeThrough"]]) {
       const b=button(glyph,()=>action(s,cmd),null,label,label);b.dataset.command=cmd;b.setAttribute("aria-pressed","false");b.onpointerdown=e=>e.preventDefault();s.bar.append(b);
     }

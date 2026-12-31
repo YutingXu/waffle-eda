@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 // A foreign serializer may recover one physical scalar from an adopted import. Work on
 // the emitted primitive only: hit testing, cached copper and editable geometry stay native.
 globalThis.WaffleTranslatorPrecision = (() => {
@@ -92,18 +93,7 @@ globalThis.WaffleTranslatorPrecision = (() => {
     const turn = 360n * d;
     return decimalFraction((n % turn + turn) % turn, d);
   }
-  function angle(clockwise) {
-    const value = Number(clockwise || 0);
-    if (Number.isInteger(value)) {
-      const signed = -value % 360;
-      return String(signed < 0 ? signed + 360 : signed || 0);
-    }
-    const native = U.angle(-value).value;
-    if (value === (360 - U.degrees(native)) % 360 || value === -U.degrees(native))
-      return decimalAngle(BigInt(native), NDEG);
-    const [whole, frac = ""] = U.decimal(-value).split(".");
-    return decimalAngle(BigInt(whole + frac), 10n ** BigInt(frac.length));
-  }
+  const angle = clockwise => WaffleGeometry.ccwAngle(clockwise);
   const legendLayer = layer => layer === "Silk" || layer === "Bottom silk";
   const inkSizes = new Set(["width","height","size","strokeWidth","margin"]);
   function filmPath(kind, parts, item) {

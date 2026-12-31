@@ -5,7 +5,7 @@ Extensions add commands, menus, panels and design automation in plain JavaScript
 **The 15-minute path:**
 
 1. `python3 scripts/new-extension.py yourname.my-tool` (or **Tools › Extensions… › New extension…**, which saves the same starter as a `.zip`).
-2. Turn on **Preferences › Extension Development › Developer mode**, then **Tools › Extensions… › Install › Load unpacked…** and pick the folder.
+2. Turn on **Preferences › Extension development › Developer mode**, then **Tools › Extensions… › Install › Load unpacked…** and pick the folder.
 3. Edit `main.js`, press **Reload from folder**, watch **Console**.
 4. Run its sandbox test: `jsc tests/jsc-shim.js -- "$PWD/extensions/examples/my-tool/test.cjs"` on macOS, or `node extensions/examples/my-tool/test.cjs`.
 5. Copy idioms from the examples in [`extensions/examples/`](../extensions/examples/).
@@ -32,7 +32,7 @@ A saved-target grant belongs to the extension and the exact project path. A brow
 
 An installed extension has only the permissions you ticked. An update that asks for different permissions shows the prompt again, and **Cancel** keeps the installed version with its current answers.
 
-The built-in AI Assistant declares **propose:edits**. Its card holds the exact edit and generated object IDs first previewed. Choosing **Review proposal** opens the editor's selection dialog. A changed planning input, replaced project or expired draft requires another proposal. The host also checks guards, the current grant, document locks and revision state at Apply. Extensions can use the same workflow with `api.proposals.draft` and `api.proposals.review`.
+The built-in AI assistant declares **propose:edits**. Its card holds the exact edit and generated object IDs first previewed. Choosing **Review proposal** opens the editor's selection dialog. A changed planning input, replaced project or expired draft requires another proposal. The host also checks guards, the current grant, document locks and revision state at Apply. Extensions can use the same workflow with `api.proposals.draft` and `api.proposals.review`.
 
 ## 1. Create the package
 
@@ -83,11 +83,11 @@ Panels are declarative data: headings, text, tables, lists, forms, buttons and p
 
 ## 2. Try it
 
-1. Turn on **Preferences › Extension Development › Developer mode**.
+1. Turn on **Preferences › Extension development › Developer mode**.
 2. **Tools → Extensions… → Install → Load unpacked…** and pick `hello-nets/`. The dialog lists the permissions requested. The extension carries a **Developer** badge.
 3. Run **Tools → Hello Nets: Show**, or find it in the command palette.
 4. Edit `main.js` and press **Reload from folder** in the manager. **Console** shows its `console.log` output and errors live.
-5. Try API calls first in **Tools → Scripting console**. It runs the body of an async function with `api`, `console` and `args`, and `Mod+Enter` runs it.
+5. Try API calls first in **Window → Panels → Scripting console**. It runs the body of an async function with `api`, `console` and `args`, and `Mod+Enter` runs it.
 
 Without developer mode, **Install › Install folder…** installs the folder as an ordinary extension.
 
@@ -111,7 +111,7 @@ Developer mode is **off by default**. While it is on:
 | `extensions/examples/net-colour-presets` | A View menu contribution with a guarded proposal |
 | `extensions/examples/net-length-report`, `renumber-by-x`, `pcb-geometry` | Live panels and events; direct edits; generated copper |
 
-First-party extension sources live under `extensions/`. This includes Calculators, AI Assistant, SPICE and [Signal Integrity](si-simulation.md). Preparation writes an index and one package per extension in `app/extensions/`. The editor reads the manifests first and loads an extension’s package when needed. The generated `bundled.js` index gives CommonJS tooling access to those packages through lazy `files` properties.
+First-party extension sources live under `extensions/`. This includes Calculators, AI assistant, SPICE and [Signal integrity](si-simulation.md). Preparation writes an index and one package per extension in `app/extensions/`. The editor reads the manifests first and loads an extension’s package when needed. The generated `bundled.js` index gives CommonJS tooling access to those packages through lazy `files` properties.
 
 The optional [Motion Inspector developer extension](../extensions/developer/motion-inspector/README.md) uses the same installer and grants. Open it from the command palette or Window → Panels after installing and enabling the extension.
 
@@ -121,7 +121,7 @@ Declare the permissions your extension uses. The downloadable registry, the pack
 
 - Set `enabledByDefault: false` to install in a disabled state until the user chooses Enable. Updates keep an existing opt-in.
 - Ask for `propose:edits` when the user should review a change. Direct editing requires separate approval for the current project. [Edit access](#choose-edit-access)
-- A notebook widget uses `ui:widgets` and `ui:command`. Add `read:project` when the widget binds a field or calculation to design data. An AI provider uses `ai:provider` and requires project consent to answer questions. [Widget examples](extension-api.md#sheet-widgets) · [AI provider example](../extensions/examples/ai-provider/waffle-extension.json)
+- A notebook widget uses `ui:widgets` and `ui:command`. Add `read:project` when the widget binds a field or calculation to design data. An AI provider uses `ai:provider` and requires project consent to answer questions. Its `respond` gets the `question`, Waffle's standing `instructions` for the model, the `record` of what it was asked before in the thread, the `context`, the `tools` it may call and what those `reads` returned. It keeps no conversation of its own. [Widget examples](extension-api.md#sheet-widgets) · [AI provider example](../extensions/examples/ai-provider/waffle-extension.json)
 - Network hosts and external programs require explicit approval. Declare each network host and each external tool. A program approval is scoped to the extension version and argument template. [External tools](#external-programs-connectors)
 
 ## 4. Edit the design
@@ -171,7 +171,7 @@ VS Code language extension uses an interpreter path:
                                    "args": ["-b", "-r", "--out={output}"]}]}
 ```
 
-- The user chooses the program in **Preferences › External Tools** (Choose…, or a detected install
+- The user chooses the program in **Preferences › External tools** (Choose…, or a detected install
   path they confirm). Waffle never downloads a program or picks one silently. Extensions name the
   tool by id and never see or pass its path.
 - `api.external.run("ngspice", {args, files, outputs, timeoutMs})` runs it in a new temporary
@@ -189,7 +189,7 @@ VS Code language extension uses an interpreter path:
   A run with any other argument (another flag, a path, a name that is not one of its files) shows the
   full command again and asks for that exact command, which is then remembered for that version. An
   update of the extension, another program file, or a changed symlink target asks again; Forget in
-  Preferences › External Tools drops the tool's approvals. Declare every flag your runs use, so that
+  Preferences › External tools drops the tool's approvals. Declare every flag your runs use, so that
   people approve once per version and an unexpected argument stands out.
 - Only the desktop app runs programs (macOS; the Linux and Windows hosts carry the same code but
   are not yet tested). In the browser, `api.external.tools()` reports `available: false`.
@@ -239,7 +239,7 @@ HTML view type: extension text is always shown as text.
 ## 5. Settings, storage and keys
 
 - `contributes.settings` declares typed settings that the user edits in the manager. Read them with `api.settings.get()`.
-- `api.storage` is per-extension JSON storage of up to 256 KB. Never ask users to put API keys in the project. Keep them in `api.storage`, as the AI Assistant does.
+- `api.storage` is per-extension JSON storage of up to 256 KB. Never ask users to put API keys in the project. Keep them in `api.storage`, as the AI assistant does.
 - `contributes.keybindings` default keys must use Ctrl, Alt or Cmd, or a function key. They join the editor keymap, so users can rebind them. Where the key set already uses the key, its command runs, and the extension's status and **Keyboard shortcuts** name the clash.
 - A command in `contributes.commands` can state what the editor checks before a key, a menu row, a button or the palette starts it. An extension with a value that is not listed is not installed.
   - `edits`: what the command changes at once, so that a route or a move in the hand ends first. One of `selection`, `turn`, `document` (most commands that edit) and `setting`. Leave it out when the command only reads, or asks something before it edits.

@@ -1,17 +1,31 @@
 # Continuous integration and release builds
 
-Waffle EDA's CI runs on **self-hosted** GitHub Actions runners: a Mac (Apple Silicon), a Linux arm64
-host with Docker, and a Windows x64 machine. The workflows call
-repository scripts, so CI and a local run do exactly the same thing.
+Waffle EDA's CI splits work between **GitHub-hosted** standard runners and optional **self-hosted**
+hardware runners:
+
+- **GitHub-hosted** (`ubuntu-24.04`, `macos-15`, `windows-latest`): static checks, Rust/WebAssembly
+  kernels, JavaScript/Node/MCP suites, format equivalency, Altium fidelity, WebKitGTK and `.deb`
+  packaging, headless browser suites, five-minute editing suite, native macOS/Windows builds, and
+  all release packaging jobs. These run on every push to `main` and every pull request (including
+  forks).
+- **Self-hosted** (`[self-hosted, macOS, ARM64, atrium]` and `[self-hosted, Windows, X64, atrium]`):
+  hardware- and desktop-dependent checks only — macOS WKWebView interactive harness, hardware GPU
+  pixel/lifecycle tests, frame-budget benchmarks, hardware-cohort performance tracking
+  (`performance.yml`), and unlocked Windows WebView2 timing/title-bar/preview qualification.
+  Automatic runs are opt-in via repository variables (`MACOS_RUNNER=true`, `WINDOWS_RUNNER=true`),
+  and manual `workflow_dispatch` runs can target them directly. See [Security](#security) before
+  registering any self-hosted runner on a public repository.
+
+The workflows call repository scripts, so CI and a local run do the same thing.
 
 | What | Where |
 |---|---|
 | CI on push to `main`, pull requests and manual runs | `.github/workflows/ci.yml` |
 | Release builds on `v*` tags and manual runs | `.github/workflows/release.yml` |
 | macOS steps (also run locally) | `scripts/ci-local.sh [jsc equiv rust mcp static swift windows harness click perf gpu]` (`e2e` aliases `equiv`) |
-| Linux steps (also run locally on any Docker host) | `scripts/ci-linux.sh [images rust node mcp static native webkitgtk deb browser soak]` |
-| Linux CI images | `scripts/ci/linux.Dockerfile`, `install-node.sh`, `package.json` + `package-lock.json` |
-| Rust/WebAssembly kernels (`engine/`, `app/engine-core.js`) | `scripts/build-engine.py --check`; toolchain `engine/rust-toolchain.toml`, `scripts/ci/install-rust.sh` (macOS), `rust` image stage (Linux) |
+| Linux steps (GitHub-hosted direct mode and local containers) | `scripts/ci/setup-linux-hosted.sh`, `scripts/ci/linux-steps.sh`, `scripts/ci-linux.sh [images rust node mcp static native webkitgtk deb browser soak]` |
+| Linux CI images (local container runs) | `scripts/ci/linux.Dockerfile`, `install-node.sh`, `package.json` + `package-lock.json` |
+| Rust/WebAssembly kernels (`engine/`, `app/engine-core.js`) | `scripts/build-engine.py --check`; toolchain `engine/rust-toolchain.toml`, `scripts/ci/install-rust.sh` (macOS), `scripts/ci/setup-linux-hosted.sh` (hosted Linux), `rust` image stage (local `scripts/ci-linux.sh`) |
 | Known test failures (one list for every runner) | `tests/known-failures.txt`, checked by `scripts/ci/check-results.py` |
 | WebKitGTK UI probes (the Linux counterpart of the macOS harness's `ui.sh`) | `native/tests/linux-harness/ui.py` |
 | The GTK app after its web process ends or hangs | `native/tests/linux-harness/restart.py` |
@@ -209,7 +223,7 @@ the browser, because a lint cannot follow the report through the watcher's promi
 and reports each failure. The static step passes `--since-main` in a Git checkout: each baseline is compared with the
 one at `git merge-base HEAD origin/main`, and a key that is new or a count that rose fails, so a hand edit cannot grow
 a baseline unseen. Without a merge base, as in a shallow clone, the step fails: fetch `origin/main` with its history
-(the macOS job checks out with `fetch-depth: 0`). The JavaScriptCore run skips these checks.
+(`linux-static-rust` and `macos-core` both check out with `fetch-depth: 0`). The JavaScriptCore run skips these checks.
 
 A listed file may be split. Add `"moved": {"new/file.js": "old/file.js"}` to each baseline that lists it, spelled as in
 its keys, and move the counts by hand. The two files then count together, per target: a split passes, and a new case in
@@ -217,7 +231,8 @@ either half fails. The entry works only while `main` lacks the new file. After t
 drops it.
 
 The other checks with a baseline are in `tests/core/`; each file's header states its rules. They are `guarded-edits.cjs`,
-`code-size.cjs`, `layer-direction.cjs` (shared and kernel code may not gain uses of the shell or a package) and
+`code-size.cjs`, `layer-direction.cjs` (shared and kernel code may not gain uses of the shell or a package),
+`kernel-levels.cjs` (calls inside `app/kernel/` may not gain uses of a higher kernel level) and
 `headless-code.cjs` (a script that MCP or a worker loads may not gain uses of page code).
 
 ### Every suite runs in CI
@@ -273,7 +288,9 @@ All three use the disk-backed host double in `tests/support/browser-folder-host.
 
 ## What runs where
 
-**macOS** (`[self-hosted, macOS, ARM64, atrium]`, `scripts/ci-local.sh`):
+**macOS (GitHub-hosted `macos-15` + optional self-hosted `[self-hosted, macOS, ARM64, atrium]`)**, via `scripts/ci-local.sh`:
+
+Hosted jobs (`macos-jsc`, `macos-core`, and `macos-e2e-click` in `ci.yml`, plus `altium-fidelity.yml`) run:
 
 - JS suites under JavaScriptCore (`scripts/test-jsc.sh`). Only failures not listed in `tests/known-failures.txt` fail the job.
 - `tests/automation/mcp.py`, `mcp_runner.py`, `headless-parity.py`, `eco-e2e.py`.
@@ -291,28 +308,31 @@ Two things are called the fast tier of the import-to-output pipeline. `tests/int
 
 `run.py` exits 1 when a gating check fails that `tests/e2e/known-failures.json` does not list, when a listed check exceeds its `limit` (counts, the worst pick-and-place offset and rotation exactly; areas in mm² with 0.05 mm² slack; a list such as the Gerber X2 `errorKinds` may not gain an entry, so a defect cannot be swapped for another at the same count; a map such as the foreign round trip's changes per class or per file may not grow in any entry; a file or class no longer in the map measures 0). A stale entry, a listed check that now passes or measures below its limit, is printed (`stale known failure: now passes, remove the entry`, or `stale limit`); `--strict` also exits 1 for it, so the list cannot rot. `--update-limits` first checks against the recorded limits, then lowers each limit to the measured value where that is smaller (a list drops the entries no longer measured) and prints what it tightened. It never raises a limit: a metric above its limit is printed as `limit NOT raised`, left out of the file, and the run still exits 1. To accept a worse result, edit the limit by hand in a reviewed change.
 
-- Rust/WebAssembly kernels (`rust` step): `cargo test`, then `scripts/build-engine.py --check` (app/engine-core.js must equal a fresh, reproducible build), then `tests/core/engine.cjs`, `engine-pour.cjs`, `drc-equivalence.cjs` and `connectivity.cjs` under JavaScriptCore with `ATRIUM_ENGINE=wasm` and `=js`. The pinned toolchain is installed under `~/.cache/atrium-rust` on first use (`scripts/ci/install-rust.sh`, rustup-init checked by SHA-256). On Linux the `rust` step runs `cargo test` and the same `--check` in the pinned `rust` image with no network.
+- Rust/WebAssembly kernels (`rust` step): `cargo test`, then `scripts/build-engine.py --check` (app/engine-core.js must equal a fresh, reproducible build), then `tests/core/engine.cjs`, `engine-pour.cjs`, `drc-equivalence.cjs` and `connectivity.cjs` under JavaScriptCore with `ATRIUM_ENGINE=wasm` and `=js`. The pinned toolchain is installed under `~/.cache/atrium-rust` on first use (`scripts/ci/install-rust.sh`, rustup-init checked by SHA-256). On hosted Linux, `linux-static-rust` runs `cargo test` and `--check` with the pinned toolchain installed by `scripts/ci/setup-linux-hosted.sh`; local containerized runs (`scripts/ci-linux.sh rust`) use the pinned `rust` image with no network.
 - Static checks: `css-tokens.py`, `ci-suites.py` (see [Every suite runs in CI](#every-suite-runs-in-ci)), `tests/core/module-closure.cjs` (see [Module closure](#module-closure)) and `tests/core/silent-fallbacks.cjs` (see [Silent fallbacks](#silent-fallbacks)) in one process with [baselines](#baselines) that may not grow, `reachability.py --check`, `gen-shortcuts.py --check`, `startup-budget.sh --static`, `prepare-assets.py --check` (freshness), `prepare-assets.py --check-untracked` (Git hygiene), `gen-schema.py --check` (the VS Code JSON schema), `compat-guard.py --check` (format compatibility; see `docs/format-versioning.md`) and `scripts/typecheck.sh` (`tsc --noEmit` against `types/baseline.json`; see `docs/typing.md`). The type check installs the pinned Node and TypeScript under `~/.cache/atrium-ci` on first use.
 - A Swift typecheck of `native/macos`, a full universal ad hoc signed build (`scripts/build-mac.sh` into a scratch folder), and `native/tests/*.py`.
 - The Windows host cross-built on every push: its shared-core tests (`dotnet run --project native/windows/tests`), then `scripts/build-windows.sh`, which produces the portable zip. The .NET 8 SDK is pinned, checked with SHA-512 and installed in user space by `scripts/ci/install-dotnet.sh`.
+- `scripts/click-through.sh pcb` and `schematic` (warm and cold) in headless Chrome.
+
+Self-hosted macOS jobs (`macos-interactive` in `ci.yml` and `performance.yml`, enabled when repository variable `MACOS_RUNNER=true` or via manual dispatch) run:
+
 - The macOS harness (`native/tests/macos-harness/run.sh`), which needs a logged-in GUI session.
-- `scripts/click-through.sh pcb` and `schematic` (warm and cold), and `scripts/perf-canvas.sh`, both in headless Chrome.
+- `scripts/perf-canvas.sh` and the other frame-budget probes (`perf` step), plus hardware-cohort performance tracking (`performance.yml`).
+- The hardware GPU renderer pixel test, allocation lifecycle test, and WebKit GPU-process recovery (`gpu` step).
 
-**Linux** (`[self-hosted, Linux, ARM64, atrium]`, `scripts/ci-linux.sh`). Every step runs in a
-throwaway container built from `scripts/ci/linux.Dockerfile`:
+**Linux (GitHub-hosted `ubuntu-24.04`)**, via `scripts/ci/setup-linux-hosted.sh` and `scripts/ci/linux-steps.sh` (local containerized runs use `scripts/ci-linux.sh` and `scripts/ci/linux.Dockerfile`):
 
-- `ubuntu` image: Ubuntu 24.04 (pinned by digest), Node 24 (pinned, SHA-256 checked), WebKitGTK 4.1, Xvfb, xdotool. Steps:
-  - `node`: Standalone CommonJS suites and the native Node suites, with browser suites assigned to the `browser` step.
-  - `mcp`, against JavaScriptCore-GTK and Node;
-  - `static`, including the type check (TypeScript comes from the image's lockfile install);
-  - `native`: Python syntax of everything, an import of the Linux host, `native/tests/*.py`;
-  - `webkitgtk`: a web view smoke test, `native/linux/waffle.py` under Xvfb, and the UI probes with real X input (menus, right-click context menus, Ctrl/Alt+click net highlight, dialogs, CSS tokens, `color-mix()`);
-  - `deb`: build, inspect, then `dpkg -i` in a fresh root container.
-- `browser` image: Debian trixie (pinned by digest) with Chromium, Python 3 and Git. The `browser` step runs reachability, click-through, performance probes, `integration-browser` and `browser-format-2-git`. `integration-browser` runs each step in a process and browser of its own, carries on after a failure and ends with the names of the failed steps. `node tests/integration-browser.cjs --list-steps` prints the groups and steps. `--group NAME` runs one group and `--step NAME` one step. The browser suites use `playwright-core` from the lockfile. The folder Git suite opens a real Git fixture in Chromium and its exit status directly determines its result.
+- `linux-static-rust`: `static` (including `--since-main` baseline ratchets and TypeScript type check) and `rust` (`cargo test` + reproducible `app/engine-core.js`).
+- `linux-node` (sharded `1/3`, `2/3`, `3/3`): `node` (standalone CommonJS and native Node suites).
+- `linux-mcp-native`: `mcp` (against JavaScriptCore-GTK and Node) and `native` (Python syntax, imports, `native/tests/*.py`).
+- `linux-webkitgtk-deb`: `webkitgtk` (web view smoke test, `native/linux/waffle.py` under Xvfb, UI probes with real X input), `deb` (build and inspect), and `deb-install` (`sudo dpkg -i` and installed native smoke tests).
+- `linux-browser-suites` (sharded `1/4` to `4/4`) and `linux-browser-integration` (sharded by group): Chromium reachability, click-through, standalone browser suites, `integration-browser`, `palette-actions.browser`, and `browser-format-2-git` (with `WAFFLE_SKIP_PERF=1` and `WAFFLE_SKIP_GPU=1` so strict frame-budget probes and macOS-calibrated GPU pixel checks stay on dedicated hardware). `integration-browser` runs each step in a process and browser of its own, carries on after a failure and ends with the names of the failed steps. `node tests/integration-browser.cjs --list-steps` prints the groups and steps. `--group NAME` runs one group and `--step NAME` one step. The browser suites use `playwright-core` from the lockfile. The folder Git suite opens a real Git fixture in Chromium and its exit status directly determines its result.
+- `editing-suite.yml`: five-minute Chromium editing suite (`editing-suite` step; `soak` alias kept for `scripts/ci-linux.sh`).
 
-**Windows** (`[self-hosted, Windows, X64, atrium]`). When `WINDOWS_RUNNER` is `true`, CI sets up .NET 8,
-runs the core tests, builds the portable package with `-t:WafflePackage`, uploads the ZIP, and starts the
-MCP server's extension host from the source tree with the runner's Node 24.
+**Windows (GitHub-hosted `windows-latest` + optional self-hosted `[self-hosted, Windows, X64, atrium]`)**:
+
+- `windows-build` runs on `windows-latest` on every push and pull request: sets up .NET 8 and isolated Python/Rust (`scripts/ci/windows-tools.ps1`), runs the core tests and Windows host conformance suite, builds the portable package with `-t:WafflePackage`, uploads `waffle-windows-ci`, and exercises the MCP server's extension host.
+- Interactive desktop WebView2 jobs stay on the self-hosted Windows runner: `windows-view-feel` and `windows-exact-package` in `ci.yml` run on explicit `workflow_dispatch`, and `windows-title-bar.yml` runs automatically on `windows-test/**` pushes when `WINDOWS_RUNNER=true` or on explicit `workflow_dispatch`.
 
 For an interactive GPU timing run, open **Actions › CI › Run workflow** and select **Measure PCB pan and
 zoom on the unlocked Windows test desktop**. This runs the packaged WebView2 app on the public
@@ -489,17 +509,18 @@ The recorder covers editor commands and follow-up work, solver and worker reques
 
 When adding work, use its existing command, scheduler, worker or transaction boundary. A service with its own asynchronous result can call `WaffleDiagnostics.performance?.queue(component, operation, name)`, `start()`, optionally `ready()`, and `end(outcome)` where work actually changes state. For synchronous work, `span.run(fn, ...args)` preserves the return value and thrown errors. The recorder accepts only fixed component and operation names. The optional name appears only in the trace below and must be a constant from the code: a command id, a check, a phase. Keep identifiers, arguments, paths, and error messages in their owning operation. The shared issue report contains count and duration ranges.
 
-**Release** (`release.yml`):
+**Release** (`release.yml`, all jobs on GitHub-hosted runners):
 
-- On the Mac, generates the worker, extension, locale and other runtime assets, checks freshness and shortcut documentation, then builds:
+- `privacy` (`ubuntu-24.04`, `release` environment) verifies the pinned `scripts/check-public-tree.py` digest and scans the exact commit/tag before any build runs.
+- `macos` (`macos-15`) generates the worker, extension, locale and other runtime assets, checks freshness and shortcut documentation, then builds:
   - `Waffle-<version>.dmg` (drag to Applications, with a "Read Me First.txt" for the first, unnotarised launch) and its `.sha256`, from `scripts/build-dmg.sh`;
-  - `Waffle-<version>-macOS.zip` from the same step, the disk image's app (ad hoc signed here, so it doesn't install itself; release builds come from the build Mac, above);
+  - `Waffle-<version>-macOS.zip` from the same step, the disk image's app (ad hoc signed here, so it doesn't install itself; signed release builds come from the build Mac, above);
   - the cross-built `Waffle-<version>-windows.zip`;
   - `Waffle-<version>-with-sources.zip`, which holds the app, the .deb, the Windows zip and the sources.
-- Builds `waffle-eda_<version>_all.deb` in a container on Linux; it is inspected and test-installed.
-- Once a Windows runner is on, also builds the Windows package natively, as a verification artifact (`waffle-windows-native`). The release uses the cross-built zip.
+- `linux` (`ubuntu-24.04`) builds, inspects and test-installs `waffle-eda_<version>_all.deb`.
+- `windows` (`windows-latest`) runs the core tests and builds the Windows package natively as a verification artifact (`waffle-windows-native`). The release uses the cross-built zip.
 - Uploads everything as workflow artifacts (30 days) with SHA-256 sums.
-- A GitHub Release is created only from a manual dispatch with `publish: true` and a `tag`. It is created as a **draft**, by a job in the `release` environment, and that job alone gets `contents: write`.
+- `publish` (`ubuntu-24.04`, `release` environment) creates a **draft** GitHub Release only from a manual dispatch with `publish: true` and a `tag`, and that job alone gets `contents: write`.
 - Developer ID signing and notarisation are not set up; the secret names reserved for them are listed in a comment in `release.yml`.
 
 ## Security
@@ -515,40 +536,47 @@ blocked as described below.
 
 What the workflows do:
 
-- **No fork code on self-hosted runners.** Every self-hosted job has
-  `if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository`,
-  so a pull request from a fork is skipped and only branches in the repository itself run.
-  Nothing uses `pull_request_target`.
-- **Least privilege.** The workflow token is `contents: read` everywhere. Only the release `publish` job gets `contents: write`. Checkout does not persist the token (`persist-credentials: false`), and CI uses no secrets.
+- **No unmodified fork code on self-hosted runners.** Every self-hosted job triggered by
+  `pull_request` has
+  `if: ... && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)`,
+  so an unmodified pull request from a fork skips self-hosted jobs while GitHub-hosted jobs run
+  normally. Nothing uses `pull_request_target`. **Important:** on `pull_request`, GitHub runs the
+  workflow YAML from the fork's head commit, so a malicious fork PR can delete `if:` and `vars.*`
+  checks and target registered self-hosted labels directly. Whenever *any* self-hosted runner is
+  registered on a public repository (even with `MACOS_RUNNER` / `WINDOWS_RUNNER` unset), GitHub's
+  **Require approval for all outside collaborators** setting — with review of `.github/workflows/`
+  diffs before approving — is the sole enforcement boundary; otherwise unregister self-hosted
+  runners from the public repository.
+- **Least privilege.** The workflow token is `contents: read` everywhere. Only the release `publish` job gets `contents: write`. Checkout does not persist the token (`persist-credentials: false`), and CI uses no secrets. Release jobs intentionally skip `actions/cache` so release builds always bootstrap from fresh SHA-256/SHA-512-verified downloads rather than CI caches.
 - **Pinned dependencies.**
-  - Actions (only GitHub's own `checkout`, `upload-artifact` and `download-artifact`) are pinned by full commit SHA.
-  - Base images are pinned by digest; Node by version and SHA-256; npm packages by lockfile integrity; the runner download by SHA-256.
+  - Actions (only GitHub's own `checkout`, `cache`, `setup-dotnet`, `upload-artifact` and `download-artifact`) are pinned by full commit SHA.
+  - Base images (for local container runs) are pinned by digest; Node by version and SHA-256; npm packages by lockfile integrity; the runner download by SHA-256.
   - Not pinned: apt packages come from the distribution's current archive.
-- **Isolation on Linux.** Each step runs in a new container that:
+- **Isolation on Linux.** GitHub-hosted Linux jobs run in fresh, ephemeral Ubuntu 24.04 VMs. Local container runs (`scripts/ci-linux.sh`) run each step in a new container that:
   - has no network (`--network none`);
   - runs as the runner user with all capabilities dropped and `no-new-privileges`;
   - has the checkout mounted read-only and prepares the assets in a writable tmpfs copy;
   - has memory and process limits.
   Only the package test runs as root, in its own network-less container.
-- **Clean workspaces.** Each job wipes the workspace before and after it runs. A newer commit on a pull request cancels its run in progress. On `main` the run in progress finishes and only the newest push waits behind it. A manual run cancels the run in progress on its ref, except in Performance, where it cancels nothing. Every job and step has a timeout.
+- **Clean workspaces.** Hosted jobs run on ephemeral VMs; self-hosted jobs wipe the workspace before and after they run. A newer commit on a pull request cancels its run in progress. On `main` the run in progress finishes and only the newest push waits behind it. Targeted manual self-hosted dispatches in `ci.yml` and `performance.yml` use their own concurrency groups so they do not cancel active `push` runs. Every job and step has a timeout.
 
 Repository settings to apply:
 
 1. **Settings › Actions › General › Fork pull request workflows.**
    - Private repository: leave **Run workflows from fork pull requests** off.
-   - Public repository: choose **Require approval for all outside collaborators**, and only approve after reading the diff. The `if:` gate above already skips forks; approval is a second line of defence.
+   - Public repository: if **any** self-hosted runner is registered, **Require approval for all outside collaborators** is mandatory and you must inspect `.github/workflows/` changes before approving (the `if:`/`vars.*` checks only filter unmodified forks). If no self-hosted runners are registered, GitHub-hosted jobs run on ephemeral VMs with read-only permissions and no secrets.
 2. **Settings › Actions › General › Actions permissions.** Choose **Allow OWNER, and select non-OWNER, actions and reusable workflows**, with **Allow actions created by GitHub** only.
 3. **Settings › Actions › General › Workflow permissions.** Choose **Read repository contents and packages permissions**, and leave **Allow GitHub Actions to create and approve pull requests** off.
 4. **Settings › Environments.** Create `release` and add yourself as a required reviewer, so publishing a draft needs a click. Required reviewers on private repositories need a paid plan; without one the environment still names the job.
 5. **Rulesets.**
-   - Protect `main`: require pull requests and the status checks `macOS (arm64)` and `Linux (arm64, containers)`.
-   - Restrict who can create `v*` tags, because tags start release builds on the runners.
-6. **Variables.** Set `WINDOWS_RUNNER=true` only once a Windows runner is registered.
+   - Protect `main`: require pull requests and the GitHub-hosted status checks (`Linux static & Rust (x64)`, `Linux Node suites (1/3..3/3)`, `Linux MCP & native (x64)`, `Linux WebKitGTK & .deb (x64)`, `Linux browser suites (1/4..4/4)`, `Linux browser integration (projects-audits, interaction, interface-palette)`, `macOS JavaScriptCore suites (arm64)`, `macOS core & packaging (arm64)`, `macOS e2e & click-through (arm64)`, `Windows build & host tests (x64)`).
+   - Restrict who can create `v*` tags, because tags start release builds.
+6. **Variables.** Set `MACOS_RUNNER=true` only while a self-hosted Mac runner is online, and `WINDOWS_RUNNER=true` only while a self-hosted Windows runner is online.
 
 Recommendations:
 
 - [Keep signing machines and accounts off CI](#protect-the-update-key), including machines holding the macOS signing identity.
-- Prefer **ephemeral** runners (`--ephemeral`, one job per registration) or **containerised** jobs. The Linux job already runs every step in a container. The macOS job runs directly on the Mac in the runner user's account, so give the runner a dedicated macOS user without access to personal files or keychains if you can.
+- Prefer **ephemeral** self-hosted runners (`--ephemeral`, one job per registration) or dedicated runner accounts. All Linux CI jobs now run on ephemeral GitHub-hosted `ubuntu-24.04` VMs. The optional self-hosted macOS job runs directly on the Mac in the runner user's account, so give the runner a dedicated macOS user without access to personal files or keychains if you can.
 - Keep the runners on a network segment that cannot reach other machines you care about.
 - Never add secrets to CI jobs that run on pull requests.
 
@@ -600,5 +628,6 @@ UI_ONLY=field-text GDK_SCALE=2 xvfb-run -a -s '-screen 0 2760x1720x24' \
   python3 native/tests/linux-harness/ui.py redacted-local-path
 ```
 
-The browser jobs exercise Chromium. The optional Windows job covers host core logic
-and packaging. Painted field text in native Windows WebView2 remains unverified.
+The browser jobs exercise Chromium. The hosted `windows-build` job covers host core logic, host
+conformance, packaging and the MCP extension host on every push and pull request. Painted field
+text in native Windows WebView2 remains unverified.

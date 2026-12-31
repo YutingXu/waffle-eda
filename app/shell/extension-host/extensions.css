@@ -49,14 +49,9 @@
    log fills the body. */
 .ext-mono {font-family:var(--mono);font-size:var(--fs-11)}
 .ext-manager .ext-output {block-size:100%}
-/* Prompts an extension opens (input, pick, confirm, review). */
-.ext-prompt input {width:100%;margin-top:4px}
-.ext-prompt {max-width:min(560px,calc(100vw - 32px))}
-.ext-prompt input[type=checkbox] {width:auto;margin:0}
-.ext-review .work-row {min-height:28px;padding:4px 0}
-.ext-review .work-row span {display:flex;flex-direction:column;font-family:var(--mono);font-size:var(--fs-12);color:var(--ink)}
-.ext-review {max-height:40vh;border-block:1px solid var(--line);margin:6px 0}
-.ext-pick {max-height:45vh;min-width:min(420px,80vw)}
+/* What an extension asks to change: the list scrolls, so the answers and the way out stay in view. */
+.ext-review {max-block-size:min(48vh,480px);overflow:auto}
+.ext-review .ui-row-detail {white-space:normal;overflow-wrap:anywhere;font-family:var(--mono)}
 
 /* --------------------------------------------------------- scripting console */
 .script-console {container:script-console / inline-size;position:relative;display:flex;flex-direction:column;flex:none;min-height:140px;max-height:85vh;border-top:1px solid var(--app);background:var(--panel);font-size:var(--fs-12)}
@@ -129,9 +124,9 @@
 /* Chips (badges) in extension views and the permission prompt: text in a tone, no hover pop-up. */
 .ext-chip {font-variant-numeric:tabular-nums}
 .ext-chips {display:flex;flex-wrap:wrap;gap:var(--s-4);margin:var(--s-4) 0}
-.ext-consent .ext-chip {align-self:flex-start;margin:var(--s-2) 0;font-family:inherit}
 /* Proposal review: the visual diff's property tables (diff-props.css), one per changed object. */
-.ext-review-diff {display:grid;gap:var(--s-8);max-height:55vh;overflow:auto}
+.ext-review-diff {display:grid;gap:var(--s-12)}
+.ext-review-diff th:first-child {min-inline-size:96px;overflow-wrap:normal}
 .ext-review-object {display:grid;gap:var(--s-4)}
 .ext-review-head {display:flex;gap:var(--s-6);align-items:center;font-size:var(--fs-12)}
 .ext-review-head strong {font-weight:var(--fw-semibold);overflow-wrap:anywhere}

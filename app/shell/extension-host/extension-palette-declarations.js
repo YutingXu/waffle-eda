@@ -10,7 +10,12 @@ globalThis.WaffleExtensionPaletteDeclarations = (() => {
   const semver = value => typeof value === "string" && /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(value);
   const keys = ["insertItems", "paletteCommands", "searchProviders", "mathFunctions"];
   const declared = c => keys.some(k => c?.[k] !== undefined);
-  function validate(manifest, files, fail) {
+  const reservedFallback = /^(?:(?:waffle|atrium|butter|assist)\.|(?:power|menu|macro|command|bus):|(?:doc-tab-\d+|theme-[\w-]+|escape-[\w-]+|route-suggest-[\w-]+)$)/i;
+  const isReservedCommand = (command, owner, lookup) => {
+    const api = globalThis.WaffleAPI;
+    return api?.reservedCommandReason ? !!api.reservedCommandReason(command, owner, lookup) : reservedFallback.test(command);
+  };
+  function validate(manifest, files, fail, commandLookup) {
     const c = manifest.contributes, perms = manifest.permissions || [];
     for (const key of keys) {
       if (c[key] === undefined) continue;
@@ -23,7 +28,7 @@ globalThis.WaffleExtensionPaletteDeclarations = (() => {
           continue;
         }
         if (!perms.includes("ui:command")) fail(key + " needs ui:command.");
-        if (!bounded(item.name, 120) || !id(item.command) || /^(waffle|atrium)\./i.test(item.command)) fail(key + " entries need a name and an extension-owned command.");
+        if (!bounded(item.name, 120) || !id(item.command) || isReservedCommand(item.command, manifest.id, commandLookup)) fail(key + " entries need a name and an extension-owned command.");
         if (item.keywords !== undefined && (!many(item.keywords, 20) || item.keywords.some(x => !bounded(x, 80)))) fail("palette keywords must be a bounded list of words.");
         if (item.contexts !== undefined && (!many(item.contexts, 16) || item.contexts.some(x => !id(x)))) fail("palette contexts must be editor kind IDs.");
         if (item.actions !== undefined && (!many(item.actions, 12) || item.actions.some(a => !id(a?.id) || !bounded(a.label, 100)) || !unique(item.actions, "id"))) fail("palette actions need distinct IDs and labels.");

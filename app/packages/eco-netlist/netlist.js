@@ -36,6 +36,7 @@ globalThis.WaffleNetlist = (() => {
   const TYPES = ["input", "bidirectional", "output", "open_collector", "passive", "tri_state", "open_emitter", "power_in"];
   // KiCad pin types -> Waffle electrical types (library-panel.js ELECTRICAL order).
   const ELECTRICAL_OF = {input: 0, bidirectional: 1, output: 2, open_collector: 3, passive: 4, tri_state: 5, open_emitter: 6, power_in: 7, power_out: 7};
+  const PIN_TYPES = Object.freeze([...TYPES, "power_out"]);
   const MAX_TEXT = 32 << 20, MAX_COMPONENTS = 20000, MAX_NODES = 400000;
 
   // ---------------------------------------------------------------- extract
@@ -69,8 +70,9 @@ globalThis.WaffleNetlist = (() => {
         scope = A.boardScope(p, board);
         ({sheets: own, hasPart} = A.coverage(p, board));
       } else scope = "*";
-      let hier = o.hierarchy || null;
-      if (!hier) try { hier = globalThis.WaffleHierarchy?.compile(p, {defs}) || null; } catch { hier = null; }
+      const hier = o.hierarchy || (globalThis.WaffleHierarchy ? globalThis.WaffleHierarchy.compile(p, {defs}) : null);
+      const channelLimit = hier?.issues?.find(issue => issue.kind === "channelLimit");
+      if (channelLimit) fail(channelLimit.text);
       for (const inst of hier?.instances || sheets.map(doc => ({doc}))) {
         if (own && !own.has(inst.doc.id)) continue;
         const sheet = inst.doc, graph = hier?.byInstance?.get(inst.id) || A.connectivity(sheet, defs);
@@ -87,9 +89,10 @@ globalThis.WaffleNetlist = (() => {
           const c = comp(ref, {value: i.value ?? d.value ?? "", footprint: footprintName(d), part: d.name || "", description: d.description || "",
             parameters: i.parameters || null, def: d.id});
           for (const pin of A.pins(i, d, "schematic")) {
-            const n = String(pin.number ?? "");
-            if (!n) continue;
+            if (pin.number == null) continue;
+            const n = String(pin.number);
             const net = graph.byPin.get(i.id + "/" + n) || "";
+            if (!n && !net && d.source !== "netlist-import") continue;
             const had = c.pins.get(n);
             if (!had || (!had.net && net)) c.pins.set(n, {number: n, name: pin.name || "", type: electricalName(pin), net});
           }
@@ -98,6 +101,7 @@ globalThis.WaffleNetlist = (() => {
     } else {
       const board = boardOf(p, o.board) || fail("The project has no board layout.");
       document = board.id;
+      const usedRefs = new Set(), byRef = new Map();
       for (const i of board.items) {
         if (i.kind === "pad" && String(i.net ?? "").trim()) {
           const pad = i.number ? i.number + " (" + i.id + ")" : i.id;
@@ -106,21 +110,41 @@ globalThis.WaffleNetlist = (() => {
           o.onDroppedPad?.(board, i, reason);
         }
         if (i.kind !== "part" || !annotated(i.ref)) continue;
-        const d = defs.get(i.def), fp = Waffle.placedFootprint(defs, i, board);
-        if (comps.has(up(i.ref))) { issues.push("Duplicate board designator " + i.ref + "; only the first is listed."); continue; }
-        o.onPart?.(i.ref, board, i);
-        const c = comp(i.ref, {value: i.value ?? d?.value ?? "", footprint: footprintName(d, fp), part: d?.name || "", description: d?.description || "",
-          parameters: i.parameters || null, def: d?.id || null});
-        const names = new Map((d?.symbol?.pins || []).map(x => [String(x.number), x]));
-        for (const pad of fp?.pads || []) {
-          // A pad with no number is still a node (Altium writes "U1-"): an exposed pad on GND, say.
-          // Footprint-owned vias and thermal vias are not.
-          if (pad.kind === "via" || pad.thermalVia) continue;
-          const n = String(pad.number ?? ""), had = c.pins.get(n);
-          const own = i.pinNets && Object.prototype.hasOwnProperty.call(i.pinNets, n);
-          const symPin = d && A.pinForPad ? A.pinForPad(d, n) : n;
-          const sym = symPin != null ? names.get(symPin) : undefined, net = (own ? i.pinNets[n] : pad.net) || "";
-          if (!had || (!had.net && net)) c.pins.set(n, {number: n, name: sym?.name || "", type: electricalName(sym), net});
+        const k = up(i.ref);
+        usedRefs.add(k);
+        let group = byRef.get(k);
+        if (!group) byRef.set(k, group = []);
+        group.push(i);
+      }
+      const nextRef = base => {
+        for (let k = 2; ; k++) {
+          const cand = base + "_" + k;
+          if (!usedRefs.has(up(cand))) { usedRefs.add(up(cand)); return cand; }
+        }
+      };
+      for (const [, group] of [...byRef.entries()].sort((a, b) => cmp(a[0], b[0]))) {
+        const items = group.length > 1
+          ? group.slice().sort((a, b) => cmp(a.id || "", b.id || "") || ((a.x ?? 0) - (b.x ?? 0)) || ((a.y ?? 0) - (b.y ?? 0)))
+          : group;
+        for (let idx = 0; idx < items.length; idx++) {
+          const i = items[idx], rawRef = String(i.ref).trim();
+          const ref = idx === 0 ? rawRef : nextRef(rawRef);
+          if (idx > 0) issues.push("Duplicate board designator " + rawRef + "; listed as " + ref + ".");
+          const d = defs.get(i.def), fp = Waffle.placedFootprint(defs, i, board);
+          o.onPart?.(ref, board, i);
+          const c = comp(ref, {value: i.value ?? d?.value ?? "", footprint: footprintName(d, fp), part: d?.name || "", description: d?.description || "",
+            parameters: i.parameters || null, def: d?.id || null});
+          const names = new Map((d?.symbol?.pins || []).map(x => [String(x.number), x]));
+          for (const pad of fp?.pads || []) {
+            // A pad with no number is still a node (Altium writes "U1-"): an exposed pad on GND, say.
+            // Footprint-owned vias and thermal vias are not.
+            if (pad.kind === "via" || pad.thermalVia) continue;
+            const n = String(pad.number ?? ""), had = c.pins.get(n);
+            const own = i.pinNets && Object.prototype.hasOwnProperty.call(i.pinNets, n);
+            const symPin = d && A.pinForPad ? A.pinForPad(d, n, i) : n;
+            const sym = symPin != null ? names.get(symPin) : undefined, net = (own ? i.pinNets[n] : pad.net) || "";
+            if (!had || (!had.net && net)) c.pins.set(n, {number: n, name: sym?.name || "", type: electricalName(sym), net});
+          }
         }
       }
     }
@@ -140,15 +164,25 @@ globalThis.WaffleNetlist = (() => {
     const out = ["(export (version \"E\")", "  (design", "    (source " + q(o.name || n.name || "Waffle") + ")"];
     if (o.date) out.push("    (date " + q(o.date) + ")");
     out.push("    (tool \"Waffle\"))", "  (components");
-    const libparts = new Map();
+    const basePartOf = c => c.part || c.ref.replace(/\d.*$/, "") || "Part";
+    const pinSig = c => (c.pins || []).map(p => [String(p.number ?? ""), String(p.name || p.number || ""), String(p.type || "passive")])
+      .sort((a, b) => cmp(a[0], b[0])).map(x => JSON.stringify(x)).join(",");
+    const usedParts = new Set((n.components || []).map(basePartOf));
+    const claimedBase = new Set(), variantPart = new Map(), libparts = new Map();
     for (const c of n.components) {
       out.push("    (comp (ref " + q(c.ref) + ")", "      (value " + q(c.value) + ")");
       if (c.footprint) out.push("      (footprint " + q(c.footprint) + ")");
-      const part = c.part || c.ref.replace(/\d.*$/, "") || "Part";
+      const base = basePartOf(c), key = base + "\u0000" + pinSig(c);
+      let part = variantPart.get(key);
+      if (!part) {
+        if (!claimedBase.has(base)) { part = base; claimedBase.add(base); }
+        else { let k = 2; while (usedParts.has(base + "_" + k)) k++; part = base + "_" + k; usedParts.add(part); }
+        variantPart.set(key, part);
+        libparts.set(part, c);
+      }
       out.push("      (libsource (lib \"atrium\") (part " + q(part) + ") (description " + q(c.description || "") + "))");
       for (const [k, v] of Object.entries(c.parameters || {}).sort((a, b) => cmp(a[0], b[0]))) out.push("      (property (name " + q(k) + ") (value " + q(v) + "))");
       out[out.length - 1] += ")";
-      if (!libparts.has(part)) libparts.set(part, c);
     }
     out[out.length - 1] += ")";
     out.push("  (libparts");
@@ -234,10 +268,37 @@ globalThis.WaffleNetlist = (() => {
   }
 
   // ---------------------------------------------------------------- Protel ([ component ] and ( net ) blocks)
-  function protel(n) {
+  function protel(n, o = {}) {
     const out = [];
-    for (const c of n.components) out.push("[", c.ref, c.footprint || "", c.value || "", "", "", "", "]");
-    for (const net of n.nets) { out.push("(", net.name); for (const x of net.nodes) out.push(x.ref + "-" + x.pin); out.push(")"); }
+    const note = msg => {
+      if (Array.isArray(o.issues)) o.issues.push(msg);
+      else if (Array.isArray(n.issues) && !Object.isFrozen(n.issues) && !n.issues.includes(msg)) n.issues.push(msg);
+    };
+    const safeLine = (raw, label, {allowSpace = true, quoteDelims = true, nonEmpty = false} = {}) => {
+      const orig = String(raw ?? "");
+      let s = orig.replace(/[\r\n]+/g, allowSpace ? " " : "_");
+      if (!allowSpace) s = s.replace(/\s+/g, "_");
+      const trimmed = s.trim();
+      if (nonEmpty && !trimmed) s = JSON.stringify(orig);
+      else if (quoteDelims && (trimmed === "[" || trimmed === "]" || trimmed === "(" || trimmed === ")")) s = "\"" + trimmed + "\"";
+      if (s !== orig) note("Protel netlist sanitized " + label + " because it contained line breaks, blank names, or block delimiters.");
+      return s;
+    };
+    const refMap = new Map();
+    for (const c of n.components || []) {
+      const ref = safeLine(c.ref, "designator " + JSON.stringify(String(c.ref ?? "")), {allowSpace: false});
+      refMap.set(up(c.ref), ref);
+      out.push("[", ref, safeLine(c.footprint || "", c.ref + " footprint"), safeLine(c.value || "", c.ref + " value"), "", "", "", "]");
+    }
+    for (const net of n.nets || []) {
+      out.push("(", safeLine(net.name, "net " + JSON.stringify(String(net.name ?? "")), {nonEmpty: true}));
+      for (const x of net.nodes || []) {
+        const ref = refMap.get(up(x.ref)) ?? safeLine(x.ref, "node designator " + JSON.stringify(String(x.ref ?? "")), {allowSpace: false});
+        const pin = safeLine(x.pin, x.ref + " pin " + JSON.stringify(String(x.pin ?? "")), {allowSpace: false, quoteDelims: false});
+        out.push(ref + "-" + pin);
+      }
+      out.push(")");
+    }
     return out.join("\r\n") + "\r\n";
   }
   function parseProtel(text, decision) {
@@ -265,11 +326,21 @@ globalThis.WaffleNetlist = (() => {
       else fail("Not a Protel netlist: line " + (i + 1) + " is outside a [ ] or ( ) block.");
     }
     // A node is REF-PIN; designators may contain "-", so the longest known designator wins.
-    const refs = components.map(c => c.ref).sort((a, b) => b.length - a.length);
+    const refByLenUpper = new Map();
+    for (const c of components) {
+      const k = c.ref.length + "\u0000" + up(c.ref);
+      if (!refByLenUpper.has(k)) refByLenUpper.set(k, c.ref);
+    }
     for (const net of nets) {
       net.nodes = [];
       for (const raw of net.raw) {
-        const ref = refs.find(r => raw.length > r.length + 1 && up(raw.slice(0, r.length)) === up(r) && raw[r.length] === "-");
+        let ref = null;
+        if (raw.length >= 2) {
+          for (let k = raw.lastIndexOf("-"); k > 0; k = raw.lastIndexOf("-", k - 1)) {
+            const hit = refByLenUpper.get(k + "\u0000" + up(raw.slice(0, k)));
+            if (hit !== undefined) { ref = hit; break; }
+          }
+        }
         if (ref) { net.nodes.push({ref, pin: raw.slice(ref.length + 1)}); continue; }
         const k = raw.lastIndexOf("-");
         const reason = k <= 0 ? "Net " + net.name + ": " + raw + " is not REF-PIN; it is skipped." :
@@ -315,8 +386,8 @@ globalThis.WaffleNetlist = (() => {
     const comps = new Map(), byNet = new Map();
     for (let i = header + 1; i < rows.length; i++) {
       const r = rows[i], net = clean(r[cn]), ref = clean(r[cr]), pin = clean(r[cp]);
-      if (!net || !ref || !pin) {
-        if (decision && r.some(c => c.trim())) decision("Pin connection","dropped","CSV record " + (i + 1),"A net, designator and pin are required.");
+      if (!net || !ref || cp >= r.length) {
+        if (decision && r.some(c => c.trim())) decision("Pin connection","dropped","CSV record " + (i + 1),"A net, designator and pin column are required.");
         continue;
       }
       let c = comps.get(up(ref));
@@ -402,41 +473,84 @@ globalThis.WaffleNetlist = (() => {
     return out;
   }
   const prefixOf = ref => (/^[A-Za-z_]+/.exec(ref) || ["U"])[0].toUpperCase();
+  // Index library and starter definitions once per import so matching is linear in components and pins.
+  function makeDefIndex(p, extra) {
+    const libById = new Map(), libByFp = new Map(), extraByFp = new Map(), extraByPrefix = new Map(), meta = new WeakMap();
+    const pushFp = (map, k, d) => { if (!k) return; let l = map.get(k); if (!l) map.set(k, l = []); l.push(d); };
+    const indexFp = (map, d) => {
+      const k1 = fpKey(d.footprint?.name), k2 = fpKey(d.footprintName);
+      pushFp(map, k1, d);
+      if (k2 && k2 !== k1) pushFp(map, k2, d);
+    };
+    const getMeta = d => {
+      let m = meta.get(d);
+      if (!m) {
+        const symPins = new Set();
+        for (const x of d.symbol?.pins || []) symPins.add(String(x.number));
+        let padNums = null;
+        if (d.footprint) { padNums = new Set(); for (const x of d.footprint.pads || []) padNums.add(String(x.number)); }
+        m = {singleUnit: !((A.unitCount(d) || 1) > 1), symPins, padNums};
+        meta.set(d, m);
+      }
+      return m;
+    };
+    for (const d of p.library) { if (!libById.has(d.id)) libById.set(d.id, d); indexFp(libByFp, d); }
+    for (const d of extra) {
+      indexFp(extraByFp, d);
+      if (d.symbol && getMeta(d).singleUnit) {
+        const px = up(d.prefix);
+        let l = extraByPrefix.get(px);
+        if (!l) extraByPrefix.set(px, l = []);
+        l.push({d, norm: up(d.name + " " + d.footprint?.name).replace(/-/g, ""), isLed: /LED/i.test(d.name)});
+      }
+    }
+    const addToLib = d => { p.library.push(d); if (!libById.has(d.id)) libById.set(d.id, d); indexFp(libByFp, d); };
+    const ensureInLib = d => { let got = libById.get(d.id); if (!got) { got = A.clone(d); addToLib(got); } return got; };
+    return {libById, libByFp, extraByFp, extraByPrefix, getMeta, addToLib, ensureInLib};
+  }
   // The library definition a netlist component becomes: a project part (or a starter part) whose footprint and
   // pins match; else a generic box symbol that names the footprint, linked to a footprint of that name if the
   // library has one. Waffle never invents manufacturer or supplier part numbers.
-  function defFor(p, c, cache, extra) {
+  function defFor(p, c, cache, idx) {
     const want = fpKey(c.footprint), pins = new Set(c.pins.map(x => String(x.number)));
-    const covers = d => [...pins].every(n => (d.symbol?.pins || []).some(x => String(x.number) === n) &&
-      (!d.footprint || (d.footprint.pads || []).some(x => String(x.number) === n)));
-    const named = d => want && (fpKey(d.footprint?.name) === want || fpKey(d.footprintName) === want);
-    const pool = [...p.library, ...extra.filter(d => !p.library.some(x => x.id === d.id))];
-    const full = pool.filter(d => d.symbol && !((A.unitCount(d) || 1) > 1) && named(d) && covers(d));
-    if (full.length) {
-      const best = full.find(d => up(d.value) === up(c.value) || up(d.name) === up(c.part)) || full[0];
-      if (!p.library.some(d => d.id === best.id)) p.library.push(A.clone(best));
-      return {def: p.library.find(d => d.id === best.id), how: "library"};
+    const covers = d => {
+      const m = idx.getMeta(d);
+      for (const n of pins) if (!m.symPins.has(n) || (m.padNums && !m.padNums.has(n))) return false;
+      return true;
+    };
+    if (want) {
+      let best = null, first = null;
+      const wantVal = up(c.value), wantPart = up(c.part);
+      const tryDef = d => {
+        if (!d.symbol || !idx.getMeta(d).singleUnit || !covers(d)) return;
+        if (!first) first = d;
+        if (!best && (up(d.value) === wantVal || up(d.name) === wantPart)) best = d;
+      };
+      for (const d of idx.libByFp.get(want) || []) { tryDef(d); if (best) break; }
+      if (!best) for (const d of idx.extraByFp.get(want) || []) { if (idx.libById.has(d.id)) continue; tryDef(d); if (best) break; }
+      const chosen = best || first;
+      if (chosen) return {def: idx.ensureInLib(chosen), how: "library"};
     }
     // A starter part by package and prefix (KiCad names such as R_0603_1608Metric or LED_0805).
     const pkg = /(0201|0402|0603|0805|1206|1210|SOD-?123|SOT-?23(?:-[356])?|SOT-?223|SMA|SOIC-?8|QFN-?32|LQFP-?48)/i.exec(c.footprint || "")?.[1];
     if (pkg) {
-      const norm = s => up(s).replace(/-/g, "");
-      const hit = extra.find(d => d.symbol && !((A.unitCount(d) || 1) > 1) && up(d.prefix) === prefixOf(c.ref) && norm(d.name + " " + d.footprint?.name).includes(norm(pkg)) && covers(d) &&
-        (prefixOf(c.ref) !== "D" || /LED/i.test(c.footprint + c.value + c.part) === /LED/i.test(d.name)));
-      if (hit) {
-        if (!p.library.some(d => d.id === hit.id)) p.library.push(A.clone(hit));
-        return {def: p.library.find(d => d.id === hit.id), how: "starter"};
-      }
+      const px = prefixOf(c.ref), normPkg = up(pkg).replace(/-/g, ""), wantLed = /LED/i.test(c.footprint + c.value + c.part);
+      const hit = (idx.extraByPrefix.get(px) || []).find(e => e.norm.includes(normPkg) && (px !== "D" || wantLed === e.isLed) && covers(e.d))?.d;
+      if (hit) return {def: idx.ensureInLib(hit), how: "starter"};
     }
-    const footprintDef = want ? pool.find(d => d.footprint && fpKey(d.footprint.name) === want) : null;
+    let footprintDef = null;
+    if (want) {
+      for (const d of idx.libByFp.get(want) || []) if (d.footprint && fpKey(d.footprint.name) === want) { footprintDef = d; break; }
+      if (!footprintDef) for (const d of idx.extraByFp.get(want) || []) if (!idx.libById.has(d.id) && d.footprint && fpKey(d.footprint.name) === want) { footprintDef = d; break; }
+    }
     const name = footprintDef ? footprintDef.footprint.name : String(c.footprint || "").replace(/^.*:/, "");
     const key = up(name) + "\u0000" + [...pins].sort(cmp).join(",");
     if (cache.has(key)) return {def: cache.get(key), how: "generic"};
     const def = {id: A.id(), name: "Netlist part " + (name || prefixOf(c.ref)) + " (" + pins.size + (pins.size === 1 ? " pin" : " pins") + ")", category: "Netlist import", prefix: prefixOf(c.ref),
       value: c.value || "", symbol: boxSymbol(c.pins.length ? c.pins : [{number: "1"}]), source: "netlist-import"};
     if (name) def.footprintName = name;
-    if (footprintDef && !p.library.some(d => d.id === footprintDef.id)) p.library.push(A.clone(footprintDef));
-    p.library.push(def);
+    if (footprintDef) idx.ensureInLib(footprintDef);
+    idx.addToLib(def);
     cache.set(key, def);
     return {def, how: "generic", added: def.id};
   }
@@ -455,12 +569,12 @@ globalThis.WaffleNetlist = (() => {
     for (let k = 2; names.has(up(name)); k++) name = (o.sheet_name || o.sheetName || "Netlist import") + " " + k;
     const sheet = A.projectSheet(p, name);
     sheet.grid = 1.27;
-    const cache = new Map(), placed = new Map(), defsAdded = [], how = {library: 0, starter: 0, generic: 0};
+    const cache = new Map(), defIdx = makeDefIndex(p, extra), placed = new Map(), defsAdded = [], how = {library: 0, starter: 0, generic: 0};
     let x = 0, y = 0, rowH = 0;
     const WIDTH = 280;
     for (const c of parsed.components) {
       if (used.has(up(c.ref))) { issues.push(c.ref + " is already on sheet " + used.get(up(c.ref)) + "; it is not imported again."); continue; }
-      const r = defFor(p, c, cache, extra);
+      const r = defFor(p, c, cache, defIdx);
       how[r.how]++;
       o.onDefinition?.(c,r.how);
       if (r.added) defsAdded.push(r.added);
@@ -474,7 +588,7 @@ globalThis.WaffleNetlist = (() => {
       if (Object.keys(params).length) item.parameters = params;
       delete item.pinNets;
       sheet.items.push(item);
-      placed.set(up(c.ref), {item, def: r.def});
+      placed.set(up(c.ref), {item, def: r.def, pinsByNum: null});
       x += w; rowH = Math.max(rowH, h);
     }
     let labels = 0, nets = 0;
@@ -484,7 +598,15 @@ globalThis.WaffleNetlist = (() => {
       if (nodes.length < 2) continue;
       nets++;
       for (const n of nodes) {
-        const {item, def} = placed.get(up(n.ref)), pin = A.pins(item, def, "schematic").find(x => String(x.number) === String(n.pin));
+        const entry = placed.get(up(n.ref));
+        if (!entry.pinsByNum) {
+          entry.pinsByNum = new Map();
+          for (const px of A.pins(entry.item, entry.def, "schematic")) {
+            const num = String(px.number);
+            if (!entry.pinsByNum.has(num)) entry.pinsByNum.set(num, px);
+          }
+        }
+        const pin = entry.pinsByNum.get(String(n.pin));
         if (!pin) { issues.push(n.ref + " has no pin " + n.pin + " (net " + net.name + ")."); continue; }
         const lbl = {id: A.id(), kind: "netlabel", x: r4(pin.at[0]), y: r4(pin.at[1]), text: net.name};
         sheet.items.push(lbl); labels++;
@@ -572,5 +694,5 @@ globalThis.WaffleNetlist = (() => {
     h.registerAction("export-netlist-csv", () => exportAction("csv"));
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
-  return Object.freeze({pinTypes:Object.freeze(TYPES), extract, kicad, protel, csv, parse, detect, importInto, importFiles, boxSymbol, attach, sexpr});
+  return Object.freeze({pinTypes:PIN_TYPES, electricalOf:Object.freeze(ELECTRICAL_OF), extract, kicad, protel, csv, parse, detect, importInto, importFiles, boxSymbol, attach, sexpr});
 })();

@@ -2,13 +2,13 @@
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
-const {parseGerber,parseExcellon,holeShapes,bboxOf,compareDrills,rasterize} = require("./gerber-compare.cjs");
-const R = require("../support/odb-read.cjs");
+const {parseExcellon,holeShapes,bboxOf,compareDrills,flatShapes,rasterize} = require("./gerber-compare.cjs");
+const R = require("../support/odb-read.cjs"), parseGerber = text => require("./gerber-compare.cjs").parseGerber(text, {chord: R.CHORD});
 const date = new Date("2026-11-22T12:00:00Z");
 const fixtures = process.argv.includes("--public") || process.argv.includes("--ipc356") ? JSON.parse(fs.readFileSync(0,"utf8")) : null;
 const names = ["uuid-v7","model","parts","source-file","spatial","connectivity","pcb-pours","pcb-appearance","zip",
   "vectorize","pcb-text-rich","pcb-text","stackup","impedance","rigid-flex","rules","viastack","board-shape",
-  "board-shape-editing","board-shape-sources","polygon-pour","bom","netlist","variants","fab-outputs","panel","shared/encoding-crypto/vendor/zipjs-deflate","odb-eda","odb"];
+  "board-shape-editing","board-shape-sources","polygon-pour","bom","netlist","variants","fab-outputs","board-edit","panel","shared/encoding-crypto/vendor/zipjs-deflate","odb-eda","odb"];
 
 if (fixtures) for (const [name, file] of fixtures.modules) {
   if (name === "cfb") globalThis.CFB = require(file);
@@ -22,10 +22,39 @@ const byRole = {"outline":"profile_rout","Top mask":"solder_mask_top","Bottom ma
   "Top paste":"paste_top","Bottom paste":"paste_bottom","Silk":"silk_top","Bottom silk":"silk_bottom"};
 const toArray = view => Buffer.from(view.buffer,view.byteOffset,view.byteLength);
 
+// A pixel center within coordinate rounding (<= 50 nm, vs 1 nm metric / 25.4 nm imperial) of an
+// edge in both plots can land on opposite sides of the boundary at one raster offset. Verify on a
+// 3x3 micro-grid of step eps around each differing pixel that both plots agree on a lit sample and
+// on a clear sample within +-eps (same edge, same polarity, within eps). Any interior defect,
+// missing hole, nested-cutout sliver, opposite-polarity edge, or edge shifted beyond eps fails.
+const EDGE_TIE_EPS = 5e-5; // 50 nm = 0.05 um (1% of the 5 um comparison pixel)
+const EDGE_TIE_MAX = 256;
+
+function isBoundaryTie(outputShapes, knownShapes, [x, y], eps = EDGE_TIE_EPS) {
+  const pad = 2 * eps;
+  const near = shapes => shapes.filter(([b]) => b[0] <= x + pad && b[2] >= x - pad && b[1] <= y + pad && b[3] >= y - pad).map(([, s]) => s);
+  const micro = {x0: x - 1.5 * eps, y0: y - 1.5 * eps, s: eps, w: 3, h: 3};
+  const a = rasterize(near(outputShapes), micro), b = rasterize(near(knownShapes), micro);
+  let bothLit = false, bothClear = false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === 1 && b[i] === 1) bothLit = true;
+    else if (a[i] === 0 && b[i] === 0) bothClear = true;
+  }
+  return bothLit && bothClear;
+}
+
 function bitmapDiff(output, known, name) {
-  const diff = R.layerXor(output, known);
+  const diff = R.layerXor(output, known, {collect: EDGE_TIE_MAX});
+  if (diff.differ > 0 && diff.differ <= EDGE_TIE_MAX && diff.points.length === diff.differ) {
+    const prep = plot => flatShapes(plot.shapes).map(shape => [bboxOf([{...shape, dark: true}]), shape]).filter(([b]) => b);
+    const outputShapes = prep(output), knownShapes = prep(known);
+    const real = diff.points.filter(pt => !isBoundaryTie(outputShapes, knownShapes, pt));
+    if (real.length === 0) return;
+    diff.realDiffer = real.length;
+    diff.firstReal = real[0];
+  }
   if (diff.differ && process.env.WAFFLE_ODB_TRACE) {
-    const [x,y] = diff.first;
+    const [x,y] = diff.firstReal || diff.first;
     const nearby = plot => plot.shapes.map(shape => [bboxOf([{...shape,dark:true}]),shape]).filter(([b]) => b && b[0] < x + .001 && b[2] > x - .001 &&
       b[1] < y + .001 && b[3] > y - .001).map(([b,shape]) => shape.k === "poly" ? {b,k:shape.k,dark:shape.dark} : shape);
     console.error(JSON.stringify({name,diff,odb:nearby(output),gerber:nearby(known)}));
@@ -347,7 +376,40 @@ function clearAndSplitCutouts() {
   addPos("curved-edge", 72, 32, m => lines(rect(0, 0, 12, 10).map(m)),
     m => [disk(...m([11, 5]), 2.5)],
     [[10, 5], [12.5, 5]], [[2, 2], [2, 8], [8, 1]]);
+  // Stroked split and fully-erased regions (with maskExpansion): strokeOutline must follow carved islands, never bridge
+  // across a splitting cutout or emit strokes around an erased region, and resolved-geometry must assign distinct keys.
+  {
+    const mv = (x, y) => ([px, py]) => [px + x, py + y];
+    const mSplit = mv(92, 32), mErase = mv(108, 32);
+    board.items.push(
+      {id:"stroked-split", kind:"graphic", layer:"Top", fill:true, closed:true, strokeOutline:true, width:.2, maskExpansion:.1,
+        ...makeShape(lines(rect(0, 0, 10, 8).map(mSplit)), [lines(rect(4, -1, 6, 9).map(mSplit))])},
+      {id:"erased-stroked", kind:"graphic", layer:"Top", fill:true, closed:true, strokeOutline:true, width:.2, maskExpansion:.1,
+        ...makeShape(lines(rect(0, 0, 8, 8).map(mErase)), [lines(rect(-1, -1, 9, 9).map(mErase))])}
+    );
+    samples.push(
+      {id:"stroked-split", layer:"Top", open:[[5, 0], [5, 4], [5, 8]].map(mSplit), ink:[[2, 4], [8, 4]].map(mSplit)},
+      {id:"erased-stroked", layer:"Top", open:[[0, 0], [4, 0], [4, 4], [8, 8]].map(mErase), ink:[]}
+    );
+  }
   const {result, model} = verify(project, board), step = result.steps.get("pcb");
+  const maskFilm = F.gerberLayers(model).find(row => row.key === "Top mask");
+  const maskGerber = parseGerber(F.gerber(model, maskFilm, F.settle({date, origin:"absolute"})).content);
+  for (const [format, {shapes}] of [["Gerber mask", maskGerber], ["ODB++ mask", step.layers.get("solder_mask_top")]]) {
+    const lit = ([x, y]) => rasterize(shapes, {x0:x-.005, y0:-y-.005, w:1, h:1, s:.01})[0];
+    assert.deepEqual([[97, 32], [97, 36], [97, 40], [108, 32], [112, 32], [112, 36]].map(lit), [0, 0, 0, 0, 0, 0],
+      format + ": split/erased mask strokes stay open");
+    assert.deepEqual([[94, 36], [100, 36]].map(lit), [1, 1], format + ": split islands open solder mask");
+  }
+  const view = G.WaffleResolvedGeometry.read({kind:"snapshot", project, root:board,
+    revision:{kind:"snapshot", projectId:project.id, rootId:board.id, generation:"split-cutouts"}});
+  const splitFeatures = view.owner({kind:"item", id:"stroked-split", documentId:board.id, instancePath:[]}).features;
+  assert.equal(splitFeatures.filter(f => f.key.role === "drawing" && f.ink.kind === "stroke").length, 2,
+    "resolved geometry emits one distinct outline stroke per carved island");
+  assert.equal(splitFeatures.filter(f => f.key.role === "mask" && f.ink.kind === "stroke").length, 2,
+    "resolved geometry emits one distinct mask stroke per carved island");
+  assert.equal(view.owner({kind:"item", id:"erased-stroked", documentId:board.id, instancePath:[]}).features.length, 0,
+    "resolved geometry emits nothing for a region erased by a cutout");
   const film = F.gerberLayers(model).find(row => row.key === "Top");
   const gerber = parseGerber(F.gerber(model, film, F.settle({date, origin:"absolute"})).content);
   for (const [format, {shapes}] of [["Gerber", gerber], ["ODB++", step.layers.get("top")]]) {
@@ -586,6 +648,13 @@ function panelCheck() {
   });
   const shapes = nonPlatedLayers.flatMap(layer => R.panelLayer(product,layer.name).shapes), expected = holeShapes(nonPlated);
   bitmapDiff({shapes,bbox:bboxOf(shapes)},{shapes:expected,bbox:bboxOf(expected)},"Panel non-plated tooling and slots");
+  // Flipped boards are drawn in the panel step itself, where each keeps nets of its own.
+  Object.assign(panel.panel,{cols:3,cells:{"0,0":{mirror:true},"0,1":{mirror:true}}});
+  const flipped = R.read(G.WaffleODB.build(project,board.id,options).bytes), nets = step => flipped.entries.get("steps/"+step+"/netlists/cadnet/netlist").match(/^\$\d+ \S+/gm).map(row => row.split(" ")[1]).filter(name => name !== "$NONE$");
+  const own = R.read(G.WaffleODB.build(project,board.id,{...options,panelId:undefined}).bytes).entries.get("steps/pcb/netlists/cadnet/netlist").match(/^\$\d+ \S+/gm).length - 1;
+  assert.ok(own > 1); assert.equal(nets("panel").length, 2*own, "two flipped boards, two sets of nets");
+  assert.ok(nets("panel").every(name => /^B[12]_/.test(name)));
+  assert.deepEqual([...flipped.entries].filter(([name]) => /^steps\/panel\/boms\/.+\/bom$/.test(name)).map(([,text]) => (text.match(/^REF R1_[12]$/gm) || []).length).sort(),[0,2],"each variant lists the parts of both");
   console.log("Panel STEP-REPEAT, mixed rotation, rails/cutouts, unplated tooling and four artwork films verified");
 }
 
@@ -1236,9 +1305,55 @@ function profileNormalization() {
   }
 }
 
+function boundaryTieChecks() {
+  const plot = shapes => ({shapes, bbox: bboxOf(shapes)});
+  const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  // 1. 1-nm arc-edge coordinate rounding tie (reproducing midas-communication GM1):
+  //    default grid differs by >= 1 pixel, yet every differing pixel lies within 1 nm of both edges.
+  {
+    const baseArc = {k:"arc", x1:57.399987, y1:57.900011, x2:55.899999, y2:59.399983,
+      cx:55.90001, cy:57.900006, R:1.4999770000083348, a0:0.0000033333844462738727, da:1.5708003268562303, r:0.05, dark:true};
+    const shiftedArc = {...baseArc, x1:baseArc.x1 + 1e-6, y1:baseArc.y1 + 1e-6, x2:baseArc.x2 + 1e-6, y2:baseArc.y2 + 1e-6,
+      cx:baseArc.cx + 1e-6, cy:baseArc.cy + 1e-6};
+    const a = plot([baseArc]), b = plot([shiftedArc]);
+    assert.ok(R.layerXor(a, b).differ > 0, "1-nm shifted arc should trigger a raw pixel tie on the default grid");
+    bitmapDiff(a, b, "1-nm arc boundary tie");
+  }
+  // 2. Real 1-2 px nested-cutout sliver defect (like snes-tap's 31 x 8 um silkscreen sliver) MUST fail loudly.
+  {
+    const outer = rect(0, 0, 2, 2), hole = rect(0.5, 0.5, 1.5, 1.5).reverse();
+    const sliver = rect(0.995, 0.996, 1.005, 1.004); // 10 x 8 um -> 1-2 pixels inside the open cutout
+    const clean = plot([{k:"poly", rings:[outer, hole], dark:true}]);
+    const buggy = plot([{k:"poly", rings:[outer, hole, sliver], dark:true}]);
+    const raw = R.layerXor(buggy, clean);
+    assert.ok(raw.differ >= 1 && raw.differ <= 6, "nested-cutout sliver produces a small pixel mismatch, got " + raw.differ);
+    assert.throws(() => bitmapDiff(buggy, clean, "nested-cutout sliver"), /XOR mismatch/);
+  }
+  // 3. Single-pixel interior missing hole (1 px difference) MUST fail loudly.
+  {
+    const solid = plot([{k:"poly", rings:[rect(0, 0, 1, 1)], dark:true}]);
+    const dot = plot([{k:"poly", rings:[rect(0, 0, 1, 1), rect(0.498, 0.498, 0.503, 0.503).reverse()], dark:true}]);
+    assert.ok(R.layerXor(dot, solid).differ >= 1, "1-pixel interior hole differs");
+    assert.throws(() => bitmapDiff(dot, solid, "1-px interior hole"), /XOR mismatch/);
+  }
+  // 4. Edge shifted beyond rounding tolerance (0.5 um = 500 nm, 10x EDGE_TIE_EPS) MUST fail loudly.
+  {
+    const a = plot([{k:"poly", rings:[rect(0, 0, 0.500395, 0.5)], dark:true}]);
+    const b = plot([{k:"poly", rings:[rect(0, 0, 0.500895, 0.5)], dark:true}]);
+    assert.ok(R.layerXor(a, b).differ > 0, "0.5 um shifted edge differs");
+    assert.throws(() => bitmapDiff(a, b, "shifted edge"), /XOR mismatch/);
+  }
+  // 5. Opposite-polarity edge meeting within 1 nm MUST fail loudly.
+  {
+    const left = plot([{k:"poly", rings:[rect(0, 0, 0.5, 0.5)], dark:true}]);
+    const right = plot([{k:"poly", rings:[rect(0.5 + 1e-6, 0, 1.0, 0.5)], dark:true}]);
+    assert.throws(() => bitmapDiff(left, right, "opposite polarity"), /XOR mismatch/);
+  }
+}
+
 function main() {
   negativeReader();
-  if (!fixtures) archiveStreaming();
+  if (!fixtures) { archiveStreaming(); boundaryTieChecks(); }
   if (process.argv.includes("--ipc356")) {
     const boardSource = path.join(fixtures.directory,"video.kicad_pcb");
     const bytes = fs.readFileSync(boardSource);

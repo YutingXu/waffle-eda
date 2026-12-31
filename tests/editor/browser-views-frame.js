@@ -290,12 +290,14 @@ module.exports = async function viewsFrame(browser) {
       if (!R?.staleTeardrops) return {skipped: true};
       let full = 0;
       const real = R.staleTeardrops;
-      globalThis.WaffleRules = {...R, staleTeardrops: (doc, defs, o) => { if (!o?.drops) full++; return real(doc, defs, o); }};
+      const wrapped = {...R, staleTeardrops: (doc, defs, o) => { if (!o?.drops) full++; return real(doc, defs, o); }};
+      globalThis.WaffleRules = wrapped;
+      WaffleKernelHost.provide("rulesEngine", wrapped);
       try {
         h.edit(() => { v.x += .01; }, "Move", [v]); await __frame();
         h.edit(() => { v.x -= .01; }, "Move", [v]);
         return {full};
-      } finally { globalThis.WaffleRules = R; }
+      } finally { globalThis.WaffleRules = R; WaffleKernelHost.provide("rulesEngine", R); }
     });
     assert.ok(settle.skipped || settle.full === 0, "an edit that names its objects reads no teardrop of the board (" + JSON.stringify(settle) + ")");
 
@@ -554,10 +556,11 @@ async function failingViews(browser) {
       for (const [name, r] of Object.entries(broken)) {
         tried.add(name);
         // (The status bar's marker is drawn with the title.)
-        // An edit whose journal or pipeline fails is not announced, nor painted at once: its caller has the failure, and
-        // the frame the mark.
+        // An edit whose journal or pipeline fails is put back and not announced, nor painted at once: its caller has the
+        // failure. The project stays marked, and the views drawn as it is put back tell the host so at once: a window
+        // closed before the next frame still asks to save.
         const fails = name === "journal" || name === "follow", {drawn: still, ...got} = r;
-        assert.deepEqual(got, fails ? {...whole, edited: "broken: " + name, host: null, edits: 0, framed: 0, painted: got.painted} : name === "title" ? {...whole, marker: got.marker} : whole, "with a failing step (" + kind + ", " + name + ")");
+        assert.deepEqual(got, fails ? {...whole, edited: "broken: " + name, edits: 0, framed: 0, painted: got.painted} : name === "title" ? {...whole, marker: got.marker} : whole, "with a failing step (" + kind + ", " + name + ")");
         if (!fails) assert.deepEqual(drawn.filter(d => d !== "edit summary" && !still.includes(d)), [], "every other view is drawn after it (" + kind + ", " + name + ")");
       }
     }

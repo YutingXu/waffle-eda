@@ -19,8 +19,6 @@ async function projectZIP(project, options) {
 
 async function openProjectZIP(page, file) {
   await page.locator("#file-input").setInputFiles(file);
-  await page.getByRole("dialog",{name:"Open project ZIP",exact:true})
-    .getByRole("button",{name:"Open project",exact:true}).click();
 }
 
 async function saveFirstProjectZIP(page) {

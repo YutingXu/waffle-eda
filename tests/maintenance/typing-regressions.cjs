@@ -28,6 +28,7 @@ class FakeNode {
   get parentElement() { return this.parentNode; }
   append(...nodes) { for (const n of nodes) { const c = typeof n === "string" ? Object.assign(new FakeNode("#text"), {_text: n}) : n; c.remove?.(); c.parentNode = this; this.children.push(c); } }
   prepend(...nodes) { const old = this.children; this.children = []; this.append(...nodes); this.children.push(...old); }
+  after(...nodes) { const all = this.parentNode.children, rest = all.splice(all.indexOf(this) + 1); this.parentNode.append(...nodes); all.push(...rest); }
   replaceChildren(...nodes) { for (const c of this.children) c.parentNode = null; this.children = []; this._text = ""; this.append(...nodes); }
   remove() { if (this.parentNode) { this.parentNode.children = this.parentNode.children.filter(c => c !== this); this.parentNode = null; } }
   replaceWith(...nodes) {

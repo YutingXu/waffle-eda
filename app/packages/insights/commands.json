@@ -3,7 +3,7 @@
     {"command": "insights-panel", "title": "List design insights", "category": "Tools", "order": 3100},
     {"command": "insights-next", "title": "Next design insight", "category": "Tools", "short": "Next insight"},
     {"command": "insights-prev", "title": "Previous design insight", "category": "Tools", "short": "Previous insight"},
-    {"command": "insights-markers", "title": "Show design insights", "category": "View"}
+    {"command": "insights-markers", "title": "Show design insights", "category": "View", "short": "Design insights"}
   ],
   "keybindings": [
     {"command": "insights-next", "key": "Alt+F8", "order": 1260},

@@ -282,7 +282,7 @@ const analyzeCoupled = (doc, defs, setup, opts) => TH.analyze(doc, defs, setup, 
   // Without the PDN module the map is solved and says what it lacks.
   const savedPDN = globalThis.WafflePDN;
   globalThis.WafflePDN = undefined;
-  try { assert.ok(TH.analyze(docCold, new Map(), TH.normalize({pitch: 2})).report.notes.includes("PDN losses need the PDN Analyzer module.")); }
+  try { assert.ok(TH.analyze(docOut, defsOut, TH.normalize({pitch: 2})).report.notes.includes("PDN losses need the PDN analyser module.")); }
   finally { globalThis.WafflePDN = savedPDN; }
 }
 
@@ -462,9 +462,9 @@ async function runAsyncTests() {
     }
     assert.equal(act.state, "done");
     assert.equal(act.value.coupled.iterations, 3);
-    assert.deepEqual(starts, Array(3).fill([1, 1, 1, 0, 0]).flat(), "5V, 3V3 and GND are meshed once in a round; GND is solved three times");
+    assert.deepEqual(starts, Array(3).fill([1, 1, 1, 0]).flat(), "5V, 3V3 and GND are meshed once in a round; GND is solved twice");
     // Other copper, another grid or other temperatures are never answered from the mesh that was kept.
-    const gnd = asked[4], copy = () => structuredClone(gnd), hot = asked[9]; // the drops of both rails, in the first round and the second
+    const gnd = asked[3], copy = () => structuredClone(gnd), hot = asked[7]; // the second GND flow, in the first round and the second
     for (const [what, other] of [["a wider track", Object.assign(copy(), {tracks: gnd.tracks.map(t => ({...t, w: t.w * 2}))})], ["a moved corner", (j => { j.shapes[0].rings[0][0] += 1; return j; })(copy())], ["a finer grid", {...copy(), minPitch: .2}], ["a warmer board", hot]]) {
       const kept = P.coreFactory(); kept.compute({...gnd, again: true});
       const {again, ...alone} = other;

@@ -1,0 +1,5 @@
+{
+  "commands": [
+    {"command": "emc-screen", "title": "EMC geometric screening…", "category": "Tools", "when": "pcb", "order": 773}
+  ]
+}

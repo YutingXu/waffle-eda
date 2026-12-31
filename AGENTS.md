@@ -43,11 +43,11 @@ The kernel has eight levels. **Calls go down or stay on the level, never up.**
 
 | Level | Name | Holds | Where |
 |---|---|---|---|
-| 7 | Calls | The API for extensions, scripts and MCP | `runtime/` (API and extension worker) |
-| 6 | Services | Session, findings, work after an edit, jobs, crash recovery, what is held in memory | `jobs/`, `faults/`, `findings/`, rest of `runtime/` |
-| 5 | Commit | The one way to change a design: permission, change, locks, followers, revision, undo record. Proposals and collaboration order | `transactions/`, `collab/`, `model/board-edit.js` |
-| 4 | Format | Files, saved revisions, which boards a project selects | `format2/`, `model/revision-store.js`, `model/project-selection.js` |
-| 3 | Meaning | Geometry, copper, hierarchy, signals, net ties | `geometry/`, `model/{hierarchy,signals,net-ties}.js` |
+| 7 | Calls | The API for extensions, scripts and MCP | `runtime/{atrium-api,api-calls}.js` |
+| 6 | Services | Session, findings, work after an edit, jobs, crash recovery, what is held in memory | `jobs/`, `faults/`, `findings/`, `holdings/`, `runtime/project-session.js` |
+| 5 | Commit | The one way to change a design: permission, change, locks, followers, revision, undo record, and proposals | `transactions/`, `model/board-edit.js` |
+| 4 | Format | Files, saved revisions, which boards a project selects | `format2/`, `model/revision-store.js`, `records/table-format.js` |
+| 3 | Meaning | Geometry, copper, hierarchy, signals, net ties, edit summaries, project rules | `geometry/`, `model/{hierarchy,signals,net-ties}.js`, `transactions/edit-summary.js`, `records/project-rules.js` |
 | 2 | Data | The model, layers, packed rows, record types | rest of `model/`, `records/` |
 | 1 | Journal | What changed, and since when | `journal/` |
 | 0 | Ground | The trace, and the bytes and hashes of source files. Knows nothing above it | `trace/`, `format2/source-file.js` |
@@ -104,7 +104,7 @@ Before you hand over, merge current `main` into the branch and run on the result
 ```sh
 python3 scripts/prepare-assets.py             # first, in a new checkout
 sh scripts/typecheck.sh
-node tests/support/ratchet.cjs --since-main tests/core/{module-closure,silent-fallbacks,guarded-edits,code-size,layer-direction,headless-code}.cjs
+node tests/support/ratchet.cjs --since-main tests/core/{module-closure,silent-fallbacks,guarded-edits,code-size,layer-direction,kernel-levels,headless-code}.cjs
 python3 -B tests/maintenance/single-owner.py
 ```
 
@@ -115,6 +115,7 @@ Baselines of these checks may only shrink. Then add what fits the change:
 | A test suite, added or moved | `python3 -B tests/maintenance/async-suites.py`, `python3 -B tests/maintenance/ci-suites.py`, and `scripts/test-jsc.sh NAME` |
 | Visible text | `python3 -B scripts/i18n-extract.py --check` |
 | A `commands.json` | `python3 scripts/command_rows.py --check`, `python3 scripts/gen-shortcuts.py --check` |
+| An MCP tool, its text or arguments | `python3 -B scripts/agent-tool-list.py --check` (writes the list of the agent in the app without `--check`), `python3 -B tests/automation/agent-tool-list.py`, `python3 -B tests/automation/mcp-contract.py` |
 | Format 2 code | `python3 scripts/compat-guard.py --check` |
 | Code that loads at start | `scripts/startup-budget.sh --static` |
 | A dialog | `python3 -B tests/editor/dialog-inventory.py --json`, `node tests/editor/browser-dialog-geometry.cjs` |

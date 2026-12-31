@@ -1,0 +1,113 @@
+/* Where the parts of the Agent view stand (WaffleToolSurface); every face comes from app/shell/ui/. One column on one
+   text edge, 12 px in: the thread's name, the conversation, what is typed. Wide, a list of threads stands at the start
+   and the column keeps a reading measure in the middle, the composer with it. */
+/* What the agent marks on the canvas: the drawing's accent, taken most of the way to white (to black on a light canvas), so
+   that a thin line reads over copper of any colour. */
+@property --agent-mark {syntax:"<color>";inherits:true;initial-value:currentcolor}
+:root {--agent-mark:color-mix(in srgb,var(--canvas-accent) 45%,oklch(from var(--canvas-bg) clamp(0,(.6 - l) * 1000,1) 0 0))}
+/* The fonts of macOS have no sign for parallel, angle and proportional, and the one it takes instead draws them tiny. First in the
+   list, since WebKit takes that one before it reads on. A figure has the same face (agent-artifact.js); it can load no sheet. */
+@font-face {font-family:"Waffle signs";src:local("STIXTwoMath-Regular");unicode-range:U+221D,U+2220-2222,U+2225-2226}
+.agent-workbench,.agent-workbench textarea {font-family:"Waffle signs",var(--font-ui)}
+.agent-workbench :is(.ui-code,.ui-code-block) {font-family:"Waffle signs",var(--mono)}
+.agent-workbench {position:relative;container-type:inline-size;container-name:agent-wb;--agent-edge:var(--s-12)}
+.agent-workbench > .ui-tool-content {display:flex;flex-direction:column;min-block-size:0;padding:0;overflow:hidden}
+.agent-root {display:flex;flex-direction:column;flex:1 1 auto;min-block-size:0;min-inline-size:0}
+.agent-workbench > .ui-tool-foot {display:block;padding:0;border-block-start:1px solid transparent}
+.agent-workbench :is(.agent-page,.agent-composer-wrap)[hidden] {display:none}
+
+.agent-head {display:flex;flex:none;align-items:center;gap:var(--s-2);min-block-size:var(--chrome-tab-height);padding:var(--s-4) var(--s-8) var(--s-4) var(--agent-edge);border-block-end:1px solid transparent}
+.agent-head[data-over] {border-block-end-color:var(--line)}
+.agent-thread-menu {flex:0 1 auto;min-inline-size:0;margin-inline-start:calc(-1 * var(--s-8) - 1px)}
+.agent-thread-name,.agent-pick-name {min-inline-size:0;padding-block:var(--s-2);overflow:clip;text-overflow:ellipsis;white-space:nowrap}
+.agent-thread-name {color:var(--muted);font-weight:var(--fw-regular)}
+.agent-head-end {display:flex;flex:none;align-items:center;gap:var(--s-2);margin-inline-start:auto}
+.agent-back {margin-inline-start:calc(-1 * var(--s-6))}
+.agent-back > .icon {rotate:180deg}
+
+.agent-threads {display:none;position:absolute;inset-block:0;inset-inline-start:0;inline-size:220px;box-sizing:border-box;flex-direction:column;gap:var(--s-8);padding:var(--s-4) var(--s-16);border-inline-end:1px solid var(--line);overflow:auto}
+.agent-threads > .ui-button {align-self:start;margin-inline-start:calc(-1 * var(--s-12))}
+.agent-body {display:flex;flex-direction:column;flex:1 1 auto;min-block-size:0;overflow:hidden auto;overscroll-behavior:contain}
+.agent-page {display:grid;grid-template-columns:minmax(0,1fr);flex:none;gap:var(--s-16);box-sizing:border-box;inline-size:100%;max-inline-size:calc(40rem + 2 * var(--agent-edge));margin-inline:auto;padding:var(--s-8) var(--agent-edge) var(--s-16)}
+.agent-body[data-opening] > .agent-page {margin-block-start:auto}
+
+.agent-composer-wrap {display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s-6);box-sizing:border-box;max-inline-size:calc(40rem + 2 * var(--agent-edge));margin-inline:auto;padding:var(--s-8) var(--agent-edge)}
+.agent-workbench > .ui-tool-foot:has(> [data-over]) {border-block-start-color:var(--line)}
+:is(.ui-composer-notice,.ui-composer-status,.agent-shares):empty,.agent-composer-wrap > .ui-composer-note:not(:has(> :not(:empty))) {display:none}
+.agent-composer-wrap > .ui-composer-note {padding-inline:var(--s-12)}
+.agent-shares {display:block;overflow-wrap:anywhere}
+.agent-pick[data-tone=warning] {color:var(--warning)}
+.agent-pick {flex:0 1 auto;min-inline-size:0;max-inline-size:11rem}
+.agent-trust {flex:none}
+.agent-pick-name > .ui-dot {display:inline-block;margin-inline-end:var(--s-6);vertical-align:1px}
+.agent-mention-popup {position:fixed;z-index:var(--z-popover);box-sizing:border-box;max-block-size:calc(11 * var(--chrome-row-height) + 2 * var(--s-4));overflow:auto}
+.agent-mention-popup > .ui-select-option {display:grid;inline-size:100%;grid-template-columns:var(--s-16) auto minmax(0,1fr);align-items:center;gap:var(--s-8);text-align:start}
+.agent-mention-popup > [data-sentence] {grid-template-columns:var(--s-16) minmax(0,1fr) auto}
+.agent-mention-popup .ui-row-title {min-inline-size:var(--s-24)}
+.agent-mention-mark {display:grid;place-items:center}
+.agent-page .ui-switch-row {display:flex;justify-content:space-between}
+.agent-elapsed {font-variant-numeric:tabular-nums}
+.agent-progress > .ui-icon-button {margin-inline-start:auto}
+
+/* A suggested change: a row is the object, what of it changes, and the two values at the end. */
+.agent-change {display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s-4);padding-block-start:var(--s-12);border-block-start:1px solid var(--line)}
+.agent-change:not([data-state=pending]) {padding:0;border:0}
+.agent-change > .ui-section-head {margin:0;min-block-size:0}
+.agent-change > .ui-section-head > .ui-section-title {white-space:normal;text-wrap:pretty}
+.agent-change-count,.agent-change-doc {margin:0;color:var(--muted);font-size:var(--fs-11);line-height:round(var(--lh) * 1em,1px)}
+.agent-change-doc > .ui-dot {margin-inline-end:var(--s-6)}
+.agent-change-state {display:flex;align-items:baseline;justify-content:space-between;gap:var(--s-8)}
+.agent-change-preview {flex:none;margin-inline-end:calc(-1 * var(--s-8) - 1px)}
+.agent-change-list {display:grid;grid-auto-rows:max-content;gap:var(--s-2);margin-block:var(--s-4);max-block-size:24rem;overflow:auto}
+/* The preview is drawn on the flat board: over the 3D view its bar says so, and what that view says stands above it. */
+.agent-preview-3d {display:none}
+.editor-panes:is(:has(> .is-active > .v3d),:has(> .split-pane > .v3d):not(:has(> .is-active))) > .agent-preview-bar .agent-preview-3d {display:inline;margin-inline-start:var(--s-8)}
+.editor-panes:has(> .agent-preview-bar) > .split-pane > .v3d > .v3d-hud {bottom:calc(var(--ctl-h-lg) + var(--s-24))}
+.agent-change-list > .agent-change-doc {padding-block:var(--s-6) var(--s-2)}
+.agent-change-list > .agent-change-doc:first-child {padding-block-start:0}
+.agent-change-row :is(.ui-row-title,.ui-row-detail) {white-space:normal;overflow-wrap:anywhere}
+.agent-change-row .ui-diff {flex:none;max-inline-size:55%}
+.agent-change-row .ui-diff > :is(del,ins) {overflow:hidden;text-overflow:ellipsis}
+.agent-change-row .ui-diff > ins {flex:none;max-inline-size:75%}
+.agent-change-foot {display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:var(--s-4) var(--s-8);margin-block-start:var(--s-4)}
+
+.agent-artifact {display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s-4);margin:var(--s-4) 0 0;border-block-start:1px solid var(--line);padding-block-start:var(--s-4)}
+.agent-artifact-head,.agent-artifact-overflow,.agent-artifact-values {display:flex;align-items:center;justify-content:space-between;gap:var(--s-8)}
+.agent-artifact-values {flex-wrap:wrap;justify-content:flex-end;row-gap:var(--s-4);min-block-size:var(--ctl-h)}
+.agent-artifact-values[hidden] {display:none}
+.agent-artifact-values > .ui-section-note {flex:1 1 9rem;margin:0;overflow-wrap:anywhere}
+.agent-artifact-values > .ui-section-note:empty {display:none}
+.agent-artifact-values > .ui-button {flex:none}
+.agent-artifact-head > .ui-icon-button {margin-inline-end:calc(-1 * var(--s-4))}
+.agent-artifact-overflow > .ui-section-note {margin:0}
+/* The frame stands out by its own margin, so that a focus ring at the edge of a figure is not cut. */
+.agent-artifact-frame {display:block;inline-size:calc(100% + 6px);margin:-3px;border:0;background:transparent}
+.agent-artifact-pane-body {display:flex;flex-direction:column;flex:1 1 auto;block-size:100%;min-block-size:0}
+.agent-artifact-pane-body > .agent-artifact-values {padding:var(--s-8) var(--s-16)}
+.agent-artifact-frame-pane {flex:1 1 auto;min-block-size:0;inline-size:100%;margin:0}
+
+/* The region is as it was; everything outside it is in shade. Its size stands on it. */
+.agent-snip-shield {position:absolute;inset:0;z-index:var(--z-sticky);overflow:hidden;cursor:crosshair;touch-action:none}
+.agent-snip-box {position:absolute;box-sizing:border-box;border:1px solid var(--agent-mark);outline:100vmax solid color-mix(in srgb,var(--canvas-bg) 60%,transparent);pointer-events:none}
+.agent-snip-size {inset:auto auto calc(100% + var(--s-6)) 0;max-inline-size:none;font-variant-numeric:tabular-nums}
+.agent-snip-size[data-inside] {inset-block-end:auto;inset-block-start:var(--s-6);margin-inline-start:var(--s-6)}
+.agent-snip-size:empty {display:none}
+.agent-snip-pin {position:absolute;inline-size:var(--s-8);block-size:var(--s-8);margin:calc(-1 * var(--s-4)) 0 0 calc(-1 * var(--s-4));border-radius:var(--r-pill);background:var(--agent-mark);pointer-events:none}
+
+@container agent-wb (min-width: 620px) {
+  .agent-threads {display:flex}
+  .agent-head > .agent-thread-menu,.agent-head-end > .agent-new-thread {display:none}
+  .agent-root,.agent-workbench > .ui-tool-foot {margin-inline-start:220px}
+}
+@media (any-pointer:coarse) {
+  .agent-head-end {gap:var(--s-24);padding-inline-end:var(--s-8)}
+  :is(.agent-head,.agent-head-end,.agent-artifact-head,.agent-progress) > .ui-icon-button {position:relative}
+  :is(.agent-head,.agent-head-end,.agent-artifact-head,.agent-progress) > .ui-icon-button::after {content:"";position:absolute;inset:calc(50% - var(--ctl-h-touch) / 2)}
+  .agent-change-row,.agent-page summary {min-block-size:var(--ctl-h-touch)}
+  .agent-page .ui-switch-row {margin-block:var(--s-12)}
+  .agent-page .ui-switch-row::before {content:"";position:absolute;inset:calc(50% - var(--ctl-h-touch) / 2) 0}
+  .agent-change-list {max-block-size:none}
+}
+/* On a phone the view is a sheet over the whole editing area, and over the preview bar that floats there; the strip
+   above it closes it. */
+@media (max-width:620px) {:is(#navigator,#properties):has(.agent-workbench:not([hidden])) {inline-size:100%;z-index:calc(var(--z-float) + 1)}}

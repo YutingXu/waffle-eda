@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleStrokeFont && typeof require === "function") require("../geometry-graphics/stroke-font.js");
 // WafflePDF: a small, dependency-free vector PDF writer. Pages are display lists
 // in PDF points, Y down; print.js adds the recording CanvasRenderingContext2D
 // (WafflePDF.recorder) that turns the editor's own renderer into such lists,
@@ -104,7 +105,9 @@ globalThis.WafflePDF = (() => {
   }
   // Characters outside WinAnsi (Ω, ≤, Greek…) draw as outlined stroke glyphs.
   const G = .7 / 6, GADV = .62;
-  const strokeGlyph = ch => globalThis.WafflePCBText?.glyph?.(ch) || null;
+  const strokeGlyph = ch => WaffleStrokeFont.glyph(ch) || null;
+  let mathHandler = null;
+  const useMath = handler => { const prev = mathHandler; mathHandler = handler || null; return prev; };
   // Embedded Unicode font (pdf-fonts.js registers DejaVu Sans). While one is set, text in every
   // family is measured and written with it: runs carry glyph IDs (g) and font key U (UB bold).
   let embedded = null;
@@ -164,59 +167,101 @@ globalThis.WafflePDF = (() => {
   const {REC, NAMES, NARGS, radius} = globalThis.WafflePathRecord;
 
   // ------------------------------------------------------------ PDF writer
-  const N = v => String(Math.round(v * 100) / 100);
-  const C3 = v => String(Math.round(v * 1000) / 1000);
+  const okCoord = v => Number.isFinite(v) && Math.abs(v) <= 1e12;
+  const N = v => okCoord(v) ? String(Math.round(v * 100) / 100) : "0";
+  const C3 = v => okCoord(v) ? String(Math.round(v * 1000) / 1000) : "0";
   const latin1 = s => { const b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return b; };
   const lit = s => "(" + s.replace(/[\\()]/g, "\\$&").replace(/[\x00-\x1f]/g, c => "\\" + c.charCodeAt(0).toString(8).padStart(3, "0")) + ")";
   const utf16 = s => { let h = "FEFF"; for (let i = 0; i < s.length; i++) h += s.charCodeAt(i).toString(16).padStart(4, "0"); return "<" + h + ">"; };
   function pathOps(d, out) {
+    let hasPoint = false;
     for (let i = 0; i < d.length;) {
       const k = d[i++];
-      if (k === 3) { out.push("h"); continue; }
+      if (k === 3) { if (hasPoint) out.push("h"); continue; }
       const n = k === 2 ? 6 : 2, a = [];
       // Keep the start and all three control/end points of a cubic to sub-micrometre
       // precision at 1:1. Rounding these to the text/line grid can exceed the arc tolerance.
-      const curve = k === 2 || d[i+n] === 2;
-      for (let j = 0; j < n; j++) { const v = d[i++]; a.push(curve ? String(Math.round(v * 1e6) / 1e6) : N(v)); }
-      out.push(a.join(" ") + (k === 0 ? " m" : k === 1 ? " l" : " c"));
+      const curve = k === 2 || d[i + n] === 2;
+      let ok = i + n <= d.length;
+      for (let j = 0; j < n; j++) {
+        const v = d[i++];
+        if (!okCoord(v)) ok = false;
+        else a.push(curve ? String(Math.round(v * 1e6) / 1e6) : N(v));
+      }
+      if (!ok) continue;
+      const op = k === 0 ? " m" : k === 1 ? (hasPoint ? " l" : " m") : (hasPoint ? " c" : null);
+      if (!op) continue;
+      out.push(a.join(" ") + op);
+      hasPoint = true;
     }
+  }
+  function clipChain(c) {
+    const out = [];
+    for (; c; c = c.parent) out.push(c);
+    out.reverse();
+    return out;
   }
   function content(page, res) {
     const out = ["1 0 0 -1 0 " + N(page.h) + " cm", "q"];
-    let clip = null, st = {}, layer = null, span;
+    let clip = null, clipStack = [], stStack = [{}], st = stStack[0], layer = null, span;
     const set = (key, v, op) => { if (st[key] !== v) { st[key] = v; out.push(op); } };
     const alpha = a => { const g = "G" + Math.round(Math.min(1, a) * 100); res.gs.add(g); set("gs", g, "/" + g + " gs"); };
-    const chain = c => { if (!c) return; chain(c.parent); pathOps(c.d, out); out.push(c.eo ? "W* n" : "W n"); };
+    const popClips = to => {
+      while (clipStack.length > to) { out.push("Q"); clipStack.pop(); stStack.pop(); }
+      st = stStack[stStack.length - 1];
+    };
+    const syncClip = nextClip => {
+      if (nextClip === clip) return;
+      const target = clipChain(nextClip);
+      let common = 0;
+      while (common < clipStack.length && common < target.length && clipStack[common] === target[common]) common++;
+      popClips(common);
+      for (let i = common; i < target.length; i++) {
+        const c = target[i];
+        out.push("q");
+        pathOps(c.d, out);
+        out.push(c.eo ? "W* n" : "W n");
+        clipStack.push(c);
+        st = {...st};
+        stStack.push(st);
+      }
+      clip = nextClip;
+    };
     for (const op of page.list) {
       const next = op.layer || null, key = typeof next === "string" ? next : next?.id || null;
       if (key !== layer) {
         if (span) { out.push("EMC"); span = undefined; }
+        popClips(0);
         out.push("Q");
         if (layer) out.push("EMC");
         if (key) {
           if (!res.layers.has(key)) res.layers.set(key, {name:next.name || key, visible:next.visible !== false, resource:"L"+(res.layers.size+1)});
           out.push("/OC /" + res.layers.get(key).resource + " BDC");
         }
-        out.push("q"); clip = null; st = {}; layer = key;
+        out.push("q"); clip = null; clipStack = []; stStack = [{}]; st = stStack[0]; layer = key;
       }
-      if (span !== op.actualText) {
-        if (span) out.push("EMC");
-        span=op.actualText;
-        if (span) out.push("/Span << /ActualText "+utf16(span.text)+" >> BDC");
+      if (span !== op.actualText && span) { out.push("EMC"); span = undefined; }
+      syncClip(op.clip || null);
+      if (op.actualText && span !== op.actualText) {
+        span = op.actualText;
+        out.push("/Span << /ActualText " + utf16(span.text) + " >> BDC");
       }
-      if (op.clip !== clip) { out.push("Q", "q"); chain(op.clip); clip = op.clip; st = {}; }
       if (op.k === "i") {
+        if (!op.m?.every(okCoord)) continue;
         res.img.has(op.img) || res.img.set(op.img, "I" + (res.img.size + 1));
         alpha(op.a); out.push("q " + op.m.map(N).join(" ") + " cm /" + res.img.get(op.img) + " Do Q"); continue;
       }
       const rgb = op.c.slice(0, 3).map(C3).join(" ");
       alpha(op.a);
       if (op.k === "math") {
+        if (!mathHandler) throw Error("Math PDF renderer is not registered.");
+        if (op.m && !op.m.every(okCoord)) continue;
         set("f", rgb, rgb + " rg");
-        WaffleMathPDF.content(op,res,out,utf16);
+        mathHandler.content(op,res,out,utf16);
         continue;
       }
       if (op.k === "t") {
+        if (!op.m?.every(okCoord)) continue;
         const tm = op.m.map(v => String(Math.round(v * 1e4) / 1e4)).join(" ") + " Tm ";
         if (op.g) {
           // Embedded font: hex glyph IDs (Identity-H). Bold is fill plus a thin stroke of the same ink.
@@ -252,10 +297,12 @@ globalThis.WafflePDF = (() => {
         const dash = op.dash ? "[" + op.dash.map(N).join(" ") + "] " + N(op.off || 0) + " d" : "[] 0 d";
         set("d", dash, dash);
       }
+      const pathStart = out.length;
       pathOps(op.d, out);
-      out.push(op.fill ? op.eo ? "f*" : "f" : "S");
+      if (out.length > pathStart) out.push(op.fill ? op.eo ? "f*" : "f" : "S");
     }
     if (span) out.push("EMC");
+    popClips(0);
     out.push("Q");
     if (layer) out.push("EMC");
     return out.join("\n") + "\n";
@@ -339,6 +386,27 @@ globalThis.WafflePDF = (() => {
     for (let i = 0; i < bytes.length; i++) h = h.map((v, k) => Math.imul(v ^ bytes[i] ^ k, 0x01000193) >>> 0);
     return h.map(v => v.toString(16).padStart(8, "0")).join("");
   }
+  function writeOutlines(tree, alloc, objs, ref, dest) {
+    const items = (tree || []).filter(t => t && t.title != null);
+    if (!items.length) return "";
+    const root = alloc();
+    const level = (list, parent) => {
+      const nums = list.map(() => alloc());
+      let visible = 0;
+      list.forEach((t, i) => {
+        const kids = (t.children || []).filter(c => c && c.title != null);
+        const sub = kids.length ? level(kids, nums[i]) : null, d = t.page != null ? dest(t) : null;
+        objs[nums[i] - 1] = "<< /Title " + utf16(String(t.title)) + " /Parent " + ref(parent) + (i ? " /Prev " + ref(nums[i - 1]) : "") +
+          (i < list.length - 1 ? " /Next " + ref(nums[i + 1]) : "") + (sub ? " /First " + ref(sub.first) + " /Last " + ref(sub.last) + " /Count " + (t.open ? sub.count : -kids.length) : "") +
+          (d ? " /Dest " + d : "") + " >>";
+        visible += 1 + (sub && t.open ? sub.count : 0);
+      });
+      return {first: nums[0], last: nums.at(-1), count: visible};
+    };
+    const top = level(items, root);
+    objs[root - 1] = "<< /Type /Outlines /First " + ref(top.first) + " /Last " + ref(top.last) + " /Count " + top.count + " >>";
+    return " /Outlines " + ref(root) + " /PageMode /UseOutlines";
+  }
   function document(info = {}) {
     const pages = [], files = new Map();
     let tree = null;
@@ -406,7 +474,10 @@ globalThis.WafflePDF = (() => {
         }
         const fonts = [...res.font].sort().map(k => {
           const n = alloc();
-          if (k === "M") objs[n-1] = type0(res.math.unicode,alloc,objs,stream,ref,WaffleMathPDF.font(),res.math.glyphs);
+          if (k === "M") {
+            if (!mathHandler) throw Error("Math PDF renderer is not registered.");
+            objs[n-1] = type0(res.math.unicode,alloc,objs,stream,ref,mathHandler.font(),res.math.glyphs);
+          }
           else objs[n - 1] = k === "U" ? type0(res.glyphs, alloc, objs, stream, ref) : "<< /Type /Font /Subtype /Type1 /BaseFont /" + BASE[k] + " /Encoding /WinAnsiEncoding >>";
           return "/" + k + " " + ref(n);
         });
@@ -431,27 +502,7 @@ globalThis.WafflePDF = (() => {
           (gs.length ? " /ExtGState << " + gs.join(" ") + " >>" : "") + (xobj.length ? " /XObject << " + xobj.join(" ") + " >>" : "") + " >>";
         objs[PAGES - 1] = "<< /Type /Pages /Kids [" + ids.map(i => ref(i[0])).join(" ") + "] /Count " + pages.length + " >>";
         // Outline (bookmarks): nested {title, page, x, y, open, children}.
-        let outlines = "";
-        const items = (tree || []).filter(t => t && t.title != null);
-        if (items.length) {
-          const root = alloc();
-          const level = (list, parent) => {
-            const nums = list.map(() => alloc());
-            let visible = 0;
-            list.forEach((t, i) => {
-              const kids = (t.children || []).filter(c => c && c.title != null);
-              const sub = kids.length ? level(kids, nums[i]) : null, d = t.page != null ? dest(t) : null;
-              objs[nums[i] - 1] = "<< /Title " + utf16(String(t.title)) + " /Parent " + ref(parent) + (i ? " /Prev " + ref(nums[i - 1]) : "") +
-                (i < list.length - 1 ? " /Next " + ref(nums[i + 1]) : "") + (sub ? " /First " + ref(sub.first) + " /Last " + ref(sub.last) + " /Count " + (t.open ? sub.count : -kids.length) : "") +
-                (d ? " /Dest " + d : "") + " >>";
-              visible += 1 + (sub && t.open ? sub.count : 0);
-            });
-            return {first: nums[0], last: nums.at(-1), count: visible};
-          };
-          const top = level(items, root);
-          objs[root - 1] = "<< /Type /Outlines /First " + ref(top.first) + " /Last " + ref(top.last) + " /Count " + top.count + " >>";
-          outlines = " /Outlines " + ref(root) + " /PageMode /UseOutlines";
-        }
+        const outlines = writeOutlines(tree, alloc, objs, ref, dest);
         const groups = entries.map(l=>l.ref).join(" "), off = entries.filter(l=>!l.visible).map(l=>l.ref).join(" ");
         const oc = groups ? " /OCProperties << /OCGs ["+groups+"] /D << /Name (Layers) /BaseState /ON /Order ["+groups+"] /OFF ["+off+"] >> >>" : "";
         const attachments = [...files.keys()].sort().map(name => {
@@ -489,7 +540,13 @@ globalThis.WafflePDF = (() => {
   }
 
   // recorder() and svg() are added by print.js.
-  return {deflate, document, finish, rgba, fontOf, advance, winAnsi, runs, paths: REC, NAMES, NARGS, radius, glyph: {scale: G, advance: GADV},
+  const api = {deflate, document, finish, rgba, fontOf, advance, winAnsi, runs, paths: REC, NAMES, NARGS, radius, glyph: {scale: G, advance: GADV},
     registerTypeface,
-    useFont, get embeddedFont() { return embedded; }, tiles, shift, counts};
+    useFont, get embeddedFont() { return embedded; }, useMath, tiles, shift, counts};
+  const pendingHooks = globalThis[Symbol.for("waffle.pdfHooks")];
+  if (Array.isArray(pendingHooks)) {
+    delete globalThis[Symbol.for("waffle.pdfHooks")];
+    for (const hook of pendingHooks) hook(api);
+  }
+  return api;
 })();

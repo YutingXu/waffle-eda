@@ -1,16 +1,95 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 // api.simulation.channel() (app/kernel/runtime/api-calls.js): one net's routed copper with what a channel model needs,
 // for the Signal Integrity extension and any other: the stack-up, vias, parts and the tracks beside it.
 (() => {
   const {register, toPlain, pinRows, plain} = globalThis.WaffleAPICalls;
   const segD = (p, a, b) => WaffleGeometry.pointSegmentDistance(p, a, b);
+  const segD2 = (ax, ay, bx, by, cx, cy, dx, dy) => WaffleGeometry.segmentDistanceSquared(ax, ay, bx, by, cx, cy, dx, dy);
   const LIMITS = {neighbours: 5, tracks: 20000, neighbourTracks: 4000, neighbourWork: 2e7}; // neighbourWork: segment-pair tests
+  function findNeighbours(items, name, tracks, reach) {
+    const neighbours = [];
+    let work = 0, truncated = false;
+    if (!(reach > 0) || !tracks.length) return {neighbours, truncated};
+    const {boxGrid, safeCell} = WaffleGeometry;
+    const cell = Math.max(1, reach);
+    const byLayer = new Map();
+    for (const t of tracks) {
+      const pts = t.points;
+      if (pts.length < 2) continue;
+      let info = byLayer.get(t.layer);
+      if (!info) byLayer.set(t.layer, info = {segs: [], grid: boxGrid(cell), big: [], maxHalfW: 0, bx0: Infinity, by0: Infinity, bx1: -Infinity, by1: -Infinity});
+      const hw = (t.width || 0) / 2;
+      if (hw > info.maxHalfW) info.maxHalfW = hw;
+      for (let k = 1; k < pts.length; k++) {
+        const a = pts[k - 1], b = pts[k];
+        const x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]);
+        if (x0 < info.bx0) info.bx0 = x0; if (x1 > info.bx1) info.bx1 = x1;
+        if (y0 < info.by0) info.by0 = y0; if (y1 > info.by1) info.by1 = y1;
+        const id = info.segs.length;
+        info.segs.push({a, b, w: t.width || 0});
+        const cx0 = Math.floor(x0 / cell), cx1 = Math.floor(x1 / cell), cy0 = Math.floor(y0 / cell), cy1 = Math.floor(y1 / cell);
+        if (safeCell(cx0) && safeCell(cx1) && safeCell(cy0) && safeCell(cy1) && (cx1 - cx0 + 1) * (cy1 - cy0 + 1) <= 256) {
+          info.grid.insert(id, x0, y0, x1, y1);
+        } else {
+          info.big.push(id);
+        }
+      }
+    }
+    if (!byLayer.size) return {neighbours, truncated};
+    const isClose = (info, pts, w) => {
+      const m = pts.length;
+      if (!m) return false;
+      const pad = reach + info.maxHalfW + w / 2, segs = info.segs, big = info.big, grid = info.grid;
+      if (m === 1) {
+        const q = pts[0];
+        let hit = false;
+        const check = id => {
+          if (++work > LIMITS.neighbourWork) { truncated = true; return true; }
+          const s = segs[id];
+          if (segD(q, s.a, s.b) <= reach + (s.w + w) / 2) { hit = true; return true; }
+        };
+        grid.query(q[0] - pad, q[1] - pad, q[0] + pad, q[1] + pad, check);
+        for (let bi = 0; !hit && !truncated && bi < big.length; bi++) check(big[bi]);
+        return hit;
+      }
+      for (let j = 1; j < m; j++) {
+        const q0 = pts[j - 1], q1 = pts[j];
+        const x0 = Math.min(q0[0], q1[0]) - pad, x1 = Math.max(q0[0], q1[0]) + pad;
+        const y0 = Math.min(q0[1], q1[1]) - pad, y1 = Math.max(q0[1], q1[1]) + pad;
+        let hit = false;
+        const check = id => {
+          if (++work > LIMITS.neighbourWork) { truncated = true; return true; }
+          const s = segs[id], lim = reach + (s.w + w) / 2;
+          if (segD2(q0[0], q0[1], q1[0], q1[1], s.a[0], s.a[1], s.b[0], s.b[1]) <= lim * lim) {
+            hit = true;
+            return true;
+          }
+        };
+        grid.query(x0, y0, x1, y1, check);
+        for (let bi = 0; !hit && !truncated && bi < big.length; bi++) check(big[bi]);
+        if (truncated) return false;
+        if (hit) return true;
+      }
+      return false;
+    };
+    for (const i of items) {
+      if (i.kind !== "track" || i.net === name || !i.net || !Array.isArray(i.points) || neighbours.length >= LIMITS.neighbourTracks) continue;
+      if (truncated) break;
+      const info = byLayer.get(i.layer);
+      if (!info) continue;
+      const box = Waffle.bounds(i.points), r = (i.width || 0) / 2, pad = reach + info.maxHalfW + r;
+      if (!box || box[0] > info.bx1 + pad || box[2] < info.bx0 - pad || box[1] > info.by1 + pad || box[3] < info.by0 - pad) continue;
+      if (isClose(info, i.points, i.width || 0) && !truncated) neighbours.push({net: i.net, id: i.id, layer: i.layer, width: i.width || 0, points: i.points.map(p => [p[0], p[1]])});
+    }
+    return {neighbours, truncated};
+  }
   function channel({project, defs: D, doc: d}, {net: name, ...o}) {
     const ST = globalThis.WaffleStackup, IM = globalThis.WaffleImpedance, NI = globalThis.WaffleNetIntent;
     const round = x => Math.round(x * 1e6) / 1e6;
     let stackup = null;
     if (ST) {
-      if (!NI) throw Error("simulation.channel needs the net intent module (net-intent.js) for the reference layers.");
+      if (!NI) throw Error("simulation.channel needs the net intent module for the reference layers.");
       // (each layer's references: the layers that carry return copper on either side, as si_analysis reads them)
       const st = ST.get(d, D), layers = st.layers || [], copper = ST.referenceCopper(WaffleCopper.regions(d), d.items, NI.isSupply, d.outline);
       let z = 0, er = 0, h = 0;
@@ -73,7 +152,7 @@
       } catch {} // silent: probe: vias without stub lengths
     }
     const SG = globalThis.WaffleSignals;
-    if (!SG) throw Error("simulation.channel needs the signal model (signals.js) for the pin pairs of series parts.");
+    if (!SG) throw Error("simulation.channel needs the signal model for the pin pairs of series parts.");
     const pads = [];
     for (const i of items) {
       if (i.kind !== "part") continue;
@@ -91,28 +170,8 @@
         rails: pairs.rails.map(([a, b]) => ({signal: String(a), rail: String(b), volts: volts(i.pinNets?.[b])}))});
       for (const p of pins) if (p.net === name) pads.push({part: i.id, ref: i.ref, pin: String(p.number), name: p.name || "", x: p.x, y: p.y, w: p.w, h: p.h, layer: p.layer, shape: p.shape});
     }
-    const neighbours = [];
-    let work = 0, truncated = false;
     const reach = Math.max(0, Math.min(LIMITS.neighbours, Number(o.neighbours) || 0));
-    if (reach > 0 && tracks.length) {
-      let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
-      for (const t of tracks) for (const [x, y] of t.points) { bx0 = Math.min(bx0, x); by0 = Math.min(by0, y); bx1 = Math.max(bx1, x); by1 = Math.max(by1, y); }
-      const own2 = tracks.map(t => ({layer: t.layer, w: t.width, pts: t.points}));
-      const close = (t, w) => own2.some(s => s.layer === t.layer && s.pts.some((p, k) => k > 0 && t.points.some((q, j) => {
-        if (++work > LIMITS.neighbourWork) { truncated = true; return true; }
-        const lim = reach + (s.w + w) / 2;
-        if (segD(q, s.pts[k - 1], p) <= lim) return true;
-        return j > 0 && (segD(s.pts[k - 1], t.points[j - 1], q) <= lim || segD(p, t.points[j - 1], q) <= lim);
-      })));
-      const near = b => b && b[0] <= bx1 + reach + 1 && b[2] >= bx0 - reach - 1 && b[1] <= by1 + reach + 1 && b[3] >= by0 - reach - 1;
-      for (const i of d.items) {
-        if (i.kind !== "track" || i.net === name || !i.net || !Array.isArray(i.points) || neighbours.length >= LIMITS.neighbourTracks) continue;
-        if (truncated) break;
-        const box = Waffle.bounds(i.points), r = (i.width || 0) / 2;
-        if (!near(box && [box[0] - r, box[1] - r, box[2] + r, box[3] + r])) continue;
-        if (close(i, i.width || 0) && !truncated) neighbours.push({net: i.net, id: i.id, layer: i.layer, width: i.width || 0, points: i.points.map(p => [p[0], p[1]])});
-      }
-    }
+    const {neighbours, truncated} = findNeighbours(d.items, name, tracks, reach);
     return {net: name, ...(diffPair ? {diffPair} : {}), doc: {id: d.id, name: d.name}, stackup, tracks, vias, pads, parts, neighbours, neighboursTruncated: truncated, clearance: Number(o.clearance) > 0 ? Number(o.clearance) : 0.25};
   }
   // Modules load on first use. Without the via stubs the vias have no stub lengths.

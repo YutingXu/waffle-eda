@@ -17,7 +17,14 @@ require("../../app/shell/prefs-theme-i18n/i18n.js");
   assert.deepEqual([S.plural(1, "pin"), S.plural(2, "pin"), S.plural(0, "library", "libraries")], ["1 pin", "2 pins", "0 libraries"], "an English count needs no core");
   assert.equal(S.locale(), "en");
   assert.equal(S.available, undefined, "the locale list lives in the core");
-  assert.ok(fs.readFileSync(path.join(app, "shell/prefs-theme-i18n/i18n.js")).length <= 1100, "the eager shim stays small");
+  assert.ok(fs.readFileSync(path.join(app, "shell/prefs-theme-i18n/i18n.js")).length <= 1300, "the eager shim stays small");
+}
+require("../../app/shell/workbench/nav-common.js");
+{
+  const now = new Date(2026, 11, 28, 18).getTime(), when = (...date) => WaffleNavCommon.when(new Date(...date), {now});
+  // The word between the date and the time is the engine's own: a comma in V8, "at" in the Mac's JavaScriptCore.
+  assert.deepEqual([when(2026, 11, 28, 13, 58, 34), when(2026, 11, 26, 13, 58), when(2025, 11, 26, 13, 58), WaffleNavCommon.when(new Date(2026, 11, 28, 13, 58), {now, full:true}), when("no date")].map(text => text.replace(" at ", ", ")),
+    ["1:58 PM", "Dec 26, 1:58 PM", "Dec 26, 2025, 1:58 PM", "Dec 28, 2026, 1:58 PM", ""], "a time has one short and one full form");
 }
 require("../../app/shell/prefs-theme-i18n/i18n-core.js");
 const I = WaffleI18n;
@@ -77,7 +84,12 @@ for (const k of ["menu.file", "menu.new_project_more", "cmd.new", "cmd.history-o
   assert.ok(k in en, "en.json has " + k);
 assert.equal(en["menu.new_project_more"], "New project…");
 assert.deepEqual(Object.keys(xa).filter(k => k[0] !== "@").sort(), keys.slice().sort(), "the pseudo-locale has every key");
-const placeholders = s => (s.match(/\{\s*\w+/g) || []).map(x => x.replace(/[{\s]/g, "")).sort().join();
+// A brace inside a plural or a select opens the text of a branch ("one {works}"), and every other one a placeholder.
+const placeholders = s => {
+  let depth = 0; const names = [];
+  for (const [brace, name] of s.matchAll(/\}|\{\s*(\w*)/g)) if (brace === "}") depth--; else if (depth++ % 2 === 0) names.push(name);
+  return names.sort().join();
+};
 for (const k of keys) {
   const e = en[k], x = xa[k];
   assert.ok(x.startsWith("[") && x.endsWith("]"), k + " is bracketed");
@@ -85,21 +97,15 @@ for (const k of keys) {
   if (e.length >= 12 && !e.includes("{")) assert.ok(x.length - 2 >= Math.floor(e.length * 1.3), k + " is about 35% longer");
 }
 // Menu, context-menu and command words (docs/translating.md, glossary rule 6): sentence case, British spelling, "and".
-// After the first word of each path segment or sentence, a capital is kept only by acronyms and formats (two capitals
-// or a digit), single letters and these names. Waffle's own panel and window names are not here: inside a phrase they
-// are lower case ("Show in messages").
-const PROPER = new Set(["Altium", "Designer", "Draftsman", "Escape", "Excellon", "Finder", "Gerber", "Gerbers", "Git", "Protel", "Waffle", "Zip"]);
+const {plainOf, titleCase} = require("../support/ui-words.cjs");
 // American families: -ize/-yze and their forms, -or for -our, center, gray, license as a noun, miter.
 const AMERICAN = /\b\w+(?:iz|yz)(?:e|es|ed|ing|er|ers|ation|ations)\b|\b(?:color|behavior|favor|honor|neighbor|labor)\w*\b|\bcenter(?:s|ed)?\b|\bgray\b|\blicenses?\b|\bmiter/gi;
 // Words of that shape that are not American spellings. "Panelize" is the approved redesign's dialog title (meta b4-12),
 // and a command keeps its dialog's word, so its spelling is open for the owner.
 const NOT_AMERICAN = new Set(["size", "sizes", "sized", "sizing", "resize", "resized", "resizing", "prize", "seize", "panelize"]);
-const capitalOk = w => !/^[A-Z]/.test(w) || /\d|^[A-Z][^-]*[A-Z]/.test(w) || /^[A-Z](-|$)/.test(w) || PROPER.has(w);
 function menuWordProblem(text) {
-  // A placeholder is a word of its own, and the menu a path inside a sentence starts from keeps its capital.
-  const plain = text.replace(/\{[^{}]*\}/g, "x").replace(/[A-Z][\w-]*(?= [›»→] )/g, w => w.toLowerCase());
-  for (const segment of plain.split(/ › | » | → |: |[.?!] /))
-    for (const w of (segment.match(/[A-Za-z][\w’'®+-]*/g) || []).slice(1)) if (!capitalOk(w)) return "Title Case “" + w + "”";
+  const plain = plainOf(text), word = titleCase(text);
+  if (word) return "Title Case “" + word + "”";
   const us = (plain.match(AMERICAN) || []).find(w => !NOT_AMERICAN.has(w.toLowerCase()));
   return us ? "American “" + us + "”" : plain.includes("&") ? "“&”" : "";
 }

@@ -6,7 +6,7 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const name of ["model","project-session","parts","sch-objects","hierarchy","board-shape","board-shape-sources","stackup","net-intent","signals","altium-rules",
   "query","component-classes","rules","pcb-pours","pcb-appearance","pcb-text-rich","pcb-text","pcb-draw","designator-place",
-  "altium-ids","source-file","sch-import","pcb-import","sch-patch","pcb-patch","source-copy","sexpr","import-kicad","import-link","io",
+  "altium-ids","source-file","sch-import","pcb-import","sch-patch","pcb-patch","source-copy","sexpr", "import-formats","import-kicad","import-link","io",
   "zip","altium-rule-conversion","altium-export","kicad-export","kicad-schematic","component-families","library-store","library-panel","netlist",
   "translator-provenance","translator-exports"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 
@@ -108,7 +108,7 @@ assert.equal(JSON.parse(multi.files.find(f => f.name === originalName + "-2.kica
 assert.equal(new Set(multi.files.map(f => f.name)).size,multi.files.length);
 const primary = run("kicad","export",repeated,{documentId:firstBoard.id,primaryOnly:true});
 assert.deepEqual(primary.files.map(f => f.name),[originalName + ".kicad_pcb"]);
-assert.ok(primary.rows.some(r => r.kind === "Rule companion" && r.status === "dropped"));
+assert.ok(primary.rows.some(r => r.kind === "Rules file" && r.status === "dropped"));
 assert.ok(primary.rows.some(r => r.kind === "Design rule" && r.status === "dropped"));
 assert.ok(ascii.rows.some(r => r.kind === "polygon" && r.status === "kept"));
 assert.ok(ascii.rows.filter(r => r.kind === "Source design rule").length > 15);
@@ -174,7 +174,7 @@ for (const format of ["kicad","protel","csv"]) {
 const one = run("netlist-csv","import",[file("One.csv","Net,Designator,Pin,Pin Name\nsolo,R1,1,In\n")]);
 assert.ok(one.rows.some(r => r.kind === "Pin connection" && r.status === "dropped" && r.source.object === "solo/R1/1"));
 assert.ok(one.rows.some(r => r.kind === "Symbol geometry" && r.status === "approximated" && r.source.object === "R1"));
-const badRows = run("netlist-csv","import",[file("Rows.csv","Net,Designator,Pin\n\nN,ZX1,\nN,ZX1,1\nN,ZX2,1\nV,ZX1,1\n")]);
+const badRows = run("netlist-csv","import",[file("Rows.csv","Net,Designator,Pin\n\nN,ZX1\nN,ZX1,1\nN,ZX2,1\nV,ZX1,1\n")]);
 assert.deepEqual(badRows.rows.filter(r => r.kind === "Pin connection" && r.status === "dropped").map(r => r.source.object),["CSV record 3","V/ZX1/1"]);
 const badNode = run("netlist-protel","import",[file("Incomplete.net","[\nR1\n]\n(\nN\nR1-1\nmissing-pin\n)\n")]);
 assert.ok(badNode.rows.some(r => r.kind === "Pin connection" && r.status === "dropped" && r.source.object === "N/missing-pin"));

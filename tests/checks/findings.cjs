@@ -76,4 +76,37 @@ for (const [type, [x, key]] of Object.entries(keys)) {
   assert.equal(WaffleDRCWaivers.add(doc, v).key, key, type);
   assert.equal(WaffleDRCWaivers.split(doc, [{...v}]).waived.length, 1, type + " is waived without the shell, as in run_drc");
 }
+
+// ---- assembly.* namespace, applies() + domains filtering, documents: [], and placeId in groupOf
+{
+  assert.throws(() => F.provide({id: "bad-asm", checks: [{id: "assembly.x"}], per: "document", applies: () => true, domains: ["assembly"], finding: () => null, run: () => null}), /needs the kinds of document/);
+  assert.throws(() => F.provide({id: "bad-asm2", checks: [{id: "assembly.x"}], per: "project", applies: () => true, finding: () => null, run: () => null}), /needs the kinds of document/);
+  let asmCalls = 0;
+  F.provide({
+    id: "asm-test",
+    checks: [{id: "assembly.demo", title: "Assembly demo"}],
+    per: "project",
+    domains: ["assembly"],
+    applies: proj => Object.keys(proj || {}).some(k => k.startsWith("assembly.")),
+    finding: x => F.make({key: F.keyRaw("assembly.demo", "", x.id), check: "assembly.demo", source: "asm-test", severity: "error", domain: "assembly", doc: null, objects: [{doc: null, path: x.path, id: x.id}], text: x.text, places: x.places}, x),
+    run: ({project}) => { asmCalls++; return {raw: [{id: "c1", path: "inst-1", text: "Demo fault", places: [{path: "inst-1", id: "c1"}]}], notChecked: ["placement and clearance"]}; }
+  });
+  const plainProj = {documents: [], library: []};
+  const prodProj = {documents: [], library: [], "assembly.inst-1": {format: "waffle-assembly-1", type: "instance"}};
+  assert.equal(F.run(plainProj, {documents: [], domains: ["schematic", "layout", "assembly"], whole: true}).list.length, 0);
+  assert.equal(asmCalls, 0, "applies() false: engine does not run");
+  assert.equal(F.run(prodProj, {documents: [], domains: ["schematic", "layout"], whole: true}).list.length, 0, "request.domains enforced on applies() engines");
+  assert.equal(asmCalls, 0, "does not leak into schematic/layout runs");
+  const asmRun = F.run(prodProj, {documents: [], domains: ["assembly"], whole: true});
+  assert.equal(asmCalls, 1);
+  assert.equal(asmRun.list.length, 1);
+  assert.equal(asmRun.list[0].doc, null);
+  assert.deepEqual(asmRun.notChecked, ["placement and clearance"]);
+  // placeId distinguishes same object id at different paths while leaving non-path group keys untouched.
+  const vNoPath = F.make({key: "k", check: "layout.size", source: "size", severity: "error", domain: "layout", doc: "b1", objects: [{doc: "b1", id: "pad1"}], text: "t"}, {});
+  const vPathA = F.make({key: "ka", check: "layout.size", source: "size", severity: "error", domain: "layout", doc: null, objects: [{doc: null, path: "m1", id: "pad1"}], text: "t"}, {});
+  const vPathB = F.make({key: "kb", check: "layout.size", source: "size", severity: "error", domain: "layout", doc: null, objects: [{doc: null, path: "m2", id: "pad1"}], text: "t"}, {});
+  assert.equal(F.groupKeyOf(vNoPath, "layout.size"), "layout.size\u0001b1\u0001pad1\u0001");
+  assert.notEqual(F.groupKeyOf(vPathA, "layout.size"), F.groupKeyOf(vPathB, "layout.size"));
+}
 console.log("findings: registration, one run, merging, own stores and saved keys");

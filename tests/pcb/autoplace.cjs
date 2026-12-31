@@ -11,6 +11,7 @@ require("../../app/packages/pcb-editing/rooms.js");
 require("../../app/packages/pcb-editing/pcb-appearance.js");
 require("../../app/kernel/model/spatial.js");
 require("../../app/packages/pcb-editing/pcb-draw.js"); // keep-outs, as the DRC reads them
+require("../../app/packages/pcb-stackup/stackup.js");
 require("../../app/kernel/model/board-edit.js");
 require("../../app/packages/pcb-autorouter/autorouter.js");
 require("../../app/packages/pcb-autorouter/fanout.js");
@@ -216,7 +217,7 @@ test("forced positions, keep-outs and a region are respected", () => {
 test("auto placement without the board drawing module says so", () => {
   const {doc, defs, project} = design({ics: 1}), D = globalThis.WafflePCBDraw;
   delete globalThis.WafflePCBDraw;
-  try { assert.throws(() => P.propose(project, doc, defs, {seed: 1}), /pcb-draw\.js/); } finally { globalThis.WafflePCBDraw = D; }
+  try { assert.throws(() => P.propose(project, doc, defs, {seed: 1}), /board drawing module/); } finally { globalThis.WafflePCBDraw = D; }
 });
 
 test("keep-outs hold off the footprints whose pads, vias or copper they restrict", () => {
@@ -359,7 +360,7 @@ test("ready() loads WaffleCalc through the lazy loader before the first plan, an
   try {
     await globalThis.WafflePlanePlanner.ready(); // already loaded: nothing to do
     delete globalThis.WaffleCalc;
-    await assert.rejects(globalThis.WafflePlanePlanner.ready(), /calculators module \(calculators\.js\), which is not loaded/, "no loader, no calculators");
+    await assert.rejects(globalThis.WafflePlanePlanner.ready(), /calculators module, which is not loaded/, "no loader, no calculators");
     const asked = [];
     globalThis.WaffleLazy = {need: name => { asked.push(name); globalThis.WaffleCalc = calc; return Promise.resolve(calc); }};
     await globalThis.WafflePlanePlanner.ready();

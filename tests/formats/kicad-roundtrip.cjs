@@ -11,7 +11,7 @@
 // Runs under Node and under the JSC shim (scripts/test-jsc.sh).
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "multichannel", "board-shape", "board-shape-sources", "stackup", "query", "viastack", "rooms", "component-classes", "pcb-pours", "polygon-pour",
-  "net-intent", "signals", "rules", "pcb-text-rich", "pcb-text", "pcb-draw", "teardrops", "zip", "bom", "kicad-export", "kicad-schematic", "import-link", "sexpr", "import-kicad"])
+  "net-intent", "signals", "rules", "pcb-text-rich", "pcb-text", "pcb-draw", "teardrops", "zip", "bom", "kicad-export", "kicad-schematic", "import-link", "sexpr", "import-formats", "import-kicad"])
   require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const A = Waffle, K = WaffleKiCad, I = WaffleImportFormats, PP = WafflePolygonPour, R = WaffleRules, D = WafflePCBDraw, enc = new TextEncoder();
 const file = (name, text) => ({name, bytes: enc.encode(text)});
@@ -243,7 +243,8 @@ const back = reimport(out), b2 = back.board;
 const s1 = summary(board), s2 = summary(b2);
 // Every pour, teardrop and net fill comes back as a pour; the Waffle-only pour tags (teardrop) do not.
 assert.equal(s2.pours, nonCutPours.length + teardrops.length + 1, "pours back");
-assert.equal(s2.parts, s1.parts + board.items.filter(i => i.kind === "pad").length, "footprints (free pads become one-pad footprints)");
+assert.equal(s2.parts, s1.parts, "footprints (synthetic BoardPad wrappers unwrap back to free pads)");
+assert.equal(b2.items.filter(i => i.kind === "pad").length, board.items.filter(i => i.kind === "pad").length, "free pads back");
 assert.equal(s2.tracks, s1.tracks, "track segments");
 assert.equal(s2.vias, s1.vias, "vias");
 assert.equal(s2.nets, s1.nets, "nets");

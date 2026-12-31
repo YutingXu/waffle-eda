@@ -82,8 +82,10 @@ const sections = {
     await via.getByRole("textbox", {name: "Drill"}).fill("0.35"); await via.getByRole("textbox", {name: "Drill"}).press("Tab");
     await step(page, "apply a via stack", () => via.getByRole("button", {name: "Apply"}).click());
     await act(page, "viaStack");
-    await page.evaluate(() => { globalThis.prompt = () => "Mine"; });
-    await step(page, "save a via as a template", () => via.getByRole("button", {name: "Save as template…"}).click());
+    await via.getByRole("button", {name: "Save as template…"}).click();
+    const naming = page.getByRole("dialog", {name: "Template name", exact: true});
+    await naming.getByRole("textbox", {name: "Template name"}).fill("Mine");
+    await step(page, "save a via as a template", () => naming.getByRole("button", {name: "Save", exact: true}).click());
     await via.getByRole("button", {name: "Cancel"}).click();
     await act(page, "viaTemplates");
     await via.getByRole("button", {name: "New template"}).click();
@@ -161,29 +163,29 @@ const sections = {
     const hole = {system: "CAD", number: "H1"}, rib = {system: "CAD", number: "K1"};
     const receive = design => step(page, "receive MCAD changes", () => page.evaluate(d => { WaffleMCADPanel.receive(d, "from-mcad.idx", "idx"); }, design));
     const panel = page.locator(".panel-mcad"), row = text => panel.locator(".mcad-row", {hasText: text});
-    // A row's Accept and Reject show on hover (mcad.css) and take no pointer while hidden: hover the row, then press.
-    const decide = async (text, name) => { await row(text).hover(); await row(text).getByRole("button", {name}).click(); };
+    // A row's Accept and Reject show on hover and take no pointer while hidden: hover the row, then press.
+    const decide = async (text, name) => { await row(text).hover(); await row(text).getByRole("button", {name, exact: true}).click(); };
     await receive({kind: "baseline", source: "idx", parts: [{ref: "R1", x: 12, y: 11, angle: 90, side: "Bottom"}, {ref: "R2", x: 28, y: 21, angle: 0, side: "Top"}],
       board: {outline: [[0, 0], [42, 0], [42, 30], [0, 30]]}, holes: [{ident: hole, x: 5, y: 5, d: 3, plated: false}],
       keepouts: [{ident: rib, points: [[30, 2], [35, 2], [35, 6]], kind: "component", z1: 3}]});
     await step(page, "reject an MCAD change", () => recorded(page, () => decide("R2 moved", "Reject")));
     const flipped = await step(page, "accept an MCAD change", () => recorded(page, () => decide("R1 moved", "Accept")));
     assert.equal(JSON.parse(flipped.after.json).documents[1].items.find(i => i.id === "br").layer, "Bottom", "the part changed side");
-    await step(page, "accept every MCAD change", () => panel.getByRole("button", {name: "Accept All"}).click());
+    await step(page, "accept every MCAD change", () => panel.getByRole("button", {name: "Accept all"}).click());
     await receive({kind: "changes", source: "idx", holes: [{ident: hole, x: 6, y: 5, d: 3.2, plated: false}], keepouts: [{ident: rib, points: [[30, 2], [36, 2], [36, 7]], kind: "component", z1: 4}]});
     const count = r => [r.before, r.after].map(x => JSON.parse(x.json).documents[1].items.length);
-    const changed = await step(page, "accept a changed hole and keep-out", () => panel.getByRole("button", {name: "Accept All"}).click());
+    const changed = await step(page, "accept a changed hole and keep-out", () => panel.getByRole("button", {name: "Accept all"}).click());
     assert.equal(count(changed)[1], count(changed)[0], "the hole and the keep-out changed in place");
     await receive({kind: "changes", source: "idx", removed: [hole, rib]});
-    const removed = await step(page, "accept a removed hole and keep-out", () => panel.getByRole("button", {name: "Accept All"}).click());
+    const removed = await step(page, "accept a removed hole and keep-out", () => panel.getByRole("button", {name: "Accept all"}).click());
     assert.equal(count(removed)[1], count(removed)[0] - 2, "the hole and the keep-out went");
     await receive({kind: "changes", source: "idx", parts: [{ref: "R2", x: 27, y: 19, angle: 0, side: "Top"}]});
-    await step(page, "reject every MCAD change", () => panel.getByRole("button", {name: "Reject All"}).click());
+    await step(page, "reject every MCAD change", () => panel.getByRole("button", {name: "Reject all"}).click());
 
     // The IDX baseline is kept with the board once its file is saved.
-    await step(page, "export an IDX baseline", () => recorded(page, () => act(page, "export-idx-baseline")));
+    await step(page, "export an IDX baseline", () => recorded(page, () => act(page, "export-idx-baseline")), {sent: true});
     await page.evaluate(() => { const h = WaffleNavHost, d = h.doc(); h.edit(() => { d.items.find(i => i.id === "br2").x += 1; }, "Set up"); });
-    await step(page, "export IDX changes", () => recorded(page, () => act(page, "export-idx-changes")));
+    await step(page, "export IDX changes", () => recorded(page, () => act(page, "export-idx-changes")), {sent: true});
 
     // An enclosure: read from STEP, then placed.
     await step(page, "import an enclosure", () => recorded(page, () => page.evaluate(async () => {

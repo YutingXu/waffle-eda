@@ -16,7 +16,7 @@ globalThis.document = {readyState: "complete", addEventListener() {}, querySelec
   querySelectorAll: () => [], getElementById: () => null};
 globalThis.WaffleNavHost = noop;
 // The fixture supplies command metadata without starting the browser's editor watcher.
-globalThis.WaffleNavCommon = {menuItem() {}, setChecked() {}, ready() {}, host: noop};
+globalThis.WaffleNavCommon = {setChecked() {}, ready() {}, host: noop};
 for (const name of ["keymap", "editor-keys", "keymap-presets", "lazy", "prefs", "multichannel", "multichannel-ui", "rooms",
   "library-panel", "theme", "bus-route", "route-suggest"]) require(appFile(name + ".js"));
 WaffleMultichannelUI.install(noop);
@@ -116,7 +116,7 @@ function replay(rec, sequence, state, mac, target = state.canvas ? canvas : pane
 
 // Navigator is captured when the formatter loads. Use separate realms to check OS
 // names instead of using the dispatch table's Mac/PC toggle for presentation.
-const keymapSource = ["theme.js", "command-rows.js", "keymap.js"].map(name => readFileSync(appFile(name), "utf8")).join("\n");
+const keymapSource = ["kernel-host.js", "theme.js", "command-rows.js", "keymap.js"].map(name => readFileSync(appFile(name), "utf8")).join("\n");
 const shortcutSource = readFileSync(appFile("shell/ui/shortcut.js"), "utf8");
 const arrowMarks = {Up: "↑", Down: "↓", Left: "←", Right: "→"};
 const macKeyMarks = {...arrowMarks, Enter: "⏎", Escape: "esc", Tab: "⇥", Backspace: "⌫", Delete: "⌦",

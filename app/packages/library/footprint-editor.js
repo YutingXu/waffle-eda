@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WafflePartBody && typeof require === "function") require("../mcad-dxf/part-body.js");
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 // Graphical footprint editor. It opens as a large modal work surface over the design
 // rather than as a document tab: a footprint is a library def, not a project document,
@@ -85,9 +86,8 @@ globalThis.WaffleFootprintEditor = (() => {
         to.push(snapshot());
         restore(from.pop());
       },
-      refreshSaveButton(button) { button.textContent = sync() ? "Save •" : "Save"; },
       markSaved() { saved = snapshot(); },
-      tryClose, settle
+      tryClose, settle, sync
     };
   }
   const LIFE_STATES = ["draft", "review", "released", "deprecated", "obsolete"];
@@ -147,8 +147,8 @@ globalThis.WaffleFootprintEditor = (() => {
   }
   // The editor's frame. As a dialog it is the builder's workspace dialog, titled "<editor> · <object>", its footer the key
   // hints, then Save and place · Cancel · Save. As a document tab (asTab) the tab names it, so it has no head, and its
-  // footer has no Cancel: the tab's × closes it (createHistory asks first when it is dirty). Save reads "Save •" while
-  // there are unsaved changes (the editor's refresh). Enter in a field commits the field, never Save. mount(body) puts
+  // footer has no Cancel: the tab's × closes it (createHistory asks first when it is dirty). The dot on the tab
+  // marks unsaved changes. Enter in a field commits the field, never Save. mount(body) puts
   // the editor in the frame, show() opens the tab; setTitle names the object.
   function editorFrame(ui, el, {asTab, tabId, icon, editor, className, rotateLabel, onSave, onSavePlace, onCancel}) {
     const keys = el("span", null, "fe-keys");
@@ -175,7 +175,7 @@ globalThis.WaffleFootprintEditor = (() => {
       ui.shortcut(save.button, "Save", keyOf("save"));
       ui.editorKeys(keys, [["Save", keyOf("save")], ["Undo", keyOf("undo")], [rotateLabel, keyOf("rotate-ccw")], ["Fit", keyOf(["fit", "fit-document"])], ["Cancel tool", "Escape"]]);
     };
-    return {dlg, mount, nameKeys, saveButton: save.button, placeButton: place.button, setTitle: name => { title.textContent = editor + " · " + name; },
+    return {dlg, mount, nameKeys, placeButton: place.button, setTitle: name => { title.textContent = editor + " · " + name; },
       show: () => { if (asTab) ui.showSurface(dlg); }}; // the dialog is open already
   }
   // Puts back a drag that a lost pointer, Escape, Delete or Undo ends, with what was selected. False with none in the hand.
@@ -804,7 +804,7 @@ globalThis.WaffleFootprintEditor = (() => {
     return {kind: "arc", c: [r6(c[0]), r6(c[1])], r: r6(r), start: r6(start), end: r6(end), ccw};
   }
   function arcFromCenter(center, radius, startDeg, sweepDeg) {
-    if (!Array.isArray(center) || center.length < 2 || !Number.isFinite(center[0]) || !Number.isFinite(center[1])) throw Error("Arc center must be a valid point.");
+    if (!Array.isArray(center) || center.length < 2 || !Number.isFinite(center[0]) || !Number.isFinite(center[1])) throw Error("The arc centre must be a valid point.");
     if (!(radius > 0)) throw Error("Arc radius must be positive.");
     const ccw = sweepDeg >= 0;
     const start = r6(mod(startDeg, 360));
@@ -886,7 +886,7 @@ globalThis.WaffleFootprintEditor = (() => {
       identifier: String(spec.identifier || file.replace(/\.[^.]+$/, "") || "STEP body"),
       modelId: spec.stepText ? modelId : (spec.modelId || ""), w: spec.w || 2, h: spec.h || 2, defaultHex: "#5b6572"
     });
-    const model = typeof spec.stepText === "string" && spec.stepText.length ? {id: modelId, file, stepText: spec.stepText} : null;
+    const model = typeof spec.stepText === "string" && spec.stepText.length ? {id: modelId, file, stepText: spec.stepText} : undefined;
     return {body, model};
   }
   function bodyAssetOf(fp, body) {
@@ -896,55 +896,37 @@ globalThis.WaffleFootprintEditor = (() => {
     if (!direct) return null;
     return direct.assetId ? (list.find(m => m.id === direct.assetId) || direct) : direct;
   }
+  // What a slot (model3d, or a row of bodyModels) holds of its file.
+  const FILE_KEYS = ["stepText", "zlib", "sha256", "model", "link"];
+  const fileOf = slot => Object.fromEntries(FILE_KEYS.filter(k => slot?.[k]).map(k => [k, slot[k]]));
+  // The models of a footprint without bodies (part-body.js modelsOf), each as the body it becomes with the first edit. model: the
+  // row for its file where it has none yet; one that KiCad finds in a folder of its own keeps its path.
+  function modelBodies(fp) {
+    return WafflePartBody.modelsOf(null, fp?.model3d, fp?.model3d, fp).map(({holder, ...m3}) => {
+      const file = m3.file || "model.step", id = holder?.id || (Object.keys(fileOf(m3)).length || WafflePartBody.linkOf(m3) ? A.id() : "");
+      const {body} = createStepBody({...m3, stepText: "", modelId: id, file, identifier: file.split("/").at(-1).replace(/\.[^.]+$/, ""), height: fp.height || 2, rings: [defaultEnvelopeRing(fp)], sourceRecord: "waffle/model3d"});
+      return {body: {...body, ...(m3.scale && {scale: m3.scale}), ...(m3.hidden && {hidden: true})}, model: !holder && id ? {id, file, ...fileOf(m3)} : null};
+    });
+  }
   function listBodies3d(fp) {
-    if (Array.isArray(fp?.bodies3d) && fp.bodies3d.length) {
-      return fp.bodies3d.map((b, index) => {
-        const asset = bodyAssetOf(fp, b);
-        const box = b.rings?.[0] ? A.bounds(b.rings[0]) : null;
-        return {
-          index, body: b, asset, legacy: false,
-          file: asset?.file || (index === 0 ? fp.model3d?.file : "") || "",
-          stepText: asset?.stepText || (index === 0 ? fp.model3d?.stepText : null) || null,
-          w: box ? r6(box[2] - box[0]) : 2,
-          h: box ? r6(box[3] - box[1]) : 2
-        };
-      });
-    }
-    if (fp?.model3d) {
-      const m3 = fp.model3d;
-      const rings = [defaultEnvelopeRing(fp)];
-      const box = A.bounds(rings[0]);
-      const virtual = {
-        type: "step", layer: "Mechanical 13", side: "Top", ownerSide: "Top",
-        sourceRecord: "waffle/model3d", identifier: (m3.file || "STEP model").replace(/\.[^.]+$/, ""),
-        modelId: "", at: [r6(m3.offset?.[0] ?? 0), r6(-(m3.offset?.[1] ?? 0))], angle: 0,
-        dz: r6(m3.offset?.[2] ?? 0), minZ: r6(m3.offset?.[2] ?? 0),
-        maxZ: r6((m3.offset?.[2] ?? 0) + (fp.height || 2)),
-        rotation: [r6(m3.rotation?.[0] ?? 0), r6(m3.rotation?.[1] ?? 0), r6(m3.rotation?.[2] ?? 0)],
-        rings, color: hexToBgr("#5b6572"), opacity: 1
+    const legacy = !fp?.bodies3d?.length, rows = legacy ? modelBodies(fp) : fp.bodies3d.map(body => ({body}));
+    return rows.map(({body, model}, index) => {
+      const asset = model || bodyAssetOf(fp, body), box = body.rings?.[0] ? A.bounds(body.rings[0]) : null;
+      return {
+        index, body, asset, legacy,
+        file: asset?.file || (index === 0 ? fp.model3d?.file : "") || "",
+        stepText: asset?.stepText || (index === 0 ? fp.model3d?.stepText : null) || null,
+        w: box ? r6(box[2] - box[0]) : 2,
+        h: box ? r6(box[3] - box[1]) : 2
       };
-      return [{index: 0, body: virtual, asset: null, legacy: true, file: m3.file || "embedded.step", stepText: m3.stepText || null, w: box ? r6(box[2] - box[0]) : 2, h: box ? r6(box[3] - box[1]) : 2}];
-    }
-    return [];
+    });
   }
   function ensureBodiesArray(fp) {
-    if (Array.isArray(fp.bodies3d)) return fp.bodies3d;
-    fp.bodies3d = [];
-    if (fp.model3d) {
-      const m3 = fp.model3d;
-      const {body, model} = createStepBody({
-        file: m3.file || "model.step",
-        stepText: m3.stepText,
-        at: [r6(m3.offset?.[0] ?? 0), r6(-(m3.offset?.[1] ?? 0))],
-        dz: r6(m3.offset?.[2] ?? 0),
-        rotation: m3.rotation || [0, 0, 0],
-        height: fp.height || 2,
-        rings: [defaultEnvelopeRing(fp)],
-        sourceRecord: "waffle/model3d"
-      });
-      fp.bodies3d.push(body);
-      if (model) { fp.bodyModels = fp.bodyModels || []; fp.bodyModels.push(model); }
-    }
+    if (fp.bodies3d?.length) return fp.bodies3d;
+    const rows = modelBodies(fp), models = rows.map(r => r.model).filter(Boolean);
+    fp.bodies3d = rows.map(r => r.body);
+    if (models.length) fp.bodyModels = [...(fp.bodyModels || []), ...models];
+    delete fp.model3d?.more;
     return fp.bodies3d;
   }
   function pruneBodyModels(fp) {
@@ -961,10 +943,12 @@ globalThis.WaffleFootprintEditor = (() => {
     if (!firstStep) return;
     const asset = bodyAssetOf(fp, firstStep);
     if (asset?.stepText || fp.model3d) {
+      const {scale, hidden, ...old} = fp.model3d || {};
+      if (asset) for (const k of FILE_KEYS) delete old[k];   // the file of another body, once the first one is gone
       fp.model3d = {
-        ...(fp.model3d || {}),
-        file: asset?.file || fp.model3d?.file || (firstStep.identifier + ".step"),
-        ...(asset?.stepText ? {stepText: asset.stepText} : {}),
+        ...old,
+        file: asset?.file || old.file || (firstStep.identifier + ".step"),
+        ...fileOf(asset), ...(firstStep.scale && {scale: firstStep.scale}), ...(firstStep.hidden && {hidden: true}),
         offset: [r6(firstStep.at[0]), r6(-firstStep.at[1]), r6(firstStep.dz)],
         rotation: [r6(firstStep.rotation[0]), r6(firstStep.rotation[1]), r6(firstStep.rotation[2])]
       };
@@ -1028,6 +1012,11 @@ globalThis.WaffleFootprintEditor = (() => {
     if (Array.isArray(patch.rotation) && patch.rotation.length === 3) {
       b.rotation = patch.rotation.map((v, i) => Number.isFinite(v) ? r6(v) : b.rotation[i]);
     }
+    if (typeof patch.hidden === "boolean") { if (patch.hidden) b.hidden = true; else delete b.hidden; }
+    if (Array.isArray(patch.scale) && patch.scale.length === 3) {
+      const s = patch.scale.map((v, i) => Number.isFinite(v) && v > 0 ? r6(v) : (b.scale?.[i] ?? 1));
+      if (s.every(v => Math.abs(v - 1) < 1e-6)) delete b.scale; else b.scale = s;
+    }
     if (Number.isInteger(patch.color)) b.color = clamp(patch.color, 0, 0xffffff);
     else if (typeof patch.hexColor === "string") b.color = hexToBgr(patch.hexColor);
     if (Number.isFinite(patch.opacity)) b.opacity = r6(clamp(patch.opacity, 0, 1));
@@ -1043,11 +1032,8 @@ globalThis.WaffleFootprintEditor = (() => {
     return b;
   }
   function removeBody3d(fp, index) {
-    if (!Array.isArray(fp.bodies3d)) {
-      if (index === 0 && fp.model3d) { delete fp.model3d; return true; }
-      return false;
-    }
-    if (index < 0 || index >= fp.bodies3d.length) return false;
+    if (!(index >= 0 && index < listBodies3d(fp).length)) return false;
+    ensureBodiesArray(fp);
     const [removed] = fp.bodies3d.splice(index, 1);
     pruneBodyModels(fp);
     if (!fp.bodies3d.length) {
@@ -1434,7 +1420,7 @@ globalThis.WaffleFootprintEditor = (() => {
     const fp = () => draft.footprint;
     const frame = editorFrame(ui, el, {asTab: !!ctx.asTab, tabId, icon: "chip", editor: "Footprint editor", className: "fe-dialog", rotateLabel: "Rotate",
       onSave: () => save(false), onSavePlace: () => save(true), onCancel: () => tryClose()});
-    const {dlg, saveButton, placeButton} = frame;
+    const {dlg, placeButton} = frame;
     const shortcutText = text => WaffleNavCommon.shortcutParts(text, {enter: "Enter", escape: "Escape", shift: "Shift"});
     const endRenumber = " Press {enter} or {escape} to finish.";
 
@@ -2238,7 +2224,7 @@ globalThis.WaffleFootprintEditor = (() => {
         }
         // Full per-layer padstack editor (simple, tmb, full).
         const curMode = same("stackMode") || (pads.every(p => !p.stackMode) ? "simple" : "");
-        const stackValues = [["simple", "Simple (same on all layers)"], ["tmb", "Top / Middle / Bottom"], ["full", "Full per-layer stack"]];
+        const stackValues = [["simple", "Simple (same on all layers)"], ["tmb", "Top / middle / bottom"], ["full", "Full per-layer stack"]];
         field(parent, "Pad stack", curMode, v => v && apply(p => normalizePadStack(p, v, ctx.innerLayers?.())), {
           values: curMode === "" ? [["", "—"], ...stackValues] : stackValues,
           title: "Per-layer pad stack: shape, size, corner radius and offset per copper layer."
@@ -2289,10 +2275,10 @@ globalThis.WaffleFootprintEditor = (() => {
         const p0 = pads[0], aps = p0.pasteApertures || [];
         const ps = section(parent, "Paste windows (" + aps.length + ")");
         const gridState = {cols: Math.max(2, Math.round(p0.w / 1.4)), rows: Math.max(2, Math.round(p0.h / 1.4)), coverage: 65};
-        const gp = rowBox(ps, "fe-pair fe-triple");
+        const gp = rowBox(ps, "fe-pair");
         field(gp, "Cols", gridState.cols, v => { gridState.cols = Math.max(1, Math.round(v)); }, {number: true, min: 1, integer: true, unit: ""});
         field(gp, "Rows", gridState.rows, v => { gridState.rows = Math.max(1, Math.round(v)); }, {number: true, min: 1, integer: true, unit: ""});
-        field(gp, "Area %", gridState.coverage, v => { gridState.coverage = clamp(v, 5, 100); }, {number: true, min: 5, unit: "%"});
+        field(ps, "Area", gridState.coverage, v => { gridState.coverage = clamp(v, 5, 100); }, {number: true, min: 5, unit: "%"});
         const acts = rowBox(ps, "fe-inline-actions");
         acts.append(
           ui.button("Generate grid", () => apply(p => setPadMaskControl(p, {pasteApertures: generatePasteWindows(p, {cols: gridState.cols, rows: gridState.rows, coverage: gridState.coverage / 100}).apertures})), "lib-mini"),
@@ -2442,13 +2428,14 @@ globalThis.WaffleFootprintEditor = (() => {
       field(bSec, "Default height", fp().height ?? "", v => change(() => { if (v == null) delete fp().height; else fp().height = v; }), {number: true, optional: true, min: 0, unit: "mm", title: "Used when no explicit 3D body is defined."});
       const stepInput = el("input"); stepInput.type = "file"; stepInput.accept = ".step,.stp,.STEP,.STP"; stepInput.hidden = true;
       let stepReplaceIndex = -1;
-      const stepNote = el("p", null, "fe-note"); // reading a STEP model, or why it failed
+      const stepNote = el("p", null, "fe-note"), say = text => { stepNote.textContent = text; stepNote.hidden = !text; }; // reading a STEP model, or why it failed
+      say("");
       stepInput.onchange = async () => {
         const f = stepInput.files?.[0]; if (!f) return;
-        if (f.size > 32 * 1048576) { stepNote.textContent = "That STEP model is larger than 32 MB."; return; }
+        if (f.size > 32 * 1048576) { say("That STEP model is larger than 32 MB."); return; }
         const request = ++stepRequest;
         try {
-          stepNote.textContent = "Reading " + f.name + "…";
+          say("Reading " + f.name + "…");
           const lazy = globalThis.WaffleLazy, client = await lazy.need("WaffleTranslatorClient");
           const r = await client.import([await client.open(f)], {translator: "step"});
           const reader = await lazy.need("WaffleSTEPImport");
@@ -2467,21 +2454,31 @@ globalThis.WaffleFootprintEditor = (() => {
               selectedBody = addBody3d(fp(), nb, model);
             }
           });
-        } catch (e) { if (request === stepRequest) stepNote.textContent = e.message; }
+        } catch (e) { if (request === stepRequest) say(e.message); }
       };
-      bSec.append(stepInput, stepNote);
+      bSec.firstElementChild.append(stepInput); bSec.append(stepNote);
       if (!bodies.length) bSec.append(K.empty({title: "No 3D bodies yet", text: "Add an extruded body or embed one or more STEP models."}));
 
       if (bodies.length) {
         selectedBody = clamp(selectedBody, 0, bodies.length - 1);
+        const projectId = ctx.project?.id || WaffleNavHost.project()?.id || "";
+        const isScaled = body => Array.isArray(body.scale) && body.scale.some(v => Math.abs((+v || 1) - 1) > 1e-6);
+        const linkOf = entry => WafflePartBody.linkOf(entry.asset);
+        const unmapped = link => !!link && !WaffleKiCadModels.known(link, projectId);
         const listEl = rowBox(bSec, "ui-list fe-body-list");
         listEl.setAttribute("role", "listbox"); listEl.setAttribute("aria-label", "3D bodies");
         bodies.forEach((entry, idx) => {
           const row = el("button", null, "ui-row");
           row.type = "button"; row.setAttribute("role", "option"); row.setAttribute("aria-selected", String(idx === selectedBody));
+          if (entry.body.hidden) row.dataset.hidden = "true";
           const sw = el("span", null, "fe-swatch"); sw.style.setProperty("--swatch", bgrToHex(entry.body.color));
           const txt = el("span", null, "ui-row-text"); txt.append(el("span", entry.body.identifier || ("Body " + (idx + 1)), "ui-row-title"));
-          row.append(sw, txt, el("span", entry.body.type === "step" ? "STEP" : `${r6(entry.body.maxZ - entry.body.minZ)} mm`, "ui-row-meta"));
+          const meta = el("span", null, "ui-row-meta fe-body-meta");
+          if (entry.body.hidden) meta.append(K.badge("Hidden"));
+          if (isScaled(entry.body)) meta.append(K.badge("Scaled"));
+          if (unmapped(linkOf(entry))) meta.append(K.badge("Folder not set", "warning"));
+          meta.append(el("span", entry.body.type === "step" ? "STEP" : `${r6(entry.body.maxZ - entry.body.minZ)} mm`));
+          row.append(sw, txt, meta);
           row.onclick = () => { selectedBody = idx; renderProps(); };
           listEl.append(row);
         });
@@ -2501,15 +2498,24 @@ globalThis.WaffleFootprintEditor = (() => {
             field(off, "Off X", b.at[0], v => upd({x: v}), {number: true});
             field(off, "Off Y", b.at[1], v => upd({y: v}), {number: true});
           } else {
-            bSec.append(el("p", (cur.file || "STEP") + (cur.stepText ? " · " + Math.round(cur.stepText.length / 1024) + " KB" : ""), "fe-note"));
-            const off = rowBox(bSec, "fe-pair fe-triple");
-            field(off, "Off X", b.at[0], v => upd({x: v}), {number: true});
-            field(off, "Off Y", b.at[1], v => upd({y: v}), {number: true});
-            field(off, "Off Z", b.dz, v => upd({dz: v}), {number: true});
-            const rot = rowBox(bSec, "fe-pair fe-triple");
-            ["X", "Y", "Z"].forEach((ax, i) => field(rot, "Rot " + ax + "°", b.rotation[i] ?? 0, v => {
+            const link = linkOf(cur);
+            bSec.append(el("p", (link || cur.file || "STEP") + (cur.stepText ? " · " + Math.round(cur.stepText.length / 1024) + " KB" : ""), "fe-note"));
+            if (unmapped(link)) bSec.append(K.notice({tone: "warning", text: "No KiCad 3D model folder is set for this path.",
+              actions: [K.button("Choose folder…", {variant: "quiet", size: "sm", run: async () => {
+                const UI = await globalThis.WaffleLazy.need("WaffleLibrarySourcesUI");
+                const md = await UI.modelFolders();
+                md?.addEventListener?.("close", () => { if (dlg.open) renderProps(); }, {once: true});
+              }})]}));
+            bSec.append(K.propRow("Visible", K.switchRow("Visible", {checked: !b.hidden, hideLabel: true, onChange: on => upd({hidden: !on})})));
+            field(bSec, "Off X", b.at[0], v => upd({x: v}), {number: true});
+            field(bSec, "Off Y", b.at[1], v => upd({y: v}), {number: true});
+            field(bSec, "Off Z", b.dz, v => upd({dz: v}), {number: true});
+            ["X", "Y", "Z"].forEach((ax, i) => field(bSec, "Rot " + ax, b.rotation[i] ?? 0, v => {
               const next = [...b.rotation]; next[i] = v; upd({rotation: next});
-            }, {number: true, unit: "deg"}));
+            }, {number: true, unit: "°"}));
+            if (isScaled(b)) ["X", "Y", "Z"].forEach((ax, i) => field(bSec, "Scale " + ax, b.scale[i] ?? 1, v => {
+              const next = [...(b.scale || [1, 1, 1])]; next[i] = Math.max(.001, v); upd({scale: next});
+            }, {number: true, min: .001}));
           }
           const colorInput = el("input", null, "ui-color-well");
           colorInput.type = "color"; colorInput.value = bgrToHex(b.color); colorInput.setAttribute("aria-label", "3D body colour");
@@ -2519,7 +2525,7 @@ globalThis.WaffleFootprintEditor = (() => {
           field(bSec, "Opacity", Math.round((b.opacity ?? 1) * 100), v => upd({opacity: clamp(v / 100, .1, 1)}), {number: true, min: 10, unit: "%"});
           const rowActs = rowBox(bSec, "fe-inline-actions");
           if (b.type === "step") rowActs.append(ui.button("Replace STEP…", () => { stepReplaceIndex = selectedBody; stepInput.value = ""; stepInput.click(); }, "lib-mini", "quiet"));
-          rowActs.append(ui.button("Remove body", () => change(() => { removeBody3d(fp(), selectedBody); selectedBody = Math.max(0, selectedBody - 1); }), "lib-mini", "danger"));
+          rowActs.append(ui.button("Remove body", () => change(() => { removeBody3d(fp(), selectedBody); selectedBody = Math.max(0, selectedBody - 1); }), "lib-mini", "quiet"));
         }
       }
       quickAddSection();
@@ -2532,7 +2538,7 @@ globalThis.WaffleFootprintEditor = (() => {
       quick("Courtyard from pads and body (+0.25 mm)", function courtyard() { return addCourtyard(.25); });
       quick("Silk outline around pads", function silk() { return addSilk(); });
       quick("Designator text on silk", function designator() { return addDesignator(); });
-      if (fp().wizard && ctx.reopenWizard) list.append(K.button("Re-open in IPC wizard…", {size: "sm", run: async () => {
+      if (fp().wizard && ctx.reopenWizard) list.append(K.button("IPC footprint wizard…", {size: "sm", run: async () => {
         if (!await hist.settle() || ctx.currentDraft?.() === false) return;
         // Discard uses the original definition. A clean or saved draft may
         // still need changes from the symbol editor before the wizard opens.
@@ -2548,23 +2554,7 @@ globalThis.WaffleFootprintEditor = (() => {
       if (!added.length) { hint.textContent = "Add pads first."; return; }
       selection = {pads: new Set(), shapes: new Set(added.map(x => fp().shapes.indexOf(x)).filter(i => i >= 0))};
       refresh();
-      reveal(added);
-    }
-    function reveal(shapes) {
-      const corners = list => list.flatMap(x => { const r = shapeBox(x); return r ? [[r[0], r[1]], [r[2], r[3]]] : []; });
-      const r = canvas.getBoundingClientRect(), seen = b => {
-        const a = stage.toScreen([b[0], b[1]]), z = stage.toScreen([b[2], b[3]]);
-        return Math.min(a[0], z[0]) >= 0 && Math.min(a[1], z[1]) >= 0 && Math.max(a[0], z[0]) <= r.width && Math.max(a[1], z[1]) <= r.height;
-      };
-      const mine = A.bounds(corners(shapes));
-      if (!mine || !r.width || seen(mine)) return;
-      const pads = fp().pads.map(padRectOf).flatMap(b => [[b[0], b[1]], [b[2], b[3]]]);
-      const all = A.bounds([...pads, ...corners(fp().shapes)]);
-      const a = stage.toScreen([all[0], all[1]]), z = stage.toScreen([all[2], all[3]]);
-      const f = Math.min(1, .85 * r.width / Math.max(1, Math.abs(z[0] - a[0])), .85 * r.height / Math.max(1, Math.abs(z[1] - a[1])));
-      stage.zoom(f, [(a[0] + z[0]) / 2, (a[1] + z[1]) / 2]);
-      const p = stage.toScreen([(all[0] + all[2]) / 2, (all[1] + all[3]) / 2]);
-      stage.pan(Math.round(r.width / 2 - p[0]), Math.round(r.height / 2 - p[1]));
+      stage.reveal(A.bounds(added.flatMap(x => { const r = shapeBox(x); return r ? [[r[0], r[1]], [r[2], r[3]]] : []; })));
     }
     function addDesignator() {
       const b = extents(), court = fp().shapes.filter(s => layerKey(s) === "courtyard").map(shapeBox).filter(Boolean);
@@ -2622,7 +2612,7 @@ globalThis.WaffleFootprintEditor = (() => {
       if (fp().pads.length < 300) issues = WaffleLibrary.checkFootprint(fp());
       else checkTimer = setTimeout(runChecks, 120);
       heading();
-      hist.refreshSaveButton(saveButton);
+      hist.sync();
       syncPlaceButton(placeButton, isObsolete(draft));
       invalidate3D();
       rebuildLayerToggles();
@@ -2655,8 +2645,8 @@ globalThis.WaffleFootprintEditor = (() => {
         if (id === "pad") setTool("select");
       },
       commands: () => [
-        ...undoCommands("footprint", "Footprint Editor", undo, redo, doUndo),
-        {key: "cmd:footprint:toggle-3d", kind: "command", label: "Toggle 3D Preview", detail: "Footprint Editor", run: () => setViewMode(viewMode === "2d" ? "split" : "2d")}
+        ...undoCommands("footprint", "Footprint editor", undo, redo, doUndo),
+        {key: "cmd:footprint:toggle-3d", kind: "command", label: "Toggle 3D preview", detail: "Footprint editor", run: () => setViewMode(viewMode === "2d" ? "split" : "2d")}
       ]
     });
     // ResizeObserver for live 3D canvas repaint.

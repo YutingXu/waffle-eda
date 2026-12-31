@@ -6,7 +6,7 @@
     {"command": "autoroute-connection", "title": "Auto route connection…", "category": "Routing", "when": "pcb", "short": "Connection", "edits": "document"},
     {"command": "autoroute-component", "title": "Auto route component…", "category": "Routing", "when": "pcb", "short": "Component", "edits": "document"},
     {"command": "autoroute-area", "title": "Auto route area…", "category": "Routing", "when": "pcb", "short": "Area", "edits": "document"},
-    {"command": "fanout", "title": "Fanout…", "category": "Routing", "when": "pcb", "short": "Fanout", "edits": "document"}
+    {"command": "fanout", "title": "Fanout…", "category": "Routing", "when": "pcb", "edits": "document"}
   ],
   "keybindings": [
     {"command": "autoroute-all", "key": "A A", "when": "pcb", "label": "Auto route all", "order": 2510},

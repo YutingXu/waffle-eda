@@ -12,12 +12,7 @@
   padding:var(--s-8) var(--s-12) var(--s-12);
   container-type:inline-size;
 }
-/* A narrow card puts a segmented control on its own row under its caption, as a stacked property row does,
-   so every segment keeps room for its label. */
-@container (width < 290px) {
-  .sch-channels-card .ui-prop-row:has(> .ui-segmented) {grid-template-columns:minmax(0,1fr);row-gap:var(--s-2)}
-}
-/* A touch stepper in the card of the smallest window does too: its two buttons leave the value no room beside a caption. */
+/* A touch stepper in the card of the smallest window goes under its caption: its two buttons leave the value no room beside a caption. */
 @media (any-pointer:coarse) {
   @container (width < 200px) {.sch-channels-card .ui-prop-row:has(> .ui-stepper) {grid-template-columns:minmax(0,1fr);row-gap:var(--s-2)}}
 }

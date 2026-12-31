@@ -62,7 +62,7 @@ globalThis.WaffleAIProvidersDesktop = (() => {
     function close() { policyListeners.delete(check); for (const off of unsubscribe) off?.(); }
     const selection = (context.selection ?? []).slice(0,8).filter(id => doc.items.some(item => item.id === id));
     const sources = ["erc","drc"].filter(source => policy.tools.includes("run_" + source));
-    const findingCounts = sources.length ? G.WaffleChecks?.summary({docs:[documentId],sources}) : null;
+    const findingCounts = sources.length ? G.WaffleChecks?.listed(project, {documents:[documentId],sources}).counts : null;
     return {
       close,
       async prepare() {

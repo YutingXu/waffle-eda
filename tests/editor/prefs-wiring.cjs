@@ -71,6 +71,31 @@ assert.equal(WafflePref.get("general.autoIncrement", true), false, "WafflePref r
   delete globalThis.WaffleNavHost; delete globalThis.WafflePCBEdit;
 }
 
+// ---- a menu toggle over a setting with more choices gives back the choice it took away ---------------------
+{
+  for (const mode of ["shift", "on"]) {
+    P.set("routing.dragReroute", mode); P.set("pcb.rerouteOnDrag", false);
+    assert.equal(P.get("routing.dragReroute"), "off");
+    P.reload();
+    P.set("pcb.rerouteOnDrag", true);
+    assert.equal(P.get("routing.dragReroute"), mode, mode + " comes back, after a restart too");
+  }
+  P.set("routing.dragReroute", "shift"); P.reset(["routing.dragReroute", "routing.dragRerouteLast"]);
+  assert.equal(P.get("pcb.rerouteOnDrag"), true);
+  // A key named after the setting is another setting, and another window's change is stored by that window alone.
+  const keys = ["routing.dragReroute", "routing.dragRerouteLast", "pcb.rerouteOnDrag"], state = () => keys.map(P.get);
+  P.set("routing.dragReroute", "off"); P.set("routing.dragRerouteCap", 12);
+  assert.deepEqual(state(), ["off", "on", false], "its limit leaves it off");
+  P.reset([...keys, "routing.dragRerouteCap"]);
+  const raw = JSON.parse(store.get("atrium.prefs"));
+  Object.assign(raw.values, {"routing.dragReroute": "off", "routing.dragRerouteLast": "shift", "pcb.rerouteOnDrag": false});
+  store.set("atrium.prefs", JSON.stringify(raw));
+  const now = Date.now; Date.now = () => now() + 2000; // this window's own last changes are not made again on it
+  P.set("routing.dragRerouteDepth", 3); Date.now = now;
+  assert.deepEqual(state(), ["off", "shift", false], "a stored change from another window stands");
+  assert.deepEqual(JSON.parse(store.get("atrium.prefs")).values, {...raw.values, "routing.dragRerouteDepth": 3});
+}
+
 // ---- sheet defaults and auto-junctions ---------------------------------------------------------------------
 {
   P.set("schematic.grid", 2.54); P.set("pcb.grid", .1);

@@ -102,6 +102,9 @@ require("../support/async-suite.cjs")(async () => {
     h.edit(); h.shown = {id: "p2", documents: [{id: "b", at: 1}]}; h.say("replace"); h.say("document");
     assert.deepEqual(log.splice(0), ["document true", "document false"]);
     await task(); frame(); await task(); assert.deepEqual(log.splice(0), ["start b1"]);
+    // A file of the project that is read (for a question to the agent) changes what is checked against, with no edit.
+    h.shown.documents[0].at++; h.say("reread"); await task(); frame(); await task(); assert.deepEqual(log.splice(0), ["start b2"]);
+    h.say("reread"); await task(); frame(); await task(); assert.deepEqual(log, [], "what is up to date is not checked again");
     check(h, log, {*start(d) { try { log.push(yield new Promise((resolve, reject) => answers.push({resolve, reject}))); } catch (e) { log.push("caught " + e); } }, due: () => true});
     F.plan("rules"); frame(); await task(); answers.pop().resolve("yes"); await task(); assert.deepEqual(log.splice(0), ["yes"]);
     F.plan("rules"); await task(); answers.pop().reject("no"); await task(); assert.deepEqual(log.splice(0), ["caught no"]);
@@ -109,7 +112,7 @@ require("../support/async-suite.cjs")(async () => {
     h.moving = null; h.say("move-end"); await task(); assert.deepEqual(log.splice(0), ["in a drag"]);
     check(h, log); h.sayFrame("change");
     power({visible: false}); h.edit(); await task(); frame(); await task(); assert.deepEqual(log, [], "nothing runs in a covered window");
-    power({visible: true}); frame(); await task(); assert.deepEqual(log.splice(0), ["start b2"]);
+    power({visible: true}); frame(); await task(); assert.deepEqual(log.splice(0), ["start b3"]);
     let modes = 0; check(h, log, {efficiency: true, enabled: () => { modes++; return false; }});
     power({visible: true}); assert.equal(modes, 0); power({efficient: true}); assert.equal(modes, 1, "a client that asked for it is planned again");
     H.attach(editor()); assert.equal(h.count(), 0, "another host: the first is left");

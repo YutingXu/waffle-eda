@@ -1,11 +1,12 @@
 "use strict";
 
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Altium chords that need a tool of their own (lazy: lazy.js loads it on first use).
 //
-//   S T                  Select Touching Line: click two points; everything the line crosses is selected.
-//   S C                  Select Connection: the tracks and vias between two pads (it stops at pads).
-//   S P                  Select Physical Connection: all copper joined to the seed, through pads too.
+//   S T                  Select touching line: click two points; everything the line crosses is selected.
+//   S C                  Select connection: the tracks and vias between two pads (it stops at pads).
+//   S P                  Select physical connection: all copper joined to the seed, through pads too.
 //   Edit › Align › Align…  (E G A, A A on sheets) horizontal and vertical alignment, distribution,
 //                        fixed spacing and grid snap in one undo step. E G … mirrors the A … chords.
 //   Increase / Decrease Horizontal / Vertical Spacing (Edit › Align, boards): ± one grid step.
@@ -103,6 +104,34 @@ globalThis.WaffleAltiumTools = (() => {
     const nets = new Set([...seeds.filter(i => i.kind !== "part").map(i => i.net || ""), ...all.filter(p => seedParts.has(p.part)).map(p => p.net)]);
     const pads = all.filter(p => nets.has(p.net) || !p.net);
     const copper = doc.items.filter(i => copperItem(i) && nets.has(i.net || ""));
+    const slack = (x, y) => Math.max(1e-9, (Math.abs(x) + Math.abs(y)) * 1e-12);
+    const padBox = p => {
+      const r = Math.max(0, p.r) + 1e-4 + slack(p.at[0], p.at[1]);
+      return [p.at[0] - r, p.at[1] - r, p.at[0] + r, p.at[1] + r];
+    };
+    const copperBox = c => {
+      const r = Math.max(0, reachOf(c)) + 1e-4;
+      if (c.kind === "via") {
+        const m = r + slack(c.x, c.y);
+        return [c.x - m, c.y - m, c.x + m, c.y + m];
+      }
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const p of c.points) {
+        if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0];
+        if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1];
+      }
+      const m = r + slack(Math.max(Math.abs(x0), Math.abs(x1)), Math.max(Math.abs(y0), Math.abs(y1)));
+      return [x0 - m, y0 - m, x1 + m, y1 + m];
+    };
+    const copperEntries = copper.map(item => ({item, box: copperBox(item)}));
+    const boxOf = new Map(copperEntries.map(e => [e.item, e.box]));
+    const copperIndex = copperEntries.length > 8 ? WaffleSpatial.create(copperEntries, e => e.box, 4) : null;
+    const padIndex = pads.length > 8 ? WaffleSpatial.create(pads, padBox, 4) : null;
+    const padsAt = q => {
+      if (!padIndex) return pads;
+      const s = slack(q[0], q[1]);
+      return padIndex.query([q[0] - s, q[1] - s, q[0] + s, q[1] + s]);
+    };
     const seen = new Set(), out = [], todo = [];
     const visit = c => {if (!seen.has(c.id)) {seen.add(c.id); out.push(c.id); todo.push(c);}};
     // A pad seed (or a part's pin under a selected part) starts from the copper on it.
@@ -110,24 +139,37 @@ globalThis.WaffleAltiumTools = (() => {
       if (copperItem(s)) visit(s);
       else if (s.kind === "pad" || s.kind === "part") {
         const mine = pads.filter(p => p.id === s.id || p.part === s.id);
-        for (const c of copper) if (mine.some(p => atPad(c, p))) visit(c);
+        for (const p of mine) {
+          const cands = copperIndex ? copperIndex.query(padBox(p)) : copperEntries;
+          for (const {item: c} of cands) if (!seen.has(c.id) && atPad(c, p)) visit(c);
+        }
       }
     }
     const padSeen = new Set();
     while (todo.length) {
       const a = todo.pop();
-      for (const b of copper) {
+      const nearCopper = copperIndex ? copperIndex.query(boxOf.get(a)) : copperEntries;
+      for (const {item: b} of nearCopper) {
         if (seen.has(b.id)) continue;
         const js = joints(a, b); if (!js.length) continue;
         // Connection: copper that only meets inside a pad belongs to another pad-to-pad connection.
-        if (!o.physical && js.every(q => pads.some(p => onPadLayer(a, p) && onPadLayer(b, p) && Math.hypot(q[0] - p.at[0], q[1] - p.at[1]) <= p.r + 1e-4))) continue;
+        if (!o.physical && js.every(q => padsAt(q)
+          .some(p => onPadLayer(a, p) && onPadLayer(b, p) && Math.hypot(q[0] - p.at[0], q[1] - p.at[1]) <= p.r + 1e-4))) continue;
         visit(b);
       }
-      if (o.physical) for (const p of pads) {
-        const key = p.id || p.part + "@" + p.at.join(",");
-        if (padSeen.has(key) || !atPad(a, p)) continue;
-        padSeen.add(key); if (p.id && !seen.has(p.id)) {seen.add(p.id); out.push(p.id);}
-        for (const b of copper) if (!seen.has(b.id) && atPad(b, p)) visit(b);
+      if (o.physical) {
+        const nearPads = padIndex ? (() => {
+          const hit = new Set();
+          for (const q of ends(a)) for (const p of padsAt(q)) hit.add(p);
+          return hit;
+        })() : pads;
+        for (const p of nearPads) {
+          const key = p.id || p.part + "@" + p.at.join(",");
+          if (padSeen.has(key) || !atPad(a, p)) continue;
+          padSeen.add(key); if (p.id && !seen.has(p.id)) {seen.add(p.id); out.push(p.id);}
+          const padCopper = copperIndex ? copperIndex.query(padBox(p)) : copperEntries;
+          for (const {item: b} of padCopper) if (!seen.has(b.id) && atPad(b, p)) visit(b);
+        }
       }
     }
     return out;
@@ -190,7 +232,7 @@ globalThis.WaffleAltiumTools = (() => {
 
   async function selectTouching() {
     const d = host.doc(); if (d.kind === "panel") return;
-    const a = await host.pickPoint("Select Touching Line: click the start of the line. Escape cancels.", {reads:true}); if (!a) return;
+    const a = await host.pickPoint("Select touching line: click the start of the line. Escape cancels.", {reads:true}); if (!a) return;
     linePick = a;
     let b;
     try {b = await host.pickPoint("Click the end of the line: everything it touches is selected.", {reads:true, moved:() => host.redraw()});}
@@ -201,7 +243,7 @@ globalThis.WaffleAltiumTools = (() => {
   }
   async function selectConnection(physical) {
     if (host.only2D?.()) return;
-    const d = host.doc(), what = physical ? "Select Physical Connection" : "Select Connection";
+    const d = host.doc(), what = physical ? "Select physical connection" : "Select connection";
     if (d.kind !== "pcb") {info(what + " works on a board layout.[ On a sheet, {select-net} selects a net.]"); return;}
     const usable = i => copperItem(i) || i.kind === "pad" || i.kind === "part";
     let seeds = host.selection().filter(id => usable(d.items.find(i => i.id === id) || {}));
@@ -300,13 +342,13 @@ globalThis.WaffleAltiumTools = (() => {
     const L = globalThis.WaffleLazy; if (!globalThis.WaffleRooms && L) await L.need("WaffleRooms").catch(() => {});
     if (!current()) return;
     let room = roomAt(d, host.defs(), host.selection(), null);
-    if (!room) {const p = await host.pickPoint("Auto Route Room: click inside a room. Escape cancels.", {focusMoved}); if (!p || !current()) return; room = roomAt(d, host.defs(), [], raw(p));}
+    if (!room) {const p = await host.pickPoint("Auto route room: click inside a room. Escape cancels.", {focusMoved}); if (!p || !current()) return; room = roomAt(d, host.defs(), [], raw(p));}
     if (!room) {info("Click inside a room."); return;}
     const parts = roomParts(d, host.defs(), room);
     if (!parts.length) {info("Room " + (room.name || "") + " has no components."); return;}
     host.select(parts);
     host.act("autoroute-component");
-    info("Auto Route Room " + (room.name || "") + ": " + plural(parts.length, "component") + " chosen. Press Route Component to start.");
+    info("Auto route room " + (room.name || "") + ": " + plural(parts.length, "component") + " chosen. Press Route component to start.");
   }
 
   // + / −: copper and non-copper layers. A route steps through the layers its rules allow.

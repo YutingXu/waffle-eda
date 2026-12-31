@@ -495,6 +495,32 @@ function clearanceHeld(v, pads, ctx) {
     return rule(ctx, "clearance", r => near(r.gap, Math.max(+N(v), least)) && /^pad where /.test(r.scope.source) && names(WaffleDesignQueryParser.parse(r.scope.source).ast));
   });
 }
+function spanLayers(e, ctx) {
+  const all = ctx.entries.filter(x => x.kind === "layers/layer" && x.file === e.file && /\.Cu$/.test(x.fields.name))
+    .sort((a, b) => +a.fields.ordinal - +b.fields.ordinal).map(x => copperName(x.fields.name));
+  if (e.kind !== "via") return all;
+  const ends = [].concat(e.fields.layers || []).map(copperName).map(l => all.indexOf(l)).filter(i => i >= 0);
+  if (ends.length < 2) return all;
+  return all.slice(Math.min(...ends), Math.max(...ends) + 1);
+}
+function landSize(t, layer) {
+  const row = t.stackMode === "full" ? t.padStack?.[layer] : t.stackMode === "tmb" ? t.padStack?.[layer === "Top" ? "Top" : layer === "Bottom" ? "Bottom" : "Mid"] : null;
+  return t.kind === "via" ? (row?.diameter ?? t.diameter ?? 0) : Math.min(row?.w ?? t.w ?? 0, row?.h ?? t.h ?? 0);
+}
+const unusedHeld = (v, t, e, ctx) => {
+  const span = spanLayers(e, ctx);
+  if (!yes(v)) return span.every(l => landSize(t, l) > 0);
+  return span.length <= 2 && yes(e.fields.keep_end_layers) || t.stackMode === "full" && span.some(l => landSize(t, l) === 0);
+};
+const keepEndsHeld = (v, t, e, ctx) => {
+  if (!yes(e.fields.remove_unused_layers)) return true;
+  const span = spanLayers(e, ctx);
+  return !yes(v) || span.length >= 2 && landSize(t, span[0]) > 0 && landSize(t, span.at(-1)) > 0;
+};
+const zoneLayersHeld = (v, t, e, ctx) => {
+  const span = new Set(spanLayers(e, ctx)), layers = [].concat(v).map(copperName).filter(l => l && span.has(l));
+  return layers.length > 0 && layers.every(l => landSize(t, l) > 0);
+};
 const PAD = {
   locate:padTarget,
   fields:{
@@ -529,7 +555,7 @@ const PAD = {
       return lands.every(land => same([land.x ?? t.x, land.y ?? t.y], landAt(e)));
     }},
     layers:{held:padLayersHeld},
-    remove_unused_layers:{held:v => !yes(v)}, keep_end_layers:{held:(v, t, e) => !yes(e.fields.remove_unused_layers)},
+    remove_unused_layers:{held:unusedHeld}, keep_end_layers:{held:keepEndsHeld}, zone_layer_connections:{held:zoneLayersHeld},
     pinfunction:{outside:PIN_COPY}, pintype:{outside:PIN_COPY},
     net:{held:(v, t, e, ctx) => {
       const part = ctx.target.get(footprintOf(e)), n = boardNet(netName(ctx, e, v));
@@ -549,6 +575,10 @@ const PAD = {
     solder_paste_margin:{held:(v, t, e, ctx) => pasteHeld(t, e, ctx)},
     solder_paste_margin_ratio:{held:(v, t, e, ctx) => pasteHeld(t, e, ctx)},
     solder_paste_ratio:{held:(v, t, e, ctx) => pasteHeld(t, e, ctx)},
+    die_length:{held:(v, t) => near(t.dieLength, N(v), 1e-6)},
+    thermal_bridge_width:{held:(v, t) => near(t.thermalBridgeWidth, N(v), 1e-6)},
+    thermal_gap:{held:(v, t) => near(t.thermalGap, N(v), 1e-6)},
+    thermal_bridge_angle:{held:(v, t) => near(t.thermalBridgeAngle, N(v), 1e-6)},
     locked:CHILD_LOCK,
     uuid:{outside:ID}
   }
@@ -777,9 +807,9 @@ const KINDS = {
       type:{held:(v, t) => v === "micro" ? t.microvia === true : v === "through" || !!t.fromLayer},
       net:{held:(v, t, e, ctx) => (t.net || "") === boardNet(netName(ctx, e, v))}, locked, uuid, tstamp:uuid,
       free:{held:(v, t) => !!t.free === yes(v), reason:/free-via mark is not kept/i},
-      remove_unused_layers:{held:v => !yes(v), reason:/unused-layer pad removal is not kept/i},
-      keep_end_layers:{held:(v, t, e) => !yes(e.fields.remove_unused_layers), reason:/unused-layer pad removal is not kept: .*end layers included/i},
-      zone_layer_connections:{reason:/per-layer zone connections are not kept/i},
+      remove_unused_layers:{held:unusedHeld},
+      keep_end_layers:{held:keepEndsHeld},
+      zone_layer_connections:{held:zoneLayersHeld},
       "teardrops.*":{reason:/teardrop settings are not kept/i}
     }
   },
@@ -823,7 +853,9 @@ const PROJECT = {
       // KiCad's class track width is the width new tracks get, not a limit: only a preferred width holds it.
       track_width:{held:(v, c, e, ctx) => classRule(ctx, c, "width", r => near(r.preferred, v))},
       via_diameter:{held:(v, c, e, ctx) => classRule(ctx, c, "viaStyle", r => near(r.diameterPreferred, v))},
-      via_drill:{held:(v, c, e, ctx) => classRule(ctx, c, "viaStyle", r => near(r.holePreferred, v))}
+      via_drill:{held:(v, c, e, ctx) => classRule(ctx, c, "viaStyle", r => near(r.holePreferred, v))},
+      diff_pair_width:{held:(v, c, e, ctx) => classRule(ctx, c, "diffPairsRouting", r => near(r.widthPreferred, v))},
+      diff_pair_gap:{held:(v, c, e, ctx) => classRule(ctx, c, "diffPairsRouting", r => near(r.gapPreferred, v))}
     }
   },
   "kicad_pro/net_settings/netclass_assignments":{locate:() => ({}), fields:{"*":{held:(v, t, e, ctx, name) => (ctx.model.signals?.nets?.[name]?.tags || []).includes(v)}}},

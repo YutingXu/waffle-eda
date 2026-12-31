@@ -48,37 +48,118 @@ globalThis.WaffleParallelSegment = (() => {
   }
   function scan(doc, defs, o) {
     const nets = new Set(); for (const i of doc.items || []) if (i.kind === "track" && i.net) nets.add(i.net);
-    const segs = segments(doc, nets), order = layerOrder(doc, defs), reach = Math.max(.1, ...o.rules.map(r => r.gap));
-    const CELL = Math.max(1, reach * 4), grid = new Map(), key = (x, y) => x * 73856093 ^ y * 19349663;
-    segs.forEach((s, i) => {
-      const m = reach + s.w;
-      const x0 = Math.floor((Math.min(s.a[0], s.b[0]) - m) / CELL), x1 = Math.floor((Math.max(s.a[0], s.b[0]) + m) / CELL);
-      const y0 = Math.floor((Math.min(s.a[1], s.b[1]) - m) / CELL), y1 = Math.floor((Math.max(s.a[1], s.b[1]) + m) / CELL);
-      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { const k = key(x, y); let c = grid.get(k); if (!c) grid.set(k, c = []); c.push(i); }
-    });
-    const seen = new Set(), out = [];
+    const segs = segments(doc, nets), order = layerOrder(o.scopeDoc || doc, defs);
+    const n = segs.length;
+    if (n < 2) { const empty = []; empty.candidates = 0; return empty; }
+    let reach = 0;
+    for (const r of o.rules || []) { const g = +r?.gap; if (Number.isFinite(g) && g > reach) reach = g; }
+    // Angle-bucketed rotated-frame sweep: two segments within 2° (COS_MAX) always fall in the
+    // same or adjacent 180°/89 (~2.022°) bin. Within each bin or adjacent bin pair, Cauchy-Schwarz
+    // guarantees |m·n - q·n| <= |m - q| <= (reach + EPS + (w1+w2)/2) / COS_MAX along any axis.
+    const BINS = 89, BIN = Math.PI / BINS, INV_COS = 1 / COS_MAX, HALF_INV = 0.5 * INV_COS;
+    const maxGap = (reach + EPS) * INV_COS + EPS;
+    const buckets = Array.from({length: BINS}, () => []);
+    for (let i = 0; i < n; i++) {
+      const s = segs[i];
+      let th = Math.atan2(s.uy, s.ux);
+      if (th < 0) th += Math.PI;
+      if (th >= Math.PI) th = 0;
+      buckets[Math.min(BINS - 1, Math.floor(th / BIN))].push(i);
+    }
+    const rows = [];
     let candidates = 0;
-    for (const cell of grid.values()) for (let p = 0; p < cell.length; p++) for (let q = p + 1; q < cell.length; q++) {
-      const i = Math.min(cell[p], cell[q]), j = Math.max(cell[p], cell[q]), s = segs[i], t = segs[j];
-      if (s.net === t.net) continue;
-      const pk = i * 4194304 + j; if (seen.has(pk)) continue; seen.add(pk);
+    const checkPair = (aIdx, bIdx) => {
+      const i = aIdx < bIdx ? aIdx : bIdx, j = aIdx < bIdx ? bIdx : aIdx, s = segs[i], t = segs[j];
+      if (s.net === t.net) return;
       const li = order.get(s.layer), lj = order.get(t.layer);
       const relation = s.layer === t.layer ? "same" : li != null && lj != null && Math.abs(li - lj) === 1 ? "adjacent" : null;
-      if (!relation) continue;
-      const rule = o.pick(s, t, relation); if (!rule) continue;
+      if (!relation) return;
+      const rule = o.pick(s, t, relation); if (!rule) return;
       candidates++;
-      const pr = parallel(s, t); if (!pr) continue;
+      const pr = parallel(s, t); if (!pr) return;
       const gap = Math.max(0, pr.sep - (s.w + t.w) / 2);
-      if (gap > rule.gap + EPS) continue;
-      out.push({a: s, b: t, length: pr.length, gap, relation, at: pr.at, rule});
+      if (gap > rule.gap + EPS) return;
+      rows.push([i, j, {a: s, b: t, length: pr.length, gap, relation, at: pr.at, rule}]);
+    };
+    const project = (indices, tx, ty) => {
+      const nx = -ty, ny = tx, out = new Array(indices.length);
+      for (let k = 0; k < indices.length; k++) {
+        const idx = indices[k], s = segs[idx], pad = s.w * HALF_INV;
+        const u0 = s.a[0] * tx + s.a[1] * ty, u1 = s.b[0] * tx + s.b[1] * ty;
+        const v0 = s.a[0] * nx + s.a[1] * ny, v1 = s.b[0] * nx + s.b[1] * ny;
+        out[k] = {
+          idx,
+          uLo: (u0 < u1 ? u0 : u1) - pad, uHi: (u0 > u1 ? u0 : u1) + pad,
+          vLo: (v0 < v1 ? v0 : v1) - pad, vHi: (v0 > v1 ? v0 : v1) + pad
+        };
+      }
+      return out;
+    };
+    // Pick the tighter sweep axis (cross-track v for parallel buses, along-track u for collinear chains).
+    const sweepKeys = lists => {
+      let uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity, uSum = 0, vSum = 0, tot = 0;
+      for (const list of lists) for (let k = 0; k < list.length; k++) {
+        const p = list[k]; tot++;
+        if (p.uLo < uMin) uMin = p.uLo; if (p.uHi > uMax) uMax = p.uHi;
+        if (p.vLo < vMin) vMin = p.vLo; if (p.vHi > vMax) vMax = p.vHi;
+        uSum += p.uHi - p.uLo; vSum += p.vHi - p.vLo;
+      }
+      const useV = (vSum / tot + maxGap) / Math.max(1e-9, vMax - vMin) <= (uSum / tot + maxGap) / Math.max(1e-9, uMax - uMin);
+      return useV ? ["vLo", "vHi", "uLo", "uHi"] : ["uLo", "uHi", "vLo", "vHi"];
+    };
+    const sweepStep = (p, opp, own, loK, hiK, oLoK, oHiK) => {
+      const cut = p[loK] - maxGap, oLo = p[oLoK] - maxGap, oHi = p[oHiK] + maxGap;
+      let w = 0;
+      for (let k = 0; k < opp.length; k++) {
+        const q = opp[k];
+        if (q[hiK] < cut) continue;
+        opp[w++] = q;
+        if (q[oHiK] >= oLo && q[oLoK] <= oHi) checkPair(p.idx, q.idx);
+      }
+      opp.length = w;
+      own.push(p);
+    };
+    const sweepSelf = list => {
+      if (list.length < 2) return;
+      const [loK, hiK, oLoK, oHiK] = sweepKeys([list]), active = [];
+      list.sort((a, b) => a[loK] - b[loK]);
+      for (let k = 0; k < list.length; k++) sweepStep(list[k], active, active, loK, hiK, oLoK, oHiK);
+    };
+    const sweepCross = (listA, listB) => {
+      if (!listA.length || !listB.length) return;
+      const [loK, hiK, oLoK, oHiK] = sweepKeys([listA, listB]), actA = [], actB = [];
+      listA.sort((a, b) => a[loK] - b[loK]);
+      listB.sort((a, b) => a[loK] - b[loK]);
+      let ia = 0, ib = 0;
+      while (ia < listA.length && ib < listB.length) {
+        if (listA[ia][loK] <= listB[ib][loK]) sweepStep(listA[ia++], actB, actA, loK, hiK, oLoK, oHiK);
+        else sweepStep(listB[ib++], actA, actB, loK, hiK, oLoK, oHiK);
+      }
+      while (ia < listA.length) sweepStep(listA[ia++], actB, actA, loK, hiK, oLoK, oHiK);
+      while (ib < listB.length) sweepStep(listB[ib++], actA, actB, loK, hiK, oLoK, oHiK);
+    };
+    for (let b = 0; b < BINS; b++) {
+      const aIds = buckets[b];
+      if (!aIds.length) continue;
+      if (aIds.length >= 2) {
+        const ref = segs[aIds[aIds.length >> 1]];
+        sweepSelf(project(aIds, ref.ux, ref.uy));
+      }
+      const bIds = buckets[(b + 1) % BINS];
+      if (bIds.length) {
+        const phi = (b + 1) * BIN, tx = Math.cos(phi), ty = Math.sin(phi);
+        sweepCross(project(aIds, tx, ty), project(bIds, tx, ty));
+      }
     }
+    rows.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+    const out = rows.map(r => r[2]);
     out.candidates = candidates;
     return out;
   }
-  function drc(doc, defs, {R, rules, flag}) {
+  function drc(doc, defs, {R, rules, flag, scopeDoc}) {
     const ok = (r, rel) => r.layers === "both" || r.layers === rel || (!r.layers && rel === "same");
     const pick = (s, t, rel) => { const r = R.pair("parallelSegment", {net: s.net, layer: s.layer}, {net: t.net, layer: t.layer}); return r && ok(r, rel) ? r : null; };
-    const hits = scan(doc, defs, {rules, pick});
+    const hits = scan(doc, defs, {rules, pick, scopeDoc});
     const sums = new Map();
     for (const h of hits) {
       const r = h.rule;

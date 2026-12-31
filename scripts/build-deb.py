@@ -56,7 +56,7 @@ def ar_member(name, content, epoch):
 def install_shared(root, install, base):
     """Install the shared companions, then the Linux host files."""
     linux_only = (
-        "native/bridge.js", "native/external_tools.py", "native/linux/waffle.py",
+        "native/bridge.js", "native/external_tools.py", "native/agent_tools.py", "native/linux/waffle.py",
         "native/linux/folder_project.py", "native/linux/notebook_media.py",
         "native/linux/lan_relay.py", "native/linux/self_update.py", "collab/relay/waffle_relay.py",
     )

@@ -1,10 +1,10 @@
 "use strict";
-// The Component classes tool surface (Design › Classes…, component-classes.css). The classes and their edits are
+// The Component classes tool surface (Design › Component classes…, component-classes.css). The classes and their edits are
 // component-classes.js (WaffleComponentClasses), which loads first; workers and the MCP server load only that file.
 //   open(host) -> the tool
 globalThis.WaffleComponentClassesUI = (() => {
   const {MAX_NAME, natural, validName, parts, list, names, store, set, add, removeMembers, remove, hasClassScopes, rename, memberInfo} = globalThis.WaffleComponentClasses;
-  // ------------------------------------------------------------------ tool surface (Design → Classes…)
+  // ------------------------------------------------------------------ tool surface (Design → Component classes…)
   // The stylesheet loads with the first panel (lazy.js loads scripts only for this module).
   function ensureCss() {
     if (typeof document === "undefined" || !document.head || document.querySelector?.('link[href="packages/pcb-editing/component-classes.css"]')) return;
@@ -100,14 +100,15 @@ globalThis.WaffleComponentClassesUI = (() => {
           if (!row) return;
           const value = await K.nameRow(row, {label: "Class name", validate: v => refusal(v, c.name)});
           if (!value || value === c.name) return;
-          const doc = host.doc(), project = host.project();
+          const same = WaffleProjectSession.capture(host, {document: true, object: false});
           const commit = safe(() => {
-            if (closed || host.doc() !== doc || host.project() !== project) return;
-            Waffle.editOrThrow(host, () => rename(doc, c.name, value, project), undefined, classFields(host.doc()));
+            if (closed) return;
+            if (!same()) throw Error("The project or document changed. Rename the class again.");
+            Waffle.editOrThrow(host, () => rename(host.doc(), c.name, value, host.project()), undefined, classFields(host.doc()));
             current = {name: value, source: "user"};
             paint(true);
           });
-          if (hasClassScopes(project) && (!globalThis.WaffleProjectRules || !globalThis.WaffleDesignQuery) && globalThis.WaffleLazy)
+          if (hasClassScopes(host.project()) && (!globalThis.WaffleProjectRules || !globalThis.WaffleDesignQuery) && globalThis.WaffleLazy)
             globalThis.WaffleLazy.need("WaffleRules").then(commit).catch(e => say(e.message));
           else commit();
         }

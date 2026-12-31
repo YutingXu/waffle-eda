@@ -46,7 +46,7 @@ async function stepWorker(browser) {
     }, [packed, packed.slice(0, -12) + "AAAAAAAAAAA="]);
     assert.equal(written.started, 1, "the file is written in a worker"); assert.equal(written.drawn, false); assert.ok(written.layers > 0, "the copper's module is loaded for it");
     assert.ok(written.same, "the worker writes the file that the page would");
-    assert.deepEqual(unread(written.notes), unread(written.here)); assert.match(written.notes.join(), /could not be read \(.+\); a generated body was used\./);
+    assert.deepEqual(unread(written.notes), unread(written.here)); assert.match(written.notes.join(), /could not be read \(.+\)\. A body drawn from the footprint stands in for it\./);
     assert.deepEqual(errors, []);
     console.log("PASS STEP workers: the reader keeps its script URL while it loads, and the writer gives what the page would");
   } finally { await page.close(); }

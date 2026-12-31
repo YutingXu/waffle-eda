@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // WaffleI18nCore: the full WaffleI18n (lazy; see docs/translating.md). The eager shim (i18n.js) keeps
 // English free; this file replaces it when a module needs plurals or Intl formatting
 // (WaffleLazy.need("WaffleI18nCore")) or a locale other than English is chosen. It takes over the
@@ -126,5 +127,6 @@ globalThis.WaffleI18nCore = (() => {
     scopes: () => scopes.slice(), setReverse(fn) { reverse = fn; }};
   api.core = true;
   g.WaffleI18n = api;
+  WaffleKernelHost.provide("i18n", api);
   return api;
 })();

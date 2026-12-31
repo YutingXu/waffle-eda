@@ -74,6 +74,10 @@ const part = (id, ref, def, x, y, extra = {}) => ({id, kind: "part", ref, def, x
   const viaArray = [];
   for (let a = -1.2; a <= 1.21; a += .8) for (let b = -1.2; b <= 1.21; b += .8) viaArray.push({id: "v" + viaArray.length, kind: "via", net: "GND", x: 20 + a, y: 20 + b, diameter: .6, drill: .3});
   const setup = TH.normalize({pitch: .25, minPitch: .1, includePDN: false});
+  // Without a heat source nothing is known of the temperatures: no rise of 0 is given for an answer.
+  assert.throws(() => TH.analyze(board([]), new Map(), setup), /^Error: No heat source: /);
+  const cold = TH.headless({include_pdn: false}, {project: () => ({documents: [board([])], library: []}), board: p => p.documents[0], defsOf: () => new Map()});
+  assert.deepEqual([cold.solved, cold.summary, cold.hotspots, /no heat source/.test(cold.notes[0])], [false, null, [], true], "MCP says so too");
   const pw = TH.powers(board(base), defs, null, setup);
   assert.deepEqual(pw.map(p => [p.ref, p.power]), [["U1", 1.5]], "Power Dissipation counts; a resistor's Power (a rating) does not");
   assert.ok(pw.ignored.includes("R1"));
@@ -234,5 +238,12 @@ log("thermal: ok");
   } finally { globalThis.WafflePDN = P; }
   const sibling = {rho: 2.5e-5, meta: {temperature: 100, net: "V"}, layers: [{key: "Top", grid}]};
   assert.equal(TH.job(doc, new Map(), setup, {pdn: [sibling]}).meta.sources.pdn, heat(2.5e-5), "explicit resistivity");
+  // If WaffleStackup.get throws, Thermal falls back cleanly to a 2-layer stack without re-throwing.
+  const origStackup = globalThis.WaffleStackup;
+  globalThis.WaffleStackup = {...origStackup, get() { throw Error("boom"); }, copperStack() { throw Error("boom"); }};
+  try {
+    const res = TH.job(doc, new Map(), setup, {});
+    assert.deepEqual(res.layers.map(l => l.key), ["Top", "Bottom"]);
+  } finally { globalThis.WaffleStackup = origStackup; }
   log("annealed copper: −20 °C, 0 °C, 20 °C and 100 °C match; explicit 2.5e-5 stays");
 }

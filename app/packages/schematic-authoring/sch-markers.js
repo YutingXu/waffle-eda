@@ -62,8 +62,8 @@ globalThis.WaffleSchMarkers = (() => {
   }
   function colours() {
     if (ink) return ink;
-    const css = typeof document !== "undefined" ? getComputedStyle(document.documentElement) : null, get = (k, d) => css?.getPropertyValue(k).trim() || d;
-    return ink = {error: get("--danger", "#c4281c"), warning: get("--warning", "#b07400"), hint: get("--insight", "#6a4fd8"), halo: "rgba(255,255,255,.85)"};
+    const css = typeof document !== "undefined" ? getComputedStyle(document.documentElement) : null, get = (severity, d) => css?.getPropertyValue("--" + G.WaffleFindings.SEVERITY[severity].tone).trim() || d;
+    return ink = {error: get("error", "#c4281c"), warning: get("warning", "#b07400"), hint: get("hint", "#6a4fd8"), halo: "rgba(255,255,255,.85)"};
   }
   function overlay(d, rows) {
     return (ctx, a) => {
@@ -141,7 +141,7 @@ globalThis.WaffleSchMarkers = (() => {
     P().paintBadges(ctx, a, list, "schematic", colours());
   }
   function render(d) {
-    if (d?.kind !== "schematic") return null;
+    if (d?.kind !== "schematic" || !P().visible()) return null;
     const rows = visibleRows(d, list(d.id)), proj = badges(d);
     if (!rows.length && !proj.length) return null;
     const own = rows.length ? overlay(d, rows) : null;
@@ -150,7 +150,7 @@ globalThis.WaffleSchMarkers = (() => {
   // The merged marker under a screen point: {rep, members, at} (problem-marks.js cluster), or null.
   function groupAt(pane, x, y) {
     const d = host.docById?.(pane.docId) || host.doc();
-    if (d?.kind !== "schematic") return null;
+    if (d?.kind !== "schematic" || !P().visible()) return null;
     const rows = visibleRows(d, list(d.id));
     if (!rows.length) return null;
     const b = pane.canvas.getBoundingClientRect(), M = P();
@@ -159,7 +159,8 @@ globalThis.WaffleSchMarkers = (() => {
   const markerAt = (pane, x, y) => groupAt(pane, x, y)?.rep || null;
   // One status-bar line while a marker is hovered (no pop-up).
   const setLine = text => P().hoverStatus("erc", text);
-  const statusText = v => (v.severity === "hint" ? "Hint (" + (v.hint || "problem") + " after Compile)" : v.severity[0].toUpperCase() + v.severity.slice(1)) + " · " + G.WaffleFindings.title(v.check) + ": " + v.text;
+  const word = severity => G.WaffleFindings.SEVERITY[severity].word;
+  const statusText = v => word(v.severity) + (v.severity === "hint" ? " (" + (v.hint ? word(v.hint).toLowerCase() : "problem") + " after Compile)" : "") + " · " + G.WaffleFindings.title(v.check) + ": " + v.text;
   const busy = () => { try { return host.tool() !== "select" || !!host.drag?.(); } catch { return false; } };
   const paneOf = c => host?.panes?.().find(p => p.canvas === c) || null;
   function attach(h) {

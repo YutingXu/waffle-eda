@@ -59,7 +59,7 @@ module.exports = async function slidesUI(browser) {
     await page.evaluate(() => { WafflePrefs.set("butter.savedViews", false); WafflePrefs.set("butter.slides", false); });
     await panel.waitFor({state:"hidden"});
     assert.deepEqual(await S.commands(page, "butter.slides."), [], "explicit false unregisters slides commands");
-    assert.equal(await page.locator('#sub-window-panels [data-dock-target="views"]').count(), 0);
+    assert.equal(await page.locator('#sub-window-panels [data-dock-target="views"]:not([hidden])').count(), 0);
     await S.enable(page, ["slides"]);
     assert.equal(await page.locator('#sub-window-panels [data-dock-target="views"]').textContent(), "Slides");
     await S.enable(page, ["savedViews"]);
@@ -86,18 +86,21 @@ module.exports = async function slidesUI(browser) {
         strip.select("c", {reveal: false});
         const touched = [...new Set(observer.takeRecords().map(record => record.target.dataset.id))].sort();
         const oldTile = strip.tile("c");
+        strip.tile("c").focus();
         strip.update([rows[0], rows[1], {...rows[2], version: "new"}]);
-        const replaced = oldTile !== strip.tile("c") && state();
+        const replaced = oldTile !== strip.tile("c") && document.activeElement === strip.tile("c") && state();
+        strip.update([{...rows[2], version: "new"}, rows[0], rows[1]]);
+        const movedFocus = document.activeElement === strip.tile("c");
         strip.update([rows[1], rows[0]]);
-        const fallback = state();
+        const fallback = document.activeElement === strip.tile("b") && state();
         strip.tile("b").dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown", bubbles: true}));
         const routed = [document.activeElement.dataset.id, ...picks];
         strip.update([]);
-        return {initial, touched, replaced, fallback, routed, empty: strip.node.childElementCount};
+        return {initial, touched, replaced, movedFocus, fallback, routed, empty: strip.node.childElementCount};
       } finally { observer.disconnect(); strip.close(); strip.node.remove(); }
     });
     assert.deepEqual(states, {initial: ["a", undefined], touched: ["b", "c"], replaced: ["c", "c"],
-      fallback: ["b", undefined], routed: ["a", "a"], empty: 0});
+      movedFocus: true, fallback: ["b", undefined], routed: ["a", "a"], empty: 0});
 
     // Inspector: title edits are one Undo step; aspect switches in place.
     await tiles.nth(1).click();
@@ -109,12 +112,22 @@ module.exports = async function slidesUI(browser) {
     await pane.getByRole("radio", {name:"16:9", exact:true}).click();
     await page.waitForFunction(() => WaffleNavHost.project().slides[1].aspect === "16:9");
 
-    // Reorder from the keyboard: ⌥→ moves the current slide later.
+    // Reorder from the keyboard: ⌥→ moves the current slide later, and focus stays on the tile through the repaint
+    // so a follow-up keyboard move works without re-focusing.
     await tiles.nth(1).focus();
     await page.keyboard.press("Alt+ArrowRight");
     await page.waitForFunction(() => WaffleNavHost.project().slides[2].name === "Sensor input, close");
+    await page.waitForFunction(() => document.querySelectorAll(".panel-views [data-pane=slides] .docs-strip .ui-thumb")[2]?.textContent.includes("Sensor input, close"));
+    assert.equal(await page.evaluate(() => document.activeElement?.closest(".ui-thumb")?.textContent.includes("Sensor input, close")), true, "strip keeps focus on the reordered slide after repaint");
+    await page.keyboard.press("Alt+ArrowLeft");
+    await page.waitForFunction(() => WaffleNavHost.project().slides[1].name === "Sensor input, close");
+    await page.waitForFunction(() => document.querySelectorAll(".panel-views [data-pane=slides] .docs-strip .ui-thumb")[1]?.textContent.includes("Sensor input, close"));
+    assert.equal(await page.evaluate(() => document.activeElement?.closest(".ui-thumb")?.textContent.includes("Sensor input, close")), true, "strip keeps focus after moving back");
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    await page.waitForFunction(() => WaffleNavHost.project().slides[2].name === "Sensor input, close");
     await page.evaluate(() => WaffleNavHost.act("undo"));
     await page.waitForFunction(() => WaffleNavHost.project().slides[1].name === "Sensor input, close");
+    await page.waitForFunction(() => document.querySelectorAll(".panel-views [data-pane=slides] .docs-strip .ui-thumb")[1]?.textContent.includes("Sensor input, close"));
     // The tile menu shows the strip's keys from the keymap.
     await tiles.nth(1).click({button:"right"});
     const menu = page.locator(".nav-menu[role=menu]").last();
@@ -147,6 +160,45 @@ module.exports = async function slidesUI(browser) {
         await menu.waitFor({state:"hidden"});
         assert.equal(await tiles.first().evaluate(node => node === document.activeElement), true, `${key} menu Escape returns focus to the tile`);
       }
+    }
+
+    // Stale async reads and menu opens drop silently across tab switches, panel closes and project switches.
+    {
+      const leaks = await page.evaluate(async () => {
+        const G = globalThis, B = G.WaffleButter, L = G.WaffleLazy, h = G.WaffleNavHost;
+        const first = h.activeProjectId(), wait = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+        const out = {};
+        for (const mode of ["tab", "project"]) {
+          let rejectList;
+          G.WaffleButter = {...B, run: (id, args, opts) => id === "butter.slides.list" && !rejectList
+            ? new Promise((_, rej) => { rejectList = rej; }) : B.run(id, args, opts)};
+          try {
+            await G.WaffleViewsPanel.open("slides"); await wait();
+            if (mode === "tab") document.querySelector(".panel-views .ui-tab[value=views]").click();
+            else await h.openProject(Waffle.project("Other", []), {copy:true, dirty:false, forceNewSlot:true});
+            rejectList(new Error("stale " + mode));
+            await new Promise(r => setTimeout(r, 30));
+            out[mode] = [...document.querySelectorAll(".panel-views .docs-notice-slot")].map(n => n.textContent).join("");
+            if (mode === "project") await h.activateProject(first);
+          } finally { G.WaffleButter = B; await G.WaffleViewsPanel.open("slides"); await wait(); }
+        }
+        for (const mode of ["close", "tab"]) {
+          let openMenu;
+          G.WaffleLazy = {...L, need: name => name === "WaffleContextMenu" && !openMenu
+            ? new Promise(res => { openMenu = () => res(L.need(name)); }) : L.need(name)};
+          try {
+            document.querySelector(".panel-views [data-pane=slides] .docs-strip .ui-thumb")
+              .dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, cancelable:true, clientX:200, clientY:200}));
+            if (mode === "close") G.WaffleViewsPanel.close();
+            else document.querySelector(".panel-views .ui-tab[value=views]").click();
+            openMenu(); await new Promise(r => setTimeout(r, 30));
+            out["menu_" + mode] = document.querySelectorAll(".nav-menu[role=menu]").length;
+          } finally { G.WaffleLazy = L; await G.WaffleViewsPanel.open("slides"); await wait(); }
+        }
+        return out;
+      });
+      assert.deepEqual(leaks, {tab: "", project: "", menu_close: 0, menu_tab: 0});
+      await tiles.first().waitFor();
     }
 
     // Presentation: chrome hides, the bar steps, notes show as text, End returns the camera.
@@ -267,7 +319,7 @@ module.exports = async function slidesUI(browser) {
     await pane.locator(".docs-strip .ui-thumb[data-state=failed]").waitFor({state:"detached"});
 
     // Export… dropdown opens and toggles closed with Export PDF… and Export PowerPoint (.pptx)… entries.
-    const exportBtn = pane.getByRole("button", {name:"Export…", exact:true});
+    const exportBtn = pane.getByRole("button", {name:"Export", exact:true});
     await exportBtn.click();
     const exportDropdown = page.locator(".nav-menu.action-menu[role=menu]").last();
     await exportDropdown.waitFor();
@@ -300,7 +352,7 @@ module.exports = async function slidesUI(browser) {
     assert.equal(await exportBtn.isDisabled(), true);
     await page.evaluate(() => WafflePrefs.set("butter.savedViews", false));
     await page.waitForFunction(() => document.querySelector(".panel-views #views-heading")?.textContent === "Slides");
-    await pane.getByRole("button", {name:"Add saved view…"}).waitFor({state:"detached"});
+    await pane.getByRole("button", {name:"Add saved view"}).waitFor({state:"detached"});
     assert.doesNotMatch(await pane.locator(".ui-empty").textContent(), /save a view|saved view/i);
     await pane.getByRole("button", {name:"Add current frame"}).click();
     await page.waitForFunction(() => WaffleNavHost.project().slides.length === 1);

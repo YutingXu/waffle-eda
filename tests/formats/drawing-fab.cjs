@@ -171,11 +171,11 @@ function makeFabProject() {
   // Check rendered drill table columns & rows
   const drillView = doc.drawing.views.find(v => v.type === "drill-table");
   const tab = DV.tableOf(drillView, ctx);
-  assert(tab.head.includes("Layer Pair"), "drill table includes Layer Pair column");
+  assert(tab.head.includes("Layer pair"), "drill table includes Layer Pair column");
   assert(tab.head.includes("Details"), "drill table includes Details column for slots/backdrills");
   assert.equal(tab.rows.length, G.drill.length + G.backdrillGroups.length, "drill table renders primary + backdrill rows");
   assert(tab.rows.some(r => /slot/.test(r[1]) && /45°/.test(r[6])), "slot dimensions and angle appear in table");
-  assert(tab.rows.some(r => /Backdrill \(Bottom\)/.test(r[3]) && /Stop L2/.test(r[6]) && /stub ≤0\.20 mm/.test(r[6]) && /depth/.test(r[6])),
+  assert(tab.rows.some(r => /Back-drill \(Bottom\)/.test(r[3]) && /Stop L2/.test(r[6]) && /stub ≤0\.20 mm/.test(r[6]) && /depth/.test(r[6])),
     "backdrill stop layer, stub, and depth appear in table");
   assert(tab.foot[4].includes("+2 BD"), "footer counts primary holes and backdrills");
 }
@@ -261,7 +261,7 @@ function makeFabProject() {
 
   const tab = DV.tableOf(impView, ctx);
   assert.equal(tab.title, "CONTROLLED IMPEDANCE TABLE");
-  assert.deepEqual(tab.head, ["Profile", "Mode", "Layer", "Ref. Planes", "Target (Ω)", "Width (mm)", "Spacing (mm)", "Calc. Z (Ω)", "Tol."]);
+  assert.deepEqual(tab.head, ["Profile", "Mode", "Layer", "Ref. planes", "Target (Ω)", "Width (mm)", "Spacing (mm)", "Calc. Z (Ω)", "Tol."]);
   assert.equal(tab.rows.length, 4, "2 SE layers + 1 Diff layer + 1 CPW layer = 4 rows");
 
   const seTop = tab.profiles.find(r => r.name === "50Ω Single-Ended" && r.layer === "Top");
@@ -342,9 +342,9 @@ function makeFabProject() {
   assert.equal(resolved.fields.date, "2026-12-04", "=Date resolved live");
   assert.equal(resolved.fields.sheet, "1 of 1", "=Sheet resolved live");
   const cfLayers = resolved.customFields.find(c => c.label === "Layers");
-  const cfThick = resolved.customFields.find(c => c.label === "Board Thickness");
-  const cfCu = resolved.customFields.find(c => c.label === "Outer Copper");
-  const cfHoles = resolved.customFields.find(c => c.label === "Total Holes");
+  const cfThick = resolved.customFields.find(c => c.label === "Board thickness");
+  const cfCu = resolved.customFields.find(c => c.label === "Outer copper");
+  const cfHoles = resolved.customFields.find(c => c.label === "Total holes");
   assert.equal(cfLayers.value, "4", "=LayerCount resolved to 4");
   assert.match(cfThick.value, /^1\.\d{3} mm$/, "=BoardThickness resolved to mm: " + cfThick.value);
   assert.equal(cfCu.value, "1 oz", "=CopperWeight resolved to 1 oz");
@@ -449,7 +449,7 @@ function makeFabProject() {
   assert(svg.includes('<svg xmlns="http://www.w3.org/2000/svg" width="420mm" height="297mm" viewBox="0 0 1190.55 841.89">'), "A3 landscape SVG via WafflePDF.svg");
   assert(svg.includes("DRILL TABLE"), "SVG contains Drill Table");
   assert(svg.includes("L1-L4") && svg.includes("L1-L2") && svg.includes("L2-L3"), "SVG contains layer pairs");
-  assert(svg.includes("Backdrill (Bottom)") && svg.includes("Stop L2"), "SVG contains backdrill details");
+  assert(svg.includes("Back-drill (Bottom)") && svg.includes("Stop L2"), "SVG contains backdrill details");
   assert(svg.includes("slot"), "SVG contains slotted holes");
   assert(svg.includes("GRAPHICAL STACKUP LEGEND"), "SVG contains Graphical Stackup Legend");
   assert(svg.includes("0.5 oz") && svg.includes("1 oz"), "SVG contains copper weights");
@@ -625,11 +625,11 @@ function makeFabProject() {
 
   // Drill table layerPairs: false hides Layer Pair column WITHOUT dropping backdrills or slots; compact: true preserves them too
   const noPairs = FAB.drillTableData(G, {layerPairs: false});
-  assert(!noPairs.head.includes("Layer Pair"), "layerPairs: false hides Layer Pair column");
-  assert(noPairs.rows.some(r => /Backdrill/.test(r.join(" "))), "layerPairs: false keeps backdrills");
+  assert(!noPairs.head.includes("Layer pair"), "layerPairs: false hides Layer Pair column");
+  assert(noPairs.rows.some(r => /Back-drill/.test(r.join(" "))), "layerPairs: false keeps backdrills");
   assert(noPairs.rows.some(r => /slot/.test(r.join(" "))), "layerPairs: false keeps slot geometry");
   const compactTab = FAB.drillTableData(G, {compact: true});
-  assert(compactTab.rows.some(r => /Backdrill/.test(r.join(" "))), "compact: true keeps backdrills");
+  assert(compactTab.rows.some(r => /Back-drill/.test(r.join(" "))), "compact: true keeps backdrills");
   assert(compactTab.rows.some(r => /slot/.test(r.join(" "))), "compact: true keeps slot geometry");
 
   // Microvia-only board does NOT duplicate blind + microvia bars for identical span L1-L2
@@ -899,9 +899,9 @@ function makeFabProject() {
         // Select ISO A4 Portrait via click & apply
         const isoRow = tdlg.findAll(n => n.tagName === "DIV" && n.textContent === "ISO A4 portrait")[0];
         isoRow.click();
-        const applyTplBtn = tdlg.findAll(n => n.tagName === "BUTTON" && n.textContent === "Apply to current")[0];
+        const applyTplBtn = tdlg.findAll(n => n.tagName === "BUTTON" && n.textContent === "Apply to current drawing")[0];
         applyTplBtn.click();
-        assert.equal(tdlg.open, false, "Apply to current closes the dialog");
+        assert.equal(tdlg.open, false, "Apply to current drawing closes the dialog");
         assert.equal(doc.drawing.sheets[0].size, "A4");
         assert.equal(doc.drawing.sheets[0].orientation, "portrait");
         assert.equal(doc.drawing.titleBlock.style, "iso");

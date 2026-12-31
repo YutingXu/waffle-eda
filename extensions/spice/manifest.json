@@ -1,6 +1,6 @@
 {
   "id": "waffle.spice",
-  "name": "SPICE Simulation",
+  "name": "SPICE simulation",
   "publisher": "Waffle",
   "version": "1.1.0",
   "apiVersion": 1,
@@ -8,7 +8,7 @@
   "enabledByDefault": true,
   "description": "Run operating point, DC sweep, AC and transient test benches with the built-in solver or your own ngspice or LTspice installation. Probe nets on the schematic, plot waveforms and review model coverage. Save benches and model assignments with the project through reviewed proposals.",
   "main": "main.js",
-  "activationEvents": ["onView:waffle.spice", "onCommand:spice.show", "onCommand:spice.probeSelection", "onCommand:spice.exportNetlist", "onCommand:spice.simulate", "onCommand:spice.coverage", "onCommand:spice.modelWizard", "onCommand:spice.parseVendor", "onCommand:spice.suggestPins"],
+  "activationEvents": ["onView:waffle.spice", "onCommand:spice.show", "onCommand:spice.probeSelection", "onCommand:spice.exportNetlist", "onCommand:spice.simulate", "onCommand:spice.powerLoss", "onCommand:spice.coverage", "onCommand:spice.modelWizard", "onCommand:spice.parseVendor", "onCommand:spice.suggestPins"],
   "permissions": ["read:project", "outputs:write", "ui:panel", "ui:command", "propose:edits", "ui:decorations", "run:external"],
   "worker": "dedicated",
   "timeoutMs": 120000,
@@ -18,7 +18,7 @@
       {"id": "ngspice", "name": "ngspice", "description": "Run a SPICE test bench in batch mode.", "homepage": "https://ngspice.sourceforge.io", "args": ["-n", "-b", "-r"]}
     ],
     "commands": [
-      {"command": "spice.show", "title": "SPICE simulation", "description": "Open the SPICE Simulation panel in the editor."},
+      {"command": "spice.show", "title": "SPICE simulation", "description": "Open the SPICE simulation panel in the editor."},
       {"command": "spice.probeSelection", "title": "Probe selected nets (SPICE)", "when": "schematic && selection", "description": "Add SPICE probes for the currently selected schematic nets or parts."},
       {
         "command": "spice.exportNetlist",
@@ -56,7 +56,7 @@
                 "fstop": {"type": ["number", "string"]},
                 "sweep": {"enum": ["dec", "oct", "lin"]},
                 "points": {"type": ["integer", "string"]},
-                "source": {"type": "string"},
+                "source": {"type": "string", "description": "Name of the source: the one that dc sweeps, the input of ac (1 V, or 1 A) and noise."},
                 "outPos": {"type": "string"},
                 "outNeg": {"type": "string"},
                 "start": {"type": ["number", "string"]},
@@ -75,6 +75,38 @@
         ]
       },
       {
+        "command": "spice.powerLoss",
+        "title": "Steady-state power loss (SPICE, programmatic)",
+        "description": "Integrate per-device steady-state power dissipation from the latest transient simulation or from a provided netlist + transient options.",
+        "argsSchema": {
+          "type": "array",
+          "maxItems": 1,
+          "prefixItems": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "netlist": {"type": "string"},
+                "bench": {"type": "string"},
+                "engine": {"enum": ["auto", "builtin", "ngspice-wasm", "ngspice", "ltspice"]},
+                "tstep": {"type": ["number", "string"]},
+                "tstop": {"type": ["number", "string"]},
+                "tstart": {"type": ["number", "string"]},
+                "tmax": {"type": ["number", "string"]},
+                "method": {"enum": ["trap", "be"]},
+                "uic": {"type": "boolean"},
+                "startS": {"type": ["number", "string"]},
+                "endS": {"type": ["number", "string"]},
+                "tailFraction": {"type": "number", "minimum": 0.001, "maximum": 1},
+                "cycles": {"type": "integer", "minimum": 1, "maximum": 10000},
+                "periodS": {"type": ["number", "string"]},
+                "includeSources": {"type": "boolean"}
+              }
+            }
+          ]
+        }
+      },
+      {
         "command": "spice.coverage",
         "title": "Simulation coverage (SPICE, programmatic)",
         "description": "Compute SPICE model coverage across schematic parts.",
@@ -84,7 +116,7 @@
         "command": "spice.modelWizard",
         "title": "SPICE model wizard…",
         "when": "schematic",
-        "description": "Open the SPICE Model Wizard in the editor, optionally for a part designator.",
+        "description": "Open the SPICE model wizard in the editor, optionally for a part designator.",
         "argsSchema": {"type": "array", "maxItems": 1, "prefixItems": [{"type": "string", "description": "Optional part designator."}]}
       }
     ],
@@ -94,6 +126,6 @@
       "edit": [{"command": "spice.probeSelection", "when": "schematic && selection"}]
     },
     "keybindings": [{"command": "spice.probeSelection", "key": "mod+alt+shift+p", "when": "schematic && selection"}],
-    "panels": [{"id": "waffle.spice", "title": "SPICE Simulation", "location": "right", "tall": true}]
+    "panels": [{"id": "waffle.spice", "title": "SPICE simulation", "location": "right", "tall": true}]
   }
 }

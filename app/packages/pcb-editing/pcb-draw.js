@@ -1,4 +1,6 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 
 if (!globalThis.WafflePCBText && typeof require === "function") require("./pcb-text.js");
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("./pcb-appearance.js");
@@ -785,20 +787,46 @@ globalThis.WafflePCBDraw = (() => {
     while (out.length > 1 && dist(out[0], out.at(-1)) <= 1e-6) out.pop();
     return out;
   }
-  /** True when a closed outline crosses or touches itself (bow-ties, folded edges). O(n²) up to 3000 vertices. */
+  /** True when a closed outline crosses or touches itself (bow-ties, folded edges). */
   function selfIntersects(pts) {
-    const n = pts.length; if (n < 4 || n > 3000) return false;
+    const n = pts.length;
+    if (n < 4) return false;
     const on = (a, b, c) => Math.min(a[0], b[0]) - 1e-9 <= c[0] && c[0] <= Math.max(a[0], b[0]) + 1e-9 && Math.min(a[1], b[1]) - 1e-9 <= c[1] && c[1] <= Math.max(a[1], b[1]) + 1e-9;
     const sgn = v => Math.abs(v) < 1e-12 ? 0 : Math.sign(v);
+    const hits = (i, j) => {
+      if (i === j || (i + 1) % n === j || (j + 1) % n === i) return false;
+      const a = pts[i], b = pts[(i + 1) % n], c = pts[j], d = pts[(j + 1) % n];
+      const o1 = sgn(orient(a, b, c)), o2 = sgn(orient(a, b, d)), o3 = sgn(orient(c, d, a)), o4 = sgn(orient(c, d, b));
+      if (o1 !== o2 && o3 !== o4) return true;
+      return !o1 && on(a, b, c) || !o2 && on(a, b, d) || !o3 && on(c, d, a) || !o4 && on(c, d, b);
+    };
+    if (n <= 64) {
+      for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) if (hits(i, j)) return true;
+      return false;
+    }
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, span = 0;
     for (let i = 0; i < n; i++) {
       const a = pts[i], b = pts[(i + 1) % n];
-      for (let j = i + 2; j < n; j++) {
-        if (i === 0 && j === n - 1) continue;
-        const c = pts[j], d = pts[(j + 1) % n];
-        const o1 = sgn(orient(a, b, c)), o2 = sgn(orient(a, b, d)), o3 = sgn(orient(c, d, a)), o4 = sgn(orient(c, d, b));
-        if (o1 !== o2 && o3 !== o4) return true;
-        if (!o1 && on(a, b, c) || !o2 && on(a, b, d) || !o3 && on(c, d, a) || !o4 && on(c, d, b)) return true;
-      }
+      if (a[0] < x0) x0 = a[0]; if (a[0] > x1) x1 = a[0];
+      if (a[1] < y0) y0 = a[1]; if (a[1] > y1) y1 = a[1];
+      span += Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]));
+    }
+    const {boxGrid, safeCell} = globalThis.WaffleGeometry;
+    const cell = Math.max(span / n, Math.max(x1 - x0, y1 - y0) / Math.min(n, 2048));
+    if (!(cell > 0) || !Number.isFinite(cell)) {
+      for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) if (hits(i, j)) return true;
+      return false;
+    }
+    const grid = boxGrid(cell), wide = [];
+    for (let i = 0; i < n; i++) {
+      const a = pts[i], b = pts[(i + 1) % n];
+      const lx = Math.min(a[0], b[0]), ly = Math.min(a[1], b[1]), rx = Math.max(a[0], b[0]), ry = Math.max(a[1], b[1]);
+      const pad = 1e-9 + Math.max(1e-9, (Math.abs(lx) + Math.abs(rx) + Math.abs(ly) + Math.abs(ry)) * 1e-12);
+      for (let k = 0; k < wide.length; k++) if (hits(wide[k], i)) return true;
+      if (grid.query(lx - pad, ly - pad, rx + pad, ry + pad, j => hits(j, i))) return true;
+      const c0 = Math.floor(lx / cell), c1 = Math.floor(rx / cell), r0 = Math.floor(ly / cell), r1 = Math.floor(ry / cell);
+      if (!safeCell(c0) || !safeCell(c1) || !safeCell(r0) || !safeCell(r1) || (c1 - c0 + 1) * (r1 - r0 + 1) > 64) wide.push(i);
+      else grid.insert(i, lx, ly, rx, ry);
     }
     return false;
   }
@@ -813,11 +841,13 @@ globalThis.WafflePCBDraw = (() => {
       pts.forEach((p, k) => { const a = pts[Math.max(0, k - 1)], b = pts[Math.min(pts.length - 1, k + 1)], n = normalOf(a, b); left.push(P([p[0] + n[0] * r, p[1] + n[1] * r])); right.push(P([p[0] - n[0] * r, p[1] - n[1] * r])); });
       return [[...left, ...right.reverse()]];
     }
-    for (let k = 1; k < pts.length; k++) {
-      const a = pts[k - 1], b = pts[k], u = unit([b[0] - a[0], b[1] - a[1]]), n = [u[1], -u[0]];
+    const band = (a, b) => {
+      const u = unit([b[0] - a[0], b[1] - a[1]]), n = [u[1], -u[0]];
       const s0 = [a[0] - u[0] * r, a[1] - u[1] * r], s1 = [b[0] + u[0] * r, b[1] + u[1] * r];
       out.push([[s0[0] + n[0] * r, s0[1] + n[1] * r], [s1[0] + n[0] * r, s1[1] + n[1] * r], [s1[0] - n[0] * r, s1[1] - n[1] * r], [s0[0] - n[0] * r, s0[1] - n[1] * r]].map(P));
-    }
+    };
+    for (let k = 1; k < pts.length; k++) band(pts[k - 1], pts[k]);
+    if (item.closed && pts.length > 2 && dist(pts[0], pts.at(-1)) > 1e-9) band(pts.at(-1), pts[0]);
     return out;
   }
   /** Canvas painter for a keep-out on one copper layer: hatched area or a translucent band with a dashed spine. */
@@ -949,5 +979,6 @@ globalThis.WafflePCBDraw = (() => {
     // shared with the drawing tools (pcb-draw-ui.js)
     D2R, EPS, r6, P, dist, mid, mod, unit, newId, isCopper, KEEPOUT, KEEPOUT_ALL, SHAPES, nativeArc, keepoutBit, normalOf, displayUnits, segPoint, padFeatures, layersMeet, area
   };
+  WaffleKernelHost.provide("pcbDraw", api);
   return api;
 })();

@@ -92,12 +92,14 @@ globalThis.waffleUiProbe = async function(options = {}) {
     try {await L.need(m);} catch (e) {errors.push("load " + m + ": " + e.message);}
   // DRC markers (drc-markers.js) on this synthetic board number in the thousands and are budgeted
   // with their module; hidden here as in perf-canvas. MARKERS=1 (options.markers) keeps them.
-  if (!options.markers) globalThis.WaffleDRCMarkers?.setVisible?.(false, H());
+  if (!options.markers) globalThis.WaffleProblemMarks?.setVisible(false);
   // A first launch opens the start page (modal); close it as a user would before working.
   for (let i = 0; i < 3 && document.querySelector("dialog[open]"); i++) {closeDialogs(); await settle(100);}
   H().canvas().focus();
   await settle(600);
-  const checks = {startPageClosed: !document.querySelector("dialog[open]"), items: H().doc().items.length, documents: H().project().documents.length, refreshHz, longTaskSource: longKind};
+  const gpuStatus = globalThis.WaffleCanvasGPU?.status?.(H().view().internals?.());
+  const checks = {startPageClosed: !document.querySelector("dialog[open]"), items: H().doc().items.length, documents: H().project().documents.length, refreshHz, longTaskSource: longKind, renderer: gpuStatus?.renderer || "2d"};
+  if (gpuStatus?.reason) checks.rendererReason = gpuStatus.reason;
 
   // ---- menus: open each top menu by clicking its summary, close with a second click
   if (want("menus")) {
@@ -175,7 +177,7 @@ globalThis.waffleUiProbe = async function(options = {}) {
   K.publish(d.id, "drc", findings, v => WaffleDRCFindings.fromDRC(v, d.id));
   const listed = () => {checks.messagesListed = M.view() === "problems" ? M.problems().length : 0; if (checks.messagesListed !== 5000) throw Error("Messages lists " + checks.messagesListed + " findings, not the 5,000 of this check.");};
   for (let r = 0; r < 4 * REPS; r++) {
-    await sample("messages-show-5k", () => M.show(ctx, {title: "Design Rule Check", group: "DRC"}));
+    await sample("messages-show-5k", () => M.show(ctx, {title: "Design rule check", group: "DRC"}));
     await settle(30);
     if (r < 3) {await sample("messages-close", () => M.close()); await settle(20);}
   }

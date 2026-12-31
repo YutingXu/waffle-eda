@@ -4,19 +4,20 @@
 # The inventory exits 1 on any failure. CI filters known failures with scripts/ci/check-results.py node LOG.
 # Usage: scripts/ci/node-suites.sh [name ...]   Env: NODE_TEST_TIMEOUT seconds per suite (default 300)
 #        SKIP="name ..." suites to leave out (integration-browser runs in the browser image).
+#        WAFFLE_ASSETS_READY=1 when prepare-assets.py has run (two runs side by side must not write them under each other).
 #        ATRIUM_TEST_FIXTURES=/directory for the three UI suites using external Altium files.
 fixture_dir=${ATRIUM_TEST_FIXTURES:-}
 case $fixture_dir in ""|/*) ;; *) fixture_dir="$PWD/$fixture_dir" ;; esac
-root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$root" || exit 2
 command -v node >/dev/null || { echo "node not found" >&2; exit 2; }
-python3 -B "$root/scripts/prepare-assets.py" || exit 2
+[ -n "${WAFFLE_ASSETS_READY:-}" ] || python3 -B "$root/scripts/prepare-assets.py" || exit 2
 suite_paths=$(python3 -B "$root/tests/support/suite-paths.py" node "$@") || exit 2
 
 # live-operations is longer than the limit in one process: its four parts (PART) run side by side, each with the limit.
 run_live_operations() {
   parts_dir=$(mktemp -d) || return 1
-  part_pids= parts_result=0
+  part_pids='' parts_result=0
   for part in 1 2 3 4; do
     PART=$part/4 timeout "${NODE_TEST_TIMEOUT:-300}" node "$1" > "$parts_dir/$part" 2>&1 & part_pids="$part_pids $!"
   done
@@ -27,12 +28,31 @@ run_live_operations() {
   return "$parts_result"
 }
 
+shard_idx=0 shard_total=0 shard_seen=0
+if [ -n "${WAFFLE_SHARD:-}" ]; then
+  case "$WAFFLE_SHARD" in
+    */*) ;;
+    *) echo "node-suites: invalid WAFFLE_SHARD=$WAFFLE_SHARD (expected K/N)" >&2; exit 2 ;;
+  esac
+  shard_idx=${WAFFLE_SHARD%%/*}
+  shard_total=${WAFFLE_SHARD#*/}
+  case "$shard_idx" in ''|0*|*[!0-9]*) echo "node-suites: invalid WAFFLE_SHARD=$WAFFLE_SHARD (expected K/N)" >&2; exit 2 ;; esac
+  case "$shard_total" in ''|0*|*[!0-9]*) echo "node-suites: invalid WAFFLE_SHARD=$WAFFLE_SHARD (expected K/N)" >&2; exit 2 ;; esac
+  if [ "$shard_idx" -gt "$shard_total" ]; then
+    echo "node-suites: invalid WAFFLE_SHARD=$WAFFLE_SHARD (expected 1<=K<=N)" >&2; exit 2
+  fi
+fi
+
 fail=0
 while IFS= read -r f <&3; do
   [ -n "$f" ] || continue
   n=${f##*/}
   n=${n%.*}
   case " ${SKIP:-} " in *" $n "*) continue ;; esac
+  if [ "$shard_total" -gt 1 ]; then
+    shard_seen=$((shard_seen + 1))
+    [ $(( ((shard_seen - 1) % shard_total) + 1 )) -eq "$shard_idx" ] || continue
+  fi
   case $f in native/tests/*) n=native-$n ;; esac
   if [ "$n" = native-palette-extension-detail ] && [ "$(uname -s)" != Darwin ]; then
     echo "SKIP  $n: requires the macOS AppKit/WKWebView harness"

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (typeof require === "function") {
   if (!globalThis.Waffle) require("../../kernel/model/model.js");
   if (!globalThis.WaffleSpatial) require("../../kernel/model/spatial.js");
@@ -426,13 +427,13 @@ globalThis.WaffleDRCPours = (() => {
   const LANDS = new WeakMap(), BORED = new WeakMap();
   function ordered(copper, all, bores) {
     if (!all.length && !bores.length) return copper;
-    const out = [], holes = all.filter(h => !(h.ring > 0) || h.what === "Pad" && (h.item.stackMode || WaffleLayers.index(h.item.layer) >= 0)), lands = new Map();
-    for (const h of holes) { const l = []; LANDS.set(h, l); lands.set(h.obj, l); }
+    const out = [], holes = all.filter(h => !(h.ring > 0) || h.what === "Pad" && (h.item.stackMode || WaffleLayers.index(h.item.layer) >= 0)), lands = new Map(), holeByObj = new Map();
+    for (const h of holes) { const l = []; LANDS.set(h, l); lands.set(h.obj, l); if (!holeByObj.has(h.obj)) holeByObj.set(h.obj, h); }
     for (const f of copper) if (f.kind === "pad" || f.kind === "via") lands.get(f.obj)?.push(f.span);
     const drilled = [];
     for (const b of bores) {
       if (b.backdrill) { LANDS.set(b, []); lands.get(b.obj)?.push(b.span); drilled.push(b); }
-      else { const h = holes.find(q => q.obj === b.obj); if (h) { let l = BORED.get(h); if (!l) BORED.set(h, l = []); l.push(b.span); } }
+      else { const h = holeByObj.get(b.obj); if (h) { let l = BORED.get(h); if (!l) BORED.set(h, l = []); l.push(b.span); } }
     }
     if (drilled.length) { holes.push(...drilled); holes.sort((a, b) => a.obj - b.obj); }
     let k = 0;

@@ -65,7 +65,7 @@ globalThis.WaffleSignalsPanelUI = (() => {
     tools.append(find, filter);
     const actionsBar = el("div", null, "sig-actions");
     const moreBtn = el("button", null, "ui-icon-button sig-more-btn");
-    moreBtn.type = "button"; moreBtn.dataset.size = "sm"; moreBtn.dataset.menuIndicator = "custom"; moreBtn.title = "More signal actions"; moreBtn.setAttribute("aria-label", "More signal actions");
+    moreBtn.type = "button"; moreBtn.dataset.size = "sm"; moreBtn.title = "More signal actions"; moreBtn.setAttribute("aria-label", "More signal actions");
     moreBtn.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-more"/></svg>';
     const moreEntries = () => {
       const isSig = sel?.type === "signal", hasSecond = isSig && !!ui.second;

@@ -97,23 +97,12 @@ globalThis.WafflePrefsStorage = (() => {
   }
   // Preferences › General › Settings sync: the All settings row.
   function render(group, api) {
-    const runReset = () => {
+    api.actionRow(group, "All settings", "Reset all settings…", async () => {
+      if (!await G.WaffleShell.confirm("Every preference, the appearance, the panel layout and each tool's remembered settings return to the defaults. Projects, libraries, fab profiles and the key map are kept.",
+        {title: "Reset all settings?", scope: "app", confirmLabel: "Reset all settings", danger: true})) return;
       const n = resetAll().length;
       G.WafflePrefs?.open?.("general");
       G.WaffleNavHost?.info?.("Restored the default settings" + (n ? " and cleared " + WaffleI18n.plural(n, "remembered tool setting") : "") + ". Open tools pick this up the next time they start.");
-    };
-    api.actionRow(group, "All settings", "Reset all settings…", async () => {
-      const text = "Return every preference, the appearance, the panel layout and each tool's remembered settings to the defaults? Projects, libraries, fab profiles and the key map are kept.";
-      if (G.WaffleShell?.dialog) {
-        const accept = "Reset all settings";
-        const warning = G.WaffleShell.dialog({scope: "app", title: "Reset all settings?", body: [api.el("p", null, text)],
-          actions: [{label: "Cancel", default: false}, {label: accept, variant: "danger", default: false}]});
-        if (await warning.done !== accept) return;
-        runReset();
-        return;
-      }
-      if (typeof G.confirm === "function" && !G.confirm(text)) return;
-      runReset();
     }, {help: "Projects, libraries, fab profiles and the key map are kept. Export first to keep a copy.", search: "reset all settings defaults factory clear remembered"});
   }
   const api = Object.freeze({register, kind, keys, collect, restore, clear, resetAll});

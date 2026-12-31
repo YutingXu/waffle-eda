@@ -1,5 +1,6 @@
 "use strict";
-
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 // Via fencing and stitching (Altium "Advanced Via Fencing", plus more).
 //
@@ -81,6 +82,30 @@ globalThis.WaffleViaFence = (() => {
     let m = Infinity;
     for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const d = segDist2(x, y, pts[j][0], pts[j][1], pts[i][0], pts[i][1]); if (d < m) m = d; }
     return Math.sqrt(m);
+  }
+  function ringCloser(pts) {
+    const n = pts?.length || 0;
+    if (n < 48 || !globalThis.WaffleSpatial?.create) return (x, y, lim) => ringDist(pts, x, y) < lim;
+    let idx = null;
+    return (x, y, lim) => {
+      if (!(lim > 0)) return false;
+      if (!idx) {
+        const edges = new Array(n);
+        for (let i = 0, j = n - 1; i < n; j = i++) {
+          const a = pts[j], b = pts[i];
+          edges[i] = {ax:a[0], ay:a[1], bx:b[0], by:b[1], box:[Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])]};
+        }
+        idx = globalThis.WaffleSpatial.create(edges, e => e.box);
+      }
+      const q = lim + Math.max(1e-9, (Math.abs(x) + Math.abs(y) + lim) * 1e-12);
+      const hits = idx.query([x - q, y - q, x + q, y + q]);
+      let m = Infinity;
+      for (let k = 0; k < hits.length; k++) {
+        const e = hits[k], d = segDist2(x, y, e.ax, e.ay, e.bx, e.by);
+        if (d < m) m = d;
+      }
+      return Math.sqrt(m) < lim;
+    };
   }
   function boxOf(pts) {
     let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
@@ -175,10 +200,19 @@ globalThis.WaffleViaFence = (() => {
   // the samples sit halfway between (staggered rows).
   function sample(path, pitch, half) {
     const corners = path.fixed.map(i => path.s[i]);
-    const fx = [...new Set(corners)].sort((a, b) => a - b);
+    const sortedCorners = [...new Set(corners)].sort((a, b) => a - b), fx = sortedCorners.slice();
     if (!path.closed) { if (!fx.length || fx[0] > 1e-9) fx.unshift(0); if (fx.at(-1) < path.total - 1e-9) fx.push(path.total); }
     else { if (!fx.length) fx.push(0); fx.push(fx[0] + path.total); }
-    const isCorner = t => corners.some(c => Math.abs(c - t) < 1e-9), out = [];
+    const isCorner = t => {
+      let lo = 0, hi = sortedCorners.length - 1;
+      while (lo <= hi) {
+        const m = (lo + hi) >> 1, d = sortedCorners[m] - t;
+        if (Math.abs(d) < 1e-9) return true;
+        if (d < 0) lo = m + 1; else hi = m - 1;
+      }
+      return false;
+    };
+    const out = [];
     for (let k = 0; k + 1 < fx.length; k++) {
       const a = fx[k], len = fx[k + 1] - a, m = Math.max(1, Math.ceil(len / pitch - 1e-6)), sp = len / m;
       for (let j = 0; j < m; j++) out.push(half ? {t:a + (j + .5) * sp, fixed:false, corner:false} : {t:a + j * sp, fixed:j === 0, corner:j === 0 && isCorner(a)});
@@ -264,12 +298,13 @@ globalThis.WaffleViaFence = (() => {
       const net = r.net || ""; if (!m.has(net)) m.set(net, []); m.get(net).push(r);
     }
     function ringsOf(region) {
-      if (P?.rings) try { return P.rings(region); } catch { return []; }
       if (Array.isArray(region.outline)) return [region.outline.flat(), ...(region.holes || []).map(h => h.flat())];
+      const read = P?.rings || globalThis.WafflePCBPours?.contours;
+      if (read) try { return read(region); } catch { return []; }
       return [];
     }
     function build(regions) {
-      const cs = 0.5, X1 = [], Y1 = [], X2 = [], Y2 = [], RG = [];
+      const X1 = [], Y1 = [], X2 = [], Y2 = [], RG = [];
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       regions.forEach((reg, ri) => {
         for (const ring of ringsOf(reg)) {
@@ -283,23 +318,29 @@ globalThis.WaffleViaFence = (() => {
       });
       const E = X1.length;
       if (!E) return null;
-      const nx = Math.max(1, Math.ceil((x1 - x0) / cs) + 1), ny = Math.max(1, Math.ceil((y1 - y0) / cs) + 1);
-      const rows = Array.from({length:ny}, () => []), cells = new Map();
+      const ny = Math.min(512, Math.max(1, Math.ceil(Math.sqrt(E)))), spanY = y1 - y0, rowH = spanY > 0 ? spanY / ny : 0;
+      const rows = rowH > 0 && Number.isFinite(rowH) ? Array.from({length:ny}, () => []) : null;
+      const rowOf = y => Math.max(0, Math.min(ny - 1, Math.floor((y - y0) / rowH)));
+      const cell = Math.max(0.5, Math.max(x1 - x0, spanY) / Math.min(256, Math.max(1, Math.ceil(Math.sqrt(E)))));
+      const {boxGrid, safeCell} = globalThis.WaffleGeometry;
+      const bg = Number.isFinite(cell) && cell > 0 ? boxGrid(cell) : null, wide = [];
       for (let e = 0; e < E; e++) {
-        const r0 = Math.floor((Math.min(Y1[e], Y2[e]) - y0) / cs), r1 = Math.floor((Math.max(Y1[e], Y2[e]) - y0) / cs);
-        for (let r = r0; r <= r1; r++) rows[r].push(e);
-        const c0 = Math.floor((Math.min(X1[e], X2[e]) - x0) / cs), c1 = Math.floor((Math.max(X1[e], X2[e]) - x0) / cs);
-        for (let r = r0; r <= r1; r++) for (let cc = c0; cc <= c1; cc++) { const k = r * nx + cc; let l = cells.get(k); if (!l) cells.set(k, l = []); l.push(e); }
+        const ex0 = Math.min(X1[e], X2[e]), ey0 = Math.min(Y1[e], Y2[e]), ex1 = Math.max(X1[e], X2[e]), ey1 = Math.max(Y1[e], Y2[e]);
+        if (rows) for (let r = rowOf(ey0), r1 = rowOf(ey1); r <= r1; r++) rows[r].push(e);
+        const c0 = bg ? Math.floor(ex0 / cell) : 0, c1 = bg ? Math.floor(ex1 / cell) : 0;
+        const g0 = bg ? Math.floor(ey0 / cell) : 0, g1 = bg ? Math.floor(ey1 / cell) : 0;
+        if (!bg || !safeCell(c0) || !safeCell(c1) || !safeCell(g0) || !safeCell(g1) || (c1 - c0 + 1) * (g1 - g0 + 1) > 64) wide.push(e);
+        else bg.insert(e, ex0, ey0, ex1, ey1);
       }
       const parity = new Uint8Array(regions.length);
       return {
         box:[x0, y0, x1, y1],
         inside(x, y) {
           if (x < x0 || x > x1 || y < y0 || y > y1) return false;
-          const row = rows[Math.floor((y - y0) / cs)]; if (!row) return false;
           parity.fill(0);
-          for (const e of row) {
-            const ay = Y1[e], by = Y2[e];
+          const list = rows ? rows[rowOf(y)] : null, len = list ? list.length : E;
+          for (let k = 0; k < len; k++) {
+            const e = list ? list[k] : k, ay = Y1[e], by = Y2[e];
             if ((ay > y) !== (by > y) && x < (X2[e] - X1[e]) * (y - ay) / (by - ay) + X1[e]) parity[RG[e]] ^= 1;
           }
           for (let i = 0; i < parity.length; i++) if (parity[i]) return true;
@@ -307,13 +348,12 @@ globalThis.WaffleViaFence = (() => {
         },
         // Is the boundary at least m away?
         clear(x, y, m) {
-          const c0 = Math.floor((x - m - x0) / cs), c1 = Math.floor((x + m - x0) / cs), r0 = Math.floor((y - m - y0) / cs), r1 = Math.floor((y + m - y0) / cs), m2 = m * m;
-          for (let r = r0; r <= r1; r++) for (let cc = c0; cc <= c1; cc++) {
-            if (cc < 0 || cc >= nx || r < 0 || r >= ny) continue;
-            const l = cells.get(r * nx + cc); if (!l) continue;
-            for (const e of l) if (segDist2(x, y, X1[e], Y1[e], X2[e], Y2[e]) < m2) return false;
-          }
-          return true;
+          if (!(m > 0)) return true;
+          const m2 = m * m;
+          for (let k = 0; k < wide.length; k++) { const e = wide[k]; if (segDist2(x, y, X1[e], Y1[e], X2[e], Y2[e]) < m2) return false; }
+          if (!bg) return true;
+          const q = m + Math.max(1e-9, (Math.abs(x) + Math.abs(y) + m) * 1e-12);
+          return !bg.query(x - q, y - q, x + q, y + q, e => segDist2(x, y, X1[e], Y1[e], X2[e], Y2[e]) < m2);
         }
       };
     }
@@ -389,7 +429,8 @@ globalThis.WaffleViaFence = (() => {
     const holes = holeIndex(board, defs, opts.revision), added = grid(1);
     let maxHole = 0; for (const h of holes.list) if (h.r > maxHole) maxHole = h.r;
     const geo = boardGeometry(board);
-    for (const c of geo.cutouts) c.box = boxOf(c);
+    if (geo.outline) geo.outlineCloser = ringCloser(geo.outline);
+    for (const c of geo.cutouts) { c.box = boxOf(c); c.closer = ringCloser(c); }
     return {board, defs, opts, W, core, rules, ignore, holes, added, maxHole, geo, pours:pourIndexes(board),
       layers:copperKeys(board, defs), project:opts.project, done:() => W.scene.reset()};
   }
@@ -425,8 +466,12 @@ globalThis.WaffleViaFence = (() => {
     const zones = W.limits?.vias(ask, net, lo, hi);
     function test(x, y) {
       if (!core.insideOutline(W, x, y)) return "edge";
-      for (const c of env.geo.cutouts) if (x > c.box[0] - reach && x < c.box[2] + reach && y > c.box[1] - reach && y < c.box[3] + reach && (inRing(x, y, c) || ringDist(c, x, y) < r + edgeClr - TOL)) return "edge";
-      if (minEdge.value > 0 && env.geo.outline && (ringDist(env.geo.outline, x, y) < minEdge.value - 1e-6 || env.geo.cutouts.some(c => ringDist(c, x, y) < minEdge.value - 1e-6))) return "edge";
+      for (const c of env.geo.cutouts) if (x > c.box[0] - reach && x < c.box[2] + reach && y > c.box[1] - reach && y < c.box[3] + reach && (inRing(x, y, c) || c.closer(x, y, r + edgeClr - TOL))) return "edge";
+      if (minEdge.value > 0 && env.geo.outline) {
+        const me = minEdge.value - 1e-6, pad = me + 1e-9;
+        if (env.geo.outlineCloser(x, y, me)) return "edge";
+        for (const c of env.geo.cutouts) if (x > c.box[0] - pad && x < c.box[2] + pad && y > c.box[1] - pad && y < c.box[3] + pad && c.closer(x, y, me)) return "edge";
+      }
       if (zones && W.limits.viaDenial(zones, [x, y], r, hr)) return "flex";
       if (env.holes.hit(x, y, hr, holeGap, env.maxHole, env.ignore) || env.added.hit(x, y, hr, holeGap, hr, null)) return "hole";
       for (const ix of needIdx) if (!ix.inside(x, y) || !ix.clear(x, y, margin)) return "pour";
@@ -510,7 +555,8 @@ globalThis.WaffleViaFence = (() => {
       while (deg(k) === 2) {
         const nx = nodes.get(k).find(x => x.t !== t && !seen.has(x.t)); if (!nx) break;
         const q = nx.e === 0 ? nx.t.points : nx.t.points.slice().reverse();
-        pts = pts.concat(q.slice(1)); seen.add(nx.t); ids.push(nx.t.id); width = Math.max(width, nx.t.width || 0);
+        for (let i = 1; i < q.length; i++) pts.push(q[i]);
+        seen.add(nx.t); ids.push(nx.t.id); width = Math.max(width, nx.t.width || 0);
         t = nx.t; k = key(t.layer, pts.at(-1));
       }
       return {pts, ids, width, endKey:k};
@@ -877,7 +923,7 @@ globalThis.WaffleViaFence = (() => {
     const endsByNet = new Map();
     for (const t of items) if (t.kind === "track" && t.net) {
       const {points} = t;
-      if (!Array.isArray(points)) continue;
+      if (!Array.isArray(points) || !points.length) continue;
       let l = endsByNet.get(t.net); if (!l) endsByNet.set(t.net, l = []);
       l.push({layer: t.layer, hw: (t.width || 0) / 2, a: points[0], b: points.at(-1)});
     }
@@ -898,11 +944,36 @@ globalThis.WaffleViaFence = (() => {
       const e = refVias.add(v.x, v.y, (v.diameter || 0) / 2, v.id);
       e.span = spanOf(v);
     }
+    const endSpatial = new Map();
+    const endsNear = (net, vx, vy, r) => {
+      const list = endsByNet.get(net);
+      if (!list?.length) return [];
+      if (list.length <= 16 || !globalThis.WaffleSpatial?.create) return list;
+      let idx = endSpatial.get(net);
+      if (!idx) {
+        const pts = [];
+        for (let k = 0; k < list.length; k++) {
+          const e = list[k];
+          pts.push({layer: e.layer, hw: e.hw, x: e.a[0], y: e.a[1]}, {layer: e.layer, hw: e.hw, x: e.b[0], y: e.b[1]});
+        }
+        idx = globalThis.WaffleSpatial.create(pts, p => { const h = p.hw > 0 ? p.hw : 0; return [p.x - h, p.y - h, p.x + h, p.y + h]; });
+        endSpatial.set(net, idx);
+      }
+      const q = Math.max(0, r) + Math.max(1e-9, (Math.abs(vx) + Math.abs(vy) + Math.abs(r)) * 1e-12);
+      return idx.query([vx - q, vy - q, vx + q, vy + q]);
+    };
     for (const v of items) {
       if (v.kind !== "via" || !v.net || refNets.has(v.net) || !signalOk(v.net, v)) continue;
-      const r = (v.diameter || .6) / 2, layers = new Set();
-      for (const {layer, hw, a, b} of endsByNet.get(v.net) || [])
-        if (Math.hypot(a[0] - v.x, a[1] - v.y) <= r + hw || Math.hypot(b[0] - v.x, b[1] - v.y) <= r + hw) layers.add(layer);
+      const r = (v.diameter || .6) / 2, layers = new Set(), nearEnds = endsNear(v.net, v.x, v.y, r);
+      if (endSpatial.has(v.net)) {
+        for (let k = 0; k < nearEnds.length; k++) {
+          const e = nearEnds[k];
+          if (Math.hypot(e.x - v.x, e.y - v.y) <= r + e.hw) layers.add(e.layer);
+        }
+      } else {
+        for (const {layer, hw, a, b} of nearEnds)
+          if (Math.hypot(a[0] - v.x, a[1] - v.y) <= r + hw || Math.hypot(b[0] - v.x, b[1] - v.y) <= r + hw) layers.add(layer);
+      }
       if (layers.size < 2) continue;
       const L = [...layers].sort((a, b) => idxOf(a) - idxOf(b));
       // Same reference plane on every layer (whatever its net): no reference change.
@@ -946,11 +1017,13 @@ globalThis.WaffleViaFence = (() => {
     const D = finite(P.distance) ? P.distance : 1;
     const list = returnCandidates(board, env.defs, {...src, referenceNets:refNets, distance:D, ignoreFence:spec.id || fenceId}, env.project).filter(c => !(c.nearest != null && c.nearest <= D + 1e-9));
     const proto = prototypeVia(board, net, P, env.project);
-    const placed = [], d = proto.diameter;
+    const placed = [], d = proto.diameter, checkers = new Map();
     st.checked = list.length;
     for (const c of list) {
-      const v = c.via, need = c.refLayers.filter(k => env.pours.byLayer.get(k)?.has(net));
-      const chk = checker(env, net, proto, {...P, pourLayers:P.pourLayers === "auto" ? need : P.pourLayers});
+      const v = c.via, need = P.pourLayers === "auto" ? c.refLayers.filter(k => env.pours.byLayer.get(k)?.has(net)) : null;
+      const ck = need ? need.join("\0") : "*";
+      let chk = checkers.get(ck);
+      if (!chk) checkers.set(ck, chk = checker(env, net, proto, {...P, pourLayers:need ?? P.pourLayers}));
       const r0 = (v.diameter || .6) / 2 + env.rules.clearance(v.net, net, "Top") + chk.r, got = [];
       const step = 0.05, ang = 24;
       for (let k = 0; k < P.count; k++) {

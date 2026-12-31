@@ -3133,6 +3133,9 @@
         "modelTurned": {
           "type": "boolean"
         },
+        "turnedOver": {
+          "type": "boolean"
+        },
         "prefix": {
           "type": "string"
         },

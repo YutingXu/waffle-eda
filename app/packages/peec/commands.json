@@ -1,0 +1,5 @@
+{
+  "commands": [
+    {"command": "peec-parasitics", "title": "PEEC layout parasitics…", "category": "Tools", "when": "pcb", "order": 772}
+  ]
+}

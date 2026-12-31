@@ -83,89 +83,87 @@ globalThis.WaffleCalculationSheet = (() => {
     const block = records().backing({id:nextId(),x,y,source:answer.source,bindings:structured(answer.bindings || []),
       assertions:[],...(answer.functions ? {functions:structured(answer.functions)} : {})});
     if (!records().valid(block)) error("The calculation contains an invalid binding.");
-    commit(host,project,doc,"Insert calculation",() => {doc.items.push(block); if (block.calculation.primaryAssertionId) calc().syncRules(project);},[block]);
+    commit(host,project,doc,"Place calculation",() => {doc.items.push(block); if (block.calculation.primaryAssertionId) calc().syncRules(project);},[block]);
     host.select?.([block.id],block.id);
     return {status:"inserted",blockId:block.id};
   }
   const structured = a => JSON.parse(JSON.stringify(a));
-  function modal(title) {
-    const dlg = element("dialog",null,"calculation-dialog calculation-review"), h = element("h2",title);
-    dlg.setAttribute("aria-label",title); dlg.append(h);
-    return dlg;
-  }
-  function show(dlg, actions, initialFocus) {
-    const previous = document.activeElement, [title, ...body] = [...dlg.children].slice(0,-1);
-    G.WaffleUI.openDialog(dlg, {title, body, actions, initialFocus, onClose:() => {
-      if (previous?.isConnected) previous.focus();
-    }});
-  }
-  function applyReview(answer, context, host) {
-    const initial = actions().target(answer,context,host);
+  // Applying a result to a part: what is applied is what was reviewed. A change of the design or the selection takes
+  // Apply away until the current target is reviewed.
+  async function applyReview(answer, context, host) {
+    const K = await G.WaffleLazy.need("WaffleUIKit"), initial = actions().target(answer,context,host);
     if (!initial?.selected) frozenTarget();
     let {doc,project} = initial, {item,field} = initial.selected, before = item.value;
-    const dlg = modal("Apply calculation to " + item.ref), text = element("p"), snap = element("select");
-    for (const v of ["Use calculated value","E3","E6","E12","E24","E48","E96","E192"]) snap.add(new Option(v,v));
-    const notice = element("p",null,"calculation-status"); notice.setAttribute("role","status");
-    const preview = element("output"); dlg.append(text); label(dlg,"Preferred value",snap); label(dlg,"New Value",preview); dlg.append(notice);
-    const footer = element("footer"), cancel = button("Cancel",() => dlg.close());
-    let accepted = answer, serial = 0, value;
+    let accepted = answer, serial = 0, value, result = {status:"cancelled"};
+    const text = K.el("p"), preview = K.el("output","ui-prop-value"), message = K.el("div");
+    preview.dataset.code = ""; preview.setAttribute("aria-label","New value"); message.setAttribute("role","status");
+    const say = (words, tone) => {
+      message.hidden = !words;
+      message.replaceChildren(...(words ? [tone ? K.notice({tone,text:words}) : K.el("p","ui-section-note",words)] : []));
+    };
     const update = () => {
       const n = accepted.result.value / field.scale;
       value = String(n) + " " + field.unit;
-      text.textContent = (doc.name || "Sheet") + " · " + item.ref + " · current Value " + before;
+      text.textContent = (doc.name || "Sheet") + " · " + item.ref + " · current value " + before;
       preview.textContent = accepted.result.display === value ? value : accepted.result.display + "  (" + value + ")";
     };
-    return new Promise(resolve => {
-      let result = {status:"cancelled"};
-      const apply = button("Apply value",() => {
-        try {
-          const trusted = calc().resolvePaletteAnswer(accepted), t = trusted && actions().target(trusted,context,host);
-          if (!t?.selected || t.project !== project || t.doc !== doc || t.selected.item.id !== item.id ||
-            t.selected.item.value !== before || t.selected.field.unit !== field.unit) frozenTarget();
-          if (before === value) { result = {status:"unchanged",itemId:item.id}; dlg.close(); return; }
-          commit(host,project,doc,"Apply calculation to " + item.ref,() => {t.selected.item.value = value;},[t.selected.item]);
-          result = {status:"applied",itemId:item.id,value}; dlg.close();
-        } catch (e) {notice.textContent = e.message; apply.disabled = true; refresh.hidden = false;}
-      });
-      const refresh = button("Review current selection",async () => {
-        const id = ++serial, current = host.doc(), currentProject = host.project(), selection = host.selection();
-        const refreshed = {...context,docId:current.id,selection};
-        try {
-          refreshed.instanceId = actions().activeInstance(host,current);
-          const next = await calc().answer({queryId:nextId(),text:answer.source,bindings:answer.bindings,documentId:current.id,
-            projectRevision:host.revision(),selection,instanceId:refreshed.instanceId},{project:currentProject,host});
-          if (!dlg.open || id !== serial) return;
-          const t = next && actions().target(next,refreshed,host);
-          if (!t?.selected) error("Select one editable part with a compatible Value.");
-          answer = accepted = next; context = refreshed; doc = t.doc; project = t.project;
-          ({item,field} = t.selected); before = item.value; snap.selectedIndex = 0;
-          dlg.querySelector("h2").textContent = "Apply calculation to " + item.ref;
-          update(); notice.textContent = "Review the updated value before applying."; refresh.hidden = true; apply.disabled = false;
-        } catch (e) {if (dlg.open && id === serial) notice.textContent = e.message;}
-      });
-      refresh.hidden = true;
-      const changed = () => {
-        if (actions().target(accepted,context,host)?.selected?.item === item) return;
-        ++serial; refresh.hidden = false; apply.disabled = true;
-        notice.textContent = "The design or selection changed. Review the current target and value.";
-      };
-      const stops = ["change","selection","document","replace"].map(k => host.on?.(k,changed));
-      snap.addEventListener("change",async () => {
-        const id = ++serial; apply.disabled = true;
-        if (!snap.selectedIndex) {accepted = answer; update(); apply.disabled = false; notice.textContent = ""; return;}
-        const series = snap.value, input = String(answer.result.value / field.scale) + " " + field.unit;
-        try {
-          const next = await calc().answer({queryId:nextId(),text:"nearest " + series + " " + input,documentId:doc.id,
-            projectRevision:answer.projectRevision,selection:[item.id],instanceId:answer.instanceId},{project,host});
-          if (!dlg.open || id !== serial) return;
-          if (!next?.result?.ok || !actions().target(next,context,host)?.selected) frozenTarget();
-          accepted = next; update(); notice.textContent = series + " preferred value"; apply.disabled = false;
-        } catch (e) {if (id === serial && dlg.open) notice.textContent = e.message;}
-      });
-      dlg.addEventListener("close",() => {++serial; for (const stop of stops) stop?.(); resolve(result);},{once:true});
-      apply.classList.add("is-primary");
-      footer.append(cancel,refresh,apply); dlg.append(footer); update(); show(dlg,footer,apply); apply.focus();
-    });
+    const review = stale => {
+      refresh.button.hidden = !stale;
+      if (stale && apply.button.matches(":focus")) refresh.button.focus();
+      apply.button.disabled = stale;
+    };
+    const snap = K.select(["Use calculated value","E3","E6","E12","E24","E48","E96","E192"],{label:"Preferred value",onChange:async series => {
+      const id = ++serial; apply.button.disabled = true;
+      if (!snap.selectedIndex) {accepted = answer; update(); apply.button.disabled = false; say(""); return;}
+      const input = String(answer.result.value / field.scale) + " " + field.unit;
+      try {
+        const next = await calc().answer({queryId:nextId(),text:"nearest " + series + " " + input,documentId:doc.id,
+          projectRevision:answer.projectRevision,selection:[item.id],instanceId:answer.instanceId},{project,host});
+        if (!dlg.open || id !== serial) return;
+        if (!next?.result?.ok || !actions().target(next,context,host)?.selected) frozenTarget();
+        accepted = next; update(); say(series + " preferred value"); apply.button.disabled = false;
+      } catch (e) {if (id === serial && dlg.open) say(e.message,"danger");}
+    }});
+    const apply = {label:"Apply value",role:"primary",focus:true,run:() => {
+      try {
+        const trusted = calc().resolvePaletteAnswer(accepted), t = trusted && actions().target(trusted,context,host);
+        if (!t?.selected || t.project !== project || t.doc !== doc || t.selected.item.id !== item.id ||
+          t.selected.item.value !== before || t.selected.field.unit !== field.unit) frozenTarget();
+        if (before === value) {result = {status:"unchanged",itemId:item.id}; return;}
+        commit(host,project,doc,"Apply calculation to " + item.ref,() => {t.selected.item.value = value;},[t.selected.item]);
+        result = {status:"applied",itemId:item.id,value};
+      } catch (e) {say(e.message,"danger"); review(true); return false;}
+    }};
+    const refresh = {label:"Review current selection",run:async () => {
+      const id = ++serial, current = host.doc(), currentProject = host.project(), selection = host.selection();
+      const refreshed = {...context,docId:current.id,selection};
+      try {
+        refreshed.instanceId = actions().activeInstance(host,current);
+        const next = await calc().answer({queryId:nextId(),text:answer.source,bindings:answer.bindings,documentId:current.id,
+          projectRevision:host.revision(),selection,instanceId:refreshed.instanceId},{project:currentProject,host});
+        if (!dlg.open || id !== serial) return false;
+        const t = next && actions().target(next,refreshed,host);
+        if (!t?.selected) error("Select one editable part with a compatible Value.");
+        answer = accepted = next; context = refreshed; doc = t.doc; project = t.project;
+        ({item,field} = t.selected); before = item.value; snap.selectedIndex = 0;
+        dlg.update({title:"Apply calculation to " + item.ref});
+        update(); say("Review the updated value before applying."); review(false);
+      } catch (e) {if (dlg.open && id === serial) say(e.message,"danger");}
+      return false;
+    }};
+    say(""); update();
+    const rows = K.el("div"); rows.append(K.propRow("Preferred value",snap),K.propRow("New value",preview));
+    const dlg = G.WaffleShell.dialog({title:"Apply calculation to " + item.ref,size:"small",labelWidth:120,className:"calculation-dialog",
+      body:[text,rows,message],actions:[{label:"Cancel",role:"dismiss"},refresh,apply]});
+    review(false);
+    const stops = ["change","selection","document","replace"].map(k => host.on?.(k,() => {
+      if (actions().target(accepted,context,host)?.selected?.item === item) return;
+      ++serial; review(true);
+      say("The design or selection changed. Review the current target and value.","warning");
+    }));
+    await dlg.done;
+    ++serial; for (const stop of stops) stop?.();
+    return result;
   }
   function applyPaletteAnswer(answer, action, context = {}, host = context.host || G.WaffleNavHost) {
     const trusted = calc().resolvePaletteAnswer(answer);
@@ -204,7 +202,7 @@ globalThis.WaffleCalculationSheet = (() => {
         field.tolerance != null ? String(field.tolerance) : defaultTolerance != null ? "±"+defaultTolerance*100+"% (default)" : "Tolerance unknown",
         source?.name] : ["Missing reference", b.name];
       content.append(element("p",fragments.filter(Boolean).join(" · ")));
-      if (field && !field.broken) content.append(button("Go to source",() => G.WaffleNoteFields.follow(host,field)));
+      if (field && !field.broken) content.append(button("Go to source",() => G.WaffleMentions.followField(host,field)));
       title.setAttribute("aria-label","Input " + (field?.label || b.name));
       box.addEventListener("pointerenter",event => {if (event.pointerType === "mouse") box.open = true;});
       box.addEventListener("pointerleave",event => {if (event.pointerType === "mouse" && !box.contains(document.activeElement)) box.open = false;});
@@ -389,7 +387,7 @@ globalThis.WaffleCalculationSheet = (() => {
         const item = records().backing(draft,existing || {});
         if (!records().valid(item)) error("The calculation contains an invalid binding or assertion.");
         if (existing && JSON.stringify(item) === JSON.stringify(existing)) return;
-        commit(host,project,doc,existing ? "Edit calculation" : "Insert calculation",() => {
+        commit(host,project,doc,existing ? "Edit calculation" : "Place calculation",() => {
           if (existing) Object.assign(existing,item); else doc.items.push(item);
           if (item.calculation.primaryAssertionId || assertions.length || record.assertions?.length) calc().syncRules(project);
         },existing ? [existing] : [item]);
@@ -399,7 +397,7 @@ globalThis.WaffleCalculationSheet = (() => {
         return false;
       }
     };
-    const primary = {label:existing ? "Save calculation" : "Insert calculation",role:"primary",default:false,run:save};
+    const primary = {label:existing ? "Save calculation" : "Place calculation",role:"primary",default:false,run:save};
     const dlg = G.WaffleShell.dialog({title:existing ? "Edit calculation" : "Place calculation",size:"small",labelWidth:120,className:"calculation-dialog",
       body,initialFocus:formula,actions:[{label:"Cancel",role:"dismiss"},primary]});
     for (const clause of record.assertions || []) if (clause.id !== record.primaryAssertionId) add(clause);

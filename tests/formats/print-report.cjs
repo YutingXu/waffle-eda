@@ -106,7 +106,7 @@ const rows = Array.from({length: 240}, (_, i) => [i + 1, "10k", "Thick film resi
   assert.equal(spec.name, WaffleBOM.fileName(p.name, "pdf"));
   assert.ok(spec.subtitle.includes(b.date));
   const r = R.layout(spec, {date});
-  assert.ok(has(r.pages[0], "Bill of Materials") && has(r.pages[0], b.columns[0].label));
+  assert.ok(has(r.pages[0], "Bill of materials") && has(r.pages[0], b.columns[0].label));
   assert.ok(pdfPages(r.bytes()) >= 1);
 }
 console.log("print-report ok");

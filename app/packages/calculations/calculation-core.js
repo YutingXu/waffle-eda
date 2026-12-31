@@ -1,6 +1,7 @@
 // Pure notebook expression engine. Shared by the worker, headless tools and tests.
 (function (root) {
   "use strict";
+  if (!root.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
   const {lex, error, limits} = root.WaffleCalculationIntent;
   const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
   const fail = (code, message, span) => { throw error(code, message, span); };
@@ -569,11 +570,14 @@
     let text=original;
     if (!text.trim()) fail("binding","The bound field is empty.");
     // IEC-style decimal markers apply only to typed component fields.
-    const marking=(meta.unit || meta.fieldUnit) && /^(\s*)([+-]?)(\d*)([RrKkMmGnpµμu])(\d+)(?=\s|$|[ΩFHVA±])/u.exec(text);
+    // On a resistance R closes the number as the ohm mark, and K is kilo: 2.2R, 10K.
+    const declaredUnit=meta.fieldUnit || meta.unit;
+    const marking=declaredUnit && (/^(\s*)([+-]?)(\d*)([RrKkMmGnpµμu])(\d+)(?=\s|$|[ΩFHVA±])/u.exec(text) ||
+      /^(?:Ω|ohm)$/i.test(declaredUnit) && /^(\s*)([+-]?)(\d*\.?\d+)\s*([RrK])()(?=\s|$|[Ω±])/u.exec(text));
     let originalSpan=span=>span;
     if (marking) {
       const [matched,space,sign,before,mark,after]=marking;
-      const replacement=space+sign+(before || "0")+"."+after+({R:"",r:"",K:"k"}[mark] ?? mark);
+      const replacement=space+sign+(before || "0")+(after && "."+after)+({R:"",r:"",K:"k"}[mark] ?? mark);
       text=replacement+text.slice(matched.length);
       const offset=i=>i>=replacement.length ? i+matched.length-replacement.length : Math.min(i,matched.length);
       originalSpan=span=>span?.map(offset);
@@ -961,5 +965,7 @@
     return {ok:true,references:p.references,queries:p.queries,bareLiteral:bare,
       read:(options={})=>evaluateParsed(p,fieldUnit===undefined ? options : {...options,fieldUnit},false,read,bare)};
   }
-  globalThis.WaffleCalculationCore=Object.freeze({parse,evaluate,evaluateField,compileScalar,compareNominal,evaluateFunction,validateFunctions,parseBoundValue,format:(q,u)=>presentation(q,u).display,quantity,as,withUnit,units:unitInfo});
+  const exported = Object.freeze({parse,evaluate,evaluateField,compileScalar,compareNominal,evaluateFunction,validateFunctions,parseBoundValue,format:(q,u)=>presentation(q,u).display,quantity,as,withUnit,units:unitInfo});
+  globalThis.WaffleCalculationCore = exported;
+  if (root.WaffleKernelHost) root.WaffleKernelHost.provide("quantityParser", exported);
 })(globalThis);

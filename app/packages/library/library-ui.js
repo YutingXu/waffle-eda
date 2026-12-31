@@ -614,7 +614,7 @@ globalThis.WaffleLibraryInspector = (() => {
     // `action` names the Library list's keymap command (lazy.js LIST_COMMANDS), so the menu shows its key.
     cmds.push({label: def.symbol ? "Edit symbol" : "Create symbol", action: "library-edit-symbol", run: () => a.editSymbol?.()});
     cmds.push({label: def.footprint ? "Edit footprint" : "Create footprint", action: "library-edit-footprint", run: () => a.editFootprint?.()});
-    if (def.footprint?.wizard) cmds.push({label: "Open in IPC wizard…", run: () => a.openWizard?.()});
+    if (def.footprint?.wizard) cmds.push({label: "IPC footprint wizard…", run: () => a.openWizard?.()});
     cmds.push("-");
     if (a.addFootprint && def.footprint) cmds.push({label: "Add alternate footprint…", run: () => a.addFootprint()});
     if (a.attachPackage && def.symbol && def.footprint) cmds.push({label: "Add package…", run: () => a.attachPackage(true)});
@@ -828,7 +828,7 @@ globalThis.WaffleLibraryInspector = (() => {
       if (!spec.lib) {
         const row = k.el("div", "lib-single-actions");
         row.append(k.button(def.footprint ? "Edit footprint" : "Create footprint", {run: () => spec.actions?.editFootprint?.()}));
-        if (def.footprint?.wizard) row.append(k.button("IPC wizard", {variant: "quiet", run: () => spec.actions?.openWizard?.()}));
+        if (def.footprint?.wizard) row.append(k.button("IPC footprint wizard…", {variant: "quiet", run: () => spec.actions?.openWizard?.()}));
         body.append(row);
       }
       body.append(buildFootprintsSection(def, spec));
@@ -898,7 +898,7 @@ globalThis.WaffleLibraryDockUI = (() => {
     const go = ids => run(() => {
       const r = api.updateParts(project(), def, {sources: ids, touched});
       ctx.info?.("Updated " + WaffleI18n.plural(r.parts, "part") + ": " + r.retargeted + " retargeted, " + WaffleI18n.plural(r.rewired, "wire end") + " followed moved pins, " + (r.stubs ? WaffleI18n.plural(r.stubs, "stub") + " kept connections, " : "") +
-        WaffleI18n.plural(r.dropped, "stale pin net") + " cleared" + (r.disconnected.length ? " · ⚠ now unconnected: " + r.disconnected.slice(0, 8).join(", ") + (r.disconnected.length > 8 ? "…" : "") : "") + ".");
+        WaffleI18n.plural(r.dropped, "stale pin net") + " cleared" + (r.disconnected.length ? " · ⚠ now unconnected: " + r.disconnected.slice(0, 8).join(", ") + (r.disconnected.length > 8 ? "…" : "") : "") + "." + (r.bodies.length ? " " + WaffleBoardEdit.lostBodies(r.bodies) : ""));
     }, undefined, () => touched.length ? touched : NOTHING, ctx);
     const older = api.similar(project(), def);
     if (!older.length) go([]); else api.chooseCopies(def, older, go);
@@ -1131,7 +1131,7 @@ globalThis.WaffleLibraryDockUI = (() => {
     // Dock heading (.pane-heading is adopted by WaffleDock; hidden when the dock tab bar shows).
     const head = el("header", "pane-heading");
     head.append(el("h2", null, "Library"));
-    const close = k.closeButton(() => api.togglePanel(P.ctx, false), "Close the Library panel");
+    const close = k.closeButton(() => api.togglePanel(P.ctx, false), "Close the library panel");
     close.classList.add("lib-panel-close");
     head.append(close);
 
@@ -1139,9 +1139,8 @@ globalThis.WaffleLibraryDockUI = (() => {
     const sourceBar = el("div", "lib-source-bar");
     const sourceSel = k.select([], {label: "Library source"});
     sourceSel.classList.add("lib-source");
-    sourceSel.title = "Show this project's components or a library source";
     const addBtn = k.iconButton("plus", "Add library");
-    const openTabBtn = k.iconButton("book", "Open full Library tab", {
+    const openTabBtn = k.iconButton("book", "Open full library tab", {
       run: () => openWorkspace(P.selected ? currentDefinition(P.selected) : null, P.lib)
     });
     const moreBtn = k.iconButton("more", "Library commands");
@@ -1150,7 +1149,7 @@ globalThis.WaffleLibraryDockUI = (() => {
     const selectSource = id => { if (id && P.source !== id) { P.source = id; P.selected = null; } render(); };
     globalThis.WaffleNavCommon?.actionMenu?.(addBtn, addLibraryMenu(() => P.ctx, api, {getLib: () => P.lib, selectSource, render}));
     globalThis.WaffleNavCommon?.actionMenu?.(moreBtn, () => [
-      {label: "Open Library tab", run: () => P.ctx.act?.("library-workspace") || globalThis.WaffleNavHost?.act?.("library-workspace")},
+      {label: "Open library tab", run: () => P.ctx.act?.("library-workspace") || globalThis.WaffleNavHost?.act?.("library-workspace")},
       "-",
       // `action` shows the command's key from WaffleKeymap; `run` opens it with this panel's context.
       {label: "New symbol…", action: "symbol-editor", run: () => api.openSymbolEditor(P.ctx, null)},
@@ -1160,7 +1159,7 @@ globalThis.WaffleLibraryDockUI = (() => {
       "-",
       {label: "Manage families…", enabled: !P.lib, run: () => manageFamilies(P.source === "project" ? P.selected : null)},
       {label: "Check library…", run: () => api.checkLibrary(P.ctx, P.lib)},
-      {label: "Catalogue…", run: () => P.ctx.showCatalogue ? P.ctx.showCatalogue() : P.ctx.info?.("The catalogue is unavailable here.")}
+      {label: "Component library…", action: "library-catalogue", run: () => P.ctx.showCatalogue()}
     ]);
 
     const noticeSlot = el("div", "lib-notice-slot");
@@ -1374,11 +1373,11 @@ globalThis.WaffleLibraryDockUI = (() => {
       const lib = P.libraries.find(l => l.id === def.libraryRef.library && (!def.libraryRef.groupRevision || l.kind === "group"));
       const source = lib ? api.sourceEntry(lib, def.libraryRef) : null;
       const key = lib?.kind === "group" ? lib.revisionKeys.get(def.libraryRef.id) : source;
-      const cache = P.statusCache ||= new WeakMap(), old = cache.get(def);
+      const cache = P.statusCache ||= new WeakMap(), old = version != null ? cache.get(def) : null;
       if (old && old.version === version && old.key === key && old.lib === lib && (lib || old.registry === P.libraries)) return old.result;
       const s = api.libraryStatus(def, P.libraries, project());
       const result = !s || s.pending || s.state === "current" ? null : s.missing ? {state: "missing", ref: def.libraryRef} : s;
-      cache.set(def, {version, lib, key, registry: P.libraries, result});
+      if (version != null) cache.set(def, {version, lib, key, registry: P.libraries, result});
       return result;
     }
 
@@ -1391,7 +1390,7 @@ globalThis.WaffleLibraryDockUI = (() => {
       const lifecycle = ROWS().lifecycleInfo(def).state;
       const errors = !def.stub && (def.footprint || def.symbol) ? api.cachedValidate(def).errors.length : 0;
       const prior = P.rows.get(def.id);
-      if (prior && prior.def === def && prior.version === version && prior.used === used && prior.status === status && prior.lifecycle === lifecycle && prior.errors === errors && prior.depth === depth) {
+      if (version != null && prior && prior.def === def && prior.version === version && prior.used === used && prior.status === status && prior.lifecycle === lifecycle && prior.errors === errors && prior.depth === depth) {
         markSelected(prior.node);
         return prior.node;
       }
@@ -1569,7 +1568,7 @@ globalThis.WaffleLibraryDockUI = (() => {
     let hintsKind;
     function updateToolHints() {
       hintsKind = documentKind();
-      api.ui.shortcut(close, "Close the Library panel", WaffleKeymap.hintKey("library-panel", hintsKind), " from the design canvas");
+      api.ui.shortcut(close, "Close the library panel", WaffleKeymap.hintKey("library-panel", hintsKind), " from the design canvas");
     }
     const offKeys = WaffleKeymap.onChange(() => { if (visible()) updateToolHints(); });
 

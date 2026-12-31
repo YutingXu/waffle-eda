@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Pin and gate swapping on boards, Altium-style (Tools › Pin/Part Swapping), with
 // back-annotation to the schematic through the reverse ECO.
 //
@@ -19,7 +20,7 @@
 // The optimiser (Automatic Net/Pin Optimizer) proposes swaps that shorten the ratsnest and
 // remove crossings, per swap group and per pair of equivalent gates, as a reviewable list.
 //
-// Pure API (tests): info(def), peers(def, n), gatePairs(def, u1, u2), planPin, planGate,
+// Pure API (tests): info(def), peers(def, n, part), gatePairs(def, u1, u2, part), planPin, planGate,
 // applyBoard(board, defs, plan), optimise(board, defs, o), applyPlans(project, board, defs, plans),
 // ecoPlanner(cx, add, h), sch handlers SCH.pinSwap / SCH.gateSwap, register().
 globalThis.WafflePinSwap = (() => {
@@ -31,8 +32,9 @@ globalThis.WafflePinSwap = (() => {
   const letter = u => u <= 26 ? String.fromCharCode(64 + u) : "#" + u;
   const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const fail = m => { throw Error(m); };
-  const padsOfPin = (def, n) => A().padsForPin ? A().padsForPin(def, n) : [String(n)];
-  const pinOfPad = (def, n) => A().pinForPad ? A().pinForPad(def, n) : String(n);
+  // part: the placed part, as its footprint may map the pins to other pads than the definition's own does.
+  const padsOfPin = (def, n, part) => A().padsForPin(def, n, part);
+  const pinOfPad = (def, n, part) => A().pinForPad(def, n, part);
 
   // ------------------------------------------------------------------ library equivalence
   const infos = new WeakMap();
@@ -71,25 +73,22 @@ globalThis.WafflePinSwap = (() => {
     infos.set(sym, I);
     return I;
   }
-  function peers(def, n) {
-    const I = info(def), s = String(n), pin = def?.pinMap ? pinOfPad(def, s) : s, p = pin != null ? I.pins.get(pin) : null;
+  function peers(def, n, part) {
+    const I = info(def), s = String(n), pin = pinOfPad(def, s, part), p = pin != null ? I.pins.get(pin) : null;
     if (!p?.group) return [];
     const sameGroup = (I.groups.get(p.part + "|" + p.group) || []).filter(x => x !== p.number);
-    if (!def?.pinMap) return sameGroup;
-    const myPads = padsOfPin(def, pin), idx = myPads.indexOf(s);
+    const myPads = padsOfPin(def, pin, part), idx = myPads.indexOf(s);
     if (idx < 0) return [];
-    return sameGroup.map(other => { const ps = padsOfPin(def, other); return ps.length === myPads.length ? ps[idx] : null; }).filter(Boolean);
+    return sameGroup.map(other => { const ps = padsOfPin(def, other, part); return ps.length === myPads.length ? ps[idx] : null; }).filter(Boolean);
   }
-  function gatePairs(def, u1, u2) {
-    const raw = info(def).pairs(u1, u2);
-    if (!def?.pinMap) return raw;
-    return raw.flatMap(([a, b]) => {
-      const as = padsOfPin(def, a), bs = padsOfPin(def, b);
+  function gatePairs(def, u1, u2, part) {
+    return info(def).pairs(u1, u2).flatMap(([a, b]) => {
+      const as = padsOfPin(def, a, part), bs = padsOfPin(def, b, part);
       return as.length === bs.length ? as.map((x, k) => [x, bs[k]]) : [];
     });
   }
-  const gateOf = (def, n) => {
-    const pin = def?.pinMap ? pinOfPad(def, n) : String(n);
+  const gateOf = (def, n, part) => {
+    const pin = pinOfPad(def, n, part);
     return pin != null ? info(def).pins.get(pin)?.part || 0 : 0;
   };
   // The library definition behind a board part (bottom-side parts use a mirrored copy).
@@ -101,18 +100,16 @@ globalThis.WafflePinSwap = (() => {
     const part = board.items.find(i => i.id === partId && i.kind === "part") || fail("Choose a component on the board.");
     const def = libDef(defs, part); a = String(a); b = String(b);
     if (a === b) fail("Choose two different pads.");
-    if (!peers(def, a).includes(b)) fail("Pins " + a + " and " + b + " of " + part.ref + " are not swap-equivalent. Give them the same Swap group in the symbol's pin table.");
+    if (!peers(def, a, part).includes(b)) fail("Pins " + a + " and " + b + " of " + part.ref + " are not swap-equivalent. Give them the same Swap group in the symbol's pin table.");
     if (netOf(part, a) === netOf(part, b)) fail("Pins " + a + " and " + b + " of " + part.ref + " are on the same net.");
     let pairs = [[a, b]];
-    if (def?.pinMap) {
-      const pa = pinOfPad(def, a), pb = pinOfPad(def, b), as = pa && padsOfPin(def, pa), bs = pb && padsOfPin(def, pb);
-      if (as?.length > 1 && as.length === bs?.length) pairs = as.map((x, k) => [x, bs[k]]);
-    }
+    const as = padsOfPin(def, pinOfPad(def, a, part), part), bs = padsOfPin(def, pinOfPad(def, b, part), part);
+    if (as.length > 1 && as.length === bs.length) pairs = as.map((x, k) => [x, bs[k]]);
     return {kind: "pin", partId, ref: part.ref, pairs, label: part.ref + " pins " + a + " ↔ " + b};
   }
   function planGate(board, defs, partId, u1, u2) {
     const part = board.items.find(i => i.id === partId && i.kind === "part") || fail("Choose a component on the board.");
-    const def = libDef(defs, part), pairs = gatePairs(def, u1, u2);
+    const def = libDef(defs, part), pairs = gatePairs(def, u1, u2, part);
     if (!pairs.length) fail("Gates " + letter(u1) + " and " + letter(u2) + " of " + part.ref + " are not equivalent.");
     if (pairs.every(([x, y]) => netOf(part, x) === netOf(part, y))) fail("Gates " + letter(u1) + " and " + letter(u2) + " of " + part.ref + " carry the same nets.");
     return {kind: "gate", partId, ref: part.ref, units: [u1, u2], pairs, label: part.ref + letter(u1) + " ↔ " + part.ref + letter(u2)};
@@ -124,18 +121,27 @@ globalThis.WafflePinSwap = (() => {
     const span = pad.holeOnly || (pad.drill > 0 && pad.plated === false) ? null : spanHere({...pad, kind}, part, regions);
     return {at: pad.at || [pad.x, pad.y], r, span};
   }
-  // Pads of the board (part pins and free pads) per net.
-  function terminals(board, defs) {
-    const regions = WaffleLayers.regionsOf(board), out = new Map(), add = (net, t) => { if (!net) return; if (!out.has(net)) out.set(net, []); out.get(net).push(t); };
+  // Pads of the board (part pins and free pads) per net, plus a per-pin registry for batched swaps.
+  function terminalRegistry(board, defs) {
+    const regions = WaffleLayers.regionsOf(board), terms = new Map(), byPin = new Map();
+    const add = (net, t) => { if (!net) return; let l = terms.get(net); if (!l) terms.set(net, l = []); l.push(t); };
     for (const i of board.items) {
       if (i.kind === "part") {
         const d = globalThis.WafflePCBAppearance.readDefinition(defs, i.def, board, i);
         if (!d?.footprint) continue;
-        for (const p of A().pins(i, d, "pcb")) add(netOf(i, p.number) || p.net || "", {...terminal(p, i, regions), partId: i.id, number: String(p.number)});
+        for (const p of A().pins(i, d, "pcb")) {
+          const num = String(p.number), defaultNet = p.net || "", net = netOf(i, p.number) || defaultNet;
+          const term = {...terminal(p, i, regions), partId: i.id, number: num};
+          const key = i.id + "\0" + num;
+          let list = byPin.get(key); if (!list) byPin.set(key, list = []);
+          list.push({term, defaultNet, net});
+          add(net, term);
+        }
       } else if (i.kind === "pad") add(i.net, terminal(i, null, regions));
     }
-    return out;
+    return {terms, byPin};
   }
+  function terminals(board, defs) { return terminalRegistry(board, defs).terms; }
   // The part's pads as terminals by number, placed once per call. Every pad of a repeated number is the
   // pin (pinNets gives them one net): a list, empty for a number with no pad.
   function padsOf(board, defs, part) {
@@ -157,52 +163,171 @@ globalThis.WafflePinSwap = (() => {
       if (!span) continue;
       const via = item.kind === "via";
       if (!out.has(item.net)) out.set(item.net, []);
-      out.get(item.net).push({item, span, points: via ? [[item.x, item.y]] : item.points || [], reach: via ? (item.diameter || .6) / 2 : 0});
+      out.get(item.net).push({item, span, points: via ? [[item.x, item.y]] : item.points || [], reach: via ? Math.max(0, (item.diameter || .6) / 2) : 0});
     }
     return out;
+  }
+  const netSpatial = new WeakMap();
+  function buildVertexIndex(copper) {
+    const verts = [];
+    for (let i = 0; i < copper.length; i++) {
+      const e = copper[i], r = e.reach > 0 ? e.reach : 0;
+      for (const p of e.points) verts.push({e, x: p[0], y: p[1], r});
+    }
+    return globalThis.WaffleSpatial.create(verts, v => [v.x - v.r, v.y - v.r, v.x + v.r, v.y + v.r]);
+  }
+  function vertexIndex(copper) {
+    if (copper.length <= 16 || !globalThis.WaffleSpatial?.create) return null;
+    let idx = netSpatial.get(copper);
+    if (!idx) netSpatial.set(copper, idx = buildVertexIndex(copper));
+    return idx;
+  }
+  const ulp = (x, y, r = 0) => Math.max(1e-9, (Math.abs(x) + Math.abs(y) + Math.abs(r)) * 1e-12);
+  function touchingPad(copper, pad) {
+    if (!pad.span) return [];
+    const idx = vertexIndex(copper);
+    if (!idx) return copper.filter(i => touchesPad(i, pad));
+    const lim = pad.r + TOL, px = pad.at[0], py = pad.at[1], q = lim + ulp(px, py, lim);
+    const hits = idx.query([px - q, py - q, px + q, py + q]);
+    const out = [], seen = new Set();
+    for (let k = 0; k < hits.length; k++) {
+      const v = hits[k], e = v.e;
+      if (seen.has(e) || !sharesLayer(e.span, pad.span)) continue;
+      if (Math.hypot(v.x - px, v.y - py) <= lim) { seen.add(e); out.push(e); }
+    }
+    return out;
+  }
+  function hasTouchingPad(copper, pad) {
+    if (!pad.span) return false;
+    const idx = vertexIndex(copper);
+    if (!idx) return copper.some(i => touchesPad(i, pad));
+    const lim = pad.r + TOL, px = pad.at[0], py = pad.at[1], q = lim + ulp(px, py, lim);
+    const hits = idx.query([px - q, py - q, px + q, py + q]);
+    for (let k = 0; k < hits.length; k++) {
+      const v = hits[k], e = v.e;
+      if (sharesLayer(e.span, pad.span) && Math.hypot(v.x - px, v.y - py) <= lim) return true;
+    }
+    return false;
   }
   // Copper of `net` connected to the pad: shared track vertices and vias on common layers.
   function island(nets, net, pad) {
     if (!pad.span) return [];
     const copper = nets.get(net) || [];
-    const queue = copper.filter(i => touchesPad(i, pad)), seen = new Set(queue);
+    const queue = touchingPad(copper, pad), seen = new Set(queue);
+    const idx = vertexIndex(copper);
     for (let k = 0; k < queue.length; k++) {
       const a = queue[k];
-      for (const b of copper) {
-        if (seen.has(b) || !sharesLayer(a.span, b.span)) continue;
-        const reach = Math.max(TOL, a.reach, b.reach);
-        const join = a.points.some(p => b.points.some(q => near(p, q) <= reach));
-        if (join) { seen.add(b); queue.push(b); }
+      if (idx) {
+        const padR = a.reach + TOL;
+        for (const p of a.points) {
+          const q = padR + ulp(p[0], p[1], padR);
+          const hits = idx.query([p[0] - q, p[1] - q, p[0] + q, p[1] + q]);
+          for (let j = 0; j < hits.length; j++) {
+            const v = hits[j], b = v.e;
+            if (seen.has(b) || !sharesLayer(a.span, b.span)) continue;
+            const reach = Math.max(TOL, a.reach, b.reach);
+            if (Math.hypot(p[0] - v.x, p[1] - v.y) <= reach) { seen.add(b); queue.push(b); }
+          }
+        }
+      } else {
+        for (const b of copper) {
+          if (seen.has(b) || !sharesLayer(a.span, b.span)) continue;
+          const reach = Math.max(TOL, a.reach, b.reach);
+          const join = a.points.some(p => b.points.some(q => near(p, q) <= reach));
+          if (join) { seen.add(b); queue.push(b); }
+        }
       }
     }
     return queue;
   }
   // touched (optional): a list that receives the board objects the call changed or removed.
-  function applyBoard(board, defs, plan, terms = null, touched = null) {
-    const part = board.items.find(i => i.id === plan.partId) || fail("The component is no longer on the board.");
-    terms ||= terminals(board, defs);
-    const actions = [], pads = padsOf(board, defs, part), copper = copperByNet(board);
+  function applyBoard(board, defs, plan, terms = null, touched = null, shared = null) {
+    const part = shared?.partById?.get(plan.partId) || board.items.find(i => i.id === plan.partId) || fail("The component is no longer on the board.");
+    terms ||= shared?.terms || terminals(board, defs);
+    let pads = shared?.padsByPart?.get(part.id);
+    if (!pads) { pads = padsOf(board, defs, part); shared?.padsByPart?.set(part.id, pads); }
+    const copper = shared?.copper || copperByNet(board);
+    const actions = [];
     for (const [a, b] of plan.pairs) for (const [n, to] of [[a, netOf(part, b)], [b, netOf(part, a)]]) {
       const from = netOf(part, n), own = pads(n);
-      if (!from || !own.length) { actions.push({n, to, copper: [], leads: false}); continue; }
+      if (!from || !own.length) { actions.push({n, from, to, copper: [], leads: false}); continue; }
       const reached = [...new Set(own.flatMap(pad => island(copper, from, pad)))];
       // Does that copper reach another pad of the old net?
       const others = (terms.get(from) || []).filter(t => !(t.partId === part.id && t.number === n));
-      const leads = others.some(t => reached.some(i => touchesPad(i, t)));
-      actions.push({n, to, copper: reached, leads});
+      let leads = false;
+      if (others.length && reached.length) {
+        if (others.length * reached.length > 64 && globalThis.WaffleSpatial?.create) {
+          const rIdx = vertexIndex(reached) || buildVertexIndex(reached);
+          for (const t of others) {
+            if (!t.span) continue;
+            const lim = t.r + TOL, q = lim + ulp(t.at[0], t.at[1], lim);
+            const hits = rIdx.query([t.at[0] - q, t.at[1] - q, t.at[0] + q, t.at[1] + q]);
+            if (hits.some(v => sharesLayer(v.e.span, t.span) && Math.hypot(v.x - t.at[0], v.y - t.at[1]) <= lim)) { leads = true; break; }
+          }
+        } else leads = others.some(t => reached.some(i => touchesPad(i, t)));
+      }
+      actions.push({n, from, to, copper: reached, leads});
     }
     const nets = {...(part.pinNets || {})};
-    for (const [a, b] of plan.pairs) { const x = nets[a] ?? "", y = nets[b] ?? ""; nets[a] = y; nets[b] = x; }
+    for (const [a, b] of plan.pairs) {
+      const x = nets[a] ?? "", y = nets[b] ?? "";
+      nets[a] = y; nets[b] = x;
+      if (shared?.byPin && x !== y) {
+        const setPinNet = (num, pinNet) => {
+          const list = shared.byPin.get(part.id + "\0" + String(num));
+          if (!list) return;
+          for (let k = 0; k < list.length; k++) {
+            const rec = list[k], nextNet = pinNet || rec.defaultNet;
+            if (rec.net === nextNet) continue;
+            if (rec.net) {
+              const src = terms.get(rec.net), idx = src ? src.indexOf(rec.term) : -1;
+              if (idx >= 0) src.splice(idx, 1);
+            }
+            rec.net = nextNet;
+            if (nextNet) {
+              let dst = terms.get(nextNet); if (!dst) terms.set(nextNet, dst = []);
+              dst.push(rec.term);
+            }
+          }
+        };
+        setPinNet(a, y);
+        setPinNet(b, x);
+      }
+    }
     part.pinNets = nets;
     touched?.push(part);
     let unrouted = 0, renetted = 0;
-    const drop = new Set();
-    for (const x of actions) for (const {item: i} of x.copper) {
+    const drop = shared?.deferDrop || new Set(), moved = shared?.copper ? new Map() : null;
+    for (const x of actions) for (const entry of x.copper) {
+      const i = entry.item;
+      if (moved && !moved.has(entry)) moved.set(entry, x.from);
       if (x.leads) { drop.add(i.id); unrouted++; }
       else { i.net = x.to; renetted++; }
       touched?.push(i);
     }
-    if (drop.size) board.items = board.items.filter(i => !drop.has(i.id));
+    if (moved) {
+      const removedByNet = new Map();
+      for (const [entry, fromNet] of moved) {
+        const dropped = drop.has(entry.item.id), nextNet = entry.item.net;
+        if (!dropped && nextNet === fromNet) continue;
+        if (fromNet) {
+          let s = removedByNet.get(fromNet); if (!s) removedByNet.set(fromNet, s = new Set());
+          s.add(entry);
+        }
+        if (!dropped && nextNet) {
+          let dst = copper.get(nextNet); if (!dst) copper.set(nextNet, dst = []);
+          dst.push(entry);
+          netSpatial.delete(dst);
+        }
+      }
+      for (const [fromNet, gone] of removedByNet) {
+        const list = copper.get(fromNet);
+        if (!list) continue;
+        netSpatial.delete(list);
+        copper.set(fromNet, list.filter(e => !gone.has(e)));
+      }
+    }
+    if (!shared?.deferDrop && drop.size) board.items = board.items.filter(i => !drop.has(i.id));
     return {unrouted, renetted};
   }
 
@@ -230,20 +355,94 @@ globalThis.WafflePinSwap = (() => {
     const out = new Set();
     for (const n of Object.keys(part.pinNets || {})) {
       const net = netOf(part, n), copper = net ? nets.get(net) || [] : [];
-      if (pads(n).some(pad => pad.span && copper.some(i => touchesPad(i, pad)))) out.add(n);
+      if (pads(n).some(pad => hasTouchingPad(copper, pad))) out.add(n);
     }
     return out;
   }
-  // Transpositions that turn `from` (number → net) into `to`.
+  // Transpositions that turn `from` (number → net) into `to`, in exact order-first scan order.
   function transpositions(order, from, to) {
-    const cur = new Map(from), out = [];
-    for (const x of order) {
-      if (cur.get(x) === to.get(x)) continue;
-      const y = order.find(z => z !== x && cur.get(z) === to.get(x) && cur.get(z) !== to.get(z));
-      if (!y) continue;
-      out.push([x, y]); const t = cur.get(x); cur.set(x, cur.get(y)); cur.set(y, t);
+    const cur = new Map(from), out = [], heaps = new Map();
+    const heapPush = (h, v) => {
+      h.push(v);
+      for (let i = h.length - 1; i > 0;) {
+        const p = (i - 1) >> 1;
+        if (h[p] <= h[i]) break;
+        const t = h[p]; h[p] = h[i]; h[i] = t; i = p;
+      }
+    };
+    const heapPop = h => {
+      const top = h[0], last = h.pop();
+      if (h.length) {
+        h[0] = last;
+        for (let i = 0, n = h.length;;) {
+          let s = i, l = 2 * i + 1, r = l + 1;
+          if (l < n && h[l] < h[s]) s = l;
+          if (r < n && h[r] < h[s]) s = r;
+          if (s === i) break;
+          const t = h[i]; h[i] = h[s]; h[s] = t; i = s;
+        }
+      }
+      return top;
+    };
+    const addIdx = (val, idx) => { let h = heaps.get(val); if (!h) heaps.set(val, h = []); heapPush(h, idx); };
+    for (let i = 0; i < order.length; i++) {
+      const z = order[i], cz = cur.get(z);
+      if (cz !== to.get(z)) addIdx(cz, i);
+    }
+    for (let i = 0; i < order.length; i++) {
+      const x = order[i], cx = cur.get(x), tx = to.get(x);
+      if (cx === tx) continue;
+      const h = heaps.get(tx);
+      let j = -1;
+      while (h?.length) {
+        const cand = heapPop(h), z = order[cand];
+        if (z !== x && cur.get(z) === tx && cur.get(z) !== to.get(z)) { j = cand; break; }
+      }
+      if (j < 0) continue;
+      const y = order[j];
+      out.push([x, y]);
+      cur.set(x, tx); cur.set(y, cx);
+      if (cx !== to.get(y)) addIdx(cx, j);
     }
     return out;
+  }
+  // Pairwise-swap polish with O(N) incremental crossing/length delta per swap (O(N^3) per pass vs O(N^4)).
+  function polishSwaps(free, best, lineFor, lengthOf, w) {
+    const m = free.length, cur = best.assign.slice();
+    const curLines = free.map((n, k) => lineFor(n, cur[k]));
+    let curLen = best.c.length, curCross = best.c.crossings, curScore = best.c.score;
+    for (let pass = 0, better = true; better && pass < 20; pass++) {
+      better = false;
+      for (let x = 0; x < m; x++) for (let y = x + 1; y < m; y++) {
+        const nx = cur[y], ny = cur[x];
+        if (nx === ny) continue;
+        const oldX = curLines[x], oldY = curLines[y];
+        const newX = lineFor(free[x], nx), newY = lineFor(free[y], ny);
+        let dCross = 0;
+        if (oldX && oldY && segCross(oldX[0], oldX[1], oldY[0], oldY[1])) dCross--;
+        if (newX && newY && segCross(newX[0], newX[1], newY[0], newY[1])) dCross++;
+        for (let k = 0; k < m; k++) {
+          if (k === x || k === y) continue;
+          const lk = curLines[k];
+          if (!lk) continue;
+          if (oldX && segCross(oldX[0], oldX[1], lk[0], lk[1])) dCross--;
+          if (oldY && segCross(oldY[0], oldY[1], lk[0], lk[1])) dCross--;
+          if (newX && segCross(newX[0], newX[1], lk[0], lk[1])) dCross++;
+          if (newY && segCross(newY[0], newY[1], lk[0], lk[1])) dCross++;
+        }
+        const dLen = (newX ? lengthOf(newX) : 0) + (newY ? lengthOf(newY) : 0) - (oldX ? lengthOf(oldX) : 0) - (oldY ? lengthOf(oldY) : 0);
+        if (curLen + dLen + w * (curCross + dCross) < curScore - 1e-9) {
+          cur[x] = nx; cur[y] = ny;
+          curLines[x] = newX; curLines[y] = newY;
+          let exactLen = 0;
+          for (let k = 0; k < m; k++) if (curLines[k]) exactLen += lengthOf(curLines[k]);
+          curLen = exactLen; curCross += dCross; curScore = curLen + w * curCross;
+          best = {assign: cur.slice(), c: {length: curLen, crossings: curCross, score: curScore}};
+          better = true;
+        }
+      }
+    }
+    return best;
   }
   // The nets' order on the pads with the least airwire length: the Hungarian method (Kuhn 1955;
   // Munkres 1957) as WaffleComponentMatch solves it. lengths[k][j]: pad k given net j.
@@ -264,7 +463,7 @@ globalThis.WafflePinSwap = (() => {
       if (!I.swappable) continue;
       const pads = padsOf(board, defs, part), fixed = copper ? routedPads(copper, part, pads) : new Set();
       const at = new Map();
-      for (const n of I.pins.keys()) for (const padNum of padsOfPin(def, n)) { const p = pads(padNum)[0]; if (p) at.set(padNum, p.at); }
+      for (const n of I.pins.keys()) for (const padNum of padsOfPin(def, n, part)) { const p = pads(padNum)[0]; if (p) at.set(padNum, p.at); }
       // Each pad's airwire for each net it may take, found and measured once (the cost table).
       const table = new Map(), lengths = new Map(), lengthOf = l => lengths.get(l);
       const lineFor = (n, net) => {
@@ -278,7 +477,7 @@ globalThis.WafflePinSwap = (() => {
       const linesOf = (list, nets) => list.map(n => lineFor(n, nets.get(n))).filter(Boolean);
       // Gates first: each pair of equivalent gates, swapped or not.
       for (const g of I.gateGroups) for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) {
-        const pairs = gatePairs(def, g[i], g[j]);
+        const pairs = gatePairs(def, g[i], g[j], part);
         if (!pairs.length || pairs.some(([x, y]) => fixed.has(x) || fixed.has(y))) continue;
         const pins = pairs.flat(), now = new Map(pins.map(n => [n, netOf(part, n)]));
         if (!pins.some(n => now.get(n))) continue;
@@ -289,7 +488,7 @@ globalThis.WafflePinSwap = (() => {
       }
       // Pin groups: the assignment of the group's nets to its pins with the lowest cost.
       for (const list of I.groups.values()) {
-        const groupPads = def?.pinMap ? list.flatMap(n => { const ps = padsOfPin(def, n); return ps.length === 1 ? ps : []; }) : list;
+        const groupPads = list.flatMap(n => { const ps = padsOfPin(def, n, part); return ps.length === 1 ? ps : []; });
         const free = groupPads.filter(n => !fixed.has(n) && at.has(n));
         if (free.length < 2) continue;
         const now = new Map(free.map(n => [n, netOf(part, n)])), nets = free.map(n => now.get(n));
@@ -304,12 +503,7 @@ globalThis.WafflePinSwap = (() => {
           // Start from the shortest assignment, then trade length for crossings by pairwise swaps.
           const seed = shortest(free.map(n => nets.map(net => { const l = lineFor(n, net); return l ? lengthOf(l) : 0; })));
           tryAssign(seed.map(j => nets[j]));
-          for (let pass = 0, better = true; better && pass < 20; pass++) {
-            better = false;
-            for (let x = 0; x < free.length; x++) for (let y = x + 1; y < free.length; y++) {
-              const a = best.assign.slice(); [a[x], a[y]] = [a[y], a[x]]; const s = best.c.score; tryAssign(a); if (best.c.score < s - 1e-9) better = true;
-            }
-          }
+          best = polishSwaps(free, best, lineFor, lengthOf, w);
         }
         if (base.score - best.c.score <= (o.minGain ?? .05)) continue;
         const to = new Map(free.map((n, k) => [n, best.assign[k]])), steps = transpositions(free, now, to);
@@ -322,22 +516,86 @@ globalThis.WafflePinSwap = (() => {
   }
 
   // ------------------------------------------------------------------ apply with back-annotation
+  const pairKey = (a, b) => { const x = String(a), y = String(b); return x < y ? x + "\0" + y : y + "\0" + x; };
+  const swapCanRun = (defs, plan) => part => {
+    const def = libDef(defs, part);
+    if (plan.kind === "gate") return gatePairs(def, plan.units[0], plan.units[1]).length > 0;
+    return (plan.pairs || []).every(([a, b]) => peers(def, a).includes(String(b)));
+  };
+  // Expand Master channel-group swaps to eligible linked channel footprints on the board, refusing
+  // when a linked channel has partial overrides, an incompatible definition, a locked footprint, or
+  // a conflicting swap on the same pins/gates (WaffleSchChannels owns group rules).
+  function expandChannelPlans(project, board, defs, plans) {
+    const C = globalThis.WaffleSchChannels;
+    if (!C?.swapPeers || !project?.documents?.some(d => d.kind === "schematic" && d.channelGroups?.length)) return plans;
+    const byPart = new Map();
+    const record = (partId, kind, keys, touched) => {
+      let e = byPart.get(partId);
+      if (!e) byPart.set(partId, e = {keys: new Set(), touched: new Set()});
+      for (const k of keys) e.keys.add(kind + "|" + k);
+      for (const t of touched) e.touched.add(kind + "|" + t);
+    };
+    for (const p of plans) {
+      if (p.kind === "gate") record(p.partId, "gate", [pairKey(p.units[0], p.units[1])], p.units.map(String));
+      else record(p.partId, "pin", p.pairs.map(([a, b]) => pairKey(a, b)), p.pairs.flat().map(String));
+    }
+    const out = [];
+    for (const p of plans) {
+      out.push(p);
+      const units = p.kind === "gate" ? [p] : p.pairs.map(pair => ({...p, pairs: [pair], label: p.ref + " pins " + pair[0] + " ↔ " + pair[1]}));
+      for (const sub of units) {
+        const {peers} = C.swapPeers(project, board, defs, sub, {canSwapPeer: swapCanRun(defs, sub)});
+        const key = sub.kind === "gate" ? pairKey(sub.units[0], sub.units[1]) : pairKey(sub.pairs[0][0], sub.pairs[0][1]);
+        const atoms = sub.kind === "gate" ? sub.units.map(String) : sub.pairs[0].map(String);
+        for (const {part} of peers) {
+          const cur = byPart.get(part.id);
+          if (cur?.keys.has(sub.kind + "|" + key)) continue;
+          if (cur && atoms.some(a => cur.touched.has(sub.kind + "|" + a))) {
+            fail("Cannot apply conflicting swaps on Master " + p.ref + " and linked channel " + part.ref + " in one step.");
+          }
+          record(part.id, sub.kind, [key], atoms);
+          const peerPlan = sub.kind === "gate"
+            ? {kind: "gate", partId: part.id, ref: part.ref, units: sub.units, pairs: sub.pairs, label: part.ref + letter(sub.units[0]) + " ↔ " + part.ref + letter(sub.units[1])}
+            : {kind: "pin", partId: part.id, ref: part.ref, pairs: sub.pairs, label: part.ref + " pins " + sub.pairs[0][0] + " ↔ " + sub.pairs[0][1]};
+          out.push(peerPlan);
+        }
+      }
+    }
+    return out;
+  }
   // Applies board plans in order, then back-annotates the schematic (when the project has one).
   // Call inside one editor edit: everything is one undo step.
   // o.touched (optional): a list that receives what the call changed, as the undo journal's hints: the
   // board's objects and sync record and, when the swap was written back, the schematic sheets.
   function applyPlans(project, board, defs, plans, o = {}) {
     let unrouted = 0, renetted = 0;
+    const allPlans = expandChannelPlans(project, board, defs, plans);
     const items = o.touched ? [] : null;
     const affected = new Set();
+    const partById = new Map();
+    let pinsByNet = null;
+    for (const i of board.items) if (i?.kind === "part") partById.set(i.id, i);
     // A net's own pins on the board, for names spelled as one of them (Net-U1-1 2).
-    const pinsOn = name => board.items.flatMap(i => i?.kind === "part" && i.pinNets ? Object.keys(i.pinNets).filter(k => i.pinNets[k] === name).map(k => [i.ref, k]) : []);
-    for (const p of plans) { const part = board.items.find(i => i.id === p.partId); for (const n of p.pairs.flat()) { const net = part?.pinNets?.[n]; if (A().isAutoNetName(net) || typeof net === "string" && net.startsWith("Net") && A().isAutoNetName(net, pinsOn(net))) affected.add(net); } }
-    for (const p of plans) {
+    const pinsOn = name => {
+      if (!pinsByNet) {
+        pinsByNet = new Map();
+        for (const i of partById.values()) if (i.pinNets) for (const k of Object.keys(i.pinNets)) {
+          const nm = i.pinNets[k]; if (!nm) continue;
+          let l = pinsByNet.get(nm); if (!l) pinsByNet.set(nm, l = []);
+          l.push([i.ref, k]);
+        }
+      }
+      return pinsByNet.get(name) || [];
+    };
+    for (const p of allPlans) { const part = partById.get(p.partId); for (const n of p.pairs.flat()) { const net = part?.pinNets?.[n]; if (A().isAutoNetName(net) || typeof net === "string" && net.startsWith("Net") && A().isAutoNetName(net, pinsOn(net))) affected.add(net); } }
+    const reg = allPlans.length ? terminalRegistry(board, defs) : null;
+    const shared = reg ? {partById, terms: reg.terms, byPin: reg.byPin, copper: copperByNet(board), padsByPart: new Map(), deferDrop: new Set()} : null;
+    for (const p of allPlans) {
       // Pin plans are transpositions; each is applied on the current nets.
-      if (p.kind === "pin") for (const pair of p.pairs) { const r = applyBoard(board, defs, {...p, pairs: [pair]}, null, items); unrouted += r.unrouted; renetted += r.renetted; }
-      else { const r = applyBoard(board, defs, p, null, items); unrouted += r.unrouted; renetted += r.renetted; }
+      if (p.kind === "pin") for (const pair of p.pairs) { const r = applyBoard(board, defs, {...p, pairs: [pair]}, shared.terms, items, shared); unrouted += r.unrouted; renetted += r.renetted; }
+      else { const r = applyBoard(board, defs, p, shared.terms, items, shared); unrouted += r.unrouted; renetted += r.renetted; }
     }
+    if (shared?.deferDrop.size) board.items = board.items.filter(i => !shared.deferDrop.has(i.id));
     if (items) o.touched.push({doc: board, items});
     const back = o.backAnnotate === false ? null : backAnnotate(project, board, affected, o.touched);
     return {unrouted, renetted, back};
@@ -360,19 +618,64 @@ globalThis.WafflePinSwap = (() => {
     }
     return map.size;
   }
+  // For back-annotation paths that swapped only Master on the board (e.g. bus-route.js), propagate
+  // eligible linked channel footprints on the board before reverse ECO and channel-group settling.
+  function propagateChannelBoardSwaps(project, board, defs, ecoPlan, renamed, affected) {
+    const C = globalThis.WaffleSchChannels;
+    if (!C?.swapPeers) return false;
+    const swaps = ecoPlan.changes.filter(c => c.action === "gateSwap" || c.action === "pinSwap");
+    if (!swaps.length) return false;
+    const already = new Set(swaps.map(c => c.targetId + "|" + c.action + "|" + (c.action === "gateSwap" ? pairKey(c.units[0], c.units[1]) : pairKey(c.pins[0], c.pins[1]))));
+    const extra = [];
+    for (const c of swaps) {
+      const bp = board.items.find(i => i.id === c.targetId && i.kind === "part");
+      if (!bp) continue;
+      const def = libDef(defs, bp);
+      const plan = c.action === "gateSwap"
+        ? {kind: "gate", partId: bp.id, ref: bp.ref, units: c.units, pairs: gatePairs(def, c.units[0], c.units[1]), label: c.object}
+        : {kind: "pin", partId: bp.id, ref: bp.ref, pairs: [c.pins], label: c.object};
+      for (const n of plan.pairs.flat()) { const net = bp.pinNets?.[n]; if (net && A().isAutoNetName(net)) affected?.add(net); }
+      const key = c.action + "|" + (c.action === "gateSwap" ? pairKey(c.units[0], c.units[1]) : pairKey(c.pins[0], c.pins[1]));
+      const {peers} = C.swapPeers(project, board, defs, plan, {canSwapPeer: swapCanRun(defs, plan)});
+      for (const {part} of peers) {
+        if (already.has(part.id + "|" + key)) continue;
+        already.add(part.id + "|" + key);
+        extra.push({plan, part});
+      }
+    }
+    if (!extra.length) return false;
+    for (const {plan, part} of extra) {
+      for (const n of plan.pairs.flat()) { const net = part.pinNets?.[n]; if (net && A().isAutoNetName(net)) affected?.add(net); }
+      const peerPlan = {...plan, partId: part.id, ref: part.ref};
+      if (peerPlan.kind === "pin") for (const pair of peerPlan.pairs) applyBoard(board, defs, {...peerPlan, pairs: [pair]}, null, renamed);
+      else applyBoard(board, defs, peerPlan, null, renamed);
+    }
+    return true;
+  }
   // touched (optional): a list that receives the undo journal's hints for what the write-back changed:
   // every schematic sheet, with the objects it held before and holds after (re-wiring replaces objects),
   // the board's sync record and the board objects whose net was renamed.
   function backAnnotate(project, board, affected = null, touched = null) {
-    const E = globalThis.WaffleECO;
+    const E = globalThis.WaffleECO, C = globalThis.WaffleSchChannels;
     if (!project.documents.some(d => d.kind === "schematic")) return {applied: 0, failed: 0, messages: ["No schematic to update."]};
-    if (!E?.update || !register()) return {applied: 0, failed: 0, messages: ["The ECO module is not loaded; use Design › Update schematics to back-annotate."]};
+    if (!E?.update || !register()) return {applied: 0, failed: 0, messages: ["The ECO module is not loaded; use Design › Update schematics from PCB… to back-annotate."]};
+    const defs = new Map((project.library || []).map(d => [d.id, d]));
+    const groupedSheets = C ? project.documents.filter(d => d.kind === "schematic" && d.channelGroups?.length) : [];
     const sheets = touched ? project.documents.filter(d => d.kind === "schematic").map(d => [d, d.items.slice()]) : [];
+    const renamed = touched ? [] : null, autoNets = affected ? new Set(affected) : new Set();
+    if (groupedSheets.length) {
+      const preview = E.plan(project, {direction: "sch", board: board.id});
+      propagateChannelBoardSwaps(project, board, defs, preview, renamed, autoNets);
+      for (const d of groupedSheets) C.prepareSettle(d);
+    }
     const r = E.update(project, {direction: "sch", board: board.id, only: ["gateSwap", "pinSwap"]});
     const rows = r.report.rows.filter(x => x.action === "gateSwap" || x.action === "pinSwap");
-    const done = rows.some(x => x.state === "done"), renamed = touched ? [] : null;
-    if (affected?.size && done) harmonize(project, board, affected, renamed);
-    if (touched && done) {
+    const done = rows.some(x => x.state === "done");
+    if (groupedSheets.length && done) {
+      for (const d of groupedSheets) C.settle(project, d, defs);
+    }
+    if (autoNets.size && done) harmonize(project, board, autoNets, renamed);
+    if (touched && (done || renamed?.length)) {
       touched.push({doc: board, items: renamed, fields: ["sync"]});
       for (const [d, was] of sheets) touched.push({doc: d, items: [...was, ...d.items], fields: true});
     }
@@ -389,8 +692,8 @@ globalThis.WafflePinSwap = (() => {
       if (!bp || !c.sd?.symbol) continue;
       const I = info(c.sd);
       if (!I.swappable) continue;
-      const board = n => { const ps = padsOfPin(c.sd, n), ns = ps.map(p => bp.pinNets?.[p] ?? ""); return ns.length && new Set(ns).size === 1 ? ns[0] : ""; };
-      const agree = n => { const ps = padsOfPin(c.sd, n); return ps.length > 0 && new Set(ps.map(p => bp.pinNets?.[p] ?? "")).size === 1; };
+      const board = n => { const ps = padsOfPin(c.sd, n, bp), ns = ps.map(p => bp.pinNets?.[p] ?? ""); return ns.length && new Set(ns).size === 1 ? ns[0] : ""; };
+      const agree = n => { const ps = padsOfPin(c.sd, n, bp); return ps.length > 0 && new Set(ps.map(p => bp.pinNets?.[p] ?? "")).size === 1; };
       const cur = new Map([...I.pins.keys()].map(n => [n, c.net(n).net || ""]));
       const t = {sheet: c.sheet.id, sheetName: c.sheet.name, component: c.ref, targetId: bp.id, document: c.sheet.name};
       const placed = new Map(c.gates.map(g => [unitOf(g.p), g]));
@@ -514,8 +817,8 @@ globalThis.WafflePinSwap = (() => {
     const E = globalThis.WaffleECO;
     if (registered) return true;
     if (!E?.extendSch) return false;
-    E.extendSch("gateSwap", {group: "Swap Gates", label: "Swap gates", run: SCH.gateSwap, plan: ecoPlanner});
-    E.extendSch("pinSwap", {group: "Swap Pins", label: "Swap pins", run: SCH.pinSwap});
+    E.extendSch("gateSwap", {group: "Swap gates", label: "Swap gates", run: SCH.gateSwap, plan: ecoPlanner});
+    E.extendSch("pinSwap", {group: "Swap pins", label: "Swap pins", run: SCH.pinSwap});
     registered = true;
     return true;
   }
@@ -573,17 +876,17 @@ globalThis.WafflePinSwap = (() => {
   function planFor(a, b) {
     const d = board(), defs = host.defs();
     if (a.part.id !== b.part.id) return {error: "Both pads must belong to " + a.part.ref + "."};
-    const def = libDef(defs, a.part), ua = gateOf(def, a.number), ub = gateOf(def, b.number);
+    const def = libDef(defs, a.part), ua = gateOf(def, a.number, a.part), ub = gateOf(def, b.number, b.part);
     try {
-      if (tool.kind !== "gate" && peers(def, a.number).includes(b.number)) return {plan: planPin(d, defs, a.part.id, a.number, b.number)};
+      if (tool.kind !== "gate" && peers(def, a.number, a.part).includes(b.number)) return {plan: planPin(d, defs, a.part.id, a.number, b.number)};
       if (ua && ub && ua !== ub) return {plan: planGate(d, defs, a.part.id, ua, ub)};
       if (tool.kind === "gate") return {error: "Click a pin of another gate of " + a.part.ref + "."};
       return {error: "Pin " + b.number + " is not swap-equivalent with pin " + a.number + "."};
     } catch (e) { return {error: e.message}; }
   }
   function candidates(a) {
-    const def = libDef(host.defs(), a.part), out = new Set(tool.kind === "gate" ? [] : peers(def, a.number)), u = gateOf(def, a.number);
-    if (u) for (const g of info(def).gateGroups) if (g.includes(u)) for (const v of g) if (v !== u) for (const [x, y] of gatePairs(def, u, v)) if (x === a.number) out.add(y);
+    const def = libDef(host.defs(), a.part), out = new Set(tool.kind === "gate" ? [] : peers(def, a.number, a.part)), u = gateOf(def, a.number, a.part);
+    if (u) for (const g of info(def).gateGroups) if (g.includes(u)) for (const v of g) if (v !== u) for (const [x, y] of gatePairs(def, u, v, a.part)) if (x === a.number) out.add(y);
     return out;
   }
   function press(w) {

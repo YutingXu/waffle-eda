@@ -12,7 +12,6 @@ globalThis.WaffleSCH = (() => {
   const xy = (/** @type {readonly number[]} */ [x,y]) => ({x,y});
   const delta = (a,b) => [a[0]-b[0],a[1]-b[1]];
   const path = (points,closed=false,fill=false) => ({kind:"path",style:"body",points,closed,fill});
-  const KINDS = R.COMPONENT_KIND_FROM_CODE;
   const NOERC_SYMBOLS={"thick cross":"cross","thin cross":"thinCross","small cross":"thinCross",checkbox:"checkbox",triangle:"triangle"};
   const KIND_NAMES={mechanical:"mechanical",graphical:"graphical",netTie:"net tie",netTieNoBom:"net tie (no BOM)",standardNoBom:"standard (no BOM)",jumper:"jumper"};
   const recordNames={3:"IEEE symbols",5:"Bézier curves",7:"polygons",9:"pie charts",10:"rounded rectangles",11:"elliptical arcs",15:"hierarchical sheet symbols",16:"sheet entries",18:"ports",22:"No ERC markers",26:"buses",28:"text frames",30:"embedded images",32:"sheet names",33:"sheet filenames",37:"bus entries",39:"sheet templates",43:"parameter sets",45:"models",209:"notes",211:"compile masks",215:"harness connectors",216:"harness entries",217:"harness types",218:"signal harnesses",225:"blankets"};
@@ -116,6 +115,34 @@ globalThis.WaffleSCH = (() => {
   }
   // Altium leaves a false flag out of the sheet record. Without a sheet record the defaults (on) hold.
   const sheetFlag=(r,key)=>r.RECORD===undefined||isTrue(r[key]);
+  function schLibHeader(streams,ascii){
+    if(ascii!=null){
+      for(const line of ascii.replace(/^\uFEFF/,"").split(/\r\n|\r|\n/)){
+        if(!line.trim())continue;
+        const r=R.asciiPropertyRecord(line,true,false);
+        return r.HEADER?r:null;
+      }
+      return null;
+    }
+    const fh=streams?.get("fileheader");
+    if(!fh?.length)return null;
+    const found=R.frame(fh,0,4,["Incomplete schematic record header.","Schematic record extends beyond the input stream."]);
+    return found.flag===0?R.propertyRecord(found.payload,true,false):null;
+  }
+  function schLibSettings(r){
+    if(!r||typeof r!=="object")return null;
+    const out={};
+    const hasGrid=r.SNAPGRIDON!==undefined||r.SNAPGRIDSIZE!==undefined||r.SNAPGRIDSIZE_FRAC!==undefined||
+      r.VISIBLEGRIDON!==undefined||r.VISIBLEGRIDSIZE!==undefined||r.VISIBLEGRIDSIZE_FRAC!==undefined;
+    if(mm(r,"SNAPGRIDSIZE")>0)out.grid=mm(r,"SNAPGRIDSIZE");
+    if(r.SNAPGRIDON!==undefined)out.snapGridOn=isTrue(r.SNAPGRIDON);
+    else if(hasGrid)out.snapGridOn=false;
+    if(mm(r,"VISIBLEGRIDSIZE")>0)out.visibleGrid=mm(r,"VISIBLEGRIDSIZE");
+    if(r.VISIBLEGRIDON!==undefined)out.visibleGridOn=isTrue(r.VISIBLEGRIDON);
+    else if(hasGrid)out.visibleGridOn=false;
+    if(r.DISPLAY_UNIT!==undefined&&String(r.DISPLAY_UNIT).trim()!==""&&Number.isInteger(Number(r.DISPLAY_UNIT))&&Number(r.DISPLAY_UNIT)>=0)out.displayUnit=Number(r.DISPLAY_UNIT);
+    return Object.keys(out).length?out:null;
+  }
   function sheetSettings(r) {
     const standard=sheetSizes[numeric(r.SHEETSTYLE)]||sheetSizes[0];
     let [w,h]=standard.map(v=>v*.254);
@@ -169,7 +196,7 @@ globalThis.WaffleSCH = (() => {
   // that a wire or pin is on, long wires in two and wire ends where the file has them.
   function read(name,streams,ascii,{appearance=true,textPlacement=2,fidelity=null,selectedImage=null,legacySheet=false}={}) {
     if(textPlacement && textPlacement!==1)textPlacement=2;
-    const library=[],documents=[],notes=[], skipped=new Map(), simplified=new Set();
+    const library=[],documents=[],notes=[], placedFrom=new Set(), skipped=new Map(), simplified=new Set();
     const count=key=>skipped.set(key,(skipped.get(key)||0)+1);
     const lib=/\.schlib$/i.test(name);
     const doc=lib?null:A.sheet("schematic",name.replace(/\.schdoc$/i,""));
@@ -243,18 +270,44 @@ globalThis.WaffleSCH = (() => {
       // DifferentialPair a leg of the pair named by the net without its P/N suffix, and
       // DifferentialPairClassName a tag on that pair. Run after ports have become net labels.
       function directives(sets){
-        let graph=null;
+        if(!sets.size)return;
+        let graph=null,pinByKey=null,wireByNet=null,labelByNet=null;
         const nets=()=>{if(!graph)try{graph=A.connectivity(doc,footprints);}catch{graph={byWire:new Map(),byPin:new Map()};}return graph;};
         const netOf=item=>item.kind==="netlabel"?item.text:nets().byWire.get(item.id)||"";
+        const label=i=>i.kind==="netlabel"&&!globalThis.WaffleSchObjects?.isBus?.(i.text);
+        const wireSegs=[],busSegs=[],labelByKey=new Map();
+        for(const i of doc.items){
+          if(i.kind==="wire")for(let k=1;k<i.points.length;k++)wireSegs.push({w:i,a:i.points[k-1],b:i.points[k]});
+          else if(i.kind==="bus")for(let k=1;k<i.points.length;k++)busSegs.push({a:i.points[k-1],b:i.points[k]});
+          else if(label(i)){const pk=A.pointKey([i.x,i.y]);if(!labelByKey.has(pk))labelByKey.set(pk,i);}
+        }
+        const segBox=({a,b})=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])];
+        const wireGrid=WaffleSpatial.create(wireSegs,segBox,25.4);
+        let busGrid=null;
+        const wireAt=p=>Number.isFinite(p[0])&&Number.isFinite(p[1])?wireGrid.query([p[0]-1e-4,p[1]-1e-4,p[0]+1e-4,p[1]+1e-4]).find(s=>A.nearSegment(p,s.a,s.b)<1e-4)?.w||null:null;
+        const busAt=p=>busSegs.length&&Number.isFinite(p[0])&&Number.isFinite(p[1])&&(busGrid||=WaffleSpatial.create(busSegs,segBox,25.4)).query([p[0]-1e-4,p[1]-1e-4,p[0]+1e-4,p[1]+1e-4]).some(s=>A.nearSegment(p,s.a,s.b)<1e-4);
         // Altium applies a directive on a pin end to that pin's net. Waffle keeps it on a wire or net
         // label of the net; the native writer has no record for a stand-alone directive item.
         const pinAt=p=>{
-          for(const i of doc.items)if(i.kind==="part")for(const pin of A.pins(i,footprints.get(i.def),"schematic"))
-            if(A.same(pin.at,p))return {name:i.ref+"-"+pin.number,net:nets().byPin.get(i.id+"/"+pin.number)||""};
-          return null;
+          if(!pinByKey){
+            pinByKey=new Map();
+            for(const i of doc.items)if(i.kind==="part")for(const pin of A.pins(i,footprints.get(i.def),"schematic")){
+              const pk=A.pointKey(pin.at);
+              if(!pinByKey.has(pk))pinByKey.set(pk,{name:i.ref+"-"+pin.number,net:nets().byPin.get(i.id+"/"+pin.number)||""});
+            }
+          }
+          return pinByKey.get(A.pointKey(p))||null;
         };
-        const onWire=(p,i)=>i.points.some((q,k)=>k>0&&A.nearSegment(p,i.points[k-1],q)<.0001);
-        const label=i=>i.kind==="netlabel"&&!globalThis.WaffleSchObjects?.isBus?.(i.text);
+        const targetByNet=net=>{
+          if(!wireByNet){
+            wireByNet=new Map();labelByNet=new Map();
+            for(const i of doc.items){
+              if(i.kind==="wire"){const n=netOf(i);if(n&&!wireByNet.has(n))wireByNet.set(n,i);}
+              else if(label(i)&&i.text&&!labelByNet.has(i.text))labelByNet.set(i.text,i);
+            }
+          }
+          return wireByNet.get(net)||labelByNet.get(net)||null;
+        };
         const NI=globalThis.WaffleNetIntent,key=q=>q.name.toUpperCase();
         // The pair is the net name without its polarity suffix (CAN_P → CAN), as Altium names it.
         const legOf=net=>{
@@ -265,16 +318,16 @@ globalThis.WaffleSCH = (() => {
         const legs=[];
         for(const set of sets.values()){
           const p=at(set.record),out=set.out=new Map(),drop=(q,why)=>out.set(q.index,["dropped",why]);
-          let target=set.target=doc.items.find(i=>i.kind==="wire"&&onWire(p,i))||doc.items.find(i=>label(i)&&A.same([i.x,i.y],p));
+          let target=set.target=wireAt(p)||labelByKey.get(A.pointKey(p));
           const pin=!target&&pinAt(p);
           if(pin?.net){
-            target=set.target=doc.items.find(i=>i.kind==="wire"&&netOf(i)===pin.net)||doc.items.find(i=>label(i)&&i.text===pin.net);
+            target=set.target=targetByNet(pin.net);
             if(target)set.note="The directive is on pin "+pin.name+"; a wire or net label of its net "+pin.net+" carries it.";
           }
           if(!target){
             set.why=pin?"The directive is on pin "+pin.name+", and its net"+(pin.net?" "+pin.net:"")+" has no wire or net label on this sheet to carry it. "+
                 "Waffle's native format has no stand-alone directive record that this or earlier releases could save.":
-              doc.items.some(i=>i.kind==="bus"&&onWire(p,i))?"Directives on buses are not translated; place one on each member wire.":
+              busAt(p)?"Directives on buses are not translated; place one on each member wire.":
               "The directive is not attached to a wire, net label or pin in the source. Altium applies an unattached directive to no net.";
             for(const q of set.params)drop(q,set.why);
             continue;
@@ -379,8 +432,9 @@ globalThis.WaffleSCH = (() => {
           const displayModes=totalModes>2?Array.from({length:totalModes},(_,i)=>i===0?"Normal":i===1?"De Morgan":"Mode "+(i+1)):null;
           const c={origin:at(r),activePart:numeric(r.CURRENTPARTID,1)||1,partCount:numeric(r.PARTCOUNT),mode,modeCount:totalModes,
             angle:libraryStream?0:componentAngle(r),mirror:!libraryStream&&isTrue(r.ISMIRRORED),
-            symbol:alternate?{shapes:[],pins:[],alternate:true,...(displayModes?{displayModes}:{})}:{shapes:[],pins:[]},params:Object.create(null),paramNames:Object.create(null),prefix:"U",ref:"",value:"",name:defName,
-            footprintName:"",desc:r.COMPONENTDESCRIPTION||"",index:idx,pinText:[],captions:[],kind:numeric(r.COMPONENTKIND,0),pinRanges:[]};
+            symbol:alternate?{shapes:[],pins:[],alternate:true,...(displayModes?{displayModes}:{})}:{shapes:[],pins:[]},params:Object.create(null),paramNames:Object.create(null),paramExact:Object.create(null),refExact:false,prefix:"U",ref:"",value:"",name:defName,
+            footprintName:"",desc:r.COMPONENTDESCRIPTION||"",index:idx,pinText:[],captions:[],kind:R.componentKind(r),pinRanges:[]};
+          if(!libraryStream)placedFrom.add(R.libraryPart(r.SOURCELIBRARYNAME,defName));
           kept();ancestors[idx]=c;components.set(idx,c);activeLibraryRoot=idx;recognized++;continue;
         }
         ancestors[idx]=ancestor;
@@ -389,7 +443,8 @@ globalThis.WaffleSCH = (() => {
         const ownerPart=numeric(r.OWNERPARTID,-1),gates=libraryStream && c && c.partCount>2;
         const recMode=numeric(r.OWNERPARTDISPLAYMODE);
         const modeMatch=c && (c.symbol.alternate ? (recMode>=0 && recMode<c.modeCount) : recMode===c.mode);
-        const partMatch=c && (gates || ownerPart<=0 || ownerPart===c.activePart);
+        const componentWide=c && (t===34 || (t===41 && (libraryStream || owner===c.index)));
+        const partMatch=c && (gates || componentWide || ownerPart<=0 || ownerPart===c.activePart);
         if(c && (!partMatch || !modeMatch)){
           dropped("Inactive component part or alternate display mode.");
           if(inactive && doc && !libraryStream && recMode===c.mode)inactive.set(idx,[c,ownerPart]);
@@ -475,17 +530,35 @@ globalThis.WaffleSCH = (() => {
           }
           if(c && (libraryStream || owner===c.index)){
             kept();
+            const exactPart=gates || ownerPart<=0 || ownerPart===c.activePart;
             // Names keep Altium's spelling ("Manufacturer Part Number"); lookups match them in any case.
             const field=(r.NAME||"").toUpperCase(),key=c.paramNames[field]??=r.NAME||"";
-            if(t===34){c.ref=r.TEXT||"";c.prefix=c.ref.match(/^[^0-9?]+/)?.[0]||"U";c.refAt=local(position);c.showRef=!isTrue(r.ISHIDDEN);if(appearance)c.refPaint=textPaint(r,fonts,"#000080",c.angle);}
-            else {
+            if(t===34){
+              if(exactPart || !c.refExact){
+                c.ref=r.TEXT||"";c.prefix=c.ref.match(/^[^0-9?]+/)?.[0]||"U";c.refAt=local(position);c.showRef=!isTrue(r.ISHIDDEN);if(appearance)c.refPaint=textPaint(r,fonts,"#000080",c.angle);
+                if(exactPart)c.refExact=true;
+              }
+            }else if(exactPart || !c.paramExact[field]){
               c.params[key]=r.TEXT||"";
-              if(appearance && textPlacement && doc && !isTrue(r.ISHIDDEN) && r.NAME && r.TEXT)
+              if(exactPart)c.paramExact[field]=true;
+              c.captions=c.captions.filter(x=>x.field!==field);
+              if(appearance && textPlacement && doc && !isTrue(r.ISHIDDEN) && r.NAME && r.TEXT){
                 c.captions.push({name:r.NAME,field,key,text:r.TEXT,at:local(position),paint:textPaint(r,fonts,"#000080",c.angle),showName:isTrue(r.SHOWNAME)});
+              }
               if(field==="VALUE"||field==="COMMENT"){
                 const visible=!isTrue(r.ISHIDDEN);
-                if(visible || !c.valueAt){c.valueAt=local(position);if(appearance)c.valuePaint=textPaint(r,fonts,"#000080",c.angle);}
-                c.showValue=Boolean(c.showValue)||visible;
+                // Prioritize exact part > visible > Comment > Value so a hidden Value parameter never clobbers Comment's placement/font.
+                const rank=(exactPart?4:0)|(visible?2:0)|(field==="COMMENT"?1:0);
+                if(rank>(c.valueRank??-1) || (rank===c.valueRank && c.valueField===field)){
+                  c.valueAt=local(position);if(appearance)c.valuePaint=textPaint(r,fonts,"#000080",c.angle);
+                  c.valueRank=rank;c.valueField=field;
+                }
+                if(exactPart){
+                  c.showValue=c.valueExact ? (Boolean(c.showValue) || visible) : visible;
+                  c.valueExact=true;
+                }else if(!c.valueExact){
+                  c.showValue=Boolean(c.showValue) || visible;
+                }
               }
             }
           }
@@ -848,8 +921,8 @@ globalThis.WaffleSCH = (() => {
             ...(Object.keys(m.params).length?{parameters:{...m.params}}:{})}));
         }
         // Component Type: 1 mechanical, 2 graphical, 3/4 net tie (in BOM / no BOM), 5 standard (no BOM), 6 jumper.
-        const kind=KINDS[c.kind];
-        if(kind){def.componentKind=kind;if(c.kind===3||c.kind===4)c.symbol.netTie=true;kinds.set(kind,(kinds.get(kind)||0)+1);}
+        const kind=c.kind;
+        if(kind){def.componentKind=kind;if(kind==="netTie"||kind==="netTieNoBom")c.symbol.netTie=true;kinds.set(kind,(kinds.get(kind)||0)+1);}
         if(appearance&&c.pinText.length)def.schDrawing={...(pinFont?{pinFont}:{}),pins:c.pinText.map(pin=>({...pin,start:normalize(pin.start),
           end:normalize(pin.end),direction:normalize(pin.direction)}))};
         const key=JSON.stringify([def.name,def.value,def.symbol,def.footprintName,def.footprintModels,params,def.schDrawing,kind,def.pinMap,def.models]);
@@ -950,8 +1023,11 @@ globalThis.WaffleSCH = (() => {
         else fidelity.add(kind,e?.status || "dropped",src,e?.reason || "Schematic record "+String(r.RECORD||"unknown").slice(0,60)+" has no editable representation.");
       });
     }
-    if(ascii!=null)parse(decodeAscii(ascii),lib,"ASCII record");
-    else if(!lib){
+    let libGrid=null;
+    if(ascii!=null){
+      if(lib)libGrid=schLibSettings(schLibHeader(null,ascii));
+      parse(decodeAscii(ascii),lib,"ASCII record");
+    }else if(!lib){
       const header=streams?.get("fileheader");if(!header)throw Error("Missing SchDoc FileHeader stream.");
       const records=decodeBinary(header),main=records.length,bytes=!legacySheet&&streams.get("additional");
       // Harnesses and blankets are in a stream of their own. An owner index counts in it when so flagged, else in FileHeader.
@@ -965,20 +1041,44 @@ globalThis.WaffleSCH = (() => {
       parse(records,false,"FileHeader",main);
     }else{
       if(!streams?.has("fileheader"))throw Error("Missing SchLib FileHeader stream.");
-      for(const [key,bytes] of streams){
-        if(!/^[^/]+\/data$/i.test(key))continue;
-        const records=decodeBinary(bytes);
+      const headerRec=schLibHeader(streams,null);
+      libGrid=schLibSettings(headerRec);
+      const sectionMap=new Map(),skBytes=streams.get("sectionkeys");
+      if(skBytes?.length){
+        try{
+          const sk=R.frame(skBytes,0,4,["Incomplete SectionKeys header.","SectionKeys extends beyond stream."]);
+          const skProps=sk.flag===0?R.propertyRecord(sk.payload,true,false):null;
+          const kCount=Math.min(Math.max(0,numeric(skProps?.KEYCOUNT)),100000);
+          for(let k=0;k<kCount;k++){
+            const ref=skProps["LIBREF"+k],sec=skProps["SECTIONKEY"+k];
+            if(ref&&sec)sectionMap.set(String(ref).toLowerCase(),String(sec).toLowerCase());
+          }
+        }catch{/* silent: probe (corrupt SectionKeys falls back to stream scan) */}
+      }
+      const ordered=[],seenKeys=new Set();
+      const compCount=Math.min(Math.max(0,numeric(headerRec?.COMPCOUNT)),100000);
+      for(let k=0;k<compCount;k++){
+        const ref=headerRec?.["LIBREF"+k];if(!ref)continue;
+        const low=String(ref).toLowerCase(),storage=sectionMap.get(low)||low,streamKey=storage+"/data";
+        if(streams.has(streamKey)&&!seenKeys.has(streamKey)){seenKeys.add(streamKey);ordered.push(streamKey);}
+      }
+      for(const key of streams.keys()){
+        if(/^[^/]+\/data$/i.test(key)&&!seenKeys.has(key)){seenKeys.add(key);ordered.push(key);}
+      }
+      for(const key of ordered){
+        const records=decodeBinary(streams.get(key));
         if(records.some(r=>Number(r.RECORD)===1))parse(records,true,key);
       }
       if(!library.length)throw Error("No supported library symbols were found.");
       if([...streams.keys()].some(k=>/\/(pinfrac|pinsymbollinewidth|pintextdata|pinwide-text|pinwidetext|pinpackagelength)$/i.test(k)))simplified.add("Extended pin metadata and fractional library pin positions are omitted.");
     }
+    if(lib&&libGrid)for(const d of library)d.schLibGrid={...libGrid};
     if(skipped.size)notes.push("Omitted "+[...skipped].map(([k,n])=>n+" × "+k).join(", ")+".");
     notes.push(...simplified);
     if(pinSymbols)notes.push("Pin symbols such as a dot or a clock are not drawn ("+pinSymbols+" pin"+(pinSymbols>1?"s":"")+").");
     if(pinDescriptions)notes.push("Pin descriptions are not kept ("+pinDescriptions+" pin"+(pinDescriptions>1?"s":"")+").");
     if(doc)doc.notes=[...notes];
-    return {documents,library,notes};
+    return {documents,library,notes,placedFrom:[...placedFrom],...(libGrid?{schLibGrid:libGrid}:{})};
   }
   return {read,PIN_REACH};
 })();

@@ -285,7 +285,7 @@ globalThis.WaffleDiffModel = (() => {
     m.run = async (r = {}) => {
       const D = globalThis.WaffleDiff;
       const t0 = Date.now();
-      if (typeof D?.compareAsync !== "function") throw Error("The design comparison engine (diff.js) is not loaded.");
+      if (typeof D?.compareAsync !== "function") throw Error("The design comparison engine is not loaded.");
       // A missing Git file is an empty comparison side. The Git reader already validated each present file.
       const res = await D.compareAsync(P0, P1, {geometry: true, validate: !o.missingSide}, r.active || (() => true));
       if (!res || (r.active && !r.active())) return null;
@@ -333,17 +333,19 @@ globalThis.WaffleDiffModel = (() => {
       m.headline = list.slice(0, sum.headline?.length || 0).map(c => c.sentence);
       m.suppressed = sum.suppressed || null;
       m.identical = !!sum.identical;
-      for (const d of m.docs) d.counts = countOf(m.changes.filter(c => c.doc === d.id));
+      const countsByDoc = m.docCounts();
+      for (const d of m.docs) d.counts = countsByDoc.get(d.id) || countOf([]);
       m.done = true; m.version++;
       return m;
     };
     m.filter = (f = {}) => {
       const q = String(f.query || "").trim().toLowerCase();
       const words = q ? q.split(/\s+/) : [];
+      const docMap = new Map(m.docs.map(d => [d.id, d]));
       return m.changes.filter(c => {
         if (f.hideCosmetic && c.severity === "cosmetic") return false;
         // A whole added or removed document is one row; its objects show only when expanded.
-        if (c.objectKind !== "document" && c.doc != null && !(f.expanded && f.expanded.has(c.doc))) { const d = docOf(c.doc); if (d && d.side !== "both") return false; }
+        if (c.objectKind !== "document" && c.doc != null && !(f.expanded && f.expanded.has(c.doc))) { const d = docMap.get(c.doc); if (d && d.side !== "both") return false; }
         if (f.severities && !f.severities.has(c.severity)) return false;
         if (f.statuses && !f.statuses.has(c.status)) return false;
         if (f.kinds && !f.kinds.has(c.objectKind)) return false;
@@ -357,7 +359,6 @@ globalThis.WaffleDiffModel = (() => {
         return true;
       });
     };
-    const docOf = id => m.docs.find(d => d.id === id) || null;
     m.wholeCount = docId => m.changes.filter(c => c.doc === docId && c.objectKind !== "document").length;
     // Grouped by document (the default: J/K stays on one document), then severity and kind; or by severity.
     m.groups = (list = m.changes, by = "severity") => {
@@ -369,17 +370,25 @@ globalThis.WaffleDiffModel = (() => {
     };
     const order = k => { const i = KIND_ORDER.indexOf(k); return i < 0 ? 99 : i; };
     function byDocument(list) {
-      const out = [], keys = [...new Set(list.map(c => c.doc ?? "~project"))];
-      const rank = k => { const i = m.docs.findIndex(d => d.id === k); return i < 0 ? 999 : i; };
-      for (const k of keys.sort((a, b) => rank(a) - rank(b))) {
-        const rows = list.filter(c => (c.doc ?? "~project") === k), d = docOf(k), kinds = [];
+      const out = [], byDoc = new Map(), docMap = new Map(), docRank = new Map();
+      for (let i = 0; i < m.docs.length; i++) { docMap.set(m.docs[i].id, m.docs[i]); docRank.set(m.docs[i].id, i); }
+      for (const c of list) {
+        const k = c.doc ?? "~project";
+        let rows = byDoc.get(k);
+        if (!rows) byDoc.set(k, rows = []);
+        rows.push(c);
+      }
+      const rank = k => docRank.has(k) ? docRank.get(k) : 999;
+      for (const k of [...byDoc.keys()].sort((a, b) => rank(a) - rank(b))) {
+        const rows = byDoc.get(k), d = docMap.get(k), kinds = [];
+        let topSev = null;
         for (const sev of SEVERITIES) {
           const byKind = new Map();
           for (const c of rows) if (c.severity === sev) { if (!byKind.has(c.objectKind)) byKind.set(c.objectKind, []); byKind.get(c.objectKind).push(c); }
+          if (byKind.size && !topSev) topSev = sev;
           for (const [kind, items] of [...byKind].sort((a, b) => order(a[0]) - order(b[0]) || a[0].localeCompare(b[0]))) kinds.push({kind, severity: sev, label: SEVERITY_LABEL[sev] + " · " + kindLabel(kind), items});
         }
-        const sev = SEVERITIES.find(x => rows.some(c => c.severity === x)) || "layout";
-        out.push({severity: sev, doc: k, label: d ? d.name : rows[0]?.docName || "Project and library", count: rows.length, kinds});
+        out.push({severity: topSev || "layout", doc: k, label: d ? d.name : rows[0]?.docName || "Project and library", count: rows.length, kinds});
       }
       return out;
     }
@@ -396,7 +405,16 @@ globalThis.WaffleDiffModel = (() => {
       const parts = SEVERITIES.filter(k => s[k]).map(k => s[k] + " " + k);
       return {...s, text: parts.length ? parts.join(" · ") + (parts.length ? " change" + (s.total === 1 ? "" : "s") : "") : "No changes"};
     };
-    m.docCounts = () => new Map(m.docs.map(d => [d.id, countOf(m.changes.filter(c => c.doc === d.id))]));
+    m.docCounts = () => {
+      const byDoc = new Map();
+      for (const c of m.changes) {
+        if (c.doc == null) continue;
+        let list = byDoc.get(c.doc);
+        if (!list) byDoc.set(c.doc, list = []);
+        list.push(c);
+      }
+      return new Map(m.docs.map(d => [d.id, countOf(byDoc.get(d.id) || [])]));
+    };
     m.layerCounts = docId => {
       const out = new Map();
       for (const c of m.changes) if (c.doc === docId && c.layer) out.set(c.layer, (out.get(c.layer) || 0) + 1);
@@ -416,18 +434,26 @@ globalThis.WaffleDiffModel = (() => {
       return pos + SEVERITY_LABEL[c.severity] + ", " + STATUS_LABEL[c.status].toLowerCase() + ". " + (c.sentence || c.name) + (c.docName ? ". On " + c.docName : "") + (c.layer ? ", layer " + c.layer : "") + ".";
     };
     // DRC delta: violations new in "after" and fixed since "before", per board both sides have. skipped: the boards
-    // left out for their size; failed: those whose check failed on either side.
-    m.drcDelta = async ({active = () => true, limit = 9000} = {}) => {
+    // left out for their size; failed: those whose check failed on either side. checkBoard (optional): async
+    // off-thread board check runner supplied by a page caller; headless callers run WaffleRules.checkBoard in-process.
+    m.drcDelta = async ({active = () => true, limit = 9000, checkBoard = o.checkBoard} = {}) => {
       const R = globalThis.WaffleRules;
-      if (typeof R?.drc !== "function") return null;
+      if (!checkBoard && typeof R?.drc !== "function") return null;
       const out = {added: [], fixed: [], boards: 0, skipped: [], failed: []};
+      const run = async (doc, defs, P) => {
+        try {
+          if (checkBoard) return await checkBoard(doc, defs, P, active);
+          const r = R.checkBoard(doc, defs, R.stored?.(doc, P) || R.defaults?.(), {project: P});
+          await idle();
+          return r;
+        } catch { return null; }
+      };
       for (const d of m.docs) {
         if (d.kind !== "pcb" || d.side !== "both") continue;
         const s = m.sides(d.id);
         if (s.before.items.length + s.after.items.length > limit) { out.skipped.push(d.name); continue; }
-        const run = (doc, defs, P) => { try { return R.checkBoard(doc, defs, R.stored?.(doc, P) || R.defaults?.(), {project: P}); } catch { return null; } };
-        const r0 = run(s.before, defs0, P0); await idle(); if (!active()) return null;
-        const r1 = run(s.after, defs1, P1); await idle(); if (!active()) return null;
+        const r0 = await run(s.before, defs0, P0); if (!active()) return null;
+        const r1 = await run(s.after, defs1, P1); if (!active()) return null;
         if (!r0 || !r1) { out.failed.push(d.name); continue; }
         out.boards++;
         const titleOf = v => globalThis.Waffle.units.told(v, "title", o.unit) || v.type;

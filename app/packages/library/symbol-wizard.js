@@ -536,7 +536,7 @@ globalThis.WaffleSymbolWizard = (() => {
   function definition(drawing, o) {
     const A = globalThis.Waffle;
     const def = {id: o.id || A.id(), name: String(o.name || "New component").trim() || "New component", prefix: o.prefix || "U", value: o.value ?? "", category: o.category || "Project components", ...drawing};
-    if (o.description) def.description = String(o.description);
+    if (o.description != null) def.description = String(o.description);
     if (o.footprint) def.footprint = JSON.parse(JSON.stringify(o.footprint));
     return def;
   }
@@ -600,7 +600,7 @@ globalThis.WaffleSymbolWizard = (() => {
     const bytes = async () => file.arrayBuffer ? new Uint8Array(await file.arrayBuffer()) : new TextEncoder().encode(await file.text());
     const text = async () => file.text ? file.text() : new TextDecoder().decode(await bytes());
     if (lower.endsWith(".kicad_sym")) {
-      if (!globalThis.WaffleSexpr && globalThis.WaffleLazy) await WaffleLazy.need("WaffleImportFormats");
+      if (!globalThis.WaffleSexpr && globalThis.WaffleLazy) await WaffleLazy.need("WaffleSexpr");
       return {kind: "library", symbols: kicadSymbols(await text())};
     }
     if (lower.endsWith(".schlib") || lower.endsWith(".schdoc")) {
@@ -661,9 +661,17 @@ globalThis.WaffleSymbolWizard = (() => {
     if (a.verified !== undefined) throw Error("MCP cannot set a component's verified record. Only a person in the UI can verify a component.");
     if (a.state != null && String(a.state).trim().toLowerCase() === "released") throw Error("MCP cannot set a component's lifecycle state to released. Only a person in the UI can release a component.");
     const {def} = build(pins, o);
+    const swappedFp = !!(fpDef && (!base || fpDef.id !== base.id));
     if (base) {
-      for (const k of ["category", "parameters", "model3d", "libraryRef", "footprints", "activeFootprint", "pinMap", "spiceModel", "ibisModel", "models"]) {
-        if (base[k] != null && def[k] == null) def[k] = typeof base[k] === "object" ? JSON.parse(JSON.stringify(base[k])) : base[k];
+      for (const k of L.PRESERVED_DEF_FIELDS) {
+        if (swappedFp && k === "model3d") continue;
+        if (base[k] != null && (def[k] == null || k === "category")) def[k] = typeof base[k] === "object" ? JSON.parse(JSON.stringify(base[k])) : base[k];
+      }
+      if (swappedFp) {
+        if (fpDef.model3d != null && def.model3d == null) def.model3d = JSON.parse(JSON.stringify(fpDef.model3d));
+        globalThis.WafflePartBody?.cloneModels?.(fpDef, def);
+      } else {
+        globalThis.WafflePartBody?.cloneModels?.(base, def);
       }
       if (Array.isArray(def.footprints) && base.footprint?.name && !def.activeFootprint) def.activeFootprint = base.footprint.name;
       if (fpDef?.footprint) globalThis.WaffleLibraryStore?.syncActiveFootprint?.(def);
@@ -671,6 +679,10 @@ globalThis.WaffleSymbolWizard = (() => {
       delete def.releaseNote;
       def.state = "draft";
     } else {
+      if (fpDef) {
+        if (fpDef.model3d != null && def.model3d == null) def.model3d = JSON.parse(JSON.stringify(fpDef.model3d));
+        globalThis.WafflePartBody?.cloneModels?.(fpDef, def);
+      }
       def.state = "draft";
       if (!def.source) def.source = {kind: "ai"};
     }

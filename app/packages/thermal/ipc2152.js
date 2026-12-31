@@ -1,9 +1,10 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleJobs && typeof require === "function") require("../../kernel/jobs/jobs.js");
 if (!globalThis.WaffleCopperSolver && typeof require === "function") require("../../shared/geometry-graphics/copper-solver.js");
 // IPC-2152 conductor current capacity: the chart curve fits, the Brooks & Adam closed forms, IPC-2221
 // for comparison, plated-via capacity, and the "Current Capacity" design rule and check
-// (Tools › Thermal › Current capacity check, Design › Rules › Current Capacity, MCP current_capacity_check).
+// (Tools › Thermal › Current capacity check, Design › Design rules › Current Capacity, MCP current_capacity_check).
 //
 // Models and sources (read the limits before trusting a number)
 //  * IPC-2152 (2009) "Standard for Determining Current Carrying Capacity in Printed Board Design".
@@ -214,11 +215,26 @@ globalThis.WaffleIPC2152 = (() => {
     }
     return {layers: out, board};
   }
+  // Precompute max class current per net once per collect() so requiredCurrent is O(1) instead of O(netClassMembers).
+  function classCurrentMap(set) {
+    if (!set?.netClasses || !set?.classCurrents) return null;
+    const map = new Map();
+    for (const [cls, members] of Object.entries(set.netClasses)) {
+      const cur = +set.classCurrents[cls];
+      if (!(cur > 0) || !Array.isArray(members)) continue;
+      for (let i = 0; i < members.length; i++) {
+        const net = members[i];
+        if (cur > (map.get(net) || 0)) map.set(net, cur);
+      }
+    }
+    return map;
+  }
   // Required current of a net: the rule's own current, else Net currents, else the largest Class current.
-  function requiredCurrent(set, rule, net) {
+  function requiredCurrent(set, rule, net, classMap) {
     if (rule && +rule.current > 0) return +rule.current;
     if (!net || !set) return 0;
     if (own(set.netCurrents, net) && +set.netCurrents[net] > 0) return +set.netCurrents[net];
+    if (classMap !== undefined) return classMap ? (classMap.get(net) || 0) : 0;
     let best = 0;
     for (const [cls, members] of Object.entries(set.netClasses || {})) if (Array.isArray(members) && members.includes(net) && +set.classCurrents?.[cls] > best) best = +set.classCurrents[cls];
     return best;
@@ -230,8 +246,14 @@ globalThis.WaffleIPC2152 = (() => {
   // ---------------------------------------------------------------- PDN currents
   // Per-object currents from the PDN Analyzer setups saved with the board (doc.pdn): tracks
   // (max |I| over their pieces; wide tracks on the grid: J·w·t sampled along the centreline) and
-  // vias (barrel current). Each is the larger, in size, of its rail alone (a rail can run while the others are off)
-  // and the signed sum of all rails (together: true; WafflePDN.currentsOf, as in the temperature map). Cached per board. With a journal's versions of the board and of all it
+  // vias (barrel current). Each is the worst case across every rail on/off combination: each rail
+  // alone, the signed sum of all rails (together: true; WafflePDN.currentsOf), and for any shared
+  // copper group with opposing rails, the worst partial-rail subset (partial: true):
+  //   max_{s_k in {0, 1}} |sum s_k * I_k| = max(sum_{I_k > 0} I_k, sum_{I_k < 0} (-I_k))
+  // computed on 1D chain pieces, per via barrel section, and along wide-track axes (tx, ty).
+  // In a regulator cascade, each rail's basis flow models its own non-derived loads plus ancestor
+  // regulator KCL draws so the basis flows partition the all-on current with zero double-counting.
+  // Cached per board. With a journal's versions of the board and of all it
   // reads (other documents, project, library), the key is those versions with the items array and
   // defs, and a hit builds nothing. The journal is the caller's (opts.journal: the one the DRC engine
   // reads, the change journal on the main thread or the board mirror's in the DRC worker), else the change
@@ -253,33 +275,103 @@ globalThis.WaffleIPC2152 = (() => {
     const v = (journal ?? globalThis.WaffleJournal)?.documentVersions?.(doc, undefined, true);
     return v ? Object.values(v).join("/") : null;
   }
+  // Worst-case partial-rail subset current across mutually disjoint basis solves on the same copper
+  // mesh: max(sum_{I_k > 0} I_k, sum_{I_k < 0} (-I_k)) for 1D chains, 2D wide tracks projected along
+  // their segment unit axis (tx, ty), and via barrel sections. Only reports a subset when >= 2 rails
+  // align against at least one opposing rail (single rails and all-on are already recorded).
+  function readSubset(parts, lines, tMap, put, out) {
+    const res0 = parts[0].res, m0 = res0.meta, ids = m0.ids, ch0 = res0.chain, jobNets = m0.nets || [m0.net];
+    const vals = new Float64Array(parts.length);
+    const evalSubset = (v, minBest = 0) => {
+      let pos = 0, neg = 0;
+      for (let p = 0; p < parts.length; p++) { const x = v[p]; if (x > 0) pos += x; else if (x < 0) neg -= x; }
+      const winPos = pos >= neg, best = winPos ? pos : neg, opp = winPos ? neg : pos;
+      if (!(best > minBest)) return null;
+      const tol = best * 1e-4;
+      if (!(opp > tol)) return null;
+      let cnt = 0;
+      const rails = [];
+      for (let p = 0; p < parts.length; p++) {
+        if ((winPos ? v[p] : -v[p]) > tol) {
+          cnt++;
+          for (const r of parts[p].rails) if (r?.net && !rails.includes(r.net)) rails.push(r.net);
+        }
+      }
+      return cnt >= 2 ? {best, rails} : null;
+    };
+    for (let k = 0; k < ch0.n; k++) {
+      for (let p = 0; p < parts.length; p++) { const cur = parts[p].sign * parts[p].res.chain.i[k]; vals[p] = cur === cur ? cur : 0; }
+      const hit = evalSubset(vals);
+      if (hit) {
+        put(out.tracks, ids.tracks[ch0.track[k]], {current: hit.best, at: [(ch0.geo[4 * k] + ch0.geo[4 * k + 2]) / 2, (ch0.geo[4 * k + 1] + ch0.geo[4 * k + 3]) / 2],
+          net: res0.layers[ch0.layer[k]]?.net || m0.net, partial: true, rails: hit.rails});
+      }
+    }
+    const wide = new Set(), trackIndex = new Map(ids.tracks.map((id, k) => [id, k]));
+    for (let k = 0; k < ch0.n; k++) wide.add(ch0.track[k]);
+    for (const it of lines) {
+      if (!jobNets.includes(it.net)) continue;
+      const k = trackIndex.get(it.id) ?? -1;
+      if (k < 0 || wide.has(k)) continue;
+      const li = res0.layers.findIndex(l => l.key === it.layer && (!l.net || l.net === it.net)), g0 = li >= 0 ? res0.layers[li].grid : null;
+      if (!g0) continue;
+      const grids = parts.map(p => p.res.layers[li]?.grid), t = tMap.get(it.layer) || .035;
+      let bestHit = null, bestAt = null;
+      for (let s = 1; s < it.points.length; s++) {
+        const a = it.points[s - 1], b = it.points[s], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
+        if (!(L > 1e-9)) continue;
+        const tx = dx / L, ty = dy / L, n2 = Math.max(2, Math.ceil(L / g0.h));
+        for (let q = 1; q < n2; q++) {
+          const x = a[0] + dx * q / n2, y = a[1] + dy * q / n2, ix = Math.floor((x - g0.x0) / g0.h), iy = Math.floor((y - g0.y0) / g0.h);
+          if (ix < 0 || iy < 0 || ix >= g0.nx || iy >= g0.ny) continue;
+          const c = iy * g0.nx + ix;
+          for (let p = 0; p < parts.length; p++) {
+            const g = grids[p];
+            vals[p] = g?.jx && g?.jy && g.u[c] === g.u[c] ? parts[p].sign * (g.jx[c] * tx + g.jy[c] * ty) : 0;
+          }
+          const hit = evalSubset(vals, bestHit ? bestHit.best : 0);
+          if (hit) { bestHit = hit; bestAt = [x, y]; }
+        }
+      }
+      if (bestHit) put(out.tracks, it.id, {current: bestHit.best * it.width * t, at: bestAt, net: it.net, sampled: true, partial: true, rails: bestHit.rails});
+    }
+    res0.pads.forEach((pad0, k) => {
+      const id = ids.pads[k];
+      if (!id?.via || !pad0.sections.length) return;
+      for (let q = 0; q < pad0.sections.length; q++) {
+        for (let p = 0; p < parts.length; p++) { const cur = parts[p].sign * parts[p].res.pads[k].sections[q].i; vals[p] = cur === cur ? cur : 0; }
+        const hit = evalSubset(vals);
+        if (hit) put(out.vias, id.key, {current: hit.best, at: id.at, net: id.net || m0.net, partial: true, rails: hit.rails});
+      }
+    });
+  }
   // A job's body: it reads the board before the first solve, so an edit during it changes nothing in the answer.
   function* currentsRun({doc, defs, opts = {}}) {
     const P = globalThis.WafflePDN;
     const out = {tracks: new Map(), vias: new Map(), nets: new Set(), notes: [], failed: [], left: [], ran: false};
-    if (!P) { out.notes.push("PDN currents need the PDN analyser module (pdn.js)."); return out; }
+    if (!P) { out.notes.push("PDN currents need the PDN analyser module."); return out; }
     const stamp = journalStamp(doc, opts.journal), hit = !opts.fresh && pdnCache.get(doc);
     if (stamp && hit?.stamp === stamp && hit.items === doc.items && hit.defs === defs) return hit.out;
     const saved = P.read(doc), setup = saved.nets.filter(n => n.enabled);
     const lost = (n, reason) => { out.failed.push({net: n.net || "(no net)", reason}); out.notes.push("PDN " + n.net + ": " + reason); };
     for (const n of setup) if (!n.net) lost(n, "Choose the power net.");
-    const plan = P.prepareSystem(doc, defs, saved, {autoUpstream: true, currents: true, onFail: (n, e) => lost(n, e.message)}), all = P.currentsOf(plan);
-    // A rail that feeds no other is the same job alone and in the sum, solved once.
+    const plan = P.prepareSystem(doc, defs, saved, {project: opts.project, autoUpstream: true, currents: true, byRail: true, onFail: (n, e) => lost(n, e.message)}), all = P.currentsOf(plan, {byRail: true});
+    // A rail that feeds no other reuses its basis jobs from the plan, solved once.
     const rails = setup.flatMap(n => {
       const s = plan?.supplyJobs.get(n.id), r = plan?.returnJobs.find(x => x.rails.some(y => y.id === n.id)), feeds = s?.loads.some(l => l.derivedFrom);
       if (!s) return [];
-      const alone = which => { try { return P.job(doc, defs, n, saved, which); } catch (e) { return e.message; } };
-      const flow = r?.flows?.find(f => f.rails.includes(s.setup));
-      return [{rail: n, jobs: [feeds ? alone("supply") : s.job, r && (feeds || flow?.rails.length !== 1 ? alone("return") : flow.job)]}];
+      const alone = which => { try { return P.job(doc, defs, n, saved, which, {project: opts.project}); } catch (e) { return e.message; } };
+      const rf = r?.railFlows?.find(f => f.rail?.id === n.id);
+      return [{rail: n, jobs: [feeds ? alone("supply") : s.job, r && (r.railFlows ? rf?.job || null : alone("return"))]}];
     });
     const jobs = [...rails.map(r => r.jobs), all.jobs.filter(j => !rails.some(r => r.jobs.includes(j)))];
     const fp = stamp ? null : fingerprint([saved, out.failed, jobs]);
     if (fp && hit?.fp === fp) return hit.out;
     const entry = {stamp, items: doc.items, defs, fp, out};
     if (!setup.length) { out.notes.push("No PDN analyser setup is saved with this board (Tools › PDN analyser…), so there are no analysed currents."); pdnCache.set(doc, entry); return out; }
-    const put = (map, id, v) => { const p = map.get(id); if (!p || v.current > p.current * (v.together ? 1 + 1e-6 : 1)) map.set(id, v); };
+    const put = (map, id, v) => { const p = map.get(id); if (!p || v.current > p.current * (v.together || v.partial ? 1 + 1e-6 : 1)) map.set(id, v); };
     const tMap = new Map(P.copperStack(doc, defs).map(l => [l.key, l.t]));
-    const nets = new Set(jobs.flat().map(j => j?.meta?.net)), lines = (doc.items || []).filter(it => it.kind === "track" && nets.has(it.net) && !it.fill && Array.isArray(it.points))
+    const nets = new Set(jobs.flat().flatMap(j => j?.meta?.nets || (j?.meta?.net ? [j.meta.net] : []))), lines = (doc.items || []).filter(it => it.kind === "track" && nets.has(it.net) && !it.fill && Array.isArray(it.points))
       .map(({id, net, layer, width, points}) => ({id, net, layer: layer || "Top", width, points: points.map(p => [p[0], p[1]])}));
     // The jobs built for the key are the ones solved: a rail whose supply job fails is named (failed)
     // and adds no current, a return job that fails is skipped. A job that could not be built is its error.
@@ -292,21 +384,21 @@ globalThis.WaffleIPC2152 = (() => {
     };
     const read = (res, set) => {
       out.ran = true;
-      const m = res.meta, ids = m.ids, ch = res.chain;
-      out.nets.add(m.net);
+      const m = res.meta, ids = m.ids, ch = res.chain, jobNets = m.nets || [m.net];
+      for (const n of jobNets) if (n) out.nets.add(n);
       for (let k = 0; k < ch.n; k++) {
         const cur = Math.abs(ch.i[k]);
         if (!(cur === cur)) continue;
-        put(out.tracks, ids.tracks[ch.track[k]], {current: cur, at: [(ch.geo[4 * k] + ch.geo[4 * k + 2]) / 2, (ch.geo[4 * k + 1] + ch.geo[4 * k + 3]) / 2], net: m.net, ...set});
+        put(out.tracks, ids.tracks[ch.track[k]], {current: cur, at: [(ch.geo[4 * k] + ch.geo[4 * k + 2]) / 2, (ch.geo[4 * k + 1] + ch.geo[4 * k + 3]) / 2], net: res.layers[ch.layer[k]]?.net || m.net, ...set});
       }
       // Wide tracks (on the grid): sample J along the centreline.
       const wide = new Set(), trackIndex = new Map(ids.tracks.map((id, k) => [id, k]));
       for (let k = 0; k < ch.n; k++) wide.add(ch.track[k]);
       for (const it of lines) {
-        if (it.net !== m.net) continue;
+        if (!jobNets.includes(it.net)) continue;
         const k = trackIndex.get(it.id) ?? -1;
         if (k < 0 || wide.has(k)) continue;
-        const li = res.layers.findIndex(l => l.key === it.layer), g = li >= 0 ? res.layers[li].grid : null;
+        const li = res.layers.findIndex(l => l.key === it.layer && (!l.net || l.net === it.net)), g = li >= 0 ? res.layers[li].grid : null;
         if (!g) continue;
         const t = tMap.get(it.layer) || .035;
         let best = 0, at = null;
@@ -319,9 +411,9 @@ globalThis.WaffleIPC2152 = (() => {
             if (j > best) { best = j; at = [x, y]; }
           }
         }
-        if (at) put(out.tracks, it.id, {current: best * it.width * t, at, net: m.net, sampled: true, ...set});
+        if (at) put(out.tracks, it.id, {current: best * it.width * t, at, net: it.net, sampled: true, ...set});
       }
-      res.pads.forEach((p, k) => { const id = ids.pads[k]; if (id?.via && p.sections.length) put(out.vias, id.id, {current: Math.abs(p.i), at: id.at, net: m.net, ...set}); });
+      res.pads.forEach((p, k) => { const id = ids.pads[k]; if (id?.via && p.sections.length) put(out.vias, id.key, {current: Math.abs(p.i), at: id.at, net: id.net || m.net, ...set}); });
     };
     let refused = false; // the solver refused a supply: the rails together carry its current, so they are not used
     const together = new Set(all.jobs), single = new Map(); // return net -> the rails whose own return in it was solved: [{rail, whole}]
@@ -330,10 +422,12 @@ globalThis.WaffleIPC2152 = (() => {
       for (const [k, j] of list.entries()) {
         const res = yield* solve(j), ok = !!res && typeof res !== "string";
         if (rail && !k && !ok) { lost(rail, res); refused = true; break; }
-        if (ok && rail) read(res);
+        if (ok) read(res, !rail && j.meta.which === "supply" ? {together: true} : undefined);
         if (ok && rail && k) single.set(j.meta.net, [...single.get(j.meta.net) || [], {rail, whole: !res.unreached.length}]);
         const field = together.has(j) ? all.add(j, ok ? res : null, out.notes, res) : null;
-        if (field && (field !== res || !rail)) read(field, {together: true});
+        if (field && field !== res) read(field, {together: true});
+        const parts = field ? all.takeParts(j) : null;
+        if (parts) readSubset(parts, lines, tMap, put, out);
       }
     }
     if (!refused) out.notes.push(...all.notes);
@@ -366,16 +460,16 @@ globalThis.WaffleIPC2152 = (() => {
       if (!r) solved.set(key, r = conductor(o));
       return r;
     };
-    const regions = WaffleLayers.regionsOf(doc);
+    const regions = WaffleLayers.regionsOf(doc), classMap = classCurrentMap(set);
     const spanOf = key => { const i = key === "Top" ? 0 : key === "Bottom" ? 127 : +String(key).slice(6); return [i, i]; };
     // Adds make(current) for the current of the net, or the PDN's of this object when that is higher.
     const add = (r, net, kind, id, make) => {
-      const req = r.source === "pdn" ? 0 : requiredCurrent(set, r, net);
+      const req = r.source === "pdn" ? 0 : requiredCurrent(set, r, net, classMap);
       if (r.source === "rule") { if (req > 0) rows.push(make({current: req, basis: "required", at: null})); return; }
       pdn = true;
       rows.push(P => {
         const hit = (kind === "via" ? P.vias : P.tracks).get(id), an = hit?.current || 0, current = Math.max(req, an);
-        return current > 0 ? make({current, ...(an >= req && an > 0 ? {basis: "pdn", together: !!hit.together} : {basis: "required"}), at: hit?.at || null}) : null;
+        return current > 0 ? make({current, ...(an >= req && an > 0 ? {basis: "pdn", together: !!hit.together, partial: !!hit.partial, ...(hit.rails ? {rails: hit.rails} : {})} : {basis: "required"}), at: hit?.at || null}) : null;
       });
     };
     // Tracks: per segment, the worst one is the row.
@@ -395,40 +489,42 @@ globalThis.WaffleIPC2152 = (() => {
         let at = c.at;
         if (!at) { let bi = 1, bl = -1; for (let s = 1; s < line.length; s++) { const a = line[s - 1], b = line[s], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l > bl) { bl = l; bi = s; } } const a = line[bi - 1], b = line[bi]; at = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; }
         return {kind: "track", id, net, layer: key, label: "Track (" + layerName(key) + ") " + net, width, thickness: L.t, internal: L.internal,
-          current: c.current, basis: c.basis, together: c.together, allowed: res.current, rise, maxRise: r.maxRise, method: res.method, at, rule: r.rule || null, ok: c.current <= res.current * (1 + 1e-9)};
+          current: c.current, basis: c.basis, together: c.together, partial: c.partial, ...(c.rails ? {rails: c.rails} : {}), allowed: res.current, rise, maxRise: r.maxRise, method: res.method, at, rule: r.rule || null, ok: c.current <= res.current * (1 + 1e-9)};
       });
     }
-    // Vias: the barrel.
-    for (const it of doc.items || []) {
-      if (it.kind !== "via" || !it.net || !Number.isFinite(it.x)) continue;
-      const o = {id:it.id, item:it, kind:"via", net:it.net, layer:"Multi",
-        span:WaffleLayers.spanHere(globalThis.WaffleRules?.kit.layerSpan(it) ?? [0,127], it, null, doc, regions) ?? [0,127], at:[it.x,it.y]};
+    // Vias, of the board and of a part: the barrel. key: how the PDN's currents name it. read: what makes a part's hole a via.
+    const barrel = (it, part, net, at, key, read) => {
+      const id = (part || it).id, o = {id, item:it, ...(part && {part, definition:defs?.get(part.def), component:part.ref}), kind:"via", net, layer:"Multi",
+        span:WaffleLayers.spanHere(globalThis.WaffleRules?.kit.layerSpan(it, part, "via") ?? [0,127], it, part, doc, regions) ?? [0,127], at};
       const r = ruleFor(o);
-      if (!r || r.checkVias === false) continue;
-      const {id, net, x, y} = it, drill = +it.drill || .3, plating = (+r.plating || 25) / 1000;
-      add(r, net, "via", id, c => {
+      if (!r || r.checkVias === false) return;
+      const drill = +it.drill || .3, plating = (+r.plating || 25) / 1000, label = "Via " + (part ? "of " + (part.ref || part.id) + " " : "") + net;
+      add(r, net, "via", key, c => {
         const v = via({drill, plating, rise: r.maxRise, current: c.current, method: r.method === "ipc2221" ? "ipc2221" : "ipc2152"});
-        return {kind: "via", id, net, layer: "Multi", label: "Via " + net, drill: v.drill, plating, current: c.current, basis: c.basis, together: c.together, allowed: v.current, rise: v.rise,
-          maxRise: r.maxRise, method: v.method, at: [x, y], rule: r.rule || null, ok: c.current <= v.current * (1 + 1e-9)};
+        return {kind: "via", id, net, layer: "Multi", label, inLand: read === "inLand", drill: v.drill, plating, current: c.current, basis: c.basis, together: c.together, partial: c.partial, ...(c.rails ? {rails: c.rails} : {}), allowed: v.current, rise: v.rise,
+          maxRise: r.maxRise, method: v.method, at, rule: r.rule || null, ok: c.current <= v.current * (1 + 1e-9)};
       });
-    }
+    };
+    for (const it of doc.items || []) if (it.kind === "via" && it.net && Number.isFinite(it.x)) barrel(it, null, it.net, [it.x, it.y], it.id);
     // Pads: the narrowest copper cross-section of the pad (a neck where a track enters it).
-    const fpOf = part => Waffle.placedFootprint(defs, part, doc);
     for (const it of doc.items || []) {
-      const list = it.kind === "part" ? (fpOf(it)?.pads || []).map(p => ({p, parent: it, net: it.pinNets && own(it.pinNets, p.number) ? it.pinNets[p.number] : ""}))
+      const pads = it.kind === "part" && Waffle.placedFootprint(defs, it, doc)?.pads || [];
+      const list = it.kind === "part" ? pads.map((p, n) => ({p, parent: it, net: WaffleResolvedLand.padNet(p, it), n}))
         : it.kind === "pad" ? [{p: it, parent: null, net: it.net || ""}] : [];
-      for (const {p, parent, net} of list) {
+      for (const {p, parent, net, n} of list) {
         if (!net) continue;
+        const at = parent ? world([+p.x || 0, +p.y || 0], parent) : [+p.x || 0, +p.y || 0];
+        const via = parent && WaffleResolvedLand.partVia(p, pads);
+        if (via) { barrel(p, parent, net, at, globalThis.WafflePDN?.partViaKey(parent, n), via); continue; }
         const w = Math.min(+(p.w ?? p.diameter) || 0, +(p.h ?? p.diameter) || 0);
         if (!(w > 0)) continue;
         const here = WaffleLayers.holeLayers(p, parent, doc, regions), bottom = parent?.layer === "Bottom";
         const key = p.layer && p.layer !== "Multi" ? p.layer : (bottom ? here?.at(-1) : here?.[0]) ?? (bottom ? "Bottom" : "Top"), L = layers.get(COPPER_KEY.test(key) ? key : "Top") || layers.get("Top");
-        const at = parent ? world([+p.x || 0, +p.y || 0], parent) : [+p.x || 0, +p.y || 0];
         const o = {id:parent?.id || p.id, item:p, part:parent, definition:parent && defs?.get(parent.def),
           net, layer:L.key, span:spanOf(L.key), kind:"pad", component:parent?.ref, pin:p.number==null?undefined:String(p.number), at};
         const r = ruleFor(o);
         if (!r || r.checkPads === false || r.source === "pdn") continue;
-        const cur = requiredCurrent(set, r, net);
+        const cur = requiredCurrent(set, r, net, classMap);
         if (!(cur > 0)) continue;
         const res = solve({width: w, rise: r.maxRise, thickness: L.t, internal: L.internal, board, plane: L.plane, k: r.k ?? .2, method: r.method});
         const rise = solve({width: w, current: cur, thickness: L.t, internal: L.internal, board, plane: L.plane, k: r.k ?? .2, method: r.method}).rise;
@@ -443,11 +539,12 @@ globalThis.WaffleIPC2152 = (() => {
     rows.sort((a, b) => (a.ok - b.ok) || (b.current / b.allowed) - (a.current / a.allowed));
     return {rows, failing: rows.filter(r => !r.ok), notes: currents?.notes || [], failed: currents?.failed || [], left: currents?.left || [], pdnRan: !!currents?.ran};
   }
-  function evaluate(doc, defs, {ruleFor, set, journal}) {
+  function evaluate(doc, defs, {ruleFor, set, journal, project}) {
     const collected = collect(doc, defs, {ruleFor, set});
-    return rowsOf(collected, collected.pdn ? pdnCurrents(doc, defs, {journal}) : null);
+    return rowsOf(collected, collected.pdn ? pdnCurrents(doc, defs, {journal, project}) : null);
   }
-  const detailOf = x => [fmtA(x.current) + (x.together ? " (PDN, all rails together)" : x.basis === "pdn" ? " (PDN)" : "") + " raises this ", x.kind === "via" ? ["via barrel (", x.drill, " hole, " + r4(x.plating * 1000) + " µm)"] : x.kind === "pad" ? ["pad (", x.width, " wide)"] : [x.width, " track"], " by " + fmtT(x.rise) + " > " + x.maxRise + " °C; it carries " + fmtA(x.allowed) + " at " + x.maxRise + " °C (" + METHODS[x.method] + ")"];
+  const pdnTag = x => x.partial ? " (PDN, some rails off" + (x.rails?.length ? ": " + x.rails.join(", ") : "") + ")" : x.together ? " (PDN, all rails together)" : x.basis === "pdn" ? " (PDN)" : "";
+  const detailOf = x => [fmtA(x.current) + pdnTag(x) + " raises this ", x.kind === "via" ? ["via barrel (", x.drill, " hole, " + r4(x.plating * 1000) + " µm)"] : x.kind === "pad" ? ["pad (", x.width, " wide)"] : [x.width, " track"], " by " + fmtT(x.rise) + " > " + x.maxRise + " °C; it carries " + fmtA(x.allowed) + " at " + x.maxRise + " °C (" + METHODS[x.method] + ")" + (x.inLand ? ". The hole lies in a surface land of its pin and is read as a via, without a soldered lead." : "")];
 
   // ---------------------------------------------------------------- DRC hook (rules.js currentCapacity)
   let capture = null;   // check() takes what a DRC run collects, and finishes it
@@ -459,7 +556,7 @@ globalThis.WaffleIPC2152 = (() => {
     const cap = capture, only = cap?.only, src = cap?.opts?.source;
     const ruleFor = o => { if (only && !only.has(o.net)) return null; const r = ctx.first("currentCapacity", o); if (!r) return null; const p = byRule.get(r) || params(r); return src ? {...p, source: src} : p; };
     if (cap) { cap.collected = collect(doc, defs, {ruleFor, set: ctx.set}); cap.journal = ctx.journal; return 0; }
-    const {rows, failing, notes} = evaluate(doc, defs, {ruleFor, set: ctx.set, journal: ctx.journal});
+    const {rows, failing, notes} = evaluate(doc, defs, {ruleFor, set: ctx.set, journal: ctx.journal, project: ctx.project});
     const byName = new Map(rules.map(r => [r.name, r]));
     for (const x of failing) ctx.flag(byName.get(x.rule) || rules[0], {id: x.id, title: x.label, detail: detailOf(x), at: x.at, subject: globalThis.WaffleRules.kit.subjectNets(x),
       current: {actual: r4(x.current), allowed: r4(x.allowed), rise: r4(x.rise), maxRise: x.maxRise, basis: x.basis, method: x.method}});
@@ -496,7 +593,7 @@ globalThis.WaffleIPC2152 = (() => {
       collected = collect(doc, defs, {ruleFor: o => only && !only.has(o.net) ? null : base, set});
       notes.push("No current capacity rule on this board: every net with a current (net or class currents" + (base.source !== "rule" ? ", or PDN analyser currents" : "") + ") is checked at " + base.maxRise + " °C.");
     }
-    const ev = rowsOf(collected, collected.pdn ? yield* currentsRun({doc, defs, opts: {journal}}) : null);
+    const ev = rowsOf(collected, collected.pdn ? yield* currentsRun({doc, defs, opts: {journal, project}}) : null);
     const ms = (globalThis.performance?.now?.() ?? Date.now()) - t0;
     const currency = WaffleCopper.currencyNote(doc, defs, {project});
     if (currency.note) notes.push(currency.note);
@@ -513,7 +610,7 @@ globalThis.WaffleIPC2152 = (() => {
     const p = host.project(), doc = host.board(p, a.document_id), defs = host.defsOf(p);
     const r = check(doc, defs, a, p), lim = a.max_rows ?? 100;
     const row = x => ({kind: x.kind, id: x.id, net: x.net, layer: x.layer, ...(x.width != null ? {width_mm: r4(x.width)} : {}), ...(x.drill != null ? {drill_mm: r4(x.drill), plating_um: r4(x.plating * 1000)} : {}),
-      current_a: r4(x.current), current_basis: x.basis, ...(x.basis === "pdn" ? {pdn_rails: x.together ? "together" : "alone"} : {}), allowed_a: r4(x.allowed), rise_c: r4(x.rise), max_rise_c: x.maxRise, method: x.method, at: x.at ? [r4(x.at[0]), r4(x.at[1])] : null, rule: x.rule, ok: x.ok});
+      current_a: r4(x.current), current_basis: x.basis, ...(x.basis === "pdn" ? {pdn_rails: x.partial ? "partial" : x.together ? "together" : "alone", ...(x.partial && x.rails?.length ? {pdn_subset: x.rails} : {})} : {}), allowed_a: r4(x.allowed), rise_c: r4(x.rise), max_rise_c: x.maxRise, method: x.method, at: x.at ? [r4(x.at[0]), r4(x.at[1])] : null, rule: x.rule, ok: x.ok});
     const rows = a.only_failing ? r.rows.filter(x => !x.ok) : r.rows;
     return {document_id: doc.id, units: {length: "mm", current: "A", temperature: "°C"},
       model: "IPC-2152 universal chart with copper-weight, board-thickness, plane and conductivity modifiers (NinjaCalc curve fits), or the Brooks & Adam fit, or IPC-2221; vias as the plated barrel pi*(d+t)*t on the baseline chart. Each conductor is treated as isolated in still air.",

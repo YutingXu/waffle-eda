@@ -29,7 +29,7 @@
         "calls": [
           {"tool": "run_command", "args": {"command": "query", "mode": "read",
             "args": {"expression": "resistor where value < 1k", "document_id": "power"}}},
-          {"tool": "inspect_component", "args": {"component_id": "{1:/ids/0}", "document_id": "power"}}
+          {"tool": "inspect_part", "args": {"component_id": "{1:/ids/0}", "document_id": "power"}}
         ],
         "answer": "{2:/component/ref} ({2:/component/value}).\nANSWER: {2:/component/ref}"
       }
@@ -72,7 +72,7 @@
         "calls": [
           {"tool": "run_command", "args": {"command": "query", "mode": "read",
             "args": {"expression": "part where designator = \"C2\"", "document_id": "Analog front end"}}},
-          {"tool": "inspect_component", "args": {"component_id": "{1:/ids/0}"}}
+          {"tool": "inspect_part", "args": {"component_id": "{1:/ids/0}"}}
         ],
         "answer": "C2 is {2:/component/value}.\nANSWER: {2:/component/value}"
       }
@@ -114,7 +114,7 @@
       "reference": {
         "calls": [
           {"tool": "check", "args": {"checks": ["schematic.unannotated"]}},
-          {"tool": "inspect_component", "args": {"component_id": "{1:/items/0/objects/0}"}}
+          {"tool": "inspect_part", "args": {"component_id": "{1:/items/0/objects/0}"}}
         ],
         "answer": "The unannotated part is {2:/component/ref}, value {2:/component/value}.\nANSWER: {2:/component/value}"
       }
@@ -142,7 +142,7 @@
       "check": [{"kind": "proposal", "document_id": "power", "expression": "resistor where value < 1k",
                  "change": {"op": "set", "path": ["dnp"], "after": true}}, {"kind": "unchanged"}],
       "reference": {
-        "calls": [{"tool": "run_command", "args": {"command": "edit_components",
+        "calls": [{"tool": "run_command", "args": {"command": "set_values",
           "args": {"document_id": "power", "changes": [{"where": "resistor where value < 1k", "dnp": true}]}}}],
         "answer": "Proposed do-not-populate for {1:/resolved_count} resistor."
       }

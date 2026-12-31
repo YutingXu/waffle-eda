@@ -172,6 +172,7 @@ async function session(name, project, steps) {
   let pause = null, ahead = null;
   G.WaffleAdaptiveSensors = {onDragPause(fn) { pause = fn; return () => { pause = null; }; }};
   G.WaffleAdaptive = {enabled: () => true, cancelSpeculation() {}, speculate({run}) { let value; ahead = Promise.resolve(run()).then(r => value = r); return {promise: ahead, status: () => value ? "resolved" : "pending", peek: () => value}; }};
+  G.WaffleKernelHost?.provide?.("adaptive", G.WaffleAdaptive);
   const go = n => { assert.ok(U.jump(previous, future, U.mark(project), n)); emit(); };
   const one = kinds => { const list = board.items.filter(i => kinds.includes(i.kind) && !i.cutout); return list[Math.floor(r() * list.length)]; };
   const shift = i => { const d = r() < .5 ? .25 : r() / 3; if (i.points) i.points = i.points.map(([x, y]) => [x + d, y - d]); else { i.x += d; i.y -= d; } };
@@ -293,7 +294,7 @@ async function session(name, project, steps) {
       await stopped(k === 8 ? 1 : 0);
     }
   }
-  P.live.reset(); delete G.WaffleAdaptive; delete G.WaffleAdaptiveSensors; prefer(true);
+  P.live.reset(); delete G.WaffleAdaptive; G.WaffleKernelHost?.provide?.("adaptive", null); delete G.WaffleAdaptiveSensors; prefer(true);
   return {sent, answers, told, rows: board.items.length};
 }
 

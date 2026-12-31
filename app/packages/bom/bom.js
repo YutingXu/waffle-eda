@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Bill of Materials: an Altium-style grouped BOM grid with CSV, Excel, HTML and
 // printed / PDF output (print-report.js). DOM-free: the dialog is bom-ui.js (WaffleBOMUI).
 globalThis.WaffleBOM = (() => {
@@ -45,9 +46,10 @@ globalThis.WaffleBOM = (() => {
     for (let i = 0; i < list.length;) {
       const m = split(list[i]);
       let j = i;
+      const base = m ? BigInt(m[2]) : 0n;
       while (m && j + 1 < list.length) {
         const n = split(list[j + 1]);
-        if (!n || n[1] !== m[1] || Number(n[2]) !== Number(m[2]) + j + 1 - i) break;
+        if (!n || n[1] !== m[1] || BigInt(n[2]) !== base + BigInt(j + 1 - i)) break;
         j++;
       }
       if (j - i + 1 >= Math.max(2, minRun)) { out.push(list[i] + "-" + list[j]); i = j + 1; }
@@ -61,13 +63,24 @@ globalThis.WaffleBOM = (() => {
   // Parameters shown through dedicated columns or used only for exclusion.
   const reserved = new Set(["COMMENT", "DESCRIPTION", "DESIGNATOR", "FOOTPRINT", "LIBREF", "LIB REF", "LIBREFERENCE"]);
   const powerName = /^(gnd[a-z0-9]*|[adp]gnd|earth|chassis|ground|v(cc|dd|ee|ss|bat|bus|in|out|ref)[a-z0-9_]*|v[+-]|[+-]?\d+(\.\d+)?v\d*|[+-]?\d+v\d+)$/i;
-  function virtualSymbol(item, def, hasFootprint) {
+  function graphicFootprint(item, def, mate) {
+    const fp = globalThis.Waffle?.resolveFootprint?.(def, item) || def?.footprint;
+    if (!fp || !Array.isArray(fp.pads)) return false;
+    if (fp.pads.some(p => p && p.kind !== "via" && !p.thermalVia)) return false;
+    if (def?.symbol?.pins?.length || mate?.def?.symbol?.pins?.length) return false;
+    return true;
+  }
+  function virtualSymbol(item, def, hasFootprint, mate) {
     if (item?.virtual === true || item?.power === true || def?.virtual === true || def?.power === true) return true;
-    if (/^#/.test(clean(item?.ref))) return true; // KiCad-style #PWR, #FLG
-    if (hasFootprint) return false;
+    const pairedMate = mate && samePart(item, mate.item) ? mate : null;
+    if (pairedMate && (pairedMate.item?.virtual === true || pairedMate.item?.power === true || pairedMate.def?.virtual === true || pairedMate.def?.power === true)) return true;
+    const ref = clean(item?.ref);
+    if (/^#/.test(ref) || /\*{2,}/.test(ref)) return true; // KiCad-style #PWR, #FLG, G***, REF**
+    if (hasFootprint) return graphicFootprint(item, def, mate);
+    const symPins = def?.symbol?.pins?.length ? def.symbol.pins : pairedMate?.def?.symbol?.pins;
+    if (symPins?.length && symPins.every(p => p.electrical === 7)) return true; // Altium power pins
     const pins = def?.symbol?.pins || [];
     if (!pins.length) return true; // graphic-only symbol
-    if (pins.every(p => p.electrical === 7)) return true; // Altium power pins
     if (/\b(power|virtual|graphic|logo|title|frame|flag)\b/i.test(clean(def?.category))) return true;
     return pins.length <= 1 && [def?.name, item?.value].some(n => powerName.test(clean(n)));
   }
@@ -156,7 +169,9 @@ globalThis.WaffleBOM = (() => {
     const alternateDescription = globalThis.WaffleVariants?.appliedDescription(project, defs);
     const read = appliedParams || parameters;
     const sch = [], notes = [], multichannel = globalThis.WaffleMultichannel;
-    const hierarchy = multichannel && sheets.length ? globalThis.WaffleHierarchy?.instancesCached?.(project) : null;
+    const hierarchy = sheets.length ? globalThis.WaffleHierarchy?.instancesCached?.(project) : null;
+    const channelLimit = hierarchy?.issues?.find(issue => issue.kind === "channelLimit");
+    if (channelLimit) throw Error(channelLimit.text);
     const entry = (item, doc) => {
       const def = defs.get(item.def), e = describe(item, def, doc, read, alternateDescription);
       e.primaryDef = def?.mirrorOf ? defs.get(def.mirrorOf) || def : def;
@@ -228,7 +243,8 @@ globalThis.WaffleBOM = (() => {
     function classify(e) {
       const footprint = Boolean(e.footprint);
       if (notInBOM(e.item, e.def, e.params)) return "Not in BOM";
-      if (virtualSymbol(e.item, e.def, footprint || Boolean(e.mate))) return "Power or virtual symbol";
+      if (e.mate && samePart(e.item, e.mate.item) && notInBOM(e.mate.item, e.mate.def, e.mate.params)) return "Not in BOM";
+      if (virtualSymbol(e.item, e.def, footprint || Boolean(e.mate), e.mate)) return "Power or virtual symbol";
       if (notFitted(e.item)) return "Do not populate";
       // Expanded channels and reference-only matches can inherit parameters outside their link.
       if ((e.item.mcInstance || (e.mate && !samePart(e.item, e.mate.item))) &&
@@ -258,10 +274,16 @@ globalThis.WaffleBOM = (() => {
       const choices = PC ? PC.resolve(alternate ? null : e.item, alternate ? defs.get(alternate) : e.def, e.params) : [];
       e.partChoices = choices;
       const top = PC ? PC.primary(choices) : null;
+      const varOverrides = !!(varEntry && varEntry.fitted !== false && (varEntry.alternate || (varEntry.params && Object.keys(varEntry.params).some(isSourcingKey))));
+      const hasItemChoices = Array.isArray(e.item?.partChoices) && e.item.partChoices.length > 0;
       if (top) {
-        const varOverrides = !!(varEntry && varEntry.fitted !== false && (varEntry.alternate || (varEntry.params && Object.keys(varEntry.params).some(isSourcingKey))));
-        const preferItemChoices = Array.isArray(e.item?.partChoices) && e.item.partChoices.length > 0 && !varOverrides;
+        const preferItemChoices = hasItemChoices && !varOverrides;
         for (const f of SOURCING) if (top[f] && (preferItemChoices || !e[f])) e[f] = top[f];
+      } else if (choices.length > 0 && !varOverrides && choices.some(c => !c.derived)) {
+        // Explicit stored partChoices exist and every choice is marked do-not-use: suppress stale fallback MPN/supplier fields,
+        // while keeping explicit instance-level parameter overrides when only def.partChoices is all do-not-use.
+        const ownFields = !hasItemChoices && e.item?.parameters ? fieldOf(parameters(e.item, null)) : null;
+        for (const f of SOURCING) if (hasItemChoices || !ownFields?.[f]) e[f] = "";
       }
       const reason = classify(e);
       if (reason) excluded.push({ref: e.ref, reason, comment: e.comment, id: e.id, docId: e.docId, docName: e.docName, at: e.at});
@@ -291,7 +313,10 @@ globalThis.WaffleBOM = (() => {
         const sf = clean(globalThis.Waffle?.resolveFootprint?.(s.def, s.item)?.name || s.item?.footprintName || s.def?.footprintName || s.def?.footprint?.name || s.params.FOOTPRINT);
         if (sf && !sameText(sf, b.footprint)) add("footprint", {...s, footprint: sf}, b);
       }
-      for (const [ref, b] of right) if (!left.has(ref)) add("board-only", null, b);
+      for (const [ref, b] of right) if (!left.has(ref)) {
+        const br = classify(b);
+        if (!br || br === "Do not populate") add("board-only", null, b);
+      }
       // An unchanged set of unique (ref, kind) keys already has the right order.
       // Use fresh rows for their values and sort normally when the keys change or tie.
       const ordered = reuseMismatchOrder(mismatches, options[previousMismatchOrder]);
@@ -321,6 +346,19 @@ globalThis.WaffleBOM = (() => {
     querySources.set(result,{project,defs});
     return result;
   }
+
+  // One list over the boards of a panel, from the list of each. A designator is that of its board (`scope`), so R1 of
+  // two boards is not one part used twice.
+  function combine(lists) {
+    const first = lists[0], all = key => lists.flatMap(c => c[key].map(e => ({...e, scope: c.board.id})));
+    const result = {...first, board: {...first.board, name: lists.map(c => c.board.name).join(", ")},
+      sheets: [...new Map(lists.flatMap(c => c.sheets).map(s => [s.id, s])).values()],
+      parts: all("parts"), excluded: all("excluded"), dnp: all("dnp"), mismatches: all("mismatches"),
+      notes: lists.flatMap(c => c.notes), params: [...new Set(lists.flatMap(c => c.params))].sort(naturalCompare)};
+    querySources.set(result, {...querySources.get(first)});
+    return result;
+  }
+  const refKey = e => upper(e.ref) + (e.scope ? "\0" + e.scope : "");
 
   // ---------------------------------------------------------------- columns
   const titleCase = s => s.toLowerCase().replace(/(^|[\s/(-])([a-z])/g, (m, a, b) => a + b.toUpperCase());
@@ -401,8 +439,8 @@ globalThis.WaffleBOM = (() => {
     const parts = settings.showDnp ? [...collected.parts, ...(collected.dnp || [])] : collected.parts;
     const groups = new Map(), refCount = new Map();
     for (const e of parts) {
-      const ref = upper(e.ref);
-      if (ref && !ref.includes("?")) refCount.set(ref, (refCount.get(ref) || 0) + 1);
+      const ref = refKey(e);
+      if (e.ref && !ref.includes("?")) refCount.set(ref, (refCount.get(ref) || 0) + 1);
       // Ungrouped rows are individual occurrences, even on repeated sheets.
       // Grouped DNP parts never share a line with fitted ones.
       const key = !groupBy.length ? e : (e.dnp ? "D" : "F") + JSON.stringify(groupBy.map(k => field(e, k, settings))) +
@@ -411,7 +449,7 @@ globalThis.WaffleBOM = (() => {
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(e);
     }
-    const differs = new Set((collected.mismatches || []).map(m => upper(m.ref)));
+    const differs = new Set((collected.mismatches || []).map(refKey));
     const boards = Math.max(1, settings.boards || 1);
     const rows = [], natural = naturalComparer(), minRun = settings.minRun ?? 3;
     const byPartRef = (a, b) => natural(a.ref, b.ref);
@@ -450,8 +488,8 @@ globalThis.WaffleBOM = (() => {
         const first = upper(field(firstPart, k, settings));
         return list.some((p, i) => i > 0 && upper(field(p, k, settings)) !== first);
       })) status.push("unbalanced");
-      if (list.some(p => p.duplicate || refCount.get(upper(p.ref)) > 1)) status.push("duplicate");
-      if (differs.size && list.some(p => differs.has(upper(p.ref)))) status.push("mismatch");
+      if (list.some(p => p.duplicate || refCount.get(refKey(p)) > 1)) status.push("duplicate");
+      if (differs.size && list.some(p => differs.has(refKey(p)))) status.push("mismatch");
       if (solutions) {
         const sol = list.map(p => solutionFor(p, settings)).filter(Boolean);
         if (!dnp && sol.some(x => Number.isFinite(x.stock) && x.stock < list.length * boards)) status.push("out-of-stock");
@@ -489,7 +527,7 @@ globalThis.WaffleBOM = (() => {
 
   // Each dialog owns the index for its current grouped, sorted rows and visible columns.
   // Keep searches complete while warming. Only a finished index can narrow the candidates.
-  function prepareSearch(rows, keys, scheduler = globalThis.WaffleIdle) {
+  function prepareSearch(rows, keys, scheduler = globalThis.WaffleKernelHost?.get?.("idle")) {
     const index = {records:new Map(), grams:new Map(), keys:new Set([...keys, "designator"]), ready:false};
     function* prepare() {
       for (const row of rows) {
@@ -646,12 +684,12 @@ globalThis.WaffleBOM = (() => {
     const out = new Map();
     if (!hints?.byPart?.size) return out;
     for (const row of rows) {
-      let found = null;
+      let seen = null;
       for (const p of row.parts) {
         const hs = hints.byPart.get(p.id);
-        if (hs) for (const h of hs) { if (!found) found = [h]; else if (!found.includes(h)) found.push(h); }
+        if (hs) { if (!seen) seen = new Set(hs); else for (const h of hs) seen.add(h); }
       }
-      if (found) out.set(row, found);
+      if (seen) out.set(row, [...seen]);
     }
     return out;
   }
@@ -744,6 +782,86 @@ globalThis.WaffleBOM = (() => {
     return null;
   }
   const dnpValue = value => value !== "" && !falsy(value) && !/^fitted$/i.test(value);
+  const SOURCING_KEYS = new Set(["mpn", "manufacturer", "supplier", "supplierPn"]);
+  const normMpnKey = v => clean(v).toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const choicePairKey = (mpn, manufacturer) => normMpnKey(mpn) + "|" + clean(manufacturer || "").toUpperCase();
+  function primaryChoiceIndex(raw) {
+    if (!Array.isArray(raw) || !raw.length) return -1;
+    const tagged = raw.map((e, i) => {
+      const r = e?.rank == null ? i + 1 : Number(e.rank);
+      const rank = Number.isFinite(r) ? r : i + 1;
+      const status = e?.status == null || e.status === "" ? (rank === 1 ? "preferred" : "alternate") : String(e.status).trim().toLowerCase();
+      return {i, rank, status};
+    });
+    tagged.sort((a, b) => (a.rank - b.rank) || (a.i - b.i));
+    const hit = tagged.find(x => x.status !== "do-not-use");
+    return hit ? hit.i : -1;
+  }
+  function setChoiceFields(entry, edits) {
+    const copy = {...entry};
+    let changed = false;
+    for (const k of SOURCING_KEYS) {
+      if (!own(edits, k)) continue;
+      const before = own(copy, k) ? copy[k] : undefined;
+      const after = edits[k] || undefined;
+      if (before === after) continue;
+      changed = true;
+      if (after === undefined) delete copy[k];
+      else copy[k] = after;
+    }
+    return {copy, changed};
+  }
+  function applyPartChoicesBatch(raw, edits) {
+    if (!Array.isArray(raw) || !raw.length) return {changed: false, next: raw};
+    const idx = primaryChoiceIndex(raw);
+    if (idx >= 0) {
+      if (own(edits, "mpn") && !edits.mpn) {
+        const rest = raw.filter((_, i) => i !== idx).map((c, i) => ({...c, rank: i + 1}));
+        return {changed: true, next: rest.length ? rest : undefined};
+      }
+      if (own(edits, "mpn") || own(edits, "manufacturer")) {
+        const nextMpn = own(edits, "mpn") ? edits.mpn : raw[idx].mpn;
+        const nextMfr = own(edits, "manufacturer") ? edits.manufacturer : (raw[idx].manufacturer || "");
+        const targetKey = choicePairKey(nextMpn, nextMfr);
+        const dup = raw.findIndex((c, i) => i !== idx && choicePairKey(c.mpn, c.manufacturer) === targetKey);
+        if (dup >= 0) {
+          const base = {...raw[dup], status: raw[dup].status === "do-not-use" ? "preferred" : raw[dup].status};
+          const {copy: promoted} = setChoiceFields(base, edits);
+          const next = [promoted, ...raw.filter((_, i) => i !== dup).map(c => ({...c}))].map((c, i) => ({...c, rank: i + 1}));
+          return {changed: true, next};
+        }
+      }
+      const {copy, changed} = setChoiceFields(raw[idx], edits);
+      if (!changed) return {changed: false, next: raw};
+      return {changed: true, next: raw.map((c, i) => i === idx ? copy : {...c})};
+    }
+    // All stored choices are do-not-use: editing MPN to a non-empty value promotes a matching entry or prepends a new preferred choice.
+    if (own(edits, "mpn") && edits.mpn) {
+      const hasMfr = own(edits, "manufacturer");
+      const exactKey = choicePairKey(edits.mpn, hasMfr ? edits.manufacturer : "");
+      let match = raw.findIndex(c => choicePairKey(c.mpn, c.manufacturer) === exactKey);
+      if (match < 0 && !hasMfr) {
+        const nk = normMpnKey(edits.mpn);
+        match = raw.findIndex(c => normMpnKey(c.mpn) === nk);
+      }
+      let next;
+      if (match >= 0) {
+        const {copy: promoted} = setChoiceFields({...raw[match], status: "preferred"}, edits);
+        next = [promoted, ...raw.filter((_, i) => i !== match).map(c => ({...c}))].map((c, i) => ({...c, rank: i + 1}));
+      } else {
+        const {copy: fresh} = setChoiceFields({id: "pc-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8), mpn: edits.mpn, rank: 1, status: "preferred"}, edits);
+        next = [fresh, ...raw.map(c => ({...c}))].map((c, i) => ({...c, rank: i + 1}));
+      }
+      return {changed: true, next};
+    }
+    return {changed: false, next: raw};
+  }
+  function planPartChoicesEdit(target, key, value, out) {
+    const raw = target?.item?.partChoices;
+    if (!Array.isArray(raw) || !raw.length || !SOURCING_KEYS.has(key)) return;
+    if (!applyPartChoicesBatch(raw, {[key]: value}).changed) return;
+    out.push({doc: target.docId, id: target.item.id, ref: target.ref, path: ["partChoices", "primary", key], before: raw, after: value});
+  }
   // Changes that set column `key` to `text` on every part (and its board copy).
   function planEdit(parts, key, text) {
     if (!editableKey(key)) throw Error("This column can't be edited.");
@@ -771,7 +889,12 @@ globalThis.WaffleBOM = (() => {
       const label = key.startsWith("p:") ? titleCase(key.slice(2)) : FIELD_LABEL[key];
       const spelling = paramSpelling(e.item, e.def, key) || label;
       set(e, ["parameters", spelling], value);
-      if (e.mate) { const m = paramSpelling(e.mate.item, null, key); if (m) set(e.mate, ["parameters", m], value); }
+      planPartChoicesEdit(e, key, value, out);
+      if (e.mate) {
+        const m = paramSpelling(e.mate.item, null, key);
+        if (m) set(e.mate, ["parameters", m], value);
+        planPartChoicesEdit(e.mate, key, value, out);
+      }
     }
     return out;
   }
@@ -790,15 +913,47 @@ globalThis.WaffleBOM = (() => {
     const plan = changes.map(c => {
       const item = items.get(c.doc + "\u0001" + c.id);
       if (!item) throw Error(c.ref + " is no longer in the design.");
-      const [k, sub] = c.path;
-      const cur = sub == null ? (own(item, k) ? item[k] : undefined) : (own(item.parameters, sub) ? item.parameters[sub] : undefined);
+      const [k, sub, field] = c.path;
+      let cur;
+      if (k === "partChoices" && sub === "primary" && field != null) {
+        cur = own(item, "partChoices") ? item.partChoices : undefined;
+      } else if (k === "partChoices" && field != null) {
+        cur = Array.isArray(item.partChoices) && sub >= 0 && sub < item.partChoices.length && own(item.partChoices[sub], field) ? item.partChoices[sub][field] : undefined;
+      } else {
+        cur = sub == null ? (own(item, k) ? item[k] : undefined) : (own(item.parameters, sub) ? item.parameters[sub] : undefined);
+      }
       if (cur !== c.before) throw Error(c.ref + " changed. Reopen the bill of materials.");
       return [item, c];
     });
+    const pcBatches = new Map();
     for (const [item, c] of plan) {
-      const [k, sub] = c.path;
-      if (sub == null) item[k] = c.after;
-      else { if (!item.parameters || typeof item.parameters !== "object") item.parameters = {}; item.parameters[sub] = c.after; }
+      const [k, sub, field] = c.path;
+      if (k === "partChoices" && sub === "primary" && field != null) {
+        let edits = pcBatches.get(item);
+        if (!edits) pcBatches.set(item, edits = {});
+        edits[field] = c.after;
+      } else if (k === "partChoices" && field != null) {
+        if (!Array.isArray(item.partChoices) || sub < 0 || sub >= item.partChoices.length) continue;
+        item.partChoices = item.partChoices.map((x, i) => {
+          if (i !== sub) return x;
+          const copy = {...x};
+          if (c.after === "" || c.after === undefined) delete copy[field];
+          else copy[field] = c.after;
+          return copy;
+        });
+      } else if (sub == null) {
+        if (c.after === undefined) delete item[k];
+        else item[k] = Array.isArray(c.after) ? c.after.map(x => (x && typeof x === "object" ? {...x} : x)) : c.after;
+      } else {
+        if (!item.parameters || typeof item.parameters !== "object") item.parameters = {};
+        item.parameters[sub] = c.after;
+      }
+    }
+    for (const [item, edits] of pcBatches) {
+      const res = applyPartChoicesBatch(item.partChoices, edits);
+      if (!res.changed) continue;
+      if (res.next === undefined) delete item.partChoices;
+      else item.partChoices = res.next;
     }
     partsTouched(project, plan, touched);
     return plan.length;
@@ -827,7 +982,7 @@ globalThis.WaffleBOM = (() => {
     const source = collected.source === "pcb" ? "Board · " + (collected.board?.name || "") :
       "Schematic · " + collected.sheets.length + " sheet" + (collected.sheets.length === 1 ? "" : "s");
     const report = {
-      title: "Bill of Materials", project: clean(project.name) || "Untitled", source, view: typeof settings.view === "string" ? settings.view : settings.name,
+      title: "Bill of materials", project: clean(project.name) || "Untitled", source, view: typeof settings.view === "string" ? settings.view : settings.name,
       ...(collected.variant ? {variant: collected.variant.name} : {}),
       date: settings.date || isoDate(now), created: settings.created || now.toISOString().replace(/\.\d+Z$/, "Z"),
       totalParts: collected.parts.length, lineCount: rows.length, excluded: collected.excluded.length,
@@ -849,7 +1004,7 @@ globalThis.WaffleBOM = (() => {
     if (typeof value === "number") return Number.isFinite(value) ? String(value) : "";
     let s = String(value ?? "");
     // Keep spreadsheet applications from evaluating text as a formula.
-    if (guard && /^[=+\-@\t\r]/.test(s) && !/^[+-]?\d+(\.\d+)?$/.test(s)) s = "'" + s;
+    if (guard && /^[=+\-@\t\r]/.test(s) && !/^[+-]?\d+(\.\d+)?(e[-+]?\d+)?$/i.test(s)) s = "'" + s;
     return /[",\r\n]|^\s|\s$/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   }
   function csv(r, options = {}) {
@@ -869,7 +1024,7 @@ globalThis.WaffleBOM = (() => {
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
   function colName(n) { let s = ""; for (n++; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + (n - 1) % 26) + s; return s; }
-  const SHEET = "Bill of Materials";
+  const SHEET = "Bill of materials";
   const NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
   const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
   const PKG = "http://schemas.openxmlformats.org/package/2006/relationships";
@@ -996,8 +1151,11 @@ globalThis.WaffleBOM = (() => {
   const optimise = (project, options = {}) => optimiser().analyse(project, options);
   const applyOptimisation = (project, analysis, ids) => optimiser().apply(project, analysis, ids);
 
+  WaffleKernelHost.when("model", W => W.registerValidator("bom", {
+    project(p, {normalize}) { if (normalize && p.bomViews != null) p.bomViews.forEach(v => normaliseView(v)); }
+  }), "validator:bom");
   // The dialog (bom-ui.js) also uses localQueryMatches, viewVariant, gridDefaults, sortList, dnpValue and previousMismatchOrder.
-  return {collect, isDnp, optimise, applyOptimisation, columns, build, filterRows, prepareSearch, queryMatches, localQueryMatches, rowHints, prepare, prepareReport, report, views, findView, saveView, deleteView, normaliseView, viewSettings,
-    viewVariant, gridDefaults, sortList, editable: editableKey, planEdit, applyChanges, dnpValue, tsv, field, statusText: STATUS_TEXT, compress, naturalCompare, csv, csvCell, xlsxFiles, xlsx, html, printable, fileName,
+  return {collect, combine, isDnp, optimise, applyOptimisation, columns, build, filterRows, prepareSearch, queryMatches, localQueryMatches, rowHints, prepare, prepareReport, report, views, findView, saveView, deleteView, normaliseView, viewSettings,
+    viewVariant, gridDefaults, sortList, editable: editableKey, planEdit, applyChanges, dnpValue, tsv, field, statusText: STATUS_TEXT, compress, naturalCompare, csv, csvCell, xml, xlsxFiles, xlsx, html, printable, fileName,
     previousMismatchOrder, defaults: {columns: defaultColumns, groupBy: defaultGroups}};
 })();

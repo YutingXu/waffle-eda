@@ -3,9 +3,10 @@
 // run in a worker made of their own source. A model that the worker was silent on is remembered as unreadable: it would hang
 // again. One that it was lost on may well read the next time, and is asked for again. The page itself reads neither.
 //   load(text) -> Promise<result>                        a model in the reader's cache
-//   readAssets(assets, {signal, readModel}, receive)     bodies, each given to receive(asset, result) as it is read
+//   readAssets(assets, {signal, readModel, keep}, receive)   bodies, each given to receive(asset, result, own) as it is read.
+//                                                        keep false: no copy stays here, and `own` says that the result is the caller's
 //   loadAsset(asset, {signal}) -> Promise<result>
-//   build(project, doc, options, signal) -> Promise of what WaffleSTEP.build gives
+//   build(project, doc, options, signal) -> Promise of what WaffleSTEP.build gives. options.readModel: as for readAssets
 globalThis.WaffleSTEPJobs = (() => {
   const I = globalThis.WaffleSTEPImport, S = globalThis.WaffleSTEP;
   // In the worker: reads these bodies in turn until 4 MB of geometry is on its way.
@@ -55,19 +56,19 @@ globalThis.WaffleSTEPJobs = (() => {
     if (text) { I.remember(text, result); if (lost) unread.set(key(asset), text); }
     return silent ? I.rememberAsset(asset, result) : result;
   }
-  function found(asset, result) {
+  function found(asset, result, keep) {
     const text = unread.get(key(asset));
     if (text) { I.remember(text, result); unread.delete(key(asset)); }
-    return I.rememberAsset(asset, result);
+    return keep || text ? I.rememberAsset(asset, result) : result;
   }
   // WebKit before 16.4 (macOS 13.0 to 13.2) has no DecompressionStream: the page inflates a body there, before it is sent.
   function unpacked(asset) {
     if (!asset.zlib || typeof DecompressionStream === "function") return asset;
     const {zlib, ...rest} = asset;
-    try { return {...rest, stepText: WaffleImportFormats.stepText(asset)}; } catch (error) { return {...rest, fault: error.message}; } // silent: probe, the worker says why of this body
+    try { return {...rest, stepText: WaffleZip.stepText(asset)}; } catch (error) { return {...rest, fault: error.message}; } // silent: probe, the worker says why of this body
   }
   function textOf(asset) {
-    try { return asset.stepText || asset.zlib && WaffleImportFormats.stepText(asset); } catch { return null; } // silent: probe, then the page cannot read it either
+    try { return asset.stepText || asset.zlib && WaffleZip.stepText(asset); } catch { return null; } // silent: probe, then the page cannot read it either
   }
   const inflight = new Map();
   function load(text) {
@@ -84,8 +85,8 @@ globalThis.WaffleSTEPJobs = (() => {
   }
   // Completed geometry is shared across views. A few small bodies go to the worker together, so that it reads on while
   // the page prepares copper.
-  /** @param {any[]} assets @param {{signal?: AbortSignal, readModel?: (asset:any) => Promise<Uint8Array>}} options @param {(asset:any, result:any) => void} receive */
-  async function readAssets(assets, {signal, readModel}, receive) {
+  /** @param {any[]} assets @param {{signal?: AbortSignal, readModel?: (asset:any) => Promise<Uint8Array>, keep?: boolean}} options @param {(asset:any, result:any, own?:boolean) => void} receive */
+  async function readAssets(assets, {signal, readModel, keep = true}, receive) {
     const check = () => { if (signal?.aborted) throw Object.assign(Error("STEP loading cancelled."), {name: "AbortError"}); };
     let at = 0, refused = null;   // refused: why no worker starts. The rest need not try again
     const omit = result => { check(); receive(assets[at++], result); };
@@ -97,7 +98,7 @@ globalThis.WaffleSTEPJobs = (() => {
       const batch = [a];
       /** @type {any} */
       let input = null;
-      if (key(a) || !a.model) {
+      if (key(a) || !a.model && !a.link) {
         const keys = new Set([key(a)]);
         let size = key(a).length * 2;
         for (const b of assets.slice(at + 1, at + 8)) {
@@ -117,7 +118,7 @@ globalThis.WaffleSTEPJobs = (() => {
         await WaffleJobHost.ask("step.read", input, {signal, progress({done, result, error}) {
           if (from + done <= at) return;   // read again by the worker that took over
           const asset = assets[at++];
-          try { receive(asset, found(asset, result || I.failure(error))); } catch (e) { fault = e; throw e; }
+          try { const made = found(asset, result || I.failure(error), keep); receive(asset, made, !keep && I.cachedAsset(asset) !== made); } catch (e) { fault = e; throw e; }
         }});
       } catch (error) {
         if (fault) throw fault;
@@ -138,14 +139,20 @@ globalThis.WaffleSTEPJobs = (() => {
     check();
     await S.loadArtwork(project, doc, options);
     check();
-    const m = S.model(project, doc, {...options, deferBodyModels: true});
+    const m = S.model(project, doc, {...options, deferBodyModels: true, deferNativeModels: !!options.readModel});
     if (!m.parts.some(p => p.model?.asset)) return S.buildModel(m, options);
     const plain = values => Object.fromEntries(Object.entries(values).filter(([key, value]) => key !== "geometryView" && typeof value !== "function"));
     m.options = plain(m.options);
+    // Parts that share a body share what is sent of it. The project folder keeps some of the files (part-models.js).
     const sent = new Map(m.parts.filter(p => p.model?.asset).map(p => [p.model.asset, null]));
-    for (const asset of sent.keys()) sent.set(asset, unpacked(asset));
+    for (const asset of sent.keys()) {
+      sent.set(asset, key(asset) || !options.readModel ? unpacked(asset) : await options.readModel(asset).then(bytes => ({...asset, bytes}), error => ({...asset, fault: error.message}))); // silent: probe, the worker says why of this body
+      check();
+    }
     for (const {model} of m.parts) if (model?.asset) model.asset = sent.get(model.asset);
-    const made = await WaffleJobHost.ask("step.export", {m, options: plain(options)}, {signal});
+    // The board's solids are joined here: that needs the page's geometry, which the worker does not have.
+    const input = options.format === "glb" ? m : {...m, board: {...m.board, bodies: [], solids: S.boardSolids(m)}};
+    const made = await WaffleJobHost.ask("step.export", {m: input, options: plain(options)}, {signal});
     return typeof made.data === "string" ? {...made, text: made.data} : made;
   }
   return Object.freeze({load, readAssets, loadAsset, build});

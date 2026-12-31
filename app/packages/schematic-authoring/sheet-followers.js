@@ -21,5 +21,6 @@
     settle({project, doc, gesture, defs}, C) {
       const did = grouped(project.documents).filter(d => !gesture || d === doc).map(d => ({doc: d, items: C.settle(project, d, defs())}));
       return {did, moved: did.some(r => r.items.length), notes: did.flatMap(r => [r.items.message, r.items.overridden]).filter(Boolean)};
-    }});
+    },
+    arrived: (project, touched, C) => C.reconcileArrived(project, touched)});
 }

@@ -105,7 +105,7 @@ test("post-processing honours keep-out restrictions", () => {
     b.items = b.items.filter(i => !(i.kind === "track" || i.kind === "via"));
     const [x0, y0, x1, y1] = A.bounds(b.outline);
     if (restrictions !== undefined) b.items.push({id: "ko", kind: "graphic", layer: "Keepout", width: 0, closed: true, fill: true, points: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], keepoutRestrictions: restrictions});
-    const plan = V2.routeBoard(b, defs, {project: p}), before = new Set(b.items.map(i => i.id));
+    const plan = V2.routeBoard(b, defs, {project: p, router: {vias: false}}), before = new Set(b.items.map(i => i.id));
     V2.applyPlan(b, plan);
     assert.deepEqual(WafflePCBDraw.keepoutViolations(b, defs, {limit: Infinity}).filter(v => !before.has(v.id)), []);
     return plan.report;
@@ -165,6 +165,45 @@ test("matched-length groups are tuned after routing", () => {
   assert.deepEqual(r.violations, []); assert.equal(r.shorts, 0);
   const dq = WaffleLength.evaluate(b.d, b.defs).find(g => g.key === "group:DQ");
   assert.ok(dq.spread <= 1, "DQ spread " + dq.spread);
+});
+test("autorouter v2 forwards options.project to WaffleLength.groups in prioritise and postProcess", () => {
+  if (!globalThis.WaffleLength) return;
+  const {appFile} = require("../support/app-source-paths.cjs");
+  for (const m of ["net-intent", "signals", "project-rules"]) { try { require(appFile(m + ".js")); } catch {} }
+  const d = A.sheet("pcb", "F2TuneV2");
+  d.id = "f2-v2-board";
+  d.outline = [[0, 0], [35, 0], [35, 25], [0, 25]];
+  const pinDef = {id: "pin1", name: "Pin1", footprint: {shapes: [], pads: [{number: "1", x: 0, y: 0, w: .8, h: .8, shape: "rect", layer: "Top"}]}};
+  d.items = [
+    {id: "p1", kind: "part", ref: "U1", def: "pin1", x: 3, y: 6, angle: 0, layer: "Top", pinNets: {"1": "BUS0"}},
+    {id: "p2", kind: "part", ref: "U2", def: "pin1", x: 18, y: 6, angle: 0, layer: "Top", pinNets: {"1": "BUS0"}},
+    {id: "p3", kind: "part", ref: "U3", def: "pin1", x: 3, y: 18, angle: 0, layer: "Top", pinNets: {"1": "BUS1"}},
+    {id: "p4", kind: "part", ref: "U4", def: "pin1", x: 28, y: 18, angle: 0, layer: "Top", pinNets: {"1": "BUS1"}}
+  ];
+  delete d.rules;
+  const rawProj = {format: "atrium", version: 1, id: "f2-v2-proj", name: "F2V2", documents: [d], library: [pinDef]};
+  WaffleRules.store(d, rawProj, {
+    version: 2, units: "mm",
+    netClasses: {DDR: ["BUS0", "BUS1"]},
+    list: [
+      {id: "clr", type: "clearance", name: "Clr", enabled: true, priority: 1, gap: .2, scope: {kind: "all"}, scope2: {kind: "all"}},
+      {id: "w", type: "width", name: "W", enabled: true, priority: 1, min: .15, preferred: .2, max: 1, scope: {kind: "all"}},
+      {id: "ml", type: "matchedLengths", name: "DDRMatch", enabled: true, priority: 1, tolerance: .25, scope: {kind: "netclass", value: "DDR"}}
+    ]
+  });
+  const project = JSON.parse(JSON.stringify(rawProj)), board = project.documents[0], defs = new Map(project.library.map(x => [x.id, x]));
+  const seenProjects = [];
+  const origGroups = WaffleLength.groups;
+  const origL = globalThis.WaffleLength;
+  globalThis.WaffleLength = {...origL, groups: (docArg, defsArg, optsArg) => { seenProjects.push(optsArg?.project); return origGroups(docArg, defsArg, optsArg); }};
+  try {
+    const plan = V2.routeBoard(board, defs, {project, layers: ["Top", "Bottom"], fanout: false});
+    assert.ok(seenProjects.length >= 2, "WaffleLength.groups called in both prioritise and postProcess");
+    assert.ok(seenProjects.every(p => p === project), "every WaffleLength.groups call receives options.project");
+    assert.ok(plan.report.tuning && plan.report.tuning.groups >= 1, "Format-2 matchedLengths rule discovered and tuned in postProcess: " + JSON.stringify(plan.report.tuning));
+  } finally {
+    globalThis.WaffleLength = origL;
+  }
 });
 test("routing core reports landed routes for live drawing", () => {
   const {p, b, defs} = sample();
@@ -365,7 +404,7 @@ test("a retry that is lost once is told again and takes no time from the others;
 });
 test("the retry for pairs: told again after a loss, and its failure leaves the plan", async () => {
   const R = globalThis.WaffleRules, name = "Retry (pair-friendly via cost)";
-  globalThis.WaffleRules = {...R, drc: (...args) => args[4]?.types?.[0] === "diffPairsRouting" ? {violations: [{}]} : R.drc(...args)};
+  globalThis.WaffleRules = {...R, drc: (...args) => args[3]?.types?.[0] === "diffPairsRouting" ? {violations: [{}]} : R.drc(...args)};
   try {
     const lost = await go(H.pairBoard(), {route(n, job, on) { if (n === 2) on.onRestart(); return AR.core.runSync(job); }});
     assert.equal(lost.error, undefined); assert.equal(lost.jobs.length, 2); assert.deepEqual(lost.seen, ["Post-processing", name]);

@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),cp=require("node:child_process");
-for(const module of ["i18n","keymap","model","parts","sch-objects","hierarchy","sexpr","import-link","import-kicad","kicad-export","kicad-schematic"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
+for(const module of ["i18n","keymap","model","parts","sch-objects","hierarchy","sexpr", "import-formats","import-link","import-kicad","kicad-export","kicad-schematic"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
 const A=Waffle,K=WaffleKiCadSchematic;
 const child=(node,key)=>node.find(i=>Array.isArray(i)&&i[0]===key);
 const children=(node,key)=>node.filter(i=>Array.isArray(i)&&i[0]===key);
@@ -349,7 +349,7 @@ try{
         propertyFields:()=>(parent,label,val,onChange,opts)=>{
           const f=makeNode("field");f.label=label;f.value=val;f.onChange=onChange;f.opts=opts;parent.append(f);return f;
         },
-        stage:()=>({render(){},observe(){},fit(){},zoom(){},scale:()=>1,toScreen:p=>p}),
+        stage:()=>({render(){},observe(){},fit(){},reveal(){},zoom(){},scale:()=>1,toScreen:p=>p}),
         paletteSurface:(_d,_k,_c,_s,api)=>{paletteApi=api;},
         showSurface:()=>{}
       };

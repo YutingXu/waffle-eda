@@ -4,745 +4,325 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const {makeStorage, makeFakeDoc, defer, withGlobals} = require("../support/adaptive-harness.cjs");
 
-// ---- Minimal fake localStorage ------------------------------------------------
-const store = new Map();
-const storage = {
-  getItem: k => store.has(k) ? store.get(k) : null,
-  setItem: (k, v) => store.set(k, String(v)),
-  removeItem: k => store.delete(k),
-  key: i => [...store.keys()][i] ?? null,
-  get length() { return store.size; }
-};
+const prevLSDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+const storage = makeStorage(), store = storage._map;
 Object.defineProperty(globalThis, "localStorage", {value: storage, configurable: true, writable: true});
 
-// ---- Minimal fake DOM ---------------------------------------------------------
-class FakeElement {
-  constructor(tag, doc) {
-    this.tagName = String(tag).toUpperCase();
-    this.ownerDocument = doc;
-    this.children = [];
-    this.parentNode = null;
-    this.attrs = new Map();
-    this.dataset = {};
-    this.className = "";
-    this.id = "";
-    this.type = "";
-    this.title = "";
-    this.htmlFor = "";
-    this.checked = false;
-    this.disabled = false;
-    this.hidden = false;
-    this.onclick = null;
-    this.onchange = null;
-    this._text = "";
-    this._listeners = new Map();
-    this._disconnected = false;
-    this.classList = {
-      add: (...cs) => {
-        const set = new Set(this.className.split(/\s+/).filter(Boolean));
-        for (const c of cs) set.add(c);
-        this.className = [...set].join(" ");
-      },
-      remove: (...cs) => {
-        const set = new Set(this.className.split(/\s+/).filter(Boolean));
-        for (const c of cs) set.delete(c);
-        this.className = [...set].join(" ");
-      },
-      contains: c => this.hasClass(c)
-    };
-  }
-  get textContent() {
-    if (this.children.length) return this.children.map(c => typeof c === "string" ? c : c.textContent).join("");
-    return this._text;
-  }
-  set textContent(v) {
-    for (const c of this.children) if (c && typeof c === "object") c.parentNode = null;
-    this.children = [];
-    this._text = String(v ?? "");
-  }
-  get isConnected() {
-    if (this._disconnected) return false;
-    let p = this;
-    while (p.parentNode) p = p.parentNode;
-    return p === this.ownerDocument.body || p === this.ownerDocument.root;
-  }
-  append(...nodes) {
-    for (const n of nodes) {
-      if (n && typeof n === "object") {
-        n.parentNode = this;
-        this.children.push(n);
-      } else if (n != null) {
-        this.children.push(String(n));
-      }
-    }
-  }
-  replaceChildren(...nodes) {
-    for (const c of this.children) if (c && typeof c === "object") c.parentNode = null;
-    this.children = [];
-    this._text = "";
-    this.append(...nodes);
-  }
-  setAttribute(k, v) { this.attrs.set(k, String(v)); }
-  getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
-  toggleAttribute(k, force) {
-    const on = force === undefined ? !this.attrs.has(k) : !!force;
-    if (on) this.attrs.set(k, "");
-    else this.attrs.delete(k);
-    return on;
-  }
-  hasClass(cls) { return this.className.split(/\s+/).includes(cls); }
-  matches(sel) {
-    if (sel === "dialog") return this.tagName === "DIALOG";
-    if (sel.startsWith(".")) return this.hasClass(sel.slice(1));
-    return this.tagName === sel.toUpperCase();
-  }
-  closest(sel) {
-    let p = this;
-    while (p) {
-      if (p.matches(sel)) return p;
-      p = p.parentNode;
-    }
-    return null;
-  }
-  querySelector(sel) {
-    if (sel.startsWith(":scope > ")) {
-      const childSel = sel.slice(9).trim();
-      return this.children.find(c => c && typeof c === "object" && c.matches(childSel)) || null;
-    }
-    return this.querySelectorAll(sel)[0] || null;
-  }
-  querySelectorAll(sel) {
-    const out = [];
-    const walk = node => {
-      for (const c of node.children) {
-        if (!c || typeof c !== "object") continue;
-        if (c.matches(sel)) out.push(c);
-        walk(c);
-      }
-    };
-    walk(this);
-    return out;
-  }
-  addEventListener(type, fn, opts) {
-    if (!this._listeners.has(type)) this._listeners.set(type, new Set());
-    this._listeners.get(type).add({fn, once: !!opts?.once});
-  }
-  removeEventListener(type, fn) {
-    const set = this._listeners.get(type);
-    if (!set) return;
-    for (const entry of [...set]) if (entry.fn === fn) set.delete(entry);
-  }
-  dispatchEvent(type) {
-    const set = this._listeners.get(type);
-    if (!set) return;
-    for (const entry of [...set]) {
-      if (entry.once) set.delete(entry);
-      entry.fn({type, target: this});
-    }
-  }
-}
-
-function makeFakeDocument() {
-  const doc = {
-    createElement(tag) { return new FakeElement(tag, doc); }
-  };
-  doc.root = new FakeElement("html", doc);
-  doc.body = new FakeElement("body", doc);
-  doc.root.append(doc.body);
-  return doc;
-}
-
-// The page's actions by their labels (heading actions first, then the action rows).
-const action = (container, label) => container.querySelectorAll("button").find(b => b.textContent === label);
-
+const action = (c, label) => c.querySelectorAll("button").find(b => b.textContent === label);
+const listTexts = c => c.querySelector("ul").querySelectorAll("li").map(li => li.textContent);
 const fakeApi = require("./support/fake-prefs-api.cjs");
-const fakePrefsApi = container => fakeApi(container, globalThis.WafflePrefs);
-// ---- Load Waffle modules ------------------------------------------------------
+const fakePrefsApi = c => fakeApi(c, globalThis.WafflePrefs);
+
 require("../../app/kernel/model/model.js");
 require("../../app/shell/prefs-theme-i18n/prefs.js");
 require("../../app/shell/prefs-theme-i18n/prefs-storage.js");
 const AdaptivePrefs = require("../../app/shell/prefs-theme-i18n/adaptive-prefs.js");
+const P = globalThis.WafflePrefs, S = globalThis.WafflePrefsStorage;
 
-const P = globalThis.WafflePrefs;
-const S = globalThis.WafflePrefsStorage;
+assert.equal(AdaptivePrefs, globalThis.WaffleAdaptivePrefs);
 
-assert.equal(AdaptivePrefs, globalThis.WaffleAdaptivePrefs, "CommonJS export matches globalThis.WaffleAdaptivePrefs");
-
-// ---- 1. Default-ON adaptive.* preferences -------------------------------------
-const EXPECTED_KEYS = [
-  "adaptive.enabled",
-  "adaptive.timing",
-  "adaptive.prewarm",
-  "adaptive.suppression",
-  "adaptive.namingPrior",
-  "adaptive.contextualSearch"
-];
+// 1-3. Default-ON adaptive.* prefs, "state" storage registration, page registration
+const EXPECTED_KEYS = ["adaptive.enabled", "adaptive.timing", "adaptive.prewarm", "adaptive.suppression", "adaptive.namingPrior", "adaptive.contextualSearch"];
 assert.deepEqual([...AdaptivePrefs.PREF_KEYS], EXPECTED_KEYS);
 for (const key of EXPECTED_KEYS) {
-  assert.equal(P.DEFAULTS[key], true, key + " defaults to true in WafflePrefs.DEFAULTS");
-  assert.equal(P.get(key), true, key + " reads true by default");
-  assert.ok(Array.isArray(P.READERS[key]) && P.READERS[key].includes("kernel/runtime/adaptive.js"), key + " registered in WafflePrefs.READERS");
+  assert.deepEqual([P.DEFAULTS[key], P.get(key)], [true, true]);
+  assert.ok(P.READERS[key]?.includes("shell/workbench/adaptive.js"));
 }
 
-// ---- 2. Storage registration: "state" (reset clears, export never includes) ---
-assert.equal(S.kind("waffle.adaptive.timing.v1"), "state");
-assert.equal(S.kind("waffle.adaptive.habits.v1"), "state");
-
-store.set("waffle.adaptive.timing.v1", JSON.stringify({samples: [120, 140]}));
-store.set("waffle.adaptive.habits.v1", JSON.stringify({transitions: {wire: 5}}));
+const STATE_KEYS = ["waffle.adaptive.timing.v1", "waffle.adaptive.habits.v1"];
+for (const k of STATE_KEYS) assert.equal(S.kind(k), "state");
+store.set(STATE_KEYS[0], JSON.stringify({samples: [120, 140]}));
+store.set(STATE_KEYS[1], JSON.stringify({transitions: {wire: 5}}));
 P.set("adaptive.prewarm", false);
-
 const exported = JSON.parse(P.exportSettings());
-assert.equal("waffle.adaptive.timing.v1" in (exported.storage || {}), false, "Settings export never exports device-local timing");
-assert.equal("waffle.adaptive.habits.v1" in (exported.storage || {}), false, "Settings export never exports learned adaptive habits");
-assert.equal(exported.prefs["adaptive.prewarm"], false, "Explicit preference change is exported");
-
+for (const k of STATE_KEYS) assert.equal(k in (exported.storage || {}), false);
+assert.equal(exported.prefs["adaptive.prewarm"], false);
 const cleared = S.resetAll();
-assert.ok(cleared.includes("waffle.adaptive.timing.v1"), "Reset all clears timing state");
-assert.ok(cleared.includes("waffle.adaptive.habits.v1"), "Reset all clears habits state");
-assert.equal(store.has("waffle.adaptive.timing.v1"), false);
-assert.equal(store.has("waffle.adaptive.habits.v1"), false);
-assert.equal(P.get("adaptive.prewarm"), true, "Reset all restores adaptive.prewarm default");
+for (const k of STATE_KEYS) { assert.ok(cleared.includes(k)); assert.equal(store.has(k), false); }
+assert.equal(P.get("adaptive.prewarm"), true);
 
-// ---- 3. Page registration -----------------------------------------------------
-assert.ok(P.pages().some(p => p.id === "adaptive" && p.title === "Adaptive"), "Adaptive page registered in WafflePrefs");
+assert.ok(P.pages().some(p => p.id === "adaptive" && p.title === "Adaptive"));
+assert.match(fs.readFileSync(path.join(__dirname, "../../app/shell/prefs-theme-i18n/prefs.js"), "utf8"), /WaffleAdaptivePrefs/);
 
-// Verify prefs.js loads WaffleAdaptivePrefs lazily on open()
-const prefsSource = fs.readFileSync(path.join(__dirname, "../../app/shell/prefs-theme-i18n/prefs.js"), "utf8");
-assert.match(prefsSource, /WaffleAdaptivePrefs/, "prefs.js references WaffleAdaptivePrefs for lazy open()");
-
-// ---- 4. Render & UI interactions ----------------------------------------------
+// 4-11. Render & UI interactions
 async function testUI() {
-  const doc = makeFakeDocument();
-  const dlg = doc.createElement("dialog");
-  const container = doc.createElement("div");
-  const statusEl = doc.createElement("p");
-  statusEl.className = "ui-status-line prf-status";
-  dlg.append(container, statusEl);
-  doc.body.append(dlg);
+  const doc = makeFakeDoc();
+  const makeDlg = () => {
+    const dlg = doc.createElement("dialog"), container = doc.createElement("div"), statusEl = doc.createElement("p");
+    statusEl.className = "ui-status-line prf-status";
+    dlg.append(container, statusEl); doc.body.append(dlg);
+    return {dlg, container, statusEl};
+  };
+  const mount = (parent = doc.body) => { const c = doc.createElement("div"); parent.append(c); return c; };
 
-  const clearCalls = [];
-  const adaptiveListeners = new Set();
+  const {dlg, container, statusEl} = makeDlg();
+  const clearCalls = [], adaptiveListeners = new Set(), exportedFiles = [], pickCalls = [];
   let summary = [
     "Timing: 14 drag releases, 79% simulated hit rate.",
     "Tool transitions: Wire -> Label (6 times).",
     "Suppression: 3 fast sweeps held back.",
     "Naming priors: 4 net prefixes learned.",
-    "Routing habits: 8 routes observed."
+    "Routing habits: 8 routes observed.",
   ];
   let importedPayload = null;
-  globalThis.WaffleAdaptive = {
+  const emitAdaptive = () => { for (const fn of [...adaptiveListeners]) fn(); };
+  const mockAdaptive = {
     describe: () => summary,
-    clear: (...args) => {
-      clearCalls.push(args);
-      if (args[0] === "timing") {
-        summary = summary.filter(s => !s.startsWith("Timing:"));
-      } else {
-        summary = [];
-      }
-      for (const fn of [...adaptiveListeners]) fn();
-    },
+    clear(...args) { clearCalls.push(args); summary = args[0] === "timing" ? summary.filter(s => !s.startsWith("Timing:")) : []; emitAdaptive(); },
     exportHabits: () => JSON.stringify({format: "waffle-adaptive-habits", version: 1, transitions: {wire: 6}}),
-    importHabits: text => {
-      importedPayload = JSON.parse(text);
-      summary = ["Imported 6 tool transitions."];
-      for (const fn of [...adaptiveListeners]) fn();
-    },
-    onChange: fn => {
-      adaptiveListeners.add(fn);
-      return () => adaptiveListeners.delete(fn);
-    }
+    importHabits(text) { importedPayload = JSON.parse(text); summary = ["Imported 6 tool transitions."]; emitAdaptive(); },
+    onChange(fn) { adaptiveListeners.add(fn); return () => adaptiveListeners.delete(fn); },
   };
-
-  const exportedFiles = [];
-  const pickCalls = [];
-  globalThis.WaffleIO = {
+  const mockIO = {
     exportFile: async (name, text) => { exportedFiles.push({name, text}); return true; },
     pickFile: async (exts, opts) => {
       pickCalls.push({exts, opts});
-      return {
-        text: async () => JSON.stringify({format: "waffle-adaptive-habits", version: 1, transitions: {wire: 9}})
-      };
-    }
+      return {text: async () => JSON.stringify({format: "waffle-adaptive-habits", version: 1, transitions: {wire: 9}})};
+    },
   };
 
-  const dispose = AdaptivePrefs.renderPage(container, P, fakePrefsApi(container));
+  await withGlobals({WaffleAdaptive: mockAdaptive, WaffleIO: mockIO}, async () => {
+    const dispose = AdaptivePrefs.renderPage(container, P, fakePrefsApi(container));
 
-  // Groups
-  const headings = container.querySelectorAll("h3").map(h => h.textContent);
-  assert.deepEqual(headings, ["Adaptive and preemptive processing", "Learned locally"]);
-
-  // Switches: master + 5 sub-switches
-  const switches = container.querySelectorAll(".ui-switch");
-  assert.equal(switches.length, 6, "Master switch + 5 sub-switches rendered");
-  for (const sw of switches) {
-    assert.equal(sw.getAttribute("role"), "switch");
-    assert.equal(sw.checked, true);
-    assert.equal(sw.disabled, false);
-    assert.ok(sw.getAttribute("aria-describedby"), "Every switch links its help text via aria-describedby");
-  }
-
-  const master = switches[0];
-  const subs = switches.slice(1);
-  assert.equal(master.dataset.prefKey, "adaptive.enabled");
-
-  // Toggle master OFF -> updates WafflePrefs and disables all 5 sub-switches
-  master.checked = false;
-  master.onchange();
-  assert.equal(P.get("adaptive.enabled"), false);
-  for (const sw of subs) {
-    assert.equal(sw.disabled, true, sw.dataset.prefKey + " disabled when master is OFF");
-  }
-
-  // Toggle master ON -> re-enables all 5 sub-switches
-  master.checked = true;
-  master.onchange();
-  assert.equal(P.get("adaptive.enabled"), true);
-  for (const sw of subs) {
-    assert.equal(sw.disabled, false, sw.dataset.prefKey + " re-enabled when master is ON");
-  }
-
-  // Toggle a sub-switch -> updates WafflePrefs
-  const prewarm = subs.find(s => s.dataset.prefKey === "adaptive.prewarm");
-  assert.ok(prewarm);
-  prewarm.checked = false;
-  prewarm.onchange();
-  assert.equal(P.get("adaptive.prewarm"), false);
-
-  // External reset syncs UI back to default
-  P.reset(["adaptive.prewarm"]);
-  assert.equal(prewarm.checked, true, "External reset updates switch state");
-
-  // Bulleted summary rendered from WaffleAdaptive.describe()
-  const list = container.querySelector("ul");
-  assert.ok(list && list.hasClass("ui-list"));
-  assert.equal(list.getAttribute("role"), "list");
-  assert.deepEqual(list.querySelectorAll("li").map(li => li.textContent), summary);
-
-  // Export and Import habits on the Learned locally heading row (quiet), the two clears as action rows (secondary)
-  const buttons = ["Clear timing data", "Clear all learned data…", "Export habits…", "Import habits…"].map(label => action(container, label));
-  assert.ok(buttons.every(Boolean), "all four actions are present");
-  const learned = container.querySelectorAll("section")[1];
-  for (const b of buttons.slice(2)) {
-    assert.equal(b.parentNode, learned, b.textContent + " is on the Learned locally heading row");
-    assert.equal(b.dataset.variant, "quiet", b.textContent + " is a quiet heading action");
-  }
-  for (const b of buttons.slice(0, 2)) {
-    assert.ok(b.hasClass("ui-button"), "Standard .ui-button soft-fill face");
-    assert.equal(b.dataset.variant, undefined, "Secondary soft-fill default");
-    assert.ok(b.parentNode.hasClass("ui-settings-row"), b.textContent + " is an action row");
-  }
-  assert.deepEqual(learned.querySelectorAll(".ui-settings-label").map(l => l.textContent), ["Timing data", "All learned data"]);
-
-  // Click Clear timing data
-  buttons[0].onclick();
-  assert.deepEqual(clearCalls[0], ["timing"]);
-  assert.match(statusEl.textContent, /timing/i);
-  assert.equal(list.querySelectorAll("li").length, 4, "Summary refreshed after clearing timing");
-
-  // Click Clear all learned data… (standalone without WaffleShell.dialog clears directly)
-  await buttons[1].onclick();
-  assert.deepEqual(clearCalls[1], ["all", {includeDomains: true}]);
-  assert.match(statusEl.textContent, /cleared/i);
-  assert.equal(list.hidden, true, "Nothing learned: the list gives way to the empty state");
-  const none = container.querySelector(".ui-empty");
-  assert.equal(none.hidden, false);
-  assert.match(none.textContent, /Nothing learned yet/);
-
-  // Click Export habits…
-  await buttons[2].onclick();
-  assert.equal(exportedFiles.length, 1);
-  assert.equal(exportedFiles[0].name, "waffle-adaptive-habits.json");
-  assert.doesNotMatch(exportedFiles[0].text, /timing/i, "Timing is never exported");
-  assert.equal(statusEl.textContent, "Adaptive habits exported.");
-
-  // Export habits… cancelled (exportFile returns Promise.resolve(false)) must NOT announce exported
-  statusEl.textContent = "previous status";
-  globalThis.WaffleIO.exportFile = async () => false;
-  await buttons[2].onclick();
-  assert.equal(statusEl.textContent, "previous status", "Cancelled export does not announce exported");
-
-  // Export habits… rejection surfaces error status cleanly
-  globalThis.WaffleIO.exportFile = async () => { throw new Error("Disk full"); };
-  await buttons[2].onclick();
-  assert.equal(statusEl.textContent, "Disk full");
-  assert.equal(statusEl.dataset.tone, "danger");
-
-  // Click Import habits… passes [".json"] array + {doc}
-  await buttons[3].onclick();
-  assert.equal(pickCalls.length, 1);
-  assert.ok(Array.isArray(pickCalls[0].exts), "pickFile receives extensions as an Array");
-  assert.deepEqual(pickCalls[0].exts, [".json"]);
-  assert.equal(pickCalls[0].opts?.doc, doc, "pickFile passes ownerDocument for torn-off windows");
-  assert.deepEqual(importedPayload, {format: "waffle-adaptive-habits", version: 1, transitions: {wire: 9}});
-  assert.deepEqual(list.querySelectorAll("li").map(li => li.textContent), ["Imported 6 tool transitions."]);
-
-  // Confirmation dialog via WaffleShell.dialog on Clear all learned data…
-  const dialogSpecs = [];
-  let nextDialogResult = "Cancel";
-  globalThis.WaffleShell = {
-    dialog(spec) {
-      dialogSpecs.push(spec);
-      return {done: Promise.resolve(nextDialogResult)};
+    // 4. Groups, 6 switches, master/sub toggling, summary, actions, export/import, confirmation dialog, close cleanup
+    assert.deepEqual(container.querySelectorAll("h3").map(h => h.textContent), ["Adaptive and preemptive processing", "Learned locally"]);
+    const switches = container.querySelectorAll(".ui-switch");
+    assert.equal(switches.length, 6);
+    for (const sw of switches) assert.ok(sw.getAttribute("role") === "switch" && sw.checked && !sw.disabled && sw.getAttribute("aria-describedby"));
+    const [master, ...subs] = switches;
+    assert.equal(master.dataset.prefKey, "adaptive.enabled");
+    for (const enabled of [false, true]) {
+      master.checked = enabled; master.onchange();
+      assert.equal(P.get("adaptive.enabled"), enabled);
+      for (const sw of subs) assert.equal(sw.disabled, !enabled);
     }
-  };
-  const clearsBeforeConfirm = clearCalls.length;
-  await buttons[1].onclick();
-  assert.equal(dialogSpecs.length, 1, "Prompts confirmation dialog when WaffleShell.dialog is present");
-  assert.equal(dialogSpecs[0].actions[1].variant, "danger");
-  assert.equal(clearCalls.length, clearsBeforeConfirm, "Cancel does not clear learned data");
-  nextDialogResult = dialogSpecs[0].actions[1].label;
-  await buttons[1].onclick();
-  assert.equal(clearCalls.length, clearsBeforeConfirm + 1, "Confirming danger action clears learned data");
-  assert.deepEqual(clearCalls[clearCalls.length - 1], ["all", {includeDomains: true}]);
-  delete globalThis.WaffleShell;
+    const prewarm = subs.find(s => s.dataset.prefKey === "adaptive.prewarm");
+    prewarm.checked = false; prewarm.onchange(); assert.equal(P.get("adaptive.prewarm"), false);
+    P.reset(["adaptive.prewarm"]); assert.equal(prewarm.checked, true);
 
-  // Privacy note
-  const note = container.querySelector(".ui-settings-note");
-  assert.ok(note, "Privacy note is the Learned locally group's note");
-  assert.match(note.textContent, /never exported/i);
-  assert.match(note.textContent, /Design rules/i);
-  assert.match(note.textContent, /idle/i);
+    const list = container.querySelector("ul");
+    assert.ok(list?.hasClass("ui-list") && list.getAttribute("role") === "list");
+    assert.deepEqual(listTexts(container), summary);
+    const buttons = ["Clear timing data…", "Clear all learned data…", "Export habits…", "Import habits…"].map(l => action(container, l));
+    assert.ok(buttons.every(Boolean));
+    const learned = container.querySelectorAll("section")[1];
+    for (const b of buttons.slice(2)) assert.ok(b.parentNode === learned && b.dataset.variant === "quiet");
+    for (const b of buttons.slice(0, 2)) assert.ok(b.hasClass("ui-button") && b.dataset.variant === undefined && b.parentNode.hasClass("ui-settings-row"));
+    assert.deepEqual(learned.querySelectorAll(".ui-settings-label").map(l => l.textContent), ["Timing data", "All learned data"]);
 
-  // Zero listener leaks on dialog close
-  assert.equal(adaptiveListeners.size, 1, "Subscribed to WaffleAdaptive.onChange while open");
-  dlg.dispatchEvent("close");
-  assert.equal(adaptiveListeners.size, 0, "Dialog close unsubscribes WaffleAdaptive.onChange");
-  dispose(); // idempotent
+    // Both clears ask through WaffleShell.confirm, in red; anything but yes keeps the data.
+    const asked = [];
+    let answer = false;
+    globalThis.WaffleShell = {confirm: async (_, o) => { asked.push([o.title, o.danger]); return answer; }};
+    for (const b of buttons.slice(0, 2)) await b.onclick();
+    assert.deepEqual([asked, clearCalls.length], [[["Clear timing data?", true], ["Clear all learned data?", true]], 0]);
+    answer = true;
 
-  // ---- 5. describe().domains renders registered domains cleanly ----------------
-  const domContainer = doc.createElement("div");
-  doc.body.append(domContainer);
-  const origDescribe = globalThis.WaffleAdaptive.describe;
-  globalThis.WaffleAdaptive.describe = () => ({
-    timing: ["drag-pause: p50 180 ms (12 samples)"],
-    transitions: ["wire -> label (75%, 6)"],
-    suppression: [],
-    naming: ["Rails: 3V3 (4)"],
-    frecency: ["2 contextual search items remembered"],
-    domains: [
-      {id: "routing-habits", title: "Routing habits", lines: ["8 routes observed."]},
-      {id: "quick-search", title: "Quick Search ranking", lines: ["Quick Search ranking: 5 choices ranked.", "12 commands boosted."]},
-      {id: "empty-domain", title: "Empty domain", lines: []}
-    ]
-  });
-  const disposeDom = AdaptivePrefs.renderPage(domContainer, P, fakePrefsApi(domContainer));
-  const domItems = domContainer.querySelector("ul").querySelectorAll("li").map(li => li.textContent);
-  assert.deepEqual(domItems, [
-    "drag-pause: p50 180 ms (12 samples)",
-    "wire -> label (75%, 6)",
-    "Rails: 3V3 (4)",
-    "2 contextual search items remembered",
-    "Routing habits: 8 routes observed.",
-    "Quick Search ranking: 5 choices ranked.",
-    "Quick Search ranking: 12 commands boosted."
-  ], "Registered domains render into Learned locally without duplicating prefixes or emitting empty domains");
-  // Fallback makeGroup links heading.id via aria-labelledby
-  const sections = domContainer.querySelectorAll("section");
-  assert.equal(sections.length, 2);
-  for (const sec of sections) {
-    const h = sec.querySelector("h3");
-    assert.ok(h.id, "Fallback group heading has an id");
-    assert.equal(sec.getAttribute("aria-labelledby"), h.id, "Fallback group section sets aria-labelledby");
-  }
-  disposeDom();
-  globalThis.WaffleAdaptive.describe = origDescribe;
+    await buttons[0].onclick();
+    assert.deepEqual(clearCalls[0], ["timing"]);
+    assert.match(statusEl.textContent, /timing/i);
+    assert.equal(list.querySelectorAll("li").length, 4);
 
-  // ---- 6. Detached-container render -> append to <dialog> lifecycle ------------
-  {
-    const dlg2 = doc.createElement("dialog");
-    dlg2.open = true;
-    const dlg2Status = doc.createElement("p");
-    dlg2Status.className = "ui-status-line prf-status";
-    dlg2Status.setAttribute("role", "status");
-    dlg2.append(dlg2Status);
-    doc.body.append(dlg2);
+    await buttons[1].onclick();
+    assert.deepEqual(clearCalls[1], ["all", {includeDomains: true}]);
+    assert.match(statusEl.textContent, /cleared/i);
+    assert.deepEqual([list.hidden, container.querySelector(".ui-empty").hidden], [true, false]);
+    assert.match(container.querySelector(".ui-empty").textContent, /Nothing learned yet/);
 
-    // Render into a DETACHED container first (just like prefs.js:pageBody)
+    await buttons[2].onclick();
+    assert.deepEqual([exportedFiles.length, exportedFiles[0].name, statusEl.textContent], [1, "waffle-adaptive-habits.json", "Adaptive habits exported."]);
+    assert.doesNotMatch(exportedFiles[0].text, /timing/i);
+
+    statusEl.textContent = "previous status";
+    mockIO.exportFile = async () => false;
+    await buttons[2].onclick();
+    assert.equal(statusEl.textContent, "previous status");
+    mockIO.exportFile = async () => { throw new Error("Disk full"); };
+    await buttons[2].onclick();
+    assert.deepEqual([statusEl.textContent, statusEl.dataset.tone], ["Disk full", "danger"]);
+
+    await buttons[3].onclick();
+    assert.deepEqual([pickCalls.length, pickCalls[0].exts, pickCalls[0].opts?.doc], [1, [".json"], doc]);
+    assert.deepEqual(importedPayload, {format: "waffle-adaptive-habits", version: 1, transitions: {wire: 9}});
+    assert.deepEqual(listTexts(container), ["Imported 6 tool transitions."]);
+
+    const note = container.querySelector(".ui-settings-note");
+    for (const re of [/never exported/i, /Design rules/i, /idle/i]) assert.match(note.textContent, re);
+    assert.equal(adaptiveListeners.size, 1);
+    dlg.dispatchEvent("close");
+    assert.equal(adaptiveListeners.size, 0);
+    dispose();
+
+    // 5. describe().domains renders registered domains cleanly + fallback aria-labelledby
+    const domContainer = mount(), origDescribe = mockAdaptive.describe;
+    mockAdaptive.describe = () => ({
+      timing: ["drag-pause: p50 180 ms (12 samples)"], transitions: ["wire -> label (75%, 6)"],
+      suppression: [], naming: ["Rails: 3V3 (4)"], frecency: ["2 contextual search items remembered"],
+      domains: [
+        {id: "routing-habits", title: "Routing habits", lines: ["8 routes observed."]},
+        {id: "quick-search", title: "Quick search ranking", lines: ["Quick search ranking: 5 choices ranked.", "12 commands boosted."]},
+        {id: "empty-domain", title: "Empty domain", lines: []},
+      ],
+    });
+    const disposeDom = AdaptivePrefs.renderPage(domContainer, P, fakePrefsApi(domContainer));
+    assert.deepEqual(listTexts(domContainer), [
+      "drag-pause: p50 180 ms (12 samples)", "wire -> label (75%, 6)", "Rails: 3V3 (4)", "2 contextual search items remembered",
+      "Routing habits: 8 routes observed.", "Quick search ranking: 5 choices ranked.", "Quick search ranking: 12 commands boosted.",
+    ]);
+    const secs = domContainer.querySelectorAll("section");
+    assert.equal(secs.length, 2);
+    for (const sec of secs) assert.ok(sec.querySelector("h3").id && sec.getAttribute("aria-labelledby") === sec.querySelector("h3").id);
+    disposeDom(); mockAdaptive.describe = origDescribe;
+
+    // 6. Detached-container render -> append to <dialog> lifecycle & search probe auto-dispose
+    const dlg2 = doc.createElement("dialog"), dlg2Status = doc.createElement("p");
+    dlg2.open = true; dlg2Status.className = "ui-status-line prf-status"; dlg2Status.setAttribute("role", "status");
+    dlg2.append(dlg2Status); doc.body.append(dlg2);
+
     const detachedBody = doc.createElement("div");
     AdaptivePrefs.renderPage(detachedBody, P, fakePrefsApi(detachedBody));
-    assert.equal(detachedBody.querySelectorAll(".prf-status").length, 0, "Detached render does not eagerly append fallback .prf-status");
-
-    // Append into dialog synchronously after renderPage()
+    assert.equal(detachedBody.querySelectorAll(".prf-status").length, 0);
     dlg2.append(detachedBody);
-    assert.equal(dlg2.querySelectorAll(".prf-status").length, 1, "Appending into <dialog> produces no duplicate .prf-status");
-
-    // Trigger status message: writes to dialog's own .prf-status, still no duplicate
-    action(detachedBody, "Clear timing data").onclick();
+    assert.equal(dlg2.querySelectorAll(".prf-status").length, 1);
+    await action(detachedBody, "Clear timing data…").onclick();
     assert.match(dlg2Status.textContent, /timing/i);
-    assert.equal(dlg2.querySelectorAll(".prf-status").length, 1, "Status update reuses dialog .prf-status");
+    assert.equal(dlg2.querySelectorAll(".prf-status").length, 1);
+    await Promise.resolve(); assert.equal(adaptiveListeners.size, 1);
 
-    await Promise.resolve(); // allow microtask to run
-    assert.equal(adaptiveListeners.size, 1, "Connected open dialog keeps listener alive");
-
-    // Closing dialog via open = false stops updates and cleans up listeners
-    const listBeforeClose = detachedBody.querySelector("ul").querySelectorAll("li").map(li => li.textContent);
+    const listBeforeClose = listTexts(detachedBody);
     summary = ["Should not render after dialog closes"];
-    dlg2.open = false;
-    for (const fn of [...adaptiveListeners]) fn();
-    assert.equal(adaptiveListeners.size, 0, "Setting dialog.open = false cleans up adaptive listener on event");
-    assert.deepEqual(detachedBody.querySelector("ul").querySelectorAll("li").map(li => li.textContent), listBeforeClose, "Closed dialog does not update DOM");
+    dlg2.open = false; emitAdaptive();
+    assert.deepEqual([adaptiveListeners.size, listTexts(detachedBody)], [0, listBeforeClose]);
 
-    // Detached -> attached -> microtask binds close listener directly
     dlg2.open = true;
     const detachedBody2 = doc.createElement("div");
     AdaptivePrefs.renderPage(detachedBody2, P, fakePrefsApi(detachedBody2));
-    dlg2.append(detachedBody2);
-    await Promise.resolve();
+    dlg2.append(detachedBody2); await Promise.resolve();
     assert.equal(adaptiveListeners.size, 1);
-    dlg2.dispatchEvent("close");
-    assert.equal(adaptiveListeners.size, 0, "Microtask-bound close listener disposes when dialog closes");
+    dlg2.dispatchEvent("close"); assert.equal(adaptiveListeners.size, 0);
 
-    // Discarded search probe (rendered detached and never attached) auto-disposes on microtask
     const probe = doc.createElement("div");
     AdaptivePrefs.renderPage(probe, P, fakePrefsApi(probe));
     assert.equal(adaptiveListeners.size, 1);
+    await Promise.resolve(); assert.equal(adaptiveListeners.size, 0);
+
+    // 7. Standalone render & disconnect auto-cleanup
+    const container2 = mount();
+    AdaptivePrefs.renderPage(container2, P, fakePrefsApi(container2));
     await Promise.resolve();
-    assert.equal(adaptiveListeners.size, 0, "Discarded detached search probe auto-disposes with zero listener leak");
-  }
+    assert.deepEqual([adaptiveListeners.size, container2.querySelector(".ui-status-line")], [1, null]);
+    await action(container2, "Clear timing data…").onclick();
+    assert.equal(container2.querySelector(".ui-status-line")?.getAttribute("role"), "status");
+    container2.parentNode = null; emitAdaptive();
+    assert.equal(adaptiveListeners.size, 0);
+  });
 
-  // ---- 7. Standalone render & disconnect auto-cleanup --------------------------
-  const container2 = doc.createElement("div");
-  doc.body.append(container2);
-  AdaptivePrefs.renderPage(container2, P, fakePrefsApi(container2));
-  await Promise.resolve();
-  assert.equal(adaptiveListeners.size, 1);
-  // Standalone render does NOT eagerly append .ui-status-line until status() is invoked
-  assert.equal(container2.querySelector(".ui-status-line"), null, "No eager fallback .ui-status-line before status()");
-  action(container2, "Clear timing data").onclick();
-  const fallbackSt = container2.querySelector(".ui-status-line");
-  assert.ok(fallbackSt, "Standalone render lazily creates .ui-status-line fallback when status() is called");
-  assert.equal(fallbackSt.getAttribute("role"), "status");
-  container2.parentNode = null; // detach from document
-  for (const fn of [...adaptiveListeners]) fn();
-  assert.equal(adaptiveListeners.size, 0, "Detached container auto-unsubscribes on update");
+  // 8. Graceful behavior when WaffleAdaptive is not yet loaded
+  await withGlobals({WaffleAdaptive: undefined, WaffleIO: undefined}, async () => {
+    const c3 = mount(), dispose3 = AdaptivePrefs.renderPage(c3, P, fakePrefsApi(c3));
+    assert.equal(listTexts(c3).length, 1);
+    assert.match(listTexts(c3)[0], /Adaptive processing is ready/i);
+    await action(c3, "Clear timing data…").onclick();
+    assert.equal(c3.querySelector(".ui-status-line").dataset.tone, "danger");
+    dispose3();
+  });
 
-  // ---- 8. Graceful behavior when WaffleAdaptive is not yet loaded --------------
-  delete globalThis.WaffleAdaptive;
-  delete globalThis.WaffleIO;
-  const container3 = doc.createElement("div");
-  doc.body.append(container3);
-  const dispose3 = AdaptivePrefs.renderPage(container3, P, fakePrefsApi(container3));
-  const list3 = container3.querySelector("ul");
-  assert.equal(list3.querySelectorAll("li").length, 1);
-  assert.match(list3.querySelectorAll("li")[0].textContent, /Adaptive processing is ready/i);
-  const clearBtn3 = action(container3, "Clear timing data");
-  clearBtn3.onclick();
-  assert.equal(container3.querySelector(".ui-status-line").dataset.tone, "danger");
-  dispose3();
-
-  // ---- 9. WafflePrefsStorage.resetAll() prevents adaptive data resurrection ----
-  {
-    require("../../app/kernel/runtime/adaptive.js");
-    const A = globalThis.WaffleAdaptive;
+  // 9. WafflePrefsStorage.resetAll() prevents real WaffleAdaptive data resurrection
+  require("../../app/shell/workbench/adaptive.js");
+  const A = globalThis.WaffleAdaptive;
+  let routeHabitsReset = 0;
+  withGlobals({WaffleRouteHabits: {reset: () => { routeHabitsReset++; }}}, () => {
     A.setTestEnabled(true);
-    let routeHabitsReset = 0;
-    globalThis.WaffleRouteHabits = {reset: () => { routeHabitsReset++; }};
+    try {
+      A.timing.record("drag-pause", 160, {tool: "select", pointerType: "mouse"});
+      A.naming.observe({rail: {id: "3V3", style: "short"}}); A.flush();
+      A.timing.record("drag-pause", 220, {tool: "select", pointerType: "mouse"});
+      A.naming.observe({activeLow: "_N"});
+      assert.ok(store.has(STATE_KEYS[0]) && store.has(STATE_KEYS[1]) && A.activeTimerCount() > 0);
+      store.set("atrium.routing.habits", JSON.stringify({routes: 4}));
 
-    // Record dirty timing and naming habits (arms debounced flush timer + writes on flush)
-    A.timing.record("drag-pause", 160, {tool: "select", pointerType: "mouse"});
-    A.naming.observe({rail: {id: "3V3", style: "short"}});
-    A.flush();
-    assert.ok(store.has("waffle.adaptive.timing.v1"), "Timing persisted before resetAll");
-    assert.ok(store.has("waffle.adaptive.habits.v1"), "Habits persisted before resetAll");
+      const clearedKeys = S.resetAll();
+      for (const k of [...STATE_KEYS, "atrium.routing.habits"]) assert.ok(clearedKeys.includes(k));
+      assert.deepEqual([routeHabitsReset, A.activeTimerCount()], [1, 0]);
+      A.flush();
+      assert.deepEqual([store.has(STATE_KEYS[0]), store.has(STATE_KEYS[1]), A.describe().timing.length, A.describe().naming.length], [false, false, 0, 0]);
+    } finally { A.setTestEnabled(null); }
+  });
 
-    // Add more un-flushed dirty data so a pending flush timer is armed!
-    A.timing.record("drag-pause", 220, {tool: "select", pointerType: "mouse"});
-    A.naming.observe({activeLow: "_N"});
-    assert.ok(A.activeTimerCount() > 0, "Pending flush timer armed before resetAll");
-
-    store.set("atrium.routing.habits", JSON.stringify({routes: 4}));
-    const clearedKeys = S.resetAll();
-    assert.ok(clearedKeys.includes("waffle.adaptive.timing.v1"), "resetAll reports cleared timing key");
-    assert.ok(clearedKeys.includes("waffle.adaptive.habits.v1"), "resetAll reports cleared habits key");
-    assert.ok(clearedKeys.includes("atrium.routing.habits"), "resetAll reports cleared routing habits key");
-    assert.equal(routeHabitsReset, 1, "resetAll invokes WaffleRouteHabits.reset");
-    assert.equal(A.activeTimerCount(), 0, "resetAll cancels pending adaptive flush timer");
-
-    // Flushing after resetAll must NOT resurrect cleared data back to localStorage!
-    A.flush();
-    assert.equal(store.has("waffle.adaptive.timing.v1"), false, "Timing does not resurrect after resetAll + flush");
-    assert.equal(store.has("waffle.adaptive.habits.v1"), false, "Habits do not resurrect after resetAll + flush");
-    const desc = A.describe();
-    assert.equal(desc.timing.length, 0, "In-memory timing cleared");
-    assert.equal(desc.naming.length, 0, "In-memory naming priors cleared");
-
-    A.setTestEnabled(null);
-    delete globalThis.WaffleRouteHabits;
-  }
-
-  // ---- 10. api.row parity (per-row Reset & data-modified) ----------------------
+  // 10. api.row parity (per-row Reset & data-modified)
   {
-    const rowContainer = doc.createElement("div");
-    doc.body.append(rowContainer);
+    const rowC = mount(), api = fakePrefsApi(rowC), origRow = api.row;
     let rowCalls = 0;
-    const api = fakePrefsApi(rowContainer), row = api.row;
-    const disposeRow = AdaptivePrefs.renderPage(rowContainer, P, {...api, row(...args) { rowCalls++; return row(...args); }});
-    assert.equal(rowCalls, 6, "Delegates all 6 switch rows to api.row when provided");
-    const rowSwitches = rowContainer.querySelectorAll(".ui-switch");
-    rowSwitches[0].checked = false;
-    rowSwitches[0].onchange();
-    assert.equal(P.get("adaptive.enabled"), false);
-    assert.equal(rowSwitches[1].disabled, true, "api.row sub-switches still disable when master is OFF");
-    const masterRow = rowSwitches[0].closest(".ui-settings-row");
-    assert.equal(masterRow.querySelector(".ui-settings-reset").hidden, false, "api.row per-row Reset reveals when modified");
+    const disposeRow = AdaptivePrefs.renderPage(rowC, P, {...api, row(...a) { rowCalls++; return origRow(...a); }});
+    assert.equal(rowCalls, 6);
+    const sw = rowC.querySelectorAll(".ui-switch"), resetBtn = sw[0].closest(".ui-settings-row").querySelector(".ui-settings-reset");
+    sw[0].checked = false; sw[0].onchange();
+    assert.deepEqual([P.get("adaptive.enabled"), sw[1].disabled, resetBtn.hidden], [false, true, false]);
     P.reset(["adaptive.enabled"]);
-    assert.equal(rowSwitches[0].checked, true);
-    assert.equal(rowSwitches[1].disabled, false);
-    assert.equal(masterRow.querySelector(".ui-settings-reset").hidden, true, "External reset hides api.row per-row Reset");
+    assert.deepEqual([sw[0].checked, sw[1].disabled, resetBtn.hidden], [true, false, true]);
     disposeRow();
   }
 
-  // ---- 11. Post-await disposal guards (Export / Import / Clear All dialog) ----
-  {
-    const defer = () => {
-      let resolve, reject;
-      const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
-      return {promise, resolve, reject};
-    };
-
-    const staleDlg = doc.createElement("dialog");
-    staleDlg.open = true;
-    const staleStatus = doc.createElement("p");
-    staleStatus.className = "ui-status-line prf-status";
-    staleStatus.textContent = "initial status";
-    const staleContainer = doc.createElement("div");
-    staleDlg.append(staleContainer, staleStatus);
-    doc.body.append(staleDlg);
-
-    let clearAfterDispose = 0;
-    let importAfterDispose = 0;
-    const prevAdaptive = globalThis.WaffleAdaptive;
-    globalThis.WaffleAdaptive = {
-      describe: () => ({
-        timing: ["drag.pause (select, mouse): p50 150 ms (10 samples)"],
-        transitions: [],
-        suppression: [],
-        naming: [],
-        frecency: [],
-        domains: [
-          {id: "routing-habits", title: "Routing habits", lines: ["Nothing learned yet. Accept suggestions or route by hand and your habits appear here."]},
-          {id: "palette-search", title: "Quick Search ranking", lines: ["No Quick Search history learned yet."]}
-        ]
-      }),
-      clear: () => { clearAfterDispose++; },
-      exportHabits: () => JSON.stringify({format: "waffle-adaptive-habits", version: 1}),
-      importHabits: () => { importAfterDispose++; },
-      onChange: () => () => {}
-    };
-
-    // 11a. Export resolving after dispose() does NOT mutate status
-    {
-      const dExport = defer();
-      globalThis.WaffleIO = {exportFile: () => dExport.promise};
-      const disp = AdaptivePrefs.renderPage(staleContainer, P, fakePrefsApi(staleContainer));
-      // Also verify empty-domain placeholders are filtered out cleanly
-      assert.deepEqual(
-        staleContainer.querySelector("ul").querySelectorAll("li").map(li => li.textContent),
-        ["drag.pause (select, mouse): p50 150 ms (10 samples)"],
-        "Empty domain placeholder lines are omitted when other summary items exist"
-      );
-      const exportBtn = action(staleContainer, "Export habits…");
-      const pending = exportBtn.onclick();
-      disp();
-      dExport.resolve(true);
-      await pending;
-      assert.equal(staleStatus.textContent, "initial status", "Disposed dialog ignores resolved exportFile");
-      assert.equal(staleStatus.dataset.tone, undefined);
-    }
-
-    // 11b. Export rejecting after dispose() does NOT mutate status or tone
-    {
-      const dExportErr = defer();
-      globalThis.WaffleIO = {exportFile: () => dExportErr.promise};
-      staleContainer.replaceChildren();
-      const disp = AdaptivePrefs.renderPage(staleContainer, P, fakePrefsApi(staleContainer));
-      const exportBtn = action(staleContainer, "Export habits…");
-      const pending = exportBtn.onclick();
-      disp();
-      dExportErr.reject(new Error("late failure"));
-      await pending;
-      assert.equal(staleStatus.textContent, "initial status", "Disposed dialog ignores rejected exportFile");
-      assert.equal(staleStatus.dataset.tone, undefined);
-    }
-
-    // 11c. Import resolving pickFile after dispose() does NOT call importHabits or mutate DOM/status
-    {
-      const dPick = defer();
-      globalThis.WaffleIO = {pickFile: () => dPick.promise};
-      staleContainer.replaceChildren();
-      const disp = AdaptivePrefs.renderPage(staleContainer, P, fakePrefsApi(staleContainer));
-      const importBtn = action(staleContainer, "Import habits…");
-      const pending = importBtn.onclick();
-      disp();
-      dPick.resolve({text: async () => JSON.stringify({format: "waffle-adaptive-habits", version: 1})});
-      await pending;
-      assert.equal(importAfterDispose, 0, "Disposed dialog does not call importHabits after pickFile resolves");
-      assert.equal(staleStatus.textContent, "initial status");
-    }
-
-    // 11d. Import disposing between pickFile and file.text() does NOT call importHabits or mutate DOM/status
-    {
-      const dText = defer();
-      globalThis.WaffleIO = {pickFile: async () => ({text: () => dText.promise})};
-      staleContainer.replaceChildren();
-      const disp = AdaptivePrefs.renderPage(staleContainer, P, fakePrefsApi(staleContainer));
-      const importBtn = action(staleContainer, "Import habits…");
-      const pending = importBtn.onclick();
-      await Promise.resolve(); // allow pickFile to resolve and enter await file.text()
-      disp();
-      dText.resolve(JSON.stringify({format: "waffle-adaptive-habits", version: 1}));
-      await pending;
-      assert.equal(importAfterDispose, 0, "Disposed dialog does not call importHabits after file.text() resolves");
-      assert.equal(staleStatus.textContent, "initial status");
-    }
-
-    // 11e. Clear All confirmation dialog resolving after dispose() does NOT clear or mutate DOM/status
-    {
-      const dConfirm = defer();
-      globalThis.WaffleShell = {dialog: () => ({done: dConfirm.promise})};
-      staleContainer.replaceChildren();
-      const disp = AdaptivePrefs.renderPage(staleContainer, P, fakePrefsApi(staleContainer));
-      const clearAllBtn = action(staleContainer, "Clear all learned data…");
-      const pending = clearAllBtn.onclick();
-      disp();
-      dConfirm.resolve("Clear all learned data");
-      await pending;
-      assert.equal(clearAfterDispose, 0, "Disposed dialog does not clear data after confirmation resolves");
-      assert.equal(staleStatus.textContent, "initial status");
-      delete globalThis.WaffleShell;
-    }
-
-    // 11f. Burst of 1,000 synchronous onChange events coalesces into exactly 1 refresh (and 0 if disposed first)
-    {
-      let describeCalls = 0;
-      const burstListeners = new Set();
-      globalThis.WaffleAdaptive = {
-        PREF_DEFAULTS: { ...AdaptivePrefs.DEFAULTS },
-        describe: () => { describeCalls++; return { timing: ["Samples: " + describeCalls], transitions: [], suppression: [], naming: [], frecency: [], domains: [] }; },
-        onChange: fn => { burstListeners.add(fn); return () => burstListeners.delete(fn); }
-      };
-      staleContainer.replaceChildren();
-      const disp = AdaptivePrefs.renderPage(staleContainer, P, fakePrefsApi(staleContainer));
-      assert.equal(describeCalls, 1, "Initial render calls describe once");
-      for (let i = 0; i < 1000; i++) for (const fn of [...burstListeners]) fn({ type: "timing" });
-      assert.equal(describeCalls, 1, "Synchronous burst does not rebuild DOM inline");
-      await Promise.resolve();
-      await Promise.resolve();
-      assert.equal(describeCalls, 2, "1,000 synchronous onChange events coalesce into exactly 1 microtask refresh");
-
-      // Burst followed by immediate dispose performs 0 extra refreshes
-      for (let i = 0; i < 100; i++) for (const fn of [...burstListeners]) fn({ type: "timing" });
-      disp();
-      await Promise.resolve();
-      await Promise.resolve();
-      assert.equal(describeCalls, 2, "Queued microtask refresh aborts cleanly after dispose");
-    }
-
-    delete globalThis.WaffleIO;
-    globalThis.WaffleAdaptive = prevAdaptive;
+  // 11a-11f. Post-await disposal guards + burst coalescing
+  const {dlg: staleDlg, container: staleC, statusEl: staleSt} = makeDlg();
+  staleDlg.open = true; staleSt.textContent = "initial status";
+  let clearAfter = 0, importAfter = 0;
+  const habitsJson = JSON.stringify({format: "waffle-adaptive-habits", version: 1});
+  const staleAdaptive = {
+    describe: () => ({
+      timing: ["drag.pause (select, mouse): p50 150 ms (10 samples)"], transitions: [], suppression: [], naming: [], frecency: [],
+      domains: [
+        {id: "routing-habits", title: "Routing habits", lines: ["Nothing learned yet. Accept suggestions or route by hand and your habits appear here."]},
+        {id: "palette-search", title: "Quick search ranking", lines: ["No Quick search history learned yet."]},
+      ],
+    }),
+    clear: () => { clearAfter++; }, exportHabits: () => habitsJson, importHabits: () => { importAfter++; }, onChange: () => () => {},
+  };
+  for (const c of [
+    {label: "Export habits…", globals: d => ({WaffleIO: {exportFile: () => d.promise}}), checkFirst: true, settle: d => d.resolve(true)},
+    {label: "Export habits…", globals: d => ({WaffleIO: {exportFile: () => d.promise}}), settle: d => d.reject(new Error("late failure"))},
+    {label: "Import habits…", globals: d => ({WaffleIO: {pickFile: () => d.promise}}), settle: d => d.resolve({text: async () => habitsJson})},
+    {label: "Import habits…", globals: d => ({WaffleIO: {pickFile: async () => ({text: () => d.promise})}}), tick: true, settle: d => d.resolve(habitsJson)},
+    {label: "Clear all learned data…", globals: d => ({WaffleShell: {confirm: () => d.promise}}), settle: d => d.resolve(true)},
+  ]) {
+    const d = defer();
+    await withGlobals({WaffleAdaptive: staleAdaptive, ...c.globals(d)}, async () => {
+      staleC.replaceChildren();
+      const disp = AdaptivePrefs.renderPage(staleC, P, fakePrefsApi(staleC));
+      if (c.checkFirst) assert.deepEqual(listTexts(staleC), ["drag.pause (select, mouse): p50 150 ms (10 samples)"]);
+      const pending = action(staleC, c.label).onclick();
+      if (c.tick) await Promise.resolve();
+      disp(); c.settle(d); await pending;
+      assert.deepEqual([staleSt.textContent, staleSt.dataset.tone], ["initial status", undefined]);
+    });
   }
+  assert.deepEqual([importAfter, clearAfter], [0, 0]);
+
+  let describeCalls = 0;
+  const burstL = new Set();
+  await withGlobals({
+    WaffleAdaptive: {
+      PREF_DEFAULTS: {...AdaptivePrefs.DEFAULTS},
+      describe: () => ({timing: ["Samples: " + (++describeCalls)], transitions: [], suppression: [], naming: [], frecency: [], domains: []}),
+      onChange: fn => { burstL.add(fn); return () => burstL.delete(fn); },
+    },
+  }, async () => {
+    staleC.replaceChildren();
+    const disp = AdaptivePrefs.renderPage(staleC, P, fakePrefsApi(staleC));
+    assert.equal(describeCalls, 1);
+    for (let i = 0; i < 1000; i++) for (const fn of [...burstL]) fn({type: "timing"});
+    assert.equal(describeCalls, 1);
+    await Promise.resolve(); await Promise.resolve();
+    assert.equal(describeCalls, 2);
+    for (let i = 0; i < 100; i++) for (const fn of [...burstL]) fn({type: "timing"});
+    disp(); await Promise.resolve(); await Promise.resolve();
+    assert.equal(describeCalls, 2);
+  });
 }
 
-require("../support/async-suite.cjs")(() => testUI().then(() => console.log("Adaptive preferences UI passed")));
+require("../support/async-suite.cjs")(async () => {
+  try { await testUI(); console.log("Adaptive preferences UI passed"); }
+  finally { if (prevLSDesc) Object.defineProperty(globalThis, "localStorage", prevLSDesc); else delete globalThis.localStorage; }
+});

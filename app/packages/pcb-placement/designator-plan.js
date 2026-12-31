@@ -135,7 +135,6 @@ globalThis.WaffleDesignatorPlan = (() => {
     // Static obstacles.
     const T = [], S = [], OWN = [], BX = [], W = [];
     const add = (type, side, owner, b, weight = 0) => {
-      if (type === PAD && owner >= 0) (parts[owner].pads ||= []).push(b, side);
       T.push(type); S.push(side); OWN.push(owner); BX.push(b[0], b[1], b[2], b[3]); W.push(weight);
     };
     let maxPadMargin = 0;
@@ -191,14 +190,16 @@ globalThis.WaffleDesignatorPlan = (() => {
     const bounds = [extent[0] - pad, extent[1] - pad, extent[2] + pad, extent[3] + pad];
     const G = grid(bounds, cell, n);
     for (let k = 0; k < n; k++) G.insert(k, [B[4 * k], B[4 * k + 1], B[4 * k + 2], B[4 * k + 3]]);
-    // Inside/outside per grid cell without an outline edge: one point-in-polygon per cell.
+    // Inside/outside per grid cell without an outline edge: adjacent edge-free cells share one connected
+    // region of R^2 \ outline, so propagating from left/top reduces inRingAt calls from O(nx * ny) to O(runs).
     let cellState = null;
     if (outline) {
       cellState = new Uint8Array(G.nx * G.ny);
       for (let j = 0; j < G.ny; j++) for (let i = 0; i < G.nx; i++) {
-        const c = G.cells[j * G.nx + i];
+        const idx = j * G.nx + i, c = G.cells[idx];
         if (c && c.some(k => type[k] === EDGE)) continue;
-        cellState[j * G.nx + i] = insidePolygon(G.x0 + (i + .5) * cell, G.y0 + (j + .5) * cell, outline) ? 1 : 2;
+        cellState[idx] = (i > 0 && cellState[idx - 1]) || (j > 0 && cellState[idx - G.nx]) ||
+          (insidePolygon(G.x0 + (i + .5) * cell, G.y0 + (j + .5) * cell, outline) ? 1 : 2);
       }
     }
     const labelGrid = grid(bounds, Math.max(1, cell), parts.length);
@@ -376,25 +377,26 @@ globalThis.WaffleDesignatorPlan = (() => {
   function currentBox(doc, part, def) {
     if (part.showRef === false || !part.ref) return null;
     const l = label(part, def);
-    if (l) return {box: l.box, vertical: l.angle % 180 !== 0};
+    if (l) return {...l, vertical: l.angle % 180 !== 0};
     const rows = part.boardLabels || doc.pcbDrawing?.annotations?.[part.sourceRecord];
     if (Array.isArray(rows)) {
       const a = rows.find(x => x && x.field === "ref" && Array.isArray(x.at));
       if (a) {
         const m = metrics(part.ref, a.size || .68), at = A.world(a.at, part), x0 = a.mirrored ? -m.w : 0;
         const b = worldBox({x: at[0], y: at[1], angle: (part.angle || 0) + (a.angle || 0)}, [x0, -m.height - m.stroke / 2, x0 + m.w, m.stroke / 2 + m.desc]);
-        return {box: b, vertical: Math.round(((part.angle || 0) + (a.angle || 0)) / 90) % 2 !== 0};
+        const angle = norm((part.angle || 0) + (a.angle || 0));
+        return {box: b, angle, height: a.size || .68, vertical: Math.round(angle / 90) % 2 !== 0};
       }
       if (rows.length === 0) return null;
     }
     const m = metrics(part.ref, .68);
     if (part.refAt) {
       const at = A.world(part.refAt, part);
-      return {box: [at[0] - m.stroke / 2, at[1] - m.height - m.stroke / 2, at[0] + m.w - m.stroke / 2, at[1] + m.stroke / 2 + m.desc], vertical: false};
+      return {box: [at[0] - m.stroke / 2, at[1] - m.height - m.stroke / 2, at[0] + m.w - m.stroke / 2, at[1] + m.stroke / 2 + m.desc], angle: 0, height: .68, vertical: false};
     }
     const fp = def?.footprint, b = fp ? worldBox(part, A.bounds(A.symbolPoints(fp)) || [-.5, -.5, .5, .5]) : [part.x, part.y, part.x, part.y];
     const cx = (b[0] + b[2]) / 2, base = b[1] - .39;
-    return {box: [cx - m.w / 2, base - m.height - m.stroke / 2, cx + m.w / 2, base + m.stroke / 2 + m.desc], vertical: false};
+    return {box: [cx - m.w / 2, base - m.height - m.stroke / 2, cx + m.w / 2, base + m.stroke / 2 + m.desc], angle: 0, height: .68, vertical: false};
   }
 
   function run(doc, defs, options, relayoutIds) {
@@ -405,8 +407,11 @@ globalThis.WaffleDesignatorPlan = (() => {
     // writes itself (its default or its shrink step, with or without the floor) is not kept: shrunk text
     // grows back once there is room.
     const planned = new Set([DEFAULTS.height, DEFAULTS.minHeight, o.height, o.minHeight]);
+    // asDrawn: a designator that nobody placed is taken as it is drawn, with its height, and stays where that is upright and free.
+    const drawn = r => options.asDrawn ? currentBox(doc, r.item, r.def) : null;
     const heightOf = r => {
-      const h = r.item.designator?.height;
+      const h = r.item.designator?.height, own = !r.item.designator && drawn(r)?.height;
+      if (options.height == null && own > 0) return Math.max(own, floor);
       return options.height == null && h > 0 && !planned.has(h) ? Math.max(h, floor) : o.height;
     };
     if (doc.kind !== "pcb") return {moves: [], unplaced: [], issues: [], stats: {parts: 0, ms: 0, note: "Designator placement works on board layouts."}};
@@ -424,18 +429,18 @@ globalThis.WaffleDesignatorPlan = (() => {
     }
     let kept = 0;
     if (relayoutIds) {
-      // Labels of other parts that the moved parts now cover are re-placed too.
-      const moved = E.parts.filter(r => r.target);
+      // Labels of other parts that the moved parts now cover are re-placed too, queried via the static grid E.G.
+      const moved = new Uint8Array(E.parts.length);
+      for (const r of E.parts) if (r.target) moved[r.index] = 1;
+      const {B, type, side, owner, G} = E;
       for (const [r, cur] of fixedBox) {
         if (!eligible(r)) continue;
-        const b = cur.box;
-        const hit = (q, side) => side & r.side && b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1];
-        for (const m of moved) {
-          if (hit(m.body, m.side)) { r.target = true; break; }
-          // Through-hole pads reach the other side too.
-          const pads = m.pads || [];
-          for (let k = 0; k < pads.length && !r.target; k += 2) if (hit(pads[k], pads[k + 1])) r.target = true;
-          if (r.target) break;
+        const b = cur.box, n = G.query(b[0], b[1], b[2], b[3]), out = G.out;
+        for (let q = 0; q < n; q++) {
+          const k = out[q], t = type[k], oIdx = owner[k];
+          if ((t !== BODY && t !== PAD) || oIdx < 0 || !moved[oIdx] || !(side[k] & r.side)) continue;
+          const j = 4 * k;
+          if (b[0] < B[j + 2] && b[2] > B[j] && b[1] < B[j + 3] && b[3] > B[j + 1]) { r.target = true; break; }
         }
         if (r.target) fixedBox.delete(r);
       }
@@ -445,10 +450,10 @@ globalThis.WaffleDesignatorPlan = (() => {
     // Keep a moved part's managed designator where it still fits cleanly.
     if (relayoutIds && o.keep !== false) {
       for (const r of targets) {
-        const l = label(r.item, r.def);
-        if (!l || l.height !== heightOf(r)) continue;
+        const l = label(r.item, r.def) || drawn(r);
+        if (!l || l.height !== heightOf(r) || l.angle !== D.readable(l.angle, isBottom(r.item))) continue;
         const b = l.box, s = staticCost(E, r, b[0], b[1], b[2], b[3], false);
-        r.cands = new Float64Array([l.center[0], l.center[1], l.angle, b[0], b[1], b[2], b[3], s, 0, -1]); r.count = 1;
+        r.cands = new Float64Array([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2, l.angle, b[0], b[1], b[2], b[3], s, 0, -1]); r.count = 1;
         if (s <= (o.keepCost ?? 1.2) && dynamicCost(E, r, 0) !== HARD) { placeCand(E, r, 0); r.kept = true; kept++; }
       }
     }
@@ -505,9 +510,9 @@ globalThis.WaffleDesignatorPlan = (() => {
         const {best} = bestFor(E, u);
         if (best >= 0) { placeCand(E, u, best); shrunk.push(u.item.ref); } else again.push(u);
       }
-      const still = eject(again);
-      left = [...left.filter(u => !shrinking.includes(u)), ...still];
-      for (const u of again) if (!still.includes(u)) shrunk.push(u.item.ref);
+      const still = eject(again), shrinkSet = new Set(shrinking), stillSet = new Set(still);
+      left = [...left.filter(u => !shrinkSet.has(u)), ...still];
+      for (const u of again) if (!stillSet.has(u)) shrunk.push(u.item.ref);
     }
     // Plan.
     const moves = [], round = v => Math.round(v * 1e4) / 1e4 + 0;

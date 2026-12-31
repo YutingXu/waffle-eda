@@ -127,23 +127,45 @@ globalThis.WaffleCatalogue = (() => {
   // ------------------------------------------------------------------ index (lazy, per def)
   const recs = new WeakMap();
   let built = 0; // records built so far (tests and the perf probe read it)
+  function sameUntracked(r, def) {
+    if (r.rawFpName !== def.footprint?.name || r.rawSrc !== def.source || r.rawBuiltin !== def.builtin || r.rawCatId !== def.catalogueId) return false;
+    if (r.has.model !== !!(def.model3d || def.footprint?.model3d || def.footprint?.bodies3d?.length)) return false;
+    const p = def.parameters && typeof def.parameters === "object" ? def.parameters : null, rp = r.rawParams;
+    let pc = 0;
+    if (p) for (const k in p) { if (!Object.hasOwn(p, k)) continue; const v = p[k]; if (typeof v === "object") continue; if (pc >= rp.length || rp[pc][0] !== k || rp[pc][1] !== v) return false; pc++; }
+    if (pc !== rp.length) return false;
+    const pins = def.symbol?.pins, rpins = r.rawPins;
+    if ((pins ? pins.length : 0) !== rpins.length) return false;
+    if (pins) for (let i = 0; i < pins.length; i++) if (pins[i]?.name !== rpins[i][0] || pins[i]?.number !== rpins[i][1]) return false;
+    const pads = def.footprint?.pads, rpads = r.rawPads;
+    if ((pads ? pads.length : 0) !== rpads.length) return false;
+    if (pads) for (let i = 0; i < pads.length; i++) {
+      const a = pads[i], b = rpads[i];
+      if (a?.number !== b[0] || a?.drill !== b[1] || a?.plated !== b[2] || a?.w !== b[3] || a?.h !== b[4] || a?.thermalVia !== b[5]) return false;
+    }
+    return true;
+  }
   function rec(def) {
     let r = recs.get(def);
     const version = globalThis.WaffleJournal?.definitionVersion?.(def);
     const height = +(def.footprint?.height || def.height || 0);
     const fpsKey = Array.isArray(def.footprints) ? def.footprints.map(x => x?.name || "").join("\0") : "";
-    if (r && version === r.version && r.rawSt === def.state && r.descr === def.description && r.rawId === def.id && r.n === def.name && r.v === def.value && r.c === def.category && r.fp === def.footprint && r.fps === def.footprints && r.fpsKey === fpsKey && r.sy === def.symbol && r.pa === def.parameters && r.pr === def.prefix && r.pkg === def.package && r.num.height === height) return r;
+    const versionOk = version != null ? r?.version === version : !!r && sameUntracked(r, def);
+    if (r && versionOk && r.rawSt === def.state && r.descr === def.description && r.rawId === def.id && r.n === def.name && r.v === def.value && r.c === def.category && r.fp === def.footprint && r.fps === def.footprints && r.fpsKey === fpsKey && r.sy === def.symbol && r.pa === def.parameters && r.pr === def.prefix && r.pkg === def.package && r.num.height === height) return r;
     built++;
     const f = facets(def), st = lifecycleOf(def), cat = category(def), p = def.parameters && typeof def.parameters === "object" ? def.parameters : {};
+    const rawParams = Object.entries(p).filter(([, v]) => typeof v !== "object");
+    const rawPins = (def.symbol?.pins || []).map(x => [x?.name, x?.number]);
+    const rawPads = (def.footprint?.pads || []).map(x => [x?.number, x?.drill, x?.plated, x?.w, x?.h, x?.thermalVia]);
     const pins = (def.symbol?.pins || []).map(x => x.name).filter(Boolean);
     const altFpRaw = Array.isArray(def.footprints) ? def.footprints.map(x => x?.name).filter(Boolean) : [];
     const altFpNames = altFpRaw.map(compact).filter(Boolean);
-    r = {version, rawSt: def.state, state: st, descr: def.description, n: def.name, v: def.value, c: def.category, fp: def.footprint, fps: def.footprints, fpsKey, sy: def.symbol, pa: def.parameters, pr: def.prefix,
+    r = {version, rawSt: def.state, state: st, descr: def.description, n: def.name, v: def.value, c: def.category, fp: def.footprint, rawFpName: def.footprint?.name, rawSrc: def.source, rawBuiltin: def.builtin, rawCatId: def.catalogueId, rawParams, rawPins, rawPads, fps: def.footprints, fpsKey, sy: def.symbol, pa: def.parameters, pr: def.prefix,
       pkg: def.package,
       f, k: {}, cat, group: groupFor(def, cat), name: compact(def.name), fpk: null, prefix: fold(def.prefix), fpName: compact(def.footprint?.name), altFpNames,
       num: {pins: +f.pins || 0, pads: padsOf(def).length, height},
       has: {symbol: !!def.symbol, footprint: !!def.footprint, model: !!(def.model3d || def.footprint?.model3d || def.footprint?.bodies3d?.length), "3d": !!(def.model3d || def.footprint?.model3d || def.footprint?.bodies3d?.length)},
-      params: Object.entries(p).filter(([, v]) => typeof v !== "object").map(([k, v]) => [fold(k), compact(v)]),
+      params: rawParams.map(([k, v]) => [fold(k), compact(v)]),
       hay: compact([def.name, def.category, cat, def.prefix, def.footprint?.name, ...altFpRaw, ...Object.values(f), def.description,
         ...Object.values(p).filter(v => typeof v !== "object"), ...pins].join(" "))};
     for (const k of FACET_KEYS) r.k[k] = k === "state" ? st : compact(f[k]);
@@ -626,7 +648,7 @@ globalThis.WaffleCatalogue = (() => {
     const nActive = Object.values(st.facets).reduce((n, m) => n + m.size, 0);
     const head = el("div", null, "cat-facets-head");
     head.append(el("span", o.title || "Filter"));
-    if (o.total != null) head.append(el("small", o.total + (o.total === 1 ? " part" : " parts")));
+    if (o.total != null) head.append(el("small", WaffleI18n.plural(o.total, "component")));
     const clear = quietButton("Clear", "cat-clear"); clear.hidden = !nActive; clear.title = "Clear every parameter filter";
     clear.dataset.ref = "clear"; clear.onclick = () => { clearFacets(key); onChange(); };
     head.append(clear);
@@ -660,7 +682,7 @@ globalThis.WaffleCatalogue = (() => {
       values.forEach(([v, c], i) => {
         if (i >= cap && !sel.has(v)) return;
         const row = el("label", null, "ui-checkbox-row cat-opt" + (c.n ? "" : " zero")), box = el("input", null, "ui-checkbox"); box.type = "checkbox"; box.checked = sel.has(v);
-        box.dataset.ref = k + "|" + v; box.setAttribute("aria-label", label + " " + c.label + ", " + c.n + (c.n === 1 ? " part" : " parts"));
+        box.dataset.ref = k + "|" + v; box.setAttribute("aria-label", label + " " + c.label + ", " + WaffleI18n.plural(c.n, "component"));
         box.onchange = () => { if (box.checked) sel.set(v, c.label); else sel.delete(v); onChange(); };
         const name = el("span", c.label); name.title = c.label;
         row.append(box, name, el("small", String(c.n))); opts.append(row);
@@ -884,7 +906,7 @@ globalThis.WaffleCatalogue = (() => {
     host.append(box);
     if (drawings.length) previewFrames.set(host, requestAnimationFrame(() => {
       previewFrames.delete(host);
-      if (!box.isConnected || document.visibilityState === "hidden" || globalThis.WafflePower?.visible?.() === false ||
+      if (!box.isConnected || document.visibilityState === "hidden" || globalThis.WaffleKernelHost?.get?.("power")?.visible?.() === false ||
           box.closest("[hidden], .dock-inactive, dialog:not([open])") || box.checkVisibility?.() === false) return;
       for (const [canvas, kind] of drawings) try { (o.draw || globalThis.WaffleCanvas?.preview)?.(canvas, def, kind); } catch {}
     }));
@@ -970,7 +992,7 @@ globalThis.WaffleCatalogue = (() => {
         if (i >= cap && !sel.has(v)) return;
         const row = K.checkbox(c.label, {checked: sel.has(v), meta: K.count(c.n), onChange: on => { if (on) sel.set(v, c.label); else sel.delete(v); onChange(); }});
         const box = row.querySelector("input");
-        box.dataset.ref = k + "|" + v; box.setAttribute("aria-label", label + " " + c.label + ", " + c.n + (c.n === 1 ? " part" : " parts"));
+        box.dataset.ref = k + "|" + v; box.setAttribute("aria-label", label + " " + c.label + ", " + WaffleI18n.plural(c.n, "component"));
         if (!c.n) row.dataset.zero = "";
         rows.push(row);
       });
@@ -1026,7 +1048,7 @@ globalThis.WaffleCatalogue = (() => {
       const name = el("span", null, "ui-row-text library-name");
       name.append(el("span", variant?.label || def.name, "ui-row-title"), el("span", variant ? variant.description : subtitle(def, target), "ui-row-detail"));
       if (variant) name.append(el("span", variant.context, "visually-hidden"));
-      name.title = variant ? [variant.label, variant.description].filter(Boolean).join(" · ") : def.name;
+      name.title = (variant ? [variant.label, variant.description] : [def.name, subtitle(def, target)]).filter(Boolean).join(" · ");
       const r = rec(def), f = r.f, tags = el("span", null, "ui-row-meta cat-tags");
       const lifeBadge = el("span", lifeLabel(r.state), "ui-badge cat-tag"), tone = lifeTone(r.state);
       if (tone) lifeBadge.dataset.tone = tone;
@@ -1041,7 +1063,7 @@ globalThis.WaffleCatalogue = (() => {
     const previous = st.query === q ? res.items.find(d => d.id === st.selected) : null;
     componentTree(list, res.items, row, {key, owner: o.owner, members, open: filtering, reveal: previous?.id, onGroup: () => show(null, null, true)});
     if (!res.items.length) {
-      const p = el("p", "No matching " + (target === "pcb" ? "footprints" : "parts") + "." + (res.hidden ? " " + res.hidden + " built-in duplicate" + (res.hidden === 1 ? " is" : "s are") + " hidden." : ""), "side-note");
+      const p = el("p", "No matching " + (target === "pcb" ? "footprints" : "components") + "." + (res.hidden ? " " + res.hidden + " built-in duplicate" + (res.hidden === 1 ? " is" : "s are") + " hidden." : ""), "side-note");
       list.append(p);
       if (res.active) { const b = quietButton("Clear the parameter filters", "cat-more"); b.onclick = () => { clearFacets(key); o.onChange?.(); }; list.append(b); }
     }
@@ -1050,7 +1072,7 @@ globalThis.WaffleCatalogue = (() => {
     const choice = previous || (!grouped && res.items[0]);
     const selected = choice && visibleRows(list).find(r => r.dataset.def === choice.id);
     show(selected ? choice : null, selected || null, grouped);
-    sh.dialog.update({status: res.items.length + (res.items.length === 1 ? " part" : " parts")});
+    sh.dialog.update({status: WaffleI18n.plural(res.items.length, "component")});
     const ms = (globalThis.performance?.now?.() || 0) - t0;
     list.dataset.renderMs = ms.toFixed(1);
     return res;

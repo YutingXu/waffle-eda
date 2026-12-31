@@ -15,10 +15,11 @@ async function boot(browser) {
   await page.goto(url);
   await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
   await page.locator("#doc-name", {hasText: "Sensor board"}).waitFor();
-  // confirm() answers come from __answers (true: discard, false: keep); every question is logged.
+  // Answers come from __answers (true: discard, false: keep); every question is logged by its title.
   await page.evaluate(PROMPTS => {
     globalThis.__asked = []; globalThis.__answers = [];
     globalThis.confirm = text => { __asked.push(text); return __answers.length ? __answers.shift() : false; };
+    globalThis.WaffleShell = {...WaffleShell, confirm: async (_, {title}) => confirm(title)};
     globalThis.__other = () => Waffle.project("Other project", WaffleParts.catalogue);
     globalThis.__PROMPTS = PROMPTS;
   }, PROMPTS);
@@ -102,6 +103,7 @@ module.exports = async function leaveProject(browser) {
       __asked.length = 0; __answers = [true, true, true];
       const loading = WaffleNavHost.replaceProject(__other(), {force: true});
       // The note changes after its Discard: that answer no longer holds.
+      while (__asked.length < 3) await null;
       document.querySelector(".rn-editor").firstElementChild.append(" and more");
       __answers = [false];
       return {switched: await loading, asked: [...__asked]};

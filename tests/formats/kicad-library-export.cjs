@@ -12,7 +12,7 @@ for (const f of [
   "model", "parts", "sch-objects", "sch-curves", "hierarchy",
   "board-shape", "board-shape-sources", "pcb-appearance", "pcb-pours",
   "sha256", "source-file", "library-pairing", "library-store", "component-families",
-  "zip", "sexpr", "kicad-records", "import-kicad", "library-import-kicad",
+  "zip", "sexpr", "import-formats", "kicad-records", "import-kicad", "library-import-kicad",
   "kicad-export", "kicad-schematic", "kicad-library-export",
   "translator-table", "translator-registry", "translator-provenance", "translator-exports", "translators"
 ]) {
@@ -643,7 +643,7 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
 
   const w3Models = S.all(w3Parsed, "model");
   assert.equal(w3Models.length, 2, "deduped primary.step + second shield.step from bodies3d");
-  const shieldModel = w3Models.find(m => m[1] === "shield.step");
+  const shieldModel = w3Models.find(m => m[1] === "${KIPRJMOD}/shield.step");
   assert.ok(shieldModel, "followed asset.assetId in bodyModels");
   const shieldOff = S.one(S.one(shieldModel, "offset"), "xyz").slice(1).map(Number);
   assert.deepEqual(shieldOff, [3, 4, 0.25], "negated b.at[1] and read minZ fallback");

@@ -1,7 +1,7 @@
 // SPICE Simulation: a first-party extension running in a sandboxed worker with no network,
 // through the public API. Benches and model assignments are reviewed project edits.
-let S = null, X = null, MD = null, V = null;
-const lib = () => { S ||= require("./spice.js"); X ||= require("./export.js"); MD ||= require("./models.js"); };
+let S = null, X = null, MD = null, V = null, PW = null;
+const lib = () => { S ||= require("./spice.js"); X ||= require("./export.js"); MD ||= require("./models.js"); PW ||= require("./power.js"); };
 const vendor = () => (V ||= require("./vendor.js"));
 const PANEL = "waffle.spice", MAX_TRACES = 8, PLOT_POINTS = 1200, MAX_ROWS = 400;
 const ANALYSES = [["op", "Operating point"], ["dc", "DC sweep"], ["ac", "AC"], ["tran", "Transient"], ["noise", "Noise"]];
@@ -39,7 +39,7 @@ exports.activate = function (api, context) {
 
   const clearResult = (bump = false, dropWizard = false) => {
     if (bump) generation++;
-    st.result = null; st.view = null; st.error = null; st.errorRefs = [];
+    st.result = null; st.lastPowerLoss = null; st.view = null; st.error = null; st.errorRefs = [];
     if (dropWizard) st.wizard = null;
   };
   const applyFields = (values = {}) => {
@@ -109,22 +109,16 @@ exports.activate = function (api, context) {
     const parts = [];
     for (const doc of info.documents.filter(d => d.kind === "schematic"))
       parts.push(...await api.items.list({doc: doc.id, kind: "part", fields: ["id", "ref", "value", "def", "unit", "part", "parameters", "dnp", "doNotPopulate", "populate", "fitted", "sim"]}));
-    const defs = await api.defs.list({fields: ["id", "name", "parameters", "category", "package", "generic", "sim", "spiceModel", "models"]});
+    const defs = await api.defs.list({fields: ["id", "name", "description", "parameters", "category", "package", "generic", "sim", "spiceModel", "models"]});
     const sch = new Set((netlist.components || []).map(c => c.id)), schParts = parts.filter(p => sch.has(p.id));
-    let fitted = {}, variant = null, overrides = null;
     const names = new Set();
     for (const p of [...schParts, ...defs]) for (const k of Object.keys(p.parameters || {})) if (X.isSimParam(k)) names.add(k.toUpperCase().replace(/[_\s]+/g, " "));
-    try {
-      const r = await api.bom({source: "schematic", showDnp: true, groupBy: [], columns: ["designator", "dnp", ...[...names].map(n => "p:" + n)]});
-      variant = r.variant || null; overrides = {};
-      for (const row of r.rows || []) {
-        const ref = String(row[0]).toUpperCase();
-        if (row[1]) fitted[ref] = false;
-        const o = {}; [...names].forEach((n, i) => { if (row[i + 2] !== "" && row[i + 2] != null) o[n] = row[i + 2]; });
-        if (Object.keys(o).length) overrides[ref] = o;
-      }
-    } catch {
-      for (const p of schParts) if (p.dnp === true || p.doNotPopulate === true || p.populate === false || p.fitted === false || /^(dnp|dni|dnf)$/i.test(String(p.value || "").trim())) fitted[String(p.ref).toUpperCase()] = false;
+    const r = await api.bom({source: "schematic", showDnp: true, groupBy: [], columns: ["designator", "dnp", ...[...names].map(n => "p:" + n)]}), fitted = {}, overrides = {};
+    for (const row of r.rows || []) {
+      const ref = String(row[0]).toUpperCase();
+      if (row[1]) fitted[ref] = false;
+      const o = {}; [...names].forEach((n, i) => { if (row[i + 2] !== "" && row[i + 2] != null) o[n] = row[i + 2]; });
+      if (Object.keys(o).length) overrides[ref] = o;
     }
     const simModels = {};
     try {
@@ -134,7 +128,7 @@ exports.activate = function (api, context) {
         if (full?.text) { simModels[m.key] = full.text; if (m.sha256) simModels[m.sha256] = full.text; }
       }
     } catch {}
-    return {title: info.name, netlist, parts: schParts, defs, fitted, variant, overrides, simModels};
+    return {title: info.name, netlist, parts: schParts, defs, fitted, variant: r.variant || null, overrides, simModels};
   }
   function analysisSpec() {
     lib();
@@ -210,7 +204,8 @@ exports.activate = function (api, context) {
       const mc = st.mcMode !== "off" ? {distribution: st.mcMode, runs: st.mcRuns, seed: st.mcSeed} : null;
       const res = await solve(engine, out.text, an, out, mc ? {monteCarlo: mc} : {});
       if (token !== generation) return {error: "The bench changed during the run."};
-      st.result = {res, an, engine: res.engine || engine, deck: out.text, nodeMap: out.nodeMap, nodeOf: out.nodeOf};
+      st.result = {res, an, engine: res.engine || engine, deck: out.text, out, nodeMap: out.nodeMap, nodeOf: out.nodeOf,
+        powerLoss: res.type === "tran" ? safePowerLoss(res, out) : null};
       st.view = initialView(res); forms.view++;
     } catch (e) {
       if (token !== generation) return {error: "The bench changed during the run."};
@@ -262,6 +257,9 @@ exports.activate = function (api, context) {
       }
     }).catch(e => api.log(e.message));
     return paintQueue;
+  }
+  function safePowerLoss(res, circuit, opts = {}) {
+    try { return PW.integratePower(res, circuit, opts); } catch { return null; }
   }
   function traces(res) {
     const want = st.probes.length ? st.probes : Object.values(st.result.nodeMap).filter(n => !/^NC_|^Net/i.test(n)).slice(0, 4), out = [];
@@ -360,6 +358,12 @@ exports.activate = function (api, context) {
         if (mEntries.length) extra.push(tbl(cols(["name", "Measure"], ["min", "Min", "right"], ["mean", "Mean", "right"], ["std", "σ", "right"], ["max", "Max", "right"]),
           mEntries.map(([k, s]) => ({name: k, min: S.eng(s.min), mean: S.eng(s.mean), std: S.eng(s.std), max: S.eng(s.max)}))));
       }
+      if (R.powerLoss?.losses?.length) {
+        const pl = R.powerLoss, w = pl.window;
+        extra.push(hdr("Steady-state power loss · " + S.eng(pl.totalW, "W") + " (" + S.eng(w.startS, "s") + " – " + S.eng(w.endS, "s") + ")"),
+          tbl(cols(["ref", "Part"], ["type", "Type"], ["power", "Avg power", "right"], ["peak", "Peak", "right"], ["irms", "Irms", "right"]),
+            pl.losses.slice(0, 40).map(l => ({ref: l.ref, type: l.type, power: S.eng(l.powerW, "W"), peak: S.eng(l.peakW, "W"), irms: S.eng(l.rmsCurrentA, "A")}))));
+      }
       return extra;
     };
     if (res.type === "op") {
@@ -442,7 +446,7 @@ exports.activate = function (api, context) {
     view.push(settings, hdr("Probes"));
     if (!st.probes.length) view.push(txt("The first named nets are plotted. Select wires, labels or parts on the sheet to choose probes.", {muted: true}));
     view.push(btns([{label: "Probe selection", command: "spice.probeSelection"}, {label: "Clear probes", command: "spice.clearProbes"}]),
-      {type: "form", retainDraft: true, id: forms.probes, fields: [fld("nets", "Probe nets (comma-separated)", st.probes.join(", "), {wide: true})], submit: {label: "Set probes", primary: false, command: "spice.setProbes"}});
+      {type: "form", retainDraft: true, id: forms.probes, fields: [fld("nets", "Probe nets", st.probes.join(", "), {wide: true, placeholder: "Net names, separated by commas"})], submit: {label: "Set probes", primary: false, command: "spice.setProbes"}});
     if (st.error) view.push(txt(st.error, {level: "error"}));
     if (st.errorRefs.length) view.push({type: "list", items: st.errorRefs.map(ref => ({label: ref, detail: "Show on schematic", command: "spice.locatePart", args: [ref]}))});
     if (st.result) view.push(hdr("Results"), ...resultView());
@@ -523,7 +527,7 @@ exports.activate = function (api, context) {
     lib();
     const row = covRow(ref); if (!row) throw Error("No part " + ref + " in the simulated design.");
     const id = o.template || row.suggest || row.template?.replace(/@\d+$/, "");
-    if (!id) throw Error(row.ref + ": Waffle cannot tell what kind of part this is. Open the Model Wizard and choose a category.");
+    if (!id) throw Error(row.ref + ": Waffle cannot tell what kind of part this is. Open the model wizard and choose a category.");
     const {t, error} = MD.template(id); if (error) throw Error(error);
     const x = partContext(row);
     return modelEdit(row.part, {template: t.id + "@" + t.v, params: MD.fromPart(t.id, x.c, x.def, x.params)});
@@ -541,7 +545,7 @@ exports.activate = function (api, context) {
         cov.rows.slice(0, MAX_ROWS).map(r => ({ref: r.ref, value: r.value, model: r.rung === "Missing" || r.rung === "Excluded" ? r.reason : r.model,
           rung: {text: r.rung + (r.placeholder ? " (placeholder)" : ""), tone: tone(r.rung)}, pins: r.pins, action: action(r)})),
         {layout: "details", rowCommand: "spice.coverageRow"}),
-      btns([...(missing ? [{label: "Use generic for all Missing (" + missing + ")", command: "spice.useGenericAll"}] : []), {label: "Model Wizard…", command: "spice.modelWizard"}])
+      btns([...(missing ? [{label: "Use generic for all Missing (" + missing + ")", command: "spice.useGenericAll"}] : []), {label: "Model wizard…", command: "spice.modelWizard"}])
     ];
   }
   function openWizard(ref, template) {
@@ -602,7 +606,7 @@ exports.activate = function (api, context) {
     if (w.ref) fields.push({key: "scope", label: "Save for", type: "enum", options: ["part", "component"], value: w.scope});
     const row = w.ref && covRow(w.ref), x = row && partContext(row);
     return [
-      hdr("Model Wizard" + (w.ref ? " · " + w.ref : "")),
+      hdr("Model wizard" + (w.ref ? " · " + w.ref : "")),
       btns(Object.values(MD.TEMPLATES).map(m => ({label: (m.id + "@" + m.v === w.template ? "● " : "") + m.title, command: "spice.wizardTemplate", args: [m.id + "@" + m.v]}))),
       txt(t.title + " (" + w.template + ") · rung " + rung + (v.defaults.length ? " · " + v.defaults.length + (v.defaults.length === 1 ? " Waffle default" : " Waffle defaults") : "") + (w.check ? " · bench " + (w.check.passed ? "passed" : "failed") : " · bench not run")),
       tbl(cols(["k", "Field"], ["v", "Value"], ["src", "Source"], ["req", ""]), t.fields.filter(f => v.recs[f.k]).map(f => ({k: f.label, v: v.recs[f.k].v, src: "[" + MD.chip(v.recs[f.k]) + "]", req: f.req ? "required" : ""}))),
@@ -685,6 +689,14 @@ exports.activate = function (api, context) {
     const rows = res.x.map((x, i) => [x, ...dataCols.map(c => c[i] ?? "")].join(","));
     return api.files.export("simulation-" + res.type + ".csv", head.join(",") + "\n" + rows.join("\n") + "\n");
   });
+  const sourcesOf = text => text.split(/\r?\n/).slice(1).map((line, i) => ({line, at: i + 1, name: /^\s*([VI]\S*)\s/i.exec(line)?.[1]})).filter(s => s.name);
+  // The netlist with this source as the input of an AC analysis: 1 V (or 1 A), where it has no AC amplitude of its own.
+  function driven(text, name) {
+    const all = sourcesOf(text), found = all.find(s => s.name.toLowerCase() === String(name).toLowerCase());
+    if (!found) throw Error("No source of the circuit is called " + name + ". " + (all.length ? "It has " + all.map(s => s.name).join(", ") + "." : "It has none: place a source part first."));
+    if (/\sac\b/i.test(found.line)) return text;
+    return text.split(/\r?\n/).map((line, i) => i === found.at ? line.replace(/^(\s*\S+\s+\S+\s+\S+)/, "$1 AC 1") : line).join("\n");
+  }
   reg("simulate", async (args = {}) => {
     lib();
     if (args.bench || !args.netlist) await syncBenches();
@@ -699,13 +711,74 @@ exports.activate = function (api, context) {
     let text = args.netlist, nodeOf = n => n, out = null;
     if (!text) { out = await netlist(a, extraDirs); text = out.text; nodeOf = out.nodeOf; }
     else if (extraDirs.length) { const block = extraDirs.join("\n"); text = /^\s*\.end\b/im.test(text) ? text.replace(/^\s*\.end\b/im, block + "\n.end") : text + "\n" + block; }
+    if (a.type === "ac" && a.source != null) text = driven(text, a.source);
     const engine = args.engine || (Object.hasOwn(ENGINES, bench?.engine) ? bench.engine : "builtin"), simOpts = {};
     if (args.temp != null) simOpts.temp = typeof args.temp === "string" ? S.num(args.temp) : args.temp;
     if (args.monteCarlo) simOpts.monteCarlo = args.monteCarlo;
     else if (bench?.mcMode && bench.mcMode !== "off") simOpts.monteCarlo = {distribution: bench.mcMode, runs: bench.mcRuns || 20, seed: bench.mcSeed ?? 1};
     if (args.four) simOpts.four = args.four;
     const res = await solve(engine, text, a, out || {}, simOpts);
-    return summary({res, an: a, nodeOf, nodeMap: out?.nodeMap || {}}, args.probes || (!args.netlist ? bench?.probes : null), text, !args.netlist);
+    const nets = out && new Set(Object.values(out.nodeMap).map(n => n.toLowerCase())), lost = nets && (args.probes || []).filter(p => !X.GROUND.test(p) && !nets.has(String(p).toLowerCase())); // before summary: nodeOf takes any name in
+    const outSummary = summary({res, an: a, nodeOf, nodeMap: out?.nodeMap || {}}, args.probes || (!args.netlist ? bench?.probes : null), text, !args.netlist);
+    if (lost?.length) outSummary.warnings = [...outSummary.warnings, "The circuit has no net " + lost.join(", ") + "."];
+    const unmodelled = (out?.coverage?.rows || []).filter(r => r.rung === "Missing").map(r => r.ref);
+    if (unmodelled.length) outSummary.warnings = [...outSummary.warnings, "Left out, because they have no SPICE model: " + unmodelled.join(", ") + "."];
+    if (!sourcesOf(text).length) outSummary.warnings = [...outSummary.warnings, "The circuit has no source, so every voltage is 0. Place a source part."];
+    else if (res.type === "ac" && !sourcesOf(text).some(s => /\sac\b/i.test(s.line))) outSummary.warnings = [...outSummary.warnings, "No source drives the AC analysis, so every signal is 0. Name one with source: " + sourcesOf(text).map(s => s.name).join(", ") + "."];
+    if (res.type === "tran") {
+      const pl = safePowerLoss(res, out || text);
+      if (pl) {
+        outSummary.powerLoss = pl;
+        st.lastPowerLoss = pl;
+      }
+    }
+    return outSummary;
+  });
+  reg("powerLoss", async (args = {}) => {
+    lib();
+    const o = args && typeof args === "object" ? args : {};
+    const numOpt = (name, v) => {
+      if (v == null) return undefined;
+      const n = typeof v === "string" ? S.num(v) : typeof v === "number" ? v : NaN;
+      if (!Number.isFinite(n)) throw Error(name + " must be a finite number (got \"" + v + "\").");
+      return n;
+    };
+    const startS = numOpt("startS", o.startS), endS = numOpt("endS", o.endS), periodS = numOpt("periodS", o.periodS);
+    if (startS != null && endS != null && startS >= endS) throw Error("startS must be less than endS.");
+    const lossOpts = {
+      ...(startS != null ? {startS} : {}),
+      ...(endS != null ? {endS} : {}),
+      ...(o.tailFraction != null ? {tailFraction: numOpt("tailFraction", o.tailFraction)} : {}),
+      ...(o.cycles != null ? {cycles: numOpt("cycles", o.cycles)} : {}),
+      ...(periodS != null ? {periodS} : {}),
+      ...(o.includeSources ? {includeSources: true} : {})
+    };
+    if (o.netlist || o.tstop != null || o.bench) {
+      if (o.bench || !o.netlist) await syncBenches();
+      const bench = o.bench ? st.benches.find(b => b?.id === o.bench) : null;
+      if (o.bench && !bench) throw Error("Unknown SPICE bench.");
+      const a = {type: "tran", tstep: numOpt("tstep", o.tstep) ?? 1e-6, tstop: numOpt("tstop", o.tstop) ?? 1e-3,
+        ...(o.tstart != null ? {tstart: numOpt("tstart", o.tstart)} : {}), ...(o.tmax != null ? {tmax: numOpt("tmax", o.tmax)} : {}),
+        ...(o.method ? {method: o.method} : {}), ...(o.uic ? {uic: true} : {})};
+      let text = o.netlist, out = null;
+      if (!text) { out = await netlist(a); text = out.text; }
+      const engine = o.engine || (Object.hasOwn(ENGINES, bench?.engine) ? bench.engine : "builtin");
+      const res = await solve(engine, text, a, out || {}, {});
+      const pl = PW.integratePower(res, out || text, lossOpts);
+      st.lastPowerLoss = pl;
+      return pl;
+    }
+    if (st.result?.res?.type === "tran") {
+      const pl = PW.integratePower(st.result.res, st.result.out || st.result.deck, lossOpts);
+      st.result.powerLoss = pl;
+      st.lastPowerLoss = pl;
+      return pl;
+    }
+    const hasCustomOpts = Object.keys(lossOpts).length > 0;
+    if (st.lastPowerLoss && !hasCustomOpts) return st.lastPowerLoss;
+    throw Error(hasCustomOpts
+      ? "Custom window/integration options require an active transient (.tran) result or a netlist."
+      : "No transient (.tran) SPICE result available yet. Run a transient simulation first.");
   });
   regG("coverage", async () => { await syncBenches(); await netlist(analysisSpecSafe()); await render(); return JSON.parse(JSON.stringify(st.design.out.coverage)); });
   regG("useGeneric", useGeneric);

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 
 // First-party interop commands. All mutations are proposed as normal guarded
 // edits so they share the existing edit, Undo, and durable Save paths.
@@ -83,11 +84,13 @@
     // The mesh reads geometry only; a file that is not UTF-8 text is still stored as its bytes.
     const mesh = G.WaffleSTEPImport.ensure(read.stepText ?? new TextDecoder().decode(bytes));
     if (mesh.error) fail("invalid_payload",mesh.error);
-    const previous = def.footprint.model3d;
-    const model = G.WaffleDropData.model(previous,read);
+    const D = G.WaffleDropData, model = D.model(def.model3d || def.footprint.model3d,read);
     const result = {documentId:doc.id,partId:part.id,definitionId:def.id,source:name};
-    return {result, ops:[{op:"set",target:"library",id:def.id,path:["footprint","model3d"],
-      ...(previous && {before:copy(previous)}),after:model}]};
+    return {result, ops:D.attach(context.project,def,model).map(({doc,owner,path,after})=>{
+      const before = path.reduce((value,key)=>value?.[key],owner);
+      return {op:"set",...(doc ? {target:"item",document:doc.id} : {target:"library"}),id:owner.id,path,
+        ...(before && {before:copy(before)}),...(after && {after})};
+    })};
   }
 
   function importTable(args,context) {

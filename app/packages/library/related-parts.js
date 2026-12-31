@@ -46,6 +46,7 @@ globalThis.WaffleRelated = (() => {
   function set(p, id, entries) {
     const d = defOf(p, id), next = validate(entries, p, d.id);
     if (next.length) d.related = next; else delete d.related;
+    globalThis.WaffleLibraryStore?.invalidate?.(d);
     return d;
   }
   const add = (p, id, e) => set(p, id, [...(defOf(p, id).related || []), e]);

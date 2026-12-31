@@ -4,8 +4,10 @@
 // authoritative editor has the capability that can write project members.
 globalThis.WaffleProjectWindowClient = (() => {
   const G = globalThis, localKey = "projectWindows", W = G.WaffleWindowWorkspace;
-  let identity, ownerSession, record, viewed, applying = false, snapshotQueue = Promise.resolve(), isWatching = false;
-  let writerEpoch, requestedView, refreshing = null, refreshRequests = 0, submits = 0, installed = false;
+  let identity, ownerSession, offSession = null, record, viewed, applying = false, snapshotQueue = Promise.resolve(), isWatching = false;
+  let writerEpoch, draftErrorSeq = 0, publishedDraftError = null, requestedView, refreshing = null, refreshRequests = 0, submits = 0, installed = false;
+  const warningOwner = Symbol("project-window-draft-warning");
+  let draftError = null, draftErrorState = null;
   const auxiliaries = new Map();
   const pendingEdits = new Set();
   let proposals; // WaffleProposal, once a view shows: submit answers at once.
@@ -64,9 +66,16 @@ globalThis.WaffleProjectWindowClient = (() => {
     if (session === ownerSession && identity) return identity;
     const delegate = await native({operation:"describe", grant:session.grant, project:editor.project().id});
     if (session !== editor.folderProject()) throw Error("The project has changed.");
+    offSession?.();
     identity = delegate;
     ownerSession = session;
     writerEpoch = G.crypto.randomUUID();
+    draftErrorSeq = 0;
+    publishedDraftError = session.draftMetrics?.()?.error || null;
+    offSession = session.on?.((event, detail) => {
+      if (event === "draft-error" && !detail?.parked && ownerSession === session)
+        publishDraftError(detail?.message ?? null);
+    }) ?? null;
     record = session.localState?.[localKey] ?? null;
     if (record?.owner && record.owner !== identity.window) {
       const rebind = layout => {
@@ -85,6 +94,34 @@ globalThis.WaffleProjectWindowClient = (() => {
       for (const type of ["selection", "highlight"]) editor.on(type, () => publish(type));
     }
     return identity;
+  }
+
+  function publishDraftError(message) {
+    const next = message || null, editor = host();
+    if (!identity?.writer || !enabled() || editor?.folderProject() !== ownerSession) return;
+    if (next === publishedDraftError) return;
+    publishedDraftError = next;
+    const seq = ++draftErrorSeq;
+    if (!record?.current?.windows.some(row => row.id !== identity.window)) return;
+    native({operation:"broadcast", value:{type:"draft-error", epoch:writerEpoch, seq, message:next}}).catch(diagnostic);
+  }
+
+  function syncDraftWarning(message, epoch, seq) {
+    if (epoch == null) draftErrorState = null;
+    else {
+      if (draftErrorState && draftErrorState.epoch === epoch && seq < draftErrorState.seq) return;
+      draftErrorState = {epoch, seq};
+    }
+    const next = message || null;
+    if (draftError === next) return;
+    draftError = next;
+    if (!next) { if (G.WaffleRecover) G.WaffleRecover.hideWarning(warningOwner); return; }
+    if (!G.document?.body) return;
+    const show = U => {
+      if (isMirror() && draftError === next) U.warning(G.WaffleAutosave, host(), next, warningOwner);
+    };
+    if (G.WaffleRecover) show(G.WaffleRecover);
+    else G.WaffleLazy.need("WaffleRecover").then(show, diagnostic);
   }
 
   function publish(type) {
@@ -186,6 +223,7 @@ globalThis.WaffleProjectWindowClient = (() => {
         const accepted = await editor.replaceProject(packet.project, {force:true, dirty:false, workspaceMirror:true, sameRevision, document:tab, current});
         if (accepted === false || !current()) return false;
         viewed = Object.assign(request, {revision:packet.revision, epoch:packet.epoch});
+        if ("draftError" in packet) syncDraftWarning(packet.draftError, packet.epoch, packet.draftErrorSeq ?? 0);
         if (packet.auxiliary) auxiliarySnapshot = packet.auxiliary;
         if (view) editor.applyViewState?.({...view, ...presence});
         if (status.recovery?.state === "reattaching") setStatus({writer:"ready", recovery:{state:"reattached"}});
@@ -247,6 +285,8 @@ globalThis.WaffleProjectWindowClient = (() => {
       } else if (event.type === "change") {
         if (isMirror() && requestedView) await refreshView();
       } else if (event.type === "selection" && isMirror()) await shareSelection(event.presence, false);
+      else if (event.type === "draft-error" && isMirror() && (!event.epoch || !viewed?.epoch || event.epoch === viewed.epoch))
+        syncDraftWarning(event.message, event.epoch, event.seq ?? 0);
       else if (event.type === "auxiliary" && isMirror() && event.window === identity.window) auxiliarySnapshot = event.value;
       else if (event.type === "probe" && isMirror() && viewed && viewed.tab === event.value?.docId) {
         const source = viewed, probe = await G.WaffleLazy.need("WaffleCrossProbe");
@@ -270,6 +310,7 @@ globalThis.WaffleProjectWindowClient = (() => {
       } else if (event.type === "writer-unavailable") {
         requestedView = undefined;
         if (viewed) viewed = {tab:viewed.tab};
+        syncDraftWarning(null);
         for (const end of unanswered) end(Error(UNAVAILABLE));
         setStatus({writer:"unavailable", recovery:{state:"reattaching"}});
         host()?.info("Reopen the project to recover its shared writer.");
@@ -493,8 +534,11 @@ globalThis.WaffleProjectWindowClient = (() => {
         if (revision !== editor.authoredRevision()) return null;
         if (documents[0]?.id !== id) throw Error("The selected project tab is unavailable.");
         const others = editor.project().documents.filter(row => !documents.includes(row));
+        const currentDraftError = session.draftMetrics?.()?.error || null;
+        publishedDraftError = currentDraftError;
         return {document:id, revision, epoch:writerEpoch, project:copy({...editor.project(), documents}), elsewhere:copy(others.map(row => G.Waffle.named(row))),
           draft:G.WaffleRevisionRecord.lineage(editor.project()),
+          draftError:currentDraftError, draftErrorSeq,
           auxiliary:auxiliary?.snapshot ?? null};
       });
       if (packet) {
@@ -674,12 +718,10 @@ globalThis.WaffleProjectWindowClient = (() => {
   function install() {
     if (installed || !G.WaffleHost?.workspaceWindow) return;
     installed = true;
-    const actions = [["list-windows","List windows"], ["move-tab-to-new-window","Move tab to new window"], ["merge-all-windows","Merge all windows"]];
-    const buttons = [];
-    for (const [command,label] of actions) {
+    const actions = ["list-windows", "move-tab-to-new-window", "merge-all-windows"];
+    const showRows = () => { for (const command of actions) G.WaffleNavCommon.showMenuRow("butter.windows." + command, enabled()); };
+    for (const command of actions) {
       const action = "butter.windows." + command;
-      const button = G.WaffleNavCommon.menuItem("window",action,label);
-      if (button) buttons.push(button);
       host().registerAction(action, async () => {
         if (!enabled()) return;
         const current = G.WaffleProjectSession.capture(host(), {document:command === "move-tab-to-new-window"});
@@ -693,9 +735,8 @@ globalThis.WaffleProjectWindowClient = (() => {
         } catch (error) { if (current()) diagnostic(error); }
       });
     }
-    G.WafflePrefs.on("butter.windows", () => {
-      for (const button of buttons) button.hidden = !enabled();
-    });
+    showRows();
+    G.WafflePrefs.on("butter.windows", showRows);
     G.addEventListener("atrium-window-workspace-ready", () => serial(restore).catch(diagnostic));
     serial(restore).catch(diagnostic);
     G.WaffleLazy.need("WaffleWindowsUI").then(ui => ui.installTabs(), diagnostic);

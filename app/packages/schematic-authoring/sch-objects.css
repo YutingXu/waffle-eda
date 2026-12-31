@@ -1,13 +1,5 @@
-/* Schematic place objects (WaffleSchObjects): placement dialogs, sheet symbol entries,
+/* Schematic place objects (WaffleSchObjects): sheet symbol entries,
    the part Parameters grid, and the hierarchy indent in the Projects panel. */
-.sch-ask {min-width:min(380px,92vw)}
-.sch-ask .field-row {display:flex;align-items:center;gap:8px;margin:6px 0}
-.sch-ask .field-row > span {width:110px}
-.sch-ask .field-row input,.sch-ask .field-row select,.sch-ask .field-row textarea {flex:1;min-width:0}
-.sch-ask .side-note {margin:0 0 8px;max-width:46ch}
-.sch-quick {display:flex;flex-wrap:wrap;gap:4px;margin:0 0 8px}
-.sch-quick > .ui-button {min-inline-size:56px}
-
 #inspector .sch-subhead {margin:8px 0 2px;font-size:var(--fs-11);font-weight:600;color:var(--muted)}
 #inspector .sch-entries {display:flex;flex-direction:column;gap:2px}
 #inspector .sch-entry-row {display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,.9fr) 20px;gap:4px;align-items:center}
@@ -18,7 +10,7 @@
 
 #inspector .sch-param-grid {display:grid;grid-template-columns:34px minmax(0,.9fr) minmax(0,1.4fr) 20px;gap:4px 4px;align-items:center}
 @container (max-width:219px) {#inspector .sch-param-grid {grid-template-columns:34px minmax(66px,1fr) minmax(0,1fr) 20px}}
-#inspector .sch-param-head {font-size:var(--fs-10);color:var(--faint);text-transform:uppercase;letter-spacing:.03em}
+#inspector .sch-param-head {font-size:var(--fs-10);color:var(--faint)}
 #inspector .sch-param-identity {display:flex;align-items:center;flex-wrap:wrap;gap:2px 4px;min-width:0}
 #inspector .sch-param-name {min-width:0;overflow-wrap:anywhere;color:var(--muted);font-size:var(--fs-11);line-height:var(--lh-tight)}
 #inspector .sch-param-grid input[type=checkbox] {margin:0;justify-self:center}
@@ -31,7 +23,7 @@
 
 /* Properties › Web links (sch-object-inspector.js): list rows that are external text links. The title
    takes the link ink with an outward arrow; the host line stays muted. */
-#inspector a.part-link {text-decoration:none}
+#inspector a.part-link:hover {text-decoration:none}
 #inspector a.part-link .ui-row-title {display:flex;align-items:center;gap:var(--s-4);color:var(--accent-text)}
 #inspector a.part-link .ui-row-title > .icon {inline-size:12px;block-size:12px}
 #inspector a.part-link:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:-1px}

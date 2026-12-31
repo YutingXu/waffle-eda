@@ -3,7 +3,7 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const name of ["model","sch-objects","hierarchy","board-shape","board-shape-sources","net-intent","signals","altium-rules","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","stackup",
   "pdf-fonts","altium-typefaces","altium-ids","source-file","sch-import","pcb-import","pcb-appearance","library-import-altium",
-  "sexpr","import-kicad","import-eagle","sch-appearance","import-link","io","altium-rule-conversion","import-rules","translator-table","translator-registry","translator-provenance","format-2-codec","format-2-units","format-2-values","format-2-model","translator-adapters","translators"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
+  "sexpr", "import-formats","import-kicad","import-eagle","sch-appearance","import-link","io","altium-rule-conversion","import-rules","translator-table","translator-registry","translator-provenance","format-2-codec","format-2-units","format-2-values","format-2-model","translator-adapters","translators"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 
 const T = WaffleTranslators, P = WaffleTranslatorProvenance;
 const fixture = path.join(__dirname,"../fixtures");
@@ -48,6 +48,17 @@ assert.ok(rule.dropped && rule.references.some(x=>x.status==="dropped" && x.sour
 assert.equal(rule.kept+rule.approximated,28);
 assert.equal(row(report,"Rule check settings").approximated,1);
 assert.ok(row(report,"Track").references[0].source.object.startsWith("tracks6/data#"));
+{ // The host that converts the rules as it opens the design has them counted as they will be. Kept as source records, none is in use.
+  const told = source_rules => { const r = row(T.import(design,{source_rules}).report,"Design rule"); return [r.kept,r.approximated,r.dropped]; };
+  assert.deepEqual(told("after"),[rule.kept,rule.approximated,rule.dropped]);assert.deepEqual(told("keep"),[0,0,41]);
+}
+{ // Files that Altium keeps beside the documents and Waffle does not read are left out and named. On their own they are refused.
+  const beside = ["PCB-PiDP11IOExpander.PrjPcbVariants","PCB-PiDP11IOExpander.PrjPcbStructure"].map(name=>encoded(name,"\u00d0\u00cf"));
+  const got = T.import([beside[0],...design,beside[1]],{source_rules:"use"});
+  assert.deepEqual(got.model.documents.map(d=>d.name),model.documents.map(d=>d.name));
+  assert.deepEqual(row(got.report,"Project member").references.filter(r=>/does not read this file/.test(r.reason)).map(r=>[r.status,r.source.file]),beside.map(f=>["dropped",f.name]));
+  assert.throws(()=>T.import(beside),/Unrecognised input: PCB-PiDP11IOExpander\.PrjPcbVariants/);
+}
 { // The reply names the pours the board's own rules stopped, and those that wait for them.
   const saved = WaffleImportRules, failed = [{id:"a",reason:"why"}], stop = more => { globalThis.WaffleImportRules = {...saved,apply:(...a)=>({...saved.apply(...a),...more})}; };
   try {

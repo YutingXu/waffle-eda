@@ -17,9 +17,9 @@ C3  The session matches a cold open. After each tool's calls, what the server re
 C5  Twins agree. run_command <alias> equals the tool it forwards to; a one-step pipeline
     equals the direct call; add_items, given the fields its description requires for a kind
     (and the dedicated tool's own values for any it names), proposes the same item as a tool
-    that adds one item of that kind; edit_components, given the fields another tool set on
-    one part, proposes the same change; inspect_component (server.py's copy of
-    Waffle.findPart) reaches the same part as move_component (the engine's) for every key
+    that adds one item of that kind; set_values, given the fields another tool set on
+    one part, proposes the same change; inspect_part (server.py's copy of
+    Waffle.findPart) reaches the same part as move_parts (the engine's) for every key
     form. An alias is held to its tool by this rule alone, since every other rule checks the
     tool. Read results are compared apart from ids, paths,
     hashes, times and edit receipts; edits by their proposal operations.
@@ -101,6 +101,7 @@ sys.path.insert(0, str(ROOT / "tests/support"))
 sys.path.insert(0, str(ROOT / "mcp"))
 sys.dont_write_bytecode = True
 from native_sample import authored_files, make_sample  # noqa: E402
+from agent_tool_list import OLD_COMMANDS, current  # noqa: E402
 from automation import needed, object_schema  # noqa: E402
 import commands  # noqa: E402
 from server import TOOLS as SERVER_TOOLS, Server, tool_result  # noqa: E402
@@ -137,7 +138,7 @@ DOCUMENT_BY_NAME = re.compile(r"\b(document|sheet|board|layout|panel|drawing)(?:
 # The arguments with which a call gets as far as looking the document up, where its minimal call does not.
 NAME_CALLS = {
     ("edit_drawing", "drawing_id"): {},
-    ("delete_items", "document_id"): {"where": "part where value = \"10k\""},
+    ("delete_objects", "document_id"): {"where": "part where value = \"10k\""},
     ("extract_layout_block", "sheet"): {},
     ("transplant_layout_block", "source.sheet"): {"source": {}},
     ("transplant_layout_block", "schematic_sheet"): {"source": {"components": ["J1"], "include_schematic": True}, "instantiate_schematic": True},
@@ -149,7 +150,7 @@ NO_LOOKUP = {
     ("export_drawing", "sheet"): "a page of the drawing, not a sheet of the project",
     ("run_command:panel_report", "document_id"): "declared for every command; this one reads panel_id",
 }
-LISTERS = ("list_", "query", "project_summary")
+LISTERS = ("list_", "find_objects", "project_summary")
 
 
 # ---------------------------------------------------------------- the one assertion for C7
@@ -1061,7 +1062,7 @@ class Contract:
                     step.result = dict(step.result or {}, proposal_file=out.result["proposal_file"])
                 self.compare(self.by_name[name], "C5.pipeline", args, self.base[name][1], step, "pipeline")
         self.twin_resolver()
-        add_items, edit = self.by_name.get("run_command:add_items"), self.by_name.get("run_command:edit_components")
+        add_items, edit = self.by_name.get("run_command:add_items"), self.by_name.get("run_command:set_values")
         for decl in self.decls:
             if decl.name not in self.base or decl.command or decl.name == "pipeline":
                 continue
@@ -1076,10 +1077,10 @@ class Contract:
                 self.twin_edit(decl, ops, edit)
 
     def twin_resolver(self):
-        """inspect_component resolves a part with server.py's copy of Waffle.findPart; move_component with the
+        """inspect_part resolves a part with server.py's copy of Waffle.findPart; move_parts with the
         engine's own. Every key form must reach the same part, or be refused by both."""
-        inspect, move = self.by_name.get("inspect_component"), self.by_name.get("move_component")
-        if not inspect or not move or (ONLY and not {"inspect_component", "move_component"} & ONLY):
+        inspect, move = self.by_name.get("inspect_part"), self.by_name.get("move_parts")
+        if not inspect or not move or (ONLY and not {"inspect_part", "move_parts"} & ONLY):
             return
         pcb = self.fx.ids["pcb"]
         parts = [p for p in self.fx.ok("list_components", {"document_id": pcb})["items"] if p.get("ref")][:3]
@@ -1090,7 +1091,7 @@ class Contract:
             a = (ours.result or {}).get("component", {}).get("id") if ours.refusal() is None else None
             b = next((o.get("id") for o in operations(theirs.result) or ()), "?") if theirs.refusal() is None else None
             if normal(a) != b:
-                self.flag(inspect, "C5.resolver", "component_id", "key %r reaches %s here and %s through move_component" % (key, a or "nothing", b or "nothing"),
+                self.flag(inspect, "C5.resolver", "component_id", "key %r reaches %s here and %s through move_parts" % (key, a or "nothing", b or "nothing"),
                           {"component_id": key, "document_id": pcb}, theirs)
 
     def twin_add(self, decl, args, op, add_items):
@@ -1120,7 +1121,7 @@ class Contract:
         twin = self.run(edit, request)
         theirs = operations(twin.result) if twin.refusal() is None else None
         if theirs != ops:
-            self.flag(decl, "C5.edit", "+".join(sorted(change)), "edit_components proposes %s where %s proposes %s" % (
+            self.flag(decl, "C5.edit", "+".join(sorted(change)), "set_values proposes %s where %s proposes %s" % (
                 json.dumps(theirs)[:160], decl.name, json.dumps(ops)[:160]), request, twin)
 
     def compare(self, decl, rule, args, mine, theirs, other, source=None):
@@ -1216,13 +1217,19 @@ HEADER = """# MCP contract ratchet (tests/automation/mcp-contract.py): the viola
 """
 
 
+def tool_now(name):
+    """The present name of a tool or command: a renamed one keeps its lines, and gets no more of them."""
+    command = name.partition("run_command:")[2]
+    return "run_command:" + current(command, OLD_COMMANDS) if command else current(name)
+
+
 def read_baseline(text):
     """{(tool, rule): (arguments, reason)}."""
     out = {}
     for line in text.splitlines():
         if line.strip() and not line.startswith("#"):
             tool, rule, arguments, reason = (line.split("\t") + ["", "", ""])[:4]
-            out[tool, rule] = (set(arguments.split()), reason.lstrip("# "))
+            out[tool_now(tool), rule] = (set(arguments.split()), reason.lstrip("# "))
     return out
 
 

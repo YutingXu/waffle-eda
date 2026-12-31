@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 // Creepage and clearance by voltage (docs/design/net-intent.md §7 creepage, §17; phase P3). Board copper of nets
@@ -17,7 +18,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 //   air: clearance is not asked there and creepage uses pollution degree 1 (a cemented joint, approximated).
 //
 // Two consumers, one engine (scan):
-//   the rule (rules.js type "creepage", Design › Rules › Electrical › Creepage Distance, in the project rule
+//   the rule (rules.js type "creepage", Design › Design rules › Electrical › Creepage Distance, in the project rule
 //     book): batch and online DRC, net pairs whose governing voltage the user confirmed (DRC reads user intent
 //     only, docs/design/net-intent.md §1), at the rule's severity. drc(doc, defs, ctx) is its hook.
 //   the hint (Design Insights layout.hint.creepage): the same question for voltages from names, power ports
@@ -57,8 +58,8 @@ globalThis.WaffleCreepage = (() => {
     "creepage.by.assumed": "assumed 0 V (no confirmed voltage)",
     "creepage.mains": "mains",
     "creepage.why": "Copper at different voltages needs a minimum distance through air (clearance) and along the board surface (creepage), or the gap can flash over or track under dirt and humidity. Mains circuits need reinforced insulation from anything a user can touch.",
-    "creepage.learn": "Hint voltages come from confirmed tags and signals, power ports, mains connectors, regulator outputs and net names. A regulator can give a nominal output voltage or a feedback-divider estimate. Each hint includes its voltage source. Distances follow the board's Creepage Distance rule (Design › Rules › Electrical), or IEC 62368-1 with pollution degree 2, material group IIIb, overvoltage category II and reinforced insulation from mains to other circuits. A wide enough cutout extends the path along the board surface. Confirmed working voltages can be checked by DRC.",
-    "creepage.note.module": "Creepage checks need the rules geometry kit (WaffleRules.kit)."
+    "creepage.learn": "Hint voltages come from confirmed tags and signals, power ports, mains connectors, regulator outputs and net names. A regulator can give a nominal output voltage or a feedback-divider estimate. Each hint includes its voltage source. Distances follow the board's Creepage Distance rule (Design › Design rules › Electrical), or IEC 62368-1 with pollution degree 2, material group IIIb, overvoltage category II and reinforced insulation from mains to other circuits. A wide enough cutout extends the path along the board surface. Confirmed working voltages can be checked by DRC.",
+    "creepage.note.module": "Creepage checks need the rules module."
   });
   const plain = o => o !== null && typeof o === "object" && !Array.isArray(o);
   const lower = s => String(s).toLowerCase();

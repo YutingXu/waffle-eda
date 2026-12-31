@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
-for (const m of ["model","parts","sch-objects","sch-appearance","schematic-output","hierarchy","sexpr","import-kicad","kicad-export","kicad-schematic","sch-import","zip","altium-export"]) require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for (const m of ["model","parts","sch-objects","sch-appearance","schematic-output","hierarchy","sexpr", "import-formats","import-kicad","kicad-export","kicad-schematic","sch-import","zip","altium-export"]) require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const S = WaffleSchematicOutput, A = Waffle, K = WaffleKiCadSchematic, X = WaffleAltiumExport;
 const project = A.project("Page sizes",[]), doc = project.documents[0];
 doc.sheet = {infinite:true};

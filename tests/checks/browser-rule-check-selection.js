@@ -227,6 +227,37 @@ async function run(browser) {
     await box.click();
     assert.deepEqual(await box.evaluate(b => [b.indeterminate, b.checked]), [false, true], "one click turns the whole check on");
     await part.evaluate(d => d.close());
+
+    // Every type of rule has the same page: one value column, a unit inside its field and not in the caption, a wide
+    // table that scrolls in its own frame, and a footer that says nothing of the page before.
+    await page.evaluate(() => WaffleNavHost.edit(() => {
+      const p = WaffleNavHost.project(), d = WaffleNavHost.doc(), set = WaffleRules.migrate(WaffleRules.stored(d, p));
+      for (const type of Object.keys(WaffleRules.types)) WaffleRules.placeRule(set.list, WaffleRules.make(type, "Every " + type), 1);
+      WaffleRules.store(d, p, set);
+    }));
+    const every = await openRules();
+    const faults = await every.evaluate(d => {
+      const out = [], pane = d.querySelector(".rules-pane"), foot = () => d.querySelector(".rules-footer .ui-status-text").textContent, columns = new Set();
+      const count = foot(), nodes = [...d.querySelectorAll('[data-key^="rule:"]')].map(n => n.dataset.key);
+      if (nodes.length < Object.keys(WaffleRules.types).length) out.push("only " + nodes.length + " rules");
+      for (const key of nodes) {
+        [...d.querySelectorAll(".rules-node")].find(n => n.dataset.key === key).click();
+        const name = pane.querySelector("h3").textContent, say = text => out.push(name + ": " + text);
+        if (foot() !== count) say("the footer still says " + foot());
+        const single = [...pane.querySelectorAll("button")].find(b => b.textContent === "Single value for all");
+        if (single) { single.nextElementSibling.click(); [...pane.querySelectorAll(".ui-matrix input")].at(0).value = "0.3"; pane.querySelector(".ui-matrix input").dispatchEvent(new Event("change")); single.click(); if (foot() === count) say("nothing says that the cells are kept"); single.nextElementSibling.click(); }
+        if (pane.scrollWidth > pane.clientWidth) say("the page scrolls sideways");
+        for (const row of pane.querySelectorAll(".ui-prop-row")) {
+          columns.add(Math.round(row.children[1].getBoundingClientRect().x));
+          if (/\((?:ps|V|A|%|°|°C|µm|×|mm|mil)\W?/.test(row.firstElementChild.textContent)) say("a unit in the caption " + row.firstElementChild.textContent);
+        }
+        for (const input of pane.querySelectorAll('input[aria-label$=")"]:not(.ui-matrix input,[type=checkbox])')) if (!input.parentElement.querySelector(".ui-field-unit")) say("no unit in " + input.getAttribute("aria-label"));
+      }
+      if (columns.size !== 1) out.push("values start at " + [...columns]);
+      return out;
+    });
+    assert.deepEqual(faults, [], "the page of every rule type");
+    await every.evaluate(d => { WaffleDocViews.close("rules"); if (d.open) d.close(); });
     assert.deepEqual(errors, [], "no uncaught page errors");
     console.log("PASS browser-rule-check-selection: Check Selection UI, inline type toggles, rule notice, online vs batch DRC, Undo, Enable all");
   } finally {

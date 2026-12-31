@@ -121,4 +121,22 @@ test("a rule's finding and the fab's are one row at the same pads, and two at di
   const ink = small([pad("1", 0, 0), pad("2", 1, 0)], {shapes: footprint.shapes, list: [rule("silkToMask", {gap: .1})], limits: {silkToPad: .15}});
   assert.deepEqual(F.merge(ink.find()).filter(v => v.check === "layout.silkToMask").map(v => v.members.length), [2, 2]);
 });
+// A check that names one neighbour of several (the first too close, the nearest of equals) names the one 0.8.9 named: its waiver is saved under that id.
+test("waivers of the fab's checks saved by 0.8.9 still match, whichever track is first in the file", () => {
+  const track = (id, ...points) => ({kind: "track", id, layer: "Top", net: id, width: .2, points}), land = (id, x, y) => ({...pad("1", x, y), id, net: "N", w: 1, h: 1, maskExpansion: 0});
+  const tracks = [track("near", [8, 10.8], [12, 10.8]), track("far", [8, 9.5216], [12, 9.5216]), track("above", [28, 30.75], [32, 30.75]), track("below", [28, 29.65], [32, 29.65]),
+    track("beside", [48, 50.82], [52, 50.82]), track("long", [49, 47.788], [300, 298.788])];
+  for (const items of [tracks, tracks.slice().reverse()]) {
+    const p = A.project("Waivers"), b = A.sheet("pcb", "Board");
+    b.id = "board"; b.outline = [[0, 0], [310, 0], [310, 310], [0, 310]]; p.documents = [b];
+    b.items = [land("p1", 10.2, 10.2), {kind: "via", id: "hole", layer: "Multi", net: "N", x: 30.2, y: 30.2, diameter: .4, drill: .3}, land("p2", 50.2, 50.2), ...items];
+    // (as 0.8.9 wrote them for this board)
+    b.drcWaivers = [
+      {id: "w1", key: "layout.fab.drillCopper:2ff2bcce86a56ed4", check: "layout.fab.drillCopper", holds: "until-changed", objects: ["below", "hole"], geometry: {below: "8155010532b03699", hole: "0f53665507977b3d"}},
+      {id: "w2", key: "layout.fab.maskTrace:cef0b2718335b31d", check: "layout.fab.maskTrace", holds: "while-not-worse", objects: ["far", "p1"], geometry: {far: "bd13b8930686c4ef", p1: "065d7a5037324cc8"}, measure: {actual: .07839999999999989, required: .2, limit: "min", unit: "mm"}},
+      {id: "w3", key: "layout.fab.maskTrace:b50f6e2f3ce168c1", check: "layout.fab.maskTrace", holds: "while-not-worse", objects: ["long", "p2"], geometry: {long: "91738147eb050585", p2: "b21f965855daac48"}, measure: {actual: .0499066376115504, required: .2, limit: "min", unit: "mm"}}];
+    const found = WaffleDFM.run(b, defs(p), {preset: "fab", maskToTrace: .2, viaToTrack: .5}, {project: p, checks: ["maskTrace", "drillCopper"]}).issues.map(i => WaffleDFMFindings.fromDFM(i, b, "fab")), m = W.match(p, found);
+    assert.deepEqual([m.active.map(v => v.text), m.waived.length], [[], 3]);
+  }
+});
 console.log(passed + " pad finding tests passed");

@@ -8,7 +8,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 
 for (const m of [
   "model", "connectivity", "parts", "component-families", "library-store", "library-panel",
-  "footprint-wizard", "starter-library", "catalogue", "sexpr", "import-kicad", "library-sources",
+  "footprint-wizard", "starter-library", "catalogue", "sexpr", "import-formats", "import-kicad", "library-sources",
   "library-import-altium", "library-import-kicad", "library-import-dblib", "import-eagle",
   "symbol-wizard", "sch-objects", "sch-author", "query-fields", "proposal", "commit", "headless-keeper", "atrium-api", "wire-edit", "auto-wire", "edit-selection", "sch-place", "pcb-edit", "erc", "stackup", "viastack", "polygon-pour",
   "rules", "drc-fixes", "bom", "group-library", "library-editor", "component-swap",
@@ -502,8 +502,7 @@ async function run() {
         edit: (fn, label, touched) => { editMeta.push({label, touched}); runEdit(fn, label, touched); },
         info: m => msgs.push(m)
       });
-      const piBadge = sec.querySelector('.ui-badge[data-tone="danger"]');
-      assert.ok(piBadge && piBadge.textContent.trim() === "Obsolete", "Part Inspector shows Obsolete badge");
+      assert.equal(sec.querySelector(".ui-badge"), null, "Part Inspector shows the state once, in its selector");
       const piNotice = sec.querySelector('.ui-notice[data-tone="danger"]');
       assert.ok(piNotice && /Obsolete/i.test(piNotice.textContent), "Part Inspector shows Obsolete warning notice");
       const piSelect = sec.querySelector('select[aria-label="Lifecycle state"]');
@@ -594,8 +593,8 @@ async function run() {
           ui: {row: (parent, caption, val) => { const d = doc.createElement("div"); d.textContent = caption + ":" + val; parent.append(d); return d; }, disclosure: () => {}},
           edit: fn => fn(), info: () => {}
         });
-        assert.ok(mirSec.querySelectorAll(".ui-badge").some(b => b.dataset.tone === "danger" && b.textContent === "Obsolete"), "Part Inspector resolves mirrorOf obsolete badge");
         const mirSelect = mirSec.querySelector('select[aria-label="Lifecycle state"]');
+        assert.equal(mirSelect.value, "obsolete", "Part Inspector resolves mirrorOf's obsolete state");
         mirSelect.value = "deprecated"; mirSelect.onchange();
         assert.equal(obs.state, "deprecated", "Part Inspector lifecycle edit updates primary def, not mirror");
       });

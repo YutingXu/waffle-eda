@@ -10,6 +10,7 @@ const {createContext,runInContext}=require("node:vm");
 function checkThemeEvents(window){
   const doc=new window.DOMParser().parseFromString('<html><body><button data-action="theme-toggle"><span>Toggle</span></button></body></html>',"text/html");
   const realm=createContext({document:doc,setTimeout,clearTimeout,addEventListener:doc.addEventListener.bind(doc)});
+  runInContext(readFileSync(require.resolve("../../app/kernel/trace/kernel-host.js"),"utf8"),realm);
   runInContext(readFileSync(require.resolve("../../app/shell/prefs-theme-i18n/theme.js"),"utf8"),realm);
   const button=doc.querySelector("button"), label=button.firstElementChild;
   const click=()=>label.dispatchEvent(new window.Event("click",{bubbles:true}));
@@ -122,7 +123,7 @@ async function main(){
   act("redo");assert.equal(activeName(),"Schematic 2");act("redo");assert.equal(activeName(),"Power");
   projectCommand("add-pcb");assert.equal(get('dialog[open] input').value,"PCB layout 1");acceptName("Carrier");
   assert.equal(activeName(),"Carrier");assert.equal(get("#doc-kind").textContent,"Board layout");assert.equal(get("#grid-value").textContent,"Grid 0.25 mm");
-  const perimeterAction=()=>all("#inspector > section button").find(button=>button.textContent==="Enter Coordinates…");
+  const perimeterAction=()=>all("#inspector > section button").find(button=>button.textContent==="Enter coordinates…");
   assert.ok(perimeterAction(),"A blank board offers typed coordinates directly in Properties");
   perimeterAction().click();
   const perimeter=[[0,0],[26,0],[24,14],[0,14]];

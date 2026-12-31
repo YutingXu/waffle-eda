@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-for (const mod of ["model", "board-shape","board-shape-sources", "sexpr", "import-eagle", "import-easyeda-log", "import-easyeda"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
+for (const mod of ["model", "board-shape","board-shape-sources", "sexpr", "import-formats", "import-eagle", "import-easyeda-log", "import-easyeda"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
 const source = name => new Uint8Array(fs.readFileSync(path.join(__dirname, "../fixtures/import", name)));
 const encode = text => new TextEncoder().encode(text), decode = bytes => new TextDecoder().decode(bytes);
 const io = WaffleImportFormats;
@@ -59,8 +59,9 @@ for (const name of ["demo-eagle.brd", "demo-eagle.sch", "demo-easyeda-pcb.json",
 }
 {
   const pro = '\n["DOCTYPE","PCB"]\n["ARC","a",null,"N",1,0,0,10,10,45,3]\n["FUTURE","f"]\n["COMPONENT","c",0,1,10,10,0,{}]\n';
-  const {records} = run("line.epcb", encode(pro), Q);
-  assert.deepEqual(records.map(r => [r.ref.object, r.status]).sort(), [["line 3", "approximated"], ["line 4", "dropped"], ["line 5", "approximated"]]);
+  const {records, actual: proActual} = run("line.epcb", encode(pro), Q);
+  assert.deepEqual(records.map(r => [r.ref.object, r.status]).sort(), [["line 3", "kept"], ["line 4", "dropped"], ["line 5", "approximated"]]);
+  assert.ok(Waffle.pathArc(proActual.documents[0].items.find(i => i.kind === "track")), "Pro copper ARC is kept as a true arc");
   const zipped = run("Demo.epro", source("demo-easyeda.epro"), Q);
   assert.ok(zipped.records.some(r => r.ref.object === "README.txt" && r.status === "dropped"));
   assert.ok(zipped.records.some(r => r.ref.object.startsWith("SYMBOL/sym1.esym#line ") && r.kind === "PIN" && r.status === "approximated"));

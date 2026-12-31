@@ -72,8 +72,8 @@ with tempfile.TemporaryDirectory() as folder:
     X.ROOT, X.APP = folder, app
     try:
         catalogue = X.Catalogue()
-        check("a command provides a caption for its own action alone, not with a parameter or for another action",
-              X.harvest_commands(catalogue), {"after": "After"})
+        check("a command names its action, not when it runs it with a parameter",
+              X.harvest_commands(catalogue), {"after": ("After", {}), "other": ("Single", {})})
         check("where a command's title comes from", catalogue.where().get("cmd.single"), ["app/packages/one/commands.json:1"])
         state("packages/two", [{"command": "after", "title": "After"}])
         try:
@@ -106,22 +106,16 @@ check("counted nouns are harvested from a local helper and from direct calls",
           "plural.tip_is": "{count, plural, one {# tip is} other {# tips are}}",
       })
 
-menu = '<button role="menuitem" data-action="right" data-command-label data-scope="pcb">Old caption</button>'
-check("an existing shared caption follows the command while preserving placement",
-      X.project_command_labels(menu, {"right": "Board < right & up"}),
-      '<button role="menuitem" data-action="right" data-command-label data-scope="pcb">Board &lt; right &amp; up</button>')
-unmarked = menu.replace(" data-command-label", "")
-check("a menu can supply its own context-specific label",
-      X.project_command_labels(unmarked, {"right": "Different wording"}), unmarked)
-check("an identical unmarked caption starts sharing the command title",
-      X.project_command_labels(unmarked, {"right": "Old caption"}),
-      '<button role="menuitem" data-action="right" data-scope="pcb" data-command-label>Old caption</button>')
-try:
-    X.project_command_labels(menu, {})
-except SystemExit:
-    pass
-else:
-    failures.append("menu projection accepted an unknown command ID")
+row = '<button role="menuitem" data-action="right"%s>%s</button>'
+names = {"right": ("Board < right & up", {"schematic": "Sheet right"})}
+check("a menu row says the command's name and is marked when the kinds of document name it differently",
+      X.project_command_labels(row % ("", "Old caption"), names),
+      row % (" data-kind-label", "Board &lt; right &amp; up"))
+check("a row for one kind of document says the name for that kind",
+      X.project_command_labels(row % (' data-scope="schematic" data-kind-label', "Old caption"), names),
+      row % (' data-scope="schematic"', "Sheet right"))
+check("a row that is no registry command keeps its caption",
+      X.project_command_labels(row % ("", "Old caption"), {}), row % ("", "Old caption"))
 
 statuses = '''
     host.info("Ready.");
@@ -134,6 +128,10 @@ statuses = '''
 check("routing statuses use complete messages, including conditional branches",
       [m.group(1) for m in X.status_choices(statuses)],
       ["Ready.", "First choice.", "Second choice.", "Last choice.", "No changes (yet): continue?"])
+
+check("WaffleKernelHost.define tables are harvested by i18n-extract",
+      table('const t = WaffleKernelHost.define({"kh.title": "Kernel title", "kh.sub": "Sub {n}"});'),
+      [("kh.title", "Kernel title"), ("kh.sub", "Sub {n}")])
 
 if failures:
     print("i18n-extract tests: %d failure(s)" % len(failures))

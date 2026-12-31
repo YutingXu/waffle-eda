@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const {nativeRoundTrip} = require("../support/native-cad.cjs");
 const {parseGerber} = require("./gerber-compare.cjs");
-for (const name of ["pcb-appearance", "board-shape", "stackup", "fab-outputs", "sexpr", "step-export", "step-import"]) {
+for (const name of ["pcb-appearance", "board-shape", "stackup", "fab-outputs", "zip", "step-export", "step-import"]) {
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 }
 
@@ -241,7 +241,8 @@ function strokeHit(film, width, point) {
       assert.deepEqual(points.map(point => strokeHit(film, width, point)), occupied, name + " " + ext + " occupancy");
     }
     const options = {components: false, copper: true};
-    const stepData = STEP.build(native, board, options).data, exported = WaffleSTEPImport.tessellate(stepData);
+    // Each of these designs has a board of its own, and the file names it.
+    const stepData = STEP.build(native, board, options).data.replace(board.id, "board"), exported = WaffleSTEPImport.tessellate(stepData);
     assert.deepEqual(points.map(point => meshContains(exported, point)), occupied, name + " STEP copper cap");
     if (name === "authored arc") authoredStep = stepData;
     if (name === "dense projection") assert.equal(stepData, authoredStep, "stored sampling does not affect exact STEP output");

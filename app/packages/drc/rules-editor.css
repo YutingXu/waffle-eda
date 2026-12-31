@@ -26,26 +26,25 @@
 /* The tree's rows are library tree rows (rules-editor.js paintTree): 8 px plus 16 px a level, the disclosure, the title and its count. */
 .rules-node.is-muted .rules-node-label { color: var(--muted); text-decoration: line-through; }
 .rules-pane { container-type: inline-size; overflow: auto; padding: 14px 16px 18px; min-width: 0; }
+.rules-editor h3 { line-height: round(1.45em, 1px); }
 .rules-editor .rules-help { color: var(--muted); margin: 2px 0 8px; line-height: round(1.45em, 1px); }
-.rules-note { display: block; color: var(--muted); font-size: var(--fs-11); grid-column: 2; }
+.rules-note { display: block; color: var(--muted); font-size: var(--fs-11); }
 .rules-toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
-.rules-form { display: grid; grid-template-columns: minmax(150px, max-content) minmax(0, 1fr); gap: 6px 12px; align-items: center; margin: 6px 0 8px; }
-.rules-field { display: contents; }
+/* The rows of a rule are library property rows on one caption column (data-label-width on the pane), no wider than a
+   field reads well. */
+.rules-pane .ui-prop-row { max-inline-size: 528px; }
+.rules-pane > .ui-section { margin-block-start: var(--s-16); }
+.rules-constraints > :not(legend) + * { margin-block-start: var(--s-12); }
+.ui-prop-row + .rules-table-wrap { margin-block-start: var(--s-8); }
+.rules-currents .ui-field-with > :not(.ui-button) { flex: 1 1 0; min-inline-size: 0; }
 .rules-field-label { color: var(--muted); }
-.rules-field > input:not([type=checkbox]), .rules-field > select { width: min(360px, 100%); }
-.rules-field > input[type=checkbox] { justify-self: start; }
-.rules-value { font-variant-numeric: tabular-nums; }
-.rules-length { display: inline-flex; align-items: center; gap: 6px; }
-.rules-length input { width: var(--field-number-width); font-variant-numeric: tabular-nums; }
-.rules-unit { color: var(--muted); font-size: var(--fs-11); min-width: 22px; }
 .rules-editor fieldset { border: 0; margin: var(--s-12) 0 var(--s-8); padding: 0; min-width: 0; }
 .rules-editor legend { width: 100%; padding: 0 0 var(--s-4); margin-bottom: var(--s-6); border-bottom: 1px solid var(--line); font-size: var(--fs-12); font-weight: var(--fw-semibold); color: var(--head-ink); }
 .rules-scope-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin: 4px 0 8px; }
 .rules-scope-row > select { min-width: 160px; }
 .rules-query { display: block; font: var(--fs-11)/1.5 var(--mono); color: var(--muted); overflow-wrap: anywhere; margin-top: 2px; }
 td .rules-query { display: inline; }
-.rules-checks { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 6px 0; align-items: center; }
-.rules-checks > .rules-field-label { flex-basis: 100%; }
+.rules-checks { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
 .rules-check { display: inline-flex; align-items: center; gap: 6px; }
 .rules-table-wrap { overflow: auto; }
 .rules-table tr.is-muted td { color: var(--muted); }
@@ -64,11 +63,7 @@ td .rules-query { display: inline; }
 .rules-check-modes { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4) var(--s-16); margin: var(--s-4) 0 var(--s-8); }
 .rules-check-notice { margin: var(--s-4) 0 var(--s-8); }
 .rules-check-note { display: block; color: var(--muted); font-size: var(--fs-11); }
-.rules-check-batch-only { display: inline-flex; justify-content: center; font-size: var(--fs-11); white-space: nowrap; }
-.rules-layer-table input { width: 76px; }
-.rules-layer-table .rules-unit { display: none; }
-.rules-layer-box { margin-top: 8px; display: grid; gap: 4px; }
-.rules-layer-box .rules-note { grid-column: auto; }
+.rules-check-batch-only { min-height: 0; display: inline-flex; justify-content: center; font-size: var(--fs-11); white-space: nowrap; }
 .rules-editor .rules-link { border: 0; background: none; padding: 0; min-height: 0; color: inherit; text-align: left; max-width: 100%; }
 .rules-editor .rules-link:hover:not(:disabled) { background: none; }
 .rules-editor .rules-icon { min-height: 22px; padding: 0 6px; font-size: var(--fs-10); margin-right: 2px; }
@@ -77,16 +72,11 @@ td .rules-query { display: inline; }
 .rules-editor .source-rule summary { margin: 6px 0; cursor:default; }
 .rules-editor .source-rule p { margin: 2px 0 6px; color: var(--muted); }
 .rules-editor .source-rule .rules-toolbar { margin: 4px 0; }
-.rules-editor .source-rule .rules-note { grid-column: auto; margin: 2px 0; }
+.rules-editor .source-rule .rules-note { margin: 2px 0; }
 .rules-editor .rule-properties { color: var(--ink); }
 
-/* Clearance object-kind matrix (single value for all, or per pair of object kinds). */
-.rules-matrix-box { margin-top: 8px; display: grid; gap: 6px; justify-items: start; }
-.rules-matrix-box .rules-note { grid-column: auto; max-width: 72ch; }
-.rules-editor .rules-matrix-mode button { min-height: var(--ctl-h); }
-.rules-matrix { width: auto; }
-.rules-matrix thead th { text-align: center; min-width: 52px; }
-.rules-matrix td.is-blank { background: none; }
+/* The clearance matrix scrolls in its own frame (.rules-table-wrap). */
+.rules-matrix thead th { min-width: 52px; }
 
 /* Scopes that match no object: the rule checks nothing. */
 .rules-editor .rules-scope-warning { margin: var(--s-4) 0 var(--s-8); }
@@ -100,10 +90,6 @@ td .rules-query { display: inline; }
 .rules-auto-help summary { margin: 6px 0; color: var(--ink); }
 .rules-auto-help ol { margin: 0 0 8px; padding-left: 18px; color: var(--muted); font-size: var(--fs-12); line-height: 1.5; }
 .rules-auto-help li + li { margin-top: 4px; }
-.rules-currents select { max-width: 180px; }
-@media (any-pointer: coarse) {
-  .rules-node { min-height: var(--ctl-h-touch); }
-}
 @media (max-width: 720px) {
   .rules-editor { height: calc(100vh - 24px); }
   .rules-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(120px, 34%) minmax(0, 1fr); }
@@ -112,8 +98,10 @@ td .rules-query { display: inline; }
 }
 /* A narrow pane, as between the docks of the smallest window. */
 @container (max-width: 279px) {
-  .rules-form { grid-template-columns: minmax(0, 1fr); }
-  .rules-note { grid-column: 1; }
+  /* A caption above its field keeps its whole line, as in .ui-prop-row[data-stacked]. */
+  .rules-pane .ui-prop-row { grid-template-columns: minmax(0, 1fr); }
+  .rules-pane .ui-prop-row > :first-child { text-box: normal !important; padding-block: 0 !important; }
+  .rules-pane .ui-prop-row > .ui-prop-help { grid-column: 1; }
 }
 
 /* Non-modal Rules and Constraints Editor (rules-editor.js open): a window over the editor, opened from either editor. */
@@ -125,8 +113,3 @@ td .rules-query { display: inline; }
 .rules-hints li {border-top:1px solid var(--line);padding:var(--s-8) 0}
 .rules-hints strong {margin-right:var(--s-8);color:var(--ink)}
 .rules-hints li p {margin:var(--s-4) 0 0;color:var(--muted);line-height:var(--lh);overflow-wrap:anywhere}
-/* A same-row caption is centred on its field by its cap height (shell/ui/controls.css, docs/design-system.md › Field text alignment).
-   In a narrow pane the form stacks each caption above its field, where it keeps its line. */
-@supports (text-box: trim-both cap alphabetic) {
-  @container not (max-width:279px) {:where(:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover) .rules-form > label.rules-field > span:first-child:not([aria-hidden=true],.icon):has(+ :is(input:not([type=checkbox],[type=radio],[type=color],[type=range],[type=file]),select:not([multiple],[size]:not([size="1"])),.ui-field-measure))) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}}
-}

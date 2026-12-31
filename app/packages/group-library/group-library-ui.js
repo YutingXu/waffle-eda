@@ -19,6 +19,8 @@ globalThis.WaffleGroupLibraryUI = (() => {
     "group.naming.pair": "Pair spelling",
     "group.naming.bus": "Bus spelling",
     "group.naming.case": "Capitalisation",
+    "group.naming.case.upper": "Capitals (USB_DP)",
+    "group.naming.case.mixed": "Mixed (Usb_Dp)",
     "group.naming.forget": "Forgotten styles",
     "group.naming.lone": "Lone _N suffix",
     "group.naming.lone.low": "Active low",
@@ -88,7 +90,7 @@ globalThis.WaffleGroupLibraryUI = (() => {
   const nameOf = e => e?.kind === "naming" ? t("group.naming.name") : e?.def?.name || e?.component || "Component";
   const author = e => e.author.publicKey ? e.author.name : e.author.name + (e.localOnly ? " (local only)" : " (unsigned)");
   const label = e => "rev " + e.rev + " · " + author(e);
-  const time = e => new Date(e.at).toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"});
+  const time = e => WaffleNavCommon.when(e.at, {full: true});
   const note = s => el("p", null, s);
   const LOCAL_ONLY = "This browser cannot store a signing key. This revision will stay on this device.";
   // A failure about the whole action goes to the dialog's footer status; the dialog stays open.
@@ -156,7 +158,7 @@ globalThis.WaffleGroupLibraryUI = (() => {
       }
       return "Git files saved in the selected checkout.";
     }
-    const zip = G.WaffleZip || await G.WaffleLazy.need("WaffleZip");
+    const zip = G.WaffleZip;
     return await ctx.exportFile("group-library-git.zip", zip.create(files)) ? "Extract the Git files in your checkout, then commit them with Git." : "";
   }
   function chooseCheckout() {
@@ -227,7 +229,7 @@ globalThis.WaffleGroupLibraryUI = (() => {
       "never.kinds": t("group.naming.never.kinds")
     };
     const add = (key, value) => rows.push(K().propRow(labels[key], String(value)));
-    for (const [key, value] of Object.entries(c.keep || {})) add(key, value.id || value);
+    for (const [key, value] of Object.entries(c.keep || {})) add(key, key === "case" ? (value.id || value) === "upper" ? t("group.naming.case.upper") : t("group.naming.case.mixed") : value.id || value);
     if (c.forget?.length) add("forget", c.forget.map(k => labels[k]).join(", "));
     for (const field of ["stems", "never"]) for (const [key, values] of Object.entries(c[field] || {})) add(field + "." + key, values.join(", "));
     if (c.loneN) add("lone", t(c.loneN === "pair" ? "group.naming.lone.pair" : "group.naming.lone.low"));

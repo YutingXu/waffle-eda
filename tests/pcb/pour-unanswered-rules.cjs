@@ -112,7 +112,9 @@ async function answerable() {
   const held = board(), gone = board([rule("clearance", "Wide gap", 1, "object near U9 within 3 mm", {gap: .9}), GAPS[1]]);
   refill(held); follow(held);
   const film = films(held);
-  globalThis.WaffleNavHost = {drag: () => ({kind: "pan"})};
+  const dragHost = {drag: () => ({kind: "pan"})};
+  globalThis.WaffleNavHost = dragHost;
+  const prevEditor = WaffleKernelHost.provide("editor", dragHost);
   try {
     J.touch(held.project); asked("a pan over an unrecorded edit", held);
     assert.equal(films(held), film, "a pan over an unrecorded edit: the film");
@@ -121,7 +123,7 @@ async function answerable() {
     follow(gone); J.touch(gone.project);
     const none = PP.repourAll(gone.doc, gone.defs, {project: gone.project, reuse: false});
     assert.deepEqual(none.failed, []); assert.equal(area(none.regions), WRONG);
-  } finally { globalThis.WaffleNavHost = host; }
+  } finally { globalThis.WaffleNavHost = host; WaffleKernelHost.provide("editor", prevEditor); }
   // At rest the journal's answer that it is gone stands: the rules are compiled once.
   follow(gone);
   const rules = globalThis.WaffleRules, stores = [];
@@ -216,11 +218,13 @@ async function unanswerable() {
     // The same before the journal has the edit, with a drag held over it.
     second.ref = "U1"; J.touch(c.project);
     const host = globalThis.WaffleNavHost, all = () => PP.repourAll(c.doc, c.defs, {project: c.project, reuse: false}).failed.map(f => f.reason);
-    globalThis.WaffleNavHost = {drag: () => ({kind: "pan"})};
+    const dragHost = {drag: () => ({kind: "pan"})};
+    globalThis.WaffleNavHost = dragHost;
+    const prevEditor = WaffleKernelHost.provide("editor", dragHost);
     try {
       assert.match(all()[0], reason, type + ", unrecorded");
       second.ref = "U2"; J.touch(c.project); assert.deepEqual(all(), [], type + ", unrecorded");
-    } finally { globalThis.WaffleNavHost = host; }
+    } finally { globalThis.WaffleNavHost = host; WaffleKernelHost.provide("editor", prevEditor); }
   }
   // The command says why.
   const c = board(), said = []; strip(c); follow(c);
@@ -405,7 +409,7 @@ function mcp() {
   assert.ok(planes.created >= 1, JSON.stringify(planes)); assert.equal(planes.regions, 0); assert.match(planes.failed[0].reason, /design rule could not be applied/);
   assert.deepEqual(planes.blocked, ["late Bottom"], "a pour that waits for a stopped plane is named");
   call("load", {digest: "near-d"}, JSON.stringify(c.project));
-  const fence = call("command", {command: "via_fence", args: {document_id: c.doc.id, action: "add", kind: "path", source: {trackIds: ["t"]}, params: {net: "GND"}}});
+  const fence = call("command", {command: "stitch_vias", args: {document_id: c.doc.id, action: "add", kind: "path", source: {trackIds: ["t"]}, params: {net: "GND"}}});
   assert.ok(fence.added > 0, JSON.stringify(fence)); assert.equal(fence.pours.repoured, 0); assert.match(fence.pours.failed[0].reason, /design rule could not be applied/);
   console.log("ok - an MCP client is told which rule stopped the pour");
 }

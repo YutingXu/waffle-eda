@@ -1,6 +1,6 @@
 "use strict";
 // A typed place, rotation, mirror or size on a sheet follows the rules of a drag whatever the route: Properties (one and
-// several), the List, a live value, edit_components, the scripting API and the resize grip give the same sheet, the
+// several), the List, a live value, set_values, the scripting API and the resize grip give the same sheet, the
 // lines follow and the nets stay, or nothing changes and the reason is told. A sweep over random sheets holds every
 // typed edit to that, and every wire a script draws to its dots (issue 862). Then the API's layer on a board component
 // (issue 631).
@@ -13,7 +13,7 @@ load(["model", "parts", "source-file", "format-2-codec", "sch-objects", "sch-har
   "legacy-command-contract", "commands-headless", "erc", "proposal", "commit", "headless-keeper", "atrium-api", "ai"]);
 let AI;
 globalThis.WaffleButter = {register: (feature, commands) => { AI = commands; }};
-load(["ai-service"]);
+load(["agent-brief", "ai-service"]);
 const A = Waffle, S = WaffleSchObjects, N = WaffleNumericFields, E = WafflePCBEdit, WE = WaffleWireEdit, G = 2.54;
 const R = WaffleParts.catalogue.find(d => d.id === "std-r");
 let checks = 0;
@@ -42,8 +42,8 @@ const ROUTES = {
     for (let n = 0; n < 200 && (live.queued || live.pending.size || live.batch); n++) await Promise.resolve();
     return N.issue(s.p, target)?.message || "";
   },
-  edit_components(s, id, key, value) {
-    return s.at(id).kind !== "part" ? null : told(() => WaffleCommandsHeadless.run(s.p, "edit_components", {document_id: s.sch.id, changes: [{component_id: id, [key]: value}]}));
+  set_values(s, id, key, value) {
+    return s.at(id).kind !== "part" ? null : told(() => WaffleCommandsHeadless.run(s.p, "set_values", {document_id: s.sch.id, changes: [{component_id: id, [key]: value}]}));
   },
   // (A script writes a size as it is.)
   "API update"(s, id, key, value) { return sizes(key) ? null : told(() => WaffleAPI.applyOps(s.p, [{op: "update", id, set: {[key]: value}}], s.sch.id)); },
@@ -159,9 +159,9 @@ async function several() {
     assert.match(h.said, /^Nothing moved: A\.2 and C\.1 would be joined\.$/);
     assert.deepEqual(s.sch.items, items);
   });
-  await check("edit_components places all its components together", () => {
+  await check("set_values places all its components together", () => {
     const s = sheetOf([part("a", 10, 10), part("b", 14, 14), wire("w", [12, 10], [12, 14])]), before = nets(s);
-    WaffleCommandsHeadless.run(s.p, "edit_components", {document_id: s.sch.id, changes: [{component_id: "a", x: 14 * G, y: 14 * G}, {component_id: "b", x: 10 * G, y: 10 * G}]});
+    WaffleCommandsHeadless.run(s.p, "set_values", {document_id: s.sch.id, changes: [{component_id: "a", x: 14 * G, y: 14 * G}, {component_id: "b", x: 10 * G, y: 10 * G}]});
     assert.deepEqual(["a", "b"].map(id => [s.at(id).x, s.at(id).y]), [[14 * G, 14 * G], [10 * G, 10 * G]]);
     assert.ok(A.sameGroups(before, nets(s)));
   });
@@ -198,7 +198,7 @@ async function several() {
     E.setField(h, [s.at("c")], "y", 10 * G);
     assert.equal(h.said, "C inserted into the wire");
     const g = nets(s); assert.notEqual(g.get("c/1"), g.get("c/2"));
-    const t = sheetOf(items), run = more => WaffleCommandsHeadless.run(t.p, "edit_components", {document_id: t.sch.id, changes: [{component_id: "c", y: 10 * G}], ...more});
+    const t = sheetOf(items), run = more => WaffleCommandsHeadless.run(t.p, "set_values", {document_id: t.sch.id, changes: [{component_id: "c", y: 10 * G}], ...more});
     assert.throws(() => run({}), /would be joined/);
     assert.equal(run({split_wire: true}).split_wire, true);
   });
@@ -307,6 +307,42 @@ async function proposals() {
     assert.deepEqual([r.status, r.text, r.proposal], ["answered", "Put it lower.", undefined]);
     assert.match(r.suggestionRefused, /^Nothing moved: .* would be joined\.$/);
     assert.equal(JSON.stringify(s.p), before);
+  });
+  await check("AI · draft deep-clones doc (never mutates live wires) and refuses locked parts", () => {
+    const s = sheetOf(between.map(i => i.id === "a" ? {angle: 0, ...i} : i)), before = JSON.stringify(s.sch.items);
+    const realPCBEdit = globalThis.WafflePCBEdit;
+    globalThis.WafflePCBEdit = {...realPCBEdit, placeAll(docCopy, ...rest) {
+      const w = docCopy.items.find(i => i.kind === "wire");
+      if (w) w.points[0][0] += 99; // simulates in-place wire.points mutation on copy
+      return realPCBEdit.placeAll(docCopy, ...rest);
+    }};
+    try {
+      const {ops} = AI.draft({componentId: "a", field: "y", value: 14 * G}, {project: s.p, selection: ["a"], documentId: s.sch.id});
+      assert.equal(JSON.stringify(s.sch.items), before, "live schematic wire.points must not mutate during draft()");
+      assert.ok(ops.some(op => op.path?.[0] === "points"), "proposal must include wire points diff");
+    } finally { globalThis.WafflePCBEdit = realPCBEdit; }
+
+    const lockedSheet = sheetOf(between.map(i => i.id === "a" ? {angle: 0, locked: true, ...i} : i)), lockedBefore = JSON.stringify(lockedSheet.sch.items);
+    for (const suggestion of [{componentId: "a", field: "y", value: 14 * G}, {componentId: "a", field: "value", value: "99k"}]) {
+      assert.throws(() => AI.draft(suggestion, {project: lockedSheet.p, selection: ["a"], documentId: lockedSheet.sch.id}),
+        err => err.code === "permission_denied" && /locked/i.test(err.message), "locked part must refuse " + suggestion.field);
+      assert.equal(JSON.stringify(lockedSheet.sch.items), lockedBefore);
+    }
+
+    // Union/group lock: unlocked part sharing unionId or groupId with a locked sibling refuses geometric edits, allows value edits.
+    for (const key of ["unionId", "groupId"]) {
+      const grpSheet = sheetOf(between.map(i => i.id === "a" ? {angle: 0, [key]: "u1", ...i} : i.id === "b" ? {locked: true, [key]: "u1", ...i} : i));
+      for (const suggestion of [{componentId: "a", field: "x", value: 5 * G}, {componentId: "a", field: "y", value: 14 * G}, {componentId: "a", field: "angle", value: 90}]) {
+        assert.throws(() => AI.draft(suggestion, {project: grpSheet.p, selection: ["a"], documentId: grpSheet.sch.id}),
+          err => err.code === "permission_denied" && /Grouped objects stay together/.test(err.message) && /B is locked/.test(err.message),
+          key + " must refuse geometric " + suggestion.field);
+      }
+      const valRes = AI.draft({componentId: "a", field: "value", value: "4.7k"}, {project: grpSheet.p, selection: ["a"], documentId: grpSheet.sch.id});
+      assert.equal(valRes.ops.length, 1, key + " allows non-geometric value edit");
+    }
+    const unrelatedLock = sheetOf(between.map(i => i.id === "a" ? {angle: 0, ...i} : i.id === "b" ? {locked: true, ...i} : i));
+    assert.ok(AI.draft({componentId: "a", field: "y", value: 14 * G}, {project: unrelatedLock.p, selection: ["a"], documentId: unrelatedLock.sch.id}).ops.length > 0,
+      "unrelated locked sibling does not block unlocked part");
   });
   await check("AI · several parts are judged together", () => {
     const s = sheetOf([part("a", 10, 10), part("c", 10, 12), wire("w", [12, 10], [12, 12])]), before = nets(s);

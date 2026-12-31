@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Field declarations are independent of query syntax. The notebook owns unit parsing,
 // conversion, uncertainty and scalar semantics. Only a bound/compared field can supply units.
 if (!globalThis.WafflePackedBoard && typeof require === "function") require("../../kernel/model/packed-board.js");
@@ -16,11 +17,12 @@ globalThis.WaffleQueryFields=(()=>{
   }
   add("value","polymorphic",null,"Value",["value"],["part","resistor","capacitor","inductor"]);
   add("power","quantity","W","Power",["power","power rating","rated power"],["part","resistor","capacitor","inductor"]);
-  add("voltage","quantity","V","Voltage",["voltage","rated voltage","voltage rating"],["part","resistor","capacitor","inductor","signal","net"]);
+  add("voltage","quantity","V","Voltage",["voltage","rated voltage","voltage rating","voltage - rated"],["part","resistor","capacitor","inductor","signal","net"]);
   add("tolerance","quantity","%","Tolerance",["tolerance"],["part","resistor","capacitor","inductor"]);
   add("tcr","quantity","ppm/K","Temperature coefficient",["tcr","temperature coefficient","tempco"],["part","resistor","capacitor","inductor"]);
   const geometry=["track","arc","via","pad","hole","fill","region","text","label","netlabel","power","port","offsheet","junction","busentry","graphic","textframe","note","noerc","image","imagemarkup","part","component","wire","net","room","polygon","object"];
   for(const id of ["width","length","x","y","diameter","height","clearance"])add(id,"quantity","mm",id[0].toUpperCase()+id.slice(1),[id],geometry);
+  for(const id of ["x1","y1","x2","y2"])add(id,"quantity","mm",id.toUpperCase(),[id],["track","arc","wire","bus","line","object"]);
   add("holeDiameter","quantity","mm","Hole diameter",["holeDiameter","hole","drill","holeSize"],geometry);
   add("rotation","quantity","deg","Rotation",["rotation","angle"],geometry);
   add("qty","quantity","ea","Quantity",["qty","quantity"],["bom","bomRow","row","table"]);
@@ -240,5 +242,7 @@ globalThis.WaffleQueryFields=(()=>{
   // query-service.js), and a headless command given a board-only one goes to a PCB layout (commands-headless.js).
   const PCB_ONLY_KINDS=new Set(["track","via","pad","polygon","region","fill","keepout","room","hole"]);
   const SCH_ONLY_KINDS=new Set(["wire","bus","busentry","netlabel","port","offsheet","power","powerport","sheetsymbol","junction","pin"]);
-  return Object.freeze({describe,complete,fieldValue,adapt,declare,parameters,PCB_ONLY_KINDS,SCH_ONLY_KINDS});
+  const exported = Object.freeze({describe,complete,fieldValue,adapt,declare,parameters,PCB_ONLY_KINDS,SCH_ONLY_KINDS});
+  WaffleKernelHost.provide("queryFields", exported);
+  return exported;
 })();

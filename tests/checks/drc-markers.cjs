@@ -5,6 +5,7 @@
 // Node: node tests/checks/drc-markers.cjs   JSC: scripts/test-jsc.sh drc-markers
 const assert = require("node:assert/strict");
 require("../support/follow.cjs").page({runs: true});
+require("../../app/shell/prefs-theme-i18n/i18n.js");
 require("../../app/kernel/model/model.js");
 require("../../app/shell/workbench/nav-common.js");
 require("../../app/kernel/model/spatial.js");
@@ -1052,7 +1053,7 @@ test("overlay draws highlights, glyphs, detail lines and labels", () => {
   // Markers off: no renderer.
   const host = {defs: () => defs, units: () => "mm", invalidate() {}, info() {}};
   assert.ok(M.renderFor(host, b, list));
-  M.setVisible(false, host); assert.equal(M.renderFor(host, b, list), null); M.setVisible(true, host);
+  WaffleProblemMarks.setVisible(false); assert.equal(M.renderFor(host, b, list), null); WaffleProblemMarks.setVisible(true);
 });
 
 test("zoom to a violation frames its objects", () => {
@@ -1438,6 +1439,45 @@ test("a chosen short lights its copper: the objects of its island that carry its
     M.lightShort(host, null);
     assert.equal(applied, null, "no short chosen: no light");
   } finally { delete globalThis.WaffleQueryView; U.reset(); }
+});
+
+test("meander edits keep the marker row table and pane eligibility without rebuilding", () => {
+  const U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal;
+  const tracks = Array.from({length: 12}, (_, i) => track("t" + i, "A", [[i * 3, 0], [i * 3 + 2, 0]]));
+  const d = board(tracks), project = {documents: [d], library: []}, defs = new Map();
+  const list = tracks.map(t => ({type: "width", id: t.id, at: [t.points[0][0], 0]}));
+  U.reset(); U.mark(project);
+  const canvas = {}, publication = {}, host = {doc: () => d, defs: () => defs, revision: () => 1};
+  const options = {hidden: new Set(), layer: "Top", layerMode: "all"};
+  let checks = 0;
+  const paint = () => {
+    const beforeRows = M.overviewStats().rows, beforeChecks = checks;
+    M.renderFor(host, d, list, {publication}).overlay(WafflePDF.recorder(2000, 200).ctx,
+      {canvas, width: 2000, height: 200, scale: 40, options, selectable: () => { checks++; return true; },
+        worldToScreen: p => p.map(x => x * 40), worldViewport: () => [-5, -5, 50, 5]});
+    return {rows: M.overviewStats().rows - beforeRows, checks: checks - beforeChecks};
+  };
+  try {
+    const first = paint();
+    assert.ok(first.rows >= 12 && first.checks >= 12, "first paint builds rows and eligibility");
+    // A meander record edit bumps v.outer and v.meanders together, leaving WaffleJournal.outerOf(v) unchanged.
+    const v0 = J.documentVersions(d, project, true);
+    d.lengthTuning = {version: 1, groups: [], targets: {}, meanders: [{id: "m1", source: {trackId: "t0"}}]};
+    J.record(project, {doc: d, fields: ["lengthTuning"]});
+    const v1 = J.documentVersions(d, project, true);
+    assert.ok(v1.outer > v0.outer && v1.meanders > v0.meanders, "journal counted the meander record");
+    assert.equal(J.outerOf(v1), J.outerOf(v0), "outerOf stays unchanged across meander edit");
+    const afterMeander = paint();
+    assert.equal(afterMeander.rows, 0, "meander edit does not rebuild marker rows");
+    assert.equal(afterMeander.checks, 0, "meander edit does not reset pane eligibility");
+    // A minimal WaffleJournal stub without outerOf still works via WaffleFixedJournal.outerOf.
+    const saved = globalThis.WaffleJournal;
+    try {
+      globalThis.WaffleJournal = {documentVersions: (doc, proj, c) => saved.documentVersions(doc, proj, c)};
+      const afterStub = paint();
+      assert.equal(afterStub.rows, 0, "minimal WaffleJournal stub without outerOf reuses cached rows");
+    } finally { globalThis.WaffleJournal = saved; }
+  } finally { U.reset(); }
 });
 
 console.log(passed + " drc-markers tests passed");

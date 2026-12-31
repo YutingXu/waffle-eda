@@ -2,7 +2,7 @@
 // Reopen the bytes from a real Task 27 import after editing the native model.
 // The checks of tilde fields and the Pro owner graph inspect the target documents directly.
 const assert=require("node:assert/strict"), fs=require("node:fs"), path=require("node:path");
-for(const n of ["model","sch-objects","sch-appearance","hierarchy","board-shape","board-shape-sources","net-intent","signals","altium-rules","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","stackup","polygon-pour","altium-ids","source-file","pcb-import","sexpr","import-easyeda-log", "import-easyeda","import-link","io","altium-rule-conversion", "import-rules","translator-table","translator-registry","translator-provenance","format-2-codec","format-2-units","format-2-values","format-2-model","translator-adapters","translators","zip","export-easyeda","export-easyeda-standard","export-easyeda-pro"])require(require("../support/app-source-paths.cjs").appFile(n+".js"));
+for(const n of ["model","sch-objects","sch-appearance","hierarchy","board-shape","board-shape-sources","net-intent","signals","altium-rules","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","stackup","polygon-pour","altium-ids","source-file","pcb-import","sexpr", "import-formats","import-easyeda-log", "import-easyeda","import-link","io","altium-rule-conversion", "import-rules","translator-table","translator-registry","translator-provenance","format-2-codec","format-2-units","format-2-values","format-2-model","translator-adapters","translators","zip","export-easyeda","export-easyeda-standard","export-easyeda-pro"])require(require("../support/app-source-paths.cjs").appFile(n+".js"));
 const enc=txt=>WaffleZip.utf8(txt), txt=b=>WaffleImportFormats.utf8(b), fixture=n=>({name:n,bytes:new Uint8Array(fs.readFileSync(path.join(__dirname,"../fixtures/import",n)))}),
   open=files=>WaffleTranslators.import(files.map(f=>({name:f.name,bytes:f.bytes || enc(f.text)})),{source_rules:"use"}),
   copy=v=>JSON.parse(JSON.stringify(v)), close=(a,b)=>assert.ok(Math.abs(a-b)<.0002,a+" must equal "+b);
@@ -233,8 +233,9 @@ console.log("PASS edited Pro project and selected sheet, package owners, linked 
   const stdAgain=save({model:stdRe},{edition:"standard"}), againSch=JSON.parse(stdAgain.files.find(f=>JSON.parse(f.text).head.docType==="1").text);
   const againLibs=againSch.shape.filter(s=>s.startsWith("LIB~"));
   assert.ok(againLibs.length && againLibs.every(s=>s.includes("P~show~0~9~") && s.includes("P~show~4~8~")),"Undefined stays Undefined and Power stays Power over a second round trip");
-  assert.equal(stdRePcb.items.filter(i=>i.kind==="graphic" && i.layer==="Keepout").length,4,"board keepouts round-trip as Keepout outlines");
-  assert.equal(stdRe.library.find(d=>d.id===stdRePcb.items.find(i=>i.kind==="part").def).footprint.shapes.filter(s=>s.layer==="Keepout").length,1,"footprint keepout round-trips as Keepout shape");
+  assert.equal(stdRePcb.items.filter(i=>i.kind==="graphic" && (i.layer==="Keepout" || i.keepout===true)).length,4,"board keepouts round-trip as keepout regions");
+  assert.deepEqual(stdRePcb.items.filter(i=>i.kind==="graphic" && (i.layer==="Keepout" || i.keepout===true)).map(i=>i.layer).sort(),["Bottom","Keepout","Keepout","Top"],"single-layer copper cutouts keep their layer while Multi cutouts map to Keepout");
+  assert.equal(stdRe.library.find(d=>d.id===stdRePcb.items.find(i=>i.kind==="part").def).footprint.shapes.filter(s=>s.layer==="Top" && s.keepout===true).length,1,"Top footprint keepout round-trips as Top copper keepout shape");
 
   const proOut=save({model:p},{edition:"pro"}), pg=proGraph(proOut.files[0].bytes);
   const symName=[...pg.files.keys()].find(n=>n.startsWith("SYMBOL/"));
@@ -247,8 +248,11 @@ console.log("PASS edited Pro project and selected sheet, package owners, linked 
   assert.ok(!pg.boardFiles[0].some(r=>["FILL","LINE","POLY"].includes(r[0])),"Pro board never emits FILL/LINE/POLY for keepouts");
   const fooName=[...pg.files.keys()].find(n=>n.startsWith("FOOTPRINT/"));
   assert.ok(!pg.rows(fooName).some(r=>["FILL","LINE","POLY"].includes(r[0])),"Pro footprint never emits FILL/LINE/POLY for keepouts");
-  for(const koId of ["ko-layer","ko-top","ko-open","ko-kind","ko-kind-bottom"])assert.equal(proOut.report.find(r=>r.ref.object===koId).status,"dropped");
-  assert.equal(proOut.report.find(r=>r.kind==="Footprint artwork").status,"dropped");
+  assert.equal(pg.boardFiles[0].filter(r=>r[0]==="REGION").length,4,"Pro board exports closed keepouts as REGION");
+  assert.equal(pg.rows(fooName).filter(r=>r[0]==="REGION").length,1,"Pro footprint exports closed keepout as REGION");
+  for(const koId of ["ko-layer","ko-top","ko-kind","ko-kind-bottom"])assert.equal(proOut.report.find(r=>r.ref.object===koId).status,"approximated");
+  assert.equal(proOut.report.find(r=>r.ref.object==="ko-open").status,"dropped");
+  assert.equal(proOut.report.find(r=>r.kind==="Footprint artwork").status,"approximated");
   const proRe=open(proOut.files).model, proReSch=sheet(proRe);
   assert.equal(proReSch.items.filter(i=>i.kind==="part").length,2);
   assert.ok(proReSch.items.some(i=>i.kind==="part" && i.unit===2));
@@ -300,7 +304,7 @@ async function usedRulesInFirstSave() {
       assert.deepEqual(Object.keys(table(only)),["clearance"]);close(table(only).clearance*.254,.2);
       assert.deepEqual(Array.from(rows,r=>[r.kind,r.kept,r.approximated,r.dropped]),[["Board rule clearance",1,0,0]]);
       const intoPro=await prepare(reopened,"pro",evidence);
-      assert.equal(intoPro.report.kinds.find(k=>k.kind==="Board design rules").dropped,1);
+      assert.equal(intoPro.report.kinds.find(k=>k.kind==="Board design rules").approximated,1);
     }
     const all=await C.import([fixture("demo-easyeda-pcb.json")]),real=await prepare(all);
     assert.deepEqual(Object.keys(table(real)).sort(),["clearance","trackWidth","viaHoleD"]);
@@ -347,7 +351,8 @@ async function usedRulesInFirstSave() {
   const shapes=JSON.parse(std.files.find(f=>JSON.parse(f.text).head.docType==="3").text).shape.map(s=>s.split("~"));
   assert.deepEqual(shapes.filter(s=>["COPPERAREA","SOLIDREGION"].includes(s[0])).map(s=>[s[0],s[0]==="COPPERAREA"?s[2]:s[1],s[0]==="COPPERAREA"?s[3]:s[4]]),[["COPPERAREA","1","GND"],["SOLIDREGION","1","cutout"],["SOLIDREGION","1","cutout"]]);
   assert.equal(proGraph(pro.files[0].bytes).boardFiles[0].filter(r=>r[0]==="POUR").length,1);
-  for(const id of ["cutout","shelvedCutout"]) assert.deepEqual([row(std,id).status,row(pro,id).status,row(pro,id).reason],["approximated","dropped",row(pro,"cutout").reason]);
+  assert.equal(proGraph(pro.files[0].bytes).boardFiles[0].filter(r=>r[0]==="REGION").length,2);
+  for(const id of ["cutout","shelvedCutout"]) assert.deepEqual([row(std,id).status,row(pro,id).status,row(pro,id).reason],["approximated","approximated",row(pro,"cutout").reason]);
   for(const out of [std,pro]) {
     assert.match(row(out,"shelved").reason,/no copper/);assert.equal(row(out,"shelved").status,"dropped");
     assert.deepEqual(out.report.filter(r=>r.kind==="Filled copper region").map(r=>r.status),["dropped"]);

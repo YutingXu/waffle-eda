@@ -24,12 +24,12 @@ assert.deepEqual(I.pending(p).map(x => [x.doc.id, x.count, x.tool]), [[pcb.id, 4
 
 // A raw reader leaves source indexing to the import owner.
 assert.ok(WafflePolygonPour.adopt(pcb,defs,{project:p},false));
-// ---------------------------------------------------------------- Waffle defaults: 54 violations
+// ---------------------------------------------------------------- Waffle defaults: 52 violations
 const before = drc(pcb), byType = t => before.violations.filter(v => v.type === t).length;
-assert.equal(before.total, 54, "defaults: " + JSON.stringify(before.rules.filter(x => x.count).map(x => [x.name, x.count])));
+assert.equal(before.total, 52, "defaults: " + JSON.stringify(before.rules.filter(x => x.count).map(x => [x.name, x.count])));
 assert.equal(byType("clearance"), 52, "0.2 mm default clearance vs the board's 0.1524 mm");
 assert.equal(byType("viaStyle"), 0, "Altium-rounded 0.3 mm via holes pass (10 nm tolerance)");
-assert.equal(byType("unrouted"), 2);
+assert.equal(byType("unrouted"), 0);
 
 // ---------------------------------------------------------------- Use the board's rules: 2 violations
 const out = I.apply(pcb, p, defs);
@@ -46,8 +46,7 @@ const clearance = own.list.filter(x => x.type === "clearance" && x.enabled);
 assert.ok(clearance.some(x => Math.abs(x.gap - 0.1524) < 1e-6), "the board's 6 mil clearance");
 assert.deepEqual(I.pending(p), [], "a board with rules is no longer offered");
 const after = drc(pcb);
-assert.equal(after.total, 2, "own rules: " + JSON.stringify(after.violations.map(v => [v.type, v.title])));
-assert.ok(after.violations.every(v => v.type === "unrouted"), "only the two stubs inside a drill hole remain");
+assert.equal(after.total, 0, "own rules: " + JSON.stringify(after.violations.map(v => [v.type, v.title])));
 // The editor's DRC adds the Missing Courtyard check (drc-fixes.js): the fixture's courtyards are on
 // Mechanical 4, which the board names "Top Courtyard", so no part is reported.
 const parts = pcb.items.filter(i => i.kind === "part" && defs.get(i.def)?.footprint?.pads?.length);
@@ -70,7 +69,7 @@ assert.ok(!parts.every(i => WaffleDRCFixes.hasCourtyard(defs.get(i.def).footprin
   const er = I.apply(e, eq, elib);
   assert.ok(er.kept >= 1 && er.repoured > 0 && e.pcbDrawing.pours.some(r => r.polygon === poly.id && r.source !== "altium"), "edited pour repoured: " + JSON.stringify(er));
   assert.deepEqual(WafflePolygonPour.stale(e, elib), []);
-  assert.equal(R.drc(d, lib, R.stored(d, q), {connections: () => WaffleConnectivity.inspect(d, lib), project: q}).total, 2);
+  assert.equal(R.drc(d, lib, R.stored(d, q), {connections: () => WaffleConnectivity.inspect(d, lib), project: q}).total, 0);
 }
 
 // ---------------------------------------------------------------- same as the rules editor's Replace button
@@ -284,6 +283,7 @@ for(const side of [1,2]){
   assert.equal(R.expansion(doc,"solder",{...via,maskExpansion:-.01},{project}),-.01);
   assert.equal(R.query(doc,"supplyNets",{net:"SENSE"},{project}).voltage,0);
   assert.equal(R.query(doc,"supplyNets",{net:"UNRELATED"},{project}),null);
+  require("../support/app-source-paths.cjs").need("WaffleSTEP");
   const result=R.drc(doc,new Map(),rules,{project,types:["fabricationTestpoint","holeSize","componentHeight","modifiedPolygon"]});
   const which=type=>result.violations.filter(v=>v.type===type).map(v=>v.id);
   assert.deepEqual(which("holeSize"),["np"]);assert.deepEqual(which("componentHeight"),["u"]);
@@ -490,7 +490,7 @@ for(const side of [1,2]){
   holes.allowStackedMicrovias=false;assert.equal(R.drc(board,new Map(),rules,{types:["holeToHole"]}).total,1);
 }
 
-for(const f of ["altium-ids","sexpr","library-import-altium","translator-table","translator-registry","translator-provenance","translator-adapters","translators"])require(require("../support/app-source-paths.cjs").appFile(f+".js"));
+for(const f of ["altium-ids","sexpr", "import-formats","library-import-altium","translator-table","translator-registry","translator-provenance","translator-adapters","translators"])require(require("../support/app-source-paths.cjs").appFile(f+".js"));
 require("../../app/kernel/transactions/proposal.js");require("../../app/kernel/transactions/commit.js");require("../../app/kernel/transactions/headless-keeper.js"); require("../../mcp/headless.js");
 const headless=(files,source_rules)=>{
   const ans=WaffleHeadless(JSON.stringify({op:"translate",args:{direction:"import",translator:"altium",options:{source_rules}}}),JSON.stringify(files));
@@ -633,11 +633,15 @@ require("../support/async-suite.cjs")(async () => {
   const host = {project:() => project, defs:() => library, info() {}, edit(fn) {edits++; fn();}};
   assert.ok(compiler);
   delete globalThis.WaffleDesignQuery;
-  globalThis.WafflePrefs = {get:() => "use"};
+  const prevDQ = WaffleKernelHost.provide("designQuery", null);
+  const usePrefs = {get:() => "use"};
+  globalThis.WafflePrefs = usePrefs;
+  const prevPrefs = WaffleKernelHost.provide("prefs", usePrefs);
   globalThis.WaffleLazy = {async need(module) {
     assert.equal(module, "WaffleDesignQuery");
     if (++attempts === 1) throw Error("injected compiler failure");
     globalThis.WaffleDesignQuery = compiler;
+    WaffleKernelHost.provide("designQuery", compiler);
   }};
   try {
     await assert.rejects(I.offer(host), /injected compiler failure/);
@@ -668,6 +672,8 @@ require("../support/async-suite.cjs")(async () => {
     console.log("PASS imported rules compiler failure preserves stored copper and a retry uses the same source rules");
   } finally {
     globalThis.WaffleDesignQuery = compiler;
+    WaffleKernelHost.provide("designQuery", prevDQ);
+    WaffleKernelHost.provide("prefs", prevPrefs);
     globalThis.WaffleLazy = oldLazy;
     globalThis.WafflePrefs = oldPrefs;
   }

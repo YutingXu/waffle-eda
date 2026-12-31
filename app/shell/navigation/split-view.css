@@ -46,6 +46,7 @@
 /* The GPU board layer (canvas-gpu.js) is placed over the editor canvas by its own offsets: no margin of its own. */
 #editor-area.has-pane-tabs .split-pane>canvas:not(.atrium-gpu-board) {height:calc(100% - var(--chrome-tab-height));margin-top:var(--chrome-tab-height)}
 .has-pane-tabs .split-pane>.active-bar {top:calc(var(--chrome-tab-height) + var(--s-6))}
+.has-pane-tabs .split-pane>.ui-viewport-layer {top:var(--chrome-tab-height)}
 .pane-tab {cursor:default;padding:0 4px 0 12px}
 .pane-tabs:not(.is-active) .pane-tab[aria-selected=true] {color:var(--chrome-ink)}
 .pane-close {flex:none;display:inline-flex;align-items:center;justify-content:center;padding:0;border:0;background:transparent;

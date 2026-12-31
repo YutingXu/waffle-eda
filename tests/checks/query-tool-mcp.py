@@ -48,7 +48,7 @@ def main():
         for flags in ((), ("--read-only",)):
             with Session(path, *flags) as mcp:
                 listed = {tool["name"]: tool for tool in mcp.request("tools/list", {})["result"]["tools"]}
-                assert "query" in listed and listed["query"]["annotations"]["readOnlyHint"] is bool(flags), sorted(listed)
+                assert "find_objects" in listed and listed["find_objects"]["annotations"]["readOnlyHint"] is bool(flags), sorted(listed)
 
                 # The tool is the Design Query search under the argument names the other tools use.
                 direct = mcp.call("run_command", dict(command="butter.query.search", mode="read",

@@ -943,14 +943,16 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
     d.items.push({id: "v", kind: "via", x: 0, y: 0, diameter: 1, drill: .4, net: "A", layer: "Multi"}, {id: "t", kind: "track", points: [[0, 0], [8, 0]], width: .2, layer: "Top", net: "A"});
     T.apply(d, T.plan(d, new Map(), {}));
     const drops = d.items.filter(T.isTeardrop).map(i => i.id), start = JSON.stringify(d.items), told = []; assert.ok(drops.length);
-    globalThis.WaffleTeardrops = {...T, rebuild() { throw Error("boom"); }};
+    const broken = {...T, rebuild() { throw Error("boom"); }};
+    globalThis.WaffleTeardrops = broken;
+    WaffleKernelHost.provide("teardrops", broken);
     try {
       for (const o of [{report: e => told.push(e.message)}, undefined]) {
         d.items = JSON.parse(start); d.items.find(i => i.id === "v").x = 3;
         const r = B.settle(d, proj, undefined, o);
         assert.deepEqual([r.teardrops, r.rebuilt, d.items.filter(T.isTeardrop).length], [drops, [], 0]);
       }
-    } finally { globalThis.WaffleTeardrops = T; }
+    } finally { globalThis.WaffleTeardrops = T; WaffleKernelHost.provide("teardrops", T); }
     assert.deepEqual(told, ["boom"]);
   }
   { // A rebuilt teardrop keeps the fields plan does not set (its union, a name).

@@ -93,4 +93,18 @@ if (globalThis.WaffleAutorouter?.copperIndex) {
   assert.equal(AR.boardLayers(board, defs).length, 128);
 }
 if (globalThis.WaffleRouter?.copperLayers) assert.equal(WaffleRouter.copperLayers(board, defs).length, 128, "interactive router layers");
+// Invalid spans must not cross any layer or upgrade to through-board [0, 127].
+const badVia = {kind: "via", x: 1, y: 1, fromLayer: "NotALayer", toLayer: "AlsoInvalid"};
+assert.equal(WaffleLayers.holeOn(badVia, null, "Top", board), false);
+assert.deepEqual(WaffleLayers.holeLayers(badVia, null, board, {regionAt: () => ({lacks: [1], copper: ["Top"]})}), []);
+// padDimensions preserves drill when holeOnly is true, and pruneOrphanMeanders does not mutate lengthTuning in place.
+assert.equal(Waffle.padDimensions({w: 0, h: 0, drill: 0.4, holeOnly: true}, "drill", 0.8).drill, 0.8);
+assert.equal(Waffle.padDimensions({w: 0.5, h: 0.5, drill: 0.4, holeOnly: true}, "drill", 0.8).drill, 0.8);
+{
+  const origTunings = {meanders: [{id: "m1", source: {trackId: "missing-track"}}]};
+  const bd = {id: "b-meander", kind: "pcb", items: [], lengthTuning: origTunings};
+  Waffle.pruneOrphanMeanders(bd);
+  assert.equal(origTunings.meanders.length, 1, "pruneOrphanMeanders does not mutate original lengthTuning object");
+  assert.equal(bd.lengthTuning?.meanders?.length ?? 0, 0);
+}
 console.log("128 layers ok (DRC " + ms + " ms, " + copper.length + " copper Gerbers)");

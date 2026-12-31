@@ -1,4 +1,6 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 // Rooms: board regions that hold a group of components, usually one channel of a
 // multichannel design (multichannel.js creates one per channel on Update Board).
 //
@@ -245,7 +247,7 @@ globalThis.WaffleRooms = (() => {
   // The rooms that the island of each wanted track or via lies wholly in (a pad by its centre).
   function islandRooms(doc, defs, project, rooms, boxes, wanted) {
     const C = globalThis.WaffleConnectivity;
-    if (!C?.islands) throw Error("Telling a room's copper from copper joined outside it needs the connectivity module (connectivity.js).");
+    if (!C?.islands) throw Error("Telling a room's copper from copper joined outside it needs the connectivity module.");
     const byId = new Map(doc.items.map(i => [i.id, i])), out = new Map();
     for (const group of C.islands(doc, defs, {project, pours:false})) {
       if (!group.some(e => wanted.has(e.id))) continue;
@@ -443,7 +445,7 @@ globalThis.WaffleRooms = (() => {
   }
   // Move Room: pick a room, it follows the pointer, a second click places it (as in Altium).
   async function moveRoom(doc) {
-    const room = await pickRoom(doc, "Move Room"); if (!room) return;
+    const room = await pickRoom(doc, "Move room"); if (!room) return;
     if (room.locked) {H.info("Room " + room.name + " is locked."); return;}
     const start = H.pointer?.() || bbox(room.points).slice(0, 2);
     drag = {room:room.id, start:H.snapAt(start), delta:[0, 0], follow:true};
@@ -476,7 +478,7 @@ globalThis.WaffleRooms = (() => {
   async function deleteCommand(doc) {
     const picked = [...new Set(H.selection().map(id => roomFor(doc, {selection:[id]})).filter(Boolean))];
     if (picked.length) {deleteRooms(picked); return;}
-    const room = await pickRoom(doc, "Delete Room");
+    const room = await pickRoom(doc, "Delete room");
     if (room) deleteRooms([room]);
   }
   // Delete Room: the rooms go, their components and copper stay. One undo step; locked rooms are kept.
@@ -504,6 +506,9 @@ globalThis.WaffleRooms = (() => {
   const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once:true});
 
+  WaffleKernelHost.when("model", W => W.registerValidator("rooms", {
+    document(d, {invalid}) { if (d.rooms != null) validate(d.rooms, invalid); }
+  }), "validator:rooms");
   return {validate, list, make, rectPoints, bbox, origin, inside, channelOf, roomOf, members, contents, roomFor, ecoRoom, uniqueName, shapeProblem, corners, partsInside, add, setPoints, remove, partPoints, itemPoints, within, roomCopper, around,
     fitPlan, applyFit, movePlan, applyMove, repour, check, drc, roomAt, install, ensureRuleType};
 })();

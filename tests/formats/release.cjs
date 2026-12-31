@@ -6,7 +6,7 @@ require("../support/utc.cjs");   // package names carry the local date of a fixe
 const assert = require("node:assert/strict"), {release, preview: generate} = require("../support/release-here.cjs");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "parts", "spatial", "pcb-appearance", "pcb-pours", "stackup", "board-shape",
-  "rigid-flex", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "variants", "bom", "step-export", "kicad-export", "sch-objects", "kicad-schematic", "ipc2581", "ipc356", "hierarchy", "panel", "waivers", "drc-waivers", "output-jobs",
+  "rigid-flex", "zip", "sexpr", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "variants", "bom", "step-export", "kicad-export", "sch-objects", "kicad-schematic", "ipc2581", "ipc356", "hierarchy", "panel", "waivers", "drc-waivers", "output-jobs",
   "shared/encoding-crypto/vendor/zipjs-deflate", "odb-eda", "odb", "resolved-geometry", "release", "release-preview", "translator-provenance", "import-sidecars"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const J = WaffleOutputJobs, R = WaffleRelease, date = new Date(Date.UTC(2026, 10, 19, 12, 0, 0));
 const text = d => typeof d === "string" ? d : new TextDecoder().decode(d);
@@ -91,9 +91,10 @@ require("../support/async-suite.cjs")(async () => {
     const set = {name:"Cold", variants:"base", outputs:["bom", "pnp"].map(kind => ({kind, options:{variant:lite.id}}))};
     try {
       delete globalThis.WaffleVariants;
+      WaffleKernelHost.provide("variants", null);
       await assert.rejects(generate(p, set, {date}), /load assembly variants/i);
       assert.throws(() => R.releaseSync(p, set, {date, force:true}), /load assembly variants/i);
-    } finally { globalThis.WaffleVariants = V; }
+    } finally { globalThis.WaffleVariants = V; WaffleKernelHost.provide("variants", V); }
     const run = await release(p, set, {date});
     assert.ok(run.ok);
     for (const file of [/BOM.*\.csv$/, /Pick Place.*\.csv$/]) {
@@ -358,10 +359,12 @@ require("../support/async-suite.cjs")(async () => {
       const checked = R.preflight(p, odb, {odbEnabled:true});
       assert.throws(() => R.releaseSync(p, odb, {date, preflight:checked, odbEnabled:false}), /changed since pre-flight/);
       delete globalThis.WaffleRules;
+      WaffleKernelHost.provide("rulesEngine", null);
       const partial = R.preflight(p, set);
       globalThis.WaffleRules = rules;
+      WaffleKernelHost.provide("rulesEngine", rules);
       assert.throws(() => R.releaseSync(p, set, {date, preflight:partial}), /changed since pre-flight/);
-    } finally { globalThis.WaffleNavHost = host; globalThis.WaffleRules = rules; }
+    } finally { globalThis.WaffleNavHost = host; globalThis.WaffleRules = rules; WaffleKernelHost.provide("rulesEngine", rules); }
   }
 
   // Pre-flight belongs to one reviewed project, job and population.
@@ -834,6 +837,10 @@ require("../support/async-suite.cjs")(async () => {
     const baseFab = await generate(p,onlyGerber,{date,variant:null}), liteFab = await generate(p,onlyGerber,{date,variant:lite.id});
     const fingerprints = run => run.files.map(f => [f.name,J.sha256(f.data)]);
     assert.deepEqual(fingerprints(baseFab),fingerprints(liteFab),"fit-only variants do not alter even uncached fabrication notes");
+    const other = Waffle.clone(p);
+    Object.values(other.variants.find(v => v.id === lite.id).parts)[0].params = {Tolerance:"1%"};
+    assert.deepEqual([null, lite.id].map(id => R.fabricationVariant(p, id)), [null, null]);
+    assert.equal(R.fabricationVariant(other, lite.id), lite.id, "a changed part may change the board");
     assert.ok(!text(pick(l, /Pick Place/).data).includes('"' + r1.ref + '"'), "the not-fitted part leaves the Lite pick and place");
     assert.ok(text(pick(b, /Pick Place/).data).includes('"' + r1.ref + '"'));
     assert.equal(JSON.parse(text(pick(l, /release\.json$/).data)).variant.name, "Lite");
@@ -883,6 +890,13 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(cmp.bom.changed.map(c => [c.ref, c.fields.join()]), [[c1.ref, "comment"]]);
     assert.equal(cmp.design, null, "no diff engine loaded here");
     assert.ok(cmp.notes.some(n => /diff engine/.test(n)));
+  }
+
+  // ---- The same design on two days: only the page that lists the checksums differs, a pick and place header does not
+  {
+    const p = project(), made = (...day) => R.releaseSync(p, "Generic fab + assembly", {date: new Date(Date.UTC(...day)), force: true, variants: "base"}).record, {files} = R.compare(made(2026, 10, 19, 12), made(2027, 1, 3, 9, 30));
+    assert.deepEqual([files.added, files.removed, files.changed.map(f => f.path)], [[], [], ["RELEASE.md"]]);
+    assert.ok(files.datesOnly.some(f => /Pick Place/.test(f)));
   }
 
   // ---- Synchronous release (MCP) makes the same package; groups; BOM cost ---------------
@@ -1032,7 +1046,7 @@ require("../support/async-suite.cjs")(async () => {
   }
   // Loading a folder's frozen revision chunks does not change the working design.
   {
-    for (const m of ["source-file", "sexpr", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "revisions"])
+    for (const m of ["source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "revisions"])
       require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
     const p = project(), set = {name:"History", outputs:[{kind:"pnp"}, {kind:"bom"}]};
     WaffleRevisions.freeze(p, {letter:"A"});

@@ -51,13 +51,15 @@ globalThis.WaffleConstraintsView = (() => {
     const runBtn = button("Check clearance", () => runClearance(), null, "Run the clearance check and count violations per class pair");
     for (const b of [failing, colsBtn, tplBtn, csvBtn, runBtn]) b.dataset.variant = "quiet";
     tools.setAttribute("role", "toolbar"); tools.setAttribute("aria-label", "Constraint manager");
-    tools.append(WaffleUI.searchField(search, {cls: "cm-find", type: true}), failing, colsBtn, tplBtn, runBtn, el("span", null, "ui-toolbar-spacer"), csvBtn);
+    const find = WaffleUI.searchField(search, {cls: "cm-find", type: true});
+    tools.append(find, failing, colsBtn, tplBtn, runBtn, el("span", null, "ui-toolbar-spacer"), csvBtn);
     const disposeQF = globalThis.WaffleLazy?.queryFilter?.(search, {domain: "nets", project, doc: board, onReady: () => repaint(), onAccept: () => { state.query = search.value; repaint(); }});
-    const body = el("div", null, "ui-sheet-body ui-dialog-body"), wrap = el("div", null, "ui-sheet-wrap"); wrap.tabIndex = 0;
+    const body = el("div", null, "ui-sheet-body ui-dialog-body"), wrap = el("div", null, "ui-sheet-wrap"); wrap.tabIndex = 0; wrap.setAttribute("role", "tabpanel");
     const table = el("table", null, "ui-sheet-grid"), colgroup = el("colgroup"), thead = el("thead"), tbody = el("tbody");
-    table.append(colgroup, thead, tbody); wrap.append(table);
+    const none = el("div"); // in place of the rows: what is missing and what makes it, or what hides it
+    table.append(colgroup, thead, tbody); wrap.append(table, none);
     const side = el("div", null, "cm-side"); side.hidden = true;
-    const matrix = el("div", null, "ui-sheet-wrap cm-matrix"); matrix.hidden = true;
+    const matrix = el("div", null, "ui-sheet-wrap cm-matrix"); matrix.hidden = true; matrix.setAttribute("role", "tabpanel");
     body.append(wrap, matrix, side);
     // The footer: the sheet's summary, then the last message (an export, an edit, an error).
     const status = WaffleUI.statusLine(""), statusText = status.querySelector(".ui-status-text");
@@ -201,7 +203,7 @@ globalThis.WaffleConstraintsView = (() => {
         const c = typeof x === "number" && typeof y === "number" ? x - y : natural(String(x), String(y)); return (c || natural(a[1].name, b[1].name)) * dir; });
       return decorated.map(x => x[1]);
     }
-    const grid = WaffleWindowedTable(wrap, tbody, () => cols.length, paintRow, {rowHeight: 24});
+    const grid = WaffleWindowedTable(wrap, tbody, () => cols.length, paintRow);
     function inCellRange(rIdx, cIdx) {
       if (!state.range) return false;
       const {r0, r1, c0, c1} = normRange(state.range, rows.length, cols.length);
@@ -260,19 +262,44 @@ globalThis.WaffleConstraintsView = (() => {
       if (matrixTab()) { wrap.hidden = true; matrix.hidden = false; paintMatrix(); paintSummary(); return; }
       wrap.hidden = false; matrix.hidden = true;
       cols = visibleCols(); K.keepFocus(thead, paintHead);
-      try { rows = sortedRows(); } catch (e) { rows = []; say(e.message, true); }
-      grid.refresh(rows); paintSummary(); background();
+      let failed = false;
+      try { rows = sortedRows(); } catch (e) { rows = []; failed = true; say(e.message, true); }
+      grid.refresh(rows); paintNone(failed); paintSummary(); background();
+    }
+    // An empty tab says what goes there; an empty result says what hides the rows and shows them again. (Rows that could
+    // not be read are neither: the footer says why.)
+    const MAKE = {
+      signals: ["No signals yet", "A signal carries one or more nets from end to end.", "Open signals panel", "signals-panel"],
+      classes: ["No net classes yet", "Tag nets in the Signals panel to give them the same rules.", "Open signals panel", "signals-panel"],
+      tags: ["No tags yet", "Tag signals or nets in the Signals panel to give them the same rules.", "Open signals panel", "signals-panel"],
+      pairs: ["No differential pairs yet", "Set a signal's kind to Differential in the Signals panel.", "Open signals panel", "signals-panel"],
+      groups: ["No matched groups yet", "A Matched Lengths rule makes a group of the nets it covers.", "Design rules…", "rules"],
+      xsignals: ["No xSignals yet", "An xSignal is a path between two pins, through any series parts.", "xSignals…", "xsignal-wizard"]
+    };
+    function paintNone(failed) {
+      const made = getModel().rows(state.tab).length, p = per(state.tab), [title, text, label, action] = MAKE[state.tab] || ["No nets yet", "Nets appear here once pins are connected."];
+      table.hidden = !made;
+      if (rows.length || failed) {
+        const held = none.contains(none.ownerDocument.activeElement);
+        none.replaceChildren();
+        if (held) wrap.focus({preventScroll: true});
+        return;
+      }
+      const all = () => { state.failing = false; failing.setAttribute("aria-pressed", "false"); state.query = search.value = ""; p.filters = {}; repaint(); };
+      const onlyFailing = state.failing && !state.query.trim() && !Object.keys(p.filters).length;
+      K.keepFocus(none, () => none.replaceChildren(made ? K.empty({text: onlyFailing ? "No row fails a constraint." : "No row matches the filter.", actions: [button("Show all rows", all)]})
+        : K.empty({title, text, actions: host && action && (board() || action !== "xsignal-wizard") ? [button(label, () => host.act(action))] : []})));
     }
     const clearCellSel = () => { state.cell = state.cellAnchor = state.range = null; };
     function switchTab(k) {
       state.tab = k; state.sel.clear(); state.anchor = null; clearCellSel(); closeEditor();
       for (const b of tabs.children) {
         const selected = b.dataset.tab === k;
-        if (selected) WaffleUI.labelBy(b, table);
+        if (selected) WaffleUI.labelBy(b, table, wrap, matrix);
         b.setAttribute("aria-selected", String(selected));
         b.tabIndex = selected ? 0 : -1;
       }
-      failing.hidden = colsBtn.hidden = matrixTab(); tplBtn.hidden = k !== "nets" && k !== "pairs" && k !== "classes";
+      find.hidden = failing.hidden = colsBtn.hidden = matrixTab(); tplBtn.hidden = k !== "nets" && k !== "pairs" && k !== "classes";
       if (!side.hidden && (side.dataset.kind === "columns" && matrixTab() || side.dataset.kind === "templates" && tplBtn.hidden)) side.hidden = true;
       if (!side.hidden) side.dataset.kind === "columns" ? paintColumns() : paintTemplates();
       wrap.scrollTop = 0; remember(); repaint();
@@ -670,7 +697,7 @@ globalThis.WaffleConstraintsView = (() => {
         });
         // Per-net, per-pair, and same-net spacing rows beneath the class-to-class matrix.
         const secHead = el("div", null, "ui-section-head cm-spacing-sec");
-        secHead.append(el("h3", "Per-Net & Per-Pair Spacing Rules", "ui-section-title"));
+        secHead.append(el("h3", "Per-net and per-pair spacing rules", "ui-section-title"));
         const addBar = el("div", null, "cm-spacing-add");
         const scopeOpts = () => {
           const out = [["all:", "All"]];
@@ -736,7 +763,7 @@ globalThis.WaffleConstraintsView = (() => {
       // DFA
       const D = globalThis.WaffleDFA, r = dfaRule(Mo.set, false);
       const head2 = el("div", null, "cm-dfa-head");
-      if (!D) { matrix.replaceChildren(el("p", "The DFA module (dfa.js) is not loaded.", "cm-hint")); return; }
+      if (!D) { matrix.replaceChildren(el("p", "The DFA module is not loaded.", "cm-hint")); return; }
       if (!r) {
         // No rule yet: the library's empty state; Add DFA rule is secondary (a live-editing tool has no primary).
         const add = button("Add DFA rule", () => { if (commit("", set => { dfaRule(set, true); return "DFA spacing rule added with the starter matrix."; })) repaint(); });
@@ -792,7 +819,7 @@ globalThis.WaffleConstraintsView = (() => {
         vt.append(tr);
       }
       const note = el("p", res.violations.length ? res.violations.length + " DFA violation" + (res.violations.length === 1 ? "" : "s") + " among " + WaffleI18n.plural(res.parts, "component") + " (" + res.ms + " ms). Click one to show it." : "No DFA violations among " + WaffleI18n.plural(res.parts, "component") + ".", "cm-hint" + (res.violations.length ? " bad" : ""));
-      matrix.replaceChildren(head2, el("p", "Package-pair gaps. Blank cells use the type–any entries, then the default gap (grey shows the effective value). Live while placing and dragging (Tools › Live DFA spacing check).", "cm-hint"), t, note, vt);
+      matrix.replaceChildren(head2, el("p", "Package-pair gaps. Blank cells use the type–any entries, then the default gap (grey shows the effective value). Live while placing and dragging (Tools › Rule checks › Live DFA spacing check).", "cm-hint"), t, note, vt);
     }
     // -------- CSV
     async function exportCsv() {
@@ -826,7 +853,7 @@ globalThis.WaffleConstraintsView = (() => {
     // Hosted by the tool surface in the bottom dock where there is one; without it (a headless page) the content stands alone.
     const shell = globalThis.WaffleShell;
     if (shell?.openTool) shell.openTool({id: "constraints", title: "Constraint manager", isCurrent: owner.isCurrent, scope: "any", defaultHost: "bottom", preferredDockArea: "bottom",
-      defaultSize: {w: 1000, h: 380}, minSize: {w: 420, h: 200}, rememberPosition: true, tearable: false, className: "cm-dialog",
+      defaultSize: {w: 1000, h: 380}, minSize: {w: 420, h: 200}, rememberPosition: true, tearable: false, className: "ui-split-dialog cm-dialog",
       build(ctx) { handle = ctx; return {content: d, footer: foot}; }, focus: () => search.focus(), onClose: cleanup}).then(h => {
         if (!h) { cleanup(); return; }
         const tool = handle; handle = {setBadge: n => tool.setBadge(n), close: () => h.close(), reveal: () => h.reveal()};

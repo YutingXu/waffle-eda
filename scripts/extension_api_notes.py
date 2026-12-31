@@ -36,7 +36,7 @@ AREAS = [
     ("simulation", "Simulation", "Read-only signal-integrity inputs: routed copper per net, the field solver and the model files a project stores."),
     ("assets", "Files", ""),
     ("jobs", "Long work", "Jobs that the extension declares in its manifest (`contributes.jobs`)."),
-    ("external", "External programs", "Programs the user installed and chose in Preferences › External Tools (run:external, desktop app only)."),
+    ("external", "External programs", "Programs the user installed and chose in Preferences › External tools (run:external, desktop app only)."),
     ("transfer", "Files", ""),
     ("features", "Features", "Editor features exposed to extensions. Reads need read:project; edits go through proposals. "
         "Their engines work beside the editor, and your command's time limit stands still while it waits for one. "
@@ -69,8 +69,8 @@ NOTES = {
         example='const {name, documents} = await api.project.info();\nconsole.log(name, documents.length + " documents");'),
     "project.netlist": dict(
         summary="The schematic netlist as JSON, or as SPICE text.",
-        params=[("options", "object", '`{format: "json" | "spice", doc}`. Without `doc`, every sheet (nets with the same name join across sheets).')],
-        returns="`{project, components: [{id, ref, value, definition, footprint, sheet, pins: [{number, name, net, fn?, unit?}]}], nets: [{name, pins: [\"R1.1\", …]}]}`; with `format: \"spice\"` also `text`.",
+        params=[("options", "object", '`{format: "json" | "spice", doc}`. The nets are those of the compiled project: the net scope says which names join across sheets, and a repeated sheet gives its parts once for each channel. `doc` leaves only the parts of that sheet. `tied` holds the pins that a net tie joins, group by group.')],
+        returns="`{project, components: [{id, ref, value, definition, footprint, sheet, channel?, tied?, pins: [{number, name, net, fn?, unit?}]}], nets: [{name, pins: [\"R1.1\", …]}]}`; with `format: \"spice\"` also `text`.",
         example='const net = await api.project.netlist({format: "spice"});\nconsole.log(net.text.split("\\n")[0]);'),
     # -------------------------------------------------------------- documents
     "documents.list": dict(summary="Every document.", params=[], returns="`[{id, name, kind: \"schematic\" | \"pcb\" | …, grid, itemCount}]`",
@@ -311,14 +311,14 @@ NOTES = {
         example='const {missing} = await api.jobs.run("audit", {ratio: 1.2});'),
     "external.tools": dict(summary="The external programs this extension declares (`contributes.externalTools`) and whether the user has chosen each one. The path is never revealed.",
         params=[], returns="`{available, reason, tools: [{id, name, configured}]}`; `available` is false in the browser build.", example='const {tools} = await api.external.tools();'),
-    "external.run": dict(summary="Run a program the user chose in Preferences › External Tools. The desktop host runs it with your arguments as a list (no shell), in a new temporary folder that holds your input files, with a minimal environment, then returns its output and deletes the folder. The first run shows the full command; the user's Allow holds for this version of the extension (its content hash), this program file and the arguments the tool declares in `contributes.externalTools[].args` (besides your input and output file names). Any other argument shows the full command and asks for that exact command; an update, or another program file, asks again.",
+    "external.run": dict(summary="Run a program the user chose in Preferences › External tools. The desktop host runs it with your arguments as a list (no shell), in a new temporary folder that holds your input files, with a minimal environment, then returns its output and deletes the folder. The first run shows the full command; the user's Allow holds for this version of the extension (its content hash), this program file and the arguments the tool declares in `contributes.externalTools[].args` (besides your input and output file names). Any other argument shows the full command and asks for that exact command; an update, or another program file, asks again.",
         params=[("tool", "string", "A tool id from `contributes.externalTools`."),
                 ("options", "object", '`{args: ["-b", "deck.cir"], files: {"deck.cir": text | bytes}, outputs: ["*.raw"], timeoutMs, maxOutputBytes, runId, encoding: "text" | "binary"}`. File names are plain names in the working folder.')],
         returns='`{exitCode, signal, timedOut, cancelled, truncated, durationMs, stdout, stderr, files: [{name, size, text | bytes}]}`', limits=["EXTERNAL"],
-        notes="Fails when the program is not set up (the message names Preferences › External Tools), when the user denies the command, or in the browser. Runs are cancelled when the extension stops.",
+        notes="Fails when the program is not set up (the message names Preferences › External tools), when the user denies the command, or in the browser. Runs are cancelled when the extension stops.",
         example='const r = await api.external.run("ngspice", {args: ["-b", "-r", "out.raw", "deck.cir"], files: {"deck.cir": deck}, outputs: ["out.raw"]});'),
     "external.cancel": dict(summary="Cancel a run started with that `runId`.", params=[("runId", "string", "")], returns="`true` if a run was cancelled.", example='await api.external.cancel("tran");'),
-    "external.configure": dict(summary="Open Preferences › External Tools so the user can choose a program. Nothing is chosen for them.", params=[("tool", "string", "A declared tool id.")],
+    "external.configure": dict(summary="Open Preferences › External tools so the user can choose a program. Nothing is chosen for them.", params=[("tool", "string", "A declared tool id.")],
         returns="`true`", example='if (!tools[0].configured) await api.external.configure("ngspice");'),
     "transfer": dict(local=True, sig="transfer(value)", summary="Mark an ArrayBuffer or typed array to be moved, not copied, in the next message.",
         params=[("value", "ArrayBuffer | TypedArray", "")],

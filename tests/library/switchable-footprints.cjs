@@ -12,7 +12,7 @@ for (const m of [
   "library-panel", "library-editor", "part-inspector",
   "altium-records", "altium-ids", "sch-import", "pcb-import", "io",
   "library-import-altium", "altium-library-export",
-  "sexpr", "import-kicad", "library-import-kicad",
+  "sexpr", "import-formats", "import-kicad", "library-import-kicad",
   "pcb-pours", "polygon-pour", "plane-planner", "router", "pcb-text",
   "stackup", "board-shape", "dfm", "dfa", "rules", "panel", "hierarchy", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks", "checks-cross", "bom", "edit-selection"
 ]) require(appFile(m));
@@ -378,8 +378,10 @@ function makeResistorDef(id = "r-multi") {
         row(parent, label, text) { const d = fakeDoc.createElement("div"); d.textContent = label + ": " + text; parent.append(d); return d; },
         disclosure(parent, label, fill) { const d = fakeDoc.createElement("details"); fill(d); parent.append(d); return d; }
       },
-      edit(fn) { fn(); }
+      edit(fn) { fn(); },
+      set(key, value) { WafflePCBEdit.applyField({kind: "pcb", items: [part]}, null, [part.id], key, value, new Map([[multi.id, multi]])); }
     };
+    part.height = 7;
     WafflePartInspector.extend(section, part, multi, ctx);
     const sel = section.querySelector('select[data-part-footprint="1"]');
     assert.ok(sel, "Part Inspector renders Footprint select dropdown for multi-footprint component");
@@ -387,7 +389,7 @@ function makeResistorDef(id = "r-multi") {
     assert.equal(sel.value, "R_0603");
     sel.value = "R_0805";
     sel.dispatchEvent({type: "change"});
-    assert.equal(part.footprintName, "R_0805");
+    assert.deepEqual([part.footprintName, part.height], ["R_0805", undefined], "the height of the old footprint goes with it");
     sel.value = "R_0603";
     sel.dispatchEvent({type: "change"});
     assert.equal(part.footprintName, undefined, "switching back to default footprint clears override");
@@ -599,6 +601,7 @@ function makeResistorDef(id = "r-multi") {
   // DRC componentHeight rule reads alternate footprint height (4.5mm > max 2.0mm) only on r2Pcb.
   const hRules = WaffleRules.migrate(WaffleRules.defaults());
   hRules.list.push({id: "h-max", type: "componentHeight", name: "Height", enabled: true, priority: 1, scope: clone(hRules.list[0].scope), min: 0, max: 2.0});
+  require("../support/app-source-paths.cjs").need("WaffleSTEP");
   const drc = WaffleRules.drc(pcb, defs, hRules, {project: proj, types: ["componentHeight"]});
   const hViol = drc.violations.filter(v => v.type === "componentHeight");
   assert.equal(hViol.length, 1);

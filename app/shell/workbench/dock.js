@@ -49,9 +49,14 @@ globalThis.WaffleDock = (() => {
     {id: "comments", title: "Comments", match: '.ui-dock-panel[data-dock="comments"]', area: "right", action: "comments-panel"},
     {id: "library", title: "Library", match: ".panel-library", area: "right", action: "library-panel"},
     {id: "nets", title: "Nets", match: ".panel-nets", area: "right", action: "nets-panel"},
+    {id: "signals", title: "Signals", match: ".panel-signals", area: "right", action: "signals-panel"},
+    {id: "pours", title: "Polygon pour manager", match: ".panel-pours", area: "right", action: "pour-manager", scope: "pcb"},
     {id: "calculators", title: "Calculators", match: ".panel-calc", area: "right", action: "calculators"},
-    {id: "clipboard", title: "Clipboard", match: '.ui-dock-panel[data-dock="clipboard"]', area: "right"},
-    {id: "scripting", title: "Scripting console", match: ".script-console", area: "right", action: "scripting-console"}
+    {id: "clipboard", title: "Clipboard", match: '.ui-dock-panel[data-dock="clipboard"]', area: "right", action: "clipboard-panel"},
+    {id: "history", title: "History", match: '.ui-dock-panel[data-dock="history"]', area: "right", action: "history-panel"},
+    {id: "mcad", title: "MCAD", match: ".panel-mcad", area: "right", action: "mcad-panel"},
+    {id: "scripting", title: "Scripting console", match: ".script-console", area: "right", action: "scripting-console"},
+    {id: "agent", title: "Agent", match: '.ui-tool-surface[data-tool-surface="agent"]', area: "right", action: "agent-toggle"}
   ];
   const known = id => KNOWN.find(k => k.id === id);
   const STARTUP = KNOWN.filter(k => k.startup).map(k => k.id);
@@ -71,9 +76,11 @@ globalThis.WaffleDock = (() => {
       right: [G(["properties", "components"]), G(["nets", "filter", "messages", "pcb-list", "scripting"])], bottom: []},
       floats: [], sizes: {right: 344}, hide: {left: true}, open: ["nets"]},
     review: {name: "Review", areas: {left: [G(["projects"], {auto: true}), G(["navigator"])],
-      right: [G(["comments", "properties", "components", "messages"])], bottom: []}, floats: [], sizes: {right: 344}, hide: {}, open: ["comments", "navigator"]}
+      right: [G(["comments", "properties", "components", "messages"])], bottom: []}, floats: [], sizes: {right: 344}, hide: {}, open: ["comments", "navigator"]},
+    agent: {name: "Agent", areas: {left: [G(["agent", "projects"])],
+      right: [G(["properties", "components"])], bottom: []}, floats: [], sizes: {left: 420}, hide: {right: true}, open: ["agent"]}
   });
-  const BUILTIN_ACTION = {default: "layout-default", schematic: "layout-schematic", pcb: "layout-pcb", review: "layout-review"};
+  const BUILTIN_ACTION = {default: "layout-default", schematic: "layout-schematic", pcb: "layout-pcb", review: "layout-review", agent: "layout-agent"};
   function builtin(key) {const b = BUILTINS[key]; return b ? normalize({...clone(b), name: b.name}) : null;}
   const num = (v, lo, hi) => Number.isFinite(+v) && v !== null && v !== "" ? Math.min(hi, Math.max(lo, +v)) : null;
 
@@ -190,7 +197,7 @@ globalThis.WaffleDock = (() => {
   // ------------------------------------------------------------------ DOM
   const D = globalThis.document;
   const live = !!(D && D.getElementById && D.getElementById("workbench"));
-  if (!live) return {BUILTINS, KNOWN, MIN, builtin, builtinName, normalize, locate, remove, move, place, activate, isCustom, stripTransient, restoreLayout, register() {}, registerTool() {}, unregisterTool() {}, current: () => null};
+  if (!live) return {BUILTINS, KNOWN, MIN, builtin, builtinName, normalize, locate, remove, move, place, activate, isCustom, stripTransient, restoreLayout, register() {}, registerTool() {}, unregisterTool() {}, snapshot: () => null, currentOpen: () => [], current: () => null};
 
   const reg = new Map(); // id -> {id, title, el, action, startup, area, scope, transient, ...}
   let L = null, host = null, queued = false, saveTimer = 0, drag = null, lastFocused = null, kindSeen = D.body.dataset.kind || "", applying = false, pendingInto = null, floatZ = 1, floatsRoot = null;
@@ -234,6 +241,8 @@ globalThis.WaffleDock = (() => {
     }
     return null;
   }
+  // The group whose ⋯ menu asked for a panel that was not loaded takes it as a tab.
+  const joinPending = id => {if (pendingInto?.id === id) {L = move(L, id, pendingInto.target); pendingInto = null;}};
   function register(spec) {
     if (!spec?.id) return null;
     const node = spec.element || (spec.match && D.querySelector(spec.match));
@@ -246,7 +255,7 @@ globalThis.WaffleDock = (() => {
     if (p.el.matches(".msg-panel,.pl-panel,.script-console")) p.el.style.height = "";
     reg.set(p.id, p);
     if (!locate(L, p.id)) L = place(L, p.id, p.area);
-    if (pendingInto?.id === p.id) {L = move(L, p.id, pendingInto.target); pendingInto = null;}
+    joinPending(p.id);
     hidden.observe(p.el, {attributes: true, attributeFilter: ["hidden"]});
     // A module usually builds its panel and opens it in one go: the new panel takes its group's tab.
     const fresh = !prev?.el;
@@ -365,49 +374,106 @@ globalThis.WaffleDock = (() => {
     lead.style.flex = "";
     return w;
   }
-  function fitTabs(strip) {
+  const stripMetrics = new WeakMap(), dirtyTight = new Set();
+  let resizing = false, stripEpoch = 0;
+  const slotSignature = slot => !slot ? "" : [...slot.children].map(n => (n.hidden ? "0" : "1") + (n.className || "") + ":" + (n.textContent || "") + ":" + n.querySelectorAll("[hidden]").length).join("\u0002");
+  function stripSignature(strip, wrap, tabs) {
+    const root = D.documentElement.dataset;
+    const lead = strip.querySelector(":scope > .ui-tool-strip-lead"), end = wrap.querySelector(":scope > .ui-tool-strip-end");
+    let sig = [root.density || "", root.fontSize || "", root.theme || "", root.pointer || "", D.documentElement.dir || "",
+      slotSignature(lead), slotSignature(end)].join("\u0001");
+    for (const t of tabs) sig += "\u0001" + (t.dataset.tabFor || "") + ":" + (t.querySelector(".dock-tab-label")?.textContent || "") + (t.classList.contains("is-active") ? "*" : "") + (t.querySelector(":scope > .dock-tab-close") ? "x" : "");
+    return sig;
+  }
+  function fitTabs(strip, force = false, measuredW = null) {
     const wrap = strip.querySelector(":scope > .dock-tab-overflow");
     if (!wrap) return;
     const over = wrap.querySelector(".dock-tab-hidden-button"), tabs = [...strip.querySelectorAll(":scope > .dock-tab-wrap")];
-    for (const t of tabs) {t.classList.remove("dock-tab-hidden", "dock-tab-squeezed"); t.style.removeProperty("--dock-tab-w");}
-    strip.classList.remove("dock-tabs-shrink"); setOverflow(over, 0);
-    if (strip.hidden || !tabs.length) return;
-    // Whole pixels, rounded up as calc-size() (or WaffleWholePixels, without it) lays the tabs out.
-    const least = Math.ceil(tabMin(tabs[0].firstElementChild));
-    const natural = tabs.map(t => Math.ceil(t.getBoundingClientRect().width - .01)), mins = natural.map(w => Math.min(w, least));
-    const sum = list => list.reduce((a, b) => a + b, 0);
-    let budget = strip.clientWidth - wrap.offsetWidth;
+    const clearTabs = () => {
+      for (const t of tabs) {t.classList.remove("dock-tab-hidden", "dock-tab-squeezed"); t.style.removeProperty("--dock-tab-w");}
+      strip.classList.remove("dock-tabs-shrink"); setOverflow(over, 0);
+    };
+    if (strip.hidden || !tabs.length) {
+      stripMetrics.delete(strip);
+      dirtyTight.delete(strip);
+      clearTabs();
+      return;
+    }
+    let m = !force ? stripMetrics.get(strip) : null;
+    if (m && !(resizing && m.epoch === stripEpoch)) {
+      if (m.sig !== stripSignature(strip, wrap, tabs)) m = null;
+    }
+    const stripW = measuredW != null ? measuredW : strip.clientWidth;
+    if (m && (!stripW || stripW === m.lastWidth)) return;
+    const fresh = !m;
+    if (fresh) {
+      const sig = stripSignature(strip, wrap, tabs);
+      clearTabs();
+      // Whole pixels, rounded up as calc-size() (or WaffleWholePixels, without it) lays the tabs out.
+      const least = Math.ceil(tabMin(tabs[0].firstElementChild));
+      const natural = tabs.map(t => Math.ceil(t.getBoundingClientRect().width - .01)), mins = natural.map(w => Math.min(w, least));
+      const sum = list => list.reduce((a, b) => a + b, 0);
+      m = {
+        sig, epoch: stripEpoch, natural, mins, sumNatural: sum(natural), sumMins: sum(mins),
+        wrapBaseW: wrap.offsetWidth, wrapOverW: 0, leadW: leadWidth(strip),
+        rtl: !!(tabs[0] && getComputedStyle(tabs[0]).direction === "rtl"),
+        tightNatural: null, shrunk: false, lastWidth: 0
+      };
+    } else {
+      m.epoch = stripEpoch;
+    }
+    let budget = stripW - m.wrapBaseW;
     // A front tool's status badge follows the tabs (toolChrome). It takes the room the tabs can spare above their
     // minimum widths, so a long tab name ends in an ellipsis before the status is cut short.
-    budget -= Math.min(leadWidth(strip), Math.max(0, budget - sum(mins)));
-    strip.scrollLeft = 0;
-    if (sum(natural) > budget) {
+    budget -= Math.min(m.leadW, Math.max(0, budget - m.sumMins));
+    if (!resizing && strip.scrollLeft) strip.scrollLeft = 0;
+    if (m.sumNatural <= budget) {
+      if (!fresh && !m.shrunk) {m.lastWidth = stripW; return;}
+      if (m.shrunk) clearTabs();
+      m.shrunk = false;
+      dirtyTight.delete(strip);
+      if (m.tightNatural) tabs.forEach((w, i) => w.toggleAttribute("data-tight", m.tightNatural[i]));
+      else m.tightNatural = markTight(tabs, m.rtl);
+    } else {
+      const workMins = m.mins.slice();
       strip.classList.add("dock-tabs-shrink");
-      let keep = tabs.map((t, i) => i);
-      if (sum(mins) > budget) {
-        setOverflow(over, 1); budget = strip.clientWidth - wrap.offsetWidth; // the button takes its room first
+      let keep = tabs.map((_, i) => i);
+      if (m.sumMins > budget) {
+        setOverflow(over, 1);
+        if (!m.wrapOverW) m.wrapOverW = wrap.offsetWidth; // the button takes its room first
+        budget = stripW - m.wrapOverW;
         const active = Math.max(0, tabs.findIndex(t => t.classList.contains("is-active")));
         const kept = new Set();
         let used = 0;
-        for (let i = 0; i < tabs.length && used + mins[i] <= budget; i++) {kept.add(i); used += mins[i];}
+        for (let i = 0; i < tabs.length && used + workMins[i] <= budget; i++) {kept.add(i); used += workMins[i];}
+        let squeezed = false;
         if (!kept.has(active)) {
-          for (const i of [...kept].reverse()) {if (used + mins[active] <= budget) break; kept.delete(i); used -= mins[i];}
+          for (const i of [...kept].reverse()) {if (used + workMins[active] <= budget) break; kept.delete(i); used -= workMins[i];}
           kept.add(active);
-          if (used + mins[active] > budget) {tabs[active].classList.add("dock-tab-squeezed"); mins[active] = Math.max(0, budget - used);} // too narrow for even its minimum
+          if (used + workMins[active] > budget) {squeezed = true; workMins[active] = Math.max(0, budget - used);} // too narrow for even its minimum
         }
-        tabs.forEach((t, i) => t.classList.toggle("dock-tab-hidden", !kept.has(i)));
+        tabs.forEach((t, i) => {
+          t.classList.toggle("dock-tab-squeezed", squeezed && i === active);
+          t.classList.toggle("dock-tab-hidden", !kept.has(i));
+        });
         setOverflow(over, tabs.length - kept.size);
         keep = [...kept].sort((a, b) => a - b);
+      } else {
+        for (const t of tabs) t.classList.remove("dock-tab-hidden", "dock-tab-squeezed");
+        setOverflow(over, 0);
       }
-      shrinkTo(keep.map(i => tabs[i]), keep.map(i => natural[i]), keep.map(i => mins[i]), budget);
+      shrinkTo(keep.map(i => tabs[i]), keep.map(i => m.natural[i]), keep.map(i => workMins[i]), budget);
+      m.shrunk = true;
+      if (resizing) dirtyTight.add(strip);
+      else markTight(tabs, m.rtl);
     }
-    markTight(tabs);
+    m.lastWidth = stripW;
+    if (fresh && stripW > 0 && m.natural.every(w => w > 0)) stripMetrics.set(strip, m);
   }
   // A tight tab: its ×, where it is drawn, would cover the tab's centre or leave its label less room than the × itself,
   // so a press meant for the tab could land on it. controls.css then shows that × only on the selected tab under a
   // pointer, never on touch. Read once the widths are set; the × takes no room, so marking a tab changes no width.
-  function markTight(tabs) {
-    const rtl = tabs[0] && getComputedStyle(tabs[0]).direction === "rtl";
+  function markTight(tabs, rtl = tabs[0] && getComputedStyle(tabs[0]).direction === "rtl") {
     const tight = tabs.map(w => {
       const r = w.getBoundingClientRect(), c = w.querySelector(":scope > .dock-tab-close")?.getBoundingClientRect(), l = w.querySelector(".dock-tab-label")?.getBoundingClientRect();
       if (!r.width || !c?.width || !l) return false;
@@ -415,6 +481,7 @@ globalThis.WaffleDock = (() => {
       return start <= r.width / 2 || room < c.width;
     });
     tabs.forEach((w, i) => w.toggleAttribute("data-tight", tight[i]));
+    return tight;
   }
   // The tabs the strip has no room for, in strip order.
   function hiddenTabs(strip) {
@@ -441,7 +508,7 @@ globalThis.WaffleDock = (() => {
   // Window › Panels' order with Projects first, then any other panel that can open (extensions).
   function panelChoices() {
     const ids = ["projects", ...[...D.querySelectorAll("#sub-window-panels [data-dock-target]:not([hidden])")].map(b => b.dataset.dockTarget)];
-    for (const [id, p] of reg) if (!ids.includes(id) && (isOpen(p) || p.action)) ids.push(id);
+    for (const [id, p] of reg) if (!ids.includes(id) && (isOpen(p) || p.action && scopeMatches(p, D.body.dataset.kind))) ids.push(id);
     return [...new Set(ids)].filter(id => (reg.get(id) || known(id)) && (id !== "design-query" || globalThis.WafflePrefs?.get?.("butter.query") !== false));
   }
   // A closed panel joins the group as a tab, then opens; a panel whose module is not loaded yet joins on arrival.
@@ -450,13 +517,19 @@ globalThis.WaffleDock = (() => {
     if (reg.get(id)?.el) {L = move(L, id, target); render(); save();} else pendingInto = {id, target};
     openPanel(id);
   }
-  const stripObserver = typeof ResizeObserver === "function" ? new ResizeObserver(entries => {for (const en of entries) fitTabs(en.target);}) : null;
+  const stripObserver = typeof ResizeObserver === "function" ? new ResizeObserver(entries => {
+    for (const en of entries) {
+      const box = en.borderBoxSize?.[0]?.inlineSize ?? en.contentRect?.width;
+      fitTabs(en.target, false, box != null ? Math.round(box) : null);
+    }
+  }) : null;
   // A tool changes its badge and its strip controls while it is open: the strip then fits its tabs again, once per frame.
   const refit = new Set();
   const slotObserver = typeof MutationObserver === "function" ? new MutationObserver(list => {
+    stripEpoch++;
     const first = !refit.size;
     for (const m of list) {const strip = (m.target.nodeType === 1 ? m.target : m.target.parentElement)?.closest(".dock-tabs"); if (strip) refit.add(strip);}
-    if (first && refit.size) requestAnimationFrame(() => {const strips = [...refit]; refit.clear(); for (const strip of strips) if (strip.isConnected) fitTabs(strip);});
+    if (first && refit.size) requestAnimationFrame(() => {const strips = [...refit]; refit.clear(); for (const strip of strips) if (strip.isConnected) fitTabs(strip, true);});
   }) : null;
   // A tab is its panel's name, in a label that can end in an ellipsis when the strip shrinks its tabs.
   function tabLabel(t, p) {
@@ -601,7 +674,12 @@ globalThis.WaffleDock = (() => {
     const h = g.querySelector(":scope > .dock-heading"); if (!h) return;
     const front = p && isOpen(p) ? p : null, label = front ? title(front) : "";
     if (h.textContent !== label) h.textContent = label;
-    const own = front && [...front.el.querySelectorAll(":scope > :is(header,.pane-heading,.msg-head,.script-bar) h2")].some(n => n.checkVisibility?.() ?? !!n.getClientRects().length);
+    const tabbed = !!front?.el.classList.contains("dock-tabbed");
+    const own = front && [...front.el.querySelectorAll(":scope > :is(header,.pane-heading,.msg-head,.script-bar) h2")].some(n => {
+      // dock.css hides direct h2 headings inside a tabbed panel's header/.pane-heading without needing a layout check.
+      if (tabbed && n.parentElement?.parentElement === front.el && n.parentElement.matches("header,.pane-heading")) return false;
+      return n.checkVisibility?.() ?? !!n.getClientRects().length;
+    });
     h.hidden = !front || !!own;
   }
   function sash(kind, extra) {
@@ -614,6 +692,7 @@ globalThis.WaffleDock = (() => {
   }
   function render() {
     if (!L) return;
+    stripEpoch++;
     const focus = D.activeElement;
     for (const a of AREAS) {
       const box = areaEl(a); if (!box) continue;
@@ -734,12 +813,15 @@ globalThis.WaffleDock = (() => {
     placeFloats();
   }
   // Each size is a CSS variable on the one element it sizes: index.html sets the side bars' before first paint.
-  function sizes() {
-    const bench = D.getElementById("workbench"), set = (el, name, px, max) => px ? el.style.setProperty(name, "min(" + px + "px," + max + ")") : el.style.removeProperty(name);
-    set(bench, "--dock-left", L.sizes.left, "45vw");
-    set(bench, "--dock-right", L.sizes.right, "45vw");
-    set(bottomEl(), "--dock-bottom-h", L.sizes.bottom, "70vh");
+  function applySize(a) {
+    const el = a === "bottom" ? bottomEl() : D.getElementById("workbench");
+    if (!el) return;
+    const name = a === "bottom" ? "--dock-bottom-h" : "--dock-" + a, px = L.sizes[a];
+    const next = px ? "min(" + px + "px," + (a === "bottom" ? "70vh" : "45vw") + ")" : "";
+    if (el.style.getPropertyValue(name) === next) return;
+    if (next) el.style.setProperty(name, next); else el.style.removeProperty(name);
   }
+  function sizes() {for (const a of AREAS) applySize(a);}
   function collapse(side, hide) {
     D.body.classList.toggle("hide-" + side, hide);
     for (const t of D.querySelectorAll('[data-action="toggle-' + side + '"]')) {
@@ -896,6 +978,7 @@ globalThis.WaffleDock = (() => {
       const rect = defaultFloatRect(saved?.where === "window" ? {...p, defaultSize: {w: saved.w || p.defaultSize?.w, h: saved.h || p.defaultSize?.h}} : p);
       L = move(L, id, {area: "float", rect, minW: p.minSize?.w, minH: p.minSize?.h});
     }
+    joinPending(id);
     p.wasOpen = isOpen(p);
     opened(p);
     render();
@@ -1039,10 +1122,16 @@ globalThis.WaffleDock = (() => {
         if (at) preserved.push({p, at});
       }
     }
-    const want = normalize(layout);
+    let want = normalize(layout);
+    const windowed = new Set([...reg.values()].filter(p => p.transient && p.host === "window").map(p => p.id));
+    if (windowed.size) {
+      want = stripTransient(want, windowed);
+      if (Array.isArray(want.open)) want.open = want.open.filter(id => !windowed.has(id));
+    }
     if (name) want.name = name;
     L = reg.size ? [...reg.values()].filter(p => !p.transient).reduce((acc, p) => place(acc, p.id, p.area), want) : want;
     for (const {p, at} of preserved) {
+      if (locate(want, p.id)) continue;
       if (at.where === "float") {
         L = move(L, p.id, {area: "float", rect: {x: at.group.x, y: at.group.y, w: at.group.w, h: at.group.h}, minW: p.minSize?.w, minH: p.minSize?.h});
       } else {
@@ -1057,8 +1146,9 @@ globalThis.WaffleDock = (() => {
     if (!narrow) for (const a of ["left", "right"]) collapse(a, !!want.hide[a]);
     applyClosed(want.closed);
     if (Array.isArray(want.open)) {
-      const keep = new Set(want.open);
+      const keep = new Set(want.open), typing = host?.focusMoved?.() ? D.activeElement : null;
       for (const p of reg.values()) if (!p.startup && !p.transient && isOpen(p) && !keep.has(p.id)) closePanel(p.id);
+      typing?.focus({preventScroll: true});   // (a panel that closes gives the keyboard to the drawing: not from where the person put it meanwhile)
       for (const id of want.open) openPanel(id);
     }
     render(); save();
@@ -1077,8 +1167,8 @@ globalThis.WaffleDock = (() => {
     for (const b of D.querySelectorAll(".menu-items [data-dock-target]")) {
       const id = b.dataset.dockTarget, at = locate(L, id), p = reg.get(id);
       const allowed = id !== "design-query" || globalThis.WafflePrefs?.get?.("butter.query") !== false;
-      b.hidden = !allowed; b.disabled = !allowed;
-      const on = allowed && !!at && isOpen(p) && !D.body.classList.contains("hide-" + at.where);
+      if (id === "design-query") b.hidden = b.disabled = !allowed; // a scoped row (Pours) follows the document
+      const on = allowed && isOpen(p) && (p.host === "window" || !!at && !D.body.classList.contains("hide-" + at.where));
       b.setAttribute("role", "menuitemcheckbox"); b.setAttribute("aria-checked", String(on)); b.dataset.checked = String(on);
     }
     for (const [key, action] of Object.entries(BUILTIN_ACTION)) for (const b of D.querySelectorAll('[data-action="' + action + '"]'))
@@ -1131,7 +1221,8 @@ globalThis.WaffleDock = (() => {
       if (!names.length) { place.replaceChildren(K.empty({title: "No saved layouts yet", text: "Window › Layouts › Save current… adds one."})); return; }
       const rows = names.map(name => {
         const use = K.button("Apply", {size: "sm", run: () => {applyNamed(name); place.closest("dialog")?.close();}});
-        const del = K.button("Delete", {size: "sm", run: () => {
+        const del = K.button("Delete…", {size: "sm", run: async () => {
+          if (!await WaffleShell.confirm("This cannot be undone.", {title: "Delete the layout " + name + "?", scope: "app", confirmLabel: "Delete", danger: true})) return;
           const m = named(); delete m[name]; setPref(NAMED, m); if (L.name === name) L.name = null; syncMenus(); draw();
           (place.querySelector(".ui-row") || place.closest("dialog")?.querySelector(".ui-dialog-actions button"))?.focus();
         }});
@@ -1226,8 +1317,8 @@ globalThis.WaffleDock = (() => {
     else {const c = D.getElementById("canvas"); if (visible(c)) out.push({kind: "pane", el: c});}
     out.push(...grp("bottom"), ...grp("right"));
     for (const w of D.querySelectorAll(".dock-float:not([hidden]) > .dock-group")) if (visible(w)) out.push({kind: "group", el: w});
-    // Non-modal tool windows (Thermal, Signal Integrity) and the menu bar are parts too.
-    for (const w of D.querySelectorAll("dialog.work-dialog[open]")) if (!w.matches(":modal") && visible(w)) out.push({kind: "window", el: w});
+    // Non-modal tool windows (the extension console) and the menu bar are parts too; Input diagnostics only watches.
+    for (const w of D.querySelectorAll("dialog.work-dialog[open]:not(.input-diagnostics-dialog)")) if (!w.matches(":modal") && visible(w)) out.push({kind: "window", el: w});
     const bar = D.querySelector(".menubar");
     if (visible(bar?.querySelector(".work-menu > summary"))) out.push({kind: "menu", el: bar});
     return out;
@@ -1485,11 +1576,16 @@ globalThis.WaffleDock = (() => {
   // ---- sashes
   const sizeOf = a => {const n = areaEl(a); return n ? (a === "bottom" ? n.getBoundingClientRect().height : n.getBoundingClientRect().width) : 0;};
   const maxOf = a => a === "bottom" ? Math.max(MIN.bottom, innerHeight * .7) : Math.max(MIN[a], innerWidth * .45);
-  function setArea(a, px) {L.sizes[a] = Math.round(Math.min(maxOf(a), Math.max(MIN[a], px))); L.name = null; sizes(); syncSash(a);}
-  function syncSash(a) {
-    const s = areaEl(a)?.querySelector(":scope > .dock-sash-" + a); if (!s) return;
-    s.setAttribute("aria-valuemin", String(MIN[a])); s.setAttribute("aria-valuemax", String(Math.round(maxOf(a))));
-    s.setAttribute("aria-valuenow", String(Math.round(L.sizes[a] || sizeOf(a))));
+  const setAttr = (el, name, val) => {if (el.getAttribute(name) !== val) el.setAttribute(name, val);};
+  function setArea(a, px, sashEl, maxPx) {
+    const lim = maxPx ?? maxOf(a), next = Math.round(Math.min(lim, Math.max(MIN[a], px)));
+    if (L.sizes[a] === next) return;
+    L.sizes[a] = next; L.name = null; applySize(a); syncSash(a, sashEl, lim);
+  }
+  function syncSash(a, s = areaEl(a)?.querySelector(":scope > .dock-sash-" + a), maxPx = maxOf(a)) {
+    if (!s) return;
+    setAttr(s, "aria-valuemin", String(MIN[a])); setAttr(s, "aria-valuemax", String(Math.round(maxPx)));
+    setAttr(s, "aria-valuenow", String(Math.round(L.sizes[a] || sizeOf(a))));
   }
   function groupPair(s) {
     const a = s.dataset.area, i = +s.dataset.group, gr = L.areas[a]?.[i], prev = s.previousElementSibling?.closest?.(".dock-group");
@@ -1513,24 +1609,43 @@ globalThis.WaffleDock = (() => {
     syncGroupSash(s);
   }
   function sashDown(e) {
-    const s = e.target.closest?.(".dock-sash"); if (!s || e.button !== 0) return;
+    const s = e.target.closest?.(".dock-sash"); if (!s || e.button !== 0 || resizing) return;
     e.preventDefault(); s.classList.add("is-dragging"); D.body.classList.add("dock-resizing");
+    resizing = true;
     const kind = s.dataset.sash, startX = e.clientX, startY = e.clientY;
     const start = kind === "group" ? (() => {const {a, g} = groupPair(s); const r = g?.getBoundingClientRect(); return a === "bottom" ? r?.width : r?.height;})() : sizeOf(kind);
+    const maxPx = kind === "group" ? 0 : maxOf(kind);
+    // Isolate layout/style/paint of docked groups and the editor area during an active sash drag so moving
+    // one edge does not invalidate untouched panes; restored immediately on release so fixed popovers are unaffected.
+    const contained = [];
+    const isolate = (node, mode) => { if (node) { contained.push([node, node.style.contain]); node.style.contain = mode; } };
+    isolate(D.getElementById("editor-area"), "layout style paint");
+    for (const g of D.querySelectorAll(".dock-area > .dock-group:not(.dock-empty)")) isolate(g, "layout style paint");
     // One layout change per frame however fast the pointer reports: the canvases and panels then follow
     // it in that frame (editor.js redraws a resized pane before paint).
     let last = null, frame = 0;
     const apply = () => {
       frame = 0; const m = last; if (!m) return; last = null;
       const dx = m.clientX - startX, dy = m.clientY - startY;
-      if (kind === "left") setArea("left", start + dx); else if (kind === "right") setArea("right", start - dx);
-      else if (kind === "bottom") setArea("bottom", start - dy);
+      if (kind === "left") setArea("left", start + dx, s, maxPx); else if (kind === "right") setArea("right", start - dx, s, maxPx);
+      else if (kind === "bottom") setArea("bottom", start - dy, s, maxPx);
       else setGroup(s, start + (s.dataset.area === "bottom" ? dx : dy));
     };
     const follow = m => {last = {clientX: m.clientX, clientY: m.clientY}; if (!frame) frame = requestAnimationFrame(apply);};
     // The resize ends when its capture does, even when a render removes a group sash mid-drag (Escape
     // closed the panel beside it): the body must not keep dock-resizing (no cursors, no text selection).
-    const done = () => {if (frame) cancelAnimationFrame(frame); apply(); s.classList.remove("is-dragging"); D.body.classList.remove("dock-resizing"); save(); try {globalThis.dispatchEvent(new Event("resize"));} catch {}};
+    const done = () => {
+      if (frame) cancelAnimationFrame(frame);
+      apply();
+      resizing = false;
+      for (const [node, prev] of contained) node.style.contain = prev;
+      if (dirtyTight.size) {
+        const list = [...dirtyTight]; dirtyTight.clear();
+        for (const strip of list) if (strip.isConnected) markTight([...strip.querySelectorAll(":scope > .dock-tab-wrap")], stripMetrics.get(strip)?.rtl);
+      }
+      s.classList.remove("is-dragging"); D.body.classList.remove("dock-resizing"); save();
+      try {globalThis.dispatchEvent(new Event("resize"));} catch {}
+    };
     globalThis.WafflePointerDrag.follow(s, e, {move: follow, end: done});
   }
   function sashReset(s) {
@@ -1759,6 +1874,6 @@ globalThis.WaffleDock = (() => {
     register, registerTool, unregisterTool, setToolTitle, setHostState, dockTool, floatTool, focusTool, toolSlot, saveToolSlot, saveWindowSlot,
     adopt, apply, applyBuiltin, applyNamed, moveTo, focusPart, toggle, reveal, zen, render, syncMenus,
     previewExternalDrop, clearExternalDrop,
-    reopen, current: () => L && clone(L), panels: () => [...reg.values()].map(p => ({id: p.id, title: title(p), open: isOpen(p), startup: !!p.startup, transient: !!p.transient, where: p.host === "window" ? "window" : (locate(L, p.id)?.where || null)})),
+    reopen, snapshot, currentOpen, current: () => L && clone(L), panels: () => [...reg.values()].map(p => ({id: p.id, title: title(p), open: isOpen(p), startup: !!p.startup, transient: !!p.transient, where: p.host === "window" ? "window" : (locate(L, p.id)?.where || null)})),
     hitTest: (x, y) => {const was = drag; drag = drag || {id: ""}; try {return hitTest(x, y);} finally {drag = was;}}};
 })();

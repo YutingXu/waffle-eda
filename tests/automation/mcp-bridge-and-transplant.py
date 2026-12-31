@@ -296,7 +296,7 @@ class McpBridgeAndTransplantTests(unittest.TestCase):
         # Tool listing exposes inspection/checks/render/round_trip, NOT edit tools!
         listed = {t["name"] for t in client.request("tools/list", {})["result"]["tools"]}
         for want in ("project_summary", "list_documents", "list_components", "list_source_rules",
-                     "run_drc", "run_erc", "stackup_get", "impedance_plan", "render", "round_trip_report",
+                     "run_drc", "run_erc", "stackup_get", "impedance_plan", "show_picture", "round_trip_report",
                      "extract_layout_block", "open_project", "list_workspace_projects"):
             self.assertIn(want, listed)
         for forbidden in ("pour_polygons", "autoroute", "run_command", "transplant_layout_block", "propose_component_edits"):
@@ -333,7 +333,7 @@ class McpBridgeAndTransplantTests(unittest.TestCase):
         self.assertEqual(rt["boundary"]["edit_and_export_back"]["risk_level"], "high")
         self.assertFalse(rt["boundary"]["edit_and_export_back"]["safe_for_round_trip"])
         safe_ops = set(rt["boundary"]["safe_operations"])
-        for op in ("project_summary", "list_components", "run_drc", "render", "round_trip_report", "extract_layout_block"):
+        for op in ("project_summary", "list_components", "run_drc", "show_picture", "round_trip_report", "extract_layout_block"):
             self.assertIn(op, safe_ops)
         for non_safe in ("import_design", "export_design"):
             self.assertNotIn(non_safe, safe_ops)
@@ -984,7 +984,7 @@ class McpBridgeAndTransplantTests(unittest.TestCase):
         ro = McpClient(target_waffle, "--read-only")
         self.addCleanup(ro.close)
         ro_tools = {t["name"]: t for t in ro.request("tools/list", {})["result"]["tools"]}
-        ro_actions = ro_tools["query"]["inputSchema"]["properties"]["action"]["enum"]
+        ro_actions = ro_tools["find_objects"]["inputSchema"]["properties"]["action"]["enum"]
         self.assertEqual(set(ro_actions), {"search", "count", "plan", "lint", "rule_applicability", "list_saved", "get_saved"})
         ro_err = ro.tool("query", {"action": "save_query", "name": "Nope", "query": "part"}, expect_error=True)
         self.assertEqual(ro_err["code"], "read_only")
