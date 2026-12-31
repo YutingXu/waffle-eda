@@ -42,7 +42,7 @@ function createWorkerProcess(source, config) {
     terminated: false,
     config,
     inline: false,
-    // Its end is reported below, and mcp/extensions.py limits the whole call: a slow start (a cold disk, a virus scan) is no failure.
+    // Its end is reported below: a slow start (a cold disk, a virus scan) is no failure (extensions.js start).
     reportsEnd: true,
     postMessage(m) {
       sendLine({t: "msg", text: JSON.stringify(m, __enc)});
