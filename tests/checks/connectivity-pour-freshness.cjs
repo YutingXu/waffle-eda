@@ -466,6 +466,8 @@ fixture("Unchanged board read twice", () => {}, ({project, board, defs, edit}) =
       ["move via", () => { const v = pick(board.items.filter(i => i.kind === "via")); edit(() => { v.x = Math.min(58, Math.max(2, v.x + (r() - .5) * 8)); v.y = Math.min(38, Math.max(2, v.y + (r() - .5) * 6)); }); }],
       ["move track", () => { const x = pick(board.items.filter(i => i.kind === "track")); const dx = (r() - .5) * 6; edit(() => { x.points = x.points.map(q => [q[0] + dx, q[1]]); }); }],
       ["via net", () => { const v = pick(board.items.filter(i => i.kind === "via")); edit(() => { v.net = pick(NETS); }); }],
+      // (the strokes of an imported hatched pour join and short, and are no islands to route)
+      ["a track is a pour's stroke, or no longer", () => { const x = pick(board.items.filter(i => i.kind === "track")); edit(() => { if (x.sourcePour) delete x.sourcePour; else x.sourcePour = "hatch"; if (r() < .3) x.net = pick([...NETS, "STROKES"]); }); if (r() < .5) refill(); }],
       ["refill", refill], ["refill", refill], ["refill", refill],
       ["pour reshape", () => { const p = pick(pours()); const x0 = 1 + r() * 20, y0 = 1 + r() * 20; edit(() => { p.points = [[x0, y0], [x0 + 10 + r() * 30, y0], [x0 + 10 + r() * 30, y0 + 8 + r() * 15], [x0, y0 + 8 + r() * 15]]; }); if (r() < .7) refill(); }],
       ["pour net", () => { const p = pick(pours()); edit(() => { p.net = pick(["GND", "VCC", "SIG"]); }); if (r() < .7) refill(); }],

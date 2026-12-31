@@ -80,9 +80,11 @@ function run(size, steps, seed, label, ties = false, strokes = false) {
       ["a tie moves", () => { const t = pick(d.items.filter(i => i.def === "tie")); if (!t) return undefined; t.x += (r() - .5) * 2; return [t]; }],
       ["a tie's nets change", () => { const t = pick(d.items.filter(i => i.def === "tie")); if (!t) return undefined; t.pinNets = {...t.pinNets, "2": pick(["N" + Math.floor(r() * NETS), t.pinNets["1"], ""])}; return [t]; }],
       ["a tie goes", () => { const t = pick(d.items.filter(i => i.def === "tie")); if (!t) return undefined; d.items.splice(d.items.indexOf(t), 1); return [t]; }]] : [],
-    // The copper of an imported hatched pour (kept only while the board has none).
+    // The copper of an imported hatched pour: it joins and shorts, and is no island to route.
     ...strokes ? [
       ["a track is a pour's stroke, or no longer", () => { const t = pick(kinds("track")); if (t.sourcePour) delete t.sourcePour; else t.sourcePour = "hatch"; return [t]; }],
+      ["a stroke moves", () => { const t = pick(kinds("track").filter(t => t.sourcePour)); if (!t) return undefined; shift(t, (r() - .5) * .3, r() < .2 ? 1.72 * (r() - .5) : 0); return [t]; }],
+      ["a stroke is all there is of its net", () => { const t = pick(kinds("track").filter(t => t.sourcePour)); if (!t) return undefined; t.net = pick(["H1", "H2", netAt(t.points[0][1])]); return [t]; }],
       ["the pour's strokes go", () => { const list = kinds("track").filter(t => t.sourcePour); d.items = d.items.filter(i => !list.includes(i)); return list; }]] : [],
     ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],
     ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],
@@ -128,7 +130,7 @@ function run(size, steps, seed, label, ties = false, strokes = false) {
   }
   console.log("ok - " + label + ": " + d.items.length + " objects, " + passes + " passes equal the full inspection, " + kept + " from the kept islands, " + shorts + " with a short (" + pairs + " with several, " + bridged + " through copper of no net), " + tied + " with a net tie that joins two nets, " + cut + " cut short before");
   assert.ok(pairs > 0 && bridged > 0, label + ": some steps short several pairs of nets, some through copper of no net");
-  assert.ok(kept > passes * (strokes ? .1 : ties ? .3 : .5), label + ": most passes are answered from the kept islands (" + kept + " of " + passes + ")");
+  assert.ok(kept > passes * (ties ? .3 : .5), label + ": most passes are answered from the kept islands (" + kept + " of " + passes + ")");
   if (ties) assert.ok(withTies > passes * .5 && tied > passes * .2, label + ": the board has net ties (" + withTies + " passes), most joining two nets (" + tied + ")");
   assert.ok(shorts > 0 && shorts < passes, label + ": some steps short two nets, most do not");
   U.reset();
