@@ -211,8 +211,8 @@ async function contextSelectNet(page) {
     // The test tracks are stubs, so the DRC worker marks them as antennae, sometimes before the right
     // click lands, and a marker under the pointer opens its own menu. This check is about the track's menu.
     await WaffleLazy.need("WaffleDRCMarkers");
-    const markersVisible = WaffleDRCMarkers.visible();
-    WaffleDRCMarkers.setVisible(false, h);
+    const markersVisible = WaffleProblemMarks.visible();
+    WaffleProblemMarks.setVisible(false);
     const points = [];
     for (let y = 90; y < rect.height - 60 && points.length < 3; y += 75) {
       for (let x = 48; x < rect.width - 55 && points.length < 3; x += 90) {
@@ -233,6 +233,7 @@ async function contextSelectNet(page) {
   });
   try {
     await page.mouse.click(...fixture.at, {button:"right"});
+    await page.locator(".nav-menu-portal").getByRole("menuitem", {name:"Net", exact:true}).hover();
     const action = page.locator('.nav-menu-portal [data-menu-action="select-net"]');
     assert.match(await action.innerText(), /GND-CONTEXT/);
     await action.click();
@@ -244,7 +245,7 @@ async function contextSelectNet(page) {
       const h=WaffleNavHost;
       h.edit(() => {h.doc().items=h.doc().items.filter(item=>!ids.includes(item.id));});
       h.select(before);
-      WaffleDRCMarkers.setVisible(markersVisible, h);
+      WaffleProblemMarks.setVisible(markersVisible);
     }, fixture);
   }
 }
@@ -259,8 +260,8 @@ async function canvasContextMenu(page) {
   const {parts, empty, markersVisible} = await page.evaluate(async () => {
     const h = WaffleNavHost;
     await WaffleLazy.need(["WaffleCrossProbe", "WaffleDRCMarkers"]);
-    const markersVisible = WaffleDRCMarkers.visible();
-    WaffleDRCMarkers.setVisible(false, h);
+    const markersVisible = WaffleProblemMarks.visible();
+    WaffleProblemMarks.setVisible(false);
     const c = h.canvas(), r = c.getBoundingClientRect(), parts = [];
     for (const item of h.doc().items) {
       if (item.kind !== "part") continue;
@@ -397,7 +398,7 @@ async function canvasContextMenu(page) {
       await page.keyboard.up("Control");
     }
   } finally {
-    await page.evaluate(visible => WaffleDRCMarkers.setVisible(visible, WaffleNavHost), markersVisible);
+    await page.evaluate(visible => WaffleProblemMarks.setVisible(visible), markersVisible);
   }
 }
 
@@ -564,7 +565,7 @@ async function propertiesChrome(page) {
   const design = page.locator('.work-menu[data-menu="design"]');
   await design.locator("summary").click();
   await design.getByRole("menuitem", {name:"Board shape",exact:true}).hover();
-  await design.getByRole("menuitem", {name:"Edit dimensions…",exact:true}).click();
+  await design.getByRole("menuitem", {name:"Edit board dimensions…",exact:true}).click();
   const dialog = page.locator('[data-tool-surface="board-shape"]');
   await dialog.waitFor();
   await page.keyboard.press("Escape");

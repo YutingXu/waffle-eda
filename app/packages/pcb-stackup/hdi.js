@@ -49,7 +49,7 @@ globalThis.WaffleHDI = (() => {
 
   // Rule objects as rules.js makes them: field defaults, scope All.
   function newRule(R, type, name) {
-    const t = R.types[type], r = {id:globalThis.Waffle.id(), type, name, comment:"Added by HDI Via Setup.", enabled:true, priority:1, scope:globalThis.WaffleDesignQueryRecord.selector("all")}; // i18n-ignore: stored in the rule
+    const t = R.types[type], r = {id:globalThis.Waffle.id(), type, name, comment:"Added by HDI via setup.", enabled:true, priority:1, scope:globalThis.WaffleDesignQueryRecord.selector("all")}; // i18n-ignore: stored in the rule
     for (const f of t.fields) r[f.key] = Array.isArray(f.def) ? [...f.def] : f.def && typeof f.def === "object" ? {...f.def} : f.def;
     return r;
   }
@@ -202,7 +202,7 @@ globalThis.WaffleHDI = (() => {
         const tr = el("tr"), defined = p.kind === "through" || stored.some(q => q.from === p.from && q.to === p.to);
         tr.append(el("td", "L" + (keys.indexOf(p.from) + 1) + "–L" + (keys.indexOf(p.to) + 1) + " " + p.from + " – " + p.to), el("td", p.method === "laser" ? "Laser microvia" : KINDS[p.kind] || p.kind[0].toUpperCase() + p.kind.slice(1)),
           el("td", p.ok === false ? "Not buildable" : p.stage == null ? "" : p.stage ? t("hdi.after_stage", {n: p.stage}) : "Core", p.ok === false ? "hdi-bad" : ""),
-          el("td", defined ? "Defined" : on && writePairs ? "Will be defined" : "Not defined", defined ? "" : "hdi-hint"));
+          el("td", defined ? "Defined" : on && writePairs ? "New" : "Not defined", defined ? "" : "hdi-hint", on && writePairs && !defined ? {title:"Apply adds it to the layer stack."} : {}));
         tbody.append(tr);
       }
       // What the board already has.

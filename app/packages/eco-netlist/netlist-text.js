@@ -41,6 +41,68 @@ globalThis.WaffleNetlistText = (() => {
 
     // A sheet-only design still has project signals, net tags and schematic directives.
     const M = G.WaffleSignals.model(project, board || {id:"", kind:"pcb", items:[]}, {defs});
+    const sheetPath = inst => inst.parent ? sheetPath(inst.parent) + (inst.symbol?.name || inst.doc.name) + "/" : "/";
+    const docPath = inst => inst.parent ? docPath(inst.parent) + inst.doc.name + "/" : "/";
+    const labelPath = inst => inst.parent ? labelPath(inst.parent) + (inst.label || inst.symbol?.name || inst.doc.name) + "/" : "/";
+    const recordAlias = (map, alias, target) => {
+      if (!alias || nets.has(alias)) return;
+      const prev = map.get(alias);
+      if (prev === undefined) map.set(alias, target);
+      else if (prev !== target) map.set(alias, null);
+    };
+    const primaryAlias = new Map(), fallbackAlias = new Map();
+    if (hier) {
+      for (const net of hier.nets) {
+        if (!nets.has(net.name)) continue;
+        for (const c of net.candidates || []) {
+          if (!c.name || !c.inst) continue;
+          recordAlias(primaryAlias, sheetPath(c.inst) + c.name, net.name);
+          recordAlias(fallbackAlias, docPath(c.inst) + c.name, net.name);
+          recordAlias(fallbackAlias, labelPath(c.inst) + c.name, net.name);
+        }
+        for (const g of net.local || []) for (const localName of g.net?.names || []) {
+          recordAlias(primaryAlias, sheetPath(g.inst) + localName, net.name);
+          recordAlias(fallbackAlias, docPath(g.inst) + localName, net.name);
+          recordAlias(fallbackAlias, labelPath(g.inst) + localName, net.name);
+        }
+      }
+    }
+    let pinAlias = null;
+    function getPinAlias() {
+      if (pinAlias) return pinAlias;
+      pinAlias = new Map();
+      if (!hier || !board) return pinAlias;
+      const schByPin = new Map();
+      for (const [netName, nodes] of nets) for (const x of nodes) schByPin.set(String(x.ref).trim().toUpperCase() + "\u0000" + x.pin, netName);
+      for (const i of board.items) {
+        if (i.kind !== "part" || !i.ref) continue;
+        const refKey = String(i.ref).trim().toUpperCase(), d = defs.get(i.def);
+        const symPinOf = padNum => d && G.Waffle?.pinForPad ? G.Waffle.pinForPad(d, padNum, i) : padNum;
+        if (i.pinNets) for (const [pin, bNet] of Object.entries(i.pinNets)) {
+          if (!bNet || nets.has(bNet)) continue;
+          const symPin = symPinOf(pin);
+          const sNet = symPin != null ? schByPin.get(refKey + "\u0000" + symPin) : null;
+          if (sNet) recordAlias(pinAlias, bNet, sNet);
+        }
+        const fp = G.Waffle?.placedFootprint?.(defs, i, board);
+        for (const pad of fp?.pads || []) {
+          if (pad.kind === "via" || pad.thermalVia) continue;
+          const pin = String(pad.number ?? "");
+          const bNet = (i.pinNets && Object.prototype.hasOwnProperty.call(i.pinNets, pin) ? i.pinNets[pin] : pad.net) || "";
+          if (!bNet || nets.has(bNet)) continue;
+          const symPin = symPinOf(pin);
+          const sNet = symPin != null ? schByPin.get(refKey + "\u0000" + symPin) : null;
+          if (sNet) recordAlias(pinAlias, bNet, sNet);
+        }
+      }
+      return pinAlias;
+    }
+    const resolveNet = name => {
+      if (!name) return null;
+      if (nets.has(name)) return name;
+      if (hier) return primaryAlias.get(name) || fallbackAlias.get(name) || getPinAlias().get(name) || null;
+      return null;
+    };
     const tags = new Map(), declared = new Set(), tag = name => {
       const key = name.toLowerCase();
       if (!tags.has(key)) tags.set(key, {name, nets:new Set(), signals:new Set()});
@@ -49,20 +111,35 @@ globalThis.WaffleNetlistText = (() => {
       return t;
     };
     for (const t of M.store.tags || []) { tag(t.name); declared.add(t.name.toLowerCase()); }
-    for (const [net,recs] of Object.entries(M.store.nets || {})) for (const r of [].concat(recs)) {
-      if (!r.boards || r.boards.includes(board?.id)) for (const t of r.tags) tag(t).nets.add(net);
+    for (const [net,recs] of Object.entries(M.store.nets || {})) {
+      const resolved = resolveNet(net);
+      if (!resolved) continue;
+      for (const r of [].concat(recs)) {
+        if (!r.boards || r.boards.includes(board?.id)) for (const t of r.tags) tag(t).nets.add(resolved);
+      }
     }
-    const signalNames = new Map(M.signals.map(s => [s.id,s.name]));
-    groups.push(M.signals.slice().sort((a,b) => compare(a.name,b.name)).map(s => {
+    const emittedSignals = [], signalLegs = new Map(), ownedNets = new Set();
+    for (const s of M.signals.slice().sort((a,b) => compare(a.name,b.name))) {
+      if (s.kind === "bus") { emittedSignals.push(s); continue; }
+      const legs = s.legs.slice().sort((a,b) => b.polarity - a.polarity).map(l => names(l.nets.map(resolveNet).filter(Boolean)));
+      if (legs.some(l => !l.length)) continue;
+      const all = legs.flat();
+      if (new Set(all).size !== all.length || all.some(x => ownedNets.has(x))) continue;
+      for (const x of all) ownedNets.add(x);
+      signalLegs.set(s.id, legs);
+      emittedSignals.push(s);
+    }
+    const signalNames = new Map(emittedSignals.map(s => [s.id,s.name]));
+    groups.push(emittedSignals.map(s => {
       for (const t of s.tags) tag(t).signals.add(s.name);
       const rhs = s.kind === "bus" ? nameList(s.members.filter(id => signalNames.has(id)).map(id => signalNames.get(id))) :
-        s.legs.slice().sort((a,b) => b.polarity - a.polarity).map(l => nameList(l.nets)).join(" | ");
+        signalLegs.get(s.id).map(l => list(l.map(atom))).join(" | ");
       return "signal " + atom(s.name) + " " + s.kind + " = " + rhs;
     }));
     groups.push([...tags.values()].sort((a,b) => compare(a.name,b.name)).map(t =>
       "tag " + atom(t.name) + " nets " + nameList(t.nets) + " signals " + nameList(t.signals)));
     const text = groups.filter(g => g.length).map(g => g.join("\n")).join("\n\n") + "\n";
-    return {text, source:n.source, board:board?.id ?? null, scope:n.scope, sheets:n.sheets ?? null, counts:{parts:components.length, nets:nets.size, signals:M.signals.length, tags:tags.size},
+    return {text, source:n.source, board:board?.id ?? null, scope:n.scope, sheets:n.sheets ?? null, counts:{parts:components.length, nets:nets.size, signals:emittedSignals.length, tags:tags.size},
       issues:n.issues, ...(options.navigation ? {origins, hierarchy:hier, signals:M} : {})};
   }
 
@@ -105,11 +182,11 @@ globalThis.WaffleNetlistText = (() => {
       if (next().raw === "device") { word("device"); row.device = name("value",true); }
       word("value"); row.value = name("value",true);
       word("footprint"); row.footprint = name("value",true); word("pins");
-      row.pins = array(() => { const pin = name("pin"); pin.ref = row.name.value; word(":"); return {pin, type:name("type")}; });
+      row.pins = array(() => { const pin = name("pin",true); pin.ref = row.name.value; word(":"); return {pin, type:name("type")}; });
     } else if (kind === "net") {
       word(kind); row.name = name("net"); word("=");
       row.pins = array(() => {
-        const part = name("part"); word("."); const pin = name("pin"); pin.ref = part.value; pin.net = row.name.value;
+        const part = name("part"); word("."); const pin = name("pin",true); pin.ref = part.value; pin.net = row.name.value;
         return {part, pin};
       });
     } else if (kind === "signal") {
@@ -174,13 +251,13 @@ globalThis.WaffleNetlistText = (() => {
         seen.add(key(label,t.value));
       }
     }
-    const pinTypes = types();
+    const pinTypes = types(), pinCodes = G.WaffleNetlist.electricalOf;
     for (const p of table.part.values()) {
       p.byPin = new Map(); unique(p.pins.map(x => x.pin), p, "pin");
       for (const {pin,type} of p.pins) {
-        const t = pinTypes.indexOf(type.value);
+        const t = pinCodes ? (Object.hasOwn(pinCodes, type.value) ? pinCodes[type.value] : -1) : pinTypes.indexOf(type.value);
         if (t < 0) report("pin-type","Unknown electrical pin type " + type.value + ".",p.line,type);
-        p.byPin.set(pin.value,t);
+        p.byPin.set(pin.value, {code: t, name: type.value});
       }
     }
     const assigned = new Map(), matrix = options.matrix || G.WaffleERC?.MATRIX || {};
@@ -193,17 +270,17 @@ globalThis.WaffleNetlistText = (() => {
         const k = JSON.stringify([p.name.value,pin.value]);
         if (assigned.has(k)) { report("pin-assignment",part.value + "." + pin.value + " already belongs to " + assigned.get(k) + ".",net.line,pin); continue; }
         assigned.set(k,net.name.value);
-        const t = p.byPin.get(pin.value);
+        const {code: t, name: typeName} = p.byPin.get(pin.value);
         if (t < 0) continue;
-        for (const [other,otherName] of firstOfType) {
+        for (const [other,otherInfo] of firstOfType) {
           // As in ERC, one finding per pair of electrical types on this net.
           const pair = Math.min(t,other) + "," + Math.max(t,other), level = matrix[pair];
           if (!level || level === "No Report" || reportedPairs.has(pair)) continue;
           reportedPairs.add(pair);
-          report("pin-matrix",otherName + " and " + part.value + "." + pin.value + " connect " +
-            pinTypes[other] + " and " + pinTypes[t] + " on " + net.name.value + ".",net.line,pin,level === "Warning" ? "warning" : "error");
+          report("pin-matrix",otherInfo.pin + " and " + part.value + "." + pin.value + " connect " +
+            otherInfo.type + " and " + typeName + " on " + net.name.value + ".",net.line,pin,level === "Warning" ? "warning" : "error");
         }
-        if (!firstOfType.has(t)) firstOfType.set(t,part.value+"."+pin.value);
+        if (!firstOfType.has(t)) firstOfType.set(t, {pin: part.value+"."+pin.value, type: typeName});
       }
     }
     function refs(tokens, kind, row) {

@@ -207,8 +207,7 @@ function compact() {
   const library = [...new Set(d.items.filter(i => i.kind === "part").map(i => i.def))].map(id => A.clone(catalogue.get(id))), defs = new Map(library.map(x => [x.id, x])), project = {documents: [d], library};
   U.reset(); U.mark(project);
   const cache = new WeakMap(), pass = () => { const w = L.stages(d, defs, J, cache); let s = w.next(); while (!s.done) s = w.next(); return s.value; };
-  let gc = null;
-  try { require("v8").setFlagsFromString("--expose-gc"); gc = require("vm").runInNewContext("gc"); } catch {}
+  const gc = process.versions?.node && globalThis.gc;
   const heap = () => { gc(); gc(); return process.memoryUsage().heapUsed; };
   pass(); cache.delete(d);
   const before = gc && heap(), result = pass(), held = gc && heap() - before;
@@ -236,7 +235,7 @@ function compact() {
   }
   for (const i of [d.items[0], d.items.at(-1)]) assert.throws(() => c.items.get(i).feats[0].shape, /outside a connectivity pass/, "compact: geometry read after the pass is an error (" + i.id + ")");
   let joined = 0;
-  for (const N of c.kept.nets.values()) { if (N.groups.size < 2) joined++; assert.ok(!N.wires, "compact: airwire trees wait until a net is edited"); }
+  for (const N of c.kept.nets.values()) { if (N.groups.size < 2) joined++; assert.equal(!!N.wires, N.groups.size > 1, "compact: net " + N.name + " of " + N.groups.size + " islands has a tree only when it has airwires"); }
   assert.ok(joined, "compact: the board has nets of one island");
   // (a filled region is one feature of packed pieces, as the builder makes it)
   const B = C.kit.builder(d, defs, false);
@@ -538,10 +537,29 @@ function joinedNet(count) {
   edit("the edit that splits it", [mid], 2, true, () => { d.items.splice(d.items.indexOf(mid), 1); });
   edit("a via moved away", [v], 3, true, () => { v.y -= 5; });
   jump("undo", -1, 2); jump("undo the split", -1, 1); jump("redo the split", 1, 2);
+  // Multi-net board: initial kept pass leaves every net's wire tree lazy (ready === false); editing
+  // one net materialises edit structures only for that net while untouched nets stay lazy.
+  const d2 = A.sheet("pcb", "Lazy nets"), p2 = {documents: [d2], library: []}, cache2 = new WeakMap();
+  d2.items.push(
+    {id: "a1", kind: "via", x: 0, y: 0, net: "A", diameter: .4, drill: .2, layer: "Multi"},
+    {id: "a2", kind: "via", x: 5, y: 0, net: "A", diameter: .4, drill: .2, layer: "Multi"},
+    {id: "b1", kind: "via", x: 0, y: 5, net: "B", diameter: .4, drill: .2, layer: "Multi"},
+    {id: "b2", kind: "via", x: 5, y: 5, net: "B", diameter: .4, drill: .2, layer: "Multi"}
+  );
+  U.reset(); U.mark(p2);
+  const run2 = () => { const w = L.stages(d2, defs, J, cache2); let s = w.next(); while (!s.done) s = w.next(); return s.value; };
+  assert.deepEqual(fields(run2()), fields(C.inspectFull(A.clone(d2), defs)), "lazy nets: first pass equals full");
+  assert.equal(cache2.get(d2).kept.nets.get("A").wires.ready, false, "net A starts lazy");
+  assert.equal(cache2.get(d2).kept.nets.get("B").wires.ready, false, "net B starts lazy");
+  d2.items[0].x = 1; J.record(p2, {doc: d2, items: [d2.items[0]]});
+  assert.deepEqual(fields(run2()), fields(C.inspectFull(A.clone(d2), defs)), "lazy nets: edit equals full");
+  assert.equal(cache2.get(d2).kept.nets.get("A").wires.ready, true, "edited net A prepared its tree");
+  assert.equal(cache2.get(d2).kept.nets.get("B").wires.ready, false, "untouched net B stays lazy");
   U.reset();
   console.log("ok - a joined net of " + d.items.length + " objects: the edit that splits it makes its airwire tree");
 }
-// WaffleHoldings drops the connectivity cache after WARM ms idle and the next pass rebuilds seamlessly.
+// WaffleHoldings keeps the graph of the project at hand while there is room, and lets go of it for room, with its
+// project, or at rest once another project is at hand. The next pass builds it again.
 function holdingsRelease() {
   if (!globalThis.WaffleHoldingsHost) require(appFile("holdings-host.js"));
   const d = A.sheet("pcb", "Holdings"), defs = new Map(), project = {documents: [d], library: []};
@@ -553,8 +571,11 @@ function holdingsRelease() {
   const first = L.inspect(d, defs, J, {project});
   assert.ok(L.kept(d), "cache is held after inspect");
   assert.ok(WaffleHoldings.list().some(h => h.id === "connectivity-live"), "registered with WaffleHoldings");
-  WaffleHoldings.look(performance.now() + WaffleHoldings.WARM + 1000);
-  assert.equal(L.kept(d), null, "idle holding releases cache");
+  const later = () => performance.now() + WaffleHoldings.WARM + 1000;
+  WaffleHoldings.look(later());
+  assert.ok(L.kept(d), "a board of the project at hand keeps its graph at rest");
+  WaffleHoldings.look(later(), 0);
+  assert.equal(L.kept(d), null, "the graph goes when there is no room");
   const after = L.inspect(d, defs, J, {project});
   assert.deepEqual(fields(after), fields(first), "next inspect after release rebuilds identically");
   assert.ok(WaffleHoldings.list().some(h => h.id === "connectivity-live"), "re-registers holding after rebuild");
@@ -569,16 +590,23 @@ function holdingsRelease() {
   const entry = WaffleHoldings.list().find(h => h.id === "connectivity-live");
   assert.ok(entry.bytes >= 8192, "bytes() includes c.boxes slab (" + entry.bytes + ")");
   // First inspect without options.project, then second inspect with {project}: WaffleHoldings.shown(other) evicts "left".
-  WaffleHoldings.look(performance.now() + WaffleHoldings.WARM + 1000);
+  WaffleHoldings.look(later(), 0);
   L.inspect(d, defs, J);
   L.inspect(d, defs, J, {project});
   WaffleHoldings.shown({documents: [], library: []});
   assert.equal(L.kept(d), null, "shown(otherProject) evicts connectivity-live when project was supplied on later pass");
-  WaffleHoldings.look(performance.now() + WaffleHoldings.WARM + 1000);
+  L.inspect(d, defs, J, {project});
+  U.reset(); const other = {documents: [], library: []}; U.mark(other); J.touch(other); J.sync(other);
+  WaffleHoldings.look(later());
+  assert.equal(L.kept(d), null, "a board of a project no longer at hand lets go at rest");
   U.reset();
-  console.log("ok - connectivity-live releases cache on WaffleHoldings rest and rebuilds on next inspect");
+  console.log("ok - the kept graph is held for the project at hand, goes for room or with its project, and is built again");
 }
-compact();
+// The heap is measured in a process of its own, started without compilation in the background: on a busy machine that
+// still holds the board of the pass before, and V8 does not take the flag once it runs.
+if (process.argv.includes("--compact")) return compact();
+if (process.versions?.node) require("node:child_process").execFileSync(process.execPath, ["--expose-gc", "--no-concurrent-recompilation", __filename, "--compact"], {stdio: "inherit"});
+else compact();
 joinedNet(3000);
 holdingsRelease();
 const verify = globalThis.ATRIUM_UNDO_VERIFY;

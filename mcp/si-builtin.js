@@ -8,10 +8,10 @@
     : packages?.["waffle.si"];
   const members = ["ibis.js", "solver.js", "channel.js", "engine.js"];
   const manifest = JSON.parse(files?.["manifest.json"] || "null");
-  if (manifest?.id !== "waffle.si" || manifest.builtin !== true) throw Error("Invalid built-in Signal Integrity package.");
+  if (manifest?.id !== "waffle.si" || manifest.builtin !== true) throw Error("Invalid built-in Signal integrity package.");
   for (const name of members) {
     if (!Object.hasOwn(files, name) || typeof files[name] !== "string" || !files[name].trim()) {
-      throw Error("The built-in Signal Integrity package is missing " + name + ".");
+      throw Error("The built-in Signal integrity package is missing " + name + ".");
     }
   }
   for (const name of members) (0, eval)(files[name]);

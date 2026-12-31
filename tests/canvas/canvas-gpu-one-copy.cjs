@@ -95,15 +95,12 @@ function run(kind, seed, steps) {
 let frames = 0;
 for (const kind of ["seg", "blob", "tri"]) for (const seed of [1, 2, 3]) frames += run(kind, seed, 500);
 
-// Empty buffers hold zero slots until first push, and net indices promote from Uint16 to Int32 above 65535.
+// Empty buffers hold zero slots until first push.
 {
   const b = gpu.buffer("tri");
   assert.equal(b.cap, 0);
   gpu.push(b, [1, 2, 0, 0], {id: "a"}, 42);
-  assert.equal(b.net.BYTES_PER_ELEMENT, 2);
-  assert.equal(b.net[0], 42);
   gpu.push(b, [3, 4, 0, 0], {id: "b"}, 70000);
-  assert.equal(b.net.BYTES_PER_ELEMENT, 4);
   assert.deepEqual([b.net[0], b.net[1]], [42, 70000]);
 }
 

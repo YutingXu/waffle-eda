@@ -1,6 +1,6 @@
 {
   "id": "waffle.ai-assistant",
-  "name": "AI Assistant",
+  "name": "AI assistant",
   "publisher": "Waffle",
   "version": "1.0.0",
   "apiVersion": 1,
@@ -14,14 +14,14 @@
   "timeoutMs": 60000,
   "contributes": {
     "commands": [
-      {"command": "ai.show", "title": "AI assistant", "description": "Open the AI Assistant panel in the editor."},
-      {"command": "ai.askSelection", "title": "Ask AI about selection", "when": "selection", "description": "Ask the AI Assistant about the currently selected objects."}
+      {"command": "ai.show", "title": "AI assistant", "description": "Open the AI assistant panel in the editor."},
+      {"command": "ai.askSelection", "title": "Ask AI about selection", "when": "selection", "description": "Ask the AI assistant about the currently selected objects."}
     ],
     "menus": {
       "tools": [{"command": "ai.show"}],
       "edit": [{"command": "ai.askSelection", "when": "selection"}]
     },
     "keybindings": [{"command": "ai.askSelection", "key": "mod+alt+i"}],
-    "panels": [{"id": "waffle.ai-assistant", "title": "AI Assistant", "location": "right", "tall": true}]
+    "panels": [{"id": "waffle.ai-assistant", "title": "AI assistant", "location": "right", "tall": true}]
   }
 }

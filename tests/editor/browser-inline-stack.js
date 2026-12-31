@@ -38,7 +38,7 @@ module.exports = async function inlineStack(browser) {
       "Top mask", "Bottom mask", "Via-in-pad", "Back-drill top", "Back-drill bottom"]) assert.equal(await control(label).count(), 1, label + " is in Properties");
     assert.equal(await ins.getByRole("button", {name:/Edit via stack/}).count(), 0, "no Edit via stack… button");
     assert.equal(await stack.evaluate(s => !s.parentElement.closest(".inspect-section") && [...s.parentElement.children].indexOf(s) > [...s.parentElement.children].findIndex(n => n.querySelector?.(":scope > h3")?.textContent === "Via")), true,
-      "Via Stack is its own section after the via's, not a box inside it");
+      "Via stack is its own section after the via's, not a box inside it");
 
     // Top-Mid-Bottom: a land per layer, edited in place.
     await control("Pad stack").selectOption("tmb");

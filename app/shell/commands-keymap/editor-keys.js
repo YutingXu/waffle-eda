@@ -6,7 +6,14 @@ globalThis.WaffleEditorKeys = (() => {
   const KM=globalThis.WaffleKeymap,{REACH}=KM;
   const isForm=el=>!!(el?.isContentEditable||el?.closest?.("input,textarea,select,[contenteditable=true],[contenteditable=plaintext-only],[role=textbox]"));
   const ownsHistory=el=>el?.hasAttribute?.("data-editor-history")===true&&!isForm(el);
-  // A control of Properties with nothing typed in it (inspector-host.js): Undo and Redo there are the design's.
+  // Editable document views (e.g. Assembly tab) mark their root with data-editor-history so Mod+Z/Shift+Mod+Z work outside form fields.
+  const docHistory=(e,s)=>{
+    if(!s.docView||isForm(e.target))return false;
+    if(e.target?.closest?.("[data-editor-history]"))return true;
+    const d=e.target?.ownerDocument;
+    return e.target===d?.body&&!!d.querySelector(".doc-view:not([hidden]) [data-editor-history]");
+  };
+  // A control with nothing typed in it that handsBack() marked: Undo and Redo there are the design's.
   const untyped=el=>el?.dataset?.editorHistory==="field"&&isForm(el);
   // The docked panel a control is in. Properties shows the selection itself, so its keys are the drawing's.
   const panelOf=el=>el?.closest?.('[data-dock-panel]:not([data-dock-panel="properties"])')||null;
@@ -57,7 +64,7 @@ globalThis.WaffleEditorKeys = (() => {
       if(e.defaultPrevented||e.isComposing||e.key==="Process"||!e.key)return false;
       const k=KM.eventKey(e);
       if(k<0)return false;
-      const place=placeOf(e,s),history=s.modal&&ownsHistory(e.target),accept=acceptIn(place,history||untyped(e.target));
+      const place=placeOf(e,s),history=s.modal&&ownsHistory(e.target)||docHistory(e,s),accept=acceptIn(place,history||untyped(e.target));
       if(place>=REACH.fields&&!history){
         if(formBinding(e,s,KM.table(),k,accept))return true;
         return !s.modal&&(e.metaKey||!KM.mac&&e.ctrlKey)&&!e.altKey&&/^[a-z]$/i.test(e.key)&&!/[acvxyz]/i.test(e.key);
@@ -84,7 +91,7 @@ globalThis.WaffleEditorKeys = (() => {
     }
     function handle(e,s){
       if(e.defaultPrevented || e.isComposing || e.key==="Process" || !e.key)return false;
-      const t=KM.table(),k=KM.eventKey(e),place=placeOf(e,s),history=s.modal&&ownsHistory(e.target),accept=acceptIn(place,history||untyped(e.target));
+      const t=KM.table(),k=KM.eventKey(e),place=placeOf(e,s),history=s.modal&&ownsHistory(e.target)||docHistory(e,s),accept=acceptIn(place,history||untyped(e.target));
       if(place>=REACH.fields&&!history){
         clear();
         // Save commits the active inspector field. Text editing retains native undo/clipboard handling.
@@ -141,6 +148,17 @@ globalThis.WaffleEditorKeys = (() => {
     addEventListener("blur",lost);document.addEventListener("visibilitychange",hidden);
     return ()=>{removeEventListener("blur",lost);document.removeEventListener("visibilitychange",hidden);};
   }
+  // A panel whose values are the design's, such as Properties: who has the keyboard after a value redrew it (K.redraw's
+  // `keep`). A field that Tab moved on to keeps it, and Undo there is the design's until something is typed. The one whose
+  // value made this edit does not: after Enter or a click the keys are the drawing's again. Another object's fields do not
+  // take over what is typed for this one.
+  function handsBack(panel){
+    let given=null,moved=false;
+    panel.addEventListener("focusin",e=>{given=null;if(moved)e.target.dataset.editorHistory="field";moved=false;});
+    panel.addEventListener("input",e=>{if(e.isTrusted)delete e.target.dataset.editorHistory;},true);
+    panel.addEventListener("change",e=>{given=e.target.form?null:e.target;},true); // (A form gives at its button.)
+    return (from,alike)=>moved=alike&&from!==given;
+  }
   let pendingDialog=0;
   function showDialog(open){
     const request=++pendingDialog,host=globalThis.WaffleNavHost,doc=host?.doc?.();
@@ -151,5 +169,5 @@ globalThis.WaffleEditorKeys = (() => {
     },e=>host?.info?.(e.message));
   }
   const gridPicker=(current,customFirst,apply,opt={})=>showDialog(ui=>ui.gridPicker(current,customFirst,apply,opt));
-  return {create,onLost,gridPicker,ownsHistory,panelOf};
+  return {create,onLost,gridPicker,ownsHistory,panelOf,handsBack};
 })();

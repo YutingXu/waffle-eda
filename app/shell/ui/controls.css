@@ -8,6 +8,7 @@
    kept only where contrast is the point: the high-contrast themes and forced colours. */
 :root:not([data-theme=hc],[data-theme-id=hc-light],[data-hc]) {
   --button-face:color-mix(in srgb, var(--ink) 9%, transparent);
+  --segment-on:light-dark(var(--field),color-mix(in srgb,var(--raised),var(--ink) 18%)); /* the chosen segment on its --button-face track */
   --button-face-hover:color-mix(in srgb, var(--ink) 14%, transparent);
   --button-secondary-hover:color-mix(in srgb, var(--ink) 16%, transparent);
   --button-face-pressed:color-mix(in srgb, var(--ink) 19%, transparent);
@@ -22,7 +23,7 @@
    field in its row: that is the field's own clear or remove control (Sheet templates) and keeps the adopted face. A menu opened from a control in a dialog
    or tool is placed in it (WaffleContextMenu.popup): its items keep the menu's own face, as everywhere else. */
 :where(.ui-button,
-  :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog) button:not(.ui-tab,.ui-segment,.icon-button,.ui-close:not(:is(input,select,textarea,.ui-field-measure,.ui-stepper) ~ *),.ui-chip-action,.ui-chip-remove,.nav-menu-item),
+  :is(.work-dialog,.lib-dialog,.lib-editor-surface) button:not(.ui-tab,.ui-segment,.icon-button,.ui-close:not(:is(input,select,textarea,.ui-field-measure,.ui-stepper) ~ *),.ui-chip-action,.ui-chip-remove,.nav-menu-item),
   .ui-tool-surface button:not(.ui-tab,.ui-segment,.icon-button,.ui-icon-button,.ui-close,.ui-row,.ui-chip,.ui-chip-action,.ui-chip-remove,.nav-menu-item)):is(button,a) {
   box-sizing:border-box;
   /* A button a feature lays out as flex keeps its icon and label on the button's centre line. */
@@ -38,22 +39,15 @@
   transition:background-color var(--motion-instant) linear,color var(--motion-instant) linear,border-color var(--motion-instant) linear;
 }
 :where(.ui-button,
-  :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog) button:not(.ui-tab,.ui-segment,.icon-button,.ui-close:not(:is(input,select,textarea,.ui-field-measure,.ui-stepper) ~ *),.ui-chip-action,.ui-chip-remove,.nav-menu-item),
+  :is(.work-dialog,.lib-dialog,.lib-editor-surface) button:not(.ui-tab,.ui-segment,.icon-button,.ui-close:not(:is(input,select,textarea,.ui-field-measure,.ui-stepper) ~ *),.ui-chip-action,.ui-chip-remove,.nav-menu-item),
   .ui-tool-surface button:not(.ui-tab,.ui-segment,.icon-button,.ui-icon-button,.ui-close,.ui-row,.ui-chip,.ui-chip-action,.ui-chip-remove,.nav-menu-item)):hover:not(:disabled) {
   background:var(--ui-button-hover,var(--button-secondary-hover,var(--button-hover)));
 }
 :where(.ui-button:not([data-variant]),.ui-button:is([data-variant=secondary],[data-variant=primary],[data-variant=danger])):active:not(:disabled) {
   background:var(--ui-button-active,var(--button-face-pressed,var(--pressed)));
 }
-:where(.ui-button[data-variant=secondary][aria-pressed=true]) {
-  --ui-button-fill:var(--selection);
-  --ui-button-border:var(--accent);
-  --ui-button-ink:var(--selection-ink);
-  --ui-button-hover:var(--button-selected-hover,color-mix(in srgb, var(--selection), var(--focus-edge-dark) 12%));
-  --ui-button-active:var(--button-selected-active,color-mix(in srgb, var(--selection), var(--focus-edge-dark) 24%));
-}
-:where(.ui-button, :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog) button:not(.nav-menu-item), .ui-tool-surface button:not(.ui-icon-button,.ui-close,.nav-menu-item)):is(button,a):disabled {opacity:.45;cursor:default}
-:where(.ui-button[data-variant=primary], .message-dialog button[type=submit]:not([data-variant]),
+:where(.ui-button, :is(.work-dialog,.lib-dialog,.lib-editor-surface) button:not(.nav-menu-item), .ui-tool-surface button:not(.ui-icon-button,.ui-close,.nav-menu-item)):is(button,a):disabled {opacity:.45;cursor:default}
+:where(.ui-button[data-variant=primary],
   :is(.work-actions,.lib-actions,.dialog-actions) button.is-primary:not([data-variant]),
   .work-actions:not(:has(button:is(.is-primary,[data-variant]))) button:last-child) {
   --ui-button-fill:var(--primary);
@@ -72,10 +66,9 @@
 /* A quiet button that ends (or starts) with a glyph (a menu button's chevron) has its ink a glyph inset further in. */
 :where(.ui-button[data-variant=quiet]:has(> :is(svg,.icon):last-child)) {--ui-edge-outdent:calc(var(--ctl-px) + 1px + var(--ui-glyph-inset))}
 :where(.ui-button[data-variant=quiet]:has(> :is(svg,.icon):first-child)) {--ui-edge-outdent-start:calc(var(--ctl-px) + 1px + var(--ui-glyph-inset))}
-/* A quiet toggle button (aria-pressed, one label: a lone mode or state in a toolbar the library builds, K.toolbar) shows
-   its on state with the pressed face every button uses: the selection fill and the accent edge. A feature's own tool
-   strip keeps its face. */
-:where(.ui-toolbar) :where(.ui-button[data-variant=quiet][aria-pressed=true]) {
+/* A button that is on (aria-pressed=true) shows it from the state alone, whatever its variant, size or place: the
+   selection fill and the accent edge. */
+:where(.ui-button[aria-pressed=true]) {
   --ui-button-fill:var(--selection);
   --ui-button-border:var(--accent);
   --ui-button-ink:var(--selection-ink);
@@ -91,7 +84,7 @@
   --ui-control-focus:var(--on-danger);
 }
 
-:root {--field-height:28px;--field-number-width:80px;--field-stepper-width:132px;--ui-switch-w:34px;--field-text-lift:calc(11px / 32)}
+:root {--field-height:28px;--field-number-width:80px;--field-stepper-width:132px;--settings-control-width:max(240px,calc(240px * var(--fs-scale)));--ui-switch-w:34px;--field-text-lift:calc(11px / 32)}
 /* Where a field's text sits: one rule for every single-line field of every height (text, number, search, combobox,
    select, a stepper's value, a number with its unit inside). Its line is the font's own (line-height:normal, so no
    half-leading for an engine to round: Chromium floors a select's), its content box is exactly that line, and the box
@@ -107,7 +100,7 @@
 }
 
 /* One text Field also covers the ordinary form controls of adopted dialogs; a compact field keeps its own 20 px. */
-:where(.ui-field:not([data-field-face=paper]),#inspector :is(input,textarea,select),:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover,.ui-tool-surface) :is(input,textarea,select):not(.ui-compact-field)):is(input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=hidden],[type=file],[type=range],[type=color],[type=image]),textarea,select) {
+:where(.ui-field:not([data-field-face=paper]),#inspector :is(input,textarea,select),:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface) :is(input,textarea,select):not(.ui-compact-field)):is(input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=hidden],[type=file],[type=range],[type=color],[type=image]),textarea,select) {
   box-sizing:border-box;
   min-block-size:var(--field-height);
   max-inline-size:100%;
@@ -120,14 +113,14 @@
   color:var(--ink);
   font:var(--fs-12)/var(--lh) var(--font-ui);
 }
-:where(.ui-field:not([data-field-face=paper]),:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover,.ui-tool-surface,#inspector) :is(input,select):not(.ui-compact-field)):is(input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=hidden],[type=file],[type=range],[type=color],[type=image]),
+:where(.ui-field:not([data-field-face=paper]),:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface,#inspector) :is(input,select):not(.ui-compact-field)):is(input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=hidden],[type=file],[type=range],[type=color],[type=image]),
   select:not([multiple],[size]:not([size="1"]))) {
   block-size:var(--field-height);
   padding-block:var(--ui-field-text-pad);
   line-height:normal;
   vertical-align:middle;
 }
-:where(.ui-field,.ui-compact-field,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover,.ui-tool-surface,#inspector) select):is(select:not([multiple],[size]:not([size="1"]))) {
+:where(.ui-field,.ui-compact-field,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface,#inspector) select):is(select:not([multiple],[size]:not([size="1"]))) {
   appearance:none;
   -webkit-appearance:none;
   border-radius:var(--chrome-control-radius);
@@ -142,13 +135,13 @@
   background-position:right var(--s-16) center,right var(--s-12) center;
 }
 :where(.statusbar select.status-action) {appearance:none}
-:where(.ui-field,.ui-compact-field,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover,.ui-tool-surface,#inspector) select):is(select:not([multiple],[size]:not([size="1"]))):where(:dir(rtl)) {
+:where(.ui-field,.ui-compact-field,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface,#inspector) select):is(select:not([multiple],[size]:not([size="1"]))):where(:dir(rtl)) {
   background-position:left var(--s-12) center,left var(--s-16) center;
 }
-:where(.ui-field,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover,.ui-tool-surface) input):is(input[type=search]) {
+:where(.ui-field,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface) input):is(input[type=search]) {
   appearance:none;
 }
-:where(.ui-field,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover,.ui-tool-surface) input):is(input[type=number],input.ui-field-number) {
+:where(.ui-field,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface) input):is(input[type=number],input.ui-field-number) {
   inline-size:var(--field-number-width);
   font-variant-numeric:tabular-nums;
 }
@@ -164,7 +157,7 @@ input.ui-field[type=date]::-webkit-datetime-edit-year-field {padding-inline-star
 :where(.ui-field-unit) {flex:none;color:var(--muted);font:var(--fs-11)/var(--lh) var(--font-ui);white-space:nowrap}
 /* An invalid field. :is(input,textarea,select) gives it the specificity of the shared face above (0,1,1),
    which it follows, so the error border is not overwritten by that face's border shorthand. */
-:where(.ui-field,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover,.ui-tool-surface) :is(input,textarea,select)):is(input,textarea,select):is([aria-invalid=true],:user-invalid) {border-color:var(--error)}
+:where(.ui-field,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface) :is(input,textarea,select)):is(input,textarea,select):is([aria-invalid=true],:user-invalid) {border-color:var(--error)}
 :is(input,select):is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected] {border-color:var(--ui-field-error,var(--err-mark))}
 input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] {--ui-field-error:var(--error-ink);color:var(--ui-field-error)}
 :is(.ui-severity-cell,.ui-severity-swatch)[data-severity=none] {--ui-severity-color:var(--erc-none,var(--tint-success))}
@@ -180,6 +173,8 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 #inspector input:not([type="checkbox"],[type="range"],[type="color"]):focus,#inspector select:focus {border-color:var(--focus);outline:none}
 .ui-field[data-field-face=paper] {min-height:36px;max-width:100%;color:var(--ink);background:var(--sheet);border:1px solid var(--line)}
 :where(.ui-field)::placeholder {color:var(--muted)}
+/* A text box is as wide as what holds it, whether it is the dialog's whole answer or one part of a row. */
+:where(textarea.ui-field) {box-sizing:border-box;inline-size:100%}
 /* A dialog, popover or tool sizes its text boxes; none has a resize grip. */
 /* A textarea's lines are whole pixels and it stands on no text line (top-aligned, so the line it sits in is exactly as
    tall as it is), so what follows it starts on a whole pixel too. */
@@ -187,10 +182,10 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 /* Disabled fields read as unavailable: a hairline instead of the field line, a muted well and muted text.
    Read-only fields hold a value to read or copy: no box line, ink text on a quiet well. Both outrank the
    shared face above (same :is() specificity plus the state). */
-:where(.ui-field,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover,.ui-tool-surface,#inspector) :is(input,textarea,select)):is(input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=hidden],[type=file],[type=range],[type=color],[type=image]),textarea,select):disabled {
+:where(.ui-field,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface,#inspector) :is(input,textarea,select)):is(input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=hidden],[type=file],[type=range],[type=color],[type=image]),textarea,select):disabled {
   border-color:var(--line);background-color:color-mix(in srgb,var(--field) 55%,var(--soft));color:var(--muted);-webkit-text-fill-color:var(--muted);opacity:1;
 }
-:where(.ui-field,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover,.ui-tool-surface,#inspector) :is(input,textarea)):is(input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=hidden],[type=file],[type=range],[type=color],[type=image]),textarea)[readonly]:not(:disabled) {
+:where(.ui-field,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface,#inspector) :is(input,textarea)):is(input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=hidden],[type=file],[type=range],[type=color],[type=image]),textarea)[readonly]:not(:disabled) {
   border-color:transparent;background-color:color-mix(in srgb,var(--ink) 6%,transparent);color:var(--ink);
 }
 
@@ -286,7 +281,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 }
 
 @media (forced-colors:active) {
-  :where(.ui-field,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover,.ui-tool-surface,#inspector) select):is(select:not([multiple],[size]:not([size="1"]))) {
+  :where(.ui-field,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface,#inspector) select):is(select:not([multiple],[size]:not([size="1"]))) {
     appearance:auto;
     padding-inline-end:var(--s-8);
     background-image:none;
@@ -303,17 +298,17 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
    below. A new stacked label layout joins this list; the field text checks (tests/support/field-text-alignment.cjs)
    reject a stacked caption that is trimmed, given the field's slot or moved off its row's start. The list is
    wrapped in :where() so that it adds no specificity. */
-:where(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover,.ui-tool-surface) label:not(:where(
+:where(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface) label:not(:where(
   .lib-field,.ui-prop-row[data-stacked],.fe-inline,.bsh-field,.sw-col,.wl-field,.ext-dev-field,.ext-registry-field,.variants-field,.ui-tool-field:not(.ui-tool-bar *),.ar-layers label,.ar-area label,.library-editor label:not(.le-region > label),.calculation-dialog label,.notebook-image-grid label,.notebook-image-pages label,.nav-palette-forms label
 )):has(
   > span:first-child:not([aria-hidden=true],.icon) +
     :is(input:not([type=checkbox],[type=radio],[type=color],[type=range],[type=file]),select:not([multiple],[size]:not([size="1"])),.ui-field-measure,.ui-stepper,.ui-search)
 ) {align-items:center}
-:where(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover,.ui-tool-surface) label:has(
+:where(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface) label:has(
   > span:first-child:not([aria-hidden=true],.icon) + :is(textarea,select[multiple],select[size]:not([size="1"]))
 ) {align-items:baseline}
 /* A stacked caption keeps its first baseline, as before same-row centring. */
-:where(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover,.ui-tool-surface) label:where(
+:where(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface) label:where(
   .lib-field,.ui-prop-row[data-stacked],.fe-inline,.bsh-field,.sw-col,.wl-field,.ext-dev-field,.ext-registry-field,.variants-field,.ui-tool-field:not(.ui-tool-bar *),.ar-layers label,.ar-area label,.library-editor label:not(.le-region > label),.calculation-dialog label,.notebook-image-grid label,.notebook-image-pages label,.nav-palette-forms label
 ):has(
   > span:first-child:not([aria-hidden=true],.icon) +
@@ -324,22 +319,20 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
    cap height and padded back by the same amount on both sides: the box keeps its line-box size, and the row
    centres the caption's capitals exactly, in any font. Where text-box trimming is unavailable the row still
    centres the line box.
-   Some label layouts stack only in a narrow window: Multichannel (packages/schematic-authoring/multichannel.css), the theme fields
+   Some label layouts stack only in a narrow window: the theme fields
    (shell/prefs-theme-i18n/theme.css, shell/prefs-theme-i18n/prefs.css), the sheet widget editor (packages/widgets/sheet-widgets.css) and the Rules form
    (packages/drc/rules-editor.css). Their own stylesheets trim the caption only while it is beside its field. Centring
    them stays here: in a one-column grid it moves nothing. */
 @supports (text-box: trim-both cap alphabetic) {
   :where(
-    :is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover,.ui-tool-surface) label:not(:where(
+    :is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface) label:not(:where(
       .lib-field,.ui-prop-row[data-stacked],.fe-inline,.bsh-field,.sw-col,.wl-field,.ext-dev-field,.ext-registry-field,.variants-field,.ui-tool-field:not(.ui-tool-bar *),.ar-layers label,.ar-area label,.library-editor label:not(.le-region > label),.calculation-dialog label,.notebook-image-grid label,.notebook-image-pages label,.nav-palette-forms label,
-      .mc-dialog .mc-form label,.thp-field,.sw-field,.rules-form > .rules-field
+      .thp-field,.sw-field,.rules-form > .rules-field
     )):has(
       > span:first-child:not([aria-hidden=true],.icon) +
         :is(input:not([type=checkbox],[type=radio],[type=color],[type=range],[type=file]),select:not([multiple],[size]:not([size="1"])),.ui-field-measure,.ui-stepper,.ui-search)
     ) > span:first-child,
     .work-row:has(> span:first-child + :is(select:not([multiple],[size]:not([size="1"])),input:not([type=checkbox],[type=radio]))) > span:first-child,
-    .work-form > label:not(:where(.mc-dialog .mc-form label)) > span:first-child,
-    .work-form > label:not(:has(input,select,textarea,button)):has(+ :is(select:not([multiple],[size]:not([size="1"])),input:not([type=checkbox],[type=radio]))),
     #inspector label.field-row:has(> input:not([type=checkbox],[type=radio],[type=range],[type=color]),> .ui-field-measure) > span
   ) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}
   /* A narrow Preferences window stacks each caption above its control (shell/prefs-theme-i18n/prefs.css), where it keeps its line. */
@@ -516,7 +509,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 }
 :where(.ui-button,.ui-tab)[data-size=sm] {font-size:var(--fs-11)}
 /* A labelled menu button's chevron (K.menuButton) points down, small and muted, after its label. */
-.ui-button[data-menu-indicator=custom][aria-haspopup=menu] > .icon:last-child {inline-size:var(--s-12);block-size:var(--s-12);color:var(--muted);rotate:90deg}
+.ui-button.action-menu-button > .icon:last-child {inline-size:var(--s-12);block-size:var(--s-12);color:var(--muted);rotate:90deg}
 :where(.ui-tab):is(:hover,:focus-visible):not(:disabled) {color:var(--tab-hover-ink)}
 :where(.ui-tab):is([aria-selected=true],[aria-pressed=true]) {color:var(--ink)}
 :where(.ui-tab-wrap:has(> .ui-tab:is([aria-selected=true],[aria-pressed=true])),.ui-tab:is([aria-selected=true],[aria-pressed=true]):not(.ui-tab-wrap > .ui-tab))::after {
@@ -572,7 +565,9 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 :where(.ui-tab-label) {min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .editor-chrome-tab::after {inset-inline:var(--s-8);animation:none}
 
-:where(.ui-segmented) {display:inline-flex;align-items:stretch;max-width:100%}
+/* A segment is as wide as its words, and so is the group: where a line has no room for them all, the segments go on
+   the next one. Only a text longer than the whole line (a value in Update PCB's conflict) breaks inside its segment. */
+:where(.ui-segmented) {display:inline-flex;flex-wrap:wrap;align-items:stretch;min-width:fit-content;max-width:100%;row-gap:var(--ui-segment-line-gap,2px);padding-inline-start:1px}
 :where(.ui-segment):is(button,label) {
   position:relative;
   box-sizing:border-box;
@@ -580,7 +575,9 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   align-items:center;
   justify-content:center;
   min-height:var(--ui-control-height);
-  min-width:0;
+  min-width:fit-content;
+  white-space:normal; /* (a table cell's words do not wrap) */
+  overflow-wrap:anywhere;
   padding:var(--s-2) var(--ctl-px);
   border:1px solid var(--button-line);
   border-radius:var(--chrome-control-radius);
@@ -590,7 +587,8 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   cursor:default;
 }
 :where(.ui-segment:not(:has(> *))):is(button) {display:inline-block;align-content:center}
-:where(.ui-segment) + :where(.ui-segment) {margin-inline-start:-1px}
+/* Neighbours share a border; the group's padding takes back what the first segment of each line gives. */
+:where(.ui-segment):is(button,label) {margin-inline-start:-1px}
 :where(.ui-segment:not(:first-child)):is(button,label) {border-start-start-radius:0;border-end-start-radius:0}
 :where(.ui-segment:not(:last-child)):is(button,label) {border-start-end-radius:0;border-end-end-radius:0}
 :where(.ui-segment):hover:not(:disabled,:has(:disabled)) {background:var(--button-hover)}
@@ -622,7 +620,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 #inspector .ui-prop-row > .ui-field-measure:has(> input:focus) {border-color:var(--focus)}
 #inspector .ui-prop-row > .ui-field-measure:has(> input:focus-visible) {outline-offset:-1px}
 
-:where(dialog:is(.ui-dialog,.work-dialog,.message-dialog)) {
+:where(dialog:is(.ui-dialog,.work-dialog)) {
   width:var(--ui-dialog-width,min(560px,calc(100vw - 40px)));
   max-height:var(--ui-dialog-max-height,min(78vh,720px,var(--dialog-avail-h)));
   overflow:auto;
@@ -633,6 +631,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   color:var(--ink);
   box-shadow:var(--elev-3);
   font:inherit;
+  overflow-wrap:break-word; /* a long path breaks where a line would run past the edge */
 }
 /* Dialogs use the same window safe area below the title bar and clear of the edges. */
 :where(dialog:modal,dialog.ui-dialog[data-ui-modeless]) {
@@ -645,7 +644,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   position:fixed;margin:auto;block-size:max-content;z-index:var(--z-float);
   max-block-size:min(var(--ui-dialog-max-height,min(78vh,720px)),var(--dialog-avail-h));
 }
-:where(dialog:is(.ui-dialog,.work-dialog,.message-dialog))::backdrop {background:var(--backdrop)}
+:where(dialog:is(.ui-dialog,.work-dialog))::backdrop {background:var(--backdrop)}
 /* Only the topmost modal dims the window: dialog.js marks each modal under it. */
 dialog[data-ui-covered]::backdrop {background:transparent}
 /* Snap centered sheets in CSS without changing the native focus or top-layer behavior, also while a closed one paints
@@ -685,7 +684,7 @@ dialog[data-ui-covered]::backdrop {background:transparent}
 :where(.statusbar .work-menu > .menu-items) {transform-origin:bottom left}
 :where(.statusbar .work-menu > .menu-items:dir(rtl)) {transform-origin:bottom right}
 :where(.ui-popover[data-anchor=bottom]) {transform-origin:bottom left}
-:where(.ui-sheet,.message-dialog) {--ui-dialog-width:min(470px,calc(100vw - 40px));--ui-dialog-max-height:75vh}
+:where(.ui-sheet) {--ui-dialog-width:min(470px,calc(100vw - 40px));--ui-dialog-max-height:75vh}
 /* Dialog sizes (WaffleShell.dialog size): small is .ui-sheet, medium the default above, large 880 px, workspace the safe area. */
 :where(dialog.ui-dialog[data-size=large]) {--ui-dialog-width:min(880px,calc(100vw - 40px))}
 :where(dialog.ui-dialog[data-size=workspace]) {--ui-dialog-width:var(--dialog-avail-w);--ui-dialog-max-height:var(--dialog-avail-h);block-size:var(--dialog-avail-h)}
@@ -728,7 +727,7 @@ dialog[data-ui-covered]::backdrop {background:transparent}
   .statusbar:has(> .ui-foot-job) > :not(.ui-foot-job,.visually-hidden) {display:none!important}
   .statusbar > .ui-foot-job {flex:1 1 0}
 }
-.ui-dialog-title,:where(.work-dialog,.message-dialog) h2 {
+.ui-dialog-title,:where(.work-dialog) h2 {
   margin:0 0 var(--s-12);
   font-size:var(--fs-14);
   font-weight:var(--fw-semibold);
@@ -736,8 +735,10 @@ dialog[data-ui-covered]::backdrop {background:transparent}
   overflow-wrap:anywhere;
 }
 :where(.ui-dialog-body) {min-inline-size:0;line-height:var(--lh)}
-:where(.ui-dialog-body,.work-dialog,.message-dialog) :where(p,small) {color:var(--muted);line-height:var(--lh-loose)}
-p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p {margin:var(--s-8) 0 var(--s-12)}
+:where(.ui-dialog-body,.work-dialog) :where(p,small) {color:var(--muted);line-height:var(--lh-loose)}
+p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog) p {margin:var(--s-8) 0 var(--s-12)}
+/* A banded body has its own 16 px inset, so a sentence that opens it starts where a heading would. */
+p:where(.shell-dialog.ui-split-dialog > .ui-dialog-body > :first-child) {margin-block-start:0}
 :where(.ui-dialog-body,.work-dialog) :where(small) {display:block;font-size:var(--fs-11)}
 :where(.ui-dialog-actions,.work-actions) {
   display:flex;
@@ -763,8 +764,7 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
 /* Keep the last action row available in a scrolling, standard-padded dialog. An open select list
    (shell/ui/select-popup.js), a scroll thumb (overlay-scroll.js) and the tooltip are appended to the dialog after
    it; without :has() the row stays sticky only while it is the last child. */
-:where(.work-dialog) > :where(.work-actions:is(:last-child,:not(:has(~ :not(#ui-select-list,.ui-scroll-thumb,.ui-tooltip))))),
-:where(.ui-dialog) > :where(.ui-dialog-actions.ui-sticky-actions:is(:last-child,:not(:has(~ :not(#ui-select-list,.ui-scroll-thumb,.ui-tooltip))))) {
+:where(.work-dialog) > :where(.work-actions:is(:last-child,:not(:has(~ :not(#ui-select-list,.ui-scroll-thumb,.ui-tooltip))))) {
   position:sticky;
   bottom:calc(-1 * var(--s-16));
   z-index:var(--z-sticky);
@@ -777,7 +777,7 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
 @media (any-pointer:coarse) {
   /* In library frames a 28 px face and its transparent hit area share a 44 px line. A row
      supplies its own height and padding (components.css). Keep navigation and editor strips at 44 px. */
-  :where(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) {
+  :where(.shell-dialog,.doc-view > dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) {
     --ui-touch-face:var(--field-height);
     & :where(nav,.ui-editor-tab-strip) {--ui-touch-face:var(--ctl-h-touch)}
     & :where(.ui-button:not(.ui-close,:is(nav,.ui-editor-tab-strip) *),.ui-tab:not(:is(nav,.ui-editor-tab-strip) *),.ui-segmented,.ui-stepper) {
@@ -785,6 +785,8 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
       /* Count padding already provided by a row towards the space the hit area needs. */
       &:not(.ui-tab,.ui-stepper-button) {margin-block:max(0px,calc(var(--ui-touch-room) - var(--ui-hit-pad,0px)))}
       &.ui-tab {margin-block-start:calc(2 * var(--ui-touch-room))}
+      /* Two lines of segments stand as far apart as rows do, so no hit area covers the other line. */
+      &:where(.ui-segmented) {--ui-segment-line-gap:var(--s-12)}
       &:where(.ui-button) {position:relative}
       &:where(.ui-button,.ui-tab)::before, &:where(.ui-segmented) > .ui-segment::before {
         content:"";position:absolute;inset-inline:0;inset-block:calc(-1 * var(--ui-touch-room) - 1px)}
@@ -810,7 +812,7 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
   /* The 44 px measure keeps its field at the top, so the caption is centred on the field, not on the measure: it takes
      the field's 28 px slot and centres its text there (trimmed to its cap height, unpadded, so two lines still fit).
      A longer caption grows the slot downwards. */
-  :where(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover,.ui-tool-surface) label:not(.ui-prop-row,:where(
+  :where(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface) label:not(.ui-prop-row,:where(
     .lib-field,.ui-prop-row[data-stacked],.fe-inline,.bsh-field,.sw-col,.wl-field,.ext-dev-field,.ext-registry-field,.variants-field,.ui-tool-field:not(.ui-tool-bar *),.ar-layers label,.ar-area label,.library-editor label:not(.le-region > label),.calculation-dialog label,.notebook-image-grid label,.notebook-image-pages label,.nav-palette-forms label
   )):has(> span:first-child:not([aria-hidden=true],.icon) + .ui-field-measure) > span:first-child {
     align-self:start;box-sizing:border-box;min-block-size:var(--field-height);padding-block:0;align-content:center;
@@ -833,17 +835,21 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
    placed inside a stage or a pane sets --ui-popover-room to 100%, so it stays 8 px clear of that box, not the window. */
 .ui-popover:has(> .ui-popover-head) {box-sizing:border-box;max-inline-size:min(340px,calc(var(--ui-popover-room,100vw) - 2 * var(--s-8)));padding:var(--s-8) var(--s-12) var(--s-12)}
 .ui-popover[data-table]:has(> .ui-popover-head) {max-inline-size:min(480px,calc(var(--ui-popover-room,100vw) - 2 * var(--s-8)))}
-.ui-popover > .ui-popover-head {margin-block-end:var(--s-8)}
+/* A popover shorter than its content scrolls under its head: the title and × keep their place (0: a sticky box
+   keeps clear of its scroller's padding), and a control the keyboard reaches stops under them. */
+.ui-popover:has(> .ui-popover-head) {scroll-padding-block-start:calc(var(--ctl-h) + 2 * var(--s-8))}
+.ui-popover > .ui-popover-head {position:sticky;inset-block-start:0;z-index:var(--z-sticky);margin-block-end:var(--s-8);background:var(--overlay);
+  box-shadow:0 calc(-1 * var(--s-8)) 0 var(--overlay),calc(-1 * var(--s-12)) 0 0 var(--overlay),var(--s-12) 0 0 var(--overlay)}
 .ui-popover > .ui-dialog-actions {margin-block-start:var(--s-12)}
 
 /* One face per component, everywhere (2026-11-22 beta pass). The high-contrast themes keep their
    outlined faces; these rules only soften the ordinary themes. */
 :root:not([data-theme=hc],[data-theme-id=hc-light],[data-hc]) {
   /* Segmented control: a soft track; the chosen segment is raised, not outlined or blue. */
-  & .ui-segmented {gap:2px;padding:2px;border-radius:var(--chrome-control-radius);background:var(--button-face)}
-  & .ui-segmented > .ui-segment:is(button,label) {--ui-seg-fill:light-dark(var(--field),var(--raised));min-height:calc(var(--ui-control-height) - 4px);margin:0;border-color:transparent;border-radius:var(--r-md);background:transparent;color:var(--muted);font-weight:var(--fw-medium)}
+  & .ui-segmented {column-gap:2px;padding:2px;border-radius:var(--chrome-control-radius);background:var(--button-face)}
+  & .ui-segmented > .ui-segment:is(button,label) {--ui-seg-fill:var(--segment-on);min-height:calc(var(--ui-control-height) - 4px);margin:0;border-color:transparent;border-radius:var(--r-md);background:transparent;color:var(--muted);font-weight:var(--fw-medium)}
   & .ui-segmented > .ui-segment:hover:not(:disabled,:has(:disabled)) {background:var(--button-face);color:var(--ink)}
-  & .ui-segmented > .ui-segment[data-tone=warning] {--ui-seg-fill:color-mix(in srgb,var(--warn-line) 34%,light-dark(var(--field),var(--raised)))}
+  & .ui-segmented > .ui-segment[data-tone=warning] {--ui-seg-fill:color-mix(in srgb,var(--warn-line) 34%,var(--segment-on))}
   & .ui-segmented > .ui-segment[data-tone=danger] {--ui-seg-fill:light-dark(color-mix(in srgb,var(--danger) 15%,var(--field)),color-mix(in srgb,var(--danger-fill) 32%,var(--field)))}
   & .ui-segmented > .ui-segment[data-tone=danger][data-strong] {--ui-seg-fill:var(--danger-fill)}
   & .ui-segmented > .ui-segment:is([aria-pressed=true],[aria-checked=true],:has(input:checked)) {background:var(--ui-seg-fill);border-color:transparent;color:var(--ink)}
@@ -857,7 +863,7 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
   & .ui-segmented {position:relative}
   & .ui-segmented[data-sliding]::before {content:"";position:absolute;inset-block:2px;left:0;right:0;
     clip-path:inset(0 calc(100% - var(--ui-thumb-x) - var(--ui-thumb-w)) 0 var(--ui-thumb-x) round var(--r-md));
-    background:var(--ui-thumb-bg,light-dark(var(--field),var(--raised)));pointer-events:none}
+    background:var(--ui-thumb-bg,var(--segment-on));pointer-events:none}
   & .ui-segmented[data-sliding=go]::before {transition:clip-path calc(var(--motion-toggle) * var(--motion-move)) var(--ease-decelerate),
     background-color calc(var(--motion-toggle) * var(--motion-move)) var(--ease-decelerate)}
   & .ui-segmented[data-sliding] > .ui-segment:is(button,label) {background:transparent}
@@ -876,7 +882,7 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
 /* Focus shows as the active option, as in a menu. */
 .ui-select-list[role=listbox]:focus-visible {outline:none}
 .ui-select-option,.ui-select-group {
-  display:flex;align-items:center;min-block-size:24px;padding-inline:var(--s-4) var(--s-24);
+  display:flex;align-items:center;min-block-size:max(24px,var(--row-h-min));padding-inline:var(--s-4) var(--s-24);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:var(--r-sm);cursor:default;position:relative
 }
 .ui-select-group {color:var(--muted);font-size:var(--fs-11);font-weight:var(--fw-semibold)}

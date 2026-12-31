@@ -53,11 +53,13 @@ globalThis.WaffleDesignCopy = (() => {
   }
   /** The open design for a worker. files: the scripts this page has loaded: the worker loads those and no
    *  others, so its checks use the same rule modules. settings: what the browser keeps for its user
-   *  (import-worker-client.js userSettings), which import-worker.js applies. */
-  function* design(project, {files, settings}) {
+   *  (import-worker-client.js userSettings), which import-worker.js applies. models: the STEP files of its parts
+   *  (part-models.js), for a run that reads their shape. */
+  function* design(project, {files, settings, models = []}) {
     const I = globalThis.WaffleI18n, language = I?.locale?.() || "en";
     yield {files, settings, language, messages: I?.catalogue?.(language) || null};
     yield* cut(WaffleRevisionRecord.withoutSnapshotData(project), ["project"]);
+    for (const row of models) yield {model: row};
     for (const doc of project.documents) yield* enclosure(doc);
   }
   function* enclosure(doc) {
@@ -80,6 +82,7 @@ globalThis.WaffleDesignCopy = (() => {
       held = {project: null, whole: false};
       if (part.language !== "en") { WaffleI18n.add(part.language, part.messages || {}); WaffleI18n.setLocale(part.language); }
     } else if (part.path) place(held, part);
+    else if (part.model) WafflePartModels.keep([part.model]);
     else {
       const M = globalThis.WaffleMCADStep;   // the page has it, or it had no enclosure to send
       if (!M) throw Error("This worker has no enclosure module.");
@@ -88,7 +91,7 @@ globalThis.WaffleDesignCopy = (() => {
   }
   function project() {
     if (!held?.project) throw Error("This worker has no design.");
-    if (!held.whole) { held.whole = true; WaffleSignals.attach(held.project); }
+    if (!held.whole) { held.whole = true; WaffleSignals.attach(held.project); globalThis.WafflePartModels?.fill(held.project); globalThis.WafflePartModels?.clear(); }
     return held.project;
   }
   return Object.freeze({design, again, cut, place, take, project, worker: Object.freeze({file: "packages/translator-worker/import-worker.js",

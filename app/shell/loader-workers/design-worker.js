@@ -203,7 +203,7 @@
   }
   importScripts("../../kernel/model/packed-board.js");
   function loadModel() {
-    load("shared/encoding-crypto/uuid-v7.js","kernel/records/revision-record.js","kernel/model/layers.js","kernel/geometry/copper.js","kernel/model/model.js","kernel/records/design-query-record.js",
+    load("shared/encoding-crypto/uuid-v7.js","shared/geometry-graphics/geometry.js","kernel/records/revision-record.js","kernel/model/layers.js","kernel/geometry/copper.js","kernel/model/sch-semantics.js","kernel/model/model.js","kernel/records/design-query-record.js",
       "packages/schematic-authoring/sch-objects.js","packages/schematic-authoring/sch-harness.js","kernel/model/hierarchy.js","packages/schematic-authoring/multichannel.js");
   }
   function loadCompiler() {
@@ -216,7 +216,7 @@
     loadModel();loadCompiler();
     load("shared/geometry-graphics/geometry.js","kernel/model/spatial.js","shared/parsers/altium-records.js","packages/drc/altium-rules.js","packages/pcb-editing/component-classes.js",
       "kernel/geometry/resolved-land.js","packages/pcb-editing/pcb-appearance.js","kernel/model/net-ties.js","kernel/geometry/land-contours.js",
-      "kernel/geometry/board-shape-core.js","packages/pcb-stackup/stackup-materials.js","packages/pcb-stackup/stackup.js","packages/pcb-stackup/rigid-flex.js","packages/pcb-stackup/viastack.js","shared/geometry-graphics/polygon-overlay.js","kernel/geometry/resolved-geometry-curves.js",
+      "kernel/geometry/board-shape-core.js","packages/pcb-stackup/stackup-materials.js","packages/pcb-stackup/stackup.js","packages/pcb-stackup/rigid-flex.js","packages/pcb-stackup/viastack.js","shared/geometry-graphics/polygon-overlay.js","kernel/geometry/resolved-geometry-curves.js","kernel/geometry/geometry-material.js",
       "packages/insights/net-intent.js","kernel/model/signals.js","packages/connectivity/connectivity.js","packages/pcb-editing/rooms.js",
       "packages/drc/rules.js","kernel/records/project-rules.js");
   }

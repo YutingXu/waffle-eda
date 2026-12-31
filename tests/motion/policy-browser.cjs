@@ -55,8 +55,8 @@ async function checkColdFlags(browser) {
     const palette = page.locator("#palette[open]");
     // Motion's commands only read, so the palette leaves them out (editor-command-host.js actsAlone); one of Macros acts.
     await page.evaluate(() => WafflePrefs.set("butter.macros", true));
-    await palette.getByRole("combobox").fill("Start Macro Recording");
-    const command = palette.getByRole("listbox", {name:"Results"}).getByText("Start Macro Recording", {exact:true});
+    await palette.getByRole("combobox").fill("Start macro recording");
+    const command = palette.getByRole("listbox", {name:"Results"}).getByText("Start macro recording", {exact:true});
     await command.waitFor();
     await page.evaluate(() => { WafflePrefs.set("butter.macros", false); WafflePrefs.set("butter.motion", false); });
     await command.waitFor({state:"detached"});

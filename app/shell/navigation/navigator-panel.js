@@ -13,7 +13,8 @@
 //   WaffleNavigatorPanel.model(project, defs, cache?, journal?) -> {sheets, parts, nets, buses, ports}
 //   WaffleNavigatorPanel.flatten(model, {query, expanded, collapsed}) -> visible rows
 globalThis.WaffleNavigatorPanel = (() => {
-  const ROW = 22, OVERSCAN = 8;
+  const OVERSCAN = 8;
+  let ROW = 22; // as query.css draws it
   const PART_ROWS = Symbol("Navigator component rows");
   const natural = new Intl.Collator(undefined, {numeric:true, sensitivity:"base"});
   const lower = s => String(s ?? "").toLowerCase();
@@ -228,7 +229,7 @@ globalThis.WaffleNavigatorPanel = (() => {
   const MODES_KEY = "atrium.navigator.modes.v1";
   let modes = {zoom:true, select:true, mask:false};
   try {modes = {...modes, ...JSON.parse(globalThis.localStorage?.getItem(MODES_KEY) || "{}")};} catch {}
-  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
+  const common = () => WaffleNavCommon, el = (tag, text, cls) => common().el(tag, text, cls);
   const pool = [];
 
   function ensureLoaded(project) {
@@ -329,6 +330,7 @@ globalThis.WaffleNavigatorPanel = (() => {
     active = requestedActive ?? (prev ? rows.findIndex(r => r?.id === prev) : -1);
     if (active < 0 && rows.length) active = Math.min(rows.length - 1, Math.max(0, keepActive ? 0 : -1));
     if (ui.find.setCount) ui.find.setCount(counted); else ui.count.textContent = counted;
+    ROW = common().rowHeight(22);
     ui.inner.style.height = rows.length * ROW + "px";
     ui.empty.hidden = rows.length > 0;
     paint();
@@ -689,7 +691,7 @@ globalThis.WaffleNavigatorPanel = (() => {
     }
     else {unfilteredRows = null; host.canvas()?.focus();}
   }
-  const efficient = () => !!globalThis.WafflePower?.efficient?.();
+  const efficient = () => !!globalThis.WaffleKernelHost?.get?.("power")?.efficient?.();
   const canRefreshAfterFrame = () => globalThis.WaffleHierarchy?.canRefreshAfterFrame?.(host, efficient());
   const canRequestWorker = () => globalThis.WaffleHierarchy?.foregroundSchematic?.(host, efficient()) && !globalThis.WaffleJournal?.unrecorded?.();
   function scheduleRefresh(rank) {

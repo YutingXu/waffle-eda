@@ -146,7 +146,7 @@ class WritevHelpersTests(unittest.TestCase):
     def test_linux_launcher_lazy_imports(self):
         code = (
             "import sys; sys.path.insert(0, 'native/linux'); import waffle; "
-            "assert not [m for m in ('git_head','folder_project','external_tools','import_export','notebook_media','webbrowser') if m in sys.modules]; "
+            "assert not [m for m in ('git_head','folder_project','external_tools','agent_tools','import_export','notebook_media','webbrowser') if m in sys.modules]; "
             "waffle.folder_project._test_marker = 42; assert waffle.folder_project._test_marker == 42; "
             "assert waffle.DOCUMENT_KINDS == {s: k for k, s in waffle.folder_project.MEMBER_SUFFIX.items() if k != 'block'}; "
             "import git_head; assert waffle.ProjectHistory is git_head.ProjectHistory and '.schdoc' in waffle.HISTORY_TYPES"

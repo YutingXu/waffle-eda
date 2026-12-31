@@ -131,7 +131,7 @@ globalThis.WaffleFindingTable = (() => {
     return {add, done};
   }
   function of(list) {const b = builder(); for (const v of list) b.add(v); return b.done();}
-  function readRow(t, row) {
+  function read(t, row) {
     const {keys, kinds} = t.shapes[t.shape[row]], out = {}, strings = t.strings, ints = t.ints, nums = t.nums, refs = t.refs;
     let i = t.int[row], n = t.num[row], firstPt = null;
     for (let k = 0; k < keys.length; k++) {
@@ -166,250 +166,7 @@ globalThis.WaffleFindingTable = (() => {
     }
     return out;
   }
-  const read = (t, row) => readRow(t, row);
-  const LAZY_MIN = 64, REF_SYM = Symbol("waffle.findingRef");
-  const tableMeta = new WeakMap(), rowOverrides = new WeakMap(), frozenSelf = new WeakMap();
-  class FindingRef {
-    constructor(t, r) { this.t = t; this.r = r; this.p = null; }
-  }
-  function compileShape(s) {
-    const {keys, kinds} = s, n = keys.length;
-    const byKey = Object.create(null), numOff = new Uint16Array(n), intOff = new Int16Array(n);
-    let no = 0, io = 0, firstPt = -1, varInt = false;
-    for (let k = 0; k < n; k++) {
-      byKey[keys[k]] = k;
-      const kd = kinds[k];
-      if (kd === NUM) { numOff[k] = no; no += 1; }
-      else if (kd === POINT) { numOff[k] = no; if (firstPt < 0) firstPt = no; no += 2; }
-      else if (kd === SAME_POINT) numOff[k] = firstPt;
-      if (kd === STR || kd === REF) {
-        intOff[k] = varInt ? -1 : io;
-        if (kd === STR) varInt = true;
-        else io++;
-      }
-    }
-    return {keys, kinds, byKey, numOff, intOff};
-  }
-  function metaOf(t) {
-    let m = tableMeta.get(t);
-    if (!m) {
-      m = {shapes: t.shapes.map(compileShape), ptWeak: typeof WeakRef === "function" ? new Map() : null, ptPrune: 4096, ptTimer: 0};
-      tableMeta.set(t, m);
-    }
-    return m;
-  }
-  function sweepPoints(m) {
-    m.ptTimer = 0;
-    const map = m.ptWeak;
-    if (!map || !map.size) return;
-    for (const [k, wr] of map) if (!wr.deref()) map.delete(k);
-    m.ptPrune = Math.max(4096, map.size * 2);
-  }
-  function intPos(t, row, sm, target) {
-    const fixed = sm.intOff[target];
-    if (fixed >= 0) return t.int[row] + fixed;
-    const kinds = sm.kinds, ints = t.ints;
-    let i = t.int[row];
-    for (let k = 0; k < target; k++) {
-      const kd = kinds[k];
-      if (kd === REF) i++;
-      else if (kd === STR) {
-        const w = ints[i++];
-        if ((w & MULTI) !== 0) i += w & 0x7fffffff;
-      }
-    }
-    return i;
-  }
-  function readPoint(ref, sm, k) {
-    const t = ref.t, m = metaOf(t), pIdx = t.num[ref.r] + sm.numOff[k];
-    const map = m.ptWeak;
-    if (map) {
-      const live = map.get(pIdx)?.deref();
-      if (live) return live;
-    }
-    const arr = [t.nums[pIdx], t.nums[pIdx + 1]];
-    let promoted = false;
-    const promote = () => { if (!promoted && ref.t) { promoted = true; materialize(ref, pIdx, ptProxy); } };
-    const ptProxy = new Proxy(arr, {
-      set(a, prop, v, receiver) {
-        const ok = Reflect.set(a, prop, v, receiver === ptProxy ? a : receiver);
-        if (ok) promote();
-        return ok;
-      },
-      defineProperty(a, prop, desc) { const ok = Reflect.defineProperty(a, prop, desc); if (ok) promote(); return ok; },
-      deleteProperty(a, prop) { const ok = Reflect.deleteProperty(a, prop); if (ok) promote(); return ok; },
-      setPrototypeOf(a, proto) { const ok = Reflect.setPrototypeOf(a, proto); if (ok) promote(); return ok; },
-    });
-    if (map) {
-      map.set(pIdx, new WeakRef(ptProxy));
-      if (map.size >= m.ptPrune) {
-        sweepPoints(m);
-        if (map.size >= 4096 && !m.ptTimer && typeof setTimeout === "function") {
-          m.ptTimer = setTimeout(() => sweepPoints(m), 2000);
-          m.ptTimer.unref?.();
-        }
-      }
-    }
-    return ptProxy;
-  }
-  function readField(ref, sm, k) {
-    const t = ref.t, row = ref.r;
-    switch (sm.kinds[k]) {
-      case STR: {
-        const ints = t.ints, strings = t.strings;
-        let i = intPos(t, row, sm, k);
-        const w = ints[i++];
-        if ((w & MULTI) === 0) return strings[w];
-        const parts = w & 0x7fffffff;
-        if (parts === 2) return strings[ints[i]] + SEP + strings[ints[i + 1]];
-        let s = strings[ints[i++]];
-        for (let p = 1; p < parts; p++) s += SEP + strings[ints[i++]];
-        return s;
-      }
-      case NUM: return t.nums[t.num[row] + sm.numOff[k]];
-      case POINT:
-      case SAME_POINT: return readPoint(ref, sm, k);
-      case TRUE: return true;
-      case FALSE: return false;
-      case NULL: return null;
-      case UNDEF: return undefined;
-      case REF: return t.refs[t.ints[intPos(t, row, sm, k)]];
-    }
-  }
-  function materialize(ref, pinIdx = -1, pinPt = null) {
-    let o = rowOverrides.get(ref);
-    if (o) return o;
-    const t = ref.t, r = ref.r, m = metaOf(t), sm = m.shapes[t.shape[r]];
-    o = readRow(t, r);
-    const map = m.ptWeak;
-    if (pinPt || map?.size) {
-      for (let k = 0; k < sm.keys.length; k++) {
-        const kd = sm.kinds[k];
-        if (kd !== POINT && kd !== SAME_POINT) continue;
-        const pIdx = t.num[r] + sm.numOff[k];
-        const pt = pIdx === pinIdx && pinPt ? pinPt : map?.get(pIdx)?.deref();
-        if (pt) {
-          const key = sm.keys[k];
-          if (key === "__proto__") Object.defineProperty(o, "__proto__", {value: pt, writable: true, enumerable: true, configurable: true});
-          else o[key] = pt;
-        }
-      }
-    }
-    rowOverrides.set(ref, o);
-    return o;
-  }
-  const ROW_HANDLER = {
-    getPrototypeOf(ref) {
-      const o = rowOverrides.get(ref);
-      return o ? Object.getPrototypeOf(o) : Object.prototype;
-    },
-    ownKeys(ref) {
-      const o = rowOverrides.get(ref);
-      return o ? Reflect.ownKeys(o) : ref.t.shapes[ref.t.shape[ref.r]].keys;
-    },
-    has(ref, k) {
-      const o = rowOverrides.get(ref);
-      if (o) return k in o;
-      if (typeof k === "string" && metaOf(ref.t).shapes[ref.t.shape[ref.r]].byKey[k] !== undefined) return true;
-      return k in Object.prototype;
-    },
-    getOwnPropertyDescriptor(ref, k) {
-      const o = rowOverrides.get(ref);
-      if (o) return Object.getOwnPropertyDescriptor(o, k);
-      if (typeof k !== "string") return undefined;
-      const sm = metaOf(ref.t).shapes[ref.t.shape[ref.r]], idx = sm.byKey[k];
-      if (idx === undefined) return undefined;
-      return {value: readField(ref, sm, idx), writable: true, enumerable: true, configurable: true};
-    },
-    get(ref, k, receiver) {
-      if (k === REF_SYM) return ref;
-      const o = rowOverrides.get(ref);
-      if (o) return Reflect.get(o, k, receiver === (ref.p ?? frozenSelf.get(ref)) ? o : receiver);
-      if (typeof k === "string") {
-        const sm = metaOf(ref.t).shapes[ref.t.shape[ref.r]], idx = sm.byKey[k];
-        if (idx !== undefined) return readField(ref, sm, idx);
-      }
-      return Reflect.get(Object.prototype, k, receiver);
-    },
-    set(ref, k, v, receiver) {
-      const self = ref.p ?? frozenSelf.get(ref);
-      if (receiver !== self) {
-        const o = rowOverrides.get(ref);
-        return Reflect.set(o || Object.prototype, k, v, receiver);
-      }
-      const o = materialize(ref);
-      return Reflect.set(o, k, v, o);
-    },
-    defineProperty(ref, k, d) { return Reflect.defineProperty(materialize(ref), k, d); },
-    deleteProperty(ref, k) { return Reflect.deleteProperty(materialize(ref), k); },
-    setPrototypeOf(ref, proto) { return Reflect.setPrototypeOf(materialize(ref), proto); },
-    preventExtensions(ref) {
-      const o = materialize(ref), self = ref.p;
-      if (o !== ref) {
-        if (self) frozenSelf.set(ref, self);
-        delete ref.t; delete ref.r; delete ref.p;
-        Object.defineProperties(ref, Object.getOwnPropertyDescriptors(o));
-        Object.setPrototypeOf(ref, Object.getPrototypeOf(o));
-        rowOverrides.set(ref, ref);
-      }
-      return Reflect.preventExtensions(ref);
-    },
-  };
-  function detach(f) {
-    const ref = f && typeof f === "object" ? f[REF_SYM] : null;
-    if (!ref || !ref.t) return f;
-    materialize(ref);
-    ref.t = null;
-    return f;
-  }
-  function compact(items) {
-    if (!items) return 0;
-    const counts = new Map();
-    for (const f of items) {
-      const ref = f && typeof f === "object" ? f[REF_SYM] : null;
-      if (ref?.t) counts.set(ref.t, (counts.get(ref.t) || 0) + 1);
-    }
-    let sparse = null;
-    for (const [t, n] of counts) if (n < t.rows / 4 || n <= 32 && n < t.rows / 2) (sparse ??= new Set()).add(t);
-    if (!sparse) return 0;
-    let detached = 0;
-    for (const f of items) {
-      const ref = f && typeof f === "object" ? f[REF_SYM] : null;
-      if (ref?.t && sparse.has(ref.t)) { detach(f); detached++; }
-    }
-    return detached;
-  }
-  function plain(f) {
-    const ref = f && typeof f === "object" ? f[REF_SYM] : null;
-    if (!ref) return f;
-    const o = rowOverrides.get(ref);
-    if (!o) return readRow(ref.t, ref.r);
-    const out = {}, pts = new Map();
-    for (const k of Object.keys(o)) {
-      const v = o[k];
-      let val = v;
-      if (Array.isArray(v) && v.length === 2 && typeof v[0] === "number" && typeof v[1] === "number") {
-        val = pts.get(v);
-        if (!val) pts.set(v, val = [v[0], v[1]]);
-      }
-      if (k === "__proto__") Object.defineProperty(out, "__proto__", {value: val, writable: true, enumerable: true, configurable: true});
-      else out[k] = val;
-    }
-    return out;
-  }
-  function list(t) {
-    const n = t.rows, out = new Array(n);
-    if (n <= LAZY_MIN) {
-      for (let k = 0; k < n; k++) out[k] = readRow(t, k);
-      return out;
-    }
-    metaOf(t);
-    for (let k = 0; k < n; k++) {
-      const ref = new FindingRef(t, k);
-      out[k] = ref.p = new Proxy(ref, ROW_HANDLER);
-    }
-    return out;
-  }
+  const list = t => Array.from({length: t.rows}, (_, row) => read(t, row));
   // The table's typed streams, for a postMessage transfer list.
   const buffers = t => [t.shape, t.int, t.num, t.ints, t.nums].map(a => a.buffer);
   // A design rule worker's reply sends its lists of findings as tables (field + "Table"), their streams
@@ -428,6 +185,95 @@ globalThis.WaffleFindingTable = (() => {
     for (const f of TABLED) if (out[f + "Table"]) { out[f] = list(out[f + "Table"]); delete out[f + "Table"]; }
     return out;
   }
-  return {of, builder, read, list, detach, compact, plain, buffers, pack, unpack, SEP};
+  // A reader's copies of the replies of its workers, by board (drc-view.js). A worker reply is a copy: each finding the worker
+  // kept since its previous reply has the same number, so the reader keeps its earlier copy, and what it hangs on it.
+  function replies() {
+    const identities = new WeakMap(), mark = d => identities.get(d)?.mark;
+    function adopt(d, checked, lists) {
+      const held = identities.get(d), before = checked.worker != null && held?.worker === checked.worker ? held.byNumber : null;
+      // Partial replies reconstructed by whole() already resolved every kept finding from held.byNumber.
+      if (checked._fromHeld === held && before && checked._updates) {
+        const byNumber = before;
+        for (const [removed, added] of checked._updates) {
+          for (let i = 0; i < removed.length; i++) byNumber.delete(removed[i]);
+          for (let i = 0; i < added.length; i += 2) byNumber.set(added[i], added[i + 1]);
+        }
+        identities.set(d, {worker: checked.worker, mark: checked.mark, byNumber,
+          vList: lists[0]?.[0] || null, vSerials: lists[0]?.[1] || null,
+          pList: lists[1]?.[0] || null, pSerials: lists[1]?.[1] || null});
+        return lists.map(([list]) => list);
+      }
+      const byNumber = new Map();
+      const out = lists.map(([list, numbers]) => !list || !numbers ? list : list.map((v, k) => {
+        const kept = before?.get(numbers[k]) ?? v;
+        byNumber.set(numbers[k], kept);
+        return kept;
+      }));
+      identities.set(d, {worker:checked.worker, mark:checked.mark, byNumber,
+        vList: out[0] || null, vSerials: lists[0]?.[1] || null,
+        pList: out[1] || null, pSerials: lists[1]?.[1] || null});
+      return out;
+    }
+    // An online reply leaves out the findings of the reply the request named (have), which the editor
+    // still holds by number: put them back, so every reader sees whole lists. Null when they are not
+    // the ones held (the caller then asks for every finding).
+    function whole(d, checked, have) {
+      if (!checked.partial) return checked;
+      const held = identities.get(d);
+      if (!held || have == null || held.mark !== have || held.worker !== checked.worker) return null;
+      let complete = true, canReuse = true;
+      const updates = [];
+      const fill = (fresh, numbers, prevList, prevSerials) => {
+        if (!fresh || !numbers) {
+          if (prevSerials?.length) canReuse = false;
+          return fresh;
+        }
+        const n = numbers.length;
+        // Fast two-pointer path on typed serial arrays avoids N Map lookups for kept findings.
+        if (prevList && prevSerials && prevList.length === prevSerials.length) {
+          const pl = prevSerials.length, list = new Array(n);
+          let pi = 0, ni = 0, k = 0, fast = true;
+          const removed = [], added = [], removedSet = new Set();
+          while (pi < pl && ni < n) {
+            const sn = numbers[ni];
+            if (prevSerials[pi] === sn) { list[ni++] = prevList[pi++]; continue; }
+            if (removedSet.has(sn)) { fast = false; break; }
+            if (held.byNumber.has(sn)) {
+              removed.push(prevSerials[pi]); removedSet.add(prevSerials[pi]); pi++;
+            } else {
+              const v = fresh[k++];
+              if (v === undefined) { complete = false; fast = false; break; }
+              list[ni++] = v; added.push(sn, v);
+            }
+          }
+          if (fast) {
+            while (pi < pl) { removed.push(prevSerials[pi]); removedSet.add(prevSerials[pi]); pi++; }
+            while (ni < n) {
+              const sn = numbers[ni];
+              if (removedSet.has(sn) || held.byNumber.has(sn)) { fast = false; break; }
+              const v = fresh[k++];
+              if (v === undefined) { complete = false; fast = false; break; }
+              list[ni++] = v; added.push(sn, v);
+            }
+          }
+          if (fast && k === fresh.length) {
+            updates.push([removed, added]);
+            return list;
+          }
+          if (!complete) return null;
+        }
+        canReuse = false;
+        let k = 0;
+        const list = Array.from(numbers, n => held.byNumber.get(n) ?? fresh[k++]);
+        if (k !== fresh.length || list.includes(undefined)) complete = false;
+        return list;
+      };
+      const violations = fill(checked.violations, checked.serials, held.vList, held.vSerials);
+      const pours = fill(checked.pours, checked.pourSerials, held.pList, held.pSerials);
+      return complete ? {...checked, violations, pours, partial: false, ...(canReuse ? {_fromHeld: held, _updates: updates} : null)} : null;
+    }
+    return {mark, adopt, whole};
+  }
+  return {of, builder, read, list, buffers, pack, unpack, replies, SEP};
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleFindingTable;

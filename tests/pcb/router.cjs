@@ -2191,6 +2191,130 @@ test("a long way of the pointer is thinned, and its last place kept", () => {
   const {session, whole} = s.restart(); assert.ok(whole); assert.ok(moves <= 64, moves + " moves"); assert.deepEqual(session.commit().add[0].points.at(-1), s.commit().add[0].points.at(-1));
 });
 
+test("gloss updates W.scene across multiple tracks so opposing shortcuts cannot short", () => {
+  // Multi-track glossing: two tracks 2.6mm apart whose independent 45-deg shortcuts cross in the middle
+  for (const [netA, netB] of [["A", "B"], ["", ""]]) {
+    const b = {kind:"pcb", outline:[[-10, -10], [18, -10], [18, 15], [-10, 15]], items:[
+      {id:"tA", kind:"track", net:netA, layer:"Top", width:.2, points:[[0, 0], [0, -2], [1, -3], [10, -3], [10, 4]]},
+      {id:"tB", kind:"track", net:netB, layer:"Top", width:.2, points:[[8, 6], [8, 8], [-3, 8], [-4, 7], [-4, 3], [-1, 3]]}
+    ]};
+    const plan = R.gloss(b, new Map(), {rules:{clearance:.2}});
+    R.apply(b, plan);
+    const ta = b.items.find(i => i.id === "tA"), tb = b.items.find(i => i.id === "tB");
+    let minGap = Infinity;
+    for (let i = 1; i < ta.points.length; i++) for (let j = 1; j < tb.points.length; j++) {
+      minGap = Math.min(minGap, Math.sqrt(WaffleGeometry.segmentDistanceSquared(...ta.points[i - 1], ...ta.points[i], ...tb.points[j - 1], ...tb.points[j])) - .2);
+    }
+    assert.ok(minGap >= .2 - 1e-4, `gloss (${netA || "NONET"}/${netB || "NONET"}) must not short tracks (minGap=${minGap.toFixed(4)})`);
+  }
+});
+
+test("gloss preserves tuned length-matching meanders while still glossing ordinary tracks", () => {
+  // Gloss must not flatten tuned length-matching meanders (registered in lengthTuning.meanders or groupId meander:*)
+  const meanderPts = [[0, 0], [3, 0], [3, 2], [4, 2], [4, 0], [5, 0], [5, 2], [6, 2], [6, 0], [12, 0]];
+  const meanderPts2 = [[0, 6], [3, 6], [3, 8], [4, 8], [4, 6], [5, 6], [5, 8], [6, 8], [6, 6], [12, 6]];
+  const wigglyPts = [[0, -6], [3, -6], [3, -8], [9, -8], [9, -6], [12, -6]];
+  const bm = {
+    kind:"pcb", outline:[[-5, -12], [20, -12], [20, 12], [-5, 12]],
+    lengthTuning:{version:1, meanders:[{id:"m1", kind:"single", net:"M1", layer:"Top", source:{trackId:"tm1", a:[0, 0], b:[12, 0]}}]},
+    items:[
+      {id:"tm1", kind:"track", net:"M1", layer:"Top", width:.2, points:meanderPts.map(p => [...p])},
+      {id:"tm2", kind:"track", net:"M2", layer:"Top", width:.2, groupId:"meander:m2", points:meanderPts2.map(p => [...p])},
+      {id:"tw", kind:"track", net:"W", layer:"Top", width:.2, points:wigglyPts.map(p => [...p])}
+    ]
+  };
+  const mPlan = R.gloss(bm, new Map(), {rules:{clearance:.2}});
+  assert.ok(!mPlan.modify.some(m => m.id === "tm1"), "meander registered in lengthTuning.meanders must not be flattened by gloss");
+  assert.ok(!mPlan.modify.some(m => m.id === "tm2"), "meander tagged with groupId meander:* must not be flattened by gloss");
+  assert.ok(mPlan.modify.some(m => m.id === "tw"), "ordinary non-meander wiggly track is still glossed");
+});
+
+test("Format-2 project rules forwarded through pairTracks, slideRefusal, slideSession, route-feel, and headless route/teardrop commands", () => {
+  const {appFile} = require("../support/app-source-paths.cjs");
+  const savedContract = globalThis.WaffleLegacyCommandContract;
+  if (!globalThis.WaffleLegacyCommandContract) {
+    try { require(appFile("legacy-command-contract.js")); } catch {}
+    if (!globalThis.WaffleLegacyCommandContract) globalThis.WaffleLegacyCommandContract = {read: []};
+  }
+  for (const m of ["net-intent", "signals", "project-rules", "teardrops", "pcb-edit", "proposal", "commit", "headless-keeper", "commands-headless"]) {
+    require(appFile(m + ".js"));
+  }
+  try {
+  const makeF2 = () => {
+    const b = {
+      id: "f2-rt", kind: "pcb", name: "F2RT", outline: [[-10, -10], [30, -10], [30, 15], [-10, 15]],
+      items: [
+        {id: "pa", kind: "pad", number: "1", x: 0, y: 0, w: 1, h: 1, shape: "round", layer: "Top", net: "SIG_ALPHA"},
+        {id: "pb", kind: "pad", number: "1", x: 0, y: 2, w: 1, h: 1, shape: "round", layer: "Top", net: "SIG_BETA"},
+        {id: "ta", kind: "track", net: "SIG_ALPHA", layer: "Top", width: .2, points: [[0, 0], [5, 0], [5, -2], [10, -2], [10, 0], [15, 0]]},
+        {id: "tb", kind: "track", net: "SIG_BETA", layer: "Top", width: .2, points: [[0, 2], [15, 2]]},
+        {id: "pOther", kind: "pad", number: "1", x: 0, y: -1.15, w: .6, h: .6, shape: "round", layer: "Top", net: "OTHER"}
+      ]
+    };
+    const raw = {format: "atrium", version: 1, id: "f2-rt-proj", name: "F2RT", documents: [b], library: []};
+    WaffleRules.store(b, raw, {
+      version: 2, units: "mm",
+      diffPairs: [{name: "DP_CUSTOM", positive: "SIG_ALPHA", negative: "SIG_BETA"}],
+      list: [{id: "clr-f2", type: "clearance", name: "WideF2", enabled: true, priority: 1, gap: 1.5, scope: {kind: "all"}, scope2: {kind: "all"}}]
+    });
+    const project = JSON.parse(JSON.stringify(raw));
+    return {project, b: project.documents[0]};
+  };
+
+  // 1. pairTracks & slideRefusal & slideSession with Format-2 project
+  {
+    const {project, b} = makeF2();
+    const ta = b.items.find(i => i.id === "ta");
+    assert.deepEqual(R.pairTracks(b, ["ta"]), [], "without project, Format-2 custom diff pair is unseen");
+    assert.equal(R.slideRefusal(b, ta, 0), null, "without project, custom diff pair track is not refused");
+    assert.deepEqual(R.pairTracks(b, ["ta"], {project}), ["ta"], "with project, pairTracks finds Format-2 custom diff pair");
+    const {project: pSlide, b: bSlide} = makeF2();
+    const taSlide = bSlide.items.find(i => i.id === "ta");
+    assert.match(R.slideRefusal(bSlide, taSlide, 0, {project: pSlide}) || "", /Differential pair/, "slideRefusal forwards project to pairTracks");
+    const {project: pSess, b: bSess} = makeF2();
+    const sess = R.slideSession(bSess, new Map(), {id: "ta", seg: 0, project: pSess});
+    assert.match(sess.refused || "", /Differential pair/, "slideSession forwards project to slideRefusal");
+  }
+
+  // 2. route-feel singleTracks (editTracks "route-gloss") respects Format-2 custom diff pair
+  {
+    const {project, b} = makeF2();
+    const infos = [];
+    const host = {
+      doc: () => b, project: () => project, defs: () => new Map(), selection: () => ["ta"],
+      units: () => "mm", revision: () => 1, edit: () => { throw Error("should not gloss pair track"); },
+      info: msg => infos.push(msg)
+    };
+    WaffleRouteFeel.editTracks("route-gloss", host, {mode: () => "walkaround", transition: () => "mitered"});
+    assert.ok(infos.some(m => /Differential pair tracks/.test(m)), "route-feel singleTracks must detect Format-2 diff pair via host.project(): " + JSON.stringify(infos));
+  }
+
+  // 3. commands-headless route_gloss, route_retrace, and teardrops forward project: p
+  {
+    const H = require("../support/command-host.cjs");
+    const {project: p1} = makeF2();
+    const g = H.run(p1, "route_gloss", {document_id: "f2-rt", ids: ["ta"]});
+    assert.deepEqual(g.pair_tracks, ["ta"], "MCP route_gloss detects Format-2 custom diff pair");
+    assert.equal(g.modified, 0, "MCP route_gloss leaves Format-2 diff pair track alone");
+
+    const {project: p2} = makeF2();
+    const rt = H.run(p2, "route_retrace", {document_id: "f2-rt", ids: ["ta"]});
+    assert.deepEqual(rt.pair_tracks, ["ta"], "MCP route_retrace detects Format-2 custom diff pair");
+    assert.equal(rt.retraced, 0, "MCP route_retrace leaves Format-2 diff pair track alone");
+
+    // Teardrops: pOther is 1.15mm from pa (r=0.5, pOther r=0.3 -> edge gap 0.35mm).
+    // Default clearance (0.2mm) would allow a teardrop on pa/ta; Format-2 1.5mm clearance must skip it!
+    const {project: p3} = makeF2();
+    const td = H.run(p3, "teardrops", {document_id: "f2-rt", action: "add", ids: ["pa", "ta"]});
+    assert.equal(td.added, 0, "MCP teardrops forwards project and skips teardrop violating 1.5mm Format-2 clearance");
+    assert.ok(td.skipped > 0, "MCP teardrops reports skipped teardrop due to Format-2 clearance");
+  }
+  } finally {
+    if (savedContract === undefined) delete globalThis.WaffleLegacyCommandContract;
+    else globalThis.WaffleLegacyCommandContract = savedContract;
+  }
+});
+
 let failed = 0;
 for (const c of cases) {
   try { c.run(); console.log("PASS " + c.name); }

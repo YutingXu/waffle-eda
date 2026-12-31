@@ -89,11 +89,9 @@ async function run(){
     }
     const initial=await raw(),before=await state();
     await select("plain-label");
-    const label=page.locator('#inspector input').filter({visible:true});let edited=false;
-    for(const field of await label.all())if(await field.inputValue()==="SENSE"){
-      await field.fill("SENSE_RENAMED");await field.press("Enter");edited=true;break;
-    }
-    assert.equal(edited,true);
+    const label=page.locator("#inspector").getByLabel("Text",{exact:true});   // (Properties draws it a frame later)
+    assert.equal(await label.inputValue(),"SENSE");
+    await label.fill("SENSE_RENAMED");await label.press("Enter");
     await page.evaluate(()=>WaffleNavHost.saveAll());
     assert.equal(writes.length,1);assert.deepEqual(writes[0].map(i=>i.path),["Notebook.wsch"]);
     for(const [member,bytes] of original){
@@ -103,7 +101,7 @@ async function run(){
       assert.equal(disk.get(member).toString(),bytes.toString().replace('"text":"SENSE"}','"text":"SENSE_RENAMED"}'));
     }
     assert.equal(await raw(),initial);
-    await select("callout-note");await page.locator("#inspector").getByRole("button",{name:"Edit in Review Notes"}).waitFor();
+    await select("callout-note");await page.locator("#inspector").getByRole("button",{name:"Edit in review notes"}).waitFor();
     await select("math-note");
     await page.mouse.dblclick(...await screenPoint("math-note"));const dialog=page.locator("dialog.math-editor[open]");await dialog.waitFor();
     const firstEquation=await page.evaluate(()=>window.nativeEquationOpen && {...nativeEquationOpen,open:performance.now()});

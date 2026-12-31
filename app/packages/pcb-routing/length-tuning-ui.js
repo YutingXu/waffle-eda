@@ -157,7 +157,7 @@ globalThis.WaffleLengthUI = (() => {
     const head = K.section("Meander pattern", {}, pattern);
     const report = el("div"); report.setAttribute("aria-live", "polite");
     let evaluated = [], evalCache = null, placedCache = null, searchTimer = 0, d = null, body = [], status = "";
-    const opts = () => ({vias: viaBox.checked, unit: unit(), revision: ctx.revision?.()});
+    const opts = () => ({vias: viaBox.checked, unit: unit(), revision: ctx.revision?.(), project: ctx.project});
     const cacheKey = () => (ctx.revision?.() ?? board().items?.length ?? 0) + "|" + viaBox.checked;
     const clearEvalCache = () => { evalCache = null; placedCache = null; };
     function locate(m) { if (!m.id) return; d.close(); ctx.locate?.(m.id, m.at); }
@@ -271,7 +271,7 @@ globalThis.WaffleLengthUI = (() => {
       if (!list.length) list.push(K.section("Length groups", {}, K.empty({text: q ? "No matching nets." : "No length groups. Add Matched Lengths rules, differential pairs, net classes or xSignals to compare lengths."})));
       // Each group is a section of the body, so sections keep the library's spacing.
       body = [head, ...list, report];
-      status = visible + " group" + (visible === 1 ? "" : "s") + " · " + WaffleI18n.plural(members, "member") + " · " + (fails ? fails + " failing" : "all within tolerance");
+      status = visible + " group" + (visible === 1 ? "" : "s") + " · " + WaffleI18n.plural(members, "member") + " · " + (!visible ? "nothing to measure" : fails ? fails + " failing" : "all within tolerance");
       d?.update({body, status});
       focus?.focus();
     }
@@ -301,7 +301,7 @@ globalThis.WaffleLengthUI = (() => {
     d = WaffleShell.dialog({title: "Length tuning", size: "large", labelWidth: 120, className: "length-dialog",
       toolbar: [WaffleUI.searchField(search), vias, phase, "->", targets, tuneAll],
       body, status,
-      actions: [{label: "Export CSV", role: "utility", run: exportCsv}, {label: "Close", role: "primary", default: false}],
+      actions: [{label: "Export CSV…", role: "utility", run: exportCsv}, {label: "Close", role: "primary", default: false}],
       onClose: () => { clearTimeout(searchTimer); disposeQF?.(); }});
     return d;
   }
@@ -413,7 +413,7 @@ globalThis.WaffleLengthUI = (() => {
     if (!item) { H.info("Click a track to tune."); return; }
     const placed = !TOOLS[tool].phase && WaffleLength.meanderOfItem(doc, item, point, true);
     if (placed) { startRetune(placed); return; }
-    const partner = !TOOLS[tool].pair ? null : TOOLS[tool].phase ? item.net : WaffleLength.pairPartner(doc, item.net)?.partner;
+    const partner = !TOOLS[tool].pair ? null : TOOLS[tool].phase ? item.net : WaffleLength.pairPartner(doc, item.net, H.project())?.partner;
     if (!WafflePCBEdit.guardLocked([item.id, ...(partner ? doc.items.filter(t => t.kind === "track" && t.net === partner && t.layer === item.layer).map(t => t.id) : [])])) return;
     try { start(WaffleLength.begin(doc, H.defs(), {trackId: item.id, at: point, ...TOOLS[tool], ...basis(), ...prefs})); follow(point); }
     catch (e) { session = null; H.info(e.message); }
@@ -522,7 +522,7 @@ globalThis.WaffleLengthUI = (() => {
         : "Click a track to tune its length." + keys("amplitude", "gap", "mitre", "rounding"));
     });
     for (const a of ["meander-retune", "meander-regenerate", "meander-remove"]) host.registerAction(a, () => command(a));
-    host.registerAction("phase-tune-static", () => WaffleLength.matchPhase(host.doc(), host.defs(), {rounding: prefs.rounding, edit: host.edit, info: host.info}));
+    host.registerAction("phase-tune-static", () => WaffleLength.matchPhase(host.doc(), host.defs(), {project: host.project?.(), rounding: prefs.rounding, edit: host.edit, info: host.info}));
     host.redraw();
   });
 

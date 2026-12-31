@@ -187,12 +187,14 @@ module.exports = async function adaptiveBrowser(browser) {
     await switches.nth(0).click();
     assert.equal(await switches.nth(1).isDisabled(), false, "sub-switches re-enable when master is ON");
 
-    // 6. Click real "Clear timing data" and "Clear all learned data…" (confirming WaffleShell.dialog danger button).
+    // 6. Click real "Clear timing data…" and "Clear all learned data…" (confirming WaffleShell.dialog danger button).
     const summaryItems = dialog.locator('.prf-page ul.ui-list li');
     const beforeClearTiming = await summaryItems.allTextContents();
     assert.ok(beforeClearTiming.some(t => /drag\.pause/.test(t)), "Learned summary shows drag.pause before Clear timing");
 
-    await dialog.getByRole("button", {name: "Clear timing data", exact: true}).click();
+    await dialog.getByRole("button", {name: "Clear timing data…", exact: true}).click();
+    await page.getByRole("dialog", {name: "Clear timing data?", exact: true}).getByRole("button", {name: "Clear timing data", exact: true}).click();
+    await page.waitForFunction(() => !WaffleAdaptive.activeTimerCount(), null, {timeout: 5000});
     const afterClearTiming = await page.evaluate(() => ({
       bucketCount: Object.keys(WaffleAdaptive.timing.buckets()).length,
       adaptiveTimers: WaffleAdaptive.activeTimerCount(),

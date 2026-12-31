@@ -14,7 +14,7 @@
 .clip-time {flex:none;font-variant-numeric:tabular-nums}
 .clip-source + .clip-time::before {content:"· "}
 /* The kind (Schematic or Layout) is a chip on the thumbnail's top-left corner. */
-.clip-kind {inset-inline-start:var(--s-2);inset-inline-end:auto;inset-block-start:var(--s-2);inset-block-end:auto;text-transform:uppercase;letter-spacing:.04em}
+.clip-kind {inset-inline-start:var(--s-2);inset-inline-end:auto;inset-block-start:var(--s-2);inset-block-end:auto}
 .clip-kind-schematic {color:var(--info)}
 .clip-kind-pcb {color:var(--warning)}
 /* The actionable row keeps its controls beside the artwork at every pointer size. */

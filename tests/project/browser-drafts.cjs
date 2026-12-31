@@ -141,7 +141,7 @@ require("../support/async-suite.cjs")(async () => {
     await shot(page, "4-two-parked-drafts");
     // Delete asks first; Undo brings the draft back.
     await rowAction(page, "Delete the draft Rev C");
-    const ask = page.getByRole("dialog", {name: "Delete draft", exact: true});
+    const ask = page.getByRole("dialog", {name: "Delete the draft Rev C?", exact: true});
     await ask.waitFor();
     await shot(page, "5-delete-confirmation");
     await ask.getByRole("button", {name: "Delete", exact: true}).click();

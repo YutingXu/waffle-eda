@@ -83,7 +83,7 @@ globalThis.WaffleGerberOverlay = (() => {
         const byPcb = new Map();
         const byLayer = new Map();
         for (const f of pkg.files || []) {
-          if (!P().isCamFilename(f.name) || typeof f.content !== "string") continue;
+          if (!P().isFabCamFile(f)) continue;
           const entry = P().parseFile(f.name, f.content);
           if (entry.pcbLayer && !byPcb.has(entry.pcbLayer)) byPcb.set(entry.pcbLayer, entry);
           if (entry.layer && !byLayer.has(entry.layer)) byLayer.set(entry.layer, entry);
@@ -113,10 +113,27 @@ globalThis.WaffleGerberOverlay = (() => {
     };
   }
 
+  const isNegativeCopper = entry => entry?.group === "Copper" && entry?.polarity === "Negative";
+  let hadGpuOverlay = false;
+
+  function negativeBoundsFor(layer, model = null) {
+    const profile = state.layers.find(l => l.entry?.group === "Profile" && U().entryBox(l.entry));
+    const boxes = [profile ? U().entryBox(profile.entry) : null, U().entryBox(layer?.entry)].filter(Boolean);
+    const box = U().unionBoxes(boxes);
+    if (box) return box;
+    if (model?.extents) {
+      const [ox, oy] = datumFor(model), bx = model.extents;
+      return [bx[0] - ox, oy - bx[3], bx[2] - ox, oy - bx[1]];
+    }
+    return null;
+  }
+
   function camOverlayProvider(doc) {
     if (!state.active || !state.layers.length || doc?.kind !== "pcb" || doc.panelView != null) return null;
     const host = hostRef || G.WaffleNavHost, hd = host?.doc?.();
     if (hd && hd.kind !== "pcb" && doc.id === hd.id + ":view") return null;
+    // WebGL2 renderCamOverlay does not yet invert negative copper planes; fall back to 2D paintLayerBuffer.
+    if (state.layers.some(l => l.visible && isNegativeCopper(l.entry))) return null;
     const mc = ensureModelCache(state.blend === "mismatch", doc);
     const model = mc?.model;
     const [ox, oy] = datumFor(model);
@@ -191,11 +208,14 @@ globalThis.WaffleGerberOverlay = (() => {
       const refViewport = parser.camViewportFor(bw, bh, pcbToCanvas);
       const { gerberOnly: gerberOnlyColor, pcbOnly: pcbOnlyColor, match: matchColor } = mismatchColors();
       for (const layer of state.layers) {
-        if (!layer.visible || !layer.entry?.shapes?.length) continue;
+        const negG = isNegativeCopper(layer.entry);
+        if (!layer.visible || (!layer.entry?.shapes?.length && !negG)) continue;
         const refEntry = (layer.entry.pcbLayer && mc.byPcb?.get(layer.entry.pcbLayer))
           || (layer.entry.layer && mc.byLayer?.get(layer.entry.layer))
           || null;
-        const hasG = parser.paintLayerBuffer(offACtx, bw, bh, camToCanvas, layer.entry.shapes, { viewport, monochrome: true });
+        const hasG = parser.paintLayerBuffer(offACtx, bw, bh, camToCanvas, layer.entry.shapes || [], {
+          viewport, monochrome: true, negative: negG, bounds: negG ? negativeBoundsFor(layer, model) : null
+        });
         if (!refEntry?.shapes?.length) {
           if (!hasG) continue;
           offDiffCtx.setTransform(1, 0, 0, 1, 0, 0);
@@ -258,10 +278,13 @@ globalThis.WaffleGerberOverlay = (() => {
     }
 
     for (const layer of state.layers) {
-      if (!layer.visible || !layer.entry?.shapes?.length) continue;
-      const drawn = parser.paintLayerBuffer(offACtx, bw, bh, camToCanvas, layer.entry.shapes, {
+      const neg = isNegativeCopper(layer.entry);
+      if (!layer.visible || (!layer.entry?.shapes?.length && !neg)) continue;
+      const drawn = parser.paintLayerBuffer(offACtx, bw, bh, camToCanvas, layer.entry.shapes || [], {
         viewport,
-        color: layer.color
+        color: layer.color,
+        negative: neg,
+        bounds: neg ? negativeBoundsFor(layer, model) : null
       });
       if (!drawn) continue;
       blit(ctx, offA, state.opacity * layer.opacity);
@@ -282,8 +305,11 @@ globalThis.WaffleGerberOverlay = (() => {
     host?.syncChecks?.();
     if (!host) return;
     registerGpuOverlay();
-    if (topologyChanged || G.WaffleCanvasGPU?.hasActiveCamOverlay?.(activeDocAndProject().doc)) host.redraw?.();
-    else host.invalidate?.({ overlay: true });
+    const nowGpu = !!G.WaffleCanvasGPU?.hasActiveCamOverlay?.(activeDocAndProject().doc);
+    if (topologyChanged || nowGpu || hadGpuOverlay) {
+      hadGpuOverlay = nowGpu;
+      host.redraw?.();
+    } else host.invalidate?.({ overlay: true });
   }
 
   function autoAlignOutline() {
@@ -367,7 +393,7 @@ globalThis.WaffleGerberOverlay = (() => {
       return [];
     }
     const pkg = FAB().build(project, doc);
-    const cam = (pkg?.files || []).filter(f => P().isCamFilename(f.name) && typeof f.content === "string");
+    const cam = (pkg?.files || []).filter(f => P().isFabCamFile(f));
     return loadRawFiles(cam, current);
   }
 
@@ -451,7 +477,7 @@ globalThis.WaffleGerberOverlay = (() => {
     const loadFilesBtn = kit.button("Open CAM…", { size: "sm", run: () => fileInput.click() });
     const loadPcbBtn = kit.button("Load PCB", { size: "sm", run: () => void loadFromPCB() });
     const alignBtn = kit.button("Auto-Align", { size: "sm", run: () => autoAlignOutline() });
-    const resetNudgeBtn = kit.button("Zero Offset", {
+    const resetNudgeBtn = kit.button("Zero offset", {
       size: "sm", variant: "quiet",
       run: () => { state.dx = 0; state.dy = 0; refreshPanel(); invalidateOverlay(false); }
     });
@@ -466,11 +492,11 @@ globalThis.WaffleGerberOverlay = (() => {
       const {project, doc} = activeDocAndProject();
       return tool?.open?.({project, doc, ...(diff ? {afterEntries: entries} : {files: entries})});
     }
-    const footViewerBtn = kit.button("Inspect in Viewer…", {size: "sm", run: () => inspect(false)});
-    const footDiffBtn = kit.button("Visual Diff…", {size: "sm", run: () => inspect(true)});
+    const footViewerBtn = kit.button("Inspect in viewer…", {size: "sm", run: () => inspect(false)});
+    const footDiffBtn = kit.button("Visual diff…", {size: "sm", run: () => inspect(true)});
 
     const panel = kit.panel({
-      title: "Gerber Overlay",
+      title: "Gerber overlay",
       actions: [closeBtn],
       foot: [footViewerBtn, footDiffBtn]
     });
@@ -481,7 +507,7 @@ globalThis.WaffleGerberOverlay = (() => {
       kit.propRow("Mode", modeSeg),
       kit.propRow("Origin", originSel),
       kit.propRow("Opacity", opacitySlider),
-      kit.section("Datum Nudge", { quiet: true }, nudgeGrid),
+      kit.section("Datum nudge", { quiet: true }, nudgeGrid),
       kit.section("Layers", { quiet: true }, layerList),
       fileInput
     );
@@ -517,14 +543,13 @@ globalThis.WaffleGerberOverlay = (() => {
     for (const layer of state.layers) {
       const sw = kit.el("span", "gv-swatch");
       sw.style.setProperty("--swatch", layer.color);
-      const vis = kit.checkbox("", { checked: layer.visible });
+      const vis = kit.checkbox("Toggle " + layer.name, { checked: layer.visible, hideLabel: true });
       const visInput = vis.querySelector("input");
-      visInput.setAttribute("aria-label", "Toggle " + layer.name);
       visInput.addEventListener("change", () => {
         layer.visible = visInput.checked;
         invalidateOverlay(false);
       });
-      const well = kit.colorWell({ value: layer.color, label: layer.name + " color" });
+      const well = kit.colorWell({ value: layer.color, label: layer.name + " colour" });
       well.addEventListener("input", () => {
         layer.color = well.value;
         sw.style.setProperty("--swatch", layer.color);

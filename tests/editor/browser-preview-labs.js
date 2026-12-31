@@ -121,7 +121,7 @@ async function run(browser,url,oldProfile) {
     const composer = page.getByRole("dialog",{name:"Place calculation"});
     const formula = composer.getByRole("textbox",{name:"Expression",exact:true});
     await formula.fill("2 + 2");
-    await composer.getByRole("button",{name:"Insert calculation",exact:true}).click();
+    await composer.getByRole("button",{name:"Place calculation",exact:true}).click();
     await page.waitForFunction(()=>WaffleNavHost.doc().items.some(row=>row.calculation && row.text==="2 + 2"));
     const point = await page.evaluate(()=>{
       const host=WaffleNavHost,row=host.doc().items.find(row=>row.calculation && row.text==="2 + 2");

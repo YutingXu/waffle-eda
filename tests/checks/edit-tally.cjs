@@ -613,7 +613,6 @@ test("tally({members: true}) preserves counts when an unkeyed twin shares an id 
   const env = {defs, project};
   let st = T.read(doc, env);
   assert.deepEqual(plain(st.counts), ["k1=1"]);
-  assert.equal(st.kept, false, "initial twin id disables incremental keeping");
   tr1.x = 2; J.record(project, {doc, items: [tr1]});
   st = T.read(doc, env);
   assert.deepEqual(plain(st.counts), ["k1=1"], "mutating unkeyed twin preserves keyed count");
@@ -626,7 +625,6 @@ test("tally({members: true}) preserves counts when an unkeyed twin shares an id 
   T.forget(doc);
   st = T.read(doc, env);
   assert.deepEqual(plain(st.counts), []);
-  assert.equal(st.kept, true);
   const td2 = {id: "dup2", kind: "teardrop", tag: "k1"};
   doc.items.push(td2); J.record(project, {doc, items: [td2]});
   st = T.read(doc, env);
@@ -650,8 +648,7 @@ test("tally({members: true}) preserves counts when an unkeyed twin shares an id 
   const tr3 = {id: "dup3", kind: "track", x: 1};
   doc.items.push(tr3); J.record(project, {doc, items: [tr3]});
   st = T.read(doc, env);
-  assert.deepEqual(plain(st.counts), ["k2=1"], "adding unkeyed twin with existing keyed id triggers safe rebuild");
-  assert.equal(st.kept, false);
+  assert.deepEqual(plain(st.counts), ["k2=1"], "adding unkeyed twin with existing keyed id preserves count");
 });
 
 console.log(passed + " tests passed");

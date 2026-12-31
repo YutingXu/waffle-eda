@@ -86,13 +86,13 @@ module.exports = async function calculationBindings(browser, {theme = "light", c
     await page.evaluate(() => WaffleNavHost.act("rules"));
     const rules = page.getByRole("dialog", {name:"Rules and constraints"});
     await rules.getByRole("treeitem", {name:/Calculations 50/}).click();
-    await rules.getByLabel("Resistors (%)", {exact:true}).waitFor();
+    await rules.getByLabel("Resistors", {exact:true}).waitFor();
     const logic = rules.getByRole("treeitem", {name:/Logic control 30/});
     const supply = rules.getByRole("treeitem", {name:/Power supply 20/});
     assert.equal(await logic.count(), 1);
     assert.equal(await supply.count(), 1);
-    assert.equal(await rules.getByRole("button", {name:"Edit predicate…", exact:true}).filter({visible:true}).count(), 0);
-    await rules.getByLabel("Resistors (%)", {exact:true}).fill("1");
+    assert.equal(await rules.getByRole("button", {name:"Edit predicate…", exact:true}).filter({visible:true}).count(), 50, "both sheets, as in Project options");
+    await rules.getByLabel("Resistors", {exact:true}).fill("1");
     await rules.getByRole("button", {name:"Apply", exact:true}).click();
     await page.waitForFunction(() => WaffleNavHost.project().rules.calculationTolerances?.resistor === .01);
     if (capture) await capture(page, "rules");

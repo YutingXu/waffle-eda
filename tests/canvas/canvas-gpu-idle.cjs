@@ -410,7 +410,7 @@ console.log("GPU region fills keep their cutouts open");
 
 {
   const {appFile} = require("../support/app-source-paths.cjs");
-  for (const name of ["pcb-text","stackup","viastack","board-shape","pcb-pours","panel","undo-store"]) require(appFile(name+".js"));
+  for (const name of ["pcb-text","stackup","viastack","board-shape","pcb-pours","board-edit","panel","undo-store"]) require(appFile(name+".js"));
   for (const name of ["mask-openings","geometry-material","resolved-geometry"]) require(appFile(name+".js"));
   const U = WaffleUndoStore, J = WaffleJournal, R = WaffleResolvedGeometry;
   const project = Waffle.project("Repeated panel sources",[]), source = project.documents.find(d=>d.kind==="pcb");

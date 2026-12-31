@@ -1,0 +1,6 @@
+{"kind":"pcb","formatVersion":"2.0","id":"board","requires":[]}
+{"kind":"documentSettings","id":"01a2b47f-34f7-7580-a019-0409f007c35f","value":{"grid":250000,"notes":[],"outline":[[0,0],[50000000,0],[50000000,20000000],[0,20000000],[0,0]]}}
+{"kind":"part","id":"part-A1","angle":330000000000,"at":[8000000,10000000],"def":"def-A1","layer":"Top","order":"C","pinNets":{},"ref":"A1","value":"V"}
+{"kind":"part","id":"part-E1","angle":330000000000,"at":[30000000,10000000],"def":"def-E1","layer":"Bottom","order":"a","pinNets":{},"ref":"E1","value":"V"}
+{"kind":"part","id":"part-F1","angle":330000000000,"at":[19000000,10000000],"def":"def-F1","layer":"Bottom","order":"O","pinNets":{},"ref":"F1","value":"V"}
+{"kind":"part","id":"part-I1","angle":330000000000,"at":[41000000,10000000],"def":"def-I1","layer":"Bottom","order":"m","pinNets":{},"ref":"I1","value":"V"}

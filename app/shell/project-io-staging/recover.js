@@ -32,63 +32,43 @@
 // `autosave` is a WaffleAutosave instance, `host` the editor's WaffleNavHost.
 globalThis.WaffleRecover = (() => {
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
-  const button = (text, fn, cls) => { const b = el("button", text, cls); b.type = "button"; b.onclick = fn; return b; };
-  function dialog(label, cls) {
-    const d = el("dialog", null, "work-dialog recover-dialog " + cls);
-    d.setAttribute("aria-label", label);
-    d.addEventListener("close", () => d.remove(), {once: true});
-    return d;
-  }
   // Run a restore; close the dialog unless it was declined (the replace prompt said no). fail shows a failure.
-  const act = (host, fn, d, fail) => () => Promise.resolve().then(fn).then(ok => { if (ok !== false) d.close(); }, e => {
+  const act = (host, fn, d, fail) => () => Promise.resolve().then(fn).then(ok => { if (ok !== false) d.close(); return false; }, e => {
     fail(e.message);
     host?.info?.(e.message);
+    return false;
   });
+  // Snapshots of one minute show their seconds.
+  function labels(A, list) {
+    const times = list.map(m => A.parts(m).time);
+    return list.map((m, i) => A.parts(m, {seconds: times.filter(time => time === times[i]).length > 1}));
+  }
 
+  // The question at launch: which snapshot to bring back. Close decides nothing, so an unsaved session is offered again.
   function prompt(A, host, plan) {
-    const d = dialog("Recover unsaved work", "recover-prompt"), first = plan.snapshots[0];
-    const title = el("h2", first ? "Recover unsaved work?" : "Project recovery");
-    d.append(title);
-    if (plan.unreadable) {
-      d.append(el("p", "The recovery file could not be read. " + (first ? "Choose a stored snapshot of this project." : "There are no stored snapshots for this project.") +
-        " The recovery file is still on disk."));
-    } else if (!first) {
-      d.append(el("p", "No recovery snapshot was found for this file. You can reopen the saved project."));
-    } else {
-      d.append(el("p", (plan.unclean ? "Waffle didn't close cleanly last time. " : "Your last session ended with unsaved changes. ") +
-        "“" + first.name + "” was autosaved " + A.fmtTimeNow(first.ts) + ". Choose a snapshot:"));
-    }
-    const path = plan.path || first?.path;
-    if (path) d.append(el("p", path, "recover-meta"));
-    const list = el("div", null, "recover-list"); list.setAttribute("role", "radiogroup"); list.setAttribute("aria-label", "Snapshots");
-    let chosen = first?.id;
-    plan.snapshots.forEach((m, i) => {
-      const row = el("label", null, "recover-row ui-choice ui-choice-tinted"), r = el("input");
-      r.type = "radio"; r.name = "recover-snap"; r.value = m.id; r.checked = i === 0; r.onchange = () => { chosen = m.id; };
-      row.append(r, el("span", m.name, "recover-name"), el("span", A.describe(m), "recover-meta ui-choice-meta"));
-      list.append(row);
-    });
-    const foot = el("div", null, "work-actions");
-    foot.append(button("Browse all snapshots…", () => { d.close(); browser(A, host); }, "recover-link"));
-    if (!first || plan.unreadable) foot.append(button("Close", () => { if (plan.unreadable) A.dismiss(plan.unreadable); d.close(); }, first ? undefined : "is-primary"));
-    else {
-      const discard = button("Discard", () => { A.dismiss(first.id); d.close(); host?.info?.("Recovery discarded. The snapshots stay in File › Recover… until they age out."); });
-      discard.dataset.variant = "danger"; foot.append(discard);
-    }
+    const K = globalThis.WaffleUIKit, {snapshots, unreadable} = plan, first = snapshots[0], path = plan.path || first?.path;
+    const text = unreadable ? "The recovery file could not be read. " + (first ? "Choose a stored snapshot of this project." : "There are no stored snapshots for this project.") +
+        " The recovery file is still on disk."
+      : !first ? "No recovery snapshot was found for this file. You can reopen the saved project."
+      : (plan.unclean ? "Waffle didn't close cleanly last time. " : "Your last session ended with unsaved changes. ") +
+        "“" + first.name + "” was autosaved " + A.fmtTimeNow(first.ts) + ". Choose a snapshot:";
+    const body = [el("p", text)], actions = [{label: "Browse all snapshots…", role: "utility", run: () => { browser(A, host); }},
+      {label: "Close", role: "dismiss", run: () => { if (unreadable) A.dismiss(unreadable); }}];
+    if (path) body.push(el("p", path, "ui-section-note"));
     if (first) {
-      d.append(list);
-      const fail = text => {
-        let error = d.querySelector(".recover-error");
-        if (!error) { error = el("p", "", "recover-error"); error.setAttribute("role", "alert"); foot.before(error); }
-        error.textContent = text;
-      };
-      foot.append(button("Open as copy", act(host, () => A.restore(chosen, {copy: true}), d, fail)),
-        button("Restore", act(host, () => A.restore(chosen), d, fail), "is-primary"));
+      let chosen = first.id, notice = null;
+      const said = labels(A, snapshots);
+      body.push(K.radioGroup(snapshots.map((m, i) => ({value: m.id, label: said[i].time, meta: said[i].meta,
+        detail: (m.name === first.name ? "" : m.name + " · ") + said[i].detail})), {value: chosen, label: "Snapshots", onChange: id => { chosen = id; }}));
+      const fail = text => { notice?.remove(); notice = K.notice({tone: "danger", text, live: true}); d.update({body: [...body, notice]}); };
+      const restore = options => d => act(host, () => A.restore(chosen, options), d, fail)();
+      if (!unreadable) actions.push({label: "Discard recovery", role: "alternative", run: () => {
+        A.dismiss(first.id); host?.info?.("Recovery discarded. The snapshots stay in File › Recover… until they age out.");
+      }});
+      actions.push({label: "Open as copy", role: "alternative", run: restore({copy: true})}, {label: "Restore", role: "primary", run: restore()});
     }
-    const body = Array.from(d.children).slice(1);
-    d.append(foot);
-    WaffleShell.adoptDialog(d, {title, body, actions:foot, scope:"app", initialFocus:foot.querySelector(".is-primary")});
-    document.body.append(d); d.showModal();
+    const d = WaffleShell.dialog({scope: "app", title: first ? "Recover unsaved work?" : "Project recovery", className: "recover-dialog recover-prompt",
+      body, actions, initialFocus: () => actions.at(-1).button});
     return d;
   }
 
@@ -109,8 +89,11 @@ globalThis.WaffleRecover = (() => {
     if (open.has(scope)) throw Error("Close " + title + " in its other window, then open it here. The draft is kept.");
     try {
       // A copy of the folder has the same project ID, so each candidate is asked which folder it is.
+      let refused;
       for (const recent of await native?.linkRecentProjects?.(projectId) || []) {
-        const folder = (await native.openRecent(recent))[0]?.folderProject;
+        let folder;
+        try { folder = (await native.openRecent(recent))[0]?.folderProject; }
+        catch (e) { refused = e; continue; } // silent: probe (another can be the folder; said below when none is)
         if (folder) await native.folderClose({grant: folder.grant});
         if (folder?.draftScope !== folderId) continue;
         // (Nothing to open here: the folder opens in a window of its own.)
@@ -119,6 +102,7 @@ globalThis.WaffleRecover = (() => {
         if (files.length) review();
         return true;
       }
+      if (refused) throw refused;
     } catch (e) { throw Error("Waffle could not open the folder of " + title + ". The draft is kept. " + e.message); }
     throw Error("Waffle does not know where the folder of " + title + " is. Open it with File › Open to be offered this draft. " +
       "If the folder was deleted, first put it back from the Trash or Recycle Bin. The draft is kept.");
@@ -132,7 +116,7 @@ globalThis.WaffleRecover = (() => {
       ": the newest five of each project, then one per 10 minutes for 2 hours, one per 2 hours for 2 days and one per day for 2 weeks.");
     const draftIntro = el("p", "Waffle keeps a draft of unsaved changes until you save them or discard the draft.");
     const close = {label: "Close", role: "dismiss"}, clear = {label: "Delete all snapshots…", role: "utility", run: async () => {
-      if (WaffleShell.confirm && !await WaffleShell.confirm("Delete every recovery snapshot?", {title: "Delete snapshots", scope: "app", confirmLabel: "Delete all", danger: true})) return false;
+      if (!await WaffleShell.confirm("Every project's recovery snapshots are deleted. This cannot be undone.", {title: "Delete all snapshots?", scope: "app", confirmLabel: "Delete all", danger: true})) return false;
       await A.remove((await A.list()).map(m => m.id)); await A.refreshRecent(); await render();
       return false;
     }};
@@ -147,15 +131,17 @@ globalThis.WaffleRecover = (() => {
     async function render() {
       const all = (await A.list()).sort((a, b) => b.ts - a.ts), groups = new Map(), nodes = all.length ? [intro] : [];
       for (const m of all) { if (!groups.has(m.slot)) groups.set(m.slot, []); groups.get(m.slot).push(m); }
-      const foreign = await A.foreignHeads?.() || [];
+      // (What cannot be listed hides nothing else.)
+      let unlisted;
+      const listed = async (what, read) => {
+        try { return await read?.(); }
+        catch (e) { fail(unlisted = what + " could not be listed. Reopen this window to try again. " + e.message); }
+      };
+      const foreign = await listed("Imported drafts", A.foreignHeads) || [];
       if (foreign.length) nodes.push(K.list(globalThis.WaffleForeignDraftUI.rows(foreign, host, {restored: () => d.close(), discarded: render})));
-      // (The snapshots are listed all the same.)
-      let kept, unlisted;
-      try { kept = await A.folderDrafts?.(); }
-      catch (e) { fail(unlisted = "The drafts of project folders could not be listed. Reopen this window to try again. " + e.message); }
-      const {drafts = [], ...left} = kept || {}, discard = async head => {
-        if (!await WaffleShell.confirm("Discard the unsaved changes of “" + (head.name || "this project") + "”? The project folder stays as it was last saved.",
-          {title: "Discard draft", scope: "app", confirmLabel: "Discard draft", danger: true})) return;
+      const {drafts = [], ...left} = await listed("The drafts of project folders", A.folderDrafts) || {}, discard = async head => {
+        if (!await WaffleShell.confirm("Its unsaved changes are lost. The project folder stays as it was last saved.",
+          {title: "Discard the draft of “" + (head.name || "this project") + "”?", scope: "app", confirmLabel: "Discard draft", danger: true})) return;
         await left.discard(head);
         await render();
       };
@@ -171,7 +157,7 @@ globalThis.WaffleRecover = (() => {
         const names = head.rows?.filter(r => !r.used).map(r => r.name || r.id) || [];
         const row = K.row({title: head.name || names[0] || "Project folder", detail: names.join(", ") || "Project settings", meta: A.fmtTimeNow(head.written), actions: [
           K.button("Open project", {size: "sm", run: act(host, () => openDraft(head, left.open, host), d, refused)}),
-          K.button("Discard draft", {size: "sm", run: () => discard(head).catch(e => fail(e.message))})]});
+          K.button("Discard draft…", {size: "sm", run: () => discard(head).catch(e => fail(e.message))})]});
         row.tabIndex = 0;
         return row;
       }), {label: "Unsaved changes in project folders"}));
@@ -180,12 +166,16 @@ globalThis.WaffleRecover = (() => {
         ? K.empty({title: "Nothing to recover", text: "Waffle keeps a draft of the unsaved changes in each open project folder."})
         : K.empty({title: "No snapshots yet", text: "Waffle autosaves a moment after each change."}));
       for (const [s, list] of groups) {
-        const rows = list.map(m => {
-          const {time, meta, detail} = A.parts(m), size = {size: "sm"};
+        const said = labels(A, list);
+        const rows = list.map((m, i) => {
+          const {time, meta, detail} = said[i], size = {size: "sm"};
           const row = K.row({title: time, detail, meta, actions: [
             K.button("Restore", {...size, run: act(host, () => A.restore(m.id), d, fail)}),
             K.button("Open as copy", {...size, run: act(host, () => A.restore(m.id, {copy: true}), d, fail)}),
-            K.button("Delete", {...size, run: async () => { await A.remove([m.id]); await A.refreshRecent(); render(); }})]});
+            K.button("Delete…", {...size, run: async () => {
+              if (!await WaffleShell.confirm("This cannot be undone.", {title: "Delete the snapshot of " + time + "?", scope: "app", confirmLabel: "Delete", danger: true})) return;
+              await A.remove([m.id]); await A.refreshRecent(); render();
+            }})]});
           row.tabIndex = 0;
           return row;
         });
@@ -399,21 +389,17 @@ globalThis.WaffleRecover = (() => {
   const activeWarnings = new Map();
   function renderWarning() {
     const top = [...activeWarnings.values()].at(-1);
-    if (!top) { bar?.remove(); bar = barAutosave = barHost = null; return null; }
+    if (!top) { if (bar) WaffleToast.notice(null, bar); bar = barAutosave = barHost = null; return null; }
     barAutosave = top.autosave; barHost = top.host;
     if (!bar?.isConnected) {
-      // A floating library notice over the canvas (shell/ui/components.css): dot, text, actions.
-      bar = el("div", null, "ui-notice recover-warning"); bar.setAttribute("role", "alert");
-      bar.dataset.floating = ""; bar.dataset.tone = "warning";
-      const dot = el("span", null, "ui-dot"), actions = el("div", null, "ui-notice-actions");
-      dot.setAttribute("aria-hidden", "true"); dot.dataset.tone = "warning";
-      actions.append(button("Save project", () => barHost?.act?.("save"), "ui-button"),
-        button("Recover…", () => globalThis.WaffleProjectWindowClient && globalThis.WaffleProjectWindowClient.isMirror() ? barHost?.act?.("recover") : browser(barAutosave, barHost), "ui-button"),
-        button("Dismiss", () => hideWarning(), "ui-button"));
-      bar.append(dot, el("span", "", "ui-notice-text recover-warning-text"), actions);
-      document.body.append(bar);
+      const K = globalThis.WaffleUIKit;
+      bar = K.notice({tone: "warning", floating: true, text: " ", actions: [K.button("Save project", {run: () => barHost?.act?.("save")}),
+        K.button("Recover…", {run: () => globalThis.WaffleProjectWindowClient && globalThis.WaffleProjectWindowClient.isMirror() ? barHost?.act?.("recover") : browser(barAutosave, barHost)}),
+        K.button("Close", {run: () => hideWarning()})]});
+      bar.classList.add("recover-warning"); bar.setAttribute("role", "alert");
+      WaffleToast.notice(bar);
     }
-    bar.querySelector(".recover-warning-text").textContent = top.text;
+    bar.querySelector(".ui-notice-text").textContent = top.text;
     return bar;
   }
   function warning(A, host, text, owner = null) {

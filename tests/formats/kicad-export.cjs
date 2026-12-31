@@ -129,6 +129,8 @@ try{
     const attr=r=>r.all("attr").map(a=>a.slice(1).join(" "))[0];
     const smd=probe([part(20,20)],[{pads:[land("1",0),land("2",2),land("2",2,{drill:.4,layer:"Multi"})]}]);
     assert.equal(attr(smd),"smd");assert.equal(attr(probe([part(20,20,{excludeFromBOM:true})],[{pads:[land("1",0,{drill:.4,layer:"Multi"})]}])),"through_hole exclude_from_bom");
+    const typed=kind=>attr(probe([part(20,20,kind&&{componentKind:kind})],[{}],{},{library:[{id:"f0",name:"F0",prefix:"U",componentKind:"standardNoBom",symbol:{pins:[],shapes:[]},footprint:{name:"F0",pads:[land("1",0)],shapes:[]}}]}));
+    assert.deepEqual([typed(),typed("standard")],["smd exclude_from_bom","smd"],"the part's own type stands before its definition's");
     assert.equal(attr(probe([part(20,20)],[{pads:[land("",0,{drill:1,layer:"Multi",plated:false})]}])),undefined);
     const tie=probe([part(20,20,{pinNets:{1:"A",2:"B"}})],[{netTie:true,pads:[land("1",0),land("2",2)],shapes:[bridge]}]);
     assert.deepEqual(tie.all("net_tie_pad_groups").map(g=>g.slice(1)),[["1,2"]]);
@@ -430,6 +432,75 @@ try{
     assert.deepEqual([one(eP0, "zone_connect")?.[1], one(eP0, "zone_layer_connections")], ["0", undefined], "#padIndex none override omits zone_layer_connections");
     assert.deepEqual([one(eP1, "zone_connect"), one(eP1, "zone_layer_connections")?.slice(1)], [undefined, ["In2.Cu"]], "sibling pad keeps In2.Cu zone_layer_connections");
     assert.deepEqual([one(eSp1, "zone_connect")?.[1], one(eSp1, "zone_layer_connections")], ["0", undefined], "standalone pad none override omits zone_layer_connections");
+  }
+  { // P0-10 & P0-22 & P0-25: linear wildcard in isNet (no ReDoS), no silent drop of poured copper / rule resolver errors, and custom mask opening guards.
+    const R = WaffleRules, SC = WaffleDesignQueryRecord;
+    const redosPat = "a*".repeat(14) + "b";
+    const redosBoard = A.project("KiCadWildcardReDoS", []);
+    const redosDoc = redosBoard.documents[1];
+    redosDoc.outline = box(0, 0, 20, 20);
+    redosDoc.items = [
+      {id: "t1", kind: "track", layer: "Top", width: 0.2, net: redosPat, points: [[1, 1], [5, 1]]},
+      {id: "t2", kind: "track", layer: "Top", width: 0.2, net: "a".repeat(28) + "c", points: [[1, 3], [5, 3]]},
+      {id: "t3", kind: "track", layer: "Top", width: 0.2, net: "NET_ALPHA_1", points: [[1, 5], [5, 5]]},
+      {id: "t4", kind: "track", layer: "Top", width: 0.2, net: "gnd", points: [[1, 7], [5, 7]]}
+    ];
+    redosBoard.rules = {format: "atrium-rules", version: 2, units: "mm", list: [
+      R.make("clearance", "ReDoSNet", {id: "r-redos", priority: 1, gap: 0.3, scope: SC.selector("net", redosPat)}),
+      R.make("clearance", "CaseWild", {id: "r-wild", priority: 2, gap: 0.25, scope: SC.selector("net", "net*1")}),
+      R.make("clearance", "CaseExact", {id: "r-case", priority: 3, gap: 0.22, scope: SC.selector("net", "GND")})
+    ]};
+    const savedImportFormats = globalThis.WaffleImportFormats;
+    globalThis.WaffleImportFormats = undefined;
+    let dru, elapsed;
+    try {
+      const t0 = Date.now();
+      dru = K.designRules(redosDoc, redosBoard, [redosPat, "a".repeat(28) + "c", "net*1", "NET_ALPHA_1", "GND", "gnd"], "redos");
+      elapsed = Date.now() - t0;
+    } finally { globalThis.WaffleImportFormats = savedImportFormats; }
+    assert.ok(elapsed < 100, "isNet wildcard matching must be linear, not exponential ReDoS (took " + elapsed + " ms)");
+    assert.ok(dru.notes.some(s => s.includes("nets net*1 and NET_ALPHA_1")), "wildcard matching remains case-insensitive without WaffleImportFormats");
+    assert.ok(dru.notes.some(s => s.includes("nets GND and gnd")), "case-only net ambiguity still noted");
+
+    // WaffleRules.resolver error must surface a diagnostic note instead of being silently swallowed.
+    const savedResolver = WaffleRules.resolver;
+    try {
+      const pErr = A.project("KiCadRuleErr", []);
+      pErr.documents[1].outline = box(0, 0, 20, 20);
+      WaffleRules.resolver = (d, opts) => { if (!opts?.rules) throw Error("synthetic resolver failure"); return savedResolver(d, opts); };
+      const outErr = K.exportBoard(pErr, pErr.documents[1]);
+      assert.ok(outErr.diagnostics.some(s => /synthetic resolver failure/i.test(s)), "resolver failure surfaced in diagnostics");
+    } finally { WaffleRules.resolver = savedResolver; }
+
+    // Unowned stored pour with unreadable contours must surface a diagnostic note instead of silently dropping copper.
+    const pPour = A.project("KiCadBadPour", []);
+    const dPour = pPour.documents[1];
+    dPour.outline = box(0, 0, 20, 20);
+    dPour.pcbDrawing = {pours: [{layer: "Top", net: "GND", contours: "corrupt-not-base64!!!"}]};
+    const savedContours = WafflePCBPours.contours;
+    try {
+      WafflePCBPours.contours = r => { if (r.contours === "corrupt-not-base64!!!") throw Error("corrupt contour"); return savedContours(r); };
+      const outPour = K.exportBoard(pPour, dPour);
+      assert.ok(outPour.diagnostics.some(s => /pour fill could not be read/i.test(s)), "dropped unreadable pour surfaced in diagnostics");
+    } finally { WafflePCBPours.contours = savedContours; }
+
+    // kicad-footprint.js: guard landRecord() returning null and open.min === 0 (NaN) in custom mask openings.
+    const pMask = A.project("KiCadCustomMask", []);
+    const dMask = pMask.documents[1];
+    dMask.outline = box(0, 0, 20, 20);
+    const badMaskPad = {number: "1", x: 0, y: 0, w: 1.6, h: 1.6, drill: 0.8, shape: "round", layer: "Multi", stackMode: "full",
+      padStack: {Top: {w: 0, h: 0}, Bottom: {w: 1.6, h: 1.6}}};
+    const savedMask = globalThis.WaffleMaskOpenings;
+    try {
+      // Case 1: open.min === 0 with roundrect must not produce NaN.
+      globalThis.WaffleMaskOpenings = {...savedMask, expandPad: () => ({x: 0, y: 0, w: 1.2, h: 1.2, min: 0, r: 0, shape: "roundrect", angle: 0})};
+      const rZero = probe([part(10, 10), inside], [{pads: [badMaskPad]}]);
+      assert.ok(!rZero.out.content.includes("NaN"), "open.min === 0 must not emit NaN");
+      // Case 2: landRecord() returning null (unsupported shape) must not crash with TypeError.
+      globalThis.WaffleMaskOpenings = {...savedMask, expandPad: () => ({x: 0, y: 0, w: 1.2, h: 1.2, min: 1.2, r: 0, shape: "unsupported_shape", angle: 0})};
+      const rNull = probe([part(10, 10), inside], [{pads: [badMaskPad]}]);
+      assert.ok(rNull.out.diagnostics.some(s => /Unsupported pad shape/i.test(s)), "null landRecord omitted cleanly with note");
+    } finally { globalThis.WaffleMaskOpenings = savedMask; }
   }
   console.log("PASS rules over several net classes, exact net names, and every rule left out by name");
   const demo=path.join(temp,"demo.kicad_pcb"),rotated=path.join(temp,"rotated.kicad_pcb");

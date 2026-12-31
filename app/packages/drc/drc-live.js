@@ -10,9 +10,9 @@ globalThis.WaffleDRCLive = (() => {
     "checks.pref.courtyard_help": "Off by default: Altium does not check this, and many imported footprints have no courtyard."
   });
 
-  // Net-wide checks are settled by a batch run alone: online checking reports only those it can follow.
+  // Checks that online checking leaves out, or follows only in part, are settled by a batch run alone.
   function covers(doc, check) {
-    if (check?.netWide) return !!K.meta(doc, "drc-net")?.batch;
+    if (check?.netWide || check && V()?.batchAlone?.(doc, check.id.replace(/^layout\./, ""))) return !!K.meta(doc, "drc-net")?.batch;
     const online = K.meta(doc, "drc");
     return !!online && !online.pending;
   }
@@ -39,6 +39,9 @@ globalThis.WaffleDRCLive = (() => {
 
   K.engine({id: "drc", domain: "layout", check, covers, go,
     status: () => V()?.status?.() || null,
+    unchecked: () => V()?.unchecked?.() || null,
+    follows: d => d.kind === "pcb" && (V()?.enabled?.() ?? true),
+    left: d => d.kind !== "pcb" || !G.WaffleRules || K.meta(d.id, "drc-net")?.batch ? [] : G.WaffleRules.onlyInBatch(d).map(type => G.WaffleRules.types[type].title),
     loading: () => !V() && G.WaffleLazy.pending("WaffleDRCView") || !!G.WaffleMessages?.drcPending?.(),
     navigable: docId => (V()?.violations?.(docId) || []).filter(v => v.type !== "unrouted" && (v.at || v.otherAt)),
     get text() { return G.WaffleDRC?.message; },

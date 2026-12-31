@@ -4,7 +4,7 @@
   "commands": [
     {
       "id": "list",
-      "title": "List Macros",
+      "title": "List macros",
       "kind": "read",
       "workspaceRead": true,
       "properties": {},
@@ -16,7 +16,7 @@
     },
     {
       "id": "save",
-      "title": "Save Macro",
+      "title": "Save macro",
       "kind": "state",
       "properties": {
         "macro": {
@@ -34,7 +34,7 @@
     },
     {
       "id": "remove",
-      "title": "Remove Macro",
+      "title": "Remove macro",
       "kind": "state",
       "properties": {
         "id": {
@@ -53,7 +53,7 @@
     },
     {
       "id": "record-start",
-      "title": "Start Macro Recording",
+      "title": "Start macro recording",
       "kind": "state",
       "properties": {},
       "required": [],
@@ -65,7 +65,7 @@
     },
     {
       "id": "record-status",
-      "title": "Show Macro Recording Status",
+      "title": "Show macro recording status",
       "kind": "read",
       "properties": {},
       "required": [],
@@ -76,7 +76,7 @@
     },
     {
       "id": "record-stop",
-      "title": "Stop Macro Recording",
+      "title": "Stop macro recording",
       "kind": "state",
       "properties": {},
       "required": [],
@@ -88,7 +88,7 @@
     },
     {
       "id": "run",
-      "title": "Run Macro",
+      "title": "Run macro",
       "kind": "edit",
       "properties": {
         "id": {
@@ -129,7 +129,7 @@
     },
     {
       "id": "run-step",
-      "title": "Run Macro Step",
+      "title": "Run macro step",
       "kind": "edit",
       "properties": {
         "id": {
@@ -177,7 +177,7 @@
     },
     {
       "id": "export",
-      "title": "Export Macro as Extension",
+      "title": "Export macro as extension",
       "kind": "output",
       "properties": {
         "id": {
@@ -199,7 +199,7 @@
     },
     {
       "id": "set-track-width",
-      "title": "Set Selected Track Width",
+      "title": "Set selected track width",
       "kind": "edit",
       "properties": {
         "documentId": {
@@ -229,7 +229,7 @@
     },
     {
       "id": "check-design-rules",
-      "title": "Check Board Design Rules",
+      "title": "Check board design rules",
       "kind": "read",
       "properties": {
         "documentId": {
@@ -265,7 +265,7 @@
     },
     {
       "id": "place-power-port",
-      "title": "Place Power Port at Selected Pin",
+      "title": "Place power port at selected pin",
       "kind": "edit",
       "properties": {
         "documentId": {

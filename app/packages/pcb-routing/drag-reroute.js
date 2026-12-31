@@ -103,7 +103,7 @@ globalThis.WaffleDragReroute = (() => {
     if (!board || board.kind && board.kind !== "pcb") throw Error("Open a PCB layout to drag components.");
     if (partIds && !Array.isArray(partIds) && !(partIds instanceof Set) && typeof partIds === "object") { o = partIds; partIds = o.ids || []; }
     const t0 = now(), cfg = settings(o);
-    const W = C.worldFor(board, defs, o), rules = C.rulesFor(board, o.rules, o.project, defs), sc = W.scene;
+    const W = C.worldFor(board, defs, o), rules = C.rulesFor(board, o.rules, o.project, defs), sc = W.scene, pours = C.poursOf(W);
     sc.reset(); W.n = W.nPersist;
     const pn0 = W.pn, ids = new Set(partIds || []);
     const routeMode = C.MODES.includes(o.mode) ? o.mode : "walkaround";
@@ -367,7 +367,7 @@ globalThis.WaffleDragReroute = (() => {
       return {path, status, pushed, timedOut:!path && C.clock() >= deadline};
     }
     function finishPath(c, ctx, path, final) {
-      if (final && path.length > 2 && !c.arcR) { ctx.until = C.clock() + 6; path = C.optimize(ctx, path, c.base, 200); }
+      if (final && path.length > 2 && !c.arcR) { ctx.until = C.clock() + 6; path = C.optimize(ctx, path, c.base, 200, false, Infinity, C.keeper(ctx, path, pours)); }
       if (c.arcR && path.length > 2) { const raw = path; path = routeMode === "ignore" ? C.fillet(raw, c.arcR, null) : C.fillet(raw, c.arcR, pts => C.pathClear(ctx, pts)); }
       return path;
     }

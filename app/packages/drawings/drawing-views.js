@@ -81,7 +81,7 @@ globalThis.WaffleDrawingViews = (() => {
   // Everything a drawing reads from a board, in board millimetres (Y down).
   function geometry(project, board, options = {}) {
     const F = globalThis.WaffleFabOutputs, Ah = A();
-    if (!F) throw Error("Drawings need the fabrication outputs module (fab-outputs.js).");
+    if (!F) throw Error("Drawings need the fabrication outputs module.");
     const model = F.analyse(project, board.id, options.variant !== undefined ? {variant: options.variant} : undefined);
     const outline = outlineOf(model.outline), BS = globalThis.WaffleBoardShape;
     let cutouts = [], arcs = [];
@@ -104,7 +104,7 @@ globalThis.WaffleDrawingViews = (() => {
       .map(list => ({id: list[0].stack, name: list[0].stackName, flex: list[0].flex, layers: list[0].layers, copper: list[0].copper, thickness: list[0].thickness, regions: list.map(g => g.name)}));
     // Drill hits grouped by finished size, plating, layer pair, slots and backdrills.
     const FAB = globalThis.WaffleDrawingFab;
-    if (!FAB?.analyzeDrills) throw Error("Drawings need the fabrication drawing module (drawing-fab.js).");
+    if (!FAB?.analyzeDrills) throw Error("Drawings need the fabrication drawing module.");
     const {holes, backdrills, drill, backdrillGroups, stacked} = FAB.analyzeDrills(model, board, stack);
     // Components: bodies from mechanical or overlay shapes, pads, designator and value.
     const parts = [];
@@ -118,12 +118,15 @@ globalThis.WaffleDrawingViews = (() => {
         const pts = (sh.points || []).map(p => Ah.world(p, item));
         if (pts.length >= 2) body.push({pts, closed: !!(sh.closed || sh.fill)});
       }
+      const L = globalThis.WaffleResolvedLand, M = globalThis.WaffleMaskOpenings;
       for (const p of fp.pads || []) {
-        const w = p.w || p.diameter, h = p.h || p.diameter;
-        if (!(w > 0 && h > 0)) continue;
-        const at = Ah.world([p.x, p.y], item), shapeName = F.padShape ? F.padShape(p.shape, w, h) || "rect" : "rect";
-        const local = F.padGeom && F.padOutline ? F.padOutline(F.padGeom(shapeName, w, h, 0)) : [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]];
-        pads.push(rotPts(local, at, (item.angle || 0) + (p.angle || 0)));
+        if (p.kind === "via" || p.thermalVia === true) continue;
+        const land = L?.geometry ? L.geometry(p, side) : null;
+        if (!land) continue;
+        const placed = M?.placedProfile ? M.placedProfile(land, item) : {...land, angle: (item.angle || 0) + (item.mirror === true ? -1 : 1) * (land.angle || 0)};
+        const at = L?.place ? L.place(land, item).at : Ah.world([land.x ?? p.x, land.y ?? p.y], item);
+        const local = F.padOutline ? F.padOutline(placed) : [[-placed.w / 2, -placed.h / 2], [placed.w / 2, -placed.h / 2], [placed.w / 2, placed.h / 2], [-placed.w / 2, placed.h / 2]];
+        if (local.length >= 3) pads.push(rotPts(local, at, placed.angle));
       }
       const pts = [...body.flatMap(b => b.pts), ...circles.flatMap(c => [[c.c[0] - c.r, c.c[1] - c.r], [c.c[0] + c.r, c.c[1] + c.r]])];
       const box = Ah.bounds(pts.length ? pts : pads.flat()) || [item.x - .5, item.y - .5, item.x + .5, item.y + .5];
@@ -188,20 +191,36 @@ globalThis.WaffleDrawingViews = (() => {
 
   // Partition before projection. All remaining normals face the eye, so
   // painters can draw the back half-space, the plane, then the front half.
-  // Use an explicit stack even for meshes with many successive tangent planes.
+  // Use an explicit stack even for meshes with many successive tangent planes,
+  // and bound splits so dense meshes fall back to depth sort instead of freezing.
+  const ISO_FACE_BUDGET = 12000;
+  const ISO_SPLIT_BUDGET = 12000;
+  function faceDepth(face) {
+    let s = 0;
+    for (const q of face.p) s += dot(q, ISO.d);
+    return s / face.p.length;
+  }
   function paintOrder(faces) {
     const stack = [faces], ordered = [];
+    let splits = 0;
     while (stack.length) {
       const group = stack.pop();
       if (!Array.isArray(group)) { ordered.push(group); continue; }
       if (group.length <= 1) { ordered.push(...group); continue; }
+      if (splits >= ISO_SPLIT_BUDGET) {
+        group.sort((a, b) => faceDepth(a) - faceDepth(b));
+        ordered.push(...group);
+        continue;
+      }
       const plane = splitPlane(group), back = [], same = [], front = [];
       for (const face of group) {
         switch (sides(face, plane)) {
           case 0: same.push(face); break;
           case BEHIND: back.push(face); break;
           case AHEAD: front.push(face); break;
-          default: splitFace(face, plane, back, front);
+          default:
+            splits++;
+            splitFace(face, plane, back, front);
         }
       }
       if (front.length) stack.push(front);
@@ -211,50 +230,98 @@ globalThis.WaffleDrawingViews = (() => {
     return ordered;
   }
 
+  const BOX_QUADS = [
+    [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]],
+    [[0, 1, 0], [1, 1, 0], [1, 0, 0], [0, 0, 0]],
+    [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]],
+    [[1, 1, 0], [0, 1, 0], [0, 1, 1], [1, 1, 1]],
+    [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]],
+    [[0, 1, 0], [0, 0, 0], [0, 0, 1], [0, 1, 1]]
+  ];
+  function pushIsoTri(faces, a, b, c, col) {
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const len = Math.hypot(...n);
+    if (!(len > 1e-12)) return;
+    n = n.map(x => x / len);
+    if (dot(n, ISO.d) <= 1e-6) return;
+    const k = .38 + .62 * Math.max(0, dot(n, ISO.light));
+    faces.push({p: [a, b, c], n, h: dot(n, a),
+      c: "rgb(" + col.map(x => Math.round(Math.min(1, Math.max(0, x)) * k * 255)).join(",") + ")"});
+  }
+  function extractIsoFaces(mesh, boxComponents = false) {
+    const faces = [];
+    for (const part of mesh.parts) {
+      const M = part.matrix, P = part.positions, I = part.indices, col = part.color || [.5, .5, .5];
+      const map = (x, y, z) => [M[0] * x + M[4] * y + M[8] * z + M[12], M[1] * x + M[5] * y + M[9] * z + M[13], M[2] * x + M[6] * y + M[10] * z + M[14]];
+      if (boxComponents && part.kind === "component" && I.length > 36 && P.length >= 9) {
+        let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+        for (let i = 0; i < P.length; i += 3) {
+          const x = P[i], y = P[i + 1], z = P[i + 2];
+          if (x < x0) x0 = x; if (x > x1) x1 = x;
+          if (y < y0) y0 = y; if (y > y1) y1 = y;
+          if (z < z0) z0 = z; if (z > z1) z1 = z;
+        }
+        const xs = [x0, x1], ys = [y0, y1], zs = [z0, z1];
+        for (const quad of BOX_QUADS) {
+          const pts = quad.map(([ix, iy, iz]) => map(xs[ix], ys[iy], zs[iz]));
+          pushIsoTri(faces, pts[0], pts[1], pts[2], col);
+          pushIsoTri(faces, pts[0], pts[2], pts[3], col);
+        }
+        continue;
+      }
+      const at = i => map(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]);
+      for (let t = 0; t + 2 < I.length; t += 3) pushIsoTri(faces, at(I[t]), at(I[t + 1]), at(I[t + 2]), col);
+    }
+    return faces;
+  }
+
+  // The parts whose own STEP model is not what is drawn (step-export.js components), for the drawing's notes.
+  const withoutModel = m => m.notes.filter(note => /: the 3D model /.test(note));
   function isometric(project, board, options = {}) {
     const S = globalThis.WaffleSTEP;
     if (!S?.model || !S?.mesh) return null;
-    const m = S.model(project, board, {copper: false, silk: false, holes: true, deterministic: true, ...(options.variant !== undefined ? {variant: options.variant} : {})});
-    const mesh = S.mesh(m, {tolerance: .05}), faces = [];
-    for (const part of mesh.parts) {
-      const M = part.matrix, P = part.positions, I = part.indices, col = part.color || [.5, .5, .5];
-      const at = i => { const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2]; return [M[0] * x + M[4] * y + M[8] * z + M[12], M[1] * x + M[5] * y + M[9] * z + M[13], M[2] * x + M[6] * y + M[10] * z + M[14]]; };
-      for (let t = 0; t + 2 < I.length; t += 3) {
-        const a = at(I[t]), b = at(I[t + 1]), c = at(I[t + 2]);
-        const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-        let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-        const len = Math.hypot(...n);
-        if (!(len > 1e-12)) continue;
-        n = n.map(x => x / len);
-        if (dot(n, ISO.d) <= 1e-6) continue;
-        const k = .38 + .62 * Math.max(0, dot(n, ISO.light));
-        faces.push({p: [a, b, c], n, h: dot(n, a),
-          c: "rgb(" + col.map(x => Math.round(Math.min(1, Math.max(0, x)) * k * 255)).join(",") + ")"});
-      }
+    const varOpt = options.variant !== undefined ? {variant: options.variant} : {};
+    const items = board?.items || [];
+    const partCount = items.reduce((n, i) => n + (i?.kind === "part" ? 1 : 0), 0);
+    const viaCount = items.reduce((n, i) => n + (i?.kind === "via" ? 1 : 0), 0);
+    const dense = partCount > 60 || viaCount > 60;
+    const m = S.model(project, board, {copper: false, silk: false, holes: !dense, vias: !dense, deterministic: true, ...varOpt});
+    const notes = withoutModel(m);
+    const tol = partCount > 120 ? .4 : dense ? .2 : .05;
+    let mesh = S.mesh(m, {tolerance: tol}), simplified = false;
+    const rebuildSimple = () => {
+      if (simplified) return;
+      simplified = true;
+      const simple = S.model(project, board, {copper: false, silk: false, holes: false, vias: false, models: false, bodyEnvelopes: true, generated: true, deterministic: true, ...varOpt});
+      mesh = S.mesh(simple, {tolerance: .5});
+    };
+    let triTotal = mesh.parts.reduce((n, p) => n + Math.floor((p.indices?.length || 0) / 3), 0);
+    if (triTotal > ISO_FACE_BUDGET * 2) rebuildSimple();
+    let faces = extractIsoFaces(mesh, false);
+    if (faces.length > ISO_FACE_BUDGET) {
+      rebuildSimple();
+      faces = extractIsoFaces(mesh, false);
+      if (faces.length > ISO_FACE_BUDGET) faces = extractIsoFaces(mesh, true);
     }
     const tris = paintOrder(faces).map(({p, c}) => ({p: p.map(q => [dot(q, ISO.r), -dot(q, ISO.u)]), c}));
     let box = null;
     for (const t of tris) for (const p of t.p) box = box ? [Math.min(box[0], p[0]), Math.min(box[1], p[1]), Math.max(box[2], p[0]), Math.max(box[3], p[1])] : [p[0], p[1], p[0], p[1]];
-    return {tris, box: box || [0, 0, 10, 10], parts: mesh.stats.parts, triangles: faces.length};
+    return {tris, box: box || [0, 0, 10, 10], parts: mesh.stats.parts, triangles: faces.length, notes};
   }
-  // Component heights for section views (mm above the board surface), by part ID: generated bodies
-  // from the 3D export carry their height; parts with a 3D model use its bounding box.
+  // Component heights for section views (mm above the board surface), by part ID: {height, estimated}. A part that has neither a
+  // 3D body nor a height gets the height that is usual for its package, which is an estimate. Nothing stands at an empty part.
   function heights(project, board, options = {}) {
     const S = globalThis.WaffleSTEP, out = new Map();
     if (!S?.model) return out;
-    const m = S.model(project, board, {copper: false, silk: false, holes: false, deterministic: true, ...(options.variant !== undefined ? {variant: options.variant} : {})});
-    for (const p of m.parts || []) {
-      let h = fin(p.height) && p.height > 0 ? p.height : p.body && fin(p.body.z1) && fin(p.body.z0) ? p.body.z1 - p.body.z0 : null;
-      if (!(h > 0) && p.model?.data) {
-        try {
-          const one = S.mesh({...m, parts: [p], board: null}, {tolerance: .2}).parts;
-          let lo = Infinity, hi = -Infinity;
-          for (const q of one) { const P = q.positions, M = q.matrix; for (let i = 0; i < P.length; i += 3) { const z = M[2] * P[i] + M[6] * P[i + 1] + M[10] * P[i + 2] + M[14]; if (z < lo) lo = z; if (z > hi) hi = z; } }
-          if (hi > lo) h = hi - lo;
-        } catch { h = null; }
-      }
-      if (p.id != null && h > 0) out.set(String(p.id), r4(h));
+    const variant = options.variant !== undefined ? {variant: options.variant} : {}, unknown = [];
+    const heightOf = globalThis.WafflePartBody.heights(project, board, new Map(project.library.map(d => [d.id, d])), variant);
+    for (const i of board.items) if (i.kind === "part") {
+      const {height} = heightOf(i);
+      if (height > 0) out.set(String(i.id), {height: r4(height), estimated: false}); else unknown.push(i);
     }
+    const guesses = unknown.length ? S.model(project, board, {copper: false, silk: false, holes: false, models: false, estimates: true, items: unknown, ...variant}).parts : [];
+    for (const p of guesses) if (p.source === "generated") out.set(String(p.id), {height: p.empty ? 0 : r4(p.height), estimated: !p.empty});
     return out;
   }
 
@@ -790,22 +857,90 @@ globalThis.WaffleDrawingViews = (() => {
       if (w >= -1e-9 && w <= 1 + 1e-9 && t > 0 && t < L) ts.push(t);
     }
     ts.sort((x, y) => x - y);
+    const cutBoxes = G.cutouts.map(cut => {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const p of cut) { if (p[0] < x0) x0 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[0] > x1) x1 = p[0]; if (p[1] > y1) y1 = p[1]; }
+      return [x0, y0, x1, y1];
+    });
+    const inAnyCutout = m => {
+      for (let i = 0; i < G.cutouts.length; i++) {
+        const cb = cutBoxes[i];
+        if (m[0] >= cb[0] && m[0] <= cb[2] && m[1] >= cb[1] && m[1] <= cb[3] && inside(G.cutouts[i], m)) return true;
+      }
+      return false;
+    };
     let solid = [];
     for (let i = 0; i + 1 < ts.length; i++) {
       const t0 = ts[i], t1 = ts[i + 1];
       if (t1 - t0 < 1e-6) continue;
       const m = [a[0] + u[0] * (t0 + t1) / 2, a[1] + u[1] * (t0 + t1) / 2];
-      if (G.outline.length >= 3 && inside(G.outline, m) && !G.cutouts.some(cut => inside(cut, m))) { const last = solid.at(-1); if (last && Math.abs(last[1] - t0) < 1e-6) last[1] = t1; else solid.push([t0, t1]); }
+      if (G.outline.length >= 3 && inside(G.outline, m) && !inAnyCutout(m)) { const last = solid.at(-1); if (last && Math.abs(last[1] - t0) < 1e-6) last[1] = t1; else solid.push([t0, t1]); }
     }
+    const T = G.thickness > 0 ? G.thickness : 1.6;
+    const layers = (G.stack?.layers || []).filter(l => l.thickness > 0 && l.type !== "Overlay" && l.type !== "Surface Finish");
+    const sum = layers.reduce((n, l) => n + l.thickness, 0), scaleZ = sum > 0 ? T / sum : 1;
+    const cuZ = [];
+    {
+      let z = 0;
+      for (const l of layers) {
+        const th = l.thickness * scaleZ;
+        if (COPPER.has(l.type)) cuZ.push([z, z + th]);
+        z += th;
+      }
+    }
+    const lastCu = Math.max(0, (G.model?.stack?.length || cuZ.length || 2) - 1);
+    const circleInterval = (p, r) => {
+      const rx = p[0] - a[0], ry = p[1] - a[1], along = rx * u[0] + ry * u[1], perp = Math.abs(rx * u[1] - ry * u[0]);
+      if (perp >= r || along < -r || along > L + r) return null;
+      const half = Math.sqrt(r * r - perp * perp);
+      return [along - half, along + half];
+    };
+    const capsuleInterval = (e0, e1, r) => {
+      let lo = Infinity, hi = -Infinity;
+      const add = iv => { if (iv) { if (iv[0] < lo) lo = iv[0]; if (iv[1] > hi) hi = iv[1]; } };
+      add(circleInterval(e0, r));
+      add(circleInterval(e1, r));
+      const dx = e1[0] - e0[0], dy = e1[1] - e0[1], sl = Math.hypot(dx, dy);
+      if (sl > 1e-9) {
+        const vx = dx / sl, vy = dy / sl, nx = -vy, ny = vx;
+        const qx = a[0] - e0[0], qy = a[1] - e0[1];
+        let r0 = -Infinity, r1 = Infinity;
+        const clipSlab = (c0, c1, min, max) => {
+          if (Math.abs(c1) < 1e-12) return c0 >= min && c0 <= max;
+          let a0 = (min - c0) / c1, a1 = (max - c0) / c1;
+          if (a0 > a1) [a0, a1] = [a1, a0];
+          if (a0 > r0) r0 = a0;
+          if (a1 < r1) r1 = a1;
+          return r0 <= r1;
+        };
+        if (clipSlab(qx * vx + qy * vy, u[0] * vx + u[1] * vy, 0, sl) &&
+            clipSlab(qx * nx + qy * ny, u[0] * nx + u[1] * ny, -r, r) && r1 > r0) {
+          add([r0, r1]);
+        }
+      }
+      return hi > lo + 1e-9 && hi > 0 && lo < L ? [lo, hi] : null;
+    };
     const cuts = [];
     for (const h of G.holes) {
-      const rx = h.at[0] - a[0], ry = h.at[1] - a[1], along = rx * u[0] + ry * u[1], perp = Math.abs(rx * u[1] - ry * u[0]), r = h.d / 2;
-      if (perp >= r || along < -r || along > L + r) continue;
-      const half = Math.sqrt(r * r - perp * perp);
-      cuts.push({t0: along - half, t1: along + half, plated: h.plated});
+      const r = h.d / 2;
+      const iv = h.slot && Array.isArray(h.endpoints) && h.endpoints.length === 2
+        ? capsuleInterval(h.endpoints[0], h.endpoints[1], r)
+        : circleInterval(h.at, r);
+      if (!iv) continue;
+      const span = Array.isArray(h.span) && h.span.length === 2 ? [Math.min(h.span[0], h.span[1]), Math.max(h.span[0], h.span[1])] : [0, lastCu];
+      const through = span[0] <= 0 && span[1] >= lastCu;
+      let z0 = 0, z1 = T;
+      if (!through && cuZ.length) {
+        z0 = span[0] <= 0 ? 0 : (cuZ[span[0]] ? cuZ[span[0]][0] : (span[0] / Math.max(1, lastCu)) * T);
+        z1 = span[1] >= lastCu ? T : (cuZ[span[1]] ? cuZ[span[1]][1] : ((span[1] + 1) / Math.max(1, lastCu + 1)) * T);
+      } else if (!through) {
+        z0 = span[0] <= 0 ? 0 : (span[0] / Math.max(1, lastCu)) * T;
+        z1 = span[1] >= lastCu ? T : ((span[1] + 1) / Math.max(1, lastCu + 1)) * T;
+      }
+      cuts.push({t0: iv[0], t1: iv[1], plated: h.plated, through, span, z0, z1});
     }
     cuts.sort((x, y) => x.t0 - y.t0);
-    for (const k of cuts) solid = solid.flatMap(([t0, t1]) => k.t1 <= t0 || k.t0 >= t1 ? [[t0, t1]] : [[t0, k.t0], [k.t1, t1]].filter(([x, y]) => y - x > 1e-6));
+    solid = subtractCuts1D(solid, cuts.filter(k => k.through));
     const H = ctx.heights ? ctx.heights(view) : new Map(), parts = [];
     for (const p of G.parts) {
       // The line's parameter interval inside the part's box (slab clipping).
@@ -816,17 +951,19 @@ globalThis.WaffleDrawingViews = (() => {
         if (lo > hi) [lo, hi] = [hi, lo];
         t0 = Math.max(t0, lo); t1 = Math.min(t1, hi);
       }
-      if (t1 - t0 > 1e-6) parts.push({ref: p.ref, side: p.side, t0, t1, h: H.get(String(p.id)) || 1, dnp: p.dnp});
+      const {height: h, estimated} = H.get(String(p.id)) || {height: 1, estimated: true};
+      if (h > 0 && t1 - t0 > 1e-6) parts.push({ref: p.ref, side: p.side, t0, t1, h, estimated, dnp: p.dnp});
     }
-    const T = G.thickness > 0 ? G.thickness : 1.6;
-    const layers = (G.stack?.layers || []).filter(l => l.thickness > 0 && l.type !== "Overlay" && l.type !== "Surface Finish");
     const Ht = Math.max(0, ...parts.filter(p => p.side !== "Bottom").map(p => p.h)), Hb = Math.max(0, ...parts.filter(p => p.side === "Bottom").map(p => p.h));
-    const k = s * zs, sum = layers.reduce((n, l) => n + l.thickness, 0);
-    return {a, b, u, L, s, zs, k, solid, cuts, parts, layers, scaleZ: sum > 0 ? T / sum : 1, T, Ht, Hb, top: Ht * k, w: L * s, h: (Ht + T + Hb) * k};
+    const k = s * zs;
+    return {a, b, u, L, s, zs, k, solid, cuts, parts, layers, scaleZ, T, Ht, Hb, top: Ht * k, w: L * s, h: (Ht + T + Hb) * k};
   }
   function sectionOf(view, ctx) {
     const key = "s|" + JSON.stringify([view.a, view.b, view.scale, view.options || {}, view.board || "", view.parent || ""]);
-    return ctx.memo ? ctx.memo(view, key, () => sectionBuild(view, ctx)) : sectionBuild(view, ctx);
+    const S = ctx.memo ? ctx.memo(view, key, () => sectionBuild(view, ctx)) : sectionBuild(view, ctx), guessed = S.parts.filter(p => p.estimated).map(p => p.ref);
+    if (guessed.length) ctx.problem?.("Section " + (view.label || "?") + "–" + (view.label || "?") + ": the design gives no height for " + guessed.slice(0, 6).join(", ") +
+      (guessed.length > 6 ? " and " + (guessed.length - 6) + " more" : "") + ". The height drawn is an estimate.");
+    return S;
   }
   function hatch(c, env, x0, y0, x1, y1, step) {
     if (x1 - x0 <= 0 || y1 - y0 <= 0) return;
@@ -836,29 +973,94 @@ globalThis.WaffleDrawingViews = (() => {
     for (let x = x0 - hgt; x < x1; x += step) { c.moveTo(x, y1); c.lineTo(x + hgt, y0); }
     c.stroke(); c.restore();
   }
+  function subtractCuts1D(base, cutList) {
+    if (!cutList.length || !base.length) return base;
+    const merged = [];
+    for (const k of cutList) {
+      const last = merged.at(-1);
+      if (last && k.t0 <= last[1] + 1e-6) { if (k.t1 > last[1]) last[1] = k.t1; }
+      else merged.push([k.t0, k.t1]);
+    }
+    const next = [];
+    let ci = 0;
+    for (const [s0, s1] of base) {
+      let cur = s0, touched = false;
+      while (ci < merged.length && merged[ci][1] <= cur) ci++;
+      for (let j = ci; j < merged.length && merged[j][0] < s1; j++) {
+        touched = true;
+        const [c0, c1] = merged[j];
+        if (c0 - cur > 1e-6) next.push([cur, c0]);
+        if (c1 > cur) cur = c1;
+        if (cur >= s1) break;
+        if (c1 <= s1) ci = j + 1;
+      }
+      if (!touched) next.push([s0, s1]);
+      else if (s1 - cur > 1e-6) next.push([cur, s1]);
+    }
+    return next;
+  }
   function paintSection(c, view, ctx, env) {
     const P = parentOf(view, ctx), b = box(view, ctx);
     if (!P) { text(c, env, "Section view: its parent view is gone.", view.x, view.y + 4, TEXT, {ink: env.dnp || "#c0281e"}); return; }
     const S = sectionOf(view, ctx), x0 = view.x, top = view.y + S.top, k = S.k, s = S.s, bottom = top + S.T * k;
     const X = t => x0 + t * s;
+    const partial = S.cuts.filter(h => !h.through);
     c.strokeStyle = env.ink; c.fillStyle = env.ink; c.lineJoin = "miter"; c.lineCap = "butt";
-    for (const [t0, t1] of S.solid) {
-      const xa = X(t0), xb = X(t1);
+    if (!partial.length) {
+      for (const [t0, t1] of S.solid) {
+        const xa = X(t0), xb = X(t1);
+        if (S.layers.length) {
+          let z = top;
+          for (const l of S.layers) {
+            const th = l.thickness * S.scaleZ * k;
+            if (COPPER.has(l.type)) { if (th >= .25) c.fillRect(xa, z, xb - xa, th); else { c.lineWidth = lw(env, LW.thick); c.beginPath(); c.moveTo(xa, z + th / 2); c.lineTo(xb, z + th / 2); c.stroke(); } }
+            else if (HATCHED.has(l.type)) hatch(c, env, xa, z, xb, z + th, Math.max(.6, Math.min(1.5, th)));
+            else { c.save(); c.fillStyle = env.faint || "#c8c8c8"; c.fillRect(xa, z, xb - xa, th); c.restore(); }
+            z += th;
+          }
+        } else hatch(c, env, xa, top, xb, bottom, 1);
+        c.lineWidth = lw(env, LW.thick); c.strokeRect(xa, top, xb - xa, bottom - top);
+      }
+    } else {
       if (S.layers.length) {
-        let z = top;
+        let zMm = 0;
         for (const l of S.layers) {
-          const th = l.thickness * S.scaleZ * k;
-          if (COPPER.has(l.type)) { if (th >= .25) c.fillRect(xa, z, xb - xa, th); else { c.lineWidth = lw(env, LW.thick); c.beginPath(); c.moveTo(xa, z + th / 2); c.lineTo(xb, z + th / 2); c.stroke(); } }
-          else if (HATCHED.has(l.type)) hatch(c, env, xa, z, xb, z + th, Math.max(.6, Math.min(1.5, th)));
-          else { c.save(); c.fillStyle = env.faint || "#c8c8c8"; c.fillRect(xa, z, xb - xa, th); c.restore(); }
-          z += th;
+          const thMm = l.thickness * S.scaleZ, z = top + zMm * k, th = thMm * k;
+          const bandCuts = partial.filter(h => h.z0 < zMm + thMm - 1e-6 && h.z1 > zMm + 1e-6);
+          const segs = bandCuts.length ? subtractCuts1D(S.solid, bandCuts) : S.solid;
+          for (const [t0, t1] of segs) {
+            const xa = X(t0), xb = X(t1);
+            if (COPPER.has(l.type)) { if (th >= .25) c.fillRect(xa, z, xb - xa, th); else { c.lineWidth = lw(env, LW.thick); c.beginPath(); c.moveTo(xa, z + th / 2); c.lineTo(xb, z + th / 2); c.stroke(); } }
+            else if (HATCHED.has(l.type)) hatch(c, env, xa, z, xb, z + th, Math.max(.6, Math.min(1.5, th)));
+            else { c.save(); c.fillStyle = env.faint || "#c8c8c8"; c.fillRect(xa, z, xb - xa, th); c.restore(); }
+          }
+          zMm += thMm;
         }
-      } else hatch(c, env, xa, top, xb, bottom, 1);
-      c.lineWidth = lw(env, LW.thick); c.strokeRect(xa, top, xb - xa, bottom - top);
+      } else {
+        for (const [t0, t1] of S.solid) hatch(c, env, X(t0), top, X(t1), bottom, 1);
+      }
+      c.lineWidth = lw(env, LW.thick);
+      const topOpen = partial.filter(h => h.z0 <= 1e-6), botOpen = partial.filter(h => h.z1 >= S.T - 1e-6);
+      c.beginPath();
+      for (const [t0, t1] of subtractCuts1D(S.solid, topOpen)) { c.moveTo(X(t0), top); c.lineTo(X(t1), top); }
+      for (const [t0, t1] of subtractCuts1D(S.solid, botOpen)) { c.moveTo(X(t0), bottom); c.lineTo(X(t1), bottom); }
+      for (const [t0, t1] of S.solid) { c.moveTo(X(t0), top); c.lineTo(X(t0), bottom); c.moveTo(X(t1), top); c.lineTo(X(t1), bottom); }
+      c.stroke();
     }
-    // Plated holes: the copper barrel at each side of the cut hole.
+    // Plated holes (and partial-span cavity walls): clipped to each hole's Z-span [z0, z1].
     c.lineWidth = lw(env, LW.medium); c.beginPath();
-    for (const h of S.cuts) if (h.plated) for (const t of [h.t0, h.t1]) if (t > 0 && t < S.L) { c.moveTo(X(t), top); c.lineTo(X(t), bottom); }
+    for (const h of S.cuts) {
+      if (!h.plated && h.through) continue;
+      const y0 = top + (h.z0 ?? 0) * k, y1 = top + (h.z1 ?? S.T) * k;
+      for (const t of [h.t0, h.t1]) if (t > 0 && t < S.L) { c.moveTo(X(t), y0); c.lineTo(X(t), y1); }
+      if (!h.through) {
+        const xa = X(Math.max(0, h.t0)), xb = X(Math.min(S.L, h.t1));
+        if (xb > xa) {
+          if (h.z0 > 1e-6) { c.moveTo(xa, y0); c.lineTo(xb, y0); }
+          if (h.z1 < S.T - 1e-6) { c.moveTo(xa, y1); c.lineTo(xb, y1); }
+        }
+      }
+    }
     c.stroke();
     // Components the cut crosses, standing on their side of the board.
     c.lineWidth = lw(env, LW.medium);
@@ -905,11 +1107,13 @@ globalThis.WaffleDrawingViews = (() => {
     const I = ctx.iso(view), s = view.scale > 0 ? view.scale : 1, b = box(view, ctx);
     if (!I) { text(c, env, "3D view needs the 3D export module.", view.x, view.y + 4, TEXT); return; }
     const M = p => [view.x + (p[0] - I.box[0]) * s, view.y + (p[1] - I.box[1]) * s];
-    c.lineJoin = "round"; c.lineWidth = lw(env, .04);
+    const seam = I.tris.length <= 2000;
+    if (seam) { c.lineJoin = "round"; c.lineWidth = lw(env, .04); }
     for (const t of I.tris) {
       const p = t.p.map(M);
-      c.fillStyle = t.c; c.strokeStyle = t.c;
-      poly(c, p, true); c.fill(); c.stroke();
+      c.fillStyle = t.c;
+      poly(c, p, true); c.fill();
+      if (seam) { c.strokeStyle = t.c; c.stroke(); }
     }
     caption(c, env, view, b, view.title || "ISOMETRIC VIEW (NOT TO SCALE)");
   }
@@ -1009,6 +1213,23 @@ globalThis.WaffleDrawingViews = (() => {
   //   {k:"arc", where, i}                      board-shape arc (centre, radius)
   //   {k:"point", at}                          a fixed board point
   // Every anchor also keeps `at`, its last position, for anchors whose geometry is gone.
+  const resolveCache = new WeakMap();
+  function resolveIndex(G) {
+    const holes = G.holes || [], parts = G.parts || [], arcs = G.arcs || [];
+    let c = resolveCache.get(G);
+    if (c && c.holes === holes && c.hLen === holes.length && c.parts === parts && c.pLen === parts.length && c.arcs === arcs && c.aLen === arcs.length) return c;
+    const holeByRefPin = new Map(), holeById = new Map(), partByRef = new Map(), arcByKey = new Map();
+    for (const x of holes) {
+      if (x.ref != null) { const k = x.ref + "\0" + String(x.pin); if (!holeByRefPin.has(k)) holeByRefPin.set(k, x); }
+      if (x.id != null && !holeById.has(x.id)) holeById.set(x.id, x);
+    }
+    for (const p of parts) if (!partByRef.has(p.ref)) partByRef.set(p.ref, p);
+    for (const q of arcs) { const k = String(q.where) + "\0" + q.i; if (!arcByKey.has(k)) arcByKey.set(k, q); }
+    c = {holes, hLen: holes.length, parts, pLen: parts.length, arcs, aLen: arcs.length,
+      holeByRefPin, holeById, partByRef, arcByKey, holeSpatial: undefined};
+    resolveCache.set(G, c);
+    return c;
+  }
   function resolve(a, G) {
     if (!a || typeof a !== "object") return null;
     const e = G.extents, at = Array.isArray(a.at) && a.at.every(fin) ? a.at : null;
@@ -1018,19 +1239,28 @@ globalThis.WaffleDrawingViews = (() => {
       case "vertex": { const v = G.outline[a.i]; return v ? {p: v, ok: true} : lost; }
       case "cutout": { const v = G.cutouts[a.i]?.[a.j]; return v ? {p: v, ok: true} : lost; }
       case "hole": {
+        const ix = resolveIndex(G);
         let h = null;
-        if (a.ref != null) h = G.holes.find(x => x.ref === a.ref && String(x.pin) === String(a.pin));
+        if (a.ref != null) h = ix.holeByRefPin.get(a.ref + "\0" + String(a.pin)) || null;
         else {
-          if (a.id) h = G.holes.find(x => x.id != null && x.id === a.id) || null;
-          const sized = x => !fin(a.d) || Math.abs(x.d - a.d) <= 1e-3;
-          const near = (list, tol, pen) => { let best = Infinity, hit = null; for (const x of list) { const d = Math.hypot(x.at[0] - at[0], x.at[1] - at[1]); if (d < tol && d + pen(x) < best) { best = d + pen(x); hit = x; } } return hit; };
-          if (!h && at) h = near(G.holes, .25, x => sized(x) ? 0 : .5);
-          if (!h && at && a.net) h = near(G.holes.filter(x => x.via && x.net === a.net && sized(x)), 2, () => 0);
+          if (a.id) h = ix.holeById.get(a.id) || null;
+          if (!h && at) {
+            if (ix.holeSpatial === undefined) {
+              ix.holeSpatial = ix.holes.length > 64 && globalThis.WaffleSpatial
+                ? WaffleSpatial.create(ix.holes, x => [x.at[0], x.at[1], x.at[0], x.at[1]], 2)
+                : null;
+            }
+            const sized = x => !fin(a.d) || Math.abs(x.d - a.d) <= 1e-3;
+            const near = (list, tol, pen) => { let best = Infinity, hit = null; for (const x of list) { const d = Math.hypot(x.at[0] - at[0], x.at[1] - at[1]); if (d < tol && d + pen(x) < best) { best = d + pen(x); hit = x; } } return hit; };
+            const cand = tol => ix.holeSpatial ? ix.holeSpatial.query([at[0] - tol, at[1] - tol, at[0] + tol, at[1] + tol]) : ix.holes;
+            h = near(cand(.25), .25, x => sized(x) ? 0 : .5);
+            if (!h && a.net) h = near(cand(2).filter(x => x.via && x.net === a.net && sized(x)), 2, () => 0);
+          }
         }
         return h ? {p: h.at, r: h.d / 2, ok: true, hole: h} : lost;
       }
-      case "part": { const p = G.parts.find(x => x.ref === a.ref); return p ? {p: p.at, ok: true} : lost; }
-      case "arc": { const x = G.arcs.find(q => String(q.where) === String(a.where) && q.i === a.i); return x ? {p: x.c, r: x.r, ok: true} : lost; }
+      case "part": { const p = resolveIndex(G).partByRef.get(a.ref); return p ? {p: p.at, ok: true} : lost; }
+      case "arc": { const x = resolveIndex(G).arcByKey.get(String(a.where) + "\0" + a.i); return x ? {p: x.c, r: x.r, ok: true} : lost; }
       case "point": return at ? {p: at, ok: true} : null;
       default: return lost;
     }

@@ -11,5 +11,5 @@
 /* A same-row caption is centred on its field by its cap height (shell/ui/controls.css, docs/design-system.md › Field text alignment).
    Below 421 px a field stacks its caption above the control, where it keeps its line. */
 @supports (text-box: trim-both cap alphabetic) {
-  @media (min-width:421px) {:where(:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover) label.sw-field > span:first-child:not([aria-hidden=true],.icon):has(+ :is(input:not([type=checkbox],[type=radio],[type=color],[type=range],[type=file]),select:not([multiple],[size]:not([size="1"])),.ui-field-measure))) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}}
+  @media (min-width:421px) {:where(:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover) label.sw-field > span:first-child:not([aria-hidden=true],.icon):has(+ :is(input:not([type=checkbox],[type=radio],[type=color],[type=range],[type=file]),select:not([multiple],[size]:not([size="1"])),.ui-field-measure))) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}}
 }

@@ -90,7 +90,7 @@ private final class ProbeTouchEvent: NSEvent {
         }
         let webkit = Bundle(for: WKWebView.self)
         h.note("WebKit.framework \(webkit.infoDictionary?["CFBundleVersion"] as? String ?? "?") (\(webkit.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")), macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
-        // The 60 fps pacing preference the app turns off (Desktop.unpinFrameRate): its state in this web view.
+        // The 60 fps pacing preference the app turns off (Desktop.setFeatures): its state in this web view.
         do {
             let list = NSSelectorFromString("_features"), get = NSSelectorFromString("_isEnabledForFeature:"), prefs = web.configuration.preferences
             let type: AnyObject = WKPreferences.self

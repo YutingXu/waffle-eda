@@ -17,11 +17,12 @@ globalThis.WaffleQueryFields=(()=>{
   }
   add("value","polymorphic",null,"Value",["value"],["part","resistor","capacitor","inductor"]);
   add("power","quantity","W","Power",["power","power rating","rated power"],["part","resistor","capacitor","inductor"]);
-  add("voltage","quantity","V","Voltage",["voltage","rated voltage","voltage rating"],["part","resistor","capacitor","inductor","signal","net"]);
+  add("voltage","quantity","V","Voltage",["voltage","rated voltage","voltage rating","voltage - rated"],["part","resistor","capacitor","inductor","signal","net"]);
   add("tolerance","quantity","%","Tolerance",["tolerance"],["part","resistor","capacitor","inductor"]);
   add("tcr","quantity","ppm/K","Temperature coefficient",["tcr","temperature coefficient","tempco"],["part","resistor","capacitor","inductor"]);
   const geometry=["track","arc","via","pad","hole","fill","region","text","label","netlabel","power","port","offsheet","junction","busentry","graphic","textframe","note","noerc","image","imagemarkup","part","component","wire","net","room","polygon","object"];
   for(const id of ["width","length","x","y","diameter","height","clearance"])add(id,"quantity","mm",id[0].toUpperCase()+id.slice(1),[id],geometry);
+  for(const id of ["x1","y1","x2","y2"])add(id,"quantity","mm",id.toUpperCase(),[id],["track","arc","wire","bus","line","object"]);
   add("holeDiameter","quantity","mm","Hole diameter",["holeDiameter","hole","drill","holeSize"],geometry);
   add("rotation","quantity","deg","Rotation",["rotation","angle"],geometry);
   add("qty","quantity","ea","Quantity",["qty","quantity"],["bom","bomRow","row","table"]);

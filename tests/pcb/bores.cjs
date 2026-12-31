@@ -160,6 +160,18 @@ test("the autorouter goes round it", () => {
     }
   });
 });
+test("the routers keep their clearance to the land of an unplated hole", () => {
+  for (const part of [false, true]) {
+    const land = {...pad, w: 3, h: 3}, b = board(land, [pin("B", "S1", 4, 10), pin("B", "S2", 16, 10)], {part}), {add} = WaffleAutorouter.routeBoard(b.d, b.defs, {project: b.p});
+    b.d.items.push(...add);
+    assert.deepEqual([add.length > 0, told(clearances(b))], [true, []], "the autorouter, part " + part);
+    const r = board(land, [], {part}), s = WaffleRouter.begin(r.d, r.defs, {net: "B", layer: LAYER, start: [4, 10], width: .2, project: r.p});
+    s.move([16, 10]); s.click(); WaffleRouter.apply(r.d, s.commit());
+    assert.deepEqual([r.d.items.length > 1, told(clearances(r))], [true, []], "a route, part " + part);
+    const clear = by => WaffleLength.clearanceFor(b.d, b.defs, {net: "B", layer: LAYER, clearance: .2, gap: 0, project: b.p})(8.5 - .1 - by, 10, 8.5 - .1 - by, 10.01, .1);
+    assert.deepEqual([clear(.15), clear(.25)], [false, true], "length tuning, part " + part);
+  }
+});
 test("length tuning keeps out of it", () => {
   each((hole, o, name) => {
     const b = board(hole, [], o), clear = (net, by) => WaffleLength.clearanceFor(b.d, b.defs, {net, layer: LAYER, clearance: .2, gap: 0, project: b.p})(10 - WALL - .1 - by, 10, 10 - WALL - .1 - by, 10.01, .1);

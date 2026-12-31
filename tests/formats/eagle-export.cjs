@@ -303,12 +303,11 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
     labels:keep((i.boardLabels || []).filter(l=>l.field === "ref" ? i.showRef !== false : i.showValue !== false).map(l=>({field:l.field,at:l.at,angle:l.angle,size:l.size,layer:l.layer,width:l.width,justify:l.justify,mirrored:l.mirrored}))),
     pads:keep(defsOf(model).get(i.def).footprint.pads.map(p=>({n:p.number,w:p.w,h:p.h,shape:p.shape,tent:p.tent,noPaste:p.noPaste,ratio:p.roundrectRadiusRatio,stack:p.padStack})))}]));
   const want = parts(first.model,board), have = parts(again,back);
-  const offset = pads => pads.filter(p=>p.n !== "3");
   for (const ref of Object.keys(want)) {
-    assert.deepEqual({...have[ref],pads:offset(have[ref].pads)},{...want[ref],pads:offset(want[ref].pads)},ref);
+    assert.deepEqual(have[ref],want[ref],ref);
   }
-  assert.deepEqual([want.J1.pads.find(p=>p.n === "3").shape,have.J1.pads.find(p=>p.n === "3").shape],["oval","round"]);
-  assert.equal(out.rows.filter(r=>r.kind === "Footprint pad" && r.status === "approximated").length,1,"only the offset pad is reported");
+  assert.deepEqual([want.J1.pads.find(p=>p.n === "3").shape,have.J1.pads.find(p=>p.n === "3").shape],["oval","oval"]);
+  assert.equal(out.rows.filter(r=>r.kind === "Footprint pad" && r.status === "approximated").length,0,"offset pad now round-trips natively via shape=offset and psElongationOffset");
 }
 {
   const p = A.project("EagleOracles"), [sDoc,bDoc] = p.documents;
@@ -374,7 +373,11 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   const rtSilk = rtU1Def.footprint.shapes.find(s=>s.kind==="text");
   assert.equal(rtSilk.mirrored,false);assert.equal(rtSilk.angle,30);
   const rtU2 = rtBrd.items.find(i=>i.ref==="U2");
-  assert.ok(rtU2.boardLabels.every(l=>l.mirrored===true && l.angle===0));
+  assert.ok(rtU2.boardLabels.every(l=>l.mirrored===true && (l.angle+rtU2.angle)%360===90));
+  // EAGLE counts a bottom element from its package turned over left to right, a file's own drawing from the other half turn.
+  assert.equal(u2Elem.attrs.rot,"MR270");
+  const pins = (doc,library,ref) => { const i = doc.items.find(i=>i.kind==="part"&&i.ref===ref), f = library.find(d=>d.id===i.def).footprint; return f.pads.map(q=>[q.number,...A.world([q.x,q.y],i).map(v=>+v.toFixed(4))]); };
+  assert.deepEqual(pins(rtBrd,rt.library,"U2"),pins(bDoc,p.library,"U2"));
   const powerGate = allOf(dualSet,"gate").find(g=>g.attrs.name==="P");
   assert.equal(powerGate.attrs.addlevel,"request");
   assert.deepEqual(symByName(powerGate.attrs.symbol).children.map(c=>[c.name,c.attrs.name,c.attrs.direction]),[["pin","VCC","pas"],["pin","GND","pas"]],"power gate symbol holds only the shared pins (unwired, so written passive)");

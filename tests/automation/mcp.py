@@ -21,25 +21,27 @@ from board_runner import resolve
 from mcp_stdio import Client, HeadlessFixture, SERVER
 
 HEADLESS_TOOLS = {"create_footprint", "create_symbol", "validate_library_def", "update_parts_from_library", "run_output_job", "run_erc", "run_drc", "list_rules", "get_rule", "propose_rule_change", "generate_fabrication", "generate_bom",
-                  "annotate", "stackup_get", "stackup_propose", "net_lengths", "matched_length_report", "pour_polygons",
-                  "route_connection", "autoroute", "fanout", "replicate_layout", "run_script", "export_kicad", "export_step", "render", "export_pdf", "pipeline", "optimise_bom",
-                  "place_part", "add_wire", "add_net_label", "add_power_port", "set_board_outline", "update_pcb", "move_component", "delete_items"}
+                  "annotate", "stackup_get", "stackup_propose", "net_lengths", "matched_length_report", "pour_copper",
+                  "route_connection", "autoroute_nets", "fanout", "replicate_layout", "run_script", "export_kicad", "export_step", "show_picture", "export_pdf", "pipeline", "optimise_bom",
+                  "place_part", "add_wire", "add_net_label", "add_power_port", "set_board_outline", "update_board", "move_parts", "delete_objects"}
 
 HEADLESS_TOOLS |= {"via_stub_report", "list_rule_sets", "apply_proposal"}
 
 HEADLESS_TOOLS |= {"list_translators", "import_design", "export_design"}
 HEADLESS_TOOLS |= {"calculate"}
 HEADLESS_TOOLS |= {"panelize"}  # panelization
+HEADLESS_TOOLS |= {"assembly_report", "edit_assembly", "export_assembly_step", "release_assembly"}  # product assemblies
 HEADLESS_TOOLS |= {"edit_drawing", "export_drawing"}  # draftsman drawings
 HEADLESS_TOOLS |= {"run_command", "list_commands"}  # headless-parity
-HEADLESS_TOOLS |= {"query"}  # Design Query search and count as a tool
+HEADLESS_TOOLS |= {"find_objects"}  # Design Query search and count as a tool
 
 HEADLESS_TOOLS |= {"via_stub_report", "list_rule_sets"}
 HEADLESS_TOOLS |= {"constraints"}
 HEADLESS_TOOLS |= {"mcad_status", "import_mcad_changes", "export_idx"}  # ECAD-MCAD (mcp/mcad.py; tests/formats/mcad-mcp.py)
 HEADLESS_TOOLS |= {"si_analysis", "stress_check"}  # SI-lite, component stress
 HEADLESS_TOOLS |= {"pdn_analyze"}  # PDN Analyzer
-HEADLESS_TOOLS |= {"thermal_map", "current_capacity_check"}  # thermal: temperature rise map, IPC-2152
+HEADLESS_TOOLS |= {"thermal_analyze", "current_capacity_check"}  # thermal: temperature rise map, IPC-2152
+HEADLESS_TOOLS |= {"extract_parasitics", "emc_screen"}  # PEEC parasitics, EMC screening
 HEADLESS_TOOLS |= {"si_simulate"}  # Signal Integrity extension engine (extensions/si)
 HEADLESS_TOOLS |= {"xsignals", "topology", "field_solve"}  # high-speed suite
 HEADLESS_TOOLS |= {"signals"}  # signals and tags (signals-panel.js)
@@ -49,7 +51,7 @@ HEADLESS_TOOLS |= {"place_support_components"}  # schematic <-> PCB sync, suppor
 HEADLESS_TOOLS |= {"drc_waivers"}  # DRC waivers saved with the board
 HEADLESS_TOOLS |= {"impedance_plan"}  # impedance-directives §10 (read-only)
 HEADLESS_TOOLS |= {"export_altium"}  # Altium ASCII project export (preview)
-HEADLESS_TOOLS |= {"find_parts", "add_library_part", "connect", "read_netlist", "validate_netlist", "export_netlist", "import_netlist", "multi_route", "route_bus"}  # authoring v2, netlists, multi-route
+HEADLESS_TOOLS |= {"find_parts", "add_library_part", "connect_pins", "read_netlist", "validate_netlist", "export_netlist", "import_netlist", "multi_route", "route_bus"}  # authoring v2, netlists, multi-route
 HEADLESS_TOOLS |= {"list_comments", "add_comment", "resolve_comment"}  # design review comments (mcp/review.py)
 HEADLESS_TOOLS |= {"diff_designs"}  # design diff (mcp/diff_designs.py)
 HEADLESS_TOOLS |= {"create_symbol_from_table"}  # Symbol Wizard
@@ -105,7 +107,7 @@ class MCPTests(Client, unittest.TestCase):
         self.assertEqual(set(tools), {"list_documents", "list_sheets", "list_workspace_projects", "open_project",
                                      "project_summary", "inspect_board", "list_items", "inspect_item",
                                      "inspect_library_def", "list_components", "list_library", "list_nets",
-                                     "inspect_component", "propose_component_edits", "board_connectivity", "check_board_rules",
+                                     "inspect_part", "propose_component_edits", "board_connectivity", "check_board_rules",
                                      "list_source_rules", "compare_git_head", "project_history", "list_notebook", "git_commit_plan"} | HEADLESS_TOOLS)
         self.assertNotIn("git_commit", tools, "a connection without write permission only sees the plan")
         self.assertEqual(tools["git_commit_plan"]["inputSchema"], {
@@ -216,7 +218,7 @@ class MCPTests(Client, unittest.TestCase):
         import commands
         instructions = self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}})["result"]["instructions"]
         self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-        for name in ("add_items", "slide_track", "route_gloss", "via_fence", "align", "distribute", "edit_components", "list_commands"):
+        for name in ("add_items", "slide_track", "route_gloss", "stitch_vias", "align", "distribute", "set_values", "list_commands"):
             self.assertIn(name, instructions)
         tool = next(t for t in self.request("tools/list", {})["result"]["tools"] if t["name"] == "run_command")
         description = tool["description"]
@@ -918,7 +920,7 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertRegex(both, r"^Several components are called J1 in the project: J1 on .+ \(ID .+\), J1 on .+ \(ID .+\)\. Pass one ID, or a document_id\.$")
         self.assertEqual(self.tool("inspect_component", {"component_id": "R999"}, error=True),
                          "No component R999 is in the project (by ID or designator). list_components lists the components with their IDs and designators.")
-        self.assertIn("J1 is a component designator: use inspect_component", self.tool("inspect_item", {"item_id": "J1", "document_id": sheet["id"]}, error=True))
+        self.assertIn("J1 is a component designator: use inspect_part", self.tool("inspect_item", {"item_id": "J1", "document_id": sheet["id"]}, error=True))
         self.assertIn("No component R999 is in the project", self.tool(
             "propose_component_edits", {"changes": [{"component_id": "R999", "field": "value", "value": "1k"}]}, error=True))
         self.assertEqual(self.tool("list_components", {"document_id": "Nowhere"}, error=True),
@@ -955,8 +957,8 @@ class HeadlessToolTests(HeadlessFixture):
         self.stop_server()
         self.start("--allow-write")
         tools = {t["name"]: t for t in self.request("tools/list", {})["result"]["tools"]}
-        self.assertEqual(tools["pour_polygons"]["inputSchema"]["properties"]["mode"]["enum"], ["proposal", "write"])
-        self.assertTrue(tools["pour_polygons"]["annotations"]["destructiveHint"])
+        self.assertEqual(tools["pour_copper"]["inputSchema"]["properties"]["mode"]["enum"], ["proposal", "write"])
+        self.assertTrue(tools["pour_copper"]["annotations"]["destructiveHint"])
 
     def test_ai_placement_routing_and_planes(self):
         self.start()
@@ -1252,6 +1254,9 @@ class HeadlessToolTests(HeadlessFixture):
         rule = self.tool("get_rule", {"rule_id": "width-1"})
         self.assertEqual(rule["rule"]["min"], 0.15)
         self.assertIn("min", [f["key"] for f in rule["type"]["fields"]])
+        # A number says its unit, and a value with a meaning of its own (0 = off) says that.
+        corner = next(f for f in self.tool("get_rule", {"rule_id": "bendCrossing-1"})["type"]["fields"] if f["key"] == "cornerAngle")
+        self.assertEqual((corner["unit"], corner["help"]), ("°", "0 turns the warning off."))
         self.assertEqual(self.tool("get_rule")["net_classes"], {})
         self.tool("get_rule", {"rule_id": "missing"}, error=True)
         lengths = self.tool("net_lengths", {"nets": ["GND"]})
@@ -1471,6 +1476,17 @@ class HeadlessToolTests(HeadlessFixture):
             self.assertEqual(Path(f["path"]).parent, self.dir.resolve() / "Sensor-outputs" / "fabrication")
         top = next(Path(f["path"]) for f in fab["files"] if f["path"].endswith(".GTL")).read_text()
         self.assertIn("%MOIN*%", top)
+        # Gerber X3 component files, by option or by kind, of the parts that the rest of the set has.
+        when = {"date": "2026-01-02T03:04:05Z"}
+        named = lambda result: {Path(f["path"]).name: Path(f["path"]).read_text(encoding="utf-8") for f in result["files"]}
+        self.assertFalse([n for n in named(fab) if n.endswith((".gbr", ".gbrjob"))])
+        x3 = named(self.tool("generate_fabrication", {**when, "include": ["gerber", "components"], "output_dir": "x3"}))
+        self.assertEqual(named(self.tool("generate_fabrication", {**when, "gerber_x3": True, "include": ["gerber", "components"], "output_dir": "x3b"})), x3)
+        top = next(body for name, body in x3.items() if name.endswith("-Components-Top.gbr"))
+        self.assertIn("%TF.FileFunction,Component,L1,Top*%", top)
+        self.assertRegex(top, r"%TO\.C,\w+\*%\n%TO\.CRot,[\d.]+\*%")
+        job = json.loads(next(body for name, body in x3.items() if name.endswith(".gbrjob")))
+        self.assertEqual({n for n in x3 if not n.endswith(".gbrjob")}, {f["Path"] for f in job["FilesAttributes"]})
         packed = self.tool("generate_fabrication", {"zip": True, "output_dir": "release", "date": "2026-01-02T03:04:05Z", "units": "in",
                                                     "include": ["gerber", "drill", "pnp"]})
         import zipfile
@@ -1578,7 +1594,7 @@ class HeadlessToolTests(HeadlessFixture):
         poured = self.tool("pour_polygons", {"source_sha256": self.digest}, timeout=20)
         self.assertGreater(poured["regions"], 0)
         proposal = json.loads(Path(poured["proposal_file"]).read_text())
-        self.assertEqual((proposal["version"], proposal["tool"], proposal["source_sha256"]), (2, "pour_polygons", self.digest))
+        self.assertEqual((proposal["version"], proposal["tool"], proposal["source_sha256"]), (2, "pour_copper", self.digest))
         self.assertTrue(any(op["op"] == "set" and op["target"] == "document" and op["path"][0] == "pcbDrawing" for op in proposal["ops"]))
         self.assertEqual(apply_proposal(read_design(self.path), proposal), self.applied_by_write("pour_polygons", {}))
         # The Pours panel's settings and actions (pour-manager.js): list, Remove Necks, shelve.
@@ -1854,7 +1870,7 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual([(r["type"], r["rule_id"], r["id"]) for r in check["resolved"]["items"]], [("width", "width-1", "thin")])
         proposal = json.loads(Path(result["proposal_file"]).read_text())
         self.assertEqual((proposal["version"], proposal["tool"]), (2, "pipeline"))
-        self.assertEqual(proposal["summary"]["edits"], ["annotate", "propose_rule_change", "pour_polygons"])
+        self.assertEqual(proposal["summary"]["edits"], ["annotate", "propose_rule_change", "pour_copper"])
         self.assertEqual(len(self.proposals()), 1)
         fab = [Path(f["path"]).read_text() for f in result["steps"][6]["result"]["files"]]
         self.assertTrue(any("G36*" in text for text in fab))  # Poured copper regions are plotted from the edited copy.
@@ -2503,7 +2519,7 @@ class HeadlessToolTests(HeadlessFixture):
             self.assertEqual(denied.exception.code, "read_only")
         self.assertEqual(authored_files(self.dir), self.fixture)
         # Dual-mode inspection tools are narrowed to their read-only actions under --read-only.
-        for dual_name in ("pour_polygons", "constraints", "signals", "waivers"):
+        for dual_name in ("pour_copper", "constraints", "signals", "waivers"):
             tool_spec = next(t for t in server.tool_list() if t["name"] == dual_name)
             self.assertTrue(tool_spec["annotations"]["readOnlyHint"], dual_name)
             self.assertNotIn("mode", tool_spec["inputSchema"]["properties"])
@@ -2849,6 +2865,13 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(mixed["vscore_lines"], 1)
         self.assertIn("borders the V-score gap between rows 1 and 2", " ".join(i["message"] for i in mixed["check"]))
         self.assertIn("not a gap", self.tool("panelize", {"rows": 2, "cols": 2, "cuts": {"x:1": "vscore"}}, error=True))
+        self.assertIn("cell", self.tool("panelize", {"rows": 2, "cols": 2, "cells": {"2,0": {"skip": True}}}, error=True))
+        # One board flipped over: the others and the frame stay, and the parts of that one are on the bottom.
+        flipped = self.tool("panelize", {"rows": 1, "cols": 2, "cells": {"0,1": {"mirror": True}}, "generate": True, "output_dir": "flipped"})
+        self.assertEqual([i.get("mirror", False) for i in flipped["instances"]], [False, True])
+        self.assertEqual(flipped["panel"]["cells"], {"0,1": {"mirror": True}})
+        with zipfile.ZipFile(flipped["zip"]["path"]) as archive:
+            self.assertIn("flipped (bottom side up)", archive.read(next(n for n in archive.namelist() if n.endswith("-Panel.txt"))).decode())
         proposed = self.tool("panelize", {"rows": 2, "cols": 2, "mode": "proposal"})
         self.assertEqual(len(self.proposals()), 1)
         self.assertTrue(proposed["panel_id"])
@@ -2970,7 +2993,7 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertIn("polygon_ids", self.tool("pour_polygons", {"settings": {"neck_width": 0.3}}, error=True))
         piped = self.tool("pipeline", {"steps": [{"tool": "apply_fab_preset", "args": {"preset": "jlcpcb-2l"}}, {"tool": "pour_polygons"}]}, timeout=60)
         self.assertEqual(piped["steps"][1]["result"]["regions"], 0)
-        self.assertEqual(json.loads(Path(piped["proposal_file"]).read_text())["summary"]["edits"], ["apply_fab_preset", "pour_polygons"])
+        self.assertEqual(json.loads(Path(piped["proposal_file"]).read_text())["summary"]["edits"], ["apply_fab_preset", "pour_copper"])
 
     def test_list_insights(self):
         """Design Insights: read-only advice with keys, checks, severities and locations; never a write."""
@@ -3014,7 +3037,7 @@ class HeadlessToolTests(HeadlessFixture):
         revision = self.tool("list_commands", {"command": "release_revision"})["commands"][0]["schema"]
         for schema, result in ((package, plan), (revision, review)):
             check = schema["properties"]["overrides"]["items"]["properties"]["check"]
-            self.assertCountEqual(check["enum"], [c["id"] for c in result["checks"]])
+            self.assertCountEqual(check["enum"], [c["id"] for c in result["checks"]] + ["assembly"])  # (a gate of products only)
 
         for gate, reason, field in (("unknown", "Reviewed", "check"), ("dfm", "no", "reason"), ("dfm", "   ", "reason")):
             invalid = dict(args, overrides=[{"check": gate, "reason": reason}])
@@ -3754,7 +3777,7 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
         # inspect_board: omitted document_id, by ID, by name, and Format 2.0 scoped provenance + untrusted_design_text notes.
         listed_tools = {t["name"]: t for t in self.request("tools/list", {})["result"]["tools"]}
         for tname in ("inspect_board", "list_items", "inspect_item", "inspect_library_def",
-                      "project_summary", "list_components", "inspect_component", "list_nets",
+                      "project_summary", "list_components", "inspect_part", "list_nets",
                       "board_connectivity", "check_board_rules", "list_source_rules", "compare_git_head",
                       "run_drc", "run_erc", "via_stub_report"):
             self.assertIn("untrusted_design_text", listed_tools[tname]["description"], tname)
@@ -4073,9 +4096,9 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
             ({"kind": "track", "points": [[0, 0], [5, 0]], "bulge": 0.5}, "arc:"),
             ({"kind": "graphic", "points": [[0, 0], [5, 0]], "isKeepout": True}, "keepout: true"),
             ({"kind": "via", "x": 5, "y": 5, "diameter": 0}, "diameter > 0"),
-            ({"kind": "via", "x": 5, "y": 5, "diameter": 0.6, "drillSize": 0.3}, "unknown key(s): drillSize"),
-            ({"kind": "graphic", "points": [[0, 0], [5, 0]], "keepoutRestriction": 31}, "unknown key(s): keepoutRestriction"),
-            ({"kind": "part", "x": 5, "y": 5, "def": any_def, "ref": "U9", "value": "X", "pin_nets": {"1": "GND"}}, "unknown key(s): pin_nets"),
+            ({"kind": "via", "x": 5, "y": 5, "diameter": 0.6, "drillSize": 0.3}, "unknown key: drillSize"),
+            ({"kind": "graphic", "points": [[0, 0], [5, 0]], "keepoutRestriction": 31}, "unknown key: keepoutRestriction"),
+            ({"kind": "part", "x": 5, "y": 5, "def": any_def, "ref": "U9", "value": "X", "pin_nets": {"1": "GND"}}, "unknown key: pin_nets"),
         ):
             err = self.tool("run_command", {"command": "add_items", "args": {"document_id": pcb_id, "items": [bad_item]}}, error=True)
             self.assertIn(needle, err)

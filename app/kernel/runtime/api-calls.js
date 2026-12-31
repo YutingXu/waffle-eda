@@ -1,108 +1,61 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 if (!globalThis.WaffleJobs && typeof require === "function") require("../jobs/jobs.js");
-// The calls of WaffleAPI that start an engine (api.drc(), api.route(), …). The package that owns the engine registers
-// them; WaffleAPI (atrium-api.js) asks here and names no engine. Each is a job "api.<call>" of the job table: the editor
-// runs it in a worker that holds a copy of the design (engine-calls.js), every other host runs it straight through.
-//
-//   register(owner, record, {[method]: call})   record: the area its time is recorded under
-//   call: name     what the user calls it, for the job host's messages
-//         engine   the global it runs, handed to the functions below; it is loaded first where modules load on demand
-//         ready(engine, design, options)         loads what else this call needs, on the page; may answer later
-//         run(engine, design, options)           a read: its answer, as plain data
-//     or  steps(engine, design, options)         a read of what the page keeps up to date from edit to edit, as a generator:
-//                                                the editor answers it on the page, between two frames. undefined: the
-//                                                design changed meanwhile, or another reader took the pass, so ask again
-//     or  plan(engine, design, options)          an edit of design.project, which is a copy: {out, shown}. out goes
-//                                                back to the caller, with what became of the edit
-//         label    the edit's name; whole: it may change any document, not only the one asked for
-//         dry      options.dryRun asks for out alone
-//         show(engine, design, shown)            draws `shown` while the user reviews the edit, on the page. Gives what ends it
-//         lookup   a read of what the page keeps ready anyway (milliseconds on a large board), so it makes no job
-//   design: {project, defs, doc, draft, tell, journal}   doc: the document asked for; draft: for a drafted preview;
-//     tell(x): progress, which a long engine must give (engine-calls.js ends one that is silent); journal: with steps, on the page
+// Engine-backed WaffleAPI calls (including optional shapes(engine, design, options) for STEP bodies) and package slots.
 globalThis.WaffleAPICalls = (() => {
-  const J = globalThis.WaffleJobs, calls = new Map();
-  const plain = x => x !== null && typeof x === "object" && !Array.isArray(x);
+  const J = globalThis.WaffleJobs, Host = globalThis.WaffleKernelHost, plain = Host.isPlain;
+  const calls = new Map(), methodHandlers = new Map(), commandNamespaces = new Map(), documentFields = new Map(), placeableChecks = new Map(), transactionHosts = new Map(), prepareHooks = new Map();
+  const PLAIN_VALUES = 2e7, PLAIN_TEXT = 2.5e8, deep = x => JSON.parse(JSON.stringify(x));
+  const plainRecord = x => Host.isPlainProto(x) && !Object.prototype.hasOwnProperty.call(x, "key");
 
-  // Maps, Sets and typed arrays become JSON-friendly values for scripts and MCP. A Map entry is
-  // {key, ...value} when its value is a plain record without its own `key` field, otherwise
-  // [key, value], so every key survives. BigInts become decimal text and a cycle becomes null.
-  // `json` also turns typed arrays into arrays, for results sent as JSON text.
-  // JSON writes an object once for every place that refers to it, so a few shared objects can
-  // stand for an enormous result. The walk is bounded as JSON would expand it: at most
-  // `limits.values` values (objects, array elements and fields) and `limits.text` characters of
-  // text, and it stops at `limits.deadline` (a Date.now() time). Past a bound it throws.
-  const PLAIN_VALUES = 2e7, PLAIN_TEXT = 2.5e8;
-  const plainRecord = x => plain(x) && (Object.getPrototypeOf(x) === Object.prototype || Object.getPrototypeOf(x) === null) && !Object.prototype.hasOwnProperty.call(x, "key");
   function toPlain(v, json = false, limits = {}) {
-    const maxValues = limits.values ?? PLAIN_VALUES, maxText = limits.text ?? PLAIN_TEXT, deadline = limits.deadline ?? Infinity;
-    const path = new Set();
+    const maxValues = limits.values ?? PLAIN_VALUES, maxText = limits.text ?? PLAIN_TEXT, deadline = limits.deadline ?? Infinity, seen = new Set();
     let values = 0, text = 0, checkAt = 1024;
     const tooLarge = () => { throw Error("The result is too large to return: as JSON it has more than " + (text > maxText ? maxText + " characters of text" : maxValues + " values") + ". An object it refers to more than once counts each time."); };
-    function walk(v, depth) {
+    function walk(x, depth) {
       if (++values > maxValues) tooLarge();
-      if (typeof v === "string") { if ((text += v.length) > maxText) tooLarge(); return v; }
-      if (typeof v === "bigint") return String(v);
-      if (v == null || typeof v !== "object") return typeof v === "function" || typeof v === "symbol" ? undefined : v;
-      if (depth > 40 || path.has(v)) return null;
-      if (values >= checkAt) { checkAt = values + 1024; if (Date.now() > deadline) throw Error(limits.late || "Preparing the result took too long."); }
-      path.add(v);
+      if (typeof x === "string") { if ((text += x.length) > maxText) tooLarge(); return x; }
+      if (typeof x === "bigint") return String(x);
+      if (x == null || typeof x !== "object") return typeof x === "function" || typeof x === "symbol" ? undefined : x;
+      if (depth > 40 || seen.has(x)) return null;
+      if (values >= checkAt && ((checkAt = values + 1024), Date.now() > deadline)) throw Error(limits.late || "Preparing the result took too long.");
+      seen.add(x);
       try {
         const d = depth + 1;
-        if (v instanceof Map) {
-          const out = [];
-          for (const [k, x] of v) out.push(plainRecord(x) ? {key: walk(k, d), ...walk(x, d)} : [walk(k, d), walk(x, d)]);
-          return out;
-        }
-        if (v instanceof Set) { const out = []; for (const x of v) out.push(walk(x, d)); return out; }
-        if (ArrayBuffer.isView(v)) {
-          const wide = typeof BigInt64Array === "function" && (v instanceof BigInt64Array || v instanceof BigUint64Array);
-          if (!json && !wide) return v;
-          const list = v instanceof DataView ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength) : v;
+        if (x instanceof Map) { const o = []; for (const [k, w] of x) o.push(plainRecord(w) ? {key: walk(k, d), ...walk(w, d)} : [walk(k, d), walk(w, d)]); return o; }
+        if (x instanceof Set) { const o = []; for (const w of x) o.push(walk(w, d)); return o; }
+        if (ArrayBuffer.isView(x)) {
+          const wide = typeof BigInt64Array === "function" && (x instanceof BigInt64Array || x instanceof BigUint64Array);
+          if (!json && !wide) return x;
+          const list = x instanceof DataView ? new Uint8Array(x.buffer, x.byteOffset, x.byteLength) : x;
           if ((values += list.length) > maxValues) tooLarge();
           return wide ? Array.from(list, String) : Array.from(list);
         }
-        if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString();
-        if (Array.isArray(v)) { const out = new Array(v.length); for (let i = 0; i < v.length; i++) out[i] = walk(v[i], d); return out; }
-        const out = {};
-        for (const k of Object.keys(v)) { const x = walk(v[k], d); if (x !== undefined) out[k] = x; }
-        return out;
-      } finally { path.delete(v); }
+        if (x instanceof Date) return Number.isNaN(x.getTime()) ? null : x.toISOString();
+        if (Array.isArray(x)) { const o = new Array(x.length); for (let i = 0; i < x.length; i++) o[i] = walk(x[i], d); return o; }
+        const o = {}; for (const k of Object.keys(x)) { const w = walk(x[k], d); if (w !== undefined) o[k] = w; }
+        return o;
+      } finally { seen.delete(x); }
     }
     return walk(v, 0);
   }
-
-  // A copy to edit: only the touched documents (ids, or "all"), and the library when asked, are copied.
   function fork(live, touched, library) {
-    const out = {...live, documents: live.documents.map(d => (touched === "all" || touched.has(d.id) ? JSON.parse(JSON.stringify(d)) : d)),
-      library: library ? JSON.parse(JSON.stringify(live.library)) : live.library};
-    // si-sim: project-level fields are copied too, so a dry run never writes through to the live project.
-    if (touched === "all") for (const k of Object.keys(out)) if (k !== "documents" && k !== "library" && out[k] !== null && typeof out[k] === "object") out[k] = JSON.parse(JSON.stringify(out[k]));
+    const out = {...live, documents: live.documents.map(d => (touched === "all" || touched.has(d.id) ? deep(d) : d)), library: library ? deep(live.library) : live.library};
+    if (touched === "all") for (const k of Object.keys(out)) if (k !== "documents" && k !== "library" && out[k] !== null && typeof out[k] === "object") out[k] = deep(out[k]);
     return out;
   }
-  // The v1 wire format uses IDs. A deleted ID must not bind to a namesake.
-  function documentById(project, id) {
-    const d = project.documents.find(d => d.id === id);
-    if (!d) throw Error("Unknown document " + id + ".");
-    return d;
-  }
-  // Extra fields of a part's pins as the API gives them, with the net that a board has on each.
+  const documentById = (project, id) => { const d = project.documents.find(x => x.id === id); if (!d) throw Error("Unknown document " + id + "."); return d; };
   const pinRows = (d, item, def) => Waffle.pins(item, def, d.kind).map(p => ({number: p.number, name: p.name, x: p.at[0], y: p.at[1], w: p.w, h: p.h,
-    shape: p.shape, layer: d.kind === "pcb" ? WaffleLayers.padLayer(item, p) : p.layer, angle: (p.angle || 0) + (item.angle || 0), ...(typeof p.fn === "string" && p.fn ? {fn: p.fn} : {}), net: d.kind === "pcb" ? item.pinNets?.[p.number] ?? p.net ?? "" : undefined}));
-
-  // The guarded proposal between a project and its edited copy, or null when nothing changed.
+    shape: p.shape, layer: d.kind === "pcb" ? WaffleLayers.padLayer(item, p) : p.layer, angle: (p.angle || 0) + (item.angle || 0),
+    ...(typeof p.fn === "string" && p.fn ? {fn: p.fn} : {}), net: d.kind === "pcb" ? item.pinNets?.[p.number] ?? p.net ?? "" : undefined}));
   function proposal(live, after, {tool, label, itemPairs}) {
     try { Waffle.validate(after); } catch (e) { throw Error("The edit would leave the project invalid: " + e.message); }
-    const P = globalThis.WaffleProposal;
-    if (!P) throw Error("Proposals are unavailable in this build.");
-    return P.build(live, after, {allowV1: false, tool, summary: String(label), itemPairs}).proposal;
+    if (!globalThis.WaffleProposal) throw Error("Proposals are unavailable in this build.");
+    return globalThis.WaffleProposal.build(live, after, {allowV1: false, tool, summary: String(label), itemPairs}).proposal;
   }
-
-  /** One call on a design at hand. input: {document, options, tool, draft}. A read gives its answer, an edit
-   *  {proposal, out, shown}: nothing is changed here. */
   function compute(method, {document: id, options, tool, draft}, {project, defs}, tell) {
-    const call = calls.get(method), engine = globalThis[call.engine], at = p => id ? documentById(p, id) : null;
-    if (call.steps) { const steps = call.steps(engine, {project, defs, doc: at(project)}, options); let step; do step = steps.next(); while (!step.done); return step.value; }
+    const call = calls.get(method), engine = globalThis[call.engine], at = p => (id ? documentById(p, id) : null);
+    if (call.steps) { const steps = call.steps(engine, {project, defs, doc: at(project)}, options); let s; do s = steps.next(); while (!s.done); return s.value; }
     if (call.run) return call.run(engine, {project, defs, doc: at(project), tell}, options);
     const dry = call.dry && options.dryRun, after = dry ? fork(project, "all", true) : fork(project, id && !call.whole ? new Set([id]) : "all", false);
     const {out, shown} = call.plan(engine, {project: after, defs, doc: at(after), draft, tell}, options);
@@ -117,5 +70,48 @@ globalThis.WaffleAPICalls = (() => {
       calls.set(method, Object.freeze({...call}));
     }
   }
-  return Object.freeze({register, find: method => calls.get(method), compute, defsOf, plain, toPlain, fork, documentById, pinRows, proposal});
+  const bindSlot = (map, label, norm) => (key, val) => {
+    if (typeof key !== "string" || !key) throw Error(label + " must be a non-empty string.");
+    const prev = map.get(key) ?? null, next = val ? norm(key, val) : undefined;
+    if (next === undefined) map.delete(key); else map.set(key, next);
+    return prev;
+  };
+  const fnOnly = (_, fn) => (typeof fn === "function" ? fn : undefined);
+  const registerMethod = bindSlot(methodHandlers, "API method name", (m, spec) => {
+    if (!plain(spec) || typeof spec.run !== "function") throw Error("API method " + m + " requires a spec with a run function.");
+    if (!Object.prototype.hasOwnProperty.call(spec, "permission") || (spec.permission !== null && (typeof spec.permission !== "string" || !spec.permission)))
+      throw Error("API method " + m + " requires an explicit permission string or null.");
+    return Object.freeze({...spec});
+  });
+  const registerCommandNamespace = bindSlot(commandNamespaces, "Command namespace prefix", (p, spec) => {
+    if (!plain(spec) || (spec.execute != null && typeof spec.execute !== "function") || (spec.list != null && typeof spec.list !== "function"))
+      throw Error("Command namespace " + p + " requires a plain spec.");
+    return Object.freeze({...spec, prefix: p});
+  });
+  function commandNamespace(id) {
+    if (typeof id !== "string") return null;
+    let best = null; for (const [p, spec] of commandNamespaces) if (id.startsWith(p) && (!best || p.length > best.prefix.length)) best = spec;
+    return best;
+  }
+  function unplaceableReason(def) {
+    if (!def) return null;
+    for (const check of placeableChecks.values()) { const msg = check(def); if (typeof msg === "string" && msg) return msg; }
+    return !placeableChecks.has("obsolete") && String(def.state || "").trim().toLowerCase() === "obsolete" ? (def.name || def.id) + " is marked obsolete and cannot be placed." : null;
+  }
+  function registerPrepare(phase, id, fn) {
+    if (typeof phase !== "string" || !phase || typeof id !== "string" || !id) throw Error("Prepare hook requires a phase and id.");
+    let list = prepareHooks.get(phase); if (!list) prepareHooks.set(phase, list = new Map());
+    const prev = list.get(id) ?? null;
+    if (typeof fn !== "function") { list.delete(id); if (!list.size) prepareHooks.delete(phase); } else list.set(id, fn);
+    return prev;
+  }
+  const exported = Object.freeze({register, find: m => calls.get(m), compute, defsOf, plain, toPlain, fork, documentById, pinRows, proposal,
+    registerMethod, method: n => methodHandlers.get(n) ?? null, methods: () => [...methodHandlers.entries()],
+    registerCommandNamespace, commandNamespace, commandNamespaces: () => [...commandNamespaces.values()],
+    registerDocumentField: bindSlot(documentFields, "Document field name", fnOnly), documentField: f => documentFields.get(f) ?? null,
+    registerPlaceableCheck: bindSlot(placeableChecks, "Placeable check id", fnOnly), unplaceableReason,
+    provideTransactionHost: bindSlot(transactionHosts, "Transaction host slot", (_, x) => x), transactionHost: s => transactionHosts.get(s) ?? null,
+    registerPrepare, prepares: phase => [...(prepareHooks.get(phase)?.values() || [])]});
+  Host.provide("apiCalls", exported);
+  return exported;
 })();

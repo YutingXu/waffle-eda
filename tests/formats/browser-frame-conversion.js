@@ -57,7 +57,7 @@ module.exports = async function checkFrameConversion(browser) {
           await notice.getByRole("button",{name:choice,exact:true}).click();
         } else {
           assert.match(await notice.innerText(),/Flat/);
-          await notice.getByRole("button",{name:"Dismiss"}).click();
+          await notice.getByRole("button",{name:"Close"}).click();
         }
         const state=await page.evaluate(({frame,sheet,part})=>{
           const h=WaffleNavHost,p=h.project(),symbol=h.docById(sheet).items.find(i=>i.id===frame);

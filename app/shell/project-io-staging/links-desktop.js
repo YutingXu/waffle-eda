@@ -129,6 +129,36 @@ globalThis.WaffleLinksDesktop = (() => {
     }
   }
   const close = (native, folder) => folder?.grant ? native.folderClose({grant:folder.grant}).catch(() => {}) : null;
+  /** Search recent projects by project ID without checking the links beta key and without opening a chooser.
+   *  Calls visit(candidate, row) one at a time, closing each grant after visit finishes unless visit returns {keep: true}. */
+  async function searchRecentById(native, projectId, visit, {readOnly = false, onError} = {}) {
+    if (!native?.linkRecentProjects || !native.openRecent) return null;
+    let matches;
+    try { matches = await native.linkRecentProjects(projectId) || []; }
+    catch (error) {
+      if (error?.name === "AbortError" || error?.cancelled) throw error;
+      onError?.(error, null);
+      return null;
+    }
+    for (const row of matches) {
+      let candidate, kept = false;
+      try {
+        [candidate] = await native.openRecent(row, readOnly ? {readOnly: true} : undefined) || [];
+        const folder = candidate?.folderProject;
+        if (folder && await matchesFolder(native, folder, projectId)) {
+          const outcome = await visit(candidate, row);
+          if (outcome) { kept = outcome.keep === true; return outcome; }
+        }
+      } catch (error) {
+        if (error?.name === "AbortError" || error?.cancelled) throw error;
+        onError?.(error, row);
+        /* silent: probe. A changed recent entry cannot grant access. */
+      } finally {
+        if (!kept) await close(native, candidate?.folderProject);
+      }
+    }
+    return null;
+  }
   async function findProject(native, projectId) {
     const matches = await native.linkRecentProjects(projectId);
     if (matches.length > 1) return {status:"ambiguous-project", count:matches.length};
@@ -303,5 +333,5 @@ globalThis.WaffleLinksDesktop = (() => {
     return result;
   }
   const receive = url => open(url).then(result => result.status === "found");
-  return Object.freeze({index:currentIndex, backlinkPage, covered, complete, resolveTargets, gitPage, reveal, follow, open, message, copyLink, copyTarget, receive});
+  return Object.freeze({index:currentIndex, backlinkPage, covered, complete, resolveTargets, gitPage, matchesFolder, searchRecentById, reveal, follow, open, message, copyLink, copyTarget, receive});
 })();

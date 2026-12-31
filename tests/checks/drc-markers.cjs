@@ -5,6 +5,7 @@
 // Node: node tests/checks/drc-markers.cjs   JSC: scripts/test-jsc.sh drc-markers
 const assert = require("node:assert/strict");
 require("../support/follow.cjs").page({runs: true});
+require("../../app/shell/prefs-theme-i18n/i18n.js");
 require("../../app/kernel/model/model.js");
 require("../../app/shell/workbench/nav-common.js");
 require("../../app/kernel/model/spatial.js");
@@ -1052,7 +1053,7 @@ test("overlay draws highlights, glyphs, detail lines and labels", () => {
   // Markers off: no renderer.
   const host = {defs: () => defs, units: () => "mm", invalidate() {}, info() {}};
   assert.ok(M.renderFor(host, b, list));
-  M.setVisible(false, host); assert.equal(M.renderFor(host, b, list), null); M.setVisible(true, host);
+  WaffleProblemMarks.setVisible(false); assert.equal(M.renderFor(host, b, list), null); WaffleProblemMarks.setVisible(true);
 });
 
 test("zoom to a violation frames its objects", () => {

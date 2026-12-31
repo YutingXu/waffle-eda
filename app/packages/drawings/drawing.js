@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleDrawingFab && typeof require === "function") require("./drawing-fab.js");
 if (!globalThis.WaffleDrawingTemplates && typeof require === "function") require("./drawing-templates.js");
@@ -301,10 +302,12 @@ globalThis.WaffleDrawing = (() => {
         const b = shown(view);
         if (!b) return null;
         const s = sig(b), hit = cache.iso.get(b.id);
-        if (hit && hit.sig === s && hit.project === project) return hit.I;
-        let I = null;
-        try { I = V().isometric(project, b, {variant: o.variant}); } catch (e) { I = null; ctx.problem?.("3D view: " + e.message); }
-        cache.iso.set(b.id, {sig: s, I, project});
+        let I = hit && hit.sig === s && hit.project === project ? hit.I : undefined;
+        if (I === undefined) {
+          try { I = V().isometric(project, b, {variant: o.variant}); } catch (e) { I = null; ctx.problem?.("3D view: " + e.message); }
+          cache.iso.set(b.id, {sig: s, I, project});
+        }
+        for (const note of I?.notes || []) ctx.problem?.("3D view: " + note);
         return I;
       },
       // Component heights for section views (from the 3D export), per board revision.
@@ -434,20 +437,54 @@ globalThis.WaffleDrawing = (() => {
         D.callouts.push({id: newId(), sheet: sh.id, note: note.id, view: view.id, at: {k: "corner", c: "tr"}, x: r4(vb[2] + 8), y: r4(view.y - 4)});
       } else {
         const bottom = (() => { try { return ctx.geometry({}).parts.some(p => p.side === "Bottom"); } catch { return false; } })();
-        const scale = fit(bw, bh, bottom ? aw * .36 : aw * .5, ah * .5);
+        const maxX = z.w - m;
+        const scale = fit(bw, bh, bottom ? aw * .28 : aw * .5, ah * .5);
         const top = {id: newId(), sheet: sh.id, type: "assembly", side: "Top", x: m + 12, y: m + 14, scale, options: {designators: true, values: false, pads: true}};
         D.views.push(top);
         let tb = boxOf(top);
         if (bottom) { const bv = {id: newId(), sheet: sh.id, type: "assembly", side: "Bottom", x: tb[2] + 14, y: m + 14, scale, options: {designators: true, pads: true}}; D.views.push(bv); tb = [tb[0], tb[1], boxOf(bv)[2], Math.max(tb[3], boxOf(bv)[3])]; }
-        const bom = {id: newId(), sheet: sh.id, type: "bom", x: tb[2] + 14, y: m + 12, scale: .8, options: {rows: 30}};
-        D.views.push(bom);
+        let iso = null, isoBox = null;
         if (globalThis.WaffleSTEP) {
-          const iso = {id: newId(), sheet: sh.id, type: "isometric", x: m + 12, y: tb[3] + 10, scale: 1, options: {}};
+          iso = {id: newId(), sheet: sh.id, type: "isometric", x: m + 12, y: tb[3] + 10, scale: 1, options: {}};
           const ib = boxOf(iso), room = [aw * .45, z.h - m - (tb[3] + 10) - 12];
           const k = Math.max(.1, Math.min(4, room[0] / Math.max(1, ib[2] - ib[0]), room[1] / Math.max(1, ib[3] - ib[1] - 7)));
           iso.scale = r4(Math.floor(k * 20) / 20 || .1);
-          D.views.push(iso);
+          isoBox = boxOf(iso);
         }
+        const bom = {id: newId(), sheet: sh.id, type: "bom", x: tb[2] + 14, y: m + 12, scale: .8, options: {rows: 30}};
+        let bb = fitRight(bom, maxX);
+        if (bb[2] > maxX + 1e-6 || maxX - bom.x < 60) {
+          // Right column is too narrow for the BOM: place it below the assembly views beside isometric without overlapping.
+          bom.y = r4(tb[3] + 10);
+          bom.scale = .8;
+          if (iso && isoBox) {
+            bom.x = r4(isoBox[2] + 14);
+            bb = fitRight(bom, maxX);
+            if (bb[2] > maxX + 1e-6 || maxX - bom.x < 80) {
+              const isoOrigW = Math.max(1, isoBox[2] - isoBox[0]);
+              const bomMinW = Math.min(aw * .65, Math.max(80, (bb[2] - bb[0]) * (.4 / Math.max(.25, bom.scale))));
+              const targetIsoW = Math.max(20, aw - bomMinW - 26);
+              if (targetIsoW < isoOrigW && iso.scale > .1) {
+                iso.scale = r4(Math.max(.1, Math.floor((iso.scale * targetIsoW / isoOrigW) * 20) / 20));
+                isoBox = boxOf(iso);
+              }
+              bom.x = r4(isoBox[2] + 14);
+              bom.scale = .8;
+              bb = fitRight(bom, maxX);
+              if (bb[2] > maxX + 1e-6) {
+                bom.x = m + 12;
+                bom.y = r4(isoBox[3] + 8);
+                bom.scale = .8;
+                fitRight(bom, maxX);
+              }
+            }
+          } else {
+            bom.x = m + 12;
+            fitRight(bom, maxX);
+          }
+        }
+        D.views.push(bom);
+        if (iso) D.views.push(iso);
       }
     }
     return sheets;
@@ -838,7 +875,7 @@ globalThis.WaffleDrawing = (() => {
   }
   // One page per sheet, at the sheet's own size (1:1).
   function pages(project, ref, o = {}) {
-    const P = PDF() || fail("PDF output needs pdf.js."), doc = drawingOf(project, ref), D = normalize(drawingData(doc));
+    const P = PDF() || fail("PDF output needs the PDF module."), doc = drawingOf(project, ref), D = normalize(drawingData(doc));
     const missing = missingBoards(project, D);
     if (missing.length) fail(missing.join(" "));
     const ctx = contextFor(project, {...doc,drawing:D}, {date:o.date,dateText:o.dateText,variant:o.variant,cache:o.cache,board:o.board});
@@ -901,8 +938,8 @@ globalThis.WaffleDrawing = (() => {
   // Vector SVG export: renders each drawing sheet through WafflePDF.recorder + WafflePDF.svg
   // (the same vector pipeline used by PDF export and print.js).
   function svgPages(project, ref, o = {}) {
-    const P = PDF() || fail("SVG export needs pdf.js.");
-    if (!P.recorder || !P.svg) fail("SVG export needs print.js.");
+    const P = PDF() || fail("SVG export needs the PDF module.");
+    if (!P.recorder || !P.svg) fail("SVG export needs the print module.");
     const doc = drawingOf(project, ref), D = normalize(drawingData(doc));
     const r = pages(project, {...doc, drawing: D}, o);
     return {notes: r.notes, list: r.list.map((p, i) => {
@@ -990,7 +1027,12 @@ globalThis.WaffleDrawing = (() => {
     return {selection, missingSelection:ids.filter(id => !selected.has(id))};
   }
 
-  return Object.freeze({VERSION, VIEW_TYPES, VIEW_LABELS, TABLE_TYPES, WEIGHTS, STYLES, fin, r4, normalize, validate, create, populate, apply, summary, pages, build, exportPDF, svgPages, exportSVG, svgZipEntries, fileName,
+  const exported = Object.freeze({VERSION, VIEW_TYPES, VIEW_LABELS, TABLE_TYPES, WEIGHTS, STYLES, fin, r4, normalize, validate, create, populate, apply, summary, pages, build, exportPDF, svgPages, exportSVG, svgZipEntries, fileName,
     contextFor, paintPresentation, drawingOf, drawingData, referencesBoard, shownWith, boardsOf, boardOf, uniqueName, kindOf, detailScale, safeStem, fitBox, sheetOrigins, locate, objectBox, sheetOfObject,
     drawingLists, listOf, selectionEntries, retainSelection, parseAnchor, syncSheet, tile});
+  WaffleKernelHost.provide("drawing", exported);
+  WaffleKernelHost.when("model", W => W.registerValidator("drawing", {
+    document(d, {invalid}) { if (d.kind === "drawing") try { validate(d.drawing); } catch { throw invalid(); } }
+  }), "validator:drawing");
+  return exported;
 })();

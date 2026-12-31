@@ -487,6 +487,12 @@ assert run.mutation_coverage({"a": 0, "b": 0}, subset=True) == 1
     assert.ok(red.includes(id), name + " left " + id + " green (red: " + red.join(", ") + ")");
     assert.ok(listed.includes(name), name + " is missing from mutations.json");
   }
+  // The source mutations still find the code they revert: the full tier alone, with its downloaded boards, applies them all.
+  for (const [name, {file, edits}] of Object.entries(P.SOURCE_MUTATIONS)) {
+    const text = fs.readFileSync(path.join(ROOT, file), "utf8");
+    for (const [find] of edits) assert.ok(text.includes(find), name + " does not find its code in " + file + ": " + find);
+    assert.ok(listed.includes(name), name + " is missing from mutations.json");
+  }
   // A map metric (per class, per file) is worse when any of its entries is.
   const map = changed => ({results:[{id:"m", pass:false, gating:true, metric:{changed}}]});
   assert.deepEqual(P.newlyRed(map({copper:1, text:0}), map({copper:1, text:2})), ["m"]);

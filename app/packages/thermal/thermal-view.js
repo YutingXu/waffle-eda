@@ -98,10 +98,15 @@ globalThis.WaffleThermalView = (() => {
         const tabs = WaffleUIKit.tabs([["map", "Temperature rise map"], ["current", "Current capacity (IPC-2152)"]],
           {value: view.tab, strip: true, label: "Thermal check", panel: body, onChange: k => { view.tab = k; paint(); H.invalidate(); }});
         const footStart = el("div", null, "ui-split-foot-start");
-        const msgBtn = button("Send to messages", () => { if (view.tab === "current") currentMessages(true); else mapMessages(true); }, "ui-button", "List thermal findings in Messages");
-        const status = WaffleUIKit.statusLine("Steady-state thermal estimate");
+        const msgBtn = button("Send to messages", () => { if (view.tab === "current") currentMessages(true); else mapMessages(true); }, "ui-button", "List thermal findings in messages");
+        const askAgent = button("Ask agent", () => WaffleNavCommon.askAgent(H, () => {
+          const raw = status.textContent?.trim() || "", note = raw && raw !== "Steady-state estimate" ? " (" + raw + ")" : "";
+          return {prompt: "Review the " + (view.tab === "current" ? "IPC-2152 current capacity" : "thermal temperature rise") + " analysis" + note + " and suggest cooling or copper improvements."};
+        }, owner.isCurrent), "ui-button", "Ask the agent about this thermal summary");
+        askAgent.dataset.variant = "quiet";
+        const status = WaffleUIKit.statusLine("Steady-state estimate");
         status.setAttribute("aria-live", "polite");
-        footStart.append(msgBtn, status);
+        footStart.append(msgBtn, askAgent, status);
         const footEnd = el("div", null, "ui-split-foot-end");
 
         ui = {tDoc, tWin, badge, tabs, status, msgBtn, body, footEnd, readout: null, redrawMap: null};
@@ -447,12 +452,12 @@ globalThis.WaffleThermalView = (() => {
     const M = globalThis.WaffleMessages, R = state.check;
     if (!M || !R) return;
     const name = H.project().documents.find(x => x.id === R.docId)?.name || "";
-    const list = R.res.violations.map(v => ({class: v.severity, source: "Current Capacity", text: v.title + ": " + Waffle.units.told(v, "detail", H.units()), document: name, documentId: R.docId, objectId: v.id || null, point: v.at || null}));
-    list.unshift(...notSolvedMessage(R.res.summary, "Current Capacity", name, R.docId));
-    list.push({class: "Info", source: "Current Capacity", text: "Current capacity: " + WaffleI18n.plural(R.res.summary.checked, "conductor") + " checked, " + R.res.summary.failing + " over the allowed rise.", document: name, documentId: R.docId});
-    if (show) M.show(H.messageContext?.(), {title: "Current Capacity", group: "Current Capacity", messages: list, focus: true}); else M.set("Current Capacity", list);
+    const list = R.res.violations.map(v => ({class: v.severity, source: "Current capacity", text: v.title + ": " + Waffle.units.told(v, "detail", H.units()), document: name, documentId: R.docId, objectId: v.id || null, point: v.at || null}));
+    list.unshift(...notSolvedMessage(R.res.summary, "Current capacity", name, R.docId));
+    list.push({class: "Info", source: "Current capacity", text: "Current capacity: " + WaffleI18n.plural(R.res.summary.checked, "conductor") + " checked, " + R.res.summary.failing + " over the allowed rise.", document: name, documentId: R.docId});
+    if (show) M.show(H.messageContext?.(), {title: "Current capacity", group: "Current capacity", messages: list, focus: true}); else M.set("Current capacity", list);
   }
-  // Design › Rules › Current Capacity: the Rules editor, opened on that rule type.
+  // Design › Design rules › Current Capacity: the Rules editor, opened on that rule type.
   function rulesEditor() {
     if (!board()) { H.info("Open a board layout first."); return; }
     H.act("rules");
@@ -483,7 +488,7 @@ globalThis.WaffleThermalView = (() => {
     const held = WaffleProjectSession.capture(H, {document: true});
     const ext = globalThis.WaffleExtensions;
     if (!ext?.execute) {
-      say("SPICE extension is not loaded. Run a transient simulation in Tools › SPICE simulation first.", "warn");
+      say("SPICE extension is not loaded. Run a transient simulation in Design › Simulate first.", "warn");
       return;
     }
     try {
@@ -674,7 +679,7 @@ globalThis.WaffleThermalView = (() => {
     // Results tabs & table (or clean centered empty state before solve)
     if (!R) {
       right.append(WaffleUIKit.empty({title: "No thermal solution yet", centred: true,
-        text: "Click Analyse temperatures to compute steady-state board temperatures, hotspot locations and copper heat spreading."}));
+        text: refusal() || "Click Analyse temperatures to compute steady-state board temperatures, hotspot locations and copper heat spreading."}));
     } else {
       const rBody = el("div", null, "thm-res-body");
       const rTabs = WaffleUIKit.tabs([["hotspots", "Hotspots (" + R.report.hotspots.length + ")"], ["parts", "Parts (" + R.report.parts.length + ")"], ["model", "Model"]],
@@ -713,6 +718,8 @@ globalThis.WaffleThermalView = (() => {
     if (job) ui.run.disabled = true;
     ui.footEnd.append(ui.run);
   }
+  // Why the last analysis gave no temperatures, as long as nothing it read has changed.
+  const inputs = () => JSON.stringify([docId, H.revision(), TH().normalize(setup)]), refusal = () => state.refused?.inputs === inputs() ? state.refused.reason : "";
   function current() {
     const doc = board(), R = state.map;
     return doc && R && R.docId === doc.id ? R : null;
@@ -721,12 +728,16 @@ globalThis.WaffleThermalView = (() => {
   // edited meanwhile. Null when it was cancelled or failed; a failure has been said.
   async function analyse(kind, input) {
     H.putMoveBack();
-    const handle = WaffleJobHost.run(kind, {defs: H.defs(), ...input}, {key: "thermal", revision: H.revision()});
+    const of = inputs(), handle = WaffleJobHost.run(kind, {defs: H.defs(), ...input}, {key: "thermal", revision: H.revision()});
     job = handle;
     const back = ui && WaffleUIKit.jobProgress(ui.status, handle, WaffleCopperSolver.progressText, ui.run === activeDoc().activeElement ? ui.run : null);
     if (ui?.run) ui.run.disabled = true;
     try { return await handle.done; }
-    catch (e) { if (job === handle) say(e.cancelled ? "Analysis cancelled." : ofBoard(input.doc) + e.message, e.cancelled ? "" : "error"); return null; }
+    catch (e) {
+      if (job !== handle) return null;
+      if (kind === "thermal.map" && !e.cancelled) state.refused = {inputs: of, reason: e.message};
+      say(e.cancelled ? "Analysis cancelled." : ofBoard(input.doc) + e.message, e.cancelled ? "" : "error"); return null;
+    }
     finally { if (job === handle) { job = null; if (ui?.run) { ui.run.disabled = false; back?.(ui.run); } } }
   }
   async function solveMap() {
@@ -738,7 +749,7 @@ globalThis.WaffleThermalView = (() => {
       doc, setup: TH().normalize(setup),
       opts: {project: H.project(), ...(spice ? {spiceLosses: spice, spiceOverrides: true, manualOverrideRefs: new Set(state.spiceEdited)} : {})}
     });
-    if (!out) return;
+    if (!out) { if (refusal() && !current()) { say("Not analysed.", "error"); paint(); } return; }
     const {result, report, coupled: c} = out.value, rs = report.summary, ms = now() - t0;
     state.map = {docId: doc.id, revision: out.revision, res: result, report, stamp: ++stamp, ms};
     images.clear();

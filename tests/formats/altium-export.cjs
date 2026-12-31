@@ -1069,6 +1069,13 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
     assert.equal(items.find(i => i.kind === "noerc").symbol, "thinCross", label);
     assert.equal(items.find(i => i.kind === "textframe").note, true, label);
   }
+  // The type a part has of its own is written, and each type in the field Altium reads it from.
+  const tie = project.library.find(d => d.id === project.documents[0].items.find(i => i.kind === "part").def);
+  for (const [kind, fields] of [["standardNoBom", "|COMPONENTKIND=0|COMPONENTKINDVERSION2=5"], ["jumper", "|COMPONENTKIND=0|COMPONENTKINDVERSION3=6"], ["mechanical", "|COMPONENTKIND=1"]]) {
+    const typed = Waffle.clone(project.documents[0]); typed.items.find(i => i.kind === "part").componentKind = kind;
+    const sheet = X.exportSchematic({...project, documents: [typed], library: [{...tie, symbol: {...tie.symbol, netTie: false}}]}, typed);
+    assert.ok(sheet.content.includes(fields + "\r\n"), kind); assert.equal(WaffleIO.read("Records.SchDoc", sheet.bytes).library[0].componentKind, kind);
+  }
   console.log("PASS Altium schematic export writes back parameters, component type, models, gates, harness types, No ERC symbols and notes");
 
   // The board footprint names the current model, except the designator a board component without
@@ -1147,16 +1154,16 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.deepEqual({...read.library[0].parameters}, {Tolerance: "1%"});
   assert.ok(read.notes.some(n => /Omitted paramitem/.test(n)), "a parameter without its component is noted");
 }
-// The writer keeps a part's parameters and layer, and two nets that differ only in what the format cannot hold stay two.
+// The writer keeps a part's parameters, kind and layer, and two nets that differ only in what the format cannot hold stay two.
 {
   const project = A.project("Names"), board = project.documents.find(d => d.kind === "pcb");
   project.library.push({id: "r", name: "R", prefix: "R", value: "", parameters: {Tolerance: "1%", Empty: ""}, footprint: {name: "R", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}], shapes: []}});
-  board.items.push({id: "r1", kind: "part", def: "r", ref: "R1", value: "1k", x: 10, y: 10, angle: 0, layer: "Mechanical 5", pinNets: {"1": "A|B"}},
+  board.items.push({id: "r1", kind: "part", def: "r", ref: "R1", value: "1k", x: 10, y: 10, angle: 0, layer: "Mechanical 5", pinNets: {"1": "A|B"}, componentKind: "standardNoBom"},
     ...["A|B", "A\u00a6B", " A\u00a6B"].map((net, k) => ({id: "t" + k, kind: "track", layer: "Top", net, width: .2, points: [[1, 1 + k], [5, 1 + k]]})));
   R.store(board, project, {...R.create(), netClasses: {Pair: ["A|B", "A\u00a6B"]}});
   const file = X.exportBoard(project, board), back = WaffleIO.read(file.name, file.bytes), doc = back.documents[0], part = doc.items.find(i => i.kind === "part");
   assert.deepEqual({...back.library[0].parameters}, {Tolerance: "1%", Empty: ""});
-  assert.equal(part.layer, "Mechanical 5");
+  assert.equal(part.layer, "Mechanical 5"); assert.equal(part.componentKind, "standardNoBom");
   const nets = doc.items.filter(i => i.kind === "track").map(i => i.net);
   assert.deepEqual(nets, ["A\u00a6B_3", "A\u00a6B", "A\u00a6B_2"]);
   assert.equal(part.pinNets["1"], nets[0]);
@@ -1239,4 +1246,49 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   top.items = [...wire("TP1", 0, "RST"), {id: "x", kind: "netlabel", x: 10, y: 0, text: "rst"}]; child.items = wire("TP2", 0, "Rst");
   p.documents = [top, child];
   assert.deepEqual([X.exportSchematic(p, top), X.exportSchematic(p, child)].map(f => [names(f, 25), f.diagnostics.filter(n => /capital/.test(n))]), [[["RST", "rst"], []], [["Rst"], []]]);
+}
+
+// Altium ASCII export emits .step sidecars for footprintModel: true bodies (without letting colliding doc.bodyModels shadow them).
+{
+  const p = A.project("FpModelSidecar"), board = p.documents.find(d => d.kind === "pcb");
+  board.name = "Board1";
+  board.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
+  const boardStep = "ISO-10303-21;\nHEADER;\n/* board */\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
+  const fpStep = "ISO-10303-21;\nHEADER;\n/* fp-native */\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
+  const fpRef = {mediaType: "model/step", sha256: "a".repeat(64), byteLength: fpStep.length};
+  board.bodyModels = [{id: "m1", file: "unrelated-board-model.step", stepText: boardStep}];
+  const fpDef = {
+    id: "def-fp-native", name: "FP_NATIVE", prefix: "U", value: "IC",
+    footprint: {
+      name: "FP_NATIVE",
+      pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}],
+      shapes: [],
+      bodies3d: [{
+        type: "step", side: "Top", ownerSide: "Top", layer: "Mechanical 13",
+        identifier: "FP_BODY", modelId: "m1", at: [0, 0], angle: 0,
+        rotation: [0, 0, 0], dz: 0, minZ: 0, maxZ: 2,
+        rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]]
+      }],
+      bodyModels: [{id: "m1", file: "fp-native.step", model: fpRef, stepText: fpStep}]
+    }
+  };
+  p.library = [fpDef];
+  board.items = [{
+    id: "u1", kind: "part", def: fpDef.id, ref: "U1", value: "IC", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {},
+    bodies3d: [{
+      type: "step", side: "Top", ownerSide: "Top", layer: "Mechanical 13",
+      identifier: "FP_BODY", modelId: "m1", footprintModel: true, at: [0, 0], angle: 0,
+      rotation: [0, 0, 0], dz: 0.75, minZ: 0.75, maxZ: 2.75,
+      rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]]
+    }]
+  }];
+  const out = X.exportProject(p);
+  const fileNames = out.files.map(f => f.name);
+  assert.ok(fileNames.includes("fp-native.step"), "footprintModel sidecar emitted: " + fileNames.join(", "));
+  const fpSidecar = out.files.find(f => f.name === "fp-native.step");
+  assert.equal(fpSidecar.content, fpStep, "fp-native.step sidecar carries footprint STEP content");
+  const pcbFile = out.files.find(f => f.name.endsWith(".PcbDoc"));
+  const bodyLine = pcbFile.content.split(/\r?\n/).find(l => l.includes("RECORD=ComponentBody"));
+  assert.ok(bodyLine && bodyLine.includes("|MODEL.NAME=fp-native.step|"), "ComponentBody references fp-native.step: " + bodyLine);
+  assert.ok(!out.diagnostics.some(d => /no STEP companion/i.test(d)), "no missing STEP companion diagnostic: " + out.diagnostics.join("; "));
 }

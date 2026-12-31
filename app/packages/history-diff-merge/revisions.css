@@ -3,8 +3,7 @@
 .statusbar .revision-chip[data-status=released] {color:var(--ok-ink)}
 .statusbar .revision-chip[data-status=obsolete] {color:var(--muted);text-decoration:line-through}
 
-/* The read-only banner is a floating library notice (.ui-notice[data-floating]); this places it. */
-.revision-banner {position:fixed;left:50%;bottom:36px;transform:translateX(-50%);z-index:var(--z-toast);animation:atrium-rise var(--motion-base) var(--ease-decelerate)}
+/* The read-only banner is a floating library notice; an edit it refuses flashes it. */
 .revision-banner.is-cue {animation:atrium-cue var(--motion-base) var(--ease-standard)}
 /* The Notes column takes the rest of the row and cuts its text, so the table fits the dialog (ui-library.md, tables). */
 .revisions-dialog td.revisions-notes {inline-size:100%;min-inline-size:144px;max-inline-size:0}

@@ -107,11 +107,31 @@ globalThis.WaffleSchAuthor = (() => {
     }
     fail(designator + " has no pin " + pin + ".");
   }
+  function wireEndPt(p, doc, x, y, snap) {
+    const g = snap === false ? 0 : snap === true ? doc.grid : A.snapStep(doc);
+    const snapped = [A.snap(x, g), A.snap(y, g)];
+    if (g > 0 && doc.electricalGridOn !== false && globalThis.WaffleDynamicSymbol?.snapEdgeInDoc) {
+      const defs = defsOf(p), hide = globalThis.WaffleSchChannels?.hiddenItems?.(doc);
+      const onContact = doc.items.some(i => {
+        if (hide?.has?.(i)) return false;
+        if (i.kind === "wire") return !A.isImplicitWire?.(i) && i.points?.some((q, n) => A.same(q, snapped) || n > 0 && A.nearSegment(snapped, i.points[n - 1], q) < 1e-4);
+        return A.terminalContacts(i, defs).some(q => A.same(q, snapped));
+      });
+      if (!onContact) {
+        const hit = WaffleDynamicSymbol.snapEdgeInDoc(doc, defs, [x, y], {step: g, tolerance: g * 0.5 + 1e-4, hide});
+        if (hit) return hit.point;
+      } else {
+        const exact = WaffleDynamicSymbol.snapEdgeInDoc(doc, defs, [x, y], {step: g, tolerance: 1e-4, hide});
+        if (exact) return exact.point;
+      }
+    }
+    return snapped;
+  }
   function endpoint(p, doc, e, name) {
     const msg = "Give the wire's " + name + " as {designator, pin} or {x, y}.";
     if (!e || typeof e !== "object") fail(msg);
     if (e.designator != null) return pinAt(p, doc, e.designator, e.pin ?? fail("Name the pin of " + e.designator + ".")).at;
-    return num(e.x) && num(e.y) ? snapPt(doc, e.x, e.y, e.snap) : fail(msg);
+    return num(e.x) && num(e.y) ? wireEndPt(p, doc, e.x, e.y, e.snap) : fail(msg);
   }
   const wireEdit = () => globalThis.WaffleWireEdit;
   function junctions(p, doc, wire) {
@@ -153,7 +173,10 @@ globalThis.WaffleSchAuthor = (() => {
     let pts;
     if (Array.isArray(a.points)) {
       if (a.points.length < 2) fail("A wire needs at least two points.");
-      pts = a.points.map(q => { const [x, y] = pt2(q, "Wire points are [x, y] in mm."); return snapPt(doc, x, y, a.snap); });
+      pts = a.points.map((q, idx, list) => {
+        const [x, y] = pt2(q, "Wire points are [x, y] in mm.");
+        return idx === 0 || idx === list.length - 1 ? wireEndPt(p, doc, x, y, a.snap) : snapPt(doc, x, y, a.snap);
+      });
     } else {
       const from = endpoint(p, doc, a.from, "start"), to = endpoint(p, doc, a.to, "end");
       const via = (a.via || []).map(q => { const [x, y] = pt2(q, "via points are [x, y] in mm."); return snapPt(doc, x, y, a.snap); });
@@ -303,7 +326,7 @@ globalThis.WaffleSchAuthor = (() => {
   }
   function roundBoardCorners(shape, list) {
     const BS = globalThis.WaffleBoardShapeEditing;
-    if (!BS?.roundCornersEach) fail("Board shape editing (board-shape-editing.js) is not loaded.");
+    if (!BS?.roundCornersEach) fail("Board shape editing is not loaded.");
     if (!Array.isArray(list) || !list.length) fail("corners must be a non-empty list of {style, size, at | contour | vertex}.");
     const contours = [shape.contour, ...(shape.cutouts || [])];
     const cornerAt = (p, n) => {
@@ -324,15 +347,28 @@ globalThis.WaffleSchAuthor = (() => {
     if (!out.applied.length && out.skipped.some(x => !/sharp/i.test(x.reason))) fail("No corner was cut: " + out.skipped.find(x => !/sharp/i.test(x.reason)).reason);
     return {shape: r.shape, corners: out};
   }
+  // Moves the part a.component to its place, or each of a.moves ({component, x, y, dx, dy, rotation}): all of them, or none.
   function moveComponent(p, a) {
-    const doc = documentOf(p, a.board, "pcb"), part = A.findPart(doc, a.component ?? fail("Name the component (designator or ID)."));
-    if (part.locked) fail(part.ref + " is locked.");
-    const x = num(a.x) ? a.x : part.x + (num(a.dx) ? a.dx : 0), y = num(a.y) ? a.y : part.y + (num(a.dy) ? a.dy : 0);
-    if (!num(x) || !num(y)) fail("Give x and y (or dx and dy) in mm.");
-    if (a.rotation != null && !num(a.rotation)) fail("rotation is in degrees.");
-    const defs = defsOf(p);
-    globalThis.WafflePCBEdit.applyField(doc, p, [part.id], "pose", {x: round(x), y: round(y), ...(a.rotation != null ? {angle: round(((a.rotation % 360) + 360) % 360)} : {})}, defs);
-    return {id: part.id, document_id: doc.id, ref: part.ref, at: [part.x, part.y], rotation: part.angle || 0};
+    const sheet = a.board != null && A.findDocument(p, a.board)?.kind === "schematic", doc = documentOf(p, a.board, sheet ? "schematic" : "pcb"), poses = new Map();
+    const beside = a.moves ? ["component", "x", "y", "dx", "dy", "rotation"].filter(k => a[k] != null) : [];
+    if (beside.length) fail("moves takes no " + beside.join(", ") + " beside it. Give each part its own entry in moves, with its own place.");
+    for (const [n, m] of (a.moves || [a]).entries()) {
+      const part = A.findPart(doc, m.component ?? fail("Name the component (designator or ID)."), (a.moves ? "moves[" + n + "]." : "") + "component" + (a.board != null ? " (in document_id)" : ""));
+      if (part.locked) A.refuse(part.ref + " is locked.", "", "lock");
+      if (poses.has(part)) fail(part.ref + " is listed twice.");
+      // Along an axis that nothing is said of, a part keeps its place to the last digit.
+      const to = (at, by, was) => num(at) ? round(at) : num(by) && by ? round(was + by) : was, x = to(m.x, m.dx, part.x), y = to(m.y, m.dy, part.y);
+      if (!num(x) || !num(y)) fail("Give x and y (or dx and dy) in mm.");
+      if (m.rotation != null && !num(m.rotation)) fail("rotation is in degrees.");
+      if (sheet && m.rotation % 90) fail("rotation on a sheet is a multiple of 90 degrees.");
+      poses.set(part, {x, y, ...(m.rotation != null ? {angle: round(((m.rotation % 360) + 360) % 360)} : {})});
+    }
+    const {refusal} = A.locks.group(doc.items, {moves: new Set([...poses.keys()].map(part => part.id))});
+    if (refusal) A.refuse(refusal);
+    globalThis.WafflePCBEdit.placeAll(doc, p, new Map([...poses].map(([part, pose]) => [part.id, pose])), defsOf(p));
+    const moved = [...poses.keys()].map(part => ({id: part.id, at: [part.x, part.y], rotation: part.angle || 0}));
+    return a.moves ? {document_id: doc.id, moved, ref: Object.fromEntries([...poses.keys()].map(part => [part.id, part.ref]))} :
+      {...moved[0], document_id: doc.id, ref: [...poses.keys()][0].ref};
   }
   function deleteItems(p, a) {
     const ids = new Set(a.ids || []), removed = [], missing = [], Q = globalThis.WaffleQuery;
@@ -341,7 +377,7 @@ globalThis.WaffleSchAuthor = (() => {
       fail("Name the document whose components to delete (a designator is on the schematic and the board), or pass all_documents.");
     const docs = a.document != null ? [A.findDocument(p, a.document) || fail("No document " + a.document + ".")] : p.documents;
     if (a.where != null) {
-      if (!Q) fail("WaffleQuery is not available in this build (packages/query/query.js).");
+      if (!Q) fail("Queries are not available in this build.");
       hit = Q.targets(p, docs[0], a.where, {expect: a.expectCount, named: a.document != null, picked: !!(a.ids || a.designators)});
       for (const id of hit.ids) ids.add(id);
     } else if (a.expectCount != null) fail("expect_count applies to a where query.");
@@ -351,7 +387,7 @@ globalThis.WaffleSchAuthor = (() => {
       for (const h of hits) ids.add(h.id);
     }
     const found = new Set();
-    for (const d of docs) for (const i of d.items) if (ids.has(i.id)) { found.add(i.id); if (i.locked) fail((i.ref || i.kind) + " is locked. Unlock it first."); }
+    for (const d of docs) for (const i of d.items) if (ids.has(i.id)) { found.add(i.id); if (i.locked) A.refuse((i.ref || i.kind) + " is locked.", "Unlock it first.", "lock"); }
     for (const id of ids) if (!found.has(id)) missing.push(id);
     if (missing.length) fail("Not found: " + missing.slice(0, 20).join(", ") + ".");
     const defs = defsOf(p), row = (d, i) => ({id: i.id, kind: i.kind, document_id: d.id, ...(i.ref ? {ref: i.ref} : {})});
@@ -359,7 +395,7 @@ globalThis.WaffleSchAuthor = (() => {
       const targets = d.items.filter(i => ids.has(i.id)), CH = d.channelGroups?.length ? globalThis.WaffleSchChannels : null;
       if (!targets.length) continue;
       const own = CH?.linkedOwners(d, targets)[0];
-      if (own) fail(own.channel.label + " is a linked channel and follows its master. Delete the object in the master channel. To take it out of " + own.channel.label + " alone, remove it in a script (run_script): that unlinks " + own.channel.label + ".");
+      if (own) A.refuse(own.channel.label + " is a linked channel and follows its master. Delete the object in the master channel.", "To take it out of " + own.channel.label + " alone, remove it in a script (run_script): that unlinks " + own.channel.label + ".");
       const {pruned} = globalThis.WaffleEditSelection.remove(p, d, defs, targets);
       removed.push(...targets.map(i => row(d, i)), ...pruned.map(i => row(d, i)));
     }

@@ -81,8 +81,8 @@ def main():
         for flags in ((), ("--read-only",)):
             with Session(path, *flags) as mcp:
                 listed = {t["name"]: t for t in mcp.request("tools/list", {})["result"]["tools"]}
-                assert "lint" in listed["query"]["inputSchema"]["properties"]["action"]["enum"]
-                assert "render" in listed, f"render missing under flags={flags}"
+                assert "lint" in listed["find_objects"]["inputSchema"]["properties"]["action"]["enum"]
+                assert "show_picture" in listed, f"show_picture missing under flags={flags}"
 
                 # query(action="lint"): clean query
                 clean = mcp.call("query", {"action": "lint", "query": "track where width < 0.3 mm", "document_id": "analog"})

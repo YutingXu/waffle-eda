@@ -83,8 +83,9 @@ globalThis.WaffleQueryService = (() => {
     if (!R.valid(query,{allowUnknown:true})) return failure("record","Invalid native query scope.");
     // Skip documents whose kind cannot contain the queried object kind when scanning a whole project.
     if (!document && docs.length > 1) {
-      const parsedKind = G.WaffleDesignQueryParser?.parse?.(query.source)?.kind;
-      if (parsedKind && G.WaffleQueryFields.PCB_ONLY_KINDS.has(parsedKind)) {
+      const parsed = G.WaffleDesignQueryParser?.parse?.(query.source), parsedKind = parsed?.kind;
+      const near = node => !!node && (node.type === "near" || near(node.arg) || !!node.args?.some(near));   // only a board measures distances
+      if (parsedKind && G.WaffleQueryFields.PCB_ONLY_KINDS.has(parsedKind) || near(parsed?.ast)) {
         const pcbDocs = docs.filter(d => d.kind === "pcb");
         if (pcbDocs.length) docs = pcbDocs;
       } else if (parsedKind && G.WaffleQueryFields.SCH_ONLY_KINDS.has(parsedKind)) {
@@ -93,7 +94,7 @@ globalThis.WaffleQueryService = (() => {
       }
     }
     const unknown = unknownFields(docs,fields,query.source,{instanceId:where.instanceId,occurrence},options);
-    if (unknown) return failure("fields",unknown);
+    if (unknown) return unknown;
     return {query,docs:document ? docs : docs.sort((a,b) => I.order(a.id,b.id)),fields,instanceId:where.instanceId,occurrence};
   }
   // A field that matches nothing would read null on every row: neither the field catalogue (WaffleQueryFields, as the
@@ -126,8 +127,12 @@ globalThis.WaffleQueryService = (() => {
     if (!missing.length) return null;
     const carried = new Set(docs.flatMap(doc => [...rowKeys(doc)]));
     const known = F.complete(options.project,{kind}).filter(f => !["undeclared","unavailable"].includes(f.type)).map(f => f.id);
-    return "fields: " + missing.map(k => JSON.stringify(k)).join(", ") + " matches no field of " + kind + ", parameter of this design or property its rows carry. Fields of " + kind + ": " +
-      known.slice(0,80).join(", ") + (carried.size ? "; row properties: " + [...carried].filter(k => !declared(k)).sort().slice(0,60).join(", ") : "") + "; or a parameter name.";
+    const out = failure("fields","fields: " + missing.map(k => JSON.stringify(k)).join(", ") + " matches no field of " + kind + ", parameter of this design or property its rows carry. Fields of " + kind + ": " +
+      known.slice(0,80).join(", ") + (carried.size ? "; row properties: " + [...carried].filter(k => !declared(k)).sort().slice(0,60).join(", ") : "") + "; or a parameter name.");
+    out.diagnostic.unknown = missing;
+    // The fields of this very kind first, without those that every object is asked for.
+    out.diagnostic.known = known.filter(f => /^(net|layer|name|locked|value)$/.test(f) || F.describe(options.project,{kind,field:f})?.kinds?.includes(kind));
+    return out;
   }
   // The contexts of a document's present state, one for each occurrence and authority. No request can ask for an
   // earlier state: its revision and journal position are gone, and a request under way holds its own context.
@@ -372,7 +377,7 @@ globalThis.WaffleQueryService = (() => {
     const result = {status:"complete",complete:true,record:copy(record)};
     const stopped = options.check();
     if (stopped) return {result:stopped,ops:[]};
-    if (existing && (G.WaffleProposal?.equal(existing,record) ?? G.WaffleFormat2.canonical(existing) === G.WaffleFormat2.canonical(record)))
+    if (existing && (G.WaffleProposal?.equal ?? G.WaffleFormat2Model.sameNativeValue)(existing,record))
       return {result,ops:[]};
     return change(project,previous,after,result);
   }
@@ -392,7 +397,7 @@ globalThis.WaffleQueryService = (() => {
     return {status:"complete",complete:true,references:data.records.flatMap(record => R.references(record,project.id))};
   }
   const opaqueCandidates = new Set(["short","returnPathVia","diffPairsRouting","polygonConnect","matchedLengths","matchedDelays","relativeDelay",
-    "dfaSpacing","componentClearance","parallelSegment","returnPath","roomDefinition","routingTopology"]);
+    "dfaSpacing","componentClearance","parallelSegment","returnPath","roomDefinition","componentArea","routingTopology"]);
   function applicability(id, opts = {}) {
     const options = request(opts), bad = options.check();
     if (bad) return bad;

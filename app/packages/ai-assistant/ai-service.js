@@ -7,7 +7,7 @@ globalThis.WaffleAIProviders = (() => {
   const own = (object, key) => Object.hasOwn(object, key);
   const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
   const fail = (code, message) => { throw Object.assign(Error(message), {code}); };
-  const MAX_PROMPT = 2000, MAX_ANSWER = 4000, MAX_TOOL_CALLS = 8, MAX_ROUNDS = 4, MAX_ROWS = 16, MAX_ACTIVITY = 40;
+  const MAX_ANSWER = 4000, MAX_TOOL_CALLS = 8, MAX_ROUNDS = 4, MAX_ROWS = 16, MAX_ACTIVITY = 40;
   const queryFields = Object.freeze(["id","kind","layer","ref","value","width","name"]);
   const identifier = value => typeof value === "string" && /^[a-zA-Z0-9_.:-]{1,128}$/.test(value);
   const text = (value, max = 160) => typeof value === "string" ? value.slice(0, max) : "";
@@ -90,7 +90,7 @@ globalThis.WaffleAIProviders = (() => {
       fail("permission_denied", "The AI provider has no current approval.");
     if (!initial.active || !decision.documents.includes(initial.active.id))
       fail("permission_denied", "The active document needs an AI read grant.");
-    const question = text(input.prompt, MAX_PROMPT);
+    const question = text(input.prompt, G.WaffleAgentBrief.MAX_QUESTION), {INSTRUCTIONS:instructions} = G.WaffleAgentBrief;
     if (!question.trim()) fail("invalid_arguments", "Enter a question.");
     const grants = Object.keys(tools).filter(name => decision.tools.includes(name));
     const selection = initial.selection.filter(id => decision.objects.includes(id));
@@ -111,7 +111,7 @@ globalThis.WaffleAIProviders = (() => {
     for (let turn = 0; turn <= MAX_ROUNDS; turn++) {
       current();
       const reply = await transport.provider(input.provider, {
-        question, context:contextData, tools:grants.map(tool => ({tool,args:tools[tool].args})), reads:[...reads]
+        question, instructions, record:input.record ?? "", context:contextData, tools:grants.map(tool => ({tool,args:tools[tool].args})), reads:[...reads]
       });
       current();
       if (object(reply) && reply.type === "answer" && typeof reply.text === "string") {
@@ -242,20 +242,28 @@ globalThis.WaffleAIProviders = (() => {
     if (!object(args)) fail("invalid_arguments", "The proposed edit must be a single component field.");
     const {componentId, documentId:requested, field, value} = args;
     const {project,source,selection} = context;
+    if (G.WaffleRevisionRecord.locked(project))
+      fail("read_only_revision", G.WaffleRevisionRecord.message(project));
     const documentId = source === "mcp" ? requested : context.documentId;
     if (source !== "mcp" && !selection?.includes(componentId))
       fail("permission_denied", "A proposal needs a selected component in this project.");
     const doc = project.documents.find(row => row.id === documentId);
     const part = doc?.items.find(row => row.id === componentId && row.kind === "part");
     if (!part) fail("not_found", "The selected component is no longer present.");
+    if (part.locked === true || G.Waffle?.locks?.is?.(part))
+      fail("permission_denied", (part.ref || part.id) + " is locked and cannot be edited.");
+    if (["x","y","angle"].includes(field)) {
+      const refusal = G.Waffle?.locks?.group?.(doc.items || [], {moves: new Set([part.id])})?.refusal;
+      if (refusal) fail("permission_denied", refusal);
+    }
     if (!["x","y","angle","ref","value"].includes(field) ||
         (["x","y","angle"].includes(field) ? !Number.isFinite(value) : typeof value !== "string" || value.length > 160))
       fail("invalid_arguments", "The proposed value has the wrong type.");
     const result = {componentId,field}, ops = [];
     if (part[field] === value) return {result,ops};
     if (["x","y","angle"].includes(field)) {
-      // Through the one writer, on a copy: what it changes is the proposal.
-      const after = {...doc, items:doc.items.map(item => ({...item}))};
+      // Through the one writer, on a deep copy: what it changes is the proposal, never mutating live doc.
+      const after = G.Waffle?.clone ? G.Waffle.clone(doc) : JSON.parse(JSON.stringify(doc));
       try { G.WafflePCBEdit.placeAll(after,project,new Map([[part.id,{[field]:value}]]),new Map(project.library.map(d => [d.id,d]))); }
       catch (error) { fail("invalid_arguments", error.message); }
       ops.push(...G.WaffleProposal.diff({documents:[doc]},{documents:[after]}));

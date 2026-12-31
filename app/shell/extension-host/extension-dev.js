@@ -1,7 +1,7 @@
 "use strict";
 // WaffleExtensionDev: tools for extension authors (lazy; registered in app/lazy.js).
 //
-//   Preferences › Extension Development   developer mode (off by default) and New Extension…
+//   Preferences › Extension development   developer mode (off by default) and New Extension…
 //   New Extension…                         asks for an id and saves a scaffold .zip (manifest, main.js,
 //                                          test.cjs, README.md) through the system save dialog
 //   Load unpacked…                         developer mode only: pick a folder with the system folder
@@ -89,7 +89,7 @@ globalThis.WaffleExtensionDev = (() => {
   }
   async function load(_, o = {}) {
     const X = await host();
-    if (!X.developerMode) throw Error("Turn on developer mode in Preferences › Extension Development first.");
+    if (!X.developerMode) throw Error("Turn on developer mode in Preferences › Extension development first.");
     const list = o.files || await pickFolder();
     return list ? loadList([...list], o) : null;
   }
@@ -172,7 +172,7 @@ globalThis.WaffleExtensionDev = (() => {
     return Promise.all(X.list().filter(e => e.developer).map(e => X.unloadDev(e.id).catch(() => {})));
   }
   function prefsPage(P) {
-    P.registerPage({id: "extension-dev", title: "Extension Development", order: 5.5, keywords: "developer mode extension unpacked folder reload console scaffold new extension sdk", render(c, api) {
+    P.registerPage({id: "extension-dev", title: "Extension development", order: 5.5, keywords: "developer mode extension unpacked folder reload console scaffold new extension sdk", render(c, api) {
       const g = api.group(c, "Developer mode"), caption = "Developer mode: load unpacked extensions from a folder";
       const mode = api.kit().switchRow(caption, {checked: P.get(PREF) === true, hideLabel: true, onChange: on => P.set(PREF, on)});
       mode.querySelector("input").id = "prf-ext-dev";

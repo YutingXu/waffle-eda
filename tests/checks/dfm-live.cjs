@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 require("../support/follow.cjs").page({runs: true});
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["i18n", "model", "parts", "nav-common", "spatial", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "designator-place", "board-shape", "hierarchy", "component-classes", "query", "stackup",
-  "rules", "polygon-pour", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "diagnostics", "undo-store", "project-session", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks",
+  "rules", "polygon-pour", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "diagnostics", "undo-store", "project-session", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks",
   "drc-live", "dfm-live"]) require(appFile(m + ".js"));
 const K = WaffleChecks, U = WaffleUndoStore, J = WaffleJournal, FP = WaffleFabPresets, actions = new Map(), changed = [], told = [], asked = [];
 const FILES = {WaffleDFM: ["dfm"], WaffleJobHost: ["job-host"], WaffleOutputJobs: ["fab-outputs", "output-jobs"]};
@@ -60,6 +60,18 @@ require("../support/async-suite.cjs")(async () => {
   assert.deepEqual(await byDesign(), []);
   assert.deepEqual(await byTool(), design);
   assert.equal(K.violations({source: "dfm"})[0].origin.preset, "jlcpcb-2l");
+  // Check Design and the headless check go by the same limits: the board's own, by its preset or by its profile, or a word
+  // that Waffle has none for its fab. Neither takes another fab's limits unasked.
+  for (const [by, record, checked, said] of [["its preset", {fabPreset: FP.recordOf(FP.get("jlcpcb-2l"))}, 2, null], ["its profile", {fabProfile: {id: "jlcpcb-2l", name: "JLCPCB 2-layer"}}, 2, null],
+    ["a profile without limits", {fabProfile: {id: "pcbway-standard", name: "PCBWay Standard"}}, 0, "Waffle has no DFM limits for PCBWay Standard. Not checked."], ["nothing", {}, 0, null]]) {
+    Object.assign(board, record); J.touch(project); J.sync(project);
+    assert.equal((await byDesign()).length, checked, by);
+    assert.equal(/Waffle has no DFM limits.*$/.exec(told.at(-1))?.[0] ?? null, said, by);
+    const run = K.headless("check", {domains: ["layout"], hints: false}, {project: () => project, mutable: () => project, touched() {}, drcOf: () => ({violations: [], flexNotes: []})});
+    assert.deepEqual([run.by_check["layout.fab.maskWeb"] > 0, (run.notes || []).find(n => /no DFM limits/.test(n)) ?? null], [checked > 0, said && "DFM: " + said], by);
+    delete board.fabPreset; delete board.fabProfile;
+  }
+  assert.deepEqual(await byTool(), design);
   // Cancel ends the check, says so, and keeps what was found before; in Check Design it ends the rest too.
   await byTool();
   const before = K.violations({source: "dfm"}).length;

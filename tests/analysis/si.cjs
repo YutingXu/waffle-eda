@@ -3,7 +3,7 @@
 // splits, return-path vias, the crosstalk model against its formula, diff-pair coupling, the
 // MCP op and speed on the 25k-object benchmark board.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "stackup", "impedance", "rigid-flex", "altium-rules", "net-intent", "signals", "rules", "si"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "stackup", "impedance", "rigid-flex", "altium-rules", "net-intent", "signals", "rules", "variants", "si"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../pcb/dense-board.js");
 const S = WaffleStackup, I = WaffleImpedance, R = WaffleRules, SI = WaffleSI;
 const close = (a, b, tol, m) => assert.ok(Math.abs(a - b) <= tol, (m || "") + " " + a + " differs from " + b);
@@ -26,8 +26,13 @@ const defs = new Map();
   assert.equal(n.events.length, 0, "a solid plane has no reference events");
   close(n.zMin, want, .01, "Z = WaffleImpedance microstrip");
   close(n.zMax, want, .01);
-  assert.equal(n.target, 50); assert.equal(n.source, "default");
-  close(n.worstDev, (want - 50) / 50 * 100, .01, "deviation from the default target");
+  // No rule or person gave a target: the impedance is shown, not judged, and the report says so.
+  const open = SI.analyze(doc, defs);
+  assert.deepEqual([n.target, n.source, n.worstDev, n.status], [null, "none", null, "ok"]);
+  assert.ok(!open.violations.some(v => v.kind === "impedance") && open.notes.some(x => /^1 net has no impedance target/.test(x)), String(open.notes));
+  const given = SI.analyzeNet(SI.context(doc, defs, {target: 50}), "SIG");
+  assert.deepEqual([given.target, given.source], [50, "given"]);
+  close(given.worstDev, (want - 50) / 50 * 100, .01, "deviation from the given target");
   // Impedance over a hatched reference is solved for a solid plane, and the report says so.
   const report = fillMode => SI.analyze(board([{...poly("g1", "GND", "Inner 1", 0, 0, 60, 40), fillMode}, poly("g2", "GND", "Inner 2", 0, 0, 60, 40), track("t1", "SIG", "Top", .2, [[5, 5], [25, 5]])]), defs);
   assert.deepEqual(report("hatched").notes.filter(x => /hatched/.test(x)), ["The reference copper on Inner 1 is hatched. Impedance is calculated for a solid plane, so the real impedance is higher."]);
@@ -199,6 +204,10 @@ for (const layers of [S.preset("6").layers, S.build(["Signal", "Signal", "Signal
   const cap = {id: "c1", kind: "part", ref: "C7", def: "x", x: 23, y: 6, angle: 0, pinNets: {1: "GND", 2: "VCC"}};
   n = SI.analyzeNet(SI.context(board([...mixed, cap]), defs, {}), "SIG");
   assert.equal(n.returns[0].kind, "capacitor"); assert.equal(n.returns[0].by, "C7");
+  // One that is not fitted carries no return current.
+  const open = board([...mixed, {...cap, dnp: true}]);
+  n = SI.analyzeNet(SI.context(open, defs, {project: projectOf(open)}), "SIG");
+  assert.equal(n.returns[0].kind, "net-change");
   // Top → Inner 2 sharing Inner 1? (Top refs Inner 1; a Top-to-Top via has no layer change.)
 }
 
@@ -503,7 +512,7 @@ for (const layers of [S.preset("6").layers, S.build(["Signal", "Signal", "Signal
     gapMin: .1, gapPreferred: .15, gapMax: .2, maxUncoupled: 3, layers: {}});
   const doc = board([poly("g1", "GND", "Inner 1", 0, 0, 60, 40), poly("g2", "GND", "Inner 2", 0, 0, 60, 40),
     track("p1", "USB_P", "Top", .15, [[0, 10], [20, 10]]), track("n1", "USB_N", "Top", .15, [[0, 10.3], [12, 10.3], [12, 14], [20, 14]])]);
-  const rep = SI.analyze(doc, defs, {project: projectOf(doc, rules)});
+  const rep = SI.analyze(doc, defs, {project: projectOf(doc, rules), diffTarget: 100});
   const p = rep.pairs.find(x => x.name === "USB");
   assert.ok(p, "pair analysed");
   close(p.lengthP, 20, 1e-6); close(p.lengthN, 12 + 3.7 + 8, 1e-6); close(p.skew, 3.7, 1e-6);

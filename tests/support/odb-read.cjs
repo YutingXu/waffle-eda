@@ -58,6 +58,9 @@ function structured(source) {
   return root;
 }
 
+// The chord of an arc of a surface. A Gerber region may divide that arc at another place, so read both with this one: it
+// stays under the 50 nm that a comparison allows an edge.
+const CHORD = 2e-5;
 function arcPoints(first, end, center, rotation, chord) {
   check(rotation === "Y" || rotation === "N", "Invalid arc direction");
   const [cx,cy] = center;
@@ -121,9 +124,11 @@ function standard(name, scale) {
 }
 
 function contourArea(points) {
+  if (!points.length) return 0;
+  const [ox, oy] = points[0];
   let twiceArea = 0;
   for (let i = 1; i < points.length; i++)
-    twiceArea += points[i - 1][0] * points[i][1] - points[i][0] * points[i - 1][1];
+    twiceArea += (points[i - 1][0] - ox) * (points[i][1] - oy) - (points[i][0] - ox) * (points[i - 1][1] - oy);
   return twiceArea / 2;
 }
 
@@ -269,7 +274,7 @@ function profileOrFeatures(text, {symbol, chord = .0005, profile = false} = {}) 
       arity(arc ? 5 : 2);
       check(contour, "Contour segment outside polygon");
       const end = pt(...args), start = contour.points.at(-1);
-      if (arc) contour.points.push(...arcPoints(start,end,pt(...args.slice(2)),args[4],chord).slice(1));
+      if (arc) contour.points.push(...arcPoints(start,end,pt(...args.slice(2)),args[4],CHORD).slice(1));
       else contour.points.push(end);
       if (profile) check(!samePoint(start,end), "Zero-length or full-circle profile segment");
       contour.segments++;
@@ -305,7 +310,7 @@ function layerXor(actual, reference, {pixel = .005, phase = .371, collect = 0} =
   const grid = gridFor([actual.bbox, reference.bbox], pixel, .2, phase);
   check(grid.w * grid.h < 8e9, "Comparison raster exceeds test budget");
   const height = Math.min(grid.h, Math.max(1, Math.floor(8e6 / grid.w)));
-  // This reader flattens ODB++ arcs at the Gerber parser's chord; flatten Gerber arcs the same way.
+  // This reader flattens the arcs of lines at the Gerber parser's chord; flatten Gerber arcs the same way.
   const begin = plot => flatShapes(plot.shapes).map(shape => [bboxOf([{...shape,dark:true}]),shape]).filter(([box]) => box);
   const planes = [begin(actual), begin(reference)];
   const points = collect > 0 ? [] : null;
@@ -750,4 +755,4 @@ function panelLayer(product, name) {
   return {shapes,bbox:bboxOf(shapes)};
 }
 
-module.exports = {read, unpack, matrix, cadnet, edaData, componentData, profileOrFeatures, layerXor, panelLayer, standardFont};
+module.exports = {CHORD, read, unpack, matrix, cadnet, edaData, componentData, profileOrFeatures, layerXor, panelLayer, standardFont};

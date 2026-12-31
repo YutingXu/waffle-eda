@@ -142,7 +142,7 @@ function cases(page) {
   });
   add("Connector Generator for a placed header", async () => {
     const ref = await placeFixture("connector");
-    await button(page.locator("#inspector"), "Edit Connector…").click();
+    await button(page.locator("#inspector"), "Edit connector…").click();
     await dialog("Edit connector " + ref).getByText("Every pin keeps its connections", {exact:false}).waitFor();
   });
   add("Bind a placed resistor to a manufacturer part", async () => {
@@ -363,6 +363,41 @@ function cases(page) {
   }
   const closeLibraryTab = () => page.evaluate(() => WaffleLibraryView.close());
   outcomes.push({name:"Filter the Library tab by package", async open() {
+    const size = page.viewportSize();
+    // Enough components to fill the table: its low rows are where an inspector that opened on a click would come.
+    await schematic();
+    await page.evaluate(() => WaffleNavHost.edit(() => {
+      const library = WaffleNavHost.project().library, [first] = library;
+      for (let i = 0; i < 40; i++) library.push({...Waffle.clone(first), id:"geometry-row-" + i, name:"Row " + i});
+    }, "Add components"));
+    // The inspector under the table, and beside it.
+    for (const width of [size.width, 2000]) {
+      await page.setViewportSize({width, height:size.height});
+      const tab = await libraryTab(), wrap = tab.locator(".lib-ws-table-wrap");
+      await tab.locator(".lib-ws-row").first().waitFor();
+      const layout = await tab.evaluate(node => {
+        const box = selector => node.querySelector(selector).getBoundingClientRect(), wrap = node.querySelector(".lib-ws-table-wrap");
+        return {beside:box(".lib-ws-insp").left >= box(".lib-ws-main").right, cut:wrap.scrollWidth > wrap.clientWidth};
+      });
+      assert.deepEqual(layout, {beside:width === 2000, cut:false}, `The Library tab's table keeps its columns at ${width} px.`);
+      // A click on a low row, at its far end, leaves the row where it is; so a double-click there places the component.
+      const area = await wrap.boundingBox(), at = [area.x + area.width - 40, area.y + area.height - 40];
+      const under = () => page.evaluate(([x, y]) => document.elementFromPoint(x, y).closest(".lib-ws-row")?.dataset.def, at);
+      const def = await under();
+      assert.ok(def, "The table is full of rows.");
+      await page.mouse.click(...at);
+      await tab.locator(".lib-ws-row[aria-selected=true]").waitFor();
+      assert.equal(await under(), def, `At ${width} px the clicked row stays under the pointer.`);
+      await closeLibraryTab();
+      await libraryTab();
+      await page.mouse.dblclick(...at);
+      await page.waitForFunction(() => WaffleNavHost.tool() === "place");
+      assert.equal(await page.evaluate(() => WaffleNavHost.doc().kind), "schematic", "Placing starts on the open sheet.");
+      await page.keyboard.press("Escape");
+      await closeLibraryTab();
+    }
+    await page.setViewportSize(size);
+    await action("undo");
     await button(await libraryTab(), "Package").click();
     await dialog("Package").locator("input,button").first().waitFor();
   }, finish:closeLibraryTab});

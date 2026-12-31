@@ -1,5 +1,7 @@
 "use strict";
 if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleSchSemantics && typeof require === "function") require("../../kernel/model/sch-semantics.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Schematic place objects beyond parts, wires, junctions and net labels: power ports,
 // ports, off-sheet connectors, sheet symbols with sheet entries, buses and bus entries,
 // No ERC markers, text frames and notes, images, and the line/rectangle/arc/polygon
@@ -23,12 +25,13 @@ if (!globalThis.WaffleKernelHost && typeof require === "function") require("../.
 //   part.parameters {NAME:"value"} (read by the BOM), part.paramShow {NAME:true}
 //   document.hopOvers true draws hop-overs at unjoined wire crossings.
 globalThis.WaffleSchObjects = (() => {
-  const A = Waffle;
-  const KINDS = new Set(["power", "port", "offsheet", "sheetsymbol", "bus", "busentry", "harnessconnector", "signalharness", "noerc", "directive", "textframe", "image", "compilemask", "blanket"]);
+  const A = Waffle, Sem = globalThis.WaffleSchSemantics;
+  const {KINDS, GRID, isFrame, busGroup: group, isBus, busParts, busMembers, busWidth, busKind, busRange, busMalformed,
+    busAlias, busSlots, busNetworks, repeatOf, repeatEntry, entryPort, entryPoint, busEntryEnd, hotspots, netSources} = Sem;
   const DIRECTIVE_TYPES = ["netClass", "diffPair", "rule", "parameterSet"];
   const DIRECTIVE_COLORS = {netClass:"#0e7490", diffPair:"#6d28d9", rule:"#b45309", parameterSet:"#334155"};
   const NOERC_SYMBOLS = ["cross", "thinCross", "triangle", "circle", "checkbox"];
-  const SH = () => globalThis.WaffleSchHarness;
+  const SH = () => WaffleKernelHost.get("harness");
   const POWER = {circle:0, arrow:1, bar:2, wave:3, gnd:4, signal:5, earth:6};
   const POWER_TITLES = {gnd:"Power ground", signal:"Signal ground", earth:"Earth", bar:"Bar", arrow:"Arrow", circle:"Circle", wave:"Wave"};
   const IO = ["unspecified", "input", "output", "bidirectional"];
@@ -36,114 +39,9 @@ globalThis.WaffleSchObjects = (() => {
   const INK = {power:"#800000", port:"#800000", portFill:"#ffff80", portText:"#800000", wire:"#000080", bus:"#000080",
     sheet:"#800000", sheetFill:"#f4f1c8", entry:"#800000", entryFill:"#ffff80", noerc:"#ff0000", frame:"#000000",
     note:"#b39d00", noteFill:"#ffffd5", text:"#000080", select:"#00a000"};
-  const FONT = '"Times New Roman", Times, serif', SIZE = 2.032, GRID = 2.54;
+  const FONT = '"Times New Roman", Times, serif', SIZE = 2.032;
   const SCH = () => globalThis.WaffleSchAppearance;
 
-  // ------------------------------------------------------------------ names
-  // Altium bus syntax D[0..7] (also D[7..0]); members D0..D7. KiCad bus groups
-  // USB{DP DM} (or {DP, DM}; members may be vectors) have members USB.DP, USB.DM.
-  const BUS = /^(.*?)\[(\d+)\.\.(\d+)\]$/;
-  // A KiCad bus group -> {prefix, members}, or null. A brace after ~ ^ _ or $ is KiCad's overbar,
-  // superscript, subscript or text variable, part of a name (~{RESET}, PHY{DATA ~{RESET}}).
-  function group(text) {
-    const s = String(text ?? "").trim(), open = [];
-    let at = -1;
-    for (let i = 0; i < s.length; i++) {
-      if (s[i] === "{") {
-        const markup = i > 0 && "~^_$".includes(s[i - 1]);
-        if (!markup) { if (at >= 0 || open.length) return null; at = i; }
-        open.push(markup);
-      } else if (s[i] === "}" && (!open.length || !open.pop() && i !== s.length - 1)) return null;
-    }
-    if (at < 0 || open.length) return null;
-    const members = [];
-    let name = "", depth = 0;
-    for (const c of s.slice(at + 1, -1) + " ") {
-      depth += c === "{" ? 1 : c === "}" ? -1 : 0;
-      if (!depth && /[\s,]/.test(c)) { if (name) members.push(name); name = ""; } else name += c;
-    }
-    return members.length ? {prefix: s.slice(0, at).trim(), members} : null;
-  }
-  const isBus = text => typeof text === "string" && (BUS.test(text.trim()) || !!group(text));
-  function vector(m) {
-    const a = +m[2], b = +m[3], step = a <= b ? 1 : -1, out = [];
-    if (Math.abs(b - a) > 1023) return [];
-    for (let n = a; ; n += step) {out.push([m[1] + n, n]); if (n === b) break;}
-    return out;
-  }
-  // [[member, key]]: key is the vector index, or a group member's own name.
-  function busParts(text) {
-    const s = String(text || "").trim(), g = group(s), m = BUS.exec(s);
-    if (m && !g) return vector(m);
-    if (!g) return [[s, s]];
-    const pre = g.prefix ? g.prefix + "." : "";
-    return g.members.flatMap(x => {const v = BUS.exec(x); return v ? vector(v).map(([n]) => [pre + n, n]) : [[pre + x, x]];});
-  }
-  const busMembers = text => isBus(text) ? busParts(text).map(p => p[0]) : [String(text || "")];
-  const busWidth = text => isBus(text) ? busParts(text).length : 1;
-  const busKind = text => !isBus(text) ? "" : group(text) ? "group" : "vector";
-  function busRange(text) {
-    const m = BUS.exec(String(text || "").trim());
-    if (!m) return null;
-    const a = +m[2], b = +m[3];
-    if (Math.abs(b - a) > 1023) return null;
-    return {base:m[1], a, b, lo:Math.min(a, b), hi:Math.max(a, b), width:Math.abs(b - a) + 1};
-  }
-  function busMalformed(text) {
-    const s = String(text || "").trim();
-    if (!s || isBus(s) || repeatEntry(s) || /^\s*repeat\s*\(/i.test(s)) return false;
-    return /\[[^\]]*\.\.[^\]]*\]|\[\s*\]|\{\s*\}/.test(s) || s.split("[").length !== s.split("]").length || s.split("{").length !== s.split("}").length;
-  }
-  // Member pairs joined when two differently named buses meet: vectors by index (D[0..7] on DATA[0..15]:
-  // D3 = DATA3), groups by member name (A{TX RX} on B{TX RX}).
-  function busAlias(a, b) {
-    if (!isBus(a) || !isBus(b) || busKind(a) !== busKind(b)) return [];
-    const other = new Map(busParts(b).map(([n, k]) => [k, n]));
-    return busParts(a).map(([n, k]) => [n, other.get(k)]).filter(([n, m]) => m && m !== n);
-  }
-  // Where each member of a bus sits in it as KiCad counts, in the order of busMembers: a vector's from its
-  // low end (D[4..7] on Q[0..3]: D4 = Q0), a group's by member name. KiCad joins nothing to a vector of one.
-  function busSlots(text) {
-    const range = busRange(text);
-    return range?.width === 1 ? [] : busParts(text).map(([, k]) => range ? k - range.lo : k);
-  }
-  // Buses joined by their vertices, with the bus names on them: net labels, ports, off sheet
-  // connectors and sheet entries that sit on a bus segment. [{names:[{name, item, entry?}], buses}]
-  function busNetworks(doc, {includeUnnamed=false} = {}) {
-    const buses = doc.items.filter(i => i.kind === "bus" && i.points?.length > 1);
-    if (!buses.length) return [];
-    const up = buses.map((_, n) => n), root = n => {while (up[n] !== n) n = up[n] = up[up[n]]; return n;};
-    const on = (p, b) => b.points.some((q, n) => n && A.nearSegment(p, b.points[n - 1], q) < 1e-4);
-    buses.forEach((b, x) => buses.forEach((c, y) => {if (y > x && (b.points.some(p => on(p, c)) || c.points.some(p => on(p, b)))) up[root(y)] = root(x);}));
-    const nets = new Map();
-    const place = (p, name) => {const n = buses.findIndex(b => on(p, b)); if (n < 0) return; const r = root(n); if (!nets.has(r)) nets.set(r, {names:[], buses:buses.filter((_, k) => root(k) === r)}); nets.get(r).names.push(name);};
-    for (const i of doc.items) {
-      if (i.kind === "sheetsymbol") {for (const e of i.entries || []) if (isBus(e.name)) place(entryPoint(i, e), {name:e.name, item:i, entry:e});}
-      else if (["netlabel", "port", "offsheet", "power"].includes(i.kind) && isBus(i.text)) place([i.x, i.y], {name:i.text.trim(), item:i});
-    }
-    if (includeUnnamed) for (let n = 0; n < buses.length; n++) {
-      const r = root(n);
-      if (!nets.has(r)) nets.set(r, {names:[], buses:buses.filter((_, k) => root(k) === r)});
-    }
-    return [...nets.values()];
-  }
-  // Repeat(CH,1,4) on a sheet symbol; Repeat(SIG) on its entries.
-  function repeatOf(symbol) {
-    const m = /^\s*repeat\s*\(\s*([^,()]*?)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*\)\s*$/i.exec(symbol?.name || "");
-    if (m) return {name:m[1] || "CH", from:+m[2], to:+m[3]};
-    const r = symbol?.repeat;
-    if (r && Number.isInteger(r.from) && Number.isInteger(r.to)) return {name:String(r.name || symbol.name || "CH"), from:r.from, to:r.to};
-    return null;
-  }
-  const repeatEntry = name => /^\s*repeat\s*\(\s*([^()]+?)\s*\)\s*$/i.exec(name || "")?.[1] || null;
-  // The child port an entry meets (Repeat(SIG): SIG).
-  const entryPort = name => repeatEntry(name) || name;
-
-  // ------------------------------------------------------------------ geometry
-  function entryPoint(s, e) {
-    const o = e.offset;
-    return e.side === "right" ? [s.x + s.w, s.y + o] : e.side === "top" ? [s.x + o, s.y] : e.side === "bottom" ? [s.x + o, s.y + s.h] : [s.x, s.y + o];
-  }
   // A sheet symbol or harness connector while an edit or a grip changes its size or its entries. set(change) changes the
   // box as it was at the start, with entries of its own; the lines on it follow and session answers for the nets, as in a move.
   function reshaping(doc, defs, box) {
@@ -162,30 +60,6 @@ globalThis.WaffleSchObjects = (() => {
     }, at => to.get(A.pointKey(at)), true)};
   }
   const entryAngle = side => ({left:0, right:180, top:90, bottom:270})[side] ?? 0;
-  function busEntryEnd(i) {const s = i.size || GRID; return A.world([s, -s], i);}
-  // Connection points, used for snapping, wire termination and connectivity nodes.
-  function hotspots(i) {
-    switch (i.kind) {
-      case "power": case "port": case "offsheet": case "noerc": case "directive": return [[i.x, i.y]];
-      case "busentry": return [[i.x, i.y], busEntryEnd(i)];
-      case "bus": return i.points.map(p => p.slice());
-      case "sheetsymbol": return (i.entries || []).map(e => entryPoint(i, e));
-      case "harnessconnector": case "signalharness": return SH()?.hotspots(i) || [];
-      default: return [];
-    }
-  }
-  // Electrical net identifiers: [point, name]; a blank name is an anonymous node (a sheet
-  // entry, whose id comes third), so wires ending on it join and are not dangling. Used by Waffle.connectivity
-  // and the ERC graph alike, so both see the same nets.
-  function netSources(i) {
-    if (i.kind === "power" || i.kind === "port" || i.kind === "offsheet") {
-      if (i.harnessType) return [[[i.x, i.y], ""]];
-      return i.text && !isBus(i.text) ? [[[i.x, i.y], i.text]] : [[[i.x, i.y], ""]];
-    }
-    if (i.kind === "sheetsymbol") return (i.entries || []).map(e => [entryPoint(i, e), "", e.id]);
-    if (i.kind === "harnessconnector") return SH()?.netSources(i) || [];
-    return [];
-  }
   // A local frame for drawing objects that turn in 90° steps.
   function frame(i) {return {x:i.x, y:i.y, angle:i.kind === "power" ? -(i.direction || 0) * 90 : i.angle || 0};}
   const powerPaint = (i, ink) => ({type:"power", style:POWER[i.style] ?? 2, direction:i.direction || 0, showName:i.showName !== false,
@@ -238,20 +112,19 @@ globalThis.WaffleSchObjects = (() => {
     const pair = i.diffPair || (i.directiveKind === "diffPair" ? i.signal : "");
     if (i.directiveKind === "diffPair" || i.diffPair || i.polarity === 1 || i.polarity === -1) {
       const pol = i.polarity === 1 ? " (+)" : i.polarity === -1 ? " (−)" : "";
-      parts.push((pair ? "Diff: " + pair : "Diff Pair") + pol);
+      parts.push((pair ? "Diff: " + pair : "Diff pair") + pol);
     } else if (i.signal) parts.push("Sig: " + i.signal);
     if (Array.isArray(i.rules) && i.rules.length) {
       const r = i.rules[0], tag = r.name || RULE_TAGS[r.type]?.(r) || r.type || "Rule";
       parts.push(tag + (i.rules.length > 1 ? " +" + (i.rules.length - 1) : ""));
     }
     if (!parts.length && Array.isArray(i.tags) && i.tags.length) parts.push(i.tags.join(", "));
-    return parts.join(" · ") || {netClass:"Net Class", diffPair:"Diff Pair", rule:"PCB Rule"}[i.directiveKind] || "Directive";
+    return parts.join(" · ") || {netClass:"Net class", diffPair:"Diff pair", rule:"PCB rule"}[i.directiveKind] || "Directive";
   }
   function directiveShape(i) {
     const label = directiveText(i), stem = 2.0, h = 2.6, w = Math.max(4.5, textWidth(label, SIZE * .82) + 2.4);
     return {label, stem, h, w};
   }
-  const isFrame = i => i?.kind === "textframe" && i.role === "frame";
   const frameBounds = i => [Math.min(i.x, i.x + i.w), Math.min(i.y, i.y + i.h), Math.max(i.x, i.x + i.w), Math.max(i.y, i.y + i.h)];
   const rectContains = (b, r, eps = 1e-6) => b[0] >= r[0] - eps && b[1] >= r[1] - eps && b[2] <= r[2] + eps && b[3] <= r[3] + eps;
   const ringDist = (ring, pt) => ring.reduce((d, a, k) => Math.min(d, A.nearSegment(pt, a, ring[(k + 1) % ring.length])), Infinity);
@@ -317,11 +190,18 @@ globalThis.WaffleSchObjects = (() => {
     const masks = [];
     for (const i of doc.items) if (i.kind === "compilemask" && i.enabled !== false && i.w > 0 && i.h > 0) masks.push(frameBounds(i));
     if (!masks.length) return cache(EMPTY_MASK);
+    const maskIndex = masks.length > 8 && globalThis.WaffleSpatial?.create ? WaffleSpatial.create(masks, r => r, 25.4) : null;
     const out = new Set();
     for (const i of doc.items) {
       if (i.kind === "compilemask" || i.kind === "blanket") continue;
       const b = itemAuthoredBounds(i, defs);
-      if (b && masks.some(rect => rectContains(b, rect))) out.add(i.id);
+      if (!b) continue;
+      let cands = masks;
+      if (maskIndex) {
+        const m = Math.max(1e-5, (Math.abs(b[0]) + Math.abs(b[2]) + Math.abs(b[1]) + Math.abs(b[3])) * 1e-12);
+        cands = maskIndex.query([b[0] - m, b[1] - m, b[2] + m, b[3] + m]);
+      }
+      if (cands.some(rect => rectContains(b, rect))) out.add(i.id);
     }
     return cache(out);
   }
@@ -345,7 +225,7 @@ globalThis.WaffleSchObjects = (() => {
     sheet: "Inside a compile mask, which this format does not have: written without its entries, which are drawn and not connected. Its child sheet is still compiled, as in Waffle.",
     flatSheet: "Inside a compile mask, which this format does not have: drawn, with its entries as text. This format has no sheet symbols: the child sheet's ports join nets by name, as they do without a mask.",
     mask: "This format has no compile mask: written as a dashed outline with its caption."};
-  const maskCaption = i => (i.text || "Compile Mask") + (i.enabled === false ? " (off)" : "");
+  const maskCaption = i => (i.text || "Compile mask") + (i.enabled === false ? " (off)" : "");
   function maskedExport(docs, defs, {sheets = false} = {}) {
     // A sheet without a mask item has nothing masked, so only a sheet with one is searched.
     const masked = new Map(docs.filter(d => d.kind === "schematic").map(d => [d, d.items.some(i => i.kind === "compilemask") ? maskedIds(d, defs) : EMPTY_MASK]));
@@ -490,7 +370,7 @@ globalThis.WaffleSchObjects = (() => {
     if (isFrame(i) || i.kind === "compilemask" || i.kind === "blanket") {
       if (i.kind === "blanket" && Array.isArray(i.points) && i.points.length >= 3) return ringDist(i.points, p);
       const [x,y,r,b] = frameBounds(i), [px,py] = p;
-      const title = i.kind === "blanket" ? blanketLabel(i) : (i.text || (i.kind === "compilemask" ? "Compile Mask" : ""));
+      const title = i.kind === "blanket" ? blanketLabel(i) : (i.text || (i.kind === "compilemask" ? "Compile mask" : ""));
       if (px >= x && px <= r && py >= y && py <= b) {
         if (title && px <= x + Math.min(r - x, textWidth(title, SIZE * .88) + 4.0) && py <= y + Math.min(b - y, 1.0 + SIZE * .88 * 1.75)) return 0;
         return Math.min(px-x, r-px, py-y, b-py);
@@ -533,17 +413,8 @@ globalThis.WaffleSchObjects = (() => {
     return {side, offset, distance:d[side]};
   }
 
-  // ------------------------------------------------------------------ component kinds
-  // Altium's Component Type (SchDoc COMPONENTKIND 0-6), kept on the part or its definition.
-  // Graphical parts are drawings (no netlist, ERC or BOM); mechanical parts go to the board
-  // but not into nets, ERC or the BOM; net ties join nets on purpose.
-  const COMPONENT_KINDS = ["standard", "mechanical", "graphical", "netTie", "netTieNoBom", "standardNoBom", "jumper"];
-  function componentKind(item, def) {
-    const raw = item?.componentKind ?? def?.componentKind;
-    if (Number.isInteger(raw)) return COMPONENT_KINDS[raw] || "standard";
-    const k = String(raw ?? "").replace(/[\s_()-]+/g, "").toLowerCase();
-    return COMPONENT_KINDS.find(c => c.toLowerCase() === k) || (/^\d$/.test(k) ? COMPONENT_KINDS[+k] : null) || "standard";
-  }
+  // ------------------------------------------------------------------ component kinds (kernel/model/model.js)
+  const {COMPONENT_KINDS, componentKind} = A;
   const notElectrical = (item, def) => ["graphical", "mechanical"].includes(componentKind(item, def));
 
   // ------------------------------------------------------------------ drag to size
@@ -1027,17 +898,67 @@ globalThis.WaffleSchObjects = (() => {
         else if (Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) > 1e-6) V.push({w, x:a[0], y0:Math.min(a[1], b[1]), y1:Math.max(a[1], b[1])});
       }
     }
-    V.sort((p, q) => p.x - q.x);
     const map = new Map(), eps = HOP + 1e-3;
-    for (const h of H) {
-      let lo = 0, hi = V.length;
-      while (lo < hi) {const m = lo + hi >> 1; if (V[m].x < h.x0 + eps) lo = m + 1; else hi = m;}
-      for (let k = lo; k < V.length && V[k].x <= h.x1 - eps; k++) {
-        const v = V[k];
-        if (v.w === h.w || !(h.y > v.y0 + 1e-6 && h.y < v.y1 - 1e-6) || junctions.has(A.pointKey([v.x, h.y]))) continue;
-        const key = h.w.id + "/" + h.n;
-        if (!map.has(key)) map.set(key, []);
-        map.get(key).push(v.x);
+    if (H.length && V.length) {
+      // Orthogonal sweep-line along Y with a coordinate-compressed segment tree over unique vertical X values:
+      // O((H + V) log(H + V) + K log V) worst-case even when many wide horizontal wires span non-crossing verticals.
+      V.sort((p, q) => p.x - q.x);
+      const xs = [];
+      for (const v of V) {
+        if (!xs.length || xs[xs.length - 1] !== v.x) xs.push(v.x);
+        v.xi = xs.length - 1;
+      }
+      const events = [];
+      for (const v of V) {
+        const y0 = v.y0 + 1e-6, y1 = v.y1 - 1e-6;
+        if (!(y0 < y1)) continue;
+        events.push({y: y1, prio: 0, v});
+        events.push({y: y0, prio: 2, v});
+      }
+      for (const h of H) {
+        if (h.x0 + eps > h.x1 - eps) continue;
+        events.push({y: h.y, prio: 1, h});
+      }
+      events.sort((p, q) => p.y - q.y || p.prio - q.prio);
+      const m = xs.length;
+      let size = 1;
+      while (size < m) size <<= 1;
+      const tree = new Int32Array(size << 1);
+      const active = Array.from({length: m}, () => []);
+      const visit = (node, nl, nr, ql, qr, h) => {
+        if (!tree[node] || nr < ql || nl > qr) return;
+        if (nl === nr) {
+          for (const v of active[nl]) {
+            if (v.w === h.w || junctions.has(A.pointKey([v.x, h.y]))) continue;
+            const key = h.w.id + "/" + h.n;
+            let arr = map.get(key);
+            if (!arr) map.set(key, arr = []);
+            arr.push(v.x);
+          }
+          return;
+        }
+        const mid = (nl + nr) >> 1;
+        visit(node << 1, nl, mid, ql, qr, h);
+        visit((node << 1) | 1, mid + 1, nr, ql, qr, h);
+      };
+      for (const ev of events) {
+        if (ev.prio === 2) {
+          const v = ev.v, bucket = active[v.xi];
+          v.slot = bucket.length;
+          bucket.push(v);
+          for (let p = size + v.xi; p > 0; p >>= 1) tree[p]++;
+        } else if (ev.prio === 0) {
+          const v = ev.v, bucket = active[v.xi], last = bucket.pop();
+          if (last !== v) { bucket[v.slot] = last; last.slot = v.slot; }
+          for (let p = size + v.xi; p > 0; p >>= 1) tree[p]--;
+        } else if (tree[1]) {
+          const h = ev.h, xLo = h.x0 + eps, xHi = h.x1 - eps;
+          let lo = 0, hi = m;
+          while (lo < hi) { const mid = (lo + hi) >> 1; if (xs[mid] < xLo) lo = mid + 1; else hi = mid; }
+          let rLo = lo, rHi = m;
+          while (rLo < rHi) { const mid = (rLo + rHi) >> 1; if (xs[mid] <= xHi) rLo = mid + 1; else rHi = mid; }
+          if (lo <= rLo - 1) visit(1, 0, size - 1, lo, rLo - 1, h);
+        }
       }
     }
     const entry = {sig, map};
@@ -1149,14 +1070,14 @@ globalThis.WaffleSchObjects = (() => {
     return out.sort((a, b) => a.name.localeCompare(b.name, "en", {numeric:true}));
   }
   function layoutEntries(ports, existing = []) {
-    const have = new Set(existing.map(e => entryPort(e.name))), sides = {left:[], right:[]};
-    for (const e of existing) if (sides[e.side]) sides[e.side].push(e.offset);
+    const have = new Set(existing.map(e => entryPort(e.name))), sides = {left:new Set(), right:new Set()};
+    for (const e of existing) if (sides[e.side]) sides[e.side].add(e.offset);
     const out = [];
     for (const p of ports) {
       if (have.has(p.name)) continue;
       const side = p.io === "output" ? "right" : "left", used = sides[side];
-      let offset = GRID * 2; while (used.includes(offset)) offset += GRID * 2;
-      used.push(offset); out.push({id:A.id(), name:p.name, side, offset, io:p.io || "unspecified", ...(p.harnessType ? {harnessType:p.harnessType} : {})});
+      let offset = GRID * 2; while (used.has(offset)) offset += GRID * 2;
+      used.add(offset); out.push({id:A.id(), name:p.name, side, offset, io:p.io || "unspecified", ...(p.harnessType ? {harnessType:p.harnessType} : {})});
     }
     return out;
   }
@@ -1201,32 +1122,25 @@ globalThis.WaffleSchObjects = (() => {
   // touched (optional): a list that receives the symbol and the wires that followed its entries.
   function syncEntries(symbol, child, parent, defs, touched) {
     A.locks.automatic("synced");
-    const ports = portsOf(child), names = new Set(ports.map(p => p.name));
+    const ports = portsOf(child), portByName = new Map(ports.map(p => [p.name, p]));
     let added = [];
     const changed = withEntryWires(parent, defs, symbol, () => {
       added = layoutEntries(ports, symbol.entries);
       symbol.entries.push(...added);
-      for (const e of symbol.entries) {const p = ports.find(q => q.name === entryPort(e.name)); if (p && e.io !== p.io && p.io !== "unspecified") e.io = p.io;}
+      for (const e of symbol.entries) {const p = portByName.get(entryPort(e.name)); if (p && e.io !== p.io && p.io !== "unspecified") e.io = p.io;}
       fitSymbol(symbol);
     });
     touched?.push(...changed);
-    return {added:added.map(e => e.name), unmatched:symbol.entries.filter(e => !names.has(entryPort(e.name))).map(e => e.name)};
+    return {added:added.map(e => e.name), unmatched:symbol.entries.filter(e => !portByName.has(entryPort(e.name))).map(e => e.name)};
   }
 
   // ------------------------------------------------------------------ editor tools
   // The editor calls command(action, ctx). Interactive placement runs while the editor's
   // tool is "sch-place": click(p), preview(p), rotate(step), finish() and cancel().
-  const COMMANDS = {
-    "sch-power":"Power port", "sch-port":"Port", "sch-offsheet":"Off-sheet connector", "sch-sheet-symbol":"Sheet symbol",
-    "sch-sheet-entry":"Sheet entry", "sch-bus":"Bus", "sch-bus-entry":"Bus entry",
-    "sch-harness-connector":"Harness connector", "sch-harness-entry":"Harness entry", "sch-signal-harness":"Signal harness",
-    "sch-noerc":"Generic no ERC", "sch-directive-netclass":"Net class directive", "sch-directive-diffpair":"Differential pair directive", "sch-directive-rule":"PCB rule directive",
-    "sch-compile-mask":"Compile mask", "sch-blanket":"Blanket", "sch-text":"Text string",
-    "sch-frame":"Frame", "sch-textframe":"Text frame", "sch-note":"Note", "sch-line":"Line", "sch-rect":"Rectangle", "sch-arc":"Arc", "sch-polygon":"Polygon",
-    "sch-image":"Image", "sch-hierarchy-up":"Up hierarchy", "sch-hierarchy-down":"Down hierarchy", "sch-sync-entries":"Synchronise sheet entries and ports…",
-    "sch-hop-overs":"Hop-over wire crossings"
-  };
-  const handles = a => Object.hasOwn(COMMANDS, a);
+  const COMMANDS = new Set(`power port offsheet sheet-symbol sheet-entry bus bus-entry harness-connector harness-entry signal-harness noerc directive-netclass
+    directive-diffpair directive-rule compile-mask blanket text frame textframe note line rect arc polygon image hierarchy-up hierarchy-down
+    sync-entries hop-overs`.split(/\s+/).map(a => "sch-" + a));
+  const handles = a => COMMANDS.has(a);
   const el=(...args)=>WaffleNavCommon.el(...args), button=(label,fn,cls)=>cls==="sch-entry-remove"?WaffleNavCommon.button(label,fn,cls+" ui-dismiss-glyph ui-dismiss-glyph-small"):WaffleNavCommon.actionButton(label,fn,cls);
   // A Place command loads its tools on demand. Focusing or pointing at the command may prepare them.
   const T = () => globalThis.WaffleSchObjectTools;
@@ -1278,8 +1192,8 @@ globalThis.WaffleSchObjects = (() => {
   // Object kind names, as the inspector, Place menu and review rows show them.
   const LABELS = {netlabel:"Net label", power:"Power port", port:"Port", offsheet:"Off sheet connector", sheetsymbol:"Sheet symbol", bus:"Bus", busentry:"Bus entry",
     harnessconnector:"Harness connector", signalharness:"Signal harness", noerc:"No ERC", directive:"Directive", textframe:"Text frame", image:"Image", compilemask:"Compile mask", blanket:"Blanket"};
-  // A kind's name from LABELS in the case its place wants: "title" for menu headings, "lower" inside a sentence.
-  const kindLabel = (kind, style) => { const l = LABELS[kind] || ""; return style === "title" ? l.replace(/\b\w/g, c => c.toUpperCase()) : style === "lower" ? l.toLowerCase() : l; };
+  // A kind's name from LABELS, "lower" inside a sentence.
+  const kindLabel = (kind, style) => { const l = LABELS[kind] || ""; return style === "lower" ? l.toLowerCase() : l; };
   function addControls(parent, build, info) {
     if (globalThis.WaffleSchObjectInspector) build(globalThis.WaffleSchObjectInspector, parent);
     else globalThis.WaffleLazy?.appendOnLoad("WaffleSchObjectInspector", parent, build, info);
@@ -1299,49 +1213,20 @@ globalThis.WaffleSchObjects = (() => {
   function partParameters(panel, part, def, c) {
     addControls(panel, (ui, target) => ui.partParameters(target, part, def, c, toolHost), c.info);
   }
-  const exported = {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, COMMANDS, LABELS, kindLabel, isBus, busGroup:group, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busSlots, busNetworks,
+  const exported = {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, LABELS, kindLabel, isBus, busGroup:group, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busSlots, busNetworks,
     isFrame, frameBounds, frameContents, maskedIds, maskedExport, blanketContains, blanketPerimeter, blanketNets, grips, hasEntries, reflow, resizeAt, withEntryWires, editEntries, resizeBox, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
     hotspots, netSources, portShape, directiveText, box, hit, entryBox, entryAt, edgeAt, validateItem, draw, text, textWidth, hops, hopPath, shownParams, drawParams, make, powerStyleFor, isPort, portsOf, layoutEntries,
     fitSymbol, syncEntries, handles, command, live, click, preview, finish, rotatable, upright, turnable, floatingTurns, cancel, active, dblclick, inspector,
     partParameters, directives, toolHost, owns:i => KINDS.has(i?.kind)};
   WaffleKernelHost.provide("schObjects", exported);
+  WaffleKernelHost.when("model", W => W.registerValidator("schObjects", {
+    item(i, _d, {invalid, lenient}) { validateItem(i, invalid, lenient); }
+  }), "validator:schObjects");
+  WaffleKernelHost.when("apiCalls", C => C.provideTransactionHost("schematicObjects", {frameContents}), "tx:schematicObjects");
   return exported;
 })();
 globalThis.document && addEventListener("DOMContentLoaded", () => {
-  const N = globalThis.WaffleNavCommon, id = "sch-noerc-unused", opt = after => ({...(after ? {after} : {}), scope:"schematic"});
-  N?.menuItem("place", id, "Directives » No ERC on unused pins", opt("sch-noerc"));
-  N?.menuItem("place", "sch-directive-netclass", "Directives » Net class", opt(id));
-  N?.menuItem("place", "sch-directive-diffpair", "Directives » Differential pair", opt("sch-directive-netclass"));
-  N?.menuItem("place", "sch-directive-rule", "Directives » PCB rule", opt("sch-directive-diffpair"));
-  N?.menuItem("place", "sch-compile-mask", "Directives » Compile mask", opt("sch-directive-rule"));
-  N?.menuItem("place", "sch-blanket", "Directives » Blanket", opt("sch-compile-mask"));
-  N?.menuItem("place", "sch-harness-connector", "Harness » Harness connector…", opt("sch-sheet-entry"));
-  N?.menuItem("place", "sch-harness-entry", "Harness » Harness entry", opt("sch-harness-connector"));
-  N?.menuItem("place", "sch-signal-harness", "Harness » Signal harness", opt("sch-harness-entry"));
-  N?.menuItem("place", "sch-auto-wire", "Auto-wire", opt("wire"));
-  N?.menuItem("edit", "sch-smart-paste", "Smart paste…", opt("paste-array"));
-  N?.menuItem("edit", "sch-move-detach", "Move without wires", opt("split-wire"));
-  N?.menuItem("tools", "sch-parameter-manager", "Parameter manager…", opt());
-  N?.menuItem("design", "sch-sheet-template", "Sheet template…", opt());
-  try {
-    const K = globalThis.WaffleKeymap;
-    for (const [cmd, category, title, edits, needs] of [
-      [id, "Place", "Place No ERC on unused pins (selected parts or sheet)", "document"],
-      ["sch-directive-netclass", "Place", "Place Net Class directive"],
-      ["sch-directive-diffpair", "Place", "Place Differential Pair directive"],
-      ["sch-directive-rule", "Place", "Place PCB Rule directive"],
-      ["sch-compile-mask", "Place", "Place compile mask"],
-      ["sch-blanket", "Place", "Place blanket"],
-      ["sch-harness-connector", "Place", "Place harness connector…"],
-      ["sch-harness-entry", "Place", "Place harness entry"],
-      ["sch-signal-harness", "Place", "Place signal harness"],
-      ["sch-auto-wire", "Place", "Place point-to-point auto-wire"],
-      ["sch-smart-paste", "Edit", "Smart paste between ports, net labels and sheet entries"],
-      ["sch-move-detach", "Edit", "Move selection without dragging attached wires", "", "some"],
-      ["sch-parameter-manager", "Tools", "Parameter Manager (project-wide)"],
-      ["sch-sheet-template", "Design", "Sheet templates and title block"]
-    ]) K?.registerCommand?.({when:"schematic", id:cmd, title, category, edits, needs});
-  } catch {}
+  const N = globalThis.WaffleNavCommon;
   N?.ready(h => h.addLiveTool(WaffleSchObjects.live(h)));
-  N?.ready(h => h.registerAction(id, () => (globalThis.WaffleLazy ? WaffleLazy.need(["WaffleSchPlace", "WaffleERC"]) : Promise.resolve()).then(() => WaffleSchPlace.noErcCommand(h), e => h.info(e.message))));
+  N?.ready(h => h.registerAction("sch-noerc-unused", () => (globalThis.WaffleLazy ? WaffleLazy.need(["WaffleSchPlace", "WaffleERC"]) : Promise.resolve()).then(() => WaffleSchPlace.noErcCommand(h), e => h.info(e.message))));
 }, {once:true});

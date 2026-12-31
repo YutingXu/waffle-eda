@@ -104,6 +104,14 @@ globalThis.WaffleDRCWorker = (() => {
     const storedRules = WaffleRules.stored(doc,project), rules = storedRules || (defaultRules ??= WaffleRules.defaults());
     // Pass `rules` only when storedRules exists; omitting it lets compiled() see `rules === source` (null === null) and keep its cache.
     const compiled = () => WaffleRules.compiled(doc,{defs,project,...(storedRules ? {rules} : null),store:changes?.reader});
+    const models = globalThis.WafflePartModels, bodies = globalThis.WaffleDRCBodies;
+    if (operation === "bodies") {
+      const v = version, key = v ? [v.floor,v.outer - (v.meanders || 0),v.project,v.parameters,v.library].join("/") : request.outer;
+      const made = await inSlices((state.bodies ??= bodies.session()).steps(doc,defs,rules,{project,journal:changes?.reader,version:v,key,enclosure:enc,order:engine.board(doc,v?.seq)?.order}), stopped);
+      if (made === undefined) return {};
+      // (again: the heights that the online check reported may be others, now that files have been read)
+      return {...made,lacking:models.lacking(project,doc),again:online("componentHeight") && state.learnt !== models.learnt()};
+    }
     if (operation === "report") {
       const result = await inSlices(WaffleRules.checkBoardSteps(doc,defs,rules,{project,types:request.types,compiled:compiled(),...(request.limit != null ? {limit:request.limit} : null),...(enc ? {enclosure:enc} : null)}),stopped);
       return result ? {result} : null;
@@ -123,12 +131,16 @@ globalThis.WaffleDRCWorker = (() => {
       return {result, netWide: result.netWide ?? engine.netWide?.(), nets: result.nets, checkedNets: result.checkedNets};
     }
     if (operation === "online") {
+      if (state.learnt !== models?.learnt()) engine.recheck(["componentHeight"]);
+      state.learnt = models?.learnt();
+      const clears = !!bodies?.checks(doc,rules);
+      if (!clears) state.bodies = void state.bodies?.drop();
       const first = () => stopped() && wasted();
       const result = await inSlices(engine.updateSteps(doc,defs,rules,hint),first);
       if (!result) return features.release(), null;
       const board = engine.board(doc,version?.seq);
       const list = Object.keys(WaffleDRCFixes.EXTRA).some(online) ?
-        WaffleDRCFixes.online(doc,defs,result.violations,extras,{store:changes?.reader,project,settle:false,board})
+        WaffleDRCFixes.online(doc,defs,result.violations,extras,{store:changes?.reader,project,settle:false,board,copper:request.copper})
           .filter(v => online(v.type)) : result.violations;
       const later = request.copper === false, here = id => id == null || !board || board.order.has(id);
       let copper;
@@ -143,9 +155,14 @@ globalThis.WaffleDRCWorker = (() => {
       features.release();
       return marked(state,request,{...result,complete:result.complete !== false && !copper?.pending,violations:list,pours,poured:engine.poured(),...(later ? {gone:engine.gone()} : null),
         ...(result.netWide !== undefined ? {netWide:result.netWide} : null),
-        serials:serials(list),pourSerials:serials(pours),seeded:engine.seeded(),wantsStore:engine.wantsStore()},
+        serials:serials(list),pourSerials:serials(pours),seeded:engine.seeded(),wantsStore:engine.wantsStore(),
+        // (a "bodies" request is due: bodies to judge against each other, or files that a height was read without)
+        wantsBodies:clears || models?.lacking(project,doc).length ? {clears} : null},
         [["violations","serials"],["pours","pourSerials"]],true);
     }
+    state.learnt = models?.learnt();
+    const clears = !!bodies?.checks(doc,rules);
+    if (!clears) state.bodies = void state.bodies?.drop();
     options.compiled = compiled();
     let pours;
     const result = await inSlices(WaffleRules.checkBoardSteps(doc,defs,rules,{...options,onPours:rows => {pours=rows;}}),stopped);
@@ -157,7 +174,9 @@ globalThis.WaffleDRCWorker = (() => {
       {...options,seedOnline:request.seedOnline,reader:changes.reader,summary:result.rules},undefined,hint.floor);
     const list = local.filter(v => !Object.hasOwn(WaffleDRCFixes.EXTRA,v.type)).concat(findings.filter(v => online(v.type)));
     state.pours = pours;
-    return marked(state,request,{result,pours,poured:engine.poured(),list,serials:serials(list),pourSerials:serials(pours),seeded:engine.seeded(),wantsStore:engine.wantsStore()},
+    return marked(state,request,{result,pours,poured:engine.poured(),list,serials:serials(list),pourSerials:serials(pours),seeded:engine.seeded(),wantsStore:engine.wantsStore(),
+      wantsBodies:clears || models?.lacking(project,doc).length ? {clears} : null,
+      ...(doc.mcad?.enclosure || rules.list?.some(r => (r.impedanceProfile || ["componentClearance","returnPath","currentCapacity"].includes(r.type)) && r.enabled !== false) ? {unfit:WaffleVariants.leftOut(project,doc,defs).join()} : null)},
       [["list","serials"],["pours","pourSerials"]],false);
   }
   return {check, rememberEnclosure, forget:doc => {

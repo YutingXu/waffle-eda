@@ -138,7 +138,7 @@ const build = (o = {}) => {
   assert(c0.startsWith("1 0 0 -1 0 841.89 cm\nq\n"), "Y-down device space");
   assert.match(c0, /10 10 m\n50 10 l\n50 50 l\nh\nf/);
   assert.match(c0, /\/G50 gs/); assert.match(c0, /1.5 w\n1 J\n2 j\n\[3 2\] 1 d/);
-  assert.match(c0, /Q\nq\n10 10 m\n100 10 l\n100 100 l\nh\nW n\n/, "clip group");
+  assert.match(c0, /\nq\n10 10 m\n100 10 l\n100 100 l\nh\nW n\n[\s\S]*?\nQ\n/, "clip group");
   assert.match(c0, /BT \/H 1 Tf 0 Tr 12 0 0 -12 20 80 Tm \(Hello \\\(\x80\\\)\) Tj ET/, "WinAnsi text with escapes");
   assert.match(c0, /q 20 0 0 -10 100 110 cm \/I1 Do Q/);
   const res = [...pdf.objs.values()].find(o => /\/ProcSet/.test(o.dict)).dict;

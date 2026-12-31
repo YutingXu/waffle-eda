@@ -1,8 +1,11 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 
 globalThis.WaffleBlocks = (() => {
   const A=Waffle;
   if(!globalThis.WafflePlacement && typeof require==="function")require("../pcb-placement/placement.js");
+  // @ts-ignore CommonJS loads it.
+  if (!globalThis.WaffleBodyModels && typeof require === "function") require("../../kernel/model/body-models.js");
   const P=WafflePlacement;
   const types=new Set(["part","track","via","pad","graphic","label","polygon"]);
   const v1Types=new Set(["part","track","via","pad","graphic","label"]);
@@ -19,6 +22,7 @@ globalThis.WaffleBlocks = (() => {
        !block.items.every(i=>allowedKinds.has(i?.kind))||!Array.isArray(block.library))throw Error("Invalid Waffle layout block.");
     const doc=A.sheet("pcb","Block");
     doc.items=block.items;
+    if(block.bodyModels!=null)doc.bodyModels=block.bodyModels;
     A.validate({format:"atrium",version:1,name:block.name,documents:[doc],library:block.library});
     const used=new Set(block.items.filter(i=>i.kind==="part").map(i=>i.def));
     if(block.library.some(d=>!used.has(d.id)))throw Error("The block contains an unused definition.");
@@ -48,7 +52,8 @@ globalThis.WaffleBlocks = (() => {
       A.moveItem(item,-x0,-y0);items.push(item);
     }
     if(!items.length)throw Error("The rectangle contains no complete PCB objects.");
-    return validate({format:"waffle-block",version:2,name:name.trim()||"Layout block",size:[x1-x0,y1-y0],library,items});
+    const bodyModels=WaffleBodyModels.of(items,doc);
+    return validate({format:"waffle-block",version:2,name:name.trim()||"Layout block",size:[x1-x0,y1-y0],library,items,...(bodyModels.length?{bodyModels}:{})});
   }
 
   function* netObjects(block) {
@@ -92,7 +97,7 @@ globalThis.WaffleBlocks = (() => {
   function prepare(project,block,point,mapping=new Map()) {
     validate(block);
     if(!finitePoint(point))throw Error("Invalid block insertion point.");
-    const existing=boardNets(project), sources=netNames(block);
+    const {source,left}=WaffleBodyModels.arriving(block,project),existing=boardNets(project), sources=netNames(block);
     const specified=new Set();
     for(const [from,to] of mapping){
       if(!sources.includes(from)||!existing.has(to))throw Error("Choose a net that exists in the destination project.");
@@ -103,7 +108,7 @@ globalThis.WaffleBlocks = (() => {
     let instance=1;
     while(local.some(s=>existing.has("B"+instance+"/"+s)))instance++;
     for(const name of local)nets.set(name,"B"+instance+"/"+name);
-    const copies=A.clone({items:block.items,library:block.library});
+    const copies=A.clone({items:source.items,library:source.library});
     remapEntities(netObjects(copies),nets);
     // A block's definition reuses the project's when it is the same footprint (placement.js matchingDefinition).
     const newDefs=[],defIds=new Map(),known=[...project.library];
@@ -122,39 +127,10 @@ globalThis.WaffleBlocks = (() => {
       }
       A.moveItem(item,point[0],point[1]);
     }
-    return {items:copies.items,library:newDefs,nets};
+    return {items:copies.items,library:newDefs,nets,left,models:source};
   }
 
   function sizeLabel([w,h],unit) {return A.units.value(w,unit,2)+" × "+A.units.format(h,unit,2);}
-  function element(tag,text,className) { return WaffleNavCommon.el(tag, text, className); }
-  function button(parent,label,fn) {
-    const b=element("button",label);b.type="button";b.onclick=fn;parent.append(b);return b;
-  }
-  function row(parent,className="work-toolbar") {
-    const e=element("div",null,className);parent.append(e);return e;
-  }
-  function dialog(title) {
-    const dlg=element("dialog",null,"work-dialog blocks-dialog"),h=element("h2",title);h.id="blocks-title-"+A.id();
-    dlg.setAttribute("aria-labelledby",h.id);dlg.append(h);
-    document.body.append(dlg);dlg.addEventListener("close",()=>dlg.remove(),{once:true});return dlg;
-  }
-  function footer(dlg) {return row(dlg,"work-actions");}
-  function show(dlg, initialFocus) {
-    const [title, ...body] = dlg.children;
-    const actions = body.pop();
-    globalThis.WaffleShell?.adoptDialog?.(dlg, {title, body, actions, initialFocus});
-    dlg.showModal();
-  }
-  function primary(b) {b.classList.add("is-primary");return b;}
-  // Errors sit above the footer and are announced; repeated errors replace each other.
-  function say(dlg,text) {
-    let n=dlg.querySelector(".work-error");
-    if(!n){n=element("p",null,"work-note work-error");n.setAttribute("role","alert");const f=dlg.querySelector(".work-actions");if(f)f.before(n);else dlg.append(n);}
-    n.textContent=text;return n;
-  }
-  function tip(parent,text) {
-    const n=element("p",text,"work-note");parent.append(n);return n;
-  }
   // A stored block by ID or by name in any case: the one rule for finding, naming and replacing blocks.
   const sameName=(a,b)=>String(a).toLowerCase()===String(b).toLowerCase();
   function find(project,key){
@@ -175,27 +151,30 @@ globalThis.WaffleBlocks = (() => {
     return at>=0;
   }
   function addBlock(ctx,block) {
-    const copy=A.clone(validate(block));
+    const {source,left}=WaffleBodyModels.arriving(validate(block),ctx.project),copy=A.clone(source);
     if(ctx.edit(()=>store(ctx.project,copy),undefined,[{fields:["layoutBlocks"]}])===false)return null;
+    if(left)ctx.info(left);
     return copy;
   }
   // The block as a paste plan (paste-plan.js): the editor holds it on the cursor and a click places it.
   // It lands on the board as it is when it is placed.
   function placement(ctx,block,mapping) {
-    const {project,doc,defs}=ctx,{items,library}=prepare(project,block,[0,0],mapping),all=new Map([...defs,...library.map(d=>[d.id,d])]);
-    return {items,library,defs:all,bounds:A.docBounds({...doc,outline:[],items},all),commit(at){
+    const {project,doc,defs}=ctx,{items,library,left,models}=prepare(project,block,[0,0],mapping),all=new Map([...defs,...library.map(d=>[d.id,d])]);
+    return {items,library,left,defs:all,bounds:A.docBounds({...doc,outline:[],items},all),commit(at){
       const {project,doc}=ctx;
       project.library.push(...library);
+      WaffleBodyModels.add(doc,items,models);
       for(const i of items){A.moveItem(i,at[0],at[1]);doc.items.push(i);}
       return items.map(i=>i.id);
     }};
   }
+  let K=null; // The library, from open(), which every form here follows.
   // A banded dialog (the list grows with every capture): the two commands on the Blocks head, the stored blocks as
   // rows with Place and Export… as row actions, and import errors in the footer status.
   async function open(ctx) {
     if(ctx.doc.kind!=="pcb"){ctx.info("Choose a PCB layout to work with reusable blocks.");return;}
     cancel();
-    const K=await WaffleLazy.need("WaffleUIKit");
+    K=await WaffleLazy.need("WaffleUIKit");
     if(ctx.isCurrent?.()===false)return;
     let dlg=null;
     const quiet=(label,run)=>K.button(label,{variant:"quiet",size:"sm",run});
@@ -213,7 +192,7 @@ globalThis.WaffleBlocks = (() => {
       }catch(error){ctx.info(error.message);dlg.update({status:K.statusLine("Couldn’t import that block: "+error.message,{tone:"danger"})});}
     });
     const stored=ctx.project.layoutBlocks||[];
-    const rows=stored.map(block=>K.row({title:block.name,detail:block.items.length+(block.items.length===1?" object":" objects")+" · "+sizeLabel(block.size,ctx.project.units),actions:[
+    const rows=stored.map(block=>K.row({title:block.name,detail:about(block,ctx),actions:[
       K.button("Place",{size:"sm",run:()=>{dlg.close();placeDialog(ctx,block);}}),
       K.button("Export…",{size:"sm",run:async()=>{
         try {
@@ -225,49 +204,48 @@ globalThis.WaffleBlocks = (() => {
     dlg=WaffleShell.dialog({title:"Layout blocks",frame:"banded",body:[K.section("Blocks",{actions:[capture,importBlock]},content)],actions:[{label:"Close",role:"primary"}]});
     return dlg;
   }
+  const about=(block,ctx,noun="object")=>block.items.length+" "+noun+(block.items.length===1?"":"s")+" · "+sizeLabel(block.size,ctx.project.units);
+  // The form of one block: a line about it, its fields, and Cancel before the actions given.
+  const blockForm=(title,text,fields,actions,more)=>WaffleShell.dialog({title,body:[K.el("p",null,text),...fields],actions:[{label:"Cancel",role:"dismiss"},...actions],...more});
   function captureDialog(ctx,block) {
-    const dlg=dialog("Save layout block");
-    tip(dlg,block.items.length+(block.items.length===1?" PCB object":" PCB objects")+" · "+sizeLabel(block.size,ctx.project.units));
-    const field=element("label",null,"work-form"),input=element("input");input.value=block.name;
-    field.append(element("span","Block name"),input);dlg.append(field);
-    const controls=footer(dlg);
-    function save(place){
-      const name=input.value.trim();if(!name){input.focus();return;}
-      const saved=addBlock(ctx,{...block,name});if(!saved)return;
-      dlg.close();
-      if(place)placeDialog(ctx,saved);else ctx.info("Saved "+saved.name+" to this project.");
-    }
-    button(controls,"Cancel",()=>dlg.close());button(controls,"Save and place",()=>save(true));primary(button(controls,"Save block",()=>save(false)));
-    input.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();save(false);}};
-    show(dlg,input);input.focus();input.select();
+    const input=K.field({value:block.name});input.required=true;input.pattern=".*\\S.*";
+    const save=place=>()=>{
+      if(!input.reportValidity())return false;
+      const saved=addBlock(ctx,{...block,name:input.value.trim()});if(!saved)return false;
+      if(place)queueMicrotask(()=>placeDialog(ctx,saved));else ctx.info("Saved "+saved.name+" to this project.");
+    };
+    blockForm("Save layout block",about(block,ctx,"PCB object"),[K.propRow("Block name",input)],
+      [{label:"Save and place",run:save(true)},{label:"Save block",role:"primary",run:save(false)}],{size:"small",labelWidth:120,form:true,initialFocus:input});
+    input.select();
   }
+  // Banded, as the net list scrolls.
   function placeDialog(ctx,block) {
     if(ctx.isCurrent?.()===false)return;
-    const dlg=dialog("Place "+block.name),mapping=new Map(),destinations=[...boardNets(ctx.project)].sort();
-    tip(dlg,"Each copy gets new designators and separate nets. Map individual nets to make intended connections.");
-    const names=netNames(block);
-    if(names.length&&destinations.length){
-      const details=element("details"),grid=element("div",null,"work-form");details.append(element("summary","Net connections ("+names.length+")"),grid);dlg.append(details);
-      for(const name of names){
-        const label=element("label");
-        label.append(element("span",name));const select=element("select");select.setAttribute("aria-label","Connect "+name);
-        select.append(new Option("New isolated net",""));for(const dest of destinations)select.append(new Option(dest,dest));
-        select.onchange=()=>{if(select.value)mapping.set(name,select.value);else mapping.delete(name);};
-        label.append(select);grid.append(label);
-      }
-    }
-    const r=footer(dlg);button(r,"Cancel",()=>dlg.close());
-    primary(button(r,"Choose position",async()=>{
-      if(ctx.isCurrent?.()===false)return;
-      if(new Set(mapping.values()).size!==mapping.size){ctx.info("Each block net needs a separate destination.");say(dlg,"Two block nets point at the same board net. Choose a different destination for each net, or leave one as a new isolated net.");return;}
-      dlg.close();
+    const mapping=new Map(),destinations=[...boardNets(ctx.project)].sort(),names=destinations.length?netNames(block):[];
+    const shared=K.el("div");shared.hidden=true;
+    const rows=names.map(name=>K.propRow(name,K.select([["","New isolated net"],...destinations.map(to=>[to,to])],{label:"Connect "+name,onChange:to=>{
+      if(to)mapping.set(name,to);else mapping.delete(name);
+      shared.hidden=true;
+    }})));
+    const start=async()=>{
       try{
         await WaffleLazy.forContent(ctx.project,{documents:[{kind:"pcb",items:block.items}],library:block.library});
         if(ctx.isCurrent?.()===false)return;
         ctx.placePlan(placement(ctx,block,mapping));
       }catch(error){ctx.info(error.message);return;}
       ctx.info("Click to place the block’s top-left corner. Escape cancels.");
-    }));show(dlg);
+    };
+    blockForm("Place "+block.name,"Each copy gets new designators and separate nets. Map individual nets to make intended connections.",
+      [shared,rows.length&&K.section("Net connections",{count:rows.length,collapsible:true,open:false},...rows)],
+      [{label:"Choose position",role:"primary",run:()=>{
+        if(new Set(mapping.values()).size!==mapping.size){
+          shared.hidden=false;
+          shared.replaceChildren(K.notice({tone:"danger",live:true,text:"Two block nets point at the same board net. Choose a different destination for each net, or leave one as a new isolated net."}));
+          shared.scrollIntoView({block:"nearest"});
+          return false;
+        }
+        void start();
+      }}],{className:"blocks-dialog",frame:rows.length?"banded":"plain",labelWidth:160});
   }
   function canvasClick(point) {
     if(!gesture)return false;
@@ -285,5 +263,8 @@ globalThis.WaffleBlocks = (() => {
     const [x,y,x1,y1]=rectangle(gesture.start,cursor);
     return {kind:"graphic",layer:"Mechanical",width:.12,closed:true,points:[[x,y],[x1,y],[x1,y1],[x,y1]]};
   }
+  WaffleKernelHost.when("model", W => W.registerValidator("blocks", {
+    project(p) { if (p.layoutBlocks != null) p.layoutBlocks.forEach(b => validate(b)); }
+  }), "validator:blocks");
   return {open,canvasClick,cancel,overlay,capture,prepare,validate,find,store,netNames};
 })();

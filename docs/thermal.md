@@ -6,10 +6,10 @@ Waffle has three thermal tools for board layouts:
 |---|---|
 | **Tools › Thermal › Current capacity check** | Every track segment, pad and via barrel of the nets that carry a current, against an allowed temperature rise (IPC-2152). |
 | **Tools › Thermal › Temperature rise map…** | An **estimate** of the board's steady-state temperature rise, per copper layer, as a colour map on the board. |
-| **Design › Current capacity rules…** (and the **Current Capacity** rule type under *Electrical* in **Design › Rules…**) | The design rule that the DRC checks: nets or classes get a required current and an allowed rise. |
+| **Design › Current capacity rules…** (and the **Current Capacity** rule type under *Electrical* in **Design › Design rules…**) | The design rule that the DRC checks: nets or classes get a required current and an allowed rise. |
 | **Tools › Calculators › Current capacity** | The calculator for width ↔ current ↔ rise, with the three methods side by side. |
 
-The MCP server has the read-only tools `current_capacity_check` and `thermal_map`.
+The MCP server has the read-only tools `current_capacity_check` and `thermal_analyze`.
 
 ## Current capacity (IPC-2152)
 
@@ -61,7 +61,7 @@ Each Current Capacity rule has these fields:
 | Via plating (µm) | The barrel plating thickness. |
 
 - **Required current.** The required current is assumed to flow through every conductor of the net, which is conservative for nets that branch.
-- **PDN currents.** With PDN currents, each track and via is checked at the current it actually carries. Where rails share copper, that is the worst case over every on/off combination of rails: each rail on its own, the signed sum of all rails, and where rails run against each other in the same copper, the larger of the positive-direction and negative-direction sums across rails (some rails on, others off), with the return of each going to its own supply and each regulator cascade partitioned into per-rail basis flows without double-counting. In the table, **PDN** marks the current of a rail on its own, **all** that of all rails together, and **part** that of a subset with some rails off. A supply without a pin on the return net is assumed to return to the other supplies, and a note says so. A return net that cannot be solved, because no supply has a pin with copper on it, is named with the result, as a rail that cannot be solved is; each rail that can be solved alone in it is still checked alone. Two setups of one net are both counted. A regulator that is also listed as a load of its input rail draws one current, the larger of the listed one and the one worked out from its output. Where Upstream is left on Automatic, and a rail's source also has a pin on another rail's net of higher voltage, the source is assumed to make the rail from that net, and a note says so. Set Upstream to None (root supply) to refuse that link; a part that is the source of a setup of that net too, such as a connector that supplies both, is not assumed to be a regulator either. Pads are checked only against the required current.
+- **PDN currents.** With PDN currents, each track and via is checked at the current it actually carries. Where rails share copper, that is the worst case over every on/off combination of rails: each rail on its own, the signed sum of all rails, and where rails run against each other in the same copper, the larger of the positive-direction and negative-direction sums across rails (some rails on, others off), with the return of each going to its own supply and each regulator cascade partitioned into per-rail basis flows without double-counting. In the table, **PDN** marks the current of a rail on its own, **all** that of all rails together, and **part** that of a subset with some rails off. A supply without a pin on the return net is assumed to return to the other supplies, and a note says so. A return net that cannot be solved, because no supply has a pin with copper on it, is named with the result, as a rail that cannot be solved is; each rail that can be solved alone in it is still checked alone. Two setups of one net are both counted. A regulator that is also listed as a load of its input rail draws one current, the larger of the listed one and the one worked out from its output. Where Upstream is left on Automatic, and a rail's source also has a pin on another rail's net of higher voltage, the source is assumed to make the rail from that net, and a note says so. Set Upstream to None (root supply) to refuse that link; a part that is the source of a setup of that net too, such as a connector that supplies both, is not assumed to be a regulator either. Connector pins joined only outside the board (for example, externally strapped return pins of a supply) are not modelled as a board path, so current of other rails passing through an external joint is not seen. Pads are checked only against the required current.
 - **What a violation says.** A violation names the current, the rise it causes, the allowed rise and the current the conductor carries at that rise. For example: "3.00 A raises this 0.25 mm track by 130.5 °C > 10 °C; it carries 924 mA at 10 °C". The DRC lists one violation per track, at its worst segment.
 
 ## Temperature rise map (an estimate)
@@ -89,11 +89,11 @@ The map is a **simple steady-state model**. It shows where heat collects and how
     parameters or `doc.thermal.packages`. Pad-area-weighted board temperatures feed a one- or
     two-resistor junction network (`Tj`, top-vs-board heat split, `TjMax` margin warnings).
   - **PDN losses & coupled electro-thermal iteration.** Planar copper, narrow track, via-barrel and
-    series-part I²R losses come from the PDN Analyzer (including multi-stage rails and shared-ground
+    series-part I²R losses come from the PDN analyser (including multi-stage rails and shared-ground
     superposition). Enabling **Coupled electro-thermal (`ρ(T)`)** runs an under-relaxed fixed-point
     loop feeding the spatial board temperature field `T(x, y, l)` back into copper resistivity
     `ρ(T)` inside the PDN solver until `ΔT` and `ΔV` converge (with thermal-runaway detection).
-- **Solver.** The PDN Analyzer's MIC(0)-preconditioned conjugate gradients, in a Web Worker.
+- **Solver.** The PDN analyser's MIC(0)-preconditioned conjugate gradients, in a Web Worker.
 
 ### Not modelled
 
@@ -130,7 +130,7 @@ The map is a **simple steady-state model**. It shows where heat collects and how
 | 1D convecting fin, held base, insulated tip: θ = θb·cosh(m(L−x))/cosh(mL) | worst point within 0.005 % of θb |
 | Thermal-via array (16 vias) under a 1.5 W part to a bottom plane | peak rise 208 → 94 °C, and the bottom layer gets hotter |
 | Cold plate, forced air | both lower the peak |
-| PDN I²R | with one supply, total equals the PDN Analyzer's power. With several, each return goes to its own supply, as in the capacity check; the analyser's drops take their return points as one |
+| PDN I²R | with one supply, total equals the PDN analyser's power. With several, each return goes to its own supply, as in the capacity check; the analyser's drops take their return points as one |
 | Current Capacity rule, negative and positive | a 0.25 mm track fails 3 A at 10 °C and 2.5 mm passes; 0.6 mm pads and a 0.3 mm via fail and a 1 mm via passes; scopes; Net currents; with PDN currents only the branch that carries 3 A fails |
 
 ## Speed

@@ -131,7 +131,7 @@ globalThis.WaffleSameNetClearance = (() => {
 
   function check(doc, defs, rules, opts = {}) {
     const Rl = G.WaffleRules;
-    if (!Rl) throw Error("Design rules (rules.js) are not loaded.");
+    if (!Rl) throw Error("Design rules are not loaded.");
     return Rl.drc(doc, defs, rules ?? Rl.effective(doc, opts.project), {...opts, types: ["sameNetClearance"]});
   }
 

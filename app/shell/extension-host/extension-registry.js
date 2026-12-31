@@ -222,7 +222,7 @@ globalThis.WaffleExtensionRegistry = (() => {
     const X = deps.extensions();
     const el = (tag, text, cls) => WaffleNavCommon.elementIn(doc, tag, text, cls);
     const quiet = (label, run) => K.button(label, {variant: "quiet", size: "sm", run});
-    const urlInput = K.field({type: "url", value: config().url, placeholder: "https://example.org/atrium-extensions.json", label: "Registry URL"});
+    const urlInput = K.field({type: "url", value: config().url, placeholder: "https://example.org/extensions.json", label: "Registry URL"});
     urlInput.spellcheck = false;
     const indexInput = el("input"), pkgInput = el("input");
     indexInput.type = pkgInput.type = "file"; indexInput.hidden = pkgInput.hidden = true;
@@ -250,14 +250,14 @@ globalThis.WaffleExtensionRegistry = (() => {
         quiet("Refresh", guard(async () => { if (!enabled()) return say("Set a registry URL first, or open an index file."); say("Loading…"); render(); await refresh(); say(""); })),
         quiet("Open index file…", () => indexInput.click())],
       body: [split], onClose: () => { view = null; },
-      // Enter in the registry URL changes nothing, as before the builder: Close is not the Enter default.
-      actions: [{label: "Close", role: "primary", default: false}]});
+      actions: [{label: "Close", role: "dismiss", default: false}]});
     d.append(indexInput, pkgInput);
-    // The install action for one package: what it would do, or nothing when it is installed or built in.
+    // The main action, for the chosen package, or none when it is installed or built in. Enter in the registry URL
+    // installs nothing.
     function installAction(e) {
       const present = X?.list().find(x => x.id === e.id);
       if (present?.origin === "builtin" || (present && present.version === e.version)) return null;
-      return {label: (present ? "Update to " + e.version : "Install") + (state.origin === "file" ? " from file…" : ""), role: "utility",
+      return {label: (present ? "Update to " + e.version : "Install") + (state.origin === "file" ? " from file…" : ""), role: "primary", default: false,
         run: state.origin === "file" ? () => { pendingEntry = e; pkgInput.click(); return false; }
           : () => guard(async () => { say("Downloading " + e.name + "…"); render(); const rec = await install(e); installed(e); opts.onInstalled?.(rec.id); })().then(() => false)};
     }
@@ -303,7 +303,7 @@ globalThis.WaffleExtensionRegistry = (() => {
       if (focused) list.querySelector(`[data-package="${CSS.escape(focused)}"]`)?.focus();
       if (chosen) detail(chosen); else main.replaceChildren();
       const action = chosen && installAction(chosen);
-      d.update({status: status ? K.statusLine(status, {tone}) : "", actions: [...(action ? [action] : []), {label: "Close", role: "primary", default: false}]});
+      d.update({status: status ? K.statusLine(status, {tone}) : "", actions: [...(action ? [action] : []), {label: "Close", role: "dismiss", default: false}]});
     }
     view = {dialog: d, render};
     render();

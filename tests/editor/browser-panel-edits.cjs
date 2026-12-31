@@ -29,7 +29,7 @@ module.exports = async function panelEdits(browser) {
     await page?.close();
     page = await browser.newPage({viewport:{width:1440, height:900}, reducedMotion:"reduce"});
     page.setDefaultTimeout(5000);
-    await page.addInitScript(() => localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{"general.startPage":"never", "routing.suggest":false, "routing.livePours":false}})));
+    await page.addInitScript(() => localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{"general.startPage":"never", "routing.suggest":false, "pcb.livePours":"manual"}})));
     page.on("dialog", d => d.dismiss().catch(() => {}));
     page.on("popup", p => p.close().catch(() => {}));
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);

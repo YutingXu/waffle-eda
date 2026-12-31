@@ -1,6 +1,6 @@
 {
   "feature": "savedViews",
-  "title": "Saved Views",
+  "title": "Saved views",
   "editorActions": [
     {"id":"panel","title":"Saved views panel","module":"WaffleViewsPanel"},
     {"id":"capture-current","title":"Save current view","module":"WaffleViewsPanel"}
@@ -12,7 +12,7 @@
   "commands": [
     {
       "id": "list",
-      "title": "List Saved Views",
+      "title": "List saved views",
       "kind": "read",
       "properties": {
         "offset": {"type":"integer", "minimum":0, "maximum":128},
@@ -22,7 +22,7 @@
     },
     {
       "id": "capture",
-      "title": "Capture Saved View",
+      "title": "Capture saved view",
       "kind": "edit",
       "properties": {
         "name": {"type":"string", "minLength":1, "maxLength":200},
@@ -91,7 +91,7 @@
     },
     {
       "id": "rename",
-      "title": "Rename Saved View",
+      "title": "Rename saved view",
       "kind": "edit",
       "properties": {
         "id": {"type":"string", "minLength":36, "maxLength":36},
@@ -101,14 +101,14 @@
     },
     {
       "id": "remove",
-      "title": "Remove Saved View",
+      "title": "Remove saved view",
       "kind": "edit",
       "properties": {"id":{"type":"string", "minLength":36, "maxLength":36}},
       "required": ["id"]
     },
     {
       "id": "apply",
-      "title": "Apply Saved View",
+      "title": "Apply saved view",
       "kind": "state",
       "editorTransition":true,
       "modules": {"mcp":["drawing", "query", "butter-query-service"]},
@@ -117,7 +117,7 @@
     },
     {
       "id": "present",
-      "title": "Start Saved View Sequence",
+      "title": "Start saved view sequence",
       "kind": "state",
       "editorMode": "write",
       "editorTransition":true,
@@ -130,7 +130,7 @@
     },
     {
       "id": "step",
-      "title": "Step Through Saved Views",
+      "title": "Step through saved views",
       "kind": "state",
       "editorMode": "write",
       "editorTransition":true,
@@ -144,7 +144,7 @@
     },
     {
       "id": "export-pdf",
-      "title": "Export Saved Views as PDF",
+      "title": "Export saved views as PDF",
       "kind": "output",
       "outputKind": "saved-views",
       "modules": {

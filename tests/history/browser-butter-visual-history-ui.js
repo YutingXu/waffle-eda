@@ -44,6 +44,47 @@ module.exports = async function visualHistoryUI(browser) {
     await panel.locator(".hist-preview").waitFor({state:"hidden"});
     assert.equal(await panel.locator(".hist-position").textContent(), "Current design");
 
+    // Git commits that arrive while a step or a commit is previewed come in before it: the pager stays with it.
+    // (Only the panel's own request is held back. The History button reads the log ahead as well, and may ask first.)
+    await page.evaluate(() => {
+      const commit = (revision, subject) => ({revision:revision.repeat(4), subject, author:"Fixture Author", date:"2026-11-20T12:00:00Z", parents:[]});
+      const pages = window.logPages = [[commit("1234567890", "Edit labels")], [commit("abcdef1234", "Add labels")]];
+      window.WaffleHost = {folderGitGrant:"visual-history", projectGeneration:1, gitQuery:async (op, {skip} = {}) => op === "projectLog" && (skip === undefined ? {commits:[], more:false}
+        : new Promise(resolve => { window.answerLog = () => { delete window.answerLog; resolve({commits:pages[skip], more:!skip, snapshot:"log"}); }; }))};
+      WaffleNavHost.act("undo");
+    });
+    const position = () => pager.locator(".ui-pager-position").textContent(), place = () => panel.locator(".hist-position").textContent();
+    const answer = async last => {
+      await page.waitForFunction(() => window.answerLog);
+      await page.evaluate(() => answerLog());
+      await page.waitForFunction(last => document.querySelector(".hist-scrub input").max === last, last);
+    };
+    await page.waitForFunction(() => window.answerLog);
+    await panel.locator('.hist-row[data-index="1"]').click();
+    assert.equal(await position(), "2 of 6");
+    await answer("6");
+    assert.deepEqual([await position(), await place()], ["3 of 7", "Place net label N0"]);
+    await panel.locator(".hist-scrub input").focus();
+    await page.keyboard.press("Home");
+    assert.deepEqual([await position(), await place()], ["1 of 7", "Edit labels · 1234567"]);
+    await panel.getByRole("button", {name:"Older commits", exact:true}).click();
+    await answer("7");
+    assert.deepEqual([await position(), await place()], ["2 of 8", "Edit labels · 1234567"]);
+    // The log is read again once a branch was made from the commit: others may be the newest then.
+    await page.evaluate(() => {
+      logPages[0].unshift(...["fedcba9876", "0fedcba987"].map(id => ({...logPages[0][0], revision:id.repeat(4), subject:"Newer"})));
+      window.WaffleGitPicker = {...WaffleGitPicker, createBranch:async (commit, {done}) => done()};
+      const branch = [...document.querySelectorAll(".hist-controls button")].find(b => b.textContent === "Create Git branch…");
+      branch.disabled = false; branch.click(); // (the fixture has no design to read at that commit)
+    });
+    await answer("8");
+    assert.deepEqual([await position(), await place()], ["1 of 9", "Edit labels · 1234567"]);
+    await page.evaluate(() => { WaffleNavHost.act("history-panel"); WaffleNavHost.act("history-panel"); });
+    await page.waitForFunction(() => document.querySelector(".hist-position").textContent === "Current design");
+    assert.equal(await position(), "6 of 9", "a panel opened again shows the current state");
+    await page.evaluate(() => { delete window.WaffleHost; WaffleNavHost.act("redo"); });
+    await page.waitForFunction(() => document.querySelector(".hist-scrub input").max === "5");
+
     // Restore applies as one more undoable edit.
     const before = await page.evaluate(() => WaffleNavHost.undoSteps().history.length);
     await panel.locator('.hist-row[data-index="1"]').click();

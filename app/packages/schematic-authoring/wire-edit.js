@@ -1,4 +1,6 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 
 globalThis.WaffleWireEdit = (() => {
   const A=Waffle;
@@ -505,11 +507,20 @@ globalThis.WaffleWireEdit = (() => {
   function joining(doc,defs,dots){
     const loose=new Set(dots);
     const groups=A.connectivity({...doc,items:doc.items.filter(i=>!(i.kind==="junction"&&(i.auto||loose.has(i))))},defMapOf(defs)).wireGroup;
-    const wires=doc.items.filter(w=>w.kind==="wire"&&groups.has(w.id)).map(w=>[groups.get(w.id),A.wireVertices(w.points)]);
-    const parent=new Map(),root=k=>{while(parent.has(k))k=parent.get(k);return k;},keep=new Set();
+    const wires=[];
+    for(const w of doc.items){
+      if(w.kind!=="wire"||!groups.has(w.id))continue;
+      const v=A.wireVertices(w.points),b=A.bounds(v);
+      if(!b)continue;
+      wires.push({g:groups.get(w.id),v,box:[b[0]-contact,b[1]-contact,b[2]+contact,b[3]+contact]});
+    }
+    const wireIndex=wires.length>8?WaffleSpatial.create(wires,w=>w.box,25.4):null;
+    const parent=new Map(),keep=new Set();
+    const root=k=>{let r=k;while(parent.has(r))r=parent.get(r);while(k!==r){const n=parent.get(k);parent.set(k,r);k=n;}return r;};
     for(const j of dots){
       const p=[j.x,j.y],roots=new Set();
-      for(const [g,v] of wires)if(v.some((q,n)=>n&&on(p,v[n-1],q)))roots.add(root(g));
+      const cands=wireIndex?wireIndex.query([p[0]-contact,p[1]-contact,p[0]+contact,p[1]+contact]):wires;
+      for(const {g,v} of cands)if(v.some((q,n)=>n&&on(p,v[n-1],q)))roots.add(root(g));
       if(roots.size<2)continue;
       const [first,...rest]=roots;
       for(const r of rest)parent.set(r,first);
@@ -559,72 +570,58 @@ globalThis.WaffleWireEdit = (() => {
       for(let n=1;n<pts.length;n++)if(A.nearSegment(p,pts[n-1],pts[n])<contact)return true;
       return false;
     };
-    const at=new Set(doc.items.filter(i=>i.kind==="junction").map(i=>A.pointKey([i.x,i.y])));
-    const add=(p,via)=>{
-      const k=A.pointKey(p);if(at.has(k))return;
-      const cell=buckets.get(Math.floor(p[0]/CELL)+","+Math.floor(p[1]/CELL))||[];
-      if(!needsJunction(p,[...cell.map(i=>all[i]),...large.map(i=>all[i]),...(termAt().get(k)?.items||[])],via,defs))return;
-      at.add(k);
-      const j={id:A.id(),kind:"junction",x:p[0],y:p[1],auto:true};
-      doc.items.push(j);out.push(j);
-      if(Array.isArray(opts.touched))opts.touched.push(j);
-    };
-    const CELL=25.4,boxes=new Array(all.length),verts=new Array(all.length),indexOf=new Map(),buckets=new Map(),large=[];
-    const forCells=(b,fn)=>{
-      const gx0=Math.floor(b[0]/CELL),gx1=Math.floor(b[2]/CELL),gy0=Math.floor(b[1]/CELL),gy1=Math.floor(b[3]/CELL);
-      if((gx1-gx0+1)*(gy1-gy0+1)>64)return false;
-      for(let gx=gx0;gx<=gx1;gx++)for(let gy=gy0;gy<=gy1;gy++)fn(gx+","+gy);
-      return true;
-    };
+    const CELL=25.4,entries=new Array(all.length),indexOf=new Map();
+    let ax0=Infinity,ay0=Infinity,ax1=-Infinity,ay1=-Infinity;
     for(let idx=0;idx<all.length;idx++){
       const w=all[idx],pts=A.wireVertices(w.points);
-      verts[idx]=pts;
-      indexOf.set(w,idx);
       let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
       for(let i=0;i<pts.length;i++){
         const p=pts[i];
         if(p[0]<x0)x0=p[0];if(p[0]>x1)x1=p[0];if(p[1]<y0)y0=p[1];if(p[1]>y1)y1=p[1];
       }
-      const b=boxes[idx]=[x0-contact,y0-contact,x1+contact,y1+contact];
-      if(!forCells(b,ck=>{let arr=buckets.get(ck);if(!arr)buckets.set(ck,arr=[]);arr.push(idx);}))large.push(idx);
+      const box=[x0-contact,y0-contact,x1+contact,y1+contact];
+      if(box[0]<ax0)ax0=box[0];if(box[1]<ay0)ay0=box[1];if(box[2]>ax1)ax1=box[2];if(box[3]>ay1)ay1=box[3];
+      entries[idx]={w,pts,box};
+      indexOf.set(w,idx);
     }
+    const wireIndex=entries.length>8?WaffleSpatial.create(entries,e=>e.box,CELL):null;
     // The terminals near the wires, by point: the objects a wire may pass over (needsJunction).
-    let terms=null;
+    let termState=null;
     const termAt=()=>{
-      if(terms)return terms;
-      let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
-      for(const b of boxes){if(b[0]<x0)x0=b[0];if(b[1]<y0)y0=b[1];if(b[2]>x1)x1=b[2];if(b[3]>y1)y1=b[3];}
-      terms=new Map([...passOver.within([x0,y0,x1,y1])].map(([k,e])=>[k,{p:e.p,items:e.items.slice()}]));
+      if(termState)return termState;
+      const map=new Map([...passOver.within([ax0,ay0,ax1,ay1])].map(([k,e])=>[k,{p:e.p,items:e.items.slice()}]));
       for(const t of terminals)for(const q of A.terminalContacts(t,defs)){
-        const k=A.pointKey(q);let e=terms.get(k);if(!e)terms.set(k,e={p:q,items:[]});if(!e.items.includes(t))e.items.push(t);
+        const k=A.pointKey(q);let e=map.get(k);if(!e)map.set(k,e={p:q,items:[]});if(!e.items.includes(t))e.items.push(t);
       }
-      return terms;
+      const list=[...map.values()];
+      const index=list.length>16?WaffleSpatial.create(list,e=>[e.p[0],e.p[1],e.p[0],e.p[1]],CELL):null;
+      return termState={map,list,index};
+    };
+    const at=new Set(doc.items.filter(i=>i.kind==="junction").map(i=>A.pointKey([i.x,i.y])));
+    const add=(p,via)=>{
+      const k=A.pointKey(p);if(at.has(k))return;
+      const nearWires=wireIndex?wireIndex.query([p[0]-contact,p[1]-contact,p[0]+contact,p[1]+contact]).map(e=>e.w):all;
+      if(!needsJunction(p,[...nearWires,...(termAt().map.get(k)?.items||[])],via,defs))return;
+      at.add(k);
+      const j={id:A.id(),kind:"junction",x:p[0],y:p[1],auto:true};
+      doc.items.push(j);out.push(j);
+      if(Array.isArray(opts.touched))opts.touched.push(j);
     };
     // A moved object's terminal that now sits on a wire.
     for(const t of terminals)for(const q of A.terminalContacts(t,defs))add(q,t);
     const list=targetList?targetList.filter(w=>indexOf.has(w)):all;
     if(!list.length)return out;
-    const seen=new Uint32Array(all.length);
-    let stamp=0;
+    const {list:tList,index:tIndex}=termAt();
     for(const wire of new Set(list)){
-      const wi=indexOf.get(wire),bw=boxes[wi],wPts=verts[wi];
+      const e=entries[indexOf.get(wire)],bw=e.box,wPts=e.pts;
       // The candidates: the touched wire's own vertices, the vertices of nearby wires that lie on it, and
       // the terminals it passes over.
       for(const p of wPts)add(p,wire);
-      for(const {p} of termAt().values())if(onWire(p,wPts,bw))add(p,wire);
-      seen[wi]=++stamp;
-      const testPair=oi=>{
-        if(seen[oi]===stamp)return;
-        seen[oi]=stamp;
-        const bo=boxes[oi];
-        if(bw[2]<bo[0]||bw[0]>bo[2]||bw[3]<bo[1]||bw[1]>bo[3])return;
-        const oPts=verts[oi];
-        for(const q of oPts)if(onWire(q,wPts,bw))add(q,wire);
-      };
-      if(!forCells(bw,ck=>{const arr=buckets.get(ck);if(arr)for(const oi of arr)testPair(oi);})){
-        for(let oi=0;oi<all.length;oi++)testPair(oi);
-      }else{
-        for(const oi of large)testPair(oi);
+      for(const {p} of tIndex?tIndex.query(bw):tList)if(onWire(p,wPts,bw))add(p,wire);
+      for(const o of wireIndex?wireIndex.query(bw):entries){
+        if(o.w===wire)continue;
+        if(!wireIndex&&(bw[2]<o.box[0]||bw[0]>o.box[2]||bw[3]<o.box[1]||bw[1]>o.box[3]))continue;
+        for(const q of o.pts)if(onWire(q,wPts,bw))add(q,wire);
       }
     }
     return out;
@@ -634,11 +631,18 @@ globalThis.WaffleWireEdit = (() => {
   // terminals at the point. passOver: the edit's passOverIndex.
   function nearItems(doc,query,passOver,extra=[]){
     if(!query){
-      const all=doc.items.filter(i=>i.kind==="wire"&&!A.isImplicitWire?.(i)&&i.points?.length>=2),boxes=all.map(w=>A.bounds(w.points));
-      return p=>[...all.filter((w,idx)=>{
-        const b=boxes[idx];
-        return !(p[0]<b[0]-contact||p[0]>b[2]+contact||p[1]<b[1]-contact||p[1]>b[3]+contact);
-      }),...passOver.at(p)];
+      const entries=[];
+      for(const i of doc.items)if(i.kind==="wire"&&!A.isImplicitWire?.(i)&&i.points?.length>=2){
+        const b=A.bounds(i.points);
+        if(b)entries.push({w:i,box:[b[0]-contact,b[1]-contact,b[2]+contact,b[3]+contact]});
+      }
+      const wireIndex=entries.length>8?WaffleSpatial.create(entries,e=>e.box,25.4):null;
+      return p=>{
+        const ws=wireIndex
+          ? wireIndex.query([p[0]-contact,p[1]-contact,p[0]+contact,p[1]+contact]).map(e=>e.w)
+          : entries.filter(e=>!(p[0]<e.box[0]||p[0]>e.box[2]||p[1]<e.box[1]||p[1]>e.box[3])).map(e=>e.w);
+        return [...ws,...passOver.at(p)];
+      };
     }
     const live=new Set(doc.items.map(i=>i.id));
     return p=>{
@@ -653,17 +657,25 @@ globalThis.WaffleWireEdit = (() => {
     const removed=[];
     if(doc?.kind!=="schematic")return removed;
     if(globalThis.WafflePref?.get?.("schematic.autoJunctions",true)===false)return removed;
-    const polys=[];
-    for(const pts of extraPolys)if(pts?.length>=2)polys.push(pts);
-    for(const w of wires||[])if(w?.points?.length>=2)polys.push(w.points);
-    if(!polys.length)return removed;
-    const polyBoxes=polys.map(pts=>A.bounds(pts));
-    const onTouched=p=>polys.some((pts,idx)=>{
-      const b=polyBoxes[idx];
-      if(!b||p[0]<b[0]-contact||p[0]>b[2]+contact||p[1]<b[1]-contact||p[1]>b[3]+contact)return false;
-      for(let n=1;n<pts.length;n++)if(A.nearSegment(p,pts[n-1],pts[n])<contact)return true;
+    const polyEntries=[];
+    const addPoly=pts=>{
+      if(!(pts?.length>=2))return;
+      const b=A.bounds(pts);
+      if(b)polyEntries.push({pts,box:[b[0]-contact,b[1]-contact,b[2]+contact,b[3]+contact]});
+    };
+    for(const pts of extraPolys)addPoly(pts);
+    for(const w of wires||[])addPoly(w?.points);
+    if(!polyEntries.length)return removed;
+    const polyIndex=polyEntries.length>8?WaffleSpatial.create(polyEntries,e=>e.box,25.4):null;
+    const onTouched=p=>{
+      const s=Math.max(1e-9,(Math.abs(p[0])+Math.abs(p[1]))*1e-12);
+      const cands=polyIndex?polyIndex.query([p[0]-s,p[1]-s,p[0]+s,p[1]+s]):polyEntries;
+      for(const {pts,box:b} of cands){
+        if(!polyIndex&&(p[0]<b[0]-s||p[0]>b[2]+s||p[1]<b[1]-s||p[1]>b[3]+s))continue;
+        for(let n=1;n<pts.length;n++)if(A.nearSegment(p,pts[n-1],pts[n])<contact)return true;
+      }
       return false;
-    });
+    };
     const candidates=[];
     for(const item of doc.items){
       // A junction bound to a record of an Altium source stays: that copy writes no removal of it.
@@ -776,5 +788,6 @@ globalThis.WaffleWireEdit = (() => {
     const query=invalidate&&host?.view?.()?.query?b=>host.view().query(doc,defs,b):undefined;
     return finish(doc,defs,items,{...opts,query,invalidate});
   }
+  WaffleKernelHost.when("apiCalls", C => C.provideTransactionHost("wireEdit", {wireSnapshot, finish}), "tx:wireEdit");
   return {begin,place,endpointAt,splitForPart,loose,inserts,autoJunctions,wireSnapshot,finish,finishForHost};
 })();

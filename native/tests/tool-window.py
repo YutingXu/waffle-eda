@@ -146,9 +146,9 @@ assert not gate_a.can_open("about:blank")
 assert gate_a.consume(True, "about:blank") is None
 
 # 3. Child WebView navigation lockdown
-assert Gate.is_allowed_child_uri("about:blank")
-for blocked in ("", None, "about:srcdoc", "https://evil.example/", "file:///app/index.html", "javascript:1"):
-    assert not Gate.is_allowed_child_uri(blocked), blocked
+assert Gate.is_inline_document("about:blank") and Gate.is_inline_document("about:srcdoc") # a figure in a window of its own
+for blocked in ("", None, "about:srcdoc#x", "https://evil.example/", "file:///app/index.html", "javascript:1"):
+    assert not Gate.is_inline_document(blocked), blocked
 
 # 4. Per-instance window tracking, identity-checked unregister, and close_all
 closed_handles = []

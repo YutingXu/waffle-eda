@@ -108,6 +108,20 @@ async function nativeFolderProof(browser,root,pkg) {
       return {reviewed,applied,moved,undone,partial,copied,stale,digestChanged,
         proof:{source:held.editor_source,sha256:held.source_sha256},didNotChange:state()};
     },pkg);
+    // A local agent's suggestion is made from the open design, so it applies in a folder project too, also after a save beside it.
+    await page.evaluate(async () => {
+      await WaffleLazy.need("WaffleAskUI"); await WaffleAskUI.open();
+      const h = WaffleNavHost, live = h.project(), next = Waffle.clone(live);
+      next.documents[0].items.find(row => row.id === "wired-part").value = "Suggested";
+      const proposal = WaffleAgentSteps.suggestion({steps:[{id:"s1",title:"Change R1",tool:"set_values",needs:[],ops:WaffleProposal.diff(live,next)}]},live,{tool:"agent.test"});
+      WaffleAskUI.turns.push({prompt:"Change it.",kind:"local",provider:"claude-code",providerLabel:"Claude Code",status:"answered",reads:[],artifacts:[],
+        result:{status:"answered",text:"Done.",citations:[],proposal,proposalRevision:h.revision()},proposal:"pending",proposalBaseRevision:h.revision()});
+      await WaffleAskUI.refresh();
+      document.querySelector(".agent-apply").click();
+    });
+    await page.waitForFunction(() => { const turn = WaffleAskUI.turns.at(-1); return !turn.applying && (turn.proposal !== "pending" || turn.refused); });
+    assert.deepEqual(await page.evaluate(() => { const turn = WaffleAskUI.turns.at(-1); return [turn.proposal,turn.refused ?? turn.proposalError ?? "",WaffleNavHost.doc().items.find(row => row.id === "wired-part").value]; }),
+      ["applied","","Suggested"]);
     assert.equal(result.reviewed,2);
     assert.equal(result.applied,2);
     assert.match(result.partial,/one change/);

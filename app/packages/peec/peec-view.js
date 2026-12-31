@@ -52,7 +52,7 @@ globalThis.WafflePEECView = (() => {
       H.putMoveBack();
       const res = P().extract(doc, H.defs(), {...opts});
       result = {docId: doc.id, revision: H.revision(), res};
-      setStatus("Extracted " + res.summary.filaments + " filaments · Loop L = " + res.summary.loopInductanceNH + " nH · R = " + res.summary.loopResistanceMOhm + " mΩ", "success");
+      setStatus("Extracted " + WaffleI18n.plural(res.summary.filaments, "filament") + " · Loop L = " + res.summary.loopInductanceNH + " nH · R = " + res.summary.loopResistanceMOhm + " mΩ", "success");
       paint();
     } catch (e) {
       setStatus(e.message, "danger");

@@ -77,7 +77,7 @@ globalThis.WafflePlanePlanner = (() => {
   }
   // IPC-2152 width through WaffleCalc (Brooks & Adam). A missing calculator or IPC-2152 module is an error: an
   // IPC-2221 fallback once hid that MCP never loaded IPC-2152 and returned wider tracks (#239).
-  const MISSING = "Track widths need the calculators module (calculators.js), which is not loaded.";
+  const MISSING = "Track widths need the calculators module, which is not loaded.";
   function trackWidth(current, rise, copperMm, internal) {
     const C = globalThis.WaffleCalc || fail(MISSING);
     const r = C.calculate("track_width", {current, rise, copper: Math.max(0.25, Math.min(6, copperMm / OZ)), layer: internal ? "internal" : "external"});
@@ -272,7 +272,7 @@ globalThis.WafflePlanePlanner = (() => {
   async function ready() {
     if (globalThis.WaffleCalc && globalThis.WaffleIPC2152) return;
     if (!globalThis.WaffleLazy?.need) fail(MISSING);
-    try { await globalThis.WaffleLazy.need("WaffleCalc"); } catch (e) { fail("Track widths need the calculators module (calculators.js), which could not be loaded: " + (e?.message || e)); }
+    try { await globalThis.WaffleLazy.need("WaffleCalc"); } catch (e) { fail("Track widths need the calculators module, which could not be loaded: " + (e?.message || e)); }
   }
   return Object.freeze({ready, plan, apply, summary, headless, trackWidth, isGround, isSupply});
 })();

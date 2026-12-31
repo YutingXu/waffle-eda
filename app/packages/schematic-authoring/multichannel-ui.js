@@ -11,44 +11,32 @@ globalThis.WaffleMultichannelUI = (() => {
   // ------------------------------------------------------------------ dialogs
   let HOST = null;
   function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
-  function button(parent, text, fn, primary) {const b = el("button", text); b.type = "button"; b.onclick = fn; if (primary) b.classList.add("is-primary"); parent.append(b); return b;}
-  // The dialogs' stylesheet loads with the first dialog, not at startup.
-  function stylesheet() {
-    if (document.querySelector('link[href="packages/schematic-authoring/multichannel.css"]')) return;
-    const l = el("link"); l.rel = "stylesheet"; l.href = "packages/schematic-authoring/multichannel.css"; document.head.append(l);
-  }
-  function dialog(title, cls) {
-    stylesheet();
-    document.querySelectorAll("dialog.mc-dialog").forEach(d => d.close());
-    const d = el("dialog", null, "work-dialog mc-dialog " + (cls || "")), h = el("h2", title);
-    h.id = "mc-title-" + A().id(); d.setAttribute("aria-labelledby", h.id); d.append(h);
-    document.body.append(d); d.addEventListener("close", () => d.remove(), {once:true});
-    return d;
-  }
-  function check(parent, text, on, disabled) {
-    const l = el("label", null, "mc-check"), c = el("input"); c.type = "checkbox"; c.checked = !!on; c.disabled = !!disabled;
-    l.append(c, el("span", text)); parent.append(l); return c;
-  }
   const boardOf = () => {
     const h = HOST, p = h.project(), d = h.doc();
     return globalThis.Waffle.currentBoard(p, d);
   };
+  /** Brings the board in line with the channels; throws the reason when it cannot. */
   function runSync() {
     const h = HOST, p = h.project(), board = boardOf();
-    if (!board) {h.info("Add a board layout first."); return null;}
-    let plan;
-    try {plan = syncPlan(p, board.id, h.defs());} catch (e) {h.info(e.message); return null;}
-    if (!plan.channels) {h.info(plan.issues[0]); return plan;}
+    if (!board) throw Error("Add a board layout first.");
+    const plan = syncPlan(p, board.id, h.defs());
+    if (!plan.channels) return plan;
     if (plan.add.length || plan.update.length || plan.rooms.length || plan.renames.length) {
       if (h.doc().id !== board.id) h.selectDocument(board.id);
       const touched = [];
       A().editOrThrow(h, () => applySync(h.project(), plan, touched), undefined, () => touched);
     }
-    h.info(syncSummary(plan) + (plan.issues.length ? " " + plan.issues[0] : ""));
     return plan;
   }
+  function syncCommand() {
+    try {
+      const plan = runSync();
+      HOST.info(plan.channels ? syncSummary(plan) + (plan.issues.length ? " " + plan.issues[0] : "") : plan.issues[0]);
+    } catch (e) {HOST.info(e.message);}
+  }
   // A plain dialog: Channel naming (its Template and Number width when they apply) with the scope note as its help,
-  // the naming preview, and the channels as a table under a quiet Channels head; messages in the footer status.
+  // the naming preview, what the last button did (up to four buttons leave the footer no room for it), and the channels
+  // as a table under a quiet Channels head.
   async function openManager() {
     const h = HOST, p = h.project();
     let isCurrent = WaffleProjectSession.capture(h, {document:true, object:false});
@@ -63,13 +51,14 @@ globalThis.WaffleMultichannelUI = (() => {
     const dRow = K.propRow("Number width", digits);
     const form = el("div"), preview = el("p"), roomsNote = el("p", "Design › Update PCB document creates a room for each channel.");
     form.append(namingRow, tRow, dRow);
-    const channelsBody = el("div");
-    let d = null, message = "";
+    const channelsBody = el("div"), answer = el("div");
+    answer.hidden = true; answer.setAttribute("role", "status");
+    function notify(o) {answer.replaceChildren(K.notice(o)); answer.hidden = false; answer.scrollIntoView({block:"nearest"});}
     function current() {return {...h.project(), multichannel:{naming:state.naming, template:state.template, digits:state.digits}};}
     function paint() {
       let list = [], insts = [];
       const cp = current();
-      try {insts = decorate(cp, H().instances(cp).instances); list = channels(cp, insts);} catch (e) {message = e.message;}
+      try {insts = decorate(cp, H().instances(cp).instances); list = channels(cp, insts);} catch (e) {notify({tone:"danger", text:e.message});}
       const inlineList = inlineChannels(cp);
       const inlineOnly = !list.length && inlineList.length > 0;
       form.hidden = inlineOnly;
@@ -84,12 +73,11 @@ globalThis.WaffleMultichannelUI = (() => {
         : inlineOnly ? plural(inlineList.length, "channel") + " active (" + inlineList.slice(0, 4).map(x => x.channel.label).join(", ") + (inlineList.length > 4 ? ", …" : "") + ")." : "";
       preview.hidden = !preview.textContent;
       applyNaming.button.hidden = syncBoard.button.hidden = inlineOnly;
-      d?.update({status:message});
       const board = boardOf();
       if (!list.length && !inlineList.length) {channelsBody.replaceChildren(K.empty({text:"This project has no channels. Give a sheet symbol a Repeat(CH,1,4) designator, point several sheet symbols at one sheet, or use Edit › Repeat as channels."})); return;}
       const table = el("table", null, "ui-table"), head = el("tr"), body = el("tbody"), thead = el("thead");
       for (const [t, cls] of [["Channel"], ["Sheet"], ["Parts", "is-number"], ["On board", "is-number"], ["Room"]]) head.append(el("th", t, cls));
-      thead.append(head); table.append(thead, body);
+      thead.append(head); table.append(thead, body); table.setAttribute("aria-label", "Channels");
       const row = (label, sheet, parts, id) => {
         const placed = board ? board.items.filter(i => isPart(i) && i.channel === id).length : 0, room = board ? R().list(board).find(r => r.channel === id) : null;
         const tr = el("tr");
@@ -107,15 +95,17 @@ globalThis.WaffleMultichannelUI = (() => {
     naming.onchange = () => {state.naming = naming.value; paint();};
     template.oninput = () => {if (/\{(ref|num|num0)\}/.test(template.value)) {state.template = template.value; paint();}};
     digits.onchange = () => {state.digits = +digits.value; paint();};
-    const report = text => {message = text; paint();};
-    // Reports what a button did, or why it could not.
-    const press = work => {try {report(work() ?? message);} catch (e) {report(e.message);}};
+    // Says what a button did, or why it could not.
+    const press = work => {
+      try {const said = work(); paint(); notify(said);}
+      catch (e) {paint(); notify({tone:"danger", text:e.message});}
+    };
     const applyNaming = {label:"Apply naming", run:() => {
       if (!isCurrent()) return;
       const touched = [{fields:["multichannel"]}];
       press(() => {
         A().editOrThrow(h, () => {store(h.project(), state); renameChannels(h.project(), "*", touched);}, undefined, () => touched);
-        return "Channel naming saved; board designators follow it.";
+        return {tone:"success", text:"Channel naming saved; board designators follow it."};
       });
       return false;
     }};
@@ -125,7 +115,8 @@ globalThis.WaffleMultichannelUI = (() => {
         if (JSON.stringify(settings(h.project())) !== JSON.stringify({...settings(h.project()), ...state})) A().editOrThrow(h, () => store(h.project(), state), undefined, [{fields:["multichannel"]}]);
         try {
           const plan = runSync();
-          return plan && syncSummary(plan) + (plan.issues.length ? " " + plan.issues.slice(0, 3).join(" ") : "");
+          if (!plan.channels) return {tone:"warning", text:"This project has no channels to update the board from."};
+          return {tone:plan.issues.length ? "warning" : "success", text:syncSummary(plan), items:plan.issues.slice(0, 3)};
         } finally {isCurrent = WaffleProjectSession.capture(h, {document:true, object:false});} // Sync can select this project's board. Subsequent actions belong to it.
       });
       return false;
@@ -134,81 +125,83 @@ globalThis.WaffleMultichannelUI = (() => {
     if (board && R().list(board).length) actions.unshift({label:"Copy room formats…", role:"utility", run:() => {
       queueMicrotask(async () => {if (!isCurrent()) return; await h.selectDocument(board.id); h.act("room-replicate");});
     }});
-    d = WaffleShell.dialog({title:"Multichannel", labelWidth:120, body:[form, preview, roomsNote, K.section("Channels", {quiet:true}, channelsBody)], actions});
+    const d = WaffleShell.dialog({title:"Multichannel", labelWidth:120, body:[form, preview, roomsNote, answer, K.section("Channels", {quiet:true}, channelsBody)], actions});
     paint();
     return d;
   }
-  function openReplicate() {
+  async function openReplicate() {
     const h = HOST, board = h.doc();
-    const current = WaffleProjectSession.capture(h, {document:true, object:false});
     const rooms = R().list(board);
     if (!rooms.length) {h.info("This board has no rooms. Use Design → Update board from channels to create channel rooms."); return;}
-    const d = dialog("Copy room formats", "mc-replicate");
-    const picked = R().roomFor(board, {selection: h.selection()});
-    const form = el("div", null, "work-form mc-form"), refSel = el("select"); refSel.setAttribute("aria-label", "Reference room");
-    const copper = R().roomCopper(board);
-    for (const r of rooms) refSel.add(new Option(r.name + " (" + WaffleI18n.plural(R().members(board, r).length, "part") + ", " + copper.get(r).owned.length + " copper)", r.id));
-    const idle = idleWhy(h.project());
-    refSel.value = (picked || referenceGuess(board, rooms.filter(r => r.channel && !idle(r))) || rooms[0]).id;
-    const l = el("label"); l.append(el("span", "Reference room"), refSel); form.append(l); d.append(form);
-    const targetsBox = el("fieldset", null, "mc-targets"); targetsBox.append(el("legend", "Apply to")); d.append(targetsBox);
-    const opts = el("fieldset", null, "mc-options"); opts.append(el("legend", "Copy"));
-    check(opts, "Component placement (turned and mirrored per room)", true, true);
-    const routing = check(opts, "Routing: tracks, vias and polygon pours", true);
-    const replace = check(opts, "Replace existing routing in the target rooms", true);
-    const locked = check(opts, "Skip locked rooms, components and copper", true);
-    const shape = check(opts, "Room shape", true);
-    d.append(opts);
-    const report = el("div", null, "mc-report"); report.setAttribute("role", "status"); d.append(report);
+    const current = WaffleProjectSession.capture(h, {document:true, object:false}), K = await WaffleLazy.need("WaffleUIKit");
+    if (!current()) return;
+    const picked = R().roomFor(board, {selection: h.selection()}), copper = R().roomCopper(board), idle = idleWhy(h.project());
+    const reference = K.select(rooms.map(r => [r.id, r.name + " (" + WaffleI18n.plural(R().members(board, r).length, "part") + ", " + copper.get(r).owned.length + " copper)"]),
+      {value:(picked || referenceGuess(board, rooms.filter(r => r.channel && !idle(r))) || rooms[0]).id, onChange:() => {targets(); report.hidden = true;}});
+    const option = (label, disabled) => {const row = K.checkbox(label, {checked:true, disabled}); return {row, input:row.querySelector("input")};};
+    const placement = option("Component placement (turned and mirrored per room)", true), routing = option("Routing: tracks, vias and polygon pours"),
+      replace = option("Replace existing routing in the target rooms"), locked = option("Skip locked rooms, components and copper"), shape = option("Room shape");
+    const applyTo = el("div"), report = el("div"); report.setAttribute("role", "status"); report.hidden = true;
     let boxes = [];
     // One row per room: whether to copy to it, its rotation and mirror, preset from its outline (detectTurn).
     function targets() {
-      targetsBox.querySelectorAll(":scope > :not(legend)").forEach(n => n.remove()); boxes = [];
-      const rooms = R().list(h.doc()), ref = rooms.find(r => r.id === refSel.value);
+      const rooms = R().list(h.doc()), ref = rooms.find(r => r.id === reference.value), body = el("tbody");
+      boxes = [];
       for (const r of rooms) {
         if (r === ref) continue;
-        const same = sameChannelGroup(ref, r), why = idle(r);
-        const c = check(targetsBox, r.name + (r.locked ? " (locked)" : "") + (why ? " (" + why + ")" : same ? "" : " · another sheet"), same && !why);
-        const seen = detectTurn(ref, r) || TURNS[0], rot = el("select"); rot.setAttribute("aria-label", "Rotation of " + r.name);
-        for (const a of [0, 90, 180, 270]) rot.add(new Option(a + "°", a));
-        rot.value = String(seen.rotation); targetsBox.append(rot);
-        const mir = check(targetsBox, "Mirror", seen.mirror); mir.setAttribute("aria-label", "Mirror " + r.name);
-        c.dataset.room = r.id; boxes.push({c, rot, mir, seen});
+        const same = sameChannelGroup(ref, r), why = idle(r), seen = detectTurn(ref, r) || TURNS[0], tr = el("tr"), cells = ["td", "td", "td"].map(tag => el(tag));
+        const use = K.checkbox(r.name + (r.locked ? " (locked)" : "") + (why ? " (" + why + ")" : same ? "" : " · another sheet"), {checked:same && !why});
+        const rot = K.select([0, 90, 180, 270].map(a => [a, a + "°"]), {value:seen.rotation, label:"Rotation of " + r.name});
+        const turned = K.checkbox("Mirror", {checked:seen.mirror}), mir = turned.querySelector("input"); mir.setAttribute("aria-label", "Mirror " + r.name);
+        [use, rot, turned].forEach((node, n) => cells[n].append(node)); tr.append(...cells); body.append(tr);
+        boxes.push({c:use.querySelector("input"), room:r.id, rot, mir, seen});
       }
-      if (!boxes.length) targetsBox.append(el("p", "No other rooms.", "work-note"));
+      const table = el("table", null, "ui-table"), head = el("tr"), thead = el("thead");
+      for (const title of ["Room", "Rotation", "Mirror"]) head.append(el("th", title));
+      thead.append(head); table.append(thead, body); table.setAttribute("aria-label", "Rooms to copy to");
+      applyTo.replaceChildren(boxes.length ? table : K.empty({text:"No other rooms."}));
     }
     // A turn the user left as detected stays the engine's to detect, so the report says where it came from.
-    const options = () => {const on = boxes.filter(b => b.c.checked); return {reference:refSel.value, targets:on.map(b => b.c.dataset.room),
-      transforms:Object.fromEntries(on.filter(b => +b.rot.value !== b.seen.rotation || b.mir.checked !== b.seen.mirror).map(b => [b.c.dataset.room, {rotation:+b.rot.value, mirror:b.mir.checked}])),
-      routing:routing.checked, replaceRouting:replace.checked, skipLocked:locked.checked, copyShape:shape.checked};};
+    const options = () => {const on = boxes.filter(b => b.c.checked); return {reference:reference.value, targets:on.map(b => b.room),
+      transforms:Object.fromEntries(on.filter(b => +b.rot.value !== b.seen.rotation || b.mir.checked !== b.seen.mirror).map(b => [b.room, {rotation:+b.rot.value, mirror:b.mir.checked}])),
+      routing:routing.input.checked, replaceRouting:replace.input.checked, skipLocked:locked.input.checked, copyShape:shape.input.checked};};
+    function notify(notice) {report.replaceChildren(K.notice(notice)); report.hidden = false; report.scrollIntoView({block:"nearest"});}
     function show(plan, done) {
-      report.replaceChildren(el("p", (done ? "" : "Preview: ") + replicateSummary(plan)));
       const issues = replicateIssues(plan);
-      if (issues.length) {const ul = el("ul"); for (const t of issues) ul.append(el("li", t)); report.append(ul);}
+      notify({tone:issues.length ? "warning" : done ? "success" : "info", text:(done ? "" : "Preview: ") + replicateSummary(plan), items:issues});
     }
     function plan() {
-      if (!current()) {d.close(); return null;}
-      const o = options(); if (!o.targets.length) {report.replaceChildren(el("p", "Choose at least one target room.")); return null;}
-      try {return replicatePlan(h.project(), board.id, h.defs(), o);} catch (e) {report.replaceChildren(el("p", e.message)); return null;}
+      const o = options(); if (!o.targets.length) {notify({tone:"warning", text:"Choose at least one target room."}); return null;}
+      try {return replicatePlan(h.project(), board.id, h.defs(), o);} catch (e) {notify({tone:"danger", text:e.message}); return null;}
     }
-    refSel.onchange = () => {targets(); report.replaceChildren();};
-    const actions = el("div", null, "work-actions");
-    button(actions, "Close", () => d.close());
-    button(actions, "Preview", () => {const p = plan(); if (p) show(p, false);});
-    button(actions, "Apply", () => {
-      const p = plan(); if (!p) return;
-      const touched = [];
-      h.edit(() => applyReplicate(h.project(), p, h.defs(), touched), undefined, () => touched);
-      show(p, true); h.info(replicateSummary(p));
-    }, true);
-    d.append(actions);
-    globalThis.WaffleShell?.adoptDialog?.(d, {title:d.firstElementChild, body:[form,targetsBox,opts,report], actions});
-    targets(); d.showModal();
+    targets();
+    return WaffleShell.dialog({title:"Copy room formats", frame:"banded", labelWidth:120, initialFocus:reference,
+      body:[K.propRow("Reference room", reference), K.section("Apply to", {}, applyTo),
+        K.section("Copy", {}, ...[placement, routing, replace, locked, shape].map(o => o.row)), report],
+      actions:[
+        {label:"Preview", role:"utility", run:() => {const p = plan(); if (p) show(p, false); return false;}},
+        {label:"Close", role:"dismiss"},
+        {label:"Apply", role:"primary", run:() => {
+          const p = plan(); if (!p) return false;
+          const touched = [];
+          h.edit(() => applyReplicate(h.project(), p, h.defs(), touched), undefined, () => touched);
+          show(p, true); h.info(replicateSummary(p));
+          return false;
+        }}]});
   }
-  const ACTIONS = {"multichannel":() => openManager(), "mc-sync":() => runSync(), "room-replicate":() => openReplicate()};
+  // A window waits for the library: a second command meanwhile, or while it is open, opens no second one.
+  const single = open => {
+    let opening = false, shown = null;
+    return async () => {
+      if (opening || shown?.open) return;
+      opening = true;
+      try {shown = await open();} catch (e) {HOST.info(e.message);} finally {opening = false;}
+    };
+  };
+  const ACTIONS = {"multichannel":single(openManager), "mc-sync":syncCommand, "room-replicate":single(openReplicate)};
   function install(host) {
     HOST = host;
-    for (const [a, f] of Object.entries(ACTIONS)) host.registerAction(a, () => {try {f();} catch (e) {host.info(e.message);}});
+    for (const [a, f] of Object.entries(ACTIONS)) host.registerAction(a, () => {f();});
   }
   const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once:true});

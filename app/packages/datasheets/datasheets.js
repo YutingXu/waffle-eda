@@ -170,10 +170,21 @@ globalThis.WaffleDatasheets = (() => {
     const row = approved.get(grant);
     if (enabled() && row?.project===project && row.expires>=Date.now()) return row.ref;
   }
+  /** The reference with the number of its pages. An unreadable PDF has none, and its pages say why. */
+  async function counted(ref,bytes,signal,current) {
+    const reader = createReader(ref,{load:()=>bytes,signal,current});
+    try {
+      const {pages} = await reader.info();
+      return Object.freeze({...ref,pageCount:pages});
+    } catch {   // silent: probe: the pages of an unreadable PDF say why
+      check(signal,current);
+      return ref;
+    } finally {reader.close();}
+  }
   async function referenceBytes({host=G.WaffleNavHost,bytes,name,signal,current,beforeCommit}={}) {
     if (!enabled()) throw asError("Datasheets are disabled.","butter_disabled");
     const project = host.project(), live = ()=>bound(host,project) && current?.()!==false;
-    const ref = await openBytes({bytes,name,signal,current:live});
+    const ref = await counted(await openBytes({bytes,name,signal,current:live}),bytesOf(bytes),signal,live);
     const grant = authorize(project,ref);
     try {
       check(signal,live);
@@ -201,7 +212,7 @@ globalThis.WaffleDatasheets = (() => {
       if (!stage?.assetToken || stage.ownerId!==project.id || stage.assetRef?.mediaType!==options.mediaType)
         throw asError("The selected PDF could not be verified.","invalid_pdf");
       const read = await session.readAsset({...stage,purpose:"datasheet embed",signal});
-      const ref = await describeBytes(bytesOf(read.bytes),{name:picked.name,signal,current:live});
+      const ref = await counted(await describeBytes(bytesOf(read.bytes),{name:picked.name,signal,current:live}),bytesOf(read.bytes),signal,live);
       if (stage.assetRef.sha256!==ref.sha256 || stage.assetRef.byteLength!==ref.byteLength)
         throw asError("The selected PDF could not be verified.","source_changed");
       if (expected && (expected.sha256!==ref.sha256 || expected.byteLength!==ref.byteLength))

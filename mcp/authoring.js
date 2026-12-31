@@ -89,7 +89,7 @@ globalThis.WaffleAuthorV2 = (() => {
   function findParts(a, ctx) {
     const proj = ctx.project(), hits = search(proj, {...a, placeable: a.placeable_only !== false});
     return {...ctx.page(hits.map(h => row(h, proj)), a),
-      note: "Starter and built-in parts are generic and carry no manufacturer or supplier part number. Waffle never invents part numbers; set them from your own sourcing."};
+      note: (hits.length || a.match?.value == null ? "" : "No part has the value " + a.match.value + ". A generic resistor, capacitor or inductor takes any: find one without the value, and give the value where you place it. ") + "Starter and built-in parts are generic and carry no manufacturer or supplier part number. Waffle never invents part numbers; set them from your own sourcing."};
   }
   // A definition ID in the project library for `def` (ID or name) or the best match of query/match.
   function requireExactFamilyMatch(matches) {
@@ -119,7 +119,7 @@ globalThis.WaffleAuthorV2 = (() => {
     if (!a.query && !a.match) fail("Name the part with def (library ID or name), or find it with query or match.");
     const hits = search(p, a);
     if (!hits.length) {
-      if (a.match?.mpn != null) fail("No library part has the part number " + JSON.stringify(String(a.match.mpn)) + ". Waffle never invents part numbers: add it to a part's parameters, create the part (create_symbol, create_footprint) or place a generic part and set its parameters.");
+      if (a.match?.mpn != null) A.refuse("No library part has the part number " + JSON.stringify(String(a.match.mpn)) + ". Waffle never invents part numbers: add it to a part's parameters, or place a generic part and set its parameters.", "Or create the part with create_symbol and create_footprint.");
       const near = search(p, {query: words(a.query).slice(0, 1).join(" ")}).slice(0, 8).map(h => h.d.id);
       fail("No placeable library part matches" + (a.query ? " " + JSON.stringify(String(a.query)) : "") + (a.match ? " " + JSON.stringify(a.match) : "") + "." +
         (near.length ? " Close: " + near.join(", ") + "." : " Try find_parts with a shorter query."));
@@ -152,7 +152,9 @@ globalThis.WaffleAuthorV2 = (() => {
     const p = ctx.mutable(), doc = W.documentOf(p, a.sheet, "schematic"), net = String(a.net ?? "").trim();
     if (!net) fail("Name the net.");
     if (globalThis.WaffleSchObjects?.isBus?.(net)) fail("connect joins single nets; " + net + " is a bus name.");
-    const style = a.style === "auto" || !a.style ? (POWER.test(net) ? "power" : "label") : a.style;
+    // A net that the sheets name with labels keeps to them, whatever its name looks like: VBUS_S can be a sensed voltage.
+    const names = kind => p.documents.some(d => d.kind === "schematic" && d.items.some(i => i.kind === kind && (i.net ?? i.text) === net));
+    const usual = names("power") || !names("netlabel") && POWER.test(net) ? "power" : "label", style = a.style === "auto" || !a.style ? usual : a.style;
     const pins = a.pins || [], seen = new Set();
     if (!pins.length) fail("List the pins to connect.");
     for (const x of pins) { const k = up(x.designator) + "/" + up(x.pin); if (seen.has(k)) fail(x.designator + " pin " + x.pin + " is listed twice."); seen.add(k); }
@@ -164,17 +166,18 @@ globalThis.WaffleAuthorV2 = (() => {
       const v = [at[0] - part.x, at[1] - part.y];
       return {at, dir: Math.abs(v[0]) >= Math.abs(v[1]) ? [Math.sign(v[0]) || 1, 0] : [0, Math.sign(v[1]) || 1]};
     };
-    const marker = (x, at) => style === "power" || (style === "wire" && POWER.test(net))
+    const marker = (x, at) => style === "power" || style === "wire" && usual === "power"
       ? ctx.author.add_power_port({sheet: doc.id, net, x: at[0], y: at[1], snap: false, ...(a.power_style ? {style: a.power_style} : {})})
       : ctx.author.add_net_label({sheet: doc.id, text: net, x: at[0], y: at[1], snap: false});
     if (style === "wire") {
+      const {byPin} = A.connectivity(doc, defs), named = pins.some(x => { const {part, pin} = W.pinAt(p, doc, x.designator, x.pin); return byPin.get(part.id + "/" + pin.number) === net; });
       for (let i = 1; i < pins.length; i++) {
         const w = ctx.author.add_wire({sheet: doc.id, from: {designator: pins[i - 1].designator, pin: pins[i - 1].pin}, to: {designator: pins[i].designator, pin: pins[i].pin},
           ...(a.allow_join ? {allow_join: true} : {})});
         made.push({designator: pins[i].designator, pin: String(pins[i].pin), kind: "wire", id: w.id});
       }
-      const first = pinInfo(pins[0]), m = marker(pins[0], first.at);
-      made.unshift({designator: pins[0].designator, pin: String(pins[0].pin), kind: m.style ? "power" : "netlabel", id: m.id});
+      const m = !named && marker(pins[0], pinInfo(pins[0]).at);   // wires from a pin that is on the net bring its name with them
+      if (m) made.unshift({designator: pins[0].designator, pin: String(pins[0].pin), kind: m.style ? "power" : "netlabel", id: m.id});
     } else {
       const placed = stub > 0 ? W.connectionPoints(p, doc).filter(c => c.part) : [];
       for (const x of pins) {
@@ -183,7 +186,7 @@ globalThis.WaffleAuthorV2 = (() => {
         if (stub > 0) {
           at = [round(info.at[0] + info.dir[0] * stub), round(info.at[1] + info.dir[1] * stub)];
           const onPin = placed.find(c => A.same(c.at, at));
-          if (onPin) fail(x.designator + " pin " + x.pin + "'s stub would end on " + onPin.what + " at " + at.join(", ") + ", shorting them: change the stub length, or wire this pin with add_wire and add_net_label.");
+          if (onPin) A.refuse(x.designator + " pin " + x.pin + "'s stub would end on " + onPin.what + " at " + at.join(", ") + ", shorting them: change the stub length.", "Or wire this pin with add_wire and add_net_label.");
           wire = ctx.author.add_wire({sheet: doc.id, points: [info.at, at], snap: false, ...(a.allow_join ? {allow_join: true} : {})}).id;
         }
         const m = marker(x, at);
@@ -192,16 +195,16 @@ globalThis.WaffleAuthorV2 = (() => {
     }
     // Check the result: every listed pin should now be on the net (a pin already on another named net shows as a conflict).
     // The check waits until the edit has settled: in a Master the labels take the channel's name of the net.
-    const parts = pins.map(x => W.pinAt(p, doc, x.designator, x.pin)), told = {net, pins: made.map(m => m.designator + "-" + m.pin)};
+    const parts = pins.map(x => W.pinAt(p, doc, x.designator, x.pin)), told = {net, pins: pins.map(x => x.designator + "-" + x.pin)};
     ctx.afterwards(() => {
       const graph = A.connectivity(doc, ctx.defsOf(p)), on = parts.map(({part, pin}) => graph.byPin.get(part.id + "/" + pin.number) || "");
-      told.net = doc.items.find(i => i.kind === "netlabel" && i.id === made[0].id)?.text ?? net;
+      told.net = doc.items.find(i => i.kind === "netlabel" && i.id === made[0]?.id)?.text ?? net;
       told.conflicts = pins.flatMap((x, n) => on[n] === told.net ? [] : [{designator: x.designator, pin: String(x.pin), net: on[n]}]);
       told.merged_names = graph.nets.filter(n => n.conflict && (n.name === told.net || told.conflicts.some(c => c.net === n.name))).map(n => n.name);
     });
     // Labels and stubs keep the pins' exact mm: ERC's offGrid check names any that are off the sheet grid.
     const ids = new Set(made.flatMap(m => [m.id, m.wire_id])), warning = globalThis.WaffleERC.offGridWarning(doc, doc.items.filter(i => ids.has(i.id)), defs);
-    return {document_id: doc.id, style, pins: made.length, objects: made.map(({designator, pin, ...r}) => r),
+    return {document_id: doc.id, style, pins: pins.length, objects: made.map(({designator, pin, ...r}) => r),
       untrusted_design_text: Object.assign(told, warning && {warnings: [warning]})};
   }
 
@@ -276,5 +279,5 @@ globalThis.WaffleAuthorV2 = (() => {
 
   const OPS = {find_parts: findParts, add_library_part: addLibraryPart, place_part: placePart, connect, import_netlist: importNetlist, multi_route: multiRoute, route_bus: routeBus};
   function headless(op, a, ctx, body) { return (OPS[op] || fail("Unknown authoring operation " + op + "."))(a || {}, ctx, body); }
-  return Object.freeze({headless, search, resolve, POWER});
+  return Object.freeze({headless, search, resolve, partNumbers, POWER});
 })();

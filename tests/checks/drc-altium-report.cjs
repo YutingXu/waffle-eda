@@ -32,13 +32,7 @@ const FIX = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
 
 // ---------------------------------------------------------------- known differences (each with its reason)
 const KNOWN = {
-  counts: {
-    // Two zero-length stub tracks lie wholly inside a through-hole drill (J4.7 on GP0.3, J1.1 on VCC_3V3).
-    // Waffle's connectivity treats them as drilled away and reports each as an unconnected island;
-    // Altium counts them as touching the pad. See tests/formats/import-altium-real.cjs. Decision
-    // pending: drop drilled-away copper from the net graph, or report it as a warning, not Un-Routed.
-    UnRoutedNet: {altium: 0, waffle: 2},
-  },
+  counts: {},
   params: {
     // The record stores GAP=11.811mil (and GENERICCLEARANCE=11.811mil); Altium's report prints
     // Gap=0mil for the rule it ran. Waffle enforces the stored 11.811 mil. Unexplained: confirm in

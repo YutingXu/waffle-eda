@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const module of ["model", "board-shape", "source-file", "altium-ids", "altium-rules", "pcb-import", "pcb-patch", "source-copy", "sexpr", "import-formats", "io",
-  "step-import", "step-export", "undo-store", "view3d", "altium-library-export", "altium-export", "jobs", "import-worker-client", "translator-jobs", "step-jobs"]) require(require("../support/app-source-paths.cjs").appFile(module + ".js"));
+  "step-import", "step-export", "part-models", "part-files", "undo-store", "view3d", "altium-library-export", "altium-export", "jobs", "import-worker-client", "translator-jobs", "step-jobs", "edit-selection", "paste-plan", "board-edit", "blocks", "selection-clipboard", "panel", "drop-receiver", "drop-data", "proposal"]) require(require("../support/app-source-paths.cjs").appFile(module + ".js"));
 
 const {reopenAltium} = require("../support/altium-folder.cjs");
 require("../support/3d-geometry.cjs");
@@ -72,6 +72,17 @@ function checkDamagedBodies() {
   }
 }
 
+// An upright cylinder is drawn between its heights, as Altium's STEP export has it. One that lies down is named.
+function checkCylinders() {
+  const ring = Array.from({length: 48}, (_, k) => [5 + 2 * Math.cos(k * Math.PI / 24), 6 + 2 * Math.sin(k * Math.PI / 24)]);
+  const row = (id, extra) => "RECORD=ComponentBody|LAYER=MECHANICAL1|IDENTIFIER=" + id + "|MODEL.MODELTYPE=2|MODEL.CYLINDER.RADIUS=2mm|MODEL.CYLINDER.HEIGHT=3mm|STANDOFFHEIGHT=1mm|OVERALLHEIGHT=4mm" + extra +
+    ring.map(([x, y], k) => "|VX" + k + "=" + x + "mm|VY" + k + "=" + y + "mm").join("");
+  const read = WaffleIO.read("p.PcbDoc", enc.encode(["RECORD=Board|VX0=0mm|VY0=0mm|VX1=20mm|VY1=0mm|VX2=20mm|VY2=20mm|VX3=0mm|VY3=20mm", row("Post", ""), row("Roll", "|MODEL.3D.ROTX=90")].join("\r\n")));
+  const drawn = S.model(projectFor(read), read.documents[0], {deterministic: true}).parts.filter(p => p.body);
+  assert.deepEqual(drawn.map(p => [p.body.z0, p.body.z1].map(z => +z.toFixed(3))), [[1, 4]]);
+  assert.equal(read.notes.filter(n => /^1 body record uses an unsupported 3D model type/.test(n)).length, 1, read.notes.join("\n"));
+}
+
 // Newer files end a flat body with its authored contour. It is the same body, drawn once.
 function checkAuthoredContour() {
   const tick = mm => Math.round(mm / .00000254), points = [[2, 2], [6, 2], [6, 5], [2, 5]];
@@ -135,8 +146,79 @@ function checkBodyTurn() {
   }
 }
 
+// The STEP models of placed bodies go with the parts: to another board, another project, a block and a panel.
+function carriedModels(project, doc) {
+  const E = WaffleEditSelection, defsOf = p => new Map(p.library.map(d => [d.id, d])), P = WafflePanel;
+  const part = doc.items.find(i => i.bodies3d?.some(b => b.type === "step")), modelsOf = (p, d) => S.model(p, d, {}).parts.filter(q => q.source === "model");
+  const wanted = modelsOf(project, doc).filter(q => q.id === part.id).length;
+  assert.ok(wanted);
+  const clip = E.capture(doc, defsOf(project), new Set([part.id]), false, project.blobs, project);
+  const wire = WaffleSelectionClipboard.decode(WaffleSelectionClipboard.encode(clip, "t").data);
+  const other = A.project("Other", []), board = other.documents.find(d => d.kind === "pcb") || (other.documents.push(A.sheet("pcb", "B")), other.documents.at(-1));
+  board.outline = [[0, 0], [90, 0], [90, 90], [0, 90], [0, 0]];
+  // Another model with the same id is there already, as another board has it.
+  const [first] = clip.bodyModels, cube = S.export(other, board, {components: false});
+  board.bodyModels = [{id: first.id, file: "cube.step", stepText: cube}];
+  board.items.push({...A.clone(part), id: "there", bodies3d: A.clone(part.bodies3d).filter(b => b.type === "step").map(b => ({...b, modelId: first.id})), def: "here"});
+  other.library.push({...A.clone(defsOf(project).get(part.def)), id: "here"});
+  for (const [n, given] of [clip, clip, wire].entries()) {
+    const ids = E.prepare(other, board, given, defsOf(other)).commit([20 * n, 40]), got = modelsOf(other, board);
+    assert.equal(got.filter(q => ids.includes(q.id)).length, wanted, "pasted into another project");
+    assert.ok(got.filter(q => ids.includes(q.id)).every(q => q.model.text !== cube), "with their own model");
+    assert.ok(got.filter(q => q.id === "there").every(q => q.model.text === cube), "and the part that was there keeps its own");
+  }
+  assert.equal(board.bodyModels.length, 1 + clip.bodyModels.length, "each model once");
+  const block = WaffleBlocks.capture(doc, defsOf(project), [-1e4, -1e4], [1e4, 1e4], "All"), empty = A.project("Block", []), at = empty.documents.find(d => d.kind === "pcb") || (empty.documents.push(A.sheet("pcb", "B")), empty.documents.at(-1));
+  const plan = WaffleBlocks.prepare(empty, block, [0, 0]);
+  empty.library.push(...plan.library); WaffleBodyModels.add(at, plan.items, plan.models); at.items.push(...plan.items); at.outline = doc.outline;
+  assert.equal(modelsOf(empty, at).length, modelsOf(project, doc).length, "a block brings the models of its parts");
+  // A panel of two boards that name different models with one id, turned over and rotated: each body where its board has it.
+  const own = A.clone(project), left = own.documents.find(d => d.id === doc.id);
+  left.bodies3d = A.clone(part.bodies3d);
+  const right = {...A.clone(board), id: "right", stackup: left.stackup};
+  own.documents.push(right); own.library.push(...other.library);
+  const panel = P.create(own, {board: left.id, rows: 2, cols: 2, name: "P"}); own.documents.push(panel);
+  panel.panel = P.normalize({...panel.panel, cells: {"0,1": {mirror: true}, "1,0": {rotation: 90}, "1,1": {board: right.id, rotation: 180}}});
+  const flat = P.stepInput(own, panel, {}), whole = S.model(flat.project, flat.doc, {}), layout = P.layout(own, panel);
+  const singles = new Map([left, right].map(d => [d.id, S.model(own, d, {})]));
+  // Some points of a body, on the board or the panel.
+  const mul = (M, [x, y, z]) => [0, 1, 2].map(k => M[k] * x + M[k + 4] * y + M[k + 8] * z + M[k + 12]);
+  const points = q => (q.body ? q.body.loops[0].flatMap(s => s.a ? [[...s.a, q.body.z0], [...s.a, q.body.z1]] : []) : [[0, 0, 0], [3, 0, 0], [0, 2, 0], [0, 0, 1]].map(v => mul(q.model.placement.matrix, v))).map(v => mul(q.matrix, v));
+  const free = whole.parts.filter(q => q.id === flat.doc.id), expected = [], close = (a, b) => a.length === b.length && a.every(v => b.some(w => Math.hypot(v[0] - w[0], v[1] - w[1], v[2] - w[2]) < 1e-3));
+  for (const inst of layout.instances) for (const q of singles.get(inst.board.id).parts.filter(q => q.model || q.id === inst.board.id)) {
+    const t = singles.get(inst.board.id).board.thickness, moved = points(q).map(([x, y, z]) => { const [X, Y] = inst.transform.at([x, -y]); return [X, -Y, inst.mirror ? t - z : z]; });
+    expected.push([q, moved, inst]);
+  }
+  assert.equal(expected.length, whole.parts.filter(q => q.model).length + free.filter(q => !q.model).length);
+  for (const [q, moved] of expected) assert.ok(whole.parts.some(o => !!o.model === !!q.model && (!q.model || o.model.text === q.model.text) && close(points(o), moved)),
+    q.ref + " " + q.source + " stands where its board has it");
+}
+
+// A STEP file attached to a part is what every output shows, whatever bodies the import gave the part or its footprint.
+function attachedModel(given) {
+  const routes = {}, saved = globalThis.WaffleButter;
+  globalThis.WaffleButter = {...saved, register: (name, handlers) => { routes[name] = handlers; }};
+  try { require(require("../support/app-source-paths.cjs").appFile("design-drop-service.js")); } finally { globalThis.WaffleButter = saved; }
+  for (const comment of ["plate", "plaqu\u00e9"]) {
+    const project = structuredClone(given), doc = project.documents[0], part = doc.items.find(i => i.bodies3d), def = project.library.find(d => d.id === part.def);
+    const plate = {...A.sheet("pcb", "B"), outline: [[0, 0], [2, 0], [2, 2], [0, 2]]}, text = S.export({name: "Plate", documents: [plate], library: []}, plate, {components: false}).replace("DATA;", "DATA; /* " + comment + " */"), users = doc.items.filter(i => i.def === def.id);
+    users.push({...A.clone(part), id: "own", x: 5, model3d: {file: "own.step", stepText: "ISO-10303-21;"}}); doc.items.push(users.at(-1));
+    def.footprint.bodies3d = A.clone(part.bodies3d);
+    const {ops} = routes.drop["attach-model"]({documentId: doc.id, partId: part.id}, {project, services: {native: {file: {name: "plate.step", data: btoa(text)}}}});
+    WaffleProposal.apply(project, WaffleProposal.guarded(project, "butter.drop.attach-model", ops));
+    A.validate(project);
+    const shown = S.model(project, doc, {}).parts.filter(p => users.some(u => u.id === p.id));
+    const read = text.replace("\u00e9", "\ufffd");
+    assert.deepEqual(shown.map(p => p.model?.text === read), users.map(() => true));
+    // A file that is not UTF-8 is held as its bytes. It is measured, and sent to MCAD, like any other, before the project is saved too.
+    const defs = new Map(project.library.map(d => [d.id, d])), top = WafflePartBody.heights(project, doc, defs)(part);
+    assert.equal(top.reason, null); assert.ok(Math.abs(top.height - S.reading(text).bbox[5]) < 1e-6, "the plate's own height");
+    for (const own of [{offset: [0, 0, 1], rotation: [0, 0, 0]}, {zlib: "x", file: "o.step"}]) assert.equal(!!A.pcbMirror.modelHolder({model3d: own}, def.model3d || def.footprint.model3d).zlib, comment.includes("\u00e9") || !!own.zlib);
+  }
+}
+
 async function run() {
-  checkDamagedBodies();
+  checkDamagedBodies(); checkCylinders();
   checkBodyTurn();
   checkAuthoredContour();
   let inflations = 0;
@@ -169,10 +251,26 @@ async function run() {
   const savedDoc=stored.project.documents[0];
   assert.deepEqual(savedDoc.bodyModels.map(m=>[m.id,m.file]),doc.bodyModels.map(m=>[m.id,m.file]));
   assert.ok(savedDoc.bodyModels.every(m=>m.model?.sha256 && !m.stepText && !m.zlib));
+  // Parts that go from a saved project to another leave their files behind, and it is said; not in their own project, nor with the files loaded.
+  {
+    const from=stored.project,to=A.project("Other",[]),defs=p=>new Map(p.library.map(d=>[d.id,d])),part=savedDoc.items.find(i=>i.bodies3d?.some(b=>b.type==="step"));
+    const clip=p=>{const d=p.documents.find(d=>d.id===savedDoc.id)||p.documents[0];return WaffleEditSelection.capture(d,defs(p),new Set([d.items.find(i=>i.sourceRecord===part.sourceRecord).id]),false,p.blobs,p);};
+    const left=(p,c)=>WaffleEditSelection.prepare(p,p.documents.find(d=>d.kind==="pcb")||A.sheet("pcb","B"),c,defs(p)).left;
+    assert.match(left(to,clip(from)),/^3D models left behind in the folder of the project the parts come from: \S+/i);
+    assert.equal(left(from,clip(from)),""); assert.equal(left(to,clip(project)),"");
+    assert.match(WaffleBlocks.prepare(to,WaffleBlocks.capture(savedDoc,defs(from),[-1e4,-1e4],[1e4,1e4],"All"),[0,0]).left,/ and \d+ more\.$/);
+  }
   assert.deepEqual(records(savedDoc).map(b=>[b.sourceRecord,b.shapeRecord,b.modelId]),
     records(doc).map(b=>[b.sourceRecord,b.shapeRecord,b.modelId]));
   assert.deepEqual(WaffleSourceCopy.prepare(savedDoc,stored.project.library,original,{provenance:stored.retained}).bytes,original);
-  U.reset();
+  assert.equal(inflations,0,"opening, saving and copying do not inflate STEP");
+  // With the models loaded, one of them not UTF-8 text: that one is held packed, otherwise than Altium packs it.
+  const loaded=change=>({...savedDoc,bodyModels:savedDoc.bodyModels.map((m,i)=>{const bytes=fmt.stepBytes(doc.bodyModels[i]);return i?{...m,stepText:fmt.stepText(doc.bodyModels[i])}:{...m,zlib:fmt.stepZlib(change?.(bytes)||bytes)};})});
+  const copied=change=>WaffleSourceCopy.prepare(loaded(change),stored.project.library,original,{provenance:stored.retained}).bytes;
+  assert.notEqual(loaded().bodyModels[0].zlib,doc.bodyModels[0].zlib);
+  assert.deepEqual(copied(),original);
+  assert.throws(()=>copied(b=>b.with(b.length-1,b.at(-1)^1)),/STEP bytes differ from the selected original/);
+  inflations = 0; U.reset();
   const history = [], future = [], mark = () => U.mark(project, {current: doc.id});
   const before = mark(), cache = V.meshFor(project, doc, 0, false), track = doc.items.find(i => i.kind === "track");
   const assets = doc.bodyModels, initial = cache.meshed.parts[0].positions;
@@ -187,7 +285,7 @@ async function run() {
     assert.ok(next === cache, "the shared revision preserves the body cache on " + direction);
     assert.equal(cache.meshed.parts[0].positions, initial);
   }
-  assert.equal(inflations, 0, "opening, saving, editing, undoing and redoing do not inflate STEP");
+  assert.equal(inflations, 0, "editing, undoing and redoing do not inflate STEP");
   // A supported binary track edit must leave every original model, flat body
   // and exact shape stream bit-for-bit intact, including the unused models.
   const copy = WaffleSourceCopy.prepare(doc, project.library, original);
@@ -272,7 +370,7 @@ async function run() {
     body + "|MODELID=external|MODEL.MODELTYPE=1|MODEL.FILENAME=models/tray.step|MODEL.2D.X=10mm|MODEL.2D.Y=10mm|MODEL.2D.ROTATION=90|MODEL.3D.ROTZ=90|MODEL.3D.DZ=0.8mm" + outline].join("\r\n");
   const ext = WaffleIO.read("p.PcbDoc", enc.encode(source)), ed = ext.documents[0], ep = projectFor(ext), owner = ed.items.find(i => i.kind === "part");
   const unresolved = S.model(ep, ed, opts);
-  assert.equal(unresolved.parts.length, 1); assert.match(unresolved.notes.join(" "), /Unresolved STEP body/);
+  assert.equal(unresolved.parts.length, 1); assert.match(unresolved.notes.join(" "), /^U1: the 3D model models\/tray\.step is not in the project\. It is left out\.$/);
   const prism = unresolved.parts[0]; assert.equal(prism.side, "Bottom"); assert.equal(prism.body.loops.length, 2);
   near(prism.body.z0, -2.4); near(prism.body.z1, -.4);
   const solid = S.mesh(unresolved).parts.find(p => p.bodyRecord);
@@ -302,7 +400,7 @@ async function run() {
   const resolved = S.model(ep, ed, opts), modelBody = resolved.parts.find(p => p.source === "model");
   assert.equal(modelBody.side, "Bottom"); near(modelBody.model.placement.origin[2], .8);
   const combined = S.step({...resolved, board: {...resolved.board, bodies: []}}, opts);
-  assert.equal((combined.match(new RegExp("atrium:" + owner.id, "g")) || []).length, 1, "one STEP occurrence owns both bodies");
+  assert.equal((combined.match(new RegExp("'Waffle ID','" + owner.id + "'", "g")) || []).length, 1, "one STEP occurrence owns both bodies");
   const backMesh = I.ensure(combined); assert.ok(backMesh.stats.solids >= 2);
   const nativeMesh = V.buildScene({parts:S.mesh(resolved).parts.filter(p => p.bodyRecord)});
   backMesh.bbox.forEach((v,k) => near(v, nativeMesh.box[k], .001));
@@ -324,6 +422,16 @@ async function run() {
   assert.equal(duplicates[0].model.asset, duplicates[1].model.asset);
   assert.equal(duplicates[0].model.data, duplicates[1].model.data);
   assert.equal((await J.build(ep, ed, opts)).data, S.build(ep, ed, opts).data);
+  // A saved project holds references: the files are read for the export, and one that cannot be read is told.
+  const saved = JSON.parse(JSON.stringify(ep)), files = new Map();
+  for (const a of saved.documents[0].bodyModels) if (a.stepText) {
+    a.model = {mediaType: "model/step", sha256: WaffleSourceFile.sha256(enc.encode(a.stepText)), byteLength: enc.encode(a.stepText).length};
+    files.set(a.model.sha256, enc.encode(a.stepText)); delete a.stepText;
+  }
+  const readModel = async a => files.get(a.model.sha256) || assert.fail("no such file");
+  assert.ok(files.size);
+  assert.equal((await J.build(saved, saved.documents[0], {...opts, readModel})).data, S.build(ep, ed, opts).data);
+  assert.match((await J.build(saved, saved.documents[0], {...opts, readModel: async () => { throw Error("The folder is gone."); }})).notes.join("\n"), /could not be read \(The folder is gone\)/);
   assert.equal(WaffleAltiumExport.exportProject(ep).files.filter(f => /\.step$/i.test(f.name)).length, 1);
   const collision = JSON.parse(JSON.stringify(ep)), collisionDoc = collision.documents[0];
   const other = {...collisionDoc.bodyModels[0], id: "different-payload", file: "another/TRAY.STEP"};
@@ -376,10 +484,12 @@ async function run() {
     assert.equal(/PRODUCT\('J901'/.test(later.data), generated);
     assert.equal(later.data, made.data);
     // Why it cannot be read, in brackets, is in the words of whoever unpacked it: the worker's host, or the page.
-    const notes = r => r.notes.filter(n => /component model/i.test(n)).map(n => n.replace(/\(.*\)/, "()"));
+    const notes = r => r.notes.filter(n => /3D model could/.test(n)).map(n => n.replace(/\(.*\)/, "(why)"));
     assert.deepEqual(notes(later), notes(made)); assert.equal(notes(later).length, 1);
-    assert.match(notes(later)[0], generated ? /could not be read \(.*\); a generated body was used\./ : /could not be read \(.*\); the component was omitted\./);
+    assert.match(notes(later)[0], generated ? /^J901: the 3D model could not be read \(.*\)\. A body drawn from the footprint stands in for it\.$/ : /^J901: the 3D model could not be read \(.*\)\. The part is left out\.$/);
   }
+  carriedModels(project, doc);
+  attachedModel(project);
   const cancelled = {aborted: true};
   await assert.rejects(() => J.loadAsset(assets[0], {signal: cancelled}), /cancelled/);
   await assert.rejects(() => J.build(project, doc, opts, cancelled), /cancelled/);

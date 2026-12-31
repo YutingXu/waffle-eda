@@ -9,9 +9,9 @@
 //     read-only problem card, problem-hover.js). Preferences › Design
 //     Insights › Expand: On hover opens the card after a short delay instead; it closes when the
 //     pointer leaves both marker and card.
-//   - Tools › Next / Previous Insight (Alt+F8 / Shift+Alt+F8) fly to each insight and open its card
+//   - Tools › Design insights › Next / Previous insight (Alt+F8 / Shift+Alt+F8) fly to each insight and open its card
 //     with the keyboard focus on its first button. View › Design insights shows or hides the markers.
-//   - Tools › List design insights lists them in the Messages panel, in their own group; choosing a row
+//   - Tools › Design insights › List design insights lists them in the Messages panel, in their own group; choosing a row
 //     goes to it.
 //   - Dismissals are design edits (undo restores them) kept with the project (project.insights), so
 //     collaborators share them.
@@ -29,28 +29,24 @@ globalThis.WaffleInsightsUI = (() => {
   WaffleI18n.scope?.('.prf-page[data-shown="insights"]', ["insights", "prefs"]);
   // ")" is ")" after a placeholder (scripts/i18n-extract.py ends a define() table at the first "})").
   const t = WaffleI18n.define({
-    "insights.ui.tip": "Tip",
-    "insights.ui.advice": "Advice",
     "insights.ui.fix_done": "{label}. Undo reverts it in one step.",
     "insights.ui.fix_stale": "The design changed. Check the insight again.",
     "insights.ui.dismiss": "Dismiss",
     "insights.ui.dismiss_all": "Dismiss all of this kind",
     "insights.ui.learn": "Learn more",
-    "insights.ui.learn_less": "Less",
-    "insights.ui.close": "Close",
     "insights.ui.dismissed": "Insight dismissed for this project. Undo brings it back.",
     "insights.ui.muted": "“{title}” hidden for this project. Preferences › Design insights shows them again.",
     "insights.ui.none": "No design insights on this document.",
     "insights.ui.off": "Design insights are off (Preferences › Design insights).",
     "insights.ui.count": "Insight {index} of {count}: {message}",
-    "insights.ui.messages_title": "Design Insights · {name}",
+    "insights.ui.messages_title": "Design insights · {name}",
     "insights.ui.refresh": "Check again",
     "insights.ui.refresh_title": "Run every insight check on this document again",
     "insights.ui.prefs": "Preferences…",
     "insights.ui.prefs_title": "Design insights preferences",
     "insights.ui.restored_one": "{count} dismissed insight shown again.", "insights.ui.restored": "{count} dismissed insights shown again.",
     "insights.ui.shown": "Design insights markers shown.",
-    "insights.ui.hidden": "Design insights markers hidden. Tools › List design insights still lists them.",
+    "insights.ui.hidden": "Design insights markers hidden. Tools › Design insights › List design insights still lists them.",
     "insights.ui.not_advice": "Advice only: insights never fail DRC, ERC or Release.",
     "insights.pref.title": "Design insights",
     "insights.pref.general": "General",
@@ -73,7 +69,7 @@ globalThis.WaffleInsightsUI = (() => {
     "insights.pref.restore_help": "Dismissals are saved with the open project, so collaborators share them. Undo reverts this."
   });
   // Board canvas palette (the board is dark in every theme); schematic markers read --insight.
-  const BOARD = Object.freeze({mark: "#b7a2ff", halo: "rgba(0,0,0,.72)", ring: "#ffffff", line: "#cbbcff"});
+  const BOARD = Object.freeze({mark: globalThis.WaffleFindings.SEVERITY.hint.canvas, halo: "rgba(0,0,0,.72)", ring: "#ffffff", line: "#cbbcff"});
   const PM = () => G.WaffleProblemMarks, HOVER_MS = 350, LEAVE_MS = 280, LOD = 300, PAUSE_MS = 3000;
   let planFor;
   const pref = (k, d) => { try { return G.WafflePref?.get?.(k, d) ?? d; } catch { return d; } };
@@ -490,10 +486,6 @@ globalThis.WaffleInsightsUI = (() => {
 
   // ---------------------------------------------------------------- the card
   const el = (tag, cls, text) => WaffleNavCommon.classedElement(doc, tag, cls, text);
-  function button(text, fn, cls = "insight-btn", variant = "secondary") {
-    const b = el("button", "ui-button " + cls, text); b.type = "button"; b.dataset.variant = variant; b.dataset.size = "sm";
-    b.addEventListener("click", ev => { ev.stopPropagation(); fn(ev); }); return b;
-  }
   function ensureCard() {
     if (card) return card;
     card = el("div", "insight-card ui-popover"); card.hidden = true; card.setAttribute("role", "dialog");
@@ -506,6 +498,8 @@ globalThis.WaffleInsightsUI = (() => {
     doc.body.append(card);
     return card;
   }
+  // Where the keyboard starts: the Fix, or Dismiss where there is none.
+  const first = () => card.querySelector('[data-action="fix"]') || card.querySelector('[data-action="dismiss"]');
   function openCard(ins, pane, {pinned: pin = false, focus = false} = {}) {
     if (!ins) return;
     if (pin) canvasHover.dismiss();
@@ -516,37 +510,37 @@ globalThis.WaffleInsightsUI = (() => {
     card.hidden = false;
     globalThis.WaffleLayer.placed(card, () => place(cardFor, cardPane));
     globalThis.WaffleSurfaceMotion?.popover(card, true);
-    if (focus) (card.querySelector(".insight-actions button") || card.querySelector(".insight-close")).focus({preventScroll: true});
+    if (focus) first().focus({preventScroll: true});
     host.invalidate?.();
   }
   // What the card shows of an insight. The buttons act on cardFor, the insight the card shows now.
   const face = x => JSON.stringify([x.severity, x.title, messageOf(x), x.why, x.learnMore || "", x.fix ? fixLabel(x) : null]);
   function fillCard(ins, {learn: learnOpen = false} = {}) {
-    const head = el("div", "insight-head"), mark = el("span", "insight-mark"); mark.dataset.severity = ins.severity; mark.setAttribute("aria-hidden", "true");
-    const title = el("strong", "insight-title", ins.title); title.id = "insight-card-title";
-    const sev = el("span", "insight-sev", t(ins.severity === "advice" ? "insights.ui.advice" : "insights.ui.tip"));
-    const close = el("button", "ui-close insight-close", "×"); close.type = "button"; close.dataset.action = "close"; close.addEventListener("click", ev => { ev.stopPropagation(); closeCard({focus: true}); });
-    close.setAttribute("aria-label", t("insights.ui.close")); close.title = t("insights.ui.close");
-    head.append(mark, title, sev, close);
-    const msg = el("p", "insight-msg", messageOf(ins)), why = el("p", "insight-why", ins.why);
-    const learn = el("p", "insight-learn", ins.learnMore); learn.hidden = !(learnOpen && ins.learnMore); learn.id = "insight-card-learn";
-    const actions = el("div", "insight-actions");
-    const act = (name, fn, text, cls, variant) => { const b = button(text, () => { if (cardFor) fn(cardFor); }, cls, variant); b.dataset.action = name; return b; };
+    const K = G.WaffleUIKit, body = [el("p", "insight-msg", messageOf(ins)), el("p", "ui-prop-help", ins.why)];
+    const act = (name, fn, text, variant) => {
+      const b = K.button(text, {size: "sm", variant, run: ev => { ev.stopPropagation(); if (cardFor) fn(cardFor); }});
+      b.dataset.action = name; return b;
+    };
+    const actions = [act("mute", mute, t("insights.ui.dismiss_all")), act("dismiss", dismiss, t("insights.ui.dismiss"))];
     if (ins.fix) {
-      const fix = act("fix", applyFix, fixLabel(ins), "insight-btn insight-fix", "primary");
+      const fix = act("fix", applyFix, fixLabel(ins), "primary");
+      fix.classList.add("insight-fix");
       const show = on => { card.dataset.preview = on ? "1" : ""; host.invalidate?.(); };
       fix.addEventListener("pointerenter", () => show(true)); fix.addEventListener("pointerleave", () => show(false));
       fix.addEventListener("focus", () => show(true)); fix.addEventListener("blur", () => show(false));
-      actions.append(fix);
+      actions.push(fix);
     }
-    actions.append(act("dismiss", dismiss, t("insights.ui.dismiss")), act("mute", mute, t("insights.ui.dismiss_all")));
     if (ins.learnMore) {
-      const more = act("learn", () => { learn.hidden = !learn.hidden; more.textContent = t(learn.hidden ? "insights.ui.learn" : "insights.ui.learn_less"); more.setAttribute("aria-expanded", String(!learn.hidden)); place(cardFor, cardPane); }, t(learn.hidden ? "insights.ui.learn" : "insights.ui.learn_less"), "insight-btn insight-link", "quiet");
-      more.setAttribute("aria-expanded", String(!learn.hidden)); more.setAttribute("aria-controls", learn.id);
-      actions.append(more);
+      const learn = K.section(t("insights.ui.learn"), {collapsible: true, open: learnOpen, note: ins.learnMore});
+      learn.classList.add("insight-learn");
+      learn.addEventListener("toggle", () => { if (learn.isConnected) place(cardFor, cardPane); });
+      body.push(learn);
     }
-    card.replaceChildren(head, msg, why, learn, actions);
-    card.setAttribute("aria-labelledby", title.id);
+    // The library's popover makes the parts; the card that holds them stays, with its place and its pointer.
+    const made = K.popover({title: ins.title, badge: K.badge(G.WaffleI18n.text(G.WaffleFindings.SEVERITY.hint.word, "messages"), "insight"),
+      body, actions, onClose: () => closeCard({focus: true})});
+    card.replaceChildren(...made.childNodes);
+    card.setAttribute("aria-labelledby", made.getAttribute("aria-labelledby"));
     card.dataset.severity = ins.severity; card.dataset.preview = "";
   }
   // A pass replaced the open insight with a new object of the same key. A card that says the same
@@ -557,12 +551,13 @@ globalThis.WaffleInsightsUI = (() => {
     const changed = face(ins) !== face(cardFor);
     cardFor = ins;
     if (changed && card && !card.hidden) {
-      const focused = card.contains(doc.activeElement) ? doc.activeElement.dataset.action || "" : null;
-      const preview = card.dataset.preview === "1" && focused !== "fix";
-      fillCard(ins, {learn: !card.querySelector(".insight-learn")?.hidden});
+      const active = card.contains(doc.activeElement) ? doc.activeElement : null;
+      const focused = active?.closest(".insight-learn") ? ".insight-learn > summary" : `[data-action="${active?.dataset.action}"]`;
+      const preview = card.dataset.preview === "1" && active?.dataset.action !== "fix";
+      fillCard(ins, {learn: !!card.querySelector(".insight-learn")?.open});
       if (preview && ins.fix) card.dataset.preview = "1";
       place(ins, cardPane);
-      if (focused != null) (card.querySelector(`[data-action="${focused}"]`) || card.querySelector(".insight-actions button") || card.querySelector(".insight-close")).focus({preventScroll: true});
+      if (active) (card.querySelector(focused) || first()).focus({preventScroll: true});
     }
     host.invalidate?.();
   }
@@ -820,7 +815,7 @@ globalThis.WaffleInsightsUI = (() => {
   }
   if (!registerPrefs() && doc) G.WaffleLazy?.need?.("WafflePrefs").then(registerPrefs, () => {});
   C()?.ready?.(attach);
-  G.WaffleChecks.engine({id: "insights", open: ins => openCard(ins, null, {pinned: true})});
+  G.WaffleChecks.engine({id: "insights", follows: () => enabled, open: ins => openCard(ins, null, {pinned: true})});
   return Object.freeze({schedule, current: () => host ? current(host.doc()) : [], open: (ins, o) => openCard(ins, null, {pinned: true, ...o}), close: closeCard, next: () => go(1), prev: () => go(-1),
     showMessages, setEnabled, setMarkers, enabled: () => enabled, expandOnHover, markerAt, groupAt, cardFor: () => cardFor, _render: d => render(d), _markAt: markAt, lastPass: () => lastPass, engine: () => ({...engine, state:stateFor}), _engine: () => engine, running: () => !!WaffleFollow.running("insights"), _card: () => card});
 })();

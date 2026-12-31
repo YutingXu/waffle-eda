@@ -91,7 +91,7 @@ globalThis.WaffleSlides = (() => {
     const old = existing(project, id);
     const slide = M.checkSlide({...old, ...changes, name:(changes.name ?? old.name).trim()}, id, {reading:changes.source === undefined});
     if (changes.source) validateSource(project, changes.source, refs);
-    if (G.WaffleFormat2.canonical(slide) === G.WaffleFormat2.canonical(old)) return {result:{slide}, ops:[]};
+    if (M.sameNativeValue(slide, old)) return {result:{slide}, ops:[]};
     return edit(project, list(project).map(value => value.id === id ? slide : value), {slide});
   }
 
@@ -161,4 +161,5 @@ globalThis.WaffleSlides = (() => {
   return Object.freeze({list, find, describeMany, resolve, add, update, remove, sequence, reorder, start, advance, presenter,
     paper, problem, summary, timerLimit});
 })();
+if (typeof require === "function") require("./slides-calls.js");
 if (typeof module !== "undefined") module.exports = globalThis.WaffleSlides;

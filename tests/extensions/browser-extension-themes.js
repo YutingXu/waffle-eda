@@ -119,7 +119,7 @@ module.exports = async function extensionThemes(browser, appURL = pathToFileURL(
         if (format === "dev") await button(dialog("Extensions"), "Unload").click();
         else {
           await button(dialog("Extensions"), "Uninstall").click();
-          await button(dialog("Uninstall " + name), "Uninstall").click();
+          await button(dialog("Uninstall " + name + "?"), "Uninstall").click();
         }
         await page.waitForFunction(({id, themeId}) => !WaffleExtensions.list().some(e => e.id === id)
           && !WaffleThemes.has(themeId) && WaffleTheme.effectivePreset() !== themeId, {id, themeId});

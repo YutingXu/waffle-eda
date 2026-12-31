@@ -264,7 +264,6 @@ async function run(browser) {
 
     const fromZip=await open([portable]);
     await pickerButton(fromZip).click();
-    await fromZip.getByRole("dialog",{name:"Open project ZIP"}).getByRole("button",{name:"Open project",exact:true}).click();
     await fromZip.waitForFunction(()=>WaffleNavHost.folderProject()?.temporary && !WaffleNavHost.importSession());
     await fromZip.close();
 

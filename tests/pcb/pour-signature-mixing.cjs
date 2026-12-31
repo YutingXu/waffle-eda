@@ -4,8 +4,9 @@
 // pad read as current. Such copper is judged as that build did, and by what it stood for then (priorSignatureSteps).
 const assert = require("node:assert/strict");
 for (const name of ["model", "undo-store", "parts", "spatial", "pcb-appearance", "pcb-pours", "pcb-text-rich", "pcb-text", "vectorize", "stackup",
-  "net-intent", "signals", "rules", "viastack", "board-shape", "rigid-flex", "polygon-pour", "land-contours", "design-query-record", "design-query-parser", "query-fields", "design-query", "length-tuning", "project-session", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"])
+  "net-intent", "signals", "rules", "viastack", "board-shape", "rigid-flex", "polygon-pour", "land-contours", "design-query-record", "design-query-parser", "query-fields", "design-query", "length-tuning", "follow", "project-session", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
+require("../support/follow.cjs").page({runs: true});   // (what follows an edit comes by itself, as in the page)
 const E = require("../support/earlier-copper.cjs"), P = WafflePolygonPour, U = WaffleUndoStore, {boardOf, defsOf, covers} = E, polygons = doc => doc.items.filter(row => row.kind === "polygon");
 const stale = p => P.stale(boardOf(p), defsOf(p), {project: p}), find = (p, id) => boardOf(p).items.find(row => row.id === id);
 // A project as it was read from its files, with the copper of an earlier build.
@@ -25,8 +26,8 @@ function editor(p, more = {}) {
   let revision = 0;
   const moved = () => { revision++; for (const fn of listeners) fn({source: "edit"}); };
   globalThis.WaffleNavHost = {project: () => p, doc: () => doc, defs: () => defsOf(p), revision: () => revision, activeProjectId: () => p.id, on(name, fn) { if (name === "change") listeners.add(fn); }, onEdit(fn) { listeners.add(fn); }, info() {},
-    derive(fn, {touched} = {}) { fn(); U.record(p, touched); moved(); }, edit(fn) { fn(); U.record(p); moved(); }, ...more};
-  P.live.reset(); P.live.setMode("manual"); P.live.attach(WaffleNavHost);
+    derive(fn, {touched} = {}) { fn(); WaffleJournal.record(p, touched); moved(); }, edit(fn) { fn(); WaffleJournal.record(p); moved(); }, ...more};
+  P.live.reset(); P.live.setMode("manual"); WaffleFollowHost.attach(WaffleNavHost); P.live.attach(WaffleNavHost);
   return {host: WaffleNavHost, moved, close() { P.live.reset(); delete globalThis.WaffleNavHost; }};
 }
 const query = (id, source, more) => ({...WaffleRules.create().list.find(rule => rule.type === "clearance"), id, name: id, enabled: true, priority: 1, scope: {languageVersion: 1, source}, scope2: {languageVersion: 1, source: "object"}, ...more});
@@ -103,7 +104,7 @@ test("copper of an earlier build is current while its signature holds, and tells
     assert.equal(P.outputCopper(d, defsOf(p), {project: p}).state, "current");
     assert.deepEqual([rows(), JSON.stringify(d.pcbDrawing)], [was, drawing], "looking at a board writes nothing");
     const t = find(p, "track"), points = t.points, history = [], future = [], mark = U.mark(p);
-    t.points = mirror(points); U.checkpoint(history, future, mark); U.record(p);
+    t.points = mirror(points); U.checkpoint(history, future, mark); WaffleJournal.record(p);
     assert.deepEqual(stale(p), ["top"]);
     assert.notEqual(P.outputCopper(d, defsOf(p), {project: p, solve: false}).state, "current");
     assert.ok(covers(d, "Top", 0, 12), "the copper there is of the track's old place");
@@ -116,15 +117,15 @@ test("copper of an earlier build is current while its signature holds, and tells
 
 test("a pour that an earlier build left stale is current again when its objects are put back", () => {
   const p = opened(5), t = find(p, "track"), was = t.points;
-  t.points = was.map(([x, y]) => [x, y + 3]); U.record(p);
+  t.points = was.map(([x, y]) => [x, y + 3]); WaffleJournal.record(p);
   assert.deepEqual(stale(p), ["top"]);
-  t.points = was; U.record(p);
+  t.points = was; WaffleJournal.record(p);
   assert.deepEqual(stale(p), []);
 });
 
 test("where a drag has a track says nothing of the copper once it is put down", () => {
   const p = opened(5), doc = boardOf(p), t = find(p, "track"), right = t.points;
-  t.points = right.map(([x, y]) => [x, y + 3]); U.record(p);
+  t.points = right.map(([x, y]) => [x, y + 3]); WaffleJournal.record(p);
   const drag = {before: true}, {moved, close} = editor(p, {drag: () => drag.before ? drag : null});
   drag.before = false;
   try {
@@ -132,9 +133,9 @@ test("where a drag has a track says nothing of the copper once it is put down", 
     drag.before = true;
     t.points = mirror(right);
     assert.deepEqual(P.inspectCopper(doc, defsOf(p), {project: p}).stale, [], "judged as the earlier build does");
-    t.points = right; drag.before = false; U.record(p); moved();
+    t.points = right; drag.before = false; WaffleJournal.record(p); moved();
     assert.deepEqual(stale(p), []);
-    t.points = mirror(right); U.record(p); moved();
+    t.points = mirror(right); WaffleJournal.record(p); moved();
     assert.deepEqual(stale(p), ["top"]);
   } finally { close(); }
 });
@@ -158,7 +159,7 @@ test("copper that was stale when the board was opened is asked again at an edit 
     const {width} = far, defs = defsOf(p), {host, moved, close} = editor(p, {defs: () => defs});
     let reads = 0;
     Object.defineProperty(far, "width", {enumerable: true, configurable: true, get() { reads++; return width; }});
-    const edit = points => { reads = 0; t.points = points; U.record(p, [{doc, items: [t]}]); moved(); return P.inspectCopper(doc, host.defs(), {project: p}).stale; };
+    const edit = points => { reads = 0; t.points = points; WaffleJournal.record(p, [{doc, items: [t]}]); moved(); return P.inspectCopper(doc, host.defs(), {project: p}).stale; };
     try {
       assert.deepEqual(P.inspectCopper(doc, host.defs(), {project: p}).stale, ["top"], mode + ": stale at open");
       for (const dy of [4, 5, 6]) assert.deepEqual(edit(right.map(([x, y]) => [x, y + dy])), ["top"], mode + ": edit " + dy);
@@ -227,8 +228,8 @@ test("a pour is solved again when the edge of the one poured before it moves bet
   const first = {...P.make(E.rect(2, 4, 9, 7), {layer: "Top", net: "V", pourIndex: -1, clearance: .2, removeDeadCopper: false}), id: "first"};
   d.items.push(first);
   P.apply(d, defsOf(p), options); U.reset(); U.mark(p);
-  first.points = E.rect(0, 4, 9, 7); U.record(p);
-  P.apply(d, defsOf(p), options); U.record(p);
+  first.points = E.rect(0, 4, 9, 7); WaffleJournal.record(p);
+  P.apply(d, defsOf(p), options); WaffleJournal.record(p);
   assert.deepEqual(stale(p), []);
   const solved = top(), under = {...d, pcbDrawing: {...d.pcbDrawing, pours: d.pcbDrawing.pours.filter(r => r.polygon === "top")}};
   assert.ok(!covers(under, "Top", 1, 5.5), "copper of two nets on each other");
@@ -237,7 +238,7 @@ test("a pour is solved again when the edge of the one poured before it moves bet
 });
 
 test("Repour All fills copper known only by an earlier build's evidence, and says so once", () => {
-  const p = opened(5), d = boardOf(p), said = [], repour = () => P.repour(d, defsOf(p), {project: p}, fn => { fn(); U.record(p); }, text => said.push(text));
+  const p = opened(5), d = boardOf(p), said = [], repour = () => P.repour(d, defsOf(p), {project: p}, fn => { fn(); WaffleJournal.record(p); }, text => said.push(text));
   // Wrong copper such a build took for current: the track moved to the other side of the axis.
   const t = find(p, "track"); t.points = mirror(t.points); U.reset(); U.mark(p);
   assert.deepEqual(stale(p), [], "it cannot be told apart");
@@ -253,7 +254,7 @@ test("Repour All fills copper known only by an earlier build's evidence, and say
 test("Repour All leaves a shelved pour and its evidence, and is up to date after it", () => {
   const p = opened(5), d = boardOf(p), said = [];
   find(p, "bottom").shelved = true; U.reset(); U.mark(p);
-  for (let k = 0; k < 2; k++) P.repour(d, defsOf(p), {project: p}, fn => { fn(); U.record(p); }, text => said.push(text));
+  for (let k = 0; k < 2; k++) P.repour(d, defsOf(p), {project: p}, fn => { fn(); WaffleJournal.record(p); }, text => said.push(text));
   assert.deepEqual(said, [SAID[0].replace("2", "1"), SAID[1]]);
   assert.deepEqual(E.inputs(d), ["6:", "5:"]);
 });
@@ -299,9 +300,9 @@ test("a board written whole keeps the evidence of an earlier build unless this s
   assert.deepEqual(written(p), ["5:", "5:"]);
   assert.deepEqual(stale(p), []);
   assert.deepEqual(written(p), ["5:", "5:"]);
-  const t = find(p, "track"); t.points = mirror(t.points); U.record(p);
+  const t = find(p, "track"); t.points = mirror(t.points); WaffleJournal.record(p);
   assert.deepEqual(written(p), ["6:", "5:"]);
-  t.points = mirror(t.points); U.record(p);
+  t.points = mirror(t.points); WaffleJournal.record(p);
   assert.deepEqual(written(p), ["5:", "5:"], "put back");
 });
 

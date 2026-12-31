@@ -363,7 +363,7 @@ async function launchOpenEnds(browser,errors){
           assert.ok((await reason(page).textContent()).includes(message),first+": the dialog says why");
           assert.deepEqual(await state(page),{held:false,acks:first==="refuse"?[]:[false],status:message,home:false,reason:true,starter:first!=="adopted"},
             first+": the editor ended the open once, the host heard only of a selection it handed over, and Home waits for the reason");
-          await reason(page).getByRole("button",{name:"Done",exact:true}).click();
+          await reason(page).getByRole("button",{name:"Close",exact:true}).click();
         }
         if(first==="adopted"){
           await page.waitForTimeout(500);

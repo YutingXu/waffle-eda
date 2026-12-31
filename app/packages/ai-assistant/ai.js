@@ -15,26 +15,31 @@ globalThis.WaffleAI=(()=>{
     if(value&&typeof value==="object"){for(const child of Object.values(value))freeze(child);Object.freeze(value);}
     return value;
   }
+  const opDocId=op=>op.target==="document"?(op.op==="add"?op.value?.id:op.id):op.target==="item"?op.document:undefined;
   function bindEditorProposal(proposal,{host,project,revision,documentId,folder,current,savedDigest}){
-    if(!current?.()||host.revision()!==revision||proposal.ops.some(op=>op.document!==documentId))throw stale();
+    if(!current?.()||host.revision()!==revision||proposal.ops.some(op=>opDocId(op)!==documentId))throw stale();
     P().inspect(proposal,project,0);
     proposal.editor_source={projectId:project.id,documentId,revision};
     proposal.source_sha256=savedDigest??null;
     freeze(proposal);
     editorDrafts.set(proposal,{host,project,folder,current,savedDigest,reviewed:false});
   }
-  function inspect(proposal,p){
-    if(!proposal?.editor_source)return v2(proposal)?P().inspect(proposal,p):P().inspectV1(proposal,p);
+  function inspect(proposal,p,options){
+    if(!proposal?.editor_source)return v2(proposal)?P().inspect(proposal,p,undefined,undefined,options):P().inspectV1(proposal,p);
     const draft=editorDraft(proposal,p), rows=P().inspect(proposal,p);
     draft.reviewed=true;
     return rows;
   }
+  // ctx.live: the proposal was made from the open design, not from the saved folder, so it names no saved version: saving
+  // beside it changes nothing, and what it changes is held against the open design.
   async function prepareFolderProposal(ctx,proposal){
     const session=ctx.folderProject,base=proposal.format2_base;
     if(session||base){
-      if(!session||!base||base.project_id!==ctx.project.id)throw Error("Open the saved project folder used to draft this proposal.");
-      const version=await session.verifySavedVersion({purpose:"proposal"});
-      if(version!==proposal.source_sha256)throw Error("The saved project changed. Generate a fresh proposal.");
+      if(!ctx.live){
+        if(!session||!base||base.project_id!==ctx.project.id)throw Error("Open the saved project folder used to draft this proposal.");
+        const version=await session.verifySavedVersion({purpose:"proposal"});
+        if(version!==proposal.source_sha256)throw Error("The saved project changed. Generate a fresh proposal.");
+      }
       await session.requireClosure({purpose:"proposal",assets:false});
       if(Array.isArray(proposal.ops)&&proposal.ops.some(P().revisionEdit))await session.revisionStore();
     }
@@ -42,9 +47,7 @@ globalThis.WaffleAI=(()=>{
     if(ctx.currentProject&&ctx.currentProject()!==ctx.project)throw Error("The open project changed. Review the proposal again.");
   }
   function requireWholeProposal(proposal,select){
-    if(select===undefined)return;
-    const selected=new Set(select);
-    if(proposal.ops.some((_,index)=>!selected.has(index)))
+    if(!P().mayChoose(proposal,select))
       throw Error("Apply this proposal as one change to keep the connected wires intact.");
   }
   async function applyEditorProposal(proposal,project,select){
@@ -57,14 +60,13 @@ globalThis.WaffleAI=(()=>{
     }
     editorDraft(proposal,project);
     const prepared=P().prepare(project,proposal,Waffle.validate);
-    const count=prepared.apply((change,touched,scope)=>draft.host.edit(change,"Apply AI Proposal",touched,scope));
+    const count=prepared.apply((change,touched,scope)=>draft.host.edit(change,"Apply AI proposal",touched,scope));
     if(count)editorDrafts.delete(proposal);
     return count?proposal.ops.length:0;
   }
   function apply(ctx,proposal,select){
     if(proposal?.editor_source)return applyEditorProposal(proposal,ctx.project,select);
-    if(v2(proposal)&&proposal.summary?.command==="butter.ai.draft"&&proposal.ops?.some(op=>op.op!=="set"||op.path?.[0]==="points"))
-      requireWholeProposal(proposal,select);
+    if(v2(proposal))requireWholeProposal(proposal,select);
     // Validate on a copy first so a proposal can never leave an unopenable project.
     if(ctx.currentProject&&ctx.currentProject()!==ctx.project)throw Error("The open project changed. Review the proposal again.");
     return P().applyReviewed(ctx.project,proposal,{select,validate:Waffle.validate,currentProject:ctx.currentProject,
@@ -164,7 +166,7 @@ globalThis.WaffleAI=(()=>{
     if(globalThis.location?.protocol==="file:"){try{pythonScript=fileUrlPath(location.href);}catch{}}
     pythonScript=globalThis.WaffleHost?.mcpServerPath||pythonScript;
     const access=K.select([["read","Read only"],["proposal","Propose changes for review"],["write","Allow writes to this saved project"],["full","Full trust (writes + harness workspace roots)"]],{label:"Saved project access"});
-    const wsInput=K.field({placeholder:os==="windows"?"C:\\path\\to\\designs (optional workspace root)":"/path/to/designs (optional workspace root)",label:"Workspace root folder"});
+    const wsInput=K.field({placeholder:"Optional",label:"Workspace root folder"});
     wsInput.spellcheck=false;wsInput.autocomplete="off";
     const configuration=(path,ws)=>JSON.stringify({mcpServers:{"waffle-eda":{command:cmd,args:serverArgs(pythonScript,path||(ws?"":placeholder),access.value,ws)}}},null,2);
     const input=K.field({placeholder:os==="windows"?"C:\\path\\to\\Design.waffle (or .PrjPcb / .kicad_pro)":"/path/to/Design.waffle (or .PrjPcb / .kicad_pro)",label:"Saved project"});
@@ -232,7 +234,7 @@ globalThis.WaffleAI=(()=>{
       if(ctx.currentProject&&ctx.currentProject()!==ctx.project)throw Error("The open project changed. Open the proposal again.");
       await prepareFolderProposal(ctx,proposal);
       if(!d.open)return false;
-      const second=v2(proposal),size=100,first=second?P().inspect(proposal,ctx.project,size):inspect(proposal,ctx.project);
+      const second=v2(proposal),wholeOnly=second&&P().isWholeOnly(proposal),size=100,first=second?P().inspect(proposal,ctx.project,size):inspect(proposal,ctx.project);
       const total=second?proposal.ops.length:first.length,excluded=new Set();let offset=0;
       const body=[];
       // A proposal that releases a revision seals Undo when it applies: said before Apply.
@@ -249,8 +251,8 @@ globalThis.WaffleAI=(()=>{
       const previous=button("Previous changes",()=>page(offset-size)),next=button("Next changes",()=>page(offset+size));
       body.push(list,status);
       if(total>size)body.push(previous,next);
-      const applyAction={label:"Apply selected",role:"primary",default:false,run:async()=>{try{
-        const selected=second?proposal.ops.map((_,i)=>i).filter(i=>!excluded.has(i)):first.filter((_,i)=>!excluded.has(i)).map(x=>x.row);
+      const applyAction={label:wholeOnly?"Apply all":"Apply selected",role:"primary",default:false,run:async()=>{try{
+        const selected=second?(wholeOnly?proposal.ops.map((_,i)=>i):proposal.ops.map((_,i)=>i).filter(i=>!excluded.has(i))):first.filter((_,i)=>!excluded.has(i)).map(x=>x.row);
         if(!selected.length)return false;
         applyAction.button.disabled=true;
         if(ctx.folderProject||proposal.format2_base)await prepareFolderProposal(ctx,proposal);
@@ -263,17 +265,17 @@ globalThis.WaffleAI=(()=>{
           const rows=!start?first:second?P().inspect(proposal,ctx.project,size,start):first.slice(start,start+size);
           offset=start;list.replaceChildren();previous.disabled=!offset;next.disabled=offset+size>=total;
           rows.forEach((r,n)=>{
-            const index=start+n,l=mk("label",null,"work-row"),cb=mk("input",null,"ui-checkbox");cb.type="checkbox";cb.checked=!excluded.has(index);
-            cb.onchange=()=>{if(cb.checked)excluded.delete(index);else excluded.add(index);summary();};
+            const index=start+n,l=mk("label",null,"work-row"),cb=mk("input",null,"ui-checkbox");cb.type="checkbox";cb.checked=wholeOnly||!excluded.has(index);cb.disabled=wholeOnly;
+            cb.onchange=()=>{if(wholeOnly)return;if(cb.checked)excluded.delete(index);else excluded.add(index);summary();};
             const line=mk("span",second?r.label:r.i.ref+" · "+r.row.field);
             line.append(mk("small",second?r.detail:r.d.name+"   "+r.row.before+" → "+r.row.after));l.append(cb,line);list.append(l);
           });
           summary();
         }catch(e){fail(e);applyAction.button.disabled=true;}
       }
-      function summary(){status.textContent=(offset+1)+"–"+Math.min(offset+size,total)+" of "+WaffleI18n.plural(total, "change")+" · "+(total-excluded.size)+" selected";applyAction.button.disabled=excluded.size===total;}
+      function summary(){status.textContent=(offset+1)+"–"+Math.min(offset+size,total)+" of "+WaffleI18n.plural(total, "change")+(wholeOnly?" · applied as one change":" · "+(total-excluded.size)+" selected");applyAction.button.disabled=!wholeOnly&&excluded.size===total;}
       d.update({title:"Review proposed edits",body,status:"",actions:[{label:"Close",role:"dismiss"},applyAction]});page(0);
-      (list.querySelector("input")||d.querySelector(".ui-split-foot-end button")).focus({preventScroll:true});
+      (list.querySelector("input:not(:disabled)")||d.querySelector(".ui-split-foot-end button")).focus({preventScroll:true});
     }catch(e){fail(e);}return false;};
     // Enter in a field changes nothing, as before the builder: the primary only closes the dialog.
     const d=WaffleShell.dialog({title:"AI integration",frame:"banded",labelWidth:120,initialFocus:access,

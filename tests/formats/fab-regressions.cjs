@@ -416,8 +416,8 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
   const before = F.build(p,pcb,opts), after = F.build(p,pcb,selected);
   const centres = text => parseGerber(typeof text === "string" ? text : new TextDecoder().decode(text)).flashes.map(row => row.x).sort((a,b) => a-b);
   assert.deepEqual(centres(file(before,".G1")),[2,6,10,14,20,25,29,32,35,38,41,41.55]);
-  assert.deepEqual(centres(file(after,".G1")),[6,10,20,29,32,35,38,41,41.55]);
-  assert.deepEqual(centres(file(after,".G2")),[29,32,38,41,41.55]);
+  assert.deepEqual(centres(file(after,".G1")),[6,10,20,29,35,38,41,41.55]);
+  assert.deepEqual(centres(file(after,".G2")),[29,38,41,41.55]);
   assert.ok(after.model.layers.get("Inner 1").some(row => row.t === "pour"));
   for (const ext of [".GTL",".GBL",".GTS",".GBS",".GM1","-Plated.TXT","-NonPlated.TXT"]) {
     assert.ok(file(before,ext));
@@ -658,8 +658,10 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
   const g = parseGerber(head + macro + "D10*\nX0Y0D03*\nD11*\nX5000000Y0D03*\nM02*");
   const P = WaffleGerberParser, hover = pt => P.hitInspect({name: "t.gbr", kind: "gerber", parsed: g, shapes: g.shapes}, pt, .01);
   assert.deepEqual([hover([5.4, 0])?.kind, hover([5, 0]), hover([.4, 0])?.aperture], ["Flash", null, "D10 Rect 2×2"]);
-  // The GPU canvas draws a flash group as its primitives, the hole clearing beneath as on main.
-  assert.deepEqual(P.flatShapes(donut).map(sh => sh.k + (sh.dark ? "+" : "-")), ["poly+", "circle+", "circle-"]);
+  // The GPU canvas draws a flash group as hole-punched polygons, so holes stay transparent on GPU too.
+  const flatDonut = P.flatShapes(donut);
+  assert.deepEqual(flatDonut.map(sh => sh.k + (sh.dark ? "+" : "-")), ["poly+", "poly+"]);
+  assert.equal(at(flatDonut, 0, 0), 1, "flattened macro hole keeps the rectangle beneath visible");
 }
 
 console.log("fab-regressions: ok");

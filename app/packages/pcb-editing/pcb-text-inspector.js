@@ -77,6 +77,7 @@ globalThis.WafflePCBTextInspector = (() => {
       shows.push(() => { box.checked = !!value(); });
       return box;
     }
+    number("Rotation (°)", () => +(item.angle || 0).toFixed(3), (it, v) => { it.angle = ((v % 360) + 360) % 360; if (!it.angle) delete it.angle; },{unit:"deg",path:["angle"],period:360,positiveWrap:true,omitZero:true});
     // Text (multiline).
     const ta = el("textarea"), lines = () => Math.min(5, Math.max(1, String(item.text).split("\n").length));
     ta.rows = lines(); ta.value = item.text ?? "";
@@ -90,7 +91,7 @@ globalThis.WafflePCBTextInspector = (() => {
       if (!disposed && ta.isConnected) disposeFields = M.attachInput(ta, {mentions:false, fields:true, project:o.project, doc:o.doc, label:"Part fields"});
     }, () => {});
     // Font type.
-    const kinds = el("div", null, "pcbtext-segment ui-segmented"); kinds.setAttribute("role", "radiogroup"); kinds.setAttribute("aria-label", "Font type");
+    const kinds = el("div", null, "ui-segmented"); kinds.setAttribute("role", "radiogroup"); kinds.setAttribute("aria-label", "Font type");
     for (const [k, t] of [["stroke", "Stroke"], ["truetype", "TrueType"], ["barcode", "BarCode"]]) {
       const b = el("button", t, "ui-segment"); b.type = "button"; b.dataset.size = "sm";
       b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(p.font === k)); b.tabIndex = p.font === k ? 0 : -1;
@@ -136,7 +137,6 @@ globalThis.WafflePCBTextInspector = (() => {
     if (p.font !== "barcode") { check("Bold", () => p.bold, (it, v) => { if (v) it.bold = true; else delete it.bold; }); check("Italic", () => p.italic, (it, v) => { if (v) it.italic = true; else delete it.italic; }); }
     length(p.font === "barcode" ? (p.barcode.type === "qr" ? "Size" : "Bar height") : "Text height", () => p.height, (it, v) => { it.size = v; }, .05,["size"]);
     if (p.font === "stroke" || p.frame) length("Stroke width", () => p.width, (it, v) => { it.width = v; }, .01,["width"]);
-    number("Rotation (°)", () => +(item.angle || 0).toFixed(3), (it, v) => { it.angle = ((v % 360) + 360) % 360; if (!it.angle) delete it.angle; },{unit:"deg",path:["angle"],period:360,positiveWrap:true,omitZero:true});
     // Justification: 3 x 3 anchor grid.
     const grid = el("div", null, "pcbtext-justify"); grid.setAttribute("role", "radiogroup"); grid.setAttribute("aria-label", "Justification");
     for (const j of JUSTIFY) {

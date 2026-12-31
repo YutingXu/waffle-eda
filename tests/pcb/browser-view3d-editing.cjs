@@ -13,7 +13,7 @@ const {openProjectZIP, saveProjectZIP} = require("../support/browser-native-proj
 const URL = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
 const DEF = {id: "d1", name: "R", prefix: "R", symbol: {pins: [], shapes: []}, footprint: {name: "R", pads: [
   {number: "1", x: -1, y: 0, w: .8, h: 1, shape: "rect", layer: "Top"}, {number: "2", x: 1.5, y: 0, w: .8, h: 1, shape: "rect", layer: "Top"}],
-  shapes: [{kind: "path", layer: "Silk", points: [[-2, -1], [2, -1], [2, 1]], width: .15}]}};
+  shapes: [{kind: "path", layer: "Silk", points: [[-2, -1], [2, -1], [2, 1]], width: .15}, {kind: "circle", style: "package", x: .25, y: 0, r: 1.65}]}}; // only a drawn package has a body
 // The same with a body that can be raised, a little off the middle of its pads' origin.
 const BODY = {...DEF, footprint: {...DEF.footprint, bodies3d: [{type: "extruded", layer: "Mechanical 1", side: "Top", ownerSide: "Top", sourceRecord: "b", identifier: "Body", minZ: 0, maxZ: 2, rings: [[[-1.5, -.8], [2, -.8], [2, .8], [-1.5, .8]]]}]}};
 const part = (id, x, y, extra) => ({id, kind: "part", def: "d1", ref: id, value: "", x, y, angle: 0, showRef: false, pinNets: {1: "A", 2: "B"}, ...extra});
@@ -216,6 +216,12 @@ async function sameAs2D({page, frame, key, act, state, open, open3D, at2, at3, s
     await show("Flex"); assert.deepEqual(await viewer(), {fold: 1, button: "Unfold"}, "the flex board is as it was left");
   });
   if (onlyTable) return;
+
+  await check("beside another document the tools of the 3D view stand below the tabs", async () => {
+    await open(...BOARDS["one part"]); await act("split-counterpart"); await page.locator(".pane-tabs").nth(1).waitFor(); await open3D();
+    assert.ok(await page.locator(".v3d-bar").evaluate(bar => { const r = bar.getBoundingClientRect(); return r.height > 0 && [r.top + 1, r.bottom - 1].every(y => bar.contains(document.elementFromPoint(r.left + r.width / 2, y))); }));
+    await act("split-close");
+  });
 
   // ---- selection
   await check("a click in 3D takes the whole union, and nothing the selection filter leaves out", async () => {

@@ -13,7 +13,7 @@ const ANALYSES = {
   "signal integrity": () => ["si_analysis", {}],
   "current capacity": p => ["current_capacity_check", {currents: Object.fromEntries([...new Set(H.boardOf(p).items.filter(i => i.kind === "track" && i.net).map(i => [i.net, 1]))]), max_rise: 10}],
   "via stubs": () => ["via_stubs", {}],
-  "manufacturing check": () => ["dfm_check", {}],
+  "manufacturing check": () => ["dfm_check", {preset: "jlcpcb-2l"}], // (on any layer count, a strip under 0.05 mm is a sliver)
   "temperature map": p => ["thermal_map", {power: Object.fromEntries(H.boardOf(p).items.filter(i => i.def === "one").map(i => [i.ref, .5])), pitch: 1}],
 };
 const VOLATILE = new Set(["ms", "context_ms", "document_id", "elapsed", "examined", "stats", "phases", "iterations", "total"]);
@@ -21,7 +21,8 @@ const answers = new WeakMap(); // one answer for a board, however many boards it
 function ask(p, name) {
   if (!answers.has(p)) answers.set(p, {});
   const [op, args] = ANALYSES[name](p), all = answers.get(p);
-  return all[name] ??= args.setups?.length === 0 ? {} : H.mcp(p, op, args).result;
+  // (without a net to feed or a part to heat there is nothing to ask, and both refuse)
+  return all[name] ??= [args.setups, args.power].some(x => x && !Object.keys(x).length) ? {} : H.mcp(p, op, args).result;
 }
 // Where two answers differ, or null: numbers within 1 % (or 0.01) are the same.
 function differ(a, b, at = "") {

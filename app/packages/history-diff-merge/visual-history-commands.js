@@ -103,7 +103,7 @@
         if (G.WaffleHost?.historyPath) throw Error("Imported source history is read-only.");
         return await source.query("createBranch",{revision:args.revision,name:args.name,confirm:args.confirm});
       }
-      const {project:before} = await source.project(args.revision);
+      const {project:before} = await source.project(args.revision, context.signal);
       if (!source.current()) throw Error("The history source changed.");
       return id === "git-preview" ? gitDocument(before,args) : compareModels(before,host.project(),args);
     } finally { source.close(); }

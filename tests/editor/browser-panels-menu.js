@@ -45,6 +45,7 @@ async function insightsMenu(page) {
   await windowPanel(page, "messages");
   await messages.waitFor();
   await tools.locator(":scope > summary").click();
+  await tools.locator("#sub-tools-insights > .submenu-trigger").hover();
   await action.click();
   await showsInsights("Tools menu click");
 
@@ -55,6 +56,7 @@ async function insightsMenu(page) {
   assert.equal(await front(page, "messages"), false);
   assert.equal(await page.locator("body").evaluate(el => el.classList.contains("hide-right")), true);
   await tools.locator(":scope > summary").press("ArrowDown");
+  await tools.locator("#sub-tools-insights > .submenu-trigger").press("ArrowRight");
   await action.focus();
   await page.keyboard.press("Enter");
   await showsInsights("Tools menu keyboard activation");
@@ -95,7 +97,10 @@ module.exports = async function panelsMenu(browser) {
       nodes.filter(n => !n.hidden && !n.disabled).map(n => ({id:n.dataset.dockTarget, label:n.textContent.trim()})));
     await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
     assert.ok(items.length >= 10, "Window › Panels lists the docked panels (" + items.map(i => i.label).join(", ") + ")");
-    assert.ok(items.some(item => item.id === PCB_LIST_MODULE), "Window › Panels lists PCB List");
+    assert.ok(items.some(item => item.id === PCB_LIST_MODULE), "Window › Panels lists PCB list");
+    // A row that opens a dock panel names it, so ⋯ lists it too. The rest: a popover and a document tab.
+    assert.deepEqual(await page.locator("#sub-window-panels [data-action]:not([data-dock-target])").evaluateAll(rows => rows.map(n => n.dataset.action)),
+      ["selection-memory", "library-workspace"], "Window › Panels rows that open no dock panel");
     for (const {id, label} of items) {
       if (id === "projects" || id === "properties" || id === "components") continue; // the startup panels: below
       if (await open(page, id)) await windowPanel(page, id);
@@ -114,7 +119,7 @@ module.exports = async function panelsMenu(browser) {
             return !panelForTab();
           } finally { tab.dataset.dockTab = record; }
         }, PCB_LIST_MODULE);
-        assert.ok(agrees, "PCB List tab key matches its module record and a wrong key fails to resolve");
+        assert.ok(agrees, "PCB list tab key matches its module record and a wrong key fails to resolve");
       }
       assert.ok(await front(page, id), label + " opens in front");
       if (id === "library" || id === "nets")
@@ -235,7 +240,7 @@ module.exports = async function panelsMenu(browser) {
       const tabs = [...s.querySelectorAll("[data-dock-tab]")], shown = tabs.filter(t => t.getClientRects().length);
       const font = node => parseFloat(getComputedStyle(node).fontSize);
       const cut = t => {const n = t.querySelector(".dock-tab-label"); return !!n && n.scrollWidth > n.clientWidth + .5;};
-      return {width:Math.round(box.width), size:[b.width, b.height], radius:getComputedStyle(button).borderRadius,
+      return {width:Math.round(box.width), ends:Math.ceil(box.right - end.getBoundingClientRect().left), size:[b.width, b.height], radius:getComputedStyle(button).borderRadius,
         inside:b.left >= box.left && b.right <= box.right + .5,
         overflow:over.hidden ? 0 : +over.querySelector(".ui-overflow-n").textContent, overLabel:over.getAttribute("aria-label"),
         overInside:over.hidden || over.getBoundingClientRect().right <= b.left + .5,
@@ -269,7 +274,7 @@ module.exports = async function panelsMenu(browser) {
     assert.ok(sch.tabH >= 28 && sch.tabFont >= sch.docFont && sch.fits && !sch.rail && !sch.edge,
       "schematic three-tab strip is usable at 1480×950: " + JSON.stringify(sch));
     assert.deepEqual([sch.cut, sch.hidden, sch.overflow], [[], [], 0], "all three schematic tabs show full labels");
-    assert.deepEqual([sch.widths.properties, sch.widths.components], [85, 98], "tabs are as wide as their labels: the × takes no room");
+    assert.ok(sch.shown.every(id => Math.abs(sch.widths[id] - sch.natural[id]) <= 1), "tabs are as wide as their labels in any font: the × takes no room " + JSON.stringify(sch));
     // Hover and selection change no width.
     const rest = sch.widths;
     const libraryTab = page.locator('[data-dock-tab="library"]');
@@ -285,13 +290,14 @@ module.exports = async function panelsMenu(browser) {
       const text = range.getBoundingClientRect(), glyph = getComputedStyle(x, "::before");
       // At rest the × is transparent but stays in the tab order and the accessibility tree.
       return {shown:getComputedStyle(x).opacity === "1" && getComputedStyle(x).visibility === "visible", mask:getComputedStyle(label).maskImage !== "none", inside:xr.left >= r.left && xr.right <= r.right,
-        // The glyph box is centred in its flex button: its centre line against the label's text box.
-        centre:+(((xr.top + xr.bottom) / 2) - (text.top + text.bottom) / 2).toFixed(2), glyph:parseFloat(glyph.height)};
+        // The glyph box is centred in its flex button: its centre line against the label's text box (half a pixel off
+        // where the font's line is an even number of pixels and the button's an odd one, as with Linux's font).
+        centred:Math.abs((xr.top + xr.bottom) / 2 - (text.top + text.bottom) / 2) <= .5, glyph:parseFloat(glyph.height)};
     }, id);
-    assert.deepEqual(await closeState("library"), {shown:false, mask:false, inside:true, centre:0, glyph:14}, "the selected tab shows no × at rest");
+    assert.deepEqual(await closeState("library"), {shown:false, mask:false, inside:true, centred:true, glyph:14}, "the selected tab shows no × at rest");
     await libraryTab.hover();
     let lib = await closeState("library");
-    assert.ok(lib.shown && lib.mask && lib.inside && Math.abs(lib.centre) <= .5, "hover shows the ×, on the label's centre line, over its faded end: " + JSON.stringify(lib));
+    assert.ok(lib.shown && lib.mask && lib.inside && lib.centred, "hover shows the ×, on the label's centre line, over its faded end: " + JSON.stringify(lib));
     await page.mouse.move(600, 500);
     await page.keyboard.press("Shift"); await libraryTab.focus();
     lib = await closeState("library");
@@ -300,11 +306,17 @@ module.exports = async function panelsMenu(browser) {
     assert.equal((await closeState("properties")).shown, false, "a tab at rest shows none");
     await wantOpen("nets", true);
     await settle();
+    const wide = await page.evaluate(() => WaffleDock.current().sizes.right ?? null), setRight = right => page.evaluate(right => WaffleDock.apply({...WaffleDock.current(), open:undefined, sizes:{...WaffleDock.current().sizes, right}}, {quiet:true}), right);
     sch = await stripState();
+    // A wider font's four labels (Linux) can need more than the dock's own width: it gets what the labels alone lack (natural is a whole pixel, at most 1 short).
+    if (sch.cut.length) {
+      const lack = sch.shown.reduce((sum, id) => sum + Math.max(0, sch.natural[id] + 1 - sch.widths[id]), 0);
+      await setRight(sch.width + lack); await settle(); sch = await stripState();
+    }
     assert.ok(sch.fits && !sch.hidden.length && !sch.overflow && !sch.cut.length, "a fourth schematic tab fits too, as no tab reserves room for its ×: " + JSON.stringify(sch));
     // A narrower dock: the tabs shrink, none hidden, each label ending in an ellipsis at its minimum or more.
-    const wide = await page.evaluate(() => WaffleDock.current().sizes.right ?? null);
-    await page.evaluate(() => WaffleDock.apply({...WaffleDock.current(), open:undefined, sizes:{...WaffleDock.current().sizes, right:310}}, {quiet:true}));
+    const spare = sch.shown.reduce((sum, id) => sum + Math.max(0, sch.widths[id] - sch.least), 0); // what the tabs can give up in this font
+    await setRight(sch.ends + Object.values(sch.widths).reduce((a, b) => a + b, 0) - Math.round(spare / 2));
     await settle();
     sch = await stripState();
     assert.ok(sch.fits && sch.shown.includes(sch.active) && !sch.hidden.length && !sch.overflow && !sch.outside.length && sch.cut.length > 0,
@@ -317,7 +329,7 @@ module.exports = async function panelsMenu(browser) {
     await settle();
     // A hidden × takes no pointer: at rest every tab's centre is the tab, and on touch (where only the selected tab
     // shows its ×) every other tab's centre is too, so the first tap selects it. A tight tab is one whose ×, where it
-    // is drawn, would cover the tab's centre or leave its label less room than the × itself (PCB List's "List",
+    // is drawn, would cover the tab's centre or leave its label less room than the × itself (PCB list's "List",
     // #528); dock.js marks it data-tight. It shows no × unless it is the selected tab under a pointer, so a click
     // anywhere on it selects it, and on touch it never shows one: Window › Panels or Delete closes it there.
     const centres = () => page.evaluate(() => [...document.querySelectorAll('[data-dock-group^="right:"] .dock-tab')].filter(t => t.getClientRects().length).map(t => {
@@ -334,7 +346,7 @@ module.exports = async function panelsMenu(browser) {
     await page.evaluate(() => WaffleDock.reveal("nets")); await settle();
     const tabs = await centres();
     const short = tab(tabs, PCB_LIST_MODULE);
-    assert.ok(short && short.tight && !short.selected, "PCB List's tab shows, tight, behind Nets: " + JSON.stringify(tabs));
+    assert.ok(short && short.tight && !short.selected, "PCB list's tab shows, tight, behind Nets: " + JSON.stringify(tabs));
     assert.ok(tabs.some(t => !t.tight), "the strip has tabs of ordinary width too: " + JSON.stringify(tabs));
     assert.deepEqual(tabs.filter(t => t.tight !== t.marked).map(t => t.id), [], "data-tight marks exactly the tight tabs: " + JSON.stringify(tabs));
     assert.deepEqual(notTab(tabs), [], "at rest, every tab's centre is the tab");
@@ -416,8 +428,8 @@ module.exports = async function panelsMenu(browser) {
     const rows = () => menu.locator(":scope > :is(hr, [role^=menuitem])").evaluateAll(nodes => nodes.map(n => n.localName === "hr" ? "-" :
       n.textContent.trim() + (n.getAttribute("aria-checked") === "true" ? " ✓" : "")));
     const panelList = () => page.evaluate(() => {
-      const ids = [...new Set(["projects", ...[...document.querySelectorAll("#sub-window-panels [data-dock-target]")].map(b => b.dataset.dockTarget)])];
-      return ids.map(id => {const p = WaffleDock.panels().find(p => p.id === id); return p.title + (p.open ? " ✓" : "");});
+      const ids = [...new Set(["projects", ...[...document.querySelectorAll("#sub-window-panels [data-dock-target]:not([hidden])")].map(b => b.dataset.dockTarget)])];
+      return ids.map(id => {const p = WaffleDock.panels().find(p => p.id === id) || WaffleDock.KNOWN.find(p => p.id === id); return p.title + (p.open ? " ✓" : "");});
     });
     // The counted overflow button lists the hidden tabs; ⋯ lists only the panels.
     const titles = await page.evaluate(ids => ids.map(id => globalThis.WaffleDock.panels().find(p => p.id === id).title), st.hidden);

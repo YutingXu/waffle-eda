@@ -19,6 +19,7 @@ APP_ASSETS = (
     "app/engine-core.js", "app/engine-mvp.js", "app/engine-simd128.js",
     "app/extension-template.js", "app/packages/fab-outputs/presets/*.js", "app/search-data.js",
     "app/getting-started-guide.js", "app/shell/commands-keymap/command-catalog.js", "app/shell/commands-keymap/legacy-command-contract.js",
+    "app/packages/ai-assistant/agent-tool-list.js",
     "app/packages/notebook-authoring/notebook-fonts/faces.js",
 )
 DEPLOYMENT_ASSETS = ("deploy/collab-server/launch-script.sh", "deploy/collab-server/waffle-setup.sh")
@@ -49,6 +50,7 @@ def prepare(check=False, engine=True):
         ("gen-search-data.py",),
         ("butter-catalog.py",),
         ("legacy-command-catalog.py",),
+        ("agent-tool-list.py",),
         ("new-extension.py", "--bundle"),
         ("fab-presets.py",),
         ("notebook-fonts.py",),

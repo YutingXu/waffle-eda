@@ -332,6 +332,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.equal(s1.symbol.pins.find(q => q.number === "1").swapGroup, "IN", "binary pin SWAPIDPIN preserved");
   assert.equal(s1.symbol.pins.find(q => q.number === "4").hidden, true, "hidden pin flag preserved");
   assert.equal(s1.componentKind, "standardNoBom");
+  assert.ok([...schStreams.values()].some(b => Buffer.from(b).includes("|COMPONENTKIND=0|COMPONENTKINDVERSION2=5|")), "in the field Altium reads this type from");
   assert.equal(s1.footprintName, longFp);
   assert.deepEqual(s1.pinMap, {"1": ["1", "9"]});
   assert.equal(s1.models.length, 1, "SIM model preserved");
@@ -905,7 +906,10 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.ok([...WaffleIO.streams(sch5.bytes).values()].some(v => holds(v, "|MODELNAME=" + cjkName + "|")), "the symbol library links to the footprint by the plain name");
   assert.equal(WaffleIO.read(sch5.name, sch5.bytes).library[0].footprintName, "基板_Ω_テスト", "and is read back with the footprint's own name");
   const botBack = pcb5Back.library.find(d => d.footprint.name === "BotOrig");
-  assert.equal(botBack.footprint.bodies3d[0].side, "Bottom", "imported Bottom-side PcbDoc -> PcbLib keeps body on Bottom aligned with Bottom pad");
+  // A library footprint is drawn as seen from the top, also one whose only part lies on the bottom of an imported board.
+  const botPad = botBack.footprint.pads[0], botBody = botBack.footprint.bodies3d[0];
+  assert.deepEqual([botPad.layer, botBody.side], ["Top", "Top"], "imported Bottom-side PcbDoc -> PcbLib turns pad and body back together");
+  assert.ok(nearP([botPad.x, botPad.y], [1, -2], 1e-2) && nearP(botBody.at, [1, -2], 1e-2), "the body stays over its pad");
   const topBack = pcb5Back.library.find(d => d.footprint.name === "TopOrig");
   assert.equal(topBack.footprint.bodies3d.length, 1, "mirrorOf Bottom-only placement preserves 3D body on canonical Top footprint");
   assert.equal(topBack.footprint.bodies3d[0].side, "Top", "mirrorOf body is X-reflected back to Top");
@@ -1011,7 +1015,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   const hidRead = WaffleIO.read("hid.SchLib", X.exportSchLib([hidSym]).bytes);
   assert.equal(hidRead.library[0].symbol.shapes.filter(s => s.kind === "path").length, 1, "visible pin retains its lead when overlapping hidden pin precedes it");
 
-  // Round-3 polish checks: Bottom-side TH (no Bottom silk) keeps body unflipped, same-named footprints with colliding b.modelId + distinct bodyModels do not false-dedup, empty-ring STEP does not embed orphan stream
+  // Round-3 polish checks: Bottom-side TH (no Bottom silk) keeps its body over its pins, same-named footprints with colliding b.modelId + distinct bodyModels do not false-dedup, empty-ring STEP does not embed orphan stream
   const p7 = A.project("Round3Edge");
   p7.library.push(
     {id: "bot-th", name: "BotTH", prefix: "J", value: "TH", footprint: {name: "BotTH", pads: [{number: "1", x: 2.54, y: 0, w: 1.8, h: 1.8, drill: 1.0, layer: "Multi"}], shapes: []}},
@@ -1033,7 +1037,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.equal(pcb7.counts.models, 2, "empty-ring STEP body does not embed an orphan model stream");
   const back7 = WaffleIO.read(pcb7.name, pcb7.bytes);
   const botThBack = back7.library.find(d => d.footprint.name === "BotTH").footprint;
-  assert.equal(botThBack.bodies3d[0].side, "Bottom", "Bottom-side TH footprint without Bottom silk keeps 3D body on Bottom");
+  assert.equal(botThBack.bodies3d[0].side, "Top", "Bottom-side TH footprint without Bottom silk is drawn as seen from the top, its 3D body too");
   assert.ok(nearP(botThBack.bodies3d[0].at, [2.54, 0], 1e-2), "Bottom-side TH footprint does not X-reflect 3D body away from its pins");
 
   // 3g. Round-2 Reviewer B regressions (B3: ASCII export resolveFootprint/displayModes/RECORD=45; B6: PcbLib primary model3d/height gating & footprints-only defs)
@@ -1225,7 +1229,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.deepEqual(settings([{mask: .1}, {mask: .2}, {mask: .2}]), [[.2, .2], "Top", 1]);
   assert.deepEqual(settings([{mask: .1}, {mask: .2, below: true}, {mask: .2, below: true}]), [[.2, .2], "Top", 1]);
   assert.deepEqual(settings([{mask: .1}, {}, {}]), [[null, null], "Top", 1]);
-  assert.deepEqual(settings([{mask: .1, below: true}, {mask: .2, below: true}, {mask: .2, below: true}]), [[.2, .2], "Bottom", 1]);
+  assert.deepEqual(settings([{mask: .1, below: true}, {mask: .2, below: true}, {mask: .2, below: true}]), [[.2, .2], "Top", 1]);
   assert.deepEqual(settings([{mask: .2}, {mask: .2, below: true}]), [[.2, .2], "Top", 0]);
   // Tenting changes sides with the part.
   const covered = [{}, {below: true, tent: {bottom: true}}, {below: true, tent: {bottom: true}}];
@@ -1265,4 +1269,97 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
     assert.deepEqual([pad.padStack.Top, pad.padStack.Bottom].map(l => l.roundrectRadiusRatio), [.1, .4]);
   }
   assert.ok(!lib.diagnostics.some(n => /via/i.test(n)));
+}
+
+// Binary .SchLib FileHeader grid & display unit round-trip (#379): preserves imported SchLib grid
+// metadata, project sheet grid/units, and explicit options, falling back to Altium 100 mil / mm defaults.
+{
+  const readFileHeader = bytes => {
+    const fh = WaffleIO.streams(bytes).get("fileheader");
+    const fr = WaffleAltiumRecords.frame(fh, 0, 4, ["a", "b"]);
+    return WaffleAltiumRecords.propertyRecord(fr.payload, true, false);
+  };
+  const bareDef = {id: "g1", name: "GridSym", prefix: "U", value: "SYM",
+    symbol: {pins: [{number: "1", name: "A", x: -5.08, y: 0}], shapes: []}};
+
+  // 1. Bare symbol array with no grid metadata falls back cleanly to Altium defaults (100 mil, snap on, mm).
+  const defExp = X.exportSchLib([bareDef], {name: "Defaults"});
+  const defRec = readFileHeader(defExp.bytes);
+  assert.deepEqual([defRec.SNAPGRIDON, defRec.SNAPGRIDSIZE, defRec.VISIBLEGRIDON, defRec.VISIBLEGRIDSIZE, defRec.DISPLAY_UNIT],
+    ["T", "10", "T", "10", "4"], "unset SchLib grid falls back to Altium 100 mil / mm defaults");
+
+  // 2. Project with custom metric 1.0 mm grid, snap OFF, 2.0 mm visible grid, mil display units.
+  const proj = A.project("GridProj", [bareDef]);
+  proj.units = "mil";
+  const sh = proj.documents.find(d => d.kind === "schematic");
+  sh.grid = 1.0; sh.snapGridOn = false; sh.visibleGrid = 2.0;
+  const projExp = X.exportSchLib(proj, {name: "ProjGrid"});
+  const projRec = readFileHeader(projExp.bytes);
+  assert.deepEqual([projRec.SNAPGRIDON, projRec.SNAPGRIDSIZE, projRec.SNAPGRIDSIZE_FRAC, projRec.VISIBLEGRIDON, projRec.VISIBLEGRIDSIZE, projRec.VISIBLEGRIDSIZE_FRAC, projRec.DISPLAY_UNIT],
+    [undefined, "3", "93701", "T", "7", "87402", "0"], "project metric grid, snap off, visible grid and mil unit exported");
+
+  // 3. Re-import preserves schLibGrid on both the result and each symbol, and re-exporting round-trips losslessly.
+  const back = WaffleIO.read(projExp.name, projExp.bytes);
+  assert.ok(back.schLibGrid && Math.abs(back.schLibGrid.grid - 1.0) < 3e-6);
+  assert.equal(back.schLibGrid.snapGridOn, false);
+  assert.ok(Math.abs(back.schLibGrid.visibleGrid - 2.0) < 3e-6);
+  assert.equal(back.schLibGrid.visibleGridOn, true);
+  assert.equal(back.schLibGrid.displayUnit, 0);
+  assert.deepEqual(back.library[0].schLibGrid, back.schLibGrid);
+
+  const rtExp = X.exportSchLib(back.library, {name: "RoundTripGrid"});
+  const rtRec = readFileHeader(rtExp.bytes);
+  assert.deepEqual([rtRec.SNAPGRIDON, rtRec.SNAPGRIDSIZE, rtRec.SNAPGRIDSIZE_FRAC, rtRec.VISIBLEGRIDON, rtRec.VISIBLEGRIDSIZE, rtRec.VISIBLEGRIDSIZE_FRAC, rtRec.DISPLAY_UNIT],
+    [undefined, "3", "93701", "T", "7", "87402", "0"], "imported SchLib grid metadata round-trips identically");
+
+  // 4. ASCII SchLib with custom grid & visible grid off, and minimal ASCII SchLib without grid fields.
+  const asciiCustom = [
+    "|HEADER=Protel for Windows - Schematic Library Editor Ascii File Version 5.0|WEIGHT=2|MINORVERSION=9|SNAPGRIDON=T|SNAPGRIDSIZE=5|VISIBLEGRIDSIZE=20|DISPLAY_UNIT=0",
+    "|RECORD=1|LIBREFERENCE=ASC1|PARTCOUNT=2|CURRENTPARTID=1|DISPLAYMODECOUNT=1",
+    "|RECORD=2|OWNERINDEX=0|OWNERPARTID=1|LOCATION.X=0|LOCATION.Y=0|PINLENGTH=10|NAME=P1|DESIGNATOR=1"
+  ].join("\r\n");
+  const ascBack = WaffleIO.read("Custom.SchLib", WaffleAltiumRecords.encodeCp1252(asciiCustom));
+  assert.deepEqual(ascBack.schLibGrid, {grid: 1.27, snapGridOn: true, visibleGrid: 5.08, visibleGridOn: false, displayUnit: 0});
+  const ascRtRec = readFileHeader(X.exportSchLib(ascBack.library, {name: "AscRt"}).bytes);
+  assert.deepEqual([ascRtRec.SNAPGRIDON, ascRtRec.SNAPGRIDSIZE, ascRtRec.VISIBLEGRIDON, ascRtRec.VISIBLEGRIDSIZE, ascRtRec.DISPLAY_UNIT],
+    ["T", "5", undefined, "20", "0"], "ASCII SchLib grid metadata round-trips into binary SchLib");
+
+  const asciiBare = [
+    "|HEADER=Protel for Windows - Schematic Library Editor Ascii File Version 5.0|WEIGHT=2|MINORVERSION=9",
+    "|RECORD=1|LIBREFERENCE=BARE1|PARTCOUNT=2|CURRENTPARTID=1|DISPLAYMODECOUNT=1",
+    "|RECORD=2|OWNERINDEX=0|OWNERPARTID=1|LOCATION.X=0|LOCATION.Y=0|PINLENGTH=10|NAME=P1|DESIGNATOR=1"
+  ].join("\r\n");
+  const bareBack = WaffleIO.read("Bare.SchLib", WaffleAltiumRecords.encodeCp1252(asciiBare));
+  assert.equal(bareBack.schLibGrid, undefined, "minimal ASCII SchLib without grid fields leaves schLibGrid unset");
+  const bareRtRec = readFileHeader(X.exportSchLib(bareBack.library, {name: "BareRt"}).bytes);
+  assert.deepEqual([bareRtRec.SNAPGRIDON, bareRtRec.SNAPGRIDSIZE, bareRtRec.VISIBLEGRIDON, bareRtRec.VISIBLEGRIDSIZE, bareRtRec.DISPLAY_UNIT],
+    ["T", "10", "T", "10", "4"]);
+
+  // 5. Explicit export options override imported metadata and project settings.
+  const optExp = X.exportSchLib(back.library, {name: "OptGrid", grid: 0.5, snapGridOn: true, visibleGrid: 2.54, visibleGridOn: false, displayUnit: 4});
+  const optRec = readFileHeader(optExp.bytes);
+  assert.deepEqual([optRec.SNAPGRIDON, optRec.SNAPGRIDSIZE, optRec.SNAPGRIDSIZE_FRAC, optRec.VISIBLEGRIDON, optRec.VISIBLEGRIDSIZE, optRec.DISPLAY_UNIT],
+    ["T", "1", "96850", undefined, "10", "4"], "explicit options override imported SchLib grid");
+
+  // 6. A metric project containing an imported mil SchLib symbol uses the project's sheet grid/units
+  // (not the imported symbol's def.schLibGrid), and falls back to sheet.schRestored.sheet for visible grid.
+  const vendorAscii = [
+    "|HEADER=Protel for Windows - Schematic Library Editor Ascii File Version 5.0|WEIGHT=2|MINORVERSION=9|SNAPGRIDON=T|SNAPGRIDSIZE=10|VISIBLEGRIDON=T|VISIBLEGRIDSIZE=10|DISPLAY_UNIT=0",
+    "|RECORD=1|LIBREFERENCE=VEND1|PARTCOUNT=2|CURRENTPARTID=1|DISPLAYMODECOUNT=1",
+    "|RECORD=2|OWNERINDEX=0|OWNERPARTID=1|LOCATION.X=0|LOCATION.Y=0|PINLENGTH=10|NAME=P1|DESIGNATOR=1"
+  ].join("\r\n");
+  const vendorRead = WaffleIO.read("Vendor.SchLib", WaffleAltiumRecords.encodeCp1252(vendorAscii));
+  assert.deepEqual(vendorRead.library[0].schLibGrid, {grid: 2.54, snapGridOn: true, visibleGrid: 2.54, visibleGridOn: true, displayUnit: 0});
+  const mixedProj = A.project("MetricWithVendor", [vendorRead.library[0], bareDef]);
+  const mixedSheet = mixedProj.documents.find(d => d.kind === "schematic");
+  mixedSheet.grid = 1.0;
+  mixedSheet.schRestored = {sheet: {grid: 5.08, showGrid: false}};
+  const mixedRec = readFileHeader(X.exportSchLib(mixedProj, {name: "MixedLib"}).bytes);
+  assert.deepEqual([mixedRec.SNAPGRIDON, mixedRec.SNAPGRIDSIZE, mixedRec.SNAPGRIDSIZE_FRAC, mixedRec.VISIBLEGRIDON, mixedRec.VISIBLEGRIDSIZE, mixedRec.DISPLAY_UNIT],
+    ["T", "3", "93701", undefined, "20", "4"], "project sheet grid, schRestored.sheet visible grid, and mm unit win over an imported symbol's schLibGrid");
+  // Standalone export of the same imported symbol array still preserves its imported SchLib grid & mil unit.
+  const standaloneRec = readFileHeader(X.exportSchLib(vendorRead.library, {name: "VendorOnly"}).bytes);
+  assert.deepEqual([standaloneRec.SNAPGRIDON, standaloneRec.SNAPGRIDSIZE, standaloneRec.VISIBLEGRIDON, standaloneRec.VISIBLEGRIDSIZE, standaloneRec.DISPLAY_UNIT],
+    ["T", "10", "T", "10", "0"], "standalone SchLib export preserves imported def.schLibGrid");
+  console.log("PASS .SchLib FileHeader snap/visible grid and DISPLAY_UNIT round-trip");
 }

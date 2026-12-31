@@ -97,7 +97,7 @@ class BoardRunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = make_sample(temp)
             for missing, message in (("calculators", "Track widths need the calculators module"),
-                                     ("ipc2152", "The IPC-2152 module (ipc2152.js) is not loaded.")):
+                                     ("ipc2152", "The IPC-2152 module is not loaded.")):
                 with self.subTest(missing=missing):
                     server = Server(path)
                     server.board_runner = BoardRunner("jsc")
@@ -570,6 +570,7 @@ class BoardRunnerTests(unittest.TestCase):
 
             class FakeFolder:
                 def run(self, *args, **kwargs): return ({"source_sha256": server.digest}, "[]")
+                def export_models(self, *args, **kwargs): return b"{}"
                 def export_originals(self, *args, **kwargs): raise AssertionError("export_originals must not run")
 
             server.folder = FakeFolder()

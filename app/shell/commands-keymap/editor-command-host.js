@@ -9,7 +9,7 @@
   const unsupported = message => {throw Object.assign(Error(message), {code:"unsupported_command"});};
   const writeGrant = Symbol("first-party editor command");
 
-  // The Ask AI, Query, Macros and Links surfaces (butter-intel-ui.js) load only with their flags.
+  // The Agent, Query, Macros and Links surfaces (butter-intel-ui.js) load only with their flags.
   const intel = new Set(["ai", "query", "macros", "links"]);
   function intelSurfaces(feature) {
     if (!intel.has(feature) || !enabled(feature) && !G.WaffleIntelUI) return;
@@ -19,15 +19,13 @@
   let datasheetInspectorObserver = null, datasheetHostListener = false;
   function syncDatasheets(on) {
     datasheetInspectorObserver?.disconnect(); datasheetInspectorObserver = null;
-    const menu = G.document?.querySelector("#sub-window-panels .submenu-items");
-    const existingItem = menu?.querySelector('[data-dock-target="datasheet"]');
     const inspector = G.document?.getElementById("inspector");
     if (!on) {
-      existingItem?.remove();
+      G.WaffleNavCommon.showMenuRow("butter.datasheets.reader", false);
       inspector?.querySelector("[data-butter-datasheet]")?.remove();
       if (G.WaffleDock?.register) {
         if (G.WaffleDock.panels?.().some(p => p.id === "datasheet"))
-          G.WaffleDock.register({id:"datasheet", title:"Datasheet", area:"right", action:null});
+          G.WaffleDock.register({id:"datasheet", title:"Datasheet reader", area:"right", action:null});
       } else if (Array.isArray(G.WaffleDockPending)) {
         G.WaffleDockPending = G.WaffleDockPending.filter(s => s?.id !== "datasheet");
       }
@@ -35,16 +33,10 @@
     }
     G.WaffleNavCommon?.ready?.(host => {
       if (!enabled("datasheets")) return;
-      const items = G.document?.querySelector("#sub-window-panels .submenu-items");
-      if (items && !items.querySelector('[data-dock-target="datasheet"]')) {
-        const btn = G.WaffleNavCommon.elWithAttributes("button", "Datasheet", null, {
-          type:"button", role:"menuitemcheckbox", "aria-checked":"false", "data-action":"butter.datasheets.reader", "data-dock-target":"datasheet", "data-checkable":"true", "data-checked":"false"
-        });
-        items.append(btn);
-      }
+      G.WaffleNavCommon.showMenuRow("butter.datasheets.reader", true);
       // Opting out leaves the panel registered with action:null, so opting in always (re)registers it with its
       // action; otherwise Window › Panels › Datasheet would do nothing. Dock registration merges by id.
-      const spec = {id:"datasheet", title:"Datasheet", area:"right", action:"butter.datasheets.reader"};
+      const spec = {id:"datasheet", title:"Datasheet reader", area:"right", action:"butter.datasheets.reader"};
       if (G.WaffleDock?.register) G.WaffleDock.register(spec);
       else if (!(G.WaffleDockPending ||= []).some(s => s?.id === "datasheet")) G.WaffleDockPending.push(spec);
       const placeRow = () => {
@@ -70,7 +62,7 @@
         if (cur?._sheet === sheet) { cur.dataset.butterDatasheet = sig; return; }
         insp.querySelector("[data-butter-datasheet]")?.remove();
         const label = ref ? (ref.title || "Datasheet") + (page > 1 ? " · p. " + page : "") : "Assign…";
-        const tip = ref ? "Open " + (ref.title || "datasheet") + " in Datasheet Reader" : "Open Datasheet Reader to link a datasheet";
+        const tip = ref ? "Open " + (ref.title || "datasheet") + " in datasheet reader" : "Open datasheet reader to link a datasheet";
         const btn = G.WaffleUI.nativeButton(label, () => {
           const current = G.WaffleProjectSession.capture(host, {document:true, revision:true}), [part] = host.selection();
           L.need("WaffleDatasheetReader").then(r => {
@@ -101,28 +93,8 @@
 
   function syncViewsPanel() {
     const on = enabled("slides") || enabled("savedViews"), label = enabled("savedViews") ? "Views" : "Slides";
-    if (typeof document !== "undefined") {
-      const menu = document.querySelector("#sub-window-panels .submenu-items");
-      if (menu) {
-        let item = menu.querySelector('[data-dock-target="views"]');
-        if (!on) item?.remove();
-        else {
-          if (!item) {
-            item = document.createElement("button");
-            item.type = "button";
-            item.setAttribute("role", "menuitemcheckbox");
-            item.dataset.action = "views-panel";
-            item.dataset.dockTarget = "views";
-            item.dataset.checkable = "true";
-            item.setAttribute("aria-checked", "false");
-            item.dataset.checked = "false";
-            menu.append(item);
-          }
-          delete item.dataset.label;
-          item.textContent = label;
-        }
-      }
-    }
+    G.WaffleNavCommon.showMenuRow("views-panel", on);
+    G.WaffleNavCommon.setMenuLabel("views-panel", label);
     const spec = {id: "views", title: label, area: "right", action: on ? "views-panel" : null};
     if (G.WaffleDock?.register) {
       if (on || G.WaffleDock.panels().some(p => p.id === "views")) G.WaffleDock.register(spec);

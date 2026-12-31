@@ -1,660 +1,406 @@
 "use strict";
-// WaffleAPI v1 and headless scripting. Runs in Node (node tests/core/atrium-api.cjs)
-// and under JavaScriptCore with a CommonJS shim.
-const assert=require("node:assert/strict");
-require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/kernel/model/spatial.js");require("../../app/packages/drc/altium-rules.js");
-require("../../app/packages/drc/rules.js");require("../../app/packages/connectivity/connectivity.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/packages/bom/bom.js");require("../../app/packages/pcb-routing/length-tuning.js");
-require("../../app/packages/schematic-authoring/sch-appearance.js");require("../../app/packages/pcb-editing/pcb-appearance.js");require("../../app/packages/pcb-stackup/stackup.js");
-for(const m of ["sch-objects","wire-edit","auto-wire"])require("../../app/packages/schematic-authoring/"+m+".js");
-require("../../app/shell/workbench/edit-selection.js");require("../../app/packages/schematic-authoring/sch-place.js");require("../../app/packages/pcb-editing/pcb-edit.js");
-require("../../app/kernel/transactions/proposal.js");require("../../app/kernel/transactions/commit.js");require("../../app/kernel/transactions/headless-keeper.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/shell/commands-keymap/scripting.js");
+// WaffleAPI v1 and headless scripting. Runs in Node and under JavaScriptCore.
+const {assert, eq, load, throwsAll, withGlobals, withFakeLazy, tick, docOf, docById, itemByRef, permHost, scriptHost, propV2} = require("../support/kernel-test.cjs");
+load("model", "parts", "spatial", "altium-rules", "rules", "connectivity", "zip", "bom", "length-tuning", "sch-appearance", "pcb-appearance", "stackup", "sch-objects",
+  "wire-edit", "auto-wire", "edit-selection", "sch-place", "pcb-edit", "proposal", "commit", "headless-keeper", "atrium-api", "scripting", "project-session");
 require("../support/api-calls.cjs");
-require("../../app/kernel/runtime/project-session.js");
-const A=Waffle,API=WaffleAPI,S=WaffleScripting;
-const base=WaffleParts.example(),board=base.documents.find(d=>d.kind==="pcb"),sheet=base.documents.find(d=>d.kind==="schematic");
-const ref=(p,doc,r)=>p.documents.find(d=>d.id===doc.id).items.find(i=>i.ref===r);
-const frozen=JSON.stringify(base);
-
-// ------------------------------------------------------------------ reads
-let h=API.headless(A.clone(base),{extension:{id:"script",permissions:{...API.SCRIPT_PERMISSIONS,"ui:command":true}}}),api=h.api;
-assert.equal(api.version,1);
-const info=api.project.info();
-assert.equal(info.documents.length,2);assert.equal(info.activeDocument,board.id,"a PCB is active by default");assert.equal(info.apiVersion,1);
-const parts=api.items.list({kind:"part",fields:["ref"]});
-assert.equal(parts.length,7);assert.deepEqual(Object.keys(parts[0]),["ref"],"fields project the copy");
-assert.equal(api.items.list({doc:sheet.id,kind:"wire"}).length,7);
-assert.equal(api.items.count({kinds:["track","via"]}),21);
-assert.equal(api.items.list({kind:"part",limit:2,offset:1}).length,2);
-// parts.list is items.list with the kind fixed: the same rows, whatever kind the filter names.
-assert.deepEqual(api.parts.list({fields:["ref"]}),parts);assert.deepEqual(api.parts.list({kinds:["track"],limit:2,offset:1}),api.items.list({kind:"part",limit:2,offset:1}));
-const track=board.items.find(i=>i.kind==="track");
-assert.equal(api.items.get(track.id).document,board.id);
-assert.equal(api.items.list({where:{net:"VIN"},kind:"track"}).length,board.items.filter(i=>i.kind==="track"&&i.net==="VIN").length);
-// Reads are copies: mutating them never reaches the project.
-const copy=api.items.get(track.id);copy.points[0][0]=999;copy.net="HACK";
-assert.equal(h.project.documents[1].items.find(i=>i.id===track.id).net,track.net);
-assert.notEqual(api.items.get(track.id).points[0][0],999);
-const nets=api.nets.list();
-assert.ok(nets.some(n=>n.name==="GND"&&n.objects>3));
-assert.ok(api.nets.list({doc:sheet.id}).some(n=>n.name==="FILTER"));
-assert.ok(api.nets.items("VIN",{fields:["id","kind"]}).some(i=>i.kind==="track"));
-// A sheet net's items are every net tag on it (Waffle.connectivity byTag): power ports, ports and off-sheet connectors too,
-// and a net label whose name lost a naming conflict.
-{
-  require("../../app/packages/schematic-authoring/sch-objects.js");
-  const p=A.clone(base),s=p.documents.find(d=>d.id===sheet.id);
-  const O=WaffleSchObjects,tag=(kind,x,text)=>({...O.make(kind,[x,0],{text}),id:kind+"-"+text});
-  s.items.push({...A.clone(s.items.find(i=>i.kind==="wire")),id:"w-clk",points:[[200,0],[220,0]]},{...A.clone(s.items.find(i=>i.kind==="netlabel")),id:"netlabel-CLK",x:200,y:0,text:"CLK"},
-    tag("power",205,"CLK"),tag("port",210,"CLK"),tag("offsheet",215,"CLK"),{...A.clone(s.items.find(i=>i.kind==="netlabel")),id:"netlabel-CLK_ALT",x:220,y:0,text:"CLK_ALT"});
-  const tags=API.headless(p,{extension:{id:"script",permissions:API.SCRIPT_PERMISSIONS}}).api.nets.items("CLK",{doc:s.id,fields:["id"]}).map(i=>i.id).sort();
-  assert.deepEqual(tags,["netlabel-CLK","netlabel-CLK_ALT","offsheet-CLK","port-CLK","power-CLK","w-clk"],"nets.items lists every net tag on a sheet net");
+const A = Waffle, API = WaffleAPI, S = WaffleScripting, base = WaffleParts.example(), cl = () => A.clone(base), J = JSON.stringify;
+const board = docOf(base, "pcb"), sheet = docOf(base, "schematic"), frozen = J(base);
+const track = board.items.find(i => i.kind === "track"), u1 = itemByRef(base, board, "U1");
+const byId = (p, d, id) => docById(p, d.id).items.find(i => i.id === id), idsOf = (p, d, k) => docById(p, d.id).items.filter(i => i.kind === k).map(i => i.id);
+const mvTx = (a, nm, id, w) => a.transaction(nm, async tx => { await (w ? w() : null); tx.move(id, 1, 0); });
+const mkSess = over => { const h = {activeProjectId: () => "slot", projectEpoch: () => 1, revision: () => 1, capture: o => WaffleProjectSession.capture(h, o), ...over}; return h; };
+// Reads & Netlist
+let h = permHost(cl(), {...API.SCRIPT_PERMISSIONS, "ui:command": true}, {extId: "script"}), api = h.api;
+const info = api.project.info(), parts = api.items.list({kind: "part", fields: ["ref"]}), copy = api.items.get(track.id); copy.points[0][0] = 999; copy.net = "HACK";
+eq([api.version, info.documents.length, info.activeDocument, info.apiVersion, parts.length, Object.keys(parts[0]), api.items.list({doc: sheet.id, kind: "wire"}).length,
+  api.items.count({kinds: ["track", "via"]}), api.items.list({kind: "part", limit: 2, offset: 1}).length, api.parts.list({fields: ["ref"]}),
+  api.parts.list({kinds: ["track"], limit: 2, offset: 1}), api.items.get(track.id).document, api.items.list({where: {net: "VIN"}, kind: "track"}).length, byId(h.project, board, track.id).net],
+[1, 2, board.id, 1, 7, ["ref"], 7, 21, 2, parts, api.items.list({kind: "part", limit: 2, offset: 1}), board.id, board.items.filter(i => i.kind === "track" && i.net === "VIN").length, track.net]);
+assert.ok(api.items.get(track.id).points[0][0] !== 999 && api.nets.list().some(n => n.name === "GND" && n.objects > 3));
+assert.ok(api.nets.list({doc: sheet.id}).some(n => n.name === "FILTER") && api.nets.items("VIN", {fields: ["id", "kind"]}).some(i => i.kind === "track"));
+  const p = cl(), s = docById(p, sheet.id), nl0 = s.items.find(i => i.kind === "netlabel"), tag = (k, x, t) => ({...WaffleSchObjects.make(k, [x, 0], {text: t}), id: k + "-" + t});
+  s.items.push({...A.clone(s.items.find(i => i.kind === "wire")), id: "w-clk", points: [[200, 0], [220, 0]]}, {...A.clone(nl0), id: "netlabel-CLK", x: 200, y: 0, text: "CLK"},
+    tag("power", 205, "CLK"), tag("port", 210, "CLK"), tag("offsheet", 215, "CLK"), {...A.clone(nl0), id: "netlabel-CLK_ALT", x: 220, y: 0, text: "CLK_ALT"});
+  eq(scriptHost(p).api.nets.items("CLK", {doc: s.id, fields: ["id"]}).map(i => i.id).sort(), ["netlabel-CLK", "netlabel-CLK_ALT", "offsheet-CLK", "port-CLK", "power-CLK", "w-clk"]);
+  const pins = api.parts.pins(u1.id), near = api.query.spatial([3.5, 10.7, 4.1, 11.3], {fields: ["id", "kind", "ref"]});
+assert.ok(pins.length === 5 && pins.every(p => Number.isFinite(p.x) && typeof p.net === "string") && pins.find(p => p.number === "2").net === "GND");
+assert.ok(near.some(i => i.ref === "J1") && near.some(i => i.kind === "track") && !near.some(i => i.ref === "J2") && api.layers.list().copper.includes("Top"));
+api.selection.set([u1.id]); assert.ok(api.units.get() === "mm" && Math.abs(api.units.parse("10mil") - 0.254) < 1e-9);
+eq([api.query.spatial([500, 500, 501, 501]), api.selection.get(), api.selection.items({fields: ["ref"]})[0].ref, api.units.format(0.254, "mil"), api.units.format(0.254, "th"),
+  api.units.parse(api.units.format(0.254, "mil")), A.units.format(20.7, "mm", 2, {fixed: true}), A.units.format(22, "mm"), A.units.parse("22mm"), A.units.parse("22 mm"),
+  api.geometry.pointInPolygon([5, 5], board.outline), api.geometry.pointInPolygon([50, 5], board.outline), api.geometry.length([[0, 0], [3, 4], [3, 10]]),
+  api.defs.list().length, api.defs.get(u1.def).id, api.documents.active().id],
+[[], [u1.id], "U1", "10 mil", "10 mil", 0.254, "20.70 mm", "22 mm", 22, 22, true, false, 11, base.library.length, u1.def, board.id]);
+api.documents.activate(sheet.id); assert.equal(api.documents.active().kind, "schematic"); api.documents.activate(board.id);
+throwsAll([[() => api.query.spatial([0, 0, 1]), /expects/], [() => api.documents.get("missing"), /Unknown document/], [() => api.project.netlist({format: "edif"}), /json and spice/]]);
+const nl = api.project.netlist(), spice = api.project.netlist({format: "spice"}).text;
+assert.ok(nl.components.length === 7 && nl.components.every(c => c.pins.every(p => p.net)) && nl.nets.find(n => n.name === "FILTER").pins.includes("R1.2"));
+for (const re of [/^\* /, /\n\.end\n$/, /^R1 VIN FILTER \S+$/m, /^C1 FILTER 0 10n$/m]) assert.match(spice, re);
+assert.ok(!/GND/.test(spice.split("\n").filter(l => /^C\d/.test(l)).join(" ")));
+{ // A device's nodes go by what its pins do; a line that could not be right is left out in words. A net tie tells the pins it joins.
+  const p = cl(), s = docOf(p, "schematic");
+  for (const [ref, extra, fns] of [["D91", {}, ["K", "A"]], ["D92", {}, []], ["NT91", {componentKind: "Net Tie (No BOM)"}, []]]) {
+    const def = {id: ref, name: ref, ...extra, symbol: {shapes: [], pins: [0, 1].map(i => ({number: String(i + 1), name: String(i + 1), x: 5.08 * i, y: 0, ...(fns[i] && {fn: fns[i]})}))}};
+    p.library.push(def); s.items.push({...A.instantiate(p, def, [900, 900 + s.items.length * 10]), ref, value: "1N4148"});
+  }
+  const {text, components} = scriptHost(p).api.project.netlist({format: "spice"});
+  assert.match(text, /^D91 NC_D91_2 NC_D91_1 1N4148$/m); assert.match(text, /^\* D92 1N4148 left out: its pins do not say which is which/m); assert.match(text, /^RNT91 NC_NT91_1 NC_NT91_2 1u$/m);
+  eq(components.filter(c => c.tied).map(c => [c.ref, c.tied]), [["NT91", [["1", "2"]]]]);
 }
-const u1=ref(base,board,"U1"),pins=api.parts.pins(u1.id);
-assert.equal(pins.length,5);assert.ok(pins.every(p=>Number.isFinite(p.x)&&typeof p.net==="string"));
-assert.equal(pins.find(p=>p.number==="2").net,"GND");
-const near=api.query.spatial([3.5,10.7,4.1,11.3],{fields:["id","kind","ref"]});
-assert.ok(near.some(i=>i.ref==="J1"));assert.ok(near.some(i=>i.kind==="track"));
-assert.ok(!near.some(i=>i.ref==="J2"),"far objects are excluded");
-assert.deepEqual(api.query.spatial([500,500,501,501]),[]);
-assert.throws(()=>api.query.spatial([0,0,1]),/expects/);
-assert.ok(api.layers.list().copper.includes("Top"));
-api.selection.set([u1.id]);assert.deepEqual(api.selection.get(),[u1.id]);
-assert.equal(api.selection.items({fields:["ref"]})[0].ref,"U1");
-assert.equal(api.units.get(),"mm");
-assert.ok(Math.abs(api.units.parse("10mil")-0.254)<1e-9);assert.equal(api.units.format(0.254,"mil"),"10 mil");
-assert.equal(api.units.format(0.254,"th"),"10 mil");
-assert.equal(api.units.parse(api.units.format(0.254,"mil")),0.254);
-assert.equal(Waffle.units.format(20.7,"mm",2,{fixed:true}),"20.70 mm");
-assert.equal(Waffle.units.format(22,"mm"),"22 mm");
-assert.equal(Waffle.units.parse("22mm"),22);
-assert.equal(Waffle.units.parse("22 mm"),22);
-assert.ok(api.geometry.pointInPolygon([5,5],board.outline));assert.ok(!api.geometry.pointInPolygon([50,5],board.outline));
-assert.equal(api.geometry.length([[0,0],[3,4],[3,10]]),11);
-assert.equal(api.defs.list().length,base.library.length);assert.equal(api.defs.get(u1.def).id,u1.def);
-assert.equal(api.documents.active().id,board.id);api.documents.activate(sheet.id);assert.equal(api.documents.active().kind,"schematic");api.documents.activate(board.id);
-assert.throws(()=>api.documents.get("missing"),/Unknown document/);
-
-// ---------------------------------------------------------------- netlist
-const nl=api.project.netlist();
-assert.equal(nl.components.length,7);assert.ok(nl.components.every(c=>c.pins.every(p=>p.net)));
-assert.ok(nl.nets.find(n=>n.name==="FILTER").pins.includes("R1.2"));
-const spice=api.project.netlist({format:"spice"}).text;
-assert.match(spice,/^\* /);assert.match(spice,/\n\.end\n$/);assert.match(spice,/^R1 VIN FILTER \S+$/m);
-assert.ok(!/GND/.test(spice.split("\n").filter(l=>/^C\d/.test(l)).join(" ")),"ground nets become node 0");
-assert.throws(()=>api.project.netlist({format:"edif"}),/json and spice/);
-// A component on an alternate footprint lists that footprint, not the definition's default.
-{
-  const p=A.clone(base),s=p.documents.find(d=>d.id===sheet.id),r1=s.items.find(i=>i.ref==="R1"),def=p.library.find(d=>d.id===r1.def);
-  def.footprints=[def.footprint,{...def.footprint,name:"R_ALT"}];r1.footprintName="R_ALT";
-  const row=API.headless(p,{extension:{id:"script",permissions:API.SCRIPT_PERMISSIONS}}).api.project.netlist().components.find(c=>c.ref==="R1");
-  assert.equal(row.footprint,"R_ALT");
+{ // Multichannel SPICE netlist must iterate expanded json.components (not empty comps).
+  load("hierarchy");
+  const mp = cl(), child = mp.documents[0], top = A.sheet("schematic", "Top"), symbol = WaffleSchObjects.make("sheetsymbol", [40, 0], {name: "Repeat(CH,1,1)", sheet: child.id});
+  mp.documents.unshift(top); top.items.push(symbol);
+  assert.throws(() => scriptHost(mp).api.project.netlist(), /multichannel/, "one channel is named by the module that is not loaded yet, as several are");
+  load("multichannel"); symbol.name = "Repeat(CH,1,2)";
+  const mcJson = scriptHost(mp).api.project.netlist();
+  const mcSpice = scriptHost(mp).api.project.netlist({format: "spice"});
+  assert.equal(mcJson.components.length, 14, "multichannel JSON netlist expands both channels");
+  assert.equal(mcSpice.components.length, 14);
+  for (const re of [/^\* /, /\n\.end\n$/, /^R1_CH1 \S+ \S+ \S+$/m, /^R1_CH2 \S+ \S+ \S+$/m, /^C1_CH1 \S+ 0 10n$/m, /^C1_CH2 \S+ 0 10n$/m])
+    assert.match(mcSpice.text, re, "multichannel SPICE netlist includes expanded components");
 }
-assert.match(spice,/^C1 FILTER 0 10n$/m,"unit letters are dropped: SPICE reads F as femto");
-
-// A small, repeated board move produces the full-diff oracle in document/item order.
-{
-  const p=A.clone(base), d=p.documents.find(d=>d.kind==="pcb"), tracks=d.items.filter(i=>i.kind==="track").slice(0,2);
-  const scratch=A.clone(p), ops=[tracks[1],tracks[0],tracks[1]].map(i=>({op:"move",id:i.id,dx:2,dy:1}));
-  API.applyOps(scratch,ops,d.id);
-  const oracle=WaffleProposal.build(p,scratch,{allowV1:false}).proposal.ops;
-  let reviewed;
-  const host=API.headless(p,{approve:({proposal})=>{reviewed=proposal.ops;return true;}});
-  const draft=host.api.proposals.draft("transaction",{ops});
-  assert.equal(host.steps.length,0);assert.equal(host.api.proposals.review(draft.handle).applied,oracle.length);
-  assert.deepEqual(reviewed,oracle);assert.deepEqual(host.project,scratch);assert.equal(host.steps.length,1);
+{ // Alt footprint, full-diff oracle for repeated moves & stale approval check.
+  const p = cl(), r1 = itemByRef(p, sheet, "R1"), def = p.library.find(d => d.id === r1.def);
+  def.footprints = [def.footprint, {...def.footprint, name: "R_ALT"}]; r1.footprintName = "R_ALT";
+  assert.equal(scriptHost(p).api.project.netlist().components.find(c => c.ref === "R1").footprint, "R_ALT");
+  const pm = cl(), d = docOf(pm, "pcb"), trks = idsOf(pm, d, "track").slice(0, 2), sc = A.clone(pm), ops = [trks[1], trks[0], trks[1]].map(id => ({op: "move", id, dx: 2, dy: 1}));
+  API.applyOps(sc, ops, d.id); const oracle = WaffleProposal.build(pm, sc, {allowV1: false}).proposal.ops;
+  let reviewed, orig = true; const host = API.headless(pm, {approve: ({proposal}) => (reviewed = proposal.ops, true)}), dr = host.api.proposals.draft("transaction", {ops});
+  const sh = API.headless(cl(), {commandCurrent: () => orig, approve() { orig = false; sh.api.documents.active(); orig = true; return true; }});
+  const res = sh.api.transaction(tx => tx.setDocument(board.id, {name: "Stale"}));
+  eq([host.steps.length, host.api.proposals.review(dr.handle).applied, reviewed, host.project, host.steps.length, res.stale, res.applied, sh.steps, sh.api.documents.active().name],
+    [0, oracle.length, oracle, sc, 1, true, 0, [], board.name]);
 }
-// Another callback can read a different draft while the first awaits approval.
-// Switching back does not revive the outstanding edit.
+// Transactions, Pin Tags, Sheet Setup & Validation
+let r = api.transaction("Add via", tx => { tx.add({kind: "via", x: 5, y: 5, diameter: .6, drill: .3, layer: "Multi", net: "GND"}); });
+const viaId = r.added[0], r1 = itemByRef(base, board, "R1"), sr1 = itemByRef(base, sheet, "R1");
+eq([r.applied, r.added.length, h.steps.length, byId(h.project, board, viaId).net], [1, 1, 1, "GND"]);
+r = api.transaction("Several", tx => { tx.update(r1.id, {ref: "R10", value: "22k"}); tx.move(track.id, 1, 0); tx.remove(viaId); tx.select([r1.id]); return "done"; });
+assert.ok(r.applied >= 3 && r.result === "done" && h.steps.length === 2);
+api.transaction("Clear value", tx => tx.update(r1.id, {value: ""})); api.transaction("Move sch", tx => tx.move(sr1.id, 2.54, 0));
+eq([itemByRef(h.project, board, "R10").value, api.items.get(track.id).points[0][0], api.items.get(viaId), api.selection.get(),
+  api.transaction("Nothing", () => 42).applied, h.steps.length, api.items.get(sr1.id).x], ["", track.points[0][0] + 1, null, [r1.id], 0, 4, sr1.x + 2.54]);
 {
-  let original = true;
-  const h = API.headless(A.clone(base), {commandCurrent:() => original, approve() {
-    original = false;
-    h.api.documents.active();
-    original = true;
-    return true;
-  }});
-  const result = h.api.transaction(tx => tx.setDocument(board.id, {name:"Stale"}));
-  assert.equal(result.stale, true);
-  assert.equal(result.applied, 0);
-  assert.deepEqual(h.steps, []);
-  assert.equal(h.api.documents.active().name, board.name);
+  const scene = approve => {
+    const p = cl(), d = docById(p, sheet.id), defs = new Map(p.library.map(x => [x.id, x])), part = d.items.find(i => i.ref === "R1");
+    const at = A.pins(part, defs.get(part.def), "schematic")[0].at, port = WaffleSchObjects.make("power", at, {text: "GNDX"});
+    d.items = [...d.items.filter(i => !(i.kind === "wire" && i.points.some(q => A.same(q, at)))), port];
+    const sh = API.headless(p, {approve}), undo = [], edit = sh.host.edit;
+    sh.host.edit = (fn, ...rest) => (undo.push(J(sh.project)), edit.call(sh.host, fn, ...rest));
+    return {h: sh, undo, live: () => byId(sh.project, sheet, port.id), part, port, at, defs, angle: ((part.angle || 0) + 180) % 360};
+  };
+  let s = scene(() => true), b0 = J(s.h.project), seen;
+  const dr = s.h.api.proposals.draft("transaction", {ops: [{op: "transform", id: s.part.id, set: {angle: s.angle}}]});
+  eq([[s.live().x, s.live().y], J(s.h.project), s.h.steps.length, dr.changes.some(c => /^GNDX/.test(c.label))], [s.at, b0, 0, true]);
+  s = scene(({proposal}) => (seen = proposal, false)); b0 = J(s.h.project);
+  eq([s.h.api.transaction("Turn", tx => tx.transform(s.part.id, {angle: s.angle})).applied, !!seen, [s.live().x, s.live().y], J(s.h.project), s.h.steps.length], [0, true, s.at, b0, 0]);
+  seen = null; s = scene(({proposal}) => (seen = proposal, true)); assert.ok(s.h.api.transaction("Turn", tx => tx.transform(s.part.id, {angle: s.angle})).applied >= 2);
+  const turned = byId(s.h.project, sheet, s.part.id), rest = byId(JSON.parse(s.undo[0]), sheet, s.port.id);
+  eq([[s.live().x, s.live().y], seen.ops.some(o => o.id === s.port.id && o.path?.[0] === "x" && o.before === s.at[0]), s.h.steps.length, s.undo.length, [rest.x, rest.y]],
+    [A.pins(turned, s.defs.get(turned.def), "schematic")[0].at, true, 1, 1, s.at]);
+  const sh = scriptHost(cl()), live = () => docById(sh.project, sheet.id), set = {op: "document", doc: sheet.id, set: {sheet: {size: "A3", orientation: "portrait"}}};
+  live().sheet = {titleBlock: "iso", zones: {x: 3}}; assert.ok(sh.api.proposals.draft("transaction", {ops: [set]}).changes?.length); eq(live().sheet, {titleBlock: "iso", zones: {x: 3}});
+  assert.ok(sh.api.transaction("Sheet", tx => tx.setDocument(sheet.id, set.set)).applied);
+  eq([WaffleSchAppearance.sheetSetup(live()), live().sheet, sh.steps.length],
+    [{size: "A3", orientation: "portrait", width: 297, height: 420}, {titleBlock: "iso", size: "A3", orientation: "portrait"}, 1]);
+  assert.ok(sh.api.transaction("Sheet", tx => tx.setDocument(sheet.id, {sheet: {size: "none"}})).applied && live().sheet.infinite === true);
 }
-// ------------------------------------------------------------ transactions
-let r=api.transaction("Add via",tx=>{tx.add({kind:"via",x:5,y:5,diameter:.6,drill:.3,layer:"Multi",net:"GND"});});
-assert.equal(r.applied,1);assert.equal(r.added.length,1);assert.equal(h.steps.length,1);
-const viaId=r.added[0];
-assert.equal(h.project.documents.find(d=>d.id===board.id).items.find(i=>i.id===viaId).net,"GND");
-const r1=ref(base,board,"R1");
-r=api.transaction("Several",tx=>{tx.update(r1.id,{ref:"R10",value:"22k"});tx.move(track.id,1,0);tx.remove(viaId);tx.select([r1.id]);return "done";});
-assert.ok(r.applied>=3);assert.equal(r.result,"done");assert.equal(h.steps.length,2,"one transaction is one step");
-assert.equal(ref(h.project,board,"R10").value,"22k");assert.equal(api.items.get(track.id).points[0][0],track.points[0][0]+1);
-assert.equal(api.items.get(viaId),null);assert.deepEqual(api.selection.get(),[r1.id]);
-assert.equal(api.transaction("Nothing",()=>42).applied,0);assert.equal(h.steps.length,2);
-// Updating with null deletes a field; moving a schematic part drags its wires.
-api.transaction("Clear value",tx=>tx.update(r1.id,{value:""}));
-const sr1=ref(base,sheet,"R1");
-api.transaction("Move schematic part",tx=>tx.move(sr1.id,2.54,0));
-assert.equal(api.items.get(sr1.id).x,sr1.x+2.54);
-// A scripted turn carries a power port alone on a pin (Waffle.pinTags) on a copy: drafting or
-// declining leaves the live project alone, and applying lists the move in the proposal and the
-// undo step, whose snapshot still has the port where it was.
+{ // Bad transactions roll back; applyOps checks unknown ops.
+  const b0 = J(h.project), s0 = h.steps.length;
+  for (const [fn, re] of [[tx => tx.add({kind: "blob", x: 0, y: 0}), /unknown object kind/], [tx => tx.add({kind: "track", points: [[0, 0]], width: .2, layer: "Top"}), /not valid/],
+    [tx => tx.update(track.id, {id: "other"}), /cannot change/], [tx => tx.update(track.id, {width: NaN}), /plain JSON/], [tx => tx.update(track.id, {points: [[0, 0], ["a", 1]]}), /not valid/],
+    [tx => tx.add({kind: "part", def: "missing-def", ref: "X1", value: "", x: 0, y: 0}), /not valid/], [tx => tx.remove("missing-id"), /does not exist/],
+    [tx => tx.setDocument(board.id, {grid: -1}), /invalid grid/], [tx => tx.setDocument(board.id, {kind: "schematic"}), /cannot be set/],
+    [tx => tx.setDocument(board.id, {sheet: {size: "A3"}}), /^Error: Operation 1 \(document\): The sheet setup belongs to a schematic; this document is a pcb\.$/],
+    [tx => tx.setDocument(sheet.id, {sheet: {size: "B5"}}),
+      /^Error: Operation 1 \(document\): size "B5" is not a size this sheet offers; it is one of A4, A3, .*, none \(none: an infinite sheet\)\.$/],
+    [tx => tx.setDocument(sheet.id, {sheet: {titleBlock: "iso"}}), /sheet takes size and orientation/], [tx => tx.add({kind: "via", id: track.id, x: 0, y: 0, diameter: .5}), /already used/],
+    [tx => tx.add({kind: "via", x: 0, y: 0, diameter: -1}), /not valid/], [tx => { tx.update(r1.id, {ref: "R99"}); tx.add({kind: "via", x: 0, y: 0, diameter: 0}); }, /not valid/]]) {
+    assert.throws(() => api.transaction("Bad", fn), re); assert.equal(J(h.project), b0);
+  }
+  assert.ok(h.steps.length === s0 && !itemByRef(h.project, board, "R99")); assert.throws(() => API.applyOps(cl(), [{op: "teleport"}], board.id), /unknown operation/);
+  eq(API.applyOps(cl(), [{op: "add", doc: board.id, item: {id: "v1", kind: "via", x: 1, y: 1, diameter: .5}}], board.id), {added: ["v1"], removed: 0});
+}
+// Permissions, Guarded Proposals, Paging, Commands, Events, Storage, Features
 {
-  const had=globalThis.WaffleSchObjects;require("../../app/packages/schematic-authoring/sch-objects.js");
-  try{
-    const scene=approve=>{
-      const p=A.clone(base),d=p.documents.find(x=>x.id===sheet.id),defs=new Map(p.library.map(x=>[x.id,x]));
-      const part=d.items.find(i=>i.ref==="R1"),at=A.pins(part,defs.get(part.def),"schematic")[0].at;
-      d.items=d.items.filter(i=>!(i.kind==="wire"&&i.points.some(q=>A.same(q,at))));
-      const port=WaffleSchObjects.make("power",at,{text:"GNDX"});d.items.push(port);
-      const h=API.headless(p,{approve}),undo=[],edit=h.host.edit;
-      h.host.edit=(fn,...rest)=>{undo.push(JSON.stringify(h.project));return edit.call(h.host,fn,...rest);};
-      const live=()=>h.project.documents.find(x=>x.id===sheet.id).items.find(i=>i.id===port.id);
-      return {h,undo,live,part,port,at,defs,angle:((part.angle||0)+180)%360};
+  const roHost = permHost(cl(), {"read:project": true}), ro = roHost.api, roSnap = J(roHost.project);
+  const blind = permHost(cl(), {}).api, grants = {"read:project": true}, rev = permHost(cl(), grants).api;
+  assert.ok(ro.items.list().length && blind.units.get() === "mm" && rev.items.count() > 0); delete grants["read:project"];
+  throwsAll([[() => ro.transaction("x", tx => tx.remove(track.id)), /propose:edits or write:edits/], [() => ro.proposals.submit(propV2(undefined, [])), /propose:edits or write:edits/],
+    [() => ro.pour(), /propose:edits or write:edits/], [() => ro.files.export("a.txt", "x"), /outputs:write/], [() => ro.ui.setPanel("p", {}), /ui:panel/],
+    [() => ro.commands.register("a.b", () => 1), /ui:command/], [() => ro.selection.set([]), /ui:panel or ui:command/], [() => blind.items.list(), /read:project/],
+    [() => blind.events.on("selectionChanged", () => {}), /read:project/], [() => rev.items.count(), /read:project/]]);
+  assert.equal(J(roHost.project), roSnap);
+  const pHost = permHost(cl(), {"read:project": true, "propose:edits": true}), pr = pHost.api.transaction("Proposed", tx => tx.update(track.id, {width: .9}));
+  eq([pr.applied, pr.proposal.version, pHost.steps.length, byId(pHost.project, board, track.id).width], [0, 2, 0, track.width]);
+  const ph = API.headless(cl()), sub = (p, l) => ph.api.proposals.submit(p, l);
+  const mkProp = mut => { const c = A.clone(ph.project); mut(byId(c, board, track.id)); return WaffleProposal.build(ph.project, c, {allowV1: false}).proposal; };
+  const p1 = mkProp(t => { t.width = .75; });
+  assert.ok(sub(p1, "Widen").applied > 0 && byId(ph.project, board, track.id).width === .75 && ph.steps.length === 1);
+  assert.throws(() => sub(p1), /changed since this proposal was drafted/); ph.api.transaction("User edit", tx => tx.update(track.id, {width: .5}));
+  const later = mkProp(t => { t.width = .6; }); ph.api.transaction("Concurrent edit", tx => tx.update(track.id, {width: .4}));
+  throwsAll([[() => sub(later), /changed since/], [() => sub(mkProp(t => { t.points = [[0, 0]]; })), /invalid/],
+    [() => sub(propV2(base.name, [{op: "set", target: "item", document: board.id, id: track.id, path: ["__proto__"], after: 1}])), /path|invalid/],
+    [() => sub(propV2(base.name, [{op: "set", target: "project", path: ["documents"], after: []}])), /protected/],
+    [() => sub({version: 1}), /version 2/], [() => sub(propV2("Other", [{op: "set", target: "project", path: ["name"], after: "x"}])), /another project/]]);
+  assert.equal(byId(ph.project, board, track.id).width, .4);
+  const big = cl(); big.documents[1].items = Array.from({length: API.MAX_ITEMS + 1}, (_, n) => ({id: "v" + n, kind: "via", x: n % 100, y: Math.floor(n / 100), diameter: .5}));
+  const bh = API.headless(big).api; assert.throws(() => bh.items.list({fields: ["id"]}), /limit and offset/);
+  eq([bh.items.count(), bh.items.list({limit: 500, offset: API.MAX_ITEMS - 100, fields: ["id"]}).length], [API.MAX_ITEMS + 1, 101]);
+  const reg = api.commands.register("test.echo", (a, b) => [b, a], {title: "Echo"}), seen = [], ev = api.events.on("documentChanged", e => seen.push(e));
+  eq([api.commands.execute("test.echo", 1, 2), h.call("commands.execute", ["test.echo", [3, 4]])], [[2, 1], [4, 3]]);
+  assert.ok(api.commands.list().some(c => c.id === "waffle.undo") && api.commands.list().some(c => c.id === "test.echo" && c.owner === "script"));
+  throwsAll([[() => api.commands.execute("waffle.save"), /not available to extensions/], [() => api.commands.execute("waffle.fit"), /headless/],
+    [() => api.commands.execute("nope.nothing"), /Unknown command/], [() => api.commands.register("bad id", () => {}), /letters/],
+    [() => api.commands.register("waffle.fit", () => {}), /belong to Waffle/], [() => api.commands.register("Waffle.save", () => {}), /belong to Waffle/],
+    [() => api.commands.register("atrium.save", () => {}), /belong to Waffle/], [() => api.commands.register("butter.run", () => {}), /Butter command IDs/],
+    [() => api.commands.register("Butter.plan", () => {}), /Butter command IDs/],
+    // Host-side commands.register validation (bypasses worker facade regex) & reserved/host command hijacking.
+    [() => h.call("commands.register", ["bad id", {}]), /letters/],
+    [() => h.call("commands.register", ["", {}]), /Command id/],
+    [() => h.call("commands.register", [123, {}]), /Command id/],
+    ...["save", "delete", "export", "undo", "drc", "fit-document", "doc-tab-1", "theme-toggle", "theme-picker", "escape-done", "route-suggest-accept"].map(id =>
+      [() => h.call("commands.register", [id, {}]), /belong to Waffle/]),
+    ...["power:GND", "menu:save", "macro:m1", "command:ext:a:b", "bus:route-bus", "assist.ask"].map(id =>
+      [() => h.call("commands.register", [id, {}]), /belong to Waffle|reserved/i]),
+    [() => api.storage.set("f", () => 1), /JSON/], [() => api.storage.set("big", "x".repeat(300000)), /256 KB/], [() => api.route(), /unavailable/]]);
+  { // Host-side keymap ownership check blocks builtin, dynamic host (owner:""), and other-extension commands, while allowing own.
+    const fakeKm = {
+      "km.builtin": {id: "km.builtin", builtin: true, owner: ""},
+      "km.dynamic": {id: "km.dynamic", builtin: false, owner: ""},
+      "km.other": {id: "km.other", builtin: false, owner: "other.ext"},
+      "km.mine": {id: "km.mine", builtin: false, owner: "caller.ext"}
     };
-    {
-      const {h,live,part,at,angle}=scene(()=>true),before=JSON.stringify(h.project);
-      const d=h.api.proposals.draft("transaction",{ops:[{op:"transform",id:part.id,set:{angle}}]});
-      assert.deepEqual([live().x,live().y],at,"a drafted turn leaves the live port in place");
-      assert.equal(JSON.stringify(h.project),before,"a draft changes nothing live");assert.equal(h.steps.length,0);
-      assert.ok(d.changes.some(c=>/^GNDX/.test(c.label)),"the draft lists the port it moves");
-    }
-    {
-      let seen;
-      const {h,live,part,at,angle}=scene(({proposal})=>{seen=proposal;return false;}),before=JSON.stringify(h.project);
-      assert.equal(h.api.transaction("Turn",tx=>tx.transform(part.id,{angle})).applied,0);
-      assert.ok(seen,"the turn was offered for review");
-      assert.deepEqual([live().x,live().y],at,"a declined turn leaves the live port in place");
-      assert.equal(JSON.stringify(h.project),before);assert.equal(h.steps.length,0);
-    }
-    {
-      let seen;
-      const {h,undo,live,part,port,at,defs,angle}=scene(({proposal})=>{seen=proposal;return true;});
-      assert.ok(h.api.transaction("Turn",tx=>tx.transform(part.id,{angle})).applied>=2);
-      const turned=h.project.documents.find(x=>x.id===sheet.id).items.find(i=>i.id===part.id);
-      assert.deepEqual([live().x,live().y],A.pins(turned,defs.get(turned.def),"schematic")[0].at,"the port follows pin 1");
-      assert.ok(seen.ops.some(o=>o.id===port.id&&o.path?.[0]==="x"&&o.before===at[0]),"the proposal moves the port");
-      assert.equal(h.steps.length,1);assert.equal(undo.length,1);
-      const restored=JSON.parse(undo[0]).documents.find(x=>x.id===sheet.id).items.find(i=>i.id===port.id);
-      assert.deepEqual([restored.x,restored.y],at,"undo puts the port back");
-    }
-  }finally{if(had)globalThis.WaffleSchObjects=had;else delete globalThis.WaffleSchObjects;}
+    const rKm = API.createRegistry();
+    const cKm = API.create(h.host, {extension: {id: "caller.ext", permissions: {"ui:command": true}}, registry: rKm, keymapCommand: id => fakeKm[id] || null});
+    throwsAll([
+      [() => cKm.call("commands.register", ["km.builtin", {}]), /belongs to Waffle/],
+      [() => cKm.call("commands.register", ["km.dynamic", {}]), /belongs to Waffle/],
+      [() => cKm.call("commands.register", ["km.other", {}]), /belongs to other\.ext/]
+    ]);
+    assert.equal(cKm.call("commands.register", ["km.mine", {title: "Mine"}]), true);
+  }
+  { // In-process handler with falsy owner is still refused for untrusted callers.
+    const r0 = API.createRegistry();
+    let ran = 0;
+    r0.commands.set("noowner.empty", {id: "noowner.empty", owner: "", handler: () => ++ran});
+    r0.commands.set("noowner.undef", {id: "noowner.undef", handler: () => ++ran});
+    const c0 = API.create(h.host, {extension: {id: "caller.ext", permissions: {"ui:command": true}}, registry: r0});
+    throwsAll([[() => c0.call("commands.execute", ["noowner.empty", []]), /belongs to no extension/],
+      [() => c0.call("commands.execute", ["noowner.undef", []]), /belongs to no extension/]]);
+    assert.equal(ran, 0);
+  }
+  reg.dispose(); h.registry.emit("documentChanged", {revision: 7}); ev.dispose(); h.registry.emit("documentChanged", {revision: 8}); api.storage.set("k", {a: [1, 2]});
+  eq([api.commands.list().some(c => c.id === "test.echo"), seen, api.storage.get("k"), api.storage.keys()], [false, [{revision: 7}], {a: [1, 2]}, ["k"]]);
+  api.storage.delete("k"); eq([api.storage.get("k"), api.ui.showMessage("hello"), api.ui.showInputBox({value: "d"})], [null, true, "d"]);
+  const feats = api.features(), drc = api.drc(), lengths = api.length();
+  assert.ok(["bom", "drc", "connectivity", "rules", "length"].every(f => feats.includes(f)) && !feats.includes("route") && Array.isArray(drc.violations) && Number.isFinite(drc.total));
+  assert.equal(globalThis.WaffleDRC, undefined); load("pcb-pours", "drc-pours");
+  const pp = cl(), dp = docOf(pp, "pcb"), [x, y] = track.points[0]; dp.sourcePourSignature = "0".repeat(16);
+  dp.pcbDrawing = {annotations: {}, ...dp.pcbDrawing, pours: [WafflePCBPours.region([[[x - 1, y - 1], [x + 1, y - 1], [x + 1, y + 1], [x - 1, y + 1]]], track.layer, "POURED", {})]};
+  assert.ok(scriptHost(pp).api.drc().violations.some(v => v.poured && [v.id, v.otherId].includes(track.id)));
+  assert.ok(api.bom().rows.length > 0 && api.rules.query("clearance", {net: "GND", layer: "Top"}).gap === .2 && api.query.connectivity().nets.some(n => n.name === "GND"));
+  assert.ok(api.query.connectivity({doc: sheet.id}).nets.length > 0 && lengths.some(e => e.net === "VIN" && e.length > 0) && lengths.every(e => !("segments" in e) && e.segmentCount >= 0));
+  assert.ok(api.length({segments: true, nets: ["VIN"]})[0].segments.length > 0 && api.length({nets: ["VIN"]}).length === 1);
+  // api.length() forwards project to WaffleLength.lengthSteps for Format-2 diff pair odd-mode delay
+  {
+    load("impedance");
+    const pf = cl(), bf = docOf(pf, "pcb");
+    delete bf.rules;
+    bf.stackup = {layers: [
+      {key: "Top", type: "Signal", thickness: .035},
+      {key: "Core", type: "Dielectric", thickness: .2, er: 4.2},
+      {key: "Bottom", type: "Plane", thickness: .035}
+    ]};
+    bf.items.push(
+      {id: "dp_p", kind: "track", net: "SIG_ALPHA", layer: "Top", width: .2, points: [[0, 0], [25, 0]]},
+      {id: "dp_n", kind: "track", net: "SIG_BETA", layer: "Top", width: .2, points: [[0, .35], [25, .35]]}
+    );
+    const noRuleDelay = scriptHost(JSON.parse(JSON.stringify(pf))).api.length({nets: ["SIG_ALPHA"]})[0].delay;
+    WaffleRules.store(bf, pf, {
+      version: 2, units: "mm",
+      diffPairs: [{name: "DP_API", positive: "SIG_ALPHA", negative: "SIG_BETA"}],
+      list: [{id: "dp-api", type: "diffPairsRouting", name: "DPAPI", enabled: true, priority: 1, gapPreferred: .15, gapMin: .15, widthPreferred: .2, scope: {kind: "diffpair", value: "DP_API"}}]
+    });
+    const withRuleDelay = scriptHost(JSON.parse(JSON.stringify(pf))).api.length({nets: ["SIG_ALPHA"]})[0].delay;
+    assert.ok(noRuleDelay > 0 && withRuleDelay > 0 && Math.abs(withRuleDelay - noRuleDelay) > 1e-4,
+      `api.length() must forward project for Format-2 odd-mode pairCoupling delay (noRule=${noRuleDelay}, withRule=${withRuleDelay})`);
+  }
+  assert.ok(API.describe().some(m => m.method === "items.list" && m.permission === "read:project") && API.describe().some(m => m.method === "transaction.commit" && m.permission === "edit"));
 }
-
-// ------------------------------------------- a schematic's sheet size and orientation
-// setDocument sets them through the Properties inspector's writer (WaffleSchAppearance.setSheetSetup), as one
-// step. The writer replaces the sheet record, so a draft leaves the live one as it was.
-{
-  const h=API.headless(A.clone(base),{extension:{id:"script",permissions:API.SCRIPT_PERMISSIONS}}),live=()=>h.project.documents.find(d=>d.id===sheet.id);
-  live().sheet={titleBlock:"iso",zones:{x:3}};
-  const set={op:"document",doc:sheet.id,set:{sheet:{size:"A3",orientation:"portrait"}}};
-  assert.ok(h.api.proposals.draft("transaction",{ops:[set]}).changes?.length,"the draft proposes the new setup");
-  assert.deepEqual(live().sheet,{titleBlock:"iso",zones:{x:3}},"a draft changes nothing live");
-  assert.ok(h.api.transaction("Sheet",tx=>tx.setDocument(sheet.id,set.set)).applied);
-  assert.deepEqual(WaffleSchAppearance.sheetSetup(live()),{size:"A3",orientation:"portrait",width:297,height:420});
-  assert.deepEqual(live().sheet,{titleBlock:"iso",size:"A3",orientation:"portrait"},"the zones of the old paper go");
-  assert.equal(h.steps.length,1);
-  assert.ok(h.api.transaction("Sheet",tx=>tx.setDocument(sheet.id,{sheet:{size:"none"}})).applied);
-  assert.equal(live().sheet.infinite,true);
-}
-
-// ------------------------------------------------- validation rejects bad edits
-const bad=[
-  [tx=>tx.add({kind:"blob",x:0,y:0}),/unknown object kind/],
-  [tx=>tx.add({kind:"track",points:[[0,0]],width:.2,layer:"Top"}),/not valid/],
-  [tx=>tx.update(track.id,{id:"other"}),/cannot change/],
-  [tx=>tx.update(track.id,{width:NaN}),/plain JSON/],
-  [tx=>tx.update(track.id,{points:[[0,0],["a",1]]}),/not valid/],
-  [tx=>tx.add({kind:"part",def:"missing-def",ref:"X1",value:"",x:0,y:0}),/not valid/],
-  [tx=>tx.remove("missing-id"),/does not exist/],
-  [tx=>tx.setDocument(board.id,{grid:-1}),/invalid grid/],
-  [tx=>tx.setDocument(board.id,{kind:"schematic"}),/cannot be set/],
-  [tx=>tx.setDocument(board.id,{sheet:{size:"A3"}}),/^Error: Operation 1 \(document\): The sheet setup belongs to a schematic; this document is a pcb\.$/],
-  [tx=>tx.setDocument(sheet.id,{sheet:{size:"B5"}}),/^Error: Operation 1 \(document\): size "B5" is not a size this sheet offers; it is one of A4, A3, .*, none \(none: an infinite sheet\)\.$/],
-  [tx=>tx.setDocument(sheet.id,{sheet:{titleBlock:"iso"}}),/sheet takes size and orientation/],
-  [tx=>tx.add({kind:"via",id:track.id,x:0,y:0,diameter:.5}),/already used/],
-  [tx=>tx.add({kind:"via",x:0,y:0,diameter:-1}),/not valid/],
-  [tx=>{tx.update(r1.id,{ref:"R99"});tx.add({kind:"via",x:0,y:0,diameter:0});},/not valid/]
-];
-const before=JSON.stringify(h.project),steps=h.steps.length;
-for(const [fn,re] of bad){assert.throws(()=>api.transaction("Bad",fn),re);assert.equal(JSON.stringify(h.project),before,"a rejected transaction leaves no trace");}
-assert.equal(h.steps.length,steps);
-assert.ok(!ref(h.project,board,"R99"),"earlier operations in a rejected transaction roll back");
-// applyOps alone validates the whole project at the end.
-const direct=A.clone(base);
-assert.throws(()=>API.applyOps(direct,[{op:"teleport"}],board.id),/unknown operation/);
-assert.deepEqual(API.applyOps(A.clone(base),[{op:"add",doc:board.id,item:{id:"v1",kind:"via",x:1,y:1,diameter:.5}}],board.id),{added:["v1"],removed:0});
-
-// ------------------------------------------------------------- permissions
-const roHost=API.headless(A.clone(base),{extension:{id:"ro.ext",permissions:{"read:project":true}}}),readOnly=roHost.api;
-assert.ok(readOnly.items.list().length);
-const untouched=JSON.stringify(roHost.project);
-assert.throws(()=>readOnly.transaction("x",tx=>tx.remove(track.id)),/propose:edits or write:edits/,"an edit without permission is refused");
-assert.throws(()=>readOnly.proposals.submit({format:"atrium-ai",version:2,ops:[]}),/propose:edits or write:edits/);
-assert.throws(()=>readOnly.pour(),/propose:edits or write:edits/);
-assert.equal(JSON.stringify(roHost.project),untouched);
-assert.throws(()=>readOnly.files.export("a.txt","x"),/outputs:write/);
-assert.throws(()=>readOnly.ui.setPanel("p",{}),/ui:panel/);assert.throws(()=>readOnly.commands.register("a.b",()=>1),/ui:command/);
-assert.throws(()=>readOnly.selection.set([]),/ui:panel or ui:command/);
-const blind=API.headless(A.clone(base),{extension:{id:"no.ext",permissions:{}}}).api;
-assert.throws(()=>blind.items.list(),/read:project/);assert.throws(()=>blind.events.on("selectionChanged",()=>{}),/read:project/);
-// Revocation is immediate: the host edits the live permission object.
-const grants={"read:project":true},revocable=API.headless(A.clone(base),{extension:{id:"rv.ext",permissions:grants}}).api;
-assert.ok(revocable.items.count()>0);delete grants["read:project"];assert.throws(()=>revocable.items.count(),/read:project/);
-// propose:edits alone, headless: the change comes back as a proposal and nothing is applied.
-const pHost=API.headless(A.clone(base),{extension:{id:"p.ext",permissions:{"read:project":true,"propose:edits":true}}});
-const pr=pHost.api.transaction("Proposed",tx=>tx.update(track.id,{width:.9}));
-assert.equal(pr.applied,0);assert.equal(pr.proposal.version,2);assert.equal(pHost.steps.length,0);
-assert.equal(pHost.project.documents[1].items.find(i=>i.id===track.id).width,track.width);
-
-// ------------------------------------------------- guarded proposals (untrusted input)
-const ph=API.headless(A.clone(base)),live=()=>ph.project.documents.find(d=>d.id===board.id);
-const draft=A.clone(ph.project);draft.documents[1].items.find(i=>i.id===track.id).width=.75;
-const {proposal}=WaffleProposal.build(ph.project,draft,{allowV1:false});
-assert.ok(ph.api.proposals.submit(proposal,"Widen").applied>0);
-assert.equal(live().items.find(i=>i.id===track.id).width,.75);assert.equal(ph.steps.length,1);
-assert.throws(()=>ph.api.proposals.submit(proposal),/changed since this proposal was drafted/,"a stale proposal guard is rejected");
-ph.api.transaction("User edit",tx=>tx.update(track.id,{width:.5}));
-const draft2=A.clone(ph.project);draft2.documents[1].items.find(i=>i.id===track.id).width=.6;
-const later=WaffleProposal.build(ph.project,draft2,{allowV1:false}).proposal;
-ph.api.transaction("Concurrent edit",tx=>tx.update(track.id,{width:.4}));
-assert.throws(()=>ph.api.proposals.submit(later),/changed since/,"an edit that raced the proposal is refused");
-const bad1=A.clone(ph.project);bad1.documents[1].items.find(i=>i.id===track.id).points=[[0,0]];
-assert.throws(()=>ph.api.proposals.submit(WaffleProposal.build(ph.project,bad1,{allowV1:false}).proposal),/invalid/,"proposals must leave a valid project");
-assert.throws(()=>ph.api.proposals.submit({format:"atrium-ai",version:2,project:base.name,ops:[{op:"set",target:"item",document:board.id,id:track.id,path:["__proto__"],after:1}]}),/path|invalid/);
-assert.throws(()=>ph.api.proposals.submit({format:"atrium-ai",version:2,project:base.name,ops:[{op:"set",target:"project",path:["documents"],after:[]}]}),/protected/);
-assert.throws(()=>ph.api.proposals.submit({version:1}),/version 2/);
-assert.throws(()=>ph.api.proposals.submit({format:"atrium-ai",version:2,project:"Other",ops:[{op:"set",target:"project",path:["name"],after:"x"}]}),/another project/);
-assert.equal(live().items.find(i=>i.id===track.id).width,.4);
-
-// ------------------------------------------------------- paged reads
-const big=A.clone(base);big.documents[1].items=Array.from({length:API.MAX_ITEMS+1},(_,n)=>({id:"v"+n,kind:"via",x:n%100,y:Math.floor(n/100),diameter:.5}));
-const bh=API.headless(big).api;
-assert.throws(()=>bh.items.list({fields:["id"]}),/limit and offset/,"large reads must page");
-assert.equal(bh.items.count(),API.MAX_ITEMS+1);assert.equal(bh.items.list({limit:500,offset:API.MAX_ITEMS-100,fields:["id"]}).length,101);
-assert.equal(blind.units.get(),"mm","unprivileged methods still work");
-
-// ------------------------------------------------- commands, events, storage
-const reg=api.commands.register("test.echo",(a,b)=>[b,a],{title:"Echo"});
-assert.deepEqual(api.commands.execute("test.echo",1,2),[2,1]);
-assert.deepEqual(h.call("commands.execute",["test.echo",[3,4]]),[4,3],"the registry routes to in-process handlers");
-assert.ok(api.commands.list().some(c=>c.id==="waffle.undo"));assert.ok(api.commands.list().some(c=>c.id==="test.echo"&&c.owner==="script"));
-assert.throws(()=>api.commands.execute("waffle.save"),/not available to extensions/,"editing built-ins bypass proposals and are refused");
-assert.throws(()=>api.commands.execute("waffle.fit"),/headless/);
-assert.throws(()=>api.commands.execute("nope.nothing"),/Unknown command/);
-assert.throws(()=>api.commands.register("bad id",()=>{}),/letters/);
-reg.dispose();assert.ok(!api.commands.list().some(c=>c.id==="test.echo"));
-const seen=[];const sub=api.events.on("documentChanged",e=>seen.push(e));
-h.registry.emit("documentChanged",{revision:7});sub.dispose();h.registry.emit("documentChanged",{revision:8});
-assert.deepEqual(seen,[{revision:7}]);
-api.storage.set("k",{a:[1,2]});assert.deepEqual(api.storage.get("k"),{a:[1,2]});assert.deepEqual(api.storage.keys(),["k"]);
-assert.throws(()=>api.storage.set("f",()=>1),/JSON/);assert.throws(()=>api.storage.set("big","x".repeat(300000)),/256 KB/);
-api.storage.delete("k");assert.equal(api.storage.get("k"),null);
-assert.equal(api.ui.showMessage("hello"),true,"UI calls degrade to no-ops headless");
-assert.equal(api.ui.showInputBox({value:"d"}),"d");
-
-// ---------------------------------------------------------- feature modules
-const features=api.features();
-for(const f of ["bom","drc","connectivity","rules","length"])assert.ok(features.includes(f),f+" is detected");
-assert.ok(!features.includes("route"),"absent modules are not advertised");
-assert.throws(()=>api.route(),/unavailable/);
-const drc=api.drc();assert.ok(Array.isArray(drc.violations));assert.ok(Number.isFinite(drc.total));
-{ // Without the DRC panel's module too, the check reads poured copper.
-  assert.equal(globalThis.WaffleDRC,undefined);
-  for(const m of ["kernel/geometry/pcb-pours","packages/drc/drc-pours"])require("../../app/"+m+".js");
-  const p=A.clone(base),d=p.documents.find(d=>d.kind==="pcb"),[x,y]=track.points[0];
-  d.sourcePourSignature="0".repeat(16);
-  d.pcbDrawing={annotations:{},...d.pcbDrawing,pours:[WafflePCBPours.region([[[x-1,y-1],[x+1,y-1],[x+1,y+1],[x-1,y+1]]],track.layer,"POURED",{})]};
-  const {violations}=API.headless(p,{extension:{id:"script",permissions:API.SCRIPT_PERMISSIONS}}).api.drc();
-  assert.ok(violations.some(v=>v.poured&&[v.id,v.otherId].includes(track.id)),"the poured copper beside a track");
-}
-assert.ok(api.bom().rows.length>0);
-assert.equal(api.rules.query("clearance",{net:"GND",layer:"Top"}).gap,.2);
-assert.ok(api.query.connectivity().nets.some(n=>n.name==="GND"));
-assert.ok(api.query.connectivity({doc:sheet.id}).nets.length>0);
-const lengths=api.length();assert.ok(lengths.some(e=>e.net==="VIN"&&e.length>0));
-assert.ok(lengths.every(e=>!("segments" in e)&&e.segmentCount>=0),"segment detail is dropped unless requested");
-assert.ok(api.length({segments:true,nets:["VIN"]})[0].segments.length>0);assert.equal(api.length({nets:["VIN"]}).length,1);
-assert.ok(API.describe().some(m=>m.method==="items.list"&&m.permission==="read:project"));
-assert.ok(API.describe().some(m=>m.method==="transaction.commit"&&m.permission==="edit"));
-
-// ------------------------------------------------------------ runHeadless
-assert.equal(JSON.stringify(base),frozen,"the fixture is untouched");
-require("../support/async-suite.cjs")(async()=>{
-  const renumber=`
-    const parts = await api.items.list({kind: "part", fields: ["id", "ref", "x"]});
-    const caps = parts.filter(p => p.ref.startsWith("C")).sort((a, b) => b.x - a.x);
-    console.log("caps", caps.length);
+assert.equal(J(base), frozen);
+require("../support/async-suite.cjs")(async () => {
+  const runH = (code, opts, inp = base) => S.runHeadless(inp, code, opts);
+  const jobRes = async (code, inc = false) => { const j = S.headlessStart(J({code, timeoutMs: 1000}), frozen); await tick(); return [JSON.parse(S.headlessTake(j, {includeProject: inc})), j]; };
+  const renumber = `const parts = await api.items.list({kind: "part", fields: ["id", "ref", "x"]});
+    const caps = parts.filter(p => p.ref.startsWith("C")).sort((a, b) => b.x - a.x); console.log("caps", caps.length);
     await api.transaction("Reverse caps", tx => caps.forEach((p, n) => tx.update(p.id, {ref: "C" + (n + 1)})));
-    await api.transaction("Tag", tx => tx.update(caps[0].id, {value: "tagged"}));
-    return {count: caps.length, first: caps[0].ref};`;
-  let out=await S.runHeadless(base,renumber,{timeoutMs:2000});
-  assert.equal(out.ok,true,out.error?.message);assert.deepEqual(out.result,{count:2,first:"C2"});
-  assert.equal(out.transactions,2);assert.deepEqual(out.log.find(l=>l.level==="info"),{level:"info",text:"caps 2"});
-  assert.equal(ref(out.project,board,"C1").x,19.4,"the right-most capacitor is C1 now");
-  assert.equal(ref(out.project,board,"C1").value,"tagged");
-  assert.equal(JSON.stringify(base),frozen,"runHeadless never mutates its input");
-  A.validate(out.project);
-
-  out=await S.runHeadless(JSON.stringify(base),"return (await api.project.info()).name");
-  assert.equal(out.result,base.name,"project JSON text is accepted");
-  out=await S.runHeadless(base,"const x = 1;\nnull.boom;");
-  assert.equal(out.ok,false);assert.match(out.error.message,/null/);assert.equal(out.project.documents.length,2);
-  out=await S.runHeadless(base,`await api.transaction("ok", tx => tx.update(${JSON.stringify(track.id)}, {width: .5}));
-    await api.transaction("bad", tx => tx.add({kind: "track", points: [[0, 0]]}));`);
-  assert.equal(out.ok,false);assert.match(out.error.message,/not valid/);
-  assert.equal(out.transactions,1,"the earlier transaction stays applied in the returned copy");
-  assert.equal(out.project.documents[1].items.find(i=>i.id===track.id).width,.5);
-  out=await S.runHeadless(base,"return [typeof Waffle, typeof WaffleAPI, typeof globalThis, typeof require, typeof api, typeof args]",{args:{a:1}});
-  assert.deepEqual(out.result,["undefined","undefined","undefined","undefined","object","object"],"application globals are out of scope");
-  out=await S.runHeadless(base,"for (;;) await api.items.count();",{timeoutMs:30});
-  assert.equal(out.ok,false);assert.match(out.error.message,/time limit/);
-  out=await S.runHeadless(base,"return api.transaction(tx => tx.remove("+JSON.stringify(track.id)+"))",{write:false});
-  assert.equal(out.ok,false);assert.match(out.error.message,/propose:edits or write:edits/);
-  out=await S.runHeadless({format:"nope"},"return 1");
-  assert.equal(out.ok,false);assert.equal(out.project,null);
-  out=await S.runHeadless(base,"return new Map([[1, 2]])");
-  assert.deepEqual(out.result,[[1,2]],"results become JSON data");
-  // Every result is JSON text without losing Map keys: a record value with its own key field stays a pair.
-  for(const [code,want] of [["return 1n","1"],["return new Map([['id', {key: 'real', n: 1}]])",[["id",{key:"real",n:1}]]],
-    ["return new Map([['id', {n: 1}]])",[{key:"id",n:1}]],["return new Map([[2n, {a: 1}], ['m', new Map([['a', 1]])], ['d', new Date(0)]])",[{key:"2",a:1},["m",[["a",1]]],["d","1970-01-01T00:00:00.000Z"]]],
-    ["return [new Set([1n]), new BigInt64Array([5n]), new Uint8Array([1, 2]), new Date(NaN), NaN, undefined]",[["1"],["5"],[1,2],null,null,null]],
-    ["const a = {n: 1}; a.self = a; a.again = a; return a",{n:1,self:null,again:null}]]){
-    const job=S.headlessStart(JSON.stringify({code,timeoutMs:1000}),JSON.stringify(base));
-    await new Promise(res=>setTimeout(res,0));
-    const r=JSON.parse(S.headlessTake(job,{includeProject:false}));
-    assert.equal(r.ok,true,code);assert.deepEqual(r.result,want,code);
+    await api.transaction("Tag", tx => tx.update(caps[0].id, {value: "tagged"})); return {count: caps.length, first: caps[0].ref};`;
+  let out = await runH(renumber, {timeoutMs: 2000}); A.validate(out.project);
+  eq([out.ok, out.result, out.transactions, out.log.find(l => l.level === "info"), itemByRef(out.project, board, "C1").x, itemByRef(out.project, board, "C1").value, J(base)],
+    [true, {count: 2, first: "C2"}, 2, {level: "info", text: "caps 2"}, 19.4, "tagged", frozen]);
+  eq([(await runH("return (await api.project.info()).name", {}, frozen)).result,
+    (await runH("return [typeof Waffle, typeof WaffleAPI, typeof globalThis, typeof require, typeof api, typeof args]", {args: {a: 1}})).result,
+    (await runH("return new Map([[1, 2]])")).result], [base.name, ["undefined", "undefined", "undefined", "undefined", "object", "object"], [[1, 2]]]);
+  out = await runH(`await api.transaction("ok", tx => tx.update(${J(track.id)}, {width: .5})); await api.transaction("bad", tx => tx.add({kind: "track", points: [[0, 0]]}));`);
+  assert.ok(!out.ok && /not valid/.test(out.error.message) && out.transactions === 1 && byId(out.project, board, track.id).width === .5);
+  for (const [inp, code, opts, re, docsLen] of [[base, "const x = 1;\nnull.boom;", {}, /null/, 2], [base, "for (;;) await api.items.count();", {timeoutMs: 30}, /time limit/],
+    [base, "return api.transaction(tx => tx.remove(" + J(track.id) + "))", {write: false}, /propose:edits or write:edits/], [{format: "nope"}, "return 1", {}, null]]) {
+    out = await runH(code, opts, inp); assert.equal(out.ok, false);
+    if (re) assert.match(out.error.message, re); else assert.equal(out.project, null);
+    if (docsLen) assert.equal(out.project.documents.length, docsLen);
   }
-  // A result is bounded as JSON writes it: shared objects count once per use, so a small graph
-  // of shared objects, a shared string or a shared list fails cleanly within the time limit.
-  for(const [code,re] of [["let o = {}; for (let i = 0; i < 30; i++) o = {a: o, b: o}; return o",/time limit while preparing its result|too large/],
-    ["const s = 'x'.repeat(1e6); return Array(200).fill(s)",/too large to return/],["const a = Array(1e5).fill(0); return Array(100).fill(a)",/too large to return|time limit while preparing its result/]]){
-    const t=Date.now();out=await S.runHeadless(base,code,{timeoutMs:300});
-    assert.equal(out.ok,false,code);assert.match(out.error.message,re,code);assert.equal(out.result,null);
-    assert.ok(Date.now()-t<2000,code+" stops within its time limit");
+  for (const [code, want] of [["return 1n", "1"], ["return new Map([['id', {key: 'real', n: 1}]])", [["id", {key: "real", n: 1}]]], ["return new Map([['id', {n: 1}]])", [{key: "id", n: 1}]],
+    ["return new Map([[2n, {a: 1}], ['m', new Map([['a', 1]])], ['d', new Date(0)]])", [{key: "2", a: 1}, ["m", [["a", 1]]], ["d", "1970-01-01T00:00:00.000Z"]]],
+    ["return [new Set([1n]), new BigInt64Array([5n]), new Uint8Array([1, 2]), new Date(NaN), NaN, undefined]", [["1"], ["5"], [1, 2], null, null, null]],
+    ["const a = {n: 1}; a.self = a; a.again = a; return a", {n: 1, self: null, again: null}]]) {
+    const [res] = await jobRes(code); eq([res.ok, res.result], [true, want], code);
   }
-  {
-    const t=Date.now();out=await S.runHeadless(base,"let o = {}; for (let i = 0; i < 30; i++) o = {a: o, b: o}; console.log(o); return 1",{timeoutMs:300});
-    assert.equal(out.ok,true);assert.equal(out.result,1);assert.ok(out.log[0].text.length<=4000);assert.ok(Date.now()-t<2000,"a logged graph is bounded");
-    let o={};for(let i=0;i<30;i++)o={a:o,b:o};
-    assert.throws(()=>WaffleAPI.toPlain(o,true,{values:1e5}),/too large to return/);
-    assert.throws(()=>WaffleAPI.toPlain(o,true,{deadline:Date.now()-1,late:"late"}),/^Error: late$/);
-    const shared={n:1};assert.deepEqual(WaffleAPI.toPlain([shared,shared],true),[{n:1},{n:1}],"a shared object that is not a cycle is written each time");
+  for (const [code, re] of [["let o = {}; for (let i = 0; i < 30; i++) o = {a: o, b: o}; return o", /time limit while preparing its result|too large/],
+    ["const s = 'x'.repeat(1e6); return Array(200).fill(s)", /too large to return/],
+    ["const a = Array(1e5).fill(0); return Array(100).fill(a)", /too large to return|time limit while preparing its result/]]) {
+    const t = Date.now(); out = await runH(code, {timeoutMs: 300}); assert.ok(!out.ok && re.test(out.error.message) && out.result === null && Date.now() - t < 2000, code);
   }
-
-  // Two-phase entry used through the JavaScriptCore C API.
-  const job=S.headlessStart(JSON.stringify({code:"return (await api.items.count({kind: 'via'}))",timeoutMs:1000}),JSON.stringify(base));
-  await new Promise(res=>setTimeout(res,0));
-  const taken=JSON.parse(S.headlessTake(job));
-  assert.equal(taken.done,true);assert.equal(taken.ok,true);assert.equal(taken.result,5);assert.equal(taken.project.name,base.name);
-  assert.equal(JSON.parse(S.headlessTake(job)).ok,false,"a job is collected once taken");
-  // Lazy feature modules (app/lazy.js): a missing module loads on first use, and the call resolves.
-  {
-    const had=globalThis.WaffleERC,hadLazy=globalThis.WaffleLazy;delete globalThis.WaffleERC;
-    const asked=[];
-    globalThis.WaffleLazy={forContent:()=>null,modules:()=>["WaffleERC"],need:async g=>{asked.push(g);globalThis.WaffleERC={run:()=>({violations:[],lazy:true})};return globalThis.WaffleERC;}};
-    const lz=API.headless(A.clone(base),{extension:{id:"script",permissions:API.SCRIPT_PERMISSIONS}}).api;
-    assert.deepEqual(await lz.erc(),{violations:[],lazy:true});assert.deepEqual(asked,["WaffleERC"],"the feature loads through WaffleLazy");
-    if(had)globalThis.WaffleERC=had;else delete globalThis.WaffleERC;
-    if(hadLazy)globalThis.WaffleLazy=hadLazy;else delete globalThis.WaffleLazy;
-  }
-  // Loading the BOM alone need not load the query engine. An API report using
-  // a saved filter needs it even if the BOM dialog has never been opened.
-  {
-    const lazy = globalThis.WaffleLazy, filter = globalThis.WaffleQueryFilter, p = A.clone(base);
-    WaffleBOM.saveView(p, {name:"One resistor", query:'part where ref = "R1"'});
-    const api = API.headless(p, {extension:{id:"script", permissions:API.SCRIPT_PERMISSIONS}}).api;
-    const asked = [];
-    try {
-      delete globalThis.WaffleQueryFilter;
-      globalThis.WaffleLazy = {forContent:()=>null,async need(name) {
-        asked.push(name);
-        require("../../app/packages/query/query-filter.js");
-        globalThis.WaffleQueryFilter ??= filter;
-      }};
-      assert.ok(api.bom().rows.length);
-      assert.equal(WaffleBOM.prepare(p, {}), undefined, "a report without a query needs nothing more");
-      assert.deepEqual(asked, []);
-      assert.equal((await api.bom({view:"One resistor"})).lineCount, 1);
-      assert.deepEqual(asked, ["WaffleQueryFilter"]);
-    } finally {
-      if (lazy) globalThis.WaffleLazy = lazy; else delete globalThis.WaffleLazy;
-      if (filter) globalThis.WaffleQueryFilter = filter; else delete globalThis.WaffleQueryFilter;
-    }
-  }
-  // A folder project: a call that reads or edits the project waits until every member and definition is
-  // loaded; settings and slides (which load their own source) do not; a permission revoked meanwhile refuses.
-  {
-    const p=A.clone(base),board2=p.documents.pop(),loads=[];let complete=false,release,perms={"read:project":true};
-    const folder={completeFor:purpose=>complete,requireClosure:o=>{loads.push(o.purpose);return new Promise(r=>release=()=>{p.documents.push(board2);complete=true;r();});}};
-    const fh={project:()=>p,documentId:()=>p.documents[0].id,revision:()=>0,edit:f=>f(),folderProject:()=>folder};
-    const core=API.create(fh,{extension:{id:"x",get permissions(){return perms;}}});
-    assert.equal(typeof core.call("units.get"),"string","a setting needs no member");
-    const listed=core.call("documents.list");
-    assert.equal(typeof listed.then,"function");assert.deepEqual(loads,["extension"]);
-    release();
-    assert.deepEqual((await listed).map(d=>d.id),base.documents.map(d=>d.id),"the board loaded meanwhile is listed");
-    assert.equal(core.call("documents.list").length,2,"once loaded, calls answer at once");
-    complete=false;const denied=core.call("items.list",[{kind:"part"}]);perms={};release();
-    await assert.rejects(denied,/read:project/);
-    perms={"read:project":true};complete=false;
-    await Promise.resolve(core.call("slides.list")).catch(()=>{});
-    assert.deepEqual(loads,["extension","extension"],"slides load their own source");
-  }
-  // Each transaction keeps the project, draft and document it began on, and the design as it was then, give or take
-  // the script's own edits: its overlapping or nested transactions do not invalidate it, anyone else's edit does.
-  // An empty one needs no edit permission.
-  {
-    const h=API.headless(A.clone(base),{extension:{id:"script",permissions:{...API.SCRIPT_PERMISSIONS}}});
-    const tracks=h.project.documents.find(d=>d.id===board.id).items.filter(i=>i.kind==="track").map(i=>i.id);
-    const overlapping=await Promise.all([
-      h.api.transaction("A",async tx=>{await null;tx.move(tracks[0],1,0);}),
-      h.api.transaction("B",async tx=>{await null;await null;tx.move(tracks[1],1,0);})]);
-    assert.deepEqual(overlapping.map(r=>r.applied),[1,1],"overlapping transactions both apply");
-    const outer=await h.api.transaction("Outer",async tx=>{
-      tx.move(tracks[2],1,0);
-      return (await h.api.transaction("Inner",inner=>inner.move(tracks[3],1,0))).applied;
+  const tLog = Date.now(); out = await runH("let o = {}; for (let i = 0; i < 30; i++) o = {a: o, b: o}; console.log(o); return 1", {timeoutMs: 300});
+  assert.ok(out.ok && out.result === 1 && out.log[0].text.length <= 4000 && Date.now() - tLog < 2000);
+  let bigG = {}; for (let i = 0; i < 30; i++) bigG = {a: bigG, b: bigG}; const shared = {n: 1};
+  throwsAll([[() => API.toPlain(bigG, true, {values: 1e5}), /too large to return/], [() => API.toPlain(bigG, true, {deadline: Date.now() - 1, late: "late"}), /^Error: late$/]]);
+  eq(API.toPlain([shared, shared], true), [{n: 1}, {n: 1}]);
+  const [taken, job] = await jobRes("return (await api.items.count({kind: 'via'}))", true);
+  eq([taken.done, taken.ok, taken.result, taken.project.name, JSON.parse(S.headlessTake(job)).ok], [true, true, 5, base.name, false]);
+  // Lazy WaffleERC, BOM saved-view WaffleQueryFilter & folder closure wait.
+  const asked = [], filter = globalThis.WaffleQueryFilter, pBom = cl();
+  await withGlobals({WaffleERC: undefined}, () => withFakeLazy(async g => (asked.push(g), globalThis.WaffleERC = {run: () => ({violations: [], lazy: true})}), ["WaffleERC"],
+    async () => eq([await scriptHost(cl()).api.erc(), asked], [{violations: [], lazy: true}, ["WaffleERC"]])));
+  asked.length = 0; WaffleBOM.saveView(pBom, {name: "One resistor", query: 'part where ref = "R1"'}); const bApi = scriptHost(pBom).api;
+  await withGlobals({WaffleQueryFilter: undefined}, () => withFakeLazy(async n => { asked.push(n); load("query-filter"); globalThis.WaffleQueryFilter ??= filter; }, async () => {
+    assert.ok(bApi.bom().rows.length && WaffleBOM.prepare(pBom, {}) === undefined && !asked.length);
+    eq([(await bApi.bom({view: "One resistor"})).lineCount, asked], [1, ["WaffleQueryFilter"]]);
+  }));
+  const p = cl(), b2 = p.documents.pop(), loads = []; let complete = false, release, perms = {"read:project": true};
+  const folder = {completeFor: () => complete, requireClosure: o => (loads.push(o.purpose), new Promise(res => { release = () => { p.documents.push(b2); complete = true; res(); }; }))};
+  const core = API.create({project: () => p, documentId: () => p.documents[0].id, revision: () => 0, edit: f => f(), folderProject: () => folder},
+    {extension: {id: "x", get permissions() { return perms; }}});
+  assert.equal(typeof core.call("units.get"), "string"); const listed = core.call("documents.list"); eq([typeof listed.then, loads], ["function", ["extension"]]);
+  release(); eq([(await listed).map(d => d.id), core.call("documents.list").length], [base.documents.map(d => d.id), 2]);
+  complete = false; const denied = core.call("items.list", [{kind: "part"}]); perms = {}; release(); await assert.rejects(denied, /read:project/);
+  perms = {"read:project": true}; complete = false; await Promise.resolve(core.call("slides.list")).catch(() => {}); eq(loads, ["extension", "extension"]);
+  { // Overlapping/nested tx, concurrent edit, lock/validation isolation, sheet prepare & raw tokens.
+    const th = scriptHost(cl()), trks = idsOf(th.project, board, "track");
+    const ov = await Promise.all([mvTx(th.api, "A", trks[0]), mvTx(th.api, "B", trks[1], async () => { await null; await null; })]);
+    const outer = await th.api.transaction("Outer", async tx => { tx.move(trks[2], 1, 0); return (await th.api.transaction("Inner", i => i.move(trks[3], 1, 0))).applied; });
+    eq([ov.map(r => r.applied), outer.applied, outer.result, th.steps], [[1, 1], 1, 1, ["A", "B", "Inner", "Outer"]]);
+    const wid = await th.api.transaction("Double", async tx => {
+      const seen = th.api.items.get(trks[4]).width; await null; th.host.edit(() => { byId(th.project, board, trks[4]).width = 0.77; }, "User"); tx.update(trks[4], {width: seen * 2});
     });
-    assert.deepEqual([outer.applied,outer.result],[1,1],"a nested transaction keeps the outer edit");
-    assert.deepEqual(h.steps,["A","B","Inner","Outer"]);
-    // Another edit while the callback waits: the script's read is out of date, so nothing it wrote applies.
-    const widened=await h.api.transaction("Double",async tx=>{
-      const seen=h.api.items.get(tracks[4]).width;
-      await null;h.host.edit(()=>{h.project.documents.find(d=>d.id===board.id).items.find(i=>i.id===tracks[4]).width=0.77;},"User");
-      tx.update(tracks[4],{width:seen*2});
-    });
-    assert.deepEqual(widened,{applied:0,stale:true,result:undefined},"an edit made underneath refuses the transaction");
-    assert.equal(h.api.items.get(tracks[4]).width,0.77);
-    // A sibling refused by a lock or by validation takes back only its own edit: the other still applies.
-    h.host.edit(()=>{h.project.documents.find(d=>d.id===board.id).items.find(i=>i.id===tracks[5]).locked=true;},"Lock");
-    const project=h.project;
-    const siblings=await Promise.all([
-      h.api.transaction("Free",async tx=>{await null;await null;tx.move(tracks[6],1,0);}),
-      h.api.transaction("Locked",async tx=>{await null;tx.move(tracks[5],1,0);}),
-      h.api.transaction("Invalid",async tx=>{await null;tx.update(tracks[7],{kind:"via"});}).catch(e=>e.message)]);
-    assert.deepEqual(siblings.map(r=>r.applied??r.replace(/:.*/,"")),[1,0,"Operation 1 (update)"]);
-    assert.equal(siblings[1].blocked,true);
-    assert.equal(h.project,project,"a refused edit keeps the project object, as the editor does");
-    assert.deepEqual(h.steps.slice(-3),["User","Lock","Free"]);
-    // Transactions on a sheet wait for its transform with their own binding, so one does not refuse the other.
-    const place=globalThis.WaffleSchPlace,lazy=globalThis.WaffleLazy;
+    eq([wid, th.api.items.get(trks[4]).width], [{applied: 0, stale: true, result: undefined}, 0.77]);
+    th.host.edit(() => { byId(th.project, board, trks[5]).locked = true; }, "Lock");
+    const proj = th.project, sibs = await Promise.all([mvTx(th.api, "Free", trks[6], async () => { await null; await null; }), mvTx(th.api, "Locked", trks[5]),
+      th.api.transaction("Invalid", async tx => { await null; tx.update(trks[7], {kind: "via"}); }).catch(e => e.message)]);
+    eq([sibs.map(r => r.applied ?? r.replace(/:.*/, "")), sibs[1].blocked, th.project === proj, th.steps.slice(-3)], [[1, 0, "Operation 1 (update)"], true, true, ["User", "Lock", "Free"]]);
+    const place = globalThis.WaffleSchPlace, prevPrep = WaffleAPICalls.registerPrepare("transaction", "sch-place", ({project: q, ids}) =>
+      !globalThis.WaffleSchPlace && globalThis.WaffleLazy && q.documents.some(d => d.kind === "schematic" && d.items.some(i => ids.has(i.id))) ? () => WaffleLazy.need("WaffleSchPlace") : null);
     try {
-      delete globalThis.WaffleSchPlace;
-      globalThis.WaffleLazy={forContent:()=>null,modules:()=>["WaffleSchPlace"],need:()=>new Promise(resolve=>setTimeout(()=>{globalThis.WaffleSchPlace=place;resolve();},5))};
-      const symbols=h.project.documents.find(d=>d.id===sheet.id).items.filter(i=>i.kind==="part").map(i=>i.id);
-      const moved=await Promise.all([
-        h.api.transaction("Sheet A",async tx=>{await null;tx.move(symbols[0],2.54,0);}),
-        h.api.transaction("Sheet B",async tx=>{await null;await null;tx.move(symbols[1],2.54,0);})]);
-      assert.deepEqual(moved.map(r=>r.applied),[4,3],"both wait for the sheet transform and apply");
-    } finally {
-      globalThis.WaffleSchPlace=place;
-      if(lazy)globalThis.WaffleLazy=lazy;else delete globalThis.WaffleLazy;
-    }
-    const ro=API.headless(A.clone(base),{extension:{id:"script",permissions:{"read:project":true}}});
-    assert.deepEqual(await ro.api.transaction(()=>42),{applied:0,result:42},"a read-only script's empty transaction returns its result");
-    assert.deepEqual((await S.runHeadless(base,"return api.transaction(tx => 42)",{write:false})).result,{applied:0,result:42});
-    // A host's own commit without a token begins where it commits; a token that was never issued, or was
-    // already used, stays stale; the edit permission and the command's latch still apply.
-    const rename=name=>["Rename",[{op:"document",doc:board.id,set:{name}}],null];
-    assert.equal(h.call("transaction.commit",rename("Raw")).applied,1,"a host commit without a token applies");
-    assert.equal(h.project.documents.find(d=>d.id===board.id).name,"Raw");
-    const token=h.call("transaction.begin");
-    assert.equal(h.call("transaction.commit",[...rename("Once"),token]).applied,1);
-    for(const used of [token,"forged"])assert.deepEqual(h.call("transaction.commit",[...rename("Again"),used]),{applied:0,stale:true});
-    assert.throws(()=>ro.call("transaction.commit",rename("Read-only")),/propose:edits or write:edits/);
-    assert.throws(()=>h.call("transaction.commit",{length:2}),/Transaction operations must be a list/,"a commit whose arguments are not a list");
-    let current=true;
-    const latched=API.headless(A.clone(base),{commandCurrent:()=>current});
-    current=false;latched.api.documents.active();current=true;
-    assert.deepEqual(latched.call("transaction.commit",rename("Late")),{applied:0,stale:true},"a host commit after its command saw a switch");
+      await withGlobals({WaffleSchPlace: undefined}, () => withFakeLazy(() => tick(5).then(() => { globalThis.WaffleSchPlace = place; }), ["WaffleSchPlace"], async () => {
+        const syms = idsOf(th.project, sheet, "part");
+        const mv = await Promise.all([th.api.transaction("Sheet A", async tx => { await null; tx.move(syms[0], 2.54, 0); }),
+          th.api.transaction("Sheet B", async tx => { await null; await null; tx.move(syms[1], 2.54, 0); })]);
+        eq(mv.map(r => r.applied), [4, 3]);
+      }));
+    } finally { WaffleAPICalls.registerPrepare("transaction", "sch-place", prevPrep); }
+    const ro2 = permHost(cl(), {"read:project": true}, {extId: "script"}), rename = n => ["Rename", [{op: "document", doc: board.id, set: {name: n}}], null];
+    eq([await ro2.api.transaction(() => 42), (await runH("return api.transaction(tx => 42)", {write: false})).result, th.call("transaction.commit", rename("Raw")).applied,
+      docById(th.project, board.id).name], [{applied: 0, result: 42}, {applied: 0, result: 42}, 1, "Raw"]);
+    const token = th.call("transaction.begin"); assert.equal(th.call("transaction.commit", [...rename("Once"), token]).applied, 1);
+    for (const u of [token, "forged"]) eq(th.call("transaction.commit", [...rename("Again"), u]), {applied: 0, stale: true});
+    throwsAll([[() => ro2.call("transaction.commit", rename("RO")), /propose:edits or write:edits/], [() => th.call("transaction.commit", {length: 2}), /Transaction operations must be a list/]]);
+    let cur = true; const lat = API.headless(cl(), {commandCurrent: () => cur}); cur = false; lat.api.documents.active(); cur = true;
+    eq(lat.call("transaction.commit", rename("Late")), {applied: 0, stale: true});
   }
-  // The editor's session predicate decides whether the design changed. A derived copper refill advances only the
-  // render revision, so it makes neither a transaction nor a read that waited stale; an authored edit or a draft
-  // switch still does.
-  {
-    const inner=API.headless(A.clone(base),{});
-    let render=0,authored=0,asked=0;
-    const host={...inner.host,revision:()=>render,authoredRevision:()=>authored,activeProjectId:()=>(asked++,"session"),projectEpoch:()=>1,
-      capture:o=>WaffleProjectSession.capture(host,o),
-      edit(fn,label){const done=inner.host.edit(fn,label);if(done!==false){render++;authored++;}return done;}};
-    const api=API.create(host,{extension:{id:"script",permissions:{...API.SCRIPT_PERMISSIONS}},approve:()=>true}).api;
-    const refill=()=>{render++;};
-    const tracks=inner.project.documents.find(d=>d.id===board.id).items.filter(i=>i.kind==="track").map(i=>i.id);
-    assert.equal((await api.transaction("Move",async tx=>{await null;refill();tx.move(tracks[0],1,0);})).applied,1,
-      "a refill while the callback waits leaves the transaction current");
-    const had=globalThis.WaffleERC,lazy=globalThis.WaffleLazy;
-    let loaded;
-    try {
-      delete globalThis.WaffleERC;
-      globalThis.WaffleLazy={forContent:()=>null,modules:()=>["WaffleERC"],need:()=>new Promise(resolve=>{loaded=()=>{globalThis.WaffleERC={run:()=>({violations:[]})};resolve();};})};
-      let read=api.erc();refill();loaded();
-      assert.deepEqual(await read,{violations:[]},"a refill while a read waits on its module");
-      delete globalThis.WaffleERC;
-      read=api.erc();host.edit(()=>{inner.project.name="Edited";},"Rename");loaded();
-      await assert.rejects(read,/design changed/,"an authored edit while a read waits");
-    } finally {
-      if(had)globalThis.WaffleERC=had;else delete globalThis.WaffleERC;
-      if(lazy)globalThis.WaffleLazy=lazy;else delete globalThis.WaffleLazy;
-    }
-    let drafted=api.proposals.draft("transaction",{ops:[{op:"move",id:tracks[4],dx:1,dy:0}]});refill();
-    assert.equal(api.proposals.review(drafted.handle).applied,1,"a refill between a draft and its review");
-    drafted=api.proposals.draft("transaction",{ops:[{op:"move",id:tracks[4],dx:1,dy:0}]});host.edit(()=>{inner.project.name="Edited again";},"Rename again");
-    assert.equal(api.proposals.review(drafted.handle).stale,true,"an authored edit between a draft and its review");
-    const late=await api.transaction("Late",async tx=>{await null;inner.project.revision={id:"B",letter:"B"};tx.move(tracks[1],1,0);});
-    assert.deepEqual(late,{applied:0,stale:true,result:undefined},"a draft switch while the callback waits refuses the transaction");
-    const switched=await Promise.all([
-      api.transaction("Before",async tx=>{await null;tx.move(tracks[2],1,0);}),
-      api.transaction("After",async tx=>{await null;await null;inner.project.revision={id:"C",letter:"C"};tx.move(tracks[3],1,0);})]);
-    assert.deepEqual(switched.map(r=>r.applied),[1,0],"only the transaction whose draft changed is refused");
-    assert.deepEqual(inner.steps,["Move","Rename","Proposed edit","Rename again","Before"]);
-    const underneath=await api.transaction("Double",async tx=>{
-      const seen=api.items.get(tracks[4]).width;
-      await null;host.edit(()=>{inner.project.documents.find(d=>d.id===board.id).items.find(i=>i.id===tracks[4]).width=0.77;},"User");
-      tx.update(tracks[4],{width:seen*2});
+  { // Session predicate: render refill vs authored edit vs draft switch vs 100 open tx vs revocation.
+    const inner = API.headless(cl(), {}); let render = 0, authored = 0, askedN = 0, loaded, ep = 0;
+    const host = mkSess({...inner.host, revision: () => render, authoredRevision: () => authored, activeProjectId: () => (askedN++, "session"),
+      edit(fn, l) { const ok = inner.host.edit(fn, l); if (ok !== false) { render++; authored++; } return ok; }});
+    const sApi = API.create(host, {extension: {id: "script", permissions: {...API.SCRIPT_PERMISSIONS}}, approve: () => true}).api;
+    const refill = () => { render++; }, trks = idsOf(inner.project, board, "track");
+    assert.equal((await mvTx(sApi, "Move", trks[0], async () => { await null; refill(); })).applied, 1);
+    await withGlobals({WaffleERC: undefined}, () => withFakeLazy(() => new Promise(res => { loaded = () => { globalThis.WaffleERC = {run: () => ({violations: []})}; res(); }; }),
+      ["WaffleERC"], async () => {
+        let rd = sApi.erc(); refill(); loaded(); eq(await rd, {violations: []});
+        delete globalThis.WaffleERC; rd = sApi.erc(); host.edit(() => { inner.project.name = "Edited"; }, "Rename"); loaded(); await assert.rejects(rd, /design changed/);
+      }));
+    let dr = sApi.proposals.draft("transaction", {ops: [{op: "move", id: trks[4], dx: 1, dy: 0}]}); refill(); assert.equal(sApi.proposals.review(dr.handle).applied, 1);
+    dr = sApi.proposals.draft("transaction", {ops: [{op: "move", id: trks[4], dx: 1, dy: 0}]}); host.edit(() => { inner.project.name = "Edited again"; }, "Rename again");
+    assert.equal(sApi.proposals.review(dr.handle).stale, true);
+    eq(await mvTx(sApi, "Late", trks[1], async () => { await null; inner.project.revision = {id: "B", letter: "B"}; }), {applied: 0, stale: true, result: undefined});
+    const sw = await Promise.all([mvTx(sApi, "Before", trks[2]), mvTx(sApi, "After", trks[3], async () => { await null; await null; inner.project.revision = {id: "C", letter: "C"}; })]);
+    const under = await sApi.transaction("Double", async tx => {
+      const seen = sApi.items.get(trks[4]).width; await null; host.edit(() => { byId(inner.project, board, trks[4]).width = 0.77; }, "User"); tx.update(trks[4], {width: seen * 2});
     });
-    assert.deepEqual(underneath,{applied:0,stale:true,result:undefined},"an authored edit while the callback waits");
-    assert.equal(api.items.get(tracks[4]).width,0.77);
-    // Transactions left open hold one binding between them: a call does not walk them.
-    for(let n=0;n<100;n++)api.transaction(()=>new Promise(()=>{}));
-    await null;asked=0;api.documents.active();
-    assert.ok(asked<10,"a call after 100 open transactions asked the session "+asked+" times");
-    // Write permission taken away while the callback waits: revoked, as before the commit asked for it.
-    let epoch=0;const perms={"read:project":true,"write:edits":true};
-    const revocable=API.create(host,{extension:{id:"script",permissions:perms},editEpoch:()=>epoch}).api;
-    const revoked=await revocable.transaction("Move",async tx=>{await null;epoch++;delete perms["write:edits"];tx.move(tracks[5],1,0);});
-    assert.deepEqual(revoked,{applied:0,revoked:true,result:undefined});
+    eq([sw.map(r => r.applied), inner.steps, under, sApi.items.get(trks[4]).width],
+      [[1, 0], ["Move", "Rename", "Proposed edit", "Rename again", "Before", "User"], {applied: 0, stale: true, result: undefined}, 0.77]);
+    for (let n = 0; n < 100; n++) sApi.transaction(() => new Promise(() => {})); await null; askedN = 0; sApi.documents.active(); assert.ok(askedN < 10);
+    const perms = {"read:project": true, "write:edits": true};
+    eq(await mvTx(API.create(host, {extension: {id: "script", permissions: perms}, editEpoch: () => ep}).api, "Move", trks[5], async () => { await null; ep++; delete perms["write:edits"]; }),
+      {applied: 0, revoked: true, result: undefined});
   }
-  // A workspace window (the real client): the main window makes each edit, and the design comes back as a new object.
-  {
-    // The JavaScriptCore shell has no Web Crypto; every host page has.
-    globalThis.crypto??={randomUUID:WaffleUUID.next};
-    require("../../app/shell/project-io-staging/leave-project.js");
-    require("../../app/shell/project-io-staging/project-window-client.js");
-    const C=WaffleProjectWindowClient,copy=p=>JSON.parse(JSON.stringify(p)),saved=["WaffleNavHost","WaffleHost","WaffleLazy"].map(k=>[k,globalThis[k]]);
-    const main={project:copy(base),revision:1},board=main.project.documents.find(d=>d.kind==="pcb"),messages=[];
-    const tracks=board.items.filter(i=>i.kind==="track").map(i=>i.id),track=(p,n)=>p.documents.find(d=>d.id===board.id).items.find(i=>i.id===tracks[n]);
-    main.project.id="main";
-    let project=copy(main.project),authored=1,after=()=>{};
-    const host=globalThis.WaffleNavHost={project:()=>project,doc:()=>project.documents.find(d=>d.id===board.id),currentId:()=>board.id,documentId:()=>board.id,
-      activeProjectId:()=>"slot",projectEpoch:()=>1,authoredRevision:()=>authored,revision:()=>authored,folderProject:()=>null,on(){},select(){},
-      selection:()=>[],highlight:()=>"",info:m=>messages.push(m),capture:o=>WaffleProjectSession.capture(host,o),
-      async replaceProject(p,o){project=p;if(!o.sameRevision)authored++;return true;},
-      edit(fn,label,_,scope){const before=copy(project);fn();const now=copy(project);project=before;
-        return {shown:C.submit(before,now,label,scope).catch(e=>e.unknown?{unknown:true,error:e.message}:false)};}};
-    globalThis.WaffleLazy={forContent:()=>null,need:async()=>globalThis.WaffleProposal,modules:()=>[]};
-    globalThis.WaffleHost={async workspaceWindow({operation,value}){
-      if(operation==="describe")return {writer:false,project:"main",window:"second",tab:board.id};
-      if(operation==="snapshot"){if(main.project.id!=="main")throw Error("The selected project tab is unavailable.");return copy({document:board.id,revision:main.revision,epoch:"main",project:main.project});}
-      if(value.kind!=="edit")return true;
-      if(value.data.revision!==main.revision)return {refused:"The project changed."};
-      WaffleProposal.applyChecked(main.project,{format:"atrium-ai",version:2,tool:"workspace-edit",project:main.project.name,source_sha256:null,ops:value.data.ops},{designators:false,trial:false});
-      return {id:value.data.id,revision:++main.revision,...after()};
+  { // Workspace window client, revision store wait & security regressions.
+    globalThis.crypto ??= {randomUUID: WaffleUUID.next}; load("leave-project", "project-window-client");
+    const C = WaffleProjectWindowClient, copyP = p => JSON.parse(J(p)), main = {project: copyP(base), revision: 1};
+    const b = docOf(main.project, "pcb"), trks = idsOf(main.project, b, "track"), trk = (p, n) => byId(p, b, trks[n]);
+    main.project.id = "main"; let project = copyP(main.project), authored = 1, after = () => {};
+    const host = mkSess({project: () => project, doc: () => docById(project, b.id), currentId: () => b.id, documentId: () => b.id,
+      authoredRevision: () => authored, revision: () => authored, folderProject: () => null, on() {}, select() {}, selection: () => [], highlight: () => "", info() {},
+      async replaceProject(p, o) { project = p; if (!o.sameRevision) authored++; return true; },
+      edit(fn, l, _, sc) { const bf = copyP(project); fn(); const nw = copyP(project); project = bf;
+        return {shown: C.submit(bf, nw, l, sc).catch(e => e.unknown ? {unknown: true, error: e.message} : false)}; }});
+    const wHost = {async workspaceWindow({operation: op, value}) {
+      if (op === "describe") return {writer: false, project: "main", window: "second", tab: b.id};
+      if (op === "snapshot") { if (main.project.id !== "main") throw Error("The selected project tab is unavailable.");
+        return copyP({document: b.id, revision: main.revision, epoch: "main", project: main.project}); }
+      if (value.kind !== "edit") return true; if (value.data.revision !== main.revision) return {refused: "The project changed."};
+      WaffleProposal.applyChecked(main.project, {...propV2(main.project.name, value.data.ops), tool: "workspace-edit", source_sha256: null}, {designators: false, trial: false});
+      return {id: value.data.id, revision: ++main.revision, ...after()};
     }};
-    await C.receive({type:"arrival",tab:board.id});
-    const {api}=API.create(host,{extension:{id:"script",permissions:{"read:project":true,"write:edits":true}},approve:async()=>true,group:{}});
-    const x=n=>track(main.project,n).points[0][0],from=x(0),move=(n,wait)=>api.transaction("Move",async tx=>{await wait?.();tx.move(tracks[n],1,0);});
-    // A refill in the main window refreshes this one at the same authored revision: nothing planned here is out of date.
-    const refill=()=>C.receive({type:"change"});
-    assert.deepEqual(await move(0,refill),{applied:1,added:[],removed:0,result:undefined},"a refill while the callback waits");
-    const drafted=await api.proposals.draft("transaction",{ops:[{op:"move",id:tracks[1],dx:1,dy:0}]});await refill();
-    assert.equal((await api.proposals.review(drafted.handle)).applied,1,"a refill between a draft and its review");
-    // The user edits in this window while the script's edit is on its way: that edit waits for the script's and is made,
-    // and the script's open transaction stops.
-    let userEdits;
-    const user=new Promise(resolve=>{userEdits=resolve;});
-    after=()=>{after=()=>{};const mine=copy(project);track(mine,2).width+=1;userEdits(C.submit(project,mine,"Widen"));};
-    const [first,open]=await Promise.all([move(0),move(1,()=>user)]);
-    assert.deepEqual([(await user).held,first.applied,open.applied,open.stale],[true,1,0,true]);
-    // The edit was made, but something after it failed: it is reported as made, so nobody makes it again.
-    after=()=>({error:"The recovery store is full."});
-    assert.deepEqual(await move(0),{applied:1,added:[],removed:0,error:"The recovery store is full.",result:undefined});
-    // No answer came: neither made nor refused.
-    after=()=>{throw Error("The main window has gone.");};
-    messages.length=0;
-    const [lost,overlapping]=await Promise.all([move(0),move(1,async()=>{await null;})]);
-    assert.deepEqual(lost,{applied:null,unknown:true,added:[],removed:0,error:"The main window has gone.",result:undefined});
-    assert.deepEqual([overlapping.applied,overlapping.stale],[0,true]);
-    await refill();
-    // Another project comes to the front in the main window before the refresh: the edit is reported, and the next
-    // call is refused at once.
-    after=()=>{main.project.id="other";return {};};
-    assert.equal((await move(0)).applied,1);
-    assert.equal(x(0),from+5);
-    main.revision++;
-    assert.equal((await move(0)).blocked,true);
-    assert.equal(x(0),from+5);
-    for(const [key,value] of saved)if(value===undefined)delete globalThis[key];else globalThis[key]=value;
-  }
-  // A revision edit waits for the revision store the first time (WaffleProposal.ready). What the wait can change is read
-  // after it: the project (a refresh brings a new object), the permission and the binding. Other edits do not wait.
-  {
-    const store=globalThis.WaffleRevisionStore,lazy=globalThis.WaffleLazy;
-    let project,epoch,grants,perms,loaded;
-    const host={project:()=>project,documentId:()=>project.documents[0].id,activeProjectId:()=>"slot",projectEpoch:()=>epoch,revision:()=>1,
-      capture:o=>WaffleProjectSession.capture(host,o),edit:fn=>{fn();return true;}};
-    const op=(path,after,before)=>({format:"atrium-ai",version:2,project:base.name,ops:[{op:"set",target:"project",path:[path],before,after}]});
-    const revise=async during=>{
-      project=A.clone(base);epoch=1;grants=1;perms={"read:project":true,"write:edits":true};
-      delete globalThis.WaffleRevisionStore;
-      globalThis.WaffleLazy={forContent:()=>null,modules:()=>[],need:()=>new Promise(resolve=>{loaded=()=>{globalThis.WaffleRevisionStore=store;resolve(store);};})};
-      const {api}=API.create(host,{extension:{id:"script",permissions:perms},editEpoch:()=>grants}),pending=api.proposals.submit(op("revision",{id:WaffleUUID.next(),letter:"A",status:"draft"}),"Revise");
-      assert.equal(typeof pending.then,"function");
-      const asked=project;during();loaded();
-      return [await pending,asked.revision?.letter,project.revision?.letter];
-    };
-    try{
-      assert.deepEqual(await revise(()=>{project=A.clone(project);}),[{applied:1},undefined,"A"],"the refreshed project takes the edit");
-      assert.deepEqual(await revise(()=>{delete perms["write:edits"];grants++;}),[{applied:0,revoked:true},undefined,undefined]);
-      assert.deepEqual(await revise(()=>{project=A.clone(project);epoch++;}),[{applied:0,stale:true},undefined,undefined],"another project");
-      delete globalThis.WaffleRevisionStore;epoch=1;perms={"read:project":true,"write:edits":true};
-      assert.deepEqual(API.create(host,{extension:{id:"script",permissions:perms}}).api.proposals.submit(op("name","Plain",base.name),"Rename"),{applied:1});
-    }finally{globalThis.WaffleRevisionStore=store;if(lazy)globalThis.WaffleLazy=lazy;else delete globalThis.WaffleLazy;}
-  }
-  // Security regressions: own fields only, no code-bearing proposals.
-  {
-    const s2=API.headless(A.clone(base),{extension:{id:"script",permissions:API.SCRIPT_PERMISSIONS}}).api;
-    assert.deepEqual(s2.items.list({kind:"part",fields:["constructor","__proto__","ref"],limit:1}).map(Object.keys),[["ref"]]);
-    for(const field of ["extensions","scripts"])
-      assert.throws(()=>s2.proposals.submit({format:"atrium-ai",version:2,project:s2.project.info().name,ops:[{op:"set",target:"project",path:[field],after:[]}]}),/code/);
+    await withGlobals({WaffleNavHost: host, WaffleHost: wHost}, () => withFakeLazy(async () => globalThis.WaffleProposal, async () => {
+      await C.receive({type: "arrival", tab: b.id});
+      const {api: wApi} = API.create(host, {extension: {id: "script", permissions: {"read:project": true, "write:edits": true}}, approve: async () => true, group: {}});
+      const x = n => trk(main.project, n).points[0][0], from = x(0), refill = () => C.receive({type: "change"});
+      const move = (n, w) => wApi.transaction("Move", async tx => { await w?.(); tx.move(trks[n], 1, 0); });
+      eq(await move(0, refill), {applied: 1, added: [], removed: 0, result: undefined});
+      const dr = await wApi.proposals.draft("transaction", {ops: [{op: "move", id: trks[1], dx: 1, dy: 0}]}); await refill();
+      assert.equal((await wApi.proposals.review(dr.handle)).applied, 1);
+      let userEdits; const user = new Promise(res => { userEdits = res; });
+      after = () => { after = () => {}; const mine = copyP(project); trk(mine, 2).width += 1; userEdits(C.submit(project, mine, "Widen")); };
+      const [f1, o1] = await Promise.all([move(0), move(1, () => user)]); eq([(await user).held, f1.applied, o1.applied, o1.stale], [true, 1, 0, true]);
+      after = () => ({error: "The recovery store is full."}); eq(await move(0), {applied: 1, added: [], removed: 0, error: "The recovery store is full.", result: undefined});
+      after = () => { throw Error("The main window has gone."); }; const [lost, ov] = await Promise.all([move(0), move(1, async () => { await null; })]);
+      eq([lost, ov.applied, ov.stale], [{applied: null, unknown: true, added: [], removed: 0, error: "The main window has gone.", result: undefined}, 0, true]);
+      await refill(); after = () => { main.project.id = "other"; return {}; };
+      eq([(await move(0)).applied, x(0)], [1, from + 5]); main.revision++; eq([(await move(0)).blocked, x(0)], [true, from + 5]);
+    }));
+    const store = globalThis.WaffleRevisionStore; let rp, ep, grants, perms, loaded;
+    const rHost = mkSess({project: () => rp, documentId: () => rp.documents[0].id, projectEpoch: () => ep, edit: fn => (fn(), true)});
+    const op = (p, after, before) => propV2(base.name, [{op: "set", target: "project", path: [p], before, after}]);
+    const revise = during => withGlobals({WaffleRevisionStore: undefined}, () => withFakeLazy(() => new Promise(res => { loaded = () => { globalThis.WaffleRevisionStore = store; res(store); }; }),
+      async () => {
+        rp = cl(); ep = 1; grants = 1; perms = {"read:project": true, "write:edits": true};
+        const pend = API.create(rHost, {extension: {id: "script", permissions: perms}, editEpoch: () => grants}).api.proposals.submit(
+          op("revision", {id: WaffleUUID.next(), letter: "A", status: "draft"}), "Revise");
+        assert.equal(typeof pend.then, "function"); const askedP = rp; during(); loaded(); return [await pend, askedP.revision?.letter, rp.revision?.letter];
+      }));
+    eq([await revise(() => { rp = A.clone(rp); }), await revise(() => { delete perms["write:edits"]; grants++; }), await revise(() => { rp = A.clone(rp); ep++; })],
+      [[{applied: 1}, undefined, "A"], [{applied: 0, revoked: true}, undefined, undefined], [{applied: 0, stale: true}, undefined, undefined]]);
+    withGlobals({WaffleRevisionStore: undefined}, () => { ep = 1; perms = {"read:project": true, "write:edits": true};
+      eq(API.create(rHost, {extension: {id: "script", permissions: perms}}).api.proposals.submit(op("name", "Plain", base.name), "Rename"), {applied: 1}); });
+    const s2 = scriptHost(cl()).api, proto = JSON.parse('{"__proto__":{"polluted":1},"constructor":{"x":2},"prototype":{"y":3},"safe":4}');
+    eq([s2.items.list({kind: "part", fields: ["constructor", "__proto__", "ref"], limit: 1}).map(Object.keys), s2.units.toMm(100, "MIL"), s2.units.format(2.54, "MM")], [[["ref"]], 2.54, "2.54 mm"]);
+    throwsAll([...["extensions", "scripts"].map(f => [() => s2.proposals.submit(propV2(s2.project.info().name, [{op: "set", target: "project", path: [f], after: []}])), /code/]),
+      ...[["toMm", "parsec"], ["fromMm", "invalid"], ["toMm", "constructor"], ["fromMm", "__proto__"], ["toMm", 1n]].map(([m, u]) => [() => s2.units[m](1, u), /Unknown unit/]),
+      [() => s2.transaction("proto-guard", tx => { tx.update(board.items[0].id, proto); }), /plain JSON/]]);
+    assert.equal(({}).polluted, undefined);
   }
   console.log("atrium-api tests passed");
 });

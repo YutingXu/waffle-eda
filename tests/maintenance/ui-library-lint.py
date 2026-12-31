@@ -7,6 +7,8 @@ Fails when feature code adds an ad hoc control instead of using the library in a
             *-button, *-close, *-chip, *-badge, *-pill, *-tag, *-toggle, *-switch, *-segment, *-tab);
   elevation a drop shadow that is not --elev-1/2/3 (inset rings and focus shadows are fine);
   cursor    cursor:pointer or grab/grabbing on anything except a link (a[href], role=link, *-link);
+  capitals  a feature stylesheet writes a text in capitals (text-transform uppercase or capitalize): a label is sentence
+            case as it is written, and a name a person typed stays as typed (docs/ui-library.md › Words);
   select    a select opts out of WaffleSelectPopup ([data-native-select]) or a stylesheet restyles
             a select's appearance;
   listbox   a script builds its own option list or dropdown (role "listbox") outside shell/ui/select-popup.js.
@@ -34,6 +36,17 @@ Fails when feature code adds an ad hoc control instead of using the library in a
   dialog    a script builds its own <dialog> (el("dialog"), createElement("dialog")), index.html declares one,
             or the Library package opens one with its own ui.dialog, instead of opening it through
             WaffleShell.dialog (shell/ui/dialog.js, docs/ui-library.md › Dialogs).
+  danger    a script paints a button red (variant "danger", or WaffleShell.confirm's danger:true) for something that can
+            be undone. DANGER_OK lists each file's red buttons with what they lose for good.
+            It cannot see the reverse, a final removal that does not ask: that takes a reader (docs/ui-library.md › Buttons);
+  focus     a dialog puts the focus on its dismiss button beside a primary. WaffleShell.dialog refuses that when it opens, so
+            the button that asks does nothing. The focus is the dialog's own; a yes/no question is WaffleShell.confirm;
+  system    a script opens the system's own box: confirm, alert or prompt of the window. Ask with WaffleShell.confirm,
+            and for a name with K.nameRow or WaffleEditorFiles.promptValue;
+  time      a script formats a date or time of its own. WaffleNavCommon.when writes both forms, short and full. TIME_OK
+            lists the few that are not a moment told to the user;
+  palette   a script draws from a list of colours of its own. A layer's colour is WafflePCBAppearance.color, a net class's
+            WaffleNetsPanel.classColours. PALETTE_OK lists what else has colours of its own;
 Each existing site is listed once in tests/maintenance/ui-library-legacy.json. A listed entry that no longer
 matches fails too, so the list only shrinks: delete the entry when the site moves to the library.
 Its "settled" map labels the entries the user kept as settled exceptions (docs/ui-library.md › Settled
@@ -98,6 +111,67 @@ def css_rules(text):
 MENU_OK = {
     "app/shell/palette-search/palette-view.js": "the command palette's Actions button switches the palette's own list to its actions view (Mod+K) and back",
 }
+# Red means that it cannot be undone (docs/ui-library.md › Buttons): file -> what each red button loses for good.
+DANGER_OK = {
+    "app/packages/ai-assistant/agent-access-ui.js": ["the request log", "a provider key"],
+    "app/packages/ai-assistant/ai-ui.js": ["a saved agent thread"],
+    "app/packages/collab-ui/collab-presence.js": ["the objects set aside in a session"],
+    "app/packages/drawings/drawing-titleblock-ui.js": ["a saved drawing template"],
+    "app/packages/fab-outputs/fab-profiles-ui.js": ["a saved fab profile"],
+    "app/packages/bom/bom-optimiser.js": ["a supplier key"],
+    "app/packages/editor-tools/clip-history.js": ["a pinned clip", "the clipboard history"],
+    "app/packages/library/library-panel-ui.js": ["unsaved changes to a library", "a library no file holds"],
+    "app/packages/macros/macros-ui.js": ["a macro of the workspace"],
+    "app/packages/pcb-routing/route-habits.js": ["learned routing habits"],
+    "app/packages/pcb-stackup/stackup-ui.js": ["unapplied layer stack changes"],
+    "app/packages/pcb-stackup/viastack-ui.js": ["unapplied template changes"],
+    "app/packages/schematic-authoring/parameter-manager.js": ["staged parameter changes"],
+    "app/packages/schematic-authoring/sch-templates.js": ["a saved sheet template"],
+    "app/shell/commands-keymap/keymap-editor.js": ["custom shortcuts"],
+    "app/shell/commands-keymap/keymap.js": ["custom shortcuts"],
+    "app/shell/extension-host/extensions.js": ["an extension's stored data"],
+    "app/shell/prefs-theme-i18n/adaptive-prefs.js": ["timing data", "all learned data"],
+    "app/shell/prefs-theme-i18n/prefs-controls.js": ["a page's settings"],
+    "app/shell/prefs-theme-i18n/prefs-storage.js": ["every setting"],
+    "app/shell/prefs-theme-i18n/theme-picker.js": ["a theme of the user's own"],
+    "app/shell/project-io-staging/external-tools.js": ["an external tool's path and approved commands"],
+    "app/shell/project-io-staging/folder-project-ui.js": ["a document whose file is gone"],
+    "app/shell/project-io-staging/foreign-draft-ui.js": ["the only copy of an import"],
+    "app/shell/project-io-staging/leave-project.js": ["an editor's unapplied changes"],
+    "app/shell/project-io-staging/project-archive-ui.js": ["retained import data"],
+    "app/shell/project-io-staging/recover.js": ["every snapshot", "a draft", "a snapshot"],
+    "app/shell/project-io-staging/release-ui.js": ["unsaved changes to a job set"],
+    "app/shell/workbench/dock.js": ["a saved layout"],
+}
+DIALOG_ACTIONS = re.compile(r"\bactions\s*:\s*\[(?:[^\[\]]|\[[^\[\]]*\])*\]")
+DISMISS_FOCUS = re.compile(r'''\brole:\s*["']dismiss["'][^{}]*\bfocus:\s*true|\bfocus:\s*true[^{}]*\brole:\s*["']dismiss["']''')
+
+
+def dismiss_focus(text):
+    return [text[:m.start()].count("\n") + 1 for m in DIALOG_ACTIONS.finditer(text)
+            if DISMISS_FOCUS.search(m[0]) and re.search(r'''\brole:\s*["']primary["']|\bprimary:\s*true''', m[0])]
+
+
+DANGER = re.compile(r"""\bvariant\s*[:=]\s*(?:[^,;{}]*\?\s*)?["']danger["']|\bconfirm\([^;]*?\bdanger:\s*true|\bbutton\(.*["'][\w -]*["'],\s*["']danger["']\)""")
+OWN_TIME = re.compile(r"\.toLocale(?:Date|Time)String\(|\bDateTimeFormat\b|\bnew Date\([^;]*?\)\.toLocaleString\(")
+TIME_OK = {
+    "app/packages/pcb-autorouter/autorouter.js": "the log's clock, with seconds",
+    "app/packages/schematic-authoring/sch-appearance.js": "the sheet's date and time special strings",
+    "app/packages/widgets/sheet-widget-editor.js": "a due date without a time",
+    "app/shell/extension-host/extension-dev.js": "the log's clock, with seconds",
+    "app/shell/extension-host/extensions.js": "the log's clock, with seconds",
+    "app/shell/prefs-theme-i18n/i18n-core.js": "the formatter of translated messages",
+    "app/shell/workbench/start-page.js": "the recent list's calendar words: Today, Yesterday, a weekday",
+}
+PALETTE = re.compile(r"""\[\s*(?:["']#[0-9a-fA-F]{3,8}["']\s*,\s*){3,}""")
+PALETTE_OK = {
+    "app/packages/library/symbol-editor.js": "swap groups",
+    "app/packages/pcb-editing/pcb-appearance.js": "the owner of the board's layer colours",
+    "app/packages/pcb-editing/rooms.js": "rooms without a colour of their own",
+    "app/packages/review/review-notes-model.js": "note paper and ink",
+    "app/shell/navigation/nets-panel.js": "the owner of net class colours",
+}
+SYSTEM_BOX = re.compile(r"(?:\b(?:window|globalThis|self|G)\.(confirm|alert|prompt)\b|(?<![\w.$])(confirm|alert|prompt)\s*(?:\?\.)?\()")
 MENU_HELPERS = {"context-menu.js", "nav-common.js"}
 MENU_ATTR = re.compile(r"""aria-haspopup["']?\s*(?:,|=)\s*["'](?:menu|true)["']""")
 HTML_MENU_OK = re.compile(r"""^<summary\b|submenu-trigger|action-menu-button|data-project-menu|has-flyout""")
@@ -114,7 +188,8 @@ def menu_findings(rel, text, html=False):
     name = rel.rsplit("/", 1)[-1]
     if name in MENU_HELPERS or rel in MENU_OK:
         return
-    helper = re.search(r"\.dropdown\(|\bactionMenu\(", text)
+    # A package never wires the attribute itself: K.menuButton or WaffleNavCommon.actionMenu does.
+    helper = not rel.startswith("app/packages/") and re.search(r"\.dropdown\(|\bactionMenu\(", text)
     for m in MENU_ATTR.finditer(text):
         line = text[text.rfind("\n", 0, m.start()) + 1:text.find("\n", m.end())]
         if helper or re.search(r"""["']menuitem["']|submenu-trigger|has-flyout""", line):
@@ -241,15 +316,14 @@ def feature_css():
 
 def feature_js():
     skip_dirs = {"vendor", "pdfjs", "notebook-fonts", "presets", "locales", "fab-presets", "node_modules", "extensions"}
-    assets = runpy.run_path(str(ROOT / "scripts/prepare-assets.py"))["APP_ASSETS"]
     paths = [
         p for ext in ("js", "mjs") for p in APP.rglob("*." + ext)
         if not (set(p.relative_to(APP).parts[:-1]) & skip_dirs)
         and p.relative_to(APP).parts[:2] != LIBRARY
     ]
     for path in sorted(paths + [APP / "index.html"]):
-        # The datasheet worker's authored modules are in this scan; its bundle also embeds pinned vendor code.
-        if str(path.relative_to(ROOT)) == DATASHEET_BUNDLE and DATASHEET_BUNDLE in assets:
+        # A generated worker bundle repeats authored modules that are in this scan (the datasheet worker's, vendor code too).
+        if path.name.endswith("-worker-source.js"):
             continue
         if path.name not in SKIP_FILES:
             yield path
@@ -273,6 +347,8 @@ def findings():
                     found.append(("elevation", rel, sel, prop + ":" + v))
                 if prop == "cursor" and re.search(r"\b(pointer|grab|grabbing)\b", v) and not all(re.search(r"(?<![\w-])a\[href\]|link", part) for part in sel.split(",")):
                     found.append(("cursor", rel, sel, prop + ":" + v))
+                if prop == "text-transform" and re.search(r"\b(?:uppercase|capitalize)\b", v):
+                    found.append(("capitals", rel, sel, prop + ":" + v))
                 if prop in ("appearance", "-webkit-appearance") and re.search(r"(?<![\w-])select(?![\w-])", sel):
                     found.append(("select", rel, sel, prop + ":" + v))
     for path in feature_js():
@@ -288,6 +364,12 @@ def findings():
             found.append(("menu", rel, "", what))
         for _ in hand_built_dialogs(text, html=path.suffix == ".html"):
             found.append(("dialog", rel, "", "hand-built <dialog>"))
+        if rel not in TIME_OK and OWN_TIME.search(text):
+            found.append(("time", rel, "", "formats its own date or time"))
+        if rel not in PALETTE_OK and PALETTE.search(text):
+            found.append(("palette", rel, "", "a list of colours of its own"))
+        for line in system_boxes(text):
+            found.append(("system", rel, "line " + str(line), "the window's confirm, alert or prompt"))
         for _ in LIBRARY_DIALOG.findall(text):
             found.append(("dialog", rel, "", "Library ui.dialog"))
     return found
@@ -301,6 +383,18 @@ HAND_BUILT_DIALOG, STATIC_DIALOG, LIBRARY_DIALOG = _INVENTORY["CONSTRUCTOR"], _I
 def hand_built_dialogs(text, *, html=False):
     """Hand-built <dialog> elements (see the dialog rule above): one per construction call, or per tag in HTML."""
     return (STATIC_DIALOG if html else HAND_BUILT_DIALOG).findall(text)
+
+
+def system_boxes(text):
+    """Lines that call the window's confirm, alert or prompt; a file's own function of that name is not one."""
+    text = re.sub(r"(?m)(?<![:\"'\w])//.*$", "", text)
+    out = []
+    for m in SYSTEM_BOX.finditer(text):
+        name = m.group(2)
+        if name and re.search(rf"\bfunction\s+{name}\b|(?<![\w.$?]){name}\s*=[^=]|[{{,]\s*{name}\s*[,}}]|(?<![\w.$]){name}\([^()]*\)\s*\{{", text):
+            continue
+        out.append(text.count("\n", 0, m.start()) + 1)
+    return out
 
 
 def script_faces(text):
@@ -343,7 +437,7 @@ def home_made_listboxes(text, *, static_html=False):
             continue
         at = text.count("\n", 0, m.start())
         near = "\n".join(lines[max(0, at - 3):at + 1])
-        if not any(re.search(r"(?<![\w-])" + box + r"(?![\w-])", near) and re.search(r"(?<![\w-])" + row + r"(?![\w-])", text)
+        if not any(re.search(r"(?<![\w-])" + box + r"(?![\w-])", near) and re.search(r"(?<![\w-])" + row + r"(?![\w-])|\bK(?:\(\))?\.row\(", text)
                    for box, row in LIBRARY_LIST):
             yield m.start()
 
@@ -353,6 +447,8 @@ def self_test():
     cases = [
         ('const l = el("div", null, "ui-list sets", {role: "listbox"});\nrow = el("div", null, "ui-row", {role: "option"});', 0),
         ('const o = el("div", "ui-select-list hints");\no.dataset.completion = "";\no.id = "x";\no.setAttribute("role", "listbox");\nb.className = "ui-select-option";', 0),
+        ('list.classList.add("ui-list"); list.setAttribute("role", "listbox");\nconst r = K().row({title});', 0),
+        ('const l = el("div", null, "my-list"); l.setAttribute("role", "listbox");\nconst r = K.row({title});', 1),
         ('const l = el("div", null, "my-list"); l.setAttribute("role", "listbox");\nrow.className = "my-item";', 1),
         ('const l = el("div", null, "ui-list");\n\n\n\n\nl.setAttribute("role", "listbox");\nrow.className = "ui-row";', 1),
         ('const l = el("div", null, "ui-list"); l.setAttribute("role", "listbox");\nrow.className = "my-item";', 1),
@@ -398,6 +494,21 @@ def self_test():
                        ('<button class="layer-menu-button action-menu-button" aria-haspopup="menu">', 0)]:
         got = len(list(menu_findings("app/index.html", text, html=True)))
         assert got == want, f"ui-library-lint self-test: {got} menu finding(s), expected {want}, in: {text!r}"
+    for text, want in [('new Date(e.ts).toLocaleString()', True), ('new Date(new Date(t)).toLocaleTimeString()', True), ('n.toLocaleString() + " nodes"', False),
+                       ('WaffleNavCommon.when(new Date(t)) + n.toLocaleString()', False)]:
+        assert bool(OWN_TIME.search(text)) == want, f"ui-library-lint self-test: own time format in {text!r}"
+    for text, want in [('if (!G.confirm?.("Apply?")) return;', [1]), ('const ok = typeof confirm !== "function" || confirm("Discard?");', [1]),
+                       ('const run = () => {\n  const name = prompt?.("Name", "Via");\n};', [2]), ('window.alert(e.message)', [1]),
+                       ('await WaffleShell.confirm("Gone.", {title:"Delete?"})', []), ('// the last alert (J E)\nconst a = 1;', []),
+                       ('function prompt(s) {}\nH.info(prompt(s));', []), ('async ({confirm, name}) => await confirm()', []),
+                       ('const api = {async prompt({name}) { return name; }};', [])]:
+        assert system_boxes(text) == want, f"ui-library-lint self-test: system boxes in {text!r}: {system_boxes(text)}"
+    for text, want in [('actions: [\n{label:"Cancel", role:"dismiss", focus: true},\n{label:"Delete", role:"primary"}]', [1]), ('actions:[{label:"Close", role:"dismiss", focus:true}]', []),
+                       ('actions:[{label:"Cancel", role:"dismiss"}, {label:"Rename", role:"primary", run: () => f([1])}]', [])]:
+        assert dismiss_focus(text) == want, f"ui-library-lint self-test: focus in {text!r}: {dismiss_focus(text)}"
+    for text, want in [('{label:"Delete", variant:"danger"}', 1), ('variant:id==="discard"?"danger":undefined', 1), ('b.dataset.variant = "danger"', 1),
+                       ('ui.button("Remove", run, "lib-mini", "danger")', 1), ('S.confirm("Gone.", {title:"Delete?", danger:true})', 1), ('K.badge("Failed", "danger")', 0), ('K.button("Go", {run:() => say(text, "danger")})', 0), ('K.notice({tone:"danger"})', 0)]:
+        assert len(DANGER.findall(text)) == want, f"ui-library-lint self-test: red buttons in {text!r}"
     # The titlebar rule: pinned to the top fails; below the caption, auto, centred or the token passes.
     for value, want in [("0", True), ("0px", True), ("4px 8px auto", True), ("var(--math-top, 0px) 0 auto", True), ("-9999px", True),
                         ("44px", False), ("auto", False), ("50%", False), ("var(--import-save-y,50dvh)", False),
@@ -447,7 +558,7 @@ def main():
     for k, n in sorted(counts.items()):
         if n > legacy.get(k, 0):
             kind, rel, sel, what = k.split(" | ", 3)
-            fix = "open a new dialog with WaffleShell.dialog (docs/ui-library.md › Dialogs)" if kind == "dialog" else "use the UI library (docs/ui-library.md)"
+            fix = "open a new dialog with WaffleShell.dialog (docs/ui-library.md › Dialogs)" if kind == "dialog" else "ask with WaffleShell.confirm (docs/ui-library.md › Dialogs)" if kind == "system" else "write it with WaffleNavCommon.when (docs/ui-library.md › Settled rules)" if kind == "time" else "use the UI library (docs/ui-library.md)"
             problems.append(f"FAIL {rel}: {kind}: {sel} {what} — {fix}")
     for k, n in sorted(legacy.items()):
         if counts.get(k, 0) < n:
@@ -457,6 +568,15 @@ def main():
         if (rel, sel) not in TITLEBAR_OK:
             problems.append(f"FAIL {rel}: titlebar: {sel} {what} — the macOS window controls sit there; start at var(--window-safe-top) "
                             "or use .ui-fullwindow (docs/ui-library.md, Window safe area)")
+    for p in feature_js():
+        for line in dismiss_focus(p.read_text(encoding="utf-8")):
+            problems.append(f"FAIL {p.relative_to(ROOT)}:{line}: focus: on the dismiss beside a primary, which WaffleShell.dialog refuses — "
+                            "leave the focus to the dialog, or ask with WaffleShell.confirm (docs/ui-library.md › Dialogs)")
+    red = {str(p.relative_to(ROOT)): len(DANGER.findall(p.read_text(encoding="utf-8"))) for p in feature_js()}
+    for rel in sorted({r for r, n in red.items() if n} | set(DANGER_OK)):
+        if red.get(rel, 0) != len(DANGER_OK.get(rel, ())):
+            problems.append(f"FAIL {rel}: danger: {red.get(rel, 0)} red button(s), {len(DANGER_OK.get(rel, ()))} listed in DANGER_OK "
+                            "(tests/maintenance/ui-library-lint.py) — red is for what cannot be undone (docs/ui-library.md › Buttons)")
     for rel in MENU_OK:
         text = (ROOT / rel).read_text(encoding="utf-8") if (ROOT / rel).exists() else ""
         if not MENU_ATTR.search(text):

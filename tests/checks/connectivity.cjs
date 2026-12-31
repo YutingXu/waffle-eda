@@ -171,6 +171,19 @@ function compoundCopperRegions() {
     assert.deepEqual(inspect([fill,pad("in-copper","B",1,5)]).shorts.map(s=>s.nets),[["A","B"]]);
     assert.equal(inspect([fill,track("in-void","B",[[3,3],[7,7]])]).shorts.length,0);
   }
+  const box=(x,y,X,Y)=>[[x,y],[X,y],[X,Y],[x,Y]];
+  const cut=(...holes)=>({id:"cut",kind:"graphic",net:"A",layer:"Top",fill:true,points:outer,
+    regionShape:{version:1,sig:WaffleBoardShape.signature(outer),contour:contour(outer),cutouts:holes.map(contour)}});
+  const layered=cut(hole,box(4,4,6,6),box(7,3,9,5),box(-2,4,1,6));
+  for(const [x,y,where] of [[5,5,"a cutout inside another"],[7.5,4,"two cutouts that overlap"],[-1.5,5,"a cutout past the edge"]])
+    assert.equal(inspect([layered,pad("p","B",x,y)]).shorts.length,0,where+" holds no copper");
+  assert.equal(inspect([layered,pad("p","B",1.5,2)]).shorts.length,1);
+  const halves=cut(box(4,-1,6,11)),ends=[pad("left","A",2,5),pad("right","A",8,5)];
+  assert.equal(once(inspect([halves,...ends]),"A").missing,1,"a cutout across the region leaves two pieces");
+  assert.equal(once(inspect([cut(box(4,1,6,9)),...ends]),"A").missing,0);
+  const erased=inspect([cut(box(-1,-1,11,11)),pad("p","B",5,5)]);
+  assert.equal(erased.shorts.length,0,"a cutout over the whole region leaves nothing");
+  assert.equal(erased.excluded,0,"a cutout over the whole region is not reported as excluded copper");
 }
 separatedLayers();copperContacts();unassignedAndGeometry();ratTree();independentFootprintFeatures();compoundCopperRegions();defaultBoard();
 console.log("PCB connectivity tests passed: geometry, layer spans, drill holes, physical shorts, pad nets and stable ratsnest.");
@@ -307,9 +320,9 @@ if(process.argv.includes("--fixtures")){
   const join=C.kit.joinIslandLinks;let joins=0;
   for(let trial=0;trial<300;trial++){
     const keys=Array.from({length:3+Math.floor(r()*30)},(_,k)=>["e",k%(2+Math.floor(r()*20))]);
-    const entities=keys.map(k=>({key:JSON.stringify(k)}));
+    const entities=keys.map(([id,slot])=>({id,slot}));
     const copper=Array.from({length:Math.floor(r()*6)},()=>({links:Array.from({length:Math.floor(r()*6)},()=>r()<.15?["missing",Math.floor(r()*9)]:keys[Math.floor(r()*keys.length)])}));
-    const want=[],got=[],byKey=new Map(entities.map((e,n)=>[e.key,n]));
+    const want=[],got=[],byKey=new Map(keys.map((k,n)=>[JSON.stringify(k),n]));
     for(const reg of copper){const nodes=reg.links.map(l=>byKey.get(JSON.stringify(l))).filter(n=>n!=null);for(let k=1;k<nodes.length;k++)want.push([nodes[0],nodes[k]]);}
     join({join:(a,b)=>got.push([a,b])},entities,copper);
     assert.deepEqual(got,want,"trial "+trial);joins+=got.length;

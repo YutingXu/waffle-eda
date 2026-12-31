@@ -394,7 +394,7 @@ globalThis.WaffleDesignReview = (() => {
     const body=el("div",null,"ui-split-manager"),choices=el("div",null,"ui-manager-side"),main=el("div",null,"ui-manager-main");
     choices.append(side);main.append(notesPane);body.append(choices,main);
 
-    d=globalThis.WaffleShell.dialog({title:"Export design",size:"large",className:"exp-dialog",body:[body],initialFocus:format,onClose:()=>abort.abort(),
+    d=globalThis.WaffleShell.dialog({title:"Export design",size:"large",height:660,className:"exp-dialog",body:[body],initialFocus:format,onClose:()=>abort.abort(),
       actions:[{label:"Open active BOM…",role:"utility",run(dialog){dialog.close();globalThis.WaffleNavHost?.act?.("bom");}},{label:"Cancel",role:"dismiss"},write]});
     if (session?.ensureImportReports) {
       setStatus("Preparing export…",true);

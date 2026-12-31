@@ -25,7 +25,8 @@ globalThis.WaffleShell = (() => {
     write(key, values) { try { globalThis.localStorage?.setItem(key, JSON.stringify([...values])); } catch {} }
   };
   const SECTION_KEY = "atrium.collapsed-sections";
-  const collapsedSections = new Set(store.read(SECTION_KEY, ["Selection Filter"]));
+  // By title, whatever its case: titles have changed theirs, and what the user collapsed stays collapsed.
+  const sectionKey = title => String(title).toLowerCase(), collapsedSections = new Set(Array.from(store.read(SECTION_KEY, ["Selection filter"]) || [], sectionKey));
   function collapseBody(container, heading) {
     const wrapper = doc.createElement("div"), content = doc.createElement("div");
     const focused = container.contains(doc.activeElement) && doc.activeElement;
@@ -111,7 +112,7 @@ globalThis.WaffleShell = (() => {
       const heading = child(section, n => n.matches("h3,.inspect-section-heading"))[0];
       const header = heading?.tagName === "H3" ? heading : child(heading, n => n.tagName === "H3")[0];
       if (!header || header.dataset.collapsible) continue;
-      const title = section.dataset.collapseKey || header.textContent.trim();
+      const title = sectionKey(section.dataset.collapseKey || header.textContent.trim());
       const collapsed = collapsedSections.has(title);
       section.classList.toggle("collapsed", collapsed);
       const body = collapseBody(section, heading), state = {title, header, body, button: null};
@@ -133,7 +134,7 @@ globalThis.WaffleShell = (() => {
   const titled = new WeakMap();
   function retitled() {
     for (const section of child(inspector, n => n.classList?.contains("inspect-section"))) {
-      const state = titled.get(section), title = state && (section.dataset.collapseKey || state.header.textContent.trim());
+      const state = titled.get(section), title = state && sectionKey(section.dataset.collapseKey || state.header.textContent.trim());
       if (!state || title === state.title) continue;
       const collapsed = collapsedSections.has(title);
       state.title = title;

@@ -729,13 +729,13 @@ globalThis.WaffleDRCOnline = (() => {
       "fabricationTestpoint", "fabricationTestpointUsage", "assemblyTestpoint", "assemblyTestpointUsage",
       "acuteAngle", "viasUnderSmd",
       "componentHeight", "layerPairs", "hdiVias", "boardOutlineClearance",
-      "silkToMask", "silkToSilk", "viaStub", "dfaSpacing", "parallelSegment",
+      "silkToMask", "silkToSilk", "dfaSpacing", "parallelSegment",
       "flexVias", "bendKeepout", "bendCrossing", "bendRadius", "stiffener", "flexRouting",
       "length", "matchedLengths", "delay", "matchedDelays", "relativeDelay",
       "routingPriority", "routingCorners", "fanoutControl", "supplyNets",
       "modifiedPolygon", "componentClearance"
     ]);
-    function rulesChange(doc, defs, rules, project, S) {
+    function rulesChange(doc, defs, rules, project, S, later = false) {
       const X = R().kit;
       if (!X || state.pending?.length) return null;
       let a, b;
@@ -749,11 +749,15 @@ globalThis.WaffleDRCOnline = (() => {
       if (changed.has("width")) for (const view of [compiled, state.compiled].filter(Boolean))
         for (const [type, rs] of Object.entries(view.byType)) if (rs.some(r => [r.scopePlan, r.scope2Plan].some(p => p?.dependencies.includes("rule:MinWidth")))) changed.add(type);
       for (const t of changed) if (!SELF.has(t)) return null;
-      const off = (t, set) => R().checkOff(doc.ruleCheckSelection?.online, t, () => set);
-      if ([...changed].some(t => off(t, a) !== off(t, b))) return null;
       // The pair check leaves to Clearance the gap of a pair that no Clearance rule governs.
       const pairNeed = [compiled, state.compiled].some(c => c && R().pairClearance(c, doc));
       if (changed.has("clearance") && pairNeed) changed.add("diffPairsRouting");
+      if (later) {
+        const poured = pouredTypes(rules);
+        for (const t of changed) if (poured.has(t)) return null;
+      }
+      const off = (t, set) => R().checkOff(doc.ruleCheckSelection?.online, t, () => set);
+      if ([...changed].some(t => off(t, a) !== off(t, b))) return null;
       const nwSet = new Set(netScoped()), local = new Set(types()), run = new Set([...changed].filter(t => local.has(t)));
       const nwRun = [...changed].filter(t => nwSet.has(t) && R().checkSelected(doc, t, onlineMode));
       let list = state.violations, nwList = state.netWide || [], store = state.certs, fromStore = null;
@@ -876,15 +880,16 @@ globalThis.WaffleDRCOnline = (() => {
         // The scope table of that journal makes its first step here, as with a whole-board pass.
         if (next?.stamp) E().of(doc, next, {store, defs, project:hint.project})?.scope(types(doc), scopeRules(rules, state.compiled, doc));
       };
+      const later = hint?.copper === false;
       let rulesRun = null;
       if (state.rulesSig !== rulesSig) {
-        rulesRun = rulesChange(doc, defs, rules, hint?.project, S);
+        rulesRun = rulesChange(doc, defs, rules, hint?.project, S, later);
         if (!rulesRun) return rebuild("rules changed");
         state.rulesSig = rulesSig; state.lib = defs;
       }
       // A refill refreshes the board-wide checks that read poured copper.
       // Local edit slices leave those findings to the final whole-board pass.
-      const later = hint?.copper === false, copperChanged = !later && state.copper !== deps.copper;
+      const copperChanged = !later && state.copper !== deps.copper;
       const readsPours = pouredTypes(rules, types()), poured = new Set(readsPours.keys()), onLayers = [...readsPours.keys()].filter(t => readsPours.get(t) === "layers");
       // Those that read only which layers have copper run once on the whole board when that changed (boardWide), and
       // near an edit otherwise.
@@ -1008,7 +1013,7 @@ globalThis.WaffleDRCOnline = (() => {
         for (const t of later ? poured : ["polygonConnect"]) { wide.delete(t); checked.delete(t); }
         if (!wide.size && LIMIT === Infinity) return violations;
         for (let round = 0; round < 3; round++) {
-          if (wide.size) violations = wholeTypes(violations, wide);
+          if (wide.size) violations = wholeTypes(violations, wide, [...wide].every(t => t === "componentHeight") ? noFeatures() : null);
           if (LIMIT === Infinity) break;
           const counts = new Map(), over = new Set();
           for (const v of violations) { const n = (counts.get(v.ruleId) || 0) + 1; counts.set(v.ruleId, n); if (n > LIMIT && !state.capped.has(v.type) && checked.has(v.type)) over.add(v.type); }
@@ -1130,23 +1135,9 @@ globalThis.WaffleDRCOnline = (() => {
         const ev = evaluateLocalRegion({...at, runTypes: skip ? noClear : local, hasDeletion: [...part].some(id => !changedItems?.get?.(id)), features});
         // A scope that lacked a measurement here leaves the check incomplete.
         if (state.compiled.measurementIssues.size) return rebuild("rule scope incomplete");
-        const {touches, runSet, fresh} = ev;
-        const dropIdx = [];
-        for (let i = 0; i < violations.length; i++) {
-          const v = violations[i];
-          if (touches(v) && runSet.has(v.type) && !(copperChanged && readsPours.has(v.type)) &&
-              !(skip && v.type === "clearance") && !pairWideFinding(v) && !stackFinding(v) && !coverlayFinding(v)) dropIdx.push(i);
-        }
-        if (dropIdx.length || fresh.length) {
-          const nextV = new Array(violations.length - dropIdx.length + fresh.length);
-          let w = 0, d = 0, nextDrop = dropIdx.length ? dropIdx[0] : -1;
-          for (let i = 0; i < violations.length; i++) {
-            if (i === nextDrop) { nextDrop = ++d < dropIdx.length ? dropIdx[d] : -1; continue; }
-            nextV[w++] = violations[i];
-          }
-          for (let i = 0; i < fresh.length; i++) nextV[w++] = fresh[i];
-          violations = nextV;
-        }
+        const {touches, runSet, fresh} = ev, kept = violations.filter(v => !touches(v) || !runSet.has(v.type) || (copperChanged && readsPours.has(v.type)) ||
+          (skip && v.type === "clearance") || pairWideFinding(v) || stackFinding(v) || coverlayFinding(v));
+        if (fresh.length || kept.length < violations.length) { for (const v of fresh) kept.push(v); violations = kept; }
         checked += ev.checked;
         partMs = Math.max(partMs * .5, now() - tp);
       }
@@ -1310,6 +1301,8 @@ globalThis.WaffleDRCOnline = (() => {
       // The objects the edits took away since the last pass that read it.
       gone:() => [...state?.owed?.keys() ?? []].filter(id => !state.order.has(id)),
       types, at:() => state?.at, pending:() => (state?.pending || []).reduce((n, p) => n + p.length, 0),
+      // The next update checks these types on the whole board again (what they read beside the board has come in).
+      recheck: types => { for (const t of types) state?.capped.add(t); },
       wantsStore, buildStore, store:() => state?.certs || null,
       // The board's objects at journal position seq (WaffleSpatial.boardObjects) and its copper layers, for the pour checker's and the extras' run at it.
       board:(doc, seq) => state?.doc === doc && state.boxes && seq != null && state.at === seq ?

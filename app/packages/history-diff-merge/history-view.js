@@ -36,11 +36,7 @@ globalThis.WaffleHistoryView = (() => {
     return ((words[0]?.[0] || "?") + (words.length > 1 ? words[words.length - 1][0] : "")).toUpperCase();
   }
   const ago = d => G.WaffleGit?.ago?.(d) || "";
-  function exact(d) {
-    const t = typeof d === "number" ? d : Date.parse(d);
-    if (!Number.isFinite(t)) return "";
-    return new Date(t).toLocaleString([], {year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
-  }
+  const exact = d => d ? WaffleNavCommon.when(d, {full: true}) : "";
   function agoTs(t) { return t ? ago(new Date(t).toISOString()) : ""; }
   const plural = (n, w, p = w + "s") => n.toLocaleString() + " " + (n === 1 ? w : p);
   async function copy(text) {
@@ -403,8 +399,8 @@ globalThis.WaffleHistoryView = (() => {
         title.textContent = "Local snapshots"; text.append(title);
         meta.append(el("span", "hv-when", plural(it.count, "snapshot")));
       } else if (it.type === "snapshot") {
-        title.textContent = it.s.error ? it.s.title : it.s.title; text.append(title);
-        if (it.s.error) r.dataset.state = "broken";
+        title.textContent = it.s.title; text.append(title);
+        if (it.s.error) meta.append(K.dot("danger", {label: "Not readable"}));
         meta.append(el("span", "hv-when", agoTs(it.s.ts)));
       } else if (it.type === "revision") {
         text.append(K.badge(it.s.title, it.s.status === "released" ? "success" : null)); title.textContent = it.s.notes || "Board revision"; text.append(title);
@@ -835,7 +831,6 @@ globalThis.WaffleHistoryView = (() => {
         title: pair ? "Compare the two selected commits" : c.parents.length ? "Compare with its first parent" : "Compare with an empty design",
         run: () => pair ? compareCommits(pair.older, pair.newer) : compareCommits(parentOf(c), c)});
       const more = K.iconButton("more", "More commit actions", {size: "sm"});
-      more.dataset.menuIndicator = "custom";
       G.WaffleNavCommon.actionMenu(more, commands(items[keyIndex.get(c.revision)] || {type: "commit", c}));
       out.push(actionsRow(compare, K.button("With working design", {size: "sm", run: () => compareWithWorking(c), title: "Compare with the working design, unsaved edits included"}),
         K.button("Restore as copy", {size: "sm", run: () => restoreCommit(c), title: "Open this commit as a new unsaved copy; the project stays as it is"}), more));

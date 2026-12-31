@@ -236,5 +236,40 @@ module.exports = async function touchNavigation(browser) {
     assert.deepEqual(errors, []);
     console.log("PASS touch and trackpad navigation, split focus, wire-end anchors and capture loss");
   } finally { await page.close(); }
+  await touchRows(browser);
   await require("./browser-input-foundation.js")(browser);
 };
+
+// Every row a finger may press is 36 px or more (docs/ui-library.md, Touch): menu entries, and the rows of the dock
+// panels' lists, trees and tables and of the grids.
+async function touchRows(browser) {
+  const page = await browser.newPage({viewport:{width:1280, height:800}, hasTouch:true, reducedMotion:"reduce"});
+  page.setDefaultTimeout(9000);
+  try {
+    await page.goto(pathToFileURL(path.resolve(__dirname, "../../app/index.html")).href);
+    await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+    await page.waitForFunction(() => globalThis.WaffleNavHost?.doc()?.kind === "pcb" && WaffleNavHost.doc().items.length > 5);
+    const rows = () => page.evaluate(() => {
+      const seen = new Set(), low = new Set();
+      for (const n of document.querySelectorAll(":is([role=option],[role=treeitem],[role^=menuitem],tbody > tr,.ui-row,.ui-project-row):not(.nav-spacer,.ui-sheet-spacer)")) {
+        const r = n.getBoundingClientRect(); if (r.height < 6 || !n.checkVisibility() || n.closest(".menubar") && !n.closest(".menu-items")) continue;
+        const owner = n.closest(".nav-menu,.menu-items,.ui-dock-panel,.ui-panel,.panel,.ui-tool-surface,dialog"), name = owner?.className.toString().split(" ").slice(0, 2).join(" ") || "?";
+        seen.add(name); if (r.height < 35.5) low.add(name + ": " + Math.round(r.height));
+      }
+      // A window and an editor in a document tab paint the same 28 px buttons (their hit area reaches 44 px).
+      const tall = [...document.querySelectorAll(":is(.shell-dialog,.doc-view > dialog) .ui-button:not(.ui-close,.palette-insert-launch)")].filter(b => b.checkVisibility() && b.getBoundingClientRect().height > 28.5);
+      return {seen:seen.size, low:[...low, ...tall.map(b => "button " + b.textContent.trim() + ": " + Math.round(b.getBoundingClientRect().height))]};
+    });
+    const small = {}, check = async name => { const r = await rows(); assert.ok(r.seen, name + " has rows"); if (r.low.length) small[name] = r.low; };
+    await check("Projects and Properties");
+    await page.locator(".appbar .work-menu > summary").first().click(); await check("File menu"); await page.keyboard.press("Escape");
+    await page.locator("#canvas").click({button:"right", position:{x:200, y:200}}); await page.locator(".nav-menu").first().waitFor(); await check("canvas menu"); await page.keyboard.press("Escape");
+    for (const action of ["pcb-list", "navigator-panel", "nets-panel", "signals-panel", "show-problems", "history-panel", "constraints", "bom", "rules"]) {
+      await page.evaluate(async a => { const kind = WaffleNavHost.doc().kind, need = WaffleLazy.forAction(a, kind); if (need) await WaffleLazy.need(need); WaffleNavHost.act(a); }, action);
+      await page.waitForTimeout(500); await check(action);
+      await page.evaluate(() => { for (const d of document.querySelectorAll("dialog.work-dialog[open]")) d.close(); });
+    }
+    assert.deepEqual(small, {}, "touch rows are 36 px, and the buttons of windows and tab editors 28 px");
+    console.log("PASS touch rows: menus, dock panels and grids");
+  } finally { await page.close(); }
+}

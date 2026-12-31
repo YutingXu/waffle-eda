@@ -12,6 +12,10 @@ MODEL_HEADER = bytes.fromhex("1f8b08000000000002ff")
 MODEL_LIMIT = 32 << 20
 
 
+def model_path(sha256):
+    return "models/" + sha256 + ".step.gz"
+
+
 def verified_model(data, materialize):
     decoder = zlib.decompressobj(31)
     digest = hashlib.sha256()
@@ -52,18 +56,64 @@ def verified_model(data, materialize):
     return proof, payload, "zlib"
 
 
-def _model_slots(project):
+def model_slots(project):
+    """Every slot of a project that can hold a STEP file (part-models.js)."""
     owners = list(project["documents"])
+    for doc in project["documents"]:
+        owners.extend(doc.get("items") or [])
     for group in (project, *(project.get("layoutBlocks") or [])):
         for definition in group.get("library", []):
-            owners.extend((definition, definition.get("footprint") or {}))
+            owners.extend((definition, definition.get("footprint") or {}, *(definition.get("footprints") or [])))
     for owner in owners:
-        for slot in (owner.get("model3d"), *(owner.get("bodyModels") or [])):
-            ref = slot.get("model") if isinstance(slot, dict) else None
-            if isinstance(ref, dict) and ref.get("mediaType") == "model/step":
-                sha, length = ref.get("sha256"), ref.get("byteLength")
-                if isinstance(sha, str) and type(length) is int:
-                    yield (sha, length), slot
+        yield from (slot for slot in (owner.get("model3d"), *(owner.get("bodyModels") or [])) if isinstance(slot, dict))
+
+
+def _model_slots(project):
+    for slot in model_slots(project):
+        ref = slot.get("model")
+        if isinstance(ref, dict) and ref.get("mediaType") == "model/step":
+            sha, length = ref.get("sha256"), ref.get("byteLength")
+            if isinstance(sha, str) and type(length) is int:
+                yield (sha, length), slot
+
+
+def carry_models(files, block):
+    """Give a layout block the STEP files that its parts refer to in the folder they come from, so that it stands without
+    it. One that cannot be read stays a reference."""
+    missing = [(ref, slot) for ref, slot in _model_slots({"documents": [block], "library": block.get("library") or []})
+               if "zlib" not in slot and "stepText" not in slot]
+    if not missing:
+        return False
+    payloads = {}
+    with files.snapshot() as (read, _):
+        for ref, slot in missing:
+            if ref not in payloads:
+                material, encoding = saved_model(read, *ref)
+                payloads[ref] = None if material is None else \
+                    {"stepText": material.decode("utf-8")} if encoding == "utf-8" else {"zlib": base64.b64encode(material).decode("ascii")}
+            if payloads[ref]:
+                del slot["model"]
+                slot.update(payloads[ref])
+    return True
+
+
+def being_saved(error, path):
+    """Whether a member could not be read because the project is being saved, so that all is to be read again. A host also
+    refuses a file whose bytes are not the ones its name gives, as a conflict on its path alone: that one is damaged."""
+    return isinstance(error, FolderError) and error.state == "conflict" and list(error.paths) != [path]
+
+
+def saved_model(read, sha256, length):
+    """(material, encoding) of a STEP file that a project refers to, as verified_model gives them. (None, None) when it is
+    missing, damaged or too long."""
+    path = model_path(sha256)
+    try:
+        proof, material, encoding = verified_model(read(path), True)
+    except FolderError as error:
+        if being_saved(error, path):
+            raise
+        return None, None
+    return (material, encoding) if material is not None and proof == {"length": length, "sha256": sha256} else (None, None)
 
 
 class ReadOnlyFormat(ValueError):
@@ -71,15 +121,16 @@ class ReadOnlyFormat(ValueError):
 
 
 class FolderProject:
-    def __init__(self, files, runner):
+    def __init__(self, files, runner, beside=False):
         self.files = files
         self.runner = runner
+        self.scope = {"beside": True} if beside else {}  # another project than the bound one, with a reader of its own
         self.last = None
         self.revisions_read = False  # the engine's reader holds the bound version's chunk pack index (revision_store)
 
     def run(self, action, data=None, **args):
         encoded = base64.b64encode(data) if data is not None else None
-        return self.runner().headless("folder_project", {"action": action, **args}, encoded,
+        return self.runner().headless("folder_project", {"action": action, **self.scope, **args}, encoded,
                                       ("folder-project-mcp",), timeout=120, memory=4 << 30)
 
     def start(self, read, **args):
@@ -199,24 +250,26 @@ class FolderProject:
             read(manifest)
             if seen[manifest] != self.last["read_set"].get(manifest):
                 raise FolderError("The saved project changed since it was read. Read it again and retry.", "conflict", [manifest])
-            for ref in packs:
-                try:
-                    raw = read(ref["path"])
-                except FolderError as error:
-                    # A host refuses an asset whose bytes are not the ones its name gives (a conflict on that path).
-                    if error.state == "conflict" and list(error.paths) != [ref["path"]]:
-                        raise
-                    self.run("revision_pack", sha256=ref["sha256"], missing="damaged" if error.state == "conflict" else "missing")
-                    continue
-                self.run("revision_pack", raw, sha256=ref["sha256"])
-            for path in assets:
-                try:
-                    read(path)
-                except FolderError as error:
-                    if error.state == "conflict" and list(error.paths) != [path]:
-                        raise
-                    self.run("revision_asset", path=path)
+            self.read_packs(read, packs, assets)
         self.revisions_read = True
+
+    def read_packs(self, read, packs, assets=()):
+        for ref in packs:
+            try:
+                raw = read(ref["path"])
+            except FolderError as error:
+                if being_saved(error, ref["path"]):
+                    raise
+                self.run("revision_pack", sha256=ref["sha256"], missing="damaged" if error.state == "conflict" else "missing")
+                continue
+            self.run("revision_pack", raw, sha256=ref["sha256"])
+        for path in assets:
+            try:
+                read(path)
+            except FolderError as error:
+                if being_saved(error, path):
+                    raise
+                self.run("revision_asset", path=path)
 
     def unchanged(self, source, models, *, writing=False):
         """Check the previous complete disk closure under a fresh native lease."""
@@ -225,9 +278,13 @@ class FolderProject:
             return False
         if writing and self.run("version")[0].get("source_sha256") != source:
             return False
+        return self.same(last["read_set"])
+
+    def same(self, read_set):
+        """Whether these members still have the bytes they were read with, under a fresh native lease."""
         try:
             with self.files.snapshot() as (read, seen):
-                for path, expected in last["read_set"].items():
+                for path, expected in read_set.items():
                     read(path)
                     if seen[path] != expected:
                         return False
@@ -266,6 +323,12 @@ class FolderProject:
         return head["source_sha256"], body
 
     def project_bytes(self, manifest, read, models=False):
+        self.read_members(manifest, read, models)
+        head, body = self.run("project")
+        return head, body.encode("utf-8")
+
+    def read_members(self, manifest, read, models=False):
+        """Feed every member of the project to the engine's reader, which verifies them."""
         self.revisions_read = False
         part = self.run("start", manifest, full=True, models=models)[0]
         raw = None
@@ -283,8 +346,6 @@ class FolderProject:
                         raise
                     raw = None
                 part = self.run("feed", raw)[0]
-        head, body = self.run("project")
-        return head, body.encode("utf-8")
 
     def export_models(self, expected, working):
         """Materialize a computed pipeline export target without replacing earlier edits."""
@@ -303,6 +364,20 @@ class FolderProject:
             if "zlib" not in slot and "stepText" not in slot and ref in payloads:
                 slot.update(payloads[ref])
         return json.dumps(project, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+    def shapes(self, refs):
+        """(ref, text) of each of these STEP files of the version that was read, one at a time, for a check that keeps only
+        their shapes. The text is None for a file that is not a member of it."""
+        for ref in refs:
+            path = model_path(ref["sha256"])
+            if path not in self.last["read_set"]:
+                yield ref, None
+                continue
+            with self.files.snapshot() as (read, seen):
+                raw = read(path)
+                if seen[path] != self.last["read_set"][path]:
+                    raise FolderError("The saved project changed since it was read. Read it again and retry.", "conflict", [path])
+            yield ref, zlib.decompress(raw, 31).decode("utf-8-sig", "replace").replace("\0", " ")
 
     def historical(self, snapshot, objects=None):
         if not snapshot.exists:

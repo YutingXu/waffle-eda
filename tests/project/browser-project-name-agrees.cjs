@@ -128,7 +128,7 @@ require("../support/async-suite.cjs")(async () => {
           }, success);
           assert.deepEqual(result, {opened:success, changed:success, refused:true, preserved:true, editable:true});
           if (!success) {
-            await page.getByRole("button", {name:"Done", exact:true}).click();
+            await page.getByRole("button", {name:"Close", exact:true}).click();
             await page.evaluate(() => WaffleNavHost.act("undo"));
             await save(page);
           }

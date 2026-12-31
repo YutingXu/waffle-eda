@@ -3,6 +3,7 @@
 | Guide | What it covers |
 | --- | --- |
 | [Getting started](getting-started.md) | Install, the start page, and a first board from schematic to Gerbers |
+| [Product assemblies](assemblies.md) | Multi-board products, nested sub-products, product variants, ribbon/FFC/table cables, 3D clearance, whole-product STEP and nested releases |
 | [Interactive & differential pair routing](routing.md) | Interactive routing (`P T`), push-and-shove, drag re-route, Route Suggestions, and coupled differential pair routing (`P I`) |
 | [Interactive bus routing](bus-routing.md) | Route byte lanes, fly-by groups and matched buses as one ribbon with via arrays and hop-by-hop tuning |
 | [High-speed design](high-speed.md) | Signals and tags, xSignals, time-domain matching, topology, return paths, crosstalk screening, 2D field solver and length tuning |

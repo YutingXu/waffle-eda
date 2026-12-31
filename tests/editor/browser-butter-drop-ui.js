@@ -11,6 +11,9 @@ const notes = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "drop-ui-")), "not
 fs.writeFileSync(notes, "Not a design file.\n");
 const pptx = path.join(path.dirname(notes), "deck.pptx");
 fs.writeFileSync(pptx, "PK\x03\x04placeholder");
+const solid = new (require("../support/step-model.cjs").StepModel)(), cube = path.join(path.dirname(notes), "cube.step");
+solid.product(solid.shape([solid.cube(2, [0, 0, 0])]), "Cube");
+fs.writeFileSync(cube, solid.text());
 
 run("drop", async ({browser, profile, shot}) => {
   const {page, errors} = await boot(browser, profile, {"butter.drop":true});
@@ -132,7 +135,7 @@ run("drop", async ({browser, profile, shot}) => {
     const pcbPt = await page.evaluate(() => { const b = WaffleNavHost.canvas().getBoundingClientRect(); return {x:b.left + 40, y:b.top + 40}; });
     await page.evaluate(pt => WaffleDropUI.nativeHover("over", pt.x, pt.y, [{name:"LMV321.pdf", mime:"application/pdf", directory:false}]), pcbPt);
     await page.locator("#editor-panes .split-pane[data-drop=over]").waitFor();
-    await status.getByText("Drop to open in Datasheet Reader").waitFor();
+    await status.getByText("Drop to open in the datasheet reader").waitFor();
     await page.evaluate(() => WaffleDropUI.nativeHover("leave", 0, 0, []));
 
     // Approval first: a STEP model replaces a footprint other parts share.
@@ -147,6 +150,27 @@ run("drop", async ({browser, profile, shot}) => {
     await shot(consent, "consent");
     await consent.getByRole("button", {name:"Cancel"}).click();
     await status.getByText("Drop cancelled").waitFor();
+
+    // Approved, the file is the model of every part with that footprint, in place of the bodies an import gave them.
+    await page.evaluate(ref => {
+      const H = WaffleNavHost, doc = H.doc(), part = doc.items.find(i => i.ref === ref);
+      H.edit(() => { part.bodies3d = [{type:"extruded", layer:"Mechanical 13", side:"Top", ownerSide:"Top", sourceRecord:"b", identifier:"b", modelId:"", at:[0,0], angle:0, dz:0, minZ:0, maxZ:4,
+        rotation:[0,0,0], rings:[[[-1,-1],[1,-1],[1,1],[-1,1]]]}]; }, "Body", [{doc, items:[part]}]);
+    }, part.name);
+    await drag("dragEnter", part, [cube]);
+    await drag("dragOver", part, [cube]);
+    await drag("drop", part, [cube]);
+    await consent.getByText(/replaces its imported 3D bodies/).waitFor();
+    await consent.getByRole("button", {name:"Attach"}).click();
+    await page.waitForFunction(ref => { const H = WaffleNavHost; return H.defs().get(H.doc().items.find(i => i.ref === ref).def).footprint.model3d; }, part.name);
+    const attached = await page.evaluate(async ref => {
+      await WaffleLazy.need("WaffleSTEP");
+      const H = WaffleNavHost, part = H.doc().items.find(i => i.ref === ref), {file, stepText} = H.defs().get(part.def).footprint.model3d;
+      const shown = () => WaffleSTEP.model(H.project(), H.doc(), {}).parts.filter(p => p.ref === ref).map(p => p.source), after = shown();
+      H.act("undo");
+      return {file, text:stepText, after, undone:shown()};
+    }, part.name);
+    assert.deepEqual(attached, {file:"cube.step", text:solid.text(), after:["model"], undone:["extruded"]});
 
     // Chrome drag sources keep the arrow cursor.
     const cursors = await page.evaluate(() => [...document.querySelectorAll(".document-tab, .ui-drag-handle, .lib-row, .clip-row")]

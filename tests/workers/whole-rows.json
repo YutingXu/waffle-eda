@@ -7,7 +7,7 @@
  "files": {
   "kernel/geometry/board-shape-core.js": {
    "count": 3,
-   "why": "Segments of a contour and the region they bound, not rows."
+   "why": "Segments of a contour, the region they bound and the board's outline shape, not rows."
   },
   "kernel/geometry/copper.js": {
    "count": 1,
@@ -22,20 +22,24 @@
    "why": "An opening's shape as computed, not a row."
   },
   "kernel/geometry/resolved-geometry.js": {
-   "count": 7,
+   "count": 5,
    "why": "A keep-out's row after clone(), which reads a packed row through plain, a shape of a footprint, regions of stored copper, and an owner's drawing values."
   },
   "kernel/geometry/resolved-land.js": {
    "count": 1,
    "why": "A pad's resolved land core geometry (landCore), not a board's row."
   },
+  "kernel/jobs/jobs.js": {
+   "count": 1,
+   "why": "A job's definition that is registered again, not a row."
+  },
   "kernel/model/layers.js": {
    "count": 3,
    "why": "A backdrill's sides, and a board as its file was read against its own later rows, which only the page holds (signed.reads). withLayers copies a row through plain."
   },
   "kernel/model/model.js": {
-   "count": 34,
-   "why": "Findings and refusals kept as parts, arcs, regions, definitions, parameters, stored documents under validation, and edits of the page's own rows (transformItem, place, sameFields, a sheet's wires as an edit would leave them). The workers call none of those with a board's row: their readers use world, gate, pins and itemPoints."
+   "count": 31,
+   "why": "Findings and refusals kept as parts, arcs, regions, definitions, parameters, stored documents under validation, and edits of the page's own rows (transformItem, place, sameFields, a sheet's wires as an edit would leave them). The workers call none of those with a board's row: their readers use world, gate, pins and itemPoints. The settings of a project under validation are looked through for the rows of a product."
   },
   "kernel/model/net-ties.js": {
    "count": 1,
@@ -62,12 +66,8 @@
    "why": "A binding of a note, not a row."
   },
   "kernel/records/project-rules.js": {
-   "count": 9,
+   "count": 8,
    "why": "Rule and book records, not rows."
-  },
-  "kernel/records/revision-record.js": {
-   "count": 1,
-   "why": "Draft records, not rows."
   },
   "kernel/transactions/edit-summary.js": {
    "count": 1,
@@ -85,6 +85,10 @@
    "count": 3,
    "why": "Parameter tables and findings, not rows."
   },
+  "packages/dfm-dfa/dfm.js": {
+   "count": 1,
+   "why": "An edge of a panel with the distance it needs, not a row."
+  },
   "packages/drc/creepage.js": {
    "count": 7,
    "why": "Parameter tables, voltages, pairs of features and options, not rows."
@@ -97,16 +101,20 @@
    "count": 1,
    "why": "clone() of findings and of the page's own rows, when it applies a fix. The worker only offers fixes."
   },
+  "packages/drc/drc-online-wide.js": {
+   "count": 4,
+   "why": "The journal the engine keeps itself where the caller gives none (snapshots; a worker's mirror is one). An object whose prototype is not a plain object's is kept as its text."
+  },
   "packages/drc/drc-online.js": {
    "count": 3,
-   "why": "The tracks being routed, which the page has, the journal the engine keeps itself where the caller gives none (snapshots; a worker's mirror is one), and findings."
+   "why": "The tracks being routed, which the page has, hasOwn() of a part's pin nets, and findings."
   },
   "packages/drc/drc-pours.js": {
    "count": 3,
    "why": "Regions of stored copper and the engine's own state, not rows."
   },
   "packages/drc/finding-table.js": {
-   "count": 2,
+   "count": 7,
    "why": "Values of a finding, not rows."
   },
   "packages/drc/flex-drc.js": {
@@ -118,8 +126,8 @@
    "why": "Features and holes as extracted, which hold the row in .item, pads and findings."
   },
   "packages/drc/rules.js": {
-   "count": 52,
-   "why": "Rule records, violations, layer overrides, rule subjects and features, which hold the row in .item, and pads of definitions. extract() and the scopes read a row through plainRow."
+   "count": 53,
+   "why": "Rule records, the options of a rule type's field, violations, layer overrides, rule subjects and features, which hold the row in .item, and pads of definitions. extract() and the scopes read a row through plainRow."
   },
   "packages/drc/same-net-clearance.js": {
    "count": 1,
@@ -138,8 +146,8 @@
    "why": "Search options, not a row."
   },
   "packages/editor-tools/variants.js": {
-   "count": 3,
-   "why": "own() and parameter tables: a part's parameters, not its row."
+   "count": 5,
+   "why": "own() and parameter tables: a part's parameters, not its row. carryChoices copies the rows of a product, which are settings of the project."
   },
   "packages/erc/erc.js": {
    "count": 1,
@@ -150,12 +158,12 @@
    "why": "Projects, drill groups, arcs, options, and the rows an export plots, which the page makes. The worker loads the file for its shapes and plots nothing."
   },
   "packages/fab-outputs/fab-presets.js": {
-   "count": 9,
+   "count": 8,
    "why": "Preset data, the plan shown, its limits and hashes, the board's stackup record and the rule book, not rows."
   },
   "packages/fab-outputs/fab-profiles.js": {
-   "count": 4,
-   "why": "Profile records and the rule book, not rows."
+   "count": 5,
+   "why": "Profile records, their via templates and limits, and the rule book, not rows."
   },
   "packages/fab-outputs/pick-and-place.js": {
    "count": 2,
@@ -193,8 +201,12 @@
    "count": 2,
    "why": "Definitions, not rows."
   },
+  "packages/mcad-dxf/part-body.js": {
+   "count": 1,
+   "why": "A definition's model, copied to another definition, not a row."
+  },
   "packages/mcad-dxf/step-export.js": {
-   "count": 5,
+   "count": 4,
    "why": "Parameters, contours, bodies, parts of a model and options, not rows."
   },
   "packages/pcb-editing/board-shape.js": {
@@ -218,12 +230,12 @@
    "why": "A region's wire form, and a row the page sent for a speculative refill, before it is packed."
   },
   "kernel/geometry/pcb-pours.js": {
-   "count": 11,
+   "count": 10,
    "why": "Regions of stored copper, rule books, and values of a row's fields, which itemText takes by name."
   },
   "packages/pcb-pours/polygon-pour.js": {
-   "count": 32,
-   "why": "Regions, islands, solve shapes, rule records, signatures by id, messages of the solve workers, pads of definitions, and what only the page does: its own pours' edits and the tiles it draws. A pour's preparation key takes plain(row), a changed row's values are hashed by name."
+   "count": 33,
+   "why": "Regions, islands, solve shapes, batches of a solve, rule records, signatures by id, messages of the solve workers, pads of definitions, and what only the page does: its own pours' edits and the tiles it draws. A pour's preparation key takes plain(row), a changed row's values are hashed by name."
   },
   "packages/pcb-routing/length-tuning.js": {
    "count": 31,
@@ -246,7 +258,7 @@
    "why": "hasOwnProperty.call(o, k) is asked of the settings given for a region; the others copy bend lines and stiffeners of doc.stackup and the fields of findings, which are never board rows."
   },
   "packages/pcb-stackup/stackup.js": {
-   "count": 6,
+   "count": 8,
    "why": "Stackup, impedance and drill pair records, not rows."
   },
   "packages/pcb-stackup/via-stubs.js": {
@@ -336,10 +348,6 @@
   "shared/parsers/altium-records.js": {
    "count": 6,
    "why": "Fields of an imported record, and texts and part fields as a file export writes them. No mirror exports to Altium."
-  },
-  "packages/translator-worker/import-formats.js": {
-   "count": 2,
-   "why": "Fields of a parsed net class, not rows."
   },
   "shell/loader-workers/design-worker.js": {
    "count": 4,

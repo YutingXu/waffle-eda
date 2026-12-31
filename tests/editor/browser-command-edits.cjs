@@ -15,17 +15,19 @@ const LEAVES = /^(?:new|open|save|close|exit|undo|redo|next-project|prev-project
 // Texts that keep millimetres on a mil board, by command.
 const LIBRARY = /./;                                                          // library parts are named, listed and drawn in millimetres
 const PAPER = /^(?:A\d|Letter|Legal|Tabloid|ANSI .) · |^\d+ mm$/, FAB_FILES = /^T\d+ .* × \d+$|\bCPL\b|^Pick and place \(mm\)$/;
+const FAB = /^“|\bJLCPCB\b|^FPC, |^(?:0\.8|1\.0|1\.2) mm$|^(?:RS-274X|Excellon|CPL-)/;   // the names of a fab's boards, its own words and its files
+const PARTS = /\d_[\d.]+mm|^PinHeader|\bTestPoint_|^Net Tie|^Joins two nets/, UNIT = /^Millimetres \(mm\)$/;   // library parts by name, the choice of a unit
 const IN_MM = {
-  "toggle-units":/./, "keyboard-shortcuts":/Toggle units/, shortcuts:/Toggle units/, cheatsheet:/Toggle units/, rules:/^mm$/, "rules-current-capacity":/^mm$/, "preferences general":/^Millimetres \(mm\)$/,   // the choice of a unit
+  "toggle-units":/./, "keyboard-shortcuts":/Toggle units/, shortcuts:/Toggle units/, rules:/^mm$/, "rules-current-capacity":/^mm$/, "preferences general":UNIT, "preferences-page":UNIT,
   "measure-selected":/ mil \([\d.]+ mm\)/, stackup:/ mm (?:·|\().* mil|^[\d.]+ ps\/mm$/, "preferences schematic":/ mil \([\d.]+ mm\)/,   // both units; a delay per length
   "pdn-analysis":/A\/mm²/,                                                    // a current density
   "query-panel":/HoleSize > 0\.3mm/, "design-query-panel":/width < 0\.2 mm/, "diffpair-retrace":/such as 0\.12mm/, "grid-custom":/^e\.g\. /,   // what may be typed
-  calculators:/^The IPC-2152 chart method applies/, fabProfiles:/default 4-layer 1\.6 mm build-up/,   // what a standard or a fab publishes
+  calculators:/^The IPC-2152 chart method applies/,   // what a standard publishes
   "footprint-wizard":LIBRARY, "footprint-editor":LIBRARY, "edit-footprint":LIBRARY, "symbol-editor":LIBRARY, "edit-symbol":LIBRARY, "symbol-wizard":LIBRARY, "generic-part":LIBRARY, "generic-connector":LIBRARY,
-  "quick-place":/\d_[\d.]+mm|^PinHeader|^TestPoint|^Net Tie|^Joins two nets/,
+  "quick-place":PARTS, "insert-palette":PARTS,
   "board-shape":/^(?:100 × 100|50 × 50) mm$/, "board-dimensions":/^(?:100 × 100|50 × 50) mm$/, "board-wizard":/^(?:100 × 100|50 × 50) mm$/, panelize:/^Mouse-bite tabs, |^2 mm routed gaps, /,   // named sizes
   print:PAPER, "export-pdf":PAPER, export:/^No layer stack is saved for this board|fixed sheet size/, "export-altium":/fixed sheet size/, "import-dxf":/^(?:100 × 100|50 × 50) mm$/, "export-dxf":/^(?:100 × 100|50 × 50) mm$/, fab:FAB_FILES, "fab-outputs":FAB_FILES,   // paper, a file's own notes, and the files of a fab
-  "fab-preset":/^“|\bJLCPCB\b|^FPC, |^(?:0\.8|1\.0|1\.2) mm$|^(?:RS-274X|Excellon|CPL-)/,   // the names of a fab's boards, its own words and its files
+  "fab-preset":FAB, fabProfiles:FAB,   // one window
   "gerber-diff":/ px\/mm$|^X 0\.000 mm/, "gerber-viewer":/ (?:regions|holes) · | px\/mm$|^mm$/, "output-jobs":/./, "add-drawing":/./, "drawing-templates":/./   // fabrication files and drawings
 };
 
@@ -83,7 +85,7 @@ module.exports = async function commandEdits(browser) {
   const load = async () => {
     await page?.close();
     page = await browser.newPage({viewport:{width:1440, height:900}, reducedMotion:"reduce"});
-    await page.addInitScript(() => localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{"general.startPage":"never", "routing.suggest":false, "routing.livePours":false}})));
+    await page.addInitScript(() => localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{"general.startPage":"never", "routing.suggest":false, "pcb.livePours":"manual"}})));
     await page.addInitScript(bareMm); await page.addInitScript(faultyBoard);
     page.on("dialog", d => d.dismiss().catch(() => {}));
     page.on("popup", p => p.close().catch(() => {}));
@@ -114,11 +116,12 @@ module.exports = async function commandEdits(browser) {
     for (let k = 0; k < 60 && [...document.querySelectorAll("dialog:not([open])")].some(d => d.checkVisibility()); k++) await wait(15);
     h.canvas().focus();
     const texts = __bareMm, before = texts(), tabs = new Set(document.querySelectorAll("[role=tab]"));
-    const depth = h.undoSteps().history.length, c = K.commands().find(c => c.action === action);
+    // (A step that was not there, not a longer history: the sweep fills Undo's 500 steps, and then each new one replaces the oldest.)
+    const steps = new Set(h.undoSteps().history), c = K.commands().find(c => c.action === action);
     let error = ""; const inMm = new Set(), [, place, name] = /^(select|preferences) (.*)$/.exec(action) || [];
     try { if (place === "select") h.select(name ? [name] : [], name || undefined); else if (place) (await WaffleLazy.need("WafflePrefs"), WafflePrefs.open(name)); else if (c) h.executeKey(c.action, c.param); else h.act(action); } catch (e) { error = e.message; }
     await wait(faulty ? 700 : 90);
-    const edited = h.project().id === p.id && h.undoSteps().history.length > depth, said = document.querySelector("#status").textContent;
+    const edited = h.project().id === p.id && h.undoSteps().history.some(s => !steps.has(s)), said = document.querySelector("#status").textContent;
     const note = () => texts().forEach(t => before.has(t) || inMm.add(t)); note();
     // Every page of what opened, then what its main button shows.
     for (const tab of [...document.querySelectorAll("[role=tab]")].filter(t => !tabs.has(t) && t.checkVisibility() && t.getAttribute("aria-selected") !== "true").slice(0, 12)) { tab.click(); await wait(60); note(); }

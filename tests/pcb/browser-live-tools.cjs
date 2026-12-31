@@ -429,7 +429,7 @@ module.exports = async function liveTools(browser) {
     const two = async () => { await setup([], [], "schematic"); return inPage(async () => { const h = WaffleNavHost, b = JSON.parse(JSON.stringify(h.project().documents.find(d => d.kind === "pcb"))); b.id = "board2"; b.name = "Second";
       h.edit(() => { h.project().documents.push(b); }, undefined, h.touchedAll); await WaffleLazy.need(["WaffleSyncStatus", "WaffleMultichannelUI", "WaffleRooms"]); return h.currentId(); }); };
     const sheet = await two(), back = () => inPage(id => { WaffleNavHost.selectDocument(id); }, sheet);
-    await inPage(() => { WaffleSyncStatus.hint({board:"board2"}); }); await page.locator(".sync-hint-link").click(); await wait(400);
+    await inPage(() => { WaffleSyncStatus.hint({board:"board2"}); }); await page.locator(".sync-hint a").click(); await wait(400);
     assert.equal((await front()).id, "board2", "the placement hint"); assert.match(await status(), /arrange/i);
     // The Board shape window in a window of its own stays open over a sheet. The pencil is on a selected cutout.
     await inPage(async () => { const h = WaffleNavHost; await WaffleLazy.need(["WaffleBoardShapeUI", "WaffleBoardShapeEditing"]);
