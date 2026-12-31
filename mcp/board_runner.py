@@ -155,11 +155,11 @@ MODULES = ModuleTable({
     "resolved-land": _app("kernel/geometry/resolved-land", "geometry", "model", "layers"),
     "pcb-appearance": _app("packages/pcb-editing/pcb-appearance", "resolved-land", "geometry-curves", "layers"),
     "geometry": _app("shared/geometry-graphics/geometry"),
-    "land-contours": _app("kernel/geometry/land-contours", "geometry", "resolved-land", "geometry-curves", "net-ties", "rigid-flex"),  # (the lands of a hole follow its board region)
+    "land-contours": _app("kernel/geometry/land-contours", "geometry", "resolved-land", "geometry-material", "net-ties", "rigid-flex"),  # (the lands of a hole follow its board region)
     # What the edits between two journal positions changed, and the one definition of an object's nets and boxes.
     "edit-summary": _app("kernel/transactions/edit-summary", "kernel-host"),
-    "geometry-material": _app("kernel/geometry/geometry-material", "resolved-land", "geometry-curves", "polygon-overlay", "stackup", "viastack", "spatial"),
-    "resolved-geometry": _app("kernel/geometry/resolved-geometry", "resolved-land", "geometry-material", "polygon-pour", "mask-openings", "pcb-text", "board-shape", "pcb-draw"),
+    "geometry-material": _app("kernel/geometry/geometry-material", "resolved-land", "geometry-curves", "polygon-overlay", "spatial"),
+    "resolved-geometry": _app("kernel/geometry/resolved-geometry", "resolved-land", "geometry-material", "viastack", "polygon-pour", "mask-openings", "pcb-text", "board-shape", "pcb-draw"),
     "pcb-draw": _app("packages/pcb-editing/pcb-draw", "geometry", "model", "geometry-curves", "land-contours", "pcb-appearance", "spatial"),
     "component-classes": _app("packages/pcb-editing/component-classes", "model"),
     # Net-name intent (app/packages/insights/net-intent.js): the one pair recogniser and rail/ground classifier.
@@ -432,7 +432,7 @@ MODULES = ModuleTable({
     "assembly-tree": _app("packages/assemblies/assembly-tree", "assembly-rows", "revision-store", "variants"),
     "assembly": _app("packages/assemblies/assembly", "assembly-tree", "multichannel", "erc", "mask-openings", "geometry", "assembly-findings", "waivers"),
     "assembly-cable-route": _app("packages/assemblies/assembly-cable-route", "headless", "mesh-distance"),
-    "assembly-fit": _app("packages/assemblies/assembly-fit", "assembly", "assembly-cable-route", "collision-3d", "geometry-material", "part-models"),
+    "assembly-fit": _app("packages/assemblies/assembly-fit", "assembly", "assembly-cable-route", "collision-3d", "geometry-material", "viastack", "part-models"),
     "assembly-step": _app("packages/assemblies/assembly-step", "assembly-fit", "step-export", "step-solids"),
     "assembly-cable-sheet": _app("packages/assemblies/assembly-cable-sheet", "assembly-cable", "bom"),
     "assembly-build": _app("packages/assemblies/assembly-build", "assembly", "bom"),

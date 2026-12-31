@@ -56,7 +56,8 @@ globalThis.WaffleResolvedGeometry = (() => {
   function graphic(ctx, shape, member, transform) {
     const width = module("WaffleResolvedLand").shapeStrokeWidth(shape), layer = shape.layer || "Top", net = shape.net || null;
     const role = shape.keepout || /^keep-?out/i.test(layer) ? "keepout" : /silk|overlay/i.test(layer) ? "legend" : "drawing", polarity = curves().artworkPolarity(shape);
-    curves().artworkInk(shape, width, (ink, part) => ctx.emit(part === "outline" ? [...member, "stroke"] : member, role, layer, mapInk(ink, transform), {polarity, net}));
+    let outlines = 0;
+    curves().artworkInk(shape, width, (ink, part) => ctx.emit(part === "outline" ? (outlines++ ? [...member, "stroke", String(outlines - 1)] : [...member, "stroke"]) : member, role, layer, mapInk(ink, transform), {polarity, net}));
   }
   function collectInk(ctx, geometry) {
     const {doc, item} = ctx, L = module("WaffleResolvedLand");
@@ -88,7 +89,7 @@ globalThis.WaffleResolvedGeometry = (() => {
       else graphic(ctx, item, []);
       for (const o of L.traceOpenings(item, item.layer)) {
         const role = o.layer.endsWith(" mask") ? "mask" : "paste";
-        if (o.fill) { curves().artworkInk(o, o.width, (ink, part) => ctx.emit(part === "outline" ? ["stroke"] : [], role, o.layer, ink)); continue; }
+        if (o.fill) { let outlines = 0; curves().artworkInk(o, o.width, (ink, part) => ctx.emit(part === "outline" ? (outlines++ ? ["stroke", String(outlines - 1)] : ["stroke"]) : [], role, o.layer, ink)); continue; }
         const centerline = curves().pathEdges(item); if (centerline.length) ctx.emit([], role, o.layer, {kind: "stroke", centerline, width: o.width});
       }
     } else if (item.kind === "polygon" && item.keepout) graphic(ctx, {...item, fill: true}, []);

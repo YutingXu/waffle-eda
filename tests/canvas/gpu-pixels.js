@@ -177,6 +177,68 @@ function probeBoardProfile(GPU) {
   }
 }
 
+// Copper where a region has it, and none in a cutout that lies inside another, overlaps one or passes the edge: free on
+// the board and in a part's artwork, with straight and with curved outlines.
+function probeRegionCutouts(GPU) {
+  const host = document.createElement("div"), canvas = document.createElement("canvas"), S = WaffleBoardShape;
+  host.style.cssText = "position:fixed;left:-1000px;top:0";
+  canvas.style.cssText = "display:block;width:320px;height:240px";
+  host.append(canvas); document.body.append(host);
+  const view = WaffleCanvas.create(canvas), I = view.internals(), wasEnabled = GPU.enabled();
+  const box = (x,y,X,Y) => S.fromPolygon([[x,y],[X,y],[X,Y],[x,Y]]).contour;
+  const cutouts = [box(-3,-3,3,3), box(-1,-1,1,1), box(2,-2,4,2), box(-7,3.5,-4,4.5)];
+  const copper = [[-4.5,0],[4.5,0],[0,4],[0,-4]], bare = [[-2,0],[0,0],[2.5,0],[3.5,0],[-6,4],[-4.5,4]];
+  const outlines = {straight:box(-5,-5,5,5), curved:[S.line([5,5],[-5,5]), S.line([-5,5],[-5,-5]), S.line([-5,-5],[5,-5]), S.arc([5,0],5,90,270,false)]};
+  view.restoreCamera({cx:0, cy:0, scale:18, referenceScale:18});
+  const wrong = [];
+  try {
+    for (const [outline,contour] of Object.entries(outlines)) for (const width of [0,.4]) for (const inPart of [false,true]) {
+      const points = S.flattenContour(contour), doc = Waffle.sheet("pcb", "Region cutouts");
+      const region = {layer:"Top", fill:true, closed:true, width, points, regionShape:{version:1, contour, cutouts, sig:S.signature(points)}};
+      const defs = new Map([["art", {footprint:{pads:[], shapes:[{kind:"path", ...region}]}}]]);
+      doc.items = [inPart ? {id:"part", kind:"part", def:"art", layer:"Top", x:0, y:0, angle:0, showRef:false, showValue:false} : {id:"free", kind:"graphic", ...region}];
+      for (const gpu of [false,true]) {
+        GPU.enable(gpu); view.render(doc, defs, {editorPane:true, noReuse:true, grid:false, origin:false, showUnrouted:false});
+        const surface = gpu ? GPU.composite(I) : canvas;
+        if (!surface) throw Error("no GPU frame for region cutouts");
+        const at = point => [...surface.getContext("2d").getImageData(...view.worldToScreen(point).map(v => Math.floor(v * I.cam()[6])),1,1).data].join(",");
+        const ground = at([-8,0]);
+        for (const point of [...copper,...bare]) if ((at(point) !== ground) !== copper.includes(point))
+          wrong.push([outline, inPart ? "part" : "free", "width " + width, gpu ? "gpu" : "2d", ...point].join(" "));
+      }
+    }
+    // Stroked cutouts on translucent and two-tone package fills must not paint the GPU hole-bridging slit.
+    const hole = [box(-2,-2,2,2)], sq = box(-5,-5,5,5), sqPts = S.flattenContour(sq);
+    const prevTopAlpha = WafflePCBAppearance.layerAlpha("Top");
+    const slitCases = [
+      ["free-translucent", {id:"free", kind:"graphic", layer:"Top", fill:true, closed:true, width:.4, points:sqPts, regionShape:{version:1, contour:sq, cutouts:hole, sig:S.signature(sqPts)}}, new Map(), .5],
+      ["part-package", {id:"part", kind:"part", def:"pkg", layer:"Top", x:0, y:0, angle:0, showRef:false, showValue:false},
+        new Map([["pkg", {footprint:{pads:[], shapes:[{kind:"path", layer:"Top", style:"package", fill:true, width:.4, points:sqPts, regionShape:{version:1, contour:sq, cutouts:hole, sig:S.signature(sqPts)}}]}}]]), null],
+    ];
+    try {
+      for (const [label, item, defs, topAlpha] of slitCases) {
+        WafflePCBAppearance.setLayerOpacity("Top", topAlpha ?? prevTopAlpha);
+        const doc = Waffle.sheet("pcb", "Slit " + label); doc.items = [item];
+        for (const gpu of [false,true]) {
+          GPU.enable(gpu); view.render(doc, defs, {editorPane:true, noReuse:true, grid:false, origin:false, showUnrouted:false});
+          const surface = gpu ? GPU.composite(I) : canvas;
+          if (!surface) throw Error("no GPU frame for slit check");
+          const at = point => [...surface.getContext("2d").getImageData(...view.worldToScreen(point).map(v => Math.floor(v * I.cam()[6])),1,1).data].join(",");
+          const ground = at([-8,0]);
+          if (at([-3.5,-2]) === ground || at([0,0]) !== ground) wrong.push([label, gpu ? "gpu" : "2d", "fill-or-hole"].join(" "));
+          if (at([3.5,-2]) !== at([-3.5,-2])) wrong.push([label, gpu ? "gpu" : "2d", "slit", at([3.5,-2]), "!==", at([-3.5,-2])].join(" "));
+          if (at([3.5,2]) !== at([-3.5,2])) wrong.push([label, gpu ? "gpu" : "2d", "slit-bot", at([3.5,2]), "!==", at([-3.5,2])].join(" "));
+        }
+      }
+    } finally {
+      WafflePCBAppearance.setLayerOpacity("Top", prevTopAlpha);
+    }
+    return wrong;
+  } finally {
+    GPU.release(I); GPU.enable(wasEnabled); host.remove();
+  }
+}
+
 function probeGpuStrokes(GPU, PCB, doc) {
   const host = document.createElement("div"), canvas = document.createElement("canvas");
   host.style.cssText = "position:fixed;left:-1000px;top:0";
@@ -2026,6 +2088,10 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       if (Object.values(profiles).some(coverage => coverage.some(match => !match)))
         out.failures.push("nested board profile: " + JSON.stringify(profiles));
     } catch (e) { out.failures.push("nested board profile: " + e.message); }
+    try {
+      const wrong = out.regionCutouts = probeRegionCutouts(GPU());
+      if (wrong.length) out.failures.push("region cutouts: " + wrong.join("; "));
+    } catch (e) { out.failures.push("region cutouts: " + e.message); }
     try {
       const pixels = out.hiddenChunk = probeHiddenChunk(GPU());
       if (pixels.unbatched[0] === pixels.unbatched[1] || pixels.shown[0] !== pixels.unbatched[0] ||

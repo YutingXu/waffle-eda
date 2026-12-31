@@ -1207,21 +1207,23 @@ void main(){
     return out;
   }
 
-  // The ring a filled shape triangulates. An exact region's cutouts stay open, as in the 2D
-  // even-odd fill: each hole joins the ring by a slit to the first edge to its right.
-  function fillRing(s) {
-    const region = PCB.curvedRegion(s), B = G.WaffleBoardShape;
-    if (!region?.cutouts?.length || !B) return s.points;
+  // The flattened outer and hole rings of each painted area of a shape with cutouts, or null when s.points alone
+  // draws it. Fill triangulates each area by bridging its holes with slits; strokes trace each loop without slits.
+  function regionLoops(s) {
+    const B = G.WaffleBoardShape, areas = s.regionShape?.cutouts?.length && B && PCB.regionAreas(s);
+    return areas ? areas.map(({outer, holes}) => ({outer: B.flattenContour(outer), holes: holes.map(c => B.flattenContour(c)).filter(h => h.length >= 3)})) : null;
+  }
+  function areaRing({outer, holes}) {
     const area = r => { let a = 0; for (let k = 0; k < r.length; k++) { const p = r[k], q = r[(k + 1) % r.length]; a += p[0] * q[1] - q[0] * p[1]; } return a; };
-    const outer = B.flattenContour(region.contour);
     const ring = area(outer) >= 0 ? outer : outer.slice().reverse();
-    const holes = region.cutouts.map(c => B.flattenContour(c)).filter(h => h.length >= 3).map(h => {
+    if (!holes.length) return ring;
+    const bridged = holes.map(h => {
       const q = area(h) <= 0 ? h : h.slice().reverse();
       let m = 0;
       for (let k = 1; k < q.length; k++) if (q[k][0] > q[m][0] || q[k][0] === q[m][0] && q[k][1] < q[m][1]) m = k;
       return [...q.slice(m), ...q.slice(0, m)];
     }).sort((a, b) => b[0][0] - a[0][0]);
-    return bridgeHoles(ring, holes);
+    return bridgeHoles(ring, bridged);
   }
 
   // A tangent-aligned quad encloses a short circular stroke and both round
@@ -1602,8 +1604,16 @@ void main(){
               if (s.fill) putBlob(E, l.pblob, cx, cy, s.r, s.r, 0, 0, legacySilk ? 1 : 0, 0, 0, 0, 0, 0, net);
               if (w !== null) putBlob(E, l.pblob, cx, cy, s.r + w / 2, s.r + w / 2, 0, 4, s.r, 0, 0, 0, w === 0 && !legacySilk ? 1 : 0, 0, net);
             } else if (s.points?.length) {
-              if (s.fill) emitFill(E, l.ptri, fillRing(s), s.style === "package", 0, net, ox, oy, fc, fs, mirror);
-              if (w !== null) emitSegs(E, l.pseg, s.points, s.closed, w, .9, 0, net, ox, oy, fc, fs, mirror);
+              const loops = s.fill ? regionLoops(s) : null;
+              if (loops) {
+                for (const area of loops) {
+                  emitFill(E, l.ptri, areaRing(area), s.style === "package", 0, net, ox, oy, fc, fs, mirror);
+                  if (w !== null) for (const ring of [area.outer, ...area.holes]) emitSegs(E, l.pseg, ring, true, w, .9, 0, net, ox, oy, fc, fs, mirror);
+                }
+              } else {
+                if (s.fill) emitFill(E, l.ptri, s.points, s.style === "package", 0, net, ox, oy, fc, fs, mirror);
+                if (w !== null) emitSegs(E, l.pseg, s.points, s.closed, w, .9, 0, net, ox, oy, fc, fs, mirror);
+              }
             }
           }
           const pads = group.pads, later = S.captions ? laterPads(pads) : null;
@@ -1684,11 +1694,16 @@ void main(){
           const sourceArc = track && !i.fill && i.arc && G.Waffle.pathArc(i);
           const edge = sourceArc && curves.arcEdge(sourceArc);
           let points = edge ? null : i.points;
-          if (i.fill) emitFill(E, l.tri, fillRing(i), false, 0, net);
+          const loops = i.fill ? regionLoops(i) : null;
+          if (i.fill) {
+            if (loops) for (const area of loops) emitFill(E, l.tri, areaRing(area), false, 0, net);
+            else emitFill(E, l.tri, i.points, false, 0, net);
+          }
           if (w !== null) {
             const width = w * (fault("trackWidth") && track ? .9 : 1), kind = +track;
             const arc = edge && arcInstance(edge, width, kind);
             if (arc) putSeg(E, l.seg, arc[0], arc[1], arc[2], arc[3], arc[4], arc[5], arc[6], arc[7], net);
+            else if (loops) for (const area of loops) for (const ring of [area.outer, ...area.holes]) emitSegs(E, l.seg, ring, true, width, 1, kind, net);
             else {
               points ??= curves.pathPoints(i, TRACK_CHORD_ERROR);
               emitSegs(E, l.seg, points, points === i.points && (i.kind === "polygon" || i.closed), width, 1, kind, net);
@@ -1697,10 +1712,15 @@ void main(){
           const openings = PCB.traceOpenings(i, layer);
           for (let oi = 0; oi < openings.length; oi++) {
             const opening = openings[oi], film = L(S, opening.layer);
-            if (opening.fill) emitFill(E, film.tri, fillRing(opening), false, 0, 0);
+            const openLoops = opening.fill ? (opening.regionShape === i.regionShape ? loops : regionLoops(opening)) : null;
+            if (opening.fill) {
+              if (openLoops) for (const area of openLoops) emitFill(E, film.tri, areaRing(area), false, 0, 0);
+              else emitFill(E, film.tri, opening.points, false, 0, 0);
+            }
             if (opening.width > 0) {
               const arc = edge && arcInstance(edge, opening.width, 0);
               if (arc) putSeg(E, film.seg, arc[0], arc[1], arc[2], arc[3], arc[4], arc[5], arc[6], arc[7], 0);
+              else if (openLoops) for (const area of openLoops) for (const ring of [area.outer, ...area.holes]) emitSegs(E, film.seg, ring, true, opening.width, 1, 0, 0);
               else {
                 points ??= curves.pathPoints(i, TRACK_CHORD_ERROR);
                 emitSegs(E, film.seg, points, points === i.points && (i.kind === "polygon" || i.closed), opening.width, 1, 0, 0);

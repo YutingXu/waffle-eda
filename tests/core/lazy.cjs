@@ -19,14 +19,14 @@ for (const [, body] of html.matchAll(/<script>([\s\S]*?)<\/script>/g))
     Function("WaffleLazy", body.slice(at, end + 1))(L); inline++;
   }
 assert.ok(inline >= 16); for (const n of L.modules()) assert.doesNotThrow(() => L.files(n), n);
-const overlay = S + "geometry-graphics/polygon-overlay.js", curves = K + "geometry/resolved-geometry-curves.js", land = K + "geometry/land-contours.js";
+const overlay = S + "geometry-graphics/polygon-overlay.js", curves = K + "geometry/resolved-geometry-curves.js", material = K + "geometry/geometry-material.js", land = K + "geometry/land-contours.js";
 const commitGraph = U + "ui/commit-graph.js", allFiles = L.files(), before = (l, a, b) => assert.ok(l.includes(a) && l.indexOf(a) < l.indexOf(b), a + "<" + b);
 const styledFeatures = pref(P, "erc/erc.css", "pcb-stackup/stackup.css", "pcb-editing/board-shape.css", "pcb-stackup/viastack.css",
   "drc/rules-editor.css", "pcb-pours/polygon-pour.css", "editor-tools/variants.css");
 const styleSlots = [...html.matchAll(/<template id="lazy-style:([^"]+)"><\/template>/g)].map(([, h]) => h);
 eq([styleSlots, L.files("WaffleLandContours"), L.files("WaffleBoardShape"), L.files("WaffleConnectivity"),
   L.files("WaffleExtensions").filter(f => /revision-store|format2\//.test(f)), L.files("WaffleContextMenu"), L.board()],
-[styledFeatures, [overlay, curves, land], [overlay, curves, P + "pcb-editing/board-shape.js"], [overlay, curves, land, P + "connectivity/connectivity.js"], [],
+[styledFeatures, [overlay, curves, material, land], [overlay, curves, material, P + "pcb-editing/board-shape.js"], [overlay, curves, material, land, P + "connectivity/connectivity.js"], [],
   [...L.files("WaffleLayer"), U + "workbench/context-menu.js"],
   ["WaffleStackup", "WaffleViaStack", "WafflePolygonPour", "WafflePolygonPourUI", "WaffleRooms", "WaffleRules", "WafflePCBDraw", "WafflePCBDrawUI"]]);
 assert.ok(!eager.includes(land) && !eager.includes(curves) && L.files("WafflePolygonPour").includes(curves) && !L.files("WaffleHistoryEntry").includes(commitGraph)
@@ -166,7 +166,7 @@ require("../support/async-suite.cjs")(async () => {
   const beforeDiag = rows(); await L.need("WaffleInputDiagnostics"); eq([rows(), JSON.stringify(rows()).includes("example-private")], [beforeDiag, false]);
   clr(); globalThis.WaffleRouter = {eager: true}; const [t, dp] = await L.need(["WaffleTeardrops", "WaffleDiffPair"]);
   eq([t.from, dp.from, globalThis.WaffleRouter.eager], [P + "pcb-editing/teardrops.js", P + "pcb-routing/diffpair.js", true]);
-  eq(appended, [overlay, curves, land, ...pref(P, "insights/net-intent.js", "insights/net-intent-index.js"), K + "transactions/edit-summary.js", K + "model/signals.js",
+  eq(appended, [overlay, curves, material, land, ...pref(P, "insights/net-intent.js", "insights/net-intent-index.js"), K + "transactions/edit-summary.js", K + "model/signals.js",
     S + "parsers/altium-records.js", P + "drc/altium-rules.js", K + "records/design-query-record.js", ...pref(P, "pcb-stackup/stackup-materials.js", "impedance/impedance.js",
       "pcb-stackup/stackup.js", "pcb-stackup/viastack.js"), ...pref(S + "geometry-graphics/", "vectorize.js", "stroke-font.js"), ...pref(P, "pcb-editing/pcb-text.js",
       "pcb-editing/pcb-text-rich.js", "calculations/calculation-intent.js", "calculations/calculation-core.js"), K + "records/note-fields.js", P + "query/query-fields.js",

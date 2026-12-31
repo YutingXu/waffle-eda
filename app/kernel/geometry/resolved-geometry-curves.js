@@ -59,7 +59,7 @@ globalThis.WaffleGeometryCurves = (function createGeometryCurves() {
     }
   }
   function artworkInk(shape, width, emit, preparePolygon) {
-    const reg = (outer, holes = []) => ({kind: "region", islands: [{outer, holes}]}), stk = centerline => ({kind: "stroke", centerline, width});
+    const reg = outer => ({kind: "region", islands: [{outer, holes: []}]}), stk = centerline => ({kind: "stroke", centerline, width});
     if (shape.kind === "circle") {
       if (Number.isFinite(shape.r) && shape.r > 0) { const lp = [arc([shape.x, shape.y], shape.r + (shape.fill ? Math.max(0, shape.width || 0) / 2 : 0), 0, 360)]; emit(shape.fill ? reg(lp) : stk(lp), shape.fill ? "disk" : "ring", true); }
       return true;
@@ -67,10 +67,16 @@ globalThis.WaffleGeometryCurves = (function createGeometryCurves() {
     const authored = shape.points; if (!authored?.length) return false;
     const exact = shape.fill && authored.length >= 3 && shape.regionShape && globalThis.WaffleBoardShape.regionOf(shape);
     if (exact) {
-      const es = lp => lp.map(e => e.kind === "arc" ? artworkArc(e) : e), outer = es(exact.contour);
-      emit(reg(outer, exact.cutouts.map(es)), "region", true);
-      if (shape.strokeOutline && shape.width > 0) emit(stk(outer), "outline", true);
-      return true;
+      const es = lp => lp.map(e => e.kind === "arc" ? artworkArc(e) : e), cut = exact.cutouts.length > 0;
+      if (cut && !globalThis.WaffleGeometryMaterial && typeof require === "function") require("./geometry-material.js");
+      const areas = cut ? globalThis.WaffleGeometryMaterial.regionAreas(exact) : [{outer: exact.contour, holes: []}];
+      if (areas.length) {
+        const islands = areas.map(({outer, holes}) => ({outer: es(outer), holes: holes.map(es)}));
+        emit({kind: "region", islands}, "region", true);
+        if (shape.strokeOutline && shape.width > 0) for (const {outer} of islands) emit(stk(outer), "outline", true);
+        return true;
+      }
+      return "empty";
     }
     const path = !shape.fill && globalThis.Waffle.pathArc(shape);
     if (path) { emit(stk([artworkArc(path)]), "arc", true); return true; }
