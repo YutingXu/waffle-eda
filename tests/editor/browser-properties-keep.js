@@ -976,46 +976,6 @@ module.exports = async function propertiesKeep(browser) {
       assert.equal(r.twins, 0, "two objects under one id are both deleted");
       assert.equal(r.missed, 0, "the journal missed nothing");
     }
-
-    // B5: selectedItems() cache never goes stale on in-place doc.items mutation (unrecorded or recorded).
-    {
-      const r = await run(() => {
-        const h = WaffleNavHost, d = h.doc(), J = WaffleJournal;
-        const orig = {id: "sel-cache-1", kind: "via", x: 1, y: 2, net: "", layer: "Multi", diameter: .6, drill: .3};
-        d.items.push(orig); h.edit(() => {}, "Add sel-cache", [orig]);
-        h.select(["sel-cache-1"]);
-        const first = h.selectedItems();
-        // In-place splice removal + touch/sync without bumping revision or selectionVersion.
-        const idx = d.items.indexOf(orig);
-        d.items.splice(idx, 1);
-        J.touch(h.project());
-        const afterRemoveUnrecorded = h.selectedItems();
-        J.sync(h.project());
-        const afterRemoveSync = h.selectedItems();
-        // Re-insert orig and sync so cache is warm again, then same-length in-place replacement.
-        d.items.splice(idx, 0, orig);
-        J.touch(h.project()); J.sync(h.project());
-        const warmed = h.selectedItems();
-        const repl = {...orig, x: 9};
-        d.items[idx] = repl;
-        J.touch(h.project());
-        const whileUnrecorded = h.selectedItems();
-        J.sync(h.project());
-        const afterSync = h.selectedItems();
-        // Clean up.
-        d.items.splice(d.items.indexOf(repl), 1);
-        h.edit(() => {}, "Remove sel-cache", [repl]);
-        return {
-          firstRef: first.length === 1 && first[0] === orig,
-          afterRemoveUnrecordedLen: afterRemoveUnrecorded.length,
-          afterRemoveSyncLen: afterRemoveSync.length,
-          warmedRef: warmed.length === 1 && warmed[0] === orig,
-          unrecordedRef: whileUnrecorded.length === 1 && whileUnrecorded[0] === repl,
-          afterSyncRef: afterSync.length === 1 && afterSync[0] === repl
-        };
-      });
-      assert.deepEqual(r, {firstRef: true, afterRemoveUnrecordedLen: 0, afterRemoveSyncLen: 0, warmedRef: true, unrecordedRef: true, afterSyncRef: true}, "selectedItems() never returns stale cache across in-place doc.items mutations");
-    }
     assert.deepEqual(errors, []);
     console.log("PASS Properties stays when an edit names nothing it shows, and always reads as one built afresh");
   } finally { await context.close(); }

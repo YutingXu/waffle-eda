@@ -34,9 +34,7 @@
   let canvasInput=null, inputLoad=null, pendingInput=[];
   const coldContacts=new Map();
   const SHOWN=Object.freeze({shown:true});// a "change" that edits nothing (announceChange)
-  let selItemsCache=null,selItemsKey="",selItemsList=null,facts=null,factsKey="";
-  const clearSelItemsCache=()=>{selItemsCache=null;selItemsKey="";selItemsList=null;facts=null;factsKey="";};
-  function navEmit(t,detail){if(t==="replace"){clearSelItemsCache();globalThis.WaffleHoldings?.shown(project);rotateProjectScope(detail);if(!detail?.sameProject&&framed.has("change"))framed.set("change",SHOWN);}if(t==="replace"||t==="document"){clearSelItemsCache();cancelInput();}else if(t==="panes")canvasInput?.prune();for(const f of navListeners.get(t)||[])try{f(detail);}catch(e){globalThis.console?.error?.(e);}
+  function navEmit(t,detail){if(t==="replace"){globalThis.WaffleHoldings?.shown(project);rotateProjectScope(detail);if(!detail?.sameProject&&framed.has("change"))framed.set("change",SHOWN);}if(t==="replace"||t==="document")cancelInput();else if(t==="panes")canvasInput?.prune();for(const f of navListeners.get(t)||[])try{f(detail);}catch(e){globalThis.console?.error?.(e);}
     if(frameListeners.get(t)?.size)frameEmit(t,detail);}
   // Events of one type between two frames reach a frame listener once: with their detail when they all carry the
   // same one (the same object, or objects with the same source), else with none. An edit and a project shown
@@ -525,12 +523,11 @@
       saving:setFolderSaving,
       // What is read from disk into the project shown (run), and all of it that comes together, as an outside change.
       outside(run){
-        clearSelItemsCache();
         const {resume}=clearForEdit(undefined,{derived:true,disk:true});
-        try{return run();}finally{clearSelItemsCache();if(resume){refreshDefs();refresh();resume();navEmit("reread");}}
+        try{return run();}finally{if(resume){refreshDefs();refresh();resume();navEmit("reread");}}
       },
       // Disk edits invalidate the same pending commands and release checks as local edits.
-      updated(detail){clearSelItemsCache();if(detail?.purpose==="disk")advanceRevision();followLive();refreshDefs();refresh();
+      updated(detail){if(detail?.purpose==="disk")advanceRevision();followLive();refreshDefs();refresh();
         const schematic=detail?.kind==="schematic"||detail?.kind==="project"||detail?.kind==="library";
         if(schematic)WaffleHierarchy.invalidatePublished(project);
         // A board reloaded from disk can change the ECO without an editor edit or navigation.
@@ -702,7 +699,6 @@
   // Back to a state (way: the store's rollback, or reject for an edit that was refused), the project and what is in it
   // the same objects: also from a snapshot taken before the store was here, which may hold the edit by now.
   const revive=(s,hint,way="rollback")=>{
-    clearSelItemsCache();
     if(UNDO&&s.project==null)return UNDO[way](s,hint);
     const was=JSON.parse(s.project);
     if(was.id!==project.id||s.projectEpoch!==activeEntry.projectEpoch)return was;
@@ -1350,31 +1346,18 @@
   }
   // Properties inspector controller (app/shell/workbench/inspector-host.js).
   function selectedItems(ids=selectedIds){
-    if(!ids.size)return [];
-    const d=doc(),mine=ids===selectedIds,j=mine?journal():null;
-    const cacheable=mine&&!j?.unrecorded?.();
-    const key=cacheable?selectionVersion+"|"+revision+"|"+current+"|"+d.items.length+"|"+(j?.recordedVersion?.()??""):"";
-    if(cacheable&&key===selItemsKey&&selItemsList===d.items)return selItemsCache;
-    const byId=ids.size?documentItems(d)?.byId:null,out=[];
+    const d=doc(),byId=ids.size?documentItems(d)?.byId:null,out=[];
     if(byId)for(const id of ids){const i=byId.get(id);if(i)out.push(i);}
-    const res=out.length===ids.size?out:d.items.filter(i=>ids.has(i.id));
-    if(cacheable){selItemsCache=res;selItemsKey=key;selItemsList=d.items;}
-    return res;
+    return out.length===ids.size?out:d.items.filter(i=>ids.has(i.id));
   }
   // What the commands' needs (keymap.js SELECTION) read. The objects are kept until the selection or the document changes;
   // the rest is as it stands.
+  let facts=null,factsKey="";
   function selectionFacts(){
     const key=[selectionVersion,revision,current].join("|");if(key===factsKey)return facts;
     const d=doc(),items=selectedItems();factsKey=key;
-    const parts=[],pours=[],unions=new Set();
-    for(let k=0;k<items.length;k++){
-      const i=items[k];
-      if(i.kind==="part")parts.push(i);
-      else if(i.kind==="polygon"&&!i.cutout)pours.push(i);
-      const u=i.unionId||(typeof i.groupId==="string"&&i.groupId.startsWith("union:")?i.groupId:"");
-      unions.add(u);
-    }
-    return facts={kind:d.kind,items,parts,pours,unions,
+    return facts={kind:d.kind,items,parts:items.filter(i=>i.kind==="part"),pours:items.filter(i=>i.kind==="polygon"&&!i.cutout),
+      unions:new Set(items.map(i=>i.unionId||(String(i.groupId).startsWith("union:")?i.groupId:""))),
       get primary(){return active();},get highlight(){return highlight;},get held(){return carrying()||!pcb()&&(!!drag||!!fieldSel||tool==="label");},
       get turns(){return canRotate(true);},
       // Why nothing selected on a sheet turns, and the component whose own text is selected.

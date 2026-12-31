@@ -189,14 +189,9 @@ globalThis.WaffleInspectorHost = (() => {
       const E = G.WaffleEditSummary;
       if (!E || !h.pcb() || h.tool() !== "select" || !h.selectedIds().size || G.WafflePCBDrawUI?.session) return null;
       const items = h.selectedItems(), tuned = !!d.lengthTuning?.meanders?.length;
-      let hasPart = false;
-      for (let k = 0; k < items.length; k++) {
-        const i = items[k];
-        if (i.unionId || i.groupId || tuned && i.kind === "track") return null;
-        if (i.kind === "part") hasPart = true;
-      }
+      if (items.some(i => i.unionId || i.groupId || tuned && i.kind === "track")) return null;
       const project = h.project(), defs = h.defs(), cursor = E.cursor(d, {project, defs});
-      return cursor?.stamp ? {doc: d, project, cursor, inputs: selectionInputs(), items, hasPart} : null;
+      return cursor?.stamp ? {doc: d, project, cursor, inputs: selectionInputs(), items} : null;
     }
     const PLACED = new Set(["x", "y", "angle"]);
     function placedOnly(a, b) {
@@ -231,23 +226,17 @@ globalThis.WaffleInspectorHost = (() => {
       const S = E.of(d, built.cursor, {project, defs});
       if (!S?.outside || S.outside.any || S.outside.pours) return false;
       const items = h.selectedItems(), selectedIds = h.selectedIds();
-      if (items !== built.items && (items.length !== built.items.length || items.some((item, k) => item !== built.items[k]))) return false;
-      let placed = null;
-      if (selectedIds.size === 1) {
-        const id = selectedIds.values().next().value, x = S.objects.get(id);
-        if (x) {
-          const keys = x.was && x.now && x.now.item === items[0] ? placedOnly(x.was.item, x.now.item) : null;
-          if (!keys) return false;
-          placed = keys;
-        }
-      } else if (selectedIds.size <= S.objects.size) {
-        for (const id of selectedIds) if (S.objects.has(id)) return false;
-      } else {
-        for (const id of S.objects.keys()) if (selectedIds.has(id)) return false;
-      }
-      if (built.hasPart) for (const x of S.objects.values()) {
+      if (items.length !== built.items.length || items.some((item, k) => item !== built.items[k])) return false;
+      if (items.some(i => i.kind === "part")) for (const x of S.objects.values()) {
         if (x.was?.kind !== "part" && x.now?.kind !== "part") continue;
         if (!x.was || !x.now || !placedOnly(x.was.item, x.now.item)) return false;
+      }
+      let placed = null;
+      for (const id of selectedIds) {
+        const x = S.objects.get(id); if (!x) continue;
+        const keys = selectedIds.size === 1 && x.was && x.now && x.now.item === items[0] ? placedOnly(x.was.item, x.now.item) : null;
+        if (!keys) return false;
+        placed = keys;
       }
       if (placed && !showPlaced(panel, items[0], placed)) return false;
       built.cursor = S.cursor; return true;
@@ -333,20 +322,6 @@ globalThis.WaffleInspectorHost = (() => {
       if (G.WaffleLengthUI) show(G.WaffleLengthUI, panel); else G.WaffleLazy.appendOnLoad("WaffleLengthUI", panel, show, h.info);
       return true;
     }
-    let subjectVer = -1, subjectIds = "";
-    const idsKey = ids => {
-      const v = h.selectionVersion();
-      if (v === subjectVer) return subjectIds;
-      subjectVer = v;
-      if (ids.size <= 32) return subjectIds = [...ids].join();
-      let h1 = G.WaffleGeometry.fnv1a(String(ids.size)), h2 = G.WaffleGeometry.fnv1a(String(ids.size), 1);
-      for (const id of ids) {
-        const s = String(id);
-        h1 = G.WaffleGeometry.fnv1a(",", G.WaffleGeometry.fnv1a(s, h1));
-        h2 = G.WaffleGeometry.fnv1a(s, G.WaffleGeometry.fnv1a("|", h2));
-      }
-      return subjectIds = ids.size + ":" + h1.toString(36) + ":" + h2.toString(36);
-    };
     function inspect(reuseOverview = false, launch = false) {
       h.onInspectStart?.();
       dirty = !visible || !h.viewportVisible() && !launch;
@@ -356,7 +331,7 @@ globalThis.WaffleInspectorHost = (() => {
       watch(panel);
       // (Its sections get their headings before a field is typed in again: a field that moves gives its value.)
       const K = G.WaffleUIKit, draw = () => { const owed = dirty; dirty = false; prune(); drawInspector(panel, !owed && reuseOverview); G.WaffleShell?.decorateInspector?.(); };
-      const subject = () => { const project = h.project(), d = h.doc(), ids = h.selectedIds(), k = idsKey(ids); return [project.id + "," + d.id + "," + h.tool() + (k ? "," + k : ""), project, d, ids.size ? h.active() : d.outline]; };
+      const subject = () => { const project = h.project(), d = h.doc(), ids = h.selectedIds(); return [[project.id, d.id, h.tool(), ...ids].join(), project, d, ids.size ? h.active() : d.outline]; };
       if (K) dirty = !K.redraw(panel, draw, subject, {late: true, keep: keepsKeyboard});
       // (A field with the keyboard waits for the kit, which holds this for it.)
       else if (panel.contains(document.activeElement) && document.activeElement.matches("input:not([type=checkbox],[type=radio]),textarea")) {
