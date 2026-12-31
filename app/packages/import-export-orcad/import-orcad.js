@@ -151,7 +151,8 @@ globalThis.WaffleOrcadImport = (() => {
     const design = R().open(bytes, type => lost.set(type, (lost.get(type) || 0) + 1)), text = design.text;
     const font = index => { const f = design.fonts[Math.max(0, index - 1)]; return f ? {...f, size: r6((f.size || 9) * UNIT)} : {family: "Arial", size: 9 * UNIT}; };
     // OrCAD compares names without case. The first spelling stands for all.
-    const spelling = new Map(), net = s => { const k = s.trim().toUpperCase(); if (!spelling.has(k)) spelling.set(k, s.trim()); return spelling.get(k); };
+    // A bus such as D[7:0] is D[7..0] in Waffle.
+    const spelling = new Map(), net = s => { const name = s.trim().replace(/\[(\d+)[:-](\d+)\]$/, "[$1..$2]"), k = name.toUpperCase(); if (!spelling.has(k)) spelling.set(k, name); return spelling.get(k); };
     const omit = what => notes.add(what + " omitted");
     // The properties of a record, by name.
     const propertiesOf = record => new Map((record?.pairs || []).map(([k, v]) => [text(k), text(v).trim()]).filter(([, v]) => v));

@@ -64,13 +64,16 @@ const model = read(source, sink);
     design.root.pages.length = 1;
     return Object.assign(design, {page: (...a) => Object.assign(page(...a), {parts: [], globals: [], offPage: [], ports: [], busEntries: [], graphics: [], titleBlocks: [], nets: new Map([[1, ["A"]], [2, ["B"]]]),
       wires: [{id: 1, net: 1, a: [100, 200], b: [300, 200], dots: 0, aliases: [{text: "A", at: [200, 200], turn: 0, font: 0}]},
-        {id: 2, net: 2, a: [200, 100], b: [200, 300], dots: 0, aliases: [{text: "B", at: [200, 120], turn: 0, font: 0}]}]})});
+        {id: 2, net: 2, a: [200, 100], b: [200, 300], dots: 0, aliases: [{text: "B", at: [200, 120], turn: 0, font: 0}]},
+        {id: 3, net: 3, bus: true, a: [100, 400], b: [300, 400], dots: 0, aliases: [{text: "D[7:0]", at: [100, 400], turn: 0, font: 0}]}]})});
   }};
   const sheet = read(source).documents[0];
   globalThis.WaffleOrcadRecords = R;
-  const [a, b] = sheet.items.filter(i => i.kind === "netlabel");
+  const [a, b, bus] = sheet.items.filter(i => i.kind === "netlabel");
   assert.ok(a.text === "A" && a.x !== 50.8 && a.y === 50.8, "the label moved along its wire, off the crossing");
   assert.deepEqual([b.text, b.x, b.y], ["B", 50.8, 30.48]);
+  // Written this way, a connector on the bus joins D7 on another sheet.
+  assert.equal(bus.text, "D[7..0]");
 }
 {
   const library = edit => changed((stream, data) => stream === "Library" ? edit(data) : null);
