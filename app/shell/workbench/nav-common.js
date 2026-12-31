@@ -411,13 +411,14 @@ globalThis.WaffleNavCommon = (() => {
     trigger.classList.add("action-menu-button");
     trigger.onclick = async () => {
       // Expanded from the press on: a panel that waits for its open menu must not take the button away while the menu loads.
-      trigger.setAttribute("aria-expanded", "true"); loadingMenu = trigger;
+      // (Busy until then: it is no open menu to the press that gives the drawing the keyboard, shell.js onFramePress.)
+      trigger.setAttribute("aria-expanded", "true"); trigger.setAttribute("aria-busy", "true"); loadingMenu = trigger;
       try {
         const menu = await globalThis.WaffleLazy.need("WaffleContextMenu");
         const entries = typeof commands === "function" ? await commands() : commands;
         if (trigger.isConnected && !trigger.disabled) return menu.dropdown(trigger, entries, options);
       } catch (err) { globalThis.WaffleNavHost?.info(err.message); }
-      finally { if (loadingMenu === trigger) loadingMenu = null; }
+      finally { trigger.removeAttribute("aria-busy"); if (loadingMenu === trigger) loadingMenu = null; }
       trigger.setAttribute("aria-expanded", "false");
     };
     trigger.addEventListener("keydown", event => {

@@ -50,6 +50,12 @@ const show = process.argv.includes("--show");
       box.remove(); return drawn;
     }), [true]));
 
+    // The menus are as if they still loaded, until menusLoad() in the page.
+    const holdMenus = () => page.evaluate(() => {
+      const menus = WaffleContextMenu, lazy = WaffleLazy;
+      const loaded = new Promise(done => { globalThis.menusLoad = () => { globalThis.WaffleContextMenu = menus; globalThis.WaffleLazy = lazy; done(menus); }; });
+      globalThis.WaffleContextMenu = undefined; globalThis.WaffleLazy = {...lazy, need: names => names === "WaffleContextMenu" ? loaded : lazy.need(names)};
+    });
     // A pour that finishes, or an edit of another window, draws a panel again under the menu of one of its buttons.
     await test("a menu stays with its button", async () => {
       await page.evaluate(() => WaffleLazy.need(["WaffleUIKit", "WaffleContextMenu"]));
@@ -75,12 +81,7 @@ const show = process.argv.includes("--show");
         }
         // Pressed while the menus still load: the button that takes its place opens the menu, unless it is another object's.
         for (const subject of how === "redraw" ? ["two", "three"] : ["two"]) {
-          await page.evaluate(() => {
-            const menus = WaffleContextMenu, lazy = WaffleLazy;
-            const loaded = new Promise(done => { globalThis.menusLoad = () => { globalThis.WaffleContextMenu = menus; globalThis.WaffleLazy = lazy; done(menus); }; });
-            globalThis.WaffleContextMenu = undefined; globalThis.WaffleLazy = {...lazy, need: names => names === "WaffleContextMenu" ? loaded : lazy.need(names)};
-            menuBox.lastChild.focus();
-          });
+          await holdMenus(); await page.evaluate(() => menuBox.lastChild.focus());
           await page.keyboard.press("ArrowDown");
           await page.evaluate(subject => { const old = menuBox.lastChild; menuBox.subject = subject; drawMenuBox(); if (old === menuBox.lastChild) throw Error("not drawn again"); menusLoad(); }, subject);
           await page.waitForTimeout(50);
@@ -105,6 +106,15 @@ const show = process.argv.includes("--show");
         menus.close(); box.remove();
         return out;
       }), [true, 2, false, false, false], "one press, one button");
+    });
+
+    // A button of the frame gives the drawing the keyboard, but for the menu it opens: one that still loads is not open.
+    await test("a menu button of the frame pressed twice while its menu loads", async () => {
+      await page.evaluate(() => WaffleLazy.need("WaffleContextMenu")); await holdMenus();
+      const zoom = page.locator("#zoom-value"); await zoom.click(); await zoom.click();
+      await page.evaluate(() => menusLoad()); await page.waitForTimeout(50);
+      assert.deepEqual(await page.evaluate(() => [WaffleContextMenu.isOpen(), document.activeElement.localName, document.querySelector("#zoom-value").getAttribute("aria-expanded"), document.querySelector("#zoom-value").hasAttribute("aria-busy")]),
+        [false, "canvas", "false", false]);
     });
 
     const field = () => page.evaluate(() => { const a = document.activeElement; return a.getAttribute("aria-label") || a.localName; });
