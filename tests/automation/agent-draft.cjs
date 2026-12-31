@@ -104,6 +104,21 @@ require("../support/async-suite.cjs")(async () => {
     await once.run("connect_pins", {sheet: sense.id, net: "SENSED", pins: [{designator: "R21", pin: "1"}]});
     assert.deepEqual(rowsOf(await once.run("inspect_net", {net: "MAIN_IN", document_id: sense.id})), [["Sense", "SENSED", ["R20", "R21"]]]);
   } finally { once.close(); }
+  // All channels of a sheet are on one net of the sheet above, whose real name ends like that of a channel: it is no name of one channel alone.
+  const bias = Waffle.sheet("schematic", "Bias"), r30 = {...r9, id: "bias-r", ref: "R30", link: "bias-r"}, r31 = {...r30, id: "bias-r2", ref: "R31", y: 80, link: "bias-r2"};
+  const twice = WaffleSchObjects.make("sheetsymbol", [250, 290], {name: "Repeat(Ch,1,2)", sheet: bias.id, entries: [{id: "e1", name: "REF", io: "input", side: "left", offset: 2.54}]}), tie = WaffleSchObjects.entryPoint(twice, twice.entries[0]);
+  const real = {id: "ref-l", kind: "netlabel", text: "", x: tie[0], y: tie[1], angle: 0};
+  bias.items.push(r30, r31, WaffleSchObjects.make("port", [x, y], {text: "REF", io: "input"}));
+  top.items.push(twice, real); project.documents.push(bias);
+  for (const net of ["REF_Ch1", "REF_Ch2"]) {
+    real.text = net; epoch++;
+    const both = WaffleAgentDraft.open();
+    try {
+      assert.deepEqual((await both.run("inspect_net", {net, document_id: bias.id})).places.map(f => f.name_on_sheet), ["REF", "REF"]);
+      const {step, reason} = await both.run("connect_pins", {sheet: bias.id, net, pins: [{designator: "R31", pin: "1"}]});
+      assert.deepEqual([step?.documents, reason], [["Bias"], undefined]);
+    } finally { both.close(); }
+  }
   // An imported board keeps the copper of its file until something fills it: the first step says that it is filled again.
   const bytes = require("node:fs").readFileSync(require("node:path").join(__dirname, "../fixtures/import/demo.kicad_pcb"));
   project = (await WaffleTranslatorClient.import([{name: "demo.kicad_pcb", bytes}], {})).model; front = project.documents.find(d => d.kind === "pcb"); epoch++;

@@ -862,8 +862,9 @@ globalThis.WaffleDraftTools = (() => {
     const sheet = a.sheet != null ? A.findDocument(p, a.sheet) : p.documents.find(d => d.kind === "schematic");
     if (sheet?.kind === "schematic") {
       for (const x of a.pins) notOfAll(p, x.designator, [sheet]);
-      const [on] = a.net == null ? [] : netIn(p, [sheet], net => up(net) === up(a.net), defsOf(p)), suffix = up(on?.at?.instance.suffix);
-      if (suffix && on.own.length && up(a.net).endsWith(suffix)) ofAll({doc: sheet}, [], a.net, on.own.join(", "));
+      const name = up(a.net), places = a.net == null ? [] : netIn(p, [sheet], net => up(net) === name, defsOf(p));
+      const only = places.find(f => f.own?.length && f.at.instance.suffix && name.endsWith(up(f.at.instance.suffix)) && !places.some(o => o !== f && o.own.some(own => f.own.includes(own))));   // the others call that net otherwise
+      if (only) ofAll({doc: sheet}, [], a.net, only.own.join(", "));
     }
     if (a.no_connect) return a.net == null ? leaveOpen(a, ids) : refuse("Name a net or leave the pins open with no_connect, not both.");
     const {untrusted_design_text: t} = call("connect", a);
