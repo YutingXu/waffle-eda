@@ -95,24 +95,6 @@ function same(view, row, label) {
   for (let k = 0; k < 5000; k++) PM.release(PM.replace(pvs[k % 20], mkP(k % 20)));
   assert.ok(PM.bytes().points <= 4 * start); pvs.forEach((v, n) => same(v, mkP(n), "p" + n));
 }
-{ // packPoints: page items stay plain objects, their paths wait in a pool
-  const mk = () => [{id: "t0", kind: "track", width: .2, points: [[0, 0], [1.25, -2.5], [10, 20]]}, {id: "t1", kind: "track", points: [[1 / 3, -0], [NaN, Infinity]], width: .15},
-    {id: "v0", kind: "via", x: 5, y: 6}, {id: "t2", kind: "track", points: []}, {id: "t3", kind: "track", points: [[1, 2, 3]]}, JSON.parse('{"id":"t4","__proto__":{"a":1},"points":[[7,8]]}')];
-  const orig = mk(), list = mk(), shapes = [{kind: "path", points: [[-1, -1], [1, 1]]}], lists = [list, shapes], packed = () => list.map(P.isPointsPacked), out = [];
-  eq([P.packPoints(lists, {fresh: true, lists: true}), packed().some(Boolean)], [{packed: 0, points: 0}, false]); // below minPoints
-  eq([P.packPoints(lists, {fresh: true, lists: true, minPoints: 1}), packed(), P.isPointsPacked(shapes[0])], [{packed: 4, points: 8}, [true, true, false, false, false, true], true]);
-  for (const k of [0, 1]) { eq([P.pointCount(list[k]), P.readPoints(list[k], out)], [orig[k].points.length, orig[k].points.length]); assert.deepStrictEqual(out.slice(0, 2 * orig[k].points.length), orig[k].points.flat()); }
-  eq(packed().slice(0, 2), [true, true]);
-  list.forEach((item, k) => { assert.deepStrictEqual(Object.keys(item), Object.keys(orig[k])); assert.equal(JSON.stringify(item), JSON.stringify(orig[k])); assert.deepStrictEqual(structuredClone(item), structuredClone(orig[k])); assert.deepStrictEqual({...item}, {...orig[k]}); });
-  const [first] = list; first.points[0][0] = 42.5; first.points.push([99, 100]); // a read makes them live, an edit of them stays
-  eq([packed()[0], P.packPoints(lists, {lists: true, minPoints: 1}).packed, list[0] === first, packed()[0], P.pointCount(first), first.points], [false, 3, true, true, 4, [[42.5, 0], [1.25, -2.5], [10, 20], [99, 100]]]);
-  first.points = null; eq([first.points, P.pointCount(first), P.packPoints(list, {minPoints: 1}).packed], [null, 0, 0]);
-  const gone = [{id: "d0", points: [[1, 2], [3, 4]]}, {id: "d1", points: [[5, 6], [7, 8]]}]; P.packPoints(gone, {fresh: true, minPoints: 1}); void gone[1].points;
-  for (const item of gone) { delete item.points; item.points = [[77, 88]]; eq([P.isPointsPacked(item), P.pointCount(item), P.readPoints(item, out)], [false, 1, -1]); }
-  eq([P.packPoints(gone, {minPoints: 1}).packed, gone[0].points, gone[1].points], [0, [[77, 88]], [[77, 88]]]);
-  const cold = [{id: "f0", points: [[1, 2], [3, 4]]}]; P.packPoints(cold, {fresh: true, minPoints: 1}); const child = Object.create(Object.freeze(cold[0]));
-  eq(child.points, [[1, 2], [3, 4]]); child.points = [[9, 10]]; eq([child.points, cold[0].points], [[[9, 10]], [[1, 2], [3, 4]]]);
-}
 // Boards, releaseLater & heap memory
 const corpus = path.join(process.env.HOME || "", ".cache/waffle/permissive-corpus/altium");
 const loadFile = f => oracle.load([{name: path.basename(f), bytes: new Uint8Array(fs.readFileSync(f))}]).board.items;

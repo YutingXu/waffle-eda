@@ -286,7 +286,7 @@ globalThis.WaffleUndoStore = (() => {
     return {bytes: history + shadow, history, budget: budget(), records: S.J.end() - S.J.start(), branches: S.branches.length, shadow, verified: S.verified, mismatch: S.mismatch, warm: S.warm}; };
 
   function createInstance() {
-    const S = state(), J = S.J = WaffleJournal.create({verify: strict, paths: () => G.WafflePackedBoard, isDerived: k => WaffleCopper.isDerived(k), pours: () => G.WafflePCBPours, tables: () => G.WaffleTableData,
+    const S = state(), J = S.J = WaffleJournal.create({verify: strict, isDerived: k => WaffleCopper.isDerived(k), pours: () => G.WafflePCBPours, tables: () => G.WaffleTableData,
       wireStretch: i => G.Waffle?.wireStretchState?.(i), restoreWireStretch: (i, st) => G.Waffle?.restoreWireStretch?.(i, st),
       waiting: () => recordSoon(S), recording() { G.clearTimeout?.(S.timer); S.timer = 0; clearTouchIdle(S); },
       captured(first) { warmLater(S); if (first && S.H) lift(S, S.H, S.F || []); }, weigh: r => { S.logBytes += recsBytes(S, r); }, recorded: r => authored(S, r, 1)});

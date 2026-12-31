@@ -90,18 +90,4 @@ J.touch(project, {doc: board, items: [parts[0]]}); assert.equal(J.documentItems(
   assert.deepEqual([v.byId.get("dup"), [...v.counts].filter(([, n]) => n > 0)], [two, [["track", 1]]]);
   for (let k = 0; k < 2; k++) assert.deepEqual([J.placeOf(d, one), J.placeOf(d, two), J.placeOf(d, "dup")], [0, 1, -1]);
 }
-// Paths that the board holds packed: recording reads them where they lie, and Undo writes over them
-{
-  loadApp("packed-board"); const PB = WafflePackedBoard, p = A.project("Packed"), d = boardOf(p), h = [], f = [];
-  const path = (i, n) => Array.from({length: n}, (_, k) => [i + k * .5, i % 3 ? k : k / 7]);
-  for (let i = 0; i < 300; i++) d.items.push({id: "p" + i, kind: "track", layer: "Top", width: .2, points: path(i, i === 5 ? 400 : 3)});
-  d.items.push({id: "odd", kind: "track", layer: "Top", width: .2, points: [[-0, 0], [NaN, 1]]}); const plain = JSON.parse(JSON.stringify(p)); U.reset(); J.sync(plain); const hash = J.hash();
-  PB.packPoints(d.items, {fresh: true, minPoints: 1}); U.reset(); J.sync(p); assert.equal(J.hash(), hash, "a packed path records as the same path unpacked");
-  const packed = () => d.items.filter(PB.isPointsPacked).length; assert.equal(packed(), 300);
-  J.touch(p); J.sync(p); assert.deepEqual([packed(), J.hash()], [300, hash], "comparing the whole board leaves its paths packed");
-  const [x, y, z] = d.items, mark = U.mark(p); x.points = [[10, 20], [30, 40]]; x.locked = true; y.points[0][0] = 77; y.locked = true; z.width = .3; J.record(p, {doc: d, items: [x, y, z]}); U.checkpoint(h, f, mark);
-  PB.packPoints(d.items, {minPoints: 1}); assert.ok(PB.isPointsPacked(x)); const edited = J.hash(); J.touch(p); J.sync(p); assert.equal(J.hash(), edited, "packing an edited path is no edit");
-  const was = [path(0, 3), path(1, 3)]; assert.ok(U.jump(h, f, U.mark(p), -1)); assert.deepEqual([x.points, y.points, "locked" in x, z.width, J.hash()], [...was, false, .2, hash]);
-  assert.equal(PB.isPointsPacked(x), false); PB.packPoints(d.items, {minPoints: 1}); assert.deepEqual([x.points, y.points], was); J.touch(p); J.sync(p); assert.equal(J.hash(), hash);
-}
 console.log("PASS document-items");

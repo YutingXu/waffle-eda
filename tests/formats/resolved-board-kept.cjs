@@ -287,10 +287,6 @@ function run(extra, steps, seed, label) {
   for (let i = 1; i < 40; i++) { const seen = G.preview(view, [{kind: "item", owner: owner("tr1"), value: {...track, points: [[i, 0], [i + 5, 0]]}}]); assert.equal(seen.owner(owner("tr1"), true).features[0].bounds[0], i - .1); }
   assert.equal(box(), was, "a preview keeps its extents apart");
   assert.ok(!Object.isFrozen(poly[0]) && !Object.isFrozen(poly)); U.reset();
-  const B = WafflePackedBoard, path = JSON.stringify(track.points); B.packPoints(doc.items, {fresh: true, minPoints: 1}); J.touch(project); J.sync(project);
-  const packed = doc.items.find(i => i.id === "tr1"); void packed.points; B.packPoints(doc.items, {minPoints: 1}); assert.ok(B.isPointsPacked(packed));
-  const [line] = G.readEditor(project, doc).owner(owner("tr1")).features[0].ink.centerline;
-  assert.ok(B.isPointsPacked(packed) && JSON.stringify([line.a, line.b]) === path, "a packed path is read where it lies"); U.reset();
   const alternate = {...def, footprints: [{name: "alt", pads: [], shapes: []}]}, placed = () => Waffle.placedDefinition(new Map([["D1", alternate]]), {def: "D1", footprintName: "alt"}, doc), before = placed();
   assert.equal(placed(), before); alternate.name = "renamed"; assert.equal(placed().name, "renamed", "a definition with another footprint follows an edit in place");
 }

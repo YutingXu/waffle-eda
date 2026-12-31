@@ -67,26 +67,17 @@ globalThis.WaffleJournal = (() => {
     if (Array.isArray(x)) return capArr(x, depth);
     return isPlainObj(x) ? capSubObj(x, depth + 1) : undefined;
   }
-  // A path that the board holds packed (WafflePackedBoard) is read where it lies, into pathBuf: item.points would unpack it.
-  // How many numbers it has; 0: not packed, or not finite.
-  let paths = null, pathBuf = new Float64Array(256);
-  function packedPath(e) {
-    const n = paths ? paths.readPoints(e, pathBuf) * 2 : 0; if (n > pathBuf.length) { pathBuf = new Float64Array(n * 2); paths.readPoints(e, pathBuf); }
-    for (let i = 0; i < n; i++) if (!Number.isFinite(pathBuf[i])) return 0; return Math.max(n, 0);
-  }
-  const samePath = (n, sv) => { if (!isObj(sv) || sv.length !== n) return false; for (let i = 0; i < n; i++) if (pathBuf[i] !== sv[i]) return false; return true; };
-  const capPath = n => { const a = new Array(n); for (let i = 0; i < n; i++) a[i] = pathBuf[i] === 0 ? 0 : pathBuf[i]; snapBytes += n * 9 + 2; return a; };
   function capSubObj(e, depth) {
     if (depth > 64) return undefined;
     const base = snapTmp.length; snapBytes += 2;
     for (const k of Object.keys(e)) {
-      const path = k === "points" ? packedPath(e) : 0, x = path ? e : e[k], t = typeof x;
+      const x = e[k], t = typeof x;
       if (t === "string") { snapBytes += k.length + x.length + 6; snapTmp.push(x); snapKTmp.push(k); continue; }
       if (t === "number") { snapBytes += k.length + 12; snapTmp.push(Number.isFinite(x) ? (x === 0 ? 0 : x) : null); snapKTmp.push(k); continue; }
       if (x === undefined || t === "function" || t === "symbol") continue;
       if (t === "boolean" || x === null) { if (k === "locked" && x === true) snapLocked = true; snapBytes += k.length + 9; snapTmp.push(x); snapKTmp.push(k); continue; }
       snapBytes += k.length + 4;
-      const cv = path ? capPath(path) : capVal(x, depth); if (cv === undefined) { snapTmp.length = base; snapKTmp.length = base; return undefined; }
+      const cv = capVal(x, depth); if (cv === undefined) { snapTmp.length = base; snapKTmp.length = base; return undefined; }
       snapTmp.push(cv); snapKTmp.push(k);
     }
     const count = snapTmp.length - base, ks = matchRecentKeys(base, count), out = new Array(count + 2);
@@ -119,16 +110,16 @@ globalThis.WaffleJournal = (() => {
   function sameSubObj(e, ks, arr) {
     if (!isPlainObj(e) || typeof e.toJSON === "function") return false;
     const eks = Object.keys(e), n = ks.length; let i = 0;
-    for (let j = 0; j < eks.length; j++) { const k = eks[j], path = k === "points" ? packedPath(e) : 0, x = path ? null : e[k]; if (x === undefined || typeof x === "function" || typeof x === "symbol") continue;
-      if (i >= n || ks[i] !== k) return false; const sv = arr[i + 2]; if (path ? !samePath(path, sv) : x !== sv && !sameVal(x, sv)) return false; i++; }
+    for (let j = 0; j < eks.length; j++) { const k = eks[j], x = e[k]; if (x === undefined || typeof x === "function" || typeof x === "symbol") continue;
+      if (i >= n || ks[i] !== k) return false; const sv = arr[i + 2]; if (x !== sv && !sameVal(x, sv)) return false; i++; }
     return i === n;
   }
   function sameSnap(e, arr) {
     if (!isPlainObj(e) || typeof e.toJSON === "function") return false;
     const ks = arr[0], n = ks.length; let i = 0;
     for (const k in e) { if (!snapCleanProto && !hasOwn.call(e, k)) continue;
-      const path = k === "points" ? packedPath(e) : 0, x = path ? null : e[k]; if (x === undefined || typeof x === "function" || typeof x === "symbol") continue;
-      if (i >= n || ks[i] !== k) return false; const sv = arr[i + 2]; if (path ? !samePath(path, sv) : x !== sv && !sameVal(x, sv)) return false; i++; }
+      const x = e[k]; if (x === undefined || typeof x === "function" || typeof x === "symbol") continue;
+      if (i >= n || ks[i] !== k) return false; const sv = arr[i + 2]; if (x !== sv && !sameVal(x, sv)) return false; i++; }
     return i === n;
   }
   function sameSnapVal(a, b) {
@@ -871,7 +862,7 @@ globalThis.WaffleJournal = (() => {
     sync(project, held) {
       if (project) this.pending = project;
       if (!this.dirty && !this.scope && !this.owed && this.root && this.root.ref === (this.pending || this.root.ref)) return;
-      snapCleanProto = checkCleanProto(); paths = this.host.paths?.() ?? null;
+      snapCleanProto = checkCleanProto();
       const p = this.pending || this.root?.ref, sc = this.dirty ? null : this.scope, check = this.owed && !this.dirty, clean = p && p === this.cleanFolder && !this.dirty && !this.scope;
       this.dirty = this.owed = false; this.scope = null; this.host.recording?.(); if (!p) return;
       if (!this.root) { this.cleanFolder = null; this.root = this.build(p, "o", 0, "", null, null); this.uncompared = false; if (!clean) this.gap(); this.host.captured?.(true); return; }
@@ -1162,7 +1153,7 @@ globalThis.WaffleJournal = (() => {
     }
     lockedChanges() {
       const L = this.root?.kids.get("documents"), out = []; if (L?.t !== "l") return out;
-      snapCleanProto = checkCleanProto(); paths = this.host.paths?.() ?? null;
+      snapCleanProto = checkCleanProto();
       const liveList = this.root.ref?.documents || [], liveSet = new Set(liveList); let liveById = null;
       for (const d of L.vals) {
         const n = d?.kids?.get("items"), doc = d?.ref; if (n?.t !== "a") continue;

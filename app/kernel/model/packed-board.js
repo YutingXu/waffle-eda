@@ -202,69 +202,17 @@ globalThis.WafflePackedBoard = (() => {
     return {add, replace, release, releaseLater, bytes};
   }
   const has = (row, key) => !Row.is(row) ? Object.hasOwn(row, key) : (({rows, at}) => rows ? Object.hasOwn(rows[Row.slot(row)], key) : at[places.get(key)] !== undefined)(Row.table(row));
-  const own = (out, k, v) => Object.defineProperty(out, k, {value: v, writable: true, enumerable: true, configurable: true});
-  const set = (out, k, v) => k === "__proto__" ? own(out, k, v) : (out[k] = v);
   function plain(row) {
     if (!Row.is(row)) return row;
     const out = {}, table = Row.table(row), slot = Row.slot(row), held = table.rows?.[slot];
-    if (held) for (const k of Object.keys(held)) set(out, k, held[k]);
-    else for (const c of table.columns) set(out, c.key, table.read(c, slot));
+    const set = (k, v) => k === "__proto__" ? Object.defineProperty(out, k, {value: v, writable: true, enumerable: true, configurable: true}) : (out[k] = v);
+    if (held) for (const k of Object.keys(held)) set(k, held[k]);
+    else for (const c of table.columns) set(c.key, table.read(c, slot));
     return out;
-  }
-
-  // The page's own items stay ordinary objects that are edited in place; only their `points` wait in a pool. A read of
-  // item.points puts live arrays back on the item, so an edit of them is never lost, and the next packPoints() packs
-  // them again. pointCount() and readPoints() read the pool and leave the item packed.
-  const POOL = Symbol("points pool"), SLOT = Symbol("points slot"), LIVE = Symbol("points live");
-  const POOLED = {enumerable: true, configurable: true,
-    get() {
-      const pool = this[POOL]; if (!pool) return this[LIVE];
-      const at = this[SLOT], out = pool.points.list(pool.start[at], pool.count[at], pool.exact[at]);
-      if (Object.hasOwn(this, POOL) && !Object.isFrozen(this)) { this[LIVE] = out; this[POOL] = null; }
-      return out;
-    },
-    set(v) { if (Object.hasOwn(this, POOL)) { this[POOL] = null; this[LIVE] = v; } else own(this, "points", v); }};
-  // Once `points` was deleted or defined anew, what the item's slots hold is no longer its path.
-  const isPooled = row => !Row.is(row) && row[POOL] !== undefined && Object.getOwnPropertyDescriptor(row, "points")?.get === POOLED.get;
-  const isPointsPacked = row => isPooled(row) && row[POOL] !== null;
-  function poolable(item) {
-    if (!item || typeof item !== "object" || Object.getPrototypeOf(item) !== Object.prototype || Object.getOwnPropertySymbols(item).length) return null;
-    const d = Object.getOwnPropertyDescriptor(item, "points");
-    return d?.writable && d.enumerable && d.configurable ? d.value : null;
-  }
-  function pooled(plainItem) {
-    const out = {};
-    for (const k of Object.keys(plainItem)) if (k === "points") Object.defineProperty(out, k, POOLED); else set(out, k, plainItem[k]);
-    for (const k of [POOL, SLOT, LIVE]) Object.defineProperty(out, k, {value: null, writable: true});
-    return out;
-  }
-  // fresh: the lists are of a project nothing refers to yet, and each item with a path is replaced by one that can be
-  // packed. Without it only such items are packed again, in place.
-  function packPoints(target, {minPoints = 1024, fresh = false, lists = false} = {}) {
-    const found = [], none = {packed: 0, points: 0}; let points = 0, cells = 0;
-    for (const list of lists ? target : [target]) for (let k = 0; k < list.length; k++) {
-      const item = list[k], path = fresh ? poolable(item) : item && isPooled(item) && item[POOL] === null && !Object.isFrozen(item) ? item[LIVE] : null;
-      if (!path?.length || !isPath(path)) continue;
-      const exact = path.every(([x, y]) => onGrid(x) && onGrid(y));
-      found.push({list, k, path, exact}); points += path.length; cells += exact ? path.length : 2 * path.length;
-    }
-    if (!found.length || points < minPoints) return none;
-    const n = found.length, pool = {points: new Points([]), start: new Uint32Array(n), count: new Uint32Array(n), exact: new Uint8Array(n)};
-    pool.points.hold(cells);
-    found.forEach(({list, k, path, exact}, at) => {
-      const item = fresh ? list[k] = pooled(list[k]) : list[k];
-      pool.start[at] = pool.points.put(path, exact); pool.count[at] = path.length; pool.exact[at] = +exact;
-      item[POOL] = pool; item[SLOT] = at; item[LIVE] = null;
-    });
-    return {packed: n, points};
   }
   const pathOf = row => Row.is(row) ? Row.table(row).at[places.get("points")] : undefined;
-  function pointCount(row) {
-    if (isPointsPacked(row)) return row[POOL].count[row[SLOT]];
-    const c = pathOf(row); return c?.type === POINTS ? c.count[Row.slot(row)] : Array.isArray(row.points) ? row.points.length : 0;
-  }
+  const pointCount = row => { const c = pathOf(row); return c?.type === POINTS ? c.count[Row.slot(row)] : Array.isArray(row.points) ? row.points.length : 0; };
   function readPoints(row, out) {
-    if (isPointsPacked(row)) { const pool = row[POOL], at = row[SLOT], n = pool.count[at]; pool.points.read(pool.start[at], n, pool.exact[at], out); return n; }
     const c = pathOf(row); if (c?.type !== POINTS) return -1;
     const table = Row.table(row), slot = Row.slot(row), n = c.count[slot];
     table.board.points.read(c.data[slot], n, table.exact, out); return n;
@@ -275,6 +223,6 @@ globalThis.WafflePackedBoard = (() => {
     for (const row of items) if ((Row.is(row) ? Row.kind(row, place) : row.kind) === kind) out.push(row);
     return out;
   }
-  return {make, is: Row.is, has, plain, pointCount, readPoints, ofKind, packPoints, isPointsPacked};
+  return {make, is: Row.is, has, plain, pointCount, readPoints, ofKind};
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WafflePackedBoard;
