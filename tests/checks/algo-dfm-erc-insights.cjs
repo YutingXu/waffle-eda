@@ -64,7 +64,7 @@ function rng(seed) {
   const cutouts = WaffleBoardShape.holes(doc);
   const slotWidths = res.issues.filter(i => i.check === "slot").map(i => +/Board cutout ([0-9.]+) mm wide/.exec(i.text)[1]);
   assert.equal(slotWidths.length, 2, "both narrow oval and narrow rect reported; wide oval quiet");
-  assert.ok(slotWidths[0] < 0.5, "an oval 0.5 mm wide narrows to its ends");
+  assert.equal(slotWidths[0], 0.0475, "an oval narrows to its ends");
   assert.equal(slotWidths[1], 0.4);
 
   // Naive O(H * E) drillEdge oracle.

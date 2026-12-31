@@ -702,38 +702,50 @@ globalThis.WaffleDFM = (() => {
   }
   // Routed cutouts narrower than the minimum non-plated slot.
   function slots(doc, L, add) {
-    const B = WaffleBoardShape, limit = L.npthSlotMin, chord = .001; // how far a curve's chords may lie inside it, on each side
+    const B = WaffleBoardShape, limit = L.npthSlotMin, chord = 5e-4; // how far a curve's chords may lie inside it, on each side
     if (!(limit > 0) || !Number.isFinite(limit)) return;
     for (const {contour, cutouts} of B.profileCutouts(B.fresh(doc))) {
-      const rings = [contour, ...cutouts].map(c => B.flattenContour(c, chord)), w = slotWidth(rings, limit);
+      const rings = [contour, ...cutouts].map(c => B.flattenContour(c, chord));
+      if (rings[0].length < 3) continue;
+      const w = slotWidth(rings, limit);
       if (w + 2 * chord + EPS < limit) add("slot", "error", ["Board cutout ", w, " wide is below the ", limit, " minimum unplated slot."], null, rings[0][0]);
     }
   }
-  // The narrowest place of a void below limit, else limit. rings: the void, then the islands left in it. It is measured straight across from a wall to the wall that
-  // faces it (within 45 degrees), so neighbours on one curve are no slot, and from a corner that makes a neck.
+  // The narrowest place of a void below limit, else limit. rings: the void, then the islands left in it. It is measured
+  // straight across from a wall to the wall that faces it (within 45 degrees), so neighbours on one curve are no slot,
+  // and from a corner that makes a neck. An arm that runs to a point is as wide as its mouth.
   function slotWidth(rings, limit) {
     let w = limit;
-    const edges = [], dot = (u, v) => u[0] * v[0] + u[1] * v[1], sub = (p, q) => [p[0] - q[0], p[1] - q[1]];
+    const edges = [], FACING = -Math.SQRT1_2 - EPS, dot = (u, v) => u[0] * v[0] + u[1] * v[1], sub = (p, q) => [p[0] - q[0], p[1] - q[1]];
     rings.forEach((ring, k) => {
       const turn = (WaffleBoardShape.polyArea(ring) > 0) === !k ? 1 : -1, own = [];
-      ring.forEach((a, i) => {
-        const b = ring[(i + 1) % ring.length], len = dist(a, b);
+      const points = ring.filter((p, i) => dist(p, ring[(i + 1) % ring.length]) > EPS);
+      // A point on a straight wall is no corner.
+      const corners = points.filter((p, i) => { const u = sub(p, points.at(i - 1)), v = sub(points[(i + 1) % points.length], p), d = dot(u, v); return d <= 0 || Math.abs(u[0] * v[1] - u[1] * v[0]) > 1e-4 * d; });
+      if (corners.length < 3 && !k) w = 0; // a line has no width
+      corners.forEach((a, i) => {
+        const b = corners[(i + 1) % corners.length], len = dist(a, b);
         if (len > EPS) { const t = [(b[0] - a[0]) / len, (b[1] - a[1]) / len]; own.push({a, b, len, t, n: [-t[1] * turn, t[0] * turn], box: WaffleBoardShape.boundsOf([a, b])}); }
       });
       own.forEach((e, i) => { e.next = own[(i + 1) % own.length]; e.next.prev = e; });
       edges.push(...own);
     });
     const index = WaffleSpatial.create(edges, e => e.box, Math.max(limit, 1));
-    // Nothing next to corner a comes nearer along u, and u leaves it into the void.
-    const open = (e, u) => dot(e.t, u) <= EPS && dot(e.prev.t, u) >= -EPS && dot(e.n, u) >= -EPS && dot(e.prev.n, u) >= -EPS;
+    // Corner a stands out into the void, and nothing next to it comes nearer along u.
+    const open = (e, u) => dot(e.prev.n, e.t) < 0 && dot(e.t, u) <= EPS && dot(e.prev.t, u) >= -EPS;
+    const mouth = (a, b) => dot(a.n, b.t) < 0 && dot(a.t, b.t) < .94; // the wall turns away by 20 degrees or more, as no curve's chords do
+    for (const e of edges) {
+      const o = e.next;
+      if (dot(e.t, o.t) < FACING && dot(e.n, o.t) > 0 && (e.len <= o.len + EPS && mouth(e.prev, e) || o.len <= e.len + EPS && mouth(o, o.next))) w = Math.min(w, Math.min(e.len, o.len) * dot(e.n, o.t));
+    }
     for (const e of edges) for (const o of index.query([e.box[0] - w, e.box[1] - w, e.box[2] + w, e.box[3] + w])) {
       if (o === e) continue;
       const c = sub(o.a, e.a);
       if (o !== e.prev) {
         const at = Math.max(0, Math.min(o.len, -dot(c, o.t))), u = [c[0] + o.t[0] * at, c[1] + o.t[1] * at], d = Math.hypot(u[0], u[1]), v = [-u[0], -u[1]];
-        if (d < w && (d <= EPS || open(e, u) && (at > 0 ? dot(o.n, v) > 0 : open(o, v)))) w = d;
+        if (d < w && (d <= EPS || open(e, u) && (at <= EPS ? open(o, v) : at >= o.len - EPS ? open(o.next, v) : dot(o.n, v) > 0))) w = d;
       }
-      if (o === e.next || o === e.prev || dot(e.t, o.t) > -Math.SQRT1_2) continue;
+      if (o === e.next || o === e.prev || dot(e.t, o.t) > FACING) continue;
       // The part of o that is straight across from e, and how far away its two ends are.
       const x = dot(c, e.t), y = dot(c, e.n), dx = o.len * dot(o.t, e.t), dy = o.len * dot(o.t, e.n);
       const from = Math.max(0, (e.len - x) / dx), to = Math.min(1, -x / dx);

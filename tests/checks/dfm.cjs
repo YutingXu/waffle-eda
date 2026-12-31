@@ -154,6 +154,11 @@ assert.equal(BS.holes(board([], withCutout(.6))).length, 1, "the cutout is read"
   assert.equal(p.length, 1); assert.equal(n.length, 0); assert.match(p[0].text, /0\.6 mm wide/);
   //    the width is from wall to wall: a curve, a corner and the material beside a cutout are no slot; an island makes one.
   const width = (...rings) => {
+    const all = [rings, rings.map(r => Array.isArray(r[0]) ? r.toReversed() : BS.orient(r, true)), rings.map(r => Array.isArray(r[0]) ? r : BS.orient(r, false))].map(measured);
+    assert.ok(all.every(w => w === all[0]), "the same drawn either way round: " + all);
+    return all[0];
+  };
+  const measured = rings => {
     const o = rect(0, 0, 50, 40), s = BS.fromPolygon(o), [contour, ...cutouts] = rings.map(r => Array.isArray(r[0]) ? BS.fromPolygon(r).contour : r);
     s.cutouts = [contour]; s.cutoutRegions = {0: {version: 1, contour, cutouts, sig: BS.signature(BS.flattenContour(contour))}};
     const found = D.run(board([], {outline: o, boardShape: s}), new Map(), L, {checks: ["slot"]}).issues;
@@ -170,6 +175,9 @@ assert.equal(BS.holes(board([], withCutout(.6))).length, 1, "the cutout is read"
   near(width(rect(10, 10, 30, 30), rect(10.6, 15, 25, 25)), .6);
   near(width(circle(20), circle(19)), .5);
   near(width([[10, 10], [30, 11.25], [30, 11.75], [10, 13]]), .5);
+  near(width([[10, 10], [30, 10], [30, 20], [20.4, 20], [20, 28], [19.6, 20], [10, 20]]), .8);
+  assert.equal(width([[10, 10], [10.3, 10], [30, 10], [30, 21.5]]), null, "a sharp corner, with a point more on its side");
+  near(width([[11.1, 13.1], [15.5, 10.6], [10.2, 12.2], [11.8, 14.5], [13.2, 13.8], [15, 13.5], [13.2, 12.5]]), .22);
   near(width([[10, 10], [20, 14.8], [30, 10], [30, 20], [20, 15.2], [10, 20]]), .4);
   near(width([[10, 10], [30, 10], [30, 20], [22, 20], [20, 10.4], [18, 20], [10, 20]]), .4);
 }
