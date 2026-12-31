@@ -148,7 +148,8 @@ async function checkAutosave() {
   let f=await open();
   globalThis.WaffleNavHost={folderProject:()=>session};
   Date.now=()=>time;
-  globalThis.setTimeout=(call,ms)=>{timers.set(++serial,{call,when:time+ms});return serial;};
+  // The folder engine, a worker in the app, runs in this process: what it leaves for after its answer (0 ms) is no draft timer.
+  globalThis.setTimeout=(call,ms)=>{if(!ms)return real.set(call,0);timers.set(++serial,{call,when:time+ms});return serial;};
   globalThis.clearTimeout=id=>timers.delete(id);
   try {
     f.edit("Power","DISABLED");

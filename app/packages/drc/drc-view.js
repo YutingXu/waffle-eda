@@ -102,22 +102,37 @@ globalThis.WaffleDRCView = (() => {
     if (c?.waiver !== x.waiver || c.note !== x.waiver?.note) waivedCopies.set(x.violation, c = {waiver: x.waiver, note: x.waiver?.note, copy: {...x.violation, waived: x.waiver}});
     return c.copy;
   };
-  const splitBoard = (d, list) => {
+  // The findings that name an object or copper a waiver of the board names: no other can be waived. They follow the
+  // list by what came and went, so a publication after an edit matches these few against the waivers and leaves the rest.
+  const waivable = new WeakMap();
+  function waivableOf(d, list) {
+    const named = new Set(d.drcWaivers.flatMap(w => [w?.objects, w?.copper].flat()).filter(x => typeof x === "string" && x)), key = JSON.stringify([...named]);
+    const names = v => named.has(v.id) || named.has(v.otherId) || named.has(v.copper) || !!v.subject?.island?.some(id => named.has(id));
+    const held = waivable.get(d), change = held?.key === key ? diffLists(held.list, list)?.checks : null, gone = change && new Set(change.gone);
+    const found = change ? held.found.filter(v => !gone.has(v)).concat(change.added.filter(names)) : list.filter(names);
+    waivable.set(d, {key, list, found});
+    return found;
+  }
+  // whole: the list is the board's publication, not a drag's few findings.
+  const splitBoard = (d, list, whole = false) => {
     if (!list?.length || !waivers(d)) return {active: list || EMPTY, waived: EMPTY};
-    const s = WaffleDRCWaivers.split(d, list);
-    return {active: s.active, waived: s.waived.length ? s.waived.map(waivedCopy) : EMPTY};
+    const hit = new Map(WaffleDRCWaivers.split(d, whole ? waivableOf(d, list) : list).waived.map(x => [x.violation, x]));
+    if (!hit.size) return {active: list, waived: EMPTY};
+    const active = [], waived = [];
+    for (const v of list) { const x = hit.get(v); if (x) waived.push(waivedCopy(x)); else active.push(v); }
+    return {active, waived};
   };
   // Diff two lists of finding references by object identity, returning an exact delta for
   // WaffleChecks.publish and an order-preserving tail-append delta for WaffleDRCMarkers when
-  // only a small slice changed. Returns null when a full pass is cheaper.
+  // only a small slice changed (moved: the findings that only changed place). Returns null when a full pass is cheaper.
   const DIFF_WIN = 64, DIFF_MAX = 2048, SUFFIX_REAPPEND_MAX = 256;
   function diffLists(from, to) {
-    if (from === to) return {checks: {from, gone: EMPTY, added: EMPTY, exact: true}, markers: {from, gone: EMPTY, added: EMPTY, exact: true, tail: true}};
+    if (from === to) return {checks: {from, gone: EMPTY, added: EMPTY, exact: true}, markers: {from, gone: EMPTY, added: EMPTY, exact: true, tail: true}, moved: EMPTY};
     if (!from?.length || !to?.length) return null;
     const fl = from.length, tl = to.length;
     let p = 0;
     while (p < fl && p < tl && from[p] === to[p]) p++;
-    if (p === fl && p === tl) return {checks: {from, gone: EMPTY, added: EMPTY, exact: true}, markers: {from, gone: EMPTY, added: EMPTY, exact: true, tail: true}};
+    if (p === fl && p === tl) return {checks: {from, gone: EMPTY, added: EMPTY, exact: true}, markers: {from, gone: EMPTY, added: EMPTY, exact: true, tail: true}, moved: EMPTY};
     let fe = fl, te = tl;
     while (fe > p && te > p && from[fe - 1] === to[te - 1]) { fe--; te--; }
     const suffix = fl - fe, cap = Math.min(DIFF_MAX, Math.max(16, (fl + tl) >> 2));
@@ -159,12 +174,13 @@ globalThis.WaffleDRCView = (() => {
     }
     // Remove items present in both gone and allAdded from the unordered checks delta (pure moves/swaps).
     const allAdded = replaced.length ? replaced.map(r => r[1]).concat(added) : added;
-    let cGone = gone, cAdded = allAdded;
+    let cGone = gone, cAdded = allAdded, moved = EMPTY;
     if (gone.length && allAdded.length) {
       const aSet = new Set(allAdded), gSet = new Set(gone);
       let shared = false;
       for (const x of gone) if (aSet.has(x)) { shared = true; break; }
       if (shared) {
+        moved = gone.filter(x => aSet.has(x));
         cGone = gone.filter(x => !aSet.has(x));
         cAdded = allAdded.filter(x => !gSet.has(x));
       }
@@ -178,9 +194,9 @@ globalThis.WaffleDRCView = (() => {
         markers = {from, gone: gone.concat(tailItems), added: added.concat(tailItems), replaced, exact: true, tail: true};
       }
     }
-    return {checks, markers};
+    return {checks, markers, moved};
   }
-  function writeMarkers(d, active, waived, pubOrFn, direct = false, markerDelta = null, batch = false) {
+  function writeMarkers(d, active, waived, pubOrFn, direct = false, diffs = null, batch = false) {
     const id = d.id;
     if (active != null) shown.set(id, active); else shown.delete(id);
     if (waived?.length) waivedShown.set(id, waived); else waivedShown.delete(id);
@@ -188,18 +204,20 @@ globalThis.WaffleDRCView = (() => {
       if (pubOrFn != null) markerPublications.set(id, pubOrFn); else markerPublications.delete(id);
     } else if ((active || EMPTY).some(v => v.type !== "unrouted" && (v.at || v.otherAt)) || waivedShown.has(id)) {
       const pub = () => markerPublications.get(id) === pub && pubOrFn();
-      if (markerDelta?.active) pub.delta = markerDelta.active;
-      if (markerDelta?.waived) pub.waivedDelta = markerDelta.waived;
-      if (batch && !markerDelta?.active && !markerDelta?.waived) pub.batch = true;
+      const delta = diffs?.active?.markers, waivedDelta = diffs?.waived?.markers;
+      if (delta) pub.delta = delta;
+      if (waivedDelta) pub.waivedDelta = waivedDelta;
+      if (batch && !delta && !waivedDelta) pub.batch = true;
+      pub.diffs = diffs;
       markerPublications.set(id, pub);
     } else markerPublications.delete(id);
   }
   function applyMarkerLists(d, list, pubActive = () => current(d), batch = false) {
     const prevActive = shown.get(d.id) || EMPTY, prevWaived = waivedShown.get(d.id) || EMPTY;
-    const {active, waived} = splitBoard(d, list);
+    const {active, waived} = splitBoard(d, list, true);
     const activeDiff = list ? diffLists(prevActive, active) : null;
     const waivedDiff = list ? diffLists(prevWaived, waived) : null;
-    writeMarkers(d, list ? active : null, waived, pubActive, false, {active: activeDiff?.markers || null, waived: waivedDiff?.markers || null}, batch);
+    writeMarkers(d, list ? active : null, waived, pubActive, false, {active: activeDiff, waived: waivedDiff}, batch);
     return {active: activeDiff?.checks || null, waived: waivedDiff?.checks || null};
   }
   // Markers for a board: active violations, plus its waived ones (drawn as quiet dashed markers).
@@ -521,11 +539,16 @@ globalThis.WaffleDRCView = (() => {
     return true;
   }
   const drawnMarker = v => !!v && v.type !== "unrouted" && (v.type !== "courtyard" || v === focused);
-  function visibleMarkersChanged(before, after, delta) {
-    if (sameList(before, after)) return false;
-    if (delta?.exact && delta.from === (before || EMPTY))
-      return delta.gone.some(drawnMarker) || delta.added.some(drawnMarker) || !!delta.replaced?.some(r => drawnMarker(r[1]));
-    return true;
+  // Whether a publication changed what the board's panes show. was: the lists before it, diffs: what it changed of them.
+  function visibleMarkersChanged(d, was, diffs) {
+    const left = [], came = [];
+    for (const [before, after, diff] of [[was.active, shown.get(d.id), diffs?.active], [was.waived, waivedShown.get(d.id), diffs?.waived]]) {
+      if (sameList(before, after)) continue;
+      if (!diff || diff.checks.from !== (before || EMPTY)) return true;
+      left.push(...diff.checks.gone.filter(drawnMarker));
+      came.push(...diff.checks.added.filter(drawnMarker), ...diff.moved.filter(drawnMarker));
+    }
+    return left.length + came.length > 0 && (globalThis.WaffleDRCMarkers?.changeShows(host, d, left, came) ?? true);
   }
   function republish(d, list, online = false) {
     // What is drawn before the publication; outside a drag updateWhileDragging shows the list here, once.
@@ -533,8 +556,7 @@ globalThis.WaffleDRCView = (() => {
     if (updateWhileDragging(d, () => show(d, list, false, online))) return;
     if (!globalThis.WaffleProblemMarks.visible()) return;
     const pub = markerPublications.get(d.id);
-    if (visibleMarkersChanged(active, shown.get(d.id), pub?.delta) || visibleMarkersChanged(waived, waivedShown.get(d.id), pub?.waivedDelta) ||
-        publication !== markerPublications.has(d.id) || drawn !== showing(d)) redrawBoard(d);
+    if (publication !== markerPublications.has(d.id) || drawn !== showing(d) || visibleMarkersChanged(d, {active, waived}, pub?.diffs)) redrawBoard(d);
   }
   // The journal counts the other documents' changes together (others). They move a board's version only
   // when they change what its rules read from those documents (WaffleRules.outsideReads): a schematic wire

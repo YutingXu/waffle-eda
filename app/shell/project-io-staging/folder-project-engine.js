@@ -26,6 +26,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
   const joined = parts => { const b = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of parts) { b.set(p, at); at += p.length; } return b; };
   const spliced = (cur, edits) => { let off = 0; const parts = []; for (const e of edits) { parts.push(cur.subarray(off, e.offset), utf8.encode(e.insert));
       off = e.offset + e.remove; } parts.push(cur.subarray(off)); return joined(parts); };
+  // Packing the rows of a large board takes a moment, so the answer goes out first.
+  const packLater = (S, file) => setTimeout(() => S.codec.release(file), 0);
   const itemAssets = (S, i) => (i ? (S.model.ownerDependencies?.(i, {purpose: "save"}) || references(i, S.members).assets) : []);
 
   const bytesOf = rec => {
@@ -54,8 +56,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
   }
   function parsedMember(record, codec, model, options) {
     const bytes = bytesOf(record), nativeDoc = isDoc(options.kind) && codec === globalThis.WaffleFormat2 && model === globalThis.WaffleFormat2Model;
-    let ownerLinks = true, file;
-    try { file = model.parse(bytes, nativeDoc ? {...options, onDecoded(h, b) { ownerLinks = ownerReferenceKey.test(h) || ownerReferenceKey.test(b); }} : options); }
+    let ownerLinks = !nativeDoc, file;
+    try { file = model.parse(bytes, nativeDoc ? {...options, onDecoded(text) { ownerLinks ||= ownerReferenceKey.test(text); }} : options); }
     catch (err) { if (err && typeof err === "object" && !err.path) err.path = record.path; throw err; }
     return {file, noOwnerLinks: !ownerLinks && !file.newer && !file.readOnly && !file.retainsSyntax, path: record.path, sha256: record.sha256, length: bytes.length};
   }
@@ -153,7 +155,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
     if (stage && !S.follow) throw replaced("worker-restarted");
     const item = parsedMember(record, S.codec, S.model, {kind: ref.kind, id: ref.id}), target = stage ? S.follow : null;
     S.codec.checkMemberVersion((target?.manifest ?? S.manifest).file, item.file);
-    const result = projectSavedOwner(S, ref, item, target?.members); S.codec.release(item.file);
+    const result = projectSavedOwner(S, ref, item, target?.members); packLater(S, item.file);
     if (target) target.saved.set(ref.id, item); else if (readToken) stageRead(S, readToken, ref.id, item); else if (install) S.saved.set(ref.id, item); else S.external.set(ref.id, {ref, item});
     return result;
   }
@@ -352,7 +354,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         if (idx) { for (const {table, ref, delta} of assetPatch.changes) countTableAsset(idx, table, ref, delta);
           S.tableAssetIndexes.delete(previous.file); S.tableAssetIndexes.set(current.file, idx); }
       }
-      const base = {...current, sha256: hash}; if (member.manifest) S.manifest = base; else { S.codec.release(base.file); S.saved.set(id, base); }
+      const base = {...current, sha256: hash}; if (member.manifest) S.manifest = base; else { packLater(S, base.file); S.saved.set(id, base); }
     }
     return true;
   }

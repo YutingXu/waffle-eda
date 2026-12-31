@@ -66,4 +66,28 @@ J.touch(project, {doc: board, items: [parts[0]]}); assert.equal(J.documentItems(
   visits = 0; for (let k = 0; k < 400; k++) { pick(ops)(); const v0 = visits; compare(); if (visits !== v0) walks++; }
   assert.ok(walks < 100, "walks=" + walks);
 }
+// A 5,000-object edit, its Undo and its Redo are followed, and an item journal that let go of old entries changes nothing else
+{
+  const bulk = board.items.filter(i => i.kind === "track").slice(0, 5000), before = [J.outer(), J.libraryVersion(), J.documentVersions(board).floor], first = J.recordedChanges(board, null).seq; compare(); visits = 0;
+  const followed = act => { const since = J.recordedChanges(board, null).seq; act(); assert.deepEqual([J.recordedChanges(board, since).ids?.size, J.recordedSides(board, since).sides?.length], [5000, 5000]); compare(); };
+  for (let round = 0; round < 3; round++) { followed(() => edit(() => { for (const t of bulk) t.width = +(t.width + .05).toFixed(4); }, bulk)); followed(() => step(-1)); followed(() => step(1)); }
+  assert.deepEqual([visits, J.outer(), J.libraryVersion(), J.documentVersions(board).floor], [0, ...before]);
+  assert.deepEqual([J.recordedChanges(board, first).ids, J.recordedSides(board, first).sides, J.placedItems(board, first)], [null, null, null], "a position the journal let go of is unknown");
+}
+// Kinds that change, ids that change, and ids that two objects bear
+{
+  const target = tracks[10], kinds = (...list) => { for (const k of list) edit(() => { target.kind = k; }, [target]); };
+  kinds("via"); step(-1); compare(); kinds("via", "pad", "track"); compare(); kinds("via", "pad"); compare(); step(-2); compare();
+  const a = {id: "came-a", kind: "via", x: 1, y: 2}, b = {id: "came-b", kind: "via", x: 3, y: 4}, esc = {id: "a\\", kind: "via", x: 9, y: 9}, nested = {id: "nested", kind: null, sub: {kind: "part"}};
+  edit(() => board.items.push(a, b, esc, nested), [a, b, esc, nested]); edit(() => { a.kind = "track"; b.id = "came-c"; b.kind = "pad"; }, [a, b]);
+  const view = projectItems(), parts = view.counts.get("part"); assert.deepEqual([view.byId.get("came-c"), view.byId.has("came-b")], [b, false]);
+  const seq = J.recordedChanges(board, null).seq; edit(() => { esc.id = "a\\\\"; nested.kind = "track"; }, [esc, nested]);
+  assert.deepEqual([...J.recordedChanges(board, seq).ids].sort(), ["a\\", "a\\\\", "nested"]); assert.equal(compare().counts.get("part"), parts);
+  edit(() => { board.items = board.items.filter(i => ![a, b, esc, nested].includes(i)); }, [a, b, esc, nested]); compare();
+
+  const p = A.project("Shared id"), d = boardOf(p), one = {id: "dup", kind: "via", x: 1, y: 1}, two = {id: "dup", kind: "track", width: .2, layer: "Top", points: [[0, 0], [1, 0]]};
+  d.items.push(one, two); U.reset(); J.sync(p); const v = J.documentItems(d, p);
+  assert.deepEqual([v.byId.get("dup"), [...v.counts].filter(([, n]) => n > 0)], [two, [["track", 1]]]);
+  for (let k = 0; k < 2; k++) assert.deepEqual([J.placeOf(d, one), J.placeOf(d, two), J.placeOf(d, "dup")], [0, 1, -1]);
+}
 console.log("PASS document-items");

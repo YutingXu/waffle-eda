@@ -153,9 +153,9 @@ namespace Waffle.Windows
             using (var stream = Open(path))
             {
                 if (stream == null) return null;
-                length = stream.Length;
-                if (length > FolderFormat.MaxFile) throw FolderFormat.Invalid("file size");
-                using (var sha = System.Security.Cryptography.SHA256.Create()) return FolderFormat.Hex(sha.ComputeHash(stream));
+                if (stream.Length > FolderFormat.MaxFile) throw FolderFormat.Invalid("file size");
+                var digest = Digest.Of(stream, out length, FolderFormat.MaxFile);
+                return FolderFormat.Hex(digest);
             }
         }
         IDisposable StableLock(bool writer, IDisposable parents)

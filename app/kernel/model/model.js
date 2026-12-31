@@ -419,7 +419,10 @@ globalThis.Waffle = (() => {
   const padArtwork = p => p.poly || p.padStack, definitionOf = (defs, key) => typeof defs?.get === "function" ? defs.get(key) : defs?.[key];
   const placedFootprint = (defs, part, doc) => { const def = definitionOf(defs, part?.def), fp = resolveFootprint(def, part); return fp && fp === def.footprint && def.mirrorOf ? mirrorFootprint(defs, def, doc) : fp; };
   const placedDefinition = (defs, part, doc) => { const def = definitionOf(defs, part?.def), fp = def && placedFootprint(defs, part, doc);
-    if (!fp || fp === def.footprint) return def; let hit = placedDefs.get(fp); if (hit?.def !== def) placedDefs.set(fp, hit = {def, value: {...def, footprint: fp}}); return hit.value; };
+    if (!fp || fp === def.footprint) return def;
+    const keys = Object.keys(def); let hit = placedDefs.get(fp); // a definition is edited in place: its fields are compared too
+    if (hit?.def !== def || hit.fields !== keys.length || keys.some(k => k !== "footprint" && hit.value[k] !== def[k])) placedDefs.set(fp, hit = {def, fields: keys.length, value: {...def, footprint: fp}});
+    return hit.value; };
   const retainedMirrorSource = def => { const l = def?.mirrorOf && LEGACY_MIRROR.exec(def.mirrorSig || ""); return l && def.footprint?.pads?.some(p => pcbMirror.rotatedSlot(p) || !l[1] && padArtwork(p)) ? def.mirrorOf : null; };
   function sameGeometry(a, b, depth = 0) {
     if (a === b) return true;

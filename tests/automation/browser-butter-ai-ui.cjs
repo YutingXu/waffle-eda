@@ -481,6 +481,8 @@ async function agentWalk(browser, profile, shots) {
       WaffleAgentSnip.start(h, {onCapture:snip => { globalThis.snipped = snip; }});
       return {board, net:byWire.get(item.id), at:[(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]};
     });
+    // (The canvas takes the sheet's size a few frames after the switch, and the view follows it.)
+    await page.evaluate(async at => { for (let was = "", same = 0; same < 10;) { await new Promise(requestAnimationFrame); const h = WaffleNavHost, r = h.canvas().getBoundingClientRect(), now = [r.x, r.y, r.width, r.height, ...h.view().worldToScreen(at)].join(); same = now === was ? same + 1 : 0; was = now; } }, wire.at);
     const middle = await page.evaluate(at => { const c = WaffleNavHost.canvas().getBoundingClientRect(), s = WaffleNavHost.view().worldToScreen(at); return [c.left + s[0], c.top + s[1]]; }, wire.at);
     await page.mouse.move(middle[0] - 10, middle[1] - 10);
     await page.mouse.down();

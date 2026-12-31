@@ -533,9 +533,14 @@ namespace Waffle.Windows
             if (tables && !hasTable) throw FolderFormat.Invalid("missing table owner");
             return result;
         }
-        byte[] ReadObserved(string lease, string path, long cap)
+        Stream OpenObserved(string lease, string path, out bool ownsStream)
         {
-            if (!disk.Platform.ReadHandlesPreventChanges) return disk.Read(path, cap);
+            if (!disk.Platform.ReadHandlesPreventChanges)
+            {
+                ownsStream = true;
+                return disk.Open(path);
+            }
+            ownsStream = false;
             var held = leaseFiles[lease];
             if (!held.TryGetValue(path, out var file))
             {
@@ -545,9 +550,53 @@ namespace Waffle.Windows
                 // while later members are being gathered by a saved export.
                 held.Add(path, file);
             }
-            file.Position = 0; return FolderStorage.Bytes(file, cap);
+            file.Position = 0;
+            return file;
         }
-        internal object Read(string lease, List<object> paths)
+        byte[] ReadObserved(string lease, string path, long cap)
+        {
+            var file = OpenObserved(lease, path, out var ownsStream);
+            if (file == null) return null;
+            try { return FolderStorage.Bytes(file, cap); }
+            finally { if (ownsStream) file.Dispose(); }
+        }
+        sealed class HeaderCapture
+        {
+            byte[] buf;
+            int len;
+            bool done, found;
+            internal void Feed(byte[] chunk, int offset, int count)
+            {
+                if (done || count <= 0) return;
+                int limit = Math.Min(count, 65536 - len);
+                int nl = Array.IndexOf(chunk, (byte)10, offset, limit);
+                if (nl >= 0)
+                {
+                    int take = nl - offset;
+                    Ensure(len + take);
+                    if (take > 0) Buffer.BlockCopy(chunk, offset, buf, len, take);
+                    len += take;
+                    done = found = true;
+                    return;
+                }
+                if (len + count >= 65536) { done = true; buf = null; return; }
+                Ensure(len + count);
+                Buffer.BlockCopy(chunk, offset, buf, len, count);
+                len += count;
+            }
+            void Ensure(int needed)
+            {
+                if (buf == null) buf = new byte[Math.Min(65536, Math.Max(1024, needed))];
+                else if (buf.Length < needed) Array.Resize(ref buf, Math.Min(65536, Math.Max(buf.Length * 2, needed)));
+            }
+            internal Map Parse()
+            {
+                if (!found) return null;
+                try { return Json.ParseHeader(len == 0 ? "" : FolderFormat.Utf8.GetString(buf, 0, len)) as Map; }
+                catch (Exception e) when (e is JsonException || e is System.Text.DecoderFallbackException) { return null; }
+            }
+        }
+        internal object Read(string lease, List<object> paths, Func<long, ISharedBuffer> allocateBuffer = null, List<ISharedBuffer> sharedBuffers = null)
         {
             lock (gate)
             {
@@ -572,31 +621,92 @@ namespace Waffle.Windows
                     }
                     else leaseMembership.Add(lease, members);
                 }
-                foreach (var value in paths)
+                try
                 {
-                    var p = value as string;
-                    FutureMember future = null;
-                    if (leaseFuture.TryGetValue(lease, out var opaque) && p != null) opaque.TryGetValue(p, out future);
-                    if (future == null && (!FolderFormat.Authored(p, Manifest) || (p != Manifest && !Auxiliary(p) && !members.ContainsKey(p)))) throw FolderFormat.Invalid("unlisted member");
-                    var bytes = ReadObserved(lease, p, remaining);
-                    if (bytes == null) throw new HostError("The project file is missing: " + p);
-                    remaining -= bytes.Length;
-                    if (p == Manifest)
+                    foreach (var value in paths)
                     {
-                        var header = First(bytes);
-                        if (!FolderFormat.IsManifest(header) || (projectId != null && FolderFormat.Text(header, "id") != projectId)) throw new FolderConflict(Manifest);
-                        var declared = new Dictionary<string, FutureMember>(StringComparer.Ordinal);
-                        members = Members(bytes, declared); leaseMembership[lease] = members; leaseFuture[lease] = declared;
+                        var p = value as string;
+                        FutureMember future = null;
+                        if (leaseFuture.TryGetValue(lease, out var opaque) && p != null) opaque.TryGetValue(p, out future);
+                        if (future == null && (!FolderFormat.Authored(p, Manifest) || (p != Manifest && !Auxiliary(p) && !members.ContainsKey(p)))) throw FolderFormat.Invalid("unlisted member");
+                        var file = OpenObserved(lease, p, out var ownsStream);
+                        if (file == null) throw new HostError("The project file is missing: " + p);
+                        try
+                        {
+                            long fileLen = file.Length;
+                            if (fileLen > remaining || fileLen > int.MaxValue) throw FolderFormat.Invalid("file size");
+                            ISharedBuffer shared = null;
+                            if (allocateBuffer != null && sharedBuffers != null && fileLen > 65536 && p != Manifest)
+                                shared = allocateBuffer(fileLen);
+                            if (shared != null)
+                            {
+                                try
+                                {
+                                    var header = future != null ? new HeaderCapture() : null;
+                                    string hash;
+                                    using (var sha = Digest.CreateSha256())
+                                    {
+                                        var chunk = new byte[65536];
+                                        long done = 0;
+                                        while (done < fileLen)
+                                        {
+                                            int toRead = (int)Math.Min(chunk.Length, fileLen - done);
+                                            int n = file.Read(chunk, 0, toRead);
+                                            if (n == 0) throw FolderFormat.Invalid("short read");
+                                            header?.Feed(chunk, 0, n);
+                                            sha.TransformBlock(chunk, 0, n, null, 0);
+                                            shared.Write(chunk, 0, n);
+                                            done += n;
+                                        }
+                                        if (file.ReadByte() != -1) throw FolderFormat.Invalid("changed file length");
+                                        sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+                                        hash = FolderFormat.Hex(sha.Hash);
+                                    }
+                                    remaining -= fileLen;
+                                    future?.Check(header.Parse());
+                                    if (FolderFormat.ImmutableDigest(p) is string pinned && hash != pinned) throw new FolderConflict(p);
+                                    if (leaseHashes[lease].TryGetValue(p, out var earlier) && !Equals(earlier, hash)) throw new FolderConflict(p);
+                                    leaseHashes[lease][p] = hash;
+                                    int bufferIndex = sharedBuffers.Count;
+                                    sharedBuffers.Add(shared);
+                                    shared = null;
+                                    files.Add(new Map { ["path"] = p, ["sha256"] = hash, ["length"] = fileLen, ["__sharedBuffer"] = bufferIndex });
+                                }
+                                finally { shared?.Dispose(); }
+                            }
+                            else
+                            {
+                                var bytes = FolderStorage.Bytes(file, remaining);
+                                remaining -= bytes.Length;
+                                if (p == Manifest)
+                                {
+                                    var header = First(bytes);
+                                    if (!FolderFormat.IsManifest(header) || (projectId != null && FolderFormat.Text(header, "id") != projectId)) throw new FolderConflict(Manifest);
+                                    var declared = new Dictionary<string, FutureMember>(StringComparer.Ordinal);
+                                    members = Members(bytes, declared); leaseMembership[lease] = members; leaseFuture[lease] = declared;
+                                }
+                                future?.Check(First(bytes));
+                                string hash = FolderFormat.Sha(bytes);
+                                if (FolderFormat.ImmutableDigest(p) is string pinned && hash != pinned) throw new FolderConflict(p);
+                                if (leaseHashes[lease].TryGetValue(p, out var earlier) && !Equals(earlier, hash)) throw new FolderConflict(p);
+                                leaseHashes[lease][p] = hash;
+                                files.Add(new Map { ["path"] = p, ["data"] = Convert.ToBase64String(bytes), ["sha256"] = hash, ["length"] = bytes.Length });
+                            }
+                        }
+                        finally { if (ownsStream) file.Dispose(); }
                     }
-                    future?.Check(First(bytes));
-                    string hash = FolderFormat.Sha(bytes);
-                    if (FolderFormat.ImmutableDigest(p) is string pinned && hash != pinned) throw new FolderConflict(p);
-                    if (leaseHashes[lease].TryGetValue(p, out var earlier) && !Equals(earlier, hash)) throw new FolderConflict(p);
-                    leaseHashes[lease][p] = hash;
-                    files.Add(new Map { ["path"] = p, ["data"] = Convert.ToBase64String(bytes), ["sha256"] = hash, ["length"] = bytes.Length });
+                    if (!disk.Platform.ReadHandlesPreventChanges) VerifyReadSet(leaseHashes[lease]);
+                    return new Map { ["files"] = files };
                 }
-                if (!disk.Platform.ReadHandlesPreventChanges) VerifyReadSet(leaseHashes[lease]);
-                return new Map { ["files"] = files };
+                catch
+                {
+                    if (sharedBuffers != null)
+                    {
+                        foreach (var b in sharedBuffers) b.Dispose();
+                        sharedBuffers.Clear();
+                    }
+                    throw;
+                }
             }
         }
         void VerifyReadSet(Map reads, string lease = null)
@@ -679,15 +789,288 @@ namespace Waffle.Windows
                     }
             }
         }
+        sealed class StagedTarget
+        {
+            internal byte[] SmallBytes;
+            internal Map Header;
+            internal Action<Stream> WriteTo;
+            internal bool PreflightVerified;
+        }
+        readonly struct SpliceEdit
+        {
+            internal readonly long Offset, Remove;
+            internal readonly string Insert;
+            internal SpliceEdit(long offset, long remove, string insert) { Offset = offset; Remove = remove; Insert = insert; }
+        }
+        static void WriteUtf8Chunks(string text, System.Security.Cryptography.SHA256 sha, HeaderCapture header, Stream output,
+            ref long length, System.Text.Encoder encoder = null, char[] charBuf = null, byte[] byteBuf = null)
+        {
+            if (text.Length == 0) return;
+            if (encoder == null) encoder = FolderFormat.Utf8.GetEncoder();
+            else encoder.Reset();
+            if (charBuf == null) charBuf = new char[16384];
+            if (byteBuf == null) byteBuf = new byte[65536];
+            int pos = 0;
+            while (pos < text.Length)
+            {
+                int charCount = Math.Min(charBuf.Length, text.Length - pos);
+                text.CopyTo(pos, charBuf, 0, charCount);
+                pos += charCount;
+                bool flush = pos == text.Length;
+                int charOffset = 0;
+                while (true)
+                {
+                    encoder.Convert(charBuf, charOffset, charCount - charOffset, byteBuf, 0, byteBuf.Length, flush,
+                        out int charsUsed, out int bytesUsed, out bool completed);
+                    if (bytesUsed > 0)
+                    {
+                        length += bytesUsed;
+                        sha?.TransformBlock(byteBuf, 0, bytesUsed, null, 0);
+                        header?.Feed(byteBuf, 0, bytesUsed);
+                        output?.Write(byteBuf, 0, bytesUsed);
+                    }
+                    charOffset += charsUsed;
+                    if (completed) break;
+                }
+            }
+        }
+        static void StreamUtf8(string text, Stream output, bool captureHeader, out string hash, out long length, out Map header)
+        {
+            var capture = captureHeader ? new HeaderCapture() : null;
+            length = 0;
+            using (var sha = output == null ? Digest.CreateSha256() : null)
+            {
+                WriteUtf8Chunks(text, sha, capture, output, ref length);
+                if (sha != null)
+                {
+                    sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+                    hash = FolderFormat.Hex(sha.Hash);
+                }
+                else hash = null;
+            }
+            header = capture?.Parse();
+        }
+        static void StreamBase64(string text, Stream output, bool captureHeader, out string hash, out long length, out Map header)
+        {
+            var capture = captureHeader ? new HeaderCapture() : null;
+            long totalLen = 0;
+            var charBuf = new char[65536]; // multiple of 4; decodes to at most 49,152 bytes (below LOH)
+            int buffered = 0;
+            bool sawPadding = false;
+            using (var sha = output == null ? Digest.CreateSha256() : null)
+            {
+                void FlushChars(bool final)
+                {
+                    if (buffered == 0) return;
+                    if (!final && sawPadding) throw new FormatException("Invalid Base64 padding.");
+                    byte[] decoded = Convert.FromBase64CharArray(charBuf, 0, buffered);
+                    totalLen += decoded.Length;
+                    if (totalLen > FolderFormat.MaxFile) throw FolderFormat.Invalid("payload");
+                    sha?.TransformBlock(decoded, 0, decoded.Length, null, 0);
+                    capture?.Feed(decoded, 0, decoded.Length);
+                    output?.Write(decoded, 0, decoded.Length);
+                    buffered = 0;
+                }
+                for (int i = 0; i < text.Length; i++)
+                {
+                    char c = text[i];
+                    if (c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
+                    if (buffered == charBuf.Length) FlushChars(false);
+                    if (c == '=') sawPadding = true;
+                    charBuf[buffered++] = c;
+                }
+                FlushChars(true);
+                if (sha != null)
+                {
+                    sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+                    hash = FolderFormat.Hex(sha.Hash);
+                }
+                else hash = null;
+            }
+            length = totalLen;
+            header = capture?.Parse();
+        }
+        List<SpliceEdit> StreamSplice(string path, string expectedHash, List<object> rawEdits, Stream output, bool captureHeader,
+            out string computedHash, out long outputLength, out Map header)
+        {
+            using (var src = disk.Open(path))
+            {
+                if (src == null) throw new FolderConflict(path);
+                long srcLen = src.Length;
+                if (srcLen > FolderFormat.MaxFile) throw FolderFormat.Invalid("file size");
+                var parsed = new List<SpliceEdit>(rawEdits.Count);
+                long cursor = 0, outTotal = 0;
+                foreach (var v in rawEdits)
+                {
+                    if (!(v is Map edit)) throw FolderFormat.Invalid("splice edit");
+                    long offset = FolderFormat.Number(FolderFormat.Get(edit, "offset"), FolderFormat.MaxFile);
+                    long remove = FolderFormat.Number(FolderFormat.Get(edit, "remove"), FolderFormat.MaxFile - offset);
+                    if (offset > srcLen || remove > srcLen - offset)
+                    {
+                        // A file shrunk externally on disk must report FolderConflict rather than an invalid offset.
+                        string actualHash = FolderFormat.Hex(Digest.Of(src, out _, FolderFormat.MaxFile));
+                        if (actualHash != expectedHash) throw new FolderConflict(path);
+                        throw FolderFormat.Invalid("length or offset");
+                    }
+                    string insert = FolderFormat.Text(edit, "insert") ?? throw FolderFormat.Invalid("splice insertion");
+                    long insertBytes = FolderFormat.Utf8.GetByteCount(insert);
+                    if (offset < cursor || outTotal + (offset - cursor) + insertBytes > FolderFormat.MaxFile)
+                        throw FolderFormat.Invalid("splice range");
+                    outTotal += (offset - cursor) + insertBytes;
+                    cursor = offset + remove;
+                    parsed.Add(new SpliceEdit(offset, remove, insert));
+                }
+                if (outTotal + (srcLen - cursor) > FolderFormat.MaxFile) throw FolderFormat.Invalid("splice size");
+                StreamSpliceFromOpen(src, srcLen, path, expectedHash, parsed, output, captureHeader, verifySource: true, out computedHash, out outputLength, out header);
+                return parsed;
+            }
+        }
+        void StreamSplicePrepared(string path, List<SpliceEdit> edits, Stream output, bool captureHeader,
+            out string computedHash, out long outputLength, out Map header)
+        {
+            using (var src = disk.Open(path))
+            {
+                if (src == null) throw new FolderConflict(path);
+                long srcLen = src.Length;
+                if (srcLen > FolderFormat.MaxFile) throw FolderFormat.Invalid("file size");
+                StreamSpliceFromOpen(src, srcLen, path, null, edits, output, captureHeader, verifySource: false, out computedHash, out outputLength, out header);
+            }
+        }
+        static void StreamSpliceFromOpen(Stream src, long srcLen, string path, string expectedHash, List<SpliceEdit> edits,
+            Stream output, bool captureHeader, bool verifySource, out string computedHash, out long outputLength, out Map header)
+        {
+            var capture = captureHeader ? new HeaderCapture() : null;
+            var buf = new byte[65536];
+            var charBuf = new char[16384];
+            var encoder = FolderFormat.Utf8.GetEncoder();
+            long outLen = 0;
+            using (var srcSha = verifySource ? Digest.CreateSha256() : null)
+            using (var dstSha = Digest.CreateSha256())
+            {
+                void PumpSource(long count, bool emit)
+                {
+                    if (!emit && srcSha == null)
+                    {
+                        if (count > 0) src.Seek(count, SeekOrigin.Current);
+                        return;
+                    }
+                    long remaining = count;
+                    while (remaining > 0)
+                    {
+                        int n = src.Read(buf, 0, (int)Math.Min(buf.Length, remaining));
+                        if (n == 0) throw FolderFormat.Invalid("short read");
+                        srcSha?.TransformBlock(buf, 0, n, null, 0);
+                        if (emit)
+                        {
+                            dstSha.TransformBlock(buf, 0, n, null, 0);
+                            capture?.Feed(buf, 0, n);
+                            output?.Write(buf, 0, n);
+                            outLen += n;
+                        }
+                        remaining -= n;
+                    }
+                }
+                long pos = 0;
+                for (int i = 0; i < edits.Count; i++)
+                {
+                    var edit = edits[i];
+                    if (edit.Offset < pos || edit.Offset + edit.Remove > srcLen) throw new FolderConflict(path);
+                    PumpSource(edit.Offset - pos, true);
+                    PumpSource(edit.Remove, false);
+                    WriteUtf8Chunks(edit.Insert, dstSha, capture, output, ref outLen, encoder, charBuf, buf);
+                    pos = edit.Offset + edit.Remove;
+                }
+                PumpSource(srcLen - pos, true);
+                if (src.ReadByte() != -1) throw FolderFormat.Invalid("changed file length");
+                if (srcSha != null)
+                {
+                    srcSha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+                    if (FolderFormat.Hex(srcSha.Hash) != expectedHash) throw new FolderConflict(path);
+                }
+                dstSha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+                computedHash = FolderFormat.Hex(dstSha.Hash);
+                outputLength = outLen;
+            }
+            header = capture?.Parse();
+        }
+        StagedTarget PrepareTarget(Map row, Entry entry)
+        {
+            var choices = new[] { "text", "data", "splice", "remove", "assetToken" }.Where(row.ContainsKey).ToList();
+            if (choices.Count != 1) throw FolderFormat.Invalid("write request");
+            bool smallOwner = entry.Path == Manifest || entry.Path == ".waffle/.gitignore";
+            switch (choices[0])
+            {
+                case "remove":
+                    if (!Equals(row["remove"], true) || entry.Expected == null) throw FolderFormat.Invalid("removal");
+                    return null;
+                case "text":
+                    {
+                        string text = FolderFormat.Text(row, "text") ?? throw FolderFormat.Invalid("text");
+                        if (smallOwner || text.Length <= 32768)
+                        {
+                            byte[] b = FolderFormat.Utf8.GetBytes(text);
+                            entry.Length = b.LongLength; entry.Desired = FolderFormat.Sha(b);
+                            return new StagedTarget { SmallBytes = b, Header = smallOwner || Auxiliary(entry.Path) ? null : First(b), WriteTo = s => s.Write(b, 0, b.Length) };
+                        }
+                        StreamUtf8(text, null, !Auxiliary(entry.Path), out string hash, out long len, out Map header);
+                        entry.Length = len; entry.Desired = hash;
+                        return new StagedTarget { Header = header, WriteTo = s => StreamUtf8(text, s, false, out _, out _, out _) };
+                    }
+                case "data":
+                    {
+                        string text = FolderFormat.Text(row, "data");
+                        if (text == null || text.Length > (FolderFormat.MaxFile + 2) / 3 * 4) throw FolderFormat.Invalid("payload");
+                        if (smallOwner || text.Length <= 87384)
+                        {
+                            byte[] b = Convert.FromBase64String(text);
+                            entry.Length = b.LongLength; entry.Desired = FolderFormat.Sha(b);
+                            return new StagedTarget { SmallBytes = b, Header = smallOwner || Auxiliary(entry.Path) ? null : First(b), WriteTo = s => s.Write(b, 0, b.Length) };
+                        }
+                        StreamBase64(text, null, !Auxiliary(entry.Path), out string hash, out long len, out Map header);
+                        entry.Length = len; entry.Desired = hash;
+                        return new StagedTarget { Header = header, WriteTo = s => StreamBase64(text, s, false, out _, out _, out _) };
+                    }
+                case "assetToken": throw FolderFormat.Invalid("attachment request");
+                default:
+                    if (!(row["splice"] is Map splice) || entry.Expected == null || FolderFormat.Text(splice, "base") != entry.Expected ||
+                        !(FolderFormat.Get(splice, "edits") is List<object> edits) || edits.Count > FolderFormat.MaxEntries) throw FolderFormat.Invalid("splice base");
+                    if (smallOwner)
+                    {
+                        using (var mem = new MemoryStream())
+                        {
+                            StreamSplice(entry.Path, entry.Expected, edits, mem, false, out string hash, out long len, out _);
+                            byte[] b = mem.ToArray();
+                            entry.Length = len; entry.Desired = hash;
+                            return new StagedTarget { SmallBytes = b, PreflightVerified = true, WriteTo = s => s.Write(b, 0, b.Length) };
+                        }
+                    }
+                    {
+                        var prepared = StreamSplice(entry.Path, entry.Expected, edits, null, !Auxiliary(entry.Path), out string hash, out long len, out Map header);
+                        entry.Length = len; entry.Desired = hash;
+                        string desired = hash, targetPath = entry.Path;
+                        return new StagedTarget
+                        {
+                            Header = header,
+                            PreflightVerified = true,
+                            WriteTo = output =>
+                            {
+                                StreamSplicePrepared(targetPath, prepared, output, false, out var writtenHash, out var writtenLen, out _);
+                                if (writtenHash != desired || writtenLen != len) throw new FolderConflict(targetPath);
+                            }
+                        };
+                    }
+            }
+        }
         static Map First(byte[] bytes) { using (var f = new MemoryStream(bytes, false)) return FolderFormat.Header(f); }
-        void Membership(Descriptor d, Dictionary<string, byte[]> desired, IReadOnlyDictionary<string, string> nativeCopyHashes)
+        void Membership(Descriptor d, Dictionary<string, StagedTarget> targets, IReadOnlyDictionary<string, string> nativeCopyHashes)
         {
             var oldBytes = disk.Read(Manifest);
             if (oldBytes != null && (!FolderFormat.IsManifest(First(oldBytes)) || FolderFormat.Text(First(oldBytes), "id") != d.ProjectId))
                 throw new FolderConflict(Manifest);
             var beforeTables = new HashSet<string>(StringComparer.Ordinal);
             var before = Members(oldBytes, tableOwners: beforeTables);
-            var manifestChanged = desired.TryGetValue(Manifest, out var afterBytes);
+            var manifestChanged = targets.TryGetValue(Manifest, out var manifestTarget);
+            var afterBytes = manifestChanged ? manifestTarget?.SmallBytes : null;
             if (manifestChanged && (afterBytes == null || !FolderFormat.IsManifest(First(afterBytes)) || FolderFormat.Text(First(afterBytes), "id") != d.ProjectId))
                 throw FolderFormat.Invalid("manifest identity");
             if (oldBytes == null && !manifestChanged) throw FolderFormat.Invalid("missing manifest");
@@ -698,7 +1081,7 @@ namespace Waffle.Windows
                 if (p.Path == Manifest) continue;
                 if (Auxiliary(p.Path))
                 {
-                    if (p.Path == ".waffle/.gitignore") CheckIgnore(disk.Read(p.Path, 1024 * 1024), desired[p.Path]);
+                    if (p.Path == ".waffle/.gitignore") CheckIgnore(disk.Read(p.Path, 1024 * 1024), targets[p.Path]?.SmallBytes);
                     continue;
                 }
                 if (p.Expected != null && !before.ContainsKey(p.Path)) throw FolderFormat.Invalid("unlisted base");
@@ -720,7 +1103,7 @@ namespace Waffle.Windows
                         throw FolderFormat.Invalid("exact native copy bytes or membership");
                 }
                 if (p.Desired == null) { if (after.ContainsKey(p.Path)) throw FolderFormat.Invalid("removed member"); continue; }
-                var header = First(desired[p.Path]) ?? new Map();
+                var header = targets[p.Path]?.Header ?? new Map();
                 if (!after.TryGetValue(p.Path, out var memberId) || FolderFormat.Text(header, "id") != memberId ||
                     FolderFormat.Text(header, "kind") != FolderFormat.MemberKind(p.Path) || !FolderFormat.IsVersion2(header) ||
                     FolderAdditive.TableProfile(header) != afterTables.Contains(p.Path))
@@ -732,7 +1115,7 @@ namespace Waffle.Windows
                 foreach (var prior in before)
                 {
                     if (after.ContainsKey(prior.Key)) continue;
-                    if (!desired.ContainsKey(prior.Key)) throw FolderFormat.Invalid("missing removal");
+                    if (!targets.ContainsKey(prior.Key)) throw FolderFormat.Invalid("missing removal");
                     if (afterById.TryGetValue(prior.Value, out var nextPath))
                     {
                         int removed = d.Plan.FindIndex(e => e.Path == prior.Key), created = d.Plan.FindIndex(e => e.Path == nextPath);
@@ -743,7 +1126,7 @@ namespace Waffle.Windows
                 foreach (var next in after)
                 {
                     if ((before.TryGetValue(next.Key, out var oldId) && oldId == next.Value &&
-                        beforeTables.Contains(next.Key) == afterTables.Contains(next.Key)) || desired.ContainsKey(next.Key)) continue;
+                        beforeTables.Contains(next.Key) == afterTables.Contains(next.Key)) || targets.ContainsKey(next.Key)) continue;
                     if (Auxiliary(next.Key)) continue;
                     using (var file = disk.Open(next.Key))
                     {
@@ -755,10 +1138,11 @@ namespace Waffle.Windows
                 }
             }
         }
-        void Preflight(Descriptor d)
+        void Preflight(Descriptor d, HashSet<string> verified = null)
         {
             foreach (var p in d.Plan)
             {
+                if (verified != null && verified.Contains(p.Path)) continue;
                 var actualName = disk.Spelling(p.Path);
                 if (actualName != null && actualName != FolderStorage.Name(p.Path))
                 {
@@ -799,46 +1183,39 @@ namespace Waffle.Windows
                     var scope = CheckWriteCompatibility(d.ProjectId, plan, nativeCopyHashes);
                     VerifyReadSet(readSet);
                     checkpoint("before-stage");
-                    var bytes = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-                    var streams = new Dictionary<string, Stream>(StringComparer.Ordinal);
+                    var targets = new Dictionary<string, StagedTarget>(StringComparer.Ordinal);
+                    HashSet<string> preflightVerified = null;
                     long total = 0;
                     foreach (var item in plan)
                     {
                         if (!(item is Map row)) throw FolderFormat.Invalid("write entry");
                         var e = new Entry { Path = FolderFormat.Text(row, "path"), Expected = FolderFormat.Text(row, "expected") };
                         if (!FolderFormat.Authored(e.Path, Manifest) || !row.ContainsKey("expected") || (row["expected"] != null && !FolderFormat.IsDigest(e.Expected))) throw FolderFormat.Invalid("target or base");
-                        byte[] b = null;
+                        StagedTarget target;
                         if (row.ContainsKey("assetToken"))
                         {
                             if (new[] { "data", "text", "splice", "remove" }.Any(row.ContainsKey)) throw FolderFormat.Invalid("attachment entry");
                             var staged = StagedAsset(FolderFormat.Text(row, "assetToken"), e.Path);
                             e.Desired = staged.Digest; e.Length = staged.Length;
-                            streams.Add(e.Path, staged.Content);
+                            target = new StagedTarget { WriteTo = output => { staged.Content.Position = 0; staged.Content.CopyTo(output); } };
                         }
                         else
                         {
-                            b = Desired(row, e);
-                            if (b != null) { e.Length = b.LongLength; e.Desired = FolderFormat.Sha(b); }
+                            target = PrepareTarget(row, e);
+                            if (target != null && target.PreflightVerified)
+                            {
+                                if (preflightVerified == null) preflightVerified = new HashSet<string>(StringComparer.Ordinal);
+                                preflightVerified.Add(e.Path);
+                            }
                         }
                         total += e.Length;
                         if (total > FolderFormat.MaxTotal) throw FolderFormat.Invalid("write size");
                         if (FolderFormat.ImmutableDigest(e.Path) is string pinned && (e.Expected != null || e.Desired != pinned)) throw FolderFormat.Invalid("immutable asset");
-                        bytes.Add(e.Path, b); d.Plan.Add(e);
+                        targets.Add(e.Path, target); d.Plan.Add(e);
                     }
-                    d.CheckNames(Manifest); d.CheckAttachmentOrder(Manifest); Preflight(d); Membership(d, bytes, nativeCopyHashes); ValidateAssetOwners(plan, d, bytes);
-                    var result = Publish(d, (e, output) =>
-                    {
-                        if (streams.TryGetValue(e.Path, out var input))
-                        {
-                            input.Position = 0;
-                            input.CopyTo(output);
-                        }
-                        else
-                        {
-                            byte[] data = bytes[e.Path];
-                            output.Write(data, 0, data.Length);
-                        }
-                    }, () => { Preflight(d); VerifyScope(scope); VerifyReadSet(readSet); }, false, ref writer, ref published, out apply);
+                    d.CheckNames(Manifest); d.CheckAttachmentOrder(Manifest); Preflight(d, preflightVerified); Membership(d, targets, nativeCopyHashes); ValidateAssetOwners(plan, d, targets);
+                    var result = Publish(d, (e, output) => targets[e.Path].WriteTo(output),
+                        () => { Preflight(d); VerifyScope(scope); VerifyReadSet(readSet); }, false, ref writer, ref published, out apply);
                     SpendAssets(plan);
                     return result;
                 }

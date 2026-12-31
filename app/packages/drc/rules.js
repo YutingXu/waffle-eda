@@ -2836,32 +2836,57 @@ globalThis.WaffleRules = (() => {
   const unroutedFindings=(doc,defs,rules,conn,options={})=>connectionFindings(unroutedFlags,doc,defs,rules,conn,options);
   // Which net(s) a board's items and DRC violations belong to: shared by net-scoped DRC and incremental cache updates.
   function updateNetIndex(idx,objects){if(idx&&objects?.size)for(const [id,o] of objects)idx.file(id,o.now?o.live:null);return idx;}
-  function itemNetIndex(doc){
-    const byId=new Map(),partPinNet=new Map(),itemsByNet=new Map(),unassigned=new Set(),parts=new Set(),meta=new Map(),rank=new Map(),netsOf=globalThis.WaffleEditSummary?.netsOf;
-    let nextRank=0;
-    const touch=(n,i,add)=>{if(add)(itemsByNet.get(n)||itemsByNet.set(n,new Set()).get(n)).add(i);else{const s=itemsByNet.get(n);if(s){s.delete(i);if(!s.size)itemsByNet.delete(n);}}};
+  // sharedOrder: a board order (WaffleSpatial.boardOrder) whose ranks are read in place of its own.
+  function itemNetIndex(doc,sharedOrder){
+    const byId=new Map(),itemsByNet=new Map(),unassigned=new Set(),parts=new Set(),itemOf=new Map(),partNets=new Map(),ownRank=sharedOrder?null:new Map(),netsOf=globalThis.WaffleEditSummary?.netsOf;
+    let nextRank=0,ppn=null;
+    const buildPpn=()=>{
+      const m=new Map();
+      for(const item of parts){
+        const ref=item.ref||item.id,pn=item.pinNets;
+        if(pn)for(const p in pn)if(own(pn,p)&&pn[p])m.set(ref+"."+p,pn[p]);
+      }
+      return m;
+    };
+    const partPinNet={get:k=>(ppn??=buildPpn()).get(k),has:k=>(ppn??=buildPpn()).has(k)};
+    const touch=(n,i,add)=>{if(add){let s=itemsByNet.get(n);if(!s)itemsByNet.set(n,s=new Set());s.add(i);}else{const s=itemsByNet.get(n);if(s){s.delete(i);if(!s.size)itemsByNet.delete(n);}}};
     const file=(id,item)=>{
-      const old=meta.get(id),r=old?old.rank:nextRank++;
-      if(old){
-        byId.delete(id);rank.delete(id);meta.delete(id);
-        if(old.part){parts.delete(old.item);for(const [p,n] of old.pins){if(partPinNet.get(old.ref+"."+p)===n)partPinNet.delete(old.ref+"."+p);touch(n,old.item,0);}}
-        else if(old.net)touch(old.net,old.item,0);else unassigned.delete(old.item);
+      const oldItem=itemOf.get(id),r=ownRank&&(oldItem!==undefined?ownRank.get(id):nextRank++);
+      if(oldItem!==undefined){
+        const oldNet=byId.get(id);
+        byId.delete(id);ownRank?.delete(id);itemOf.delete(id);
+        if(oldNet===null){
+          parts.delete(oldItem);
+          const pns=partNets.get(id);
+          if(pns){partNets.delete(id);for(let k=0;k<pns.length;k++)touch(pns[k],oldItem,0);}
+          ppn=null;
+        }else if(oldNet)touch(oldNet,oldItem,0);
+        else unassigned.delete(oldItem);
       }
       if(!item)return;
-      rank.set(id,r);
+      ownRank?.set(id,r);
+      itemOf.set(id,item);
       if(item.kind==="part"){
-        byId.set(id,null);parts.add(item);
-        const ref=item.ref||id,pins=[];
-        for(const [p,n] of Object.entries(item.pinNets||{}))if(n){pins.push([p,n]);partPinNet.set(ref+"."+p,n);touch(n,item,1);}
-        meta.set(id,{item,part:1,ref,pins,rank:r});
+        byId.set(id,null);parts.add(item);ppn=null;
+        const pn=item.pinNets;
+        if(pn){
+          let pns=null;
+          for(const p in pn){
+            if(!own(pn,p))continue;
+            const n=pn[p];
+            if(!n)continue;
+            if(!pns)pns=[n];else if(!pns.includes(n))pns.push(n);
+            touch(n,item,1);
+          }
+          if(pns)partNets.set(id,pns);
+        }
       }else{
-        const net=netsOf?netsOf(item)[0]:item.net;
+        const net=item.net||(netsOf?netsOf(item)[0]:"");
         if(net){byId.set(id,net);touch(net,item,1);}else unassigned.add(item);
-        meta.set(id,{item,part:0,net:net||"",rank:r});
       }
     };
     for(const i of doc?.items||[])if(i?.id)file(i.id,i);
-    const idx={byId,partPinNet,itemsByNet,unassigned,parts,rank,file,update:o=>updateNetIndex(idx,o)};
+    const idx={byId,partPinNet,itemsByNet,unassigned,parts,get rank(){return ownRank??sharedOrder.ranks();},file,update:o=>updateNetIndex(idx,o)};
     return idx;
   }
   // A polygon's possible thermal targets by its net (polygon-pour.js connectTarget takes a same-net pad or
