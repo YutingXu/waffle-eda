@@ -320,15 +320,12 @@ if(process.argv.includes("--fixtures")){
   const join=C.kit.joinIslandLinks;let joins=0;
   for(let trial=0;trial<300;trial++){
     const keys=Array.from({length:3+Math.floor(r()*30)},(_,k)=>["e",k%(2+Math.floor(r()*20))]);
-    const entities=keys.map(([id,slot])=>({id,slot}));
+    const entities=keys.map(k=>({key:JSON.stringify(k)}));
     const copper=Array.from({length:Math.floor(r()*6)},()=>({links:Array.from({length:Math.floor(r()*6)},()=>r()<.15?["missing",Math.floor(r()*9)]:keys[Math.floor(r()*keys.length)])}));
-    const want=[],got=[],byKey=new Map(keys.map((k,n)=>[JSON.stringify(k),n]));
+    const want=[],got=[],byKey=new Map(entities.map((e,n)=>[e.key,n]));
     for(const reg of copper){const nodes=reg.links.map(l=>byKey.get(JSON.stringify(l))).filter(n=>n!=null);for(let k=1;k<nodes.length;k++)want.push([nodes[0],nodes[k]]);}
     join({join:(a,b)=>got.push([a,b])},entities,copper);
     assert.deepEqual(got,want,"trial "+trial);joins+=got.length;
   }
   console.log("ok - pour links join the islands a map of every entity by key joins ("+joins+" joins)");
-  // order() handles plain non-Entity mock objects without .slot or .pt.
-  assert.ok(C.kit.order({key: "a", k: 0, label: "L", anchors: [{at: [1, 2]}]}, {key: "a", k: 0, label: "L", anchors: [{at: [2, 2]}]}) < 0);
-  assert.ok(C.kit.order({key: "a", k: 0, label: "L"}, {key: "b", k: 0, label: "L"}) < 0);
 }

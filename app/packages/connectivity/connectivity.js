@@ -24,31 +24,15 @@ globalThis.WaffleConnectivity = (() => {
     get label(){return this.e.label;}
     get key(){return this.text??=this.e.key+"/"+this.n;}
   }
-  // A conductive object of the board. Its JSON key and Anchor objects are materialized only when read:
-  // on a large board most entities sit inside one connected island and never place an airwire or short.
-  class Entity{
-    constructor(id,slot,label,net,kind,pt,pour=false){
-      this.id=id;this.slot=slot;this.label=label;this.net=net;this.kind=kind;
-      this.pt=pt;this.pour=pour;
-      this._key=undefined;this._anchors=null;
-      this.k=0;this.pin=undefined;this.twin=false;this.tie=null;
-      this.fs=null;this.rec=null;this.g=null;this.n=0;this.m=null;this.v=null;
-    }
-    get key(){return this._key??=JSON.stringify([this.id,this.slot]);}
-    get anchors(){
-      return this._anchors??=(this.pt.length===2?[new Anchor(this,this.pt,0)]
-        :[new Anchor(this,[this.pt[0],this.pt[1]],0),new Anchor(this,[this.pt[2],this.pt[3]],1)]);
-    }
-  }
   // Entities in a stable order: by key, then by place among the entities of their object (k), then by
   // label and first anchor. Entities that compare equal report the same in a short (its ids, labels
   // and points), so a short does not depend on the order the board lists or a pass visits them.
   function order(a,b){
     if(a===b)return 0;
-    if(a.slot===undefined||b.slot===undefined||a.id!==b.id||a.slot!==b.slot){const ak=a.key,bk=b.key;if(ak!==bk)return ak<bk?-1:1;}
+    if(a.key!==b.key)return a.key<b.key?-1:1;
     if(a.k!==b.k)return a.k-b.k;
     if(a.label!==b.label)return a.label<b.label?-1:1;
-    const p=a.pt||a.anchors?.[0]?.at,q=b.pt||b.anchors?.[0]?.at;if(!p||!q)return 0;
+    const p=a.anchors[0]?.at,q=b.anchors[0]?.at;if(!p||!q)return 0;
     return p[0]<q[0]?-1:p[0]>q[0]?1:p[1]<q[1]?-1:p[1]>q[1]?1:0;
   }
   // A short's witness: the least pair of contacting entities of two nets on its island, the lesser of
@@ -788,7 +772,7 @@ globalThis.WaffleConnectivity = (() => {
     if(line.length<3)return;
     const holes=[];
     for(let k=1;k<loops.length;k++){const h=toPts(loops[k]);if(h.length>=3)holes.push(h);}
-    const layers=shared([layerIdx,layerIdx]),net=r.net||"",slot="copper"+idx;
+    const layers=shared([layerIdx,layerIdx]),net=r.net||"",key=JSON.stringify([null,"copper"+idx]);
     const entities=b.entities,features=b.features,node=entities.length,shapes=[];
     if(holes.length){
       const rim=[line,...holes].flatMap(loop=>loop.map((p,j)=>({core:[p,loop[(j+1)%loop.length]],radius:0})));
@@ -798,7 +782,8 @@ globalThis.WaffleConnectivity = (() => {
       if(pieces)shapes.push({flat:packPieces(pieces),radius:0});
       else for(let j=0;j<line.length;j++)shapes.push({core:[line[j],line[(j+1)%line.length]],radius:.0005});
     }
-    const entity=new Entity(null,slot,net?"Copper region ("+net+")":"Copper region",net,"region",[line[0][0],line[0][1]],true);
+    const entity={key,id:null,label:net?"Copper region ("+net+")":"Copper region",net,kind:"region",pour:true,anchors:null,k:0,pin:undefined,twin:false,tie:null,fs:null,rec:null,g:null,n:0,m:null,v:null};
+    entity.anchors=[new Anchor(entity,[line[0][0],line[0][1]],0)];
     entities.push(entity);
     const boxOf=shape=>{
       const c=shape.core,rad=shape.radius;
@@ -841,12 +826,10 @@ globalThis.WaffleConnectivity = (() => {
       }
       const layers=shared(copperSpan(i,parent,declared));
       if(!layers){if(!drillOnly(i))b.excluded++;return;}
-      const id=parent?.id||i.id;
+      const id=parent?.id||i.id,key=JSON.stringify([id,slot]);
       const net=(i.kind==="pad"||i.kind==="via"?WafflePCBAppearance.padNet(i,parent):i.net)||"";
       const label=parent ? parent.ref+(i.kind==="pad"?"."+String(i.number||"?"):" copper") : i.kind==="pad"?"Pad "+(i.number||"?"):i.kind==="track"?"Track":i.kind==="region"?(i.teardrop?"Teardrop":"Copper region"):"Via";
-      const entities=b.entities,features=b.features,node=entities.length,shapes=[];
-      let pt=null;
-      const setPt=p=>{if(!pt)pt=[p[0],p[1]];else pt=[pt[0],pt[1],p[0],p[1]];};
+      const entities=b.entities,features=b.features,node=entities.length,shapes=[],points=[];
       if(i.kind==="region"){
         // Filled copper (teardrops): the whole area conducts, not just its outline.
         const place=loop=>parent?loop.map(p=>A.world(p,parent)):loop,line=place(i.points),r=Math.max(0,(i.width||0)/2);
@@ -859,14 +842,14 @@ globalThis.WaffleConnectivity = (() => {
           if(pieces)shapes.push({flat:packPieces(pieces),radius:r});
           else for(let j=0;j<line.length;j++)shapes.push({core:[line[j],line[(j+1)%line.length]],radius:Math.max(r,.0005)});
         }
-        setPt(line[0]);
+        points.push(line[0]);
       }else if(i.kind==="track"){
         if(!(i.width>0)||globalThis.WafflePackedBoard.pointCount(i)<2){b.excluded++;return;}
         const path=WaffleGeometryCurves.pathPoints(i,.001),line=parent?path.map(p=>A.world(p,parent)):path;
         if(cut&&!parent&&!i.clipped){const runs=WaffleBoardShape.clipPolyline(doc,line,cut);if(runs.length!==1||runs[0].length!==line.length){runs.forEach((pts,k)=>addEntity({...plainRow(i),points:pts,arc:undefined,clipped:true},null,slot+"/"+k));if(!runs.length)b.excluded++;return;}}
         for(let j=1;j<line.length;j++)shapes.push({core:[line[j-1],line[j]],radius:i.width/2});
         if(i.closed&&!A.same(line[0],line.at(-1)))shapes.push({core:[line.at(-1),line[0]],radius:i.width/2});
-        setPt(line[0]);if(!A.same(line[0],line.at(-1)))setPt(line.at(-1));
+        points.push(line[0]);if(!A.same(line[0],line.at(-1)))points.push(line.at(-1));
       }else{
         // A back-drill removes the land and barrel beyond its stop layer (WaffleViaStack.padOn, as DRC).
         for(const key of i.kind==="via"&&i.backdrill&&!copper.here(i,parent)?copper():padPlanes(i,declared,copper,parent)){
@@ -875,19 +858,20 @@ globalThis.WaffleConnectivity = (() => {
           const geom=padGeometry(i,parent,key);
           if(!geom||cut&&WaffleBoardShape.inCutout(doc,geom.center,cut))continue;
           shapes.push({...geom,layerSpan:plane<0?layers:shared([plane,plane])});
-          if(!pt)setPt(geom.center);
+          if(!points.length)points.push(geom.center);
         }
         // Where no land covers it, the wall of its drill is the copper (WaffleResolvedLand.bare).
         const walls=WaffleResolvedLand.bareLayers(i,parent,copper,doc),center=walls.length?WafflePCBAppearance.padCenter(i,parent):null;
         if(center&&!(cut&&WaffleBoardShape.inCutout(doc,center,cut))){
           const core=WafflePCBAppearance.padDrillCore(i,parent,center);
           for(const key of walls)shapes.push({center,hole:0,core,radius:i.drill/2,layerSpan:shared([index(key),index(key)])});
-          if(!pt)setPt(center);
+          if(!points.length)points.push(center);
         }
         if(!shapes.length){if(!drillOnly(i))b.excluded++;return;}
       }
-      const entity=new Entity(id,slot,label,net,i.kind,pt,false);
-      if(i.kind==="pad"&&i.plated===false&&i.drill>0)entity.pin=entity.key;
+      // (every field a pass sets later, so that entities share one shape; pin: the land of an unplated hole, terminals())
+      const entity={key,id,label,net,kind:i.kind,anchors:null,k:0,pin:i.kind==="pad"&&i.plated===false&&i.drill>0?key:undefined,twin:false,tie:null,fs:null,rec:null,g:null,n:0,m:null,v:null};
+      entity.anchors=points.map((at,n)=>new Anchor(entity,[at[0],at[1]],n));
       entities.push(entity);
       if(!net)b.unassigned++;
       // A shape's box: support() in the four axis directions. For finite core points that is the extreme
@@ -1056,29 +1040,15 @@ globalThis.WaffleConnectivity = (() => {
   // every entity by key would give)
   function joinIslandLinks(union,entities,copper){
     if(!copper?.length)return;
-    const want=new Map();
-    for(const r of copper)if(r.links)for(const l of r.links){
-      const id=l[0]??null;
-      let slots=want.get(id);
-      if(!slots)want.set(id,slots=new Map());
-      slots.set(l[1]??null,-1);
-    }
-    if(!want.size)return;
-    for(let n=0;n<entities.length;n++){
-      const e=entities[n],slots=want.get(e.id??null),slot=e.slot??null;
-      if(slots?.has(slot))slots.set(slot,n);
-    }
+    const keys=copper.map(r=>(r.links||[]).map(l=>JSON.stringify(l))),byKey=new Map();
+    for(const list of keys)for(const k of list)byKey.set(k,null);
+    if(!byKey.size)return;
+    for(let n=0;n<entities.length;n++){const k=entities[n].key;if(byKey.has(k))byKey.set(k,n);}
     const rep=new Int32Array(copper.length).fill(-1);
-    for(let i=0;i<copper.length;i++){
-      const links=copper[i].links;
-      if(!links)continue;
-      let first=-1;
-      for(const l of links){
-        const n=want.get(l[0]??null).get(l[1]??null);
-        if(n<0)continue;
-        if(first<0)first=n;else union.join(first,n);
-      }
-      rep[i]=first;
+    for(let i=0;i<keys.length;i++){
+      let first=null;
+      for(const k of keys[i]){const n=byKey.get(k);if(n==null)continue;if(first==null)first=n;else union.join(first,n);}
+      if(first!=null)rep[i]=first;
     }
     sameNetRegionComponents(copper,group=>{
       let first=-1;
