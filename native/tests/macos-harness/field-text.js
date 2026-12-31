@@ -264,10 +264,16 @@ globalThis.__uiProbes = (() => {
     host().select([part.id]);
     // Properties rebuilds for the selection, on a slow machine more than once: measure the row that is there now.
     await wait(1200);
+    // Where it was built again during a measurement, the row that has gone has no text: the new one is measured.
     const measureLifecycle = async offset => {
-      const field = await live('#inspector select[aria-label="Lifecycle state"]');
-      const read = () => compare(field, field.closest(".ui-prop-row").firstElementChild);
-      return offset ? shifted(field, read, offset) : read();
+      for (let left = 5; ;) {
+        const field = await live('#inspector select[aria-label="Lifecycle state"]');
+        const read = () => compare(field, field.closest(".ui-prop-row").firstElementChild);
+        const done = await (offset ? shifted(field, read, offset) : read()).then(result => ({result}), error => ({error}));
+        if (!field.isConnected && --left) continue;
+        if (done.error) throw done.error;
+        return done.result;
+      }
     };
     await check(scene, "Inspector Lifecycle select", () => measureLifecycle(0));
     for (const offset of [-1, 1]) await check(scene, "Inspector text-only " + offset, () => measureLifecycle(offset), offset);
