@@ -51,11 +51,12 @@ require("../support/async-suite.cjs")(async () => {
     project.library.push({...land, id: def.id + "-land"}); def.footprintName = def.footprint.name; delete def.footprint;
   }
   for (const part of front.items) if (part.kind === "part") part.def += "-land";
+  project.library.find(d => d.id === front.items.find(i => i.ref === "C1").def).footprint.pads.push({kind: "via", number: "", x: 0, y: 0, w: .6, h: .6, diameter: .6, drill: .3, layer: "Multi", fromLayer: "Top", toLayer: "Bottom"}); // a land pattern can bring its vias
   const has = Waffle.placedFootprint(new Map(project.library.map(d => [d.id, d])), front.items.find(i => i.ref === "C1"), front).name;
   project.library.push({id: "other-cap", name: "CAP-47N", value: "47 nF", prefix: "C", footprintName: "CAPC3216", symbol: structuredClone(project.library.find(d => d.id === project.documents.find(d => d.kind === "schematic").items.find(i => i.ref === "C1").def).symbol)});
   const imported = WaffleAgentDraft.open(), given = await imported.run("set_values", {changes: [{designator: "C1", like: "CAP-47N"}]}), after = (await imported.run("inspect_part", {component_id: "C1"})).places; imported.close();
   assert.ok(given.notes.includes("C1 keeps its footprint " + has + " on " + front.name + ". Its new library part calls for CAPC3216."), JSON.stringify(given));
-  assert.deepEqual(after.map(x => x.value), ["47 nF", "47 nF"]);
+  assert.deepEqual(after.map(x => [x.value, x.pins.length]), [["47 nF", 2], ["47 nF", 2]]);
   // An imported board keeps the copper of its file until something fills it: the first step says that it is filled again.
   const bytes = require("node:fs").readFileSync(require("node:path").join(__dirname, "../fixtures/import/demo.kicad_pcb"));
   project = (await WaffleTranslatorClient.import([{name: "demo.kicad_pcb", bytes}], {})).model; front = project.documents.find(d => d.kind === "pcb"); epoch++;

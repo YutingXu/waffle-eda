@@ -244,9 +244,10 @@ globalThis.WaffleDraftTools = (() => {
   }
 
   // ---------------------------------------------------------------- reads
-  /** The pins of a part with their nets: [{at, size, number, name?, net}]. graph: of a sheet. all: with the vias of its thermal pads, as the library part lists them. */
+  /** The pins of a part with their nets: [{at, size, number, name?, net}]. graph: of a sheet. all: with the vias that its footprint has, as the library part lists them. */
   function pinsOf(doc, part, defs, graph, all) {
-    return A.pins(part, defs.get(part.def), doc.kind).filter(x => all || !x.thermalVia)
+    const own = A.pins(part, defs.get(part.def), doc.kind);
+    return own.filter(x => all || !WaffleResolvedLand.partVia(x, own))
       .map(x => ({at: point(x.at), ...(doc.kind === "pcb" && {size: [round(x.w || x.diameter || 0), round(x.h || x.diameter || 0)]}), number: String(x.number),
       ...(x.name && x.name !== String(x.number) && {name: x.name}), net: (graph ? graph.byPin.get(part.id + "/" + x.number) : WaffleResolvedLand.padNet(x, part)) || null}));
   }
