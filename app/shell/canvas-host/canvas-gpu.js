@@ -523,16 +523,10 @@ void main(){
   }
   // After a build the doubling buffer can be almost half empty: keep one block of 64 slots for edits (as upload does).
   function trimBuffer(b) {
-    if (!b.n) {
-      if (!b.cap) return;
-      if (b.f) b.f = EMPTY_F32;
-      b.st = EMPTY_I16; b.net = EMPTY_I32; b.own = []; b.cap = 0;
-      return;
-    }
+    if (!b.n && !b.cap) return;
     const cap = Math.max(64, (Math.floor(b.n / 64) + 1) * 64);
     if (cap >= b.cap) return;
-    if (b.f) b.f = b.f.slice(0, cap * b.stride);
-    b.st = b.st.slice(0, cap * 2); b.net = b.net.slice(0, cap); b.own.length = cap; b.cap = cap;
+    b.f = b.f.slice(0, cap * b.stride); b.st = b.st.slice(0, cap * 2); b.net = b.net.slice(0, cap); b.own.length = cap; b.cap = cap;
   }
   function writeSlot(b, s, vals, owner, net) {
     if (b.kind === "seg" && vals) { if (vals[7] < 0) (b.arcs ??= new Set()).add(s); else b.arcs?.delete(s); }
@@ -1896,7 +1890,6 @@ void main(){
     // Keep the GPU slots if the same item array still has a committed lineage.
     const rebound = S?.geometry && S.cache !== c && S.cache.doc === c.doc && S.cache.items === c.items;
     if (S && S.cache !== c && !rebound) {
-      trimPourAlternates(st, 0);
       const back = st.parked.get(c);
       st.parked.delete(c);
       if (!st.lean && S.cache.doc !== c.doc && !samePanel) {
@@ -2327,7 +2320,7 @@ void main(){
   }
   // edges: also keep each ring's closing vertex and its side (ringSides), so the same vertices draw as edge
   // instances (areaFill).
-  function fanData(rings, edges = false) {
+  function fanOf(gl, rings, edges = false) {
     let verts = 0, tris = 0;
     const extra = edges ? 1 : 0;
     for (let i = 0; i < rings.length; i++) { const n = rings[i].length >> 1; verts += n + extra; if (n >= 3) tris += n - 2; }
@@ -2382,10 +2375,6 @@ void main(){
     v[co] = r0; v[co + 1] = t0; co += S;
     v[co] = l0; v[co + 1] = b0; co += S;
     v[co] = r0; v[co + 1] = b0;
-    return {S, v, ix, verts, k};
-  }
-  function fanOf(gl, rings, edges = false) {
-    const {S, v, ix, verts, k} = fanData(rings, edges);
     const vao = gl.createVertexArray(), vb = gl.createBuffer(), ib = gl.createBuffer();
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, v, gl.STATIC_DRAW);
@@ -2402,127 +2391,8 @@ void main(){
       }
     }
     gl.bindVertexArray(null);
-    return {vao, vb, ib, evao, vBase: 0, indexByteOffset: 0, edges: edges ? Math.max(0, verts - 1) : 0, count: k, cover: verts,
+    return {vao, vb, ib, evao, edges: edges ? Math.max(0, verts - 1) : 0, count: k, cover: verts,
       indexType: ix.BYTES_PER_ELEMENT === 2 ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT, bytes: v.byteLength + ix.byteLength};
-  }
-  // Pack small and medium pour regions into shared GPU vertex/index slabs (<= 65534 vertices each so all
-  // indices stay 16-bit). This cuts hundreds of per-pour D3D11/ANGLE buffer allocations down to a handful.
-  const POUR_SLAB_MAX_VERTS = 65534, POUR_SLAB_MAX_INDICES = 196608;
-  function growArrayBuffer(gl, buf, oldBytes, newBytes, usage) {
-    if (oldBytes > 0) {
-      const tmp = gl.createBuffer();
-      gl.bindBuffer(gl.COPY_READ_BUFFER, buf);
-      gl.bindBuffer(gl.COPY_WRITE_BUFFER, tmp);
-      gl.bufferData(gl.COPY_WRITE_BUFFER, oldBytes, gl.STREAM_COPY);
-      gl.copyBufferSubData(gl.COPY_READ_BUFFER, gl.COPY_WRITE_BUFFER, 0, 0, oldBytes);
-      gl.bindBuffer(gl.COPY_WRITE_BUFFER, buf);
-      gl.bufferData(gl.COPY_WRITE_BUFFER, newBytes, usage);
-      gl.bindBuffer(gl.COPY_READ_BUFFER, tmp);
-      gl.copyBufferSubData(gl.COPY_READ_BUFFER, gl.COPY_WRITE_BUFFER, 0, 0, oldBytes);
-      gl.bindBuffer(gl.COPY_READ_BUFFER, null);
-      gl.bindBuffer(gl.COPY_WRITE_BUFFER, null);
-      gl.deleteBuffer(tmp);
-    } else {
-      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-      gl.bufferData(gl.ARRAY_BUFFER, newBytes, usage);
-    }
-  }
-  function createPourSlab(st, edges, key) {
-    const gl = st.gl, S = edges ? 3 : 2;
-    const vao = gl.createVertexArray(), vb = gl.createBuffer(), ib = gl.createBuffer();
-    gl.bindVertexArray(vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, vb);
-    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, S * 4, 0);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
-    let evao = null;
-    if (edges) {
-      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 12, 8);
-      evao = gl.createVertexArray(); gl.bindVertexArray(evao);
-      gl.bindBuffer(gl.ARRAY_BUFFER, vb);
-      for (const [loc, size, offset] of [[0, 2, 0], [1, 2, 12], [2, 1, 8]]) {
-        gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 12, offset); gl.vertexAttribDivisor(loc, 1);
-      }
-    }
-    gl.bindVertexArray(null);
-    const slab = {edges, key, stride: S, vao, vb, ib, evao, vUsed: 0, vCap: 0, iUsed: 0, iCap: 0, ixCpu: null, liveFans: 0, bytes: 0, edgeBase: 0};
-    (st.pourSlabs ||= new Set()).add(slab);
-    return slab;
-  }
-  function sealPourSlab(st, key) {
-    const open = st.openSlab;
-    if (!open) return;
-    if (key === undefined) {
-      for (const slab of open.values()) slab.ixCpu = null;
-      open.clear();
-    } else {
-      const slab = open.get(key);
-      if (slab) { slab.ixCpu = null; open.delete(key); }
-    }
-  }
-  function freePourSlab(st, slab) {
-    if (!slab || !st.pourSlabs?.has(slab)) return;
-    st.pourSlabs.delete(slab);
-    if (st.openSlab?.get(slab.key) === slab) st.openSlab.delete(slab.key);
-    slab.ixCpu = null;
-    freeFan(st.gl, slab);
-    st.stats.pourBytes -= slab.bytes;
-    slab.bytes = 0;
-  }
-  // bucket separates slabs by lifetime (e.g. stored level -1 vs each display LOD level L >= 0) so freeing
-  // transient LOD alternates or repoured regions releases their slabs even while base pours stay live.
-  function slabFanOf(st, rings, edges, bucket = -1) {
-    const gl = st.gl, {S, v, ix, verts, k} = fanData(rings, edges);
-    const needV = verts + 4;
-    if (needV > POUR_SLAB_MAX_VERTS || k > POUR_SLAB_MAX_INDICES || ix.BYTES_PER_ELEMENT !== 2) {
-      const f = fanOf(gl, rings, edges);
-      st.stats.pourBytes += f.bytes;
-      return f;
-    }
-    const key = (edges ? 1 : 0) + ":" + bucket;
-    const open = st.openSlab ||= new Map();
-    let slab = open.get(key);
-    if (!slab || slab.vUsed + needV > POUR_SLAB_MAX_VERTS || slab.iUsed + k > POUR_SLAB_MAX_INDICES) {
-      if (slab) slab.ixCpu = null; // Seal previous open slab: drop its temporary CPU index copy.
-      slab = createPourSlab(st, edges, key);
-      open.set(key, slab);
-    }
-    const vBase = slab.vUsed, iBase = slab.iUsed;
-    const strideBytes = S * 4;
-    gl.bindVertexArray(null);
-    if (vBase + needV > slab.vCap) {
-      let nextCap = slab.vCap || 2048;
-      while (nextCap < vBase + needV) nextCap = Math.min(POUR_SLAB_MAX_VERTS, nextCap * 2);
-      growArrayBuffer(gl, slab.vb, slab.vCap * strideBytes, nextCap * strideBytes, gl.DYNAMIC_DRAW);
-      slab.vCap = nextCap;
-    }
-    if (vBase > 0) for (let j = 0; j < k; j++) ix[j] += vBase;
-    gl.bindBuffer(gl.ARRAY_BUFFER, slab.vb);
-    gl.bufferSubData(gl.ARRAY_BUFFER, vBase * strideBytes, v);
-    if (iBase + k > slab.iCap) {
-      // WebGL2 forbids binding an ELEMENT_ARRAY_BUFFER to COPY_READ/COPY_WRITE; keep ixCpu only while open.
-      let nextCap = slab.iCap || 6144;
-      while (nextCap < iBase + k) nextCap = Math.min(POUR_SLAB_MAX_INDICES, nextCap * 2);
-      const nextIx = new Uint16Array(nextCap);
-      if (slab.ixCpu) nextIx.set(slab.ixCpu.subarray(0, iBase));
-      if (k > 0) nextIx.set(ix, iBase);
-      slab.ixCpu = nextIx;
-      slab.iCap = nextCap;
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, slab.ib);
-      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, nextIx, gl.DYNAMIC_DRAW);
-    } else if (k > 0) {
-      if (slab.ixCpu) slab.ixCpu.set(ix, iBase);
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, slab.ib);
-      gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, iBase * 2, ix);
-    }
-    slab.vUsed = vBase + needV;
-    slab.iUsed = iBase + k;
-    slab.liveFans++;
-    const nextBytes = slab.vCap * strideBytes + slab.iCap * 2;
-    st.stats.pourBytes += nextBytes - slab.bytes;
-    slab.bytes = nextBytes;
-    return {slab, vao: slab.vao, vb: slab.vb, ib: slab.ib, evao: slab.evao, vBase, indexByteOffset: iBase * 2,
-      edges: edges ? Math.max(0, verts - 1) : 0, count: k, cover: vBase + verts,
-      indexType: gl.UNSIGNED_SHORT, bytes: v.byteLength + ix.byteLength};
   }
   const freeFan = (gl, f) => {
     if (!f) return;
@@ -2531,12 +2401,8 @@ void main(){
   };
   function freePourFan(st, fan) {
     if (!fan) return;
-    if (fan.slab) {
-      if (--fan.slab.liveFans <= 0) freePourSlab(st, fan.slab);
-    } else {
-      freeFan(st.gl, fan);
-      st.stats.pourBytes -= fan.bytes;
-    }
+    freeFan(st.gl, fan);
+    st.stats.pourBytes -= fan.bytes;
   }
   function takePourAlternate(st, region) {
     const alternate = st.pourAlternates.get(region);
@@ -2620,15 +2486,10 @@ void main(){
     }
     const t = now();
     let rings; try { rings = region.patch ? patchRings(region.patch) : lod ? lod.rings : G.WafflePCBPours.contours(region); } catch { rings = null; }
-    // Live tile patches are short-lived and replaced frequently: give them standalone fans so they free at once.
-    let f = null;
-    if (rings?.length) {
-      if (region.patch) { f = fanOf(st.gl, rings, false); st.stats.pourBytes += f.bytes; }
-      else f = slabFanOf(st, rings, !!st.areaNear, L);
-    }
+    const f = rings?.length ? fanOf(st.gl, rings, !region.patch && !!st.areaNear) : null;
     st.pours.set(region, {fan: f, level: L, data: dataKey(region), count: region.count, patch: region.patch, doc: st.scene?.cache?.doc || st.exact?.doc || null});
     if (f) {
-      st.stats.pourMs += now() - t;
+      st.stats.pourBytes += f.bytes; st.stats.pourMs += now() - t;
       st.stats.pourUploads++; st.stats.pourUploadBytes += f.bytes; st.checkMemory = true;
     }
     return f;
@@ -2638,10 +2499,7 @@ void main(){
     if (st.pourList === list && st.pourRevision === revision) return;
     st.pourList = list; st.pourRevision = revision;
     const keep = new Set(list || []);
-    let dropped = false;
-    for (const [r, entry] of st.pours) if (!keep.has(r)) { dropPour(st, r, entry); dropped = true; }
-    // Seal open slabs after a repour sweep so newly repoured regions allocate in a fresh slab that frees cleanly.
-    if (dropped) sealPourSlab(st);
+    for (const [r, entry] of st.pours) if (!keep.has(r)) dropPour(st, r, entry);
   }
   // What a cached fan or bound of a region was made from (the pour engine's key for its data, no text).
   const dataKey = r => G.WafflePCBPours.dataKey?.(r) ?? r.data;
@@ -2782,7 +2640,6 @@ void main(){
     I.canvas.style.position = st.position;
     releaseOverlayCopy(st); releaseCanvas(st, "overlayWorld"); releaseRevealCopy(st); freeWide(st); releaseCanvas(st, "wideCanvas");
     freeUnion(st);
-    if (st.pourAlternates) trimPourAlternates(st, 0);
     dropExact(st);
     st.shown = false;
   }
@@ -2811,7 +2668,7 @@ void main(){
     for (const key of ["seg", "blob", "tri", "fan"]) st.prog[key] = program(gl, SRC[key]);
     st.empty = gl.createVertexArray(); st.grid = null;
     st.area = null; st.areaNear = areaSupport(gl);
-    st.scene = null; st.parked = new Map(); st.pours = new Map(); st.pourAlternates = new Map(); st.pourSlabs = new Set(); st.openSlab = new Map(); st.pourList = null;
+    st.scene = null; st.parked = new Map(); st.pours = new Map(); st.pourAlternates = new Map(); st.pourList = null;
     st.union = null; st.unionIdle = 0; st.rects = null; st.wide = null;
     st.tint = {key: "", byNet: null, tex: null, map: null};
     st.glyphs = null;
@@ -2992,8 +2849,6 @@ void main(){
     st.parked?.clear();
     for (const [region, entry] of st.pours || []) dropPour(st, region, entry);
     if (st.pourAlternates) trimPourAlternates(st,0);
-    for (const slab of [...(st.pourSlabs || [])]) freePourSlab(st, slab);
-    st.openSlab?.clear();
     st.pourList = null;
     freeFan(gl,st.rects); st.rects = null;
     for (const b of Object.values(st.ui || {})) free(gl,b);
@@ -3058,8 +2913,6 @@ void main(){
     if (n > cap && st.stats.pourCacheBytes) {
       trimPourAlternates(st, Math.max(0, st.stats.pourCacheBytes - (n - cap)));
       n = bytesOf(st) + backing;
-      // (Alternates in a slab with fans that are shown free nothing until the slab is empty.)
-      if (n > cap && st.stats.pourCacheBytes) { trimPourAlternates(st, 0); n = bytesOf(st) + backing; }
     }
     if (n > cap && st.wide) { freeWide(st); n = bytesOf(st) + backing; }
     if (n > cap && st.parked.size) {
@@ -3324,7 +3177,7 @@ void main(){
       beginFans();
       gl.colorMask(false, false, false, false);
       gl.stencilFunc(clip ? gl.EQUAL : gl.ALWAYS, clip > 0 ? 2 : 0, clip ? 2 : 1); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INVERT);
-      gl.drawElements(gl.TRIANGLES, f.count, f.indexType, f.indexByteOffset || 0);
+      gl.drawElements(gl.TRIANGLES, f.count, f.indexType, 0);
       gl.colorMask(true, true, true, true); gl.stencilFunc(gl.EQUAL, 1, 1); gl.stencilOp(gl.KEEP, gl.KEEP, keep ? gl.KEEP : gl.ZERO);
       if (color !== fanColor || alpha !== fanAlpha) {
         gl.uniform4f(u.u_rgba, color[0] * alpha, color[1] * alpha, color[2] * alpha, alpha);
@@ -3517,21 +3370,10 @@ void main(){
       gl.blendFunc(gl.ONE, gl.ONE);
       let u = use(P.wind ||= program(gl, SRC.wind));
       gl.uniform2f(u.u_shift, (1 - 2 * AREA_REF[0]) / W, (1 - 2 * AREA_REF[1]) / H);
-      for (const f of fans) if (f.count) { gl.bindVertexArray(f.vao); gl.drawElements(gl.TRIANGLES, f.count, f.indexType, f.indexByteOffset || 0); }
+      for (const f of fans) if (f.count) { gl.bindVertexArray(f.vao); gl.drawElements(gl.TRIANGLES, f.count, f.indexType, 0); }
       u = use(P.edge ||= program(gl, SRC.edge));
       gl.uniform1f(u.u_near, st.areaNear);
-      if (!fault("pourEdges")) for (const f of fans) {
-        gl.bindVertexArray(f.evao);
-        if (f.slab && f.slab.edgeBase !== f.vBase) {
-          const base = f.vBase * 12;
-          gl.bindBuffer(gl.ARRAY_BUFFER, f.vb);
-          gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 12, base);
-          gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 12, base + 12);
-          gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 12, base + 8);
-          f.slab.edgeBase = f.vBase;
-        }
-        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, f.edges);
-      }
+      if (!fault("pourEdges")) for (const f of fans) { gl.bindVertexArray(f.evao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, f.edges); }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       u = use(P.area ||= program(gl, SRC.area));
@@ -3646,10 +3488,9 @@ void main(){
     if (camOverlay?.layers?.length) {
       renderCamOverlay(st, camOverlay, cameraX + ox, cameraY, k, flipped ? -1 : 1, W, H);
     }
-    if (st.union) {
-      if (usedUnion) st.unionIdle = 0;
-      else if (!moving && ++st.unionIdle >= 4) { freeTarget(st, "union"); st.unionIdle = 0; }
-    }
+    // (A texture of the view's size: four frames at rest without it let it go.)
+    if (usedUnion) st.unionIdle = 0;
+    else if (st.union && !moving && ++st.unionIdle >= 4) freeTarget(st, "union");
     gl.bindVertexArray(null);
     st.stats.frameUpload = bytes;
     st.stats.submitted = submitted; st.stats.culled = skipped;
