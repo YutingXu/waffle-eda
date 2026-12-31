@@ -1559,4 +1559,31 @@ async function folderWalk(browser) {
   } finally { fs.rmSync(dir, {recursive:true, force:true}); }
 }
 
-H.runWalk(async (...args) => { await walk(...args); await agentWalk(...args); await stepsWalk(...args); await folderWalk(args[0]); }, "SKIP Ask AI panel walk: Playwright Core unavailable.", "PASS Ask AI panel: off, no provider, approval, opt-out, access and keychain, working, stopped, answered with cross-probing citations, reviewed suggestion with one Undo, out of date, failed, activity and retention; a local agent's changes chosen in part and reviewed as chosen, a saved folder project, names that lead to their objects, a suggestion in steps with locks, a refusal and a large one, questions that wait, a stopped answer kept, the panel closed and open again, Write mode and a deleted thread, problems by sentence, a streamed answer, the record of the thread, an expired login, a question over the limit, pours by outline, focus after Apply and Undo, Stop at once, the cost of marking a net at rest and in a drag, and tags off the writing.");
+// One project in several windows. What is typed in one outlives a question that another sends.
+async function windowsWalk(browser, profile) {
+  const context = await browser.newContext({viewport:profile.viewport, hasTouch:profile.touch, reducedMotion:"reduce", deviceScaleFactor:1}), failed = [];
+  let project;
+  const open = async () => {
+    const {page, errors} = await H.openDemo(context, profile, []), view = page.locator('[data-tool-surface="agent"]');
+    failed.push(errors);
+    project = await page.evaluate(id => WaffleNavHost.project().id = id ?? WaffleNavHost.project().id, project); // each demo is a project of its own
+    await page.evaluate(agentHost, {});
+    await page.evaluate(async () => { await WaffleLazy.need("WaffleAskUI"); await WaffleAskUI.open(); await WaffleAskUI.refresh(); });
+    return {page, view, input:view.locator("textarea")};
+  };
+  try {
+    const a = await open(), stored = (page, want) => waitUntil(page, async want => { const {draftText, turns} = (await WaffleAgentStore.listThreads(WaffleAgentStore.scopeKey(WaffleNavHost)))[0] ?? {}; return JSON.stringify([draftText, turns?.map(t => t.prompt)]) === want; }, JSON.stringify(want));
+    await a.input.fill("x"); await stored(a.page, ["x", []]);
+    await a.input.fill(""); await stored(a.page, ["", []]);
+    const b = await open();
+    await a.input.fill("Unsent plan of A"); await stored(a.page, ["Unsent plan of A", []]);
+    await b.input.fill("Question of B"); await stored(b.page, ["Question of B", []]);
+    await b.input.press("Enter");
+    await stored(b.page, ["Unsent plan of A", ["Question of B"]]);
+    const c = await open();
+    assert.deepEqual([await c.input.inputValue(), await c.page.evaluate(() => WaffleAskUI.turns.map(t => t.prompt))], ["Unsent plan of A", ["Question of B"]]);
+    assert.deepEqual(failed.flat(), []);
+  } finally { await context.close(); }
+}
+
+H.runWalk(async (...args) => { await walk(...args); await agentWalk(...args); await stepsWalk(...args); await folderWalk(args[0]); await windowsWalk(...args); }, "SKIP Ask AI panel walk: Playwright Core unavailable.", "PASS Ask AI panel: off, no provider, approval, opt-out, access and keychain, working, stopped, answered with cross-probing citations, reviewed suggestion with one Undo, out of date, failed, activity and retention; a local agent's changes chosen in part and reviewed as chosen, a saved folder project, names that lead to their objects, a suggestion in steps with locks, a refusal and a large one, questions that wait, a stopped answer kept, the panel closed and open again, Write mode and a deleted thread, problems by sentence, a streamed answer, the record of the thread, an expired login, a question over the limit, pours by outline, focus after Apply and Undo, Stop at once, the cost of marking a net at rest and in a drag, and tags off the writing.");

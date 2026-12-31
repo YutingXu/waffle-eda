@@ -750,6 +750,24 @@ require("../support/async-suite.cjs")(async () => {
     const [again] = await Store.listThreads(scopeA);
     await Promise.all(["typed", ""].map(draftText => Store.saveThread({...again, draftText})));
     assert.equal((await Store.listThreads(scopeA))[0].draftText, "");
+    // What one copy typed outlives what the other types over it and sends, whether or not the first one saves again. What was sent, by either, is no draft.
+    const type = (thread, draftText) => { thread.draftText = draftText; return Store.saveThread(thread); }, draft = async () => (await Store.listThreads(scopeA))[0].draftText, send = (thread, prompt) => { ask(thread, prompt); return type(thread, ""); };
+    for (const saves of [false, true]) {
+      const [[a], [b]] = [await Store.listThreads(scopeA), await Store.listThreads(scopeA)], plan = "Unsent plan " + saves;
+      await type(a, plan); await type(b, "Question"); await type(b, "Question of B");
+      if (saves) await Store.saveThread(a);
+      assert.equal(await draft(), "Question of B");
+      await send(b, "Question of B");
+      assert.equal(await draft(), plan);
+      if (saves) await Store.saveThread(a);
+      await Store.saveThread(b);
+      assert.equal(await draft(), plan);
+      const [c] = await Store.listThreads(scopeA); // a third copy starts with that text
+      await type(b, "Next of B"); await send(a, plan);
+      assert.equal(await draft(), "Next of B");
+      await type(b, ""); await Store.saveThread(c);
+      assert.equal(await draft(), "", "asked, so no draft of any copy");
+    }
     // A full thread lets its oldest go, and a copy that still has them does not bring them back.
     for (let i = 0; i < 60; i++) ask(here, "More " + i);
     await Store.saveThread(here); ask(there, "The last"); await Store.saveThread(there);
