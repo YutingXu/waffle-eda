@@ -337,5 +337,70 @@ require("../support/async-suite.cjs")(async () => {
   try { assert.deepEqual(await PR.preparePDF(project, o), mine); }
   finally { on = false; performance.now = clock; globalThis.WaffleSchAppearance = S; delete globalThis.WaffleNavHost; }
   assert(turns > 3, "turns between the pages: " + turns); assert.equal(wrong, 0, "the editor's project is back at each turn");
+
+  // UI Export PDF (prepareDocument / preparePDF) clones the project before rendering: current pours on
+  // default-ruled boards must stay filled even when no assembly variant is selected (#1009).
+  {
+    const fs = require("node:fs"), path = require("node:path");
+    const {appFile} = require("../support/app-source-paths.cjs");
+    for (const m of ["board-shape", "polygon-pour", "source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"]) {
+      require(appFile(m + ".js"));
+    }
+    const {projectFromRecords} = require("../support/native-cad.cjs");
+    const dir = path.join(__dirname, "../../mcp/examples/sensor-interface");
+    const read = file => new Uint8Array(fs.readFileSync(path.join(dir, file)));
+    const boardProject = projectFromRecords(WaffleFormat2Model.parse(read("Board.waffle")), read, {nativeAssets: true});
+    const board = boardProject.documents.find(d => d.kind === "pcb");
+    const sch = boardProject.documents.find(d => d.kind === "schematic");
+    const defs = new Map(boardProject.library.map(d => [d.id, d]));
+    WafflePolygonPour.apply(board, defs, {project: boardProject, reuse: false});
+    const opts = {date, documents: [board.id], layerSets: ["bottom"], attachments: false};
+    const syncBuilt = PR.build(boardProject, opts);
+    const syncFilled = syncBuilt.pages.find(p => p.kind === "pcb").list.filter(op => op.k === "p" && op.fill).length;
+    const hiddenRec = P.recorder(400, 300), hiddenView = WaffleCanvas.create(hiddenRec.canvas);
+    hiddenView.restoreCamera({cx: 18, cy: 11, scale: 8, referenceScale: 8, flipped: false});
+    hiddenView.render(board, defs, {project: boardProject, grid: false, origin: false, visibleLayers: ["Bottom", "Multi", "Mechanical"], layer: "Bottom", hidden: new Set(["Source pours"]), showUnrouted: false, selectedIds: new Set()});
+    const shownRec = P.recorder(400, 300), shownView = WaffleCanvas.create(shownRec.canvas);
+    shownView.restoreCamera({cx: 18, cy: 11, scale: 8, referenceScale: 8, flipped: false});
+    shownView.render(board, defs, {project: boardProject, grid: false, origin: false, visibleLayers: ["Bottom", "Multi", "Mechanical"], layer: "Bottom", showUnrouted: false, selectedIds: new Set()});
+    assert.ok(shownRec.list.filter(op => op.k === "p" && op.fill).length > hiddenRec.list.filter(op => op.k === "p" && op.fill).length,
+      "bottom render includes the filled pour");
+
+    let clonedObserved = null;
+    const prepFilled = await PR.prepareDocument(boardProject, {...opts, documents: [sch.id, board.id]}, {
+      prepareAssets(p) { clonedObserved = p; return {assets: new Map(), notes: []}; }
+    }, result => {
+      assert.deepEqual(result.notes, []);
+      return result.pages.find(p => p.kind === "pcb").list.filter(op => op.k === "p" && op.fill).length;
+    });
+    assert.equal(prepFilled, syncFilled, "prepareDocument keeps filled copper pours on cloned base projects");
+    assert.ok(clonedObserved && clonedObserved !== boardProject, "prepareDocument clones the project");
+    const clonedBoard = clonedObserved.documents.find(d => d.id === board.id);
+    assert.equal(WaffleSignals.projectOf(clonedBoard), clonedObserved, "prepareDocument attaches WaffleSignals to the cloned project");
+    assert.equal(WafflePolygonPour.inspectCopper(clonedBoard, new Map(clonedObserved.library.map(d => [d.id, d]))).state, "current",
+      "cloned board in prepareDocument stays current without passing explicit project");
+
+    // Same for includeProject: true when the saved snapshot lease returns an unattached project copy.
+    const leasedProject = Waffle.clone(boardProject);
+    const leasedBoard = leasedProject.documents.find(d => d.id === board.id);
+    assert.equal(WaffleSignals.projectOf(leasedBoard), null, "leased snapshot starts unattached");
+    let released = false;
+    const leaseFilled = await PR.prepareDocument(boardProject, {...opts, includeProject: true}, {
+      async acquireSavedExportSnapshot() {
+        return {
+          project: leasedProject,
+          snapshotId: "snap-1",
+          async projectArchive() { return {snapshotId: "snap-1", name: "board.zip", bytes: new Uint8Array([80, 75, 5, 6])}; },
+          async release() { released = true; }
+        };
+      }
+    }, result => {
+      assert.deepEqual(result.notes, []);
+      return result.pages.find(p => p.kind === "pcb").list.filter(op => op.k === "p" && op.fill).length;
+    });
+    assert.equal(released, true);
+    assert.equal(leaseFilled, syncFilled, "prepareDocument keeps filled pours on leased snapshot exports");
+    assert.equal(WaffleSignals.projectOf(leasedBoard), leasedProject, "prepareDocument attaches WaffleSignals to leased snapshots");
+  }
   console.log("print: ok");
 });
