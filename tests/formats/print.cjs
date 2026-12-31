@@ -337,5 +337,30 @@ require("../support/async-suite.cjs")(async () => {
   try { assert.deepEqual(await PR.preparePDF(project, o), mine); }
   finally { on = false; performance.now = clock; globalThis.WaffleSchAppearance = S; delete globalThis.WaffleNavHost; }
   assert(turns > 3, "turns between the pages: " + turns); assert.equal(wrong, 0, "the editor's project is back at each turn");
+
+  // UI Export PDF (prepareDocument / preparePDF) clones the project before rendering: current pours on
+  // default-ruled boards must stay filled even when no assembly variant is selected (#1009).
+  {
+    const fs = require("node:fs"), path = require("node:path");
+    const {appFile} = require("../support/app-source-paths.cjs");
+    for (const m of ["board-shape", "polygon-pour", "source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"]) {
+      require(appFile(m + ".js"));
+    }
+    const {projectFromRecords} = require("../support/native-cad.cjs");
+    const dir = path.join(__dirname, "../../mcp/examples/sensor-interface");
+    const read = file => new Uint8Array(fs.readFileSync(path.join(dir, file)));
+    const boardProject = projectFromRecords(WaffleFormat2Model.parse(read("Board.waffle")), read, {nativeAssets: true});
+    const board = boardProject.documents.find(d => d.kind === "pcb");
+    const defs = new Map(boardProject.library.map(d => [d.id, d]));
+    WafflePolygonPour.apply(board, defs, {project: boardProject, reuse: false});
+    const opts = {date, documents: [board.id], layerSets: ["bottom"], attachments: false};
+    const syncBuilt = PR.build(boardProject, opts);
+    const syncFilled = syncBuilt.pages.find(p => p.kind === "pcb").list.filter(op => op.k === "p" && op.fill).length;
+    const prepFilled = await PR.prepareDocument(boardProject, opts, {}, result => {
+      assert.deepEqual(result.notes, []);
+      return result.pages.find(p => p.kind === "pcb").list.filter(op => op.k === "p" && op.fill).length;
+    });
+    assert.equal(prepFilled, syncFilled, "prepareDocument keeps filled copper pours on cloned base projects");
+  }
   console.log("print: ok");
 });
