@@ -260,9 +260,9 @@ globalThis.WaffleIDX = (() => {
   }
   // The board item says which board of which project it is, so that a file for another one is seen when it comes back.
   const boardProps = (project, doc, snap) => [["DOCUMENT_ID", doc.id], ...(project.id ? [["PROJECT_ID", project.id]] : []), ["FRAME", snap.frame]];
-  function finishFile(tree, name, stats, unreadable = "") {
+  function finishFile(tree, name, stats, problems = []) {
     const text = X().write(tree, {namespaces: NS});
-    return {name, text, stats: {...stats, bytes: text.length}, problems: [...(unreadable ? [{message: unreadable + " The file uses a stack derived from the board."}] : []), ...X().validate(X().asParsed(tree), SCHEMA)]};
+    return {name, text, stats: {...stats, bytes: text.length}, problems: [...problems, ...X().validate(X().asParsed(tree), SCHEMA)]};
   }
   function snapFor(project, doc, o) {
     const snap = M().exportSnapshot(project, doc, o);
@@ -276,7 +276,7 @@ globalThis.WaffleIDX = (() => {
     const tree = dataset(b, {...o, description: o.description || "Waffle IDX baseline: " + snap.board.name},
       X().el("foundation:ProcessInstruction", {"xsi:type": "computational:EDMDProcessInstructionSendInformation"}));
     if (o.record !== false) M().recordSent(doc, snap, {reset: true, at: isoDate(o.date)});
-    return finishFile(tree, M().fileBase(project, doc) + "-baseline.idx", {items: written.size, parts: snap.parts.length, holes: snap.holes.length, keepouts: snap.keepouts.length, bends: snap.bends.length}, snap.unreadable);
+    return finishFile(tree, M().fileBase(project, doc) + "-baseline.idx", {items: written.size, parts: snap.parts.length, holes: snap.holes.length, keepouts: snap.keepouts.length, bends: snap.bends.length}, M().boardProblems(snap));
   }
   function changes(project, doc, o = {}) {
     const MC = M(), snap = snapFor(project, doc, MC.baselineOptions(project, doc, o)), ch = MC.changesSince(doc, snap);
@@ -300,7 +300,7 @@ globalThis.WaffleIDX = (() => {
     const tree = dataset(b, {...o, description: o.description || "Waffle IDX changes " + seq + ": " + snap.board.name},
       el("foundation:ProcessInstruction", {"xsi:type": "computational:EDMDProcessInstructionSendChanges"}, entries));
     if (o.record !== false) MC.recordSent(doc, snap, {at: isoDate(o.date)});
-    return finishFile(tree, MC.fileBase(project, doc) + "-changes-" + seq + ".idx", {added: ch.added.length, changed: ch.changed.length, removed: ch.removed.length, sequence: seq});
+    return finishFile(tree, MC.fileBase(project, doc) + "-changes-" + seq + ".idx", {added: ch.added.length, changed: ch.changed.length, removed: ch.removed.length, sequence: seq}, want.has("board") ? MC.boardProblems(snap) : []);
   }
   // The answer to a received file: one Changes entry per decided proposal, Accepted true or false.
   function response(project, doc, o = {}) {

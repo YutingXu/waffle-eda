@@ -349,7 +349,7 @@ globalThis.WaffleEasyEDAProWriter = (() => {
       }
       owner=null;
       const shape=globalThis.WaffleBoardShape?.current(d);
-      if(shape)for(const loop of [shape.contour,...shape.cutouts || []]){
+      if(shape)for(const loop of WaffleBoardShape.profileContours(shape)){
         const ps=WaffleBoardShape.flattenContour(loop).map(bp);if(ps.length<3)continue;
         out.push(["POLY",id(),0,"",11,0,[...ps[0],"L",...ps.slice(1).flat(),...ps[0]],0]);add("Board outline",loop.some(s=>s.kind==="arc")?"approximated":"kept",loop.some(s=>s.kind==="arc")?"Curved segments exported as a closed polyline.":undefined);
       }

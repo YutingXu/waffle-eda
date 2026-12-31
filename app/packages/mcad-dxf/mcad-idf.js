@@ -104,7 +104,7 @@ globalThis.WaffleIDF = (() => {
     for (const {geom, part, p, fp} of packages.values()) {
       E.push(".ELECTRICAL", q(geom) + " " + q(part) + " MM " + n6(p.height), ...loopRecords(0, null, fp, true), ".END_ELECTRICAL");
     }
-    const problems = rewritten.length ? [{message: "IDF cannot hold double quotes or line breaks in reference designators; rewritten for " + rewritten.slice(0, 5).join(", ") + (rewritten.length > 5 ? " and " + (rewritten.length - 5) + " more" : "") + "."}] : [];
+    const problems = [...MC.boardProblems(snap), ...(rewritten.length ? [{message: "IDF cannot hold double quotes or line breaks in reference designators; rewritten for " + rewritten.slice(0, 5).join(", ") + (rewritten.length > 5 ? " and " + (rewritten.length - 5) + " more" : "") + "."}] : [])];
     return {emn: {name: name + ".emn", text: L.join("\n") + "\n"}, emp: {name: name + ".emp", text: E.join("\n") + "\n"},
       stats: {parts: snap.parts.length, holes: snap.holes.length, keepouts: snap.keepouts.length, packages: packages.size},
       ...(problems.length && {problems})};

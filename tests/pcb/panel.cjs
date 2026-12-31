@@ -609,7 +609,7 @@ const errorsOf=G=>G.errors.map(e=>e.code);
   assert.equal(arcs(gm1),2,"the arc of each board is an arc of the panel");
   const traced=P.layout(p,d).profile;assert.equal(contours(gm1),traced.outer.length+traced.holes.length+4,"each void and each island is a contour of its own");
   assert.deepEqual(gerberCheck(gm1).issues,[]);
-  assert.ok(WaffleIPC2581.build(p,b.id,{date}).warnings.some(w=>/no islands/.test(w)));
+  assert.ok(WaffleIPC2581.build(p,b.id,{date}).warnings.some(w=>/Islands in cutouts are/.test(w)));
 }
 // ---- the names and layers of a panel in the other formats ----
 {

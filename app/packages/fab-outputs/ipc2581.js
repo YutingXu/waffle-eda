@@ -339,10 +339,8 @@ globalThis.WaffleIPC2581 = (() => {
       const shape = model.boardShape;
       if (shape && globalThis.WaffleBoardShape) {
         const p = shapeLoop(shape.contour, "Polygon");
-        for (const r of WaffleBoardShape.profileCutouts(shape)) if (r.cutouts.length) {
-          warnings.push("An IPC-2581 profile has no islands: a cutout with an island is one outline there, with a line of no width joining the two.");
-          break;
-        }
+        const islands = WaffleBoardShape.islandNote(shape);
+        if (islands) warnings.push(islands);
         if (p) return p + (shape.cutouts || []).map(c => shapeLoop(c, "Cutout")).join("");
       }
       if (model.outline.length) return poly(model.outline);

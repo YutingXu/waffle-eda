@@ -57,7 +57,7 @@ globalThis.WaffleMCADHeadless = (() => {
     const said = () => snap && {frame: snap.frame, untrusted_design_text: {left_out: snap.omitted.length ? snap.omitted.map(x => ({key: x.key, designator: x.ref, reason: x.reason})) : undefined}};
     if (a.kind === "idf") {
       const r = need("WaffleIDF", "packages/mcad-dxf/mcad-idf.js").write(p, d, o), f = a.index === 1 ? r.emp : r.emn;
-      return [{name: f.name, kind: "idf", files: 2, stats: r.stats, recorded: false, ...said()}, f.text];
+      return [{name: f.name, kind: "idf", files: 2, stats: r.stats, problems: r.problems, recorded: false, ...said()}, f.text];
     }
     const I = need("WaffleIDX", "packages/mcad-dxf/mcad-idx.js"), r = a.kind === "changes" ? I.changes(p, d, o) : a.kind === "response" ? I.response(p, d, o) : I.baseline(p, d, o);
     if (record) ctx.touched();
