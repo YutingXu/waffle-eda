@@ -207,7 +207,7 @@ globalThis.WaffleHeadless = (() => {
   // changes, so a read never changes what is saved, proposed or released.
   function reading(p) {
     const imported = d => d.pcbDrawing?.sourceFill || d.pcbDrawing?.pourSignatureVersion === 3;
-    let view = S.views.get(p);
+    let view = S.views.get(p) || S.view?.(p, made => S.views.set(p, made));
     if (view || !p.documents.some(imported)) return view || p;
     view = {...p};
     view.documents = p.documents.map(d => {
@@ -227,9 +227,9 @@ globalThis.WaffleHeadless = (() => {
       if (id == null) d = kind === "pcb" ? Waffle.boardSelection(p, {}).board : p.documents.find(x => x.kind === kind) || p.documents[0];
       else d = Waffle.findDocument(p, id, kind) || (kind && Waffle.findDocument(p, id));
     } catch (e) { fail(arg + ": " + e.message); }
-    if (!d) fail(id != null ? arg + ": The project has no document " + id + ". list_documents lists the documents with their IDs." :
-      "The project has no " + (kind === "pcb" ? "PCB layout." : "documents."));
-    if (kind && d.kind !== kind) fail((id != null ? arg + ": " : "") + "Document " + d.name + (id != null && id !== d.name ? " (" + id + ")" : "") + " is a " + (KIND_NAMES[d.kind] || d.kind) + "; this tool needs a " + KIND_NAMES[kind] + ". list_documents lists the documents with their kinds.");
+    if (!d && id != null) Waffle.refuse(arg + ": The project has no document " + id + ".", "list_documents lists the documents with their IDs.", "documents");
+    if (!d) fail("The project has no " + (kind === "pcb" ? "PCB layout." : "documents."));
+    if (kind && d.kind !== kind) Waffle.refuse((id != null ? arg + ": " : "") + "Document " + d.name + (id != null && id !== d.name ? " (" + id + ")" : "") + " is a " + (KIND_NAMES[d.kind] || d.kind) + "; this tool needs a " + KIND_NAMES[kind] + ".", "list_documents lists the documents with their kinds.", "documents");
     return d;
   }
   const KIND_NAMES = {pcb: "PCB layout", schematic: "schematic sheet", panel: "panel", drawing: "drawing"};
@@ -266,7 +266,8 @@ globalThis.WaffleHeadless = (() => {
   // Ends an operation whose edit was refused. Code that is still to load is asked for: board_runner.py loads it and sends the
   // same operation again.
   function refuse({code, reason, items, needs}) {
-    throw Object.assign(Error(code === "locked" ? Waffle.locks.headlessMessage(items) : reason), needs && {followModules: followModules(needs)},
+    if (code === "locked") throw Object.assign(Error(Waffle.locks.headlessMessage(items)), {reason: Waffle.locks.named(items) + ".", help: "lock"}); // as Waffle.refuse
+    throw Object.assign(Error(reason), needs && {followModules: followModules(needs)},
       code === "revision" && {released: edit.was || edit.start || S.base});
   }
   function mutable() {
@@ -346,8 +347,8 @@ globalThis.WaffleHeadless = (() => {
     return {name: p.name, documents: p.documents.map(d => ({id: d.id, kind: d.kind, name: d.name, items: d.items.length})),
       hasCalculations:!!calculationDocuments.length,calculationDocuments};
   }
-  // The refusal of an edit to a released design. automation.py raises it, whichever operation returns it.
-  const readOnly = p => ({read_only_revision: WaffleRevisionRecord.message(p) + " Use run_command new_revision."});
+  // The refusal of an edit to a released design (reason: as Waffle.refuse). automation.py raises it, whichever operation returns it.
+  const readOnly = (p, reason = WaffleRevisionRecord.message(p)) => ({read_only_revision: reason + " Use run_command new_revision.", reason});
   function info() {
     const has = n => !!globalThis[n];
     return {loaded: !!S.base, digest: S.digest, working: !!S.work,
@@ -438,7 +439,7 @@ globalThis.WaffleHeadless = (() => {
     const engineTypes = filter?.filter(type => !isAntennaRule(type));
     const onlyTypes = engineTypes?.every(type => Object.hasOwn(WaffleRules.types, type)) ? [...new Set(engineTypes)].sort() : undefined;
     const checkMode = a.all_checks || filter || a.rule_set ? "all" : undefined;
-    const out = drcOf(doc, {types:onlyTypes, ruleSet:a.rule_set, antennae:!!filter?.some(isAntennaRule), checkMode}, p);
+    const out = drcOf(doc, {types:onlyTypes, ruleSet:a.rule_set, antennae:a.antennae || !!filter?.some(isAntennaRule), checkMode}, p);
     // Waivers saved with the board (drc-waivers.js): waived violations are listed, marked, and not counted.
     const W = doc.drcWaivers?.length ? globalThis.WaffleDRCWaivers : null, waived = new Map();
     if (W) for (const {violation, waiver} of W.split(doc, out.violations).waived) waived.set(violation, waiver);
@@ -454,9 +455,9 @@ globalThis.WaffleHeadless = (() => {
     return {doc, out, rows, diagnostics, unassessed, waived, open: rows.filter(v => !waived.has(v))};
   }
   // A working copy's open findings against the saved project's, counted per finding identity (WaffleDRCFixes.findingKey):
-  // those it adds (introduced) and those it clears (resolved). When the saved project cannot be checked with the same
+  // those it adds (introduced) and those it clears (resolved), and more_unassessed where it leaves more unchecked. When the saved project cannot be checked with the same
   // arguments (a new board, a new rule set), comparison says why and the working copy's own result stands.
-  function drcChange(a, doc, open) {
+  function drcChange(a, doc, open, gaps) {
     if (!S.base.documents.some(d => d.id === doc.id)) return {comparison: "The saved project has no board " + doc.id + " to compare with."};
     let base;
     try {
@@ -473,9 +474,10 @@ globalThis.WaffleHeadless = (() => {
         const n = left.get(key(v)) || 0;
         if (n) left.set(key(v), n - 1); else rows.push(v);
       }
-      return {total: rows.length, items: rows.slice(0, 50).map(v => ({type: v.type, rule_id: v.ruleId, id: v.id ?? null, other_id: v.otherId ?? null, ...(v.at ? {at: point(v.at)} : {})}))};
+      return {total: rows.length, items: rows.slice(0, 50).map(v => ({type: v.type, rule_id: v.ruleId, title: v.title, ...(v.detail && {detail: v.detail}), id: v.id ?? null, other_id: v.otherId ?? null, ...(v.actual != null && {actual: round(v.actual), required: round(v.required), limit: v.limit}), ...(v.at ? {at: point(v.at)} : {})}))};
     };
-    return {introduced: minus(open, base.open), resolved: minus(base.open, open)};
+    const text = g => g.type + (g.text || g.message), known = new Set([...base.diagnostics, ...base.unassessed].map(text)), more = gaps.filter(g => !known.has(text(g))).length;
+    return {introduced: minus(open, base.open), resolved: minus(base.open, open), ...(more && {more_unassessed: more})};
   }
   function drc(a) {
     const p = project(), filter = a.rules;
@@ -485,7 +487,7 @@ globalThis.WaffleHeadless = (() => {
       const known = new Set([...Object.keys(WaffleRules.types), ...WaffleRules.ALL_CHECK_TYPES, "pourClearance", ...Object.keys(globalThis.WaffleDRCFixes?.EXTRA || {}),
         ...(rules.list || []).flatMap(r => [r.id, r.name])].map(s => String(s).toLowerCase()));
       const bad = filter.filter(s => !isAntennaRule(s) && !known.has(String(s).toLowerCase()));
-      if (bad.length) fail("rules has no rule type, rule name or rule ID " + bad.join(", ") + ". list_rules lists the board's rules with their names, IDs and types.");
+      if (bad.length) Waffle.refuse("rules has no rule type, rule name or rule ID " + bad.join(", ") + ".", "list_rules lists the board's rules with their names, IDs and types.", "rules");
     }
     const {doc, out, rows, diagnostics, unassessed, waived, open} = drcFindings(a, p), byCheck = {};
     for (const v of open) byCheck[v.type] = (byCheck[v.type] || 0) + 1;
@@ -519,7 +521,7 @@ globalThis.WaffleHeadless = (() => {
     return {document_id: doc.id, passed: !diagnostics.length && !unassessed.length && !open.length, rules_source: a.rule_set ? "rule_set" : ruleSource(doc, p), rule_set: a.rule_set ? WaffleRuleSets.get(p, a.rule_set).name : globalThis.WaffleRuleSets?.label(p, doc) || null, units: "mm", total: open.length, waived: waived.size, matching: rows.length,
       rules_checked: out.rules.length, rules, by_check: byCheck, notes: out.notes, stats: {objects: out.stats.objects, ms: out.stats.ms}, items: listed, next_offset,
       ...(diagnostics.length || unassessed.length ? {complete:false, ...(diagnostics.length && {diagnostics:diagnostics.slice(0, a.limit ?? 50)}), ...(unassessed.length && {unassessed})} : {}),
-      ...(S.work ? drcChange(a, doc, open) : {}),
+      ...(S.work ? drcChange(a, doc, open, [...diagnostics, ...unassessed]) : {}),
       ...(Object.keys(p).some(k => k.startsWith("assembly.")) ? {note: "Connections between boards are checked by check."} : {})};
   }
   // DRC waivers saved with a board: rule, objects, note, and whether they still hold (an object changed: cleared at the next edit).
@@ -1115,8 +1117,7 @@ globalThis.WaffleHeadless = (() => {
   }
 
   // ---------------------------------------------------------------- routing
-  // Each router returns an edit plan {add, remove, modify?} that is applied to
-  // the working copy, so the proposal lists exactly the new tracks and vias.
+  // Each router returns an edit plan {add, remove, modify?} for the working copy.
   const layerNames = (doc, defs) => need("WaffleStackup", "packages/pcb-stackup/stackup.js").layerNames(doc, defs);
   function endpoint(doc, defs, end, name) {
     if (!end) fail("Give the connection's " + name + " point.");
@@ -1126,8 +1127,9 @@ globalThis.WaffleHeadless = (() => {
       const pads = Waffle.placedFootprint(defs, part, doc)?.pads || [];
       const pad = end.pad != null ? pads.find(x => String(x.number) === String(end.pad)) : pads.length === 1 ? pads[0] : null;
       if (!pad) fail(end.pad != null ? part.ref + " has no pad " + end.pad + "." : "Name the pad of " + part.ref + ".");
-      const layer = WaffleLayers.padLayer(part, pad);
-      return {at: Waffle.world([pad.x, pad.y], part), net: part.pinNets?.[pad.number] || "", layer: named || (/^(Top|Bottom|Inner \d+)$/.test(layer || "") ? layer : null)};
+      const on = WaffleLayers.padLayer(part, pad), layer = /^(Top|Bottom|Inner \d+)$/.test(on || "") ? on : null;
+      if (named && layer && named !== layer) fail(part.ref + " pad " + pad.number + " is on " + layer + ", not on " + named + ".");
+      return {at: Waffle.world([pad.x, pad.y], part), net: WaffleResolvedLand.padNet(pad, part) || "", layer: named || layer};
     }
     if (typeof end.x !== "number" || typeof end.y !== "number") fail("Give the " + name + " point as a component pad or x and y in mm.");
     return {at: [end.x, end.y], net: "", layer: named};
@@ -1142,10 +1144,9 @@ globalThis.WaffleHeadless = (() => {
     return {tracks: add.filter(i => i.kind === "track").length, vias: add.filter(i => i.kind === "via").length,
       removed: (plan.remove || []).length, modified: (plan.modify || []).length};
   }
-  // time_limit_ms is an effort budget: milliseconds of routing work on a reference machine (WaffleRouter.core.clock), so a
-  // result repeats on any machine. Only at this boundary does real time also stop a call, at ten times the budget; the call
-  // then fails with the router's time-limit text rather than returning what a spent budget would. times: how many
-  // times the call spends the budget (multi_route: once for each member).
+  // time_limit_ms is a budget of routing work on a reference machine (WaffleRouter.core.clock), so a result repeats on
+  // any machine. Real time stops a call only here, at ten times the budget, and the call then fails with the router's
+  // time-limit text. times: how often the call spends the budget (multi_route: once for each member).
   function effort(R, a, fallbackMs, fn, times = 1) {
     const r = (R || need("WaffleRouter", "packages/pcb-routing/router.js")).core.realtime(fn, {ms: 10 * times * (a.time_limit_ms ?? fallbackMs)});
     if (r?.timeout) fail(r.statusText + ".");
@@ -1156,9 +1157,10 @@ globalThis.WaffleHeadless = (() => {
     const from = endpoint(doc, defs, a.from, "start"), to = endpoint(doc, defs, a.to, "end");
     if (from.net && to.net && from.net !== to.net && a.net == null) fail("The two pads are on different nets (" + from.net + ", " + to.net + ").");
     const net = a.net ?? (from.net || to.net), layer = a.layer ? layerNames(doc, defs).read(a.layer) : from.layer || to.layer || "Top";
-    const o = {from: from.at, to: to.at, net, layer, budgetMs: a.time_limit_ms ?? 2000};
-    if (a.width != null) o.width = a.width;
-    // Route corridor (Route in Corridor): a polygon, or a room's shape (rooms live on doc.rooms, rooms.js).
+    const o = {from: from.at, to: to.at, net, layer, budgetMs: a.time_limit_ms ?? 2000, ...(a.width != null && {width: a.width})};
+    const ends = [from.layer, to.layer].filter(Boolean);
+    if (ends.some(end => end !== layer)) Object.assign(o, {method: "grid", layers: [...new Set([layer, ...ends])], ...(from.layer && {fromLayer: from.layer}), ...(to.layer && {toLayer: to.layer})}); // it needs a via
+    // Route in Corridor: a polygon, or the shape of a room (rooms.js).
     if (a.room != null && a.corridor != null) fail("Give either room or corridor, not both.");
     if (a.room != null) {
       const rooms = Array.isArray(doc.rooms) ? doc.rooms : [], room = rooms.find(r => r.id === a.room) || rooms.find(r => r.name === a.room);
@@ -1169,7 +1171,7 @@ globalThis.WaffleHeadless = (() => {
     if (!r.ok) fail("No route was found (" + (r.status || "blocked") + ").");
     const counts = applyPlan(doc, r.plan);
     touched();
-    return {document_id: doc.id, net, layer, method: r.method, length: round(r.length), ...counts, ms: Math.round(r.ms)};
+    return {document_id: doc.id, net, layer, layers: [...new Set((r.plan.add || []).filter(i => i.kind === "track").map(i => i.layer))], method: r.method, length: round(r.length), ...counts, ms: Math.round(r.ms)};
   }
   function autoroute(a) {
     const AR = need("WaffleAutorouter", "packages/pcb-autorouter/autorouter.js"), p = mutable(), doc = board(p, a.document_id), defs = defsOf(p);
@@ -1177,12 +1179,14 @@ globalThis.WaffleHeadless = (() => {
     const strategy = AR.STRATEGIES.find(x => x.id === (a.strategy || (AR.boardLayers(doc, defs).length > 2 ? "multi" : "default2"))) || fail("Unknown strategy " + a.strategy + ".");
     const scope = {};
     if (a.nets) scope.nets = a.nets;
+    const on = a.nets && need("WaffleStackup", "packages/pcb-stackup/stackup.js").boardNets(doc), missing = (a.nets || []).filter(n => !on.has(n)), said = "nets: " + doc.name + " has no net " + missing.join(", ") + ".";
+    if (missing.length && missing.length === a.nets.length) Waffle.refuse(said, "list_nets lists the nets.", "objects");
     if (a.components) scope.components = a.components.map(c => Waffle.findPart(doc, c).id);
     /* autorouter-v2 */ const engine = a.engine === "v2" ? "v2" : "v1";
     const plan = engine === "v2"
-      ? need("WaffleAutorouterV2", "packages/pcb-autorouter/autorouter-v2.js").routeBoard(doc, defs, {project: p, scope, layers, fanout: strategy.fanout ? undefined : false,
+      ? need("WaffleAutorouterV2", "packages/pcb-autorouter/autorouter-v2.js").routeBoard(doc, defs, {project: p, scope, layers, widths: a.widths, onProgress: S.tell, poursFollow: !!S.view, fanout: strategy.fanout ? undefined : false,
         router: {timeLimit: a.time_limit_ms ?? 30000, ...(strategy.router.gridDiv ? {gridDiv: strategy.router.gridDiv} : {}), ...(strategy.router.vias === false ? {vias: false} : {})}})
-      : AR.routeBoard(doc, defs, {project: p, scope, layers, fanout: !!strategy.fanout,
+      : AR.routeBoard(doc, defs, {project: p, scope, layers, widths: a.widths, fanout: !!strategy.fanout, onProgress: S.tell, poursFollow: !!S.view,
         router: {...strategy.router, timeLimit: a.time_limit_ms ?? 30000}});
     const counts = applyPlan(doc, plan);
     touched();
@@ -1190,7 +1194,7 @@ globalThis.WaffleHeadless = (() => {
     return {document_id: doc.id, strategy: strategy.id, engine, quality: r.quality ? {bends_per_connection: round(r.quality.bendsPerConnection), oct45: round(r.quality.oct45), acute: r.quality.acute} : undefined,
       routed: r.routed, connections: r.total, length: round(r.length), ...counts,
       failures: (r.failures || []).slice(0, 50).map(f => ({net: f.net, from: f.fromLabel, to: f.toLabel, reason: f.reason})),
-      unrouted: (r.failures || []).length, passes: r.passes, notes: r.notes || [], ms: Math.round(r.ms || 0)};
+      unrouted: (r.failures || []).length, passes: r.passes, notes: [...(missing.length ? [said] : []), ...(r.notes || [])], ms: Math.round(r.ms || 0)};
   }
   function fanout(a) {
     const F = need("WaffleFanout", "packages/pcb-autorouter/fanout.js"), p = mutable(), doc = board(p, a.document_id), defs = defsOf(p);
@@ -1410,7 +1414,7 @@ globalThis.WaffleHeadless = (() => {
     view.render(doc, defs, {project: p, ...notebookProjection, grid: false, origin: false, hidden, showUnrouted: a.airwires !== false, selectedIds: new Set(a.highlight || []),
       overlay: nf.length ? [(ctx, o) => V.paint(ctx, nf, o.scale, doc.kind)] : undefined});
     if (fmt === "png") {
-      return [{name: name + (a.region ? "-region" : "") + ".png", format: "png", kind: doc.kind, width, height, region: b.map(v => round(v, 3)), elements: rec.elements, raw_rgba_base64: true}, rec.rgbaBase64()];
+      return [{name: name + (a.region ? "-region" : "") + ".png", format: "png", kind: doc.kind, width, height, region: b.map(v => round(v, 3)), elements: rec.elements, ...(!a.encoded && {raw_rgba_base64: true})}, a.encoded ? rec.pngBase64() : rec.rgbaBase64()];
     }
     return [{name: name + (a.region ? "-region" : "") + ".svg", format: "svg", kind: doc.kind, width, height, region: b.map(v => round(v, 3)), elements: notebook ? rec.list.length : rec.elements}, notebook ? WafflePDF.svg(width,height,rec.list) : rec.svg()];
   }
@@ -1553,11 +1557,11 @@ globalThis.WaffleHeadless = (() => {
     // scope: "*", or one sheet or a list of sheets by ID or name, each resolved like any document argument.
     const many = Array.isArray(a.scope), scope = a.scope == null || a.scope === "*" ? a.scope :
       (many ? a.scope : [a.scope]).map((id, k) => documentFor(p, id, "schematic", many ? "scope[" + k + "]" : "scope").id);
-    const plan = E.plan(p, {board: a.document_id, scope, direction: a.direction === "schematic" ? "sch" : "pcb",
-      removeExtras: !!a.remove_extras, removeRooms: !!a.remove_rooms, rooms: !!a.rooms, matchDecisions: a.match_decisions || []});
+    const all = E.plan(p, {board: a.document_id, scope, direction: a.direction === "schematic" ? "sch" : "pcb",
+      removeExtras: !!a.remove_extras, removeRooms: !!a.remove_rooms, rooms: !!a.rooms, matchDecisions: a.match_decisions || []}), plan = a.parts ? WaffleECOParts.of(all, a.parts, p) : all;
     // only/exclude name change IDs, actions or groups; an entry that matches nothing is an error.
     const keys = new Set(plan.changes.flatMap(c => [c.id, c.action, c.group])), known = new Set([...Object.keys(E.ACTIONS), ...E.GROUPS]);
-    for (const k of [...(a.only || []), ...(a.exclude || [])]) if (!keys.has(k) && !known.has(k)) fail("update_pcb: " + JSON.stringify(k) + " is not a change ID, action or group of this ECO.");
+    for (const k of [...(a.only || []), ...(a.exclude || [])]) if (!keys.has(k) && !known.has(k)) fail("update_board: " + JSON.stringify(k) + " is not a change ID, action or group of this ECO. Name parts with parts.");
     let select = null;
     if (a.only || a.exclude) {
       const only = a.only && new Set(a.only), exclude = new Set(a.exclude || []);
@@ -2595,7 +2599,15 @@ globalThis.WaffleHeadless = (() => {
     else if (h.op !== "settlement") owed = null;
     return raw == null ? Waffle.units.plain(head) : Waffle.units.plain(head) + "\n" + raw;
   }
-  return Object.assign(WaffleHeadless, {readOnly});
+  // The agent's draft (agent-draft-tools.js) keeps this session: base is its copy of the open design, work what it has
+  // changed. own: view, how its reads see the boards (reading), and tell, which hears how far a long route is.
+  const draft = {design, asSaved, reading, drcOf, base: () => S.base, again() { S.views.delete(S.base); S.baseCache.clear(); },   // again: the base is viewed anew
+    edit(change) { const out = dispatch(() => { change(mutable()); touched(); return {}; }, {}); left = {version: S.version}; return out; },
+    hold(base, work, own) {
+      if (S.base !== base) S.baseCache.clear();
+      Object.assign(S, {base, work, digest: null}, own); edit.start = work; touched(); left = {version: S.version};
+    }};
+  return Object.assign(WaffleHeadless, {readOnly, draft});
 })();
 
 // The stdio host serializes tools. Its control calls never carry command or design data.

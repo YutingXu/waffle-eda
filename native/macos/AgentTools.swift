@@ -172,20 +172,28 @@ final class AgentTools {
         return real
     }
 
+    /// The folders in which a pinned program finds its helpers: its own first (npm and nvm keep node beside it), then those of
+    /// Homebrew. An app opened from Finder is given only the folders of the system.
+    private func searchPath(_ agentId: String, binary: String) -> String {
+        let chosen = lock.withLock { readStore()[agentId]?["path"] } ?? binary
+        let own = [chosen, binary].map { ($0 as NSString).deletingLastPathComponent }
+        let app = (ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").map(String.init)
+        var seen = Set<String>()
+        return (own + ["/opt/homebrew/bin", "/usr/local/bin"] + app).filter { seen.insert($0).inserted }.joined(separator: ":")
+    }
+
     // ------------------------------------------------------------------ process & IPC
     private final class TurnState {
         let turnId: String, scratchDir: URL
         let stateLock = NSLock(), stdinLock = NSLock(), doneSem = DispatchSemaphore(value: 0)
         var pid: pid_t = 0, stdinFD: Int32 = -1, mcpServer: McpUnixServer? = nil
-        private var _cancelled = false, _reaped = false, _truncated = false
+        private var _cancelled = false, _truncated = false
         private var _timedOut: String? = nil, _lastActivity = ProcessInfo.processInfo.systemUptime
         init(turnId: String, scratchDir: URL) { self.turnId = turnId; self.scratchDir = scratchDir }
         func touch() { stateLock.withLock { _lastActivity = ProcessInfo.processInfo.systemUptime } }
         var lastActivity: TimeInterval { stateLock.withLock { _lastActivity } }
         var cancelled: Bool { stateLock.withLock { _cancelled } }
         func markCancelled() { stateLock.withLock { _cancelled = true } }
-        var reaped: Bool { stateLock.withLock { _reaped } }
-        func markReaped() { stateLock.withLock { _reaped = true } }
         var timedOut: String? { stateLock.withLock { _timedOut } }
         func setTimedOut(_ v: String) { stateLock.withLock { _timedOut = v } }
         var truncated: Bool { stateLock.withLock { _truncated } }
@@ -198,13 +206,14 @@ final class AgentTools {
         return ProjectWrites.hex(Data(bytes))
     }
 
-    private static func safeEnv(endpoint: String?, token: String?) -> [String] {
+    private static func safeEnv(path: String, endpoint: String?, token: String?) -> [String] {
         var env: [String: String] = [:]
         for (k, v) in ProcessInfo.processInfo.environment {
             if envStripPrefix.contains(where: { k.hasPrefix($0) }) { continue }
             if envAllowExact.contains(k) || envAllowPrefix.contains(where: { k.hasPrefix($0) }) { env[k] = v }
         }
         env["NO_COLOR"] = "1"
+        env["PATH"] = path
         if let endpoint, let token { env["WAFFLE_LIVE_ENDPOINT"] = endpoint; env["WAFFLE_LIVE_TOKEN"] = token }
         return env.map { "\($0.key)=\($0.value)" }
     }
@@ -213,11 +222,16 @@ final class AgentTools {
         "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
     }
 
-    private static func buildWaffleMcpConfig(hostCmd: [String], endpoint: String, token: String) -> [String: Any] {
-        ["mcpServers": ["waffle": [
-            "type": "stdio", "command": hostCmd.first ?? "", "args": Array(hostCmd.dropFirst()),
-            "env": ["WAFFLE_LIVE_ENDPOINT": endpoint, "WAFFLE_LIVE_TOKEN": token]
-        ]]]
+    private static func liveEnv(_ endpoint: String, _ token: String) -> [String: String] {
+        ["WAFFLE_LIVE_ENDPOINT": endpoint, "WAFFLE_LIVE_TOKEN": token]
+    }
+
+    private static func buildWaffleMcpConfig(hostCmd: [String], endpoint: String, token: String, agentId: String) -> [String: Any] {
+        var server: [String: Any] = [
+            "type": "stdio", "command": hostCmd.first ?? "", "args": Array(hostCmd.dropFirst()), "env": liveEnv(endpoint, token)
+        ]
+        if agentId == "pi" { server["exposure"] = "direct" } // Pi declares a server's tools to the model only then
+        return ["mcpServers": ["waffle": server]]
     }
 
     private static func expandArgs(_ rawArgs: [String], hostCmd: [String], cfgPath: String?) -> [String] {
@@ -287,13 +301,16 @@ final class AgentTools {
             let cmd = hostMcpCmd ?? [Self.hostExecutable, "--mcp-stdio"]
             var cfgPath: String? = nil
             if includeMcp {
-                let cfgURL = scratch.appendingPathComponent("mcp.json")
-                let data = try JSONSerialization.data(withJSONObject: Self.buildWaffleMcpConfig(hostCmd: cmd, endpoint: sockPath, token: token), options: [.prettyPrinted])
+                // Pi has no argument for it: it reads .pi/mcp.json in its working folder.
+                let folder = agentId == "pi" ? scratch.appendingPathComponent(".pi", isDirectory: true) : scratch
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                let cfgURL = folder.appendingPathComponent("mcp.json")
+                let data = try JSONSerialization.data(withJSONObject: Self.buildWaffleMcpConfig(hostCmd: cmd, endpoint: sockPath, token: token, agentId: agentId), options: [.prettyPrinted])
                 try HostFiles.atomicWrite(data, to: cfgURL)
                 cfgPath = cfgURL.path
             }
             let args = Self.expandArgs(checkedArgs, hostCmd: cmd, cfgPath: cfgPath)
-            let envList = includeEnv ? Self.safeEnv(endpoint: sockPath, token: token) : Self.safeEnv(endpoint: nil, token: nil)
+            let envList = Self.safeEnv(path: searchPath(agentId, binary: binary), endpoint: includeEnv ? sockPath : nil, token: includeEnv ? token : nil)
             let (pid, inFD, outFD, errFD) = try Self.spawnProcessGroup(binary: binary, args: args, env: envList, cwd: scratch.path)
             Self.setNoSigPipePipe(inFD)
             state.pid = pid
@@ -308,7 +325,8 @@ final class AgentTools {
                     if !keepStdin, state.stdinFD >= 0 { Darwin.close(state.stdinFD); state.stdinFD = -1 }
                 }
             }
-            return ["turnId": turnId, "started": true, "scratchDir": scratch.path, "mcpCommand": cmd.first ?? "", "mcpArgs": Array(cmd.dropFirst())]
+            return ["turnId": turnId, "started": true, "scratchDir": scratch.path, "mcpCommand": cmd.first ?? "", "mcpArgs": Array(cmd.dropFirst()),
+                    "mcpEnv": Self.liveEnv(sockPath, token)]
         } catch {
             cleanupTurn(state)
             throw error
@@ -330,14 +348,14 @@ final class AgentTools {
     func cancel(_ turnId: String) -> Bool {
         guard let state = lock.withLock({ turns[turnId] }) else { return false }
         state.markCancelled()
-        Self.killGroup(state.pid, state: state)
+        Self.killGroup(state.pid)
         return true
     }
 
     func stopAll(wait: Bool = true) {
         let active = lock.withLock { Array(turns.values) }
-        for state in active { state.markCancelled(); Self.killGroup(state.pid, state: state) }
-        if wait { for state in active { _ = state.doneSem.wait(timeout: .now() + 2.5) } }
+        let ends = active.map { state in state.markCancelled(); return Self.killGroup(state.pid) }, limit = DispatchTime.now() + 2.5
+        if wait { for end in ends + active.map(\.doneSem) { _ = end.wait(timeout: limit) } }
     }
 
     private static func spawnProcessGroup(binary: String, args: [String], env: [String], cwd: String) throws -> (pid_t, Int32, Int32, Int32) {
@@ -373,12 +391,37 @@ final class AgentTools {
         return (pid, inPipe[1], outPipe[0], errPipe[0])
     }
 
-    private static func killGroup(_ pid: pid_t, state: TurnState) {
-        guard pid > 0, !state.reaped else { return }
-        _ = Darwin.kill(-pid, SIGTERM)
-        DispatchQueue.global().asyncAfter(deadline: .now() + 2.0) {
-            if !state.reaped, Darwin.kill(-pid, 0) == 0 { _ = Darwin.kill(-pid, SIGKILL) }
+    /// These programs and all that stand under them now, also one with a session of its own, out of reach of the group's signal.
+    private static func below(_ pids: Set<pid_t>) -> Set<pid_t> {
+        var known = pids, next = Array(pids), list = [pid_t](repeating: 0, count: 1024)
+        while let parent = next.popLast() {
+            let bytes = proc_listpids(UInt32(PROC_PPID_ONLY), UInt32(parent), &list, Int32(list.count * MemoryLayout<pid_t>.size))
+            for pid in list.prefix(max(0, Int(bytes)) / MemoryLayout<pid_t>.size) where pid > 0 && known.insert(pid).inserted { next.append(pid) }
         }
+        return known
+    }
+
+    /// Ends a program and what it started: politely, and after two seconds for good. Its group outlives the first process, so the
+    /// group itself is asked whether anything is left. A program with a group of its own is found where it stands under the first
+    /// one; one that has cut loose from it before is not. Signals the semaphore once nothing is left.
+    @discardableResult
+    private static func killGroup(_ pid: pid_t) -> DispatchSemaphore {
+        let gone = DispatchSemaphore(value: 0)
+        guard pid > 0 else { gone.signal(); return gone }
+        let found = below([pid])
+        func tell(_ sig: Int32, _ pids: Set<pid_t>) -> Bool {
+            pids.reduce(Darwin.kill(-pid, sig) == 0) { left, one in (one != pid && Darwin.kill(one, sig) == 0) || left }
+        }
+        guard tell(SIGTERM, found) else { gone.signal(); return gone }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let limit = ProcessInfo.processInfo.systemUptime + 2.0
+            while tell(0, found) {
+                if ProcessInfo.processInfo.systemUptime >= limit { _ = tell(SIGKILL, below(found)); break }
+                usleep(50_000)
+            }
+            gone.signal()
+        }
+        return gone
     }
 
     private static func incompleteUtf8SuffixCount(_ data: Data) -> Int {
@@ -436,20 +479,21 @@ final class AgentTools {
             }
         }
         let start = ProcessInfo.processInfo.systemUptime
-        var status: Int32 = 0
+        var status: Int32 = 0, ending: DispatchSemaphore?
         while true {
             let w = waitpid(state.pid, &status, WNOHANG)
-            if w == state.pid || w < 0 { state.markReaped(); break }
+            if w == state.pid || w < 0 { break }
             let now = ProcessInfo.processInfo.systemUptime
-            if let reason = (now - start >= wallSec ? "wall" : (now - state.lastActivity >= idleSec ? "idle" : nil)) {
+            if let reason = (now - start >= wallSec ? "wall" : (now - state.lastActivity >= idleSec && state.mcpServer?.waiting != true ? "idle" : nil)) {
                 state.setTimedOut(reason)
-                Self.killGroup(state.pid, state: state)
+                ending = Self.killGroup(state.pid)
                 _ = waitpid(state.pid, &status, 0)
-                state.markReaped()
                 break
             }
             usleep(100_000)
         }
+        // Also what a program left behind that ended by itself. Until then the turn stands and Quit reaches it.
+        _ = (ending ?? Self.killGroup(state.pid)).wait(timeout: .now() + 2.5)
         _ = group.wait(timeout: .now() + 2.0)
         let exited = (status & 0x7f) == 0
         cleanupTurn(state)
@@ -574,6 +618,9 @@ final class AgentTools {
                 buf.append(contentsOf: tmp[0..<n])
             }
         }
+
+        /// The CLI waits for an answer of Waffle: a long tool is no silence of the CLI.
+        var waiting: Bool { lock.withLock { !pending.isEmpty } }
 
         func reply(requestId: String, response: Any?) -> Bool {
             guard let conn = lock.withLock({ pending.removeValue(forKey: requestId) }) else { return false }

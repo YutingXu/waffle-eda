@@ -99,9 +99,14 @@ globalThis.WaffleThermalView = (() => {
           {value: view.tab, strip: true, label: "Thermal check", panel: body, onChange: k => { view.tab = k; paint(); H.invalidate(); }});
         const footStart = el("div", null, "ui-split-foot-start");
         const msgBtn = button("Send to messages", () => { if (view.tab === "current") currentMessages(true); else mapMessages(true); }, "ui-button", "List thermal findings in messages");
+        const askAgent = button("Ask agent", () => WaffleNavCommon.askAgent(H, () => {
+          const raw = status.textContent?.trim() || "", note = raw && raw !== "Steady-state estimate" ? " (" + raw + ")" : "";
+          return {prompt: "Review the " + (view.tab === "current" ? "IPC-2152 current capacity" : "thermal temperature rise") + " analysis" + note + " and suggest cooling or copper improvements."};
+        }, owner.isCurrent), "ui-button", "Ask the agent about this thermal summary");
+        askAgent.dataset.variant = "quiet";
         const status = WaffleUIKit.statusLine("Steady-state estimate");
         status.setAttribute("aria-live", "polite");
-        footStart.append(msgBtn, status);
+        footStart.append(msgBtn, askAgent, status);
         const footEnd = el("div", null, "ui-split-foot-end");
 
         ui = {tDoc, tWin, badge, tabs, status, msgBtn, body, footEnd, readout: null, redrawMap: null};

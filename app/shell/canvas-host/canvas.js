@@ -807,6 +807,11 @@ globalThis.WaffleCanvas = (() => {
       if(selected) pcb ? boardSelectionBox(ctx,textBox(i,pcb,doc),scale) : schBox(textBox(i,pcb,doc));
     }
   }
+  // Objects that are not in the document, as it draws its own: what is placed, pasted or suggested.
+  function drawLoose(ctx,items,doc,defs,scale,opts){
+    if(doc.kind==="pcb")drawBoard(ctx,items,doc,defs,scale,opts);
+    else for(const i of items)if(visible(i,opts.hidden))drawItem(ctx,i,doc,defs,scale,opts,false);
+  }
   // Layers tied in PCB.order paint in the order met. Local paints share the full viewport's order.
   const boardOrder={force:null,last:null};
   // More objects than this leaving at once rebuild the list of drawn objects in one pass.
@@ -2830,7 +2835,7 @@ globalThis.WaffleCanvas = (() => {
       }
       if(opts.ghost){
         ctx.save();ctx.globalAlpha=.65;
-        if(pcb)drawBoard(ctx,[opts.ghost],doc,defs,scale,opts);else drawItem(ctx,opts.ghost,doc,defs,scale,opts,substrate);
+        drawLoose(ctx,[opts.ghost],doc,defs,scale,opts);
         ctx.restore();
       }
       if(opts.snapAt) {
@@ -2840,10 +2845,7 @@ globalThis.WaffleCanvas = (() => {
       if(opts.paste && opts.pasteAt){
         const paste=opts.paste;
         ctx.save();ctx.translate(opts.pasteAt[0],opts.pasteAt[1]);ctx.globalAlpha=.68;
-        if(paste.items.length<=120){
-          if(pcb)drawBoard(ctx,paste.items,doc,paste.defs,scale,opts);
-          else for(const i of paste.items)if(visible(i,opts.hidden))drawItem(ctx,i,doc,paste.defs,scale,opts,substrate);
-        }
+        if(paste.items.length<=120)drawLoose(ctx,paste.items,doc,paste.defs,scale,opts);
         else if(pcb)boardSelectionBox(ctx,paste.bounds,scale);
         else selectionBox(ctx,paste.bounds,scale,!!substrate);
         ctx.restore();
@@ -3130,7 +3132,7 @@ globalThis.WaffleCanvas = (() => {
   // Cropped schematic previews share the editor's exact artwork and culling bounds.
   const schematicArtwork = {box:objectBox, order:drawingOrder, draw:drawItem, prepare:syncPaintGeometry};
   WaffleKernelHost.provide("routingLayers", routingLayers);
-  return {create,preview,resizeBacking,webKitGTK,referencePositions,partBox,partTextDistance,boardText,partVectorText,itemVectorText,monoFont,lightInk:light,schematicArtwork,artBounds,needsBoardBatches,canContact,routingLayers,tint,eachGridLine,contentPrint:snapshot,edited(libraryPossible=true){
+  return {create,preview,resizeBacking,webKitGTK,referencePositions,partBox,partTextDistance,boardText,partVectorText,itemVectorText,monoFont,lightInk:light,schematicArtwork,drawLoose,artBounds,needsBoardBatches,canContact,routingLayers,tint,eachGridLine,contentPrint:snapshot,edited(libraryPossible=true){
     editEpoch++;
     if(libraryPossible && globalThis.WaffleJournal?.unrecorded?.())pendingGeometry++;
   }};

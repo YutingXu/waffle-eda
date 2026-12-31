@@ -261,10 +261,33 @@ globalThis.WaffleProblemMarks = (() => {
     hoverLine.textContent = message; hoverLine.hidden = !message;
     bar?.classList.toggle("drc-hovering", !!message);
   }
+  // Shown or not: one setting for the problems of sheets and boards (View › Overlays › Problem markers). Messages lists
+  // them either way, and Design insights has its own.
+  const SETTING = "atrium-drc-markers", ACTION = "drc-markers";
+  let shown = true, shared = null, host = null;
+  function follow() {
+    globalThis.WaffleNavCommon.setChecked(ACTION, shown);
+    if (!shown && hoverOwner) hoverStatus(hoverOwner, null);
+    host?.invalidate?.();
+  }
+  function setVisible(on) {
+    const set = () => { shown = !!on; };
+    if (shared) shared.change(set); else set();
+    follow();
+    host?.info?.(shown ? "Problem markers shown." : "Problem markers hidden. Messages still lists the problems.");
+  }
+  function attach(h) {
+    host = h;
+    shared = h.shared?.(SETTING, {changed: follow, text: () => JSON.stringify({visible: shown}), read(text) { shown = JSON.parse(text || "{}").visible !== false; }});
+    shared?.sync();
+    h.registerAction(ACTION, () => setVisible(!shown));
+    globalThis.WaffleNavCommon.setChecked(ACTION, shown);
+  }
+  globalThis.WaffleNavCommon.ready(attach);
   function badgeDetail(at, scale, kind) {
     const p = badgeAt(at, scale, kind);
     return {at: [p.x, p.y], radius: hit(p.z.screen)};
   }
   return Object.freeze({STROKE, size, hit, scaleOf, cluster, cells, pcbCell, visibleWinner, screenBox, groupPanDamage, register, release, paneFrame, pick, count,
-    mirrored, badge, paintBadges, badgeAt, badgeUnder, badgeDetail, hoverStatus, BOARD, MIN, MAX});
+    mirrored, badge, paintBadges, badgeAt, badgeUnder, badgeDetail, hoverStatus, visible: () => shown, setVisible, BOARD, MIN, MAX});
 })();

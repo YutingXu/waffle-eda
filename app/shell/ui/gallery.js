@@ -572,9 +572,42 @@ globalThis.WaffleUIGallery = (() => {
           b.dataset.galleryFocus = "";
           return b;
         })()),
+        specimen("Quiet, in an answer", (() => {
+          const p = k.el("p"), text = k.el("div", "ui-prose"), name = n => { const b = k.el("button", "ui-mention", n); b.type = "button"; b.dataset.quiet = ""; return b; };
+          p.append("The pole of ", name("R1"), " and ", name("C1"), " sets the corner."); text.append(p); return text;
+        })()),
         specimen("Person or unresolved", k.el("span", "ui-mention", "@alice"))),
       family("transcript", "Transcript", "AI requests, answers with citations and tool evidence.",
-        specimen("Turns", k.el("div", "ui-transcript ui-gallery-transcript"))),
+        specimen("Turns", k.el("div", "ui-transcript ui-gallery-transcript")),
+        specimen("Page", (() => {
+          const log = k.el("div", "ui-transcript"), x = k.el("section", "ui-exchange"), look = k.el("details", "ui-activity"), head = k.el("summary", "ui-activity-head");
+          const text = k.el("div", "ui-prose"), p = k.el("p"), sources = k.el("ol", "ui-sources"), li = k.el("li"), b = k.el("button", "ui-source");
+          log.dataset.page = ""; look.open = true; b.type = "button";
+          head.append(k.el("span", "ui-activity-text", "Looked at VREF, checked the design rules"), k.icon("chevron"));
+          look.append(head, k.steps([{title: "Looked at VREF", state: "done", result: "3 rows"}, {title: "Checked the design rules", state: "done"}]));
+          p.append("VREF, SENSE_N and NC_4 have no copper", k.cite(1), "."); text.append(p);
+          b.append(k.el("span", "ui-source-n", "1"), "Design rules"); li.append(b); sources.append(li);
+          x.append(k.turn("user", "Which nets have no copper?"), k.turn("tool", look), k.turn("assistant", text), sources); log.append(x); return log;
+        })()),
+        specimen("First page", (() => {
+          const p = k.el("section", "ui-opening"), list = k.el("ul", "ui-prompts");
+          for (const [icon, q] of [["board", "Walk me through this board"], ["chip", "Is every supply pin decoupled well?"]]) {
+            const li = k.el("li"), b = k.el("button", "ui-prompt"); b.type = "button"; b.append(k.icon(icon), k.el("span", null, q)); li.append(b); list.append(li);
+          }
+          p.append(k.el("h2", "ui-opening-title", "Sensor board"), k.el("p", "ui-opening-text", "7 parts, 6 nets"), list);
+          return p;
+        })())),
+      family("composer", "Composer", "One field that holds what is attached, the question and its controls.",
+        specimen("Composer", (() => {
+          const c = k.el("div", "ui-composer"), t = k.el("textarea", "ui-field"), foot = k.el("div", "ui-composer-foot"), end = k.el("div", "ui-composer-end"), chips = k.el("div", "ui-chips");
+          t.setAttribute("aria-label", "Question"); t.placeholder = "Ask about Sensor board"; t.dataset.galleryFocus = "";
+          chips.append(k.chip("U1", {icon: "chip", onRemove() {}}));
+          end.append(k.button("Ask", {variant: "primary", size: "sm"}));
+          foot.append(k.iconButton("plus", "Add context", {size: "sm"}), k.button("Review", {variant: "quiet", size: "sm"}), end);
+          c.append(chips, t, foot); c.style.inlineSize = "340px";
+          return c;
+        })()),
+        specimen("Line under it", (() => { const p = k.el("p", "ui-composer-note"), s = k.el("span", "ui-composer-status", "Changes apply by themselves."); s.dataset.tone = "warning"; p.append(s, "Shares Sensor board"); return p; })())),
       family("recording", "Recording indicator", "A dot with a halo while a macro records.", specimen("Recording", k.recording("Recording · 4 steps"), k.recording("Recording · 4 steps", {size: "sm"}))),
       family("splitter", "Splitters", "1 px divider, 4 px hit area (16 px on touch), lit on hover, drag and keyboard focus.",
         specimen("Vertical", (() => { const w = k.el("div", "ui-gallery-split"); w.append(k.el("div", null, "List"), k.splitter({label: "Resize list"}), k.el("div", null, "Detail")); return w; })()),

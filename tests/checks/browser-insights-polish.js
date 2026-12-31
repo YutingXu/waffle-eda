@@ -144,7 +144,7 @@ async function groupedMarkers(browser) {
     await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
     await page.evaluate(async () => {
       await WaffleLazy.need(["WaffleInsightsUI", "WaffleDRCMarkers"]);
-      WaffleDRCMarkers.setVisible(false, WaffleNavHost);
+      WaffleProblemMarks.setVisible(false);
       WafflePrefs.set(Object.fromEntries(WaffleInsights.enabledChecks("pcb").map(c => ["insights.check." + c.id, false])));
       const tracks = WaffleNavHost.doc().items.filter(x => x.kind === "track" && x.net);
       for (const [i, [id, title, severity, x]] of [

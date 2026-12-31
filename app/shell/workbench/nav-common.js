@@ -307,6 +307,16 @@ globalThis.WaffleNavCommon = (() => {
       document.body.append(toastNode);
     }
     toastNode.textContent = text; toastNode.dataset.kind = kind; toastNode.hidden = false;
+    // Over a panel with a composer it would hide what is typed or decided there, so it stands beside that panel, or above the
+    // composer where the panel is as wide as the window.
+    toastNode.style.inset = "";
+    const own = toastNode.getBoundingClientRect(), under = [...document.querySelectorAll(".ui-composer")].map(n => n.closest("[data-tool-surface]") || n).find(n => {
+      const r = n.getBoundingClientRect(); return r.width && r.left < own.right && own.left < r.right && r.top < own.bottom && own.top < r.bottom; });
+    if (under) {
+      const {left} = under.getBoundingClientRect();
+      if (left > own.width + 32) toastNode.style.insetInlineEnd = innerWidth - left + 16 + "px";
+      else toastNode.style.insetBlockEnd = innerHeight - (under.querySelector(".ui-composer") || under).getBoundingClientRect().top + 8 + "px";
+    }
     toastNode.classList.add("is-shown");
     toastTimer?.cancel();
     const expire = () => { toastNode.classList.remove("is-shown"); toastNode.hidden = true; toastTimer = null; };
@@ -489,7 +499,16 @@ globalThis.WaffleNavCommon = (() => {
     });
     return false;
   }
-  return {inScope, documentName, documentIcon, crossSelectEnabled, onGrip, objectUnder, press, when, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, setPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, statusSnap, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
+  // Opens the Agent panel with `ask` (ai-ui.js open), or with what ask() answers once the panel's code is there, and sends
+  // nothing. Where the project has gone by then, or current() says the asker has, nothing opens.
+  async function askAgent(host, ask, current = globalThis.WaffleProjectSession.capture(host, {document: false})) {
+    const focusMoved = host.watchFocus?.();
+    try {
+      const ui = await globalThis.WaffleLazy.need("WaffleAskUI"), given = current() && (typeof ask === "function" ? await ask() : ask);
+      if (given && current()) await ui.open({...given, focusMoved});
+    } catch (error) { host.info?.(error.message); }
+  }
+  return {askAgent, inScope, documentName, documentIcon, crossSelectEnabled, onGrip, objectUnder, press, when, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, setPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, statusSnap, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
     toast, floatNotice, rowHeight, ready, hostReady, showMenuRow, commandName, menuLabel, setMenuLabel, setChecked};
 })();
 globalThis.WaffleToast = {show:(t, o) => WaffleNavCommon.toast(t, o), notice: (node, gone) => WaffleNavCommon.floatNotice(node, gone)};

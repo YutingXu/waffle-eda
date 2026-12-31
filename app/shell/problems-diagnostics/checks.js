@@ -27,6 +27,10 @@ globalThis.WaffleChecks = (() => {
     "checks.status.one": "1 problem",
     "checks.status.many": "{count} problems",
     "checks.status.partly": "Not fully checked",
+    "checks.status.unopened_one": "{total} · {name} to check",
+    "checks.status.unopened_other": "{total} · {count} documents to check",
+    "checks.status.unopened_names": "Fully checked once open: {names}",
+    "checks.status.left": "Check Design adds {checks} of {name}",
     "checks.status.assembly_not_checked": "Assembly not checked",
     "checks.status.open": "{summary}. Open Problems.",
     "checks.status.failed": "{check} unavailable",
@@ -152,6 +156,12 @@ globalThis.WaffleChecks = (() => {
   }
   // f.merge: one finding per object for the questions DRC, DFM and the insights share (Problems, MCP check).
   // Waived findings (meta.waived) are left out unless f.waived or f.source asks for them; f.waived "only": those alone.
+  /** A finding as another surface is told it. `source` names the engine whose own record `v` is; without it `v` is a finding. */
+  function brief(v, {source, doc = v.doc, unit} = {}) {
+    const f = source && F.engine(source)?.finding(v, doc) || v;
+    return {key: f.key, kind: f.source, severity: f.severity, title: F.title(f.check), text: F.text(f, unit), objects: f.objects,
+      documentId: doc, at: (f.at.find(p => p.doc === doc) || f.at[0])?.point || null};
+  }
   function violations(f = {}) {
     let out = [];
     const pre = f.merge ? {...f, check: undefined, checks: undefined} : f;
@@ -595,18 +605,28 @@ globalThis.WaffleChecks = (() => {
     return {total: items.length, counts, by_check, items: items.slice(off, off + lim).map(v => plainViolation(v, docs)), next_offset: off + lim < items.length ? off + lim : null};
   }
   const plainStale = w => ({id: w.id, check: w.check, holds: w.holds, note: w.note, objects: w.objects.map(o => o.id), ...(w.places ? {places: w.places} : {}), document_id: w.doc});
-  // The problems of the open project as Problems lists them, for whoever asks: Check Design's own line, an extension, an
-  // agent. Nothing is checked again. Without a filter, total is the count in the status bar: the findings, without an
-  // assembly's hints, and the waivers to review. status says what is still checked, failed or left out; else null.
-  // a: {domains, sources (the engines that report), documents (ids), severity, checks, offset, limit}.
-  function listed(project, a = {}) {
-    const r = problemReport(project), of = a.domains?.length ? v => a.domains.includes(v.domain ?? v.check?.split(".")[0]) : () => true;
-    const wanted = v => of(v) && (!a.sources?.length || a.sources.includes(v.source ?? F.check(v.check)?.source)) && (!a.documents?.length || a.documents.includes(v.doc)) && (!a.severity?.length || a.severity.includes(v.severity || "warning")) && F.takes(a.checks, v.check, v.alias);
-    const page = paged(r.active.filter(wanted), docNames(project), a), stale = r.stale.filter(wanted);
-    const hints = r.assemblyHints && r.active.filter(v => wanted(v) && v.domain === "assembly" && v.severity === "hint").length;
-    page.counts.warning += stale.length;
-    return {...page, total: page.total + stale.length - hints, ...(hints ? {assembly_hints: hints} : {}), stale_waivers: stale.map(plainStale), status: status() || unchecked()?.text || null};
+  /** The problems as the user counts them, for the status bar, Check Design, a provider and an agent. a: {domains, sources (the
+   *  engines that report), documents (ids)} asks for some of them. total: the count of the status bar, without an assembly's hints.
+   *  counts: the total and each severity. review: waivers to look at again, each a warning. worst, unopened (the documents whose live
+   *  checks have not run since they changed) and left ([{doc, checks}] of those that only Check Design runs, which the total lacks) are
+   *  of the whole project. */
+  function listed(project, a) {
+    const report = problemReport(project), hint = v => v.domain === "assembly" && v.severity === "hint";
+    const asked = v => (!a.domains || a.domains.includes(v.domain ?? v.check?.split(".")[0])) && (!a.sources || a.sources.includes(v.source ?? F.check(v.check)?.source)) && (!a.documents || a.documents.includes(v.doc));
+    const of = list => a ? list.filter(asked) : list;
+    return {worst: report.worst, get total() { return a ? this.counts.total : report.total - report.assemblyHints; },
+      get findings() { const list = of(report.active); return report.assemblyHints ? list.filter(v => !hint(v)) : list; }, get review() { return of(report.stale); },
+      get counts() {
+        const list = of(report.active), n = {fatal: 0, error: 0, warning: 0, hint: 0}, review = this.review.length;
+        for (const v of list) n[v.severity]++;
+        n.warning += review;
+        return {...n, total: list.length + review - (report.assemblyHints && list.filter(hint).length)};
+      },
+      get unopened() { return unopened(project); }, get left() { return left(project); }};
   }
+  const reviewText = r => (r.title || F.title(r.check)) + (r.note ? " · " + r.note : "") + " · its objects changed or the value got worse";
+  const unopenedText = docs => t("checks.status.unopened_names", {names: docs.map(d => d.name).join(", ")});
+  const leftText = rows => rows.map(({doc, checks}) => t("checks.status.left", {name: doc.name, checks: checks.join(", ")})).join(". ");
 
   // ---------------------------------------------------------------- going to a problem (both editors)
   const need = names => { const L = G.WaffleLazy; const miss = [].concat(names).filter(n => !G[n] && L?.modules?.().includes(n)); return miss.length && L?.need ? L.need(miss) : Promise.resolve(); };
@@ -713,7 +733,7 @@ globalThis.WaffleChecks = (() => {
         if (!current()) return;
       }
     }
-    const {counts, total} = listed(p, {domains}), s = {...counts, total}, ms = Math.round(now() - t0), end = " · " + ms + " ms" + [...notes].map(n => " · " + n).join("");
+    const s = listed(p, {domains}).counts, ms = Math.round(now() - t0), end = " · " + ms + " ms" + [...notes].map(n => " · " + n).join("");
     if (unavailable.size) {
       s.unavailable = [...unavailable];
       const parts = s.unavailable.length > 2 ? s.unavailable.slice(0, -1).join(", ") + " and " + s.unavailable.at(-1) : s.unavailable.join(" and ");
@@ -874,6 +894,8 @@ globalThis.WaffleChecks = (() => {
   //   covers(doc, check)   whether its last run settles a check on a document (default: it published there)
   //   status()       "Checking…", or what failed (fault), else null; or statusInfo(), the same with its kind (saying)
   //   loading()      on its way
+  //   follows(doc)   whether its live check reads this document once it is open: until then the status says that its count lacks it
+  //   left(doc)      the names of the checks that its live check leaves out of this document and Check Design has not run
   //   unchecked()    {text, busy} of what its findings leave out for now or for good, else null
   //   note()         a line for the user beside its findings, else null
   //   navigable(doc id)    the findings F8 steps through on a document of a kind it reads
@@ -926,6 +948,10 @@ globalThis.WaffleChecks = (() => {
   }
   const firstOf = (of, ask) => { for (const e of among(of)) { const said = ask(e); if (said) return said; } return null; };
   const unchecked = of => firstOf(of, e => e.unchecked?.()), note = of => firstOf(of, e => e.note?.());
+  // (An edit takes the findings of a document out of view with it, and it is as one that was not open yet.)
+  const answered = (d, m) => !!m && (!m.pending || !!m.unavailable || !!attachedTo?.panes?.().some(pane => pane.docId === d.id));
+  const unopened = project => (project?.documents || []).filter(d => d.items?.length && [...engines.values()].some(e => e.follows?.(d) && !answered(d, meta(d.id, e.id))));
+  const left = project => (project?.documents || []).map(doc => ({doc, checks: [...engines.values()].flatMap(e => e.left?.(doc) || [])})).filter(row => row.checks.length);
   const formatter = source => engines.get(source)?.text || null, formatters = () => [...engines.keys()].filter(formatter).join();
   let attachedTo = null;
   // The store holds the findings of the project shown: another's go with it, and an edit's frame drops those of
@@ -960,17 +986,18 @@ globalThis.WaffleChecks = (() => {
         const textNode = line.querySelector?.(".status-problems-label") || line;
         const STATES = {error: "bad", warning: "warning", hint: "hint"}, TONES = {ok: "success", checking: "info"};
         const paint = () => {
-          const {total: listed, worst, assemblyHints} = problemReport(h.project?.()), total = listed - assemblyHints;
+          const problems = listed(h.project?.()), {total, worst} = problems;
           const said = statusInfo(), failed = fault(), checking = said?.kind === "checking" || [...engines.values()].some(e => e.loading?.());
           // What an engine has not looked at matters most when there is nothing else to tell.
           const rawNote = !checking && !failed && unchecked(), note = !total && rawNote;
           const busy = checking || !!rawNote?.busy || !failed && !total && WaffleFollow.pending("insights", h.doc?.());
-          const shown = rawNote && worst !== "error" ? "warning" : worst; // a check that is not complete weighs more than a hint
+          const rest = busy || rawNote || failed ? [] : problems.unopened, more = rest.length === 1 ? "checks.status.unopened_one" : "checks.status.unopened_other";
+          const shown = rawNote && worst !== "error" ? "warning" : worst || rest.length && "hint" || null; // a check that is not complete weighs more than a hint
           const state = busy ? "checking" : failed ? "unavailable" : STATES[shown] || "ok";
           const count = busy ? said?.text ?? CHECKING : note ? t("checks.status.partly") : total === 1 ? t("checks.status.one") : t("checks.status.many", {count:total});
           // A failure stands beside the count, never in its place. What nobody has checked yet has no count of none.
-          const label = !failed ? count : !busy && !total && said.kind === "unchecked" ? failed : count + " · " + failed;
-          const summary = rawNote && !busy && total ? label + " · " + rawNote.text : label;
+          const label = rest.length ? t(more, {total:count, name:rest[0].name, count:rest.length}) : !failed ? count : !busy && !total && said.kind === "unchecked" ? failed : count + " · " + failed;
+          const summary = [rawNote && !busy && total ? label + " · " + rawNote.text : label, rest.length && unopenedText(rest), !busy && leftText(problems.left)].filter(Boolean).join(". ");
           if (line.dataset.state !== state) {
             line.dataset.state = state;
             line.setAttribute("aria-busy", String(busy));
@@ -1002,7 +1029,7 @@ globalThis.WaffleChecks = (() => {
     if (typeof document !== "undefined" && !registerPrefs()) G.WaffleLazy?.need?.("WafflePrefs")?.then?.(registerPrefs, e => h.info?.(e.message));
   }
 
-  return Object.freeze({shadowed, publish, clear, violations, problemReport, listed, meta, sources, on, revision: () => revision, shadowVersion: () => (shadows(), shadow.version),
+  return Object.freeze({shadowed, publish, clear, brief, violations, problemReport, listed, reviewText, unopenedText, leftText, meta, sources, on, revision: () => revision, shadowVersion: () => (shadows(), shadow.version),
     attach, engine, live, changed: notify, status, statusInfo, unchecked, note, hasAssemblyRows, fault, formatter, formatters, state: id => engines.get(id)?.state?.() || null, t, focus, focusWaiver, inspect, navigable, checkDesign, docVersion, headless});
 })();
 globalThis.WaffleNavCommon?.ready?.(h => globalThis.WaffleChecks.attach(h));

@@ -68,6 +68,7 @@ MODULES = ModuleTable({
     "headless": (HERE / "headless.js", ("kernel-host", "fixed-journal"), False),
     "diagnostic-failures": _app("shell/problems-diagnostics/diagnostics", "kernel-host"),
     "diagnostics": _app("shell/problems-diagnostics/performance-diagnostics", "kernel-host", "diagnostic-failures", "trace"),
+    "agent-brief": _app("packages/ai-assistant/agent-brief"),
     "motion": _app("shell/workbench/editor-motion"),
     "proposal": (APP / "kernel/transactions/proposal.js", ("revision-store", "layers"), False),
     "format-2-codec": _app("kernel/format2/format-2-codec", "source-file"),
@@ -206,7 +207,8 @@ MODULES = ModuleTable({
     "bom-optimiser": _app("packages/bom/bom-optimiser", "bom", optional=True),
     "component-match": _app("packages/library/component-match"),
     "eco": _app("packages/eco-netlist/eco", "model", "hierarchy", "component-match", "board-edit"),
-    # Design authoring (place_part, add_wire, ...) and ECO v2 (update_pcb).
+    "eco-parts": _app("packages/eco-netlist/eco-parts"),  # update_board of a few parts
+    # Design authoring (place_part, add_wire, ...) and ECO v2 (update_board).
     "board-edit": _app("kernel/model/board-edit", "model", "geometry", "pcb-appearance", "stackup", "pcb-draw"),
     "pcb-edit": _app("packages/pcb-editing/pcb-edit", "model", "pcb-appearance", "wire-edit", "board-edit", optional=True),
     "wire-edit": _app("packages/schematic-authoring/wire-edit", "model", "sch-objects"),
@@ -440,6 +442,16 @@ MODULES = ModuleTable({
     "assembly-jobs": _app("packages/assemblies/assembly-jobs", "jobs", "waivers", "assembly-findings", "assembly", "format-2-closure", "format-2-models"),
     # What the worker with a copy of the open design can run: a release, and the engine calls of WaffleAPI.
     "design-jobs": (None, ("release-jobs", *API_CALLS, "annotate", "autorouter", "fanout", "autoplace", "route-planner", "plane-planner"), False),
+    # The agent's draft in the page's design worker (packages/ai-assistant/agent-draft.js): this dispatcher on a private copy.
+    # What the tools of the list need besides is in agent_tool_list.py (engine_modules); bundle-worker.py puts both together.
+    "agent-draft-tools": (HERE / "agent-draft-tools.js", ("model", "proposal", "copper", "draft-titles", "agent-steps", "agent-problems"), False),
+    "agent-problems": _app("packages/ai-assistant/agent-problems", "findings", "draft-titles"),
+    "agent-steps": _app("packages/ai-assistant/agent-steps", "model", "geometry", "proposal", "change-titles"),  # what a step may not change: locked objects
+    "change-titles": _app("packages/ai-assistant/change-titles", "model", "i18n-core", "generic-parts"),
+    "draft-titles": _app("packages/ai-assistant/draft-titles", "i18n-core", "model", "sch-objects"),
+    "i18n-core": _app("shell/prefs-theme-i18n/i18n-core"),
+    "agent-draft": (None, ("core", "design-copy", "pcb-draw", "dynamic-symbol", "generic-definitions", "eco", "teardrops", "zip", "zipjs-deflate",
+                          "drc", "erc", "dfm", "insights", "insights-intent", "checks", "checks-cross", "agent-draft-tools"), False),
     # fab-presets: Fab Capability Presets (data in app/fab-presets/) and the DFM check
     "fab-presets": _app("packages/fab-outputs/fab-presets", "rules", "query", "stackup", "impedance", optional=True),
     "fab-presets-jlcpcb": _app("packages/fab-outputs/presets/jlcpcb", "fab-presets", optional=True),
@@ -472,6 +484,7 @@ MODULES = ModuleTable({
     "si-sim": (HERE.parent / "extensions" / "si" / "engine.js", ("headless", "si-ibis", "si-solver", "si-channel", *SI_SUPPORT), True),
     "router": _app("packages/pcb-routing/router", "geometry", "rules", "pcb-appearance", "region-limits", optional=True),
     # Route Suggestions (suggest_route): the engine and the habits profile.
+    "route-ends": _app("packages/pcb-routing/route-ends", "router"),
     "route-habits": _app("packages/pcb-routing/route-habits", optional=True),
     "route-suggest": _app("packages/pcb-routing/route-suggest-engine", "geometry", "router", "route-habits", "stackup", "viastack", optional=True),
     "fanout": _app("packages/pcb-autorouter/fanout", "rules", "pcb-appearance", "region-limits", optional=True),

@@ -113,7 +113,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Altium-style (default)
 
-333 of 554 commands have a default key.
+333 of 556 commands have a default key.
 
 These keys of Altium Designer's schematic editor are left off, because Waffle has no command for them:
 
@@ -518,7 +518,7 @@ These keys of Altium Designer's schematic editor are left off, because Waffle ha
 | Projects panel | `Mod+B` | Always |
 | Properties panel | `Mod+Alt+B` | Always |
 | Messages panel | `Mod+J` | Always |
-| Agent workbench | `Mod+I` | Always |
+| Agent | `Mod+I` | Always |
 | Selection memory panel | `Ctrl+Q` | Always |
 | Next document | `Ctrl+Tab` | Always |
 |  | `Mod+Alt+Right` | Always |
@@ -804,7 +804,7 @@ Only the commands this preset changes are listed (177). Everything else is as in
 | Projects panel | — | |
 | Properties panel | — | |
 | Messages panel | — | |
-| Agent workbench | — | |
+| Agent | — | |
 | Selection memory panel | — | |
 | Next document | — | |
 | Previous document | — | |
@@ -1163,7 +1163,7 @@ Only the commands this preset changes are listed (261). Everything else is as in
 | Projects panel | — | |
 | Properties panel | — | |
 | Messages panel | — | |
-| Agent workbench | — | |
+| Agent | — | |
 | Selection memory panel | — | |
 | Next document | — | |
 | Previous document | — | |
@@ -1658,7 +1658,7 @@ Only the commands this preset changes are listed (272). Everything else is as in
 | Close split | `Mod+K` `Mod+W` | Always |
 | Properties panel | `Mod+Alt+I` | Always |
 |  | `Mod+I` | Always |
-| Agent workbench | — | |
+| Agent | — | |
 | Selection memory panel | — | |
 | Next document | `Ctrl+Tab` | Always |
 |  | `Mod+}` | Always |

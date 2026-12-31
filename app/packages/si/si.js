@@ -3393,9 +3393,14 @@ globalThis.WaffleSI = (() => {
         toMessages.dataset.variant = "secondary";
         const analyseSelBtn = button("Analyse selected net", () => { const n = selectedNet(); if (n) quick(n); else H.info("Select a track or highlight a net first."); }, "ui-button");
         analyseSelBtn.dataset.variant = "secondary";
+        const askAgent = button("Ask agent", () => WaffleNavCommon.askAgent(H, () => {
+          const net = focusNet || selectedNet(), note = last && summary.textContent ? " (" + summary.textContent.trim() + ")" : "";
+          return {prompt: "Review the Signal Integrity results" + (net ? " for @" + net : "") + note + " and explain any impedance, return-path, or crosstalk issues.", net, documentId: H.doc()?.id};
+        }), "ui-button", "Ask the agent about this SI summary");
+        askAgent.dataset.variant = "quiet";
         const analyseBtn = button("Analyse board", () => run(), "ui-button is-primary");
         analyseBtn.dataset.variant = "primary";
-        footStart.append(toMessages, analyseSelBtn, status);
+        footStart.append(toMessages, analyseSelBtn, askAgent, status);
         footEnd.append(analyseBtn);
 
         let sliceTimer = null;
@@ -3644,7 +3649,7 @@ globalThis.WaffleSI = (() => {
       return {overlay: (g, info) => draw(g, last, modes, {scale: info.scale, focus: focusNet})};
     });
   }
-  if (typeof document !== "undefined" && globalThis.WaffleNavCommon?.ready) WaffleNavCommon.ready(install);
+  if (typeof document !== "undefined") globalThis.WaffleNavCommon?.ready(install);
 
   function ibisBinding(def) {
     if (globalThis.WaffleLibraryStore?.readIbisModel) return globalThis.WaffleLibraryStore.readIbisModel(def);

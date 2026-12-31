@@ -7,6 +7,7 @@ require("../../app/packages/impedance/impedance.js");
 require("../../app/packages/pcb-stackup/stackup.js");
 require("../../app/packages/drc/rules.js");
 require("../../app/packages/pcb-routing/router.js");
+require("../../app/packages/pcb-routing/route-ends.js");
 require("../../app/packages/pcb-routing/diffpair.js");
 require("../../app/packages/pcb-routing/timing-vision.js");
 require("../../app/packages/pcb-routing/length-tuning.js");
@@ -175,3 +176,27 @@ console.log("PASS jitter tolerance controls walkaround hysteresis for singles an
   }
 }
 console.log("PASS shallow and fully mitered pair turns keep the edge gap and both target lengths");
+
+{
+  // New tracks end straight in their pads: no jog where a pad is a hair off the line, no acute wedge with a track that leaves the same pad.
+  const land = (id, net, x, y) => ({...pad(id, net, x, y), w: 1, h: 1, shape: "rect"}), line = (id, points) => ({...track("N", 0), id, width: .3, points});
+  const jog = line("new", [[0, .04], [.04, 0], [9.9, 0], [10, .1]]), board = {kind: "pcb", items: [land("a", "N", 0, .04), land("b", "N", 10, .1), jog]};
+  assert.deepEqual(WaffleRouteEnds.tidy(board, defs, ["new"]), [{id: "new", points: [[0, 0], [10, 0]]}]);
+  const wedge = line("new", [[0, 0], [6, 6], [10, 6]]), near = {kind: "pcb", items: [land("a", "N", 0, 0), line("old", [[0, 0], [10, 0]]), wedge]};
+  const [{points}] = WaffleRouteEnds.tidy(near, defs, ["new"]);
+  assert.deepEqual([points[0], points.at(-1)], [[0, 0], [10, 6]]);
+  assert.equal(WaffleLandContours.acuteAngles([{...wedge, points}, near.items[1]], {limit: 80}).length, 0, JSON.stringify(points));
+  // What is fine stays, and a way that is not free is no better one.
+  assert.deepEqual(WaffleRouteEnds.tidy({...board, items: [...board.items.slice(0, 2), line("new", [[0, .04], [5, .04]])]}, defs, ["new"]), []);
+  assert.deepEqual(WaffleRouteEnds.tidy({...board, items: [...board.items, {...line("wall", [[1, -.27], [9, -.27]]), net: "OTHER", width: .1}]}, defs, ["new"]), []);
+}
+console.log("PASS new tracks end straight in their pads and make no acute wedge there");
+
+{
+  // A via keeps off the surface pads of its own net, whether or not the route ends there, unless there is no other place or via in pad is asked for.
+  const wall = (id, layer, x) => ({kind: "track", id, layer, width: .2, net: "OTHER", points: [[x, -6], [x, 6]]});
+  const board = {kind: "pcb", outline: [[-7, -7], [17, -7], [17, 7], [-7, 7]], items: [{...pad("a", "N", 0, 0), w: 1, h: 1}, {...pad("b", "N", 10, 0), w: 1, h: 1}, {...pad("c", "N", 3.4, 0), w: 2, h: 5, shape: "rect"}, wall("w", "Top", 5)]};
+  const inPad = o => R.route(board, defs, {from: [0, 0], to: [10, 0], net: "N", layers: ["Top", "Bottom"], method: "grid", ...o}).vias.filter(v => Math.abs(v.x - 3.4) < 1 + v.diameter / 2 - .01 && Math.abs(v.y) < 2.5 + v.diameter / 2 - .01).length;
+  assert.equal(inPad({}), 0); assert.ok(inPad({viaInPad: true}) > 0, "the short way");
+}
+console.log("PASS vias keep off the surface pads of their own net");

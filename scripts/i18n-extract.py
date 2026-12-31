@@ -142,6 +142,8 @@ SOURCES = [
     ("app/packages/collab-ui/collab-presence.js", "prefs", r'(?:check\(PREF_\w+, "[^"\n]+", |field\(PREF_\w+, "[^"\n]+", (?:input|path|nameInput\(\)), )' + STR),
     *((source, "prefs", r'(?:title: |api\.group\(c, |api\.el\("(?:label|small)", "prf-(?:label|help)", )' + STR) for source in
       ("app/shell/canvas-host/canvas-gpu-pref.js", "app/packages/editor-tools/clip-history.js", "app/packages/history-diff-merge/history-panel.js")),
+    *(("app/packages/ai-assistant/" + name + ".js", "agent", "literals") for name in
+      ("ai-ui", "agent-view", "agent-access-ui", "agent-change", "agent-snip", "agent-overlay", "agent-artifact")),
     ("app/shell/problems-diagnostics/messages.js", "messages", "literals"),
     ("app/kernel/findings/findings.js", "messages", r'\bword: ' + STR),
     ("app/shell/workbench/inspector-host.js", "props", r'\bsection\(\s*panel\s*,\s*(?:pcb\s*\?\s*' + STR + r'\s*:\s*)?' + STR + r'\s*\)'),

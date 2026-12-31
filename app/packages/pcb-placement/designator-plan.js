@@ -377,25 +377,26 @@ globalThis.WaffleDesignatorPlan = (() => {
   function currentBox(doc, part, def) {
     if (part.showRef === false || !part.ref) return null;
     const l = label(part, def);
-    if (l) return {box: l.box, vertical: l.angle % 180 !== 0};
+    if (l) return {...l, vertical: l.angle % 180 !== 0};
     const rows = part.boardLabels || doc.pcbDrawing?.annotations?.[part.sourceRecord];
     if (Array.isArray(rows)) {
       const a = rows.find(x => x && x.field === "ref" && Array.isArray(x.at));
       if (a) {
         const m = metrics(part.ref, a.size || .68), at = A.world(a.at, part), x0 = a.mirrored ? -m.w : 0;
         const b = worldBox({x: at[0], y: at[1], angle: (part.angle || 0) + (a.angle || 0)}, [x0, -m.height - m.stroke / 2, x0 + m.w, m.stroke / 2 + m.desc]);
-        return {box: b, vertical: Math.round(((part.angle || 0) + (a.angle || 0)) / 90) % 2 !== 0};
+        const angle = norm((part.angle || 0) + (a.angle || 0));
+        return {box: b, angle, height: a.size || .68, vertical: Math.round(angle / 90) % 2 !== 0};
       }
       if (rows.length === 0) return null;
     }
     const m = metrics(part.ref, .68);
     if (part.refAt) {
       const at = A.world(part.refAt, part);
-      return {box: [at[0] - m.stroke / 2, at[1] - m.height - m.stroke / 2, at[0] + m.w - m.stroke / 2, at[1] + m.stroke / 2 + m.desc], vertical: false};
+      return {box: [at[0] - m.stroke / 2, at[1] - m.height - m.stroke / 2, at[0] + m.w - m.stroke / 2, at[1] + m.stroke / 2 + m.desc], angle: 0, height: .68, vertical: false};
     }
     const fp = def?.footprint, b = fp ? worldBox(part, A.bounds(A.symbolPoints(fp)) || [-.5, -.5, .5, .5]) : [part.x, part.y, part.x, part.y];
     const cx = (b[0] + b[2]) / 2, base = b[1] - .39;
-    return {box: [cx - m.w / 2, base - m.height - m.stroke / 2, cx + m.w / 2, base + m.stroke / 2 + m.desc], vertical: false};
+    return {box: [cx - m.w / 2, base - m.height - m.stroke / 2, cx + m.w / 2, base + m.stroke / 2 + m.desc], angle: 0, height: .68, vertical: false};
   }
 
   function run(doc, defs, options, relayoutIds) {
@@ -406,8 +407,11 @@ globalThis.WaffleDesignatorPlan = (() => {
     // writes itself (its default or its shrink step, with or without the floor) is not kept: shrunk text
     // grows back once there is room.
     const planned = new Set([DEFAULTS.height, DEFAULTS.minHeight, o.height, o.minHeight]);
+    // asDrawn: a designator that nobody placed is taken as it is drawn, with its height, and stays where that is upright and free.
+    const drawn = r => options.asDrawn ? currentBox(doc, r.item, r.def) : null;
     const heightOf = r => {
-      const h = r.item.designator?.height;
+      const h = r.item.designator?.height, own = !r.item.designator && drawn(r)?.height;
+      if (options.height == null && own > 0) return Math.max(own, floor);
       return options.height == null && h > 0 && !planned.has(h) ? Math.max(h, floor) : o.height;
     };
     if (doc.kind !== "pcb") return {moves: [], unplaced: [], issues: [], stats: {parts: 0, ms: 0, note: "Designator placement works on board layouts."}};
@@ -446,10 +450,10 @@ globalThis.WaffleDesignatorPlan = (() => {
     // Keep a moved part's managed designator where it still fits cleanly.
     if (relayoutIds && o.keep !== false) {
       for (const r of targets) {
-        const l = label(r.item, r.def);
-        if (!l || l.height !== heightOf(r)) continue;
+        const l = label(r.item, r.def) || drawn(r);
+        if (!l || l.height !== heightOf(r) || l.angle !== D.readable(l.angle, isBottom(r.item))) continue;
         const b = l.box, s = staticCost(E, r, b[0], b[1], b[2], b[3], false);
-        r.cands = new Float64Array([l.center[0], l.center[1], l.angle, b[0], b[1], b[2], b[3], s, 0, -1]); r.count = 1;
+        r.cands = new Float64Array([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2, l.angle, b[0], b[1], b[2], b[3], s, 0, -1]); r.count = 1;
         if (s <= (o.keepCost ?? 1.2) && dynamicCost(E, r, 0) !== HARD) { placeCand(E, r, 0); r.kept = true; kept++; }
       }
     }

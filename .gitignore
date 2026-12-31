@@ -38,6 +38,7 @@ native/tests/macos-harness/target/
 /app/getting-started-guide.js
 /app/shell/commands-keymap/command-catalog.js
 /app/shell/commands-keymap/legacy-command-contract.js
+/app/packages/ai-assistant/agent-tool-list.js
 /app/packages/notebook-authoring/notebook-fonts/faces.js
 
 # Generated end-to-end fidelity manifest (python3 scripts/prepare-assets.py)

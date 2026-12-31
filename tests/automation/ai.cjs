@@ -88,6 +88,7 @@ async function run() {
   await assert.rejects(WaffleAI.prepareFolderProposal(context(), {...proposal, source_sha256: "0".repeat(64)}), /saved project changed/);
   const otherFolder = {...proposal.format2_base, project_id: "another-folder"};
   await assert.rejects(WaffleAI.prepareFolderProposal(context(), {...proposal, format2_base: otherFolder}), /saved project folder/);
+  await assert.rejects(WaffleAI.prepareFolderProposal(context(), {...proposal, format2_base: undefined}), /saved project folder/);
   const currentResistor = () => project.documents[0].items.find(i => i.id === resistor.id);
   assert.equal(WaffleAI.inspect(proposal, project).length, 2);
   // Unrelated edits survive targeted optimistic concurrency checks.

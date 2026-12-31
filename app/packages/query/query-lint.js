@@ -18,6 +18,7 @@ if (typeof module !== "undefined" && typeof require === "function") {
 
 globalThis.WaffleQueryLint = (() => {
   const G = globalThis;
+  const PARTS = new Set(["part", "component", "resistor", "capacitor", "inductor", "led"]);
   const lower = s => String(s ?? "").trim().toLowerCase();
   const closeNum = (a, b) => a === b || (Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 1e-12 * Math.max(Math.abs(a), Math.abs(b)));
 
@@ -585,6 +586,7 @@ globalThis.WaffleQueryLint = (() => {
       }
     }
 
+    const onNet = (node, net, negated) => { if (!negated && PARTS.has(parsed.kind)) push("warning", "part-net", "A part is on no net itself, its pads are. Ask for pad in net " + net + " instead.", node.span); };
     function walk(node, negated = false) {
       if (!node) return;
       if (node.type === "not") {
@@ -614,6 +616,9 @@ globalThis.WaffleQueryLint = (() => {
             }
           }
         }
+        if (node.op === "=" && fKey.split(".")[0] === "net") onNet(node, node.value, negated);
+        if ((node.op === "=" || node.op === "!=") && typeof node.value === "string" && ["layer", "net"].includes(fKey.split(".")[0]))
+          checkEntity(fKey.split(".")[0], node.value, node.right?.span || node.span);
         if (node.field && !project && F?.describe) {
           if (decl && (decl.type === "unavailable" || decl.type === "invalid" || decl.type === "undeclared")) {
             const sug = suggestName(node.field, getAllFields());
@@ -623,6 +628,7 @@ globalThis.WaffleQueryLint = (() => {
         return;
       }
       if (node.type === "relation") {
+        if (node.family === "net") onNet(node, node.name, negated);
         checkEntity(node.family, node.name, node.nameSpan || node.span);
         return;
       }

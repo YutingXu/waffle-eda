@@ -24,6 +24,7 @@ from foreign_design import (
     list_workspace_projects,
     resolve_workspace_path,
 )
+from agent_tool_list import ABOUT, current
 from automation import Automation, ToolError, object_schema, publish_proposal, published
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
@@ -39,25 +40,26 @@ INSTRUCTIONS = (
     "\"Top paste\", \"Bottom paste\", \"Keepout\", \"Mechanical\", \"Mechanical 2\" to \"Mechanical 32\", \"Drill guide\", \"Drill drawing\"; "
     "an Altium name (\"Top Layer\", \"Top Overlay\", \"Top Paste\", \"Multi-Layer\") is taken as its key; "
     "PCB label uses size for height and width for stroke width. "
-    "Inspection tools: query, project_summary, list_documents, list_sheets, inspect_board, list_items, inspect_item, inspect_library_def, "
-    "list_components, inspect_component, list_notebook, notebook_widgets(action=\"list\"|\"get\"|\"types\"), list_extensions, "
-    "read_netlist, list_rules, get_rule, stackup_get, pour_polygons(action=\"list\"), "
+    "Inspection tools: find_objects, project_summary, list_documents, list_sheets, inspect_board, list_items, inspect_item, inspect_library_def, "
+    "list_components, inspect_part, list_notebook, notebook_widgets(action=\"list\"|\"get\"|\"types\"), list_extensions, "
+    "read_netlist, list_rules, get_rule, stackup_get, pour_copper(action=\"list\"), "
     "constraints(action=\"list\"), signals(action=\"list\"), round_trip_report, and run_command read commands with mode \"read\". "
     "Multi-project & Altium/KiCad bridge: list_workspace_projects and open_project switch between native Waffle folders and foreign "
     "Altium/KiCad/Eagle/EasyEDA files (.PrjPcb, .PcbDoc, .kicad_pro, .kicad_pcb, .brd, .epro, .epro2) inside allowed workspace roots or "
     "client-declared MCP roots without restarting the server. Bound foreign sources run all inspection, query, DRC/ERC, SI/PDN, "
-    "diff_designs, render and manufacturing outputs directly in memory (read-only); call round_trip_report before editing and exporting back. "
+    "diff_designs, show_picture and manufacturing outputs directly in memory (read-only); call round_trip_report before editing and exporting back. "
     "open_project with create: true makes a new native project from a template (default blank) and opens it. "
     "Eval-kit layout transplant: extract_layout_block (by components, sheet, query, room, or region from the active or another workspace project) "
     "and transplant_layout_block (ECO bind or instantiate + optional schematic sheet, layer mapping, locked room, impedance/SI/IPC-2152/DRC verification). "
-    "Design queries: query is the first-class Design Query Language tool — search, count, plan, lint, inspect rule_applicability, and manage saved queries "
-    "(e.g. track where width < 0.2 mm, part where value = \"10k\", via in net GND); run_command edits, delete_items and extract_layout_block take the same "
+    "Design queries: find_objects takes the Design Query Language — search, count, plan, lint, inspect rule_applicability, and manage saved queries "
+    "(e.g. track where width < 0.2 mm, part where value = \"10k\", via in net GND); run_command edits, delete_objects and extract_layout_block take the same "
     "expression as where / query. "
     "Editing & extensions: mode \"proposal\" (default, writes a reviewable .waffle-ai file), mode \"write\" (requires --allow-write or --trust write/full), "
     "mode \"plan\" (dry-run), pipeline to batch edits atomically using $ref, "
     "and run_extension_command for built-in, --extension, or --trust-extension pinned commands. "
-    "Manual edits are run_command commands: add_items for explicit tracks, vias and polygons, slide_track, route_gloss, via_fence, "
-    "align and distribute, and edit_components for multi-field component edits; list_commands gives each command's kind and schema. "
+    "Manual edits are run_command commands: add_items for explicit tracks, vias and polygons, slide_track, route_gloss, stitch_vias, "
+    "align and distribute, and set_values for multi-field component edits; list_commands gives each command's kind and schema. "
+    "A tool that was renamed still answers to its old name. "
     "What hangs on an edited object follows in the same edit, as in the editor: attached dimensions, teardrops, the copper of a removed polygon, "
     "linked channels of a Master channel, and dynamic connectors. Answers give the design after that, and notes under untrusted_design_text say what else changed. "
     "Outputs: output_dir is a relative subdirectory inside <project>-outputs/, never an absolute path or '..'."
@@ -103,7 +105,7 @@ TOOLS = [
      "a polygon read with it carries its certified copperBasis, which add_items refuses (a pasted basis could pass as certified copper): add it back without. "
      "island_counts gives each listed polygon's poured islands. To read a whole board in few calls, filter by kinds, layer or net, choose fields "
      "(id and kind always come) and set limit up to 1000; a page also ends near 200 KB, so continue with offset = next_offset until it is null. "
-     "For expression search, use the query tool. document_id accepts ID or name and defaults to the first PCB (else first document)." + UNTRUSTED_TEXT_NOTE,
+     "For expression search, use find_objects. document_id accepts ID or name and defaults to the first PCB (else first document)." + UNTRUSTED_TEXT_NOTE,
      dict(document_id=STRING, kinds={"type": "array", "items": STRING, "maxItems": 40, "uniqueItems": True},
           layer=STRING, net=STRING, include_pour_geometry=BOOL,
           fields={"type": "array", "items": STRING, "minItems": 1, "maxItems": 100, "uniqueItems": True},
@@ -121,14 +123,14 @@ TOOLS = [
     ("compare_git_head", "Compare the bound saved design to its committed Git HEAD. Page changes or per-area categories, search field values, or inspect before/after fields using a change key." + UNTRUSTED_TEXT_NOTE,
      dict(section={"enum":["changes","categories","fields"]}, area={"enum":REVIEW_AREAS},
           status={"enum":REVIEW_STATUSES}, query=STRING, key=STRING, **PAGES), []),
-    ("list_components", "Read a page of components with stable IDs, positions and schematic/PCB links. For filtered search (by designator, value, footprint, sheet, or proximity), use the query tool. document_id accepts ID or name and defaults to the first PCB (else first document)." + UNTRUSTED_TEXT_NOTE, dict(document_id=STRING, **PAGES), []),
-    ("inspect_component", "Inspect one placed component with its symbol pins or footprint pads. component_id is the component's ID or designator "
+    ("list_components", "Read a page of components with stable IDs, positions and schematic/PCB links. For filtered search (by designator, value, footprint, sheet, or proximity), use find_objects. document_id accepts ID or name and defaults to the first PCB (else first document)." + UNTRUSTED_TEXT_NOTE, dict(document_id=STRING, **PAGES), []),
+    ("inspect_part", ABOUT["inspect_part"] + " component_id is the component's ID or designator "
      "(a designator on several documents is refused with the candidates: add document_id). document_id accepts ID or name." + UNTRUSTED_TEXT_NOTE, dict(component_id=STRING, document_id=STRING), ["component_id"]),
     ("list_nets", "Read PCB pad and route net assignments, or schematic labels and wire annotations. Schematic net compilation is available in the editor. document_id accepts ID or name and defaults to the first PCB (else first document)." + UNTRUSTED_TEXT_NOTE, dict(document_id=STRING, **PAGES), []),
     ("board_connectivity", "Inspect copper connectivity on a saved PCB. Page net islands, ratsnest airwires, shorted islands or source-geometry notes. document_id accepts ID or name and defaults to the first PCB." + UNTRUSTED_TEXT_NOTE, dict(document_id=STRING, section={"enum":["nets","airwires","shorts","source_notes"]}, **PAGES), []),
     ("list_source_rules", "Inspect imported Altium rules, original fields, scope, priority and transferable minimums in mm. A null candidate requires source-tool interpretation. document_id accepts ID or name and defaults to the first PCB." + UNTRUSTED_TEXT_NOTE, dict(document_id=STRING, priority={"type":["string","integer"]}, **PAGES), []),
     ("check_board_rules", "Page clearance, track-width and via-drill findings from the editor's PCB checker. Board-specific rules override project defaults. document_id accepts ID or name and defaults to the first PCB." + UNTRUSTED_TEXT_NOTE, dict(document_id=STRING, **PAGES), []),
-    ("list_library", "Page symbol and footprint definitions in the saved project. Use find_parts for structured part search or query for placed parts." + UNTRUSTED_TEXT_NOTE, dict(**PAGES), []),
+    ("list_library", "Page symbol and footprint definitions in the saved project. Use find_parts for structured part search or find_objects for placed parts." + UNTRUSTED_TEXT_NOTE, dict(**PAGES), []),
     ("propose_component_edits", "Write a separate .waffle-ai proposal beside the project for review in Waffle. The project file is never changed by this tool. "
      "component_id is the component's ID or a designator that names one component.", {
         "changes": {"type": "array", "minItems": 1, "maxItems": 100, "items": {"type": "object", "properties": {"component_id": STRING, "field": {"enum": sorted(EDIT_FIELDS)}, "value": {"type": ["string", "number"]}}, "required": ["component_id", "field", "value"], "additionalProperties": False}}}, ["changes"])
@@ -150,7 +152,7 @@ TOOL_SCOPE = {
     "inspect_item": "design",
     "inspect_library_def": "design",
     "list_components": "design",
-    "inspect_component": "design",
+    "inspect_part": "design",
     "list_nets": "design",
     "board_connectivity": "design",
     "list_source_rules": "design",
@@ -243,7 +245,7 @@ def get_prompt_messages(name, arguments=None):
             "2. Call extract_layout_block(source_project=..., ...) with components, sheet, room, or a Waffle query (and include_schematic=true if instantiating new parts).\n"
             "3. Call transplant_layout_block with mode='plan' first to verify placement, footprint pinout/geometry match, stack-up shift, impedance, real-copper SI, IPC-2152 current capacity, and scoped DRC.\n"
             "4. If impedance traces need resizing for the target stack-up, re-run with adapt_impedance_widths=true (or adjust widths) and verify DRC passes.\n"
-            "5. Commit with mode='proposal' (or mode='write' if authorized), keeping lock=true and create_room=true so propose_placement and autoroute never disturb the critical copper."
+            "5. Commit with mode='proposal' (or mode='write' if authorized), keeping lock=true and create_room=true so propose_placement and autoroute_nets never disturb the critical copper."
         )
         return {"description": "Cross-project eval-kit layout block transplant workflow", "messages": [{"role": "user", "content": {"type": "text", "text": text}}]}
     raise KeyError(name)
@@ -958,6 +960,7 @@ class Server:
         return hit
 
     def _call(self, name, a):
+        name = current(name)
         if self.read_only and name == "propose_component_edits":
             raise ToolError("This connection has read-only access to the saved project.", "read_only")
         if name in self.automation.tools:
@@ -1001,7 +1004,7 @@ class Server:
         pcb_only = name in ("inspect_board", "board_connectivity", "check_board_rules", "list_source_rules")
         scoped_doc_id = a.get("document_id")
         doc_source = self.folder or self.foreign_project
-        if doc_source and (name in doc_tools or name in ("inspect_item", "inspect_component") and "document_id" in a):
+        if doc_source and (name in doc_tools or name in ("inspect_item", "inspect_part") and "document_id" in a):
             manifest_docs = doc_source.list_documents()["documents"]
             scoped_doc_id = self._pick_doc(manifest_docs, scoped_doc_id, require_pcb=pcb_only)["id"]
         p = self.design(document_id=scoped_doc_id, libraries=name in ("list_library", "inspect_library_def"), source_rules=name == "list_source_rules")
@@ -1028,7 +1031,7 @@ class Server:
                 raise ToolError("The library has no definition " + str(key)[:200] + " (by ID or name). list_library lists the definitions with their IDs.", "not_found")
             member_id = defn["id"] if defn["id"] in self.scoped_members else defn.get("mirrorOf")
             return {"definition": _strip_library_def(defn), "untrusted_design_text": True, **self._provenance(member_id=member_id)}
-        if name == "inspect_component":
+        if name == "inspect_part":
             doc = self._pick_doc(p["documents"], scoped_doc_id, require_pcb=False) if "document_id" in a else None
             d, i = self._find_part(p["documents"], a["component_id"], doc)
             return {"document": d["id"], "component": i, "definition": self.defs[i["def"]], "untrusted_design_text": True}
@@ -1043,7 +1046,7 @@ class Server:
                 parts = [(d, i) for d in ([doc] if doc else p["documents"]) for i in d["items"]
                          if i.get("kind") == "part" and str(i.get("ref", "")).casefold() == str(a["item_id"]).casefold()]
                 raise ToolError("No item " + str(a["item_id"])[:200] + " is " + ("on " + str(doc.get("name") or doc["id"]) if doc else "in the project") + ". " +
-                                ("inspect_item takes an item ID; " + str(a["item_id"])[:64] + " is a component designator: use inspect_component, or the ID " +
+                                ("inspect_item takes an item ID; " + str(a["item_id"])[:64] + " is a component designator: use inspect_part, or the ID " +
                                  " or ".join(i["id"] for _, i in parts[:5]) + "." if parts else "list_items lists the items with their IDs."), "not_found")
             return {"document_id": doc["id"], "item": _format_item(item, include_pour), "untrusted_design_text": True,
                     **({"island_count": _island_count(item)} if item["kind"] == "polygon" else {}),

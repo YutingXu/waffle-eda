@@ -265,8 +265,10 @@ globalThis.WaffleDesignQueryContext = (() => {
       case "footprint": return row.footprint ?? def?.footprint?.name;
       case "x": return row.at?.[0] ?? row.x ?? item.x;
       case "y": return row.at?.[1] ?? row.y ?? item.y;
+      case "x1": case "y1": case "x2": case "y2": return row[key] ?? item[key] ?? item.points?.at(folded(key)[1] === "1" ? 0 : -1)?.[folded(key)[0] === "x" ? 0 : 1];
       // A part's pad: its world angle as the board draws it (WaffleResolvedLand), with width and height its own size, as Altium reports a pad.
       case "rotation": return row.sub && row.docKind === "pcb" ? (G.WaffleResolvedLand.place(item, row.part).angle % 360 + 360) % 360 : row.rotation ?? row.angle ?? item.angle;
+      case "description": return row.description ?? item.description ?? def?.description;
       case "comment": return row.comment ?? item.comment ?? item.value;
       case "name": return row.name ?? item.name ?? item.text ?? row.pin;
       case "pincount": return kind(row) === "part" ?
@@ -592,6 +594,8 @@ globalThis.WaffleDesignQueryContext = (() => {
       resolveRef,relation,describeField,fieldValue,posting,scalarField,canReadDoc,canReadItem,canReadField,projectAllowed,netName,derivedNets,__nativeContext:true,
       customProviders:!!(opts.resolveRef || opts.relation || opts.fieldValue || opts.describeField || opts.ruleValue || opts.geometry),
       customFieldProjection:!!(opts.fieldValue || opts.describeField),customRelationProjection:!!opts.relation,hasGeometryProvider:!!opts.geometry,
+      // The box of what is drawn through points, which has no place of its own.
+      extent:row => { const item=row.item || row; return item.points?.length ? G.Waffle.bounds(G.Waffle.itemPoints(item,defs?.get?.(item.def),doc?.kind)) : null; },
       kindOf:row => doc && !row.sub && !row.item ? placedKind(doc,row) : kind(row),partType:row => family(row,defs)};
   }
   return Object.freeze({context,kind,placedKind,subject,terminalSubjects,terminalId,netNames,netSubject,projectOwner,raw,copper,layerRange,partType:family,instance,signalField,populationField,fieldAllowed});

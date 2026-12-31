@@ -24,18 +24,22 @@ globalThis.WaffleAI=(()=>{
     freeze(proposal);
     editorDrafts.set(proposal,{host,project,folder,current,savedDigest,reviewed:false});
   }
-  function inspect(proposal,p){
-    if(!proposal?.editor_source)return v2(proposal)?P().inspect(proposal,p):P().inspectV1(proposal,p);
+  function inspect(proposal,p,options){
+    if(!proposal?.editor_source)return v2(proposal)?P().inspect(proposal,p,undefined,undefined,options):P().inspectV1(proposal,p);
     const draft=editorDraft(proposal,p), rows=P().inspect(proposal,p);
     draft.reviewed=true;
     return rows;
   }
+  // ctx.live: the proposal was made from the open design, not from the saved folder, so it names no saved version: saving
+  // beside it changes nothing, and what it changes is held against the open design.
   async function prepareFolderProposal(ctx,proposal){
     const session=ctx.folderProject,base=proposal.format2_base;
     if(session||base){
-      if(!session||!base||base.project_id!==ctx.project.id)throw Error("Open the saved project folder used to draft this proposal.");
-      const version=await session.verifySavedVersion({purpose:"proposal"});
-      if(version!==proposal.source_sha256)throw Error("The saved project changed. Generate a fresh proposal.");
+      if(!ctx.live){
+        if(!session||!base||base.project_id!==ctx.project.id)throw Error("Open the saved project folder used to draft this proposal.");
+        const version=await session.verifySavedVersion({purpose:"proposal"});
+        if(version!==proposal.source_sha256)throw Error("The saved project changed. Generate a fresh proposal.");
+      }
       await session.requireClosure({purpose:"proposal",assets:false});
       if(Array.isArray(proposal.ops)&&proposal.ops.some(P().revisionEdit))await session.revisionStore();
     }
@@ -43,9 +47,7 @@ globalThis.WaffleAI=(()=>{
     if(ctx.currentProject&&ctx.currentProject()!==ctx.project)throw Error("The open project changed. Review the proposal again.");
   }
   function requireWholeProposal(proposal,select){
-    if(select===undefined)return;
-    const selected=new Set(select);
-    if(proposal.ops.some((_,index)=>!selected.has(index)))
+    if(!P().mayChoose(proposal,select))
       throw Error("Apply this proposal as one change to keep the connected wires intact.");
   }
   async function applyEditorProposal(proposal,project,select){
@@ -64,8 +66,7 @@ globalThis.WaffleAI=(()=>{
   }
   function apply(ctx,proposal,select){
     if(proposal?.editor_source)return applyEditorProposal(proposal,ctx.project,select);
-    if(v2(proposal)&&P().isWholeOnly(proposal))
-      requireWholeProposal(proposal,select);
+    if(v2(proposal))requireWholeProposal(proposal,select);
     // Validate on a copy first so a proposal can never leave an unopenable project.
     if(ctx.currentProject&&ctx.currentProject()!==ctx.project)throw Error("The open project changed. Review the proposal again.");
     return P().applyReviewed(ctx.project,proposal,{select,validate:Waffle.validate,currentProject:ctx.currentProject,

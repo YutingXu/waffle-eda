@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict");
 const {now,checkThroughput}=require("../analysis/timing-check.js");
 const {load,defsOf}=require("./support/helpers.cjs");
-load(["model","parts","sch-objects","hierarchy","altium-rules","net-intent","signals","rules","pcb-appearance","board-shape","pcb-edit","eco","sch-author","eco-findings"]);
+load(["model","parts","sch-objects","hierarchy","altium-rules","net-intent","signals","rules","pcb-appearance","board-shape","pcb-edit","eco","sch-author","eco-findings","eco-parts"]);
 const A=Waffle,E=WaffleECO;
 const dualDef=(extraPins=[],padCount=4,fpName="D")=>{
   const g=s=>[[-2,0],[2,0]].map(([x,y],k)=>({number:String(s*2+k-1),name:"P"+(s*2+k-1),x:x*1.27,y,part:s}));
@@ -529,6 +529,23 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
   // A row with no board part (a net only the board has) points at no board part.
   for(const c of plan.changes.filter(c=>c.action==="removeNet")){const f=findings.find(x=>x.sig.startsWith("removeNet|"+c.object+"|"));if(f)assert.deepEqual(onBoard(f),[]);}
   console.log("PASS ECO findings follow targetId: "+rows.map(c=>c.action+" "+c.object).join(", "));
+}
+// A net that the board calls by another name is one difference to the status bar, also when one more part joins it there.
+{
+  const p=WaffleParts.example(),[s,b]=p.documents,count=()=>E.comparisonSummary(E.plan(p,{board:b.id,scope:"*",direction:"pcb"})).count;
+  assert.equal(count(),0);
+  for(const i of b.items){if(i.net==="VDD")i.net="VDD_1";for(const k in i.pinNets)if(i.pinNets[k]==="VDD")i.pinNets[k]="VDD_1";}
+  assert.equal(count(),1,"whatever pads the net has");
+  // Pads on a net that the sheets have as well are wired wrong, each for itself.
+  const joined=A.clone(p),wrong=joined.documents[1];let pads=0;
+  for(const i of wrong.items){if(i.net==="VDD_1")i.net="GND";for(const k in i.pinNets)if(i.pinNets[k]==="VDD_1"){i.pinNets[k]="GND";pads++;}}
+  assert.ok(pads>1);assert.equal(E.comparisonSummary(E.plan(joined,{board:wrong.id,scope:"*",direction:"pcb"})).count,1+pads,"the net, and each pad that goes to it");
+  const c=W.placePart(p,{sheet:s.id,def:"std-c",x:200,y:100,snap:false});
+  W.addPowerPort(p,{sheet:s.id,net:"VDD",x:c.pins[0].at[0],y:c.pins[0].at[1],snap:false});
+  assert.equal(count(),1+2,"the part, and the net of its pad");
+  E.execute(p,WaffleECOParts.of(E.plan(p,{board:b.id,scope:"*",direction:"pcb"}),[c.ref],p),null,{});
+  assert.equal(b.items.find(i=>i.ref===c.ref).pinNets["1"],"VDD_1");
+  assert.equal(count(),1,"it joined the board's own net");
 }
 // Rows of a component still to be added are skipped by its partId, not its designator: a second sheet adds
 // another R1 while the board's R1 changes value. A room row points at the members already on the board.

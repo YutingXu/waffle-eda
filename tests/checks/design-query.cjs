@@ -442,4 +442,15 @@ async function coreSecurityAndFieldsRegressions() {
   assert.deepEqual(read(doc.items[1],"rotation"),[90,60]);
   assert.deepEqual([read(doc.items[0],"width"),read(doc.items[0],"height")],[[.9,.9],[.95,.95]]);
 }
+// Queries as they are written: several kinds, a kind after or, relations without and, a place for what is drawn through points, parts as they are marked.
+{
+  const doc={id:"n",kind:"pcb",name:"N",items:[{id:"t1",kind:"track",net:"A",layer:"Top",width:.2,points:[[0,0],[10,0],[10,5]]},{id:"t2",kind:"track",net:"B",layer:"Bottom",width:.4,points:[[20,0],[30,0]]},
+    {id:"v",kind:"via",net:"B",layer:"Multi",x:25,y:2,diameter:.6,drill:.3},{id:"r1",kind:"part",ref:"R1",generic:{family:"resistor"},value:"2.2R",x:4,y:4,parameters:{"Case style":"0805"}},{id:"r2",kind:"part",ref:"R2",generic:{family:"resistor"},value:"10K",x:5,y:4}]};
+  const ctx=Q.context({id:"n",documents:[doc],library:[]},doc), found=source=>doc.items.filter(ok(source,ctx).plan.matches).map(i=>i.id);
+  for(const [source,want] of [["track or via",["t1","t2","v"]],["track or via in net B",["t2","v"]],["track in net A or track in net B",["t1","t2"]],["track in net A or via in net B",["t1","v"]],
+    ["(track in net A) or (via in net B)",["t1","v"]],["(track) and x > 12 mm",["t2"]],["track where width > 0.1 mm in net A",["t1"]],["track where x > 5 mm and x < 12 mm and y > 3 mm",["t1"]],["track where y > 6 mm",[]],["track where x = 25 mm",["t2"]],
+    ["track where x2 = 10 mm and y2 = 5 mm",["t1"]],["resistor where value = 2.2 Ω",["r1"]],["resistor where value = 10 kΩ",["r2"]],['part where "Case style" = "0805"',["r1"]]])
+    assert.deepEqual(found(source),want,source);
+  assert.match(Q.compile("track or net in net A",ctx).diagnostics[0].message,/nets in a query of their own/);
+}
 require("../support/async-suite.cjs")(read);

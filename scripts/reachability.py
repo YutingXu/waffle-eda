@@ -115,6 +115,8 @@ STATEFUL = {
 CANVAS_CONTROLS = {"sch-toggle-channel-collapse": "the Stack / Expand pill on a channel group's frame (channels.js)",
                    "board-properties": "a double-click on the object (editor.js)",
                    "agent-mode-toggle": "the EDA / Agent switch in the Agent panel (ai-ui.js)",
+                   "agent-new-thread": "New thread in the header and in the thread menu of the Agent panel (agent-view.js)",
+                   "agent-snip-region": "Snip a region of the canvas in the composer of the Agent panel (agent-view.js)",
                    **dict.fromkeys(("assembly-add-board", "assembly-connect", "assembly-copy-pairing", "assembly-review-update", "assembly-locate", "assembly-release"),
                                    "the toolbar and the properties of the Assembly tab (assembly-view.js)")}
 # Context-menu entries that run their own function rather than the action (custom:true from

@@ -36,6 +36,7 @@ globalThis.WaffleChecks = {
   on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
   problemReport() { return {revision, stamp: "", active, waived: [], stale: stale.map(r => ({...r}))}; },
   focus(_host, v) { focused.push(v); },
+  reviewText: r => r.title,
   status: () => drcStatus,
   statusInfo: () => drcStatus && {kind: drcStatus === "Checking…" ? "checking" : "failed", text: drcStatus},
   note: () => null, hasAssemblyRows: () => false,

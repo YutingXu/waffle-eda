@@ -1271,34 +1271,18 @@ globalThis.WaffleView3DEdit = (() => {
     // and drops them. This view tells it where the pointer is and draws the parts where they then stand. Only the
     // standoff (Z) is worked out here: a drag of the height alone puts the objects back and records just the heights.
     const boardPoint = p => [p[0], -p[1]];
-    const poseOf = p => ({x: p.x, y: -p.y, angle: p.angle || 0, side: p.layer === "Bottom" ? "Bottom" : "Top"});
-    // What carries a part from one pose to another: a turn about the board's normal and, when its side changed, half
-    // a turn about a line along Y in the middle of the board (the mirror of boardTransform, seen in space).
-    // On a flex board the board's faces differ from place to place, so each pose knows the height it seats at.
-    function carry(from, to, thickness, dz) {
-      const flip = from.side !== to.side, sign = flip ? -1 : 1;
-      const a = -(to.angle - sign * from.angle) * D2R, c = Math.cos(a), s = Math.sin(a);
-      return [sign * c, sign * s, 0, 0, -s, c, 0, 0, 0, 0, sign, 0,
-        to.x - sign * c * from.x + s * from.y, to.y - sign * s * from.x - c * from.y, (from.seat != null ? to.seat - sign * from.seat : flip ? thickness : 0) + dz, 1];
-    }
-    function flexSeat() {
-      const doc = docOf(ctx), defs = defsOf(ctx), material = G.WaffleGeometryMaterial, datum = material?.datum(doc, defs), places = datum && material.places(G.WaffleRigidFlex.regionsResolved(doc, defs), datum);
-      if (!places) return null;
-      const seat = G.WaffleSTEP.seating(doc, defs, datum, places);
-      return p => seat(p.layer === "Bottom" ? "Bottom" : "Top", p, G.Waffle.placedFootprint(defs, p, doc));
-    }
     // lifts: whether the part has a body a standoff can raise; a generated box stays on the board.
     function collectDragged(scene, ids) {
-      const defs = defsOf(ctx), list = [], seat = flexSeat();
-      const from = new Map(selectedParts(docOf(ctx), ids).map(p => [p.id, {...poseOf(p), seat: seat?.(p), lifts: hasAdjustable3DModel(p, defs.get(p.def))}]));
+      const defs = defsOf(ctx), list = [], {pose} = carrier(docOf(ctx), defs);
+      const from = new Map(selectedParts(docOf(ctx), ids).map(p => [p.id, {...pose(p), lifts: hasAdjustable3DModel(p, defs.get(p.def))}]));
       for (const b of scene.batches) if (b.kind === "component")
         for (const inst of b.instances) if (from.has(inst.id)) list.push({inst, from: from.get(inst.id), matrix: inst.matrix, localBox: b.box});
       return list;
     }
     function showDragged() {
       const M3D = G.Waffle3D.math, A3D = G.WaffleGeometry.affine3D, {thickness} = viewer.scene();
-      const seat = dragState.drawn.some(d => d.from.seat != null) ? flexSeat() : null;
-      const live = new Map(selectedParts(docOf(ctx), dragState.ids).map(p => [p.id, {...poseOf(p), seat: seat?.(p)}]));
+      const {pose} = carrier(docOf(ctx), defsOf(ctx), dragState.drawn.every(d => d.from.seat == null));
+      const live = new Map(selectedParts(docOf(ctx), dragState.ids).map(p => [p.id, pose(p)]));
       for (const {inst, from, matrix, localBox} of dragState.drawn) {
         const to = live.get(inst.id);
         if (!to) continue;
@@ -1811,7 +1795,25 @@ globalThis.WaffleView3DEdit = (() => {
     };
   }
 
+  // ------------------------------------------------------------------ a part from one place to another
+  // What carries a part from one pose to another: a turn about the board's normal and, when its side changed, half
+  // a turn about a line along Y in the middle of the board (the mirror of boardTransform, seen in space).
+  function carry(from, to, thickness, dz) {
+    const flip = from.side !== to.side, sign = flip ? -1 : 1;
+    const a = -(to.angle - sign * from.angle) * D2R, c = Math.cos(a), s = Math.sin(a);
+    return [sign * c, sign * s, 0, 0, -s, c, 0, 0, 0, 0, sign, 0,
+      to.x - sign * c * from.x + s * from.y, to.y - sign * s * from.x - c * from.y, (from.seat != null ? to.seat - sign * from.seat : flip ? thickness : 0) + dz, 1];
+  }
+  // The poses of a board's parts. On a flex board its faces differ from place to place, so there each knows the height it seats
+  // at; flat: it is known that this one has no such places.
+  function carrier(doc, defs, flat = false) {
+    const material = flat ? null : G.WaffleGeometryMaterial, datum = material?.datum(doc, defs), places = datum && material.places(G.WaffleRigidFlex.regionsResolved(doc, defs), datum);
+    const seat = places && G.WaffleSTEP.seating(doc, defs, datum, places), sideOf = p => p.layer === "Bottom" ? "Bottom" : "Top";
+    return {carry, pose: p => ({x: p.x, y: -p.y, angle: p.angle || 0, side: sideOf(p), seat: seat ? seat(sideOf(p), p, G.Waffle.placedFootprint(defs, p, doc)) : undefined})};
+  }
+
   return Object.freeze({
+    carrier,
     // Pure geometry & math
     rayPlaneIntersect,
     snapToGrid,

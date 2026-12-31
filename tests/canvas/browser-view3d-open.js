@@ -638,6 +638,31 @@ async function checkNavigation(page) {
     "a trusted orbit from Top changes the angle and keeps framing distance");
   await buttons.top.click();
   assert.deepEqual(await camera(), near, "Top returns to the same fitted camera");
+  // A turn that is asked for during another one starts from where that one goes, not from the angle it passes.
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  await page.waitForFunction(() => WaffleMotion.level() === "full"); // (the browser tells the page a frame later)
+  await buttons.flip.evaluate(async button => {
+    const pitch = () => [...Waffle3D.viewers.values()][0].camera().pitch, start = pitch();
+    button.click(); while (pitch() === start) await new Promise(requestAnimationFrame);
+    button.click();
+  });
+  await page.waitForFunction(yaw => [...Waffle3D.viewers.values()][0].camera().yaw === yaw, near.yaw + 360);
+  assert.deepEqual(await camera(), {...near, yaw:near.yaw + 360}, "two turns are none");
+  // So do Fit, a double click and the way to a place: the angle that was asked for stays.
+  const kept = await page.evaluate(async () => {
+    const v = [...Waffle3D.viewers.values()][0], home = v.camera(), to = {yaw:home.yaw + 70, pitch:50}, frame = () => new Promise(requestAnimationFrame), r = v.canvas.getBoundingClientRect(), out = {};
+    const press = () => v.canvas.dispatchEvent(new MouseEvent("dblclick", {clientX:r.left + r.width / 2, clientY:r.top + r.height / 2, bubbles:true}));
+    for (const [name, ask] of Object.entries({fit:() => v.command("fit"), press, place:() => v.goToPlace([5, 5, 15, 15], "Top")})) {
+      v.camera(home); v.camera(to, false); while (v.camera().yaw === home.yaw) await frame();
+      const passing = v.camera().yaw !== to.yaw; ask();
+      for (let last; last !== v.camera();) { last = v.camera(); await frame(); await frame(); }
+      out[name] = [passing, v.camera().yaw - home.yaw, v.camera().pitch];
+    }
+    v.camera(home);
+    return out;
+  });
+  assert.deepEqual(kept, {fit:[true, 70, 50], press:[true, 70, 50], place:[true, 70, 50]});
+  await page.emulateMedia({reducedMotion:"reduce"});
   const hidden = await page.evaluate(async () => {
     const v = [...Waffle3D.viewers.values()][0], render = v.R.draw;
     let count = 0;

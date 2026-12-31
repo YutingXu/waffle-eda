@@ -268,8 +268,8 @@ const A = Waffle, H = WaffleCommandsHeadless;
     assert.throws(() => H.run(project, command, {designators: ["R1"], locked: true}),
       {message: "More than one document holds designators R1 (Analog front end, Sensor board). Give document_id; list_documents lists the documents."}, command);
   assert.throws(() => H.run(project, "rotate", {designators: ["Q9"]}), {message: "No one document holds designators Q9. Give document_id; list_documents lists the documents."});
-  assert.throws(() => H.run(project, "edit_components", {changes: [{designator: "R1", value: "1k"}]}), /More than one document holds designators R1 /);
-  assert.equal(H.run(project, "edit_components", {changes: [{designator: "C505", value: "1u"}]}).document_id, pcb.id);
+  assert.throws(() => H.run(project, "set_values", {changes: [{designator: "R1", value: "1k"}]}), /More than one document holds designators R1 /);
+  assert.equal(H.run(project, "set_values", {changes: [{designator: "C505", value: "1u"}]}).document_id, pcb.id);
   const grid = notes.grid;
   assert.equal(H.run(project, "set_grid", {grid: .5}).document_id, pcb.id, "set_grid without document_id: the board");
   assert.equal(notes.grid, grid);
@@ -447,7 +447,7 @@ async function sheetSyncRegression() {
   part("J1").boardLabels = [{field: "value", at: [0, 3], angle: 0, size: 1, layer: "Silk", mirrored: false}];
   part("R2").designator = {x: .5, y: -2, angle: 90, height: .8};
   const before = Object.fromEntries(["R1", "C1", "U1"].map(ref => [ref, shown(ref)]));
-  const height = ref => H.run(project, "edit_components", {document_id: pcb.id, changes: [{designator: ref, designator_height: 1.2}]});
+  const height = ref => H.run(project, "set_values", {document_id: pcb.id, changes: [{designator: ref, designator_height: 1.2}]});
   for (const ref of ["R1", "C1", "U1"]) {
     height(ref);
     const label = WaffleDesignators.label(part(ref), defs.get(part(ref).def));
@@ -492,20 +492,20 @@ async function sheetSyncRegression() {
   const silkBefore = silk();
 
   // 1. Writing refAt while explicit designator exists warns and does not move visible silkscreen.
-  const rShadow = H.run(project, "edit_components", {document_id: pcb.id, changes: [{component_id: "u1", refAt: [0, 10.5]}]});
+  const rShadow = H.run(project, "set_values", {document_id: pcb.id, changes: [{component_id: "u1", refAt: [0, 10.5]}]});
   assert.equal(rShadow.warnings?.length, 1);
   assert.match(rShadow.warnings[0], /shadowed.*designator_placement/i);
   assert.equal(silk(), silkBefore, "shadowed refAt does not move Gerber silkscreen");
 
   // 2. designator_placement moves explicit designator, preserves angle/height, and changes Gerber silkscreen.
-  const rMove = H.run(project, "edit_components", {document_id: pcb.id, changes: [{component_id: "u1", designator_placement: {x: 0, y: 10.5}}]});
+  const rMove = H.run(project, "set_values", {document_id: pcb.id, changes: [{component_id: "u1", designator_placement: {x: 0, y: 10.5}}]});
   assert.equal(rMove.warnings, undefined);
   assert.deepEqual(part.designator, {x: 0, y: 10.5, angle: 0, height: 1.04});
   assert.deepEqual(activeRefText(part).center, [10, 20.5]);
   assert.notEqual(silk(), silkBefore, "designator_placement visibly moves Gerber silkscreen");
 
   // 3. Clearing designator_placement to null + setting refAt falls back to left-anchored refAt without warning.
-  const rFallback = H.run(project, "edit_components", {document_id: pcb.id,
+  const rFallback = H.run(project, "set_values", {document_id: pcb.id,
     changes: [{component_id: "u1", designator_placement: null, refAt: [1.5, -2.0]}]});
   assert.equal(rFallback.warnings, undefined);
   assert.equal(part.designator, undefined);
@@ -518,7 +518,7 @@ async function sheetSyncRegression() {
   const imp = {id: "u2", kind: "part", def: "fp1", ref: "U2", value: "REG", x: 20, y: 10, angle: 0, layer: "Top",
     boardLabels: [], hiddenBoardLabels: [{field: "ref", at: [0, -2], angle: 0, size: 0.9, layer: "Silk", mirrored: false}]};
   pcb.items.push(imp);
-  const rImp = H.run(project, "edit_components", {document_id: pcb.id, changes: [{component_id: "u2", refAt: [1, 1], valueAt: [2, 2]}]});
+  const rImp = H.run(project, "set_values", {document_id: pcb.id, changes: [{component_id: "u2", refAt: [1, 1], valueAt: [2, 2]}]});
   assert.equal(rImp.warnings?.length, 3);
   assert.ok(rImp.warnings.some(w => /boardLabels/.test(w)));
   assert.ok(rImp.warnings.some(w => /hidden/.test(w)));
@@ -526,23 +526,23 @@ async function sheetSyncRegression() {
   assert.equal(WafflePCBAppearance.labelVisible(pcb, imp, "ref"), false);
   assert.equal(activeRefText(imp), undefined, "hiddenBoardLabels stays hidden before show_ref:true");
   // Moving a hidden imported part via designator_placement:{x,y} preserves hiddenness unless show_ref:true.
-  const rHiddenMove = H.run(project, "edit_components", {document_id: pcb.id, changes: [{component_id: "u2", designator_placement: {x: 1, y: 2}}]});
+  const rHiddenMove = H.run(project, "set_values", {document_id: pcb.id, changes: [{component_id: "u2", designator_placement: {x: 1, y: 2}}]});
   assert.equal(imp.showRef, false, "designator_placement:{x,y} preserves hidden state on hiddenBoardLabels part");
   assert.equal(rHiddenMove.warnings?.length, 1);
   // Clear designator back to hiddenBoardLabels, then show_ref:true unhides it.
-  H.run(project, "edit_components", {document_id: pcb.id, changes: [{component_id: "u2", designator_placement: null, show_ref: true}]});
+  H.run(project, "set_values", {document_id: pcb.id, changes: [{component_id: "u2", designator_placement: null, show_ref: true}]});
   assert.equal(imp.showRef, true);
   assert.equal(WafflePCBAppearance.labelVisible(pcb, imp, "ref"), true);
   assert.equal(activeRefText(imp)?.kind, "annotation", "show_ref:true unhides hiddenBoardLabels");
   // Empty designator_placement:{} and conflicting height are refused.
-  assert.throws(() => H.run(project, "edit_components", {document_id: pcb.id, changes: [{component_id: "u2", designator_placement: {}}]}), /at least one/);
-  assert.throws(() => H.run(project, "edit_components", {document_id: pcb.id, changes: [{component_id: "u2", designator_placement: {x: 1, y: 2, height: 1}, designator_height: 1.5}]}), /not both/);
+  assert.throws(() => H.run(project, "set_values", {document_id: pcb.id, changes: [{component_id: "u2", designator_placement: {}}]}), /at least one/);
+  assert.throws(() => H.run(project, "set_values", {document_id: pcb.id, changes: [{component_id: "u2", designator_placement: {x: 1, y: 2, height: 1}, designator_height: 1.5}]}), /not both/);
 
   // 5. dnp:false runs after parameters and delegates to Waffle.partParameters.isDnp.
-  H.run(project, "edit_components", {document_id: pcb.id, changes: [{component_id: "u2", dnp: false, parameters: {DNP: "yes"}}]});
+  H.run(project, "set_values", {document_id: pcb.id, changes: [{component_id: "u2", dnp: false, parameters: {DNP: "yes"}}]});
   assert.equal(imp.dnp, false, "dnp:false overrides DNP parameter added in the same edit");
   assert.equal(WaffleBOM.isDnp(imp, defs.get(imp.def)), false);
-  H.run(project, "edit_components", {document_id: pcb.id, changes: [{component_id: "u2", dnp: false, parameters: {DNP: null, Status: "Active"}}]});
+  H.run(project, "set_values", {document_id: pcb.id, changes: [{component_id: "u2", dnp: false, parameters: {DNP: null, Status: "Active"}}]});
   assert.equal(imp.dnp, undefined, "clean part with Status:Active deletes dnp instead of writing dnp:false");
 
   // 6. model.validate rejects malformed designator; component-swap swaps & cross-side mirrors PCB labels.

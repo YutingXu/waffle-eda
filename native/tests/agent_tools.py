@@ -9,7 +9,8 @@ Verifies:
   - Real end-to-end UDS (0o600 in 0o700 scratch) + 256-bit WAFFLE_LIVE_TOKEN authentication
     (including fast bad-token rejection), >64 KiB async stdin, 4 KiB UTF-8 chunk safety,
     bidirectional --mcp-stdio relay round-trip, and post-turn scratch directory cleanup.
-  - Persistent keepStdinOpen + send_stdin, process-group cancellation (child + grandchild), and idle timeout.
+  - Persistent keepStdinOpen + send_stdin, process-group cancellation (child + a grandchild that ignores SIGTERM), and idle timeout.
+  - A program finds the interpreter that lies beside it, whatever PATH the app was given (npm, nvm).
 """
 from contextlib import contextmanager
 import json
@@ -32,6 +33,35 @@ def make_script(path: Path, body: str) -> Path:
     path.write_text("#!/usr/bin/env python3\n" + body, encoding="utf-8")
     os.chmod(path, 0o755)
     return path
+
+
+def make_sleeper(folder: Path, pid_file: Path) -> Path:
+    """A CLI as npm installs one: its first line names an interpreter that lies beside it. It starts two children
+    that ignore SIGTERM, one in a session of its own. With "leave" it starts only the first and ends by itself."""
+    folder.mkdir()
+    (folder / "node-beside").symlink_to(sys.executable)
+    cli = make_script(folder / "sleeper-cli", f"""
+import subprocess, sys, time
+child = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('ready', flush=True); time.sleep(30)"
+leave = "leave" in sys.argv
+children = [subprocess.Popen([sys.executable, "-c", child], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=own) for own in ([False] if leave else [False, True])]
+for p in children:
+    p.stdout.readline()
+with open({str(pid_file)!r}, "w", encoding="utf-8") as f:
+    f.write(" ".join(str(p.pid) for p in children))
+print("READY", flush=True)
+time.sleep(0 if leave else 30)
+""")
+    cli.write_text(cli.read_text(encoding="utf-8").replace("env python3", "env node-beside", 1), encoding="utf-8")
+    return cli
+
+
+def ended(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return False
+    except ProcessLookupError:
+        return True
 
 
 def wait_for(pred, timeout=10.0):
@@ -105,11 +135,13 @@ if {check_loader_env!r}:
 for var in forbidden:
     assert var not in os.environ, f"leaked {{var}}"
 
-cfg_path = sys.argv[sys.argv.index("--mcp-config") + 1]
+pi = "--mcp-config" not in sys.argv  # Pi has no such argument: it reads .pi/mcp.json in its working folder
+cfg_path = ".pi/mcp.json" if pi else sys.argv[sys.argv.index("--mcp-config") + 1]
 assert stat.S_IMODE(os.stat(cfg_path).st_mode) == 0o600
 cfg = json.loads(open(cfg_path, encoding="utf-8").read())
 assert list(cfg["mcpServers"].keys()) == ["waffle"]
 srv = cfg["mcpServers"]["waffle"]
+assert srv.get("exposure") == ("direct" if pi else None)
 srv_env = srv["env"]
 endpoint, token = srv_env["WAFFLE_LIVE_ENDPOINT"], srv_env["WAFFLE_LIVE_TOKEN"]
 assert len(token) == 64
@@ -204,10 +236,10 @@ def test_python_store_probe_env_and_args(tmp: Path):
         NODE_OPTIONS="--require /tmp/evil.js", PYTHONPATH="/tmp/evil_py",
         AWS_SECRET_ACCESS_KEY="super-secret", HTTP_PROXY="http://proxy.local:8080",
     ):
-        env = agent_tools.safe_env("/tmp/fake.sock", "a" * 64)
+        env = agent_tools.safe_env("/opt/x/bin:/usr/bin", "/tmp/fake.sock", "a" * 64)
         for bad in ("LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "NODE_OPTIONS", "PYTHONPATH", "AWS_SECRET_ACCESS_KEY"):
             assert bad not in env, f"{bad} leaked into child env"
-        assert env["NO_COLOR"] == "1" and env["HTTP_PROXY"] == "http://proxy.local:8080"
+        assert env["PATH"] == "/opt/x/bin:/usr/bin" and env["NO_COLOR"] == "1" and env["HTTP_PROXY"] == "http://proxy.local:8080"
         assert env["WAFFLE_LIVE_ENDPOINT"] == "/tmp/fake.sock" and env["WAFFLE_LIVE_TOKEN"] == "a" * 64
 
 
@@ -248,6 +280,8 @@ def test_python_live_mcp_relay_and_security(tmp: Path):
             "includeWaffleMcpConfig": True, "includeWaffleEnvInChild": False,
         })
     assert res["turnId"] == "turn-live-1" and res["started"] is True and os.path.isabs(res["scratchDir"])
+    # What an ACP agent is told of Waffle's server in session/new
+    assert sorted(res["mcpEnv"]) == ["WAFFLE_LIVE_ENDPOINT", "WAFFLE_LIVE_TOKEN"] and len(res["mcpEnv"]["WAFFLE_LIVE_TOKEN"]) == 64
 
     exit_ev = events.wait_exit(timeout=10.0)
     assert exit_ev["code"] == 0, f"CLI failed (code={exit_ev['code']}): {events.text('stderr')}"
@@ -256,6 +290,18 @@ def test_python_live_mcp_relay_and_security(tmp: Path):
     assert f"len={len(big_prompt)};init=True;comp=U3;nan=-32603;utf8=Ωµ·Δ" in stdout_text, stdout_text
     assert len([e for e in events.snapshot() if e.get("type") == "mcp_request"]) == 3
     assert not os.path.exists(res["scratchDir"]), "scratchDir must be deleted after exit"
+
+    # Pi, with a tool that works longer than the CLI may be silent. Its limit leaves a slow computer time to start both programs.
+    def slowly(ev):
+        if ev.get("type") == "mcp_request" and ev["message"].get("method") == "tools/call":
+            time.sleep(4.4)
+        on_event(ev)
+
+    store.choose("pi", "Pi", str(fake_cli))
+    events = EventCollector(slowly)
+    runner_ref[0] = runner = agent_tools.Runner(store, events, host_mcp_cmd=runner.host_mcp_cmd)
+    runner.start({"turnId": "turn-pi", "agentId": "pi", "args": [], "stdinText": "Hello", "includeWaffleMcpConfig": True, "idleTimeoutMs": 4000})
+    assert events.wait_exit(timeout=30.0)["code"] == 0, events.text("stderr")
 
 
 def test_python_stdin_cancel_and_timeout(tmp: Path):
@@ -272,32 +318,24 @@ def test_python_stdin_cancel_and_timeout(tmp: Path):
     assert echo_events.wait_exit(timeout=5.0)["code"] == 0
     assert "GOT:hello-acp" in echo_events.text("stdout")
 
-    # 2. Process-group cancellation kills both child and grandchild
+    # 2. Stop ends the child, and the grandchildren that ignore SIGTERM and outlive it, also the one with a session of its own
     pid_file = tmp / "grandchild.pid"
-    sleeper = make_script(tmp / "sleeper-cli", f"""
-import subprocess, sys, time
-p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-with open({str(pid_file)!r}, "w", encoding="utf-8") as f:
-    f.write(str(p.pid))
-print("READY", flush=True)
-time.sleep(30)
-""")
+    sleeper = make_sleeper(tmp / "beside", pid_file)
     store.choose("codex", "Codex", str(sleeper))
     events = EventCollector()
     runner = agent_tools.Runner(store, events, host_mcp_cmd=[sys.executable, str(ROOT / "native/agent_tools.py"), "--mcp-stdio"])
     runner.start({"turnId": "turn-cancel", "agentId": "codex", "args": []})
     assert wait_for(lambda: pid_file.exists() and "READY" in events.text("stdout"), timeout=5.0), f"sleeper failed: {events.snapshot()}"
-    gc_pid = int(pid_file.read_text().strip())
+    pids = [int(pid) for pid in pid_file.read_text().split()]
+    assert len(pids) == 2
     assert runner.cancel("turn-cancel") is True
     assert events.wait_exit(timeout=5.0)["cancelled"] is True
 
-    def gc_dead():
-        try:
-            os.kill(gc_pid, 0)
-            return False
-        except ProcessLookupError:
-            return True
-    assert wait_for(gc_dead, timeout=4.0), f"grandchild pid {gc_pid} survived process-group cancel"
+    assert wait_for(lambda: all(map(ended, pids)), timeout=4.0), f"a grandchild of {pids} survived Stop"
+    left = EventCollector()
+    agent_tools.Runner(store, left, host_mcp_cmd=[sys.executable, str(ROOT / "native/agent_tools.py"), "--mcp-stdio"]).start({"turnId": "turn-leave", "agentId": "codex", "args": ["leave"]})
+    assert left.wait_exit(timeout=6.0)["code"] == 0
+    assert wait_for(lambda: ended(int(pid_file.read_text())), timeout=0.5), "what a program left behind ends with its turn"
 
     # 3. Idle timeout enforcement
     idle_cli = make_script(tmp / "idle-cli", "import time; time.sleep(10)\n")
@@ -343,6 +381,7 @@ tools.setEventSink { ev in
     guard let kind = ev["type"] as? String else { return }
     if kind == "mcp_request", let reqId = ev["requestId"] as? String, let msg = ev["message"] as? [String: Any] {
         lock.withLock { mcpCount += 1 }
+        if ev["turnId"] as? String == "swift-pi", msg["method"] as? String == "tools/call" { usleep(4_400_000) }  // a tool that works longer than the CLI may be silent
         let mid = msg["id"] ?? NSNull()
         let method = msg["method"] as? String ?? ""
         let reply: [String: Any] = method == "initialize"
@@ -363,6 +402,8 @@ let started = try! tools.start([
 ], hostMcpCmd: [exe, "--mcp-stdio"])
 let scratchDir = started["scratchDir"] as? String ?? ""
 precondition(scratchDir.hasPrefix("/"))
+let mcpEnv = started["mcpEnv"] as? [String: String] ?? [:]
+precondition(mcpEnv.count == 2 && mcpEnv["WAFFLE_LIVE_ENDPOINT"] != nil && mcpEnv["WAFFLE_LIVE_TOKEN"]?.count == 64)
 
 precondition(sem.wait(timeout: .now() + 10) == .success, "Swift turn timed out")
 precondition((exitEvent?["code"] as? Int) == 0, "Swift CLI failed: \(stderrAll)")
@@ -371,11 +412,24 @@ precondition(stdoutAll.contains("len=70016;init=True;comp=U3-swift;nan=0;utf8=Ω
 precondition(!stdoutAll.contains("\u{FFFD}"), "UTF-8 replacement character found across 4KiB chunk boundary!")
 precondition(!FileManager.default.fileExists(atPath: scratchDir), "Swift scratchDir must be deleted after exit")
 
+// Pi reads .pi/mcp.json in its working folder
+_ = try! tools.choose("pi", name: "Pi", path: cliPath)
+_ = try! tools.start(["turnId": "swift-pi", "agentId": "pi", "args": [], "stdinText": "Hello", "includeWaffleMcpConfig": true, "idleTimeoutMs": 4000], hostMcpCmd: [exe, "--mcp-stdio"])
+precondition(sem.wait(timeout: .now() + 30) == .success, "Swift Pi turn timed out")
+precondition((exitEvent?["code"] as? Int) == 0, "Swift Pi run failed: \(stderrAll)")
+
 // 3. Binary drift refusal
 try! Data("#!/usr/bin/env python3\nprint('drift')\n".utf8).write(to: URL(fileURLWithPath: cliPath))
 var drifted = false
 do { _ = try tools.verifyPinned("claude-code") } catch { drifted = true }
 precondition(drifted, "Swift AgentTools must refuse modified binary")
+
+// 4. An app opened from Finder has a short PATH, and Quit leaves nothing behind
+_ = try! tools.choose("codex", name: "Codex", path: CommandLine.arguments[3])
+_ = try! tools.start(["turnId": "swift-quit", "agentId": "codex", "args": []], hostMcpCmd: [exe, "--mcp-stdio"])
+for _ in 0..<500 where !lock.withLock({ stdoutAll.contains("READY") }) { usleep(10_000) }
+precondition(stdoutAll.contains("READY"), "The CLI did not find the interpreter beside it: \(stderrAll)")
+tools.stopAll(wait: true)
 
 print("SWIFT_AGENT_TOOLS_OK")
 ''', encoding="utf-8")
@@ -395,10 +449,14 @@ print("SWIFT_AGENT_TOOLS_OK")
     assert res.returncode == 0, f"swiftc failed:\n{res.stderr}"
 
     swift_cli = make_live_cli(tmp / "swift-live-cli", check_loader_env=True, check_nan_reply=False)
-    with temp_env(LD_PRELOAD="/tmp/should-not-leak.so", NODE_OPTIONS="--max-old-space-size=64"):
-        run = subprocess.run([str(binary), str(tmp / "swift-store"), str(swift_cli)], capture_output=True, text=True, timeout=20)
+    pid_file = tmp / "swift-grandchild.pid"
+    sleeper = make_sleeper(tmp / "swift-beside", pid_file)
+    with temp_env(LD_PRELOAD="/tmp/should-not-leak.so", NODE_OPTIONS="--max-old-space-size=64", PATH="/usr/bin:/bin:/usr/sbin:/sbin"):
+        run = subprocess.run([str(binary), str(tmp / "swift-store"), str(swift_cli), str(sleeper)], capture_output=True, text=True, timeout=60)
     assert run.returncode == 0, f"Swift test failed:\nstdout={run.stdout}\nstderr={run.stderr}"
     assert "SWIFT_AGENT_TOOLS_OK" in run.stdout, run.stdout
+    pids = [int(pid) for pid in pid_file.read_text().split()]
+    assert len(pids) == 2 and wait_for(lambda: all(map(ended, pids)), timeout=0.5), f"a grandchild of {pids} survived Quit"
 
 
 def main():

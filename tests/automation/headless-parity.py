@@ -51,7 +51,7 @@ def worker_contract():
             return JSON.stringify({
                 kinds: Object.fromEntries(worker.names().map(name => [name, worker.kind(name, editArgs)])),
                 unknown: ["constructor", "insert-palette"].map(name => worker.kind(name, {})),
-                inspections: [worker.kind("find_replace", {}), worker.kind("via_fence", {action:"status"}), worker.kind("sheet_setup", {}), worker.kind("flex_setup", {})],
+                inspections: [worker.kind("find_replace", {}), worker.kind("stitch_vias", {action:"status"}), worker.kind("sheet_setup", {}), worker.kind("flex_setup", {})],
                 sheetSizes: globalThis.WaffleSchAppearance.sheetSizes.map(size => size.name)
             });
         })()
@@ -188,8 +188,9 @@ class Inventory(unittest.TestCase):
         missing = set()
         for bundle, files in table.items():
             for file in files:
-                for target in guarded.findall((app / file).read_text(encoding="utf-8")):
-                    need = (app / file).parent.joinpath(target).resolve().relative_to(app.resolve()).as_posix()
+                source = (ROOT if file.startswith("mcp/") else app) / file  # (the agent's draft runs two files of the server)
+                for target in guarded.findall(source.read_text(encoding="utf-8")):
+                    need = source.parent.joinpath(target).resolve().relative_to(app.resolve()).as_posix()
                     if need not in files and need not in worker.OMIT:
                         missing.add((file, need))
         # pcb-draw.js needs WafflePCBText only for a dimension's text strokes, which only resolved-geometry.js,
@@ -306,7 +307,7 @@ class Smoke(unittest.TestCase):
             ("union", {"document_id": P, "designators": ["R1", "C1"], "op": "create"}, "plan", True),
             ("duplicate", {"document_id": P, "designators": ["R1"], "dx": 5}, "plan", True),
             ("add_items", {"document_id": P, "items": [{"kind": "via", "x": 20, "y": 15, "diameter": 0.6, "drill": 0.3, "net": "GND", "layer": "Multi"}]}, "plan", True),
-            ("edit_components", {"document_id": P, "changes": [{"designator": "R1", "value": "12k", "dnp": True}]}, "plan", True),
+            ("set_values", {"document_id": P, "changes": [{"designator": "R1", "value": "12k", "dnp": True}]}, "plan", True),
             ("sync_sheet_entries", {"document_id": S, "id": "smoke-sheet"}, "plan", True),
             ("sheet_cross_refs", {"action": "update"}, "plan", True),
             ("sheet_cross_refs", {"action": "clear"}, "plan", True),
@@ -330,9 +331,9 @@ class Smoke(unittest.TestCase):
             ("activate_rule_set", {"document_id": P, "name": "JLC 2-layer"}, "plan", True),
             ("teardrops", {"document_id": P, "action": "add"}, "plan", True),
             ("teardrops", {"document_id": P, "action": "remove"}, "plan", True),
-            ("via_fence", {"document_id": P, "action": "status"}, None, True),
-            ("via_fence", {"document_id": P, "action": "place", "kind": "edge", "net": "GND"}, "plan", True),
-            ("via_fence", {"document_id": P, "action": "remove"}, "plan", True),
+            ("stitch_vias", {"document_id": P, "action": "status"}, None, True),
+            ("stitch_vias", {"document_id": P, "action": "place", "kind": "edge", "net": "GND"}, "plan", True),
+            ("stitch_vias", {"document_id": P, "action": "remove"}, "plan", True),
             ("place_designators", {"document_id": P}, "plan", True),
             ("length_tune", {"document_id": P, "phase": True}, "plan", True),
             ("diffpair_gloss", {"document_id": P, "ids": T[:1]}, "plan", False),  # no differential pairs in the sample

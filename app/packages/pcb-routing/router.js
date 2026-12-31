@@ -3489,7 +3489,8 @@ globalThis.WaffleRouter = (() => {
       if (method === "walkaround" || o.fallback === false || walked.length <= 1.25 * direct + 2) return walked;
     } else if (s) s.cancel();
     if (!walked && (o.fallback === false || method === "walkaround")) return {ok:false, method:"walkaround", status:r.status, ms:now() - t0};
-    const g = gridRoute(W, rules, {...o, layers, net});
+    let g = gridRoute(W, rules, {...o, layers, net});
+    if (!g.ok && layers.length > 1 && !o.viaInPad) g = gridRoute(W, rules, {...o, layers, net, viaOnPads:true});   // better than no route
     if (!g.ok) return walked ? {...walked, ms:now() - t0} : {ok:false, method:"grid", status:g.status || "blocked", ms:now() - t0};
     if (walked) {
       let gl = 0; for (const leg of g.legs) gl += pathLength(leg.points);
@@ -3721,6 +3722,15 @@ globalThis.WaffleRouter = (() => {
         }
       }
     }
+    // A via on a surface pad of its own net draws the solder off it.
+    if (opts.clearOfPads) for (const rec of W.owners) if (rec.kind === "pad" && rec.net === netId) for (let f = rec.first; f < rec.first + rec.count; f++) {
+      if (W.lo[f] !== W.hi[f] || W.x1[f] + via.diameter < x0 || W.x0[f] - via.diameter > x1 || W.y1[f] + via.diameter < y0 || W.y0[f] - via.diameter > y1) continue;
+      for (let y = Math.max(0, Math.floor((W.y0[f] - via.diameter - y0) / pitch)); y < ny && y0 + y * pitch < W.y1[f] + via.diameter; y++)
+        for (let x = Math.max(0, Math.floor((W.x0[f] - via.diameter - x0) / pitch)); x < nx && x0 + x * pitch < W.x1[f] + via.diameter; x++) {
+          const at = [x0 + x * pitch, y0 + y * pitch];
+          if (fdist(W, f, ...at, ...at) < via.diameter / 2) for (const m of shared ? [shared] : [...layerEntries.values()].map(e => e.mask)) m[y * nx + x] = blockedVal;
+        }
+    }
     const spanMasks = new Map();
     for (const [k, info] of spans) spanMasks.set(k, shared ? [shared] : [...info.keys.map(lk => layerEntries.get(lk).mask), ...(info.region ? [info.region] : [])]);
     const isBlocked = (a, b, cell) => {
@@ -3788,7 +3798,7 @@ globalThis.WaffleRouter = (() => {
     if (L > 1 && anyViaLegal) {
       viaGrid = rasterViaLayers(W, rules, {
         layers, x0, y0, x1, y1, nx, ny, pitch, net, netId, via, corner:o.corner, hints, legalTransition,
-        noViaAt:o.viaInPad ? null : [o.from, o.to],
+        noViaAt:o.viaInPad ? null : [o.from, o.to], clearOfPads:!o.viaInPad && !o.viaOnPads,
         noViaRadius:gridViaDia + Math.max(...ctxs.map(c => c.clr[NONET + NET0]))
       });
     }

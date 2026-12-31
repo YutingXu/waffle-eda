@@ -88,6 +88,21 @@ const lite = T.check(project, {variant: "Lite"});
 assert.ok(!lite.rows.some(r => r.ref === "C1")); assert.equal(lite.rows.find(r => r.ref === "C2").status, "warn"); assert.equal(lite.variant.name, "Lite");
 assert.ok(lite.notes.some(n => /not fitted/.test(n)));
 
+// ---- the ratings are those of the part that is fitted, and an unknown voltage is never fine ----------------------
+{
+  const alu = {MPN: "EEH-50", Description: "CAP ALUM POLY HYB 120UF 50V SMD", Link: "https://example.com/www-data/x7r.pdf"};
+  const cap = {id: "cp", name: "EEE-25", value: "470uF", description: "CAP ALUM 470UF 25V", parameters: {MPN: "EEE-25", "Voltage - Rated": "25V"}, footprint: fp("CAP")};
+  const at = (id, net, extra) => ({...part(id, "C" + id, "c16", net, "GND"), def: "cp", value: "470uF", ...extra});
+  const p = {name: "Fitted", library: [...lib, cap], documents: [{...board, items: [at("1", "+12V"), at("2", "+12V", {parameters: {MPN: "OTHER"}}), at("3", "DCBUS")]}], variants: [{id: "v", name: "48V", parts: {"L-C1": {alternate: {value: "120uF", params: alu}}}}]};
+  const of = (ref, options) => { const r = T.check(p, options).rows.find(x => x.ref === ref); return [r.rating, r.class, r.status, r.mpn]; };
+  assert.deepEqual(of("C1", {}), [25, "electrolytic", "ok", "EEE-25"]);
+  assert.deepEqual(of("C1", {variant: "48V"}), [50, "electrolytic", "ok", "EEH-50"], "the part of the variant, and not what its address or the base part says");
+  assert.deepEqual(of("C2", {}), [null, "other", "missing", "OTHER"], "a placed part with another number has not the rating of the library part");
+  const open = T.check(p, {}).rows.find(r => r.ref === "C3");
+  assert.deepEqual([open.status, open.applied, T.check(p, {voltages: {DCBUS: 48}}).rows.find(r => r.ref === "C3").status], ["unknown", null, "fail"]);
+  assert.match(open.detail, /No voltage is known for DCBUS\. The part is within its limit up to 20 V/);
+}
+
 // ---- schematic design (project-wide nets, power ports) -------------------------------------------
 {
   const ex = WaffleParts.example(), sch = ex.documents.find(d => d.kind === "schematic");
