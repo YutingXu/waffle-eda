@@ -141,6 +141,7 @@ globalThis.WaffleAgentSnip = (() => {
       return null;
     }
     if (host.addLiveTool?.(mode) === false) return null;
+    G.WaffleDocViews?.showCanvas(); // a tab over the drawing steps aside, as it does for a part that is placed
     const owner = G.WaffleProjectSession.capture(host, {document: true});
     const d = canvas.ownerDocument, win = d.defaultView || G;
     const parent = canvas.parentElement;
