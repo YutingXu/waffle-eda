@@ -110,7 +110,7 @@
    "why": "Regions of stored copper and the engine's own state, not rows."
   },
   "packages/drc/finding-table.js": {
-   "count": 7,
+   "count": 2,
    "why": "Values of a finding, not rows."
   },
   "packages/drc/flex-drc.js": {
