@@ -7,7 +7,7 @@ It runs in CI when the CI entry points reach it: scripts/ci-local.sh, scripts/ci
 .github/workflows/*, following every path they name into scripts/, tests/ and native/tests/, then every path
 those files name or load. Once the entry points reach scripts/test-jsc.sh or scripts/ci/node-suites.sh, the
 standalone suites of tests/support/suite-paths.py are reached too, except those the Linux node step leaves
-out with SKIP=. Maintenance lints read the files they name as data, so only their imports count.
+out with SKIP= and names nowhere. Maintenance lints read the files they name as data, so only their imports count.
 A suite that is run only by hand goes in MANUAL with the reason.
 Each group of tests/integration-browser.cjs must also be in exactly one job of ci.yml.
 """
@@ -22,16 +22,23 @@ ENTRY_POINTS = ("scripts/ci-local.sh", "scripts/ci-linux.sh", "scripts/ci/", ".g
 FOLLOW = ("scripts/", "tests/", "native/tests/", ".github/")
 DISCOVERY = {"scripts/test-jsc.sh", "scripts/ci/node-suites.sh"}
 DATA_READERS = "tests/maintenance/"
+INDEX = "tests/support/suite-paths.tsv"  # the old and new path of every suite: naming one there runs nothing
 # Browser suites the Linux browser step (CHROME=/usr/local/bin/chromium-ci) cannot run as they are.
 CHANNEL = "launches Chrome by channel and ignores CHROME, which the Linux browser image sets; passes on macOS by hand"
+UNRUN = "left out of the Node step with SKIP=, and no browser step has it yet; passes on macOS by hand"
 # Suites (or folders of them) that no CI step runs, each with the reason.
 MANUAL = {
     "tests/altium-fidelity/body-models.cjs": "reads the Altium corpus that tests/altium-fidelity/fetch.py downloads",
     "tests/altium-wine/": "drives Altium Designer under Wine on a Mac that has it installed",
+    "tests/automation/browser-butter-ai-ui.cjs": "left out of the Node step with SKIP=, and no browser step has it yet; fails at times by hand",
+    "tests/automation/browser-butter-ai.cjs": UNRUN,
+    "tests/automation/browser-butter-macros-ui.cjs": UNRUN,
+    "tests/automation/butter-macros-browser.cjs": UNRUN,
     "tests/automation/mcp_headless_performance.py": "measures the headless engine on the dense board; budgets nothing",
     "tests/canvas/browser-minimap-projection.js": CHANNEL,
     "tests/canvas/canvas-damage.js": "page script of canvas-damage.html, which tests/canvas/browser-damage-pages.cjs opens",
     "tests/canvas/minimap-damage.js": "page script of minimap-damage.html, which tests/canvas/browser-damage-pages.cjs opens",
+    "tests/checks/browser-butter-query-ui.cjs": UNRUN,
     "tests/checks/browser-query-fields.js": CHANNEL,
     "tests/connection-preview/corpus.cjs": "reads exported .waffle snapshots outside the checkout",
     "tests/connection-preview/perf.cjs": "measures input and compositor timing; budgets nothing",
@@ -58,6 +65,7 @@ MANUAL = {
     "tests/notebook/image-drop-browser.cjs": CHANNEL,
     "tests/notebook/ink-browser.cjs": CHANNEL,
     "tests/notebook/math-pdf-independent.py": "needs pypdf, pypdfium2, resvg-py, Pillow and fontTools",
+    "tests/notebook/math-sheet-performance.cjs": CHANNEL,
     "tests/notebook/review-foreign.cjs": CHANNEL,
     "tests/notebook/review-pan.cjs": CHANNEL,
     "tests/notebook/review-peers.cjs": CHANNEL,
@@ -65,6 +73,7 @@ MANUAL = {
     "tests/pcb/browser-board-connectivity-lazy.cjs": CHANNEL,
     "tests/pcb/browser-plane-planner-lazy.cjs": CHANNEL,
     "tests/pcb/pcb-pours-interop.py": "needs olefile and a pcb-pours.cjs --fixtures dump",
+    "tests/project/browser-butter-links-ui.cjs": UNRUN,
     "tests/real-design-tour/": "tours licensed cached designs in the shipping macOS app",
     "tests/real-history/": "compares pinned public Git histories that tests/real-history/fetch.py prepares",
     "tests/real-repos/": "clones public design repositories",
@@ -79,6 +88,7 @@ IMPORT = re.compile(r"^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w.]+))", re.M)
 JS_COMMENT = re.compile(r"/\*[\s\S]*?\*/|(?<![:\\\"'`\w])//.*")
 HASH_COMMENT = re.compile(r"(?:^|(?<=\s))#(?![!{]).*$", re.M)
 NODE_SKIP = re.compile(r'SKIP="([^"$]*)')
+NODE_NAMED = re.compile(r"scripts/ci/node-suites\.sh((?: [\w.-]+)+)")
 
 
 def code(text, suffix):
@@ -151,7 +161,7 @@ def reached(root, files):
         loads, names = references(path, text, files)
         if path.startswith("tests/"):
             loaded |= loads - {path}
-        edges[path] = loads if path.startswith(DATA_READERS) else loads | names
+        edges[path] = set() if path == INDEX else loads if path.startswith(DATA_READERS) else loads | names
 
     def walk(start):
         seen, queue = set(), list(start)
@@ -167,8 +177,9 @@ def reached(root, files):
     if seen & DISCOVERY:
         steps = (root / "scripts/ci/linux-steps.sh").read_text(encoding="utf-8")
         skipped = set(NODE_SKIP.search(steps).group(1).split())
+        named = set(" ".join(NODE_NAMED.findall(steps)).split())
         finder = runpy.run_path(str(root / "tests/support/suite-paths.py"))
-        seen = walk(entries + [target for _, target, report, _ in finder["suites"]() if report not in skipped])
+        seen = walk(entries + [target for _, target, report, _ in finder["suites"]() if report not in skipped or report in named])
     return seen, loaded
 
 

@@ -266,13 +266,13 @@ globalThis.__uiProbes = (() => {
     await wait(1200);
     // Where it was built again during a measurement, the row that has gone has no text: the new one is measured.
     const measureLifecycle = async offset => {
-      for (let left = 5; ;) {
+      for (let again = 0; ; again++) {
         const field = await live('#inspector select[aria-label="Lifecycle state"]');
         const read = () => compare(field, field.closest(".ui-prop-row").firstElementChild);
         const done = await (offset ? shifted(field, read, offset) : read()).then(result => ({result}), error => ({error}));
-        if (!field.isConnected && --left) continue;
+        if (!field.isConnected && again < 4) continue;
         if (done.error) throw done.error;
-        return done.result;
+        return again ? {...done.result, again} : done.result;
       }
     };
     await check(scene, "Inspector Lifecycle select", () => measureLifecycle(0));

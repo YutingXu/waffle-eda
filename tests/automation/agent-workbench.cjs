@@ -11,7 +11,7 @@
 //   - WaffleNDJSONStream: chunked framing, multi-chunk UTF-8 overflow, flush-while-discarding, lone surrogates.
 //   - WaffleCLIAdapters: declarative specs, ACP permission gate, protocol normalization (Claude/Codex/ACP/Pi),
 //     exit outcome resolution (crash-with-partial-staged-ops, acpDone, timeouts), and external MCP snippet.
-// Runs under Node and JavaScriptCore (scripts/test-jsc.sh agent-workbench).
+// Runs under Node only: it opens a PDF, which the JavaScriptCore shell cannot (scripts/test-jsc.sh).
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
 require("../../app/shell/prefs-theme-i18n/i18n.js");
