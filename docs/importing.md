@@ -105,7 +105,8 @@ The same native PCB check preserved PiDP-11’s two polygons, five stored copper
 - OrCAD® Capture designs (`.dsn`), read directly: you do not need OrCAD. Each page becomes a schematic sheet with its parts, pins, wires, buses, labels, power symbols, off-page connectors, text, drawings, pictures and title block. Properties of a part become its parameters. Sheets are in the order of their names, as in Capture.
 - A net keeps the name OrCAD gives it. Pins that touch without a wire between them are the exception: OrCAD makes a name for such a net, and Waffle makes its own.
 - A footprint is a name only, because the design does not hold its shape. Link or import footprints before you start a board.
-- The sheets inside hierarchical blocks are not imported yet. The block, its pins and a note in the import report show where they belong.
+- The sheets inside hierarchical blocks are not imported yet. The block, its pins and a note in the import report show where they belong. Until they are, a designator in such a design can differ from the one Capture shows.
+- When a file has a record that Waffle cannot read, or a newer format than Waffle knows, the import report says so and names the sheet. Check the nets there. A part whose symbol does not fit its pins becomes a box that keeps its nets.
 - Objects of other programs that are embedded in a page (OLE) are left out, and the import report names the sheet.
 - Save a design from before Capture 10 (file format 1 or 2) again in a newer version first. Remove a password before you import. OrCAD libraries (`.olb`) and Allegro boards (`.brd`) are not read.
 

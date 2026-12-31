@@ -1,6 +1,6 @@
 # Waffle EDA MCP tool reference
 
-The `waffle-eda` MCP server binds a saved Waffle project, a foreign EDA design (Altium, KiCad, Eagle, EasyEDA), or a `--workspace-root` directory, in which it can also create a new project (and automatically inherits workspace roots from MCP clients that support `roots/list`). It inspects the design, runs the editor's checks and generators headlessly, transplants critical layout blocks across projects, and proposes edits for you to review in Waffle.
+The `waffle-eda` MCP server binds a saved Waffle project, a foreign EDA design (Altium, KiCad, Eagle, EasyEDA, OrCAD), or a `--workspace-root` directory, in which it can also create a new project (and automatically inherits workspace roots from MCP clients that support `roots/list`). It inspects the design, runs the editor's checks and generators headlessly, transplants critical layout blocks across projects, and proposes edits for you to review in Waffle.
 
 ```sh
 python3 mcp/server.py --project /path/to/board.waffle --trust read-only   # inspect only (alias: --read-only)

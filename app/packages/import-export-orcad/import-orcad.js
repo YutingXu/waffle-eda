@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleOrcadRecords && typeof require === "function") require("./orcad-records.js");
+if (!globalThis.WaffleSchObjects && typeof require === "function") require("../schematic-authoring/sch-objects.js");
 if (!globalThis.WaffleSchCurves && typeof require === "function") require("../schematic-authoring/sch-curves.js");
 // OrCAD Capture designs (.DSN): each page of the root schematic becomes a sheet.
 //
@@ -17,11 +18,11 @@ globalThis.WaffleOrcadImport = (() => {
     return [x, y];
   }
   // Where a symbol's origin lies on the page. A placed pin says it exactly. A symbol without pins is placed by its
-  // box, which OrCAD counts in whole grid steps from the origin, or in some libraries exactly.
-  function origin(placed, symbol, step = 10) {
+  // box, which OrCAD counts in whole grid steps from the origin.
+  function origin(placed, symbol) {
     const pin = placed.pins?.find(p => symbol.pins[p.index - 1]);
     if (pin) { const hot = turn(symbol.pins[pin.index - 1].hot, placed); return [pin.at[0] - hot[0], pin.at[1] - hot[1]]; }
-    const [x1, y1, x2, y2] = symbol.box, up = v => Math.ceil(v / step) * step, span = (lo, hi) => lo >= 0 ? [0, up(lo + hi)] : [lo, lo + up(hi - lo)];
+    const [x1, y1, x2, y2] = symbol.box, up = v => Math.ceil(v / 10) * 10, span = (lo, hi) => lo >= 0 ? [0, up(lo + hi)] : [lo, lo + up(hi - lo)];
     const xs = span(x1, x2), ys = span(y1, y2), b = A.bounds([turn([xs[0], ys[0]], placed), turn([xs[1], ys[1]], placed)]);
     return [placed.at[0] - b[0], placed.at[1] - b[1]];
   }
@@ -74,7 +75,7 @@ globalThis.WaffleOrcadImport = (() => {
     const tag = s => Uint8Array.from(s, c => c.charCodeAt(0)), word = n => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n); return b; };
     const join = parts => { const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of parts) { out.set(p, at); at += p.length; } return out; };
     const chunk = (name, data) => { const body = join([tag(name), data]); return join([word(data.length), body, word(WaffleZip.crc32(body))]); };
-    return join([Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10), chunk("IHDR", join([word(w), word(h), Uint8Array.of(8, 2, 0, 0, 0)])), chunk("IDAT", WaffleBase64.decode(WaffleZip.stepZlib(rows))), chunk("IEND", new Uint8Array(0))]);
+    return join([Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10), chunk("IHDR", join([word(w), word(h), Uint8Array.of(8, 2, 0, 0, 0)])), chunk("IDAT", WaffleZip.storedZlib(rows)), chunk("IEND", new Uint8Array(0))]);
   }
   // A Windows bitmap without compression as a PNG. Each `step` x `step` pixels become one.
   function bitmap(data, inches) {
@@ -113,22 +114,19 @@ globalThis.WaffleOrcadImport = (() => {
     const x = to[0] - from[0], y = to[1] - from[1];
     return Math.abs(x) >= Math.abs(y) ? x < 0 ? "left" : "right" : y < 0 ? "up" : "down";
   }
-  // The point of the segment a-b that is closest to p.
-  function nearest(p, a, b) {
-    const dx = b[0] - a[0], dy = b[1] - a[1], t = Math.min(1, Math.max(0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
-    return [a[0] + dx * t, a[1] + dy * t];
-  }
-  const middle = b => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+  const middle = b => /** @type {[number, number]} */ ([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]);
   // One section of a package: its view's drawing, and its pins with the numbers of that section.
-  function section(view, slots, tag, font) {
-    const out = {shapes: view.primitives.flatMap(p => shapes(p, font)).map(s => ({...s, style: "body", ...tag})), pins: [], text: []};
+  function section(view, slots, tag, font, net) {
+    const out = {shapes: view.primitives.flatMap(p => shapes(p, font)).map(s => ({...s, style: "body", ...tag})), pins: [], text: []}, numbers = new Set(slots.map(s => s.number));
+    // The position of a pin without a number, or the next number that no other pin has.
+    const free = n => { while (numbers.has(String(n))) n++; numbers.add(String(n)); return String(n); };
     view.pins.forEach((pin, index) => {
       if (!pin || slots[index]?.ignored) return;
       // No wire can reach a hidden pin. It lies inside the symbol here, where none passes by chance.
       const shown = !!(pin.shape & PIN.shown), inside = middle([...pin.start, ...middle(view.box)]);
       const [x, y] = mm(shown ? pin.hot : inside), start = mm(pin.start), length = r6(Math.hypot(x - start[0], y - start[1])), orientation = side(length ? pin.start : middle(view.box), pin.hot);
       const direction = A.PIN_DIR[orientation], names = !!(view.flags & NAMES_SHOWN), numbers = !(view.flags & NUMBERS_HIDDEN);
-      const made = {x, y, number: slots[index]?.number || String(index + 1), name: pin.name, hidden: !shown, electrical: pin.type <= 7 ? pin.type : 4, orientation, length, ...tag,
+      const made = {x, y, number: slots[index]?.number || free(index + 1), name: shown ? pin.name : net(pin.name), hidden: !shown, electrical: pin.type <= 7 ? pin.type : 4, orientation, length, ...tag,
         ...(pin.shape & PIN.dot && {inverted: true}), ...(pin.shape & PIN.clock && {clock: true}), ...(!names && {hideName: true}), ...(!numbers && {hideNumber: true})};
       // A hidden pin joins the net of its name only when OrCAD calls it global.
       if (!shown && pin.type === 7 && !(pin.shape & PIN.global)) made.electrical = 4;
@@ -142,13 +140,13 @@ globalThis.WaffleOrcadImport = (() => {
 
   // ------------------------------------------------------------ connectors
   const POWER = /** @type {[RegExp, string][]} */ ([[/ARROW/, "arrow"], [/CIRCLE/, "circle"], [/WAVE/, "wave"], [/BAR/, "bar"], [/EARTH|CHASSIS|FIELD/, "earth"], [/SIGNAL/, "signal"], [/GND|GROUND|VSS|^0$/, "gnd"]]);
-  const powerStyle = (symbol, net) => POWER.find(([test]) => test.test(symbol.toUpperCase()))?.[1] || (/GND|VSS/i.test(net) ? "gnd" : "bar");
+  const powerStyle = (symbol, net) => POWER.find(([test]) => test.test(symbol.toUpperCase()))?.[1] || WaffleSchObjects.powerStyleFor(net) || "bar";
   const PORT_IO = ["input", "bidirectional", "output"];
 
   // What every step of one import needs: the design, its texts and fonts, and the notes.
   function context(name, bytes) {
     const notes = F().notebook(), lost = new Map();
-    const design = R().open(bytes, type => lost.set(type, (lost.get(type) || 0) + 1)), text = design.text;
+    const design = R().open(bytes, page => lost.set(page, (lost.get(page) || 0) + 1)), text = design.text;
     const font = index => { const f = design.fonts[Math.max(0, index - 1)]; return f ? {...f, size: r6((f.size || 9) * UNIT)} : {family: "Arial", size: 9 * UNIT}; };
     // OrCAD compares names without case. The first spelling stands for all.
     // A bus such as D[7:0] is D[7..0] in Waffle.
@@ -172,14 +170,33 @@ globalThis.WaffleOrcadImport = (() => {
     const FOOTPRINT = "PCB Footprint", FIXED = new Set(["Part Reference", "Reference", "Value", FOOTPRINT]);
     const parametersOf = properties => { const out = {}; for (const [k, v] of properties) if (!FIXED.has(k)) F().put(out, k, v); return out; };
     const viewOf = (q, view) => design.symbol(q.library, view) || design.copy(q.package)?.symbols.get(view);
+    // The symbol a part is drawn with. When the design has none, or one whose pins are not where the page has them,
+    // a box stands in for it, with its pins at their places on the page: the part keeps its nets.
+    function drawnAs(q) {
+      const own = viewOf(q, q.symbol), at = own && origin(q, own);
+      const fits = p => { const pin = own.pins[p.index - 1]; return pin && onPage(pin.hot, q, at) + "" === p.at + "" && (pin.shape & PIN.shown || !p.wire); };
+      if (own && q.pins.every(fits)) return {own, placed: q, standIn: false};
+      const inside = ([x, y]) => [x - q.at[0], y - q.at[1]], a = inside(q.box), b = inside(q.box.slice(2)), pins = [];
+      for (const p of q.pins) { const pin = own?.pins[p.index - 1]; pins[p.index - 1] = {name: "", type: 4, ...pin, start: inside(p.at), hot: inside(p.at), shape: pin && !p.wire ? pin.shape : PIN.shown}; }
+      notes.add("Parts drawn as boxes, because the design has no symbol that fits their pins: " + q.ref);
+      return {placed: {...q, turns: 0, mirror: false}, standIn: true,
+        own: {pairs: own?.pairs, box: [...a, ...b], flags: 0, prefix: own?.prefix || "", pins: Array.from(pins, p => p || null), primitives: [{kind: "rect", a, b, fill: 1}]}};
+    }
+    // The sections of one package share a link, which makes them one part. Another part with their designator is its own.
+    const packages = new Map();
+    function linkOf(q) {
+      const first = packages.get(q.ref);
+      if (!q.ref || q.ref.includes("?") || first && (first.name !== q.package || first.devices.has(q.device))) return "orcad-" + q.id;
+      if (first) first.devices.add(q.device); else packages.set(q.ref, {name: q.package, devices: new Set([q.device])});
+      return "orcad-" + q.ref;
+    }
     // A placed part repeats only the properties that differ from its library's.
-    function definition(q, placed) {
+    function definition(q, {own, standIn}, placed) {
       const library = text(q.library), dot = q.symbol.lastIndexOf("."), view = q.symbol.slice(dot);
       const pack = design.package(q.library, q.package) || design.copy(q.package)?.package;
-      let own = viewOf(q, q.symbol);
       const inherited = propertiesOf(own), footprint = placed.get(FOOTPRINT) || inherited.get(FOOTPRINT) || pack?.footprint || "";
-      const key = JSON.stringify([library, q.package, view, footprint, own ? "" : q.id]);
-      if (own && made.has(key)) return {def: made.get(key), own};
+      const key = JSON.stringify([library, q.package, view, footprint, standIn ? q.id : ""]);
+      if (made.has(key)) return made.get(key);
       const devices = pack?.devices.length ? pack.devices : [{pins: []}], several = devices.length > 1;
       if (!own) {
         // The pins stay where the page has them, so the part keeps its nets.
@@ -193,7 +210,7 @@ globalThis.WaffleOrcadImport = (() => {
       devices.forEach((device, index) => {
         const drawn = index === q.device || !several ? own : viewOf(q, device.cell + view);
         if (!drawn) return;
-        const s = section(drawn, device.pins, several ? {part: index + 1} : {}, font);
+        const s = section(drawn, device.pins, several ? {part: index + 1} : {}, font, net);
         for (const p of drawn.primitives) if (UNDRAWN[p.kind]) omit(UNDRAWN[p.kind] + " in symbols");
         symbol.shapes.push(...s.shapes); symbol.pins.push(...s.pins); pins.push(...s.text);
       });
@@ -201,12 +218,12 @@ globalThis.WaffleOrcadImport = (() => {
       const def = defs.add({id: A.id(), name: q.package || q.symbol.slice(0, Math.max(dot, 0)) || q.ref, category: "OrCAD symbols", prefix: pack?.prefix || own.prefix || A.designatorPrefix(q.ref), value: text(q.value),
         symbol, ...(pins.length && {schDrawing: {pins}}), footprintName: footprint, parameters: parametersOf(inherited), sourceName: name}, key);
       made.set(key, def);
-      return {def, own};
+      return def;
     }
     function part(q) {
-      const placed = propertiesOf(q), {def, own} = definition(q, placed), [x, y] = mm(origin(q, own));
-      const out = /** @type {any} */ ({id: A.id(), kind: "part", def: def.id, ref: q.ref, value: text(q.value), link: "orcad-" + (/\?/.test(q.ref) || !q.ref ? q.id : q.ref), pinNets: {}, x, y, angle: q.turns * 270 % 360,
-        ...(q.mirror && {mirror: true}), ...(def.symbol.parts && {unit: q.device + 1}), showRef: false, showValue: false}), parameters = parametersOf(placed);
+      const drawing = drawnAs(q), {mirror, turns} = drawing.placed, placed = propertiesOf(q), def = definition(q, drawing, placed), [x, y] = mm(origin(drawing.placed, drawing.own));
+      const out = /** @type {any} */ ({id: A.id(), kind: "part", def: def.id, ref: q.ref, value: text(q.value), link: linkOf(q), pinNets: {}, x, y, angle: turns * 270 % 360,
+        ...(mirror && {mirror: true}), ...(def.symbol.parts && {unit: q.device + 1}), showRef: false, showValue: false}), parameters = parametersOf(placed);
       if (Object.keys(parameters).length) out.parameters = parameters;
       for (const d of q.displays) {
         const key = text(d.name), at = local(mm([q.at[0] + d.at[0], q.at[1] + d.at[1]]), out), corner = CORNER[d.turn], paint = {...font(d.font), ...corner, angle: (corner.angle - out.angle + 360) % 360};
@@ -223,13 +240,14 @@ globalThis.WaffleOrcadImport = (() => {
     }
     // A block of a hierarchical design. What it contains is not read yet.
     function block(q) {
-      const at = origin(q, q.block), b = A.bounds([[q.block.box[0], q.block.box[1]], [q.block.box[2], q.block.box[3]]].map(p => mm(onPage(p, q, at)))), entries = [];
+      const at = origin(q, q.block), [x1, y1, x2, y2] = q.block.box, b = A.bounds([[x1, y1], [x2, y2]].map(p => mm(onPage(p, q, at)))), entries = [];
+      const out = {id: A.id(), kind: "sheetsymbol", x: b[0], y: b[1], w: Math.max(b[2] - b[0], 1), h: Math.max(b[3] - b[1], 1), name: q.ref, sheet: "", entries};
       for (const p of q.pins) {
         const pin = q.block.pins[p.index - 1], [x, y] = mm(p.at); if (!pin) continue;
-        const near = [["left", Math.abs(x - b[0])], ["right", Math.abs(x - b[2])], ["top", Math.abs(y - b[1])], ["bottom", Math.abs(y - b[3])]].sort((m, n) => +m[1] - +n[1])[0][0], across = near === "top" || near === "bottom";
-        entries.push({id: A.id(), name: net(pin.name), side: near, offset: r6(across ? x - b[0] : y - b[1]), io: PORT_IO[pin.type] || "unspecified"});
+        const {side} = WaffleSchObjects.edgeAt(out, [x, y]);
+        entries.push({id: A.id(), name: net(pin.name), side, offset: r6(side === "top" || side === "bottom" ? x - b[0] : y - b[1]), io: PORT_IO[pin.type] || "unspecified"});
       }
-      return {id: A.id(), kind: "sheetsymbol", x: b[0], y: b[1], w: Math.max(b[2] - b[0], 1), h: Math.max(b[3] - b[1], 1), name: q.ref, sheet: "", entries};
+      return out;
     }
     return {part, block};
   }
@@ -237,12 +255,35 @@ globalThis.WaffleOrcadImport = (() => {
   // ------------------------------------------------------------ pages
   // Makes a sheet from a page, and tells the import report what each record became.
   function sheetsOf({name, design, text, font, net, notes, omit, propertiesOf, drawn}, {part, block}, sink) {
-    // A symbol on the page that names its net: where it connects, and the way it points from there.
-    function connector(q, ends) {
+    // A symbol on the page that names its net: where it connects, and the way it points from there. Its record names
+    // its wire, and it is at the nearer end of that: some libraries count a box another way than `origin` does.
+    function connector(q, wire) {
       const symbol = design.symbol(q.library, q.symbol), pin = symbol?.pins.find(Boolean);
       if (!pin) return null;
-      const spots = [10, 1].map(step => origin(q, symbol, step)), at = spots.find(p => ends.has(onPage(pin.hot, q, p) + "")) || spots[0], hot = onPage(pin.hot, q, at), [x, y] = mm(hot);
-      return {x, y, points: side(hot, onPage(middle(symbol.box), q, at))};
+      const at = onPage(pin.hot, q, origin(q, symbol)), away = p => Math.hypot(p[0] - at[0], p[1] - at[1]);
+      const [x, y] = mm(!wire ? at : away(wire.a) <= away(wire.b) ? wire.a : wire.b);
+      return {x, y, points: side(turn(pin.hot, q), turn(middle(symbol.box), q))};
+    }
+    // OrCAD names a net after its power symbol, then its off-page connector, then its labels, and makes a name for one
+    // that has none. Waffle prefers a label to a connector, so the net's first wire carries OrCAD's name.
+    function ownNames(page, wires) {
+      const names = new Map(), several = q => { const k = wires.get(q.wire)?.net; return page.nets.get(k)?.length > 1 ? k : null; };
+      for (const w of [...page.wires].sort((a, b) => a.id - b.id)) if (!w.bus && !page.nets.has(w.net) && !names.has(w.net)) names.set(w.net, "N" + String(w.id).padStart(5, "0"));
+      for (const q of page.offPage) { const k = several(q); if (k !== null && !names.has(k)) names.set(k, net(text(q.name))); }
+      for (const q of page.globals) names.delete(several(q));
+      return names;
+    }
+    // OrCAD joins power pins of one name on a part without drawing it. A label on each of them says so here. Hidden
+    // pins need none: they join by their name.
+    function joinedPins(page) {
+      const wired = new Set(page.wires.map(w => w.net)), groups = new Map(), labels = new Map();
+      const shown = (q, p) => (design.symbol(q.library, q.symbol)?.pins[p.index - 1]?.shape ?? PIN.shown) & PIN.shown;
+      for (const q of page.parts) for (const p of q.pins) if (!p.wire && page.nets.has(p.net) && !wired.has(p.net) && shown(q, p)) groups.set(p.net, [...groups.get(p.net) || [], p]);
+      for (const [k, pins] of groups) if (new Set(pins.map(p => p.at + "")).size > 1) {
+        const [name] = page.nets.get(k), taken = [...page.nets].some(([other, names]) => other !== k && names.includes(name));
+        for (const p of pins) labels.set(p, net(taken ? name + "_" + k : name));
+      }
+      return labels;
     }
     function sheet(page, number) {
       const doc = A.sheet("schematic", page.name || F().stem(name));
@@ -257,15 +298,9 @@ globalThis.WaffleOrcadImport = (() => {
         else sink.add(kind, items.length ? reason ? "approximated" : "kept" : "dropped", source, reason);
         for (const i of items) sink.produced?.("schematic", source, i);
       }
-      // OrCAD names a net after its power symbol, then its off-page connector, then its labels, and makes a name
-      // for one that has none. Waffle prefers a label to a connector, so the net's first wire carries OrCAD's name.
-      const names = new Map(), onWire = new Map(page.wires.map(w => [w.id, w.net]));
-      for (const w of page.wires) if (!w.bus && !page.nets.has(w.net)) names.set(w.net, Math.min(w.id, names.get(w.net) ?? Infinity));
-      for (const [k, id] of names) names.set(k, "N" + String(id).padStart(5, "0"));
-      for (const q of page.offPage) { const k = onWire.get(q.wire); if (page.nets.get(k)?.length > 1 && !names.has(k)) names.set(k, net(text(q.name))); }
-      for (const q of page.globals) if (page.nets.get(onWire.get(q.wire))?.length > 1) names.delete(onWire.get(q.wire));
+      const wires = new Map(page.wires.map(w => [w.id, w])), names = ownNames(page, wires), joined = joinedPins(page);
       // A label where another net crosses would name both, so it moves along its own wire.
-      const crossing = (p, k) => page.wires.some(w => { if (w.net === k) return false; const q = nearest(p, mm(w.a), mm(w.b)); return Math.hypot(q[0] - p[0], q[1] - p[1]) < .01; });
+      const nearest = WaffleGeometry.projectPointOnSegment, crossing = (p, k) => page.wires.some(w => w.net !== k && A.nearSegment(p, mm(w.a), mm(w.b)) < .01);
       function clear(at, a, b, k) {
         const long = Math.hypot(b[0] - a[0], b[1] - a[1]), step = 5 * UNIT;
         for (let n = 0; n * step <= long; n++) for (const way of [1, -1]) {
@@ -286,28 +321,21 @@ globalThis.WaffleOrcadImport = (() => {
         put(w.bus ? "Bus" : "Wire", w.id, items);
       }
       for (const e of page.busEntries) {
-        const [x, y] = mm(e.a), dx = e.b[0] - e.a[0], dy = e.b[1] - e.a[1];
-        // Waffle's entry runs up to the right at angle 0.
-        put("Bus entry", e.a.join(), [{id: A.id(), kind: "busentry", x, y, size: r6(Math.abs(dx) * UNIT), angle: dx > 0 ? dy < 0 ? 0 : 90 : dy > 0 ? 180 : 270}]);
+        const [x, y] = mm(e.a), [dx, dy] = mm([e.b[0] - e.a[0], e.b[1] - e.a[1]]);
+        // Waffle's entry runs up to the right at angle 0, and `size` along each axis.
+        put("Bus entry", e.a.join(), [{id: A.id(), kind: "busentry", x, y, size: r6(Math.hypot(dx, dy) / Math.SQRT2), angle: r6((Math.atan2(dy, dx) * 180 / Math.PI + 405) % 360)}]);
       }
-      // OrCAD joins power pins of one name on a part without drawing it. A label on each of them says so here. Hidden
-      // pins need none: they join by their name.
-      const joined = new Map(), shownPin = (q, p) => (design.symbol(q.library, q.symbol)?.pins[p.index - 1]?.shape ?? PIN.shown) & PIN.shown;
-      for (const q of page.parts) for (const p of q.pins) if (!p.wire && p.net && shownPin(q, p)) joined.set(p.net, (joined.get(p.net) || new Set()).add(p.at + ""));
-      const bare = (q, p) => shownPin(q, p) && !p.wire && joined.get(p.net)?.size > 1 && !page.wires.some(w => w.net === p.net) && page.nets.has(p.net);
-      const taken = (name, k) => [...page.nets].some(([other, names]) => other !== k && names.includes(name));
       for (const q of page.parts) {
         const items = [q.block ? block(q) : part(q)];
-        for (const p of q.pins) if (bare(q, p)) { const [x, y] = mm(p.at), name = page.nets.get(p.net)[0]; items.push({id: A.id(), kind: "netlabel", x, y, text: net(taken(name, p.net) ? name + "_" + p.net : name), size: 1.27}); }
+        for (const p of q.pins) if (joined.has(p)) { const [x, y] = mm(p.at); items.push({id: A.id(), kind: "netlabel", x, y, text: joined.get(p), size: 1.27}); }
         // OrCAD draws its no-connect mark on a pin. On a wired pin it says nothing.
         for (const p of q.pins) if (p.flagged && !p.wire && !p.net) { const [x, y] = mm(p.at); items.push({id: A.id(), kind: "noerc", x, y}); }
-        if (q.block) notes.add("The sheets inside hierarchical blocks are not imported yet: " + q.ref);
+        if (q.block) notes.add("The sheets inside hierarchical blocks are not imported yet, and designators can differ from the ones Capture shows: " + q.ref);
         put(q.block ? "Hierarchical block" : "Part", q.ref + " " + q.id, items, q.block ? "The sheets inside this block are not imported." : undefined);
       }
-      const ends = new Set([...page.wires.flatMap(w => [w.a, w.b]), ...page.parts.flatMap(q => q.pins.map(p => p.at))].map(String));
       const connect = (kind, list, make) => {
         for (const q of list) {
-          const c = connector(q, ends), label = net(text(q.name) || q.symbol);
+          const c = connector(q, wires.get(q.wire)), label = net(text(q.name) || q.symbol);
           if (!c) { omit(kind + "s without a symbol: " + label); put(kind, label + " " + q.id, [], "Its symbol is missing from the design."); continue; }
           put(kind, label + " " + q.id, [{id: A.id(), x: c.x, y: c.y, text: label, ...make(q, c)}]);
         }
@@ -321,6 +349,7 @@ globalThis.WaffleOrcadImport = (() => {
       for (const q of page.titleBlocks) titleBlock(q, page, number, put);
       return doc;
     }
+    // As Capture prints it on the sheet.
     const day = seconds => new Date(seconds * 1000).toLocaleDateString("en-US", {weekday: "long", year: "numeric", month: "long", day: "2-digit", timeZone: "UTC"});
     function titleBlock(q, page, number, put) {
       const symbol = design.symbol(q.library, q.symbol), items = [];
@@ -344,8 +373,12 @@ globalThis.WaffleOrcadImport = (() => {
     const byName = (a, b) => a.localeCompare(b, "en", {numeric: true, sensitivity: "base"});
     const documents = design.root.pages.sort(byName).map((page, index) => sheet(design.page(design.root, page), index + 1));
     const others = design.folders.filter(f => f !== design.root);
-    for (const f of others) { notes.add("Schematics below the root are not imported yet: " + f.name); sink?.add("Schematic", "dropped", {file: name, object: f.name}, "Only the root schematic of an OrCAD design is imported."); }
-    for (const [type, n] of lost) { notes.add("Damaged OrCAD records left out", n); sink?.add("Record type " + type, "dropped", {file: name}, "The record is damaged.", n); }
+    for (const f of others) { notes.add("Other schematics of the design are not imported yet: " + f.name); sink?.add("Schematic", "dropped", {file: name, object: f.name}, "Only the root schematic of an OrCAD design is imported."); }
+    for (const [page, n] of lost) {
+      notes.add(page === undefined ? "Unreadable symbols left out" : "Unreadable records left out on sheet " + page + ". Check its nets", n);
+      sink?.add("Record", "dropped", {file: name, object: page ?? "Symbols"}, "The record cannot be read.", n);
+    }
+    if (design.version[0] > R().NEWEST) notes.add("This design has a newer file format (" + design.version.join(".") + ") than Waffle knows. Check its nets");
     return {documents, library: defs.list, notes: notes.list()};
   }
   return {read};

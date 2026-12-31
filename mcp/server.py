@@ -87,7 +87,7 @@ TOOLS = [
     ("project_summary", "Inspect the saved project, document IDs, object counts, configured rules and library size." + UNTRUSTED_TEXT_NOTE, {}, []),
     ("list_documents", "List saved document IDs, kinds and names. Folder projects only need the manifest for this query." + UNTRUSTED_TEXT_NOTE, {}, []),
     ("list_sheets", "List schematic sheets (with hierarchy children and component counts) and PCB rooms so you can target queries or extract_layout_block by sheet or room." + UNTRUSTED_TEXT_NOTE, {}, []),
-    ("list_workspace_projects", "Discover native Waffle projects and supported Altium, KiCad, Eagle and EasyEDA designs inside the allowed workspace roots (CLI --workspace-root and client MCP roots), and list currently active/open projects in this session." + UNTRUSTED_TEXT_NOTE, {
+    ("list_workspace_projects", "Discover native Waffle projects and supported Altium, KiCad, Eagle, EasyEDA and OrCAD designs inside the allowed workspace roots (CLI --workspace-root and client MCP roots), and list currently active/open projects in this session." + UNTRUSTED_TEXT_NOTE, {
         "max_depth": {"type": "integer", "minimum": 1, "maximum": 6},
         "query": STRING,
     }, []),

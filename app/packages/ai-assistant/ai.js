@@ -189,7 +189,7 @@ globalThis.WaffleAI=(()=>{
       const hasTarget=Boolean(path||ws||access.value==="full");
       output.textContent=configuration(path,ws);
       copy.disabled=!(okPath&&okWs&&hasTarget&&!foreignWrite);
-      say(status,(path&&!okPath)?"Enter an absolute path to a .waffle project folder/manifest or foreign Altium/KiCad/Eagle/EasyEDA design."
+      say(status,(path&&!okPath)?"Enter an absolute path to a .waffle project folder/manifest or foreign Altium/KiCad/Eagle/EasyEDA/OrCAD design."
         :(ws&&!okWs)?"Enter an absolute workspace directory path."
         :foreignWrite?"Foreign designs open read-only: choose Read only / Propose, or leave Saved project blank and pass a Workspace root."
         :(!hasTarget)?"Enter a project path, workspace root, or select Full trust.":"");
