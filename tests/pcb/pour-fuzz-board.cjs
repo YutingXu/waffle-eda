@@ -125,7 +125,7 @@ function knot(seed) {
 }
 // Without v0 nothing holds up the island of p2 at its edge with p5: it goes only with p5's, once that one's pour has failed
 // with p4, which the ring of the other nets reaches. (Found by a random search; islands were judged for the last time before
-// the pours that depend on a failed one had their old copper back, and p2 was reported as filled with a dead island.)
+// the pours that depend on a failed one had their old copper back.)
 function hanging() {
   const d = A.sheet("pcb", "Hanging"), polys = [];
   d.outline = [[-30, -30], [130, -30], [130, 80], [-30, 80]];
@@ -250,6 +250,7 @@ let seed = 7;
 const pool = {size: 3, available: true, run(task) {
   return new Promise((ok, no) => setTimeout(() => { try { ok(PP._internal.core.solve(task)); } catch (e) { no(e); } }, (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % 3));
 }, stats: () => ({workerMs: 0})};
+const failing = k => { let n = 0; return {...pool, run: task => ++n === k ? Promise.reject(Error("the worker died")) : pool.run(task)}; };
 const json = regions => JSON.stringify(regions);
 require("../support/async-suite.cjs")(async () => {
   const cases = +(env("ATRIUM_POUR_FUZZ_BOARDS") || 0) || 40, seed0 = +(env("ATRIUM_POUR_FUZZ_SEED") || 0) || 0xb0a2d;
@@ -315,12 +316,15 @@ require("../support/async-suite.cjs")(async () => {
         if (i.kind !== "via" && make !== hanging) continue;
         const d = {...b.d, items: b.d.items.filter(x => x !== i), pcbDrawing: {annotations: {}, pours: b.d.pcbDrawing.pours, pourSignatures: b.d.pcbDrawing.pourSignatures}};
         if (i.kind === "polygon") WaffleCopper.drop(d, [i.id]);
+        // The same with a solve that fails: a pour counts as filled only where it was poured.
+        for (let k = 1; k <= 3; k++) {
+          const some = await withEngine(null, () => PP.repourParallel(d, b.defs, {reuse: false, only: PP.stale(d, b.defs)}, failing(k))), not = new Set([...some.failed.map(f => f.id), ...some.blocked]);
+          for (const id of some.only) if (!not.has(id) && !some.stats.polygons[id]) errors.push("without " + i.id + ", with solve " + k + " failed: " + id + " counts as filled and was not poured");
+        }
         withEngine(null, () => PP.apply(d, b.defs, {only: PP.stale(d, b.defs)})); told("without " + i.id, d);
       }
       for (let k = 1; k <= b.polys.length + 3; k += 2) {
-        let n = 0;
-        const d = {...b.d, pcbDrawing: {annotations: {}}}, dying = {...pool, run: task => ++n === k ? Promise.reject(Error("the worker died")) : pool.run(task)};
-        const result = await withEngine(null, () => PP.repourParallel(d, b.defs, {reuse: false}, dying));
+        const d = {...b.d, pcbDrawing: {annotations: {}}}, result = await withEngine(null, () => PP.repourParallel(d, b.defs, {reuse: false}, failing(k)));
         withEngine(null, () => PP.apply(d, b.defs, {result})); told("with solve " + k + " failed", d);
       }
     }

@@ -9644,11 +9644,12 @@ globalThis.WafflePolygonPour=(()=>{
     yield* settleIslandsSteps(ctx,fill);
   }
   // only: the pours a run of some took, as its caller must count them (filledBy).
+  // (One that was added when it already depended on a failed pour was not poured: it is blocked too.)
   function runResult(ctx,stats){
     const {list,only,took,rc}=ctx,unverified=unverifiedPours(ctx),polygons={},ids=accept=>list.filter((p,j)=>accept(p,j)).map(p=>p.id);
     list.forEach((p,j)=>{if(took[j]?.stats)polygons[p.id]=took[j].stats;});
     return {regions:ctx.regionsOf.flat(),...(only&&{only:ids(p=>only.has(p.id))}),
-      failed:list.flatMap((p,j)=>took[j]?.failed?[failedPour(p,took[j].failed)]:[]),blocked:ids((p,j)=>took[j]?.blocked),unverified,
+      failed:list.flatMap((p,j)=>took[j]?.failed?[failedPour(p,took[j].failed)]:[]),blocked:ids((p,j)=>took[j]?.blocked||only?.has(p.id)&&!took[j]),unverified,
       stats:{...stats,polygons,reuseSeq:rc?rc.seq:null}};
   }
   // A failed root can leave a later pour's old signature unchanged (it still hashes the
