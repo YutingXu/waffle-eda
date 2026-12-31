@@ -9726,7 +9726,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(!again){yield* fill([...due].sort((a,b)=>a-b));continue;}
       // (A failed pour has its previous copper back: the pours that clear what this changed are wrong with it, and fail too.)
       for(let changed;due.size;list.forEach((p,j)=>{if(clearing(j,changed))due.add(j);})){changed=new Set();for(const j of due){
-        const id=list[j].id,before=regionsOf[j],reason="the pours change each other's islands without end. Turn off Remove Dead Copper for the first of them, or change an outline";
+        const id=list[j].id,before=regionsOf[j],reason="the pours change each other's islands without end. Turn off Remove dead copper for the first of them, or change an outline";
         ctx.unavailable[j]=1;ctx.dropped[j]=null;
         takePour(ctx,j,{regions:ctx.copperOf(id),stats:{polygon:id,failed:reason},failed:reason});
         if(!sameRows(before,regionsOf[j]))changed.add(j);
