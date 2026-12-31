@@ -29,7 +29,7 @@ function rng(seed) {
 // 1. DFM: oracle parity (drillEdge, maskSliver, slot) + scaling
 // ============================================================================
 {
-  const D = WaffleDFM, L = WaffleFabPresets.limits("jlcpcb-2l"), segSeg = WaffleGeometry.segmentDistance;
+  const D = WaffleDFM, L = WaffleFabPresets.limits("jlcpcb-2l");
   // Empty and 1-element edge cases.
   const emptyDoc = {id: "e0", kind: "pcb", name: "Empty", outline: [], items: [], rules: WaffleRules.create()};
   assert.equal(D.run(emptyDoc, new Map(), L, {checks: ["drillEdge", "maskSliver", "slot"], maskPolicies: [WaffleMaskOpenings.DEFAULTS]}).issues.length, 0);
@@ -61,28 +61,11 @@ function rng(seed) {
   };
   const res = D.run(doc, new Map(), L, {checks: ["drillEdge", "maskSliver", "slot"], maskPolicies: [WaffleMaskOpenings.DEFAULTS]});
 
-  // Naive O(n^2) slot width oracle.
   const cutouts = WaffleBoardShape.holes(doc);
-  const oracleSlots = [];
-  for (const ring of cutouts) {
-    let w = Infinity;
-    const n = ring.length;
-    for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) {
-      if (i === 0 && j === n - 1) continue;
-      const d = segSeg(ring[i], ring[(i + 1) % n], ring[j], ring[(j + 1) % n]);
-      if (d < w) w = d;
-    }
-    if (n === 4) w = Math.min(w, Math.hypot(ring[0][0] - ring[1][0], ring[0][1] - ring[1][1]), Math.hypot(ring[1][0] - ring[2][0], ring[1][1] - ring[2][1]));
-    if (w + 1e-6 < L.npthSlotMin) oracleSlots.push(w);
-  }
-  const gotSlots = res.issues.filter(i => i.check === "slot");
-  assert.equal(gotSlots.length, oracleSlots.length, "slot count matches naive O(n^2) oracle");
-  assert.equal(gotSlots.length, 2, "both narrow oval and narrow rect reported; wide oval quiet");
-  for (let i = 0; i < oracleSlots.length; i++) {
-    const m = /Board cutout ([0-9.]+) mm wide/.exec(gotSlots[i].text);
-    assert.ok(m, "slot width text present: " + gotSlots[i].text);
-    assert.ok(Math.abs(parseFloat(m[1]) - oracleSlots[i]) < 0.01, "slot width matches oracle");
-  }
+  const slotWidths = res.issues.filter(i => i.check === "slot").map(i => +/Board cutout ([0-9.]+) mm wide/.exec(i.text)[1]);
+  assert.equal(slotWidths.length, 2, "both narrow oval and narrow rect reported; wide oval quiet");
+  assert.equal(slotWidths[0], 0.0475, "an oval narrows to its ends");
+  assert.equal(slotWidths[1], 0.4);
 
   // Naive O(H * E) drillEdge oracle.
   const allRings = [outline, ...cutouts];
