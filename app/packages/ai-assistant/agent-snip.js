@@ -11,6 +11,8 @@ globalThis.WaffleAgentSnip = (() => {
   const MAX_NETS = 24;
 
   let activeCancel = null;
+  // A mode of the editor (editor.js liveTools): Select, Annotate and Lasso end it, as they end each other.
+  const mode = {name: "region snip", mode: true, live: () => !!activeCancel, cancel};
 
   function boxesOverlap(a, b) {
     return a && b && a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
@@ -137,6 +139,7 @@ globalThis.WaffleAgentSnip = (() => {
       host?.info?.("Open a schematic or PCB canvas to snip a region.");
       return null;
     }
+    if (host.addLiveTool?.(mode) === false) return null;
     const owner = G.WaffleProjectSession.capture(host, {document: true});
     const d = canvas.ownerDocument, win = d.defaultView || G;
     const parent = canvas.parentElement;
@@ -156,7 +159,7 @@ globalThis.WaffleAgentSnip = (() => {
     shield.append(boxEl, pinEl);
 
     parent.append(shield);
-    const cancelBtn = K.button("Cancel", {variant: "quiet", size: "sm", doc: d, run: () => cleanup(true)});
+    const cancelBtn = K.button("Cancel", {variant: "quiet", size: "sm", doc: d, run: () => cleanup(true, true)});
     const banner = K.notice({
       floating: true, title: "Snip a region.",
       text: "Drag across what the agent should see, or tap two corners.", actions: [cancelBtn], doc: d
@@ -197,12 +200,13 @@ globalThis.WaffleAgentSnip = (() => {
     const offTool = host.on("tool", () => cleanup(true));
     const onBlur = () => cleanup(true);
     const onKey = ev => {
-      if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); cleanup(true); }
+      if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); cleanup(true, true); }
     };
     d.addEventListener("keydown", onKey, true);
     win.addEventListener("blur", onBlur);
 
-    const cleanup = (cancelled = false) => {
+    // back: the user gave the snip up for the question, and did not take another tool.
+    const cleanup = (cancelled = false, back = false) => {
       if (done) return;
       done = true;
       if (activeCancel === stopFn) activeCancel = null;
@@ -213,7 +217,7 @@ globalThis.WaffleAgentSnip = (() => {
       win.removeEventListener("blur", onBlur);
       shield.remove();
       G.WaffleToast.notice(null, banner);
-      if (cancelled) onCancel?.();
+      if (cancelled) onCancel?.(back);
     };
     const stopFn = () => cleanup(true);
     activeCancel = stopFn;

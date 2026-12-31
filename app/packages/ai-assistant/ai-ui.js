@@ -489,13 +489,13 @@ globalThis.WaffleAskUI = (() => {
     const h = host();
     if (!h) return;
     if (Snip.isActive()) { Snip.cancel(); ui?.snipBtn?.setAttribute("aria-pressed", "false"); return; }
-    ui?.snipBtn?.setAttribute("aria-pressed", "true");
-    const finish = snip => {
+    const finish = (snip, back = true) => {
       ui?.snipBtn?.setAttribute("aria-pressed", "false");
       if (snip) addAttachment(snip);
-      ui?.input?.focus();
+      if (back) ui?.input?.focus();
     };
-    Snip.start(h, {onCapture: finish, onCancel: () => finish(null)});
+    const begun = Snip.start(h, {onCapture: finish, onCancel: back => finish(null, back)});
+    ui?.snipBtn?.setAttribute("aria-pressed", String(!!begun));
   }
 
   function focusAttachment(att) {

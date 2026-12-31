@@ -451,7 +451,14 @@ async function agentWalk(browser, profile, shots) {
       return await chips.count() - n;
     };
     assert.equal(await region(() => page.keyboard.press("Escape")), 0);
-    assert.equal(await region(() => page.evaluate(() => { WaffleNavHost.act("pan"); WaffleNavHost.act("select"); })), 0);
+    for (const tool of ["select", "pan", "comment-mode", "lasso-select"]) {
+      assert.equal(await region(async () => {
+        await page.evaluate(tool => WaffleNavHost.act(tool), tool);
+        await page.locator(".agent-snip-shield").waitFor({state:"detached"});
+      }), 0, tool);
+      assert.equal(await page.evaluate(() => !!document.activeElement?.closest(".ui-composer")), false, tool + " keeps the keyboard");
+      await page.evaluate(() => WaffleNavHost.act("select"));
+    }
     assert.equal(await region(() => {}), 1);
     await chips.last().getByRole("button").last().click();
 
