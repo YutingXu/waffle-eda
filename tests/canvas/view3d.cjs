@@ -787,18 +787,24 @@ async function viewerLifetime(){
       a.close();run(timers);a=openOn(black,{folder:()=>session});assert.deepEqual(seen(a),[18,61,138],"and it is there when the view opens again");
       a.setMask(null);assert.deepEqual(seen(a),[232,234,237],"until the layer stack's colour is chosen again");
       // Print, bare copper and core follow the stack too, and print goes with a mask picked in the view.
-      const C=WaffleStackup.boardColors,of=(doc,picked)=>{const {silk,finish,core,matte}=C(doc,picked);return [silk,finish,core,matte];},white="#f0f0f0",dark="#1a1a1c",fr4="#c7b580";
+      const C=WaffleStackup.boardColors,of=(doc,picked)=>{const {silk,finish,core,matte}=C(doc,picked);return [silk.Top,finish,core,matte];},dark="#1a1a1c",fr4="#c7b580";
       const build=(finish,more={})=>{const d=make("X",more.mask);if(finish!=null)d.stackup.layers.unshift({type:"Surface Finish",name:"Finish",material:finish,thickness:.0001});for(const l of d.stackup.layers){if(l.type==="Overlay"&&more.print)l.color=more.print;if(l.type==="Dielectric"&&more.core)l.material=more.core;if(l.type==="Solder Mask"&&more.name)l.material=more.name;}return d;};
       const gold="#d4ad52",tin="#a8abb0",copper="#a8683f";
-      assert.deepEqual(of(build(null)),[white,null,fr4,false],"a stack that names no finish says nothing about it");
-      for(const [name,color] of [["ENIG (Ni/Au)",gold],["Immersion gold",gold],["ENEPIG",gold],["Lead-Free HASL",tin],["HAL SnPb",tin],["Immersion tin",tin],["Immersion Silver",tin],["OSP",copper],["None",null],["Coating",null]])assert.equal(C(build(name)).finish,color,name);
+      assert.deepEqual(of(build(null)),[null,null,fr4,false],"a stack that names no finish says nothing about it");
+      for(const [name,color] of [["ENIG (Ni/Au)",gold],["Immersion gold",gold],["ENEPIG",gold],["Lead-Free HASL",tin],["HAL SnPb",tin],["Immersion tin",tin],["Immersion Silver",tin],["OSP",copper],["HT_OSP",copper],["ImAg",tin],["HASL + gold fingers",tin],["None",null],["Coating",null]])assert.equal(C(build(name)).finish,color,name);
       assert.deepEqual(of(build("OSP",{mask:"#e6e6e2",core:"Polyimide"})),[dark,copper,"#b8782b",false]);
       assert.deepEqual(of(build("OSP",{mask:"#e6e6e2",print:"#e3c52b",name:"LPI Matte White"})),["#e3c52b",copper,fr4,true]);
-      assert.equal(C(build(null),{mask:"#e6e6e2"}).silk,dark);assert.equal(C(build(null,{mask:"#e6e6e2"}),{mask:"#141414"}).silk,white);
+      assert.equal(C(build(null),{mask:"#e6e6e2"}).silk.Top,dark);assert.equal(C(build(null,{mask:"#e6e6e2"}),{mask:"#141414"}).silk.Top,null);
+      const sides=build(null);sides.stackup.layers.at(-1).color=dark;assert.deepEqual(C(sides).silk,{Top:null,Bottom:dark},"each side has its own print");
+      const named=build("");named.stackup.layers[0].name="Immersion Silver";assert.equal(C(named).finish,tin);assert.equal(C(build(null,{core:"\n"})).core,fr4);
       const board=make("Tin","#0d5426");board.stackup.layers.unshift({type:"Surface Finish",name:"Finish",material:"HASL",thickness:.0001});
       board.items.push({id:"t1",kind:"track",points:[[5,5],[15,5]],width:2,layer:"Top"},{id:"m1",kind:"track",points:[[8,5],[12,5]],width:1,layer:"Top mask"},{id:"s1",kind:"track",points:[[20,5],[30,5]],width:.3,layer:"Silk"});
       const w=openOn(board,{project:{...project,documents:[board]}}),got=kind=>{w.renderNow();return w.scene().batches.flatMap(b=>b.instances).find(x=>x.kind===kind)?.rgba.slice(0,3).map(x=>Math.round(x*255));};
       assert.deepEqual([got("opening"),got("silk")],[[168,171,176],[240,240,240]]);
+      const coat=()=>{w.renderNow();return w.scene().batches.find(x=>x.kind==="board").coat;},core=()=>w.scene().core.map(x=>Math.round(x*255));
+      assert.deepEqual([coat(),core()],[1,[199,181,128,255]]);
+      w.setOption("board",false);assert.deepEqual([coat(),got("copper")],[0,[168,171,176]],"without the mask its copper is bare");w.setOption("board",true);
+      const film=board.stackup.layers.find(l=>l.type==="Solder Mask"),was=film.material;film.material="LPI Matte Black";revision++;w.refresh();run(timers);run(frames);assert.equal(coat(),.15);film.material=was;revision++;w.refresh();run(timers);run(frames);
       w.setColor("finishes3d",gold);w.setColor("silks3d",dark);assert.deepEqual([got("opening"),got("silk")],[[212,173,82],[26,26,28]]);
       w.setColor("finishes3d",null);w.setColor("silks3d",null);w.setMask("#e6e6e2");assert.deepEqual([got("opening"),got("silk")],[[168,171,176],[26,26,28]]);
       const print=o=>WaffleSTEP.model({...project,documents:[board]},board,{silk:true,...o}).layers.find(l=>l.kind==="silk").color.map(x=>Math.round(x*255));

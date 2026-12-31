@@ -132,11 +132,11 @@ globalThis.WaffleStackupMaterials = (() => {
 
   // What a board shows besides its mask. A material is known by the words of its name, as imported stacks have their own.
   const PRINTS = Object.freeze([["White", "#f0f0f0"], ["Black", "#1a1a1c"], ["Yellow", "#e3c52b"]].map(Object.freeze));
-  const FINISH_COLORS = Object.freeze([["Gold", "#d4ad52", /gold|\ben[ei]pig\b|\benig\b|\bau\b/i], ["Tin or silver", "#a8abb0", /hasl|\bhal\b|\btin\b|silver|solder|pbsn|snpb|\bag\b|\bsn\b/i],
+  const FINISH_COLORS = Object.freeze([["Tin or silver", "#a8abb0", /hasl|\bhal\b|\btin\b|silver|solder|pb ?sn|sn ?pb|\b(imm?)?(ag|sn)\b/i], ["Gold", "#d4ad52", /gold|\ben[ei]pig\b|\benig\b|\b(imm?)?au\b/i],
     ["Copper", "#a8683f", /\bosp\b|organic|copper/i]].map(Object.freeze));
-  const CORE_COLORS = Object.freeze([["#b8782b", /polyimide|kapton/i], ["#dbd6c2", /rogers|\bro\d{4}|ptfe|duroid/i], ["#c7b580", /./]].map(Object.freeze));
-  const finishColor = material => FINISH_COLORS.find(([, , words]) => words.test(material || ""))?.[1] || null;
-  const coreColor = material => CORE_COLORS.find(([, words]) => words.test(material || " "))[0];
+  const CORE_COLORS = Object.freeze([["#b8782b", /polyimide|kapton|pyralux/i], ["#dbd6c2", /rogers|\bro\d{4}|ptfe|teflon|duroid/i]].map(Object.freeze));
+  const finishColor = words => FINISH_COLORS.find(([, , known]) => known.test(words.replaceAll("_", " ")))?.[1] || null;
+  const coreColor = words => CORE_COLORS.find(([, known]) => known.test(words))?.[0] || "#c7b580";
 
   const CATEGORIES = Object.freeze({
     laminate:LAMINATES,
