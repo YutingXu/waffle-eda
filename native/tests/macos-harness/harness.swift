@@ -21,6 +21,7 @@ for d in ["support", "proj", "libs", "shots", "outside", "out"] {
     try! fm.createDirectory(at: work.appendingPathComponent(d), withIntermediateDirectories: true)
 }
 HostFiles.supportDirectory = work.appendingPathComponent("support")
+HostFiles.documentsDirectory = work.appendingPathComponent("documents")
 if let path = ProcessInfo.processInfo.environment["HARNESS_RECENT_PROJECT"] {
     RecentProjects().note(URL(fileURLWithPath: path))
 }

@@ -292,8 +292,6 @@ namespace Waffle.Windows
         {
             var p = value as string;
             if (string.IsNullOrEmpty(p) || p.Length > 4096 || Policy.Utf8Length(p) > 4096) return false;
-            foreach (char c in p)
-                if (c < 0x20 || c == '/' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') return false;
             string rest;
             int minimum = 1;
             if (p.Length >= 3 && IsLetter(p[0]) && p[1] == ':' && p[2] == '\\') rest = p.Substring(3);
@@ -305,15 +303,18 @@ namespace Waffle.Windows
             else return false;
             var parts = rest.Split('\\');
             if (parts.Length < minimum) return false;
-            foreach (var part in parts)
-            {
-                if (part.Length == 0 || part == "." || part == ".." || part.IndexOf(':') >= 0) return false;
-                if (part[part.Length - 1] == '.' || part[part.Length - 1] == ' ') return false;
-                int dot = part.IndexOf('.');
-                var stem = (dot >= 0 ? part.Substring(0, dot) : part).TrimEnd(' ');
-                if (Reserved.Contains(stem)) return false;
-            }
-            return true;
+            return Array.TrueForAll(parts, AcceptableName);
+        }
+
+        /// One component of a path: a name that means exactly itself on Windows.
+        public static bool AcceptableName(string part)
+        {
+            if (string.IsNullOrEmpty(part) || part == "." || part == "..") return false;
+            foreach (char c in part) if (c < 0x20 || "/\\:*?\"<>|".IndexOf(c) >= 0) return false;
+            if (part[part.Length - 1] == '.' || part[part.Length - 1] == ' ') return false;
+            int dot = part.IndexOf('.');
+            var stem = (dot >= 0 ? part.Substring(0, dot) : part).TrimEnd(' ');
+            return !Reserved.Contains(stem);
         }
 
         static bool IsLetter(char c) => (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');

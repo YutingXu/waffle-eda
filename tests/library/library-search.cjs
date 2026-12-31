@@ -77,6 +77,15 @@ async function tables() {
   assert.equal(full.source.footprint.entry, "PackageAlias:SOIC-8_Test");
   assert.equal(full.footprint.pads.length, 8);
   assert.deepEqual(source.report.tableMissing, [{table: "sym-lib-table", nickname: "Outside"}]);
+  {
+    // The Windows app names the folder with backslashes, a KiCad table a file in it with slashes.
+    const held = globalThis.WaffleHost, table = Buffer.from('(sym_lib_table (lib (name "Mine")(type "KiCad")(uri "C:/Parts/symbols/Lab_Amp.kicad_sym")))').toString("base64");
+    globalThis.WaffleHost = {libraryFolderList: async () => ({root: "C:\\Parts", entries: [{path: "sym-lib-table", size: 90, mtime: 1}, {path: "symbols/Lab_Amp.kicad_sym", size: 90, mtime: 1}]}),
+      libraryFolderRead: async (grant, paths) => paths.map(p => ({data: p === "sym-lib-table" ? table : fs.readFileSync(require("node:path").join(__dirname, "../fixtures/kicad/Lab_Amp.kicad_sym")).toString("base64")}))};
+    const {library} = await S.refresh({id: "windows", name: "Parts"}, S.providers.nativeFolder("grant", false));
+    assert.deepEqual(library.report.tableMissing, []);
+    globalThis.WaffleHost = held;
+  }
   // KiCad also finds libraries beside the project folder, with a closing slash, and footprints in a folder of any name.
   // Two files of one name are two libraries: a derived symbol extends its own file's.
   const symbols = (pins, more = "") => `(kicad_symbol_lib (version 20241209) (symbol "BASE" (property "Reference" "U") (property "Footprint" "Lands:SOIC-8_Test")

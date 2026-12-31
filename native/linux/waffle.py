@@ -599,7 +599,8 @@ class LibraryReads:
 
 
 class LibraryFolders:
-    """Persistent grants from the native folder chooser, restricted to library or model data."""
+    """Persistent grants from the native folder chooser, restricted to library or model data. The personal library
+    is the one folder granted without the chooser: the host fixes its place, the page cannot name it."""
     FILE = "library-folders.json"
     PURPOSES = {"read", "write", "models"}
     DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -620,6 +621,27 @@ class LibraryFolders:
         rows = [{"grant": grant, "path": str(root), "key": key, "purpose": purpose}] + [r for r in rows if r.get("grant") != grant]
         store_list(self.folder, self.FILE, rows[:ALLOW_LIMIT])
         return {"grant": grant, "name": root.name or "/"}
+
+    def personal(self, documents, create):
+        """Documents/Waffle/Libraries/My library, granted for saving. None when it does not exist, unless create makes it."""
+        path = Path(documents)
+        for name in ("", "Waffle", "Libraries", "My library"):
+            path = path / name
+            if path.is_dir():
+                continue
+            if os.path.lexists(path):
+                raise HostError(f"{path} is not a folder, so the library folder cannot be there. Move or rename it.")
+            if not create:
+                return None
+            try:
+                path.mkdir(parents=True, exist_ok=True)
+            except OSError as error:
+                raise HostError(f"The folder {path} could not be created: {error.strerror}") from error
+        try:
+            grant = self.remember(path, "write")["grant"]
+        except OSError as error:
+            raise HostError(f"The library folder {path} could not be opened.") from error
+        return {"grant": grant, "name": "My library", "root": str(path.resolve())}
 
     def forget(self, grant):
         if isinstance(grant, str):
@@ -658,9 +680,10 @@ class LibraryFolders:
             return 64 << 20
         if name.endswith(".kicad_mod"):
             return 8 << 20
-        if name in ("sym-lib-table", "fp-lib-table") or (len(parts) == 1 and name == "library.json") or (
-                len(parts) > 1 and parts[-2] == "components" and name.endswith(".json")):
+        if name in ("sym-lib-table", "fp-lib-table") or (len(parts) == 1 and name == "library.json"):
             return 4 << 20
+        if len(parts) > 1 and parts[-2] == "components" and name.endswith(".json"):
+            return 16 << 20
         return None
 
     @classmethod
@@ -739,7 +762,7 @@ class LibraryFolders:
         if not parts or len(parts) != 2 or parts[0] != "components" or not parts[1].lower().endswith(".json") or not isinstance(text, str):
             raise HostError("Save a component JSON file inside the components folder.")
         payload = text.encode("utf-8")
-        if len(payload) > 4 << 20 or not isinstance(json.loads(text), dict):
+        if len(payload) > self.cap(parts, "write") or not isinstance(json.loads(text), dict):
             raise HostError("Save a component JSON file inside the components folder.")
         with self.access(grant) as (root, _, purpose):
             if purpose != "write":
@@ -3521,7 +3544,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             elif action == "openRecent":
                 value = project_open.recent(recent, request.get("path"), request.get("activate") is True,
                                             read_only=request.get("readOnly") is True)
-            elif action in ("chooseLibraryFolder", "libraryFolderList", "libraryFolderRead", "libraryFolderWrite", "forgetLibraryFolder"):
+            elif action in ("chooseLibraryFolder", "personalLibraryFolder", "libraryFolderList", "libraryFolderRead", "libraryFolderWrite", "forgetLibraryFolder"):
                 request_id, grant = request["id"], request.get("grant")
                 if action == "chooseLibraryFolder":
                     purpose = request.get("purpose")
@@ -3537,6 +3560,9 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                         reply(request_id, None)
                         return
                     job = library_queue.submit(library_folders.remember, path, purpose)
+                elif action == "personalLibraryFolder":
+                    documents = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS) or Path.home() / "Documents"
+                    job = library_queue.submit(library_folders.personal, documents, request.get("create") is True)
                 elif action == "libraryFolderList":
                     job = library_queue.submit(library_folders.list, grant)
                 elif action == "libraryFolderRead":

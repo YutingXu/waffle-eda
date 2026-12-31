@@ -7,6 +7,8 @@
 //   getKiCad(ctx, o)       Get KiCad libraries…: on request only, downloads the official kicad-symbols and
 //                          kicad-footprints archives into this app's storage (outside every project and repository).
 //   folderDetail(ctx, host, lib, o), restore()
+//   writableFolders() -> [[id, name]] and openFolder(id, {create, signal}) -> library: the folders to save components to
+//   componentTable(headings, rows, cells, onChange) -> {table, chosen()}: components with a box to tick for each
 // No hover pop-ups (its dialogs opt out of cut-text tooltips). Its dialogs are WaffleShell.dialog builds.
 globalThis.WaffleLibrarySourcesUI = (() => {
   const S = () => globalThis.WaffleLibrarySources, L = () => globalThis.WaffleLibrary;
@@ -156,40 +158,70 @@ globalThis.WaffleLibrarySourcesUI = (() => {
     host.append(box);
   }
 
+  // ------------------------------------------------------------------ saving to a folder
+  // My library: Documents/Waffle/Libraries/My library, which the desktop app makes when something is first saved there.
+  const PERSONAL = "personal-library", ANOTHER = "@new";
+  const canSave = () => !!(globalThis.WaffleHost?.chooseLibraryFolder || globalThis.showDirectoryPicker);
+  function writableFolders() {
+    const rows = S().folders().filter(f => f.id !== PERSONAL && (f.writable || f.kind === "directory")).map(f => [f.id, f.name]);
+    if (globalThis.WaffleHost?.personalLibraryFolder) rows.unshift([PERSONAL, "My library"]);
+    return [...rows, [ANOTHER, "Choose a folder…"]];
+  }
+  // The library of a folder that Waffle may write to, read from its files. Null when nothing was chosen, or when My
+  // library is not there yet and create is not set.
+  async function openFolder(id, {create = false, signal} = {}) {
+    let rec = S().folders().find(f => f.id === id), provider;
+    if (id === ANOTHER) {
+      const picked = await chooseFolder(true);
+      if (!picked) return null;
+      ({rec, provider} = picked); S().addFolder(rec);
+    } else if (id === PERSONAL) {
+      const mine = await WaffleHost.personalLibraryFolder(create);
+      if (!mine) return null;
+      if (rec?.grant !== mine.grant) S().addFolder(rec = {id, name: mine.name, kind: "native", root: mine.root, grant: mine.grant, writable: true});
+    } else if (rec.kind === "directory") {
+      const handle = await S().db.get("handles", rec.id);
+      if (!handle || (handle.requestPermission && await handle.requestPermission({mode: "readwrite"}) !== "granted")) {
+        throw Error("Choose a folder Waffle may write to.");
+      }
+      if (!rec.writable) S().addFolder(rec = {...rec, writable: true});
+      provider = S().providers.directoryHandle(handle);
+    }
+    signal?.throwIfAborted();
+    const known = S().library(rec.id);
+    return !provider && known && !known.scan && !known.offline && !known.unopened ? known : (await S().scan(rec, {provider, signal})).library;
+  }
   function saveToFolder(ctx, def, done) {
     const K = WaffleUIKit, held = WaffleLibraryPanelUI.holdProject(ctx, project => project.library.find(d => d.id === def.id));
-    const writable = S().folders().filter(f => f.writable || f.kind === "directory");
-    const select = K.select([...writable.map(f => [f.id, f.name]), ["@new", "Choose a folder…"]], {label: "Library folder"});
+    const select = K.select(writableFolders(), {label: "Library folder"});
     let d;
     const current = () => d.open && held();
     d = quiet(WaffleShell.dialog({title: "Save to folder", labelWidth: 120, body: [K.propRow("Library folder", select)],
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Save", role: "primary", run: async (_, signal) => {
         try {
-          let rec = writable.find(f => f.id === select.value), provider;
-          if (!rec) {
-            const picked = await chooseFolder(true);
-            if (!picked) return false;
-            ({rec, provider} = picked); S().addFolder(rec);
-          } else if (rec.kind === "directory") {
-            const handle = await S().db.get("handles", rec.id);
-            if (!handle || (handle.requestPermission && await handle.requestPermission({mode: "readwrite"}) !== "granted")) {
-              throw Error("Choose a folder Waffle may write to.");
-            }
-            rec = {...rec, writable: true}; S().addFolder(rec);
-            provider = S().providers.directoryHandle(handle);
-          }
-          if (!d.open) return false;
-          const known = S().library(rec.id);
-          const lib = !provider && known && !known.scan && !known.offline ? known :
-            (await S().scan(rec, {provider, signal})).library;
-          if (!d.open) return false;
+          const lib = await openFolder(select.value, {create: true, signal});
+          if (!lib || !d.open) return false;
           if (!current()) throw Error("The project changed. Reopen Save to folder from the current component.");
           const saved = await S().save(lib, def, ctx.currentProject ? ctx.currentProject() : ctx.project, current);
-          status(ctx, def.name + " saved in " + rec.name + " · revision " + saved.rev); done?.();
+          status(ctx, def.name + " saved in " + lib.name + " · revision " + saved.rev); done?.();
         } catch (e) { if (e?.name !== "AbortError") d.update({status: failed(K, e.message)}); return false; }
       }}]}));
     return d;
   }
+  // A table of components to add, with a box to tick for each. rows: [{def, checked, disabled}]; cells(row): the cells after the box.
+  function componentTable(headings, rows, cells, onChange) {
+    const K = WaffleUIKit, el = ui().el, boxes = [];
+    const table = K.analysisTable(["", ...headings], rows, row => {
+      const box = el("input"), tr = el("tr"), first = el("td");
+      box.type = "checkbox"; box.checked = !!row.checked; box.disabled = !!row.disabled; box.setAttribute("aria-label", "Add " + row.def.name);
+      box.onchange = () => { row.checked = box.checked; onChange(row); };
+      boxes.push([box, row]); first.append(box); tr.append(first, ...cells(row));
+      return tr;
+    }).firstElementChild;
+    table.classList.add("ui-table");
+    return {table, chosen: () => boxes.filter(([box]) => box.checked && !box.disabled).map(([, row]) => row.def)};
+  }
+  const mismatchText = ({noPad, noPin}) => [noPad.length ? "pins without pads " + noPad.join(", ") : "", noPin.length ? "pads without pins " + noPin.join(", ") : ""].filter(Boolean).join("; ");
 
   async function modelFolders() {
     const M = WaffleKiCadModels;
@@ -284,22 +316,18 @@ globalThis.WaffleLibrarySourcesUI = (() => {
     const missing = unmatched.length ? [K.notice({tone: "warning", title: n(unmatched.length, "footprint") + (unmatched.length === 1 ? " is" : " are") + " not in the selected files.",
       text: unmatched.slice(0, 8).map(u => u.symbol + " → " + u.footprint).join("; ") + (unmatched.length > 8 ? "…" : "") + "."})] : [];
     const notes = report.notes.filter(t => !/^Paired \d|^Footprints not in the selected /.test(t)).map(t => el("p", t));
-    const checks = [], mismatch = new Map(report.mismatches.map(m => [m.name, m]));
-    const table = K.analysisTable(["", "Component", "Symbol", "Footprint", "Pins / pads"], library.slice(0, 2000), def => {
-      const box = el("input"); box.type = "checkbox"; box.checked = true; box.setAttribute("aria-label", "Add " + def.name); checks.push([box, def]);
+    const mismatch = new Map(report.mismatches.map(m => [m.name, m]));
+    const {table, chosen: ticked} = componentTable(["Component", "Symbol", "Footprint", "Pins / pads"], library.slice(0, 2000).map(def => ({def, checked: true})), ({def}) => {
       const m = mismatch.get(def.name), pins = def.symbol?.pins?.length || 0, pads = def.footprint?.pads?.length || 0;
-      const fit = el("td", (pins || "–") + " / " + (pads || "–") + (m ? " · " + [m.noPad.length ? "pins without pads " + m.noPad.join(", ") : "", m.noPin.length ? "pads without pins " + m.noPin.join(", ") : ""].filter(Boolean).join("; ") : ""), "is-number");
+      const fit = el("td", (pins || "–") + " / " + (pads || "–") + (m ? " · " + mismatchText(m) : ""), "is-number");
       if (m) fit.classList.add("lib-warning");
       const footprint = el("td", def.footprint?.name || def.footprintName || "—");
       if (!def.footprint && def.footprintName) footprint.append(" ", K.badge("Not found", "warning"));
-      const tr = el("tr"), c0 = el("td");
-      c0.append(box); tr.append(c0, el("td", def.name), el("td", def.symbol ? "Yes" : "—"), footprint, fit);
-      return tr;
-    }).firstElementChild;
-    table.classList.add("ui-table");
+      return [el("td", def.name), el("td", def.symbol ? "Yes" : "—"), footprint, fit];
+    }, () => { add.button.textContent = "Add " + n(chosen().length, "component"); add.button.disabled = !chosen().length; });
     table.querySelector("th:last-child").classList.add("is-number");
     const more = library.length > 2000 ? [el("p", (library.length - 2000) + " more are added with the first 2,000.")] : [];
-    const chosen = () => [...checks.filter(([b]) => b.checked).map(([, def]) => def), ...library.slice(2000)];
+    const chosen = () => [...ticked(), ...library.slice(2000)];
     const add = {label: "Add " + n(library.length, "component"), role: "primary", disabled: !library.length, run: async () => {
       const defs = chosen(), project = ctx.currentProject ? ctx.currentProject() : ctx.project;
       try {
@@ -329,7 +357,6 @@ globalThis.WaffleLibrarySourcesUI = (() => {
         }
       } catch (e) { status(ctx, e.message); return false; }
     }};
-    for (const [b] of checks) b.onchange = () => { add.button.textContent = "Add " + n(chosen().length, "component"); add.button.disabled = !chosen().length; };
     const d = quiet(WaffleShell.dialog({title: "Import library components", frame: "banded",
       body: [el("p", "Every component starts as a draft."), ...missing, ...notes, table, ...more],
       status: n(library.length, "component") + " · " + report.paired + " paired · " + report.symbolOnly + " symbol only · " + report.footprintOnly + " footprint only",
@@ -390,5 +417,5 @@ globalThis.WaffleLibrarySourcesUI = (() => {
       }}]}));
     return d;
   }
-  return Object.freeze({KICAD, restore, addFolder, rescan, folderDetail, sourceNotice, saveToFolder, modelFolders, importFiles, pairFiles, review, getKiCad, download});
+  return Object.freeze({KICAD, restore, addFolder, rescan, folderDetail, sourceNotice, canSave, writableFolders, openFolder, componentTable, mismatchText, saveToFolder, modelFolders, importFiles, pairFiles, review, getKiCad, download});
 })();

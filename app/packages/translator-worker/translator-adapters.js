@@ -250,7 +250,7 @@ globalThis.WaffleTranslatorAdapters = (() => {
     // Altium reads file by file here. KiCad and the others report from readSet.
     const altiumRead = (f,i) => {
       options.progress?.({done:i,total:designs.length,name:fileName(f)});
-      return WaffleIO.read(f.name,f.bytes,{fidelity:source(f),selectedImage:graphic,existing:options.existing});
+      return WaffleIO.read(f.name,f.bytes,{fidelity:source(f),selectedImage:graphic,existing:options.existing,wholeParts:options.role === "harvest"});
     };
     const results = onlyAltium ? designs.map(altiumRead) :
       WaffleImportFormats.readSet(designs,{formatFor:f=>formats.get(f),fidelityFor:source,existing:options.existing,libraryOrigins,progress:options.progress});
@@ -341,6 +341,14 @@ globalThis.WaffleTranslatorAdapters = (() => {
       P().adoptIdentities(p, provenance, options.identityBindings);
       return WaffleImportLink.reconcile(p, docs, manifest?.netScope);
     }, p, deferred ? {deferred} : undefined);
+    if (options.role === "harvest") {
+      globalThis.WaffleLoadExportModules?.(["library-harvest"]);
+      const {library, report} = WaffleLibraryHarvest.harvest(p);
+      const parts = {...p, documents:[], library}; // The sheets and boards stay behind.
+      globalThis.WaffleFormat2Model.quantize(parts);
+      validate(parts); provenance.pairing = report; provenance.notes = [];
+      return {model:parts, provenance};
+    }
     // KiCad keeps its variants on the sheets.
     const variantIndex = manifest ? manifestIndex : all.findIndex(r => r.variants);
     const appliedVariants = WaffleImportLink.applyVariants(p, manifest || all[variantIndex], sink, designs[variantIndex] && fileName(designs[variantIndex]));

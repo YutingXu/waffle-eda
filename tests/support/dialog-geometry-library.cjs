@@ -435,6 +435,23 @@ function cases(page) {
       await closeLibraryTab();
     }});
   }
+  // Last: it opens another project.
+  add("Add an Altium project's components to a library", async () => {
+    await page.evaluate(() => {
+      const input = Object.assign(document.createElement("input"), {type:"file", multiple:true, id:"geometry-altium-files", hidden:true});
+      document.body.append(input);
+    });
+    const dir = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
+    await page.locator("#geometry-altium-files").setInputFiles(["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"].map(name => path.join(dir, name)));
+    await page.evaluate(() => { window.geometryAltium = WaffleNavHost.openFiles([...document.getElementById("geometry-altium-files").files]); });
+    const report = page.locator(".import-report:visible"), here = button(dialog("Open project"), "Open here");
+    await report.or(here).first().waitFor();
+    if (await here.isVisible()) await here.click();
+    await report.waitFor();
+    await page.evaluate(() => document.getElementById("geometry-altium-files").remove());
+    await action("library-harvest");
+    await dialog("Add components to a library").locator("tbody tr").first().waitFor();
+  });
   return outcomes;
 }
 

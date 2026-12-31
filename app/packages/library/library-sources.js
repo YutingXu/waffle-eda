@@ -26,8 +26,8 @@ globalThis.WaffleLibrarySources = (() => {
   const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const Store = () => globalThis.WaffleLibraryStore, Lib = () => globalThis.WaffleLibrary;
   const KI = () => globalThis.WaffleLibraryImportKiCad, IK = () => globalThis.WaffleKiCadImport, SX = () => globalThis.WaffleSexpr;
-  const INDEX_VERSION = 5;
-  const LIMITS = Object.freeze({files: 200000, depth: 24, component: 4 << 20, atrlib: 64 << 20, schlib: 64 << 20, pcblib: 64 << 20, intlib: 128 << 20, lbr: 64 << 20, "kicad-sym": 64 << 20, "kicad-mod": 8 << 20, "kicad-table": 4 << 20, "library-notice": 64 << 10, pins: 4096, pads: 8192});
+  const INDEX_VERSION = 6;
+  const LIMITS = Object.freeze({files: 200000, depth: 24, component: 16 << 20, atrlib: 64 << 20, schlib: 64 << 20, pcblib: 64 << 20, intlib: 128 << 20, lbr: 64 << 20, "kicad-sym": 64 << 20, "kicad-mod": 8 << 20, "kicad-table": 4 << 20, "library-notice": 64 << 10, pins: 4096, pads: 8192});
   const sha = s => Store().sha256(s);
   const hid = (...parts) => "lib-" + sha(parts.join("\u0001")).slice(0, 24);
   const base = p => String(p).split("/").pop();
@@ -145,13 +145,12 @@ globalThis.WaffleLibrarySources = (() => {
     const lib = IO.read(base(path), bytes).library || [];
     if (kind === "schlib") return lib.filter(d => d.symbol).map(d => ({t: "sym", n: str(d.name), asset: Lib().defHash(d), params: d.parameters, fpn: str(d.footprintName), ref: str(d.prefix, 16), val: str(d.value), cat: str(d.category, 128), d: str(d.description, 1024),
       pins: pinRows(d.symbol.pins), parts: d.symbol.parts || 1, ...(d.symbol.alternate ? {alt: 1} : {}), ...(d.pinMap ? {pinMap: d.pinMap} : {})}));
-    const geo = globalThis.WaffleLibraryImportAltium?.geometry;
     return lib.filter(d => d.footprint).map(d => {
       const fp = d.footprint;
       // Two libraries can expose the same pad pattern and different bodies. Hash large payloads
       // individually so the comparison never retains a second concatenated STEP or zlib string.
       const models = (fp.bodyModels || []).map(m => ({...m, zlib: m.zlib && sha(m.zlib), stepText: m.stepText && sha(m.stepText)}));
-      const padKey = geo ? sha(geo(fp)).slice(0, 16) : "";
+      const padKey = sha(WaffleLibraryPairing.lands(fp)).slice(0, 16);
       const physical = fp.bodies3d?.length || models.length ? sha(JSON.stringify([padKey, fp.bodies3d || [],
         models.map(m => [m.id, m.file, m.assetId, m.zlib, m.stepText]).sort()])) : padKey;
       const asset = Lib().defHash(models.length ? {...d, footprint: {...fp, bodyModels: models}} : d);
@@ -657,7 +656,7 @@ globalThis.WaffleLibrarySources = (() => {
     const readBatch = paths => host.libraryFolderRead(grant, paths);
     return {kind: "native", writable, async list() {
       const {root, entries} = await host.libraryFolderList(grant);
-      this.rootPath = root; return entries;
+      this.rootPath = /^\//.test(root) ? root : root.replace(/\\/g, "/"); return entries; // a KiCad table names it with slashes
     }, readBatch,
       async read(path) {
         const [file] = await readBatch([path]);
@@ -1202,16 +1201,36 @@ globalThis.WaffleLibrarySources = (() => {
     })().finally(() => pending.delete(id)));
     return pending.get(id);
   }
-  // Save one component into a writable folder as components/<slug>-<id>.json (only on an explicit Save).
+  // Save components into a writable folder as components/<slug>-<id>.json (only on an explicit Save), and read the folder
+  // again once. saveAll gives what became of each: {path, rev, unchanged?} or {error}; a refused one holds up no other.
+  //   o.current: whether what was reviewed still holds; o.progress(done, total); o.signal: stops between two components
   let writeQueue = Promise.resolve();
-  function save(lib, def, project, current) {
-    const write = () => saveReviewed(lib, def, project, current);
+  function saveAll(lib, defs, project, o = {}) {
+    const write = () => saveReviewed(lib, defs, project, o);
     if (globalThis.navigator?.locks?.request) return navigator.locks.request("waffle-library-folder-writes", write);
     const result = writeQueue.then(write); writeQueue = result.catch(() => {}); return result;
   }
-  async function saveReviewed(lib, def, project, current) {
+  async function save(lib, def, project, current) {
+    const [saved] = await saveAll(lib, [def], project, {current});
+    if (saved.error) throw saved.error;
+    return saved;
+  }
+  async function saveReviewed(lib, defs, project, {current, progress, signal}) {
     const folder = folders().find(f => f.id === lib.folder), provider = folder && await providerFor(folder) || state.providers.get(lib.folder);
     if (!provider?.write) throw Error(lib.name + " cannot be written from here. Choose a folder you allowed Waffle to change.");
+    let listed;
+    const taken = async path => (listed ||= new Set((await provider.list()).map(f => f.path))).has(path);
+    const saved = [];
+    for (const def of defs) {
+      if (signal?.aborted) break;
+      const [did] = await Promise.allSettled([saveOne(lib, def, project, current, provider, taken)]);
+      saved.push(did.status === "fulfilled" ? did.value : {error: did.reason});
+      progress?.(saved.length, defs.length);
+    }
+    if (saved.some(s => s.path && !s.unchanged)) await scan(folder || {id: lib.folder, name: lib.name}, {provider});
+    return saved;
+  }
+  async function saveOne(lib, def, project, current, provider, taken) {
     const slug = String(def.name || "component").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "component";
     const libraryRef = def.libraryRef;
     const entry = Lib().portableDefinition(project, def);
@@ -1237,11 +1256,12 @@ globalThis.WaffleLibrarySources = (() => {
     if (expected) {
       const actual = await provider.read(path);
       if (sha(asBytes(actual)) !== expected) throw stale();
-    } else if ((await provider.list()).some(f => f.path === path)) throw stale();
+    } else if (await taken(path)) throw stale();
     if (!stillCurrent()) throw stale();
     if (expected && entry.rev === was) return {path, rev: was, unchanged: true};
-    await provider.write(path, Store().serialise(entry));
-    await scan(folder || {id: lib.folder, name: lib.name}, {provider});
+    const text = Store().serialise(entry);
+    if (asBytes(text).length > LIMITS.component) throw Error("It is larger than " + (LIMITS.component >> 20) + " MB with its 3D models.");
+    await provider.write(path, text);
     return {path, rev: entry.rev};
   }
   // ------------------------------------------------------------------ MCP (mcp/library_sources.py)
@@ -1274,7 +1294,7 @@ globalThis.WaffleLibrarySources = (() => {
     if (op === "library_import") {
       const files = JSON.parse(body || "[]");
       if (!Array.isArray(files) || !files.length) throw Error("Pass the library files to import.");
-      const p = host.mutable(), kicad = [], altium = [], direct = [], credits = new Map();
+      const p = host.mutable(), kicad = [], altium = [], design = [], direct = [], credits = new Map();
       for (const f of files) {
         const name = String(f.name), bytes = b64(f.data);
         if (/\.kicad_(sym|mod)$/i.test(name)) {
@@ -1295,7 +1315,9 @@ globalThis.WaffleLibrarySources = (() => {
           if (!globalThis.WaffleIO?.read) throw Error("Altium library reading is unavailable in this build.");
           altium.push({name, sha256: sha(bytes), library: WaffleIO.read(name, bytes).library || []});
         }
+        else if (/\.(prjpcb|schdoc|pcbdoc)$/i.test(name)) design.push({name, path: String(f.path || name), bytes});
       }
+      if (design.length) direct.push(host.design(design, p.library));
       const reports = [], added = [];
       let read = 0;
       const want = Array.isArray(a.components) && a.components.length ? new Set(a.components.map(String)) : null;
@@ -1340,5 +1362,5 @@ globalThis.WaffleLibrarySources = (() => {
     throw Error("Unknown library operation " + op + ".");
   }
   return Object.freeze({LIMITS, classify, installationCredit, plan, ingest, assemble, needs, materialise, notes, refresh, providers: {memory, archiveProvider, fileList, directoryHandle, nativeFolder},
-    folders, addFolder, removeFolder, library, libraries, scan, cancelScan, openMetadata, findEntry, revision, matchesProvenance, load, save, onChange, emptyIndex, rowsOf, cache, db, hid, headless});
+    folders, addFolder, removeFolder, library, libraries, scan, cancelScan, openMetadata, findEntry, revision, matchesProvenance, load, save, saveAll, onChange, emptyIndex, rowsOf, cache, db, hid, headless});
 })();

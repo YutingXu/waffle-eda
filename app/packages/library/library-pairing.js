@@ -7,6 +7,7 @@
 //
 //   pinsOf(def) / padsOf(footprint) -> designators in first-seen order
 //   difference(pins, pads)          -> {noPad, noPin}
+//   lands(footprint)                -> one text for footprints with the same pads (number, place, size, shape, hole, layer)
 globalThis.WaffleLibraryPairing = (() => {
   const pinsOf = def => [...new Set((def.symbol?.pins || []).map(p => String(p.number)).filter(Boolean))];
   const padsOf = fp => [...new Set((fp?.pads || []).filter(p => !p.thermalVia).map(p => String(p.number ?? "")).filter(Boolean))];
@@ -28,5 +29,18 @@ globalThis.WaffleLibraryPairing = (() => {
       noPin: padList.filter(n => n && !covered.has(n))
     };
   }
-  return Object.freeze({pinsOf, padsOf, difference});
+  // To 1 µm. The offset keeps the sizes of both units clear of the rounding edge: a turned footprint is a hair off.
+  const um = v => Math.round(Number(v || 0) * 1000 + .137);
+  // Half a turn leaves a land as it is, a quarter turn a square one, and any turn a round one. One drawn off its centre
+  // on some layer has no such symmetry.
+  function turn(p, stack) {
+    const same = stack.some(([, , , x, y]) => x || y) ? 360 : um(p.w) !== um(p.h) || p.slotLength ? 180 : p.shape === "round" ? 1 : 90;
+    const a = (Math.round(Number(p.angle || 0) * 100) % (same * 100) + same * 100) % (same * 100);
+    return same === 1 ? 0 : a;
+  }
+  const lands = fp => JSON.stringify((fp?.pads || []).map(p => {
+    const stack = Object.entries(p.padStack || {}).filter(([, l]) => l && typeof l === "object").map(([layer, l]) => [layer, um(l.w ?? l.diameter), um(l.h ?? l.diameter), um(l.x), um(l.y)]);
+    return [String(p.number ?? ""), um(p.x), um(p.y), um(p.w), um(p.h), p.shape || "", um(p.drill), um(p.slotLength), p.holeOnly || p.plated === false && p.drill ? 1 : 0, p.layer || "", turn(p, stack), stack].join();
+  }).sort());
+  return Object.freeze({pinsOf, padsOf, difference, lands});
 })();

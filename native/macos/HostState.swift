@@ -229,6 +229,10 @@ enum HostFiles {
         return base.appendingPathComponent("Waffle", isDirectory: true)
     }()
 
+    /// The user's Documents folder, which holds the personal library. Tests and the harness point this at a scratch folder.
+    static var documentsDirectory: URL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Documents", isDirectory: true)
+
     static func failure(_ message: String, code: Int = 1) -> NSError {
         NSError(domain: "WaffleHost", code: code, userInfo: [NSLocalizedDescriptionKey: message])
     }
@@ -482,7 +486,8 @@ final class LibraryReads {
 }
 
 /// Folder grants come from the native picker. A grant records the chosen directory's identity and
-/// whether it holds libraries, is an explicit save destination, or holds STEP models.
+/// whether it holds libraries, is an explicit save destination, or holds STEP models. The personal
+/// library is the one folder granted without the picker: the host fixes its place, the page cannot name it.
 enum LibraryFolders {
     static let queue = DispatchQueue(label: "com.atrium.library-folders", qos: .userInitiated)
     static let purposes = ["read", "write", "models"]
@@ -505,6 +510,26 @@ enum LibraryFolders {
         let row = ["grant": token, "key": key, "bookmark": bookmark.base64EncodedString(), "purpose": purpose]
         HostFiles.storeJSON(file, [row] + Array(group.filter { $0["grant"] as? String != token }.prefix(HostFiles.allowLimit - 1)))
         return ["grant": token, "name": root.lastPathComponent]
+    }
+    /// Documents/Waffle/Libraries/My library, granted for saving. nil when it does not exist, unless create makes it.
+    static func personal(create: Bool) throws -> [String: String]? {
+        var url = HostFiles.documentsDirectory
+        for name in ["", "Waffle", "Libraries", "My library"] {
+            if !name.isEmpty { url.appendPathComponent(name, isDirectory: true) }
+            var info = stat()
+            if stat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR { continue }
+            guard lstat(url.path, &info) != 0 else {
+                throw HostFiles.failure("\(url.path) is not a folder, so the library folder cannot be there. Move or rename it.")
+            }
+            guard errno == ENOENT else { throw HostFiles.failure("The library folder \(url.path) could not be opened.") }
+            guard create else { return nil }
+            do { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+            catch { throw HostFiles.failure("The folder \(url.path) could not be created: \(error.localizedDescription)") }
+        }
+        guard let grant = try? remember(url, purpose: "write")["grant"] else {
+            throw HostFiles.failure("The library folder \(url.path) could not be opened.")
+        }
+        return ["grant": grant, "name": "My library", "root": ProjectWrites.canonical(url).path]
     }
     static func forget(_ grant: Any?) {
         guard let token = grant as? String else { return }
@@ -542,8 +567,8 @@ enum LibraryFolders {
         if ["atrlib", "schlib", "pcblib", "kicad_sym"].contains(ext) { return 64 << 20 }
         if ext == "kicad_mod" { return 8 << 20 }
         if ["license", "licence", "license.md", "licence.md", "license.txt", "licence.txt"].contains(name) { return 64 << 10 }
-        if ["sym-lib-table", "fp-lib-table"].contains(name) || p.count == 1 && name == "library.json" ||
-            ext == "json" && p.count > 1 && p[p.count - 2] == "components" { return 4 << 20 }
+        if ["sym-lib-table", "fp-lib-table"].contains(name) || p.count == 1 && name == "library.json" { return 4 << 20 }
+        if ext == "json" && p.count > 1 && p[p.count - 2] == "components" { return 16 << 20 }
         return nil
     }
     private static func skip(_ name: String) -> Bool {
@@ -621,7 +646,7 @@ enum LibraryFolders {
     }
     static func write(_ grant: Any?, _ value: Any?, _ text: Any?) throws {
         guard let p = parts(value), p.count == 2, p[0] == "components", p[1].lowercased().hasSuffix(".json"),
-              let text = text as? String, text.utf8.count <= 4 << 20,
+              let limit = cap(p, purpose: "write"), let text = text as? String, text.utf8.count <= limit,
               (try? JSONSerialization.jsonObject(with: Data(text.utf8))) is [String: Any] else {
             throw HostFiles.failure("Save a component JSON file inside the components folder.")
         }

@@ -1040,6 +1040,19 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertNotIn("OPA_DUAL_DFN", json.dumps(r["untrusted_design_text"]["notes"]), "the warnings name only selected parts")
         self.assertIn("OPA_DUAL_DFN", json.dumps(r["untrusted_design_text"]["scanned_notes"]))
 
+    def test_library_import_altium_design(self):
+        """The components an Altium design uses, as the app's Add components to a library… reads them; twice adds them once."""
+        source = ROOT / "tests/fixtures/altium/pidp11-io-expander"
+        names = ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"]
+        for name in names:
+            shutil.copy(source / name, self.dir / name)
+        self.start("--allow-write")
+        first = self.tool("library_import", {"paths": names, "mode": "write"}, timeout=120)
+        self.assertEqual((first["added"], first["paired"], first["pin_pad_mismatches"]), (14, 14, 0))
+        self.assertTrue(all(c["pins"] and c["pads"] for c in first["untrusted_design_text"]["components"]))
+        again = self.tool("library_import", {"paths": names, "mode": "write"}, timeout=120)
+        self.assertEqual((again["added"], again["already_in_project"]), (0, 14))
+
     def test_calculate(self):
         self.start()
         names = [c["id"] for c in self.tool("calculate", {"calculator": "list"})["calculators"]]

@@ -321,7 +321,13 @@ async function main() {
   const reread=host.readFile("/libs/parts.atrlib");assert.equal(calls.at(-1).action,"readFile");assert.equal(calls.at(-1).path,"/libs/parts.atrlib");
   reply({name:"parts.atrlib",path:"/libs/parts.atrlib",text:'{"defs":[]}'});
   const reloaded=await reread;assert.equal(reloaded.path,"/libs/parts.atrlib");assert.equal(await reloaded.text(),'{"defs":[]}');
-  console.log("Passed native folder leases, private draft checks, recent files and library reload requests.");
+  // Library folders: a grant and relative paths; only the host names a folder.
+  for(const [create,sent] of [[undefined,false],[true,true],["/x",false]]){
+    const personal=host.personalLibraryFolder(create);const {id,...message}=calls.at(-1);
+    assert.deepEqual(message,{action:"personalLibraryFolder",create:sent});reply(sent?{grant:"g",name:"My library",root:"/d"}:null);
+    assert.equal((await personal)?.grant,sent?"g":undefined);
+  }
+  console.log("Passed native folder leases, private draft checks, recent files and library folder requests.");
   // Preferences › External tools: the tool id travels as toolId; the request id is always the bridge's
   // own number (a payload "id" once overwrote it, so Choose…, Use <path> and Forget never completed).
   const ids=new Set(calls.map(c=>c.id));
