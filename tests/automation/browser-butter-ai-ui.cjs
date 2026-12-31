@@ -888,25 +888,27 @@ async function agentWalk(browser, profile, shots) {
     // A draft that could not be stored is stored by the next save.
     await page.waitForFunction(() => WaffleAskUI.turns.at(-1).status !== "working");
     await page.waitForTimeout(300); // what the answer still has to store
-    await page.evaluate(() => { const {put} = IDBObjectStore.prototype; IDBObjectStore.prototype.put = function (row) { IDBObjectStore.prototype.put = put; globalThis.unstored = row.draftText; const asked = put.call(this, row); this.transaction.abort(); return asked; }; });
+    await page.evaluate(() => { const {put} = IDBObjectStore.prototype; IDBObjectStore.prototype.put = function (row) { IDBObjectStore.prototype.put = put; globalThis.unstored = row.drafts.at(-1)?.text; const asked = put.call(this, row); this.transaction.abort(); return asked; }; });
     await input.fill("A long question.");
     await page.waitForFunction(() => globalThis.unstored === "A long question.");
     await mode(/^Read/); await mode(/^Review/);
     await stored("A long question.");
     await input.fill("");
     await stored("");
-    // Both copies are open on one stored thread, also in two windows: what each asks is kept, once, whoever saves last. So it is with what was stored before a question had an ID.
+    // Both copies are open on one stored thread, also in two windows: what each asks is kept, once, whoever saves last. So it is with what was stored before a question had an ID and each copy a text of its own.
     assert.deepEqual(await page.evaluate(async () => {
       const Store = WaffleAgentStore, thread = Store.createThreadRecord("two copies"), ask = (t, prompt) => t.turns.push({prompt, status:"answered"}), all = async () => (await Store.listThreads("two copies")).map(t => t.turns.map(x => x.prompt));
       ask(thread, "First");
-      const old = structuredClone(await Store.saveThread(thread)); delete old.turns[0].id;
+      const old = structuredClone(await Store.saveThread(thread)); delete old.turns[0].id; delete old.drafts; old.draftText = "From before";
       const db = await new Promise(done => { const r = indexedDB.open("waffle-agent-sessions-v1"); r.onsuccess = () => done(r.result); });
       await new Promise(done => { const tx = db.transaction("threads", "readwrite"); tx.objectStore("threads").put(old); tx.oncomplete = done; }); db.close();
       const [[one], [two]] = [await Store.listThreads("two copies"), await Store.listThreads("two copies")];
+      const texts = [one.draftText]; two.draftText = "Typed";
       ask(one, "Second"); ask(two, "Third");
       await Promise.all([Store.saveThread(one), Store.saveThread(two)]); await Store.saveThread(one);
-      const kept = await all(); await Store.deleteThread(thread.id); return kept;
-    }), [["First", "Second", "Third"]]);
+      texts.push((await Store.listThreads("two copies"))[0].draftText);
+      const kept = await all(); await Store.deleteThread(thread.id); return [kept, texts];
+    }), [[["First", "Second", "Third"]], ["From before", "Typed"]]);
 
     // Access says plainly which agents Waffle cannot confine.
     await page.evaluate(() => WaffleAskUI.setTab("access"));
@@ -1582,6 +1584,11 @@ async function windowsWalk(browser, profile) {
     const b = await open();
     await a.input.fill("Unsent plan of A"); await stored(a.page, ["Unsent plan of A", []]);
     await b.input.fill("Question of B"); await stored(b.page, ["Question of B", []]);
+    await a.input.evaluate(field => new Promise(done => { // A stores its text again
+      const {put} = IDBObjectStore.prototype;
+      IDBObjectStore.prototype.put = function (row) { IDBObjectStore.prototype.put = put; this.transaction.addEventListener("complete", () => done()); return put.call(this, row); };
+      field.dispatchEvent(new Event("input", {bubbles:true}));
+    }));
     await b.input.press("Enter");
     await stored(b.page, ["Unsent plan of A", ["Question of B"]]);
     const c = await open();
@@ -1593,6 +1600,8 @@ async function windowsWalk(browser, profile) {
     await asks.getByText("removes its 1 saved turn from").waitFor();
     await asks.getByRole("button", {name:"Cancel"}).click();
     await stored(a.page, ["Unsent plan of A", ["Question of B"]]);
+    await a.input.press("Enter");
+    await stored(c.page, ["", ["Question of B", "Unsent plan of A"]]);
     assert.deepEqual(failed.flat(), []);
   } finally { await context.close(); }
 }

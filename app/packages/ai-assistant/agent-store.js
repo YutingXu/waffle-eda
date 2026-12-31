@@ -121,8 +121,8 @@ globalThis.WaffleAgentStore = (() => {
 
   // Two copies of a project that are open, here or in another window, have one thread, and each saves what it asked itself.
   // So a save brings what is new or changed since this copy read or kept it, and leaves the rest as it is stored.
-  // The draft is one text for both, and the last one typed is stored. `held` of a thread, which its snapshots share, has the draft of
-  // this copy as it was last read or stored, the text that was then `stored`, and `theirs`: what the other copy typed and this one typed over.
+  // Each has a draft of its own there, the newest last: [{by, text, at}]. `held` of a thread, which its snapshots share, says who this copy
+  // is, `by`, and which draft it opened with, `from`: that one goes with the first change here, unless it has changed meanwhile.
   const kept = new WeakMap(), mark = text => G.WaffleGeometry.textDigest(text) + "." + text.length; // a turn as this copy last read or kept it
   /** The turns to store: those that are stored, with what this copy changed in them, then its new ones. */
   function merged(stored, turns, texts) {
@@ -132,11 +132,12 @@ globalThis.WaffleAgentStore = (() => {
     return [...old, ...[...changed.values()].filter(turn => !kept.has(turn)).map(take)]; // one that is stored no more made room for newer ones
   }
 
-  /** The draft to store, and theirs. Once a copy has sent or cleared its own, what the other one typed is the draft again, unless it was asked meanwhile. */
-  function draftOver(stored, all, {draftText, turns = [], held = {}}) {
-    const own = cleanStr(draftText, MAX_QUESTION), was = stored?.draftText || "", theirs = !stored || was === held.stored ? held.theirs || "" : was;
-    const [draft, other] = stored && draftText === held.draft ? [was, own] : [own, theirs], asked = t => t.prompt.trim().startsWith(other.trim()) && !turns.some(mine => mine.id === t.id);
-    return {theirs, draft: draft || (all.some(asked) ? "" : other)};
+  const draftsOf = row => row?.drafts ?? (row?.draftText ? [{by: "", text: row.draftText, at: 0}] : []); // or the one that all had
+  /** The drafts to store: this copy's own, unless it is empty, and a few of the others. */
+  function draftsOver(stored, text, {by, from}) {
+    const drafts = draftsOf(stored), others = drafts.filter(d => d.by !== by && (d.by !== from?.by || d.at !== from.at));
+    if (stored && text === (from ?? drafts.find(d => d.by === by))?.text) return drafts;
+    return [...others, ...(text ? [{by, text, at: Date.now()}] : [])].slice(-4);
   }
 
   function enforceThreadBudget(record) {
@@ -174,7 +175,7 @@ globalThis.WaffleAgentStore = (() => {
       createdAt: now,
       updatedAt: now,
       draftText: cleanStr(opts.draftText, MAX_QUESTION),
-      held: {},
+      held: {by: newId("copy")},
       trustMode: opts.trustMode === "read" || opts.trustMode === "write" ? opts.trustMode : "review",
       turns: []
     };
@@ -250,7 +251,8 @@ globalThis.WaffleAgentStore = (() => {
     const rows = await rawScopeRows(key);
     return rows
       .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
-      .map(r => ({...r, held: {draft: r.draftText, stored: r.draftText}, turns: (r.turns || []).map(hydrateTurn).filter(Boolean)}));
+      .map(r => [r, draftsOf(r).at(-1)])
+      .map(([{drafts, ...r}, from]) => ({...r, draftText: from?.text || "", held: {by: newId("copy"), from}, turns: (r.turns || []).map(hydrateTurn).filter(Boolean)}));
   }
 
   async function saveThread(thread, {checkRetention = false} = {}) {
@@ -258,17 +260,16 @@ globalThis.WaffleAgentStore = (() => {
     const id = String(thread.id), isNew = !memoryStore.has(id), turns = (thread.turns || []).filter(turn => turn && typeof turn === "object");
     for (const turn of turns) turn.id ??= newId("turn");
     const texts = new Map(turns.map(turn => [turn, JSON.stringify(serializeTurn(turn))]));
-    let theirs;
+    const {held} = thread, draft = cleanStr(thread.draftText, MAX_QUESTION);
     const recordOver = stored => {
-      const all = merged(stored, turns, texts).slice(-MAX_TURNS_PER_THREAD), text = draftOver(stored, all, thread);
-      theirs = text.theirs;
+      const all = merged(stored, turns, texts).slice(-MAX_TURNS_PER_THREAD);
       return enforceThreadBudget({
         id,
         scopeKey: scopeKey(thread.scopeKey),
         title: deriveTitle(all, cleanStr(thread.title, 80) || "New thread"),
         createdAt: Number.isFinite(thread.createdAt) ? thread.createdAt : Date.now(),
         updatedAt: Date.now(),
-        draftText: text.draft,
+        drafts: draftsOver(stored, draft, held),
         trustMode: thread.trustMode === "read" || thread.trustMode === "write" ? thread.trustMode : "review",
         turns: all
       });
@@ -291,7 +292,7 @@ globalThis.WaffleAgentStore = (() => {
     memoryStore.set(id, cloneJson(record));
     if (!persistError) {
       for (const [turn, text] of texts) kept.set(turn, mark(text));
-      if (thread.held) Object.assign(thread.held, {draft: thread.draftText, stored: record.draftText, theirs});
+      if (draft !== held.from?.text) held.from = null;
     }
     if (isNew || checkRetention) await enforceRetention(record.scopeKey);
     return persistError ? {...record, persistError} : record;

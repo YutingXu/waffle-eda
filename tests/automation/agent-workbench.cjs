@@ -768,6 +768,24 @@ require("../support/async-suite.cjs")(async () => {
       await type(b, ""); await Store.saveThread(c);
       assert.equal(await draft(), "", "asked, so no draft of any copy");
     }
+    // Each copy takes back only its own text, however often the others saved and whatever was asked before.
+    const copies = async (n = 3) => { const all = []; while (n--) all.push((await Store.listThreads(scopeA))[0]); return all; };
+    for (const [why, left, walk] of [
+      ["a question that the other copy stored over", "", async (a, b) => { await type(a, "Of A"); await type(b, "Of B"); await Store.saveThread(a); await send(b, "Of B"); await send(a, "Of A"); }],
+      ["two that waited", "", async (a, b) => { await type(a, "One\nTwo"); await type(b, "Of B"); ask(a, "One"); await type(a, "Two"); await send(a, "Two"); await send(b, "Of B"); }],
+      ["an earlier wording", "", async (a, b) => { await type(a, "Chek U3"); await type(b, "Of B"); await type(a, "Check U3"); await send(a, "Check U3"); await send(b, "Of B"); }],
+      ["an older question begins with it", "Why", async (a, b) => { await send(a, "Why is U3 hot?"); await type(a, "Why"); await type(b, "Of B"); await send(b, "Of B"); }],
+      ["each of three, two of them closed", "Of A", async (a, b, c) => { await type(a, "Of A"); await type(b, "Of B"); await type(c, "Of C"); await send(c, "Of C"); const [d] = await copies(1); await send(d, "Of B"); }],
+      // A copy that starts with a text takes it over with its first change, and not what was typed since.
+      ["typed back", "Of A", async a => { await type(a, "Of A"); const [d] = await copies(1); await type(d, "Of A, and more"); await type(d, "Of A"); }],
+      ["typed since", "Next of A", async a => { await type(a, "Of A"); const [d] = await copies(1); await new Promise(done => setTimeout(done, 2)); await type(a, "Next of A"); await type(d, ""); }]
+    ]) {
+      await walk(...await copies());
+      const [last] = await copies(1);
+      assert.equal(last.draftText, left, why);
+      await type(last, "");
+      assert.equal(await draft(), "", why);
+    }
     // A full thread lets its oldest go, and a copy that still has them does not bring them back.
     for (let i = 0; i < 60; i++) ask(here, "More " + i);
     await Store.saveThread(here); ask(there, "The last"); await Store.saveThread(there);
