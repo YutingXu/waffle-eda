@@ -402,6 +402,14 @@ assert.throws(()=>S.validate({version:2,contour:[]}),/Invalid board shape/);
   const rmLast=S.removeCutout(rm0,0);
   assert.equal(rmLast.cutouts.length,0);
   assert.equal(rmLast.cutoutRegions,undefined,"empty cutoutRegions deleted");
+  // A cutout with an island keeps it: its corners are left as they are, and an edit of it is refused with the reason.
+  const region={version:1,contour:r1,cutouts:[S.rect({x:33,y:27,width:3,height:2}).contour]},joined=S.addCutout(board,S.cutInContours(r1,region.cutouts));
+  const held={...joined,cutoutRegions:{0:{...region,sig:S.signature(S.flattenContour(joined.cutouts[0]))}}},rounded=S.roundCorners(held,"all",{style:"radius",size:1});
+  assert.equal(rounded.applied.length,4,"the corners of the board");
+  assert.ok(rounded.skipped.length&&rounded.skipped.every(x=>/island/.test(x.reason)));
+  assert.equal([...S.profileCutouts(rounded.shape)][0].cutouts.length,1,"the island is kept");
+  assert.match(S.cutoutProblem(held,S.moveVertex(held,{contour:0,index:0},[29,31]).cutouts[0],0),/island/);
+  assert.equal(S.cutoutProblem(held,r1,0),null,"another shape can take its place");
   // cutoutProblem edge cases.
   assert.equal(S.cutoutProblem(board,r1),null,"valid cutout inside board");
   assert.match(S.cutoutProblem(board,[]),/no area/);
