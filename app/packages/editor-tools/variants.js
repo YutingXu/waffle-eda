@@ -246,6 +246,7 @@ globalThis.WaffleVariants = (() => {
     const copy = {...project, documents: project.documents.map(d => ({...d, items: d.items.map(item => copyPart(item, d))}))};
     delete copy.activeVariant;
     copy.variantApplied = variantApplied;
+    globalThis.WaffleSignals?.attach(copy);
     return copy;
   }
   function forOutput(project, variant) {
