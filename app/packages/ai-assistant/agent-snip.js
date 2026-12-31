@@ -24,6 +24,9 @@ globalThis.WaffleAgentSnip = (() => {
       Geo.polylineDistance(ring ? [...points, points[0]] : points, frame) <= half;
   }
 
+  /** Whether the whole box lies inside a ring. */
+  const holds = (ring, box) => reaches(ring, box, {ring: true}) && !reaches([...ring, ring[0]], box);
+
   /** What lies in the box: parts by their outline, and nets by the copper, wires, labels and pads that are in it themselves.
    *  sheet: the nets of a sheet (WaffleHierarchy.sheetNets), whose wires and pins hold none of their own. shown: a part with the name it is shown by. */
   function intersectRegion(doc, defs, bounds, sheet = null, shown = part => part) {
@@ -31,7 +34,7 @@ globalThis.WaffleAgentSnip = (() => {
     const box = [Math.min(bounds[0], bounds[2]), Math.min(bounds[1], bounds[3]), Math.max(bounds[0], bounds[2]), Math.max(bounds[1], bounds[3])];
     const parts = new Set(), nets = new Set(), A = G.Waffle, Land = G.WaffleResolvedLand, poured = G.WaffleCopper.evaluated(doc);
     for (const item of doc.items) {
-      const b = G.WaffleAgentOverlay.itemBox(doc, defs, item), line = item.kind === "track" || item.kind === "wire", half = line && item.width / 2 || 0;
+      const b = G.WaffleAgentOverlay.itemBox(doc, defs, item), line = item.kind === "track" || item.kind === "wire" || item.kind === "graphic" && !item.fill, half = line && item.width / 2 || 0;
       if (!b || !boxesOverlap(box, [b[0] - half, b[1] - half, b[2] + half, b[3] + half])) continue;
       if (item.kind === "part") {
         const def = defs?.get(item.def), points = A.itemPoints(item, def, doc.kind);
@@ -43,8 +46,12 @@ globalThis.WaffleAgentSnip = (() => {
         }
         continue;
       }
-      const net = !poured.has(item.id) && A.itemNet(doc, item, () => sheet);
-      if (net && !nets.has(net) && reaches(A.itemPoints(item, null, doc.kind), box, {ring: !line, half})) nets.add(net);
+      // A pour that was filled is where its copper is (below). One that waits for that stands by its outline, as the drawing and the agent's tools have it.
+      const net = !poured.has(item.id) && (item.kind !== "polygon" || G.WaffleCopper.isPour(item)) && A.itemNet(doc, item, () => sheet);
+      if (!net || nets.has(net)) continue;
+      const points = A.itemPoints(item, null, doc.kind), flat = loop => G.WaffleBoardShape.flattenContour(loop);
+      if (line ? reaches(item.closed ? [...points, points[0]] : points, box, {half}) : (Land.regionAreas(item) || [null]).some(area =>
+        reaches(area ? flat(area.outer) : points, box, {ring: true}) && !area?.holes.some(hole => holds(flat(hole), box)))) nets.add(net);
     }
     for (const r of G.WaffleCopper.regions(doc)) if (r.net && !nets.has(r.net) && G.WafflePCBPours.holdsAny(r, box, box, (...edge) => reaches(edge, box))) nets.add(r.net);
     return {parts: [...parts], nets: [...nets]};

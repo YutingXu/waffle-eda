@@ -62,6 +62,7 @@ require("../support/async-suite.cjs")(async () => {
   amp.items.push(r9, {id: "amp-l", kind: "netlabel", text: "VSENSE", x, y, angle: 0});
   project.documents.find(d => d.kind === "schematic").items.push(WaffleSchObjects.make("sheetsymbol", [250, 150], {name: "Repeat(CH,1,2)", sheet: amp.id, entries: []}));
   project.documents.push(amp);
+  const square = [[1, 1], [4, 1], [4, 4], [1, 4]]; front.items.push({id: "bare", kind: "polygon", net: "BARE", layer: "Top", points: square}, {id: "shelf", kind: "polygon", net: "SHELF", layer: "Top", shelved: true, points: square});
   epoch++;
   const repeated = WaffleAgentDraft.open(), was = JSON.stringify(amp.items);
   try {
@@ -76,6 +77,7 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal((await repeated.run(tool, args)).reason, "R9_CH2 is R9 on the sheet Amp, which all its channels share. Name R9 to change it in all of them.");
     assert.match((await repeated.run("inspect_part", {component_id: "R9_CH3", document_id: amp.id})).reason, /No component R9_CH3 is on Amp/, "not an empty answer");
     assert.equal(JSON.stringify(amp.items), was);
+    assert.deepEqual([(await repeated.run("inspect_net", {net: "BARE"})).places[0].pours, (await repeated.run("inspect_net", {net: "SHELF"})).places[0].pours], [[{id: "bare", layer: "Top", filled: false}], [{id: "shelf", layer: "Top", shelved: true}]]);
   } finally { repeated.close(); }
   // An imported board keeps the copper of its file until something fills it: the first step says that it is filled again.
   const bytes = require("node:fs").readFileSync(require("node:path").join(__dirname, "../fixtures/import/demo.kicad_pcb"));

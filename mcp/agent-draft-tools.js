@@ -330,13 +330,13 @@ globalThis.WaffleDraftTools = (() => {
         ...(part.value && {value: part.value}), ...(other?.size === 1 && {other_net: [...other][0]})};
     });
     const places = found.map(f => {
-      const {doc: d, items} = f, of = kind => items.filter(i => i.kind === kind), tracks = of("track"), each = (rows, k) => [...new Set(rows.map(i => i[k]).filter(Boolean))];
+      const {doc: d, items} = f, filled = d.kind === "pcb" && WaffleCopper.evaluated(d), of = kind => items.filter(i => i.kind === kind), tracks = of("track"), each = (rows, k) => [...new Set(rows.map(i => i[k]).filter(Boolean))];
       const open = d.kind === "pcb" ? WaffleConnectivity.inspect(d, defs, undefined, {project: p}).airwires.filter(w => up(w.net) === up(net)) : [];
       return {document_id: docOf(d), document_kind: d.kind, pins: {total: f.pins.length, items: more(pins(f), 40)},
         ...(d.kind === "pcb" && {tracks: {total: tracks.length,
           ...(tracks.length && {length: round(tracks.reduce((n, t) => n + A.pathLength(t), 0)), widths: each(tracks, "width").map(round).sort((a, b) => a - b),
           layers: each(tracks, "layer")})},
-          vias: of("via").length, pours: of("polygon").filter(i => !i.cutout).map(i => ({id: i.id, layer: i.layer})),
+          vias: of("via").length, pours: of("polygon").filter(i => !i.cutout).map(i => ({id: i.id, layer: i.layer, ...(!WaffleCopper.isPour(i) ? {shelved: true} : !filled.has(i.id) && {filled: false})})),
           open_connections: more(open.map(w => ({from: w.fromLabel, to: w.toLabel, from_at: point(w.from), to_at: point(w.to)})), 20)})};
     });
     const names = elsewhere(p, found, defs);

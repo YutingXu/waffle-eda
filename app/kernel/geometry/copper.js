@@ -13,7 +13,7 @@ globalThis.WaffleCopper = (() => {
   const emptyReport = (state, reason, list, imported) => Object.freeze({state, reason, regions: list, source: null, stale: NONE, verified: NONE, unpoured: NONE, imported, owners: EMPTY_OWNERS});
   function inspect(doc, defs, options) {
     if (engine?.inspect) return engine.inspect(doc, defs, options);
-    const list = regions(doc), active = (doc?.items || NONE).filter(i => i.kind === "polygon" && !i.cutout && !i.shelved);
+    const list = regions(doc), active = (doc?.items || NONE).filter(isPour);
     const art = list.filter(r => r.polygon == null).length, imported = art ? Object.freeze({count: art, fresh: false}) : null;
     if (!list.length && !active.length) return emptyReport("none", null, list, null);
     const isArt = isArtwork(doc); return emptyReport(isArt ? "current" : "unknown", isArt ? null : "provider", list, imported);
@@ -42,6 +42,8 @@ globalThis.WaffleCopper = (() => {
     d[k] = k === "pourUnverified" ? owners : {format: markFormat, owners};
   }
   const why = i => i.kind !== "polygon" ? "deleted" : i.cutout ? "cutout" : i.shelved ? "shelved" : null;
+  /** Whether an object is a pour that has copper, or will have once it is filled. */
+  const isPour = i => !!i && why(i) === null;
   const boardOf = doc => boards.get(doc) || doc, part = (doc, items) => { const v = {...doc, items}; boards.set(v, boardOf(doc)); return v; };
   function absentFrom(doc, items) {
     const J = globalThis.WaffleJournal, now = J?.documentVersions?.(doc), version = now ? now.floor + "/" + now.items : J?.verifiedDocumentVersion?.(doc) ?? null;
@@ -119,13 +121,13 @@ globalThis.WaffleCopper = (() => {
     }
     if (rep.state === "unknown" || rep.state === "pending") {
       const evals = evaluated(doc);
-      if (rep.regions.some(r => r.polygon != null || rep.source || rep.reason === "source-fill" || rep.reason === "source-adoption") || (doc?.items || NONE).some(i => i.kind === "polygon" && !i.cutout && !i.shelved && evals.has(i.id)))
+      if (rep.regions.some(r => r.polygon != null || rep.source || rep.reason === "source-fill" || rep.reason === "source-adoption") || (doc?.items || NONE).some(i => isPour(i) && evals.has(i.id)))
         return out(true, NONE, rep.reason === "provider" ? "Poured copper currency could not be verified (the pour engine is not loaded)."
           : rep.state === "pending" ? "Poured copper currency is still being verified." : "Poured copper currency could not be verified; repour to verify.");
     }
     return out(false, NONE, null);
   }
-  return Object.freeze({provide, provider, inspect, regionCurrent, currentRegions, currencyNote, priorBases, asSaved, savedAs,
+  return Object.freeze({provide, provider, inspect, isPour, regionCurrent, currentRegions, currencyNote, priorBases, asSaved, savedAs,
     isDerived, markKey, unverified, setUnverified, part, read, regions, evaluated, isArtwork, planeLayers, replace, drop, certified, savedByEngine});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleCopper;

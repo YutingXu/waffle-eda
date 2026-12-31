@@ -23,6 +23,7 @@ require("../../app/packages/ai-assistant/cli-adapters.js");
 require("../../app/packages/ai-assistant/agent-mcp-bridge.js");
 require("../../app/kernel/geometry/copper.js");
 require("../../app/kernel/geometry/pcb-pours.js");
+require("../../app/kernel/geometry/board-shape-core.js");
 require("../../app/shell/navigation/split-follow.js");
 require("../../app/packages/pcb-editing/pcb-appearance.js");
 globalThis.WaffleNavHost = {units: () => "mm"};
@@ -751,18 +752,22 @@ require("../support/async-suite.cjs")(async () => {
     const pads = Array.from({length: 40}, (_, i) => ({number: String(i + 1), x: i % 2 ? -8 : 8, y: i / 2 - 10, w: 1, h: .3}));
     const defs = new Map([["big", {id: "big", footprint: {name: "QFP", shapes: [{kind: "rect", points: [[-9, -11], [9, -11], [9, 11], [-9, 11]]}], pads}}]]);
     const part = {id: "u9", kind: "part", ref: "U9", def: "big", x: 0, y: 0, angle: 90, pinNets: Object.fromEntries(pads.map(p => [p.number, "N" + p.number]))};
-    const line = (id, net, points, width = .2) => ({id, kind: "track", net, layer: "Top", width, points}), corners = [[-50, -50], [50, -50], [50, 50], [-50, 50]];
+    const line = (id, net, points, width = .2) => ({id, kind: "track", net, layer: "Top", width, points}), corners = [[-50, -50], [50, -50], [50, 50], [-50, 50]], edges = ring => ring.map((a, i) => ({kind: "line", a, b: ring[(i + 1) % ring.length]}));
     const board = {id: "b", kind: "pcb", items: [part, line("t1", "IN", [[0, -5], [0, 5]]), line("t2", "PAST", [[-12, 0], [0, -12]]), line("t3", "WIDE", [[3, -9], [3, 9]], 2.2),
       {id: "p1", kind: "polygon", net: "GND", layer: "Top", points: corners}, {id: "p2", kind: "polygon", net: "BESIDE", layer: "Top", points: [[-20, -20], [20, -20], [-20, 20]].map(([x, y]) => [x - 12, y - 12])},
-      {id: "p3", kind: "polygon", net: "POURED", layer: "Bottom", points: corners}]};
+      {id: "p3", kind: "polygon", net: "POURED", layer: "Bottom", points: corners},
+      // No copper: a pour that is shelved and the cutout of one. A drawn region has none in its own cutout, and a line only on its course.
+      {id: "p4", kind: "polygon", net: "SHELVED", layer: "Top", shelved: true, points: corners}, {id: "p5", kind: "polygon", net: "CUTOUT", layer: "Top", cutout: true, points: corners},
+      {id: "g1", kind: "graphic", net: "REGION", layer: "Top", fill: true, closed: true, points: corners, regionShape: {version: 1, contour: edges(corners), cutouts: [edges([[-5, -5], [-5, 5], [5, 5], [5, -5]])], sig: WaffleBoardShape.signature(corners)}}, {id: "g2", kind: "graphic", net: "LINE", layer: "Top", width: .2, points: [[-30, 0], [0, 30], [30, 0]]}]};
     board.pcbDrawing = {pours: [globalThis.WafflePCBPours.region([corners, [[-5, -5], [-5, 5], [5, 5], [5, -5]]], "Bottom", "POURED", {polygon: "p3"})]}; // a pour is where its copper is
     assert.deepEqual(Snip.intersectRegion(board, defs, [-2, -2, 2, 2]), {parts: ["U9"], nets: ["IN", "WIDE", "GND"]});
-    assert.deepEqual(Snip.intersectRegion(board, defs, [4.5, 1, 5.5, 2]).nets, ["GND", "POURED"]);
-    assert.deepEqual(Snip.intersectRegion(board, defs, [9.8, 7.4, 10.2, 7.6]).nets, ["N1", "GND", "POURED"], "the edge of a pad is enough, on the part as it is turned");
+    assert.deepEqual(Snip.intersectRegion(board, defs, [4.5, 1, 5.5, 2]).nets, ["GND", "REGION", "POURED"]);
+    assert.deepEqual(Snip.intersectRegion(board, defs, [-16, 14, -14, 16]).nets, ["GND", "REGION", "LINE", "POURED"]);
+    assert.deepEqual(Snip.intersectRegion(board, defs, [9.8, 7.4, 10.2, 7.6]).nets, ["N1", "GND", "REGION", "POURED"], "the edge of a pad is enough, on the part as it is turned");
     assert.deepEqual(Snip.intersectRegion({...board, items: [{...part, angle: 45}]}, defs, [10, 10, 12, 12]), {parts: [], nets: []}, "beside a turned part, in its box");
     const all = Snip.intersectRegion(board, defs, [-12, -12, 12, 12]), told = Brief.context({project, attachments: [{kind: "snip", token: "@region", ...all}]});
-    assert.equal(all.nets.length, 46);
-    assert.match(told, /"N24","22 more, not listed"\]/);
+    assert.equal(all.nets.length, 47);
+    assert.match(told, /"N24","23 more, not listed"\]/);
     assert.equal(Snip.formatBoundsLabel([0, 0, 10, 5], "mm"), "Snip 10×5 mm");
     assert.ok(Snip.formatBoundsLabel([0, 0, 2.54, 2.54], "mil").includes("100×100 mil"));
   }
