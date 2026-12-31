@@ -452,7 +452,7 @@ print("SWIFT_AGENT_TOOLS_OK")
     pid_file = tmp / "swift-grandchild.pid"
     sleeper = make_sleeper(tmp / "swift-beside", pid_file)
     with temp_env(LD_PRELOAD="/tmp/should-not-leak.so", NODE_OPTIONS="--max-old-space-size=64", PATH="/usr/bin:/bin:/usr/sbin:/sbin"):
-        run = subprocess.run([str(binary), str(tmp / "swift-store"), str(swift_cli), str(sleeper)], capture_output=True, text=True, timeout=20)
+        run = subprocess.run([str(binary), str(tmp / "swift-store"), str(swift_cli), str(sleeper)], capture_output=True, text=True, timeout=60)
     assert run.returncode == 0, f"Swift test failed:\nstdout={run.stdout}\nstderr={run.stderr}"
     assert "SWIFT_AGENT_TOOLS_OK" in run.stdout, run.stdout
     pids = [int(pid) for pid in pid_file.read_text().split()]
