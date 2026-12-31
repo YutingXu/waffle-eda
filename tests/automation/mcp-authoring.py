@@ -520,6 +520,10 @@ class Authoring(unittest.TestCase):
             s = self.server(path, allow_write=True).tool
             s("stackup_propose", {"preset": "4", "drill_pairs": [{"from": top, "to": inner}], "mode": "write"})
             self.assertEqual(s("stackup_get")["drill_pairs"], [{"from": "Top", "to": "Inner 1"}], top)
+            painted = lambda color: [dict(l, color=color) if l["type"] == "Overlay" else l for l in s("stackup_get")["layers"]]  # noqa: E731
+            self.assertIn("Give it as #rrggbb", s("stackup_propose", {"layers": painted("yellow"), "mode": "write"}, error=True))
+            s("stackup_propose", {"layers": painted("#e3c52b"), "mode": "write"})
+            self.assertEqual({l["color"] for l in s("stackup_get")["layers"] if l["type"] == "Overlay"}, {"#e3c52b"})
             self.assertIn("A drill pair needs two copper layers", s("stackup_propose", {"preset": "4", "drill_pairs": [{"from": top, "to": "Nonsense"}], "mode": "write"}, error=True))
             layers = [dict(l, source={"Top": top, "Bottom": "Bottom"}[l["key"]]) if l.get("key") else l for l in s("stackup_get")["layers"] if l.get("key") not in ("Inner 1", "Inner 2")]
             layers = [{k: v for k, v in l.items() if k in ("type", "name", "thickness", "source")} for l in layers if l["type"] != "Dielectric"]

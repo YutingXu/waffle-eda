@@ -155,7 +155,7 @@ globalThis.WaffleStackup = (() => {
       const rc = num(raw.resinPct, 10, 95, 2);
       if (rc != null) layer.resinPct = rc;
     }
-    if (raw.type === "Solder Mask" && typeof raw.color === "string" && /^#[0-9a-fA-F]{6}$/.test(raw.color)) layer.color = raw.color;
+    if ((raw.type === "Solder Mask" || raw.type === "Overlay") && typeof raw.color === "string" && /^#[0-9a-fA-F]{6}$/.test(raw.color)) layer.color = raw.color;
     if (raw.type === "Surface Finish") {
       const cond = num(raw.conductivity, 0, Infinity);
       if (cond != null && cond > 0) layer.conductivity = cond;
@@ -658,6 +658,17 @@ globalThis.WaffleStackup = (() => {
   const get = (doc, defs, index) => stored(doc) || derive(doc, defs, index);
   // The colour of the board's solder mask as "#rrggbb", or null where its stack states none. Both sides count as the top one.
   const maskColor = doc => stored(doc)?.layers.find(l => l.type === "Solder Mask" && l.color)?.color || null;
+  // The colours a board is drawn in, as "#rrggbb": mask, print of each side, finish of the bare copper and core, and whether
+  // the mask is matte. picked: colours that stand in for those of the stack. null: the stack does not say, and print is white.
+  function boardColors(doc, picked = {}) {
+    const layers = stored(doc)?.layers || [], of = type => layers.find(l => l.type === type), words = l => l ? [l.material, l.color].join(" ") : "";
+    const mask = picked.mask || layers.find(l => l.type === "Solder Mask" && l.color)?.color || null, M = WaffleStackupMaterials;
+    const suits = mask && [1, 3, 5].every(i => parseInt(mask.slice(i, i + 2), 16) > 160) ? M.PRINTS[1][1] : null, top = layers.findIndex(isCopper), finish = of("Surface Finish");
+    const print = own => picked.silk || layers.find((l, i) => l.type === "Overlay" && own(i))?.color || suits;
+    const core = layers.filter(l => l.type === "Dielectric").reduce((a, l) => a?.thickness >= l.thickness ? a : l, null);
+    return {mask, matte:!picked.mask && /matt/i.test(words(of("Solder Mask"))), silk:{Top:print(i => i < top), Bottom:print(i => i > top)},
+      finish:picked.finish || M.finishColor(words(finish)) || M.finishColor(finish?.name || ""), core:M.coreColor(words(core))};
+  }
   const copperOf = stack => stack.layers.filter(isCopper);
   // Names of the layers only a flexible circuit has: coverlay, and dielectric whose material or colour is polyimide.
   const flexMaterials = stack => stack.layers.filter(l => l.type === "Coverlay" || l.type === "Dielectric" && /polyimide|kapton/i.test(l.material + " " + (l.color || ""))).map(l => l.name);
@@ -1407,8 +1418,9 @@ globalThis.WaffleStackup = (() => {
       const material = film ? " (material " + q(/coverlay/i.test(film.material) ? film.material : (film.material + " coverlay").trim()) + ")"
         : m?.material && m.material !== MASK.material ? " (material " + q(m.material) + ")" : "";
       const F = side === "Top" ? "F" : "B", word = side === "Top" ? "Top" : "Bottom";
-      return {silk:silk ? "(layer " + q(F + ".SilkS") + " (type " + q(word + " Silk Screen") + "))" : null,
-        mask:m ? "(layer " + q(F + ".Mask") + " (type " + q(word + " Solder Mask") + ") (thickness " + num(h) + ")" + material +
+      const color = l => l.color && l.type !== "Coverlay" ? " (color " + q(l.color.toUpperCase() + "FF") + ")" : "";
+      return {silk:silk ? "(layer " + q(F + ".SilkS") + " (type " + q(word + " Silk Screen") + ")" + color(silk) + ")" : null,
+        mask:m ? "(layer " + q(F + ".Mask") + " (type " + q(word + " Solder Mask") + ")" + color(m) + " (thickness " + num(h) + ")" + material +
           (m.dk != null && m.dk > 0 ? " (epsilon_r " + num(m.dk) + ")" : "") +
           (m.df != null ? " (loss_tangent " + num(m.df) + ")" : "") + ")" : null};
     };
@@ -1454,7 +1466,7 @@ globalThis.WaffleStackup = (() => {
   }, "stackup-touch");
 
   return Object.freeze({VERSION, OZ, TYPES, PRESETS, UNASSIGNED_PLANE, unreadable, guard, copperIndex, keyAt, weight, isCopper, isReferenceNet, copperFill, referenceCopper, references, boardNets, planeNet, build, preset, blank, normalize, problems,
-    stored, derive, get, flexMaterials, copperLayers, copperStack, layerNames, thickness, maskColor, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, turnedOver, plan, apply, kicad,
+    stored, derive, get, flexMaterials, copperLayers, copperStack, layerNames, thickness, maskColor, boardColors, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, turnedOver, plan, apply, kicad,
     substacks, flexCopper, flexLayers, flexRows, keepUnread, keepSaved, cleanFlex, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, fieldSignature, packFieldResult, delay, pairDelay,
     fabLimits, SOLVER_POLICY, LEGACY_POLICY, DEFAULT_FAB,
     // Shared with the Layer Stack Manager dialog (stackup-ui.js).
