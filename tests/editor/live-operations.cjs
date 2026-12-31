@@ -294,6 +294,8 @@ require("../support/async-suite.cjs")(async () => {
   async function run(kind, way, begin) {
     releaseRouter(); globalThis.WaffleIdle = idle;
     await H.replaceProject(Waffle.clone(fixture), {force: true, dirty: false});
+    // (A folder opens beside the open project. Left open, more than a hundred were in the Projects panel at the end.)
+    for (const {id} of H.sessions()) if (id !== H.activeProjectId()) H.closeProjectEntry(id);
     if (way.folder) {
       await folders.openModel(Waffle.clone(fixture), manifest);
       if (way.unread) { globalThis.WaffleIdle = {...idle, idle() {}}; for (const id of ["board", kind.on]) await H.folderProject().ensureDocument(id); } else await requireClosure({purpose: "release"});
