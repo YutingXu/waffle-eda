@@ -116,14 +116,13 @@ globalThis.WaffleOrcadImport = (() => {
   }
   const middle = b => /** @type {[number, number]} */ ([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]);
   // One section of a package: its view's drawing, and its pins with the numbers of that section.
-  function section(view, slots, tag, font, net) {
-    const out = {shapes: view.primitives.flatMap(p => shapes(p, font)).map(s => ({...s, style: "body", ...tag})), pins: [], text: []}, numbers = new Set(slots.map(s => s.number));
-    // The position of a pin without a number, or the next number that no other pin has.
-    const free = n => { while (numbers.has(String(n))) n++; numbers.add(String(n)); return String(n); };
+  function section(view, slots, tag, font, net, free) {
+    const out = {shapes: view.primitives.flatMap(p => shapes(p, font)).map(s => ({...s, style: "body", ...tag})), pins: [], text: []};
     view.pins.forEach((pin, index) => {
       if (!pin || slots[index]?.ignored) return;
       // No wire can reach a hidden pin. It lies inside the symbol here, where none passes by chance.
       const shown = !!(pin.shape & PIN.shown), inside = middle([...pin.start, ...middle(view.box)]);
+      inside[0] += index / 10; // two of them at one place would join
       const [x, y] = mm(shown ? pin.hot : inside), start = mm(pin.start), length = r6(Math.hypot(x - start[0], y - start[1])), orientation = side(length ? pin.start : middle(view.box), pin.hot);
       const direction = A.PIN_DIR[orientation], names = !!(view.flags & NAMES_SHOWN), numbers = !(view.flags & NUMBERS_HIDDEN);
       const made = {x, y, number: slots[index]?.number || free(index + 1), name: shown ? pin.name : net(pin.name), hidden: !shown, electrical: pin.type <= 7 ? pin.type : 4, orientation, length, ...tag,
@@ -166,51 +165,48 @@ globalThis.WaffleOrcadImport = (() => {
   // ------------------------------------------------------------ parts and blocks
   // Makes the placed parts, and the library definitions they share.
   function partsOf({name, design, text, font, net, notes, omit, propertiesOf}, defs) {
-    const made = new Map();
+    const made = new Map(), boxed = new Set(), BOXED = "Parts drawn as boxes, because the design has no symbol that fits their pins";
     const FOOTPRINT = "PCB Footprint", FIXED = new Set(["Part Reference", "Reference", "Value", FOOTPRINT]);
     const parametersOf = properties => { const out = {}; for (const [k, v] of properties) if (!FIXED.has(k)) F().put(out, k, v); return out; };
-    const viewOf = (q, view) => design.symbol(q.library, view) || design.copy(q.package)?.symbols.get(view);
-    // The symbol a part is drawn with. When the design has none, or one whose pins are not where the page has them,
-    // a box stands in for it, with its pins at their places on the page: the part keeps its nets.
+    // The symbol a part is drawn with, and where. When the design has none, or one whose pins are not where the page has
+    // them, a box stands in for it, with its pins at their places on the page: the part keeps its nets.
     function drawnAs(q) {
-      const own = viewOf(q, q.symbol), at = own && origin(q, own);
-      const fits = p => { const pin = own.pins[p.index - 1]; return pin && onPage(pin.hot, q, at) + "" === p.at + "" && (pin.shape & PIN.shown || !p.wire); };
-      if (own && q.pins.every(fits)) return {own, placed: q, standIn: false};
+      const own = design.symbol(q.library, q.symbol), at = own && origin(q, own), pinOf = p => own?.pins[p.index - 1];
+      const fits = p => pinOf(p) && onPage(pinOf(p).hot, q, at) + "" === p.at + "" && (pinOf(p).shape & PIN.shown || !p.wire);
+      if (own && q.pins.every(fits)) return {own, at, turns: q.turns, mirror: q.mirror};
       const inside = ([x, y]) => [x - q.at[0], y - q.at[1]], a = inside(q.box), b = inside(q.box.slice(2)), pins = [];
-      for (const p of q.pins) { const pin = own?.pins[p.index - 1]; pins[p.index - 1] = {name: "", type: 4, ...pin, start: inside(p.at), hot: inside(p.at), shape: pin && !p.wire ? pin.shape : PIN.shown}; }
-      notes.add("Parts drawn as boxes, because the design has no symbol that fits their pins: " + q.ref);
-      return {placed: {...q, turns: 0, mirror: false}, standIn: true,
-        own: {pairs: own?.pairs, box: [...a, ...b], flags: 0, prefix: own?.prefix || "", pins: Array.from(pins, p => p || null), primitives: [{kind: "rect", a, b, fill: 1}]}};
+      for (const p of q.pins) pins[p.index - 1] = {name: "", type: 4, ...pinOf(p), start: inside(p.at), hot: inside(p.at), shape: pinOf(p) && !p.wire ? pinOf(p).shape : PIN.shown};
+      notes.add(BOXED); boxed.add(q);
+      return {at: q.at, turns: 0, mirror: false, standIn: q.id,
+        own: {prefix: "", ...own, flags: 0, box: [...a, ...b], pins: Array.from(pins, p => p || null), primitives: [{kind: "rect", a, b, fill: 1}]}};
     }
-    // The sections of one package share a link, which makes them one part. Another part with their designator is its own.
+    // The sections of one package share the link of the first, which makes them one part. A link is the record's id, not
+    // the designator: it stays with the part when the design is annotated again. Ids of two designs can be equal, their
+    // creation dates are not, and a design keeps its date when it is saved.
     const packages = new Map();
     function linkOf(q) {
       const first = packages.get(q.ref);
-      if (!q.ref || q.ref.includes("?") || first && (first.name !== q.package || first.devices.has(q.device))) return "orcad-" + q.id;
-      if (first) first.devices.add(q.device); else packages.set(q.ref, {name: q.package, devices: new Set([q.device])});
-      return "orcad-" + q.ref;
+      if (first?.name === q.package && !first.devices.has(q.device) && q.ref && !q.ref.includes("?")) { first.devices.add(q.device); return first.link; }
+      const link = "orcad-" + design.created.toString(36) + "-" + q.id;
+      packages.set(q.ref, {link, name: q.package, devices: new Set([q.device])});
+      return link;
     }
     // A placed part repeats only the properties that differ from its library's.
-    function definition(q, {own, standIn}, placed) {
+    function definition(q, {own, standIn = 0}, placed) {
       const library = text(q.library), dot = q.symbol.lastIndexOf("."), view = q.symbol.slice(dot);
-      const pack = design.package(q.library, q.package) || design.copy(q.package)?.package;
+      const pack = design.package(q.library, q.package);
       const inherited = propertiesOf(own), footprint = placed.get(FOOTPRINT) || inherited.get(FOOTPRINT) || pack?.footprint || "";
-      const key = JSON.stringify([library, q.package, view, footprint, standIn ? q.id : ""]);
+      const key = JSON.stringify([library, q.package, pack ? view : q.symbol, footprint, standIn]);
       if (made.has(key)) return made.get(key);
       const devices = pack?.devices.length ? pack.devices : [{pins: []}], several = devices.length > 1;
-      if (!own) {
-        // The pins stay where the page has them, so the part keeps its nets.
-        const at = p => [p[0] - q.at[0], p[1] - q.at[1]], a = at(q.box), b = at(q.box.slice(2)), pins = [];
-        for (const p of q.pins) pins[p.index - 1] = {name: "", start: at(p.at), hot: at(p.at), shape: PIN.shown, type: 4};
-        q.turns = 0; q.mirror = false;
-        own = {box: [...a, ...b], flags: 0, prefix: "", pins: Array.from(pins, p => p || null), primitives: [{kind: "rect", a, b, fill: 1}]};
-        notes.add("Parts whose symbol is missing from the design drawn as boxes: " + q.ref);
-      }
+      // A pin without a number gets its position, or the next number that no other pin of the package has.
+      const taken = new Set(devices.flatMap(d => d.pins.map(p => p.number)));
+      const free = n => { while (taken.has(String(n))) n++; taken.add(String(n)); notes.add("Pins without a number in the design, numbered by their position in " + (q.package || q.ref)); return String(n); };
       const symbol = {shapes: [], pins: []}, pins = [];
       devices.forEach((device, index) => {
-        const drawn = index === q.device || !several ? own : viewOf(q, device.cell + view);
+        const drawn = index === q.device || !several ? own : design.symbol(q.library, device.cell + view);
         if (!drawn) return;
-        const s = section(drawn, device.pins, several ? {part: index + 1} : {}, font, net);
+        const s = section(drawn, device.pins, several ? {part: index + 1} : {}, font, net, free);
         for (const p of drawn.primitives) if (UNDRAWN[p.kind]) omit(UNDRAWN[p.kind] + " in symbols");
         symbol.shapes.push(...s.shapes); symbol.pins.push(...s.pins); pins.push(...s.text);
       });
@@ -221,7 +217,7 @@ globalThis.WaffleOrcadImport = (() => {
       return def;
     }
     function part(q) {
-      const drawing = drawnAs(q), {mirror, turns} = drawing.placed, placed = propertiesOf(q), def = definition(q, drawing, placed), [x, y] = mm(origin(drawing.placed, drawing.own));
+      const drawing = drawnAs(q), {mirror, turns} = drawing, placed = propertiesOf(q), def = definition(q, drawing, placed), [x, y] = mm(drawing.at);
       const out = /** @type {any} */ ({id: A.id(), kind: "part", def: def.id, ref: q.ref, value: text(q.value), link: linkOf(q), pinNets: {}, x, y, angle: turns * 270 % 360,
         ...(mirror && {mirror: true}), ...(def.symbol.parts && {unit: q.device + 1}), showRef: false, showValue: false}), parameters = parametersOf(placed);
       if (Object.keys(parameters).length) out.parameters = parameters;
@@ -249,19 +245,20 @@ globalThis.WaffleOrcadImport = (() => {
       }
       return out;
     }
-    return {part, block};
+    return {part, block, boxed};
   }
 
   // ------------------------------------------------------------ pages
   // Makes a sheet from a page, and tells the import report what each record became.
-  function sheetsOf({name, design, text, font, net, notes, omit, propertiesOf, drawn}, {part, block}, sink) {
+  function sheetsOf({name, design, text, font, net, notes, omit, propertiesOf, drawn}, {part, block, boxed}, sink) {
     // A symbol on the page that names its net: where it connects, and the way it points from there. Its record names
     // its wire, and it is at the nearer end of that: some libraries count a box another way than `origin` does.
-    function connector(q, wire) {
+    function connector(q, wire, astray) {
       const symbol = design.symbol(q.library, q.symbol), pin = symbol?.pins.find(Boolean);
       if (!pin) return null;
       const at = onPage(pin.hot, q, origin(q, symbol)), away = p => Math.hypot(p[0] - at[0], p[1] - at[1]);
-      const [x, y] = mm(!wire ? at : away(wire.a) <= away(wire.b) ? wire.a : wire.b);
+      const end = !wire ? at : away(wire.a) <= away(wire.b) ? wire.a : wire.b, [x, y] = mm(end);
+      if (away(end) > 15 || q.wire && !wire) astray(); // more than a grid step and a half
       return {x, y, points: side(turn(pin.hot, q), turn(middle(symbol.box), q))};
     }
     // OrCAD names a net after its power symbol, then its off-page connector, then its labels, and makes a name for one
@@ -273,14 +270,14 @@ globalThis.WaffleOrcadImport = (() => {
       for (const q of page.globals) names.delete(several(q));
       return names;
     }
-    // OrCAD joins power pins of one name on a part without drawing it. A label on each of them says so here. Hidden
-    // pins need none: they join by their name.
+    // OrCAD joins power pins of one name on a part without drawing it, or to a wire elsewhere. A label on each of them
+    // says so here. Hidden pins need none: they join by their name.
     function joinedPins(page) {
       const wired = new Set(page.wires.map(w => w.net)), groups = new Map(), labels = new Map();
       const shown = (q, p) => (design.symbol(q.library, q.symbol)?.pins[p.index - 1]?.shape ?? PIN.shown) & PIN.shown;
-      for (const q of page.parts) for (const p of q.pins) if (!p.wire && page.nets.has(p.net) && !wired.has(p.net) && shown(q, p)) groups.set(p.net, [...groups.get(p.net) || [], p]);
-      for (const [k, pins] of groups) if (new Set(pins.map(p => p.at + "")).size > 1) {
-        const [name] = page.nets.get(k), taken = [...page.nets].some(([other, names]) => other !== k && names.includes(name));
+      for (const q of page.parts) for (const p of q.pins) if (!p.wire && page.nets.has(p.net) && shown(q, p)) groups.set(p.net, [...groups.get(p.net) || [], p]);
+      for (const [k, pins] of groups) if (wired.has(k) || new Set(pins.map(p => p.at + "")).size > 1) {
+        const [name] = page.nets.get(k), taken = !wired.has(k) && [...page.nets].some(([other, names]) => other !== k && names.includes(name));
         for (const p of pins) labels.set(p, net(taken ? name + "_" + k : name));
       }
       return labels;
@@ -299,6 +296,7 @@ globalThis.WaffleOrcadImport = (() => {
         for (const i of items) sink.produced?.("schematic", source, i);
       }
       const wires = new Map(page.wires.map(w => [w.id, w])), names = ownNames(page, wires), joined = joinedPins(page);
+      const astray = () => notes.add("Pins or connectors are not on the wire the file names for them on sheet " + page.name + ". Check its nets");
       // A label where another net crosses would name both, so it moves along its own wire.
       const nearest = WaffleGeometry.projectPointOnSegment, crossing = (p, k) => page.wires.some(w => w.net !== k && A.nearSegment(p, mm(w.a), mm(w.b)) < .01);
       function clear(at, a, b, k) {
@@ -328,14 +326,16 @@ globalThis.WaffleOrcadImport = (() => {
       for (const q of page.parts) {
         const items = [q.block ? block(q) : part(q)];
         for (const p of q.pins) if (joined.has(p)) { const [x, y] = mm(p.at); items.push({id: A.id(), kind: "netlabel", x, y, text: joined.get(p), size: 1.27}); }
+        // Every pin with a wire is at an end of it. A file where one is not is damaged, or of a kind Waffle does not know.
+        for (const p of q.pins) if (p.wire && p.wire !== R().TOUCHED) { const w = wires.get(p.wire); if (w?.a + "" !== p.at + "" && w?.b + "" !== p.at + "") astray(); }
         // OrCAD draws its no-connect mark on a pin. On a wired pin it says nothing.
         for (const p of q.pins) if (p.flagged && !p.wire && !p.net) { const [x, y] = mm(p.at); items.push({id: A.id(), kind: "noerc", x, y}); }
         if (q.block) notes.add("The sheets inside hierarchical blocks are not imported yet, and designators can differ from the ones Capture shows: " + q.ref);
-        put(q.block ? "Hierarchical block" : "Part", q.ref + " " + q.id, items, q.block ? "The sheets inside this block are not imported." : undefined);
+        put(q.block ? "Hierarchical block" : "Part", q.ref + " " + q.id, items, q.block ? "The sheets inside this block are not imported." : boxed.has(q) ? "It is drawn as a box, because the design has no symbol that fits its pins." : undefined);
       }
       const connect = (kind, list, make) => {
         for (const q of list) {
-          const c = connector(q, wires.get(q.wire)), label = net(text(q.name) || q.symbol);
+          const c = connector(q, wires.get(q.wire), astray), label = net(text(q.name) || q.symbol);
           if (!c) { omit(kind + "s without a symbol: " + label); put(kind, label + " " + q.id, [], "Its symbol is missing from the design."); continue; }
           put(kind, label + " " + q.id, [{id: A.id(), x: c.x, y: c.y, text: label, ...make(q, c)}]);
         }

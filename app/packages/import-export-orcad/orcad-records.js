@@ -15,7 +15,7 @@ globalThis.WaffleOrcadRecords = (() => {
       this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     }
     take(n) { const at = this.at; if (at + n > this.end) throw damaged("a record ends too early"); this.at = at + n; return at; }
-    skip(n) { this.take(n); }
+    skip(n) { this.take(n); return this; }
     u8() { return this.view.getUint8(this.take(1)); }
     u16() { return this.view.getUint16(this.take(2), true); }
     i16() { return this.view.getInt16(this.take(2), true); }
@@ -117,10 +117,10 @@ globalThis.WaffleOrcadRecords = (() => {
   }
 
   // ------------------------------------------------------------ library definitions
-  const display = c => ({name: c.u32(), at: c.point16(), ...fontWord(c.u16()), mode: (c.skip(2), c.u16())});
+  const display = c => ({name: c.u32(), at: c.point16(), ...fontWord(c.u16()), mode: c.skip(2).u16()});
   const fontWord = w => ({font: w & 0x3fff, turn: w >> 14});
   const displays = c => c.times(c.u16(), q => record(q, display));
-  const pinDefinition = (c, type) => ({bus: type === BUS_PIN, name: c.text(), start: c.point32(), hot: c.point32(), shape: c.u16(), type: (c.skip(2), c.u32())});
+  const pinDefinition = (c, type) => ({bus: type === BUS_PIN, name: c.text(), start: c.point32(), hot: c.point32(), shape: c.u16(), type: c.skip(2).u32()});
   // Types 24 (part view), 33 (power), 34 (port), 35 (off-page connector), 64 (title block) and 75 (check marker).
   function symbol(c, type, pairs) {
     const out = {name: c.text(), library: c.text(), pairs}; c.skip(4);
@@ -151,16 +151,6 @@ globalThis.WaffleOrcadRecords = (() => {
     }
     return {symbols, packages};
   }
-  // A Packages/<name> stream: the design's own copy of one package, with its views.
-  function packageStream(bytes) {
-    const c = new Cursor(bytes), symbols = new Map();
-    for (let cells = c.u16(); cells > 0; cells--) {
-      record(c, () => null);
-      for (const view of c.times(c.u16(), q => record(q, symbol))) symbols.set(view.name, view);
-    }
-    return {symbols, package: record(c, packageOf)};
-  }
-
   // ------------------------------------------------------------ pages
   // Bits 8-9 are quarter turns counterclockwise, applied after the mirror in bit 10.
   const transform = w => ({turns: w >> 8 & 3, mirror: !!(w & 0x400)});
@@ -170,7 +160,9 @@ globalThis.WaffleOrcadRecords = (() => {
     out.displays = displays(c);
     return out;
   }
-  // The pin word counts pins from 1; a flagged pin stores the count as a negative number.
+  // The pin word counts pins from 1; a flagged pin stores the count as a negative number. `wire` is 0, a wire that ends at
+  // the pin, or TOUCHED: a symbol or another pin is on it.
+  const TOUCHED = 0xffffffff;
   const pin = c => { const word = c.i16(); return {index: Math.abs(word), flagged: word < 0, at: c.point16(), wire: c.u32(), net: c.u32()}; };
   function part(c, type, pairs) {
     const out = /** @type {any} */ ({...base(c), pairs, block: null, pins: [], package: "", device: 0});
@@ -220,7 +212,7 @@ globalThis.WaffleOrcadRecords = (() => {
   const INTRODUCTION = "OrCAD Windows ";
   // A Windows LOGFONT.
   function font(c) {
-    const size = Math.abs(c.i32()), at = (c.skip(12), c.at), face = WINDOWS_1252.decode(c.bytes.subarray(at + 12, at + 44)).split("\0")[0];
+    const size = Math.abs(c.i32()), at = c.skip(12).at, face = WINDOWS_1252.decode(c.bytes.subarray(at + 12, at + 44)).split("\0")[0];
     const out = {size, family: face || "Arial", bold: c.i32() >= 600, italic: !!c.u8()}; c.skip(39);
     return out;
   }
@@ -229,9 +221,10 @@ globalThis.WaffleOrcadRecords = (() => {
     if (head.startsWith("FILE_FMT_SYENCRYPT") || head.slice(22).startsWith("FILE_FMT_S")) throw Error("This OrCAD design is protected by a password. Remove the password in OrCAD Capture, save the design, and import it again.");
     if (!head.startsWith(INTRODUCTION)) throw Error("This is not an OrCAD Capture design.");
     c.skip(32);
-    const out = {design: head.startsWith(INTRODUCTION + "Design"), version: [c.u16(), c.u16()], fonts: [], strings: [], root: ""};
+    const out = {design: head.startsWith(INTRODUCTION + "Design"), version: [c.u16(), c.u16()], created: 0, fonts: [], strings: [], root: ""};
     if (out.version[0] < 3) throw Error("This design was saved by an old version of OrCAD Capture (file format " + out.version.join(".") + "). Open it in OrCAD Capture 10 or later, save it, and import it again.");
-    c.skip(out.version[0] > 3 ? 14 : 12); // format 4 has one more number before the two dates
+    if (out.version[0] > 3) c.skip(2);
+    out.created = c.u32(); c.skip(8);
     out.fonts = c.times(Math.max(0, c.u16() - 1), font);
     c.skip(c.u16() * 2 + 8);
     c.times(8, q => q.text());
@@ -246,7 +239,7 @@ globalThis.WaffleOrcadRecords = (() => {
   // Stream names hold "/" and ":" as control characters.
   const streamName = s => s.replaceAll("/", "\x02").replaceAll(":", "\x03");
 
-  // Opens a design. Pages and the design's own package copies are read when asked for.
+  // Opens a design. Pages are read when asked for.
   // `lost(page)` is called for each record that cannot be read, without a page for one of the symbols.
   function open(bytes, lost) {
     if (bytes[0] !== 0xd0 || bytes[1] !== 0xcf) throw Error("This is not an OrCAD Capture design. Other programs, such as Specctra autorouters, also write files named .dsn.");
@@ -261,14 +254,10 @@ globalThis.WaffleOrcadRecords = (() => {
     }
     const root = folders.get(head.root.toUpperCase()) || [...folders.values()][0];
     if (!root) throw damaged("it has no schematic");
-    const defs = file.has("Cache") ? cache(file.read("Cache"), lost) : {symbols: new Map(), packages: new Map()}, copies = new Map();
-    const copy = name => {
-      if (!copies.has(name)) { const path = "Packages/" + streamName(name); copies.set(name, file.has(path) ? packageStream(file.read(path)) : null); }
-      return copies.get(name);
-    };
-    return {version: head.version, fonts: head.fonts, text, root, folders: [...folders.values()], page: (f, name) => page(file.read(f.path + streamName(name)), lost),
+    const defs = file.has("Cache") ? cache(file.read("Cache"), lost) : {symbols: new Map(), packages: new Map()};
+    return {version: head.version, created: head.created, fonts: head.fonts, text, root, folders: [...folders.values()], page: (f, name) => page(file.read(f.path + streamName(name)), lost),
       symbol: (index, name) => defs.symbols.get(definitionKey(text(index), name)) || null,
-      package: (index, name) => defs.packages.get(definitionKey(text(index), name)) || null, copy};
+      package: (index, name) => defs.packages.get(definitionKey(text(index), name)) || null};
   }
-  return {open, NEWEST: 4};
+  return {open, NEWEST: 4, TOUCHED};
 })();
