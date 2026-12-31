@@ -41,7 +41,8 @@ const CASES = {
   demand: {check: checkDemand},
   navigation: {check: checkNavigation, options: {viewport: VIEWPORT, hasTouch: true, reducedMotion: "reduce"}},
   open: {check: checkOpen, options: {viewport: VIEWPORT}, fixtures: openFixtures},
-  folder: {check: checkFolder, fixtures: () => [folderFixture()]}
+  folder: {check: checkFolder, fixtures: () => [folderFixture()]},
+  shade: {check: checkShade, options: {viewport: VIEWPORT, reducedMotion: "reduce"}}
 };
 
 module.exports = async function view3d(browser, cases = ["open"]) {
@@ -228,6 +229,52 @@ async function checkOpen(page, board) {
     await page.keyboard.press("2");
     await page.waitForFunction(() => WaffleCanvasGPU.hasView(WaffleNavHost.view().internals())); // 2D again: it prepares
   }
+}
+
+// A face with nothing over it is as bright with shadows as without, wherever it lies: on the rigid board, on a flex tail
+// recessed from both of its faces, on a part lower than that recess, on a stiffener and on a part of the other side that
+// looks out past the edge. The board beside a tall part is darker.
+async function checkShade(page) {
+  await page.addInitScript(() => localStorage.setItem("atrium.prefs", JSON.stringify({format: "atrium-prefs", version: 1,
+    values: {"general.efficiency": "never", "general.startPage": "never"}})));
+  await page.goto(APP);
+  await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
+  await page.evaluate(async () => {
+    await WaffleLazy.need(["WaffleStackup", "WaffleRigidFlex", "Waffle3D"]);
+    const box = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    const block = (id, maxZ) => ({id, name: id, prefix: "U", symbol: {pins: [], shapes: []}, footprint: {name: id, pads: [], shapes: [], bodies3d: [{type: "extruded", layer: "Mechanical 1", side: "Top",
+      ownerSide: "Top", sourceRecord: "b", identifier: "Body", minZ: 0, maxZ, rings: [box(-2, -2, 2, 2)]}]}});
+    const project = Waffle.project("Tail", [block("low", .2), block("tall", 3)]), doc = project.documents.find(d => d.kind === "pcb"), stack = WaffleStackup.preset(4), copper = stack.layers.filter(WaffleStackup.isCopper);
+    delete stack.derived;
+    doc.outline = box(0, 0, 60, 30);
+    stack.substacks = [{id: "flex", name: "Flex", flex: true, layers: WaffleStackup.flexLayers(copper.slice(1, 3).map(l => l.key || l.name), copper)}];
+    stack.regions = [{id: "rigid", name: "Rigid", stack: "main", points: box(0, 0, 30, 30)}, {id: "tail", name: "Tail", stack: "flex", points: box(30, 0, 60, 30)}];
+    stack.stiffeners = [{id: "stiff", name: "Stiffener", side: "Top", thickness: .2, material: "FR-4", points: box(48, 16, 58, 28)}];
+    doc.stackup = JSON.parse(JSON.stringify(stack));
+    doc.items = [["low", 10, 8], ["low", 40, 8], ["tall", 10, 22], ["tall", 12, 0, "Bottom"], ["low", 20, 22, "Bottom"], ["low", 45, 22, "Bottom"], ["tall", 20, 0]].map(([def, x, y, layer = "Top"], i) =>
+      ({id: "u" + i, kind: "part", def, ref: "U" + i, value: "", x, y, layer, angle: 0, showRef: false, pinNets: {}}));
+    await WaffleNavHost.openProject(project); await WaffleNavHost.selectDocument(doc.id); WaffleNavHost.act("view-3d");
+  });
+  await page.waitForFunction(() => Waffle3D.stats());
+  if (!await page.evaluate(() => Waffle3D.stats().webgl)) { console.log("SKIP browser 3D shade: no WebGL in this Chromium"); return; }
+  await page.waitForFunction(() => { const v = [...Waffle3D.viewers.values()][0]; return v?.stats && v.lastMatrices && !v.pending(); }, null, {timeout: 60000});
+  const seen = await page.evaluate(() => {
+    const view = [...Waffle3D.viewers.values()][0], {gl} = view.R, power = globalThis.WafflePower, px = new Uint8Array(4);
+    const points = {"view3d-top": {rigid: [20, 20], tail: [35, 22], "part on the rigid board": [10, 8], "part on the tail": [40, 8], stiffener: [53, 22], "part past the edge": [12, -1, 0], "beside a tall part": [12.3, 22]}, "view3d-bottom": {rigid: [15, 15], tail: [40, 15], "part on the rigid board": [20, 22, 0], "part on the tail": [45, 22, 0], "part past the edge": [20, -1], "beside a tall part": [11, 2.2, 0]}};
+    const read = command => {
+      view.command(command); view.renderNow();
+      return Object.entries(points[command]).map(([name, [x, y, z = view.scene().thickness]]) => {
+        const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, at = Waffle3D.math.project(view.lastMatrices.vp, [x, -y, z], w, h);
+        gl.readPixels(Math.round(at[0]), Math.round(h - at[1]), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        return [command.slice(7) + ", " + name, px[0] + px[1] + px[2]];
+      });
+    };
+    const all = () => Object.keys(points).flatMap(read), shaded = all();
+    globalThis.WafflePower = {...power, efficient: () => true};
+    try { return all().map(([name, plain], i) => ({name, plain, shaded: shaded[i][1]})); } finally { globalThis.WafflePower = power; }
+  });
+  console.log("3D shade: " + seen.map(s => s.name + " " + s.shaded + "/" + s.plain).join("; "));
+  assert.deepEqual(seen.filter(s => !(s.shaded > s.plain * .9)).map(s => s.name), ["top, beside a tall part", "bottom, beside a tall part"], "only what stands over a face shades it");
 }
 
 async function checkDemand(page) {
