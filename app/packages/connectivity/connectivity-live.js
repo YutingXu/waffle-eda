@@ -1184,7 +1184,7 @@ globalThis.WaffleConnectivityLive = (() => {
       N.islands=groups[k].length;
       air.set(N.name,{islands:groups[k],links:N.links});
     });
-    for(const N of gone){if(!N.strokes)kept.nets.delete(N.name);air.delete(N.name);if(N.links?.length)wires=true;N.links=N.wires=null;}
+    for(const N of gone){if(!N.strokes)kept.nets.delete(N.name);air.delete(N.name);if(N.links?.length)wires=true;N.links=N.wires=N.touched=null;}
     return wires;
   }
   // The result of a pass from what is kept. last: the result before it, whose rows and lists stand

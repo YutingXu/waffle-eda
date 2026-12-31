@@ -248,6 +248,12 @@ function compact() {
     // (the board let go before was still counted if something held it)
     assert.ok(held / result.stats.features > 500, "compact: a board let go is held by nothing (" + Math.round(held / result.stats.features) + " bytes per feature came with the next)");
   }
+  // A net with nothing but the strokes of a hatched pour stays, and keeps nothing of the edits that move them.
+  const strokes = [0, 1, 2].map(k => ({id: "stroke" + k, kind: "track", layer: "Top", net: "HATCH", width: .2, sourcePour: "hatch", points: [[-20, k * 3], [-15, k * 3]]}));
+  d.items.push(...strokes); J.record(project); pass();
+  for (const t of [...strokes, ...strokes]) { t.points = t.points.map(([x, y]) => [x + .1, y]); J.record(project, {doc: d, items: [t]}); pass(); }
+  assert.ok(cache.get(d).kept.nets.has("HATCH"), "compact: a net of strokes stays");
+  for (const N of cache.get(d).kept.nets.values()) assert.ok(!N.touched, "compact: net " + N.name + " keeps no list of what an edit touched");
   // A concave fill with a stroke reaches half its width past its outline, through every packed piece.
   const reach = A.sheet("pcb", "Reach");
   reach.items.push({id: "fill", kind: "graphic", layer: "Top", net: "F", fill: true, closed: true, width: .4, points: [[0, 0], [6, 0], [6, 1], [1, 1], [1, 6], [0, 6]]},
@@ -581,4 +587,5 @@ run(64, quick ? 150 : 260, 7, "board of thousands");
 run(12, quick ? 250 : 700, 77, "small board with net ties", true);
 run(64, quick ? 150 : 260, 78, "board of thousands with net ties", true);
 run(12, quick ? 250 : 700, 79, "small board with a hatched pour", false, true);
+run(12, quick ? 250 : 700, 80, "small board with net ties and a hatched pour", true, true);
 console.log("PASS kept islands: every pass equals the full inspection");
