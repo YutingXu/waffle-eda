@@ -6,7 +6,7 @@ if (!globalThis.WaffleCopper && typeof require === "function") require("./copper
 globalThis.WaffleResolvedGeometry = (() => {
   const G = globalThis, Host = G.WaffleKernelHost, bindings = new WeakMap(), views = new WeakMap(), lineage = new WeakMap();
   const pourCopies = new WeakMap(), copperBoxes = new WeakMap();
-  const historyLimit = 24, historyRows = 4096, noRegions = Object.freeze([]), EMPTY_BORES = Object.freeze({query: () => []});
+  const historyLimit = 24, historyRows = 4096, bulkRows = 2000, noRegions = Object.freeze([]), EMPTY_BORES = Object.freeze({query: () => []});
   const filmFields = ["maskExpansion", "pasteExpansion", "overrideExpansions", "tentVias", "tentTop", "tentBottom"];
   const FIXED_LAYERS = new Set(["Outline", "Top mask", "Bottom mask", "Top paste", "Bottom paste", "Silk", "Bottom silk"]);
   let generation = 0;
@@ -635,7 +635,9 @@ globalThis.WaffleResolvedGeometry = (() => {
     if (!edited) binding.history.length = 0;
     else {
       binding.history.push({previous, owners: edited});
-      const count = (ls, of) => { let n = 0; for (const x of ls) n += of(x); return n; }, most = Math.max(historyRows, count(binding.groups.values(), g => g.rows.size) / 2);
+      const count = (ls, of) => { let n = 0; for (const x of ls) n += of(x); return n; };
+      // (An edit of very many objects lets the steps before it go: a reader further behind reads the board again.)
+      const most = edited.size > bulkRows ? 0 : Math.max(historyRows, count(binding.groups.values(), g => g.rows.size) / 2);
       let held = count(binding.history, e => e.owners.size); while (binding.history.length > historyLimit || held > most && binding.history.length > 1) {
         const {owners} = binding.history.shift(); held -= owners.size; for (const {before} of owners.values()) dropExtent(before);
       }

@@ -212,6 +212,9 @@ function run(extra, steps, seed, label) {
   assert.equal(view.changes(second).kind, "cold", "and go once the steps together hold most of the board");
   const third = view.revision; view = step([tracks[0]]);
   assert.equal(items(third), 1);
+  const bulk = step(tracks.slice(0, 2040)).revision; view = step(tracks.slice(0, 2040));
+  assert.equal(items(bulk), 2040, "an edit of very many objects names them to a reader one step behind");
+  assert.equal(view.changes(third).kind, "cold", "and lets the steps before it go");
   U.reset();
 }
 // S3 #7: captureDefinitions must not reuse stale cloned def when definitionVersion returns null.
