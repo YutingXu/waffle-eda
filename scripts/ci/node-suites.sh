@@ -20,14 +20,18 @@ suite_paths=$(python3 -B "$root/tests/support/suite-paths.py" node "$@") || exit
 run_live_operations() {
   live_suite=$1; shift
   parts_dir=$(mktemp -d) || return 1
-  part_pids='' parts_result=0
+  part_pids='' parts_result=0 parts_late=''
   for part in "$@"; do
-    PART=$part/4 timeout "${NODE_TEST_TIMEOUT:-300}" node "$live_suite" > "$parts_dir/$part" 2>&1 & part_pids="$part_pids $!"
+    PART=$part/4 timeout "${NODE_TEST_TIMEOUT:-300}" node "$live_suite" > "$parts_dir/$part" 2>&1 & part_pids="$part_pids $!:$part"
   done
   for pid in $part_pids; do
-    wait "$pid" || parts_result=$?
+    wait "${pid%:*}" && continue
+    parts_result=$?
+    # The pair a stopped part was in (it prints each as it begins) goes last.
+    [ "$parts_result" -ne 124 ] || parts_late="${parts_late:+$parts_late; }part ${pid#*:}, $(grep '^[0-9]* s: ' "$parts_dir/${pid#*:}" | tail -n 1)"
   done
   cat "$parts_dir"/*; rm -r "$parts_dir"
+  [ -z "$parts_late" ] || echo "$parts_late"
   return "$parts_result"
 }
 
@@ -98,7 +102,8 @@ while IFS= read -r f <&3; do
   fi
   case $rc in
     0) echo "ok    $n"; continue ;;
-    124) detail="timed out after ${NODE_TEST_TIMEOUT:-300}s" ;;
+    124)
+      detail="timed out after ${NODE_TEST_TIMEOUT:-300}s; last: $(printf '%s\n' "$out" | awk 'NF {last = $0} END {print substr(last, 1, 240)}')" ;;
     *)
       detail=$(printf '%s\n' "$out" | sed -n 's/^FAIL \([0-9]* of [0-9]* steps: \)/\1/p')   # integration-browser names its failed steps
       [ -n "$detail" ] || detail=$(printf '%s\n' "$out" | awk '
