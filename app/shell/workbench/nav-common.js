@@ -168,7 +168,7 @@ globalThis.WaffleNavCommon = (() => {
   function asShown(host, doc, item) {
     if (item.kind === "part") return globalThis.WaffleChannelTabs?.shownView(host, doc)?.displayPart(item) ?? item;
     const net = globalThis.Waffle.itemNet(doc, item, () => netsShown(host, doc));
-    return net === (item.net || "") ? item : {...item, net};
+    return net === (item.net || "") ? item : {...globalThis.WafflePackedBoard.plain(item), net};
   }
   function syncPaletteScopes(d) {
     const scope = d.hasAttribute("data-palette-commands") ? "commands" : d.dataset.paletteScope || "";
