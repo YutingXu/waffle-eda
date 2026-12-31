@@ -4,7 +4,6 @@
 // itself is only read.
 globalThis.WaffleLibraryHarvestUI = (() => {
   const F = () => WaffleLibrarySourcesUI, S = () => WaffleLibrarySources, el = (...a) => WaffleNavCommon.el(...a);
-  const count = (k, one) => k.toLocaleString("en") + " " + one + (k === 1 ? "" : "s");
   const TRANSLATORS = new Set(["altium"]);
   // The import in front, or the project's last one.
   function source(host) {
@@ -16,7 +15,7 @@ globalThis.WaffleLibraryHarvestUI = (() => {
     row.noPad.length || row.noPin.some(number => number !== "0") ? F().mismatchText(row).replace(/^./, c => c.toUpperCase()) : "";
   const FIELD = {footprint: "footprint pads", parameters: "parameters"};
   const notes = row => [row.problem, row.beside ? "Not the same as " + row.beside.ref + ": " + row.beside.fields.map(k => FIELD[k] || k).join(", ") : "",
-    row.drawings ? "Drawn in " + row.drawings + " ways on the board, one is added" : ""].filter(Boolean).join(". ");
+    row.drawings ? "Drawn differently on the board in places, one drawing is added" : ""].filter(Boolean).join(". ");
   async function open(host) {
     const entry = source(host);
     if (!entry) { host.info("This project has no Altium files to take components from. Import an Altium project first."); return null; }
@@ -57,19 +56,19 @@ globalThis.WaffleLibraryHarvestUI = (() => {
       }, row => { row.touched = true; button(); });
       const different = rows.filter(row => stateOf(row) === "different").length;
       d.update({body: [K.propRow("Library", select), el("p", "Each component is saved as a draft with its symbol, footprint and 3D models. The project does not change."),
-        ...(failures ? [K.notice({tone: "danger", live: true, title: count(failures.length, "component") + (failures.length === 1 ? " was" : " were") + " not added.",
+        ...(failures ? [K.notice({tone: "danger", live: true, title: WaffleI18n.plural(failures.length, "component") + " not added.",
           text: failures.slice(0, 8).map(f => f.name + ": " + f.message).join(" ") + (failures.length > 8 ? " …" : "")})] : []),
-        ...(different ? [K.notice({tone: "warning", text: count(different, "component") + (different === 1 ? " differs" : " differ") + " from the library's own. Adding one saves it there as a new revision."})] : []),
+        ...(different ? [K.notice({tone: "warning", text: WaffleI18n.plural(different, "component") + " already in the library with other contents. Adding one saves it there as a new revision."})] : []),
         table.table], actions: [{label: "Cancel", role: "dismiss"}, add], status: message ?? summary()});
       button();
     }
     function summary() {
       const check = rows.filter(row => row.problem).length, same = rows.filter(row => stateOf(row) === "same").length;
-      return [count(rows.length, "component"), check && check.toLocaleString("en") + " to check", same && same.toLocaleString("en") + " in the library already"].filter(Boolean).join(" · ");
+      return [WaffleI18n.plural(rows.length, "component"), check && check.toLocaleString("en") + " to check", same && same.toLocaleString("en") + " in the library already"].filter(Boolean).join(" · ");
     }
     function button() {
       const chosen = table.chosen().length;
-      add.button.textContent = "Add " + count(chosen, "component"); add.button.disabled = !states || !chosen;
+      add.button.textContent = "Add " + WaffleI18n.plural(chosen, "component"); add.button.disabled = !states || !chosen;
     }
     function report(e) {
       if (d.open) paint(e?.name === "AbortError" ? undefined : K.statusLine(e.message, {tone: "danger"}));
@@ -105,7 +104,7 @@ globalThis.WaffleLibraryHarvestUI = (() => {
       try { saved = await done; } catch (e) { report(e); return false; }
       const added = saved.filter(row => !row.error).length, name = lib.name;
       const refused = saved.flatMap((row, i) => row.error ? [{name: defs[i].name, message: row.error.message}] : []);
-      host.info(count(added, "component") + " added to " + name + " as drafts." + (refused.length ? " " + count(refused.length, "component") + " could not be added." : ""));
+      host.info(WaffleI18n.plural(added, "component") + " added to " + name + " as drafts." + (refused.length ? " " + WaffleI18n.plural(refused.length, "component") + " could not be added." : ""));
       if (!d.open) return true;
       if (refused.length || saved.length < defs.length) {
         failures = refused.length ? refused : null;

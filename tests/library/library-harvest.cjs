@@ -8,7 +8,7 @@ require(root + "/app/packages/library/library-sources.js");
 const A = Waffle, H = WaffleLibraryHarvest, S = WaffleLibrarySources;
 const read = role => {
   const dir = path.join(root, "tests/fixtures/altium/pidp11-io-expander");
-  const files = fs.readdirSync(dir).filter(n => /\.(PrjPcb|SchDoc|PcbDoc)$/.test(n)).map(name => ({name, bytes: new Uint8Array(fs.readFileSync(path.join(dir, name)))}));
+  const files = ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"].map(name => ({name, bytes: new Uint8Array(fs.readFileSync(path.join(dir, name)))}));
   return WaffleTranslators.import(files, {translator: "altium", role});
 };
 const lands = [["1", -1, 0], ["2", 1, 0]];

@@ -76,7 +76,7 @@ module.exports = async function libraryHarvest(browser, shot = async () => {}) {
     assert.equal(await review.getByRole("combobox", {name: "Library", exact: true}).locator("option:checked").textContent(), "My library");
     assert.equal(await page.evaluate(() => made), 0, "looking makes no folder");
     await button(review, "Add " + rows + " components").click();
-    await review.getByText("1 component was not added.", {exact: true}).waitFor();
+    await review.getByText("1 component not added.", {exact: true}).waitFor();
     assert.ok((await review.textContent()).includes("The disk is full."));
     assert.equal(await page.evaluate(() => keptFiles.size), rows - 1);
     await shot(page, "5-refused");
