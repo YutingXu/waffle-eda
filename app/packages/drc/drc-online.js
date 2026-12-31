@@ -838,10 +838,9 @@ globalThis.WaffleDRCOnline = (() => {
       const canInspectOuter = outerMoved && !reader.own && typeof reader.store?.documentKeyVersions === "function";
       const printMatch = outerMoved && state.print != null && hint?.outer != null &&
         outerPrint(doc, hint.project) === state.print &&
-        pourMetaPrint(doc) === state.pourMetaPrint &&
         (hint.library != null || state.defsPrint != null && state.defsPrint === defsPrint(defs));
       const ruleBridge = printMatch && (rulesChanged || !!geometry);
-      const snapshotBridge = printMatch && !canInspectOuter && (state.docName === doc.name || !readsBoardName(state.compiled));
+      const snapshotBridge = printMatch && !canInspectOuter && pourMetaPrint(doc) === state.pourMetaPrint && (state.docName === doc.name || !readsBoardName(state.compiled));
       if (outerMoved && !ruleBridge && !canInspectOuter && !snapshotBridge) return rebuild("board dependencies changed");
       // What changed since the engine's last pass (edit-summary.js), from the journal it follows.
       reader.own?.record(doc, known ? hint.ids : null, known ? hint.items : null, outsideKey(rulesSig, deps));
