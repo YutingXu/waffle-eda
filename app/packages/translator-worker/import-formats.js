@@ -5,7 +5,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 if (!globalThis.WaffleSexpr && typeof require === "function") require("../../shared/parsers/sexpr.js");
 if (!globalThis.WaffleImportScrub && typeof require === "function") require("./import-scrub.js");
 if (!globalThis.WaffleKiCadRecords && typeof require === "function") require("../../shared/parsers/kicad-records.js");
-// Shared dispatcher and importer helpers for the KiCad, Eagle and EasyEDA importers.
+// Shared dispatcher and importer helpers for the KiCad, Eagle, EasyEDA and OrCAD importers.
 //
 // WaffleImportFormats is the entry point the editor and the MCP server use:
 //   handles(name)            -> true for an extension one of these importers reads
@@ -14,7 +14,7 @@ if (!globalThis.WaffleKiCadRecords && typeof require === "function") require("..
 //                               linking (KiCad project settings, sheet references)
 // Everything is written from the publicly documented file formats.
 globalThis.WaffleImportFormats = (() => {
-  const EXT = /\.(kicad_pro|kicad_sch|kicad_pcb|kicad_dru|kicad_sym|kicad_mod|sch|brd|lbr|json|epro|esch|epcb|epro2|eprj3|esch2|epcb2|eprj|eprj2)$/i;
+  const EXT = /\.(kicad_pro|kicad_sch|kicad_pcb|kicad_dru|kicad_sym|kicad_mod|sch|brd|lbr|json|epro|esch|epcb|epro2|eprj3|esch2|epcb2|eprj|eprj2|dsn)$/i;
   const handles = name => EXT.test(String(name || ""));
   const utf8 = bytes => new TextDecoder("utf-8").decode(bytes).replace(/^\uFEFF/, "");
   const ext = name => (/\.([^.\\/]+)$/.exec(name || "")?.[1] || "").toLowerCase();
@@ -362,6 +362,7 @@ globalThis.WaffleImportFormats = (() => {
       throw Error(`Unrecognised .${e} file. Waffle reads Eagle 6+ XML designs.`);
     }
     if (e === "json" || /^(epro2?|esch2?|epcb2?|eprj[23]?)$/.test(e)) return Y || missing("EasyEDA");
+    if (e === "dsn") return globalThis.WaffleOrcadImport || missing("OrCAD");
     throw Error("Unsupported file type ." + e + ".");
   }
   function read(name, bytes) {
@@ -392,7 +393,7 @@ globalThis.WaffleImportFormats = (() => {
       try {
         const r = importer.read(baseName(f.name), bytes, {utf8, unzip, base64, fidelity});
         results.push(scrub(r, fidelity));
-        if (importer.link && !hooks.includes(importer)) hooks.push(importer);
+        if ("link" in importer && !hooks.includes(importer)) hooks.push(importer);
       } catch (error) {
         // Stack overflows and allocation failures from hostile input become ordinary errors.
         const m = error instanceof RangeError ? "the file is malformed or too complex (" + error.message + ")" :

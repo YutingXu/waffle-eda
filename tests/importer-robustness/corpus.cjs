@@ -7,7 +7,7 @@ const pidp = altium + "PiDP11IOExpander.";
 const formats = [
   "altium-schdoc", "altium-pcbdoc", "altium-schlib", "altium-pcblib", "altium-project",
   "kicad-board", "kicad-sheet", "kicad-project", "kicad-symbol", "kicad-footprint",
-  "eagle-board", "eagle-sheet", "easyeda-board", "easyeda-sheet", "easyeda-pro", "easyeda-epcb", "easyeda-esch", "easyeda-log-board", "easyeda-log-sheet",
+  "eagle-board", "eagle-sheet", "easyeda-board", "easyeda-sheet", "easyeda-pro", "easyeda-epcb", "easyeda-esch", "easyeda-log-board", "easyeda-log-sheet", "orcad-design",
   "ipc2581", "gerber", "excellon", "step", "step-reference", "odb"
 ];
 const modes = ["original", "variation", "truncated", "missing"];
@@ -160,6 +160,17 @@ function build(format, mode, seed, round) {
     if (format !== "easyeda-pro") return [file(inner, data)];
     entries.set(inner, data);
     return [file("Demo.epro", WaffleZip.create(Array.from(entries, ([name, data]) => ({name, data})), {date: new Date(2000, 0, 1)}))];
+  }
+  if (format === "orcad-design") {
+    const data = bytes("orcad/cutiepi/CutiePi_V2.3-20210409.DSN");
+    if (mode === "original") return [file("Demo.dsn", data)];
+    if (mode === "truncated") return [file("Demo.dsn", prefix(data, rand))];
+    const c = CFB.read(data, {type: "buffer"}), pages = c.FullPaths.filter(p => /\/Pages\/[^/]+$/.test(p) && !p.endsWith("/"));
+    const page = pages[rand(pages.length)].split("/").slice(1).join("/");
+    if (mode === "variation") replaceStream(c, "Library", b => Buffer.from(b.toString("latin1").replaceAll("10K", 10 + rand(90) + "K"), "latin1"));
+    // One changed byte anywhere in a page, or a page that ends too early.
+    else replaceStream(c, page, b => { if (rand(2)) return prefix(b, rand); b[rand(b.length)] ^= 1 + rand(255); return b; });
+    return [file("Demo.dsn", Buffer.from(CFB.write(c, {type: "buffer"})))];
   }
   if (format === "step-reference") {
     const name = "kicad/Lab_Package.pretty/R_0603_Test.kicad_mod", source = bytes(name).toString();

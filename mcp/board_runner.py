@@ -327,6 +327,8 @@ MODULES = ModuleTable({
     "import-eagle": _app("packages/import-export-eagle-easyeda/import-eagle", "import-formats-base", "component-families"),
     "import-easyeda-log": _app("packages/import-export-eagle-easyeda/import-easyeda-log"),
     "import-easyeda": _app("packages/import-export-eagle-easyeda/import-easyeda", "import-formats-base", "import-easyeda-log", "source-file"),
+    "orcad-records": _app("packages/import-export-orcad/orcad-records", "source-file"),
+    "import-orcad": _app("packages/import-export-orcad/import-orcad", "import-formats-base", "orcad-records", "sch-curves"),
     "export-eagle": _app("packages/import-export-eagle-easyeda/export-eagle", "model", "erc", "board-shape", "flex-transfer", "import-eagle", "source-file", "translator-provenance"),
     "export-easyeda-standard": _app("packages/import-export-eagle-easyeda/export-easyeda-standard"),
     "export-easyeda-pro": _app("packages/import-export-eagle-easyeda/export-easyeda-pro"),
@@ -352,7 +354,7 @@ MODULES = ModuleTable({
     "source-copy": _app("packages/translator-worker/source-copy", "altium-io", "sch-patch", "pcb-patch", "sch-harness", "import-link"),
     # Imported board rules (import_design source_rules "use"): Altium source rules -> doc.rules, stale pours repoured.
     "import-rules": _app("packages/translator-worker/import-rules", "rules", "altium-rule-conversion", "polygon-pour", optional=True),
-    "import-formats": (None, ("import-formats-base", "polygon-pour", "import-kicad", "library-import-kicad", "import-eagle", "import-easyeda", "import-link", "board-shape-sources", "stackup", "hierarchy", "altium-io", "format-2-model"), False),
+    "import-formats": (None, ("import-formats-base", "polygon-pour", "import-kicad", "library-import-kicad", "import-eagle", "import-easyeda", "import-orcad", "import-link", "board-shape-sources", "stackup", "hierarchy", "altium-io", "format-2-model"), False),
     "netlist": _app("packages/eco-netlist/netlist", "model", "hierarchy", optional=True),
     "dxf": _app("packages/mcad-dxf/dxf", "model", "board-shape", optional=True),
     "mcad": _app("packages/mcad-dxf/mcad", "model", "sha256", "board-shape", "board-edit", "step-export", "part-models", "stackup", optional=True),
