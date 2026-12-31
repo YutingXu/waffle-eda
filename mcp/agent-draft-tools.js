@@ -226,17 +226,19 @@ globalThis.WaffleDraftTools = (() => {
       return inst ? {doc, part: {...i, ref: WaffleHierarchy.refIn(inst, i)}, inst} : [];
     }));
   }
-  /** Refuses to change a part of a sheet by its name in one channel: the sheet has one part for all of them. on: the documents that have a part of that name as well. */
-  function ofAll({doc, part}, on = []) {
-    const {ref} = doc.items.find(i => i.id === part.id);
-    refuse(part.ref + " is " + (on.length ? "on " + on.map(called_).join(" and on ") + ", and it is " : "") + ref + " on the sheet " + doc.name + ", which all its channels share. To change all of them, ask the user, then name " + ref + "."
+  /** Refuses to change a part or net of a sheet by its name in one channel: the sheet has one for all of them. on: the documents that have a part of that name as well. */
+  function ofAll({doc, part}, on = [], name = part.ref, ref = doc.items.find(i => i.id === part.id).ref) {
+    refuse(name + " is " + (on.length ? "on " + on.map(called_).join(" and on ") + ", and it is " : "") + ref + " on the sheet " + doc.name + ", which all its channels share. To change all of them, ask the user, then name " + ref + "."
       + (on.length ? " To change only " + on.map(d => d.name).join(" or ") + ", give its document_id." : ""));
+  }
+  function notOfAll(p, key, docs) {
+    const [shared] = docs.some(d => holds(d, key)) ? [] : inChannel(p, key, docs);
+    if (shared) ofAll(shared);
   }
   /** A part to change. */
   function partOf(p, key, id) {
     if (key == null || key === "") refuse("Name the part by its designator or ID.");
-    const docs = id != null ? [documentOf(p, id)] : p.documents, [shared] = docs.some(d => holds(d, key)) ? [] : inChannel(p, key, docs);
-    if (shared) ofAll(shared);
+    notOfAll(p, key, id != null ? [documentOf(p, id)] : p.documents);
     const doc = documentOf(p, id, d => holds(d, key), "No part " + key + " is in the project.");
     return {doc, part: A.findPart(doc, key)};
   }
@@ -735,7 +737,9 @@ globalThis.WaffleDraftTools = (() => {
   }
   const titled = i => ({kind: i.kind, name: nameOf(i), net: netOf(i)});
   function deleteObjects(a) {
-    const was = seen(), {removed} = call("delete_items", a);
+    const was = seen();
+    for (const key of a.designators || []) notOfAll(was, key, a.document_id != null ? [documentOf(was, a.document_id)] : was.documents);
+    const {removed} = call("delete_items", a);
     const ids = removed.map(r => r.id), gone = new Set(ids);
     const items = was.documents.flatMap(d => d.items.filter(i => gone.has(i.id)));
     return {parts: items.filter(i => i.kind === "part").map(nameOf), objects: items.filter(i => i.kind !== "part").map(titled), ids};
@@ -855,6 +859,12 @@ globalThis.WaffleDraftTools = (() => {
   }
   function connectPins(a) {
     const p = seen(), ids = a.pins.flatMap(x => p.documents.filter(d => d.kind === "schematic").flatMap(d => d.items.filter(i => i.kind === "part" && up(i.ref) === up(x.designator)).map(i => i.id)));
+    const sheet = a.sheet != null ? A.findDocument(p, a.sheet) : p.documents.find(d => d.kind === "schematic");
+    if (sheet?.kind === "schematic") {
+      for (const x of a.pins) notOfAll(p, x.designator, [sheet]);
+      const [on] = a.net == null ? [] : netIn(p, [sheet], net => up(net) === up(a.net), defsOf(p)), suffix = up(on?.at?.instance.suffix);
+      if (suffix && on.own.length && up(a.net).endsWith(suffix)) ofAll({doc: sheet}, [], a.net, on.own.join(", "));
+    }
     if (a.no_connect) return a.net == null ? leaveOpen(a, ids) : refuse("Name a net or leave the pins open with no_connect, not both.");
     const {untrusted_design_text: t} = call("connect", a);
     return {nets: [t.net], ids, notes: [...(t.warnings || []), ...(t.conflicts || []).map(c => c.designator + " pin " + c.pin + (c.net ? " is on " + c.net : " is on no net") + ", not on " + t.net + "."),

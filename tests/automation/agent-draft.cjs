@@ -73,8 +73,11 @@ require("../support/async-suite.cjs")(async () => {
     const {net, places: [on]} = await repeated.run("inspect_net", {net: "VSENSE_Ch2"});
     assert.deepEqual([net, on.document_id, on.pins.items.map(p => p.part)], ["VSENSE_Ch2", "Amp", ["R9_Ch2"]]);
     for (const what of [{part: "R9_Ch1"}, {net: "VSENSE_Ch1"}, {document_id: amp.id, highlight: ["R9_Ch1"]}]) assert.equal((await repeated.run("show_picture", {width: 200, ...what})).document_id, "Amp");
-    for (const [tool, args] of [["set_values", {changes: [{designator: "R9_Ch2", value: "1k"}]}], ["set_values", {document_id: amp.id, changes: [{designator: "R9_Ch2", value: "1k"}]}], ["move_parts", {component: "R9_Ch2", dx: 5}]])
+    for (const [tool, args] of [["set_values", {changes: [{designator: "R9_Ch2", value: "1k"}]}], ["set_values", {document_id: amp.id, changes: [{designator: "R9_Ch2", value: "1k"}]}], ["move_parts", {component: "R9_Ch2", dx: 5}],
+      ["connect_pins", {sheet: amp.id, net: "VSENSE", pins: [{designator: "R9_Ch2", pin: "2"}]}], ["delete_objects", {document_id: amp.id, designators: ["R9_Ch2"]}]])
       assert.equal((await repeated.run(tool, args)).reason, "R9_Ch2 is R9 on the sheet Amp, which all its channels share. To change all of them, ask the user, then name R9.");
+    assert.equal((await repeated.run("connect_pins", {sheet: amp.id, net: "VSENSE_Ch2", pins: [{designator: "R9", pin: "2"}]})).reason,
+      "VSENSE_Ch2 is VSENSE on the sheet Amp, which all its channels share. To change all of them, ask the user, then name VSENSE.");
     assert.match((await repeated.run("inspect_part", {component_id: "R9_Ch3", document_id: amp.id})).reason, /No component R9_Ch3 is on Amp/, "not an empty answer");
     assert.equal(JSON.stringify(amp.items), was);
     // On the board as well, the name is of a part there and of the one on the sheet: neither is changed alone in silence. The board can be named.
