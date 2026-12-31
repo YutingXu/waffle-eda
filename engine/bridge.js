@@ -1,16 +1,10 @@
 // The standalone kernel instance is also serialised into the pour workers. All its dependencies
 // travel with the selected module, so workers need no fetch or filesystem access.
-function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false, precompiled = null) {
+function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
   const stats = {calls: 0, fallbacks: 0, retired: 0};
   let api = null, memory = null, compiled = null, failure = null, ready = null, idle = null, retired = null;
 
   function decode(text) {
-    if (typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(text);
-    const Buf = globalThis["Buffer"];
-    if (typeof Buf === "function" && typeof Buf.from === "function") {
-      const b = Buf.from(text, "base64");
-      return new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
-    }
     if (typeof atob === "function") {
       const s = atob(text), out = new Uint8Array(s.length);
       for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
@@ -31,27 +25,16 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false, p
     if (!(e.memory instanceof WebAssembly.Memory) || e.engine_version() !== 7) throw Error("Unsupported Waffle engine module");
     api = e; memory = e.memory; compiled = module;
   }
-  if (mode !== "js" && (precompiled instanceof WebAssembly.Module || base64)) {
+  if (base64 && mode !== "js") {
     try {
-      if (precompiled instanceof WebAssembly.Module) {
-        if (asyncCompile && typeof WebAssembly.instantiate === "function")
-          ready = WebAssembly.instantiate(precompiled, {}).then(instance => accept(instance, precompiled)).catch(e => { base64 = null; failure = e; });
-        else accept(new WebAssembly.Instance(precompiled, {}), precompiled);
-      } else {
-        const bytes = decode(base64);
-        if (asyncCompile && typeof WebAssembly.instantiate === "function")
-          ready = WebAssembly.instantiate(bytes, {}).then(r => {
-            const pair = /** @type {{instance: WebAssembly.Instance, module: WebAssembly.Module}} */ (/** @type {unknown} */ (r));
-            accept(pair.instance, pair.module);
-          }).catch(e => { base64 = null; failure = e; });
-        else {
-          const module = new WebAssembly.Module(bytes);
-          accept(new WebAssembly.Instance(module, {}), module);
-        }
+      const bytes = decode(base64);
+      if (asyncCompile && typeof WebAssembly.instantiate === "function")
+        ready = WebAssembly.instantiate(bytes, {}).then(r => accept(r.instance, r.module)).catch(e => { failure = e; });
+      else {
+        const module = new WebAssembly.Module(bytes);
+        accept(new WebAssembly.Instance(module, {}), module);
       }
-    } catch (error) { base64 = null; failure = error; }
-  } else {
-    base64 = null;
+    } catch (error) { failure = error; }
   }
 
   // Typed views over a fresh buffer: memory may have grown since the last call.
@@ -103,7 +86,7 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false, p
     idle = setTimeout(() => {
       idle = null;
       if (stats.calls !== seen) rest();
-      else if (memory && memory.buffer.byteLength > IDLE_RETAINED_MAX && !retired?.deref()) {
+      else if (!retired?.deref()) {
         const old = memory;
         try { accept(new WebAssembly.Instance(compiled, {}), compiled); } catch { return; }
         retired = new WeakRef(old); stats.retired++;
@@ -171,7 +154,6 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false, p
     } catch (error) {
       return refuse(error);
     } finally {
-      if (memory) retire();
       rest();
     }
   }
@@ -338,13 +320,12 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false, p
     }
   }
 
-  const workerSource = () => api && base64 ? "globalThis.WaffleEngine=(" + createWaffleEngine.toString() + ")(" +
+  const workerSource = () => api ? "globalThis.WaffleEngine=(" + createWaffleEngine.toString() + ")(" +
     JSON.stringify(kind) + "," + JSON.stringify(base64) + ");\n" : "";
   return Object.freeze({
     get available() { return !!api; },
     // The bytes of the instance's linear memory now (0 without one).
     get memoryBytes() { return memory ? memory.buffer.byteLength : 0; },
-    get module() { return compiled; },
     get components() { return !!api?.pour_component; },
     componentWords: MAX_POUR_VALUES,
     get failure() { return failure ? String(failure.message || failure) : null; },
