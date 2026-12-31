@@ -660,14 +660,16 @@ async function atRest(locator, rest, limit) {
       changed = records.at(-1).target.parentElement?.className || records.at(-1).type;
     });
     changes.observe(node, {subtree:true, childList:true, characterData:true, attributes:true});
+    // A page of a panel that is not shown may keep the status it had.
+    const seen = selector => [...node.querySelectorAll(selector)].filter(shown => shown.checkVisibility());
     const underWay = () => {
       const modules = WaffleLazy.modules().filter(name => WaffleLazy.pending([name]));
       if (modules.length) return `loading ${modules}`;
       if (geometryOwed.size) return `no answer from ${[...geometryOwed].map(owed => owed.constructor.name)}`;
       // An action that waits for its question in another dialog is the user's, not work.
-      const asks = document.activeElement?.closest("dialog"), busy = node.querySelector('[aria-busy="true"]');
+      const asks = document.activeElement?.closest("dialog"), busy = seen('[aria-busy="true"]')[0];
       if (busy && !(asks && asks !== node)) return `aria-busy on ${busy.className || busy.tagName}`;
-      const status = [...node.querySelectorAll(".ui-status-text,[role=status]")].find(status => /^\w+ing\b.*…$/.test(status.textContent.trim()));
+      const status = seen(".ui-status-text,[role=status]").find(status => /^\w+ing\b.*…$/.test(status.textContent.trim()));
       return status ? `"${status.textContent.trim()}"` : null;
     };
     const look = () => {

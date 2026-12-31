@@ -262,8 +262,14 @@ async function sample(s, start) {
     const next = () => new Promise(resolve => requestAnimationFrame(resolve));
     // A frame's own work ends when a message sent in it arrives, after the page has drawn. The time between
     // two frames only comes in whole screen refreshes, which hides a slowdown or doubles it.
+    // It begins when the frame is due, or when the frame before has ended if that is later: the frames that catch up
+    // after one delay would count it again, about five times.
     const work = [], channel = new MessageChannel();
-    channel.port1.onmessage = event => work.push(performance.now() - event.data);
+    let ended = 0;
+    channel.port1.onmessage = event => {
+      const due = Math.max(event.data, ended);
+      work.push((ended = performance.now()) - due);
+    };
     await next();
     let last = await next();
     const result = [];
