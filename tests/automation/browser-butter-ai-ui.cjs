@@ -1559,7 +1559,7 @@ async function folderWalk(browser) {
   } finally { fs.rmSync(dir, {recursive:true, force:true}); }
 }
 
-// One project in several windows. What is typed in one outlives a question that another sends.
+// One project in several windows. What is typed in one outlives a question that another sends, and a thread that has questions of another window asks before it goes.
 async function windowsWalk(browser, profile) {
   const context = await browser.newContext({viewport:profile.viewport, hasTouch:profile.touch, reducedMotion:"reduce", deviceScaleFactor:1}), failed = [];
   let project;
@@ -1582,6 +1582,13 @@ async function windowsWalk(browser, profile) {
     await stored(b.page, ["Unsent plan of A", ["Question of B"]]);
     const c = await open();
     assert.deepEqual([await c.input.inputValue(), await c.page.evaluate(() => WaffleAskUI.turns.map(t => t.prompt))], ["Unsent plan of A", ["Question of B"]]);
+    assert.equal(await a.page.evaluate(async id => { await WaffleAskUI.newThread(); await WaffleAskUI.selectThread(id); return WaffleAskUI.turns.length; }, await a.view.locator("[data-thread-id]").first().getAttribute("data-thread-id")), 0);
+    await a.view.getByRole("button", {name:"More", exact:true}).click();
+    await a.page.getByRole("menuitem", {name:"Delete thread…"}).click();
+    const asks = a.page.getByRole("dialog", {name:"Delete this thread?", exact:true});
+    await asks.getByText("removes its 1 saved turn from").waitFor();
+    await asks.getByRole("button", {name:"Cancel"}).click();
+    await stored(a.page, ["Unsent plan of A", ["Question of B"]]);
     assert.deepEqual(failed.flat(), []);
   } finally { await context.close(); }
 }

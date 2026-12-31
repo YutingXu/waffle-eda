@@ -216,9 +216,10 @@ globalThis.WaffleAskUI = (() => {
   async function removeThread(id) {
     if (!id) return;
     if (id === activeThreadId && blockIfWorking("deleting this thread")) return;
-    const target = threads.find(t => t.id === id);
-    const turnCount = id === activeThreadId ? turns.length : (target?.turns?.length || 0);
-    const here = scopeHeld();
+    const target = threads.find(t => t.id === id), here = scopeHeld();
+    const stored = (await Store.listThreads(currentScopeKey()).catch(() => { /* silent: optional-cache */ return []; })).find(t => t.id === id); // it can have what another window asked
+    if (!here()) return;
+    const turnCount = Math.max(id === activeThreadId ? turns.length : target?.turns?.length || 0, stored?.turns.length || 0);
     if (turnCount > 0) {
       const yes = await G.WaffleShell.confirm("This permanently removes its " + turnCount + (turnCount === 1 ? " saved turn" : " saved turns") + " from this computer.",
         {title: "Delete this thread?", confirmLabel: "Delete", danger: true});
