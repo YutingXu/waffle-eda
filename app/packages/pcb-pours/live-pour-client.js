@@ -116,17 +116,17 @@ globalThis.WaffleLivePourClient = (() => {
   //   needed()        (optional) while it returns true, what the window shows needs the worker and its mirror
   //   service         REFILL or DRC; retried() is called when the user has a failed one tried again
   function create(createWorker = refillWorker, copy, needed, service = REFILL) {
-    let worker, models, mirror, active, specActive, waiting = null, sequence = 0, generation = 0, cacheBytes = 0;
+    let worker, models, mirror, active, specActive, waiting = null, sequence = 0, generation = 0;
     let revision = null, held = {}; // the board's revision, as last asked about, and the {project, doc} the worker is given
     const lasting = globalThis.WaffleJobHost.lasting({
       service:{owner:"pcb-pours", recovery:"rebuild", restarts:1, ...service}, subject, start, silenceMs,
       holding:{of:() => held.project, bytes, needed}, busy:() => !!specActive, revision:() => revision
     });
-    // A mirror with its indexes, plus the refill worker's reported session and nested-solver memory.
+    // A mirror with its indexes, and what the pours keep to be refilled in part. Fitted to boards of 400, 24,000 and
+    // 72,000 objects (heap and buffers of the worker, and of those it starts itself).
     function bytes() {
       const items = countItems(held.project);
-      if (service.id === DRC.id) return 16e6 + 3e3 * items;
-      return 16e6 + 1.2e3 * items + 2 * copperSize(held.doc) + cacheBytes;
+      return service.id === DRC.id ? 16e6 + 3e3 * items : 20e6 + 2.6e3 * items + 10 * copperSize(held.doc);
     }
     // A DRC request can wait behind a cancelled Manual DRC, which runs to the end: its own limit starts when the worker
     // reports that it started this request.
@@ -194,9 +194,9 @@ globalThis.WaffleLivePourClient = (() => {
       asked.then(over, over);
       return asked;
     }
-    // The worker lets go of its pours' sessions and nested solve workers (their next refill prepares
-    // and solves in full). Its mirror of the board stays.
-    function release() { cacheBytes = 0; worker?.postMessage({type:"release"}); }
+    // The worker lets go of its pours' sessions (their next refill prepares and solves in full). Its
+    // mirror of the board stays.
+    function release() { worker?.postMessage({type:"release"}); }
     function cancelSpeculate() {
       if (!specActive) return false;
       const request = specActive;
@@ -321,7 +321,7 @@ globalThis.WaffleLivePourClient = (() => {
         if (gone) return;
         gone = error || moved();
         opened.terminate();
-        worker = null; models = null; mirror = null; held = {}; cacheBytes = 0;
+        worker = null; models = null; mirror = null; held = {};
         if (specActive) finishSpec(specActive, null, null);
         if (active) finish(active, gone);
       }
@@ -335,8 +335,6 @@ globalThis.WaffleLivePourClient = (() => {
       opened.onmessage = ({data}) => {
         spoke = true;
         if (worker !== opened || !data) return;
-        if (typeof data.cacheBytes === "number") cacheBytes = data.cacheBytes;
-        if (data.type === "memory") return;
         const isSpec = !!data.speculative;
         const request = isSpec ? specActive : active;
         if (!request || data.id !== request.id) return;
