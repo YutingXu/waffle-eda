@@ -1,6 +1,7 @@
 "use strict";
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
+if (!globalThis.WaffleCopper && typeof require === "function") require("./copper.js");
 // Stored poured-copper codec: binary contour rings, run interning, board signatures, decoding, arcs & diffs.
 globalThis.WafflePCBPours = (() => {
   const unit = .00000254, encode = b => globalThis.WaffleBase64.encode(b), decode = t => globalThis.WaffleBase64.decode(t);
@@ -119,9 +120,11 @@ globalThis.WafflePCBPours = (() => {
     return {p, rules: ruleBook ?? doc.rules ?? (b && {...b, list: b.list.filter(r => !/^erc[A-Z]/.test(r.type) && (!r.boards || r.boards.includes(doc.id)))}) ?? null}; };
   const hasCustomSourceScope = rules => { const sp = sourceScopeProvider;
     return !!(sp?.needsScopeTrace ? sp.needsScopeTrace(rules) : rules?.list?.some(r => r.enabled !== false && (r.type === "clearance" || r.type === "polygonConnect") && [r.scope, r.scope2].some(s => s?.languageVersion === 1 && !globalThis.WaffleDesignQueryRecord?.toSelector(s)))); };
+  const baseBoard = (doc, project) => globalThis.WaffleCopper?.baseOf?.(doc, project) ?? {doc, project};
   const drain = g => { let r = g.next(); while (!r.done) r = g.next(); return r.value; };
   const signature = (doc, defs, project, verify = false, ruleBook, publication) => drain(signatureSteps(doc, defs, Infinity, project, verify, ruleBook, publication));
   function* signatureSteps(doc, defs, chunk = Infinity, project, verify = false, ruleBook, publication, memo = null) {
+    ({doc, project} = baseBoard(doc, project));
     const H = new Int32Array(2); H[0] = 2166136261; H[1] = 5381;
     let n = 0, published = null, sink = null, live = 0;
     const numberText = new Map(), digest = (a, b) => (a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0"), FNV_PRIME = 16777619;
@@ -201,12 +204,13 @@ globalThis.WafflePCBPours = (() => {
     const stamp = digest(H[0], H[1]); if (publication) publication.sig = published ? digest(...published) : stamp; return stamp;
   }
   const withoutPours = doc => ({...doc, items: doc.items.filter(i => i.kind !== "polygon")});
-  const artworkSignature = (doc, defs, project, rules) => api.signature(withoutPours(doc), defs, project, false, rules);
-  const heldArtwork = (stamp, doc, defs, project, rules) => stamp ? heldStamp(stamp, withoutPours(doc), defs, project, false, rules) : null;
+  const artworkSignature = (doc, defs, project, rules) => { ({doc, project} = baseBoard(doc, project)); return api.signature(withoutPours(doc), defs, project, false, rules); };
+  const heldArtwork = (stamp, doc, defs, project, rules) => { if (!stamp) return null; ({doc, project} = baseBoard(doc, project)); return heldStamp(stamp, withoutPours(doc), defs, project, false, rules); };
   const matchesSignature = (doc, defs, project, rules, publication) => !!heldStamp(doc.sourcePourSignature ?? doc.pcbDrawing?.sourceHatchSignature, doc, defs, project, true, rules, publication);
   const heldStamp = (...a) => drain(heldStampSteps(...a));
   function* heldStampSteps(stamp, doc, defs, project, verify, rules, publication, chunk = Infinity) {
     if (!stamp) return null;
+    ({doc, project} = baseBoard(doc, project));
     const signed = WaffleLayers.signed, now = yield* api.signatureSteps(doc, defs, chunk, project, verify, rules, publication), board = [doc, defs, project || projectOf(doc)];
     const written = now && WaffleLayers.named(...board) && signed.open(stamp, now, doc) ? WaffleLayers.asWritten(...board) : null;
     if (written) signed.settle(stamp, now, stamp === (yield* api.signatureSteps(written.doc, written.defs, chunk, written.project, verify, rules && written.rules(rules))));

@@ -189,6 +189,7 @@ globalThis.WaffleResolvedGeometry = (() => {
   }
   function boardGeometry(project, doc, binding, transform, instancePath, panelProfile) {
     const {defs, defaults} = binding, {items, ...meta} = doc, source = binding.detached ? meta : sourceCopy(meta);
+    if (G.WaffleCopper.baseOf(doc, project).doc !== doc) G.WaffleCopper.shareCopper(source, doc, project, project);
     const layers = immutable(material().layers(doc, project)), substrateTop = layers.find(l => l.kind === "dielectric" && l.z)?.z[1];
     return {doc: source, project, defs, defaults, layers, transform, substrateTop, boreCopper: new Map(layers.filter(l => l.kind === "copper").map(l => [l.name, l.z])),
       landRules: module("WaffleMaskOpenings").rulesForView(doc, project), documentId: panelProfile ? binding.root.id : doc.id, instancePath: Object.freeze(instancePath), panelProfile};
@@ -557,6 +558,11 @@ globalThis.WaffleResolvedGeometry = (() => {
       if ((!cur && source.revision.kind !== "snapshot") || (cur && (cur.project !== project || cur.root !== root || cur.token !== source.revision))) throw stale();
       cur?.view?.assertCurrent();
       const copy = clone(project), snapshot = copy.documents.find(d => d.id === root.id), defs = new Map(copy.library.map(d => [d.id, d]));
+      for (let i = 0; i < project.documents.length; i++) {
+        const orig = project.documents[i];
+        if (orig?.kind === "pcb" && G.WaffleCopper.baseOf(orig, project).doc !== orig)
+          G.WaffleCopper.shareCopper(copy.documents[i], orig, project, copy);
+      }
       const binding = {project: copy, root: snapshot, defs, defaults, detached: true, preview: 0, inputProject: project, outputRegions: outputRegions && clone(outputRegions)};
       cold(binding, pathPlan(binding)); delete binding.inputProject;
       return binding.view = makeView(binding, binding.token = revision(binding, "snapshot"), () => {}, () => ({kind: "cold"}));

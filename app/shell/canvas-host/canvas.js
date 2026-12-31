@@ -465,13 +465,21 @@ globalThis.WaffleCanvas = (() => {
     return {size,dx:0,dy:net ? (i.at==="below" ? 1.4*size : -.52*size) : 0,align:net ? "center" : "left"};
   }
   const page=()=>globalThis.WaffleNavHost, textProjects=new WeakMap(),textRevisions=new WeakMap();
+  const isCopperLayer=layer=>WaffleLayers.index(layer)>=0;
+  function copperBase(doc,project){
+    const owner=project!==undefined?project:textProject(doc);
+    const base=WaffleCopper.baseOf(doc,owner??undefined);
+    return base.doc!==doc?base:null;
+  }
   function textProject(doc){
     const explicit=textProjects.get(doc);if(explicit)return explicit;
     const active=page()?.project?.();return active?.documents?.includes(doc)?active:null;
   }
-  function boardText(i,doc){
+  function boardText(i,doc,layer){
     if(i.sourceTextBox?.letterSet!=null && T)i=T.withLetters(i,doc);
     if(!(T?.hasDynamicText || T?.hasProjectText)?.(i))return i;
+    const cu=isCopperLayer(layer ?? i.layer)?copperBase(doc):null;
+    if(cu)return T.projectItem(i,cu.project,null,cu.doc);
     const project=textProject(doc),state=textRevisions.get(doc);
     return T.projectItem(i,project,state?.project===project?state?.version:null,doc);
   }
@@ -492,8 +500,12 @@ globalThis.WaffleCanvas = (() => {
     const b=row.box||partTextBounds(row,doc);
     return Math.max(b[0]-p[0],p[0]-b[2],b[1]-p[1],p[1]-b[3],0);
   }
-  function footprintText(shape,part,doc,def){
-    return shape.kind==="text"?boardText(A.special(shape,part,def),doc):shape;
+  function footprintText(shape,part,doc,def,layer){
+    if(shape.kind!=="text")return shape;
+    const targetLayer=layer ?? WaffleLayers.shapeLayer(part,shape);
+    const cu=isCopperLayer(targetLayer)?copperBase(doc):null;
+    const sourcePart=cu?WaffleCopper.basePart(cu.doc,part.id)||part:part;
+    return boardText(A.special(shape,sourcePart,def),doc,targetLayer);
   }
   function textBox(i, pcb, doc) {
     if(!pcb&&SCH)return SCH.labelBox(i,doc);
@@ -795,8 +807,8 @@ globalThis.WaffleCanvas = (() => {
         return;
       }
       if(pcb&&T&&i.kind==="label"){
-        const text=boardText(i,doc);
-        T.draw(ctx,text,scale,selected || lit ? accent : PCB.ink(boardLayer(i),i,opts,false),{layer:boardLayer(i)});
+        const layer=boardLayer(i),text=boardText(i,doc,layer);
+        T.draw(ctx,text,scale,selected || lit ? accent : PCB.ink(layer,i,opts,false),{layer});
         if(selected)boardSelectionBox(ctx,T.hitBox(text),scale);
         return;
       }
@@ -826,7 +838,7 @@ globalThis.WaffleCanvas = (() => {
     const hide=opts.hide?.size?opts.hide:null, lodInfo=lod?.info, lodSkip=lod?.skip?.size?lod.skip:null;
     const hasSelected=!!(opts.selected || opts.selectedIds?.size), hasHighlight=!!opts.highlight, hasNetColors=!!opts.netColors?.size;
     const noSpecial=!hasSelected && !hasHighlight && !hasNetColors, padCaptionMin=PCB.padCaptionMinPx;
-    const hasAnnotations=!!doc.pcbDrawing?.annotations, showDefaultRef=.68*scale>3.3;
+    const hasAnnotations=!!doc.pcbDrawing?.annotations, showDefaultRef=.68*scale>3.3, cuBase=orderOnly?null:copperBase(doc,opts.project);
     let at=-1;
     function bucket(layer){
       if(names){if(!names.has(layer)){names.add(layer);met.set(layer,at);}return;}
@@ -885,10 +897,19 @@ globalThis.WaffleCanvas = (() => {
       }else if(names){
         for(const layer of PCB.partTextLayers(doc,i,def))
           if(!names.has(layer) && PCB.visible(layer,i,opts))bucket(layer);
-      }else for(const row of PCB.partText(doc,i,def)){
-        if(!PCB.visible(row.text.layer,i,opts))continue;
-        bucket(row.text.layer).labels.push(i,row);
-        shown=true;
+      }else{
+        const partSource=cuBase?WaffleCopper.basePart(cuBase.doc,i.id):null;
+        for(const row of PCB.partText(doc,i,def)){
+          if(!PCB.visible(row.text.layer,i,opts))continue;
+          if(partSource && isCopperLayer(row.text.layer))continue;
+          bucket(row.text.layer).labels.push(i,row);
+          shown=true;
+        }
+        if(partSource)for(const row of PCB.partText(cuBase.doc,partSource,def)){
+          if(!isCopperLayer(row.text.layer) || !PCB.visible(row.text.layer,partSource,opts))continue;
+          bucket(row.text.layer).labels.push(partSource,row);
+          shown=true;
+        }
       }
       if(selectedParts && shown && isChosen)selectedParts.push(i);
     }
@@ -979,7 +1000,7 @@ globalThis.WaffleCanvas = (() => {
         for(const s of group.shapes){
           if(opts.hideRegionGuides&&s.cutout)continue;
           const lit=hasHighlight && s.net===opts.highlight,ink=PCB.ink(pass.layer,s,opts,selected||lit);
-          const shape=footprintText(s,i,doc,s.kind==="text"?getDef(defs,i,doc):undefined);
+          const shape=footprintText(s,i,doc,s.kind==="text"?getDef(defs,i,doc):undefined,pass.layer);
           if(s.kind==="text" && (i.mirror || T && s.upright)){
             ctx.save();if(i.mirror)ctx.scale(-1,1);if(i.angle)ctx.rotate(-A.rad(i.angle));ctx.translate(-i.x,-i.y);
             if(T)T.draw(ctx,shape,scale,ink,{frame:i,layer:pass.layer});
@@ -1001,7 +1022,7 @@ globalThis.WaffleCanvas = (() => {
         const i=pass.labels[n],row=pass.labels[n+1],text=row.text;
         if(text.size*scale<=(row.kind==="designator"?2.4:3.3))continue;
         const ink=PCB.ink(pass.layer,i,opts,hasSelected && chosen(i,opts));
-        if(T)T.draw(ctx,boardText(text,doc),scale,ink,{lod:0});
+        if(T)T.draw(ctx,boardText(text,doc,pass.layer),scale,ink,{lod:0});
         else{
           const {x,y,angle,mirror,vertical,horizontal}=fallbackLabel(text);
           ctx.save();ctx.translate(x,y);if(angle)ctx.rotate(A.rad(angle));if(mirror)ctx.scale(-1,1);
@@ -1031,14 +1052,22 @@ globalThis.WaffleCanvas = (() => {
     const {at}=PCB.footprintPlacement(i);
     for(const group of PCB.footprintLayers(i,fp))for(const s of group.shapes){
       if(s.kind!=="text")continue;
-      const shape=footprintText(s,i,doc,def);
+      const shape=footprintText(s,i,doc,def,group.layer);
       if(!shape.text)continue;
       const framed=i.mirror || s.upright;
       add(group.layer,s.net,3,shape.size || .75,
         T.toPrimitives(shape,framed?{frame:i,layer:group.layer,preview:true}:{layer:group.layer,preview:true}),framed?null:at);
     }
+    const cuBase=copperBase(doc),partSource=cuBase?WaffleCopper.basePart(cuBase.doc,i.id):null;
     for(const row of PCB.partText(doc,i,def)){
-      const text=boardText(row.text,doc);
+      if(partSource && isCopperLayer(row.text.layer))continue;
+      const text=boardText(row.text,doc,row.text.layer);
+      if(!text.text)continue;
+      add(row.text.layer,null,row.kind==="designator"?2.4:3.3,row.text.size,T.toPrimitives(text,{}),null);
+    }
+    if(partSource)for(const row of PCB.partText(cuBase.doc,partSource,def)){
+      if(!isCopperLayer(row.text.layer))continue;
+      const text=boardText(row.text,doc,row.text.layer);
       if(!text.text)continue;
       add(row.text.layer,null,row.kind==="designator"?2.4:3.3,row.text.size,T.toPrimitives(text,{}),null);
     }
@@ -1048,7 +1077,7 @@ globalThis.WaffleCanvas = (() => {
   // module has loaded.
   function itemVectorText(i,doc){
     if(!T || i.kind!=="label")return null;
-    const text=boardText(i,doc), layer=boardLayer(i);
+    const layer=boardLayer(i), text=boardText(i,doc,layer);
     if(!text.text)return [];
     const ink=T.toPrimitives(text,{layer,preview:true});
     const size=text.size>0?text.size:.75;

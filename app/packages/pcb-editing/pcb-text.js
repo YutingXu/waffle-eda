@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("./pcb-appearance.js");
 if (!globalThis.WaffleStrokeFont && typeof require === "function") require("../../shared/geometry-graphics/stroke-font.js");
 
@@ -660,11 +661,15 @@ globalThis.WafflePCBText = (() => {
     }
     return key;
   }
+  const isCopperLayer = layer => WaffleLayers.index(layer) >= 0;
   function collect({item,doc,project,defs,emit,diagnose}) {
     if(!item)return;
-    for(const placed of placedTexts(item,doc,defs)){
-      const lettered=placedInk(placed,doc,project);
-      if(!lettered)continue;
+    const base = globalThis.WaffleCopper?.baseOf?.(doc, project);
+    const cuDoc = base && base.doc !== doc ? base.doc : null, cuProject = cuDoc ? base.project : project;
+    const cuItem = cuDoc && item.kind === "part" ? globalThis.WaffleCopper.basePart(cuDoc, item.id) || item : item;
+    const emitPlaced = (placed, useDoc, useProject) => {
+      const lettered=placedInk(placed,useDoc,useProject);
+      if(!lettered)return;
       const {text,ink}=lettered, {member,layer,role,authoredDegrees=placed.source.angle||0}=placed;
       const metadata={text:{content:text.text,origin:[text.x||0,text.y||0],authoredDegrees,
         clockwiseDegrees:(((text.angle||0)+180)%360+360)%360-180,
@@ -675,7 +680,12 @@ globalThis.WafflePCBText = (() => {
         {kind:"stroke",centerline:edges(path.points),width:path.width},metadata);
       for(const [i,poly] of ink.polygons.entries())emit([...member,"region",String(i)],role,layer,
         {kind:"region",islands:[{outer:edges(poly.outer,true),holes:poly.holes.map(h=>edges(h,true))}]},metadata);
+    };
+    for(const placed of placedTexts(item,doc,defs)){
+      if(cuDoc && isCopperLayer(placed.layer))continue;
+      emitPlaced(placed,doc,project);
     }
+    if(cuDoc)for(const placed of placedTexts(cuItem,cuDoc,defs,isCopperLayer))emitPlaced(placed,cuDoc,cuProject);
   }
   // A justified native ink rectangle is already exact. Culling, selecting, and
   // drawing a subpixel preview can use it without tracing a single glyph.

@@ -6,7 +6,10 @@ const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of [
   "model", "parts", "spatial", "connectivity", "pcb-appearance", "pcb-pours", "board-shape", "stackup",
   "sch-appearance", "sch-objects", "hierarchy", "vectorize", "pcb-text-rich", "pcb-text", "canvas", "canvas-fast",
+  "signals", "net-intent", "query", "calculation-intent", "calculation-core", "note-fields", "query-fields",
+  "design-query", "design-query-context", "rules", "project-rules",
   "zip", "bom", "variants", "fab-outputs", "path-record", "pdf", "print", "output-jobs", "follow", "polygon-pour",
+  "pcb-draw", "mask-openings", "resolved-geometry",
   "source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"
 ]) {
   require(appFile(m + ".js"));
@@ -393,6 +396,258 @@ function worldBoxOf(project, doc, item) {
   } finally {
     WafflePolygonPour.live.reset();
     WafflePolygonPour.live.setMode(prevMode);
+  }
+}
+
+// ------------------------------------------------------------------ 9. Non-empty assembly variants never invalidate copper pours or change bare-board copper
+{
+  const PC = WafflePCBPours, PP = WafflePolygonPour, F = WaffleFabOutputs, B = WaffleBOM;
+  const sample = WaffleParts.example();
+  const baseRDef = A.clone(sample.library.find(d => d.id === "std-r"));
+
+  function makeCopperProject(customizeDef) {
+    const rDef = A.clone(baseRDef);
+    if (customizeDef) customizeDef(rDef);
+    const proj = A.project("Variant Copper", [rDef]);
+    const [sch, brd] = proj.documents;
+    brd.outline = [[0, 0], [40, 0], [40, 30], [0, 30]];
+    const s1 = {...A.instantiate(proj, rDef, [10, 10], 0, {ref: "R1", link: "link-R1"}), value: "10k"};
+    const b1 = {...A.instantiate(proj, rDef, [10, 10], 0, {ref: "R1", link: "link-R1"}), layer: "Top", value: "10k", pinNets: {"1": "SIG1", "2": "GND"}};
+    sch.items.push(s1);
+    brd.items.push(b1);
+    WaffleSignals.attach(proj);
+    return {proj, sch, brd, defs: new Map(proj.library.map(d => [d.id, d]))};
+  }
+  const topPdfFills = (proj, brd, variant) => {
+    const built = PR.build(proj, {date, documents: [brd.id], layerSets: ["top"], variant, attachments: false, viewerLayers: true});
+    const page = built.pages.find(p => p.kind === "pcb");
+    return {
+      fills: page.list.filter(op => op.k === "p" && op.fill).length,
+      layerOps: layer => page.list.filter(op => op.layer?.name === brd.name + " · " + layer),
+      searchable: page.marks.map(m => m.text || m.item?.value || "").join(" "),
+      bytes: latin1(built.bytes({compress: false}))
+    };
+  };
+
+  // 9a. Imported sourceFill + sourcePourSignature + connectStyle: "auto" + variant value override (10k -> 4.7k)
+  {
+    const {proj, brd, defs} = makeCopperProject();
+    brd.items.push(Object.assign(PP.make([[2, 2], [38, 2], [38, 28], [2, 28]], {layer: "Top", net: "SIG1", connectStyle: "auto", removeDeadCopper: false}), {id: "p1"}));
+    const reg = PC.region([[[2, 2], [38, 2], [38, 28], [2, 28]]], "Top", "SIG1", {polygon: "p1"});
+    brd.pcbDrawing = {annotations: {}, pours: [reg], sourceFill: true};
+    PC.storeSignature(brd, defs, proj);
+    const v = V.create(proj, {name: "AltVal"});
+    V.setParts(proj, v.id, ["link-R1"], {alternate: {value: "4.7k"}});
+    const vCopy = V.apply(proj, v.id), vBrd = vCopy.documents.find(d => d.kind === "pcb");
+
+    assert.equal(PC.matchesSignature(brd, defs, proj), true, "base imported sourceFill matches signature");
+    assert.equal(PC.matchesSignature(vBrd, defs, vCopy), true, "variant copy keeps matching imported sourceFill signature");
+    assert.equal(F.analyse(proj, brd.id, {variant: null}).copper.state, "current");
+    assert.equal(F.analyse(proj, brd.id, {variant: v.id}).copper.state, "current", "Gerber keeps imported sourceFill current on variant");
+    PP.repourAll(vBrd, defs, {project: vCopy});
+    assert.equal(brd.pcbDrawing.sourceFill, true, "repourAll on variant copy does not mutate base sourceFill");
+
+    const basePdf = topPdfFills(proj, brd, null);
+    const varPdf = topPdfFills(proj, brd, v.id);
+    assert.equal(varPdf.fills, basePdf.fills, "PDF keeps imported sourceFill pour on variant");
+    // Also exercise the canvas matchesSignature fallback when the pour engine is not loaded.
+    const savedEngine = globalThis.WafflePolygonPour;
+    try {
+      globalThis.WafflePolygonPour = undefined;
+      assert.equal(topPdfFills(proj, brd, v.id).fills, basePdf.fills, "PDF keeps imported sourceFill pour without pour engine");
+    } finally {
+      globalThis.WafflePolygonPour = savedEngine;
+    }
+
+    // Assembly drawing, Pick & Place, BOM, and PDF searchable text still show the variant's overridden value.
+    assert.ok(varPdf.bytes.includes("4.7k"), "PDF searchable text still shows variant value 4.7k");
+    const varModel = F.analyse(proj, brd.id, {variant: v.id});
+    assert.ok(F.assembly(varModel, "Top", F.settle({date})).content.includes("Variant AltVal"), "assembly drawing stamps variant name");
+    assert.ok(F.pickPlace(varModel, F.settle({date})).content.includes('"4.7k"'), "pick and place shows variant value");
+    assert.equal(B.collect(proj, {source: "pcb", variant: v.id}).parts.find(e => e.ref === "R1").comment, "4.7k", "BOM shows variant value");
+  }
+
+  // 9b. Imported sourcePourSignature + active polygonConnect rule (non-"polygon" style) + imported artwork freshness
+  {
+    const {proj, brd, defs} = makeCopperProject();
+    const all = WaffleDesignQueryRecord.selector("all");
+    proj.rules = {version: 3, units: "mm", list: [
+      {id: "pc1", type: "polygonConnect", name: "Direct", enabled: true, priority: 1, style: "direct", scope: all}
+    ]};
+    brd.items.push(Object.assign(PP.make([[2, 2], [38, 2], [38, 28], [2, 28]], {layer: "Top", net: "SIG1", connectStyle: "relief", removeDeadCopper: false}), {id: "p1"}));
+    const art = PC.region([[[2, 2], [38, 2], [38, 28], [2, 28]]], "Top", "SIG1", {});
+    brd.pcbDrawing = {annotations: {}, pours: [art]};
+    PC.storeSignature(brd, defs, proj);
+    const v = V.create(proj, {name: "AltRule"});
+    V.setParts(proj, v.id, ["link-R1"], {alternate: {value: "4.7k"}});
+    const vCopy = V.apply(proj, v.id), vBrd = vCopy.documents.find(d => d.kind === "pcb");
+    assert.equal(PC.matchesSignature(vBrd, defs, vCopy), true, "polygonConnect rule keeps signature match on variant");
+    assert.equal(F.analyse(proj, brd.id, {variant: v.id}).copper.imported.fresh, true, "imported artwork stays fresh on variant");
+    const artStamp = PC.artworkSignature(brd, defs, proj);
+    assert.equal(PC.artworkSignature(vBrd, defs, vCopy), artStamp, "artworkSignature on variant copy matches base");
+    assert.equal(PC.heldArtwork(artStamp, vBrd, defs, vCopy), artStamp, "heldArtwork on variant copy holds base stamp");
+  }
+
+  // 9c. Engine-poured + connectStyle: "auto" + variant shunt value override (10k -> 10 mOhm in powerPart)
+  {
+    const {proj, brd, defs} = makeCopperProject(def => {
+      def.footprint.name = "R_custom";
+      def.footprintName = "R_custom";
+      def.footprint.pads = [
+        {number: "1", x: -2.5, y: 0, w: 1.5, h: 1.5, shape: "rect", layer: "Top"},
+        {number: "2", x: 2.5, y: 0, w: 1.5, h: 1.5, shape: "rect", layer: "Top"},
+        {number: "3", x: 0, y: 2.5, w: 1, h: 1, shape: "rect", layer: "Top"}
+      ];
+    });
+    brd.items.push(Object.assign(PP.make([[2, 2], [38, 2], [38, 28], [2, 28]], {layer: "Top", net: "SIG1", connectStyle: "auto", removeDeadCopper: false}), {id: "p1"}));
+    const v = V.create(proj, {name: "Shunt"});
+    V.setParts(proj, v.id, ["link-R1"], {alternate: {value: "10 mOhm"}});
+
+    // Even when unpoured (solved on the fly during export), base and variant produce identical Top copper.
+    const unpouredBase = F.analyse(proj, brd.id, {variant: null});
+    const unpouredVar = F.analyse(proj, brd.id, {variant: v.id});
+    assert.equal(JSON.stringify(unpouredVar.layers.get("Top")), JSON.stringify(unpouredBase.layers.get("Top")), "unpoured auto-connect pour fills identically for base and shunt variant");
+
+    // Once poured on the base board, the variant copy stays current in inspectCopper, Gerber, and PDF.
+    PP.apply(brd, defs, {project: proj, reuse: false});
+    const vCopy = V.apply(proj, v.id), vBrd = vCopy.documents.find(d => d.kind === "pcb");
+    assert.equal(PP.inspectCopper(vBrd, defs, {project: vCopy}).state, "current", "shunt variant keeps engine-poured auto-connect pour current");
+    assert.equal(F.analyse(proj, brd.id, {variant: v.id}).copper.state, "current", "Gerber does not repour on shunt variant");
+    const baseRepour = PP.repourAll(brd, defs, {project: proj});
+    const varRepour = PP.repourAll(vBrd, defs, {project: vCopy});
+    assert.deepEqual(varRepour.signatures, baseRepour.signatures, "repourAll on variant copy returns base signatures");
+    assert.deepEqual(
+      varRepour.regions.map(r => [r.layer, r.net, r.polygon, r.bounds, r.data]),
+      baseRepour.regions.map(r => [r.layer, r.net, r.polygon, r.bounds, r.data]),
+      "repourAll on variant copy returns identical copper regions to base"
+    );
+    const basePdf = topPdfFills(proj, brd, null), varPdf = topPdfFills(proj, brd, v.id);
+    assert.equal(varPdf.fills, basePdf.fills, "PDF keeps engine-poured auto-connect pour on shunt variant");
+    assert.ok(varPdf.bytes.includes("10 mOhm"), "PDF searchable text still shows shunt variant value");
+    assert.equal(B.collect(proj, {source: "pcb", variant: v.id}).parts.find(e => e.ref === "R1").comment, "10 mOhm");
+  }
+
+  // 9d. Engine-poured + copper text ({R1.Value}, footprint .Comment, and copper boardLabels value) + silkscreen .Comment
+  {
+    const {proj, brd, defs} = makeCopperProject(def => {
+      def.footprint.shapes.push(
+        {kind: "text", layer: "Top", x: 0, y: 3, angle: 0, size: 1.2, text: ".Comment"},
+        {kind: "text", layer: "Silk", x: 0, y: -3, angle: 0, size: 1.2, text: ".Comment"}
+      );
+    });
+    const r1 = brd.items.find(i => i.ref === "R1");
+    r1.boardLabels = [{field: "value", at: [0, -6], angle: 0, size: 1.2, layer: "Top"}];
+    brd.items.push(
+      Object.assign(PP.make([[2, 2], [38, 2], [38, 28], [2, 28]], {layer: "Top", net: "GND", connectStyle: "relief", removeDeadCopper: false}), {id: "p1"}),
+      {id: "lbl-cu", kind: "label", layer: "Top", x: 20, y: 15, angle: 0, size: 1.5, text: "{R1.Value}"}
+    );
+    const v = V.create(proj, {name: "LongVal"});
+    V.setParts(proj, v.id, ["link-R1"], {alternate: {value: "4.7k 0.1% 1206"}});
+
+    // STEP artwork even when unpoured (filled.size > 0, board !== doc in stepArtwork): Top text matches base, Silk differs.
+    const stepTexts = (variant, layer) => [...F.stepArtwork(proj, brd.id, {variant}).view.features({layer})]
+      .filter(f => f.text).map(f => [f.key.owner.id, f.key.member.join("/"), f.text.content]).sort();
+    assert.deepEqual(stepTexts(v.id, "Top"), stepTexts(null, "Top"), "unpoured STEP Top copper text matches base on variant");
+    assert.ok(stepTexts(v.id, "Top").every(([, , text]) => text === "10k"), "STEP Top copper text keeps base value 10k");
+    assert.ok(stepTexts(v.id, "Silk").some(([, , text]) => text === "4.7k 0.1% 1206"), "STEP Silkscreen text shows variant value");
+
+    PP.apply(brd, defs, {project: proj, reuse: false});
+    const vCopy = V.apply(proj, v.id), vBrd = vCopy.documents.find(d => d.kind === "pcb");
+
+    assert.equal(PP.inspectCopper(vBrd, defs, {project: vCopy}).state, "current", "copper text referencing R1 value keeps pour current on variant");
+    const baseModel = F.analyse(proj, brd.id, {variant: null});
+    const varModel = F.analyse(proj, brd.id, {variant: v.id});
+    assert.equal(varModel.copper.state, "current", "Gerber does not repour copper text on variant");
+    assert.equal(JSON.stringify(varModel.layers.get("Top")), JSON.stringify(baseModel.layers.get("Top")), "Gerber Top copper (pour + copper text + copper boardLabels) is identical across variants");
+    assert.notEqual(JSON.stringify(varModel.layers.get("Silk")), JSON.stringify(baseModel.layers.get("Silk")), "Gerber Silkscreen still updates to variant comment");
+
+    // Poured STEP artwork: Top copper text still matches base while Silk shows variant value.
+    assert.deepEqual(stepTexts(v.id, "Top"), stepTexts(null, "Top"), "poured STEP Top copper text matches base on variant");
+    assert.notDeepEqual(stepTexts(v.id, "Silk"), stepTexts(null, "Silk"), "poured STEP Silkscreen text differs on variant");
+
+    // PDF Top copper vector ops match base identically while Silkscreen ops differ.
+    const basePdf = topPdfFills(proj, brd, null), varPdf = topPdfFills(proj, brd, v.id);
+    assert.equal(varPdf.fills, basePdf.fills, "PDF keeps pour around copper text on variant");
+    const opShape = op => ({k: op.k, fill: op.fill, d: op.d, w: op.w});
+    assert.deepEqual(varPdf.layerOps("Top").map(opShape), basePdf.layerOps("Top").map(opShape), "PDF Top copper vector ops match base identically on variant");
+    assert.notDeepEqual(varPdf.layerOps("Silk").map(opShape), basePdf.layerOps("Silk").map(opShape), "PDF Silkscreen vector ops update to variant value");
+
+    // Direct canvas vectorization helpers (partVectorText & itemVectorText) keep copper text on base while updating Silk.
+    const r1Base = brd.items.find(i => i.ref === "R1"), r1Var = vBrd.items.find(i => i.ref === "R1");
+    const lblBase = brd.items.find(i => i.id === "lbl-cu"), lblVar = vBrd.items.find(i => i.id === "lbl-cu");
+    const partVecBase = WaffleCanvas.partVectorText(r1Base, defs.get(r1Base.def), brd);
+    const partVecVar = WaffleCanvas.partVectorText(r1Var, defs.get(r1Var.def), vBrd);
+    assert.deepEqual(partVecVar.filter(t => t.layer === "Top"), partVecBase.filter(t => t.layer === "Top"), "partVectorText Top copper matches base");
+    assert.notDeepEqual(partVecVar.filter(t => t.layer === "Silk"), partVecBase.filter(t => t.layer === "Silk"), "partVectorText Silk updates to variant");
+    assert.deepEqual(WaffleCanvas.itemVectorText(lblVar, vBrd), WaffleCanvas.itemVectorText(lblBase, brd), "itemVectorText Top copper label matches base");
+
+    assert.ok(varPdf.bytes.includes("4.7k 0.1% 1206"), "PDF searchable text shows variant value");
+    assert.ok(F.assembly(varModel, "Top", F.settle({date})).content.includes("Variant LongVal"), "assembly drawing stamps variant name");
+    assert.ok(F.pickPlace(varModel, F.settle({date})).content.includes('"4.7k 0.1% 1206"'), "pick and place shows variant value");
+    assert.equal(B.collect(proj, {source: "pcb", variant: v.id}).parts.find(e => e.ref === "R1").comment, "4.7k 0.1% 1206", "BOM shows variant value");
+  }
+
+  // 9e. Engine-poured + scoped clearance rule + baseOf(doc, null) + mutation detachment + displayPours deep clone
+  {
+    const {proj, brd, defs} = makeCopperProject();
+    brd.items.find(i => i.ref === "R1").parameters = {MaxW: "0.35 mm"};
+    brd.items.push({id: "t1", kind: "track", layer: "Top", net: "SIG1", width: 0.2, points: [[20, 10], [30, 10]]});
+    const all = WaffleDesignQueryRecord.selector("all");
+    proj.rules = {version: 3, units: "mm", list: [
+      {id: "c1", type: "clearance", name: "ParamRef", enabled: true, priority: 1, gap: 0.6, scope: {languageVersion: 1, source: "track where width > R1.MaxW"}, scope2: all},
+      {id: "c2", type: "clearance", name: "Default", enabled: true, priority: 2, gap: 0.2, scope: all, scope2: all}
+    ]};
+    const poly = Object.assign(PP.make([[2, 2], [38, 2], [38, 28], [2, 28]], {layer: "Top", net: "GND", connectStyle: "relief", removeDeadCopper: false}), {id: "p1"});
+    delete poly.clearance;
+    brd.items.push(poly);
+    PP.apply(brd, defs, {project: proj, reuse: false});
+    const v = V.create(proj, {name: "NarrowW"});
+    V.setParts(proj, v.id, ["link-R1"], {params: {MaxW: "0.10 mm"}});
+    const vCopy = V.apply(proj, v.id), vBrd = vCopy.documents.find(d => d.kind === "pcb");
+
+    assert.equal(PP.inspectCopper(vBrd, defs, {project: vCopy}).state, "current", "scoped clearance reading part parameter stays current on variant");
+    assert.equal(F.analyse(proj, brd.id, {variant: v.id}).copper.state, "current", "Gerber keeps scoped-rule pour current on variant");
+    assert.equal(topPdfFills(proj, brd, v.id).fills, topPdfFills(proj, brd, null).fills, "PDF keeps scoped-rule pour on variant");
+
+    // baseOf(vBrd, null) treats null as omitted and resolves to the base board and base project.
+    assert.deepEqual(WaffleCopper.baseOf(vBrd, null), {doc: brd, project: proj}, "baseOf(vBrd, null) resolves base doc and project");
+    assert.equal(PC.matchesSignature(vBrd, defs, null), PC.matchesSignature(brd, defs, proj), "matchesSignature(vBrd, defs, null) matches base");
+
+    // Explicit different project / stricter rules passed alongside vBrd are still respected.
+    const stricterRules = A.clone(WaffleRules.stored(brd, proj));
+    stricterRules.list.find(r => r.id === "c2").gap = 0.8;
+    const stricterProj = {...proj, rules: stricterRules};
+    assert.equal(PP.inspectCopper(vBrd, defs, {project: stricterProj}).state, "stale", "explicit different options.project is still respected on variant board");
+    assert.equal(PP.inspectCopper(vBrd, defs, {project: vCopy, rules: stricterRules}).state, "stale", "explicit options.rules is still respected on variant board");
+
+    // displayPours on a deep-cloned shareCopper copy keeps current regions and filters stale ones via regionCurrent.
+    const deepCopy = A.clone(vBrd);
+    WaffleCopper.shareCopper(deepCopy, brd, proj, vCopy);
+    assert.equal(PP.displayPours(deepCopy, defs, {project: vCopy}).length, 1, "displayPours keeps current cloned regions");
+    assert.equal(PP.displayPours(deepCopy, defs, {project: stricterProj}).length, 0, "displayPours drops stale cloned regions");
+
+    // Structural mutation detaches shareCopper cleanly (items push, WaffleCopper.replace, and self-cycle guard).
+    const mutated = V.apply(proj, v.id).documents.find(d => d.kind === "pcb");
+    assert.equal(WaffleCopper.baseOf(mutated, null).doc, brd);
+    mutated.items.push({id: "extra-track", kind: "track", layer: "Top", net: "SIG1", width: 0.2, points: [[5, 5], [8, 5]]});
+    assert.equal(WaffleCopper.baseOf(mutated, null).doc, mutated, "mutating copy.items detaches shareCopper");
+
+    const replaced = V.apply(proj, v.id).documents.find(d => d.kind === "pcb");
+    replaced.pcbDrawing = A.clone(replaced.pcbDrawing);
+    WaffleCopper.shareCopper(replaced, brd, proj, vCopy);
+    WaffleCopper.replace(replaced, {pours: replaced.pcbDrawing.pours, signatures: replaced.pcbDrawing.pourSignatures, version: replaced.pcbDrawing.pourSignatureVersion, stamp: replaced.sourcePourSignature});
+    assert.equal(WaffleCopper.baseOf(replaced, null).doc, replaced, "WaffleCopper.replace detaches shareCopper");
+
+    const dropped = V.apply(proj, v.id).documents.find(d => d.kind === "pcb");
+    dropped.pcbDrawing = A.clone(dropped.pcbDrawing);
+    WaffleCopper.shareCopper(dropped, brd, proj, vCopy);
+    WaffleCopper.drop(dropped, ["p1"]);
+    assert.equal(WaffleCopper.baseOf(dropped, null).doc, dropped, "WaffleCopper.drop detaches shareCopper");
+
+    const a = {id: "a", items: []}, b = {id: "b", items: []};
+    WaffleCopper.shareCopper(a, b, proj, vCopy);
+    WaffleCopper.shareCopper(b, a, vCopy, proj);
+    assert.equal(WaffleCopper.baseOf(b, null).doc, b, "shareCopper refuses self-cycle");
   }
 }
 

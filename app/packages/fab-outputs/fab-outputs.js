@@ -636,10 +636,12 @@ globalThis.WaffleFabOutputs = (() => {
     const board = filled.size ? {...doc, items:doc.items.filter(item => !filled.has(item.sourcePour))} : doc;
     const exact = source.documents.includes(board) ? source :
       {...source, documents:[...source.documents.filter(d => d.id !== board.id), board]};
+    if (board !== doc && WaffleCopper.baseOf(doc, source).doc !== doc) WaffleCopper.shareCopper(board, doc, source, exact);
     return {view:globalThis.WaffleGeometryReceipts.outputSnapshot(exact, board, policy, copper.regions || []), copper};
   }
   function analyse(input, requested, options) {
     const {project, doc} = boardFor(input, requested, options), defs = new Map(project.library.map(d => [d.id, d]));
+    const copperBase = WaffleCopper.baseOf(doc, project), hasCopperBase = copperBase.doc !== doc;
     const film = options?.provenance && globalThis.WaffleTranslatorPrecision?.forExport(project, options.provenance, "gerber");
     const retainedDrill = doc.sourceDrillDrawing && options?.provenance && globalThis.WaffleTranslatorProvenance?.drillDrawing(options.provenance,doc.id);
     // A note with a length in it is given as parts (Waffle.units): the files read it in mm, and warnings() in a reader's unit.
@@ -738,7 +740,9 @@ globalThis.WaffleFabOutputs = (() => {
       }
       const cu = copper(layer), fn = cu ? (s.net ? "Conductor" : "NonConductor") : undefined, net = cu && s.net ? {net: s.net} : null;
       if (s.kind === "text" || s.kind === "label") {
-        const ink = WafflePCBText.physicalInk(s, doc, project, {frame,layer});
+        const ink = cu && hasCopperBase
+          ? WafflePCBText.physicalInk(s, copperBase.doc, copperBase.project, {frame: frame ? WaffleCopper.basePart(copperBase.doc, frame.id) || frame : null, layer})
+          : WafflePCBText.physicalInk(s, doc, project, {frame, layer});
         if (ink.unsupported) note("Characters missing from the stroke font were plotted as \"?\".", ink.unsupported);
         if (ink.fallback) note(ink.fallback);
         for (const st of ink.strokes) add(layer, {t:"stroke",points:st.points,width:st.width,fn});
@@ -911,8 +915,11 @@ globalThis.WaffleFabOutputs = (() => {
         const fpPads = fp.pads || [];
         for (let pi = 0; pi < fpPads.length; pi++) { const p = fpPads[pi]; if (trace) member = p; pad(p, i, pi); }
         if (trace) member = null;
+        const partSource = hasCopperBase ? WaffleCopper.basePart(copperBase.doc, i.id) : null;
         for(const {text} of PCB.partText(doc,i,def,film?.item(doc,i)||i))
-          authoredGraphic(text.layer,text,null,0);
+          if (!copper(text.layer) || !partSource) authoredGraphic(text.layer,text,null,0);
+        if (partSource) for(const {text} of PCB.partText(copperBase.doc,partSource,def,film?.item(copperBase.doc,partSource)||partSource))
+          if (copper(text.layer)) authoredGraphic(text.layer,text,null,0);
         parts.push({item: i, def, fp, side});
       } else if (i.kind === "pad" || i.kind === "via") {
         if (i.kind === "via") via(i, [i.x, i.y]); else pad({...i, angle: i.angle || 0}, null);
