@@ -633,7 +633,7 @@ globalThis.WaffleECO = (() => {
       if(boardNets.has(s)||claimed.has(s)||(byBefore.get(s)||[]).length)continue;
       claimed.add(s);
       // Only the pads the schematic moves to the new name follow it; disconnected pads keep their own row.
-      renames.set(b,add({action:"renameNet",id:changeId("renameNet",b),object:b,document:board.name,before:b,after:s,copper:boardNets.get(b).copper,
+      renames.set(b,add({action:"renameNet",id:changeId("renameNet",b),object:b,document:board.name,before:b,after:s,copper:boardNets.get(b).copper,sameNet:b+"|"+s,
         pads:rows.filter(r=>r.after===s).map(r=>[r.partId,r.n])}));
     }
     for(const b of kept)issues.add("Net "+b+" is not in the schematics, but some of its pads were not compared. It is kept.");
@@ -651,6 +651,8 @@ globalThis.WaffleECO = (() => {
         sheet:r.c.sheet.id,sheetName:r.c.sheet.name,document:board.name,before:r.before,after:r.after});
       const requires=[r.addId,r.fpId,r.after&&addNets.get(r.after)].filter(Boolean);
       if(requires.length)ch.requires=requires;
+      // The board calls the net of the sheet by another name, which no sheet has: each of its pads, and the rename, tell that one difference.
+      if(r.before&&!schNets.has(r.before)&&(addNets.has(r.after)||claimed.has(r.after)))ch.sameNet=r.before+"|"+r.after;
       const ren=r.before&&renames.get(r.before);
       if(ren&&ren.after===r.after)ch.via=ren.id;
     }
@@ -992,11 +994,12 @@ globalThis.WaffleECO = (() => {
   const plan=(project,opts)=>globalThis.WaffleComponentMatch.finish(planSteps(project,{...opts,background:false}));
   const planAsync=(project,opts,active)=>globalThis.WaffleComponentMatch.inSlices(planSteps(project,{...opts,background:true}),active);
   function comparisonSummary(plan){
-    const reviews=plan.review?.pending||0;
+    const reviews=plan.review?.pending||0,nets=new Set();
     let count=reviews,forward=0,reverse=0,conflicts=0,ignored=0;
     for(const c of plan.changes){
       if(c.ignored)ignored++;
       if(!(c.selected||c.conflict))continue;
+      if(c.sameNet&&!c.conflict){if(nets.has(c.sameNet))continue;nets.add(c.sameNet);} // one difference, whatever pads it has
       count++;
       if(c.conflict)conflicts++;
       if(c.use==="reverse")reverse++;

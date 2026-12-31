@@ -476,7 +476,7 @@ module.exports = async function gallery(browser) {
         await page.keyboard.press("Tab");
         const ring = await target.evaluate(n => {
           const hasRing = el => { const cs = getComputedStyle(el); return cs.outlineStyle !== "none" || cs.boxShadow !== "none"; };
-          const frame = n.closest(".ui-stepper,.ui-field-measure");
+          const frame = n.closest(".ui-stepper,.ui-field-measure,.ui-composer");
           return n === document.activeElement && document.documentElement.dataset.focusNav === "keys" && (hasRing(n) || (!!frame && hasRing(frame)));
         });
         if (!ring) rings.push(await target.evaluate(n => n.className));

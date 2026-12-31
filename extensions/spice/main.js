@@ -689,6 +689,14 @@ exports.activate = function (api, context) {
     const rows = res.x.map((x, i) => [x, ...dataCols.map(c => c[i] ?? "")].join(","));
     return api.files.export("simulation-" + res.type + ".csv", head.join(",") + "\n" + rows.join("\n") + "\n");
   });
+  const sourcesOf = text => text.split(/\r?\n/).slice(1).map((line, i) => ({line, at: i + 1, name: /^\s*([VI]\S*)\s/i.exec(line)?.[1]})).filter(s => s.name);
+  // The netlist with this source as the input of an AC analysis: 1 V (or 1 A), where it has no AC amplitude of its own.
+  function driven(text, name) {
+    const all = sourcesOf(text), found = all.find(s => s.name.toLowerCase() === String(name).toLowerCase());
+    if (!found) throw Error("No source of the circuit is called " + name + ". " + (all.length ? "It has " + all.map(s => s.name).join(", ") + "." : "It has none: place a source part first."));
+    if (/\sac\b/i.test(found.line)) return text;
+    return text.split(/\r?\n/).map((line, i) => i === found.at ? line.replace(/^(\s*\S+\s+\S+\s+\S+)/, "$1 AC 1") : line).join("\n");
+  }
   reg("simulate", async (args = {}) => {
     lib();
     if (args.bench || !args.netlist) await syncBenches();
@@ -703,13 +711,20 @@ exports.activate = function (api, context) {
     let text = args.netlist, nodeOf = n => n, out = null;
     if (!text) { out = await netlist(a, extraDirs); text = out.text; nodeOf = out.nodeOf; }
     else if (extraDirs.length) { const block = extraDirs.join("\n"); text = /^\s*\.end\b/im.test(text) ? text.replace(/^\s*\.end\b/im, block + "\n.end") : text + "\n" + block; }
+    if (a.type === "ac" && a.source != null) text = driven(text, a.source);
     const engine = args.engine || (Object.hasOwn(ENGINES, bench?.engine) ? bench.engine : "builtin"), simOpts = {};
     if (args.temp != null) simOpts.temp = typeof args.temp === "string" ? S.num(args.temp) : args.temp;
     if (args.monteCarlo) simOpts.monteCarlo = args.monteCarlo;
     else if (bench?.mcMode && bench.mcMode !== "off") simOpts.monteCarlo = {distribution: bench.mcMode, runs: bench.mcRuns || 20, seed: bench.mcSeed ?? 1};
     if (args.four) simOpts.four = args.four;
     const res = await solve(engine, text, a, out || {}, simOpts);
+    const nets = out && new Set(Object.values(out.nodeMap).map(n => n.toLowerCase())), lost = nets && (args.probes || []).filter(p => !X.GROUND.test(p) && !nets.has(String(p).toLowerCase())); // before summary: nodeOf takes any name in
     const outSummary = summary({res, an: a, nodeOf, nodeMap: out?.nodeMap || {}}, args.probes || (!args.netlist ? bench?.probes : null), text, !args.netlist);
+    if (lost?.length) outSummary.warnings = [...outSummary.warnings, "The circuit has no net " + lost.join(", ") + "."];
+    const unmodelled = (out?.coverage?.rows || []).filter(r => r.rung === "Missing").map(r => r.ref);
+    if (unmodelled.length) outSummary.warnings = [...outSummary.warnings, "Left out, because they have no SPICE model: " + unmodelled.join(", ") + "."];
+    if (!sourcesOf(text).length) outSummary.warnings = [...outSummary.warnings, "The circuit has no source, so every voltage is 0. Place a source part."];
+    else if (res.type === "ac" && !sourcesOf(text).some(s => /\sac\b/i.test(s.line))) outSummary.warnings = [...outSummary.warnings, "No source drives the AC analysis, so every signal is 0. Name one with source: " + sourcesOf(text).map(s => s.name).join(", ") + "."];
     if (res.type === "tran") {
       const pl = safePowerLoss(res, out || text);
       if (pl) {

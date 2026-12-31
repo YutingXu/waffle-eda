@@ -633,15 +633,15 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(ruleRep.total, afterRule.length + ruleRep.stale.length);
 
       // Markers hidden -> redrawBoard suppressed even when violations change!
-      M.setVisible(false, host);
+      WaffleProblemMarks.setVisible(false);
       redraws = 0;
       edit(() => {
         const tr = host.doc().items.find(i => i.id === "ta15");
         tr.points = tr.points.map(([x, y]) => [x, y + 20]);
       });
       await drain();
-      assert.equal(redraws, 0, "hidden DRC markers suppress redrawBoard on online update");
-      M.setVisible(true, host);
+      assert.equal(redraws, 0, "hidden problem markers suppress redrawBoard on online update");
+      WaffleProblemMarks.setVisible(true);
 
       // Finding 3 regression: replacing an undrawn courtyard violation in-place with a drawn clearance violation
       // (encoded via delta.replaced with empty delta.added) MUST trigger redrawBoard().

@@ -9,7 +9,7 @@ for (const m of [
   "model", "parts", "pcb-appearance", "canvas", "pcb-pours", "stackup", "board-shape",
   "rigid-flex", "zip", "bom", "variants", "fab-outputs", "step-export", "step-import",
   "undo-store", "nav-common", "pcb-edit", "collision-3d", "mcad-xml", "mcad", "mcad-idx",
-  "mcad-step", "view3d", "view3d-edit"
+  "mcad-step", "view3d", "view3d-edit", "view3d-draft"
 ]) require(appFile(m + ".js"));
 require("../support/3d-geometry.cjs");
 
@@ -1193,4 +1193,23 @@ function snapU1(set, axis, sign, faces = (face, top) => [face, top], options = {
   assert.equal(mixInline?.model?.asset?.ownerId, undefined, "inline asset stays inline without native ownerId");
 }
 
-console.log("PASS view3d-edit: ray-plane move, grid snap, rotate, flip, STEP face extraction, face mating, Format 2 safety, and guards.");
+// What a suggestion makes of a board stands where it stands once applied: a part that goes to the other side with its body, a new
+// part, and a trace of what left (view3d-draft.js).
+function checkDraft() {
+  const project = WaffleParts.example(), doc = project.documents.find(d => d.kind === "pcb"), defs = new Map(project.library.map(d => [d.id, d]));
+  const meshed = board => S.mesh(S.model({...project, documents: [board]}, board, {components: true, copper: false, silk: false, holes: false, vias: false, deferBodyModels: true, deferNativeModels: true}), {tolerance: .02});
+  const from = doc.items.find(i => i.ref === "C1"), gone = doc.items.find(i => i.ref === "R1").id;
+  const to = {...from, x: from.x + 4, y: from.y - 3, angle: 90, layer: "Bottom"}, added = {...from, id: "new", ref: "C9", x: from.x + 8};
+  const applied = {...doc, items: [...doc.items.filter(i => i.id !== gone).map(i => i === from ? to : i), added]};
+  const now = meshed(doc).parts;
+  const box = p => { const at = [], m = p.matrix; for (let i = 0; i < p.positions.length; i += 3) at.push([0, 1, 2].map(r => m[r] * p.positions[i] + m[4 + r] * p.positions[i + 1] + m[8 + r] * p.positions[i + 2] + m[12 + r])); return [0, 1, 2].flatMap(r => [Math.min(...at.map(q => q[r])), Math.max(...at.map(q => q[r]))]); };
+  const draft = {items: [to, added], added: [added], moved: [{from, to}], gone: [gone], defs}, take = done => globalThis.WaffleView3DDraft.parts(now, project, doc, draft, WaffleSTEP.model(project, doc).board.thickness, done);
+  return new Promise((done, fail) => take(error => error ? fail(error) : done())).then(() => {
+    const drawn = take(), made = id => drawn.find(p => p.kind === "component" && p.id === id && p.draft === "made"), real = id => meshed(applied).parts.find(p => p.kind === "component" && p.id === id);
+    for (const id of [from.id, "new"]) vnear(box(made(id)), box(real(id)), 1e-3, "drafted " + id);
+    assert.equal(made(from.id).side, "Bottom");
+    assert.deepEqual(drawn.filter(p => p.draft === "gone").map(p => p.id).sort(), [from.id, gone].sort());
+  });
+}
+
+require("../support/async-suite.cjs")(() => checkDraft().then(() => console.log("PASS view3d-edit: ray-plane move, grid snap, rotate, flip, STEP face extraction, face mating, Format 2 safety, a suggestion in 3D, and guards.")));

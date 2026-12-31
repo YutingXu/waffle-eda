@@ -31,6 +31,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 SERVER = ROOT / "mcp" / "server.py"
 sys.path.insert(0, str(ROOT / "mcp"))
+from agent_tool_list import current_call  # noqa: E402
 from automation import ToolError  # noqa: E402  (the server's own error type and shape)
 from commands import ALIASES, COMMANDS  # noqa: E402
 from server import error_result  # noqa: E402
@@ -62,6 +63,7 @@ def visible(arm, tool):
 
 def hidden(arm, name, args):
     """The hidden tool a call would reach (itself, a run_command alias's target or a pipeline step's), or None."""
+    name, args = current_call(name, args)  # an old name reaches the same tool
     if not isinstance(name, str) or not visible(arm, name):
         return str(name)
     args = args if isinstance(args, dict) else {}

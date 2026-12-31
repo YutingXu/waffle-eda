@@ -22,7 +22,7 @@
 if (!globalThis.WaffleFindings && typeof require === "function") require("../../kernel/findings/findings.js");
 globalThis.WaffleCrossFindings = (() => {
   const G = globalThis, K = () => G.WaffleChecks;
-  const CHECKS = ["cross.sync", "cross.pinMatrix", "cross.intent", "cross.footprintPins"].map(id => ({id}));
+  const CHECKS = [["cross.sync", "Out of sync"], ["cross.pinMatrix", "Connection Matrix"], ["cross.intent", "Signal intent"], ["cross.footprintPins", "Footprint pins"]].map(([id, title]) => ({id, title}));
   const up = s => String(s ?? "").trim().toUpperCase();
 
   // ---------------------------------------------------------------- findings → violations

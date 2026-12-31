@@ -11,7 +11,7 @@
    "menus": [
     "help"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -131,10 +131,42 @@
     "agent-mode-toggle"
    ],
    "labels": [
-    "Toggle EDA / agent view"
+    "Agent layout"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
+   "sources": [
+    "packages/ai-assistant/ai-ui.js registerAction",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "interactive"
+  },
+  {
+   "action": "agent-new-thread",
+   "commands": [
+    "agent-new-thread"
+   ],
+   "labels": [
+    "New agent thread"
+   ],
+   "menus": [],
+   "reason": "a conversation in the agent's panel; no design change.",
+   "sources": [
+    "packages/ai-assistant/ai-ui.js registerAction",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "interactive"
+  },
+  {
+   "action": "agent-snip-region",
+   "commands": [
+    "agent-snip-region"
+   ],
+   "labels": [
+    "Snip canvas region for agent"
+   ],
+   "menus": [],
+   "reason": "a picture of the canvas for the agent's conversation; show_picture draws a region.",
    "sources": [
     "packages/ai-assistant/ai-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
@@ -147,15 +179,13 @@
     "agent-toggle"
    ],
    "labels": [
-    "Agent",
-    "Open agent workbench",
-    "Agent workbench"
+    "Agent"
    ],
    "menus": [
     "window",
     "toolbar"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "packages/ai-assistant/ai-ui.js registerAction",
@@ -198,7 +228,7 @@
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
-   "target": "move_component"
+   "target": "move_parts"
   },
   {
    "action": "align-grid",
@@ -572,7 +602,7 @@
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
-   "target": "autoroute"
+   "target": "autoroute_nets"
   },
   {
    "action": "autoroute-area",
@@ -591,7 +621,7 @@
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
-   "target": "autoroute"
+   "target": "autoroute_nets"
   },
   {
    "action": "autoroute-component",
@@ -610,7 +640,7 @@
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
-   "target": "autoroute"
+   "target": "autoroute_nets"
   },
   {
    "action": "autoroute-connection",
@@ -648,7 +678,7 @@
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
-   "target": "autoroute"
+   "target": "autoroute_nets"
   },
   {
    "action": "autoroute-room",
@@ -668,7 +698,7 @@
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
-   "target": "autoroute"
+   "target": "autoroute_nets"
   },
   {
    "action": "blocks",
@@ -699,7 +729,7 @@
    "menus": [
     "tools"
    ],
-   "reason": "edits per-channel designator overrides in a grid. No headless tool edits the overrides; replicate_layout copies channel rooms and edit_components sets designators.",
+   "reason": "edits per-channel designator overrides in a grid. No headless tool edits the overrides; replicate_layout copies channel rooms and set_values sets designators.",
    "sources": [
     "index.html",
     "lazy.js"
@@ -947,7 +977,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Window \u203a Panels \u203a Datasheet opens the reader.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Window \u203a Panels \u203a Datasheet opens the reader.",
    "sources": [
     "index.html"
    ],
@@ -1023,7 +1053,7 @@
    "commands": [],
    "labels": [],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/canvas-host/camera.js registerAction"
    ],
@@ -1038,7 +1068,7 @@
     "Pan view down"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1053,7 +1083,7 @@
     "Pan view down (fast)"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1068,7 +1098,7 @@
     "Pan view left"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1083,7 +1113,7 @@
     "Pan view left (fast)"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1098,7 +1128,7 @@
     "Pan view right"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1113,7 +1143,7 @@
     "Pan view right (fast)"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1128,7 +1158,7 @@
     "Pan view up"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1143,7 +1173,7 @@
     "Pan view up (fast)"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1154,7 +1184,7 @@
    "commands": [],
    "labels": [],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/canvas-host/camera.js registerAction"
    ],
@@ -1169,7 +1199,7 @@
     "Go to saved view 1"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1184,7 +1214,7 @@
     "Go to saved view 2"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1199,7 +1229,7 @@
     "Go to saved view 3"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1214,7 +1244,7 @@
     "Go to saved view 4"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1229,7 +1259,7 @@
     "Go to saved view 5"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1244,7 +1274,7 @@
     "Go to saved view 6"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1259,7 +1289,7 @@
     "Go to saved view 7"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1274,7 +1304,7 @@
     "Go to saved view 8"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1289,7 +1319,7 @@
     "Go to saved view 9"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1300,7 +1330,7 @@
    "commands": [],
    "labels": [],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/canvas-host/camera.js registerAction"
    ],
@@ -1315,7 +1345,7 @@
     "Save view 1"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1330,7 +1360,7 @@
     "Save view 2"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1345,7 +1375,7 @@
     "Save view 3"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1360,7 +1390,7 @@
     "Save view 4"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1375,7 +1405,7 @@
     "Save view 5"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1390,7 +1420,7 @@
     "Save view 6"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1405,7 +1435,7 @@
     "Save view 7"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1420,7 +1450,7 @@
     "Save view 8"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1435,7 +1465,7 @@
     "Save view 9"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1450,7 +1480,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html"
    ],
@@ -1465,7 +1495,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html"
    ],
@@ -1480,7 +1510,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html"
    ],
@@ -1495,7 +1525,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html"
    ],
@@ -1545,7 +1575,7 @@
    "menus": [
     "help"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/workbench/update-check.js registerAction"
@@ -1564,7 +1594,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The clipboard history is per-user editor state, never in the project; headless copies use duplicate.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The clipboard history is per-user editor state, never in the project; headless copies use duplicate.",
    "sources": [
     "index.html",
     "packages/editor-tools/clip-history.js registerAction",
@@ -1730,7 +1760,7 @@
     "Show all commands"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -1826,7 +1856,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Comment pins are an editor overlay; list_comments returns their locations.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Comment pins are an editor overlay; list_comments returns their locations.",
    "sources": [
     "index.html",
     "packages/review/review-comments-ui.js registerAction",
@@ -1937,7 +1967,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Component definitions are available through list_library.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Component definitions are available through list_library.",
    "sources": [
     "index.html",
     "shell/workbench/workbench.js registerAction",
@@ -2163,7 +2193,7 @@
    "menus": [
     "edit"
    ],
-   "reason": "system clipboard; covered by duplicate and delete_items.",
+   "reason": "system clipboard; covered by duplicate and delete_objects.",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -2187,7 +2217,7 @@
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
-   "target": "delete_items"
+   "target": "delete_objects"
   },
   {
    "action": "delete-net-copper",
@@ -2207,7 +2237,7 @@
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
-   "target": "delete_items"
+   "target": "delete_objects"
   },
   {
    "action": "delete-pick",
@@ -2223,7 +2253,7 @@
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
-   "target": "delete_items"
+   "target": "delete_objects"
   },
   {
    "action": "deselect",
@@ -2253,7 +2283,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Run design query searches, counts, saved groups and rule applicability via run_command butter.query.*.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Run design query searches, counts, saved groups and rule applicability via run_command butter.query.*.",
    "sources": [
     "index.html",
     "shell/workbench/workspace-tools.js registerAction",
@@ -2306,7 +2336,7 @@
    "menus": [
     "tools"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Spacing checks run with run_drc.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Spacing checks run with run_drc.",
    "sources": [
     "index.html",
     "packages/dfm-dfa/dfa.js registerAction"
@@ -2636,7 +2666,7 @@
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
-   "target": "move_component"
+   "target": "move_parts"
   },
   {
    "action": "drag-reroute-toggle",
@@ -2955,7 +2985,7 @@
    "menus": [
     "tools"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Checks run with run_drc.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Checks run with run_drc.",
    "sources": [
     "index.html",
     "packages/drc/drc-view.js registerAction",
@@ -2968,7 +2998,7 @@
    "commands": [],
    "labels": [],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Violations and their measurements come from run_drc.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Violations and their measurements come from run_drc.",
    "sources": [
     "shell/workbench/context-menu.js registerAction"
    ],
@@ -2990,7 +3020,7 @@
    "commands": [],
    "labels": [],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Checks run with run_drc.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Checks run with run_drc.",
    "sources": [
     "shell/workbench/context-menu.js registerAction"
    ],
@@ -3000,15 +3030,14 @@
    "action": "drc-markers",
    "commands": [],
    "labels": [
-    "DRC markers"
+    "Problem markers"
    ],
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Violations and their locations come from run_drc.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Violations and their locations come from run_drc.",
    "sources": [
-    "index.html",
-    "packages/drc/drc-markers.js registerAction"
+    "index.html"
    ],
    "status": "interactive"
   },
@@ -3023,7 +3052,7 @@
    "menus": [
     "tools"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Violations and their locations come from run_drc.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Violations and their locations come from run_drc.",
    "sources": [
     "index.html",
     "packages/drc/drc-inspector.js registerAction",
@@ -3061,7 +3090,7 @@
    "menus": [
     "tools"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Violations and their locations come from run_drc.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Violations and their locations come from run_drc.",
    "sources": [
     "index.html",
     "packages/drc/drc-inspector.js registerAction",
@@ -3194,7 +3223,7 @@
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
-   "target": "update_pcb"
+   "target": "update_board"
   },
   {
    "action": "eco-reverse",
@@ -3212,7 +3241,7 @@
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
-   "target": "update_pcb"
+   "target": "update_board"
   },
   {
    "action": "emc-screen",
@@ -3689,7 +3718,7 @@
     "index.html"
    ],
    "status": "command",
-   "target": "via_fence"
+   "target": "stitch_vias"
   },
   {
    "action": "fence-edge",
@@ -3704,7 +3733,7 @@
     "index.html"
    ],
    "status": "command",
-   "target": "via_fence"
+   "target": "stitch_vias"
   },
   {
    "action": "fence-regenerate",
@@ -3719,7 +3748,7 @@
     "index.html"
    ],
    "status": "command",
-   "target": "via_fence"
+   "target": "stitch_vias"
   },
   {
    "action": "fence-remove",
@@ -3734,7 +3763,7 @@
     "index.html"
    ],
    "status": "command",
-   "target": "via_fence"
+   "target": "stitch_vias"
   },
   {
    "action": "fence-return",
@@ -3749,7 +3778,7 @@
     "index.html"
    ],
    "status": "command",
-   "target": "via_fence"
+   "target": "stitch_vias"
   },
   {
    "action": "fence-selected",
@@ -3764,7 +3793,7 @@
     "index.html"
    ],
    "status": "command",
-   "target": "via_fence"
+   "target": "stitch_vias"
   },
   {
    "action": "file-history",
@@ -3797,7 +3826,7 @@
    "menus": [
     "edit"
    ],
-   "reason": "Opens the palette scoped to objects in the open project. For saved designs, use list_components, inspect_component, list_nets and list_notebook.",
+   "reason": "Opens the palette scoped to objects in the open project. For saved designs, use list_components, inspect_part, list_nets and list_notebook.",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -3871,7 +3900,7 @@
    "menus": [
     "toolbar"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -3889,7 +3918,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js",
@@ -3908,7 +3937,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js",
@@ -3928,7 +3957,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). render side=bottom draws the flipped board.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). show_picture side=bottom draws the flipped board.",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -3964,7 +3993,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/navigation/split-tabs.js registerAction",
@@ -3983,7 +4012,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/navigation/split-tabs.js registerAction",
@@ -4002,7 +4031,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/navigation/split-tabs.js registerAction",
@@ -4019,7 +4048,7 @@
     "Focus next part (side bars, panes, bottom panel)"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -4034,7 +4063,7 @@
     "Focus previous part"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -4049,7 +4078,7 @@
     "Focus the projects panel"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -4120,7 +4149,7 @@
    "menus": [
     "edit"
    ],
-   "reason": "interactive two-click gate picking with a live airwire preview; headless pad nets sync with update_pcb, whose schematic direction back-annotates gate swaps.",
+   "reason": "interactive two-click gate picking with a live airwire preview; headless pad nets sync with update_board, whose schematic direction back-annotates gate swaps.",
    "sources": [
     "index.html",
     "packages/pcb-editing/pin-swap.js registerAction",
@@ -4383,7 +4412,7 @@
    "menus": [
     "project"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Visual Gerber/Excellon diff runs in the interactive viewer; headless comparisons use diff_designs and WaffleGerberParser.compareLayer.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Visual Gerber/Excellon diff runs in the interactive viewer; headless comparisons use diff_designs and WaffleGerberParser.compareLayer.",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -4401,7 +4430,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Live Gerber-over-PCB overlay is editor viewport state; generate_fabrication produces the matching CAM outputs.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Live Gerber-over-PCB overlay is editor viewport state; generate_fabrication produces the matching CAM outputs.",
    "sources": [
     "index.html",
     "packages/fab-outputs/gerber-overlay.js registerAction",
@@ -4421,7 +4450,7 @@
     "file",
     "reports"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Displays Gerber/Excellon CAM layers interactively; fabrication packages are generated by generate_fabrication and checked via WaffleGerberParser.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Displays Gerber/Excellon CAM layers interactively; fabrication packages are generated by generate_fabrication and checked via WaffleGerberParser.",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -4513,7 +4542,7 @@
     "view",
     "grid"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -4602,7 +4631,7 @@
    "commands": [],
    "labels": [],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). A filter mask and net highlight are editor view state.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). A filter mask and net highlight are editor view state.",
    "sources": [
     "packages/onboarding-compat/altium-keys.js registerAction"
    ],
@@ -4617,7 +4646,7 @@
     "Highlight net"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). render highlight draws a net.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). show_picture highlight draws a net.",
    "sources": [
     "shell/workbench/context-menu.js registerAction",
     "shell/commands-keymap/keymap.js"
@@ -4652,7 +4681,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The undo history and local history are editor session state, never in the project; headless revisions use compare_git_head.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The undo history and local history are editor session state, never in the project; headless revisions use compare_git_head.",
    "sources": [
     "index.html",
     "packages/history-diff-merge/history-panel.js registerAction",
@@ -4684,7 +4713,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -4886,7 +4915,7 @@
     "Import VS Code theme\u2026"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "shell/prefs-theme-i18n/prefs.js"
    ],
@@ -4940,7 +4969,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). list_insights returns the same insights.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). list_insights returns the same insights.",
    "sources": [
     "index.html",
     "packages/insights/insights-ui.js registerAction",
@@ -4960,7 +4989,7 @@
    "menus": [
     "tools"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Insights and their locations come from list_insights.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Insights and their locations come from list_insights.",
    "sources": [
     "index.html",
     "packages/insights/insights-ui.js registerAction",
@@ -4999,7 +5028,7 @@
    "menus": [
     "tools"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Insights and their locations come from list_insights.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Insights and their locations come from list_insights.",
    "sources": [
     "index.html",
     "packages/insights/insights-ui.js registerAction",
@@ -5018,7 +5047,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "index.html",
     "shell/canvas-host/camera.js registerAction",
@@ -5056,7 +5085,7 @@
     "Keep routing"
    ],
    "menus": [],
-   "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
+   "reason": "live pointer routing; covered by route_connection, autoroute_nets and the diffpair_*/route_tabs commands.",
    "sources": [
     "shell/commands-keymap/keymap.js",
     "shell/workbench/editor.js executeKey"
@@ -5074,7 +5103,7 @@
    "menus": [
     "tools"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -5133,7 +5162,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js",
@@ -5152,7 +5181,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -5168,7 +5197,7 @@
     "Next layer"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The current layer is editor state; headless tools take a layer.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The current layer is editor state; headless tools take a layer.",
    "sources": [
     "packages/schematic-authoring/altium-tools.js registerAction",
     "shell/commands-keymap/keymap.js"
@@ -5184,7 +5213,7 @@
     "Previous layer"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The current layer is editor state; headless tools take a layer.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The current layer is editor state; headless tools take a layer.",
    "sources": [
     "packages/schematic-authoring/altium-tools.js registerAction",
     "shell/commands-keymap/keymap.js"
@@ -5202,7 +5231,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Layer visibility is view state; render takes layers.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Layer visibility is view state; show_picture takes layers.",
    "sources": [
     "index.html",
     "packages/pcb-editing/layer-sets.js registerAction",
@@ -5219,7 +5248,7 @@
     "Next signal layer"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The current layer is editor state; headless tools take a layer.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The current layer is editor state; headless tools take a layer.",
    "sources": [
     "packages/onboarding-compat/altium-keys.js registerAction",
     "shell/commands-keymap/keymap.js"
@@ -5238,7 +5267,7 @@
    "menus": [
     "toolbar"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -5257,7 +5286,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -5276,7 +5305,7 @@
    "menus": [
     "toolbar"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -5295,7 +5324,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -5314,7 +5343,7 @@
    "menus": [
     "toolbar"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -5333,7 +5362,7 @@
    "menus": [
     "toolbar"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -5352,7 +5381,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -5371,7 +5400,7 @@
    "menus": [
     "toolbar"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -5665,7 +5694,7 @@
    "menus": [
     "help"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -5900,7 +5929,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -5918,7 +5947,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "index.html",
     "shell/canvas-host/minimap.js registerAction",
@@ -5991,7 +6020,7 @@
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
-   "target": "move_component"
+   "target": "move_parts"
   },
   {
    "action": "move-panel",
@@ -6004,7 +6033,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -6040,7 +6069,7 @@
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
-   "target": "move_component"
+   "target": "move_parts"
   },
   {
    "action": "multichannel",
@@ -6072,7 +6101,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Navigator: list_nets, list_components and query.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Navigator: list_nets, list_components and query.",
    "sources": [
     "index.html",
     "shell/navigation/navigator-panel.js registerAction",
@@ -6085,7 +6114,7 @@
    "commands": [],
    "labels": [],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). render highlight draws a net.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). show_picture highlight draws a net.",
    "sources": [
     "packages/onboarding-compat/altium-keys.js registerAction"
    ],
@@ -6102,7 +6131,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/navigation/nets-panel.js registerAction",
@@ -6119,7 +6148,7 @@
     "Net properties"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Nets: list_nets.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Nets: list_nets.",
    "sources": [
     "shell/workbench/context-menu.js registerAction",
     "shell/commands-keymap/keymap.js"
@@ -6154,7 +6183,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Nets: list_nets.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Nets: list_nets.",
    "sources": [
     "index.html",
     "shell/navigation/nets-panel.js registerAction",
@@ -6209,7 +6238,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -6244,7 +6273,7 @@
     "shell/workbench/editor.js executeKey"
    ],
    "status": "tool",
-   "target": "move_component"
+   "target": "move_parts"
   },
   {
    "action": "object-history",
@@ -6315,7 +6344,7 @@
    "menus": [
     "toolbar"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js",
@@ -6332,7 +6361,7 @@
     "Pan (hold and drag)"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "shell/commands-keymap/keymap.js",
     "shell/workbench/editor.js executeKey"
@@ -6422,7 +6451,7 @@
    "menus": [
     "tools"
    ],
-   "reason": "renumbers footprints by board position in a dialog with a change preview and back-annotation. No headless tool renumbers by position; edit_components sets each footprint's designator, and annotate renumbers the schematic and renames linked footprints.",
+   "reason": "renumbers footprints by board position in a dialog with a change preview and back-annotation. No headless tool renumbers by position; set_values sets each footprint's designator, and annotate renumbers the schematic and renames linked footprints.",
    "sources": [
     "index.html",
     "lazy.js"
@@ -6688,7 +6717,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Objects: select and list_components.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Objects: select and list_components.",
    "sources": [
     "index.html",
     "packages/pcb-editing/pcb-list.js registerAction",
@@ -6727,7 +6756,7 @@
    "menus": [
     "place"
    ],
-   "reason": "pointer placement tool; covered by run_command add_items (and place_part, add_wire, add_net_label, add_power_port). Cutouts are polygons with cutout: true; repour with pour_polygons.",
+   "reason": "pointer placement tool; covered by run_command add_items (and place_part, add_wire, add_net_label, add_power_port). Cutouts are polygons with cutout: true; repour with pour_copper.",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -6822,7 +6851,7 @@
    "menus": [
     "edit"
    ],
-   "reason": "interactive two-click pad picking with a live airwire preview; headless pad nets sync with update_pcb, whose schematic direction back-annotates pin and gate swaps.",
+   "reason": "interactive two-click pad picking with a live airwire preview; headless pad nets sync with update_board, whose schematic direction back-annotates pin and gate swaps.",
    "sources": [
     "index.html",
     "packages/pcb-editing/pin-swap.js registerAction",
@@ -6940,7 +6969,7 @@
    "menus": [
     "tools"
    ],
-   "reason": "interactive selection boolean merge; headless, replace polygon outlines with delete_items and run_command add_items, then repour with pour_polygons.",
+   "reason": "interactive selection boolean merge; headless, replace polygon outlines with delete_objects and run_command add_items, then repour with pour_copper.",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -6960,7 +6989,7 @@
     "place",
     "toolbar"
    ],
-   "reason": "pointer placement tool; covered by run_command add_items (and place_part, add_wire, add_net_label, add_power_port). Pour with pour_polygons.",
+   "reason": "pointer placement tool; covered by run_command add_items (and place_part, add_wire, add_net_label, add_power_port). Pour with pour_copper.",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -6978,7 +7007,7 @@
    "menus": [
     "tools"
    ],
-   "reason": "interactive canvas polyline slice tool; headless, replace polygon outlines with delete_items and run_command add_items, then repour with pour_polygons.",
+   "reason": "interactive canvas polyline slice tool; headless, replace polygon outlines with delete_objects and run_command add_items, then repour with pour_copper.",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -6996,7 +7025,7 @@
    "menus": [
     "tools"
    ],
-   "reason": "interactive selection boolean subtraction; headless, replace polygon outlines or add cutouts with delete_items and run_command add_items, then repour with pour_polygons.",
+   "reason": "interactive selection boolean subtraction; headless, replace polygon outlines or add cutouts with delete_objects and run_command add_items, then repour with pour_copper.",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -7012,7 +7041,7 @@
    "menus": [
     "tools"
    ],
-   "reason": "per-user editor preference stored in the browser; no design change. Headless edits repour with pour_polygons.",
+   "reason": "per-user editor preference stored in the browser; no design change. Headless edits repour with pour_copper.",
    "sources": [
     "index.html",
     "packages/pcb-pours/polygon-pour.js registerAction"
@@ -7037,7 +7066,7 @@
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
-   "target": "pour_polygons"
+   "target": "pour_copper"
   },
   {
    "action": "preferences",
@@ -7091,7 +7120,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -7174,7 +7203,7 @@
     "Clear filter and net highlight"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). A filter mask is editor view state; query returns the matches.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). A filter mask is editor view state; query returns the matches.",
    "sources": [
     "packages/onboarding-compat/altium-keys.js button",
     "packages/query/query-view.js registerAction",
@@ -7357,7 +7386,7 @@
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
-   "target": "pour_polygons"
+   "target": "pour_copper"
   },
   {
    "action": "repour-selected",
@@ -7377,7 +7406,7 @@
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
-   "target": "pour_polygons"
+   "target": "pour_copper"
   },
   {
    "action": "return-path-live",
@@ -7388,7 +7417,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Return-path voids, splits and layer changes are reported by si_analysis and run_drc.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Return-path voids, splits and layer changes are reported by si_analysis and run_drc.",
    "sources": [
     "index.html",
     "packages/si/return-path.js registerAction"
@@ -7400,7 +7429,7 @@
    "commands": [],
    "labels": [],
    "menus": [],
-   "reason": "interactive one-click companion stitching via while routing; headless return vias are placed with via_fence (return) or add_items.",
+   "reason": "interactive one-click companion stitching via while routing; headless return vias are placed with stitch_vias (return) or add_items.",
    "sources": [
     "packages/si/return-path.js registerAction"
    ],
@@ -7580,7 +7609,7 @@
     "lazy.js"
    ],
    "status": "tool",
-   "target": "move_component"
+   "target": "move_parts"
   },
   {
    "action": "room-poly",
@@ -7684,7 +7713,7 @@
     "view",
     "design"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "lazy.js"
@@ -7756,7 +7785,7 @@
     "route",
     "toolbar"
    ],
-   "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
+   "reason": "live pointer routing; covered by route_connection, autoroute_nets and the diffpair_*/route_tabs commands.",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js",
@@ -7775,7 +7804,7 @@
     "Smaller arc radius"
    ],
    "menus": [],
-   "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
+   "reason": "live pointer routing; covered by route_connection, autoroute_nets and the diffpair_*/route_tabs commands.",
    "sources": [
     "shell/commands-keymap/keymap.js",
     "shell/workbench/editor.js executeKey"
@@ -7791,7 +7820,7 @@
     "Toggle diff pair auto-shrink"
    ],
    "menus": [],
-   "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
+   "reason": "live pointer routing; covered by route_connection, autoroute_nets and the diffpair_*/route_tabs commands.",
    "sources": [
     "shell/commands-keymap/keymap.js",
     "shell/workbench/editor.js executeKey"
@@ -7807,7 +7836,7 @@
     "Retract last routing click"
    ],
    "menus": [],
-   "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
+   "reason": "live pointer routing; covered by route_connection, autoroute_nets and the diffpair_*/route_tabs commands.",
    "sources": [
     "shell/commands-keymap/keymap.js",
     "shell/workbench/editor.js executeKey"
@@ -7823,7 +7852,7 @@
     "Turn the next corner"
    ],
    "menus": [],
-   "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
+   "reason": "live pointer routing; covered by route_connection, autoroute_nets and the diffpair_*/route_tabs commands.",
    "sources": [
     "shell/commands-keymap/keymap.js",
     "shell/workbench/editor.js executeKey"
@@ -7858,7 +7887,7 @@
     "Cycle routing conflict mode"
    ],
    "menus": [],
-   "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
+   "reason": "live pointer routing; covered by route_connection, autoroute_nets and the diffpair_*/route_tabs commands.",
    "sources": [
     "shell/commands-keymap/keymap.js",
     "shell/workbench/editor.js executeKey"
@@ -7894,7 +7923,7 @@
    "menus": [
     "route"
    ],
-   "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
+   "reason": "live pointer routing; covered by route_connection, autoroute_nets and the diffpair_*/route_tabs commands.",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -7910,7 +7939,7 @@
     "Toggle following the cursor's path while routing"
    ],
    "menus": [],
-   "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
+   "reason": "live pointer routing; covered by route_connection, autoroute_nets and the diffpair_*/route_tabs commands.",
    "sources": [
     "shell/commands-keymap/keymap.js",
     "shell/workbench/editor.js executeKey"
@@ -7944,7 +7973,7 @@
     "Cycle gloss effort (weak, strong, off)"
    ],
    "menus": [],
-   "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
+   "reason": "live pointer routing; covered by route_connection, autoroute_nets and the diffpair_*/route_tabs commands.",
    "sources": [
     "shell/commands-keymap/keymap.js",
     "shell/workbench/editor.js executeKey"
@@ -7979,7 +8008,7 @@
     "Next routing layer"
    ],
    "menus": [],
-   "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
+   "reason": "live pointer routing; covered by route_connection, autoroute_nets and the diffpair_*/route_tabs commands.",
    "sources": [
     "shell/commands-keymap/keymap.js",
     "shell/workbench/editor.js executeKey"
@@ -7995,7 +8024,7 @@
     "Previous routing layer"
    ],
    "menus": [],
-   "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
+   "reason": "live pointer routing; covered by route_connection, autoroute_nets and the diffpair_*/route_tabs commands.",
    "sources": [
     "shell/commands-keymap/keymap.js",
     "shell/workbench/editor.js executeKey"
@@ -8011,7 +8040,7 @@
     "Cycle 90\u00b0, 45\u00b0 and free-angle modes"
    ],
    "menus": [],
-   "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
+   "reason": "live pointer routing; covered by route_connection, autoroute_nets and the diffpair_*/route_tabs commands.",
    "sources": [
     "shell/commands-keymap/keymap.js",
     "shell/workbench/editor.js executeKey"
@@ -8188,7 +8217,7 @@
     "Cycle width/gap transitions (mitred, rounded, step)"
    ],
    "menus": [],
-   "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
+   "reason": "live pointer routing; covered by route_connection, autoroute_nets and the diffpair_*/route_tabs commands.",
    "sources": [
     "shell/commands-keymap/keymap.js",
     "shell/workbench/editor.js executeKey"
@@ -8204,7 +8233,7 @@
     "Add via while routing"
    ],
    "menus": [],
-   "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
+   "reason": "live pointer routing; covered by route_connection, autoroute_nets and the diffpair_*/route_tabs commands.",
    "sources": [
     "shell/commands-keymap/keymap.js",
     "shell/workbench/editor.js executeKey"
@@ -8220,7 +8249,7 @@
     "Choose via size\u2026"
    ],
    "menus": [],
-   "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
+   "reason": "live pointer routing; covered by route_connection, autoroute_nets and the diffpair_*/route_tabs commands.",
    "sources": [
     "packages/onboarding-compat/altium-keys.js registerAction",
     "shell/commands-keymap/keymap.js"
@@ -8238,7 +8267,7 @@
     "Previous via size"
    ],
    "menus": [],
-   "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
+   "reason": "live pointer routing; covered by route_connection, autoroute_nets and the diffpair_*/route_tabs commands.",
    "sources": [
     "shell/commands-keymap/keymap.js",
     "shell/workbench/editor.js executeKey"
@@ -8256,7 +8285,7 @@
     "Previous track width"
    ],
    "menus": [],
-   "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
+   "reason": "live pointer routing; covered by route_connection, autoroute_nets and the diffpair_*/route_tabs commands.",
    "sources": [
     "shell/commands-keymap/keymap.js",
     "shell/workbench/editor.js executeKey"
@@ -8272,7 +8301,7 @@
     "Choose track width\u2026"
    ],
    "menus": [],
-   "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
+   "reason": "live pointer routing; covered by route_connection, autoroute_nets and the diffpair_*/route_tabs commands.",
    "sources": [
     "packages/onboarding-compat/altium-keys.js registerAction",
     "shell/commands-keymap/keymap.js"
@@ -8818,7 +8847,7 @@
    "menus": [
     "edit"
    ],
-   "reason": "drags the schematic selection with the pointer and leaves attached wires where they are; headless edit_components sets each component's x and y.",
+   "reason": "drags the schematic selection with the pointer and leaves attached wires where they are; headless set_values sets each component's x and y.",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -8913,7 +8942,7 @@
    "menus": [
     "tools"
    ],
-   "reason": "a staged spreadsheet of component, sheet and project parameters with a change preview; headless edit_components sets component parameters.",
+   "reason": "a staged spreadsheet of component, sheet and project parameters with a change preview; headless set_values sets component parameters.",
    "sources": [
     "index.html",
     "packages/schematic-authoring/parameter-manager.js registerAction",
@@ -9017,7 +9046,7 @@
    "menus": [
     "edit"
    ],
-   "reason": "repeats a selection, frame or dragged region as linked channels on one sheet, with a live preview in a dialog. No headless tool makes channel groups; add_items places the copies and edit_components sets their designators.",
+   "reason": "repeats a selection, frame or dragged region as linked channels on one sheet, with a live preview in a dialog. No headless tool makes channel groups; add_items places the copies and set_values sets their designators.",
    "sources": [
     "index.html",
     "packages/schematic-authoring/channels.js registerAction",
@@ -9074,7 +9103,7 @@
    "menus": [
     "design"
    ],
-   "reason": "applies a saved sheet template (size, orientation, title block, border and zones) to one sheet or all, saves the current sheet as one and edits custom title block fields, in a dialog. Headless sheet_setup sets a sheet's size and orientation; no headless tool applies a template or sets the title block, border or zones, and render draws the sheet with its title block.",
+   "reason": "applies a saved sheet template (size, orientation, title block, border and zones) to one sheet or all, saves the current sheet as one and edits custom title block fields, in a dialog. Headless sheet_setup sets a sheet's size and orientation; no headless tool applies a template or sets the title block, border or zones, and show_picture draws the sheet with its title block.",
    "sources": [
     "index.html",
     "packages/schematic-authoring/sch-templates.js registerAction",
@@ -9907,7 +9936,7 @@
    "menus": [
     "help"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -10210,7 +10239,7 @@
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
-   "target": "move_component"
+   "target": "move_parts"
   },
   {
    "action": "spacing-h-more",
@@ -10229,7 +10258,7 @@
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
-   "target": "move_component"
+   "target": "move_parts"
   },
   {
    "action": "spacing-v-less",
@@ -10248,7 +10277,7 @@
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
-   "target": "move_component"
+   "target": "move_parts"
   },
   {
    "action": "spacing-v-more",
@@ -10267,7 +10296,7 @@
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
-   "target": "move_component"
+   "target": "move_parts"
   },
   {
    "action": "split-close",
@@ -10280,7 +10309,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -10300,7 +10329,7 @@
     "window",
     "toolbar"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Cross-probing is headless: list_components and select match parts by link and designator.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Cross-probing is headless: list_components and select match parts by link and designator.",
    "sources": [
     "index.html",
     "shell/navigation/split-follow.js registerAction",
@@ -10319,7 +10348,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -10337,7 +10366,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/navigation/split-follow.js registerAction",
@@ -10375,7 +10404,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -10394,7 +10423,7 @@
    "menus": [
     "toolbar"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -10412,7 +10441,7 @@
    "menus": [
     "edit"
    ],
-   "reason": "pointer edit of one wire; covered by delete_items and add_wire.",
+   "reason": "pointer edit of one wire; covered by delete_objects and add_wire.",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -10448,7 +10477,7 @@
    "menus": [
     "help"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/prefs-theme-i18n/prefs.js"
@@ -10548,7 +10577,7 @@
    "menus": [
     "edit"
    ],
-   "reason": "reviewable proposal dialog previewed on the live board; headless pad nets sync with update_pcb in either direction.",
+   "reason": "reviewable proposal dialog previewed on the live board; headless pad nets sync with update_board in either direction.",
    "sources": [
     "index.html",
     "packages/pcb-editing/pin-swap.js registerAction",
@@ -10676,7 +10705,7 @@
     "packages/eco-netlist/eco-view.js registerAction"
    ],
    "status": "tool",
-   "target": "update_pcb"
+   "target": "update_board"
   },
   {
    "action": "teardrops",
@@ -10721,7 +10750,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "shell/prefs-theme-i18n/theme.js menu"
    ],
@@ -10736,7 +10765,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "shell/prefs-theme-i18n/theme.js menu"
    ],
@@ -10753,7 +10782,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/prefs-theme-i18n/theme-editor.js registerAction",
@@ -10772,7 +10801,7 @@
     "toolbar",
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/prefs-theme-i18n/theme.js menu"
@@ -10788,7 +10817,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "shell/prefs-theme-i18n/theme.js menu"
    ],
@@ -10803,7 +10832,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "shell/prefs-theme-i18n/theme.js menu"
    ],
@@ -10820,7 +10849,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/prefs-theme-i18n/theme-picker.js registerAction",
@@ -10839,7 +10868,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/prefs-theme-i18n/theme.js registerCommand"
@@ -10858,7 +10887,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/prefs-theme-i18n/theme.js registerCommand",
@@ -10896,7 +10925,7 @@
     "packages/thermal/thermal-view.js registerAction"
    ],
    "status": "tool",
-   "target": "thermal_map"
+   "target": "thermal_analyze"
   },
   {
    "action": "timing-vision",
@@ -10907,7 +10936,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Lengths, delays and targets come from the constraints tool and run_drc.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Lengths, delays and targets come from the constraints tool and run_drc.",
    "sources": [
     "index.html",
     "packages/pcb-routing/timing-vision.js registerAction"
@@ -10923,7 +10952,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Lengths, delays and targets come from the constraints tool and run_drc.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Lengths, delays and targets come from the constraints tool and run_drc.",
    "sources": [
     "index.html",
     "packages/pcb-routing/timing-vision.js registerAction"
@@ -10942,7 +10971,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -10961,7 +10990,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -11014,7 +11043,7 @@
    "menus": [
     "help"
    ],
-   "reason": "an interactive walkthrough in the editor UI; each step it teaches is a tool here: place_part, add_wire, add_power_port, annotate, run_erc, update_pcb, set_board_outline, move_component, route, autoroute, pour_polygons, run_drc, generate_fabrication.",
+   "reason": "an interactive walkthrough in the editor UI; each step it teaches is a tool here: place_part, add_wire, add_power_port, annotate, run_erc, update_board, set_board_outline, move_parts, route_connection, autoroute_nets, pour_copper, run_drc, generate_fabrication.",
    "sources": [
     "index.html",
     "packages/onboarding-compat/tutorial.js registerAction",
@@ -11148,7 +11177,7 @@
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
-   "target": "delete_items"
+   "target": "delete_objects"
   },
   {
    "action": "unroute-component",
@@ -11168,7 +11197,7 @@
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
-   "target": "delete_items"
+   "target": "delete_objects"
   },
   {
    "action": "unroute-connection",
@@ -11188,7 +11217,7 @@
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
-   "target": "delete_items"
+   "target": "delete_objects"
   },
   {
    "action": "unroute-room",
@@ -11208,7 +11237,7 @@
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
-   "target": "delete_items"
+   "target": "delete_objects"
   },
   {
    "action": "unrouted",
@@ -11222,7 +11251,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Airwires: board_connectivity section airwires.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Airwires: board_connectivity section airwires.",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -11279,7 +11308,7 @@
     "index.html"
    ],
    "status": "command",
-   "target": "via_fence"
+   "target": "stitch_vias"
   },
   {
    "action": "via-stubs",
@@ -11322,7 +11351,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js",
@@ -11341,7 +11370,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). 3D models export with export_step.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). 3D models export with export_step.",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js",
@@ -11360,7 +11389,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "index.html",
     "shell/canvas-host/camera.js registerAction",
@@ -11379,7 +11408,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js",
@@ -11398,7 +11427,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; show_picture takes a region.",
    "sources": [
     "index.html",
     "shell/canvas-host/camera.js registerAction",
@@ -11417,7 +11446,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js",
@@ -11434,7 +11463,7 @@
     "3D: view from bottom"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -11449,7 +11478,7 @@
     "3D: flip board"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -11464,7 +11493,7 @@
     "3D: view from top"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "shell/commands-keymap/keymap.js"
    ],
@@ -11494,7 +11523,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Window \u203a Panels \u203a Views (or Slides) opens the Saved views and Slides panel; headless, run_command butter.slides.list and (with --enable-butter savedViews) butter.savedViews.list return their contents.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Window \u203a Panels \u203a Views (or Slides) opens the Saved views and Slides panel; headless, run_command butter.slides.list and (with --enable-butter savedViews) butter.savedViews.list return their contents.",
    "sources": [
     "index.html",
     "packages/slides-views/views-panel.js registerAction"
@@ -11602,7 +11631,7 @@
    "menus": [
     "help"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/workbench/whats-new.js registerAction",
@@ -11635,7 +11664,7 @@
    "menus": [
     "view"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Z-axis violations are reported by run_drc.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Z-axis violations are reported by run_drc.",
    "sources": [
     "index.html",
     "packages/drc/z-clearance.js registerAction"
@@ -11653,7 +11682,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -11675,7 +11704,7 @@
     "Zoom out at cursor (fine)"
    ],
    "menus": [],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "shell/commands-keymap/keymap.js",
     "shell/workbench/editor.js executeKey"
@@ -11694,7 +11723,7 @@
     "view",
     "toolbar"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -11713,7 +11742,7 @@
     "view",
     "toolbar"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -11723,22 +11752,22 @@
  ],
  "aliases": {
   "annotate": "annotate",
-  "autoroute": "autoroute",
+  "autoroute": "autoroute_nets",
   "board_outline": "set_board_outline",
   "bom": "generate_bom",
-  "delete": "delete_items",
+  "delete": "delete_objects",
   "drc": "run_drc",
-  "eco": "update_pcb",
+  "eco": "update_board",
   "erc": "run_erc",
   "export_kicad": "export_kicad",
   "export_pdf": "export_pdf",
   "fab": "generate_fabrication",
   "fanout": "fanout",
-  "move": "move_component",
+  "move": "move_parts",
   "output_jobs": "run_output_job",
   "place_part": "place_part",
   "replicate_layout": "replicate_layout",
-  "repour": "pour_polygons",
+  "repour": "pour_copper",
   "route": "route_connection",
   "rules": "propose_rule_change",
   "stackup": "stackup_propose",
@@ -11761,7 +11790,6 @@
   "distribute",
   "duplicate",
   "dynamic_symbol",
-  "edit_components",
   "export_dxf",
   "find_replace",
   "find_similar",
@@ -11799,10 +11827,12 @@
   "set_locked",
   "set_revision_status",
   "set_units",
+  "set_values",
   "set_variant",
   "sheet_cross_refs",
   "sheet_setup",
   "slide_track",
+  "stitch_vias",
   "swap_components",
   "swap_footprint",
   "switch_revision",
@@ -11810,15 +11840,14 @@
   "teardrops",
   "union",
   "variant_bom",
-  "variant_edit",
-  "via_fence"
+  "variant_edit"
  ],
  "summary": {
   "command": 142,
   "headless": 330,
-  "interactive": 349,
+  "interactive": 351,
   "missing": 0,
   "tool": 188,
-  "total": 679
+  "total": 681
  }
 }

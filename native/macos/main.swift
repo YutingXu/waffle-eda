@@ -752,17 +752,23 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     // ProMotion: WebKit paces page rendering updates (requestAnimationFrame, canvas frames) near 60 fps
     // by default ("Prefer Page Rendering Updates near 60fps", on in Safari and WKWebView alike), so a
     // 120 Hz display would get 60 editor frames a second. Turning it off lets frames follow the display.
-    // The switch is WebKit SPI (the feature list Safari's Feature Flags use), looked up at run time: a
-    // WebKit without it keeps its default.
-    static func unpinFrameRate(_ prefs: WKPreferences) {
+    // Early connections: for a click on a link to a new window, WebKit looks up the address and connects to it before the
+    // app is asked, and refuses, below. The name alone could carry data out of a figure (LOCK in agent-artifact.js).
+    // Both switches are WebKit SPI (the feature list Safari's Feature Flags use), looked up at run time: a
+    // WebKit without one keeps its default.
+    static func setFeatures(_ prefs: WKPreferences) {
         let list = NSSelectorFromString("_features"), set = NSSelectorFromString("_setEnabled:forFeature:")
         let type: AnyObject = WKPreferences.self
         guard type.responds(to: list), prefs.responds(to: set),
-              let features = type.perform(list)?.takeUnretainedValue() as? [NSObject],
-              let near60 = features.first(where: { ($0.value(forKey: "key") as? String) == "PreferPageRenderingUpdatesNear60FPSEnabled" }) else { return }
+              let features = type.perform(list)?.takeUnretainedValue() as? [NSObject] else { return }
         typealias SetFeature = @convention(c) (AnyObject, Selector, Bool, AnyObject) -> Void
-        unsafeBitCast(prefs.method(for: set), to: SetFeature.self)(prefs, set, false, near60)
+        for feature in features where ["PreferPageRenderingUpdatesNear60FPSEnabled", "LinkPreconnect"].contains(feature.value(forKey: "key") as? String) {
+            unsafeBitCast(prefs.method(for: set), to: SetFeature.self)(prefs, set, false, feature)
+        }
     }
+    /// What a frame in the page may show: documents that the page writes itself, such as the extension sandbox and
+    /// a figure (about:srcdoc) and print previews (about:blank). In the editor and in a tool window alike.
+    static func isInlineDocument(_ url: URL) -> Bool { ["about:srcdoc", "about:blank"].contains(url.absoluteString) }
     private var window: NSWindow!
     private var web: WKWebView!
     private struct CaptionInsets: Equatable {
@@ -1153,7 +1159,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         // longer runs inside the click. This is the macOS default; stated because the tear-off
         // depends on it. createWebViewWith admits only the one about:blank window whose slot is armed.
         config.preferences.javaScriptCanOpenWindowsAutomatically = true
-        Desktop.unpinFrameRate(config.preferences)
+        Desktop.setFeatures(config.preferences)
         config.userContentController.add(self, name: "atriumHost")
         func inject(_ source: String) {
             config.userContentController.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -1932,12 +1938,11 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        // The main frame only ever shows the editor page. Subframes may load only inline
-        // documents: the extension sandbox (about:srcdoc) and print previews (about:blank).
+        // The main frame only ever shows the editor page, a frame in it only an inline document.
         // Everything else, including new windows (no target frame), is cancelled.
         guard let frame = action.targetFrame, let url = action.request.url else { decisionHandler(.cancel); return }
         if frame.isMainFrame { decisionHandler(url.standardizedFileURL == page ? .allow : .cancel); return }
-        decisionHandler(["about:srcdoc", "about:blank"].contains(url.absoluteString) ? .allow : .cancel)
+        decisionHandler(Desktop.isInlineDocument(url) ? .allow : .cancel)
     }
 
     // ---- closing and quitting with unsaved changes (HIG) --------------------------------------------
@@ -4173,8 +4178,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     private func chooseAgent(_ id: Int, _ request: [String: Any]) {
         chooseBinary(id, request, idKey: "agentId", validId: { AgentTools.matches(AgentTools.agentIdPattern, $0) },
                      invalidIdError: "Invalid local CLI id.", isExecutable: { AgentTools.executable($0) != nil },
-                     notFoundError: "That local CLI binary was not found.", confirmTitle: { "Pin local CLI binary for " + $0 + "?" },
-                     confirmButton: "Pin", pickerMessage: { "Choose the " + $0 + " CLI binary" },
+                     notFoundError: "That program was not found.", confirmTitle: { "Connect " + $0 + "?" },
+                     confirmButton: "Connect", pickerMessage: { "Choose the program of " + $0 },
                      save: { try self.agentTools.choose($0, name: $1, path: $2) })
     }
 
@@ -4703,12 +4708,8 @@ private final class ToolWindowPanelController: NSObject, NSWindowDelegate, WKUID
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        guard let frame = navigationAction.targetFrame, frame.isMainFrame,
-              let url = navigationAction.request.url, url.absoluteString == "about:blank" else {
-            decisionHandler(.cancel)
-            return
-        }
-        decisionHandler(.allow)
+        guard let frame = navigationAction.targetFrame, let url = navigationAction.request.url else { decisionHandler(.cancel); return }
+        decisionHandler((frame.isMainFrame ? url.absoluteString == "about:blank" : Desktop.isInlineDocument(url)) ? .allow : .cancel)
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,

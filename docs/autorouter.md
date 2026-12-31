@@ -50,7 +50,7 @@ v1 stays the default until v2 wins every benchmark (`tests/pcb/autorouter-bench.
 
 ## MCP
 
-`autoroute` and `fanout` take `engine: "v1" | "v2"`. Both return proposals unless `mode: "write"`.
+`autoroute_nets` and `fanout` take `engine: "v1" | "v2"`. Both return proposals unless `mode: "write"`.
 
 ## Benchmark
 

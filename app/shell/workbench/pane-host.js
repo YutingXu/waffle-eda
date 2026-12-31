@@ -59,10 +59,14 @@ globalThis.WafflePaneHost = (() => {
     const paneObserver = new ResizeObserver(entries => {
       let sized = false;
       for (const e of entries || []) {
-        const p = panes.find(q => q.canvas === e.target);
+        const p = panes.find(q => q.canvas === e.target || q.stage === e.target);
         if (!p) continue;
-        const w = e.contentRect.width, h = e.contentRect.height;
-        p.view?.placed?.(p.canvas.offsetLeft, p.canvas.offsetTop);
+        const w = e.contentRect.width, h = e.contentRect.height, {offsetLeft: left, offsetTop: top} = p.canvas, was = p.view?.measured?.();
+        p.view?.placed?.(left, top);
+        if (e.target === p.stage) { // tabs that come above a canvas move it in its stage and may leave its size
+          if (was && (was.left !== left || was.top !== top)) { paneRepaint(p, false, true); sized ||= !p.covered; }
+          continue;
+        }
         if (p.size?.width === w && p.size.height === h) continue;
         paneResized(p, e.contentRect);
         hooks.onPaneResized(p, e.contentRect);
@@ -215,7 +219,7 @@ globalThis.WafflePaneHost = (() => {
       p.view.onRepaint?.(cameraMoving => paneRepaint(p, cameraMoving));
       splitState = {orientation, ratio: clampRatio(ratio)};
       applySplitLayout();
-      hooks.bindCanvas(c); bindSash(sash); paneObserver.observe(c);
+      hooks.bindCanvas(c); bindSash(sash); paneObserver.observe(c); paneObserver.observe(p.stage);
       const camView = savedView || saved?.view;
       if (!refit && camView) p.view.restoreCamera(camView);
       else { p.view.fit(d, hooks.defs()); p.state.refScale = p.view.scale() || 1; }
@@ -232,17 +236,17 @@ globalThis.WafflePaneHost = (() => {
       if (panes[1] !== p) return;   // (A drag it put back found the document gone, and closed the split.)
       const first = panes[0], docViews = hooks.documentViews();
       if (activePane === p) {
-        if (first.state) docViews.set(first.docId, {view: first.view.camera(), ...first.state});
-        const cam = hooks.view().camera();
+        if (first.state) docViews.set(first.docId, {view: hooks.placeOf(first.view), ...first.state});
+        const cam = hooks.placeOf(hooks.view());
         hooks.resetTools();
         activePane = first;
         first.docId = hooks.currentId();
         hooks.adoptPrimaryAfterSplitClose(first, cam);
       } else if (hooks.docById(p.docId)) {
-        docViews.set(p.docId, {view: p.view.camera(), ...p.state});
+        docViews.set(p.docId, {view: hooks.placeOf(p.view), ...p.state});
       }
       adoptFloats(first.stage);
-      paneObserver.unobserve?.(p.canvas);
+      paneObserver.unobserve?.(p.canvas); paneObserver.unobserve?.(p.stage);
       G.WaffleCanvasGPU?.release?.(p.view.internals());
       p.view.dispose(); p.stage.remove(); $("canvas-sash")?.remove();
       p.view = null; panes.length = 1; splitState = null; applySplitLayout();
@@ -321,7 +325,7 @@ globalThis.WafflePaneHost = (() => {
       if (p.docId !== id) {
         G.WaffleCamera?.stopWheel?.(p.view);
         const docViews = hooks.documentViews();
-        if (p.state && hooks.docById(p.docId)) docViews.set(p.docId, {view: p.view.camera(), ...p.state});
+        if (p.state && hooks.docById(p.docId)) docViews.set(p.docId, {view: hooks.placeOf(p.view), ...p.state});
         const saved = docViews.get(id); p.docId = id; p.sig = "";
         p.state = clonePaneState(saved);
         if (saved) p.view.restoreCamera(saved.view); else { p.view.fit(hooks.docById(id), hooks.defs()); p.state.refScale = p.view.scale() || 1; }

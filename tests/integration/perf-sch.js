@@ -97,7 +97,7 @@ async function schProbe(options) {
   const metrics = {}, checks = {errors};
   const closeDialogs = async () => {for (let i = 0; i < 3 && document.querySelector("dialog[open]"); i++) {for (const g of document.querySelectorAll("dialog[open]")) try {g.close();} catch {} await settle(60);}};
   await closeDialogs();
-  globalThis.WaffleDRCMarkers?.setVisible?.(false, H());
+  globalThis.WaffleProblemMarks?.setVisible(false);
   await settle(300);
   metrics.heapBootMB = heap();
 

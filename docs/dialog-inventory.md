@@ -60,6 +60,7 @@ These tools open on the tool surface (`WaffleShell.openTool`) instead of a dialo
 | app/packages/si/si.js | tool | 1 | Signal integrity |
 | app/packages/thermal/thermal-view.js | tool | 1 | Thermal analysis |
 | app/packages/ai-assistant/ai-ui.js | tool | 1 | Agent |
+| app/packages/ai-assistant/agent-artifact.js | tool | 1 | Figure of an answer in a pane of its own |
 
 ## Shared shell workflows
 
@@ -80,7 +81,7 @@ These tools open on the tool surface (`WaffleShell.openTool`) instead of a dialo
 | app/packages/schematic-authoring/parameter-manager.js | shell | 1 | Parameter manager |
 | app/packages/schematic-authoring/sheet-sync.js | shell | 1 | Synchronise sheet entries and ports |
 | app/packages/schematic-authoring/channels.js | shell | 1 | Delete or cut in a linked channel |
-| app/packages/ai-assistant/ai-ui.js | shell | 2 | Ask AI: clear activity and forget a provider key |
+| app/packages/ai-assistant/agent-access-ui.js | shell | 2 | Agent: clear activity and forget a provider key |
 | app/shell/workbench/workspace-tools.js | shell | 1 | Review changes, shared by AI suggestions and macro replays |
 | app/packages/slides-views/links-ui.js | shell | 4 | Links: target picker, remove link, broken link and open link |
 | app/packages/pcb-placement/autoplace-ui.js | shell | 2 | Auto place and Plan power planes |

@@ -92,10 +92,10 @@ async function run() {
         }
     assert.deepEqual(lost, []);
   });
-  await test("every object's menu keeps one order: Properties, its own commands, arrange, edit, its net, then comment, history and rules", async () => {
+  await test("every object's menu keeps one order: Properties, its own commands, arrange, edit, its net, then the agent, comment, history and rules", async () => {
     // Listed by the type itself: rows between Properties and the first shared one. A shared row out of place, or an own row after one, breaks it.
     const shared = ["query-panel", "cross-probe", "cross-select", "lock", "unlock", "flip-side", "rotate-cw", "mirror-x", "mirror-y", "cut", "copy", "duplicate", "delete",
-      "select-net", "highlight-net", "net-properties", "drc-check-net", "signals-panel", "delete-net-copper", "comment-add", "object-history", "rules"];
+      "select-net", "highlight-net", "net-properties", "drc-check-net", "signals-panel", "delete-net-copper", "agent-toggle", "comment-add", "object-history", "rules"];
     for (const kind of ["schematic", "pcb"]) for (const [type, rows] of Object.entries(globalThis.WaffleContextMenu.table(kind))) {
       if (type === "canvas" || type === "marker") continue;
       assert.equal(rows[0], "toggle-right", kind + " " + type + " starts with Properties");

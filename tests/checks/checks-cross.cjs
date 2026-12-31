@@ -382,7 +382,7 @@ async function live() {
   const G = globalThis, U = WaffleUndoStore, J = WaffleJournal, p = design(), asked = [];
   const old = Object.fromEntries(["document", "Worker", "WaffleNavHost", "WafflePrefs", "WafflePower", "WaffleDesignWorker"].map(k => [k, G[k]]));
   let revision = 1, opened = p;
-  const now = [], framed = [], host = {project: () => opened, revision: () => revision, authoredRevision: () => revision, defs: () => null, doc: () => opened.documents[0], panes: () => [], info() {},
+  const now = [], framed = [], host = {project: () => opened, revision: () => revision, authoredRevision: () => revision, defs: () => null, doc: () => opened.documents[0], panes: () => [], info() {}, registerAction() {},
     on(name, f, o) { if (name === "change") (o?.frame ? framed : now).push(f); return () => {}; }};
   const until = async (is, n = 2000) => { while (!is() && n--) await new Promise(done => setTimeout(done, 1)); }, say = list => { for (const f of list) f({}); };
   Object.assign(G, {document: {hidden: false, addEventListener() {}, getElementById: () => null, querySelector: () => null}, Worker: function () {}, WaffleNavHost: host,

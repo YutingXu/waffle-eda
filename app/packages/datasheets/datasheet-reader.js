@@ -901,9 +901,10 @@ globalThis.WaffleDatasheetReader = (() => {
       {label: "Extract pins…", enabled: !!extra, run: () => extra.extractPins()}
     ]);
     const copy = K.button("Copy PNG", {disabled: true});
+    const sendAgent = K.button("Send to agent", {variant: "quiet", disabled: true});
     const place = K.button("Place on sheet", {variant: "primary", disabled: true});
     // The ×, Escape and a press outside the reader's pages close the popover.
-    const card = K.popover({title: "Snip", body: [well, meta], footStart: [more], actions: [copy, place], onClose: () => {
+    const card = K.popover({title: "Snip", body: [well, meta], footStart: [more], actions: [sendAgent, copy, place], onClose: () => {
       done({disarm: true});
       (ui.snip?.offsetParent ? ui.snip : ui.pages)?.focus({preventScroll: true});
     }});
@@ -967,8 +968,10 @@ globalThis.WaffleDatasheetReader = (() => {
       const mm = r.physical ? r.physical.map((v, i) => Math.round(v * (region[i + 2] - region[i]) / 1e6 * 25.4 / 72)) : null;
       meta.replaceWith(K.statusLine("Page " + page + (mm ? " · " + mm[0] + " × " + mm[1] + " mm" : "") + " · keeps its page link"));
       copy.disabled = false;
+      sendAgent.disabled = false;
       place.disabled = !canPlace;
       position();
+      sendAgent.onclick = () => void sendSnipToAgent(o, page, region, art, done);
 
       copy.onclick = async () => {
         try { await navigator.clipboard.write([new ClipboardItem({"image/png": blob})]); G.WaffleToast?.show("Copied the snip. Paste it on a sheet to place it."); done({disarm: true}); }
@@ -1011,6 +1014,24 @@ globalThis.WaffleDatasheetReader = (() => {
     } catch (error) {
       if (!closed) { meta.replaceWith(K.statusLine(error.message, {tone: "danger"})); position(); }
     }
+  }
+
+  function sendSnipToAgent(o, page, region, art, done) {
+    return G.WaffleNavCommon.askAgent(host, async () => {
+      const thumbCanvas = document.createElement("canvas");
+      thumbCanvas.width = 32; thumbCanvas.height = 32;
+      thumbCanvas.getContext("2d").drawImage(art, 0, 0, 32, 32);
+      const thumb = thumbCanvas.toDataURL("image/png");
+      thumbCanvas.width = thumbCanvas.height = 1;
+      const textRes = await o.pagesReader.text({page, region}).catch(() => { /* silent: optional-cache */ return null; });
+      const excerpt = joinFields(textRes?.fields || []).replace(/\s+/g, " ").slice(0, 280), title = o.ref.title || o.ref.id;
+      done({disarm: true});
+      return {attachment: {
+        kind: "datasheet", token: "@datasheet:" + String(title).replace(/\s+/g, "_").slice(0, 48) + ":p" + page,
+        label: (o.ref.title || "Datasheet") + " p." + page, thumb, datasheetId: o.ref.id, page, region,
+        summary: excerpt ? "Datasheet " + title + " p." + page + ": " + excerpt : "Datasheet snip from " + title + " page " + page
+      }};
+    });
   }
 
   function joinFields(fields) {

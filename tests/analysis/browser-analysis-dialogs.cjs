@@ -44,6 +44,16 @@ module.exports = async function analysisDialogs(browser) {
     await page.evaluate(async () => { await WaffleLazy.need("WaffleStress"); WaffleNavHost.act("component-stress"); });
     const stress = dialog("Component stress"), rows = stress.locator(".stress-table tbody tr");
     await rows.first().waitFor();
+    // The demo's nets have no voltage in their names, so nothing is within its rating until the voltages are given.
+    const badge = text => rows.filter({has: page.locator(".ui-badge", {hasText: text})});
+    assert.equal(await badge(/^OK$/).count(), 0, "no part is called fine at a voltage that nobody gave");
+    await stress.getByText("Net voltages", {exact: true}).click();
+    for (const net of ["VIN", "FILTER", "BUF", "VOUT"]) {
+      const volts = stress.getByLabel("Voltage of " + net, {exact: true});
+      await volts.fill("3.3");
+      await volts.press("Tab");
+    }
+    await badge(/^OK$/).nth(1).waitFor();
     const all = await rows.count(), oks = await rows.filter({has: page.locator(".ui-badge", {hasText: /^OK$/})}).count();
     assert.ok(oks > 0 && oks < all, `the demo board has OK rows and rows that need attention (${oks} of ${all})`);
     await stress.getByRole("checkbox", {name: "Only issues", exact: true}).check();
@@ -102,7 +112,7 @@ module.exports = async function analysisDialogs(browser) {
     await page.keyboard.press("Enter");
     await pdn.getByText("Analysis cancelled.", {exact: true}).waitFor();
     assert.deepEqual([await row.count(), await pdn.locator(".ui-spinner").count(), await analyse.isDisabled(), await page.evaluate(() => window.ended)], [0, 0, false, 1], "Cancel ends the worker and puts the status line back");
-    assert.deepEqual([await footer(foot), actions.length], [[height, actions], 3], "and the footer's buttons");
+    assert.deepEqual([await footer(foot), actions.length], [[height, actions], 4], "and the footer's buttons");
     assert.deepEqual([await focused(), await live.count()], ["Analyse", 0], "and gives the keyboard back to Analyse");
     await analyse.focus(); await page.keyboard.press("Enter");
     await pdn.locator(".ui-workspace-stage-hd").first().click(); // the user is elsewhere when the row appears

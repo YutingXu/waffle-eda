@@ -108,7 +108,7 @@ def tools(edit, plan_mode, output_schema):
         "auto_map_layers": {"type": "boolean", "description": "Automatically map missing inner layers to Top/Bottom when target has fewer layers (default false)."},
         "bind_existing": {"type": "boolean", "description": "Bind mapped designators to existing ECO-placed footprints on the target board (default true)."},
         "create_missing": {"type": "boolean", "description": "Create new footprints for source components not found on the target board (default true)."},
-        "lock": {"type": "boolean", "description": "Lock transplanted components, copper and room so propose_placement and autoroute never move or rip them up (default true)."},
+        "lock": {"type": "boolean", "description": "Lock transplanted components, copper and room so propose_placement and autoroute_nets never move or rip them up (default true)."},
         "create_room": {"type": "boolean", "description": "Wrap the transplanted block in a board room (default true)."},
         "room_name": {"type": "string", "maxLength": 128, "description": "Custom name for the created room."},
         "replace_existing_copper": {"type": "boolean", "description": "Remove unlocked existing copper inside the target room footprint before placing block copper (default false)."},
@@ -144,7 +144,7 @@ def tools(edit, plan_mode, output_schema):
             "Transplant an extracted layout block (from block_id, block_file, or inline source) onto the active native PCB "
             "with component & net remapping (binding to existing ECO footprints or instantiating new parts + optional schematic "
             "sub-sheet), arbitrary placement/rotation/side-flip, explicit source-to-target layer-stack mapping (e.g. 4-layer "
-            "Inner 1 -> 2-layer Bottom), locked room & copper protection (so propose_placement and autoroute never move or rip "
+            "Inner 1 -> 2-layer Bottom), locked room & copper protection (so propose_placement and autoroute_nets never move or rip "
             "up the critical loop), automatic polygon repour, and automatic post-transplant verification (stack-up & impedance "
             "shift, copper-weight / IPC-2152 current capacity, and scoped DRC). mode plan previews and verifies without writing; "
             "proposal (default) writes a .waffle-ai review file; write commits in place with --allow-write." + UNTRUSTED_NOTE,

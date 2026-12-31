@@ -16,15 +16,15 @@ globalThis.WaffleUIKit = (() => {
     return () => {};
   };
   /** @param {string} tag @param {string} [cls] @param {string|null} [text] */
-  function el(tag, cls, text, targetDoc = doc) {
-    const n = targetDoc.createElement(tag);
+  function el(tag, cls, text, targetDoc) {
+    const n = (targetDoc || doc).createElement(tag);
     if (cls) n.className = cls;
     if (text != null) n.textContent = text;
     return n;
   }
   /** @param {string} name the icon-bank id without "i-" */
-  function icon(name, targetDoc = doc) {
-    const ns = "http://www.w3.org/2000/svg", svg = targetDoc.createElementNS(ns, "svg"), use = targetDoc.createElementNS(ns, "use");
+  function icon(name, targetDoc) {
+    const ns = "http://www.w3.org/2000/svg", d = targetDoc || doc, svg = d.createElementNS(ns, "svg"), use = d.createElementNS(ns, "use");
     svg.setAttribute("class", "icon"); svg.setAttribute("aria-hidden", "true");
     use.setAttribute("href", "#i-" + name); svg.append(use);
     return svg;
@@ -39,8 +39,8 @@ globalThis.WaffleUIKit = (() => {
   const tone = (node, value) => { if (value) node.dataset.tone = value; else delete node.dataset.tone; return node; };
 
   /** A text button. variant: "secondary" (default), "primary", "quiet" or "danger"; size "sm", "md" or "lg". */
-  function button(label, {variant = "secondary", size, run, title, pressed, disabled} = {}) {
-    return globalThis.WaffleUI.nativeButton(label, null, null, title, {variant, size, run, pressed, disabled});
+  function button(label, {variant = "secondary", size, run, title, pressed, disabled, doc: targetDoc = doc} = {}) {
+    return globalThis.WaffleUI.nativeButton(label, null, null, title, {variant, size, run, pressed, disabled, doc: targetDoc || doc});
   }
   /** A labelled button that opens a menu: a quiet small button with a down chevron. commands are the menu's entries
    *  (or a function that returns them), opened through WaffleNavCommon.actionMenu like every menu button. */
@@ -306,11 +306,11 @@ globalThis.WaffleUIKit = (() => {
     return row;
   }
   /** A dropdown: a native single-line <select>; WaffleSelectPopup opens its list. */
-  function select(options, {value, label, onChange, disabled, native} = {}) {
-    const s = /** @type {HTMLSelectElement} */ (el("select", native ? null : "ui-field"));
+  function select(options, {value, label, onChange, disabled, native, doc: d} = {}) {
+    const s = /** @type {HTMLSelectElement} */ (el("select", native ? null : "ui-field", null, d));
     for (const o of options) {
       const [v, text] = Array.isArray(o) ? o : [o, o];
-      const opt = /** @type {HTMLOptionElement} */ (el("option", null, String(text))); opt.value = String(v); s.append(opt);
+      const opt = /** @type {HTMLOptionElement} */ (el("option", null, String(text), d)); opt.value = String(v); s.append(opt);
     }
     if (value != null) s.value = String(value);
     if (label) s.setAttribute("aria-label", label);
@@ -632,9 +632,9 @@ globalThis.WaffleUIKit = (() => {
    *  accent ink), not a choice. menu gives the row a context menu (the entries of WaffleContextMenu.dropdown, or a
    *  function that returns them), headed by its title: Rename, Duplicate, Delete live there, not as glyphs. lead puts a
    *  checkbox or a status dot in the icon's place (the row's one leading item), at its own size. */
-  function row({title, detail, icon: iconName, lead, meta, actions = [], selected, checked, current, depth, expanded, state, role = "option", reveal = true, run, press, menu} = {}) {
+  function row({title, detail, icon: iconName, lead, meta, actions = [], selected, checked, current, depth, expanded, state, role = "option", reveal = true, run, press, menu, doc: d} = {}) {
     const tree = depth != null || expanded != null;
-    const r = el(run ? "button" : "div", "ui-row" + (tree ? " ui-tree-row" : ""));
+    const r = el(run ? "button" : "div", "ui-row" + (tree ? " ui-tree-row" : ""), null, d);
     if (run) { /** @type {HTMLButtonElement} */ (r).type = "button"; r.addEventListener("click", run); }
     else if (role) r.setAttribute("role", tree ? "treeitem" : role);
     if (press) r.dataset.press = "";
@@ -645,15 +645,15 @@ globalThis.WaffleUIKit = (() => {
     if (current) r.setAttribute("aria-current", "true");
     if (checked != null) { r.setAttribute("role", "radio"); r.setAttribute("aria-checked", String(!!checked)); }
     if (state) r.dataset.state = state;
-    if (tree) r.append(el("span", "ui-disclosure"));
+    if (tree) r.append(el("span", "ui-disclosure", null, d));
     if (lead) { lead.classList.add("ui-row-icon", "ui-row-lead"); r.append(lead); }
-    else if (iconName) { const i = typeof iconName === "string" ? icon(iconName) : iconName; i.classList.add("ui-row-icon"); r.append(i); }
-    const text = el("span", "ui-row-text");
-    text.append(el("span", "ui-row-title", title));
-    if (detail) text.append(el("span", "ui-row-detail", detail));
+    else if (iconName) { const i = typeof iconName === "string" ? icon(iconName, d) : iconName; i.classList.add("ui-row-icon"); r.append(i); }
+    const text = el("span", "ui-row-text", null, d);
+    text.append(el("span", "ui-row-title", title, d));
+    if (detail) text.append(el("span", "ui-row-detail", detail, d));
     r.append(text);
-    if (meta != null) r.append(typeof meta === "string" ? el("span", "ui-row-meta", meta) : meta);
-    if (actions.length) { const a = el("span", "ui-row-actions"); if (reveal) a.dataset.reveal = ""; a.append(...actions); r.append(a); }
+    if (meta != null) r.append(typeof meta === "string" ? el("span", "ui-row-meta", meta, d) : meta);
+    if (actions.length) { const a = el("span", "ui-row-actions", null, d); if (reveal) a.dataset.reveal = reveal === "hover" ? reveal : ""; a.append(...actions); r.append(a); }
     return r;
   }
   /** Edit a list row's name in place: its title becomes a field holding value (the title by default), its text
@@ -716,9 +716,9 @@ globalThis.WaffleUIKit = (() => {
   }
   /** A list container for rows (listbox or tree). It lends its rows its columns (data-columns), so their meta and
    *  actions line up. fixed gives a picker's list its fixed height of eight rows, which scrolls inside the dialog's body. */
-  function list(rows, {label, role = "listbox", fixed, onSelect, search, multi, followFocus} = {}) {
+  function list(rows, {label, role = "listbox", fixed, onSelect, search, multi, followFocus, doc: d} = {}) {
     if (multi && role !== "listbox") throw Error(`K.list "${label || ""}": multi needs role listbox.`);
-    const l = el("div", "ui-list"); l.setAttribute("role", role); if (label) l.setAttribute("aria-label", label);
+    const l = el("div", "ui-list", null, d); l.setAttribute("role", role); if (label) l.setAttribute("aria-label", label);
     l.dataset.columns = "";
     if (fixed) l.dataset.fixed = "";
     if (multi) l.setAttribute("aria-multiselectable", "true");

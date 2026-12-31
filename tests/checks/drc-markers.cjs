@@ -1053,7 +1053,7 @@ test("overlay draws highlights, glyphs, detail lines and labels", () => {
   // Markers off: no renderer.
   const host = {defs: () => defs, units: () => "mm", invalidate() {}, info() {}};
   assert.ok(M.renderFor(host, b, list));
-  M.setVisible(false, host); assert.equal(M.renderFor(host, b, list), null); M.setVisible(true, host);
+  WaffleProblemMarks.setVisible(false); assert.equal(M.renderFor(host, b, list), null); WaffleProblemMarks.setVisible(true);
 });
 
 test("zoom to a violation frames its objects", () => {

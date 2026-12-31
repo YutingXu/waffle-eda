@@ -66,10 +66,10 @@ HOST_NAMES = {
     "app/": {"showDirectoryPicker", "showOpenFilePicker"},
     # A top-level function of thermal.js, which the worker loads with importScripts.
     "app/packages/thermal/thermal-worker.js": {"WaffleThermalCore"},
-    # Node, and the entry points that board-runner.js and headless.js set on globalThis.
+    # Node, and the entry points that board-runner.js, headless.js and authoring.js set on globalThis.
     "mcp/": {"Buffer", "__dirname", "__filename", "global", "process", "setImmediate",
              "node:child_process", "node:crypto", "node:fs", "node:module", "node:path", "node:vm",
-             "WaffleBoardReport", "WaffleHeadless"},
+             "WaffleAuthorV2", "WaffleBoardReport", "WaffleHeadless"},
     # The shell functions of JavaScriptCore's jsc helper.
     "mcp/jsc-worker.js": {"gc", "load", "readFile", "readline", "writeFile"},
 }

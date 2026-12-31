@@ -212,14 +212,14 @@ globalThis.Waffle3D = (() => {
         byArray.set(p.positions, b); batches.push(b);
         cpuBytes += p.positions.byteLength + p.normals.byteLength + p.indices.byteLength + (p.walls?.byteLength || 0);
       }
-      const M = p.matrix, inst = {kind: p.kind, bodyRecord: p.bodyRecord, id: p.id || null, ref: p.ref || p.name, side: p.side || null, layerKey: p.layerKey || null, color: p.color, cover: p.cover, opacity: p.opacity, matrix: M,
+      const M = p.matrix, inst = {kind: p.kind, bodyRecord: p.bodyRecord, id: p.id || null, ref: p.ref || p.name, side: p.side || null, layerKey: p.layerKey || null, color: p.color, cover: p.cover, opacity: p.opacity, draft: p.draft, matrix: M,
         inv: invert(M), box: globalThis.WaffleGeometry.affine3D.bounds(M, b.box), batch: b, boundsOnly: !!p.boundsOnly};
       b.instances.push(inst); triangles += p.indices.length / 3;
       if (p.color && p.kind === "component") {
         if (!colors.has(owner(inst))) colors.set(owner(inst), new Set());
         colors.get(owner(inst)).add(String(p.color));
       }
-      if (p.kind === "component" && !p.sub) parts.push(inst);
+      if (p.kind === "component" && !p.sub && p.draft !== "made") parts.push(inst);
       grow(inst.box);
     }
     for (const b of batches) b.metal = isMetal(b.kind, b.instances[0].color, colors.get(owner(b.instances[0])));
@@ -609,7 +609,9 @@ void main(){
     const s = String(hex || "").trim(), m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(s);
     if (m) { const h = m[1].length === 3 ? m[1].replace(/./g, c => c + c) : m[1]; return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255); }
     const r = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i.exec(s);
-    return r ? [r[1] / 255, r[2] / 255, r[3] / 255] : fallback;
+    if (r) return [r[1] / 255, r[2] / 255, r[3] / 255];
+    const mixed = /^color\(srgb ([\d.e-]+) ([\d.e-]+) ([\d.e-]+)/.exec(s); // what color-mix() computes to
+    return mixed ? [+mixed[1], +mixed[2], +mixed[3]] : fallback;
   }
   // Copper seen through the solder mask: a lighter shade of the mask, as it reflects more than laminate does (a white
   // mask hides it). Bare copper is left only where the mask opens (kind "opening").
@@ -1111,7 +1113,7 @@ void main(){
     let scene = null, built = {doc: null, revision: null, project: null, mesh: null, layers: null}, cam = null, anim = null;
     let rafId = 0, dirty = true, colorsDirty = true, sceneDirty = false;
     let renderedSize = null, renderedDpr, queuedDraw = null, openingReady = false;
-    let hover = null, selected = new Set(), selSig = "", pointer = null, hoverPending = false, measure = null, clip = null;
+    let hover = null, selected = new Set(), marked = new Set(), selSig = "", pointer = null, hoverPending = false, measure = null, clip = null;
     let lastStats = {draws: 0, ms: 0}, buildMs = 0, rebuildTimer = 0, journalTimer = 0, journalIdle = 0;
     let rendererPending = false, contextLost = false, bodyJob = null, preparing = null;
     let releaseOpening, releaseInput, inputTimer = 0;
@@ -1327,13 +1329,24 @@ void main(){
       return null;
     }
     function foldedParts(c, d, project, layers) {
-      foldSrc = {c, d, project, layers, placement: globalThis.WaffleMCADStep?.current?.(d)?.matrix};
-      const all = [...c.meshed.parts, ...(layers || [])], F = globalThis.WaffleFlexFold, ref3d = globalThis.WaffleMCADStep?.sceneParts?.(d) || []; // the MCAD enclosure (mcad-step.js) never folds
+      const draft = ctx.drafted?.() || null;
+      foldSrc = {c, d, project, layers, draft, placement: globalThis.WaffleMCADStep?.current?.(d)?.matrix};
+      const own = [...c.meshed.parts, ...(layers || [])], all = draft ? withDraft(own, c, d, project, draft) : own, F = globalThis.WaffleFlexFold, ref3d = globalThis.WaffleMCADStep?.sceneParts?.(d) || []; // the MCAD enclosure (mcad-step.js) never folds
       let has = false; try { has = !!F?.hasBends(d); } catch { has = false; }
       foldBoard(d, project, has);
       if (!has || !(fold.t > 0)) return all.concat(ref3d);
       try { return F.fold(all, {doc: d, project, t: fold.t}).concat(ref3d); }
       catch (e) { ctx.info?.("The board could not be folded: " + e.message); return all.concat(ref3d); }
+    }
+    // The suggestion that the preview shows, drawn in the board (view3d-draft.js).
+    function withDraft(parts, c, d, project, draft) {
+      const again = error => {
+        if (v.closed || foldSrc?.draft !== draft) return;
+        if (error) ctx.info?.("The suggestion could not be drawn in 3D: " + error.message); else refresh({moved: true});
+      };
+      if (globalThis.WaffleView3DDraft) return WaffleView3DDraft.parts(parts, project, d, draft, c.model.board.thickness, again);
+      globalThis.WaffleLazy.need("WaffleView3DDraft").then(() => again(), again);
+      return parts;
     }
     function refold() {
       if (!foldSrc || v.closed || preview) return;
@@ -1634,7 +1647,7 @@ void main(){
         hudText();
         if (openingSpan && wantLayers() && c.layerError) endOpening("failed");
         // Enclosure placement and clearance colors can change without rebuilding the PCB mesh.
-        if (unchanged && !force && !sceneDirty && foldSrc?.placement === globalThis.WaffleMCADStep?.current?.(d)?.matrix) {
+        if (unchanged && !force && !sceneDirty && (ctx.drafted?.() || null) === foldSrc?.draft && foldSrc?.placement === globalThis.WaffleMCADStep?.current?.(d)?.matrix) {
           if (scene.flagged && scene.flagged !== globalThis.WaffleMCADPanel?.clearance?.(d)?.flagged) v.recolor();
           span?.ready(); span?.end("completed"); return;
         }
@@ -1688,7 +1701,7 @@ void main(){
       return opt.components && (opt.sides === "all" || x.side === opt.sides);
     }
     function colors() {
-      const mask = rgb(maskOf(ctx, built.doc)), over = x => x.cover ? rgb(x.cover, mask) : mask, selC = rgb(cssVar("--v3d-selection") || "#3d8bff", [0.24, 0.55, 1]), errC = rgb(cssVar("--error") || "#f0706a", [0.94, 0.44, 0.42]);
+      const mask = rgb(maskOf(ctx, built.doc)), over = x => x.cover ? rgb(x.cover, mask) : mask, selC = rgb(cssVar("--v3d-selection") || "#3d8bff", [0.24, 0.55, 1]), markC = rgb(cssVar("--agent-mark"), selC), errC = rgb(cssVar("--error") || "#f0706a", [0.94, 0.44, 0.42]);
       scene.flagged = globalThis.WaffleMCADPanel?.clearance?.(built.doc)?.flagged;
       const boardAlpha = opt.xray ? Math.min(opt.boardOpacity, 0.22) : opt.boardOpacity;
       for (const b of scene.batches) {
@@ -1698,6 +1711,8 @@ void main(){
           let c = x.kind === "board" ? over(x) : x.kind === "copper" && opt.board ? coveredCopper(over(x)) : x.color || [0.5, 0.5, 0.5], a = x.kind === "board" || (x.kind === "stiffener" && opt.xray) ? boardAlpha : x.kind === "enclosure" ? 0.3 : x.opacity ?? 1;
           if (x.id && (coll.ids.has(x.id) || scene.flagged?.has(x.id))) c = c.map((v, i) => v * 0.2 + errC[i] * 0.8);
           if (x.id && selected.has(x.id)) c = c.map((v, i) => v * 0.35 + selC[i] * 0.65);
+          else if (x.draft === "made" || !x.draft && x.id && marked.has(x.id)) c = c.map((v, i) => v * 0.1 + markC[i] * 0.9); // pale: on a black body it would pass for a grey part
+          if (x.draft === "gone") a = .3;
           if (x === hover) c = c.map(v => v + (1 - v) * 0.28);
           x.rgba = [c[0], c[1], c[2], a]; list.push(x);
         }
@@ -1806,11 +1821,18 @@ void main(){
     }
 
     // ---- camera
+    const bound = () => anim?.to ?? cam; // where the view goes, else where it is: one asked for on the way keeps no passing angle
     function goTo(next, instant) {
       if (instant || reducedMotion() || !globalThis.requestAnimationFrame) { anim = null; cam = next; invalidate(); return; }
       anim = {from: cam, to: next, start: now(), ms: 260}; invalidate();
     }
-    function fit(angles) { if (scene) goTo(cameraFor(visibleBox(), aspect(), angles || cam, cam.fov)); }
+    // To a place of the board ([x0, y0, x1, y1]) with what stands round it, from the side it is on.
+    function goToPlace([x0, y0, x1, y1], side) {
+      if (!scene || !cam) return;
+      const at = bound(), room = Math.max(6, x1 - x0, y1 - y0) * .6, low = at.pitch < 0, turn = low === (side === "Bottom") ? at : {yaw: -at.yaw, pitch: -at.pitch};
+      goTo(cameraFor([x0 - room, -y1 - room, 0, x1 + room, -y0 + room, scene.thickness || 0], aspect(), turn, cam.fov));
+    }
+    function fit(angles) { if (scene) goTo(cameraFor(visibleBox(), aspect(), angles || bound(), cam.fov)); }
     function visibleBox() {
       const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
       for (const bt of scene.batches) for (const x of bt.instances) if (visibleInst(x)) for (let k = 0; k < 3; k++) { b[k] = Math.min(b[k], x.box[k]); b[k + 3] = Math.max(b[k + 3], x.box[k + 3]); }
@@ -1839,9 +1861,9 @@ void main(){
 
     // ---- selection
     function syncSelection() {
-      const ids = ctx.selection?.() || [], sig = ids.join("\u0001");
+      const ids = ctx.selection?.() || [], marks = ctx.marked?.() || [], sig = [ids.join("\u0001"), ...marks].join("\u0002");
       if (sig === selSig) return false;
-      selSig = sig; selected = new Set(ids); colorsDirty = true; invalidate(); return true;
+      selSig = sig; selected = new Set(ids); marked = new Set(marks); colorsDirty = true; invalidate(); return true;
     }
     // What is selected now: the editor may have changed it since the last frame.
     function selection() { syncSelection(); return selected; }
@@ -2149,7 +2171,7 @@ void main(){
       e.stopPropagation();
       if (!scene || e.pointerType === "touch" || touches.size || now() - lastTouch < 700) return;
       const h = pickAt(...pos(e), true); if (!h.point) return;
-      goTo({...cam, target: h.point, dist: h.inst?.kind === "component" ? Math.max(scene.sphere.r * 0.08, len(sub(h.inst.box.slice(3), h.inst.box.slice(0, 3))) * 2.5) : cam.dist});
+      goTo({...bound(), target: h.point, dist: h.inst?.kind === "component" ? Math.max(scene.sphere.r * 0.08, len(sub(h.inst.box.slice(3), h.inst.box.slice(0, 3))) * 2.5) : bound().dist});
     });
     canvas.addEventListener("contextmenu", e => { e.preventDefault(); e.stopPropagation(); });
     canvas.addEventListener("wheel", e => {
@@ -2273,7 +2295,7 @@ void main(){
       switch (a) {
         case "view3d-top": goTo(cameraFor(visibleBox(), aspect(), TOP, cam.fov)); return true;
         case "view3d-bottom": goTo(cameraFor(visibleBox(), aspect(), BOTTOM, cam.fov)); return true;
-        case "view3d-flip": case "flip-board": goTo(flipped(cam)); return true;
+        case "view3d-flip": case "flip-board": goTo(flipped(bound())); return true;
         case "view3d-home": goTo(cameraFor(visibleBox(), aspect(), HOME, cam.fov)); return true;
         case "fit": case "fit-objects": case "fit-document": fit(); return true;
         case "zoom-in": case "zoom-out": case "zoom-at": {
@@ -2359,7 +2381,7 @@ void main(){
       renderPending: () => !!(rafId || rebuildTimer || journalTimer || refreshQueue.has(built.doc)),
       camera: (c, instant = true) => { if (c) goTo({...cam, ...c}, instant); return cam; }, scene: () => scene, options: () => opt, setOption: setOpt, setMask,
       setClip: (axis, p) => { setClip(axis); if (clip && p != null) clip.pos = p; invalidate(); }, pickAt, toggleMeasure, measureClick, snapAt, measureState: () => measure, hover: (x, y) => { pointer = [x, y]; updateHover(); return hover; },
-      clickSelect, togglePop, fold: setFold, foldState: () => fold.t, refold, recolor: () => { colorsDirty = true; invalidate(); },
+      clickSelect, togglePop, goToPlace, fold: setFold, foldState: () => fold.t, refold, recolor: () => { colorsDirty = true; invalidate(); },
       edit: () => editCtrl, ensureEdit,
       collisions: on => on == null ? {on: coll.on, findings: coll.findings, ids: [...coll.ids], text: coll.text} : setCollisions(!!on), stepPreview: on => on == null ? preview : setPreview(!!on)});
     // Count fitted placements on this PCB even if resolved geometry or STEP bodies are still on their way.

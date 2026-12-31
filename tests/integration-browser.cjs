@@ -820,6 +820,7 @@ const groups={
     "./formats/browser-import-demand.js",
     "./formats/browser-import-report-only.js",
     "./formats/browser-damaged-json.cjs",
+    "./automation/browser-agent-draft.cjs",
     "./pcb/browser-pour-open-connectivity.js",
     "./pcb/browser-near-rule-open.js",
     "./formats/browser-translator-surfaces.js",

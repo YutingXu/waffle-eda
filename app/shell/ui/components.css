@@ -553,6 +553,8 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :is(.ui-row) > :is(.ui-row-meta) {grid-column:3;color:var(--muted);font-size:var(--fs-11);font-variant-numeric:tabular-nums;white-space:nowrap}
 :is(.ui-row) > :is(.ui-row-actions) {grid-column:4;display:flex;gap:var(--s-2);--ui-control-height:var(--ctl-h-sm)}
 :where(:root:not([data-pointer=touch])) :is(.ui-row):not(:hover,:focus-within,[aria-selected=true],[aria-current]:where(:not([aria-current=false])),[aria-checked=true]) > :is(.ui-row-actions[data-reveal]) {visibility:hidden}
+/* In a list whose selected row stays selected while something else is worked on, that row is as quiet as the others. */
+:where(:root:not([data-pointer=touch])) :is(.ui-row):not(:hover,:focus-within) > :is(.ui-row-actions[data-reveal=hover]) {visibility:hidden}
 /* A table row is no tab stop, so Tab must reach the actions that its focus shows. */
 :where(:root:not([data-pointer=touch])) :is(.ui-table) tr:not(:hover,:focus-within,[aria-selected=true],[aria-current]:where(:not([aria-current=false]))) > td > :is(.ui-row-actions[data-reveal]) {opacity:0}
 /* A pressable row runs a command: its title takes the accent text ink (an info row stays in ink). */
@@ -1175,7 +1177,9 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-notice)[data-floating]:is([data-tone=danger],[data-tone=warning]):has(~ .ui-notice[data-floating]:is([data-tone=danger],[data-tone=warning])),
 .ui-notice[data-floating]:is([data-tone=danger],[data-tone=warning]) ~ .ui-notice[data-floating]:not([data-tone=danger],[data-tone=warning]) {display:none}
 :is(.ui-notice)[data-floating] > :is(.ui-dot) {margin-block-start:0}
-:is(.ui-notice)[data-floating] > :is(.ui-notice-text) {flex-basis:16em}
+/* The text gives way down to 16em, and a shorter one keeps its actions on its line; actions that wrap stay at the end. */
+:is(.ui-notice)[data-floating] > :is(.ui-notice-text) {flex-basis:16em;max-inline-size:max-content}
+:is(.ui-notice)[data-floating] > :is(.ui-notice-actions) {align-items:center;margin-inline-start:auto}
 
 /* ---- Empty state: what is missing and the one action that fills it ----------------------------- */
 :is(.ui-empty) {display:grid;justify-items:start;gap:var(--s-4);margin:var(--s-8);color:var(--muted);font-size:var(--fs-12);line-height:var(--lh-loose)}

@@ -7,7 +7,7 @@ globalThis.WaffleAIProviders = (() => {
   const own = (object, key) => Object.hasOwn(object, key);
   const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
   const fail = (code, message) => { throw Object.assign(Error(message), {code}); };
-  const MAX_PROMPT = 2000, MAX_ANSWER = 4000, MAX_TOOL_CALLS = 8, MAX_ROUNDS = 4, MAX_ROWS = 16, MAX_ACTIVITY = 40;
+  const MAX_ANSWER = 4000, MAX_TOOL_CALLS = 8, MAX_ROUNDS = 4, MAX_ROWS = 16, MAX_ACTIVITY = 40;
   const queryFields = Object.freeze(["id","kind","layer","ref","value","width","name"]);
   const identifier = value => typeof value === "string" && /^[a-zA-Z0-9_.:-]{1,128}$/.test(value);
   const text = (value, max = 160) => typeof value === "string" ? value.slice(0, max) : "";
@@ -90,7 +90,7 @@ globalThis.WaffleAIProviders = (() => {
       fail("permission_denied", "The AI provider has no current approval.");
     if (!initial.active || !decision.documents.includes(initial.active.id))
       fail("permission_denied", "The active document needs an AI read grant.");
-    const question = text(input.prompt, MAX_PROMPT);
+    const question = text(input.prompt, G.WaffleAgentBrief.MAX_QUESTION), {INSTRUCTIONS:instructions} = G.WaffleAgentBrief;
     if (!question.trim()) fail("invalid_arguments", "Enter a question.");
     const grants = Object.keys(tools).filter(name => decision.tools.includes(name));
     const selection = initial.selection.filter(id => decision.objects.includes(id));
@@ -111,7 +111,7 @@ globalThis.WaffleAIProviders = (() => {
     for (let turn = 0; turn <= MAX_ROUNDS; turn++) {
       current();
       const reply = await transport.provider(input.provider, {
-        question, context:contextData, tools:grants.map(tool => ({tool,args:tools[tool].args})), reads:[...reads]
+        question, instructions, record:input.record ?? "", context:contextData, tools:grants.map(tool => ({tool,args:tools[tool].args})), reads:[...reads]
       });
       current();
       if (object(reply) && reply.type === "answer" && typeof reply.text === "string") {
@@ -243,7 +243,7 @@ globalThis.WaffleAIProviders = (() => {
     const {componentId, documentId:requested, field, value} = args;
     const {project,source,selection} = context;
     if (G.WaffleRevisionRecord.locked(project))
-      fail("read_only", G.WaffleRevisionRecord.message(project));
+      fail("read_only_revision", G.WaffleRevisionRecord.message(project));
     const documentId = source === "mcp" ? requested : context.documentId;
     if (source !== "mcp" && !selection?.includes(componentId))
       fail("permission_denied", "A proposal needs a selected component in this project.");

@@ -188,6 +188,7 @@ interface WaffleModelAPI {
     paramKey(key: unknown): string;
     parameters(item?: {parameters?: unknown} | null, def?: {parameters?: unknown} | null): Record<string, string>;
     fieldOf(params: Record<string, string>): Record<"mpn" | "manufacturer" | "supplier" | "supplierPn", string>;
+    orderNumber(def?: {name?: string, parameters?: unknown} | null, item?: {parameters?: unknown} | null): string;
     FIELD_KEYS: Record<"mpn" | "manufacturer" | "supplier" | "supplierPn", RegExp>;
     fallbackParameters(params: Record<string, string>, fallback?: Record<string, string>): Record<string, string>;
     isDnp(item: object, def?: object): boolean;
@@ -388,6 +389,8 @@ interface WaffleModelAPI {
   readJSON(text: string, what: string, reviver?: (key: string, value: any) => any): any;
   /** host.edit for a panel that reports its own result: throws the reason when the edit was refused. */
   isCoordinate(value: unknown): boolean;
+  /** Throws reason, with a hint for a caller of the MCP server. The Error keeps reason and help for the agent in the app. */
+  refuse(reason: string, hint?: string, help?: "documents" | "objects" | "rules" | "lock"): never;
   editOrThrow(host: object, fn: () => unknown, label?: string, touched?: unknown, scope?: unknown): void;
   nearSegment(p: readonly number[], a: readonly number[], b: readonly number[]): number;
   offsetPoly(points: readonly (readonly number[])[], by: number): [number, number][] | null;
@@ -700,16 +703,33 @@ declare var WaffleAdaptive: WaffleGen<"WaffleAdaptive">; // app/shell/workbench/
 declare var WaffleAdaptivePrefs: WaffleGen<"WaffleAdaptivePrefs">; // app/shell/prefs-theme-i18n/adaptive-prefs.js
 declare var WaffleAdaptiveSensors: WaffleGen<"WaffleAdaptiveSensors">; // app/shell/workbench/adaptive-sensors.js
 declare var WaffleAdaptiveStats: WaffleGen<"WaffleAdaptiveStats">; // app/shared/adaptive/adaptive-stats.js
+declare var WaffleAgentToolList: WaffleGen<"WaffleAgentToolList">; // app/packages/ai-assistant/agent-tool-list.js
+declare var WaffleAgentTools: WaffleGen<"WaffleAgentTools">; // app/packages/ai-assistant/agent-tools.js
 declare var WaffleAIProviders: WaffleGen<"WaffleAIProviders">; // app/butter-ai.js
 declare var WaffleAIProvidersDesktop: WaffleGen<"WaffleAIProvidersDesktop">; // app/ai-provider-desktop.js
 declare var WaffleAIProvidersMCP: WaffleGen<"WaffleAIProvidersMCP">; // app/ai-provider-mcp.js
 declare var WaffleAltiumLibraryExport: WaffleGen<"WaffleAltiumLibraryExport">; // app/packages/import-export-altium/altium-library-export.js
 declare var WaffleAltiumNetCase: WaffleGen<"WaffleAltiumNetCase">; // app/packages/import-export-altium/net-case.js
 declare var WaffleAltiumRecords: WaffleGen<"WaffleAltiumRecords">; // app/shared/parsers/altium-records.js
+declare var WaffleChangeTitles: WaffleGen<"WaffleChangeTitles">; // app/packages/ai-assistant/change-titles.js
+declare var WaffleFabProfilesUI: WaffleGen<"WaffleFabProfilesUI">; // app/packages/fab-outputs/fab-profiles-ui.js
+declare var WaffleFaultNotice: WaffleGen<"WaffleFaultNotice">; // app/shell/problems-diagnostics/fault-notice.js
+declare var WaffleFaults: WaffleGen<"WaffleFaults">; // app/kernel/faults/faults.js
 declare var WaffleNDJSONStream: WaffleGen<"WaffleNDJSONStream">; // app/shared/parsers/ndjson-stream.js
 declare var WaffleCLIAdapters: WaffleGen<"WaffleCLIAdapters">; // app/packages/ai-assistant/cli-adapters.js
+declare var WaffleAgentAccessUI: WaffleGen<"WaffleAgentAccessUI">; // app/packages/ai-assistant/agent-access-ui.js
+declare var WaffleAgentWidgetKit: WaffleGen<"WaffleAgentWidgetKit">; // app/packages/ai-assistant/agent-widget-kit.js
+declare var WaffleAgentArtifact: WaffleGen<"WaffleAgentArtifact">; // app/packages/ai-assistant/agent-artifact.js
 declare var WaffleAgentBridge: WaffleGen<"WaffleAgentBridge">; // app/packages/ai-assistant/agent-mcp-bridge.js
+declare var WaffleAgentBrief: WaffleGen<"WaffleAgentBrief">; // app/packages/ai-assistant/agent-brief.js
+declare var WaffleAgentChange: WaffleGen<"WaffleAgentChange">; // app/packages/ai-assistant/agent-change.js
+declare var WaffleAgentDraft: WaffleGen<"WaffleAgentDraft">; // app/packages/ai-assistant/agent-draft.js
 declare var WaffleAgentOverlay: WaffleGen<"WaffleAgentOverlay">; // app/packages/ai-assistant/agent-overlay.js
+declare var WaffleAgentSnip: WaffleGen<"WaffleAgentSnip">; // app/packages/ai-assistant/agent-snip.js
+declare var WaffleAgentProblems: WaffleGen<"WaffleAgentProblems">; // app/packages/ai-assistant/agent-problems.js
+declare var WaffleAgentSteps: WaffleGen<"WaffleAgentSteps">; // app/packages/ai-assistant/agent-steps.js
+declare var WaffleAgentStore: WaffleGen<"WaffleAgentStore">; // app/packages/ai-assistant/agent-store.js
+declare var WaffleAgentView: WaffleGen<"WaffleAgentView">; // app/packages/ai-assistant/agent-view.js
 declare var WaffleAskUI: WaffleGen<"WaffleAskUI">; // app/packages/ai-assistant/ai-ui.js
 declare var WaffleAssembly: WaffleGen<"WaffleAssembly">; // app/packages/assemblies/assembly.js
 declare var WaffleAssembly3D: WaffleGen<"WaffleAssembly3D">; // app/packages/assemblies/assembly-3d.js
@@ -762,6 +782,7 @@ declare var WaffleDesignQueryWorker: WaffleGen<"WaffleDesignQueryWorker">; // ap
 declare var WaffleDesignWorker: WaffleGen<"WaffleDesignWorker">; // app/shell/loader-workers/design-worker-client.js
 declare var WaffleDesignWorkerSource: WaffleGen<"WaffleDesignWorkerSource">; // app/design-worker-source.js
 declare var WaffleDocsFamily: WaffleGen<"WaffleDocsFamily">; // app/shell/navigation/docs-family.js
+declare var WaffleDraftTitles: WaffleGen<"WaffleDraftTitles">; // app/packages/ai-assistant/draft-titles.js
 declare var WaffleDrawingFab: WaffleGen<"WaffleDrawingFab">; // app/packages/drawings/drawing-fab.js
 declare var WaffleDrawingTemplates: WaffleGen<"WaffleDrawingTemplates">; // app/packages/drawings/drawing-templates.js
 declare var WaffleDrawingTitleBlockUI: WaffleGen<"WaffleDrawingTitleBlockUI">; // app/packages/drawings/drawing-titleblock-ui.js
@@ -1006,6 +1027,7 @@ declare var WaffleEasyEDAImport: WaffleGen<"WaffleEasyEDAImport">; // app/import
 declare var WaffleEasyEDAProWriter: WaffleGen<"WaffleEasyEDAProWriter">; // app/export-easyeda-pro.js
 declare var WaffleEasyEDAStandardWriter: WaffleGen<"WaffleEasyEDAStandardWriter">; // app/export-easyeda-standard.js
 declare var WaffleECO: WaffleGen<"WaffleECO">; // app/eco.js
+declare var WaffleECOParts: WaffleGen<"WaffleECOParts">; // app/eco-parts.js
 declare var WaffleECOView: WaffleGen<"WaffleECOView">; // app/packages/eco-netlist/eco-view.js
 declare var WaffleECOFindings: WaffleGen<"WaffleECOFindings">; // app/packages/eco-netlist/eco-findings.js
 declare var WaffleECOWorker: WaffleGen<"WaffleECOWorker">; // app/packages/eco-netlist/eco-worker.js
@@ -1083,6 +1105,7 @@ declare var WaffleClipboardMedia: WaffleGen<"WaffleClipboardMedia">; // app/clip
 declare var WaffleHistoryArtwork: WaffleGen<"WaffleHistoryArtwork">; // app/history-artwork.js
 declare var WaffleHistoryEdits: WaffleGen<"WaffleHistoryEdits">; // app/history-edits.js
 declare var WaffleVariantsUI: WaffleGen<"WaffleVariantsUI">; // app/packages/editor-tools/variants-ui.js
+declare var WaffleView3DDraft: WaffleGen<"WaffleView3DDraft">; // app/packages/view3d/view3d-draft.js
 declare var WaffleView3DEdit: WaffleGen<"WaffleView3DEdit">; // app/packages/view3d/view3d-edit.js
 declare var WaffleView3DMeasureLayers: WaffleGen<"WaffleView3DMeasureLayers">; // app/packages/view3d/view3d-measure-layers.js
 declare var WaffleViewsPanel: WaffleGen<"WaffleViewsPanel">; // app/packages/slides-views/views-panel.js
@@ -1324,6 +1347,7 @@ declare var WaffleRegionLimits: WaffleGen<"WaffleRegionLimits">; // app/packages
 declare var WaffleRigidFlex: WaffleGen<"WaffleRigidFlex">; // app/rigid-flex.js
 declare var WaffleRooms: WaffleGen<"WaffleRooms">; // app/rooms.js
 declare var WaffleRouteFeel: WaffleGen<"WaffleRouteFeel">; // app/route-feel.js
+declare var WaffleRouteEnds: WaffleGen<"WaffleRouteEnds">; // app/route-ends.js
 declare var WaffleRouteHabits: WaffleGen<"WaffleRouteHabits">; // app/route-habits.js
 declare var WaffleRoutePlanner: WaffleGen<"WaffleRoutePlanner">; // app/route-planner.js
 declare var WaffleRouter: WaffleGen<"WaffleRouter">; // app/router.js

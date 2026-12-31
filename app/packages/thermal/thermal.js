@@ -46,7 +46,7 @@ if (!globalThis.WafflePDN && typeof require === "function") require("../pdn/pdn.
 //   WaffleThermal.report(doc, defs, job, result, opts) -> {summary, layers, hotspots, parts, notes, assumptions}
 //   WaffleThermal.analyze(doc, defs, setup, {project, pdn, coupled}) -> {job, result, report, coupled?}   (here and now)
 //   Job "thermal.map" {doc, defs, setup, opts}: the same run for WaffleJobHost, which solves it in a worker (the panel)
-//   WaffleThermal.headless(args, host)                -> MCP thermal_map
+//   WaffleThermal.headless(args, host)                -> MCP thermal_analyze
 // Units: mm, W, °C (rise above ambient), W/m·K, W/m²·K.
 
 // Solver core: self-contained (serialised into a Blob worker next to WafflePDNCore, whose raster
@@ -1144,26 +1144,27 @@ globalThis.WaffleThermal = (() => {
       'const raster = WaffleCopperRasterCore();\nWaffleSolverServe(self, {"pdn.solve": WafflePDNCore(raster), "thermal.solve": WaffleThermalCore(raster)});'].join("\n"),
     file: "packages/thermal/thermal-worker.js"})});
   const analyze = (doc, defs, setup, opts) => J.runNow("thermal.map", {doc, defs, setup, opts});
-  // MCP thermal_map (read-only).
+  // MCP thermal_analyze (read-only).
   function headless(a, host) {
     const p = host.project(), doc = host.board(p, a.document_id), defs = host.defsOf(p), saved = read(doc);
     const setup = normalize({...saved, ...(a.ambient != null ? {ambient: a.ambient} : {}), ...(a.air ? {air: a.air} : {}), ...(a.h_top != null || a.h_bottom != null ? {air: "custom", hTop: a.h_top ?? saved.hTop, hBottom: a.h_bottom ?? saved.hBottom} : {}),
-      ...(a.edge ? {edge: a.edge} : {}), ...(a.pitch != null ? {pitch: a.pitch} : {}), ...(a.max_nodes != null ? {maxNodes: a.max_nodes} : {}), ...(a.include_pdn != null ? {includePDN: !!a.include_pdn} : {}),
+      ...(a.edge ? {edge: a.edge} : {}), ...(a.pitch != null ? {pitch: a.pitch} : {}), ...(a.max_nodes != null ? {maxNodes: a.max_nodes} : {}), ...(a.include_pdn != null ? {includePDN: !!a.include_pdn} : a.setups ? {includePDN: true} : {}),
       ...(a.coupled != null ? {coupled: !!a.coupled} : {}), ...(a.max_iter != null ? {maxCoupledIter: a.max_iter} : {}),
       ...(a.power && typeof a.power === "object" ? {power: {...saved.power, ...a.power}} : {}), ...(a.packages && typeof a.packages === "object" ? {packages: {...saved.packages, ...a.packages}} : {}),
       ...(Array.isArray(a.heatsinks) ? {sinks: [...saved.sinks, ...a.heatsinks]} : {})});
     if (a.spice_losses != null) normalizeSpiceLosses(a.spice_losses, {strict: true});
+    const P = globalThis.WafflePDN, assumed = [], pdnSetup = a.setups && {...P.read(doc), nets: P.setupsOf(a.setups, net => { assumed.push(net); return P.NET_DEFAULTS.voltage; })};
     let R;
-    try { R = analyze(doc, defs, setup, {project: p, count: a.max_hotspots ?? 10, ...(a.spice_losses != null ? {spiceLosses: a.spice_losses} : {})}).report; }
+    try { R = analyze(doc, defs, setup, {project: p, count: a.max_hotspots ?? 10, ...(pdnSetup ? {pdnSetup} : {}), ...(a.spice_losses != null ? {spiceLosses: a.spice_losses} : {})}).report; }
     catch (e) {
       if (!e.noHeat) throw e;
-      R = {summary: null, layers: [], hotspots: [], parts: [], boundaries: null, assumptions: [], notes: ["Not solved, the temperatures are unknown: the board has no heat source. Pass power (watts by designator) or spice_losses, give parts a \"Power Dissipation\" parameter (W), or save a PDN analyser setup and leave include_pdn on.", ...e.noHeat]};
+      R = {summary: null, layers: [], hotspots: [], parts: [], boundaries: null, assumptions: [], notes: ["Not solved, the temperatures are unknown: the board has no heat source. Pass power (watts by designator), setups (as pdn_analyze takes them) or, on the MCP server, spice_losses, give parts a \"Power Dissipation\" parameter (W), or save a PDN analyser setup and leave include_pdn on.", ...e.noHeat]};
     }
     return {document_id: doc.id, variant: Waffle.variants.nameOf(p), estimate: true, solved: !!R.summary, units: {length: "mm", temperature: "°C", rise: "°C above ambient", power: "W", h: "W/m²·K", theta: "°C/W"},
       model: setup.coupled
         ? "ESTIMATE. Coupled electro-thermal steady-state iteration (spatial ρ(T) PDN ↔ 2D/3D finite-volume thermal grid + two-resistor Tj package model)."
         : "ESTIMATE. Steady-state 2D finite-volume grid per copper layer with through-plane coupling, via-barrel I²R and two-resistor component junction temperature (Tj) model.",
-      summary: R.summary, layers: R.layers, hotspots: R.hotspots, parts: R.parts.slice(0, a.max_parts ?? 50), boundaries: R.boundaries, ...(R.coupled ? {coupled: R.coupled} : {}), assumptions: R.assumptions, notes: R.notes, setup};
+      summary: R.summary, layers: R.layers, hotspots: R.hotspots, parts: R.parts.slice(0, a.max_parts ?? 50), boundaries: R.boundaries, copper_mm: Object.fromEntries(stack(doc, defs, setup).layers.map(l => [l.key, l.t])), ...(R.coupled ? {coupled: R.coupled} : {}), assumptions: R.assumptions, notes: [...assumed.map(net => P.assumedNote(net)), ...R.notes], setup};
   }
 
   // ---------------------------------------------------------------- colour ramps (sequential, one hue)

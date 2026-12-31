@@ -22,7 +22,7 @@ if (!globalThis.WaffleLandContours && typeof require === "function") require("..
 //
 // Markers follow layer visibility (a violation whose objects are all on hidden layers is
 // not drawn) and the selection filter (filtered-out objects draw dimmed and ignore the
-// pointer). View → Overlays → DRC markers hides them all. Choosing a violation in Messages zooms to it.
+// pointer). View → Overlays → Problem markers hides them all (problem-marks.js). Choosing a violation in Messages zooms to it.
 
 globalThis.WaffleDRCMarkers = (() => {
   const C = () => globalThis.WaffleNavCommon, A = () => globalThis.Waffle, R = () => globalThis.WaffleRules;
@@ -40,8 +40,6 @@ globalThis.WaffleDRCMarkers = (() => {
   // and draw on the board only while one is chosen there (focused).
   const LISTED = new Set(["courtyard"]);
   const listedOut = (v, focused) => LISTED.has(v.type) && v !== focused;
-  // One copy for every window of the profile: the editor passes the store in (host.shared, theme.js).
-  let visible = true, shared = null;
 
   // ------------------------------------------------------------------ geometry
   const glyph = v => v.otherId && v.otherId !== v.id || PAIRED.has(v.type) ? "x" : "o";
@@ -1289,7 +1287,8 @@ globalThis.WaffleDRCMarkers = (() => {
   // drc-view.js renderer: null when markers are off.
   function renderFor(host, doc, list, {focused = null, hover = null, waived = null, publication = null, preview = false} = {}) {
     if (!list?.length && !waived?.length && boards.has(doc)) boards.get(doc).latest = {};
-    if (!visible || !list?.length && !waived?.length) return null;
+    if (!P.visible()) { releaseLayers(); return null; }
+    if (!list?.length && !waived?.length) return null;
     return {overlay: overlay(doc, host.defs(), list || NONE, {host, focused, hover, waived, publication, ...(preview ? {preview} : null), unit: host.units?.() || "mm", rev: revOf(host)})};
   }
 
@@ -1299,7 +1298,7 @@ globalThis.WaffleDRCMarkers = (() => {
   function markerAt(host, pane, list, clientX, clientY, waived, publication) { return groupAt(host, pane, list, clientX, clientY, waived, publication)?.v || null; }
   // The same marker as a group, with lazily projected world boxes for the hover card. only(v): the findings that count.
   function groupAt(host, pane, list, clientX, clientY, waived, publication = null, focused = null, hover = null, only = null) {
-    if (!visible || !list?.length && !waived?.length) return null;
+    if (!P.visible() || !list?.length && !waived?.length) return null;
     const doc = host.docById?.(pane.docId) || host.doc();
     if (doc?.kind !== "pcb") return null;
     const b = pane.canvas.getBoundingClientRect();
@@ -1472,26 +1471,6 @@ globalThis.WaffleDRCMarkers = (() => {
     go();
   }
 
-  // ------------------------------------------------------------------ host
-  function showVisible(host) {
-    C()?.setChecked("drc-markers", visible); host?.invalidate?.();
-    if (!visible) { setLine(null); releaseLayers(); }
-  }
-  function setVisible(on, host) {
-    const set = () => { visible = !!on; };
-    if (shared) shared.change(set); else set();
-    showVisible(host);
-    host?.info?.(visible ? "DRC markers shown." : "DRC markers hidden. Messages still lists the violations.");
-  }
-  function attach(host) {
-    shared = host.shared?.("atrium-drc-markers", {changed: () => showVisible(host), text: () => JSON.stringify({visible}),
-      read(text) { visible = JSON.parse(text || "{}").visible !== false; }});
-    shared?.sync();
-    host.registerAction("drc-markers", () => setVisible(!visible, host));
-    C()?.setChecked("drc-markers", visible);
-  }
-  globalThis.WaffleNavCommon?.ready?.(attach);
-
   return Object.freeze({overviewStats: () => ({...layerStats}), COLORS, glyph, severity, shapes, box, visibleList, overlay, renderFor, markerAt, groupAt, describe, statusText, shortObject, zoom, fly, pick:(...args) => globalThis.WaffleDRCView.pick(...args),
-    hovered, clicked, clickedEmpty, setLine, visible: () => visible, setVisible, lightShort, attach});
+    hovered, clicked, clickedEmpty, setLine, lightShort});
 })();
