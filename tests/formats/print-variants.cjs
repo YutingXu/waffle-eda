@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of [
   "model", "parts", "spatial", "connectivity", "pcb-appearance", "pcb-pours", "board-shape", "stackup",
-  "sch-appearance", "sch-objects", "hierarchy", "vectorize", "pcb-text-rich", "pcb-text", "canvas",
+  "sch-appearance", "sch-objects", "hierarchy", "vectorize", "pcb-text-rich", "pcb-text", "canvas", "canvas-fast",
   "zip", "bom", "variants", "fab-outputs", "path-record", "pdf", "print", "output-jobs", "follow", "polygon-pour",
   "source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"
 ]) {
@@ -363,9 +363,14 @@ function worldBoxOf(project, doc, item) {
   WaffleRules.store(clonedBoard, stricter, stricterRules);
   assert.equal(clonedRender.view.pourState(clonedBoard, clonedDefs, stricter), "stale", "pourCache invalidates when opts.project changes");
   assert.equal(clonedRender.view.pourState(clonedBoard, clonedDefs, cloned), "source", "pourCache restores source when original project returns");
+  assert.equal(clonedRender.view.pourState(clonedBoard, clonedDefs, null), "stale", "explicit null project does not reuse cached project owner");
+  const fastKey = proj => WaffleCanvasFast.keyOf(clonedRender.view.internals(), clonedBoard, clonedDefs, {project: proj, visibleLayers: ["Bottom", "Multi", "Mechanical"], layer: "Bottom"});
+  assert.equal(fastKey(cloned)[4], "source", "WaffleCanvasFast.keyOf forwards opts.project when frame is absent");
+  assert.equal(fastKey(stricter)[4], "stale", "WaffleCanvasFast.keyOf reflects stricter opts.project");
   assert.equal(WafflePolygonPour.displayPours(clonedBoard, clonedDefs, null).length, 0, "displayPours handles null options safely");
 
-  // Live-mode display fast paths must still respect an explicit different options.project.
+  // Live-mode display fast paths must still respect explicit options.project, options.rules, options.boardOnly,
+  // and must not leak live tile patches into non-owning project/rule reads.
   const stricterLive = {...boardProject, rules: stricter.rules};
   const prevMode = WafflePolygonPour.live.mode();
   let liveProject = stricterLive;
@@ -377,6 +382,14 @@ function worldBoxOf(project, doc, item) {
     assert.equal(WafflePolygonPour.displayState(board, defs, {project: boardProject}), "source");
     assert.equal(WafflePolygonPour.displayState(board, defs, {project: stricterLive}), "stale", "live displayState respects explicit options.project");
     assert.equal(WafflePolygonPour.displayPours(board, defs, {project: stricterLive}).length, 0, "live displayPours respects explicit options.project");
+    assert.equal(WafflePolygonPour.displayState(board, defs, {project: boardProject, rules: stricterRules}), "stale", "live displayState respects explicit options.rules");
+    assert.equal(WafflePolygonPour.displayPours(board, defs, {project: boardProject, rules: stricterRules}).length, 0, "live displayPours respects explicit options.rules");
+    assert.equal(WafflePolygonPour.displayState(board, defs, {boardOnly: true}), "stale", "live displayState respects options.boardOnly");
+    assert.equal(WafflePolygonPour.displayPours(board, defs, {boardOnly: true}).length, 0, "live displayPours respects options.boardOnly");
+    // Simulate an active live tile patch on the editor board and verify it does not leak to a different project/rules read.
+    WafflePolygonPour.tiles.patches.set("gndpour", {id: "gndpour", doc: board, shown: new Set([0]), region: {patch: true, polygon: "gndpour", layer: "Bottom", net: "GND"}});
+    assert.equal(WafflePolygonPour.displayPours(board, defs, {project: stricterLive}).length, 0, "live tile patches do not leak to another options.project");
+    assert.equal(WafflePolygonPour.displayPours(board, defs, {project: boardProject, rules: stricterRules}).length, 0, "live tile patches do not leak to explicit options.rules");
   } finally {
     WafflePolygonPour.live.reset();
     WafflePolygonPour.live.setMode(prevMode);

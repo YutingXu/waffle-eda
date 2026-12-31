@@ -1917,7 +1917,7 @@ globalThis.WaffleCanvas = (() => {
       if(globalThis.WafflePourAnim?.active?.(doc))return "source";
       if(!WaffleCopper.regions(doc).length || !globalThis.WafflePCBPours)return "none";
       const {rev,pourSig}=sync(doc,defs),lettering=globalThis.WafflePCBText?.lettering();
-      const owner=project ?? textProject(doc) ?? null;
+      const owner=project===undefined ? textProject(doc) ?? null : project;
       // A verdict from the board stamp alone is replaced once the pour engine has loaded.
       if(!pourCache || pourCache.doc!==doc || pourCache.rev!==rev || pourCache.lettering!==lettering || pourCache.project!==owner || !pourCache.engine&&globalThis.WafflePolygonPour){
         // The edit frame paints the changed objects with the retained artwork.
@@ -1931,7 +1931,7 @@ globalThis.WaffleCanvas = (() => {
           WaffleCopper.isArtwork(doc)||WafflePCBPours.matchesSignature(doc,defs,owner||undefined)?"source":
           WaffleCopper.regions(doc).some(r=>r.polygon==null)?"partial":"stale";
         pourCache={doc,rev,lettering,project:owner,state,pourSig,engine:!!globalThis.WafflePolygonPour};
-        if(heldPourDoc===doc)heldPourDoc=null;
+        if(heldPourDoc===doc && (!last || last[0]!==doc || owner===(last[2]?.project ?? textProject(doc) ?? null)))heldPourDoc=null;
       }
       return pourCache.state;
     }
@@ -1939,7 +1939,7 @@ globalThis.WaffleCanvas = (() => {
     // this frame. Do not resolve live copper for views that never paint it.
     function pourFrame(doc,defs,opts){
       let state,pours;
-      const project=opts?.project;
+      const hasProject=!!opts && "project" in opts, project=hasProject ? opts.project ?? null : undefined;
       return {
         get state(){return state??=pourState(doc,defs,project);},
         get pours(){
@@ -1947,7 +1947,7 @@ globalThis.WaffleCanvas = (() => {
           const live=globalThis.WafflePolygonPour;
           const show=!opts.hidden?.has("Source pours") &&
             (!opts.transientGeometry || !!live?.tiles?.dragVisible?.(doc)) && (this.state==="source"||this.state==="partial");
-          const owner=project ?? textProject(doc);
+          const owner=hasProject ? project : textProject(doc);
           return pours=show?(live?.displayPours?live.displayPours(doc,defs,owner?{project:owner}:undefined):this.state==="partial"?WaffleCopper.regions(doc).filter(r=>r.polygon==null):WaffleCopper.regions(doc)):null;
         }
       };

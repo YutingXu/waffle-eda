@@ -1093,8 +1093,8 @@ globalThis.WafflePrint = (() => {
         if (!o.projectArchive || o.projectArchive.snapshotId !== o.snapshotId)
           throw Error("The project archive is unavailable for this saved snapshot.");
       } else project=A().clone(project);
-      globalThis.WaffleSignals?.attach(project);
       checkCancel();
+      globalThis.WaffleSignals?.attach(project);
       const resolveAsset = lease ? request => lease.resolveAsset?.({...request,signal:o.signal}) ?? null :
         providers.resolveAsset || o.resolveAsset || (request=>folder?.readAsset(request));
       if (o.attachments && globalThis.WaffleLazy?.need) await globalThis.WaffleLazy.need(["WaffleBOM","WaffleNetlistText"]);

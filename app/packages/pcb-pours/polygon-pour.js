@@ -12316,8 +12316,8 @@ globalThis.WafflePolygonPour=(()=>{
   // What the canvas should show. In live mode, stale engine pours are about
   // to be replaced, so the last copper stays visible instead of vanishing
   // between an edit and its repour; after a failed repour it is "stale".
-  const sameLiveDisplay=(doc,options)=>liveMode()==="live"&&live.host&&live.host.doc?.()===doc&&
-    (!options?.project||options.project===live.host.project?.())&&options?.rules==null;
+  const ownDisplayOptions=options=>(!options?.project||options.project===live.host?.project?.())&&options?.rules==null&&!options?.boardOnly;
+  const sameLiveDisplay=(doc,options)=>liveMode()==="live"&&live.host&&live.host.doc?.()===doc&&ownDisplayOptions(options);
   function displayState(doc,defs,options){
     const liveOwn=sameLiveDisplay(doc,options);
     // In live mode, with no failed repour, the answer is "source" whether or not the copper is stale (a stale
@@ -13069,7 +13069,7 @@ globalThis.WafflePolygonPour=(()=>{
   // shown. Stored regions of a patched pour are clipped out of its patch (pcb-pours.js paint).
   // What the canvas paints: displayTiles, through the Repour All progress display (pour-anim.js) when loaded.
   function displayPours(doc,defs,options){
-    const l=displayTiles(doc),A=globalThis.WafflePourAnim;
+    const own=ownDisplayOptions(options),l=own?displayTiles(doc):WaffleCopper.regions(doc),A=globalThis.WafflePourAnim;
     const shown=A?.display?A.display(doc,l):l;
     if(!defs||!shown.length||A?.active?.(doc))return shown;
     if(sameLiveDisplay(doc,options)&&!(live.failed&&live.failed.doc===doc)&&!doc?.pcbDrawing?.sourceFill)return shown;
