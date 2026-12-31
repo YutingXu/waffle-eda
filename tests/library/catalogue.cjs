@@ -3,6 +3,7 @@
 // hidden duplicates of the built-in parts, unique footprints in the picker, parametric facets,
 // and Unicode-folded search that leaves stored names alone.
 const assert = require("node:assert/strict");
+const {checkThroughput} = require("../analysis/timing-check.js");
 for (const m of ["model", "connectivity", "parts", "component-families", "library-panel", "footprint-wizard", "starter-library", "catalogue"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const C = WaffleCatalogue, P = WaffleParts, L = WaffleLibrary;
 const starter = WaffleStarterLibrary.defs(), lib = [...P.catalogue, ...starter], ids = new Set(lib.map(d => d.id));
@@ -211,20 +212,21 @@ multiFp.footprints = [multiFp.footprints[0]];
 assert.equal(C.matches(multiFp, "fp:R_1206_ALT"), false, "replacing footprints array invalidates cache");
 
 // ---- Performance: search + facet counts over 5,000 defs per keystroke, under 16 ms.
-const big = [];
-for (let i = 0; big.length < 5000; i++) for (const d of starter) { if (big.length >= 5000) break;
-  big.push({...d, id: d.id + "-" + i, name: d.name + " v" + i, value: d.value + (i % 7 ? "" : " (alt)"), parameters: {...d.parameters, Tolerance: ["1%", "5%", "10%"][i % 3]}}); }
-const bigIds = new Set(big.map(d => d.id)), t0 = Date.now();
-C.query(big, "", {ids: bigIds});
-const indexMs = Date.now() - t0, times = [];
-const stBig = {mounting: new Map([["smd", "SMD"]])};
-for (const typed of ["r", "re", "res", "resi", "resis", "resist", "resisto", "resistor", "resistor 0", "resistor 06", "resistor 060", "resistor 0603", "c", "ca", "cap", "100n", "10k", "d−", "usb"]) {
-  const t = Date.now(); C.query(big, typed, {ids: bigIds, state: stBig}); times.push(Date.now() - t);
-}
-times.sort((x, y) => x - y);
-const median = times[times.length >> 1], worst = times[times.length - 1];
-console.log("PERF catalogue 5000 defs: first index " + indexMs + " ms, per keystroke median " + median + " ms, worst " + worst + " ms");
-assert.ok(median < 16, "median keystroke " + median + " ms");
+const library = size => {
+  const defs = [];
+  for (let i = 0; defs.length < size; i++) for (const d of starter) { if (defs.length >= size) break;
+    defs.push({...d, id: d.id + "-" + i, name: d.name + " v" + i, value: d.value + (i % 7 ? "" : " (alt)"), parameters: {...d.parameters, Tolerance: ["1%", "5%", "10%"][i % 3]}}); }
+  C.query(defs, "", {ids: new Set(defs.map(d => d.id))});   // (the first query indexes them)
+  return {defs, ids: new Set(defs.map(d => d.id))};
+};
+const typing = ({defs, ids}) => clock => {
+  const state = {mounting: new Map([["smd", "SMD"]])}, times = [];
+  for (const typed of ["r", "re", "res", "resi", "resis", "resist", "resisto", "resistor", "resistor 0", "resistor 06", "resistor 060", "resistor 0603", "c", "ca", "cap", "100n", "10k", "d−", "usb"]) {
+    const start = clock(); C.query(defs, typed, {ids, state}); times.push(clock() - start);
+  }
+  return {ms: times.sort((x, y) => x - y)[times.length >> 1]};
+};
+checkThroughput(typing(library(5000)), "median keystroke of 5000 definitions", 16, typing(library(625)));
 
 // ---- S3 #7: definitionVersion -> null never serves stale WeakMap cache on nested in-place mutations.
 {
