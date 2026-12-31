@@ -101,13 +101,9 @@
    "count": 1,
    "why": "clone() of findings and of the page's own rows, when it applies a fix. The worker only offers fixes."
   },
-  "packages/drc/drc-online-wide.js": {
-   "count": 4,
-   "why": "The journal the engine keeps itself where the caller gives none (snapshots; a worker's mirror is one). An object whose prototype is not a plain object's is kept as its text."
-  },
   "packages/drc/drc-online.js": {
    "count": 3,
-   "why": "The tracks being routed, which the page has, hasOwn() of a part's pin nets, and findings."
+   "why": "The tracks being routed, which the page has, the journal the engine keeps itself where the caller gives none (snapshots; a worker's mirror is one), and findings."
   },
   "packages/drc/drc-pours.js": {
    "count": 3,
