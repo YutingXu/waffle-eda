@@ -942,9 +942,11 @@ globalThis.WaffleJournal = (() => {
     gap(libraryChanged = true) { this.sheetCaches = new WeakMap(); this.jbase = this.floor = this.jend() + 1;
       this.jlog = []; this.outer++; this.sheetTreeVersion++; this.parameterVersion++; if (libraryChanged) { this.libraryVersion++;
         this.libLog = []; this.libBase = this.inPlaceBase = this.libraryVersion; this.definitionVersions = new WeakMap(); this.libSet = null; } }
-    definitionVersion(def) { if (!this.root || this.editing || this.dirty || this.scope) return null;
-      const lib = this.root.kids.get("library"); if (lib?.t !== "a") return null;
-      if (this.libSet?.node !== lib || this.libSet.ver !== this.libraryVersion) this.libSet = {node: lib, ver: this.libraryVersion, set: new Set(lib.refs)};
+    // A folder project that is as it was read has versions before it is held here, and keeps them when it is.
+    verifiedFolder() { return !this.root && !this.editing && !this.dirty && !this.scope && (!this.pending || this.pending === this.cleanFolder) && this.cleanFolder || null; }
+    definitionVersion(def) { if (this.editing || this.dirty || this.scope) return null;
+      const lib = this.root ? this.root.kids.get("library") : this.verifiedFolder()?.library, refs = Array.isArray(lib) ? lib : lib?.t === "a" ? lib.refs : null; if (!refs) return null;
+      if (this.libSet?.node !== lib || this.libSet.ver !== this.libraryVersion) this.libSet = {node: lib, ver: this.libraryVersion, set: new Set(refs)};
       return this.libSet.set.has(def) ? (this.definitionVersions.get(def) ?? this.libBase) : null; }
     definitionIds(r) {
       const ids = [], add = (ref, vals) => { const id = ref?.id; if (id != null) ids.push(id);
@@ -1017,7 +1019,7 @@ globalThis.WaffleJournal = (() => {
     documentVersions(doc, project = this.root?.ref) { return this.canReadVersions(project) && project.documents?.includes(doc) ? this.versionsOf(doc) : null; }
     documentKeyVersions(doc, project = this.root?.ref) { return this.canReadVersions(project) && project.documents?.includes(doc) ? {...this.docVersions.get(doc)?.keys} : null; }
     projectDocumentVersions(project) { return this.canReadVersions(project) ? project.documents.map(doc => this.versionsOf(doc)) : null; }
-    verifiedDocumentVersion(doc) { return !this.root && !this.editing && !this.dirty && !this.scope && this.cleanFolder && (!this.pending || this.pending === this.cleanFolder) && this.cleanFolder.documents?.includes(doc) ? this.floor : null; }
+    verifiedDocumentVersion(doc) { return this.verifiedFolder()?.documents?.includes(doc) ? this.floor : null; }
     verifiedDocumentVersions(doc, project) { return project === this.cleanFolder && this.verifiedDocumentVersion(doc) != null ? this.versionsOf(doc) : null; }
     hierarchyVersion(project) { return this.dirty || this.scope || this.editing || this.root?.ref !== project ? null : this.sheetTreeVersion; }
     sheetEntry(project, doc, defs, revisionHost) {

@@ -40,7 +40,7 @@ globalThis.WaffleImportScrub = (() => {
       if (!entry || typeof entry !== "object") return;
       if (entry.offset != null && !okVec3(entry.offset)) entry.offset = [0, 0, 0];
       if (entry.rotation != null && !okVec3(entry.rotation)) entry.rotation = [0, 0, 0];
-      if (entry.scale != null && (!okVec3(entry.scale) || entry.scale.some(v => v <= 0))) delete entry.scale;
+      if (entry.scale != null && !okVec3(entry.scale)) delete entry.scale;
     };
     clean(m);
     if (Array.isArray(m.more)) {

@@ -580,7 +580,9 @@ globalThis.WaffleExtensions = (() => {
     let resolveReady, rejectReady;
     p.ready = new Promise((res, rej) => { resolveReady = res; rejectReady = rej; });
     p.inline = !!w.inline; p.paused = 0; p.cpu = []; p.lastUse = Date.now();
-    const timer = setTimeout(() => stop(p, "The extension host did not start."), 5000);
+    // A browser worker that fails to start may say nothing. One that reports its own end (reportsEnd) may be a process
+    // that starts slowly, and has longer.
+    const timer = setTimeout(() => stop(p, "The extension host did not start."), w.reportsEnd ? 30000 : 5000);
     w.onmessage = ev => {
       if (p.worker !== w) return;
       const n = ev.data?.batch?.length || 0;
@@ -2017,18 +2019,21 @@ globalThis.WaffleExtensions = (() => {
     if (follow && pinned) queueMicrotask(() => { b.scrollTop = b.scrollHeight; }); else b.scrollTop = top;
   }
   // Opening a panel moves focus into it: a chat box when there is one, else the first
-  // control, else the heading until the view arrives. Focus the user has moved elsewhere
-  // since the panel opened is left alone. Focus is a nicety: it never breaks a repaint.
+  // control, else the panel until the view arrives (not its heading: the dock hides that under a tab, and the
+  // focus was lost with it). Focus the user has moved elsewhere since the panel opened is left alone. Focus is a
+  // nicety: it never breaks a repaint.
   function focusPanel(panel) {
     try {
       const root = panel.root, active = doc.activeElement;
-      if (!root || (active && active !== doc.body && active !== panel.focusFrom && !root.contains(active))) { panel.wantFocus = false; return; }
+      if (!root || (active && active !== doc.body && active !== panel.focusFrom && !root.contains(active))) { panel.wantFocus = false; root?.removeAttribute("tabindex"); return; }
       const usable = n => !n.disabled && !n.closest("[hidden]") && n.getClientRects().length > 0;
       const all = [...panel.body.querySelectorAll(FOCUSABLE)].filter(usable);
       const target = all.find(n => n.tagName === "TEXTAREA") || all[0];
-      if (target) { panel.wantFocus = false; target.focus(); return; }
-      const h = root.querySelector(".ext-panel-head h2");
-      if (h && root.getClientRects().length) { h.tabIndex = -1; h.focus({preventScroll: true}); }
+      if (target) { panel.wantFocus = false; target.focus(); root.removeAttribute("tabindex"); return; }
+      if (root !== panel.body && root.getClientRects().length) {
+        root.tabIndex = -1; root.focus({preventScroll: true});
+        if (doc.activeElement === root) panel.focusFrom = null; // from here on, focus there is the user's choice too
+      }
     } catch { panel.wantFocus = false; }
   }
   // A right-dock panel is a section the dock adopts. A floating panel is a tool (WaffleShell.openTool): its dock tab

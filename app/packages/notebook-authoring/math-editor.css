@@ -21,7 +21,7 @@
 .math-completions .ui-select-option {border:0;background:none;color:inherit;font:var(--fs-12) var(--mono,monospace);text-align:start}
 .math-symbols {display:flex;flex-wrap:wrap;gap:var(--s-4)}
 @media (pointer:coarse) {
-  .math-source-area > textarea,.math-editor .ui-field-measure input {font-size:var(--fs-16)}
+  .math-source-area > textarea,.math-editor .ui-field-measure input {--field-text-lift:var(--field-text-lift-2xl);font-size:var(--fs-16)}
 }
 /* A narrow window docks the sheet to the top, above the on-screen keyboard (--math-top and --math-height follow visualViewport). */
 @media (max-width:590px) {

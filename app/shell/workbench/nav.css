@@ -52,7 +52,7 @@
 .nav-palette-query>.nav-palette-search-icon {width:16px;height:16px;flex:none;color:var(--muted)}
 .nav-palette-query input {
   flex:1;min-width:0;min-height:var(--palette-query-height,40px);padding:0;border:0;border-radius:0;background:transparent;
-  color:var(--ink);font-size:var(--fs-14);line-height:var(--lh);caret-color:var(--ink);
+  color:var(--ink);--field-text-lift:var(--field-text-lift-xl);font-size:var(--fs-14);line-height:var(--lh);caret-color:var(--ink);
 }
 .nav-palette-query input:focus {outline:none}
 .nav-palette-query input::placeholder {color:var(--muted)}

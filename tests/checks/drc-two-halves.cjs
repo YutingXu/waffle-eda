@@ -5,7 +5,7 @@
 // current, they do not go and come back, and one of an object that is gone goes at once. A board without pours, or one
 // whose copper stays, has one request. The view here is the page's own, over the board worker's engine in this thread.
 // Run: node tests/checks/drc-two-halves.cjs
-const assert = require("node:assert/strict");
+const {assert, withOwnTime} = require("../support/kernel-test.cjs");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["model", "nav-common", "spatial", "connectivity", "connectivity-live", "rules", "drc", "drc-findings", "checks", "drc-pours", "drc-online", "drc-fixes", "drc-view", "shell/problems-diagnostics/problem-marks",
   "drc-markers", "drc-certs", "waivers", "drc-waivers", "undo-store", "pcb-appearance", "stackup", "viastack", "board-shape", "pcb-pours", "polygon-pour", "stroke-font", "vectorize", "pcb-text-rich", "pcb-text",
@@ -87,7 +87,7 @@ async function open(pours) {
 }
 let passed = 0;
 const test = async (name, fn) => { await fn(); passed++; console.log("ok - " + name); };
-require("../support/async-suite.cjs")(async () => {
+require("../support/async-suite.cjs")(() => withOwnTime(async () => {
   await test("an edit that a refill follows: each half once, and the copper's last findings stay, pending", async () => {
     await open(true); same("opened");
     assert.equal(thermals(shown()).length, 4); assert.deepEqual(of("unrouted")(V.netWide(doc.id)).map(v => v.net).includes("LONG"), true);
@@ -313,4 +313,4 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(res.violations.filter(v => v.type === "currentCapacity").length, 1, "shrinking Inner 1 pour below minPlaneArea refreshes currentCapacity violation in online DRC");
   });
   console.log(passed + " tests of the two halves of the online check passed");
-});
+}));

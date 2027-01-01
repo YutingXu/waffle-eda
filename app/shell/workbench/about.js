@@ -62,7 +62,7 @@ SOFTWARE.`;
       row.append(el("td", name), el("td", version || "—"), cell);
       return row;
     }, {wrapClass:"about-third-party", tableClass:"ui-table"});
-    const text = K.codeBlock(MIT);
+    const text = K.codeBlock(MIT, {wrap: true});
     text.classList.add("about-licence-text");
     text.setAttribute("aria-label", "Waffle MIT License");
     text.tabIndex = 0;

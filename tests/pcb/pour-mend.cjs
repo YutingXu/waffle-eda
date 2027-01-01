@@ -179,7 +179,7 @@ assert.equal(how("upper").mended,true);
 // every row changed since it was prepared.
 how=refill("two rows move",["obstacle","direct"],()=>{move("obstacle",-.3,.2)();move("direct",.3,-.2)();});
 assert.equal(how("lower").mended,true);assert.equal(how("lower").rebuilt,2);
-refill("a row moves while a pour waits",["obstacle"],move("obstacle",.5,.5),["upper","under","far"]);
+refill("a row moves while a pour waits",["obstacle"],move("obstacle",.5,.5),["under","far"]);
 how=refill("another row moves, the pour is refilled",["direct"],move("direct",.2,.3));
 assert.equal(how("lower").mended,true,"the pour that waited is mended");
 assert.equal(how("lower").rebuilt,2,"with the row of the job it missed and the row of this one");

@@ -1139,12 +1139,12 @@ globalThis.WaffleUIKit = (() => {
    *  the one now in its place, else on the container. The same control has the same name (its data-key, label or text) in the
    *  same row (the nearest [data-key] or [data-command] around it). A focus that rebuild() sets itself stays. Returns what
    *  rebuild() returns. A surface with text fields in it draws through redraw(). */
-  const keepFocus = (container, rebuild) => refocus(container, rebuild);
+  const keepFocus = (container, rebuild) => refocus(container, () => G.WaffleNavCommon.keepPress(container, rebuild, placeOf));
   // text: what was typed in the focused field and is typed again in the one that takes its place. late: a control that is
   // not there at once may still come (a section that loads); until then the keyboard waits on the container.
   function refocus(container, rebuild, {text, late} = {}) {
     const d = container.ownerDocument, from = d?.activeElement;
-    if (!from || from === container || !container.contains(from)) return rebuild();
+    if (!from || from === container || !container.contains(from)) return G.WaffleContextMenu ? G.WaffleContextMenu.keep(container, rebuild, placeOf) : rebuild();
     const place = placeOf(container, from), {selectionStart, selectionEnd} = from, out = rebuild();
     if (d.activeElement && d.activeElement !== d.body) return out;
     const again = () => {
@@ -1171,13 +1171,13 @@ globalThis.WaffleUIKit = (() => {
     const nameOf = n => n.dataset.key != null ? keyOf(n) : [n.localName, n.type === "number" ? "text" : n.type, n.getAttribute("aria-label") || (n.labels?.[0] || n).textContent].join("\n");
     const controls = within => [...within.querySelectorAll("button,a[href],input,select,textarea,summary,[tabindex]")].filter(n => !n.disabled && among(n));
     const row = rowOf(from), rowKey = row && keyOf(row), name = nameOf(from), inRow = row && controls(row).indexOf(from), inAll = controls(container).indexOf(from);
-    // (Controls with one name and no row to tell them apart are told by their order, as long as none came or went.)
+    // (Controls with one name in no row are told by their order while none came or went; one that was off, if its name is its own.)
     const alike = (list, row) => list.filter(n => nameOf(n) === name && (row || !rowOf(n))), twins = alike(controls(row || container), row), nth = twins.indexOf(from);
     const rowNow = () => row && [...container.querySelectorAll(ROW)].find(r => keyOf(r) === rowKey);
     const near = (list, place) => { const stops = list.filter(n => n.tabIndex >= 0 && G.getComputedStyle(n).visibility !== "hidden"); return stops.find(n => list.indexOf(n) >= place) || stops.at(-1); };
     return {
       key: [rowKey, name, nth].join("\n"),
-      find() { const at = rowNow(), now = alike(controls(at || container), at); return twins.length < 2 || now.length === twins.length ? now[Math.max(nth, 0)] : null; },
+      find() { const at = rowNow(), now = alike(controls(at || container), at); return nth < 0 ? twins.length || now.length > 1 ? null : now[0] : twins.length < 2 || now.length === twins.length ? now[nth] : null; },
       next() { const at = rowNow(); return at && near(controls(at), inRow) || near(controls(container), inAll); }
     };
   }
@@ -1280,7 +1280,7 @@ globalThis.WaffleUIKit = (() => {
     const w = winOf(container), quiet = e => { if (e.target === from) e.stopImmediatePropagation(); }, types = from ? ["change", "blur", "focusout"] : [];
     for (const type of types) w.addEventListener(type, quiet, true);
     try {
-      if (from && (!keep || keep(from, alike))) refocus(container, draw, {late, text: alike && (!stays && inForm(container, from) || typed && s.units === units) ? from.value : undefined}); else draw();
+      if (from ? !keep || keep(from, alike) : alike) refocus(container, alike ? () => G.WaffleNavCommon.keepPress(container, draw, placeOf) : draw, {late, text: alike && (!stays && inForm(container, from) || typed && s.units === units) ? from.value : undefined}); else draw();
     } finally { for (const type of types) w.removeEventListener(type, quiet, true); }
     if (typed && container.contains(from)) s.typed = from;
     if (!fillDrafts(s.drafts)) { if (late) s.awaited = arriving(container, () => fillDrafts(s.drafts), 0); else s.drafts.clear(); }
