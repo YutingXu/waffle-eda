@@ -36,12 +36,24 @@ globalThis.WaffleOrcadImport = (() => {
   // ------------------------------------------------------------ text and drawings
   // OrCAD keeps the top left corner of a text's box, whichever way the text is turned.
   const CORNER = [{align: "left", baseline: "top", angle: 0}, {align: "right", baseline: "top", angle: 270}, {align: "right", baseline: "bottom", angle: 180}, {align: "left", baseline: "bottom", angle: 90}];
-  const WIDTHS = [.1524, .3048, .508];
+  // The rows of the design's list of fonts for texts that name none, as far as the use of a row is known.
+  const SLOT = {display: 10, label: 12, comment: 13, title: 14};
+  const WIDTHS = [.1524, .3048, .508], STRUCK = "A text that is struck out is drawn without its line.";
   const lines = text => text.split(/\r?\n/);
+  // What a drawing loses, for the import report.
+  const LOOKS = /** @type {[(p: any, font: any) => any, string][]} */ ([
+    [p => p.style > 0 && p.style < 5, "The dash style is drawn as a solid line."],
+    [p => p.fill === 2, "The hatched fill is left out: only the outline is drawn."],
+    [p => p.fill === 0 && !R().colour(p.colour), "The fill is drawn in the colour of the symbol's body, not in the line's."],
+    [(p, font) => p.kind === "text" && Math.abs(p.turns % 2 ? p.b[0] - p.a[0] : p.b[1] - p.a[1]) * UNIT > (lines(p.text).length + .6) * font(p.font).size * 1.15, "Capture breaks a long text to fit its box. Here it is one line."],
+    [(p, font) => p.kind === "text" && font.struck(p.font), STRUCK]]);
+  const looks = (p, font) => LOOKS.filter(([test]) => test(p, font)).map(([, reason]) => reason);
+  const reasonOf = reasons => [...new Set(reasons)].filter(Boolean).join(" ") || undefined;
+  const OWN = "It is drawn with Waffle's own symbol. The shape, the font, the colour and the place of its name in Capture are not kept.";
   // One drawing as native shapes, in millimetres. `place` moves a drawing's point to where it is wanted.
   function shapes(p, font, place = q => q) {
-    const at = q => mm(place(q)), width = WIDTHS[p.width] ?? WIDTHS[0], fill = p.fill === 0;
-    const path = (points, closed) => [{kind: "path", points: points.map(at), closed, fill: closed && fill, width}];
+    const at = q => mm(place(q)), width = WIDTHS[p.width] ?? WIDTHS[0], fill = p.fill === 0, ink = R().colour(p.colour);
+    const path = (points, closed) => [{kind: "path", points: points.map(at), closed, fill: closed && fill, width, ...(ink && {schPaint: {ink, width, ...(closed && fill && {fill: ink})}})}];
     switch (p.kind) {
       case "line": return path([p.a, p.b], false);
       case "rect": return path([p.a, [p.b[0], p.a[1]], p.b, [p.a[0], p.b[1]], p.a], true);
@@ -64,7 +76,7 @@ globalThis.WaffleOrcadImport = (() => {
         return [{...path([], whole)[0], points: Array.from({length: n + 1}, (_, k) => WaffleSchCurves.ellipsePoint(e, sweep * k / n)), ellipse: {a: e.a, b: e.b, sweep}}];
       }
       case "text": {
-        const paint = {...font(p.font), ...CORNER[p.turns || 0]}, q = at(p.at), step = A.rotate([0, paint.size], paint.angle);
+        const paint = {...font(p.font, p.slot ?? SLOT.comment, p.colour), ...CORNER[p.turns || 0]}, q = at(p.at), step = A.rotate([0, paint.size], paint.angle);
         return lines(p.text).map((text, n) => ({kind: "text", x: q[0] + step[0] * n, y: q[1] + step[1] * n, text, size: paint.size, schPaint: paint})).filter(s => s.text.trim());
       }
     }
@@ -107,16 +119,18 @@ globalThis.WaffleOrcadImport = (() => {
   const asItem = s => s.kind === "text" ? {...s, id: A.id(), kind: "label", angle: 0} : {...s, id: A.id(), kind: "graphic"};
 
   // ------------------------------------------------------------ symbols
-  const PIN = {clock: 2, dot: 4, shown: 0x20, global: 0x80}, NAMES_SHOWN = 1, NUMBERS_HIDDEN = 4;
+  const PIN = {clock: 2, dot: 4, shown: 0x20, global: 0x80}, NAMES_SHOWN = 1, NAMES_TURNED = 2, NUMBERS_HIDDEN = 4;
   const SIDES = {right: 0, down: 90, left: 180, up: 270};
   // The side on which `to` lies, seen from `from`.
   function side(from, to) {
     const x = to[0] - from[0], y = to[1] - from[1];
     return Math.abs(x) >= Math.abs(y) ? x < 0 ? "left" : "right" : y < 0 ? "up" : "down";
   }
+  const PIN_TEXT = "The names and numbers of its pins are at Waffle's own places, in Waffle's own font.", HELD = "A text that Capture holds by another point than its top left corner can be off by its own size.";
   const middle = b => /** @type {[number, number]} */ ([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]);
-  // One section of a package: its view's drawing, and its pins with the numbers of that section.
-  function section(view, slots, tag, font, net, free) {
+  // One section of a package: its view's drawing, and its pins with the numbers of that section. `own` is what one pin
+  // says for itself: its number, and whether its name or its number is hidden.
+  function section(view, slots, tag, font, net, free, own) {
     const out = {shapes: view.primitives.flatMap(p => shapes(p, font)).map(s => ({...s, style: "body", ...tag})), pins: [], text: []};
     view.pins.forEach((pin, index) => {
       if (!pin || slots[index]?.ignored) return;
@@ -124,8 +138,8 @@ globalThis.WaffleOrcadImport = (() => {
       const shown = !!(pin.shape & PIN.shown), inside = middle([...pin.start, ...middle(view.box)]);
       inside[0] += index / 10; // two of them at one place would join
       const [x, y] = mm(shown ? pin.hot : inside), start = mm(pin.start), length = r6(Math.hypot(x - start[0], y - start[1])), orientation = side(length ? pin.start : middle(view.box), pin.hot);
-      const direction = A.PIN_DIR[orientation], names = !!(view.flags & NAMES_SHOWN), numbers = !(view.flags & NUMBERS_HIDDEN);
-      const made = {x, y, number: slots[index]?.number || free(index + 1), name: shown ? pin.name : net(pin.name), hidden: !shown, electrical: pin.type <= 7 ? pin.type : 4, orientation, length, ...tag,
+      const mine = own(pin, index), direction = A.PIN_DIR[orientation], names = !!(view.flags & NAMES_SHOWN) && !mine.hides("Name"), numbers = !(view.flags & NUMBERS_HIDDEN) && !mine.hides("Number");
+      const group = slots[index]?.group, made = {x, y, number: mine.number || slots[index]?.number || free(index + 1), name: shown ? pin.name : net(pin.name), hidden: !shown, electrical: pin.type <= 7 ? pin.type : 4, orientation, length, ...tag, ...(group > 0 && group < R().NO_GROUP && {swapGroup: String(group)}),
         ...(pin.shape & PIN.dot && {inverted: true}), ...(pin.shape & PIN.clock && {clock: true}), ...(!names && {hideName: true}), ...(!numbers && {hideNumber: true})};
       // A hidden pin joins the net of its name only when OrCAD calls it global.
       if (!shown && pin.type === 7 && !(pin.shape & PIN.global)) made.electrical = 4;
@@ -146,25 +160,38 @@ globalThis.WaffleOrcadImport = (() => {
   function context(name, bytes) {
     const notes = F().notebook(), lost = new Map();
     const design = R().open(bytes, page => lost.set(page, (lost.get(page) || 0) + 1)), text = design.text;
-    const font = index => { const f = design.fonts[Math.max(0, index - 1)]; return f ? {...f, size: r6((f.size || 9) * UNIT)} : {family: "Arial", size: 9 * UNIT}; };
+    const row = (index, slot = SLOT.comment) => design.fonts[(index || design.slots[slot] || 1) - 1] || {family: "Arial", size: 9};
+    const font = (index, slot, colour) => { const {underline, struck, ...f} = row(index, slot), ink = R().colour(colour);
+      return {...f, size: r6((f.size || 9) * UNIT), ...(underline && {underline}), ...(ink && {ink})}; };
+    font.struck = (index, slot) => row(index, slot).struck;
     // OrCAD compares names without case. The first spelling stands for all.
     // A bus such as D[7:0] is D[7..0] in Waffle.
     const spelling = new Map(), net = s => { const name = s.trim().replace(/\[(\d+)[:-](\d+)\]$/, "[$1..$2]"), k = name.toUpperCase(); if (!spelling.has(k)) spelling.set(k, name); return spelling.get(k); };
     const omit = what => notes.add(what + " omitted");
-    // The properties of a record, by name.
-    const propertiesOf = record => new Map((record?.pairs || []).map(([k, v]) => [text(k), text(v).trim()]).filter(([, v]) => v));
+    // The properties of a record, by name. One without a value says something only where the library has a value (`empty`).
+    const propertiesOf = (record, empty = false) => new Map((record?.pairs || []).map(([k, v]) => [text(k), text(v).trim()]).filter(([, v]) => v || empty));
+    const unkept = record => { const names = [...propertiesOf(record).keys()]; return names.length ? "Its properties are not kept: " + names.join(", ") + "." : ""; };
+    // A page as Capture shows it: what an object's occurrence in the design says stands in place of what the page says.
+    let tree = {objects: new Map(), nets: []};
+    try { tree = design.occurrences(); } catch { /* silent: probe (the import's notes say it) */ notes.add("The designators that Capture shows cannot be read. The sheets have the ones of its pages"); }
+    const seen = q => { const o = tree.objects.get(q.id); return o ? {...q, ref: o.reference || q.ref, pairs: [...q.pairs, ...o.pairs], numbers: o.numbers} : q; };
+    function pageOf(label) {
+      const page = design.page(design.root, label);
+      for (const k of ["parts", "titleBlocks", "ports", "globals", "offPage"]) page[k] = page[k].map(seen);
+      return page;
+    }
     // One drawing as items of a sheet.
     function drawn(p, page, place) {
       const made = p.kind === "bitmap" ? [picture(p, place)].filter(Boolean) : shapes(p, font, place).map(asItem);
       if (!made.length && UNDRAWN[p.kind]) notes.add(UNDRAWN[p.kind] + " omitted on sheet " + page.name);
       return made;
     }
-    return {name, design, text, font, net, notes, lost, omit, propertiesOf, drawn};
+    return {name, design, text, font, net, notes, lost, omit, propertiesOf, unkept, drawn, pageOf, nets: tree.nets};
   }
 
   // ------------------------------------------------------------ parts and blocks
   // Makes the placed parts, and the library definitions they share.
-  function partsOf({name, design, text, font, net, notes, omit, propertiesOf}, defs) {
+  function partsOf({name, design, text, font, net, notes, omit, propertiesOf, unkept}, defs) {
     const made = new Map(), boxed = new Set(), BOXED = "Parts drawn as boxes, because the design has no symbol that fits their pins";
     const FOOTPRINT = "PCB Footprint", FIXED = new Set(["Part Reference", "Reference", "Value", FOOTPRINT]);
     const parametersOf = properties => { const out = {}; for (const [k, v] of properties) if (!FIXED.has(k)) F().put(out, k, v); return out; };
@@ -175,7 +202,7 @@ globalThis.WaffleOrcadImport = (() => {
       const fits = p => pinOf(p) && onPage(pinOf(p).hot, q, at) + "" === p.at + "" && (pinOf(p).shape & PIN.shown || !p.wire);
       if (own && q.pins.every(fits)) return {own, at, turns: q.turns, mirror: q.mirror};
       const inside = ([x, y]) => [x - q.at[0], y - q.at[1]], a = inside(q.box), b = inside(q.box.slice(2)), pins = [];
-      for (const p of q.pins) pins[p.index - 1] = {name: "", type: 4, ...pinOf(p), start: inside(p.at), hot: inside(p.at), shape: pinOf(p) && !p.wire ? pinOf(p).shape : PIN.shown};
+      for (const p of q.pins) pins[p.index - 1] = {name: "", type: 4, displays: [], ...pinOf(p), start: inside(p.at), hot: inside(p.at), shape: pinOf(p) && !p.wire ? pinOf(p).shape : PIN.shown};
       notes.add(BOXED); boxed.add(q);
       return {at: q.at, turns: 0, mirror: false, standIn: q.id,
         own: {prefix: "", ...own, flags: 0, box: [...a, ...b], pins: Array.from(pins, p => p || null), primitives: [{kind: "rect", a, b, fill: 1}]}};
@@ -191,48 +218,77 @@ globalThis.WaffleOrcadImport = (() => {
       packages.set(q.ref, {link, name: q.package, devices: new Set([q.device])});
       return link;
     }
-    // A placed part repeats only the properties that differ from its library's.
+    // What the pins of a placed part say for themselves, where it is not what their symbol says.
+    const hiddenTexts = pin => pin.displays.filter(d => !d.mode).map(d => text(d.name)).sort().join();
+    function ownPins(q, view) {
+      const out = {};
+      for (const p of q.pins) {
+        const number = q.numbers?.get(p.index - 1), of = p.displays.length ? hiddenTexts(p) : null, hidden = of === hiddenTexts(view.pins[p.index - 1]) ? null : of;
+        if (number || hidden !== null) out[p.index - 1] = {number, hidden};
+      }
+      return out;
+    }
+    const pinsUnkept = pins => { const names = new Set(pins.flatMap(p => [...propertiesOf(p).keys()])); return names.size ? "The properties of its pins are not kept: " + [...names].sort().join(", ") + "." : ""; };
+    const textMoved = pin => pin?.displays.some(d => d.mode), letter = n => String.fromCharCode(65 + n);
+    // What a library symbol loses, for the import report.
+    function symbolLosses(q, view, devices, drawn) {
+      const upright = pin => pin && pin.shape & PIN.shown && pin.start[0] === pin.hot[0] && pin.start[1] !== pin.hot[1];
+      return [...drawn.flatMap(d => d.primitives.flatMap(p => looks(p, font))),
+        pinsUnkept(drawn.flatMap(d => d.pins)), drawn.some(d => d.pins.some(textMoved)) && PIN_TEXT,
+        drawn.some(d => (d.flags & (NAMES_SHOWN | NAMES_TURNED)) === NAMES_SHOWN && d.pins.some(upright)) && "The names of its upright pins are turned along the pins.",
+        devices.length > 1 && devices.some((d, n) => d.unit !== letter(n)) && "Its units are called A, B, C and so on, not " + devices.map(d => d.unit).join(", ") + ".",
+        design.symbol(q.library, q.symbol.slice(0, -view.length) + (view === ".Convert" ? ".Normal" : ".Convert")) && "Only the view that the sheet draws is kept: Normal or Convert."];
+    }
+    // A placed part repeats only the properties that differ from its library's. -> {def, losses, inherited}
     function definition(q, {own, standIn = 0}, placed) {
       const library = text(q.library), dot = q.symbol.lastIndexOf("."), view = q.symbol.slice(dot);
       const pack = design.package(q.library, q.package);
       const inherited = propertiesOf(own), footprint = placed.get(FOOTPRINT) || inherited.get(FOOTPRINT) || pack?.footprint || "";
-      const key = JSON.stringify([library, q.package, pack ? view : q.symbol, footprint, standIn]);
+      const devices = pack?.devices.length ? pack.devices : [{pins: []}], several = devices.length > 1, pinsSay = several ? {} : ownPins(q, own);
+      const key = JSON.stringify([library, q.package, pack ? view : q.symbol, footprint, standIn, pinsSay]);
       if (made.has(key)) return made.get(key);
-      const devices = pack?.devices.length ? pack.devices : [{pins: []}], several = devices.length > 1;
       // A pin without a number gets its position, or the next number that no other pin of the package has.
       const taken = new Set(devices.flatMap(d => d.pins.map(p => p.number)));
       const free = n => { while (taken.has(String(n))) n++; taken.add(String(n)); notes.add("Pins without a number in the design, numbered by their position in " + (q.package || q.ref)); return String(n); };
-      const symbol = {shapes: [], pins: []}, pins = [];
+      const symbol = {shapes: [], pins: []}, pins = [], views = [];
+      const says = (pin, index) => ({number: pinsSay[index]?.number, hides: what => (pinsSay[index]?.hidden ?? hiddenTexts(pin)).split(",").includes(what)});
       devices.forEach((device, index) => {
         const drawn = index === q.device || !several ? own : design.symbol(q.library, device.cell + view);
         if (!drawn) return;
-        const s = section(drawn, device.pins, several ? {part: index + 1} : {}, font, net, free);
+        const s = section(drawn, device.pins, several ? {part: index + 1} : {}, font, net, free, says);
+        views.push(drawn);
         for (const p of drawn.primitives) if (UNDRAWN[p.kind]) omit(UNDRAWN[p.kind] + " in symbols");
         symbol.shapes.push(...s.shapes); symbol.pins.push(...s.pins); pins.push(...s.text);
       });
       if (several) symbol.parts = devices.length;
-      const def = defs.add({id: A.id(), name: q.package || q.symbol.slice(0, Math.max(dot, 0)) || q.ref, category: "OrCAD symbols", prefix: pack?.prefix || own.prefix || A.designatorPrefix(q.ref), value: text(q.value),
+      const def = defs.add({id: A.id(), name: q.package || q.symbol.slice(0, Math.max(dot, 0)) || q.ref, category: "OrCAD symbols", prefix: pack?.prefix || own.prefix || A.designatorPrefix(q.ref), value: own.value || text(q.value),
         symbol, ...(pins.length && {schDrawing: {pins}}), footprintName: footprint, parameters: parametersOf(inherited), sourceName: name}, key);
-      made.set(key, def);
-      return def;
+      const out = {def, inherited, losses: symbolLosses(q, view, devices, views)};
+      made.set(key, out);
+      return out;
     }
     function part(q) {
-      const drawing = drawnAs(q), {mirror, turns} = drawing, placed = propertiesOf(q), def = definition(q, drawing, placed), [x, y] = mm(drawing.at);
+      const drawing = drawnAs(q), {mirror, turns} = drawing, placed = propertiesOf(q, true), {def, inherited, losses} = definition(q, drawing, placed), [x, y] = mm(drawing.at);
+      for (const [k, v] of placed) if (!v && !inherited.has(k)) placed.delete(k);
       const out = /** @type {any} */ ({id: A.id(), kind: "part", def: def.id, ref: q.ref, value: text(q.value), link: linkOf(q), pinNets: {}, x, y, angle: turns * 270 % 360,
         ...(mirror && {mirror: true}), ...(def.symbol.parts && {unit: q.device + 1}), showRef: false, showValue: false}), parameters = parametersOf(placed);
       if (Object.keys(parameters).length) out.parameters = parameters;
+      const reasons = [boxed.has(q) && "It is drawn as a box, because the design has no symbol that fits its pins.", ...losses,
+        pinsUnkept(q.pins), q.pins.some(textMoved) && PIN_TEXT, def.symbol.parts && Object.keys(ownPins(q, drawing.own)).length && "Numbers or hidden texts that only this part's pins have are not kept.",
+        R().colour(q.colour) && "Its colour is not kept.", q.marked && "Capture's mark on its designator is not kept.", q.showsPower && "Capture shows its power pins. Here they are hidden."];
       for (const d of q.displays) {
-        const key = text(d.name), at = local(mm([q.at[0] + d.at[0], q.at[1] + d.at[1]]), out), corner = CORNER[d.turn], paint = {...font(d.font), ...corner, angle: (corner.angle - out.angle + 360) % 360};
+        const key = text(d.name), at = local(mm([q.at[0] + d.at[0], q.at[1] + d.at[1]]), out), corner = CORNER[d.turn], paint = {...font(d.font, SLOT.display, d.colour), ...corner, angle: (corner.angle - out.angle + 360) % 360, ...(d.mode > 1 && {caption: key})};
         if (!d.mode) continue;
+        reasons.push(d.mode === 3 && "Capture shows only the name of " + key + ". Its value is shown too.", d.hold > 1 && HELD, font.struck(d.font, SLOT.display) && STRUCK);
         if (key === "Part Reference" || key === "Reference") { out.refAt = at; out.showRef = true; (out.schPaint ||= {}).ref = paint; }
         else if (key === "Value") { out.valueAt = at; out.showValue = true; (out.schPaint ||= {}).value = paint; }
         else {
-          const value = key === FOOTPRINT ? def.footprintName : placed.get(key) || def.parameters[key];
-          if (!value || !F().put(out.paramShow ||= {}, key, true)) continue;
-          F().put((out.schPaint ||= {}).parameters ||= {}, key, {...paint, at, text: value, ...(d.mode === 2 && {caption: key})});
+          const value = key === FOOTPRINT ? def.footprintName : placed.get(key) ?? def.parameters[key];
+          if (!value || !F().put(out.paramShow ||= {}, key, true)) { reasons.push("Its text " + key + " has no value and is not shown."); continue; }
+          F().put((out.schPaint ||= {}).parameters ||= {}, key, {...paint, at, text: value});
         }
       }
-      return out;
+      return {item: out, reason: reasonOf(reasons)};
     }
     // A block of a hierarchical design. What it contains is not read yet.
     function block(q) {
@@ -243,14 +299,14 @@ globalThis.WaffleOrcadImport = (() => {
         const {side} = WaffleSchObjects.edgeAt(out, [x, y]);
         entries.push({id: A.id(), name: net(pin.name), side, offset: r6(side === "top" || side === "bottom" ? x - b[0] : y - b[1]), io: PORT_IO[pin.type] || "unspecified"});
       }
-      return out;
+      return {item: out, reason: reasonOf(["The sheets inside this block are not imported.", OWN, unkept(q)])};
     }
-    return {part, block, boxed};
+    return {part, block};
   }
 
   // ------------------------------------------------------------ pages
   // Makes a sheet from a page, and tells the import report what each record became.
-  function sheetsOf({name, design, text, font, net, notes, omit, propertiesOf, drawn}, {part, block, boxed}, sink) {
+  function sheetsOf({name, design, text, font, net, notes, omit, propertiesOf, unkept, drawn}, {part, block}, sink) {
     // A symbol on the page that names its net: where it connects, and the way it points from there. Its record names
     // its wire, and it is at the nearer end of that: some libraries count a box another way than `origin` does.
     function connector(q, wire, astray) {
@@ -285,7 +341,11 @@ globalThis.WaffleOrcadImport = (() => {
     function sheet(page, number) {
       const doc = A.sheet("schematic", page.name || F().stem(name));
       Object.assign(doc, {sourceName: name, grid: 2.54, sheetOrigin: "top-left", netScope: "hierarchical",
-        schDrawing: {width: r6(page.width), height: r6(page.height), grid: 2.54, border: true, zones: false, frame: []}});
+        schDrawing: {width: r6(page.width), height: r6(page.height), grid: 2.54, border: false, zones: false, frame: []}});
+      // The border line of a page is the edge of the sheet, and OrCAD's zones lie outside it.
+      const settings = reasonOf([page.zones && "The letters and numbers of the zones around its border are not drawn.", !page.plain && "Its own border lines, grid, or what it only prints or only shows, are not kept."]);
+      if (settings) sink?.add("Page settings", "approximated", {file: name, object: page.name + "/Page settings"}, settings);
+
       // Adds what one record became, and tells the import report.
       function put(kind, id, items, reason) {
         doc.items.push(...items);
@@ -307,73 +367,83 @@ globalThis.WaffleOrcadImport = (() => {
         }
         return at;
       }
+      // How a wire is drawn, when it is not as Waffle draws one.
+      const pen = w => { const ink = R().colour(w.colour), width = WIDTHS[w.width]; return (ink || width) && {schPaint: {...(ink && {ink}), ...(width && {width})}}; };
       const dots = new Set();
       for (const w of page.wires) {
-        const a = mm(w.a), b = mm(w.b), named = !w.bus && names.get(w.net), items = /** @type {any[]} */ ([{id: A.id(), kind: w.bus ? "bus" : "wire", points: [a, b], ...(named && {net: named})}]);
+        const a = mm(w.a), b = mm(w.b), named = !w.bus && names.get(w.net), items = /** @type {any[]} */ ([{id: A.id(), kind: w.bus ? "bus" : "wire", points: [a, b], ...(named && {net: named}), ...pen(w)}]);
         names.delete(w.net);
         for (const [bit, p] of [[1, a], [2, b]]) if (w.dots & +bit && !dots.has(p + "")) { dots.add(p + ""); items.push({id: A.id(), kind: "junction", x: p[0], y: p[1]}); }
         for (const n of w.aliases) {
-          const at = clear(nearest(mm(n.at), a, b), a, b, w.net), f = font(n.font);
-          items.push({id: A.id(), kind: "netlabel", x: r6(at[0]), y: r6(at[1]), text: net(n.text), angle: n.turn % 4 * 270 % 360, size: f.size});
+          const at = clear(nearest(mm(n.at), a, b), a, b, w.net), f = font(n.font, SLOT.label, n.colour);
+          items.push({id: A.id(), kind: "netlabel", x: r6(at[0]), y: r6(at[1]), text: net(n.text), angle: n.turn % 4 * 270 % 360, size: f.size, schPaint: {...f, angle: 0, align: "left", baseline: "alphabetic"}});
         }
-        put(w.bus ? "Bus" : "Wire", w.id, items);
+        put(w.bus ? "Bus" : "Wire", w.id, items, reasonOf([unkept(w), w.displays.some(d => d.mode) && "The texts of its properties are not shown.", ...looks(w, font), w.aliases.some(n => font.struck(n.font, SLOT.label)) && STRUCK]));
       }
       for (const e of page.busEntries) {
         const [x, y] = mm(e.a), [dx, dy] = mm([e.b[0] - e.a[0], e.b[1] - e.a[1]]);
         // Waffle's entry runs up to the right at angle 0, and `size` along each axis.
-        put("Bus entry", e.a.join(), [{id: A.id(), kind: "busentry", x, y, size: r6(Math.hypot(dx, dy) / Math.SQRT2), angle: r6((Math.atan2(dy, dx) * 180 / Math.PI + 405) % 360)}]);
+        put("Bus entry", e.a.join(), [{id: A.id(), kind: "busentry", x, y, size: r6(Math.hypot(dx, dy) / Math.SQRT2), angle: r6((Math.atan2(dy, dx) * 180 / Math.PI + 405) % 360)}], reasonOf([R().colour(e.colour) && "Its colour is not kept."]));
       }
       for (const q of page.parts) {
-        const items = [q.block ? block(q) : part(q)];
+        const {item, reason} = q.block ? block(q) : part(q), items = [item];
         for (const p of q.pins) if (joined.has(p)) { const [x, y] = mm(p.at); items.push({id: A.id(), kind: "netlabel", x, y, text: joined.get(p), size: 1.27}); }
         // Every pin with a wire is at an end of it. A file where one is not is damaged, or of a kind Waffle does not know.
         for (const p of q.pins) if (p.wire && p.wire !== R().TOUCHED) { const w = wires.get(p.wire); if (w?.a + "" !== p.at + "" && w?.b + "" !== p.at + "") astray(); }
         // OrCAD draws its no-connect mark on a pin. On a wired pin it says nothing.
         for (const p of q.pins) if (p.flagged && !p.wire && !p.net) { const [x, y] = mm(p.at); items.push({id: A.id(), kind: "noerc", x, y}); }
-        if (q.block) notes.add("The sheets inside hierarchical blocks are not imported yet, and designators can differ from the ones Capture shows: " + q.ref);
-        put(q.block ? "Hierarchical block" : "Part", q.ref + " " + q.id, items, q.block ? "The sheets inside this block are not imported." : boxed.has(q) ? "It is drawn as a box, because the design has no symbol that fits its pins." : undefined);
+        if (q.block) notes.add("The sheets inside hierarchical blocks are not imported yet: " + q.ref);
+        put(q.block ? "Hierarchical block" : "Part", q.ref + " " + q.id, items, reason);
       }
       const connect = (kind, list, make) => {
         for (const q of list) {
           const c = connector(q, wires.get(q.wire), astray), label = net(text(q.name) || q.symbol);
           if (!c) { omit(kind + "s without a symbol: " + label); put(kind, label + " " + q.id, [], "Its symbol is missing from the design."); continue; }
-          put(kind, label + " " + q.id, [{id: A.id(), x: c.x, y: c.y, text: label, ...make(q, c)}]);
+          put(kind, label + " " + q.id, [{id: A.id(), x: c.x, y: c.y, text: label, ...make(q, c)}], reasonOf([OWN, unkept(q), kind === "Port" && !PORT_IO[q.type] && "Its pin type is not kept.", kind !== "Power symbol" && !q.displays.some(d => d.mode) && "Capture hides its name. Here it is shown."]));
         }
       };
       connect("Power symbol", page.globals, (q, c) => ({kind: "power", style: powerStyle(q.symbol, text(q.name)), direction: (4 - SIDES[c.points] / 90) % 4, showName: q.displays.some(d => d.mode)}));
       connect("Off-page connector", page.offPage, (q, c) => ({kind: "offsheet", angle: SIDES[c.points]}));
       connect("Port", page.ports, (q, c) => ({kind: "port", angle: SIDES[c.points], io: PORT_IO[q.type] || "unspecified"}));
       for (const [n, p] of page.graphics.entries()) {
-        const items = drawn(p, page); put("Drawing", p.kind + " " + (n + 1), items, items.length ? undefined : UNDRAWN[p.kind] ? UNDRAWN[p.kind] + " of this type are not imported." : "The drawing is empty.");
+        const items = drawn(p, page); put("Drawing", p.kind + " " + (n + 1), items, items.length ? reasonOf(looks(p, font)) : UNDRAWN[p.kind] ? UNDRAWN[p.kind] + " of this type are not imported." : "The drawing is empty.");
       }
-      for (const q of page.titleBlocks) titleBlock(q, page, number, put);
+      for (const [n, q] of page.checkMarks.entries()) put("Check mark", n + 1, [], "Capture's design rule check left it: " + q.message + ". Waffle has a check of its own.");
+      for (const q of page.titleBlocks) titleBlock(q, page, number, put, doc);
       return doc;
     }
     // As Capture prints it on the sheet.
     const day = seconds => new Date(seconds * 1000).toLocaleDateString("en-US", {weekday: "long", year: "numeric", month: "long", day: "2-digit", timeZone: "UTC"});
-    function titleBlock(q, page, number, put) {
-      const symbol = design.symbol(q.library, q.symbol), items = [];
-      if (symbol) { const at = origin(q, symbol), place = p => onPage(p, q, at); for (const p of symbol.primitives) items.push(...drawn(p, page, place)); }
+    function titleBlock(q, page, number, put, doc) {
+      if (!page.titled) { put("Title block", q.id, [], "The page hides it."); return; }
+      const symbol = design.symbol(q.library, q.symbol), items = [], own = propertiesOf(q), reasons = [!symbol && "Its symbol is missing from the design."];
+      // What it does not show is on the sheet all the same, as the sheet's parameters.
+      for (const [k, v] of own) F().put(doc.parameters ||= {}, k, v);
+      if (symbol) { const at = origin(q, symbol), place = p => onPage(p, q, at); for (const p of symbol.primitives) { items.push(...drawn({...p, slot: SLOT.title}, page, place)); reasons.push(...looks(p, font)); } }
       const values = new Map([["Page Size", page.sizeName], ["Page Number", String(q.number || number)], ["Page Count", String(q.count || design.root.pages.length)], ["Schematic Name", design.root.name], ["Page Name", page.name],
         ["Page Create Date", day(page.created)], ["Page Modify Date", day(page.modified)],
-        ...propertiesOf(q)]);
+        ...own]);
       for (const d of q.displays) {
         const key = text(d.name), value = values.get(key);
-        if (value && d.mode) items.push(...shapes({kind: "text", at: [q.at[0] + d.at[0], q.at[1] + d.at[1]], font: d.font, turns: d.turn, text: d.mode === 2 ? key + " = " + value : value}, font).map(asItem));
+        if (!d.mode || !value && d.mode !== 2 && d.mode !== 3) continue;
+        items.push(...shapes({kind: "text", at: [q.at[0] + d.at[0], q.at[1] + d.at[1]], font: d.font, slot: SLOT.display, colour: d.colour, turns: d.turn, text: [value, value, key + " = " + (value || ""), key, key + " = " + value][d.mode]}, font).map(asItem));
+        reasons.push(d.hold > 1 && HELD, font.struck(d.font, SLOT.display) && STRUCK);
       }
-      put("Title block", q.id, items, symbol ? undefined : "Its symbol is missing from the design.");
+      put("Title block", q.id, items, reasonOf(reasons));
     }
 
     return sheet;
   }
 
   function read(name, bytes, {fidelity: sink = null} = {}) {
-    const cx = context(name, bytes), {design, notes, lost} = cx, defs = F().definitions(), sheet = sheetsOf(cx, partsOf(cx, defs), sink);
+    const cx = context(name, bytes), {design, notes, lost, nets, propertiesOf, unkept, pageOf} = cx, defs = F().definitions(), sheet = sheetsOf(cx, partsOf(cx, defs), sink);
     // OrCAD Capture lists the pages of a schematic by name, and designers number them for that.
     const byName = (a, b) => a.localeCompare(b, "en", {numeric: true, sensitivity: "base"});
-    const documents = design.root.pages.sort(byName).map((page, index) => sheet(design.page(design.root, page), index + 1));
+    const documents = design.root.pages.sort(byName).map((page, index) => sheet(pageOf(page), index + 1));
     const others = design.folders.filter(f => f !== design.root);
     for (const f of others) { notes.add("Other schematics of the design are not imported yet: " + f.name); sink?.add("Schematic", "dropped", {file: name, object: f.name}, "Only the root schematic of an OrCAD design is imported."); }
+    if (design.foreign) sink?.add("Text", "approximated", {file: name, object: "Texts"}, "The file does not say which alphabet its texts are in. Letters beyond ASCII are read as Western European ones.");
+    for (const q of nets) if (propertiesOf(q).size) sink?.add("Net", "dropped", {file: name, object: "Net " + q.name}, unkept(q));
     for (const [page, n] of lost) {
       notes.add(page === undefined ? "Unreadable symbols left out" : "Unreadable records left out on sheet " + page + ". Check its nets", n);
       sink?.add("Record", "dropped", {file: name, object: page ?? "Symbols"}, "The record cannot be read.", n);
