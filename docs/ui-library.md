@@ -398,7 +398,7 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 - **Tokens** `--chrome-row-height`, `--hover`, `--selection`, `--selection-ink`, `--chrome-control-radius`.
 - **Flush lists** use `.ui-list[data-layout=flush]` for full-width rows whose metadata or graph needs a feature-defined layout. The default row is a flex line. The library draws the selection and hover and gives a focusable list its inset focus outline.
 - **Illustrated rows** use `.ui-card-row` inside a flush list. `data-select-on-focus` keeps the border on the chosen card and draws the selection fill only when the list has focus, as in the Clipboard panel and picker.
-- The Projects tree shares selection and hover with list rows. Its `.ui-project-row` keeps the settled document, disclosure and collaboration columns.
+- The Projects tree shares selection and hover with list rows. Its `.ui-project-row` keeps the settled document and collaboration columns. A document's row (`.doc-row`) has one column for its icon or, with sheets in it, its arrow; a level is 12px in, with a line down from the arrow above. The arrow folds and the name opens.
 - **Stacked lists** use `.ui-list[data-layout=stacked]` with `.ui-row-subtitle` for the second line. Existing compact lists may set `--ui-row-pad`, `--ui-row-hover`, `--ui-row-marker` and `--ui-row-selected-meta`. Use `data-row-focus` for an inset ring on individually focusable rows.
 - A framed native disclosure uses `.ui-disclosure-card` on its summary. It shares the inset card outline with a 44 px native hit target.
 - A disclosure in a flex heading uses `.ui-disclosure-marker` on the native summary or on the toggle button with `aria-expanded`. It uses the same chevron as tree rows.

@@ -596,7 +596,6 @@ globalThis.WaffleWorkbench = (() => {
       const isReachable = el => !!(el && !el.closest("[inert], [hidden], details:not([open]) > :not(summary)") && el.getClientRects().length);
       const target = [
         activeDom.docs?.querySelector('[aria-current="true"]'),
-        activeDom.root.querySelector(".tree-folder > summary"),
         activeDom.summary
       ].find(isReachable);
       target?.focus?.({preventScroll:true});
