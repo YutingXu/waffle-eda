@@ -677,10 +677,9 @@ function offPage() {
   for (const f of files) {
     if (/-worker\.js$/.test(f)) add(f, "a worker entry script");
     const src = source(f), dir = path.posix.dirname(f);
-    const listed = f !== "translator-worker-modules.js" && /-worker-modules\.js$/.test(f)
-      ? [...src.matchAll(/["']((?:\.\.?\/|(?:shared|kernel|shell|packages)\/)[\w./-]+\.js)["']/g)].map(m => m[1])
+    const listed = /-worker-modules\.js$/.test(f) ? [...src.matchAll(/["'](\.\.?\/[\w./-]+\.js)["']/g)].map(m => m[1])
       : [...src.matchAll(/\bimportScripts\(([^)]*)\)/g)].flatMap(m => [...m[1].matchAll(/["']([\w./-]+\.js)["']/g)].map(x => x[1]));
-    for (const rel of listed) add(/^(?:shared|kernel|shell|packages)\//.test(rel) ? rel : path.posix.normalize(dir + "/" + rel), f);
+    for (const rel of listed) add(path.posix.normalize(dir + "/" + rel), f);
   }
   return offPageModel = out;
 }
