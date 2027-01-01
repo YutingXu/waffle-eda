@@ -698,3 +698,17 @@ console.log("PASS EAGLE XML pair and single-source export, live edits, net refer
   assert.equal(new Set(back.items.filter(i=>i.kind === "graphic").map(i=>i.layer)).size,keys.length);
   assert.ok(Object.values(back.layerNames).includes("F.Stiffener"));
 }
+// The package and the device set have their descriptions. An object's own mask or paste opening is reported, each once.
+{
+  const p = A.project("Openings",[]), b = A.sheet("pcb","Openings"), s = A.sheet("schematic","Openings");
+  p.documents = [s,b];
+  p.library = [{id:"f",name:"F",description:"The part",prefix:"U",symbol:{pins:[],shapes:[{kind:"path",points:[[0,0],[5,0]],width:.1}]},footprint:{name:"F",description:"The <package>",
+    pads:[{number:"1",x:0,y:0,w:1,h:1,shape:"rect",layer:"Top",maskExpansion:.1}],shapes:[{kind:"path",layer:"Top",width:.2,points:[[0,0],[9,0]],pasteExpansion:0}]}}];
+  b.items = [{id:"u",kind:"part",def:"f",ref:"U1",x:20,y:20,angle:0,layer:"Top"},{id:"t",kind:"track",layer:"Top",width:.2,points:[[0,0],[1,0]],maskExpansion:.05},{id:"n",kind:"track",layer:"Top",width:.2,points:[[0,1],[1,1]]}];
+  s.items = [{id:"v",kind:"part",def:"f",ref:"U1",x:20,y:20,angle:0}];
+  const {files,rows} = write(p,undefined,{scope:"project"}), brd = files.find(f=>/\.brd$/.test(f.name)).text, schematic = files.find(f=>/\.sch$/.test(f.name)).text;
+  assert.match(brd,/<package name="F">\s*<description>The &lt;package&gt;<\/description>/);
+  assert.match(schematic,/<deviceset [^>]*>\s*<description>The part<\/description>/);
+  const openings = rows.filter(r=>r.kind === "Mask or paste opening");
+  assert.deepEqual([openings.map(r=>r.source.object),openings.map(r=>r.status)],[["f/pad/1","f/shape/1","t"],["dropped","dropped","dropped"]]);
+}

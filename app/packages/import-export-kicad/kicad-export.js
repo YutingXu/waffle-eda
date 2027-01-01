@@ -852,7 +852,7 @@ globalThis.WaffleKiCad = (() => {
       else if(!wrapper&&schematicLinks.has(item.link))addNote("Ambiguous schematic links omitted from footprint paths.");
       // Without its schematic in the project, a footprint read from KiCad keeps its own sheet path to its symbol.
       else if(!wrapper&&!schematicLinks.size&&/^(\/[0-9a-f-]{1,64})+$/i.test(item.kicadPath||"")&&boardLinkCounts.get(item.link)===1)lines.push("  (path "+q(item.kicadPath)+")");
-      const descr=def?.footprint?.description||def?.description;if(!wrapper&&descr)lines.push("  (descr "+q(descr)+")");
+      const descr=drawn.description||def?.description;if(!wrapper&&descr)lines.push("  (descr "+q(descr)+")");
       if(!wrapper&&def?.parameters?.Keywords)lines.push("  (tags "+q(def.parameters.Keywords)+")");
       const box=A.bounds(A.symbolPoints(g))||[0,0,0,0],above=spun?box[3]+.7:box[1]-.7,below=spun?box[1]-1:box[3]+1;
       const localRef=flip(item.refAt)||[(box[0]+box[2])/2,above],localValue=flip(item.valueAt)||[(box[0]+box[2])/2,below];

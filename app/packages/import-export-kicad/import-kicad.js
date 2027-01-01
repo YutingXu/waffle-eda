@@ -61,6 +61,9 @@ globalThis.WaffleKiCadImport = (() => {
   const dashed = n => { const t = val(one(n, "stroke"), "type"); return typeof t === "string" && !["solid", "default"].includes(t); };
   const reasons = (...list) => list.filter(Boolean).join(" ") || undefined;
   const styleLoss = n => reasons(dashed(n) ? "The dash style is drawn as a solid line." : "", /hatch/.test(val(n, "fill")) ? "The hatched fill is left out: only the outline is drawn." : "");
+  // A symbol's graphics have a width, and a fill in the colour of the symbol's body.
+  const inkLoss = n => reasons(styleLoss(n), num(one(one(n, "stroke"), "color")?.[4]) > 0 && "The line's own colour is not kept.",
+    ["outline", "color"].includes(KR.fillType(n)) && "The fill is drawn in the colour of the symbol's body, not in the line's or its own.");
   // A note's list of names, each once.
   const named = (names, most = 20) => { const list = [...new Set(names)]; return list.slice(0, most).join(", ") + (list.length > most ? " and " + (list.length - most) + " more" : ""); };
   const listAt = (map, key) => map.get(key) ?? map.set(key, []).get(key);
@@ -1683,7 +1686,7 @@ globalThis.WaffleKiCadImport = (() => {
       const shapeIndex = audit && shapes.length;
       const tag = {...(parts > 1 && unit > 0 ? {part: unit} : {}), ...(styles > 1 && style > 0 ? {...(style <= 2 ? {alt: style === 2} : {}), ...(styles > 2 ? {displayMode: style - 1} : {})} : {})};
       const head = k[0], fill = fillOn(k), width = Math.max(0, strokeWidth(k)); // below 0 KiCad draws the fill alone
-      if (strokeWidth(k) < 0 && !fill) { audit?.record("graphic", "dropped", k, null, "KiCad does not draw a shape without a line and a fill."); continue; }
+      if (strokeWidth(k) < 0 && !fill && head !== "text_box") { audit?.record("graphic", "dropped", k, null, "KiCad does not draw a shape without a line and a fill."); continue; }
       if (isPrivate(k)) { audit?.record(head === "text" ? "label" : "graphic", "dropped", k, null, "KiCad shows private artwork only in its symbol editor."); continue; }
       if (head === "polyline" || head === "bezier") {
         const p = head === "bezier" ? bezierPath(pts(k).map(map)) : {points: pts(k).map(map)};
@@ -1720,7 +1723,7 @@ globalThis.WaffleKiCadImport = (() => {
         const at = one(k, "at"), sz = xy(k, "size");
         if (!at || !sz || hidden(k)) { audit?.record("label", "dropped", k, null, "Hidden or unpositioned symbol text box is omitted."); continue; }
         const p0 = [num(at[1]), num(at[2])], p1 = [p0[0] + sz[0], p0[1] + sz[1]], a = num(at[3]); // in degrees, unlike a symbol text
-        if (width > 0 || fill) shapes.push({kind: "path", style: "body", points: [p0, [p1[0], p0[1]], p1, [p0[0], p1[1]], p0].map(map), closed: true, fill, width, ...tag});
+        if (strokeWidth(k) >= 0 || fill) shapes.push({kind: "path", style: "body", points: [p0, [p1[0], p0[1]], p1, [p0[0], p1[1]], p0].map(map), closed: true, fill, width, ...tag});
         const txt = plain(k[1]);
         if (txt) {
           const size = textSize(k), justify = one(one(k, "effects"), "justify") || [];
@@ -1764,8 +1767,8 @@ globalThis.WaffleKiCadImport = (() => {
       }
       if (audit && head !== "pin") {
         const shape = shapes[shapeIndex], kind = head === "text" || head === "text_box" ? "label" : ["polyline", "bezier", "rectangle", "circle", "arc"].includes(head) ? "graphic" : "unknown";
-        const reason = !shape ? kind === "unknown" ? unsupported : malformed : curved(k) && !shape.arc && !shape.bezier ? tessellated : head === "text_box" ? "The text of the box is not wrapped to its width." :
-          head === "rectangle" && num(val(k, "radius")) > 0 ? "The rounded corners of the rectangle are drawn square." : undefined;
+        const reason = !shape ? kind === "unknown" ? unsupported : malformed : reasons(curved(k) && !shape.arc && !shape.bezier && tessellated, head === "text_box" && "The text of the box is not wrapped to its width.",
+          head === "rectangle" && num(val(k, "radius")) > 0 && "The rounded corners of the rectangle are drawn square.", inkLoss(k));
         audit.record(kind, !shape ? "dropped" : reason ? "approximated" : "kept", k, shape, reason);
       }
     }

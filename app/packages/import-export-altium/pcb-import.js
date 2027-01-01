@@ -1910,21 +1910,31 @@ globalThis.WafflePCB = (() => {
   }
 
   // The mask and paste openings of single tracks, arcs, fills and regions, each by the row of its object. take() gives an
-  // object the openings of its row. left() counts the rows that could not be read or that no copper object took: they are reported.
+  // object the openings of its row. An object on a mask or paste layer is an opening itself: its row says nothing. tell()
+  // reports the rows that could not be read or that no object took.
   const MASKED={4:"tracks",1:"arcs",6:"fills",11:"regions"};  // by the type byte of the record
   function primitiveMasks(bytes,kinds,report,notes){
-    const rows=new Map();let unread=0;
+    const rows=new Map(),unread=[];let n=0;
     try{
       for(const p of eachRecord(bytes)){
+        const own="#"+n++;
         const key=String(p.PRIMITIVEOBJECTID).toLowerCase()+"s";
-        if(!kinds.includes(key) || !/^mask$/i.test(p.TYPE) || !/^\d+$/.test(p.PRIMITIVEINDEX)){unread++;continue;}
+        if(!kinds.includes(key) || !/^mask$/i.test(p.TYPE) || !/^\d+$/.test(p.PRIMITIVEINDEX)){unread.push(own);continue;}
         const rules={},fields=manualMaskFields(p,report,key.slice(0,-1),rules);
-        if(Object.keys(fields).length||Object.keys(rules).length)rows.set(key+"#"+Number(p.PRIMITIVEINDEX),{fields,rules});
+        if(Object.keys(fields).length||Object.keys(rules).length)rows.set(key+"#"+Number(p.PRIMITIVEINDEX),{fields,rules,own});
       }
-    }catch(error){unread++;notes.push("Extended track mask settings unavailable. "+error.message);}
-    return {left:()=>unread+rows.size,take(key,index,obj){
-      const row=copper(obj?.layer)&&rows.get(key+"#"+index);if(!row)return false;
-      rows.delete(key+"#"+index);Object.assign(obj,row.fields);
+    }catch(error){unread.push("");notes.push("Extended track mask settings unavailable. "+error.message);}
+    const tell=(ref,evidence)=>{
+      for(const own of [...unread,...[...rows.values()].map(row=>row.own)]){
+        report("Mask and paste openings of single objects that could not be read, or whose object is not on a copper layer");
+        evidence?.("Mask or paste opening",ref+own,"dropped",null,"The setting could not be read, or its object is not on a copper layer.");
+      }
+    };
+    return {tell,take(key,index,obj){
+      const at=key+"#"+index,row=obj&&rows.get(at),opening=row&&/ (?:mask|paste)$/.test(obj.layer);
+      if(!row||!opening&&!copper(obj.layer))return false;
+      rows.delete(at);if(opening)return false;
+      Object.assign(obj,row.fields);
       if(row.rules.maskExpansion||row.rules.pasteExpansion)ruleMaskPending.set(obj,{...ruleMaskPending.get(obj),...row.rules});
       return true;
     }};
@@ -2682,7 +2692,7 @@ globalThis.WafflePCB = (() => {
             },part,null);
           }
         }
-        if(!masks.left())taken.add(maskInfo);
+        masks.tell(maskInfo,evidence);taken.add(maskInfo);
       }
       if(!library.length)throw Error("No supported footprint streams found in "+name);
       if(inline.length)componentBodies(doc,parts,streams,null,notes,inline,evidence);
@@ -2690,7 +2700,8 @@ globalThis.WafflePCB = (() => {
       for(const [key,bytes] of streams)if(bytes?.length&&(/\/data$/.test(key)||/^[^/]+\/(?:sharedunion|embeddedfonts)$/.test(key))&&key.includes("/")&&key!=="library/data"&&!taken.has(key)){
         const fonts=key==="library/embeddedfonts";
         if(fonts&&!library.some(d=>d.footprint.shapes.some(s=>s.font==="truetype")))continue;
-        notes.push(fonts?"The fonts embedded in the library are not read. Text in them uses the system font of that name.":key.endsWith("sharedunion")?"Unions of footprint primitives are not kept ("+key.split("/")[0]+").":"Omitted "+key.replace(/\/data$/,"")+".");
+        if(key.endsWith("sharedunion"))report("Unions of footprint primitives, which Waffle does not keep, by footprint");
+        else notes.push(fonts?"The fonts embedded in the library are not read. Text in them uses the system font of that name.":"Omitted "+key.replace(/\/data$/,"")+".");
         evidence?.("Compound stream",key,fonts?"approximated":"dropped",null,fonts?"Only the saved outline of a text is used.":"Waffle has no place for this stream.");
       }
       if(libData?.length)libraryLayers(library,parts,records(libData.subarray(0,4+(view(libData).getUint32(0,true)&0xffffff)))[0],notes);
@@ -2991,7 +3002,7 @@ globalThis.WafflePCB = (() => {
           mapped.add("smartunions");
         }catch(error){notes.push("SmartUnion records could not be read: "+error.message);}
       }
-      if(!masks.left())mapped.add("extendedprimitiveinformation");
+      masks.tell(dataPath("extendedprimitiveinformation"),evidence);mapped.add("extendedprimitiveinformation");
       for(const [key,bytes] of streams.entries()){
         if(!bytes?.length)continue;
         const m=/^([^/]+)\/data$/.exec(key);if(!m)continue;

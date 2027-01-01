@@ -691,9 +691,9 @@ const REGION_FIELDS = {
 function edgeHeld(f, n, k, contour) {
   const [x, y, cx, cy] = ["VX", "VY", "CX", "CY"].map(c => dim(f[c + n])), arc = Number(f["KIND" + n]) === 1, at = pt(x, y);
   if (!arc && !/^(KIND|V[XY])$/.test(k)) return {outside:"Only read for an arc."};
+  // Altium draws an arc counter-clockwise from SA to EA. Waffle's angles turn the same way.
   return contour.some(g => (arc ? g.kind === "arc" && samePt(g.c, pt(cx, cy), 1e-3) && near(g.r, dim(f["R" + n]), 2e-3) &&
-    (sameAngle(-g.start, +f["SA" + n], .1) && sameAngle(-g.end, +f["EA" + n], .1) || sameAngle(-g.end, +f["SA" + n], .1) && sameAngle(-g.start, +f["EA" + n], .1) ||
-      sameAngle(g.start, +f["SA" + n], .1) && sameAngle(g.end, +f["EA" + n], .1) || sameAngle(g.end, +f["SA" + n], .1) && sameAngle(g.start, +f["EA" + n], .1))
+    sameAngle(g.ccw ? g.start : g.end, +f["SA" + n], .1) && sameAngle(g.ccw ? g.end : g.start, +f["EA" + n], .1)
     : g.kind === "line" && samePt(g.a, at, 1e-3))) || (arc ? "arc " : "line ") + n + " of the contour";
 }
 const isFile = e => Number(e.fields["MODEL.MODELTYPE"]) === 1;  // 0 extruded, 1 model file, 2 cylinder, 3 sphere
@@ -1190,13 +1190,13 @@ const KIND_SPECS = [
       APPURTENANCE:H((v, e, o, M) => Number(e.fields.COUNT) === 0 || (/^System$/i.test(v) ? {outside:WHY.vault} : /^Footprint$/i.test(v) ? reportedBy("footprintParams", "footprint parameters not kept")(v, e, o, M) : "parameter rows of " + v))}})],
   // A string that no text of the board uses belongs to a dimension, whose record is reported.
   [/^WideStrings6$/, () => ({report:(e, M) => (M.looseStrings().includes(e) && M.looseStrings().length <= M.entries.filter(x => x.kind === "Dimensions6").length ? M.status.get(e.extra.file + "\0dimensions6/data") : null), locate:(e, M) => (M.texts.has(e.fields.TEXT) ? {obj:{}} : null), fields:{INDEX:H(() => true), TEXT:H(() => true)}})],
-  // The mask openings of one track, arc, fill or region.
+  // The mask openings of one track, arc, fill or region. An object on a mask or paste layer is an opening itself.
   [/^ExtendedPrimitiveInformation$/, () => ({
     locate:(e, M) => M.located.get(M.entryById.get((e.extra.footprint != null ? e.extra.footprint + "/data#" + e.fields.PRIMITIVEINDEX : e.fields.PRIMITIVEOBJECTID + "s6/data#" + e.fields.PRIMITIVEINDEX).toLowerCase())) || null,
     fields:{PRIMITIVEINDEX:H(() => true), PRIMITIVEOBJECTID:H(() => true), TYPE:H(v => /^Mask$/i.test(v) || "settings of kind " + v),
       ...Object.fromEntries([["SOLDERMASK", "maskExpansion"], ["PASTEMASK", "pasteExpansion"]].flatMap(([key, at]) => [
-        [key + "EXPANSIONMODE", H((v, e, o, M) => (/^None$/i.test(v) ? o.obj[at] === undefined : /^Manual$/i.test(v) ? Number.isFinite(o.obj[at]) : /^Rule$/i.test(v) && near(o.obj[at], ruleMask(M, key, e.fields), 1e-4)) || at + " " + o.obj[at] + " for " + v)],
-        [key + "EXPANSION_MANUAL", H((v, e, o) => (!/^Manual$/i.test(e.fields[key + "EXPANSIONMODE"]) ? {outside:"Only read for a manual expansion."} : near(o.obj[at], dim(v)) || at + " " + o.obj[at]))]]))}})],
+        [key + "EXPANSIONMODE", ofCopper((v, e, o, M) => (/^None$/i.test(v) ? o.obj[at] === undefined : /^Manual$/i.test(v) ? Number.isFinite(o.obj[at]) : /^Rule$/i.test(v) && near(o.obj[at], ruleMask(M, key, e.fields), 1e-4)) || at + " " + o.obj[at] + " for " + v)],
+        [key + "EXPANSION_MANUAL", ofCopper((v, e, o) => (!/^Manual$/i.test(e.fields[key + "EXPANSIONMODE"]) ? {outside:"Only read for a manual expansion."} : near(o.obj[at], dim(v)) || at + " " + o.obj[at]))]]))}})],
   [/^Models$/, () => ({
     locate:(e, M) => { const m = (M.doc.bodyModels || []).find(b => b.id === e.fields.ID); return m ? {obj:m} : null; },
     fields:{ID:H(() => true), NAME:H((v, e, o) => o.obj.file === v || "file"), CHECKSUM:H((v, e, o) => o.obj.checksum === (Number(v) >>> 0) || "checksum"),
@@ -1212,6 +1212,7 @@ const KIND_SPECS = [
     fields:new Proxy(RULE_FIELDS, {get:(t, f) => t[f] ?? (/^[A-Z]/.test(f) ? H((v, e, o) => ruleValue(f, v, o.obj, k.split("=")[1])) : undefined)})})],
   [/^Board6$/, () => ({recordReport:false, locate:(e, M) => ({obj:M.doc}), fields:new Proxy({}, {get:(t, f) => boardFieldRule(f)})})],
 ];
+const ofCopper = held => H((v, e, o, M) => (/ (mask|paste)$/.test(o.obj.layer) && o.obj.maskExpansion === undefined && o.obj.pasteExpansion === undefined ? {outside:"The object is on a mask or paste layer and is the opening itself."} : held(v, e, o, M)));
 // The opening that the rules give: the value Altium stored beside the mode, else the board's first rule for all objects, else Altium's default.
 function ruleMask(M, key, f) {
   const own = {SOLDERMASK:"CSE", PASTEMASK:"CPE"}[key], all = s => /^all$/i.test(String(s ?? "All").trim());

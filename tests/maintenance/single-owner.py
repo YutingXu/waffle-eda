@@ -551,7 +551,7 @@ KIT_FAMILIES = {
               re.compile(r'Math\.(?:max\(\s*0\s*,\s*Math\.min\(\s*1|min\(\s*1\s*,\s*Math\.max\(\s*0)\s*,[^;]{0,24}?\*[^;]{0,40}?\+[^;]{0,40}?\*[^;]{0,30}?\)\s*/'), {
         "kernel/geometry/board-shape-core.js": 1, "kernel/model/model.js": 1, "kernel/runtime/atrium-api.js": 1, "packages/drc/creepage.js": 1,
         "packages/drc/drc-fixes.js": 2, "packages/drc/drc-pours.js": 1, "packages/fab-outputs/gerber-parse.js": 1,
-        "packages/history-diff-merge/diff.js": 2, "packages/impedance/field-solver.js": 1, "packages/import-export-eagle-easyeda/import-eagle.js": 1,
+        "packages/history-diff-merge/diff.js": 2, "packages/impedance/field-solver.js": 1,
         "packages/insights/insights.js": 1, "packages/notebook-authoring/sch-note-markup.js": 1, "packages/pcb-pours/polygon-pour.js": 1,
         "packages/pcb-routing/length-tuning.js": 3, "packages/pcb-routing/route-feel.js": 1, "packages/pcb-routing/router.js": 1,
         "packages/pdn/pdn-view.js": 1, "packages/schematic-authoring/wire-edit.js": 2, "packages/si/si.js": 1,

@@ -92,6 +92,8 @@ const CASES = [
   ["eagle-lib-census", "library/packages/package/pad.drill", m => { for (const f of packageOf(m, "TH-CENSUS")) f.pads[1].drill += .1; }],
   ["eagle-lib-census", "library/packages/package/rectangle.rot", m => { for (const f of packageOf(m, "EDGE-CENSUS")) for (const s of f.shapes) if (s.layer === "Keepout") s.points = [[-1, -3], [1, -3], [1, -4], [-1, -4], [-1, -3]]; }],
   ["eagle-lib-census", "library/symbols/symbol", m => { device(m, "SPARE").name = "U1"; }],
+  ["eagle-lib-census", "library/symbols/symbol/pin", m => { device(m, "SPARE").symbol.pins.pop(); }],
+  ["eagle-lib-census", "library/symbols/symbol/pin.name", m => { device(m, "SPARE").symbol.pins[1].name = "OTHER"; }],
   ["eagle-lib-census", "library/symbols/symbol/wire.x1", m => { for (const d of m.library) for (const s of d.symbol?.shapes || []) if (s.points) s.points = s.points.map(p => [p[0] + 1, p[1]]); }],
   ["eagle-lib-census", "library/symbols/symbol/pin.y", m => { for (const d of m.library) for (const p of d.symbol?.pins || []) p.y += 1; }],
   ["eagle-lib-census", "library/symbols/symbol/pin.visible", m => { device(m, "SENSORLP-QFN").symbol.shapes.push({kind: "text", text: "NC", x: 7.62, y: 9, size: 1, part: 1}); }],

@@ -692,6 +692,11 @@ function fontRight(M, e, font, slot) {
     ["BOLD", "ITALIC", "UNDERLINE"].every(k => !!font[k.toLowerCase()] === truthy(f[k + slot]));
 }
 const held = (ok, what) => (ok ? {held:true} : {lost:what});
+// SYSTEMFONT: the font of the pin texts of these definitions.
+function pinFontHeld(M, e, defs) {
+  const pinned = defs.map(d => d?.schDrawing).filter(d => d?.pins?.length);
+  return pinned.length ? held(pinned.every(d => fontRight(M, e, d.pinFont, num(e.fields.SYSTEMFONT, 1))), "font of the pin texts") : {outside:"The font of pin texts, in a file without one."};
+}
 
 // How the model draws what a record says: the colours, pen, font, fill, alignment and turn of a sheet object, and the sheet's own.
 // null: no look, or none the model has a place for.
@@ -748,10 +753,7 @@ function sheetLook(M, e, drawn, name, rawName) {
   const f = e.fields, slot = Number(/\d+$/.exec(rawName)?.[0]);
   if (name === "FONTIDCOUNT") return held(drawn.font?.length === num(f.FONTIDCOUNT), "fonts of the sheet");
   if (/^(FONTNAME|SIZE|BOLD|ITALIC|UNDERLINE)<n>$/.test(name)) return slot > num(f.FONTIDCOUNT) ? {outside:"A font past the end of the sheet's table."} : held(fontRight(M, e, drawn.font?.[slot - 1], slot), "font " + slot + " of the sheet");
-  if (name === "SYSTEMFONT") {
-    const pinned = M.docForFile(e.extra.file).items.map(i => i.kind === "part" && M.defs.get(i.def)?.schDrawing).filter(d => d?.pins?.length);
-    return pinned.length ? held(pinned.every(d => fontRight(M, e, d.pinFont, num(f.SYSTEMFONT, 1))), "font of the pin texts") : {outside:"The font of pin texts, on a sheet without one."};
-  }
+  if (name === "SYSTEMFONT") return pinFontHeld(M, e, M.docForFile(e.extra.file).items.map(i => i.kind === "part" && M.defs.get(i.def)));
   if (name === "AREACOLOR") return held(drawn.paper === hexOf(f.AREACOLOR), "paper colour " + drawn.paper + ", not " + hexOf(f.AREACOLOR));
   if (name === "BORDERON") return held(drawn.border === truthy(f.BORDERON), "border of the sheet");
   if (name === "CUSTOMXZONES") return held(drawn.zonesX === Math.min(32, Math.max(1, num(f.CUSTOMXZONES, 6))), "zones across the sheet");
@@ -779,7 +781,8 @@ function libraryField(M, e, target, normName) {
     if (/^VISIBLEGRID(ON|SIZE|SIZE_FRAC)$/.test(normName)) return grid("VISIBLEGRID", "visibleGrid", "visibleGridOn") ? {held:true} : {lost:"visible grid"};
     if (normName === "DISPLAY_UNIT") return target.symbols.every(d => d.schLibGrid?.displayUnit === num(f.DISPLAY_UNIT)) ? {held:true} : {lost:"unit"};
     if (/^(FONTIDCOUNT|FONTNAME<n>|SIZE<n>|BOLD<n>|ITALIC<n>|UNDERLINE<n>|ROTATION<n>)$/.test(normName)) return {outside:"Table of the library's fonts; the texts that use one are compared with it."};
-    if (/^(USEMBCS|ISBOC|BORDERON|TITLEBLOCKON|REFERENCEZONESON|SHEETNUMBERSPACESIZE|SHEETSTYLE|USECUSTOMSHEET|CUSTOM[XY](_FRAC)?|WORKSPACEORIENTATION|SYSTEMFONT)$/.test(normName)) return {outside:"The sheet that the library editor draws behind a symbol."};
+    if (normName === "SYSTEMFONT") return pinFontHeld(M, e, target.symbols);
+    if (/^(USEMBCS|ISBOC|BORDERON|TITLEBLOCKON|REFERENCEZONESON|SHEETNUMBERSPACESIZE|SHEETSTYLE|USECUSTOMSHEET|CUSTOM[XY](_FRAC)?|WORKSPACEORIENTATION)$/.test(normName)) return {outside:"The sheet that the library editor draws behind a symbol."};
     return null;
   }
   if (rec === 1 && /^(CURRENTPARTID|DISPLAYMODE)$/.test(normName)) return {outside:"The part and display mode that the library editor last showed."};

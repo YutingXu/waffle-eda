@@ -843,6 +843,22 @@ globalThis.WaffleAltiumRecords = (() => {
   }
   // A region (11) or 3D body (12): the header, its properties, then the rings as pairs of doubles. An
   // extended (shape-based) record stores the outer contour as 37-byte edges that may be arcs.
+  // An arc's first vertex. An adjacent line retains the shared source vertex. Rounding the center
+  // and radius separately can put its computed location one native tick away.
+  function arcStart(edges, k) {
+    const edge = edges[k], previous = edges[(k + edges.length - 1) % edges.length];
+    const point = globalThis.Waffle.arcPoint(edge, edge.start), end = previous.kind === "line" && previous.b;
+    return end && Math.max(Math.abs(end[0] - point[0]), Math.abs(end[1] - point[1])) <= 2 * MIL / 10000 ? end : point;
+  }
+  // The edges of a contour in text fields; X and Y write a coordinate.
+  function contourFields(segments, X, Y, vertices = null) {
+    return segments.flatMap((g, k) => {
+      const arc = g.kind === "arc", p = vertices?.[k] || (arc ? arcStart(segments, k) : g.a);
+      return [["KIND" + k, arc ? 1 : 0], ["VX" + k, X(p[0])], ["VY" + k, Y(p[1])],
+        ["CX" + k, arc ? X(g.c[0]) : "0mil"], ["CY" + k, arc ? Y(g.c[1]) : "0mil"],
+        ["SA" + k, arc ? g.ccw ? g.start : g.end : 0], ["EA" + k, arc ? g.ccw ? g.end : g.start : 0], ["R" + k, arc ? mil(g.r) : "0mil"]];
+    });
+  }
   function contourRecord(type, layerByte, rings, contourSegs, propsStr, extended, head = {}, u = ticks) {
     const clean = rings.map(r => r.length > 3 && Math.hypot(r[0][0] - r.at(-1)[0], r[0][1] - r.at(-1)[1]) < 1e-8 ? r.slice(0, -1) : r).filter(r => r.length >= 3);
     if (!clean.length) return null;
@@ -1079,7 +1095,7 @@ globalThis.WaffleAltiumRecords = (() => {
     pinElectricalCode, componentKind, libraryPart, componentKindFields,
     DIM_UNIT_TO_ALTIUM, DIM_UNIT_FROM_ALTIUM,
     inscribedPadSize, resolveStepModel, expansionFields, edgeStrokes, bodyRotZ,
-    typedRecord, trackRecord, arcRecord, fillRecord, viaRecord, padRecord, cornerPercent, padCornerPercent, wholeCornerPercent, CORNER_NOTE, OPENING_NOTE, ownOpening, legacyPadShape, isRoundRectShape, textPlacement, textRecord, contourRecord
+    typedRecord, trackRecord, arcRecord, fillRecord, viaRecord, padRecord, cornerPercent, padCornerPercent, wholeCornerPercent, CORNER_NOTE, OPENING_NOTE, ownOpening, legacyPadShape, isRoundRectShape, textPlacement, textRecord, contourRecord, contourFields, arcStart
   });
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAltiumRecords;

@@ -236,6 +236,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
     const named = shown.filter(p => p.name != null), mixed = list => new Set(list.map(Boolean)).size > 1;
     if (mixed(named.map(p => p.name)) || mixed(shown.map(p => p.number))) note("KiCad shows or hides pin names and numbers for a whole symbol. Symbols that hide only some of them show them all in KiCad.");
     const order = k => { const [u, m] = k.split("_"); return u * 10 + +m; };
+    if (def.schDrawing?.pinFont || def.schDrawing?.pins?.some(t => A.PIN_TEXT_PAINT.some(k => t[k] != null))) note("The fonts and margins of pin names and numbers are not written to KiCad, which draws them in its own font.");
     const pnOff = Number.isFinite(def.symbol.pinNamesOffset) ? r4(def.symbol.pinNamesOffset) : null;
     return {...count, flags: [...(shown.length && !shown.some(p => p.number) ? ["(pin_numbers hide)"] : []),
       shown.length && !shown.some(p => p.name) ? "(pin_names (offset " + (pnOff ?? 0) + ") hide)" : "(pin_names (offset " + (pnOff ?? 0.508) + "))"],
@@ -383,7 +384,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       "  (generator_version " + q(GENERATOR_VERSION) + ")",
       "  (layer \"F.Cu\")"
     ];
-    const descr = def.footprint?.description || def.description;
+    const descr = fp.description || def.description;
     if (descr) lines.push("  (descr " + q(descr) + ")");
     if (def.parameters?.Keywords) lines.push("  (tags " + q(String(def.parameters.Keywords)) + ")");
 
