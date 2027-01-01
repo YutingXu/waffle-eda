@@ -213,16 +213,17 @@ globalThis.WaffleOrcadRecords = (() => {
   // ------------------------------------------------------------ occurrences
   // The root schematic's Hierarchy stream has one occurrence per placed part and per placement of a block, with the
   // designator it has there; `of` is the id of its record on the page. A block's holds the ones inside it.
-  // `numbered` ones have pin numbers of their own.
+  // `values` are the properties it has of its own, without the results that PSpice writes there, and `numbered` ones
+  // have pin numbers of their own.
   const properties = c => record(c, (_, type, pairs) => pairs);
   const pastLists = c => { const at = c.at; c.skip(1); const end = at + 9 + c.u32(); c.skip(4); return end; };
   function occurrences(bytes, text) {
     const read = c => {
-      properties(c);
+      const values = properties(c).map(pair => pair.map(text)).filter(([k, v]) => v.trim() && !k.startsWith("BiasValue "));
       const of = c.skip(4).u32(), end = pastLists(c); c.text();
       const own = c.text(), changed = c.u32(), numbered = c.times(c.u16(), q => { const pairs = properties(q); q.skip(6); return pairs.some(([k]) => text(k) === "Number"); }).includes(true);
       c.at = end;
-      return {of, ref: changed ? text(changed) : own, numbered, children: c.times(c.u16(), read)};
+      return {of, ref: changed ? text(changed) : own, values, numbered, children: c.times(c.u16(), read)};
     };
     const c = new Cursor(bytes); c.at = pastLists(c); return c.times(c.u16(), read);
   }

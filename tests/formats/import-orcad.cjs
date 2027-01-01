@@ -96,7 +96,7 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
   // A design whose pages hold only the lists a case needs. `below` has the pages of other schematics by name, and `tree` the occurrences.
   function design(pages, symbols = {}, packages = {}, {created = 1, below = {}, tree = []} = {}) {
     const empty = {width: 100, height: 100, nets: new Map(), ports: [], offPage: [], titleBlocks: [], wires: [], globals: [], parts: [], busEntries: [], graphics: []};
-    const folders = new Map(Object.entries({S: pages, ...below}).map(([name, list]) => [name, {name, pages: list.map((_, n) => "Page" + n), list: list.map((page, n) => ({name: "Page" + n, ...empty, ...page}))}]));
+    const folders = new Map(Object.entries({S: pages, ...below}).map(([name, list]) => [name, {name, pages: list.map((_, n) => "Page" + n), list: list.map((page, n) => ({name: "Page" + n, ...empty, ...page, parts: (page.parts || []).map(p => ({...p}))}))}]));
     return {version: [R.NEWEST, 0], created, fonts: [], text: s => s, root: folders.get("S"), folders, page: (f, name) => f.list.find(p => p.name === name), occurrences: () => tree.map(o => o),
       symbol: (_, name) => symbols[name] || null, package: (_, name) => packages[name] || null};
   }
@@ -167,7 +167,7 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     const first = {nets: new Map([[11, ["IN"]], [12, ["X"]]]), wires: [wire(11, [60, 10], [90, 10]), wire(12, [60, 20], [90, 20])], ports: [at(20, "IN", [90, 10], 11)], offPage: [at(21, "X", [90, 20], 12)], parts: [part(30, "R?", "DUO", [0, 0], [11, 12])]};
     const second = {nets: new Map([[12, ["X"]], [13, ["LOCAL"]]]), wires: [wire(12, [60, 10], [90, 10]), wire(13, [60, 20], [90, 20], label("LOCAL", [70, 20]))], offPage: [at(22, "X", [90, 10], 12)], parts: [part(31, "R?", "DUO", [0, 0], [12, 13])]};
     const root = {nets: new Map([[1, ["A"]], [2, ["B"]]]), wires: [wire(1, [60, 1010], [90, 1010], label("A", [70, 1010])), wire(2, [60, 2010], [90, 2010], label("B", [70, 2010]))], parts: [block(100, "BLK?", "BUF", [1]), block(200, "BLK?", "BUF", [2])]};
-    const occurrence = (of, ref, ...children) => ({of, ref, numbered: false, children});
+    const occurrence = (of, ref, ...children) => ({of, ref, values: [], numbered: false, children});
     const tree = [occurrence(100, "BUF1", occurrence(30, "R1"), occurrence(31, "R2")), occurrence(200, "BUF2", occurrence(30, "R11"), occurrence(31, "R12"))];
     const made = imported([root], symbols, packages, {below: {BUF: [first, second], OLD: [first]}, tree}), joined = Object.values(made.nets).sort();
     assert.deepEqual([made.nets.A, made.nets.B], ["R1.1", "R11.1"], "a port joins the wire at its own placement's block");
@@ -197,6 +197,11 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     }
     const twins = chain(["TOP.DSN", "a/MID.DSN", "b/mid.dsn"], {"a/MID.DSN": design([{}]), "b/mid.dsn": design([{}])});
     assert.deepEqual(twins.notes, ["Blocks without their sheets: M. Its sheets are in MID.DSN, and several of the opened files have that name."]);
+    const own = (of, ref, footprint) => ({...occurrence(of, ref), values: [["PCB Footprint", footprint], ["Value", "4k7"], ["Maker", "ACME"]]});
+    const valued = imported([{parts: [part(30, "U1", "DUO", [0, 0], [0, 0])]}], symbols, packages, {tree: [own(30, "U1", "RC0402")]}), [u1] = valued.of("part");
+    assert.deepEqual([valued.library.find(d => d.id === u1.def)?.footprintName, u1.value, u1.parameters.Maker], ["RC0402", "4k7", "ACME"], "a part has the properties of its placement");
+    const differing = imported([root], symbols, packages, {below: {BUF: [{...first, offPage: []}]}, tree: [occurrence(100, "BUF1", own(30, "R1", "RC0402")), occurrence(200, "BUF2", own(30, "R11", "RC0603"))]});
+    assert.deepEqual(differing.notes, ["Parts whose placements have different properties, which have those of one placement: R11"]);
     const numbered = imported([{parts: [part(30, "U1", "DUO", [0, 0], [0, 0])]}], symbols, packages, {tree: [{...occurrence(30, "U4"), numbered: true}]});
     assert.deepEqual(numbered.notes, ["Pin numbers that belong to one placement of a part are not kept: U4"]);
     assert.match(imported([{}], {}, {}, {tree: null}).notes.join(), /^The list of designators in the design cannot be read/);

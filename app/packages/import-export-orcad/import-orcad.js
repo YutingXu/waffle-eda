@@ -159,7 +159,12 @@ globalThis.WaffleOrcadImport = (() => {
     const spelling = new Map(), net = s => { const name = s.trim().replace(/\[(\d+)[:-](\d+)\]$/, "[$1..$2]"), k = name.toUpperCase(); if (!spelling.has(k)) spelling.set(k, name); return spelling.get(k); };
     const omit = what => notes.add(what + " omitted");
     // The properties of a record, by name.
-    const propertiesOf = record => new Map((record?.pairs || []).map(([k, v]) => [text(k), text(v).trim()]).filter(([, v]) => v));
+    const propertiesOf = record => {
+      const out = new Map(), put = (k, v) => { if (v.trim()) out.set(k, v.trim()); };
+      for (const [k, v] of record?.pairs || []) put(text(k), text(v));
+      for (const [k, v] of record?.values || []) put(k, v);
+      return out;
+    };
     // One drawing as items of a sheet.
     function drawn(p, page, place) {
       const made = p.kind === "bitmap" ? [picture(p, place)].filter(Boolean) : shapes(p, font, place).map(asItem);
@@ -216,7 +221,7 @@ globalThis.WaffleOrcadImport = (() => {
     }
     function part(q) {
       const drawing = drawnAs(q), {mirror, turns} = drawing, placed = propertiesOf(q), def = definition(q, drawing, placed), [x, y] = mm(drawing.at);
-      const out = /** @type {any} */ ({id: A.id(), kind: "part", def: def.id, ref: q.ref, value: text(q.value), link: "", pinNets: {}, x, y, angle: turns * 270 % 360,
+      const out = /** @type {any} */ ({id: A.id(), kind: "part", def: def.id, ref: q.ref, value: new Map(q.values).get("Value") || text(q.value), link: "", pinNets: {}, x, y, angle: turns * 270 % 360,
         ...(mirror && {mirror: true}), ...(def.symbol.parts && {unit: q.device + 1}), showRef: false, showValue: false}), parameters = parametersOf(placed);
       if (Object.keys(parameters).length) out.parameters = parameters;
       for (const d of q.displays) {
@@ -394,6 +399,13 @@ globalThis.WaffleOrcadImport = (() => {
       }
     })(design.root, [design.root]);
   }
+  // A part has the properties of its first placement, as it has its designator.
+  function settle(folder, tree) {
+    for (const o of tree) {
+      const q = folder.parts.get(o.of); if (!q) continue;
+      q.values ||= o.values; if (q.child) settle(q.child, o.children);
+    }
+  }
   // A schematic below a block is one sheet. When it has several pages, or connectors between them, that is a sheet with a
   // block for each page: Waffle joins the connectors of the sheets below one sheet, so those of two placements stay apart.
   function cover(folder, name, title) {
@@ -428,6 +440,7 @@ globalThis.WaffleOrcadImport = (() => {
       for (const q of pages.get(i.doc) || []) {
         const o = here.get(q.id); if (!o) continue;
         if (o.numbered) notes.add("Pin numbers that belong to one placement of a part are not kept: " + (o.ref || q.ref));
+        if (!q.block && JSON.stringify(q.values || []) !== JSON.stringify(o.values)) notes.add("Parts whose placements have different properties, which have those of one placement: " + (o.ref || q.ref));
         if (!o.ref) continue;
         if (!named.has(q)) { named.add(q); q.item[q.block ? "name" : "ref"] = o.ref; }
         if (!q.block && uses.get(i.doc) > 1) F().put(q.item.instanceRefs ||= {}, i.id, o.ref);
@@ -449,15 +462,16 @@ globalThis.WaffleOrcadImport = (() => {
   function read(name, bytes, {fidelity: sink = null, files = []} = {}) {
     const cx = context(name, bytes), {design, notes, lost} = cx, defs = F().definitions(), sheet = sheetsOf(cx, partsOf(cx, defs), sink);
     schematics(cx, files.map(f => f.name));
+    let tree = [];
+    try { tree = design.occurrences(); }
+    catch (error) { /* silent: probe (the note names it) */ notes.add("The list of designators in the design cannot be read. They can differ from the ones Capture shows"); }
+    settle(design.root, tree);
     const folders = [...reach(design.root)], documents = [];
     for (const f of folders) {
       f.design = design; f.docs = f.sheets.map((page, n) => sheet(page, n + 1, f));
       documents.push(...f === design.root ? [] : cover(f, name, f.name), ...f.docs);
     }
     for (const f of folders) for (const q of f.parts.values()) if (q.child) q.item.sheet = q.child.top.id;
-    let tree = [];
-    try { tree = design.occurrences(); }
-    catch (error) { /* silent: probe (the note names it) */ notes.add("The list of designators in the design cannot be read. They can differ from the ones Capture shows"); }
     annotate({design, tree, notes});
     for (const f of design.folders.values()) if (!folders.includes(f)) { notes.add("Schematics that the design does not use left out: " + f.name); sink?.add("Schematic", "dropped", {file: name, object: f.name}, "No block of the root schematic leads to it."); }
     for (const [title, n] of lost) {
