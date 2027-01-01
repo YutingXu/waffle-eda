@@ -76,16 +76,16 @@ globalThis.WafflePourPaint = (() => {
   }
   // Build a region's canvas path ahead of its first paint (live pours do it in an idle slice).
   function warm(region) { if (typeof Path2D === "function" && region && P.hasData(region)) pathOf(region); }
-  function paint(ctx, region) { paintWith(ctx, region, () => fill(ctx, region)); }
+  function paint(ctx, region, doc) { paintWith(ctx, region, () => fill(ctx, region), doc); }
   // How a region paints, given its fill (canvas-fast.js passes the rings in view): a Repour All reveal
   // (pour-anim.js: an alpha and a sweep clip, while a run shows), then the live pour tile patches.
-  function paintWith(ctx, region, fillIt) {
-    const slot = P.displaySlot(), a = globalThis.WafflePourAnim?.of?.(region);
-    if (!a) { if (!slot?.paint?.(ctx, region, fillIt)) fillIt(); return; }
+  function paintWith(ctx, region, fillIt, doc) {
+    const slot = P.displaySlot(), a = globalThis.WafflePourAnim?.of?.(region, doc);
+    if (!a) { if (!slot?.paint?.(ctx, region, fillIt, doc)) fillIt(); return; }
     if (!(a.alpha > 0)) return;
     ctx.save(); ctx.globalAlpha *= a.alpha;
     if (a.clip) { ctx.beginPath(); ctx.rect(a.clip[0], -1e7, a.clip[1] - a.clip[0], 2e7); ctx.clip(); }
-    if (!slot?.paint?.(ctx, region, fillIt)) fillIt();
+    if (!slot?.paint?.(ctx, region, fillIt, doc)) fillIt();
     ctx.restore();
   }
   function fill(ctx, region) {
@@ -309,7 +309,7 @@ globalThis.WafflePourPaint = (() => {
   // view(stored) -> a token for the copper a frame shows now: the stored regions and, through
   // the display slot (polygon-pour.js), the live pour tile patches drawn over them. A frame's list holds
   // those patches too: they carry no stored copper to compare, and the slot says where they changed.
-  function view(stored) { return {list: P.listCopy(stored?.filter(r => !r.patch)), none: !stored, hook: P.displaySlot()?.version?.() ?? null}; }
+  function view(stored, live = true) { return {list: P.listCopy(stored?.filter(r => !r.patch)), none: !stored, hook: live ? P.displaySlot()?.version?.() ?? null : null}; }
   function viewDamage(a, b, k) {
     if (!a || !b || a.none !== b.none) return null;
     /** @type {any[] & {layers?: Set<string>}} */

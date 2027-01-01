@@ -131,13 +131,7 @@ globalThis.WaffleLibraryImportKiCad = (() => {
     return {def, footprint, fpFilters, unkept, derived: chain.length > 1};
   }
   function searchParameters(props) {
-    const parameters = {};
-    const ds = str(props.Datasheet).trim();
-    if (ds && ds !== "~") parameters.DATASHEET = ds;
-    const keywords = str(props.ki_keywords).trim();
-    if (keywords) parameters.Keywords = keywords;
-    const filters = str(props.ki_fp_filters).trim();
-    if (filters) parameters["Footprint filters"] = filters;
+    const parameters = KR.symbolParameters(props);
     for (const [k, v] of Object.entries(props)) if (!/^(Reference|Value|Footprint|Datasheet|Description|ki_.*)$/.test(k) && v && v !== "~") parameters[k] = v;
     return parameters;
   }
@@ -165,6 +159,11 @@ globalThis.WaffleLibraryImportKiCad = (() => {
         if (audit) {
           const reason = r.derived ? "The inherited symbol is flattened to an independent native definition." : undefined;
           audit.record("symbol-definition", reason ? "approximated" : "kept", entry.node, r.def, reason);
+          audit.children(entry.node, audit.address(entry.node));
+          for (const field of S().all(entry.node, "property")) {
+            const locked = field[1] === "ki_locked" && r.def.symbol.parts > 1;
+            audit.record("component-field", locked ? "dropped" : "approximated", field, null, locked ? KR.UNIT_LOCK : "A component keeps the field's value, not its position, font or visibility.");
+          }
           if (r.footprint) observers.set(r.def, {audit, entry, chain});
           for (const key of r.unkept) audit.record("symbol-setting", "dropped", S().one(entry.node, key) || entry.node, null, "Waffle components do not keep " + UNKEPT[key][1] + ".");
         }
@@ -243,7 +242,7 @@ globalThis.WaffleLibraryImportKiCad = (() => {
     if (zones.length) notes.push("Copper zones in a footprint are not kept");
     if (S().all(t, "model").some(m => /^kicad-embed:/i.test(m[1]))) notes.push("3D models embedded in the footprint file are not kept");
     if (placed?.dnp) notes.push("The do-not-populate mark is not kept: set it on the placed part");
-    return {def, library, notes};
+    return {def, library, notes, node: t};
   }
 
   // ------------------------------------------------------------------ pairing
@@ -305,17 +304,19 @@ globalThis.WaffleLibraryImportKiCad = (() => {
       return {want, chosen, hits, ambiguous, byFilter, alternates, broad};
     };
   }
+  // A footprint with its own description, beside the one of the symbol it joins.
+  const described = ({footprint, description}) => ({...clone(footprint), ...(description ? {description} : {})});
   // Gives a symbol's definition its footprint (returned), the switchable alternates and the footprint's own fields.
   // The symbol's fields and BOM choice come first, as when KiCad updates a board from its schematic.
   function attach(def, footprint, alternates = []) {
     const {Keywords, "Board only": boardOnly, ...fields} = footprint.parameters || {};
     for (const [key, value] of Object.entries(fields)) if (!Object.keys(def.parameters).some(k => k.toUpperCase() === key.toUpperCase())) def.parameters[key] = value;
-    def.footprint = clone(footprint.footprint);
+    def.footprint = described(footprint);
     def.footprintName = def.footprint.name;
     def.source.footprint = {...footprint.source};
     delete def.source.footprint.date;
     if (alternates.length) {
-      def.footprints = [def.footprint, ...alternates.map(alt => alt.footprint)].map(clone);
+      def.footprints = [clone(def.footprint), ...alternates.map(described)];
       def.activeFootprint = def.footprint.name;
     }
     return def.footprint;
@@ -354,7 +355,12 @@ globalThis.WaffleLibraryImportKiCad = (() => {
       if (chosen) {
         const footprint = attach(def, chosen.def, alternates.map(alt => alt.def));
         for (const f of [...hits, ...taken]) used.add(f);
-        for (const f of taken) { selected?.add(f); for (const note of f.notes || []) losses.add(note, nameOf(f)); }
+        for (const f of taken) {
+          selected?.add(f);
+          const audit = o.observers?.get(f.def)?.audit, drop = (node, reason) => audit?.record("footprint-setting", "dropped", node, null, reason);
+          if (f.def.parameters?.Keywords) drop(S().one(f.node, "tags"), "A component has the keywords of its symbol, not those of its footprint.");
+          if (f.def.parameters?.["Board only"]) drop(S().one(f.node, "attr"), "The mark board_only is not kept on a component that has a symbol.");
+          for (const note of f.notes || []) losses.add(note, nameOf(f)); }
         if (footprint.model3d) report.models.components++;
         const {noPad, noPin} = globalThis.WaffleLibraryPairing.difference(P().pinsOf(def), P().padsOf(footprint));
         if (noPad.length || noPin.length) report.mismatches.push({name: def.name, noPad, noPin});
@@ -419,7 +425,7 @@ globalThis.WaffleLibraryImportKiCad = (() => {
           pending = K().pendingObservations(audit);
           const r = readFootprint(f.text ?? f.bytes, {file: label, path: label, sha256: f.sha256, library: f.library, fidelity: sink, audit: pending, deferDefinition: true});
           if (audit) (observers ||= new WeakMap()).set(r.def, {audit, pending});
-          footprints.push({def: r.def, library: r.library, file: f, notes: r.notes});
+          footprints.push({def: r.def, library: r.library, file: f, notes: r.notes, node: r.node});
         }
       } catch (e) {
         if (o.strict) throw e;

@@ -1109,7 +1109,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   vm.runInContext(gpuCode.replace("  return Object.freeze(" + sceneExport,
     "  const realScope = scope; ({scope, copyCanvas, draw} = globalThis);\n" +
     "  const settleAfterMove = afterMove; place = memory = () => true; update = afterMove = queueDriverMemoryProbe = () => {};\n" +
-    "  return Object.freeze({render, damage, stats, views, settleSlices, wideLayers, scheduleWide, wideFits, freeWide, releaseCanvas, covers, settleAfterMove, realScope,"), sliceVM);
+    "  return Object.freeze({render, damage, stats, views, settleSlices, wideLayers, scheduleWide, wideFits, freeWide, releaseCanvas, covers, settleAfterMove, realScope, baseFrameKey,"), sliceVM);
   const slices = sliceVM.WaffleCanvasGPU;
   function viewForSlices(name, wide = false, height = 80) {
     const cam = [0, 0, 1, false, 200, height, 1], canvas = {width:200,height,isConnected:true}, deleted = [];
@@ -1518,6 +1518,37 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   assert.equal(backingSizes, before, "a stale prepaint timer cannot start in Efficiency");
 
   setEfficiency(false); schedule();
+  // GPU renderer rejects opts.print / purpose:"print" / static:true up front, gates WafflePourAnim on frame.live, and keys baseFrameKey/wideFits on variantSig.
+  {
+    const {I: pI, st: pSt, cam: pCam} = viewForSlices("print-and-variant");
+    pSt.canvas.style = {};
+    const proj = {activeVariant: "V1"};
+    pI.cache = {doc: board, rev: 1, project: proj};
+    for (const rejectOpts of [{reuseBase: true, print: true}, {reuseBase: true, purpose: "print"}, {reuseBase: true, static: true}]) {
+      pSt.shown = true; pSt.canvas.style.display = "block";
+      assert.equal(slices.render(pI, board, defs, rejectOpts, false, {live: false, animDoc: null, state: "source", pours: []}), false,
+        "WaffleCanvasGPU.render rejects non-live opts up front: " + JSON.stringify(rejectOpts));
+      assert.equal(pSt.canvas.style.display, "none", "rejecting non-live opts hides the GPU layer");
+    }
+    const prevAnim = sliceVM.WafflePourAnim;
+    try {
+      sliceVM.WafflePourAnim = {active: d => d === board};
+      const kLive = slices.baseFrameKey(pSt, board, {reuseBase: true}, pCam, pI.cache, {live: true, animDoc: board, state: "source"}, [], "sig:V1");
+      assert.equal(kLive, null, "baseFrameKey returns null during active live WafflePourAnim");
+      const kNonLive = slices.baseFrameKey(pSt, board, {reuseBase: true}, pCam, pI.cache, {live: false, animDoc: null, state: "source"}, [], "sig:V1");
+      assert.ok(typeof kNonLive === "string", "baseFrameKey ignores WafflePourAnim when frame.live is false");
+      const kV2 = slices.baseFrameKey(pSt, board, {reuseBase: true}, pCam, pI.cache, {live: false, animDoc: null, state: "source"}, [], "sig:V2");
+      assert.notEqual(kV2, kNonLive, "baseFrameKey changes when variantSig changes");
+      pSt.overlayWorld = {ink: "v"}; pSt.overlayKey = "k";
+      const baseExact = {doc: board, project: proj, variantSig: "sig:V1", rev: 1, flipped: false, width: 200, height: 80, dpr: 1};
+      pSt.wide = {...baseExact, forOverlay: "k"};
+      assert.equal(slices.wideFits(pSt, baseExact, board, 1, []), true, "wideFits matches same variantSig");
+      assert.equal(slices.wideFits(pSt, {...baseExact, variantSig: "sig:V2"}, board, 1, []), false, "wideFits rejects mismatched variantSig");
+    } finally {
+      sliceVM.WafflePourAnim = prevAnim;
+      slices.views.delete(pI);
+    }
+  }
   for (let i = 0; !st.widePrep; i++) {
     assert.ok(i < 10, "an AC job is queued");
     runNext();

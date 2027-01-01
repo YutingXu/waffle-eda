@@ -20,6 +20,10 @@
   "contract": "cfe13f4d60e0872112a7f97c3823a6742a679aab9f561925a2d8a671d7b8d9df",
   "files": {
    "native/tests/folder-transaction/additive.json": "717b36e415c53491c0cbfc97b67414278fa68edc7bd846dcebfafbcc5a76f45c",
+   "tests/fixtures/format-2/altium-details/Altium Details.waffle": "6dadcbc47bc983afbfaf8f4baf0c5615462eead7a210db94f977420b81e7b335",
+   "tests/fixtures/format-2/altium-details/Board.wpcb": "2f850073e6f4372294d86a36838e3c5428253acdc3a612fd94d6ded444e36392",
+   "tests/fixtures/format-2/altium-details/Sheet.wsch": "7ec585551807412925671ed7de23ab90758e87228e6f262431d08da36a3a4104",
+   "tests/fixtures/format-2/altium-details/libraries/MCU.wlib": "0241e6a827bc8365c64db70fe7768e25dd8fa6f5d0828814111cf2e5d9c76c57",
    "tests/fixtures/format-2/apricot-rule-scope-freeze.json": "f46d86e31ce382a003c33f7d78d9a46e9e9645897a0008ffc0d9c68f630736b2",
    "tests/fixtures/format-2/auto-junctions/Auto Junctions.waffle": "fa9e9586ab8da8417e8c195349eb5a9c6d6312ed7c11d72855c32678b952a007",
    "tests/fixtures/format-2/auto-junctions/Junctions.wsch": "eb6b0e5362af7770a6f224aaf8c9b649d45bb013c5cfed76d61a94d82948abb5",
@@ -79,7 +83,7 @@
    "tests/fixtures/format-2/notebook/assets/7f2f9088c8f90652a6aaa45e69623b55316b6d080c2213d29819976b71454840": "7f2f9088c8f90652a6aaa45e69623b55316b6d080c2213d29819976b71454840",
    "tests/fixtures/format-2/pour-minimum-clearance/Board.wpcb": "280cb5171e83af0f6aa6f917e72e64d9cead4b3af68188379a0638d5c6420610",
    "tests/fixtures/format-2/pour-minimum-clearance/Pour Minimum Clearance.waffle": "a6a5a5107223f3bbea57be07e61f228046ed2838481cacf89ca28898a267b946",
-   "tests/fixtures/format-2/projects.json": "9fad130d3e9fcb4b9d778c90a18cd382c02d7d88bde819436faeda682a3cf8ca",
+   "tests/fixtures/format-2/projects.json": "2dfb19dc872a9b88b6ecc6ee03de16878626ce17b27f39497b21d9c3519151f2",
    "tests/fixtures/format-2/query-parameter/Board.wpcb": "185bc24573c4a6215d3d29766879f45ecd73337a374d9d3433f7db65fef73625",
    "tests/fixtures/format-2/query-parameter/Parameters.waffle": "962544db6cdeb6dfdbe884e66d7ecd44c883c74d462e4d584b76ca4c2ab86647",
    "tests/fixtures/format-2/revision-without-status/Revision Without Status.waffle": "fee4902c5ea9e171b9c4ca459a7edf722cb20a4929f94c0e5ebacb2acb733cac",
@@ -297,6 +301,11 @@
    "contract": "cfe13f4d60e08721",
    "version": "2.0",
    "why": "Two messages of the revision pack reader no longer name a file, joined with the shorter kernel code of main; nothing it accepts or writes changed"
+  },
+  {
+   "contract": "cfe13f4d60e08721",
+   "version": "2.0",
+   "why": "native compatibility corpus updated"
   }
  ],
  "history": [

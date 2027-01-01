@@ -492,7 +492,7 @@ globalThis.WaffleClipHistory = (() => {
     const d = Waffle.sheet(clip.kind,"Clipboard"), defs = new Map(clip.library.map(x=>[x.id,x]));
     d.items=clip.items;
     if (clip.kind==="schematic") d.schDrawing={width:200,height:200,grid:2.54,frame:[],border:false,zones:false,showGrid:false};
-    const canvas=globalThis.WaffleHistoryArtwork?.render(d,defs,size,null,assets);
+    const canvas=globalThis.WaffleHistoryArtwork?.render(d,defs,{...size,project:null},null,assets);
     return canvas ? {canvas,key:thumbKey()} : null;
   }
   async function mediaArtwork(e,size,signal) {

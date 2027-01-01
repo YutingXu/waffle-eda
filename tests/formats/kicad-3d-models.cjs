@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const n of ["model", "parts", "sch-objects", "hierarchy", "spatial", "board-shape", "board-shape-editing", "board-shape-sources", "altium-rules", "pcb-draw", "component-classes", "query", "rules", "project-rules",
-  "pcb-pours", "pcb-appearance", "stackup", "viastack", "rigid-flex", "polygon-pour", "pcb-text", "bom", "altium-ids", "source-file", "sexpr", "sch-import", "pcb-import", "import-kicad", "library-import-kicad", "import-easyeda-log", "import-easyeda",
+  "pcb-pours", "pcb-appearance", "stackup", "viastack", "rigid-flex", "polygon-pour", "pcb-text", "bom", "altium-ids", "source-file", "sexpr", "sch-import", "pcb-import", "import-kicad", "library-import-kicad", "import-easyeda-log", "import-easyeda", "import-easyeda-pro",
   "import-link", "io", "translator-table", "translator-registry", "translator-provenance", "translator-adapters", "translator-exports", "translator-manufacturing", "translators", "zip", "import-formats", "fab-outputs", "variants", "step-import", "step-export", "part-models",
   "kicad-export", "kicad-library-export", "altium-export", "altium-library-export", "design-query-record", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "view3d-edit", "board-edit", "library-store", "library-panel", "footprint-editor", "collision-3d", "mcad", "mcad-idf", "drop-data"]) require(appFile(n + ".js"));
 const A = Waffle, S = WaffleSTEP, P = WafflePartBody, M = WafflePartModels, X = WaffleSexpr, F = WaffleFormat2, F2 = WaffleFormat2Model;

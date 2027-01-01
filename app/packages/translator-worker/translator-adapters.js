@@ -200,7 +200,7 @@ globalThis.WaffleTranslatorAdapters = (() => {
   }
   // use: "use" converts the board's own rules here. "after" says that the host converts them as it opens the design, with the same
   // converter, so that the report counts them so. Otherwise they stay source records.
-  function rules(model, use, results, files, fidelity) {
+  function rules(model, use, results, files, fidelity, notes) {
     const summaries = [], defs = new Map(model.library.map(d => [d.id,d])), told = use === "use" || use === "after";
     for (const [i,result] of results.entries()) for (const doc of result.documents || []) {
       if (!doc.sourceRules?.length) continue;
@@ -214,6 +214,9 @@ globalThis.WaffleTranslatorAdapters = (() => {
         fidelity.add("Design rule",status,{file:fileName(files[i]),object:result.ruleRefs?.[row.record-1] || "Rules record " + row.record},
           [reason,...diagnostics].filter(Boolean).join(" ") || undefined);
       }
+      // Altium makes these from the schematic (a power net, a directive) and updates them with it.
+      const drawn = told ? rows.filter(r => r.status !== "source-only" && /(?:^|\|)DEFINEDBYLOGICALDOCUMENT=TRUE(?:\||$)/i.test(doc.sourceRules[r.record - 1])).length : 0;
+      if (drawn) notes.push("Design rules that Altium takes from the schematic, kept as rules of the board alone (" + drawn + ").");
       summaries.push(converted ? {...base,applied:true,converted:converted.converted,report:rows,rule_types:converted.types,
         ...(converted.unchecked&&{note:converted.unchecked}),repoured_regions:converted.repoured,kept_pours:converted.kept||0,...(converted.failed&&{failed_pours:converted.failed}),...(converted.blocked&&{blocked_pours:converted.blocked})} : {...base,applied:false,report:rows,
         note:"Checked against Waffle's default rules. Use the imported rules to apply the board's own constraints."});
@@ -263,12 +266,14 @@ globalThis.WaffleTranslatorAdapters = (() => {
     const libraryOrigins = new Map();
     const onlyAltium = designs.every(f => formats.get(f) === "altium" || !formats.get(f) && /\.(schdoc|pcbdoc|schlib|pcblib|intlib|prjpcb)$/i.test(f.name));
     // Altium reads file by file here. KiCad and the others report from readSet.
+    // options.readings: for the digest of a file, how the design that it is compared with was read (readOptions).
+    const readingOf = f => options.readings?.[entry.get(f).sha256];
     const altiumRead = (f,i) => {
       options.progress?.({done:i,total:designs.length,name:fileName(f)});
-      return WaffleAltiumIO.read(f.name,f.bytes,{fidelity:source(f),selectedImage:graphic,existing:options.existing,wholeParts:options.role === "harvest"});
+      return WaffleAltiumIO.read(f.name,f.bytes,{...readingOf(f),fidelity:source(f),selectedImage:graphic,existing:options.existing,wholeParts:options.role === "harvest"});
     };
     const results = onlyAltium ? designs.map(altiumRead) :
-      WaffleImportFormats.readSet(designs,{formatFor:f=>formats.get(f),fidelityFor:source,existing:options.existing,libraryOrigins,progress:options.progress});
+      WaffleImportFormats.readSet(designs,{formatFor:f=>formats.get(f),fidelityFor:source,readingFor:readingOf,existing:options.existing,libraryOrigins,progress:options.progress});
     if (onlyAltium) options.progress?.({done:designs.length,total:designs.length,name:""});
     let all = results;
     if (onlyAltium && designs.every(f=>/\.(schlib|pcblib|intlib)$/i.test(f.name))) {
@@ -399,7 +404,7 @@ globalThis.WaffleTranslatorAdapters = (() => {
         if (!found) notes.push(notOpened(ref));
       }
     }
-    provenance.sourceRules = rules(p, options.source_rules, all, designs, sink);
+    provenance.sourceRules = rules(p, options.source_rules, all, designs, sink, notes);
     if (!provenance.pairing && options.role === "library") {
       const P = globalThis.WaffleLibraryPairing, mismatches = [];
       for (const d of libs) if (d.symbol && d.footprint && P) {

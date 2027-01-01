@@ -721,7 +721,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         for (const path of globalThis.WaffleLazy.files(["WaffleDesignQuery", "WaffleQueryExchange"])) require("../../" + path);
       }
       if (globalThis.WaffleFabOutputs && globalThis.WaffleResolvedGeometry)
-        return globalThis.WaffleFabOutputs.stepArtwork(project, doc, o.fab);
+        return globalThis.WaffleFabOutputs.stepArtwork(project, doc, o.variant !== undefined ? {...o.fab, variant: o.variant} : o.fab);
       missing("The fabrication outputs module is not loaded.");
     } catch (error) { missing("The board could not be analysed: " + error.message); }
     return null;

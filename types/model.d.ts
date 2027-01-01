@@ -491,6 +491,8 @@ interface FootprintShape extends Shape {
   sourceTextBox?: PcbSourceTextBox;
 }
 interface FootprintDef extends PcbBodyGeometry {
+  /** The footprint's own description, when the component's is that of its symbol. */
+  description?: string;
   pads: PadDef[];
   shapes: FootprintShape[];
   [k: string]: unknown;
@@ -530,6 +532,9 @@ interface DocumentBase {
   outline: Point[];
   notes: string[];
   rules?: Rules;
+  /** Set by an Altium import that reads what 0.8.10 left out or read otherwise (`detail` in sch-import.js and pcb-import.js).
+      The Altium copy of a design without it reads the source as 0.8.10 did (source-copy.js). */
+  sourceDetailVersion?: 1;
   [extra: string]: any;
 }
 type DocumentMetadata = Pick<DocumentBase, "id" | "kind" | "name"> & {

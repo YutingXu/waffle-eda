@@ -62,7 +62,9 @@ globalThis.WaffleDiff = (() => {
   const autoNet = (name, nl) => A().isAutoNetName(name) || /^Net/.test(name) && A().isAutoNetName(name, [...(nl?.nets.get(name) || [])].map(k => [nl.pins.get(k)?.ref, nl.pins.get(k)?.number]));
   const PART_ELECTRICAL = new Set(["value", "mpn", "MPN", "manufacturer", "partNumber", "dnp", "unit", "part", "alt"]);
   const POUR_DOC = ["pcbDrawing", "sourcePourSignature"];
-  const META_DOC = ["schRestored", "sourceSha256", "sourceName", "sourceEncoding", "sourceRules"];
+  const META_DOC = ["schRestored", "sourceSha256", "sourceName", "sourceEncoding", "sourceRules",
+    // How an Altium import read the source (pcb-import.js, sch-import.js).
+        "sourceArcVersion", "sourceDetailVersion", "sourceFlexVersion", "sourceLayerVersion", "sourceLockVersion", "sourceMeanderVersion", "sourceRecordVersion", "sourceSheetVersion", "sourceUnionVersion"];
   // Per-object import provenance: the record an object came from in the source file (Altium
   // "tracks6/data#598", the schematic record index; altium-ids.js keeps the id). Re-saving the source renumbers them all.
   const META_ITEM = ["sourceRecord", "schSource", "altiumSourceId", "altiumSourcePath", "kicadSourceId"];
@@ -141,8 +143,10 @@ globalThis.WaffleDiff = (() => {
       return true;
     }
     if (plain(a) && plain(b)) {
-      for (const k in a) if (own(a, k) && !o.ignore.has(k) && !same(a[k], b[k], o, k)) return false;
-      for (const k in b) if (own(b, k) && !own(a, k) && !o.ignore.has(k) && !empty(b[k], k)) return false;
+      // The signature of a region shape says which points it belongs to, and is written anew when they are rounded.
+      const skip = k => o.ignore.has(k) || k === "sig" && key === "regionShape";
+      for (const k in a) if (own(a, k) && !skip(k) && !same(a[k], b[k], o, k)) return false;
+      for (const k in b) if (own(b, k) && !own(a, k) && !skip(k) && !empty(b[k], k)) return false;
       return true;
     }
     return false;

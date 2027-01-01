@@ -11,7 +11,7 @@ loadApp("@folder", "@commands", "parts", "spatial", "undo-store", "sch-objects",
   "kicad-records", "altium-records", "altium-export", "altium-library-export", "altium-tools", "query-exchange",
   "query", "net-intent", "impedance", "layer-sets", "saved-views", "rule-sets", "generic-definitions",
   "generic-parts", "connector-gen", "diff", "merge3", "revision-review", "placement", "sexpr", "import-formats",
-  "import-easyeda-log", "import-easyeda", "import-eagle", "export-eagle", "mcad-xml", "mcad", "mcad-idx");
+  "import-easyeda-log", "import-easyeda", "import-easyeda-pro", "import-eagle", "export-eagle", "mcad-xml", "mcad", "mcad-idx");
 require("../support/api-calls.cjs"); const F = WaffleFormat2, M = WaffleFormat2Model, A = Waffle, L = WaffleLayers, P = WafflePolygonPour;
 const SPELLINGS = {
   Top: ["Top Layer", "top", "F.Cu", "TOPLAYER"], Bottom: ["Bottom Layer", "bottom", "B.Cu", "BOTTOMLAYER"],

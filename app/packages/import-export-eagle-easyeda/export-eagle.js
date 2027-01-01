@@ -47,6 +47,21 @@ globalThis.WaffleEagleExport = (() => {
   const src = (doc,item) => ({file:doc.sourceName || doc.name || "Untitled",object:item?.id || doc.id});
   const say = (sink,doc,item,status,reason,kind = item?.kind || (doc.kind === "pcb" ? "PCB document" : "Schematic document")) =>
     sink.add(kind,status,src(doc,item),reason);
+  // EAGLE's stop="no": a through pad has one for both sides, an SMD's opening is on its own side (the footprint frame; a mirrored part flips both).
+  const tented = pad => pad.mask === false || (pad.drill > 0 ? pad.tent?.top === true && pad.tent?.bottom === true : pad.tent?.[pad.layer === "Bottom" ? "bottom" : "top"] === true);
+  // EAGLE's design rules open the mask and the paste of pads and vias by one frame each, {mask, paste} in mm, and open no other copper.
+  // A via is written tented unless it says that it is open on both sides.
+  const sayOpening = (sink,doc,id,o,frames = null) => {
+    const differs = (own,frame) => Number.isFinite(own) && Math.abs(own-frame) > 1e-4, via = o.kind === "via", both = side => o.tent?.top === side && o.tent?.bottom === side;
+    const lost = !frames ? globalThis.WafflePCBAppearance.traceOpenings(o,o.layer).length > 0 :
+      (via ? Number.isFinite(o.maskExpansion) && !both(true) && (differs(o.maskExpansion,frames.mask) || !both(false)) : differs(o.maskExpansion,frames.mask) && !tented(o)) ||
+      differs(o.pasteExpansion,frames.paste) && !(via || o.drill > 0 || o.paste === false || o.noPaste === true);
+    if (sink && frames && !via && o.drill > 0 && o.mask !== false && (o.tent?.top === true) !== (o.tent?.bottom === true))
+      say(sink,doc,{id},"approximated","EAGLE covers a through pad with solder mask on both sides or on neither. A pad covered on one side is written open on both.","Mask or paste opening");
+    if (sink && lost)
+      say(sink,doc,{id},"dropped","EAGLE makes the mask and paste openings of copper with its design rules. The opening that an object sets for itself is not written.","Mask or paste opening");
+  };
+  const described = text => text ? [el("description",{},[String(text)])] : [];
   // The importer's layer table and lengths (import-eagle.js), read when the first file is written: each
   // Waffle layer goes on the first of these EAGLE layers that reads back as it.
   let shared;
@@ -235,15 +250,17 @@ globalThis.WaffleEagleExport = (() => {
   }
   // elongation: {long, offset} length-to-width ratios for EAGLE long and offset pads (100 % by default).
   // lands: landRules for the board (the diameter each through pad is written with, and whether its stack is kept).
+  // frames: openingFrames of the board.
   // placeholders: the package carries EAGLE's >NAME and >VALUE texts, which label an element that has no
   // NAME or VALUE attribute of its own (a part with no board labels of its own: the generic placement).
-  function packageGeometry(def,name,bottom,mirror,doc,sink,elongation = {long:2,offset:2},lands = null,placeholders = true,spare = null,mapCopper = copper,mapLayer = layerNumber) {
+  function packageGeometry(def,name,bottom,mirror,doc,sink,elongation = {long:2,offset:2},lands = null,frames = EAGLE_FRAMES,placeholders = true,spare = null,mapCopper = copper,mapLayer = layerNumber) {
     const longRatio = typeof elongation === "number" ? elongation : elongation.long ?? 2;
     const offsetRatio = typeof elongation === "number" ? 2 : elongation.offset ?? 2;
     const footprint = def.footprint, signX = bottom === mirror ? 1 : -1, angleFactor = bottom === mirror ? -1 : 1;
     const padNames = new Map(), reservePad = names();
     const transform = p => [xy(p)[0]*signX,xy(p)[1]], children = [];
     for (const [index,pad] of (footprint.pads || []).entries()) {
+      sayOpening(sink,doc,def.id+"/pad/"+(index+1),pad,frames);
       if (pad.kind === "via") continue;
       const attrs = pt(transform([pad.x,pad.y])), drill = positive(pad.drill,0), rawName = String(pad.number ?? "");
       const quality = (status,reason) => {
@@ -279,10 +296,9 @@ globalThis.WaffleEagleExport = (() => {
         const long = !offInfo && pad.shape === "oval" && Math.abs(ratio-longRatio) < 1e-4;
         const square = Math.abs(w-h) < 1e-6, shape = isOffset ? "offset" : long ? "long" : pad.shape === "octagon" ? "octagon" :
           pad.shape === "rect" && square ? "square" : "round";
-        const tented = pad.mask === false || pad.tent?.top === true && pad.tent?.bottom === true;
         const rawDiameter = lands?.diameter.get(pad) ?? Math.min(w,h), clamped = rawDiameter <= drill;
         children.push(el("pad",{...common,drill:n(drill),diameter:n(clamped ? drill + .001 : rawDiameter),shape,
-          stop:tented ? "no" : undefined,thermals:pad.thermals === false ? "no" : undefined}));
+          stop:tented(pad) ? "no" : undefined,thermals:pad.thermals === false ? "no" : undefined}));
         // landRules keeps a Top-Middle-Bottom stack; a full stack's per-layer rows are not written.
         const stacked = !!pad.padStack && pad.stackMode && pad.stackMode !== "simple" && (!lands?.pads || pad.stackMode !== "tmb");
         const exact = !offset && !clamped && !stacked && rawName === padName && (isOffset || long || square && ["round","rect","octagon"].includes(pad.shape));
@@ -292,16 +308,15 @@ globalThis.WaffleEagleExport = (() => {
       } else {
         // Roundness is the corner radius as a percentage of half the shorter side; the corner is the model's (Waffle.padCornerRatio).
         const roundness = ["round","oval"].includes(pad.shape) ? 100 : pad.shape === "roundrect" ? Math.round(Math.min(100,Math.max(0,A.padCornerRatio(pad)*200))) : 0;
-        // An SMD's opening is on its own side (the footprint frame; a mirrored part flips both).
-        const tented = pad.mask === false || pad.tent?.[pad.layer === "Bottom" ? "bottom" : "top"] === true;
         children.push(el("smd",{...common,dx:n(w),dy:n(h),layer:padLayer(pad,bottom,mapCopper),
-          roundness:n(roundness),stop:tented ? "no" : undefined,cream:pad.paste === false || pad.noPaste === true ? "no" : undefined,
+          roundness:n(roundness),stop:tented(pad) ? "no" : undefined,cream:pad.paste === false || pad.noPaste === true ? "no" : undefined,
           thermals:pad.thermals === false ? "no" : undefined}));
         const exact = !offset && rawName === padName && ["rect","round","oval","roundrect"].includes(pad.shape) && !!mapCopper(pad.layer);
         quality(exact ? "kept" : "approximated",exact ? undefined : "EAGLE surface pads use a single copper layer and rectangular or rounded profiles.");
       }
     }
     for (const [index,shape] of (footprint.shapes || []).entries()) {
+      sayOpening(sink,doc,def.id+"/shape/"+(index+1),shape);
       const restrict = restrictLayers(shape);
       const layer = mapLayer(shape.layer,spare) || (shape.style === "package" ? (bottom ? 52 : 51) : (bottom ? 22 : 21));
       const flip = bottom, textAngleFactor = bottom ? 1 : -1;
@@ -316,7 +331,7 @@ globalThis.WaffleEagleExport = (() => {
     if (footprint.netTie || footprint.netTieGroups?.length)
       say(sink,doc,{id:def.id},"approximated","Copper remains present, but the native net-tie exemption is not an EAGLE rule.","Net tie");
     if (placeholders) children.push(text({x:-1,y:-1,size:1,text:">NAME"},25),text({x:-1,y:1,size:1,text:">VALUE"},27));
-    return {name,pads:padNames,node:el("package",{name},children)};
+    return {name,pads:padNames,node:el("package",{name},[...described(footprint.description || !def.symbol && def.description),...children])};
   }
   // The 3D bodies of an object, or the model it names, which its bodies replace (step-export.js model).
   function omit3d(sink,doc,id,bodies,model) {
@@ -368,7 +383,7 @@ globalThis.WaffleEagleExport = (() => {
     return [...listed].sort((a,b)=>order(a[0])-order(b[0])).map(([name,nodes])=>el("library",{name},[container("packages",nodes),
       ...(books ? [container("symbols",(books.get(name) || none).symbols),container("devicesets",(books.get(name) || none).sets)] : [])]));
   }
-  function boardLibraries(doc,defs,sink,elongation,lands,spare,mapCopper = copper,mapLayer = layerNumber) {
+  function boardLibraries(doc,defs,sink,elongation,lands,frames,spare,mapCopper = copper,mapLayer = layerNumber) {
     const shelve = shelves(), reserveRef = names(), packages = new Map(), written = new Map(), elements = [], refs = new Map(), refsByLink = new Map();
     for (const item of doc.items) {
       if (item.kind !== "part") continue;
@@ -383,7 +398,7 @@ globalThis.WaffleEagleExport = (() => {
       if (!entry) {
         // EAGLE draws a package once, from the top; the importer holds a package placed on both sides as one
         // definition per side. A package written the same as one already written is that package.
-        const made = packageGeometry({...def,footprint},"",bottom,mirror,doc,sink,elongation,lands,!own,spare,mapCopper,mapLayer), stem = token(footprint.name || def.name,"Package");
+        const made = packageGeometry({...def,footprint},"",bottom,mirror,doc,sink,elongation,lands,frames,!own,spare,mapCopper,mapLayer), stem = token(footprint.name || def.name,"Package");
         const content = JSON.stringify([stem,[...made.pads],xml(made.node)]);
         entry = written.get(content);
         if (!entry) {
@@ -410,7 +425,7 @@ globalThis.WaffleEagleExport = (() => {
       const geometry = {...item,x:0,y:0,angle:0,number};
       const name = reserveRef(item.ref,"PAD"), shelf = shelve("Standalone-Pad","Pad",true);
       const pkg = Object.assign(packageGeometry({id:item.id,footprint:{pads:[geometry]}},shelf.name,bottom,false,doc,null,elongation,
-        lands && {...lands,diameter:new Map([[geometry,lands.diameter.get(item)]])},false,spare,mapCopper,mapLayer),shelf);
+        lands && {...lands,diameter:new Map([[geometry,lands.diameter.get(item)]])},frames,false,spare,mapCopper,mapLayer),shelf);
       if (!pkg.pads.size) {
         say(sink,doc,item,"dropped","The standalone pad dimensions cannot be exported.");
         continue;
@@ -550,10 +565,25 @@ globalThis.WaffleEagleExport = (() => {
     }
     return max;
   }
-  function rules(doc,project,signalNames,layers,sink,restring = {},source = null,tentedViaMax = 0,viaSpans = []) {
+  // The board's rules in force, and the first of a type that is for every object.
+  function rulesInForce(doc,project) {
     const R = globalThis.WaffleRules, active = R?.stored(doc,project) || doc.rules;
     const author = active?.list && active.ruleSets?.some(set=>set.enabled === false) && R?.ruleActive ?
       R.normalize({...active,list:active.list.filter(rule=>R.ruleActive(active,rule))}) : active;
+    return {author,allRule:type=>(author?.list || []).find(r=>r.enabled !== false && r.type === type && (!R?.kit?.allScope || R.kit.allScope(r.scope)))};
+  }
+  // The frames a file without them gets from EAGLE, and those of a board: written holds the ones its design rules state.
+  const EAGLE_FRAMES = {mask:.1016,paste:0};
+  function openingFrames(doc,project) {
+    const {allRule} = rulesInForce(doc,project), written = {};
+    for (const [key,type,sign] of [["mask","solderMask",1],["paste","pasteMask",-1]]) {
+      const rule = allRule(type), usual = EAGLE_FRAMES[key];
+      if (rule && (rule.origin?.kind !== "default" || Math.abs((rule.expansion ?? usual)-usual) > 1e-6) && rule.expansion*sign >= 0) written[key] = rule.expansion;
+    }
+    return {...EAGLE_FRAMES,...written,written};
+  }
+  function rules(doc,project,signalNames,layers,sink,restring = {},frames = null,source = null,tentedViaMax = 0,viaSpans = []) {
+    const {author,allRule} = rulesInForce(doc,project);
     const defaults = author?.defaults || {}, classes = [el("class",{number:0,name:"default",width:n(defaults.trackWidth),drill:n(defaults.viaDrill)})];
     const assigned = new Map(), sets = new Map();
     for (const net of signalNames) {
@@ -596,16 +626,12 @@ globalThis.WaffleEagleExport = (() => {
     if (mtCopper && mtIsolate) { properties.mtCopper = mtCopper; properties.mtIsolate = mtIsolate; }
     for (const key of clearanceKeys) properties["md"+key] = n(positive(defaults.clearance,.2))+"mm";
     // Board-edge clearance (mdCopperDimension), solder/paste mask expansion, and via stop limit.
-    const allRule = type => (author?.list || []).find(r=>r.enabled !== false && r.type === type && (!R?.kit?.allScope || R.kit.allScope(r.scope)));
-    const edgeRule = allRule("boardOutlineClearance"), maskRule = allRule("solderMask"), pasteRule = allRule("pasteMask");
+    const edgeRule = allRule("boardOutlineClearance");
     const polyEdge = Math.max(0, ...doc.items.filter(i=>i.kind === "polygon" && !i.cutout && i.boardClearance > 0).map(i=>i.boardClearance));
     const edgeGap = edgeRule && edgeRule.origin?.kind !== "default" && edgeRule.gap > 0 ? edgeRule.gap : polyEdge;
     if (edgeGap > 0) properties.mdCopperDimension = n(edgeGap) + "mm";
-    if (maskRule && (maskRule.origin?.kind !== "default" || Math.abs((maskRule.expansion ?? .1016) - .1016) > 1e-6) && maskRule.expansion >= 0) {
-      properties.mvStopFrame = "0"; properties.mlMinStopFrame = n(maskRule.expansion) + "mm"; properties.mlMaxStopFrame = n(maskRule.expansion) + "mm";
-    }
-    if (pasteRule && (pasteRule.origin?.kind !== "default" || Math.abs(pasteRule.expansion ?? 0) > 1e-6) && pasteRule.expansion <= 0) {
-      properties.mvCreamFrame = "0"; properties.mlMinCreamFrame = n(-pasteRule.expansion) + "mm"; properties.mlMaxCreamFrame = n(-pasteRule.expansion) + "mm";
+    for (const [key,name] of [["mask","StopFrame"],["paste","CreamFrame"]]) if (frames?.written[key] != null) {
+      properties["mv"+name] = "0"; properties["mlMax"+name] = properties["mlMin"+name] = n(Math.abs(frames.written[key])) + "mm";
     }
     const srcStopLimit = list(get(get(source?.drawing,"board"),"designrules"),"param").find(r=>r.attrs.name === "mlViaStopLimit")?.attrs.value;
     if (tentedViaMax > 0) {
@@ -639,19 +665,19 @@ globalThis.WaffleEagleExport = (() => {
       return idx >= 1 && idx <= 14 ? (useSrcInner && srcInner[idx - 1] ? srcInner[idx - 1] : idx + 1) : null;
     };
     const boardLayerNumber = (layer,sp = spare) => boardCopper(layer) || tables().tech[layer] || sp?.number(layer) || null;
-    const elongation = longPadRatios(doc,defs,source), innerCopper = maxItemInner > 0 || stackInnerCount > 0, restring = landRules(doc,defs,source);
-    const catalogue = boardLibraries(doc,defs,sink,elongation,restring,spare,boardCopper,boardLayerNumber), plain = outline(doc,sink), signals = new Map(), layers = new Set([1,16]);
+    const elongation = longPadRatios(doc,defs,source), innerCopper = maxItemInner > 0 || stackInnerCount > 0, restring = landRules(doc,defs,source), frames = openingFrames(doc,project);
+    const catalogue = boardLibraries(doc,defs,sink,elongation,restring,frames,spare,boardCopper,boardLayerNumber), plain = outline(doc,sink), signals = new Map(), layers = new Set([1,16]);
     if (doc.stackup?.layers) for (const l of doc.stackup.layers.filter(WaffleStackup.isCopper)) { const num = boardCopper(l.key); if (num) layers.add(num); }
     const signal = name => signals.get(name) || signals.set(name,{contacts:[],wires:[],vias:[],polygons:[]}).get(name);
     // EAGLE keeps every via in a signal: an unconnected via gets a signal of its own, as EAGLE names one.
     const netNames = new Set(doc.items.flatMap(i=>[i.net,...Object.values(i.pinNets || {})]).filter(Boolean).map(v=>String(v).toUpperCase()));
     let freeSignals = 0, tentedViaMax = 0;
     const freeSignal = () => { let name; do name = "N$"+(++freeSignals); while (netNames.has(name)); return name; };
-    const viaSpans = new Map();
+    const viaSpans = new Map(), ONE_SIDED = "EAGLE via stop masks apply to both sides symmetrically; one-sided via tenting was written as tented on both sides.";
     for (const pair of doc.stackup?.drillPairs || []) { const a = boardCopper(pair.from), b = boardCopper(pair.to); if (a && b && a !== b) viaSpans.set(Math.min(a,b)+"-"+Math.max(a,b),[Math.min(a,b),Math.max(a,b)]); }
     const emitVia = (v, x, y, net, reportItem) => {
       const drill = positive(v.drill,.3), a = boardCopper(v.fromLayer) || 1, b = boardCopper(v.toLayer) || 16, from = Math.min(a,b), to = Math.max(a,b);
-      if (from === to) { if (reportItem) say(sink,doc,reportItem,"dropped","The via does not span two copper layers."); return false; }
+      if (from === to) { say(sink,doc,reportItem,"dropped","The via does not span two copper layers.","via"); return false; }
       layers.add(from); layers.add(to); if (!(from === 1 && to === 16)) viaSpans.set(from+"-"+to,[from,to]);
       const open = v.tent?.top === false && v.tent?.bottom === false, asymTent = v.tent != null && (v.tent.top === false) !== (v.tent.bottom === false);
       const shape = v.shape === "rect" ? "square" : v.shape === "octagon" ? "octagon" : "round";
@@ -677,13 +703,14 @@ globalThis.WaffleEagleExport = (() => {
       const fp = Waffle.placedFootprint(defs, item, doc);
       if (!fp?.pads?.some(p=>p.kind === "via")) continue;
       const {item:frame, footprint} = A.pcbMirror.placed(item, fp);
-      for (const p of footprint.pads || []) if (p.kind === "via") {
-        const at = A.world([p.x, p.y], frame);
+      for (const [index,p] of (footprint.pads || []).entries()) if (p.kind === "via") {
+        const at = A.world([p.x, p.y], frame), own = {id:item.id+"/pad/"+(index+1)};
         const net = (p.number && item.pinNets?.[p.number]) || p.net || "";
-        emitVia(p, at[0], at[1], net, null);
+        if (emitVia(p, at[0], at[1], net, own).asymTent) say(sink,doc,own,"approximated",ONE_SIDED,"via");
       }
     }
     for (const item of doc.items) {
+      sayOpening(sink,doc,item.id,item,item.kind === "pad" || item.kind === "via" ? frames : null);
       if (item.kind === "part" || item.kind === "pad" && item.plated !== false && item.holeOnly !== true) continue;
       if (item.sourcePour != null) continue;
       const layer = boardLayerNumber(item.layer), net = item.net;
@@ -702,7 +729,7 @@ globalThis.WaffleEagleExport = (() => {
           status = "approximated"; reason = "EAGLE retains the via span and drill without native via-stack details.";
         }
         if (emitted.asymTent) {
-          status = "approximated"; reason = (reason ? reason+" " : "")+"EAGLE via stop masks apply to both sides symmetrically; one-sided via tenting was written as tented on both sides.";
+          status = "approximated"; reason = (reason ? reason+" " : "")+ONE_SIDED;
         }
         if (!net) {status = "approximated"; reason = (reason ? reason+" " : "")+"The unconnected via is written in a signal of its own.";}
       } else if (item.kind === "polygon" && item.shelved && !item.cutout) {
@@ -748,7 +775,7 @@ globalThis.WaffleEagleExport = (() => {
     if (unowned) sink.add("Filled copper region","dropped",src(doc),"EAGLE polygons are poured again, so filled copper that no polygon pour makes is not written.",unowned);
     for (const [net,list] of contacts) signal(net).contacts.push(...list);
     const usedLayers = [...layers].sort((a,b)=>a-b);
-    const {classes,parameters,assigned} = rules(doc,project,signals.keys(),usedLayers,sink,restring,source,tentedViaMax,[...viaSpans.values()]);
+    const {classes,parameters,assigned} = rules(doc,project,signals.keys(),usedLayers,sink,restring,frames,source,tentedViaMax,[...viaSpans.values()]);
     parameters.push(el("param",{name:"psElongationLong",value:n(Math.round((elongation.long-1)*1e6)/1e4)}));
     if (elongation.hasOffset || list(get(get(source?.drawing,"board"),"designrules"),"param").some(r=>r.attrs.name === "psElongationOffset"))
       parameters.push(el("param",{name:"psElongationOffset",value:n(Math.round((elongation.offset-1)*1e6)/1e4)}));
@@ -758,6 +785,8 @@ globalThis.WaffleEagleExport = (() => {
     plain.push(...retained.dimensions);
     const flexLoss = WaffleFlexTransfer.loss(doc,"EAGLE");
     if (flexLoss) say(sink,doc,{id:"rigid-flex"},"dropped",flexLoss,"Rigid-flex data");
+    const unwritten = WaffleStackupMaterials.unwritten(doc.stackup,[]);
+    if (unwritten) say(sink,doc,{id:"stack-fields"},"approximated",unwritten,"Layer stack");
     omit3d(sink,doc,doc.id,doc.bodies3d);
     const libraries = container("libraries",catalogue.libraries);
     const out = el("board",{},[...retained.descriptions,container("plain",plain),libraries,classes,
@@ -874,7 +903,7 @@ globalThis.WaffleEagleExport = (() => {
       if (footprint) {
         if (!livePackages.has(footprint)) {
           const name = reservePackage(footprint.name || def.name,"Package");
-          const pkg = packageGeometry({...def,footprint},name,false,false,doc,sink,undefined,null,true,spare);
+          const pkg = packageGeometry({...def,footprint},name,false,false,doc,sink,undefined,null,undefined,true,spare);
           livePackages.set(footprint,pkg); packages.set(pkg.node,pkg);
         }
         return {package:livePackages.get(footprint),item};
@@ -970,7 +999,7 @@ globalThis.WaffleEagleExport = (() => {
       }
       const device = el("device",{name:"",package:pkg?.name},[...(pkg && connects.length ? [container("connects",connects)] : []),
         container("technologies",[el("technology",{name:""},parameterRows(def.parameters))])]);
-      sets.push(el("deviceset",{name,prefix:token(def.prefix,"U"),uservalue:"yes"},[
+      sets.push(el("deviceset",{name,prefix:token(def.prefix,"U"),uservalue:"yes"},[...described(def.description),
         container("gates",gates),container("devices",[device])]));
       const record = {name,library,pinMaps,power};
       devices.set(key,record);

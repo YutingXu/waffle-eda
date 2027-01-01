@@ -286,6 +286,8 @@ interface WaffleModelAPI {
   shownPinText(def: any): any[];
   /** The stored pin text of one pin, each text used once. */
   pinTextFor(pin: any, text: any[], used: Set<any>, byTip?: Map<string, any[]>): any;
+  /** The looks that a pin's name and number can have of their own in the stored pin text. */
+  PIN_TEXT_PAINT: readonly string[];
   /** Whether an exporter writes each pin's name and number as shown. */
   pinTextShown(def: any, pins: any[]): Map<any, {name: boolean, number: boolean}>;
   /** A symbol text shape that draws a pin's name or number, written on the pin instead. */
@@ -511,6 +513,12 @@ interface WaffleModelAPI {
   netTagName(item: unknown): string;
   /** The net one object is on; on a sheet nets() gives the connectivity a wire, net tag or junction is read from. */
   itemNet(doc: {kind?: string; items?: Item[]} | null | undefined, item: Item | null | undefined, nets?: () => Partial<SheetConnectivity> | null | undefined): string;
+  /** Register every document in a project as owned by that project (level 2 WeakMap). */
+  attachProject<T extends Project | null | undefined>(project: T): T;
+  /** Bind a document (or derived view when opts.derived is true) to its owning project. */
+  bindProjectOwner<T extends object | null | undefined>(doc: T, project: Project | null | undefined, opts?: {derived?: boolean}): T;
+  /** Return the owning project of a document (or derived view), or null if unattached. */
+  projectOf(doc: unknown): Project | null;
   /** A board's stored scope: the IDs of the sheets Update PCB was run for, or "*" when none is stored. */
   boardScope(project: Project, board: WaffleDocument | DocumentBase | null | undefined): "*" | string[];
   /** The IDs of the schematic sheets a board implements (its stored scope, or every sheet no other board's scope claims). */
@@ -1026,6 +1034,7 @@ declare var WaffleEagleImport: WaffleGen<"WaffleEagleImport">; // app/import-eag
 declare var WaffleEasyEDAExport: WaffleGen<"WaffleEasyEDAExport">; // app/export-easyeda.js
 declare var WaffleEasyEDALog: WaffleGen<"WaffleEasyEDALog">; // app/import-easyeda-log.js
 declare var WaffleEasyEDAImport: WaffleGen<"WaffleEasyEDAImport">; // app/import-easyeda.js
+declare var WaffleEasyEDAPro: WaffleGen<"WaffleEasyEDAPro">; // app/import-easyeda-pro.js
 declare var WaffleOrcadRecords: WaffleGen<"WaffleOrcadRecords">; // app/orcad-records.js
 declare var WaffleOrcadImport: WaffleGen<"WaffleOrcadImport">; // app/import-orcad.js
 declare var WaffleEasyEDAProWriter: WaffleGen<"WaffleEasyEDAProWriter">; // app/export-easyeda-pro.js

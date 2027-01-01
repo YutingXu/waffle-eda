@@ -2271,6 +2271,7 @@ globalThis.WafflePCBPatch = (() => {
         if(!layerByte)fail(label,"Unsupported footprint shape layer: "+rawLayer);
         const netIdx=s.net?resolveNet(s.net,label,true):NONE;
         const keepOpts={keepout:keep,keepoutRestrictions:s.keepoutRestrictions};
+        if(R.ownOpening(s))(result.notes||=new Set()).add(R.OPENING_NOTE);
         if(s.kind==="text"||/** @type {string} */(s.kind)==="label"){
           if(!s.text&&s.kind==="text")continue;
           const q=place([s.x,s.y]);

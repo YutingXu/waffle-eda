@@ -84,7 +84,6 @@
   "packages/import-export-eagle-easyeda/export-easyeda-pro.js|function": 1,
   "packages/import-export-eagle-easyeda/export-easyeda-standard.js|function": 1,
   "packages/import-export-eagle-easyeda/import-eagle.js|function": 3,
-  "packages/import-export-eagle-easyeda/import-easyeda.js|function": 1,
   "packages/import-export-kicad/import-kicad.js|file": 1,
   "packages/import-export-kicad/import-kicad.js|function": 2,
   "packages/import-export-kicad/kicad-export.js|function": 2,

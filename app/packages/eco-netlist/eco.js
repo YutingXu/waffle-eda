@@ -1165,7 +1165,7 @@ globalThis.WaffleECO = (() => {
       const pads=Array.isArray(c.pads)?new Set(c.pads.map(([id,pin])=>id+"/"+pin)):null;
       const n=moveNet(env,c.before,c.after,pads);
       expect(n>0,"Net "+c.before+" is no longer on the board.");
-      renameInRules(env,c.before,c.after);
+      renameInRules(env,c.before,c.after);const {[c.before]:color,...colors}=env.board.netColors||{};if(color)env.board.netColors={[c.after]:color,...colors};
       return n+" object"+(n===1?"":"s")+" renamed";
     },
     padNet(env,c){

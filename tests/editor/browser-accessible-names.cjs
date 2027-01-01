@@ -27,7 +27,7 @@ const alikeHints = controls => alike(controls).map(([{name}]) => `buttons with o
 // Keep a few exact names as well. A dialog title instead of a table heading, or a toggle named
 // after every action in its summary, would otherwise pass the non-empty check.
 const RESTORED = [
-  {surface:"Keyboard shortcuts", role:"button", name:"Edit the context of Command+O: always"},
+  {surface:"Keyboard shortcuts", role:"button", name:"Where Command+O works for Open…: Everywhere"},
   {surface:"Release · Sensor interface", role:"button", name:"Add an output to Fabrication"},
   {surface:"Via fencing", role:"spinbutton", name:"Rows"},
   {surface:"Recover", role:"listbox", name:"Sensor interface (open)"},

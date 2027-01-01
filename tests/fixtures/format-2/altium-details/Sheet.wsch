@@ -1,0 +1,4 @@
+{"kind":"schematic","formatVersion":"2.0","id":"01900000-0000-7000-8000-000000000302","requires":[]}
+{"kind":"part","id":"01900000-0000-7000-8000-000000000311","angle":0,"at":[25400000,25400000],"def":"01900000-0000-7000-8000-000000000310","link":"01900000-0000-7000-8000-000000000312","order":"K","ref":"U1","value":""}
+{"kind":"textframe","id":"01900000-0000-7000-8000-000000000313","at":[50800000,50800000],"fill":"#ffff97","h":12700000,"note":true,"order":"e","size":2540000,"text":"Note","w":25400000}
+{"kind":"documentSettings","id":"01a2cefe-6f3d-7863-8914-19a0544f573f","value":{"grid":1270000,"notes":[],"outline":[],"sourceDetailVersion":1,"sourceSheetVersion":1}}

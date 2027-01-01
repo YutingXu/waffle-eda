@@ -182,7 +182,7 @@ globalThis.WaffleDiffView = (() => {
   // does not (magenta, cyan, then white or black), so a removed track on red Top copper still shows.
   const SPARE = [[255, 79, 216], [63, 224, 255], [190, 140, 255], [255, 255, 255], [20, 20, 20]];
   function copperColours(kind) {
-    if (kind !== "pcb") return [];
+    if (kind !== "pcb" && kind !== "panel") return [];
     const P = G.WafflePCBAppearance, out = [];
     for (const l of ["Top", "Bottom"]) { try { const c = rgbOf(P?.color?.(l)); if (c) out.push(c); } catch { /* no appearance */ } } // i18n-ignore
     return out;
@@ -428,7 +428,7 @@ globalThis.WaffleDiffView = (() => {
     return S;
   }
   function close(quiet = false) {
-    for(const p of S?.panes||[])p.releaseInput?.();
+    for(const p of S?.panes||[]){p.releaseInput?.();p.view?.dispose?.();}
     if (outdated) { outdated.close(); outdated.remove(); outdated = null; }
     if (!S) return;
     S.powerOff?.();
@@ -474,16 +474,17 @@ globalThis.WaffleDiffView = (() => {
   function announce(t) { if (S?.live) { S.live.textContent = ""; setTimeout(() => { if (S?.live) S.live.textContent = t; }, 30); } }
   function savePrefs() { store.set(PREF_KEY, {mode: S.mode, onion: S.onion, hideCosmetic: !S.filter.severities.has("cosmetic"), groupBy: S.groupBy, sideW: S.sideW}); }
   // Documents as the engine paired them once it has answered; until then, by id from the two projects.
+  const isDiffDoc = d => d.kind === "pcb" || d.kind === "schematic" || d.kind === "panel";
   function docList() {
     const m = S.model, seen = new Map();
     for (const d of m.docs) seen.set(d.id, d);
-    if (m.done) return [...seen.values()].filter(d => d.kind === "pcb" || d.kind === "schematic");
+    if (m.done) return [...seen.values()].filter(isDiffDoc);
     for (const d of [...(S.a.project.documents || []), ...(S.b.project.documents || [])]) {
-      if (seen.has(d.id) || (d.kind !== "pcb" && d.kind !== "schematic")) continue;
+      if (seen.has(d.id) || !isDiffDoc(d)) continue;
       const inA = (S.a.project.documents || []).some(x => x.id === d.id), inB = (S.b.project.documents || []).some(x => x.id === d.id);
       seen.set(d.id, {id: d.id, name: d.name, kind: d.kind, side: inA && inB ? "both" : inA ? "added" : "removed", before: inB ? d.id : null, after: inA ? d.id : null});
     }
-    return [...seen.values()].filter(d => d.kind === "pcb" || d.kind === "schematic");
+    return [...seen.values()].filter(isDiffDoc);
   }
 
   // ------------------------------------------------------------------ DOM
@@ -706,10 +707,10 @@ globalThis.WaffleDiffView = (() => {
     const s = S.model.sides(d.id);
     return {d, d0: s.before || (S.b.project.documents || []).find(x => x.id === (d.before ?? d.id)) || null, d1: s.after || (S.a.project.documents || []).find(x => x.id === (d.after ?? d.id)) || null};
   }
-  function renderOpts(doc) {
+  function renderOpts(doc, project) {
     const hid = S.hidden.get(S.doc) || new Set();
-    return doc.kind === "pcb" ? {hidden: hid, layer: "Top", layerMode: "all", grid: true, showUnrouted: false, selectedIds: new Set(), origin: false} // i18n-ignore
-      : {hidden: new Set(), selectedIds: new Set(), grid: true};
+    const board = doc.kind === "pcb" || doc.kind === "panel";
+    return G.WaffleCanvas.staticOptions(doc, project, {grid: true, noReuse: false, snapshot: project !== host.project?.(), ...(board ? {hidden: hid} : null)});
   }
   let frame = 0, moving = false;
   function renderSoon(gesture = false) {
@@ -733,7 +734,7 @@ globalThis.WaffleDiffView = (() => {
       if (hide) continue;
       if (S.cam) p.view.restoreCamera(S.cam);
       if (gesture) p.view.moving?.();
-      try { p.view.render(doc, p.side === "before" ? S.defs[0] : S.defs[1], renderOpts(doc)); } catch (e) { G.console?.error?.(e); }
+      try { p.view.render(doc, p.side === "before" ? S.defs[0] : S.defs[1], renderOpts(doc, p.side === "before" ? S.b.project : S.a.project)); } catch (e) { G.console?.error?.(e); }
       if (!p.bg || p.bgKind !== doc.kind) { p.bg = sample(p.base); p.bgKind = doc.kind; p.pal = paletteFor(p.bg, doc.kind); p.palAt = now(); }
       else if (now() - p.palAt > 1500) { p.pal = paletteFor(p.bg, doc.kind); p.palAt = now(); }
       if (whole) {
@@ -760,7 +761,8 @@ globalThis.WaffleDiffView = (() => {
     const {d0, d1} = docPair(), doc = d1 || d0;
     if (!doc) return;
     const p = d1 && !S.panes[1].node.hidden ? S.panes[1] : S.panes[0];
-    try { p.view.fit(doc, d1 ? S.defs[1] : S.defs[0], doc.kind === "pcb" ? "board" : "document"); } catch { /* empty document */ }
+    const sideProj = d1 ? S.a.project : S.b.project;
+    try { p.view.fit(doc, d1 ? S.defs[1] : S.defs[0], doc.kind === "pcb" || doc.kind === "panel" ? "board" : "document", undefined, sideProj); } catch { /* empty document */ }
     S.cam = p.view.camera();
   }
   // Open and Home: fit the changes on this document (at least 12 mm on boards, 30 mm on sheets), so the
@@ -776,7 +778,7 @@ globalThis.WaffleDiffView = (() => {
       if (b) box = box ? [Math.min(box[0], b[0]), Math.min(box[1], b[1]), Math.max(box[2], b[2]), Math.max(box[3], b[3])] : b.slice();
     }
     if (!box || !G.WaffleNavCommon) return;
-    const kind = docPair().d?.kind, min = (kind === "pcb" ? 12 : 30) / 2, cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2;
+    const kind = docPair().d?.kind, min = (kind === "pcb" || kind === "panel" ? 12 : 30) / 2, cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2;
     const hw = Math.max((box[2] - box[0]) / 2 * 1.15, min), hh = Math.max((box[3] - box[1]) / 2 * 1.15, min);
     const p = S.panes[1].node.hidden ? S.panes[0] : S.panes[1], r = p.base.getBoundingClientRect();
     const cam = G.WaffleNavCommon.cameraFor([cx - hw, cy - hh, cx + hw, cy + hh], r.width || 800, r.height || 600, S.cam, {margin: .12, maxFactor: 40});
@@ -1157,7 +1159,7 @@ globalThis.WaffleDiffView = (() => {
     const p = S.panes[1].node.hidden ? S.panes[0] : S.panes[1], r = p.base.getBoundingClientRect();
     const NC = G.WaffleNavCommon, w = Math.max(2, box[2] - box[0]), h = Math.max(2, box[3] - box[1]);
     // Enough surroundings to recognise the place: at least 12 mm across on boards, 30 mm on sheets.
-    const min = (docPair().d?.kind === "pcb" ? 12 : 30) / 2, cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2;
+    const min = (docPair().d?.kind === "pcb" || docPair().d?.kind === "panel" ? 12 : 30) / 2, cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2;
     const hw = Math.max(w * .9, min), hh = Math.max(h * .9, min), b = [cx - hw, cy - hh, cx + hw, cy + hh];
     const to = NC ? NC.cameraFor(b, r.width || 800, r.height || 600, S.cam, {margin: .15, maxFactor: 40}) : {...S.cam, cx: (b[0] + b[2]) / 2, cy: (b[1] + b[3]) / 2};
     const from = S.cam, target = {...from, cx: to.cx, cy: to.cy, scale: to.scale};
@@ -1251,15 +1253,17 @@ globalThis.WaffleDiffView = (() => {
   }
   function layerNames(doc0, doc1) {
     const names = new Set();
-    try { for (const n of G.WaffleCanvas.routingLayers(doc1 || doc0, doc1 ? S.defs[1] : S.defs[0])) names.add(n); } catch { /* no stack */ }
-    for (const d of [doc0, doc1]) for (const i of d?.items || []) if (i?.layer && i.kind !== "part") names.add(i.layer);
+    const unwrap = (d, defs, proj) => d?.kind === "panel" ? G.WafflePanel?.view?.(d, defs, proj) || d : d;
+    const u0 = unwrap(doc0, S.defs[0], S.b?.project), u1 = unwrap(doc1, S.defs[1], S.a?.project);
+    try { for (const n of G.WaffleCanvas.routingLayers(u1 || u0, u1 ? S.defs[1] : S.defs[0])) names.add(n); } catch { /* no stack */ }
+    for (const d of [u0, u1]) for (const i of d?.items || []) if (i?.layer && i.kind !== "part") names.add(i.layer);
     for (const c of S.model.changes) if (c.doc === S.doc && c.layer) names.add(c.layer);
     return [...names];
   }
   function paintLayers() {
     const {d, d0, d1} = docPair(), node = S.layersNode;
     node.replaceChildren();
-    node.hidden = d?.kind !== "pcb";
+    node.hidden = d?.kind !== "pcb" && d?.kind !== "panel";
     if (node.hidden) return;
     const counts = S.model.layerCounts(S.doc), hid = S.hidden.get(S.doc) || new Set();
     for (const name of layerNames(d0, d1)) {

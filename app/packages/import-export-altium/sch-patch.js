@@ -415,7 +415,7 @@ globalThis.WaffleSchPatch = (() => {
             ...R.dxp("PinLength",len),...at("Location",wb),
             ["Name",pin.name||""],["Designator",pin.number||""],
             ...(swapId&&swapId!=="0"?[["SwapIdPin",swapId]]:[]),
-            ...(swapPart?[["SwapIdPart",swapPart]]:[]),
+            ...(swapPart?[["SwapIdPart",swapPart]]:[]),...R.pinFunctions(pin),
             ["UniqueID",uniqueID(item.id+"/pin/"+(pinSeq++))]
           ]);
         }

@@ -385,7 +385,7 @@ globalThis.WaffleImportFormats = (() => {
       const format = options.formatFor?.(f);
       if (format === "altium" || !format && !handles(f.name)) {
         if (!globalThis.WaffleAltiumIO) throw Error("Unsupported file type.");
-        try { results.push(WaffleAltiumIO.read(f.name, bytes, {fidelity})); }
+        try { results.push(WaffleAltiumIO.read(f.name, bytes, {...options.readingFor?.(f), fidelity})); }
         catch (error) { throw Error(baseName(f.name) + " — " + (error instanceof RangeError || error instanceof TypeError ? "the file is damaged or too complex to read" : error?.message || String(error))); }
         continue;
       }

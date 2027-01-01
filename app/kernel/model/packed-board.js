@@ -169,17 +169,18 @@ globalThis.WafflePackedBoard = (() => {
   }
 
   const gone = typeof FinalizationRegistry === "function" ? new FinalizationRegistry(({table, slot}) => { table.clear(slot); table.board.leaving--; }) : null;
+  let nextBoardId = 0;
   function make(many = MANY) {
-    const tables = [], board = {strings: new Strings(), points: new Points(tables), leaving: 0}, byShape = new Map(), loose = new Loose(board);
+    const tables = [], board = {id: ++nextBoardId, rev: 0, strings: new Strings(), points: new Points(tables), leaving: 0}, byShape = new Map(), loose = new Loose(board);
     const tableOf = row => {
       const hash = shapeOf(row), first = byShape.get(hash);
       for (let t = first; t; t = t.next) if (t.fits(row)) return t;
       if ((loose.count.get(hash) ?? 0) < many - 1) return loose;
       const t = new Table(board, row, first); byShape.set(hash, t); tables.push(t); return t;
     };
-    const add = source => { const row = plain(source), t = tableOf(row); return new Row(t, t.put(row)); };
-    const replace = (view, source) => { const row = plain(source), past = new Row(Row.table(view), Row.slot(view)), t = tableOf(row); Row.move(view, t, t.put(row)); return past; };
-    const release = view => { Row.table(view).clear(Row.slot(view)); Row.move(view, null, 0); };
+    const add = source => { board.rev++; const row = plain(source), t = tableOf(row); return new Row(t, t.put(row)); };
+    const replace = (view, source) => { board.rev++; const row = plain(source), past = new Row(Row.table(view), Row.slot(view)), t = tableOf(row); Row.move(view, t, t.put(row)); return past; };
+    const release = view => { board.rev++; Row.table(view).clear(Row.slot(view)); Row.move(view, null, 0); };
     const releaseLater = view => { board.leaving++; gone?.register(view, {table: Row.table(view), slot: Row.slot(view)}); };
     function bytes() {
       const out = {columns: 0, points: board.points.wide.byteLength, strings: 0, handles: 0, loose: 48 * loose.count.size, fixed: 0, total: 0, tables: tables.length, rows: 0, leaving: board.leaving};
@@ -223,6 +224,9 @@ globalThis.WafflePackedBoard = (() => {
     for (const row of items) if ((Row.is(row) ? Row.kind(row, place) : row.kind) === kind) out.push(row);
     return out;
   }
-  return {make, is: Row.is, has, plain, pointCount, readPoints, ofKind};
+  const boardId = row => Row.is(row) ? Row.table(row).board.id : 0;
+  const revision = row => Row.is(row) ? Row.table(row).board.rev : -1;
+  const slot = row => Row.is(row) ? Row.slot(row) : -1;
+  return {make, is: Row.is, has, plain, pointCount, readPoints, ofKind, boardId, revision, slot};
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WafflePackedBoard;

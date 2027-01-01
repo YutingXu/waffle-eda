@@ -136,9 +136,13 @@ globalThis.WaffleProjectArchiveUI = (() => {
       const input=files.map(f=>{const file=new File([f.bytes],f.name);if(f.path)Object.defineProperty(file,"altiumPath",{value:f.path});return file;});
       return host.openFiles(input,{identityBindings});
     }
-    const [client,viewer]=await G.WaffleLazy.need(["WaffleTranslatorClient","WaffleDiffView"]);
-    const original=await client.import(files,{translator:entry.report.translator,identityBindings,signal});
+    const [client,viewer,{readOptions}]=await G.WaffleLazy.need(["WaffleTranslatorClient","WaffleDiffView","WaffleAltiumRecords"]);
+    // Read as the design was: what a later import reads otherwise, or says, is no change of the design.
+    const own=new Map(working.documents.map(d=>[d.id,d]));
+    const readings=Object.fromEntries(entry.provenance.files.flatMap(f=>{const d=own.get(f.documents?.find(id=>own.has(id)));return d?[[f.sha256,readOptions(d)]]:[];}));
+    const original=await client.import(files,{translator:entry.report.translator,identityBindings,readings,signal});
     check(current() && session===host.fileSession(),"The project changed during original comparison.");
+    for(const d of original.model.documents)if(own.has(d.id))d.notes=own.get(d.id).notes;
     return viewer.start({project:original.model,label:"Imported original"},{project:working,working:true,label:"Working design"});
   }
   const newSnapshotId=()=>G.crypto?.randomUUID?.() || G.Waffle.id();

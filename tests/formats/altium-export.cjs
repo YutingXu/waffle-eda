@@ -1106,10 +1106,17 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
     {RECORD:25, "LOCATION.X":150, "LOCATION.Y":500, TEXT:"N", COLOR:255, JUSTIFICATION:2, ORIENTATION:3, FONTID:2},
     {RECORD:4, "LOCATION.X":10, "LOCATION.Y":10, FONTID:2, TEXT:"T", COLOR:255, JUSTIFICATION:5, ORIENTATION:1},
     {RECORD:14, "LOCATION.X":10, "LOCATION.Y":10, "CORNER.X":50, "CORNER.Y":50, COLOR:255, AREACOLOR:65280, ISSOLID:"T", LINEWIDTH:2},
-    {RECORD:18, STYLE:3, WIDTH:50, HEIGHT:10, "LOCATION.X":300, "LOCATION.Y":500, NAME:"P", IOTYPE:1, ALIGNMENT:2, COLOR:255, AREACOLOR:65280, TEXTCOLOR:16711680, FONTID:1}
+    {RECORD:18, STYLE:3, WIDTH:50, HEIGHT:10, "LOCATION.X":300, "LOCATION.Y":500, NAME:"P", IOTYPE:1, ALIGNMENT:2, COLOR:255, AREACOLOR:65280, TEXTCOLOR:16711680, FONTID:1},
+    // What these leave out is 0: black.
+    {RECORD:27, LOCATIONCOUNT:2, X1:100, Y1:600, X2:200, Y2:600, LINEWIDTH:1}, {RECORD:25, "LOCATION.X":150, "LOCATION.Y":600, TEXT:"B", FONTID:1}, {RECORD:29, "LOCATION.X":150, "LOCATION.Y":600},
+    {RECORD:4, "LOCATION.X":10, "LOCATION.Y":90, FONTID:1, TEXT:"B"}, {RECORD:14, "LOCATION.X":60, "LOCATION.Y":10, "CORNER.X":90, "CORNER.Y":50, ISSOLID:"T", LINEWIDTH:1},
+    {RECORD:22, "LOCATION.X":700, "LOCATION.Y":500, SYMBOL:"Thin Cross"}, {RECORD:209, "LOCATION.X":700, "LOCATION.Y":600, "CORNER.X":750, "CORNER.Y":650, TEXT:"R", FONTID:2, ISSOLID:"T", AREACOLOR:65280, COLOR:255, TEXTCOLOR:16777215, ALIGNMENT:1}
   ].map(line).join("\r\n"));
-  const look = i => [i.kind, i.angle, i.fill, i.schPaint], items = styled.documents[0].items;
+  const look = i => [i.kind, i.angle, i.fill, i.size, i.color, i.schPaint], items = styled.documents[0].items;
+  assert.deepEqual([...items.slice(4, 9).map(i => i.schPaint.ink), items[8].schPaint.fill, items[9].color, items[10].fill], [...Array(7).fill("#000000"), "#00ff00"], "a colour that a record leaves out is black");
   assert.deepEqual(read(write(sheet(items))).map(look), items.map(look), "colours, line widths, fonts, turns and alignment are written back");
+  const words = write(sheet([{id:"t", kind:"textframe", x:0, y:0, w:20, h:5, text:"Words", border:false}, {id:"b", kind:"textframe", x:0, y:9, w:20, h:5, text:"Words", size:3.048}]));
+  assert.equal(write(sheet(read(words))).content, words.content, "a text frame has one font, with or without a size of its own");
 
   const points = Array.from({length:60}, (_, k) => [2.54 * k, (k & 1) * 2.54]), long = write(sheet([{id:"w", kind:"wire", points}]));
   assert.match(lines(long, 27)[0], /\|LOCATIONCOUNT=50\|.*\|EXTRALOCATIONCOUNT=10\|EX51=\d+\|/);

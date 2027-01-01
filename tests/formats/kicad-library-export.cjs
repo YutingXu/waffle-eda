@@ -894,6 +894,10 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
     assert.match(r.content, /\(version 20241229\)/); assert.ok(r.diagnostics.some(d => /mask openings.*KiCad 9.*\(OPEN\)/.test(d)), r.diagnostics.join("\n"));
     assert.equal(LI.readFootprint(r.content, {file: "OPEN.kicad_mod"}).def.footprint.shapes.find(s => s.points && s.layer === "Top").maskExpansion, .1);
   }
+  {
+    const fp = (name, description) => ({name, description, pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}], shapes: []}), first = fp("A", "First"), def = {id: "D", name: "D", description: "Part", footprint: first, footprints: [first, fp("B", "Second"), fp("C")]};
+    assert.deepEqual(LE.exportModLib([def]).files.map(f => S.val(S.parse(f.content), "descr")), ["First", "Second", "Part"], "each footprint has its own description");
+  }
   console.log("PASS pin maps, names, attributes, footprint links and 3D models of a written library");
 }
 
