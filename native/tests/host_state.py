@@ -4,12 +4,14 @@
 The Linux classes are loaded from native/linux/waffle.py (gi is only imported inside main()).
 On macOS the same checks run against native/macos/HostState.swift in a small compiled worker.
 """
+import base64
 import importlib.util
 import inspect
 import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -386,6 +388,37 @@ def linux_tests(tmp):
     assert "data" in f.read(models, ["Test.step"])[0]
     f.forget(read_grant)
     expect_error(lambda: f.list(read_grant), "Choose this library folder again")
+    # A component may be 16 MB; library.json stays at 4 MB.
+    large = '{"d":"' + "x" * ((16 << 20) - 8) + '"}'
+    f.write(grant, "components/large.json", large)
+    assert len(base64.b64decode(f.read(grant, ["components/large.json"])[0]["data"])) == 16 << 20
+    expect_error(lambda: f.write(grant, "components/large.json", large + " "), "inside the components folder")
+    (work / "library.json").write_bytes(b" " * ((4 << 20) + 1))
+    assert "too large" in f.read(grant, ["library.json"])[0]["error"]
+    # The personal library in the user's Documents folder.
+    documents = tmp / "l-documents"
+    personal = documents / "Waffle" / "Libraries" / "My library"
+    assert f.personal(documents, False) is None and not documents.exists()
+    umask = os.umask(0o022)
+    try:
+        mine = f.personal(documents, True)
+    finally:
+        os.umask(umask)
+    assert mine == {"grant": mine["grant"], "name": "My library", "root": str(personal)}
+    assert {stat.S_IMODE(p.stat().st_mode) for p in (documents, personal.parent, personal)} == {0o755}
+    assert f.personal(str(documents), False) == mine
+    f.write(mine["grant"], "components/part.json", "{}")
+    assert [row["path"] for row in f.list(mine["grant"])["entries"]] == ["components/part.json"]
+    f.forget(mine["grant"])
+    expect_error(lambda: f.list(mine["grant"]), "Choose this library folder again")
+    shutil.rmtree(personal.parent)
+    personal.parent.write_text("in the way")
+    for create in (False, True):
+        expect_error(lambda: f.personal(documents, create), str(personal.parent) + " is not a folder")
+    personal.parent.unlink()
+    (documents / "Waffle").chmod(0o500)
+    expect_error(lambda: f.personal(documents, True), "The folder " + str(personal.parent) + " could not be created")
+    (documents / "Waffle").chmod(0o700)
     print("linux: selection filters, read-only imports, paths, recent list and libraries passed")
 
 
@@ -399,6 +432,7 @@ func fails(_ what: String, _ needle: String, _ body: () throws -> Void) {
 let args = CommandLine.arguments
 let work = URL(fileURLWithPath: args[1]), outside = URL(fileURLWithPath: args[2])
 HostFiles.supportDirectory = URL(fileURLWithPath: args[3])
+HostFiles.documentsDirectory = URL(fileURLWithPath: args[7])
 let fm = FileManager.default
 let translators = TranslatorFiles(URL(fileURLWithPath: args[4]))
 for list in args[5...6].map({ URL(fileURLWithPath: $0) }) {
@@ -558,6 +592,36 @@ let modelsGrant = try! LibraryFolders.remember(modelFolder, purpose: "models")["
 expect((try! LibraryFolders.read(modelsGrant, ["Test.step"])).first?["data"] != nil, "STEP from chosen model folder")
 LibraryFolders.forget(readGrant)
 fails("removed grant", "Choose this library folder again") { _ = try LibraryFolders.list(readGrant) }
+// A component may be 16 MB; library.json stays at 4 MB.
+let large = "{\"d\":\"" + String(repeating: "x", count: 16 << 20 - 8) + "\"}"
+try! LibraryFolders.write(grant, "components/large.json", large)
+expect(Data(base64Encoded: (try! LibraryFolders.read(grant, ["components/large.json"]))[0]["data"] ?? "")?.count == 16 << 20, "component of 16 MB")
+fails("component over 16 MB", "inside the components folder") { try LibraryFolders.write(grant, "components/large.json", large + " ") }
+try! Data(count: 4 << 20 + 1).write(to: work.appendingPathComponent("library.json"))
+expect((try! LibraryFolders.read(grant, ["library.json"]))[0]["error"]?.contains("too large") == true, "library.json over 4 MB")
+// The personal library in the user's Documents folder.
+let documents = HostFiles.documentsDirectory, personal = documents.appendingPathComponent("Waffle/Libraries/My library")
+expect(try! LibraryFolders.personal(create: false) == nil && !fm.fileExists(atPath: documents.path), "asking for the personal library creates nothing")
+let mask = umask(0o022)
+let mine = try! LibraryFolders.personal(create: true)!
+umask(mask)
+expect(mine == ["grant": mine["grant"]!, "name": "My library", "root": ProjectWrites.canonical(personal).path], "personal library reply")
+for url in [documents, personal.deletingLastPathComponent(), personal] {
+    expect((try! fm.attributesOfItem(atPath: url.path))[.posixPermissions] as? Int == 0o755, "ordinary permissions of " + url.path)
+}
+expect(try! LibraryFolders.personal(create: false) == mine, "the personal library keeps its grant")
+try! LibraryFolders.write(mine["grant"], "components/part.json", "{}")
+expect(((try! LibraryFolders.list(mine["grant"]))["entries"] as! [[String: Any]]).map { $0["path"] as? String } == ["components/part.json"], "the personal grant saves and lists")
+LibraryFolders.forget(mine["grant"])
+fails("removed personal grant", "Choose this library folder again") { _ = try LibraryFolders.list(mine["grant"]) }
+let libraries = personal.deletingLastPathComponent()
+try! fm.removeItem(at: libraries)
+try! Data("in the way".utf8).write(to: libraries)
+for create in [false, true] { fails("file in the way", libraries.path + " is not a folder") { _ = try LibraryFolders.personal(create: create) } }
+try! fm.removeItem(at: libraries)
+try! fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: libraries.deletingLastPathComponent().path)
+fails("no permission", "The folder " + libraries.path + " could not be created") { _ = try LibraryFolders.personal(create: true) }
+try! fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: libraries.deletingLastPathComponent().path)
 
 print("PASS")
 """
@@ -577,7 +641,7 @@ def swift_tests(tmp):
     for name in ("work", "outside"):
         (tmp / ("s-" + name)).mkdir()
     altium_fixture(tmp / "s-work", tmp / "s-outside")
-    result = subprocess.run([str(binary), str(tmp / "s-work"), str(tmp / "s-outside"), str(tmp / "s-support"), str(tmp / "translators.json"), str(EXPORT_TYPES), str(IMPORT_TYPES)],
+    result = subprocess.run([str(binary), str(tmp / "s-work"), str(tmp / "s-outside"), str(tmp / "s-support"), str(tmp / "translators.json"), str(EXPORT_TYPES), str(IMPORT_TYPES), str(tmp / "s-documents")],
                             capture_output=True, text=True)
     assert result.returncode == 0 and "PASS" in result.stdout, result.stdout + result.stderr
     print("macos: selection filters, read-only imports, paths, recent list and libraries passed")

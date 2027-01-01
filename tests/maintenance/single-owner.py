@@ -141,7 +141,7 @@ ADAPTER_SCOPES = {
     ("PF02", RELEASE): ("previewAsync", "releaseAsync"),
     ("LA02", LIBRARY_PANEL_UI): ("openLibraryFile", "reloadLibraryFile"),
     ("LA03", LIBRARY_PANEL): ("libraryFile", "saveToLibrary"),
-    ("LA03", "app/packages/library/library-sources.js"): ("saveReviewed",),
+    ("LA03", "app/packages/library/library-sources.js"): ("saveOne",),
     ("LA03", "app/packages/group-library/group-library.js"): ("propose",),
     ("LA03", "app/packages/translator-worker/translator-exports.js"): ("exportLibrary",),
 }
@@ -1032,6 +1032,7 @@ PLACED_OWNER = re.compile(r"\bplacedFootprint\s*\(")
 # Definition editors: they read or rewrite the definition itself, not one placed part's footprint.
 PLACED_DEFINITION_READS = {
     "app/packages/pcb-stackup/stackup.js": ("if (def?.footprint && !seen.has(def))",),  # layer remap rewrites the library definitions
+    "app/packages/library/library-harvest.js": ("if (!def?.footprint) continue;", "drawn(placed.def).footprint"),  # takes the definition itself as a component
     "app/packages/library/component-swap.js": ("isDefault=itemDef?.footprint",),  # is the target the definition's own default?
     "app/packages/pcb-placement/layout-transplant.js": (
         "collectBlobs(origDef.footprint)",  # copies the definition into the block
@@ -1504,7 +1505,7 @@ def controls():
     restored = preview.replace("return", "J().settle?.(p, set, o); return")
     if list(finds("PF02", RELEASE, preview + package)) or not list(finds("PF02", RELEASE, restored + package)):
         raise SystemExit("single-owner PF02 release lifecycle control failed")
-    save = "function saveReviewed(lib, def, project) { const ref = def.libraryRef; return Lib().portableDefinition(project, def); }"
+    save = "function saveOne(lib, def, project) { const ref = def.libraryRef; return Lib().portableDefinition(project, def); }"
     path = "app/packages/library/library-sources.js"
     restored = save.replace("const ref", "const old = Store().inflate(project, def); const ref")
     if list(finds("LA03", path, save)) or not list(finds("LA03", path, restored)):

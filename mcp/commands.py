@@ -585,7 +585,7 @@ COVERAGE = {
     "autoroute-net": (T, "autoroute_nets"), "autoroute-connection": (T, "route_connection"), "autoroute-component": (T, "autoroute_nets"),
     "autoroute-area": (T, "autoroute_nets"), "fanout": (T, "fanout"), "length": (T, "matched_length_report"),
     # design
-    "library-panel": (T, "list_library"), "library-workspace": (T, "list_library"), "library-sources": (T, "list_library"), "related-components": (C, "related_components"), "symbol-editor": (T, "create_symbol"), "edit-symbol": (T, "create_symbol"),
+    "library-panel": (T, "list_library"), "library-workspace": (T, "list_library"), "library-sources": (T, "list_library"), "library-harvest": (T, "library_import"), "related-components": (C, "related_components"), "symbol-editor": (T, "create_symbol"), "edit-symbol": (T, "create_symbol"),
     "footprint-editor": (T, "create_footprint"), "edit-footprint": (T, "create_footprint"), "footprint-wizard": (T, "create_footprint"),
     # Keys of the focused Library list (lazy.js LIST_COMMANDS; app/packages/library/library-ui.js listCommand).
     "library-edit-symbol": (T, "create_symbol"), "library-edit-footprint": (T, "create_footprint"),

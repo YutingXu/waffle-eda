@@ -921,6 +921,7 @@ globalThis.WaffleLibraryDockUI = (() => {
         {label: "Import Altium DbLib…", run: () => globalThis.WaffleLazy?.need?.("WaffleLibraryImportDbLib")?.then(d => d?.openDialog?.(ctx, {done: () => render()})).catch(e => ctx.info?.(e?.message || "Database library importer could not load."))},
         {label: "Group library…", run: () => api.groupUI(u => u.dialog(ctx, lib?.kind === "group" ? lib.id : null, {onChoose: id => { if (id) selectSource(id); else render(); }}))},
         "-",
+        {label: "Add components to a library…", run: () => WaffleNavHost.act("library-harvest")},
         {label: "Get KiCad libraries…", run: () => api.folderUI(u => u.getKiCad(ctx, {started: selectSource, done: () => render()}))},
         {label: "Library sources…", run: () => api.manageLibraries(ctx, () => render())}
       ];

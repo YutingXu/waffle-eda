@@ -34,6 +34,7 @@ src/Core/               platform-independent, shared with the tests
   LanRelay.cs           same-network sessions: the relay protocol in lan mode on TcpListener, which adapters count
   LanSockets.cs         the page's ws:// to this computer and the local network, opened by the host (ClientWebSocket)
   HostFiles.cs          Native file handles, Altium source copies, recent projects and library reads
+  LibraryFolders.cs     Library and 3D model folders the user chose, and the personal library in Documents
   FolderProject.cs      Durable format-2 folder transaction and staged assets
   WindowState.cs        remembered window frame and the off-screen rules
   SelfUpdate.cs         Install Update: Ed25519 and manifest checks, safe extraction, the swap worker, restore
@@ -74,7 +75,7 @@ The bridge's WebView2 branch has a JavaScript test, `native/tests/bridge-webview
   - New windows, downloads, external URI schemes, permissions, screen capture and basic-auth prompts are refused.
 - **Bridge messages.** They are accepted only from `Policy.PageUri` (`WebMessageReceived.Source`), and `bridge.js` installs `WaffleHost` only in the top-level document.
 - **Title bar.** `WM_NCCALCSIZE` removes the system caption and keeps Windows' resizing frame on the other edges; `window-caption.js` draws the caption in the page. WebView2 covers the client area, so the page sends `windowCaption` messages (`drag`, `resize` with an edge, `minimize`, `maximize`, `close`, `menu`) and the host starts Windows' own move or size loop from the press. Without `window-caption.js` beside `bridge.js`, the window keeps the system title bar. `scripts/ci/windows-title-bar.ps1` checks it in the packaged app on the runner's desktop with real mouse input (`.github/workflows/windows-title-bar.yml`, on a push to a `windows-test/` branch).
-- **Paths.** Page-supplied paths pass `WinPath.Acceptable` and are then canonicalised. They must match a list that only native dialogs or the host's own menus add to.
+- **Paths.** Page-supplied paths pass `WinPath.Acceptable` and are then canonicalised. They must match a list that only native dialogs or the host's own menus add to. The one folder granted without a dialog is the personal library, `Documents\Waffle\Libraries\My library`, whose place the host fixes.
 - **Format 2 folder saves.** Opening a folder or its manifest grants access to that project. The Windows host uses the shared transaction descriptor, a stable range lock, saved read leases and replacement by files flushed to the disk. The persistent `--folder-mcp` entry point uses the same coordinator. [Durable folder format](../../docs/format-2.md)
 - **File Open.** File Open, recent projects and drops recognize a folder manifest or a supported source design.
 - **Private files.** The host protects its preferences, library grants and saved editor state with owner-only permissions.

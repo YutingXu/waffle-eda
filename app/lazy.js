@@ -797,6 +797,7 @@ globalThis.WaffleLazy = (() => {
   // Symbol Wizard (symbol-wizard.js, and its dialog symbol-wizard-ui.js): a symbol from a datasheet pin table.
   register("WaffleSymbolWizard", {scripts: ["packages/library/symbol-wizard.js"], deps: ["WaffleLibrary"]});
   register("WaffleSymbolWizardUI", {scripts: ["packages/library/symbol-wizard-ui.js"], css: ["packages/library/symbol-wizard.css"], deps: ["WaffleSymbolWizard", "WaffleWindowedTable"]}, ["symbol-wizard"]);
+  register("WaffleLibraryHarvestUI", {scripts: ["packages/library/library-harvest.js", "packages/library/library-harvest-ui.js"], deps: ["WaffleLibrarySourcesUI", "WaffleImportReports", "WaffleProjectArchiveUI", "WaffleTranslatorClient", "WaffleUIKit"]}, ["library-harvest"]);
   on(["WaffleSwap"], "swap-components", "swap-components-origin", "swap-library", "swap-variant", "swap-variant-back", "swap-variant-pick");
   on(["WaffleSymbols"], "symbols");
   on(["WafflePCBEdit", "WaffleTeardrops"], "teardrops");

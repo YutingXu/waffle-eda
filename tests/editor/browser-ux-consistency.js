@@ -107,7 +107,7 @@ module.exports = async function uxConsistency(browser) {
       await page.getByRole("menuitem", {name:"Import library files…", exact:true}).click();
       await (await picker).setFiles(path.join(__dirname, "../fixtures/kicad/Lab_Amp.kicad_sym"));
       const review = page.getByRole("dialog", {name:"Import library components"});
-      await review.getByText(/symbol only/i).first().waitFor();
+      await review.getByText("Footprint not found").first().waitFor();
       assert.ok(await review.locator("tbody tr").count() > 0, "the OS picker supplies actual File bytes");
       await page.keyboard.press("Escape"); await review.waitFor({state:"hidden"});
     } finally { await page.close(); }

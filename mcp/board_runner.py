@@ -504,6 +504,7 @@ MODULES = ModuleTable({
     # Library tools (create_footprint, create_symbol, validate_library_def, update_parts_from_library).
     "component-families": _app("packages/library/component-families", "model"),
     "library-pairing": _app("packages/library/library-pairing"),
+    "library-harvest": _app("packages/library/library-harvest", "model", "body-models", "library-pairing", "library-store"),
     "library-store": _app("packages/library/library-store", "layers", "sha256", "library-pairing"),  # content hashes, 3D blob table, health checks (library-management)
     "library": _app("packages/library/library-panel", "model", "parts", "component-families", "library-store", "wire-edit", "pcb-appearance", "board-edit"),
     # Package families for the wizard (footprint-packages.js installs into whichever loads second).
