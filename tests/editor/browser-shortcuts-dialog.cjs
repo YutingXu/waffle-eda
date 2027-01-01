@@ -149,6 +149,7 @@ const {pathToFileURL} = require("node:url");
         await page.evaluate(() => { WaffleKeymap.setPreset("modern"); WaffleKeymap.addBinding("save", "Ctrl+Alt+Shift+K Ctrl+Alt+Shift+S"); });
         for (const r of [row("grid"), shortcut("save", 1)]) await r.locator(".ui-chip-remove").click({trial: true});
         assert.match(await shortcut("save", 1).locator(".ui-shortcut-edit").getAttribute("data-tooltip"), /^Control\+Alt\+Shift\+K, then Control\+Alt\+Shift\+S\n/);
+        for (const width of [681, 770, 929]) { await page.setViewportSize({width, height: 700}); await record("undo"); assert.ok(await recorder.evaluate(n => n.scrollWidth <= n.clientWidth), "the hints are whole at " + width); await page.keyboard.press("Escape"); } await page.setViewportSize({width: 850, height: 700});
         await record("undo"); for (const k of ["Control+k", "Control+Alt+Shift+U"]) await page.keyboard.press(k);
         const [box, last] = await recorder.evaluate(n => [n, [...n.querySelectorAll(":scope > span .ui-shortcut-cap")].at(-1)].map(x => { const r = x.getBoundingClientRect(); return [r.left, r.right]; })); assert.ok(last[0] > box[0] && last[1] < box[1], "the last key shows");
         assert.equal(await page.locator('.keymap-dialog tr[data-state="recording"]').evaluate(n => n.getBoundingClientRect().height), 36);
@@ -189,7 +190,8 @@ const {pathToFileURL} = require("node:url");
       await page.evaluate(() => WaffleKeymap.setPreset("altium")); await search.fill("zoom"); await row("save").waitFor({state: "detached"}); const ids = () => page.locator(".keymap-dialog tr[data-command]").evaluateAll(a => a.map(n => n.dataset.command)), seats = () => page.locator(".keymap-dialog tr[data-shortcut]").evaluateAll(a => a.map(n => n.dataset.shortcut.split("\n").slice(0, 2).join())), was = [await ids(), await seats()];
       await choose(keyed("zoom-in", "Mod+="), "Boards"); assert.deepEqual([await ids(), await seats()], was); await search.fill(""); await row("save").waitFor(); await search.fill("zoom"); await row("save").waitFor({state: "detached"}); assert.notDeepEqual(await seats(), was[1]); await page.evaluate(() => WaffleKeymap.resetAll());
       // A key that the command has already moves nothing, and a whole other map is sorted at once.
-      await search.fill(""); await row("save").waitFor(); const before = await seats(); await record("zoom-in"); await page.keyboard.press("Control+="); await page.keyboard.press("Enter"); await page.waitForTimeout(100); assert.deepEqual(await seats(), before);
+      await search.fill(""); await row("save").waitFor(); const before = await seats(); await record("zoom-in"); await page.keyboard.press("Control+="); await page.keyboard.press("Enter"); await page.waitForTimeout(100); assert.deepEqual(await seats(), before); assert.match(await status(), /^Zoom in has .+ already\.$/);
+      await record("select-net"); await page.keyboard.press("s"); await page.keyboard.press("n"); await page.keyboard.press("Enter"); await page.waitForTimeout(100); assert.deepEqual(await seats(), before, "also where Waffle's own has a finer rule");
       await load(JSON.stringify({format: "atrium-keys", version: 1, preset: "kicad", bindings: {}})); await page.waitForTimeout(150); for (const group of await all()) assert.ok(up(group.map(c => c[0])) && group.every(up), "after an import");
     });
     await test("of two keys of the user the one with the smaller place wins there, and both rows say so without a conflict", async () => {

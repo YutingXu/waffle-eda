@@ -324,10 +324,20 @@ for (const set of SETS) for (const all of [false, true]) {
   if (all) { const taken = [...new Set(ids.flatMap(id => O.bindingsFor(id).map(b => b.key)))].filter(k => k !== O.normalize(X)); taken.forEach((key, i) => O.addBinding(ids[i * 7 % ids.length], key)); }
   const keys = [...new Set(ids.flatMap(id => O.bindingsFor(id).map(b => b.key)))], runs = (K, state) => STATES.map(s => keys.map(k => K.resolve(k, state(s))));
   const before = runs(O, s => s), smaller = (k, now, was) => { if (N.normalize(k) !== N.normalize(X)) return false; const wide = id => Math.max(...N.table().byCommand.get(id)?.filter(r => r.source === "user" && N.normalize(r.key) === N.normalize(k)).map(r => { const on = N.contexts().filter(s => r.test(s, s.canvas)); return on.some(s => s.kind === "schematic") && on.some(s => s.kind === "pcb") ? 2 : on.length && on.every(s => s.view3d) ? 0 : 1; }) ?? [], -1); return wide(now) >= 0 && wide(now) < wide(was); }, // (X is the one key that the user gave here; of two such keys the smaller place wins now)
-    unlike = (a, b) => a.map((list, s) => list.flatMap((id, k) => id === b[s][k] || all && set === "vscode" && keys[k] === "P W" /* Route's two keys there changed places since */ || smaller(keys[k], b[s][k], id) || [id, b[s][k]].some(x => changed.has(x)) ? [] : [keys[k], id, b[s][k]]));
+    unlike = (a, b) => a.map((list, s) => list.flatMap((id, k) => id === b[s][k] || all && set === "vscode" && keys[k] === "P W" && id === "route" /* its two keys changed places there since */ || smaller(keys[k], b[s][k], id) || [id, b[s][k]].some(x => changed.has(x)) ? [] : [keys[k], id, b[s][k]]));
   const none = STATES.map(() => []); now.read(old.text()); same(unlike(before, runs(N, CARRY)), none, "keys shared in 0.8.7's " + set);
   N.setPreset(set === "kicad" ? "rts" : "kicad"); now.read(now.text()); N.setPreset(set); now.read(now.text()); same(unlike(before, runs(N, CARRY)), none, "keys shared in 0.8.7's " + set + ", after another set");
 }
+// Two keys that the user gives here are settled by their places also where the map comes from 0.8.7 and a command changed there
+// has the same key from its set; the key map, its list of conflicts and the check of one key agree on it.
+for (const set of SETS) for (const id of ids.filter((id, i) => i % 9 === 0 && !["save", "undo"].includes(id))) {
+  O.resetAll(); O.setPreset(set); const key = O.bindingsFor(id).map(b => b.key).find(k => !/ /.test(k)); if (!key) continue;
+  O.addBinding(id, X); now.read(old.text()); if (!N.bindingsFor(id).some(b => b.key === N.normalize(key))) continue;
+  N.addBinding("undo", key); N.addBinding("save", key, "pcb"); const at = kind => N.resolve(key, N.stateOf({kind, tool: "select", canvas: true, count: 1}));
+  if (at("schematic") !== "prefix") assert.equal(at("schematic"), "undo", [set, id, key].join()); if (at("pcb") !== "prefix") assert.equal(at("pcb"), "save", [set, id, key].join());
+  const pair = c => [c.a.command, c.b.command].sort().join() === "save,undo"; assert.ok(!N.conflicts().some(pair), [set, id, key].join()); assert.ok(!N.checkKey(key, "pcb", "save").clashes.some(c => c.command === "undo")); assert.equal(N.checkKey(key, "", "undo").clashes.length, N.conflicts().filter(c => [c.a.command, c.b.command].includes("undo")).length, [set, id, key].join());
+}
+N.resetAll(); N.setPreset("altium");
 // A command cleared in 0.8.7 has no key in any set, whichever was chosen at the update, until it is given one.
 O.resetAll(); O.setPreset("altium"); O.setBindings("find", []); O.setPreset("classic"); now.read(old.text());
 for (const set of SETS) { N.setPreset(set); now.read(now.text()); same(rows(N, "find"), [], "find in " + set); }

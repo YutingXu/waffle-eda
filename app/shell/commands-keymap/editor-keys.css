@@ -39,8 +39,10 @@
 .km-name,.km-place {position:relative}
 .km-place > .visually-hidden {inset-inline-start:0}
 .km-table td.km-actions {text-align:end;width:1%}
-@media (max-width:869px) {
-  .km-table thead th:nth-child(2) {width:144px}
+/* (From 930 px on the dialog has its full width.) */
+@media (max-width:929px) {
+  .km-body {grid-template-columns:minmax(0,min(var(--ui-split-list),30%)) 1px minmax(0,1fr)}
+  .km-table thead th:nth-child(2) {width:calc(var(--fs-12) * 13.4)}
   .km-table thead th:nth-child(3) {width:calc(var(--fs-12) * 8.4)}
   .km-table thead th:nth-child(4) {width:64px}
 }

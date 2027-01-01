@@ -713,7 +713,7 @@ globalThis.WaffleKeymap = (() => {
   function record(cmd,x,i,uid){
     const spec=parse(x.key),cw=cmd.whenTest,bw=compileWhen(x.when),test=cw&&bw?(s,c)=>cw(s,c)&&bw(s,c):cw||bw||TRUE;
     return {uid,command:cmd,id:cmd.id,key:spec.map(chordText).join(" "),when:x.when||"",row:x.row||x,label:x.label,anyShift:!!x.anyShift,
-      source:x.source,carried:!!x.carried,lead:!!x.lead,order:x.source==="user"&&cmd.keysFrom!=="user"?i:x.order??i,index:i,seqs:expand(spec,x.anyShift),test,repeatable:cmd.repeatable,bits:null};
+      source:x.source,carried:!!x.carried,given:x.source==="user"&&!x.carried&&!!user.get(cmd.id)?.current,lead:!!x.lead,order:x.source==="user"&&cmd.keysFrom!=="user"?i:x.order??i,index:i,seqs:expand(spec,x.anyShift),test,repeatable:cmd.repeatable,bits:null};
   }
   function build(exchange){
     const all=[],errors=[],byCommand=new Map(),byAction=new Map();
@@ -741,10 +741,13 @@ globalThis.WaffleKeymap = (() => {
         else if(!child.bindings.includes(rec))child.bindings.push(rec);
       }
     }
-    // Of two keys that the user set, the one with the smaller place is found first. Where one of them is a key of the set that
-    // a map from 0.8.7 took over with the user's own, all keep the order they had there.
+    // Of two keys that the user set, the one with the smaller place is found first. Where a map from 0.8.7 took over a key of
+    // the set with the user's own, its keys keep the order they had there, after those that the user gave since.
     (function place(n){
-      if(n.bindings[1]?.source==="user"){if(n.bindings.some(r=>r.carried))for(const r of n.bindings)r.fixed=true;else n.bindings.sort(foundFirst);}
+      if(n.bindings[1]?.source==="user"){
+        const old=n.bindings.some(r=>r.carried)?n.bindings.filter(r=>!r.given):[];for(const r of old)r.fixed=true;
+        n.bindings=[...n.bindings.filter(r=>!old.includes(r)).sort(foundFirst),...old];
+      }
       n.kids.forEach(place);
     })(root);
     return {root:root.children,rootNode:root,all,byCommand,byAction,errors,bindingRevision};
@@ -860,10 +863,10 @@ globalThis.WaffleKeymap = (() => {
   const foundFirst=(a,b)=>rank(a)-rank(b)||(rank(a)?0:width(a)-width(b))||a.order-b.order||a.command.order-b.command.order;
   const SAYS={all:"everywhere",schematic:"on schematics",pcb:"on boards",view3d:"in the 3D view",other:"in drawings and panels"};
   // Where a key works that does not work everywhere, to start a sentence: its place, or its whole rule where that is finer.
-  const IN={view3d:s=>s.view3d,schematic:s=>s.kind==="schematic",pcb:s=>s.kind==="pcb",other:s=>s.kind!=="pcb"&&s.kind!=="schematic"};
+  const placeIn=s=>s.kind==="pcb"||s.kind==="schematic"?s.kind:"other",start=says=>says[0].toUpperCase()+says.slice(1);
   function sayPlace(rec){
     const {pcb,schematic}=kinds(rec),p=!width(rec)?"view3d":schematic?"schematic":pcb?"pcb":"other",on=bits(rec);
-    return contexts().every((s,i)=>on[i]||!IN[p](s))?SAYS[p][0].toUpperCase()+SAYS[p].slice(1):describeWhen(contextOf(rec.command.when,rec.when));
+    return contexts().every((s,i)=>on[i]||!(p==="view3d"?s.view3d:placeIn(s)===p))?start(SAYS[p]):describeWhen(contextOf(rec.command.when,rec.when));
   }
   const brief=rec=>({command:rec.id,title:rec.command.title,key:rec.key,when:rec.when,source:rec.source});
   // Same keys with overlapping contexts are conflicts; a sequence prefix that hides a
@@ -901,9 +904,10 @@ globalThis.WaffleKeymap = (() => {
     const {key,problem}=readKey(text,when),problems=problem?[problem]:[];
     if(!key)return {key,clashes:[],problems,notes:[]};
     const t=table(),mine=t.byCommand.get(id)?.find(r=>r.key===key&&r.when===when)||record(commands.get(id)||{id,focus:"",priority:false},{key,when,source:"user"},0,-1);
-    const same=[],longer=[],shorter=[],within=[],around=[],beside=[];
+    const same=[],longer=[],shorter=[],within=[],around=[],beside=[],deeper=[];
     for(const r of t.all)if(r!==mine&&mine.seqs.some(p=>r.seqs.some(q=>starts(p,q)))){
       const more=r.seqs[0].length-mine.seqs[0].length;
+      if(more>0&&!r.lead&&!apart(r,mine))deeper.push(r);
       if(!more&&meets(mine,r)&&!clash(mine,r))(width(r)<width(mine)?within:around).push(r);
       else if(!more&&r.source==="user"&&r.id!==mine.id&&!apart(r,mine)&&!overlap(r,mine))beside.push(r);
       if(more?more>0?hides(r,mine):hides(mine,r):clash(mine,r))(more?more>0?longer:shorter:same).push(r);
@@ -914,14 +918,21 @@ globalThis.WaffleKeymap = (() => {
     if(titles.length)problems.push(name+" also runs "+titles[0]+(more?" and "+more+" other command"+(more>1?"s":""):"")+".");
     if(longer.length)problems.push(name+" is hidden by "+(longer.length>1?longer.length+" sequences, such as ":"the sequence ")+row(longer[0])+".");
     if(shorter.length)problems.push(name+" hides "+row(shorter[0])+(shorter.length>1?" and "+(shorter.length-1)+" more":"")+".");
-    // What the key runs in the other places, as the key map finds it. A sequence that hides the key does so everywhere.
-    const notes=[],wider=around.sort(foundFirst)[0],told=new Set();
-    if(!longer.length){
-      for(const r of [...within,...beside.filter(r=>wider&&width(r)<width(wider))].sort(foundFirst)){
-        const says=sayPlace(r);if(told.has(says))continue;told.add(says);
-        notes.push(says+", "+name+" runs "+title(r)+" first.");
-      }
-      if(wider)notes.push((width(wider)>1?"Elsewhere":"Elsewhere on boards")+", "+name+" runs "+title(wider)+".");
+    // What the key runs in the other places, as the key map finds it: each command where no earlier one has the key. Where a
+    // sequence takes the key, only the places without one are named. `spoken`: the states that have their command; `told`: those
+    // of this key and of the notes.
+    const notes=[],wider=Math.min(...around.map(width)),states=contexts(),on=(r,not)=>states.flatMap((s,i)=>bits(r)[i]&&!not.has(i)?[i]:[]);
+    const spoken=new Set(),told=new Set(on(mine,spoken));let last=false;
+    for(const r of around.length||within.length?[mine,...within,...around,...beside.filter(r=>width(r)<wider&&around.length)].sort(foundFirst):[]){
+      const left=on(r,spoken),wide=around.includes(r),runs=", "+name+" runs "+title(r)+(wide?".":" first.");
+      for(const i of left)spoken.add(i);
+      if(r===mine||!left.length||wide&&last)continue;
+      last=wide;
+      const kindsOf=list=>new Set(list.map(i=>placeIn(states[i]))),hidden=kindsOf((wide?on(r,told):left).filter(i=>deeper.some(d=>bits(d)[i])));
+      const free=[...kindsOf(left)].filter(p=>!hidden.has(p));
+      for(const i of left)if(free.includes(placeIn(states[i])))told.add(i);
+      if(hidden.size)for(const p of free)notes.push(start(SAYS[p])+runs);
+      else notes.push((wide?width(r)>1?"Elsewhere":"Elsewhere on boards":sayPlace(r))+runs);
     }
     return {key,clashes:[...same,...longer,...shorter].map(brief),problems,notes};
   }
@@ -1071,7 +1082,7 @@ globalThis.WaffleKeymap = (() => {
       const own=known(id)&&changeOf(id);
       if(own){
         const {add,remove}=difference(now,next),from=user.get(id)?.set,older=from&&(!PRESETS[from]||base(id,from).some(x=>x.was!==undefined));
-        const change={list:next,add:[...without(own.add,remove),...add],remove:own.remove,clear:own.clear,current:true,...(older&&{set:from,edited:true})};
+        const change={list:next,add:[...without(own.add,remove).map(x=>{const at=x.at>=0?next.findIndex(y=>sameKey(x,y)):-1;return at<0?x:{...x,at};}),...add],remove:own.remove,clear:own.clear,current:true,...(older&&{set:from,edited:true})};
         user.set(id,change);
         // What the set would still give the command is removed: first a row's key, and then the one it had in 0.8.7.
         for(let more;(more=without(effective(id),next)).length;)change.remove=[...change.remove,...more.map(x=>({key:keyText(x.key),when:x.when||"",at:0}))];

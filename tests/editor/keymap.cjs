@@ -523,13 +523,16 @@ KM.setBindings("toggle-units",[{key:"Mod+Z",when:"pcb"}]);assert.equal(KM.confli
   }
   // What the notes say of three keys is what the key map runs, in every state.
   const holds={"In the 3D view":s=>s.view3d,"On boards":s=>s.kind==="pcb","On schematics":s=>s.kind==="schematic","In drawings and panels":s=>s.kind!=="pcb"&&s.kind!=="schematic","Elsewhere on boards":s=>s.kind==="pcb",Elsewhere:()=>true},by=title=>["save","undo","redo"].find(id=>KM.command(id).title===title);
-  for(const a of at)for(const b of at)for(const c of at){
-    [["save",a],["undo",b],["redo",c]].forEach(([id,when])=>KM.addBinding(id,"F11",when));
-    if(!KM.conflicts().length){const notes=KM.checkKey("F11",a,"save").notes.map(n=>/^(.+), F11 runs (.+?)(?: first)?\.$/.exec(n).slice(1)),mine=KM.statesOf(a);
-      KM.contexts().forEach((s,i)=>{const note=notes.find(([where])=>!where.startsWith("Elsewhere")&&holds[where](s))||!mine[i]&&notes.find(([where])=>where.startsWith("Elsewhere")&&holds[where](s)),says=note?by(note[1]):mine[i]?"save":"";
-        if(says)assert.equal(KM.resolve("F11",s),says,JSON.stringify([a,b,c,s.kind,notes]));});}
+  // (U starts sequences on boards only, V everywhere but in drawings and panels.)
+  for(const key of ["F11","U","V"])for(const a of at)for(const b of at)for(const c of at){
+    [["save",a],["undo",b],["redo",c]].forEach(([id,when])=>KM.addBinding(id,key,when));
+    if(!KM.conflicts().some(c=>c.type==="conflict")){const notes=KM.checkKey(key,a,"save").notes.map(n=>/^(.+), \w+ runs (.+?)(?: first)?\.$/.exec(n).slice(1)),mine=KM.statesOf(a);
+      KM.contexts().forEach((s,i)=>{const note=notes.find(([where])=>!where.startsWith("Elsewhere")&&holds[where](s))||!mine[i]&&notes.find(([where])=>where.startsWith("Elsewhere")&&holds[where](s)),got=KM.resolve(key,s);
+        if(note||mine[i]&&got!=="prefix")assert.equal(got,note?by(note[1]):"save",JSON.stringify([key,a,b,c,s.kind,notes]));});}
     KM.resetAll();
   }
+  // A key keeps its place among the others of its command when one before it is removed.
+  for(const id of ["align-left","select-all"]){KM.replaceBinding(id,KM.bindingsFor(id)[1],"F11","");const was=KM.bindingsFor(id).map(b=>b.key);assert.equal(was[1],"F11");KM.removeBinding(id,KM.bindingsFor(id)[0]);assert.deepEqual(KM.bindingsFor(id).map(b=>b.key),was.slice(1),id);KM.resetAll();}
   KM.addBinding("toggle-units","P W","");assert.ok(KM.conflicts().length);assert.equal(KM.resolve("P W",sch),"toggle-units");KM.resetAll();
 }
 KM.setBindings("toggle-units",[{key:"P"}]);c=KM.conflicts();assert.equal(c.length,26+16/*pcb-draw P sequences*/);assert.ok(c.every(x=>x.type==="shadow"));

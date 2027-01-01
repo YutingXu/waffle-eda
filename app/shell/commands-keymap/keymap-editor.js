@@ -390,6 +390,9 @@ globalThis.WaffleKeymapEditor = (() => {
         if(!chords.length)return;
         const key=chords.join(" "),press=presses.join(" ");
         const when=rec&&here===start||!here.place?here.when:where.when(cmd,here.rule,here.place,key),words=api.describeWhen(api.contextOf(cmd.when,when));
+        // (Another rule of Waffle's own for the same place would be a second row that reads the same.)
+        const now=where.of(cmd,when).label,has=now!=="Custom"&&(api.table().byCommand.get(cmd.id)||[]).find(r=>r.key===api.normalize(key)&&at(r).label===now&&!(rec&&r.key===rec.key));
+        if(has){status(title+" has "+api.display(key,true)+" already.");if(mine)focusRow(cmd,has.key,has.row.when||"");return;}
         const done=change(cmd,key,when,title+": "+api.display(key,true)+joined(words)+".",
           ()=>rec?api.replaceBinding(cmd.id,rec.row,key,when,press):api.addBinding(cmd.id,key,when,press),rec?rec.seat:PLACES.length);
         if(!rec&&done&&mine)focusRow(cmd,key,when);
