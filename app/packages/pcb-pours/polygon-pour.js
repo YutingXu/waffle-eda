@@ -9535,11 +9535,10 @@ globalThis.WafflePolygonPour=(()=>{
     const book=FAILED.get(doc),marked=book&&WaffleCopper.unverified(doc.pcbDrawing);
     return marked?Object.fromEntries(Object.entries(book).filter(([id])=>marked.includes(id))):{};
   }
+  // Whether copper is unverified since a pour failed: the pour's own, or that of a pour waiting for it, also once the
+  // failed one alone is filled. It is hidden until it is filled too.
   function hasFailures(doc){
-    const book=doc&&FAILED.get(doc),marked=book&&WaffleCopper.unverified(doc.pcbDrawing);
-    if(!marked?.length)return false;
-    for(const id of marked)if(own(book,id))return true;
-    return false;
+    return !!doc&&FAILED.has(doc)&&!!WaffleCopper.unverified(doc.pcbDrawing)?.length;
   }
   // The last refill of each pour this session ({id: {at (epoch ms), ms (solve and encode)}}), for the
   // Pours panel. Not stored in the document: a save or undo never changes because of it.
@@ -9557,7 +9556,7 @@ globalThis.WafflePolygonPour=(()=>{
     const book={...failures(doc)};
     for(const id of Object.keys(result.stats?.polygons||{}))if(!result.stats.polygons[id]?.failed)delete book[id];
     for(const f of result.failed||[])book[f.id]={reason:f.reason,at:Date.now(),sig:result.signatures?.[f.id]??null};
-    if(Object.keys(book).length)FAILED.set(doc,book);else FAILED.delete(doc);
+    if(Object.keys(book).length||result.unverified?.length)FAILED.set(doc,book);else FAILED.delete(doc);
   }
   // What a run did, from its result: the pours it filled (repoured, how many regions they have), those it could not fill,
   // each with its reason (failed), and those that wait for one of them (blocked). `why` says what was not filled ("" when
@@ -10572,7 +10571,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(!options.detached){noteFailures(doc,result);noteRefills(doc,result,repoured);}
     WaffleCopper.replace(doc,{pours:all,signatures:next,boardSignatures:nextBoard,version:SIGNATURE_VERSION,unverified:result.unverified,stamp:plan.sig||doc.sourcePourSignature,
       imported:kept.length?imported:undefined});
-    if(!options.detached&&!options.derived)syncRefillFault(doc);
+    if(!options.detached&&!options.derived)syncRefillFault(doc,!options.only);
     WaffleLayers.signed.made([plan.sig,...[...repoured].map(id=>signatures[id])],doc,defs,copperProject(doc,options));
     if (!options.detached && !options.derived) {
       const bases = copperBases(doc, next, repoured, nextBoard);
@@ -11898,9 +11897,11 @@ globalThis.WafflePolygonPour=(()=>{
     if(host.invalidateDocument&&(!host.docById||host.docById(d.id)===d))host.invalidateDocument(d.id,true);
     else if(host.doc?.()===d){host.invalidate?.();host.redraw?.();}
   }
-  function syncRefillFault(doc){
+  // The fault of a whole refill ends when no copper is unverified, or when a run that tried every stale pour reached its
+  // end (complete): what it could not fill has a failure of its own, which hides that copper (hasFailures).
+  function syncRefillFault(doc,complete=false){
     if(!doc||!refillFault(doc))return;
-    if((hasFailures(doc)||WaffleCopper.unverified(doc.pcbDrawing)?.length)&&polygons(doc).length)return;
+    if(WaffleCopper.unverified(doc.pcbDrawing)?.length&&polygons(doc).length&&!(complete&&hasFailures(doc)))return;
     if(WaffleFollow.clearFault("refill",doc))invalidateLiveDoc(live.host,doc);
   }
   // A timed-out or interrupted job has no result whose signatures can be trusted.
@@ -12170,9 +12171,9 @@ globalThis.WafflePolygonPour=(()=>{
       while(storedReads.has(doc))yield waitingReader(doc);
       if(!still())throw "moved"; // (its board was left meanwhile)
       if(copper.store())return WaffleFollow.again({asked:true});
+      syncRefillFault(doc,true);
       if(live.asked===doc)live.asked=null;
-      if(hasFailures(doc))return WaffleFollow.KEEP;
-      return refillFault(doc)?"cleared":true;
+      return true;
     }catch(e){
       if(e?.cancelled||e==="moved"||!still()){if(!stillHere(H,doc)&&live.asked===doc)live.asked=null;return WaffleFollow.again(o);}
       const lost=e?.unavailable||e?.code==="service-failed";
@@ -12414,9 +12415,6 @@ globalThis.WafflePolygonPour=(()=>{
         const A=pourAnim();
         if(A?.active?.(d))A.stop();
         invalidateLiveDoc(host,d);
-      },
-      done(d,v){
-        if(v==="cleared"&&d&&live.host===host)invalidateLiveDoc(host,d);
       },
       moved(){const d=host.doc?.();if(!live.asked&&WaffleFollow.pending("refill",d))live.asked=d;wakeSettle();}});
     host.on?.("replace",()=>{live.folderWait?.off?.();live.folderWait=null;live.withheld=null;cancelDragSpec("replace",false);bindProject();});

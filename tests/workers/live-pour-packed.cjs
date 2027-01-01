@@ -6,7 +6,7 @@
 // --against, to another tree's worker. Every message they answer is the same: each region's fields and run
 // keys, every run's bytes, the stamps and signatures. The rows are guarded (packed-mirror.cjs), and with the
 // short journal a row that left it and is still read fails the suite.
-// Run: node tests/workers/live-pour-packed.cjs [--quick] [--only <board>] [--against <tree>]   (--quick: no downloaded boards)
+// Run: node tests/workers/live-pour-packed.cjs [--quick] [--only <board>] [--rounds <n>] [--against <tree>]   (--quick: no downloaded boards)
 const assert = require("node:assert/strict");
 require("../support/follow.cjs").page({runs: true});
 const fs = require("node:fs"), path = require("node:path");
@@ -14,6 +14,7 @@ const oracle = require("../support/pour-oracle.cjs");
 const {appFile} = require("../support/app-source-paths.cjs");
 const {thread} = require("../support/packed-mirror.cjs");
 const app = path.join(__dirname, "../../app"), quick = process.argv.includes("--quick");
+const rounds = process.argv.includes("--rounds") ? +process.argv[process.argv.indexOf("--rounds") + 1] : 40; // (of faults, on the two boards with a measured rule)
 const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : null;
 const against = process.argv.includes("--against") ? path.resolve(process.argv[process.argv.indexOf("--against") + 1], "app") : null;
 for (const f of ["rooms", "dfa", "query-exchange", "undo-store", "finding-table", "sch-appearance", "vectorize", "live-pour-client", "diagnostics", "edit-selection", "edit-summary", "board-edit", "prefs"]) require(appFile(f + ".js"));
@@ -256,15 +257,69 @@ async function session(name, project, steps) {
     assert.equal((await P.settle(board, defs, {project})).state, "current", what); assert.equal(P.live.speculativeStats().hits, hits + !switched, name + (switched ? ": not taken at " : ": taken at ") + what); whole(what);
     edits.move(); assert.equal((await P.settle(board, defs, {project})).state, "current", what); whole("an edit after " + what);
   };
+  const idle = async () => { P.live.schedule(); while (P.live.busy) await new Promise(setImmediate); };
+  // The refill of this edit fails as a whole: it gives no result, or (lost) its worker is gone.
+  const broken = async (edit, lost = false) => {
+    const {client} = P._internal.keptState().live, {refill} = client;
+    client.refill = async () => { client.refill = refill; throw Object.assign(Error("a real fault"), lost && {code: "service-failed"}); };
+    try { await edit(); await idle(); } finally { client.refill = refill; }
+  };
+  // What is drawn, and what outputs take, is the copper of a full repour of the board as it is, or it is left out.
+  const drawn = () => P.tiles.displayPours(board, defs, {project}).filter(x => x.polygon != null);
+  const honest = what => {
+    const {full, result} = repoured(), none = new Set([...result.failed.map(f => f.id), ...result.blocked]), shown = drawn(), text = list => JSON.stringify(list);
+    const of = (list, id) => list.filter(x => x.polygon === id);
+    for (const id of new Set(shown.map(x => x.polygon))) if (live().some(p => p.id === id)) {
+      assert.ok(!none.has(id), name + ", " + what + ": " + id + " cannot be filled and is drawn");
+      assert.equal(text(of(shown, id)), text(of(full.pcbDrawing.pours, id)), name + ", " + what + ": the copper drawn for " + id);
+    }
+    // (which pours differ, not their copper)
+    const same = (list, at) => assert.deepEqual(live().map(p => p.id).filter(id => text(of(list, id)) !== text(of(full.pcbDrawing.pours, id))), [], name + ", " + what + ": " + at);
+    const quick = P.outputCopper(board, defs, {project, solve: false});
+    if (quick.state === "pending") assert.equal(quick.regions, null); else same(quick.regions, "the copper of the outputs, " + quick.state);
+    if (!none.size && quick.state === "pending") same(P.outputCopper(board, defs, {project}).regions, "the copper filled for the outputs");
+    if (quick.state === "current") assert.equal(shown.length, full.pcbDrawing.pours.filter(x => x.polygon != null).length, name + ", " + what + ": all of it is drawn");
+    return quick.state;
+  };
+  // Random edits between refills that fail as a whole, pours that fail alone, pours filled alone and a rule that cannot
+  // be asked. Nothing waits for the copper in between (P.settle), which would repour all.
+  const faulty = async rounds => {
+    const twin = board.items.filter(i => i.kind === "part")[2], {ref} = twin, seen = {}, pick = list => list[Math.floor(r() * list.length)];
+    const some = () => pick([edits.move, edits.several, edits.net, edits.add, edits.undo])();
+    const ways = {
+      edit: some, broken: () => broken(edits.several), lost: () => broken(edits.several, true),
+      "rule off": () => host.edit(() => { twin.ref = "U1"; }), "rule on": () => host.edit(() => { twin.ref = ref; }),
+      // (the core fails once, and the run goes on)
+      "one fails": () => {
+        const core = P._internal.core, {solve} = core; let calls = Math.floor(r() * 4), result;
+        core.solve = task => { if (!calls--) throw Error("a fault of its own"); return solve(task); };
+        try { host.edit(() => { shift(one(copper)); result = P.apply(board, defs, {project, reuse: false}); }); } finally { core.solve = solve; }
+        if (calls < 0) assert.ok(result.failed.some(f => f.reason.includes("a fault of its own")));
+      },
+      "one filled": () => {
+        const hidden = new Set(live().map(p => p.id)); for (const x of drawn()) hidden.delete(x.polygon);
+        const {id} = pick(live()); let filled; host.edit(() => { filled = P.apply(board, defs, {project, only: [id]}); });
+        const done = new Set(Object.entries(filled.stats.polygons).filter(([, p]) => !p.failed).map(([id]) => id));
+        for (const x of drawn()) assert.ok(!hidden.has(x.polygon) || done.has(x.polygon), name + ": " + x.polygon + " was hidden, was not filled and is drawn after " + id + " alone was");
+      }
+    };
+    for (let k = 0; k < rounds; k++) { const way = pick(Object.keys(ways)); await ways[way](); await idle(); const state = way + ": " + honest("fault round " + k + ", " + way); seen[state] = (seen[state] || 0) + 1; }
+    host.edit(() => { twin.ref = ref; }); await idle();
+    assert.equal((await P.settle(board, defs, {project})).state, "current"); honest("the faults are over"); whole("the faults are over");
+    return seen;
+  };
   // While two parts have the name a rule is measured from, the worker says which rule stopped the pours and they keep
   // their copper; edits made meanwhile, more than a short journal keeps, are in the copper once the rule can be asked.
   const stopped = async round => {
     const twin = board.items.filter(i => i.kind === "part")[1 + round], {ref} = twin, before = JSON.stringify(board.pcbDrawing.pours), from = answers.length;
-    const refused = async () => { assert.equal((await P.settle(board, defs, {project})).state, "pending"); assert.equal(JSON.stringify(board.pcbDrawing.pours), before, name + ": they keep their copper"); };
-    host.edit(() => { twin.ref = "U1"; }); await refused();
+    // A refill failed as a whole before the rule did: that fault ends with the next refill that runs to its end.
+    await broken(() => edits.move()); assert.equal(P.stateOf(board, defs).failed, "a real fault");
+    const refused = async () => { assert.equal((await P.settle(board, defs, {project})).state, "pending"); const left = WaffleCopper.unverified(board.pcbDrawing), of = pours => JSON.stringify(pours.filter(x => left.includes(x.polygon))); assert.equal(of(board.pcbDrawing.pours), of(JSON.parse(before)), name + ": they keep their copper"); };
+    host.edit(() => { twin.ref = "U1"; }); await idle(); await refused(); assert.equal(P.stateOf(board, defs).failed, null, "the rule stops the pours, not the fault before it");
     const tried = answers.slice(from).filter(m => m.type === "result").map(m => m.result), failed = tried.find(r => r.ids.length)?.failed ?? [];
     assert.ok(failed.length > 1, name + ": the worker tried the pours"); assert.ok(failed.every(f => /^a design rule could not be applied \(Near U1.*Choose a unique object/.test(f.reason)), JSON.stringify(failed));
-    assert.deepEqual(Object.keys(P.failures(board)).sort(), live().map(p => p.id).filter(id => failed.some(f => f.id === id)).sort());
+    // (a pour that now waits for a stopped one keeps the failure of its own last try)
+    assert.deepEqual(Object.entries(P.failures(board)).filter(([, f]) => f.reason !== "a real fault").map(([id]) => id).sort(), live().map(p => p.id).filter(id => failed.some(f => f.id === id)).sort());
     for (let k = 0; k < 4 + round; k++) { [edits.move, edits.several, edits.net][k % 3](); await refused(); }
     host.edit(() => { twin.ref = ref; });
     assert.equal((await P.settle(board, defs, {project})).state, "current"); assert.deepEqual(P.failures(board), {});
@@ -292,6 +347,7 @@ async function session(name, project, steps) {
       for (const id of [anchor.id, "hole"]) assert.equal(await held(id, i => { i.x += 1.5; i.y += .5; }), 0);
       assert.ok(await held(board.items.filter(i => i.kind === "part")[1].id, i => { i.ref = "U1"; }));
       await stopped(k === 8 ? 1 : 0);
+      if (k === 8) { const seen = await faulty(rounds); if (process.argv.includes("--rounds")) console.log(seen); }
     }
   }
   P.live.reset(); delete G.WaffleAdaptive; G.WaffleKernelHost?.provide?.("adaptive", null); delete G.WaffleAdaptiveSensors; prefer(true);

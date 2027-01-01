@@ -122,22 +122,18 @@ for (const fn of [
     F.plan("give"); eq([F.state("give", c), F.fault("give", c).message], ["pending", "no engine"]); h.settle(); ge.take();
     eq([pass("gives up"), pass("ends well")], [["failed", "no engine", []], ["current", undefined, ["done a2"]]]);
     ge.done.clear(); pass("fails"); F.cancel("give"); eq([F.state("give", c), F.fault("give", c)], ["old", null]);
-    // stop(id, doc), clearFault(id, doc), and KEEP sentinel preserve/clear faults with per-doc scoping.
+    // stop(id, doc) keeps a fault and clearFault(id, doc) clears it, each for its document alone.
     {
       const [x, y] = docs("x", "y"); let mode = "fail";
       const ke = engine("keepc", [x, y], {delay: () => 0, *start(d) {
         yield {ask: d.id};
         if (mode === "fail") throw Error("boom " + d.id);
-        if (mode === "keep") return F.KEEP;
         ke.done.set(d, d.at);
         return "ok:" + d.id;
       }});
       F.plan("keepc"); h.settle();
       h.say({value: 1}, 0); h.say({value: 1}, 0);
       eq([F.fault("keepc", x)?.message, F.fault("keepc", y)?.message], ["boom x", "boom y"]);
-      // F.KEEP preserves prior fault and skips done().
-      mode = "keep"; ke.take(); F.plan("keepc", {doc: x}); h.settle(); h.say({value: 1}, 0);
-      eq([F.state("keepc", x), F.fault("keepc", x)?.message, ke.take()], ["failed", "boom x", []]);
       // F.stop(id, doc) stops pending work for x without wiping x's fault or cancelling y's work.
       mode = "ok"; F.plan("keepc"); h.settle();
       eq([F.pending("keepc", x), F.pending("keepc", y)], [true, true]);
@@ -148,7 +144,7 @@ for (const fn of [
       assert.equal(F.clearFault("keepc", x), false);
       assert.equal(F.clearFault("keepc"), false);
       eq([F.fault("keepc", x), F.fault("keepc", y)?.message, F.pending("keepc", y)], [null, "boom y", true]);
-      // Finishing y with a non-KEEP value clears y's fault and calls done().
+      // Finishing y with a value clears y's fault and calls done().
       ke.take(); h.say({value: 1}, 1);
       eq([F.state("keepc", y), F.fault("keepc", y), ke.take()], ["current", null, ["done yok:y"]]);
       // clearFault does not wipe a "done" entry.
