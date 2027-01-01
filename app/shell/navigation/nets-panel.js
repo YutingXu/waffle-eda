@@ -12,6 +12,7 @@
 //   WaffleNetsPanel.summary(doc, defs, {connections, lengths, classes, hierarchy, instanceId}) → rows
 //   WaffleNetsPanel.wireNets(hierarchy, docId, instanceId) → Map(wire id → net) of a sheet as one occurrence shows it
 //   WaffleNetsPanel.wireColors(wireNets, colours) → Map(wire id → colour), what the canvas paints (opts.wireColors)
+//   WaffleNetsPanel.recolour(owner(doc, project), {net: colour or null}) → sets and clears net colours
 //   WaffleNetsPanel.classOf(classes) → net → class name
 //   WaffleNetsPanel.classColours(rows, palette) → {net: colour} for "colour by class"
 globalThis.WaffleNetsPanel = (() => {
@@ -112,10 +113,16 @@ globalThis.WaffleNetsPanel = (() => {
   let host = null, override = true;
   try {override = globalThis.localStorage?.getItem("atrium-net-colours") !== "0";} catch {}
   // What holds the net colours that a document shows: the board itself, or the project of a sheet.
-  const owner = d => d?.kind === "schematic" ? host.project() : d?.kind === "pcb" ? d : null;
+  const owner = (d, project = host?.project()) => d?.kind === "schematic" ? project : d?.kind === "pcb" ? d : null;
   function colors(d) {
     const held = owner(d)?.netColors;
     return held && typeof held === "object" ? held : {};
+  }
+  // Gives nets a colour, or none, on what holds the colours: {net: "#rrggbb" or null}.
+  function recolour(held, changes) {
+    const map = {...held.netColors};
+    for (const [net, value] of Object.entries(changes)) if (value) map[net] = value; else delete map[net];
+    if (Object.keys(map).length) held.netColors = map; else delete held.netColors;
   }
   function setOverride(on) {
     override = !!on;
@@ -159,6 +166,6 @@ globalThis.WaffleNetsPanel = (() => {
   }
   C?.ready(attach);
 
-  return {summary, wireNets, wireColors, filterRows, ensureSchematicProject, classOf, classColours, PALETTE, owner, colors, shown, toggle, reveal, setOverride, override:() => override, attach,
+  return {summary, wireNets, wireColors, filterRows, ensureSchematicProject, classOf, classColours, PALETTE, owner, colors, recolour, shown, toggle, reveal, setOverride, override:() => override, attach,
     isOpen:() => globalThis.WaffleNetsTable?.isOpen() || false, rows:() => globalThis.WaffleNetsTable?.rows() || []};
 })();

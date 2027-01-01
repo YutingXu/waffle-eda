@@ -82,5 +82,11 @@ globalThis.WaffleAltiumNetCase = (() => {
     if([...to.values(),...back.values()].some(s=>s.size>1))return {name:same,net:same,joined:met};
     return {name,net:n=>to.has(n)?[...to.get(n)][0]:name(n),joined:joined(model,drawing(model),after)};
   }
-  return {joins,apartNames};
+  // The names that the project's nets have when its sheets, with the names that name() gives, are read back from new
+  // Altium files: Map(net => Set). A net without a name gets Altium's own there.
+  function writtenNames(project,name) {
+    const sheets=new Set(project.documents.filter(d=>d.kind==="schematic")),model=renamed(project,sheets,name,n=>n);
+    return meet(WaffleHierarchy.compile({...model,documents:model.documents.map(d=>d.kind==="schematic"?{...d,netNaming:"first-pin"}:d)}),WaffleHierarchy.compile(project));
+  }
+  return {joins,apartNames,writtenNames};
 })();

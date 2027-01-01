@@ -40,6 +40,11 @@ const strokes = (text, color) => [...text.matchAll(new RegExp(color, "gi"))].len
   const marks = text => JSON.parse(JSON.stringify(text)).match(/<path[^>]*>/g) || [];
   const rest = marks(coloured).filter(m => !m.includes(BLUE));
   assert.deepEqual(rest, marks(plain), "nothing else changes");
+  // A band lies over a filled shape that is behind its wire, and goes with a wire that one covers.
+  const fill = id => ({id, kind:"graphic", fill:true, points:[[-5, -5], [60, -5], [60, 60], [-5, 60]], schPaint:{fill:"#123456"}}), at = text => [text.indexOf(BLUE), text.lastIndexOf(BLUE), text.indexOf("#123456")];
+  top.items.unshift(fill("behind")); const over = at(svg(project, top)); assert.ok(over[2] >= 0 && over[2] < over[0]);
+  top.items.push(top.items.shift()); const under = at(svg(project, top)); assert.ok(under[1] >= 0 && under[1] < under[2]);
+  top.items.pop();
   assert.ok(marks(coloured).findLastIndex(m => m.includes(BLUE)) < marks(coloured).findIndex(m => m === marks(plain).at(-1)), "the bands are underneath");
   assert.doesNotThrow(() => call("render", {format:"png", document_id:top.id}));
   call("release");
@@ -51,6 +56,7 @@ const strokes = (text, color) => [...text.matchAll(new RegExp(color, "gi"))].len
   const after = ["color", "mono"].map(color => size({color}));
   assert.ok(after[0] > before[0]);
   assert.equal(after[1], before[1]);
+  assert.equal(size({color:"color", netColours:false}), before[0], "the dialog leaves them out while F5 has them off");
 }
 { // To an Altium project file and back.
   const {project} = fixture();
@@ -65,5 +71,30 @@ const strokes = (text, color) => [...text.matchAll(new RegExp(color, "gi"))].len
   assert.ok(named.notes.some(n => /Net colours not read.*X\.$/.test(n)));
   delete project.netColors;
   assert.doesNotMatch(WaffleAltiumExport.exportProject(project).files.find(f => /\.PrjPcb$/.test(f.name)).content, /NetInfos/);
+}
+{ // The same wires are coloured once the files are read back, whatever their nets are called there.
+  const coloured = p => {
+    const compiled = WaffleHierarchy.compile(p), out = [];
+    for (const i of compiled.instances) for (const [id, c] of N.wireColors(N.wireNets(compiled, i.doc.id, i.id), p.netColors || {})) out.push(c + " " + JSON.stringify(i.doc.items.find(w => w.id === id).points.map(q => q.map(v => Math.round(v * 10)))) + " " + i.doc.name);
+    return out.sort();
+  };
+  const trip = p => WaffleTranslatorAdapters.altium.import(WaffleAltiumExport.exportProject(p).files.filter(f => f.bytes), {}, {add() {}, note() {}, track() {}, produced() {}}).model;
+  // An unnamed net is Net-R1-2 here and NetR1_2 there.
+  const p = A.project("Unnamed", WaffleParts.catalogue), def = p.library.find(d => d.symbol?.pins?.length === 2), sheet = p.documents.find(d => d.kind === "schematic");
+  p.documents = [sheet];
+  const [one, two] = def.symbol.pins;
+  sheet.items.push(...["R1", "R2"].map((ref, k) => ({id:ref, kind:"part", def:def.id, ref, x:k * 50.8, y:0, angle:0, value:"1"})), {id:"w", kind:"wire", points:[[two.x, two.y], [50.8 + one.x, one.y]]});
+  const name = WaffleHierarchy.compile(p).byDoc.get(sheet.id).byWire.get("w"); assert.match(name, /^Net-/);
+  p.netColors = {[name]:RED};
+  assert.equal(coloured(p).length, 1); assert.deepEqual(coloured(trip(p)).map(c => c.slice(0, 7)), [RED]);
+  // Names that differ only in letter case get a number there, and nets of one name on several sheets a suffix.
+  const q = A.project("Case", []); q.documents = ["clk", "CLK", "clk"].map((text, k) => { const s = A.sheet("schematic", "S" + k); s.items.push({id:"w" + k, kind:"wire", points:[[0, 0], [20, 0]]}, {id:"n" + k, kind:"netlabel", x:0, y:0, text}); return s; });
+  const board = A.sheet("pcb", "Board"); q.documents.push(board);
+  board.items.push(...["clk", "CLK", "clk_S2"].map((net, k) => ({id:"t" + k, kind:"track", layer:"Top", width:.2, net, points:[[0, k * 3], [5, k * 3]]})));
+  WaffleProjectRules.setNetScope(q, "hierarchical");
+  const nets = WaffleHierarchy.compile(q).nets.map(n => n.name); assert.equal(nets.length, 3);
+  q.netColors = Object.fromEntries(nets.map((n, k) => [n, [RED, "#00ff00", BLUE][k]]));
+  const colours = list => list.map(c => c.slice(0, 7) + c.slice(-3)).sort();
+  assert.deepEqual(colours(coloured(trip(q))), colours(coloured(q)));
 }
 console.log("PASS net colours on schematics: nets of each occurrence, pictures, PDFs and the Altium project file");

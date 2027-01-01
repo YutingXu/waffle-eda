@@ -50,14 +50,9 @@ globalThis.WaffleImportLink=(()=>{
   // the board's, else that of a hidden pin, else the first. Where the board, or the sheets it leaves alone, have
   // two spellings as two nets, all stay as they are. The item keeps what its file says in schSource.spelling, so
   // an edited copy of the file keeps it too (source-copy.js sourceItemProjection); a hidden pin keeps its name.
-  // netColors: the colours of nets that the Altium project gives, kept under the names that the sheets now spell.
-  function joinSpellings(project,incoming,netColors={}){
+  function joinSpellings(project,incoming){
     const SO=globalThis.WaffleSchObjects,sheets=project.documents.filter(d=>d.kind==="schematic"&&/\.schdoc$/i.test(d.sourceName||""));
-    const colour=namesOf=>{
-      const named=Object.entries(netColors).flatMap(([n,c])=>[...namesOf(n.toUpperCase())||[n]].map(name=>[name,c]));
-      if(named.length)project.netColors={...Object.fromEntries(named),...project.netColors};
-    };
-    if(!SO||!sheets.some(d=>incoming.has(d.id))){if(incoming.size)colour(()=>null);return [];}
+    if(!SO||!sheets.some(d=>incoming.has(d.id)))return [];
     const defs=new Map(project.library.map(d=>[d.id,d])),spelled=new Map(),still=new Map(),board=new Map(),hidden=new Map();
     const add=(map,name)=>{const k=name.toUpperCase();if(!name)return;if(!map.has(k))map.set(k,new Set());map.get(k).add(name);};
     const names=i=>[...(typeof i.text==="string"&&["netlabel","power","port","offsheet"].includes(i.kind)?[[i,"text"]]:[]),
@@ -70,14 +65,13 @@ globalThis.WaffleImportLink=(()=>{
       for(const i of d.items)for(const [o,k] of names(i))for(const m of SO.busMembers(o[k])){add(spelled,m);if(fixed)add(still,m);}
     }
     const mixed=new Set([...spelled].filter(([,s])=>s.size>1).map(([k])=>k));
-    if(!mixed.size){colour(k=>spelled.get(k));return [];}
+    if(!mixed.size)return [];
     const onBoard=n=>{if(n&&mixed.has(String(n).toUpperCase()))add(board,String(n));};
     for(const d of project.documents)if(d.kind==="pcb"&&/\.pcbdoc$/i.test(d.sourceName||""))for(const i of d.items){onBoard(i.net);for(const n of Object.values(i.pinNets||{}))onBoard(n);}
     const chosen=new Map(),apart=[];
     for(const k of mixed)if(board.get(k)?.size>1||still.get(k)?.size>1)apart.push([...spelled.get(k)].join(", "));
       else chosen.set(k,[...(still.get(k)||board.get(k)||hidden.get(k)||spelled.get(k))][0]);
     const one=n=>chosen.get(n.toUpperCase())??n;
-    colour(k=>chosen.has(k)?[chosen.get(k)]:spelled.get(k));
     const whole=name=>{
       if(!SO.isBus(name))return one(name);
       // A bus takes the prefix that all its members have.
@@ -99,6 +93,18 @@ globalThis.WaffleImportLink=(()=>{
     return [...say("Altium joins net names that differ only in letter case, so each has one spelling here",[...chosen].map(([k,n])=>[...spelled.get(k)].join(", ")+" → "+n)),
       ...say("Sheets already in the project keep their spelling of these net names, which is not the board's",against.map(([k,n])=>n+" (board: "+[...board.get(k)][0]+")")),
       ...say("Net names that differ only in letter case stay apart, as the board or a sheet already in the project has them as separate nets",apart)];
+  }
+  // The colours of nets that the Altium project gives (netColors) join the project's own, which stay. Altium's names may
+  // differ in letter case from those of the nets here; one that has no net yet waits for its sheet.
+  function colourNets(project,netColors){
+    const own=project.netColors||{};
+    if(!Object.keys({...netColors,...own}).length)return;
+    const names=new Map();
+    if(project.documents.some(d=>d.kind==="schematic"&&/\.schdoc$/i.test(d.sourceName||"")))
+      for(const {name} of globalThis.WaffleHierarchy.compile(project).nets){const k=name.toUpperCase();names.set(k,[...names.get(k)||[],name]);}
+    const named=map=>Object.entries(map).flatMap(([n,c])=>(names.get(n.toUpperCase())||[n]).map(name=>[name,c]));
+    const waiting=Object.fromEntries(Object.entries(own).filter(([n])=>!names.get(n.toUpperCase())?.includes(n)));
+    project.netColors=Object.fromEntries([...named(netColors),...named(waiting),...Object.entries(own).filter(([n])=>!Object.hasOwn(waiting,n))]);
   }
   const base=n=>String(n||"").split(/[\\/]/).pop().trim().toUpperCase();
   // The sheet files that an Altium sheet symbol opens: it may name the file without its extension.
@@ -148,7 +154,8 @@ globalThis.WaffleImportLink=(()=>{
         s.sheet=found[0].id;
         if(found.length>1)twice.add(found[0].sourceName);
       }
-    const spellings=joinSpellings(project,incoming,netColors);
+    const spellings=joinSpellings(project,incoming);
+    colourNets(project,netColors);
     const defs=new Map(project.library.map(d=>[d.id,d])),groups=new Map(),used=new Map(),messages=new Map();
     const warn=(why,ref)=>{if(!messages.has(why))messages.set(why,new Set());messages.get(why).add(ref);};
     for(const name of twice)warn("Several sheets have the file name of a child sheet; its sheet symbols open the first",name);

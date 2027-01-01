@@ -2061,9 +2061,9 @@ globalThis.WaffleAltiumExport = (() => {
     let parameterIndex=0;
     for(const [name,value] of named.values())parameterLines.push("[Parameter"+(++parameterIndex)+"]","Name="+name,"Value="+value,"");
     // The colours of nets on the sheets. (A board's are in its own file.)
-    const colourLines=[], unwritten=[];
-    for(const [net,color] of Object.entries(project.netColors||{})){
-      const name=nets.name(net), ref=AR.colorRef(color);
+    const colourLines=[], unwritten=[], written=project.netColors&&WaffleAltiumNetCase.writtenNames(project,nets.name);
+    for(const [net,color] of Object.entries(project.netColors||{}))for(const name of written.get(net)||[net]){
+      const ref=AR.colorRef(color);
       if(ref==null || name!==name.trim() || /[|\r\n\0]/.test(name)){unwritten.push(net);continue;}
       colourLines.push("Net"+(colourLines.length+1)+"=NetName="+name+"|NetColor=$"+ref.toString(16).toUpperCase().padStart(8,"0"));
     }

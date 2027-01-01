@@ -47,11 +47,11 @@ def worker_contract():
         (() => {
             const worker = globalThis.WaffleCommandsHeadless;
             // These arguments select the edit path of the conditional commands.
-            const editArgs = {replacement:"", action:"remove", size:"A4", changes:[]};
+            const editArgs = {replacement:"", action:"remove", size:"A4", changes:[], colours:{}};
             return JSON.stringify({
                 kinds: Object.fromEntries(worker.names().map(name => [name, worker.kind(name, editArgs)])),
                 unknown: ["constructor", "insert-palette"].map(name => worker.kind(name, {})),
-                inspections: [worker.kind("find_replace", {}), worker.kind("stitch_vias", {action:"status"}), worker.kind("sheet_setup", {}), worker.kind("flex_setup", {})],
+                inspections: [worker.kind("find_replace", {}), worker.kind("stitch_vias", {action:"status"}), worker.kind("sheet_setup", {}), worker.kind("flex_setup", {}), worker.kind("net_colours", {})],
                 sheetSizes: globalThis.WaffleSchAppearance.sheetSizes.map(size => size.name)
             });
         })()
@@ -225,7 +225,7 @@ class Inventory(unittest.TestCase):
         worker = worker_contract()
         self.assertEqual(worker["kinds"], {name: spec["kind"] for name, spec in C.COMMANDS.items()})
         self.assertEqual(worker["unknown"], [None, None])
-        self.assertEqual(worker["inspections"], ["read"] * 4)
+        self.assertEqual(worker["inspections"], ["read"] * 5)
         # The paper sizes sheet_setup and add_document offer are the ones the sheet appearance owns.
         self.assertEqual(C.SHEET_SIZES, worker["sheetSizes"])
 
@@ -320,6 +320,9 @@ class Smoke(unittest.TestCase):
             ("set_grid", {"document_id": P, "grid": 0.5}, "plan", True),
             ("set_units", {"units": "mil"}, "plan", True),
             ("set_hop_overs", {"document_id": S, "on": True}, "plan", True),
+            ("net_colours", {"document_id": S}, None, True),
+            ("net_colours", {"document_id": S, "colours": {"GND": "#6fa8dc"}}, "plan", True),
+            ("net_colours", {"document_id": P, "colours": {"GND": "#6fa8dc", "OLD": None}}, "plan", True),
             ("add_document", {"kind": "schematic", "name": "Power"}, "plan", True),
             ("sheet_setup", {"document_id": S}, None, True),
             ("sheet_setup", {"document_id": S, "size": "A3", "orientation": "portrait"}, "plan", True),

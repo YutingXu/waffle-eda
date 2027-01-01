@@ -159,8 +159,8 @@ globalThis.WaffleNetsTable = (() => {
     });
     tbody.addEventListener("dblclick", e => {const tr = e.target.closest("tr[data-r]"); if (tr) {choose(Number(tr.dataset.r)); zoom(view[Number(tr.dataset.r)]);}});
     table.addEventListener("keydown", keys);
-    picker.addEventListener("input", () => setColour(picker.dataset.net, picker.value, true));
-    picker.addEventListener("change", () => setColour(picker.dataset.net, picker.value, false));
+    picker.addEventListener("input", () => {previewing = {...picking, value:picker.value}; host.invalidate();});
+    picker.addEventListener("change", () => setColour(picking.net, picker.value, picking.at));
     return true;
   }
   function keys(e) {
@@ -176,7 +176,7 @@ globalThis.WaffleNetsTable = (() => {
     if (e.key.toLowerCase()==="r" && r && host.doc().kind==="pcb" && !e.ctrlKey && !e.metaKey) {e.preventDefault();e.stopPropagation();routeSelected(r);return;}
     if (e.key === "Enter" && r) {e.preventDefault(); e.stopPropagation(); if (e.shiftKey) zoom(r); else highlight(r); return;}
     if ((e.key === "c" || e.key === "C") && r && !e.ctrlKey && !e.metaKey) {e.preventDefault(); e.stopPropagation(); pickColour(r); return;}
-    if ((e.key === "Delete" || e.key === "Backspace") && r && colors(host.doc())[r.name]) {e.preventDefault(); e.stopPropagation(); setColour(r.name, "", false); return;}
+    if ((e.key === "Delete" || e.key === "Backspace") && r && colors(host.doc())[r.name]) {e.preventDefault(); e.stopPropagation(); setColour(r.name, ""); return;}
     if (e.key === "Escape") {e.preventDefault(); e.stopPropagation(); host.setHighlight(""); host.canvas()?.focus(); return;}
     if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
   }
@@ -310,23 +310,25 @@ globalThis.WaffleNetsTable = (() => {
     });
   }
   function pickColour(r) {
-    if (!r || !owner(host.doc())) return;
-    ui.picker.dataset.net = r.name; ui.picker.value = colors(host.doc())[r.name] || PALETTE[rows.indexOf(r) % PALETTE.length];
+    const held = owner(host.doc());
+    if (!r || !held) return;
+    endPreview();
+    picking = {owner:held, net:r.name, at:opened()}; ui.picker.value = colors(host.doc())[r.name] || PALETTE[rows.indexOf(r) % PALETTE.length];
     ui.picker.click();
   }
-  let previewing = null;
+  // What the colour picker is open for, and the colour it shows at the moment. It stays so when another document opens.
+  let picking = null, previewing = null;
+  const opened = () => WaffleProjectSession.command(host, {document:false});
+  function endPreview() {if (previewing) {previewing = null; host.invalidate();}}
   // What a colour edit changes, for the undo journal: the net colours of the board, or of the project for its sheets.
   const COLOURS = held => [held === host.project() ? {fields:["netColors"]} : {doc:held, items:[], fields:["netColors"]}];
-  function setColour(net, value, preview) {
-    const d = host.doc(), held = owner(d);
-    if (!net || !held) return;
-    if (preview) {previewing = {owner:held, net, value}; host.invalidate(); return;}
-    previewing = null;
-    host.edit(() => {
-      const map = {...colors(d)};
-      if (value) map[net] = value; else delete map[net];
-      if (Object.keys(map).length) held.netColors = map; else delete held.netColors;
-    }, undefined, COLOURS(held));
+  // at: the project and document the colour is for. Once another project is open nothing is changed, and that is said.
+  function setColour(net, value, at = opened()) {
+    const held = owner(at.doc, at.project);
+    let done = false;
+    endPreview();
+    at.edit(() => {N.recolour(held, {[net]:value}); done = true;}, undefined, COLOURS(held));
+    if (!done) return;
     if (value && !N.override()) setOverride(true);
     host.info(value ? "Net " + net + " coloured " + value : "Net colour removed from " + net);
   }
@@ -356,6 +358,7 @@ globalThis.WaffleNetsTable = (() => {
   }
   function clearColours() {
     const held = owner(host.doc());
+    endPreview();
     if (!held?.netColors) return;
     host.edit(() => {delete held.netColors;}, undefined, COLOURS(held));
     host.info("Net colours cleared");

@@ -432,9 +432,9 @@ globalThis.WafflePrint = (() => {
     // previews and in synchronous headless exports with unavailable sources.
     opts.assets = ctx.o.assets || new Map();
     // In black and white a band under a wire would be one thick line.
-    if (job.doc.kind === "schematic" && ctx.project.netColors && ctx.o.color !== "mono") {
+    if (job.doc.kind === "schematic" && ctx.project.netColors && ctx.o.netColours !== false && ctx.o.color !== "mono") {
       const N = globalThis.WaffleNetsPanel;
-      if (N.override()) opts.wireColors = N.wireColors(N.wireNets(ctx.compiled(), job.doc.id, job.instanceId), ctx.project.netColors);
+      opts.wireColors = N.wireColors(N.wireNets(ctx.compiled(), job.doc.id, job.instanceId), ctx.project.netColors);
     }
     opts.calculationRecords = ctx.calculations?.sheet(job.doc,job.instanceId) || new Map();
     const widgets = globalThis.WaffleSheetWidgets;

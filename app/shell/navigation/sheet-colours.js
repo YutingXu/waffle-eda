@@ -4,21 +4,25 @@
 globalThis.WaffleSheetColours = (() => {
   const C = globalThis.WaffleNavCommon, N = globalThis.WaffleNetsPanel;
   const sheets = new WeakMap();
-  // The net of each wire on a sheet. A frame asks when the design moved on since the last answer, and shows that answer
+  // The net of each wire on a sheet, for each of its occurrences that was on view. A frame asks when the design moved on since the last answer, and shows that answer
   // until the next one comes.
   function wireNets(host, d) {
     const S = globalThis.WaffleProjectSession, project = host.project(), at = S.designMark(host), instanceId = C.paletteInstance(host, d.id);
-    let sheet = sheets.get(d);
-    if (!sheet || sheet.project !== project || sheet.instanceId !== instanceId) sheets.set(d, sheet = {project, instanceId, at:null, nets:new Map(), asked:false});
+    if (sheets.get(d)?.project !== project) sheets.set(d, {project, shown:new Map()});
+    const {shown} = sheets.get(d), sheet = shown.get(instanceId) || {at:null, nets:new Map(), asked:false, aborted:0, said:""};
+    shown.set(instanceId, sheet);
     if (sheet.asked || sheet.at && S.sameDesign(sheet.at, at) || host.drag?.()?.before) return sheet.nets;
     sheet.asked = true;
     Promise.resolve(N.ensureSchematicProject(host)).then(() => globalThis.WaffleLazy.need("WaffleDesignWorker"))
       .then(worker => worker.run(host, "schematic-wires", {docId:d.id, instanceId}))
-      .then(({nets}) => {sheet.nets = nets; sheet.at = at;}, error => {
-        // An edit during the request: the next frame asks again.
-        if (error?.name === "AbortError") return;
-        sheet.at = at;
-        host.info(error.message || String(error));
+      .then(({nets}) => {Object.assign(sheet, {nets, at, aborted:0, said:""});}, error => {
+        // An edit during the request: the next frame asks again, a few times.
+        const aborted = error?.name === "AbortError";
+        if (aborted && ++sheet.aborted < 4) return;
+        sheet.at = at; sheet.aborted = 0;
+        // A sheet that cannot be read is named once, not after every edit.
+        const text = error.message || String(error);
+        if (!aborted && text !== sheet.said) host.info(sheet.said = text);
       }).finally(() => {sheet.asked = false; host.invalidate();});
     return sheet.nets;
   }

@@ -66,7 +66,18 @@ async function sheetNetColours(browser) {
     // One undo step each way, and Clear colours.
     await page.evaluate(() => WaffleNavHost.act("undo")); assert.equal(await stored(), null); await beside([30, 0], null, "undone");
     await page.evaluate(() => WaffleNavHost.act("redo")); assert.deepEqual(await stored(), {GND:"#6fa8dc"}); await beside([30, 0], "#6fa8dc", "redone");
-    await page.locator(".panel-nets button", {hasText:"Clear colours"}).click(); assert.equal(await stored(), null);
+    // The colour goes where its picker was opened, whatever document is open by then, and Clear colours ends a picking.
+    await pick("SIG", "#00aa00", "input"); await beside([30, 20], "#00aa00", "another colour being picked");
+    await page.evaluate(() => { const H = WaffleNavHost; H.selectDocument(H.project().documents.find(d => d.kind === "pcb").id); const p = document.querySelector(".nets-picker"); p.value = "#00aa00"; p.dispatchEvent(new Event("change")); });
+    assert.deepEqual(await stored(), {GND:"#6fa8dc", SIG:"#00aa00"});
+    assert.equal(await page.evaluate(() => WaffleNavHost.doc().kind === "pcb" && !WaffleNavHost.doc().netColors), true);
+    await sheet("One"); await beside([30, 20], "#00aa00", "the sheet it was picked on");
+    await pick("SIG", "#ff00ff", "input"); await beside([30, 20], "#ff00ff", "picked again");
+    await page.locator(".panel-nets button", {hasText:"Clear colours"}).click(); assert.equal(await stored(), null); await beside([30, 20], null, "cleared");
+    // Another project that opens meanwhile is left alone.
+    await pick("SIG", "#ff00ff", "input");
+    await page.evaluate(async () => { await WaffleNavHost.replaceProject(Waffle.project("Another", []), {copy:true, force:true}); const p = document.querySelector(".nets-picker"); p.value = "#ff00ff"; p.dispatchEvent(new Event("change")); });
+    assert.equal(await stored(), null); assert.equal(await page.evaluate(() => WaffleNavHost.project().documents.some(d => d.netColors)), false);
     assert.deepEqual(errors, []);
     console.log("PASS net colours on schematics: picking, every sheet, F5, edits of the connections, undo and Clear colours");
   } finally {await page.close();}

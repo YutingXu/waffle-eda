@@ -33,6 +33,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `set_grid` | edit | document_id, **grid** | Set a document's snap grid (mm). |
 | `set_units` | edit | **units** | Set the project's display units. |
 | `set_hop_overs` | edit | document_id, **on** | Turn hop-over wire crossings on or off for a schematic. |
+| `net_colours` | edit | document_id, colours | Colour nets, as the Nets panel does: a band under the net's wires on every sheet of the project, or the net's copper on one board. Without colours it lists them. |
 | `sheet_setup` | edit | document_id, size, orientation | Set a schematic sheet's paper size and orientation, as Properties › Document settings does; without size and orientation, read them. Returns the size, orientation, width and height (mm) and, after a change, the setup before it. A sheet that keeps the frame of its imported source document takes size source or none only. |
 | `add_document` | edit | **kind**, **name**, size, orientation | Add a schematic sheet or PCB layout. A schematic takes size and orientation as sheet_setup does (default Altium A4, landscape). Returns the new document's ID as document_id. |
 | `rename_document` | edit | **document_id**, **name** | Rename a document. |
@@ -469,7 +470,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `net-colours` | Net colour override | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). |
 | `net-properties` | Net properties | shell/workbench/context-menu.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Nets: list_nets. |
 | `netlist-view` | Netlist | design | `read_netlist` |
-| `nets-panel` | Nets | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Nets: list_nets. |
+| `nets-panel` | Nets | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Nets: list_nets. Their colours: run_command net_colours. |
 | `new` | New project… | file | `open_project` |
 | `new-from-template` | New project from template… | file | `open_project` |
 | `next-project` | Next project | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). |
