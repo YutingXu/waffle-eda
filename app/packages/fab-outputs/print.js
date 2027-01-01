@@ -356,7 +356,7 @@ globalThis.WafflePrint = (() => {
       let L = .299 * r + .587 * g + .114 * b;
       if (pcb && L > .72 && Math.max(r, g, b) - Math.min(r, g, b) > .2) { const k = .5 / L; r *= k; g *= k; b *= k; L = .5; }
       if (o.color === "grey") r = g = b = L;
-      else if (o.color === "mono") { const v = L > .9 ? 1 : 0; r = g = b = v; if (!v && a > 0) a = 1; }
+      else if (o.color === "mono") { const v = L > .9 ? 1 : 0; r = g = b = v; if (!v) a = (1 - L) * a > .1 ? 1 : 0; } // A faint wash stays white paper.
       return [r, g, b, a];
     };
   }

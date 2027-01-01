@@ -1182,7 +1182,8 @@ globalThis.WaffleCanvas = (() => {
     if(doc.schRestored && SCH)i=SCH.displayItem(doc,i);
     if(doc.kind==="schematic" && globalThis.WaffleMarkup?.kind(i))return WaffleMarkup.hit(i,doc,p,tol,opts);
     if(i.dimension && doc.kind==="pcb" && globalThis.WafflePCBDraw)return WafflePCBDraw.dimensionHit(i,p);
-    if(doc.kind!=="pcb"&&globalThis.WaffleSchObjects?.KINDS.has(i.kind))return WaffleSchObjects.hit(i,p,tol);
+    const schObj=doc.kind!=="pcb"&&globalThis.WaffleSchObjects;
+    if(schObj&&schObj.KINDS.has(i.kind))return schObj.hit(i,p,tol);
     if (i.points) {
       if(doc.kind==="schematic" && doc.hopOvers && i.kind==="wire"){
         const distance=distanceToWireHop(i,p,doc,opts.wireHops);
@@ -1900,6 +1901,10 @@ globalThis.WaffleCanvas = (() => {
       // itemsKnown: changed and removed are every item that changed (box covers them), even when the
       // pours changed too; known also says the pours did not change. structural: objects came, went or
       // moved in the list.
+      // What a compile mask covers changes its look with the mask, its captions outside the mask included.
+      if(box&&(changed.some(i=>i.kind==="compilemask")||removed.some(r=>r.item.kind==="compilemask"))){
+        const at=box;for(const b of c.boxes.values())if(WaffleSpatial.overlaps(b,at))box=union(box,b);
+      }
       c.delta={from:c.rev,to:++revs,changed,removed,appendOnly,box,poursChanged,known:known&&!poursChanged,itemsKnown:known||complete&&!structural,sizeDelta,structural};c.rev=c.delta.to;
       globalThis.WaffleCanvasFast?.damage?.(I,c.doc,c.delta);
       globalThis.WaffleCanvasGPU?.damage?.(I,c,c.delta);
@@ -2872,7 +2877,14 @@ globalThis.WaffleCanvas = (() => {
         }
         const levels=[[],[],[],[],[],[]];
         for(const i of candidates)if(visible(i,opts.hidden)&&!opts.hide?.has(i))levels[drawingOrder(i)].push(i);
-        for(const level of levels)for(const i of level)drawItem(ctx,i,doc,defs,scale,opts,false);
+        const masked=globalThis.WaffleSchObjects?.maskedIds(doc,defs);
+        // What a compile mask leaves out is faint. Plain text is not compiled anyway and stays as it is, as in Altium.
+        for(const level of levels)for(const i of level){
+          const faint=i.kind!=="label"&&masked?.has(i.id)&&!chosen(i,opts);
+          if(faint){ctx.save();ctx.globalAlpha*=.3;}
+          drawItem(ctx,i,doc,defs,scale,opts,false);
+          if(faint)ctx.restore();
+        }
       }
       // During a physical move, the copper graph is unsettled. Recompute once the
       // move commits; panning, zooming and highlighting reuse the same graph.

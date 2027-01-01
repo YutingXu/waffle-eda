@@ -144,6 +144,9 @@ function xrefOK(bytes) {
 {
   const r = PR.build(project, {date, color: "mono", layerSets: ["top"]});
   for (const p of r.pages) for (const op of p.list) if (op.c) assert(op.c.slice(0, 3).every(v => v === 0) || op.c.slice(0, 3).every(v => v === 1));
+  // A faint wash over a circuit must not turn black and hide it.
+  const ink = PR.inkFor({color: "mono"}, false);
+  assert.deepEqual([ink([.7, .1, .1, .05]), ink([.7, .1, .1, 1]), ink([1, 1, .5, 1])], [[0, 0, 0, 0], [0, 0, 0, 1], [1, 1, 1, 1]]);
   const g = PR.build(project, {date, color: "grey", layerSets: ["top"]});
   for (const p of g.pages) for (const op of p.list) if (op.c) assert(op.c[0] === op.c[1] && op.c[1] === op.c[2]);
 }

@@ -226,6 +226,8 @@ globalThis.WaffleSchObjects = (() => {
     flatSheet: "Inside a compile mask, which this format does not have: drawn, with its entries as text. This format has no sheet symbols: the child sheet's ports join nets by name, as they do without a mask.",
     mask: "This format has no compile mask: written as a dashed outline with its caption."};
   const maskCaption = i => (i.text || "Compile mask") + (i.enabled === false ? " (off)" : "");
+  // On the sheet the triangle stands for an enabled mask without a caption of its own.
+  const maskLabel = i => i.enabled === false ? maskCaption(i) : i.text || "";
   function maskedExport(docs, defs, {sheets = false} = {}) {
     // A sheet without a mask item has nothing masked, so only a sheet with one is searched.
     const masked = new Map(docs.filter(d => d.kind === "schematic").map(d => [d, d.items.some(i => i.kind === "compilemask") ? maskedIds(d, defs) : EMPTY_MASK]));
@@ -370,7 +372,7 @@ globalThis.WaffleSchObjects = (() => {
     if (isFrame(i) || i.kind === "compilemask" || i.kind === "blanket") {
       if (i.kind === "blanket" && Array.isArray(i.points) && i.points.length >= 3) return ringDist(i.points, p);
       const [x,y,r,b] = frameBounds(i), [px,py] = p;
-      const title = i.kind === "blanket" ? blanketLabel(i) : (i.text || (i.kind === "compilemask" ? "Compile mask" : ""));
+      const title = i.kind === "blanket" ? blanketLabel(i) : i.kind === "compilemask" ? maskLabel(i) || "▲" : i.text;
       if (px >= x && px <= r && py >= y && py <= b) {
         if (title && px <= x + Math.min(r - x, textWidth(title, SIZE * .88) + 4.0) && py <= y + Math.min(b - y, 1.0 + SIZE * .88 * 1.75)) return 0;
         return Math.min(px-x, r-px, py-y, b-py);
@@ -730,23 +732,16 @@ globalThis.WaffleSchObjects = (() => {
         break;
       }
       case "compilemask": {
-        const [x0, y0, x1, y1] = frameBounds(i), w = x1 - x0, h = y1 - y0, on = i.enabled !== false;
+        // As Altium prints it: an outline with a warning triangle. The canvas fades the objects it leaves out.
+        const [x0, y0, x1, y1] = frameBounds(i), w = x1 - x0, h = y1 - y0, on = i.enabled !== false, roomy = w > 4 && h > 2.4;
         ctx.save();
-        ctx.beginPath(); ctx.rect(x0, y0, w, h);
-        ctx.fillStyle = on ? "rgba(180,120,20,0.11)" : "rgba(120,120,120,0.05)"; ctx.fill();
-        if (on && w > 0 && h > 0) {
-          ctx.save(); ctx.clip();
-          const step = Math.max(2.54, 12 / scale);
-          ctx.strokeStyle = "rgba(180,120,20,0.22)"; ctx.lineWidth = Math.max(.14, .75 / scale);
-          ctx.beginPath();
-          for (let d = -h; d < w + h; d += step) {ctx.moveTo(x0 + d, y0); ctx.lineTo(x0 + d - h, y1);}
-          ctx.stroke(); ctx.restore();
+        if (!on) ctx.setLineDash([2 / scale, 3 / scale]);
+        stroke(ctx, [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true, ink(on ? INK.sheet : "#94a3b8"), thin); ctx.setLineDash([]);
+        if (on && roomy) {
+          path(ctx, [[x0 + 1.3, y0 + .5], [x0 + 2.5, y0 + 2.5], [x0 + .1, y0 + 2.5]], true);
+          ctx.fillStyle = "#ffc8c8"; ctx.fill(); ctx.strokeStyle = ink(INK.sheet); ctx.stroke();
         }
-        ctx.strokeStyle = ink(on ? "#b45309" : "#94a3b8"); ctx.lineWidth = Math.max(.22, 1.1 / scale);
-        ctx.setLineDash(on ? [4 / scale, 2.5 / scale] : [2 / scale, 3 / scale]);
-        ctx.strokeRect(x0, y0, w, h); ctx.setLineDash([]);
-        const caption = maskCaption(i);
-        if (w > 4 && h > 2.4) text(ctx, caption, x0 + 1.2, y0 + 1.4, {size:SIZE * .82, baseline:"top", ink:ink(on ? "#92400e" : "#64748b"), bold:true}, scale);
+        if (roomy) text(ctx, maskLabel(i), x0 + (on ? 3.2 : 1.2), y0 + 1.1, {size:SIZE * .82, baseline:"top", ink:ink(on ? INK.sheet : "#64748b"), bold:true}, scale);
         ctx.restore();
         break;
       }

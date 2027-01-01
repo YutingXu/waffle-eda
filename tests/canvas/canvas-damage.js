@@ -253,6 +253,13 @@ globalThis.waffleCanvasDamage = async function () {
     compare(schematic, "Schematic connected wires and junction changed together", "partial");
     schematic.edit(() => {port.text = "WWWWWWWWWW"; port.x += .75;});
     compare(schematic, "Schematic text overhangs the port's fixed body width", "partial");
+    const mask = {id:"mask",kind:"compilemask",x:176,y:129,w:9,h:5};
+    schematic.edit(() => {s.items.push(mask);});
+    compare(schematic, "A compile mask fades a port whose text runs out of the mask", "partial");
+    schematic.edit(() => {mask.y += 6;});
+    compare(schematic, "The mask leaves the port and covers other wires", "partial");
+    schematic.edit(() => {s.items.pop();});
+    compare(schematic, "A compile mask is deleted", "partial");
     schematic.edit(() => {s.hopOvers = true; connected.points = [[183.1,136.42],[183.1,144.46]];});
     compare(schematic, "Schematic enables dependent wire crossings", "full");
     await Promise.resolve();
