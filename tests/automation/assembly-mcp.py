@@ -854,11 +854,11 @@ class Assembly(Client, unittest.TestCase):
         commit, read, refresh = files.commit, server.saved_bytes, server.folder.refresh
         product = self.root / "Product/Instrument.waffle"
 
-        def overtaken(*args):
+        def overtaken(*args, **kwargs):
             product.write_text(product.read_text(encoding="utf-8").replace('"name":"Instrument"', '"name":"Instrument 2"', 1), encoding="utf-8")
-            return commit(*args)
+            return commit(*args, **kwargs)
         kept = product.read_bytes()
-        with mock.patch.object(type(files), "commit", lambda _, *args: overtaken(*args)), self.assertRaises(ValueError) as refusal:
+        with mock.patch.object(type(files), "commit", lambda _, *args, **kwargs: overtaken(*args, **kwargs)), self.assertRaises(ValueError) as refusal:
             automation.call("release_assembly", {"build": 1})
         self.assertEqual(refusal.exception.code, "stale_source")
         self.assertNotEqual(product.read_bytes(), kept)
@@ -868,11 +868,11 @@ class Assembly(Client, unittest.TestCase):
         def unread(*_, **__):
             raise ValueError("The product cannot be read.")
 
-        def committed(*args):
-            receipt = commit(*args)
+        def committed(*args, **kwargs):
+            receipt = commit(*args, **kwargs)
             server.saved_bytes = server.folder.refresh = unread
             return receipt
-        with mock.patch.object(type(files), "commit", lambda _, *args: committed(*args)):
+        with mock.patch.object(type(files), "commit", lambda _, *args, **kwargs: committed(*args, **kwargs)):
             made = automation.call("release_assembly", {"build": 1})
         server.saved_bytes, server.folder.refresh = read, refresh
         self.assertIn("could not be read again", made["warnings"][0])

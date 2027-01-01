@@ -626,5 +626,69 @@ require("../support/async-suite.cjs")(async () => {
     }
   }
 
+  // RB08: outbound WaffleHost.lanSocket receives outboundFilters (not listenerFilters),
+  // lanStart refuses nonCidrAllow policies, and accessPolicyDialog surfaces the warning.
+  {
+    const lanSocketOpts = [], lanStartCalls = [];
+    const origKeys = globalThis.WaffleCollabTransport.keys;
+    globalThis.WaffleCollabTransport.keys = async () => ({room: "r", auth: "a"});
+    globalThis.WaffleHost = {
+      lanAvailable: true,
+      async lanSocket(opts) {
+        lanSocketOpts.push(opts);
+        return class { constructor() {} close() {} };
+      },
+      async lanStart(...args) {
+        lanStartCalls.push(args);
+        return {port: 48765, addresses: ["192.168.1.10"], advertised: true, name: "Test"};
+      },
+      async lanStop() { return {stopped: true}; }
+    };
+    try {
+      // Mixed CIDR + wildcard allowlist with CIDR blocklist: outbound lanSocket gets empty allowCidrs + actual blockCidrs.
+      prefs.set("collab.accessPolicy", {version: 1, includeTailscale: true, allowlist: ["192.168.1.0/24", "*.ts.net"], blocklist: ["10.0.0.0/8"]});
+      await Live.join("ws://box.ts.net:48765", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456", {host: HOST, salt: "S".repeat(22)});
+      assert.deepEqual(lanSocketOpts.at(-1), {includeTailscale: true, allowCidrs: [], blockCidrs: ["10.0.0.0/8"]},
+        "outbound lanSocket passes outboundFilters for mixed CIDR+hostname allowlist");
+      Live.leave(true);
+
+      // Hostname-only allowlist (*.ts.net): outbound lanSocket must NOT receive synthetic blockCidrs: ["0.0.0.0/0", "::/0"].
+      prefs.set("collab.accessPolicy", {version: 1, includeTailscale: true, allowlist: ["*.ts.net"], blocklist: []});
+      await Live.join("ws://box.ts.net:48765", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456", {host: HOST, salt: "S".repeat(22)});
+      assert.deepEqual(lanSocketOpts.at(-1), {includeTailscale: true, allowCidrs: [], blockCidrs: []},
+        "outbound lanSocket passes outboundFilters for hostname-only allowlist");
+      Live.leave(true);
+
+      // lanStart refuses nonCidrAllow policy before starting a LAN listener.
+      prefs.set("collab.lanExplained", true);
+      const dlg = Live.dialog();
+      const vis = dlg.querySelector("#collab-visible");
+      assert.ok(vis, "Visible on this network checkbox present");
+      vis.checked = true;
+      const startBtn = [...dlg.querySelectorAll("button")].find(b => b.textContent === "Start session");
+      assert.ok(startBtn);
+      startBtn.click();
+      await tick();
+      assert.equal(lanStartCalls.length, 0, "lanStart is not called when allowlist has nonCidrAllow");
+      assert.ok(dlg.open, "dialog remains open with nonCidrAllow error");
+      assert.match(dlg.textContent, /cannot be enforced by IP-based LAN listeners/, "dialog surfaces nonCidrAllow reason");
+      dlg.close();
+
+      // openAccessPolicyDialog preview surfaces filters.reason as a warning when nonCidrAllow is true.
+      const polDlg = Live.accessPolicyDialog();
+      const warnNotice = polDlg.querySelector('[data-tone="warning"]');
+      assert.ok(warnNotice, "access policy preview renders warning notice for nonCidrAllow");
+      assert.match(warnNotice.textContent, /cannot be enforced by IP-based LAN listeners/, "access policy preview includes nonCidrAllow reason");
+      polDlg.close();
+    } finally {
+      prefs.delete("collab.accessPolicy");
+      prefs.delete("collab.lanExplained");
+      delete globalThis.WaffleHost;
+      if (origKeys === undefined) delete globalThis.WaffleCollabTransport.keys;
+      else globalThis.WaffleCollabTransport.keys = origKeys;
+      for (const d of document.querySelectorAll("dialog[open]")) d.close();
+    }
+  }
+
   console.log("collab-session: ok");
 }, {exit: true});
