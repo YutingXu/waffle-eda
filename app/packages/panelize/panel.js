@@ -1061,11 +1061,25 @@ globalThis.WafflePanel = (() => {
     const placedPours = new Map(), copperOf = new Map(), records = options.canvas ? new Map() : null, instances = options.canvas ? new Map() : null;
     const projectedDefs = G.instances.some(inst => inst.mirror) ? new Map(defs) : defs;
     const artwork = !options.canvas && (options.copper || options.silk);
-    let copperError;
+    let copperError, hasBase = false, baseProject = null, mixedBaseProject = false;
+    const baseOfBoard = new Map();
+    for (const inst of G.instances) {
+      if (!baseOfBoard.has(inst.board)) {
+        const b = WaffleCopper.baseOf(inst.board, project);
+        if (b.doc !== inst.board) {
+          if (hasBase && b.project !== baseProject) mixedBaseProject = true;
+          hasBase = true;
+          baseProject ??= b.project;
+        }
+        baseOfBoard.set(inst.board, b.doc !== inst.board ? b : null);
+      }
+    }
+    const flatBaseProject = hasBase && !mixedBaseProject && [...baseOfBoard.values()].every(Boolean) ? baseProject : project;
+    const baseItems = hasBase ? [] : null;
     const models = {bodies3d: [], bodyModels: []};
     for (const inst of G.instances) {
       instances?.set(inst.instancePath[0], inst);
-      const from = items.length;
+      const from = items.length, cuBase = baseOfBoard.get(inst.board);
       for (const source of inst.board.items) {
         const item=occurrenceItem(source,inst,defs,projectedDefs);
         // STEP needs unique occurrence IDs and the original key for variant lookups. Its parts have the names of the
@@ -1076,25 +1090,36 @@ globalThis.WafflePanel = (() => {
         }
         records?.set(item.id,{item,owner:{kind:"item",documentId:inst.board.id,instancePath:inst.instancePath,id:source.id}});
         items.push(item);
+        if (baseItems) {
+          if (cuBase && source.kind === "part") {
+            const baseSrc = WaffleCopper.basePart(cuBase.doc, source.id, cuBase.project);
+            if (baseSrc && baseSrc !== source) {
+              const baseItem = occurrenceItem(baseSrc, inst, defs, projectedDefs);
+              if (!options.canvas) {
+                baseItem.refSuffix = item.refSuffix;
+                if (!baseSrc.link) baseItem[A().partParameters.occurrenceSource] = baseSrc.id;
+              }
+              baseItems.push(baseItem);
+            } else baseItems.push(item);
+          } else baseItems.push(item);
+        }
       }
       if (!options.canvas) bodiesOf(inst, items.slice(from), models);
       if (!placedPours.has(inst.board)) {
         let regions = [];
         try {
           if (artwork) { const c = (F() || fail("Fabrication outputs are not loaded.")).boardCopper(project, inst.board.id, options.fab); copperOf.set(inst.board, c); regions = c.regions || []; }
-          else if (!options.canvas && F()?.pourStatus) {
-            const st = F().pourStatus(inst.board, defs, project);
-            regions = st === "current" ? WaffleCopper.regions(inst.board)
-              : globalThis.WafflePolygonPour?.inspectCopper ? WaffleCopper.currentRegions(WafflePolygonPour.inspectCopper(inst.board, defs, {project}))
-              : WaffleCopper.regions(inst.board).filter(r => r.polygon == null);
-          } else if (globalThis.WafflePolygonPour?.inspectCopper) regions = WaffleCopper.currentRegions(WafflePolygonPour.inspectCopper(inst.board, defs, {project}));
+          else if (globalThis.WafflePolygonPour?.inspectCopper) regions = WaffleCopper.currentRegions(WafflePolygonPour.inspectCopper(inst.board, defs, {project}));
+          else if (!options.canvas && F()?.pourStatus) regions = F().pourStatus(inst.board, defs, project) === "current" ? WaffleCopper.regions(inst.board) : WaffleCopper.regions(inst.board).filter(r => r.polygon == null);
           else regions = WaffleCopper.regions(inst.board).filter(r => r.polygon == null);
         } catch (error) { copperError ||= error.message; /* said with the copper (fab-outputs.js copperFor) */ }
         placedPours.set(inst.board, regions);
       }
       if (globalThis.WafflePCBPours) for (const r of placedPours.get(inst.board)) { try { pours.push(movePour(r, inst.transform)); } catch { /* undecodable region */ } }
     }
-    items.push(...panelItems(G));
+    const tooling = panelItems(G);
+    items.push(...tooling);
+    if (baseItems) baseItems.push(...tooling);
     const outer = G.profile.outer[0] || [[0, 0], [G.W, 0], [G.W, G.H], [0, G.H]];
     const flat = {id: doc.id + ":view", kind: "pcb", name: doc.name, grid: first?.grid || .25, items, outline: outer, notes: [], panelView: doc.id};
     const shape = globalThis.WaffleBoardShape ? shapeOf(G) : null;
@@ -1106,14 +1131,30 @@ globalThis.WafflePanel = (() => {
     if (notes.length) flat.stackNote = notes.join(" ");
     const rules = first && globalThis.WaffleRules?.stored?.(first, project);
     if (rules) flat.rules = rules;  // the flattened panel is a board outside the project: it carries its rules
+    const flatBase = baseItems ? {...flat, items: baseItems} : null;
     if (pours.length) {
       flat.pcbDrawing = {annotations:{},pours};
-      flat.sourcePourSignature = globalThis.WafflePCBPours.signature(flat, projectedDefs, project);
+      if (flatBase) flatBase.pcbDrawing = flat.pcbDrawing;
+      flat.sourcePourSignature = globalThis.WafflePCBPours.signature(flatBase || flat, projectedDefs, flatBase ? flatBaseProject : project);
+      if (flatBase) flatBase.sourcePourSignature = flat.sourcePourSignature;
     }
+    if (flatBase) WaffleCopper.shareCopper(flat, flatBase, flatBaseProject, project);
     if (artwork) flat.panelCopper = copperError ? {error:copperError} : joinedCopper(G.instances.map(i => copperOf.get(i.board)), pours.length);
     A().bindProjectOwner?.(flat, project, {derived: true});
+    const boardPours = options.canvas ? new Map() : null;
+    if (boardPours) {
+      for (const [b, regs] of placedPours) {
+        boardPours.set(b, {
+          pours: b.pcbDrawing?.pours,
+          count: b.pcbDrawing?.pours?.length ?? 0,
+          sig: b.sourcePourSignature,
+          hasPours: regs.length > 0,
+          hasPolygons: (b.items || []).some(WaffleCopper.isPour)
+        });
+      }
+    }
     const result={doc:flat,layout:G,defs:projectedDefs};
-    projections.set(flat,{doc:flat,defs:projectedDefs,root:doc,project,records,instances,mirrored:projectedDefs!==defs});
+    projections.set(flat,{doc:flat,defs:projectedDefs,root:doc,project,records,instances,boardPours,mirrored:projectedDefs!==defs});
     return result;
   }
   function projectedItem(projection, owner) {
@@ -1125,13 +1166,22 @@ globalThis.WafflePanel = (() => {
   function projectedChanges(projection, since) {
     return projection.deltaFrom===since && projection.delta || projection.geometry?.changes(since);
   }
+  function poursUnchanged(projection) {
+    if (!projection.boardPours) return true;
+    for (const [b, bp] of projection.boardPours) {
+      if (b.pcbDrawing?.pours !== bp.pours || (b.pcbDrawing?.pours?.length ?? 0) !== bp.count || b.sourcePourSignature !== bp.sig) return false;
+    }
+    return true;
+  }
   function updateProjection(projection, delta, defs) {
-    if(delta.kind!=="incremental")return false;
+    if(delta.kind!=="incremental" || !poursUnchanged(projection))return false;
     const updates=[], boards=new Map(), nextDefs=new Map();
     for(const owner of delta.owners){
       const id=projectedItem(projection,owner), prior=projection.records.get(id);
       const inst=projection.instances.get(owner.instancePath[0]);
       if(!prior || !inst || !projection.project.documents.includes(inst.board))return false;
+      const bp=projection.boardPours?.get(inst.board);
+      if(bp && (bp.hasPours || bp.count > 0 || bp.hasPolygons))return false;
       if(!boards.has(inst.board))boards.set(inst.board,globalThis.WaffleJournal?.documentItems(inst.board,projection.project)?.byId);
       const source=boards.get(inst.board)?.get(owner.id);
       if(!source)return false;
@@ -1267,7 +1317,7 @@ globalThis.WafflePanel = (() => {
       const geometry=isHost ? host.boardGeometry?.(doc) : null, revision=geometry?.revision;
       const from=same && isHost && prior.isHost ? prior.revision : null;
       const delta=from && revision!==from ? geometry?.changes(from) : null;
-      const reuse=unchanged || same && isHost && prior.isHost && (from && from === revision || delta && updateProjection(prior,delta,defs));
+      const reuse=unchanged || same && isHost && prior.isHost && poursUnchanged(prior) && (from && from === revision || delta && updateProjection(prior,delta,defs));
       const next=reuse?prior:projectionOf(flatten(project,doc,defs,{canvas:true}).doc);
       if(reuse && !next.mirrored)next.defs=defs;
       const boards=reuse ? prior.boards : [...new Set([...(next.instances?.values() || [])].map(i => i.board))];
@@ -1285,8 +1335,12 @@ globalThis.WafflePanel = (() => {
   function stepInput(project, panel, options) {
     const {doc, defs, layout:G} = flatten(project, panel, null, options);
     requireSources(G.errors);
-    const documents = [...project.documents.filter(d => d.kind !== "panel"), doc];
-    return {project:{...project, library:[...defs.values()], documents}, doc};
+    const stepDoc = {...doc};
+    const documents = [...project.documents.filter(d => d.kind !== "panel"), stepDoc];
+    const flatProject = {...project, library:[...defs.values()], documents};
+    WaffleCopper.inheritCopper(stepDoc, doc, project, flatProject);
+    A().bindProjectOwner?.(stepDoc, flatProject, {derived: true});
+    return {project: flatProject, doc: stepDoc};
   }
   function step(project, ref, options = {}) {
     const S = globalThis.WaffleSTEP || fail("3D export is not loaded.");

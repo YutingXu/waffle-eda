@@ -207,15 +207,26 @@ globalThis.WaffleResolvedGeometry = (() => {
   }
   function boardGeometry(project, doc, binding, transform, instancePath, panelProfile) {
     const {defs, defaults} = binding, {items, ...meta} = doc, source = binding.detached ? meta : sourceCopy(meta);
+    G.WaffleCopper.inheritCopper(source, doc, project, project);
     const layers = immutable(material().layers(doc, project)), substrateTop = layers.find(l => l.kind === "dielectric" && l.z)?.z[1];
     return {doc: source, project, defs, defaults, layers, transform, extents: new Extents(), substrateTop, boreCopper: new Map(layers.filter(l => l.kind === "copper").map(l => [l.name, l.z])),
       landRules: module("WaffleMaskOpenings").rulesForView(doc, project), documentId: panelProfile ? binding.root.id : doc.id, instancePath: Object.freeze(instancePath), panelProfile};
   }
   const sourceBoard = (project, doc, binding, tf, ip, pp) => withCopper(boardGeometry(project, doc, binding, tf, ip, pp), project, doc, binding);
   // The board after an edit of its items or its copper alone: nothing else of it is copied, walked or compiled again.
+  function copperBaseDiffers(source, authored, project) {
+    const want = G.WaffleCopper.baseOf(authored, project), have = G.WaffleCopper.baseOf(source, project);
+    const wantShared = want.doc !== authored, haveShared = have.doc !== source;
+    return wantShared !== haveShared || (wantShared && (have.doc !== want.doc || have.project !== want.project));
+  }
   function sourceBoardAgain(geometry, project, doc, binding, copperChanged) {
     const next = {}; for (const [k, f] of Object.entries(Object.getOwnPropertyDescriptors(geometry))) if (!f.get) next[k] = f.value;
-    if (copperChanged) next.doc = {...geometry.doc, pcbDrawing: drawingCopy(doc.pcbDrawing), sourcePourSignature: jsonValue(doc.sourcePourSignature)};
+    if (copperChanged || copperBaseDiffers(geometry.doc, doc, project)) {
+      next.doc = copperChanged
+        ? {...geometry.doc, pcbDrawing: drawingCopy(doc.pcbDrawing), sourcePourSignature: jsonValue(doc.sourcePourSignature)}
+        : {...geometry.doc};
+      G.WaffleCopper.inheritCopper(next.doc, doc, project, project);
+    }
     return withCopper(next, project, doc, binding);
   }
   function withCopper(geometry, project, doc, binding) {
@@ -419,10 +430,24 @@ globalThis.WaffleResolvedGeometry = (() => {
     const changed = new Map();
     for (const {group, delta} of deltas) {
       const {rows, input} = group, old = previous.versions.get(group.doc), v = next.versions.get(group.doc);
-      if (copperVersion(v) !== copperVersion(old) || !input.panelProfile && (v?.items !== old?.items || defChanges?.size) && (input.doc.pcbDrawing?.pours?.length || group.board.geometry.copper || group.board.geometry.copperProblem)) {
-        const {doc: authored, instancePath, transform, panelProfile} = input, stands = !defChanges?.size && outside(v) === outside(old);
+      const {doc: authored, instancePath, transform, panelProfile} = input;
+      const baseChanged = !panelProfile && copperBaseDiffers(group.geometry.doc, authored, binding.project);
+      if (baseChanged) {
+        const nextDoc = {...group.geometry.doc};
+        G.WaffleCopper.inheritCopper(nextDoc, authored, binding.project, binding.project);
+        group.geometry = {...group.geometry, doc: nextDoc};
+      }
+      if (copperVersion(v) !== copperVersion(old) || !panelProfile && (baseChanged || (v?.items !== old?.items || defChanges?.size) && (authored.pcbDrawing?.pours?.length || group.board.geometry.copper || group.board.geometry.copperProblem))) {
+        const stands = !defChanges?.size && outside(v) === outside(old);
         const nextBoard = rowFor(stands ? sourceBoardAgain(group.board.geometry, binding.project, authored, binding, copperVersion(v) !== copperVersion(old)) : sourceBoard(binding.project, authored, binding, transform, instancePath, panelProfile), null);
         nextBoard.prior = group.board.result ? group.board : group.board.prior; remember(changed, group.board, nextBoard); group.board = nextBoard;
+      }
+      if (baseChanged) {
+        for (const [itemId, before] of rows) {
+          if (before.item.kind !== "part" && before.item.kind !== "label") continue;
+          const after = rowFor(group.geometry, before.item, before.shared ? "share" : "own");
+          rows.set(itemId, after); remember(changed, before, after);
+        }
       }
       if (defChanges?.size) {
         group.geometry = {...group.geometry, defs: binding.defs};
@@ -613,6 +638,50 @@ globalThis.WaffleResolvedGeometry = (() => {
       if ((!cur && source.revision.kind !== "snapshot") || (cur && (cur.project !== project || cur.root !== root || cur.token !== source.revision))) throw stale();
       cur?.view?.assertCurrent();
       const copy = clone(project), snapshot = copy.documents.find(d => d.id === root.id), defs = new Map(copy.library.map(d => [d.id, d]));
+      const targets = root.kind === "pcb" ? [root] : service("panel", "Panelization support").sourceBoards(project, root, {allowIncomplete: true});
+      const cloneBaseDoc = (doc, dropPours) => {
+        if (!dropPours || !doc?.pcbDrawing?.pours?.length) return clone(doc);
+        const {pours, ...drawing} = doc.pcbDrawing;
+        return clone({...doc, pcbDrawing: drawing});
+      };
+      let baseProjects = null;
+      for (const orig of targets) {
+        if (orig?.kind !== "pcb") continue;
+        const copyIdx = project.documents.indexOf(orig);
+        if (copyIdx < 0) continue;
+        const base = G.WaffleCopper.baseOf(orig, project);
+        if (base.doc === orig) continue;
+        const dropPours = !!outputRegions && orig === root;
+        let clonedBaseProj = null, clonedBaseDoc = null;
+        if (base.project) {
+          if (base.project === project) clonedBaseProj = copy;
+          else {
+            baseProjects ??= new Map();
+            let entry = baseProjects.get(base.project);
+            if (!entry) {
+              const {library, documents, ...rest} = base.project;
+              const sharedLib = library === project.library;
+              const docs = (documents || []).map(d => d === base.doc ? null : cloneBaseDoc(d, d?.kind === "pcb"));
+              clonedBaseProj = {...clone(rest), library: sharedLib ? copy.library : clone(library), documents: docs};
+              entry = {project: clonedBaseProj, docs: new Map()};
+              baseProjects.set(base.project, entry);
+            }
+            clonedBaseProj = entry.project;
+            const idx = base.project.documents?.indexOf(base.doc) ?? -1;
+            clonedBaseDoc = entry.docs.get(base.doc);
+            if (!clonedBaseDoc) {
+              clonedBaseDoc = cloneBaseDoc(base.doc, dropPours);
+              entry.docs.set(base.doc, clonedBaseDoc);
+              if (idx >= 0) clonedBaseProj.documents[idx] = clonedBaseDoc;
+            }
+          }
+          if (!clonedBaseDoc) {
+            const idx = base.project.documents?.indexOf(base.doc) ?? -1;
+            clonedBaseDoc = idx >= 0 ? clonedBaseProj.documents[idx] : cloneBaseDoc(base.doc, dropPours);
+          }
+        } else clonedBaseDoc = cloneBaseDoc(base.doc, dropPours);
+        G.WaffleCopper.shareCopper(copy.documents[copyIdx], clonedBaseDoc, clonedBaseProj, copy);
+      }
       const binding = {project: copy, root: snapshot, defs, defaults, detached: true, preview: 0, inputProject: project, outputRegions: outputRegions && clone(outputRegions)};
       cold(binding, pathPlan(binding)); delete binding.inputProject;
       return binding.view = makeView(binding, binding.token = revision(binding, "snapshot"), () => {}, () => ({kind: "cold"}));
@@ -660,6 +729,7 @@ globalThis.WaffleResolvedGeometry = (() => {
       const occ = occurrenceKey(e.owner), g = binding.groups.get(occ);
       if (!g || e.owner.kind !== "board" || e.value.id !== g.doc.id || e.value.kind !== g.doc.kind) throw TypeError("Invalid preview board owner");
       const inc = clone(e.value), bp = {...binding.project, documents: binding.project.documents.map(d => d === g.doc ? inc : d)};
+      G.WaffleCopper.inheritCopper(inc, e.value, binding.project, bp);
       if (binding.root === g.doc) {
         binding.root = inc; binding.project = bp; cold(binding, pathPlan(binding)); fromRows = keyedRows(binding);
         for (const [k, r] of beforeRows) put(k, r.owner, undefined); for (const [k, r] of fromRows) put(k, r.owner, r);

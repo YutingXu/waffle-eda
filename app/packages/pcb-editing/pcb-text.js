@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("./pcb-appearance.js");
 if (!globalThis.WaffleStrokeFont && typeof require === "function") require("../../shared/geometry-graphics/stroke-font.js");
 
@@ -535,10 +536,19 @@ globalThis.WafflePCBText = (() => {
     }
     return library[k];
   }
-  function placedInscription(item, doc, project, placement) {
-    const frame = placement.frame, source = frame ? A().special(item, frame, placement.def || definitionOf(project, frame)) : item;
+  function inscribe(item, doc, project, placement, owner) {
+    const useDoc = owner ? owner.doc : doc, useProject = owner ? owner.project : project;
+    const frame = owner ? owner.part : placement?.frame;
+    const usePlacement = frame === placement?.frame ? placement : {...placement, frame};
+    const def = frame ? (placement?.def?.id === frame.def ? placement.def : definitionOf(useProject, frame) || placement?.def) : undefined;
+    const source = frame ? A().special(item, frame, def) : item;
     // Place the authored properties before attaching the inherited display value and saved lettering.
-    return projectItem(withLetters(positioned(source, placement), doc), project, null, doc);
+    return projectItem(withLetters(positioned(source, usePlacement), useDoc), useProject, null, useDoc);
+  }
+  function placedInscription(item, doc, project, placement) {
+    const layer = placement?.layer ?? item?.layer;
+    const owner = globalThis.WaffleCopper?.textOwner?.(doc, project, layer, placement?.frame ?? null);
+    return inscribe(item, doc, project, placement, owner);
   }
   // Primitives in model coordinates. The parent frame places footprint text
   // and the layer sets auto-mirroring. Writers with their own cut-ins can
@@ -653,9 +663,12 @@ globalThis.WafflePCBText = (() => {
     let key;
     for(const {source,layer,frame,def,role} of placedTexts(item,doc,defs,on)){
       key??="";
-      const own=frame?A().special(source,frame,def):source;
+      const owner=globalThis.WaffleCopper?.textOwner?.(doc,project,layer,frame??null);
+      const srcFrame=owner?owner.part:frame;
+      const srcDef=srcFrame?(def?.id===srcFrame.def?def:definitionOf(owner?owner.project:project,srcFrame)||def):def;
+      const own=srcFrame?A().special(source,srcFrame,srcDef):source;
       if(role==="text" && !hasDynamicText(own) && !own.sourceTextBox)continue;
-      const text=placedInscription(source,doc,project,{frame,layer,def});
+      const text=inscribe(source,doc,project,{frame,layer,def},owner);
       key+=[signature(String(text.text??""),props(text,layer)),layer,text.x,text.y,text.angle].join("\u0002")+"\u0003";
     }
     return key;
