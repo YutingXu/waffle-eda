@@ -7,14 +7,27 @@ globalThis.WaffleCollabObjectMotion = (() => {
   const level = () => globalThis.WafflePower?.idle?.() ? "off" : globalThis.WaffleMotion?.level?.() ??
     (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "reduced" : "full");
   const duration = (name, fallback) => globalThis.WaffleMotion?.duration?.(name) ?? fallback;
-  const in2D = pane => !globalThis.Waffle3D?.isOpen?.(pane.canvas.parentElement);
+  const in2D = pane => !pane.covered && !globalThis.Waffle3D?.isOpen?.(pane.canvas.parentElement);
   const finitePair = p => p && Number.isFinite(p[0]) && Number.isFinite(p[1]);
+
+  function lookupItems(doc, ids, host) {
+    const out = new Map();
+    if (!ids.size || !doc?.items?.length) return out;
+    const byId = globalThis.WaffleJournal?.documentItems?.(doc, host.project?.())?.byId;
+    if (byId) {
+      for (const id of ids.keys()) { const it = byId.get(id); if (it) out.set(id, it); }
+      return out;
+    }
+    for (const item of doc.items) if (item && ids.has(item.id)) out.set(item.id, item);
+    return out;
+  }
 
   // A stretch or a reroute must show its new shape immediately. A translated
   // polyline has the same offset at every vertex, just like a moved component.
   function offset(from, to) {
     if (!from || !to || from.kind !== to.kind) return null;
     if (!from.points && !to.points) {
+      if (from.w !== to.w || from.h !== to.h || from.angle !== to.angle || from.layer !== to.layer || from.mirror !== to.mirror || from.side !== to.side) return null;
       const delta = [from.x - to.x, from.y - to.y];
       return finitePair(delta) ? delta : null;
     }
@@ -41,6 +54,8 @@ globalThis.WaffleCollabObjectMotion = (() => {
     const opts = last[2], pcb = doc.kind === "pcb";
     if (opts.routePreview?.hidden?.includes(item.id) || (!pcb && item.kind !== "part" && opts.hidden?.has(item.layer || ""))) return;
     const [, , scale, flipped, , , dpr] = I.cam(), [x, y] = I.worldToScreen([dx, dy]);
+    const rad = view.camera?.()?.rotation || 0, c = rad ? Math.cos(rad) : 1, s = rad ? Math.sin(rad) : 0;
+    const k = scale * dpr, f = flipped ? -k : k;
     const ink = {...opts, flipped, hide: null};
     if (wireHops !== undefined) ink.wireHops = wireHops;
     else if (item.kind === "wire" && doc.hopOvers && globalThis.WaffleSchObjects) {
@@ -51,7 +66,7 @@ globalThis.WaffleCollabObjectMotion = (() => {
     }
     g.save();
     try {
-      g.setTransform((flipped ? -scale : scale) * dpr, 0, 0, scale * dpr, x * dpr, y * dpr);
+      g.setTransform(f * c, f * s, -k * s, k * c, x * dpr, y * dpr);
       g.lineJoin = "round"; g.lineCap = "round"; g.globalAlpha = opacity;
       if (pcb) I.drawBoard(g, [item], doc, defs, scale, ink, null, null, null);
       else I.drawItem(g, item, doc, defs, scale, ink, false);
@@ -80,7 +95,7 @@ globalThis.WaffleCollabObjectMotion = (() => {
       const delta = before && after ? offset(before, after) : null;
       if (before && after && !delta) return cancel(docId, id);
       if (delta && !prior && (mode !== "full" || (!delta[0] && !delta[1]))) return;
-      if (!group) { group = {id: docId, items: new Map(), pending: false}; documents.set(docId, group); }
+      if (!group) { group = {id: docId, items: new Map(), pending: false, rendered: false, shown: new Map(), framePrev: undefined}; documents.set(docId, group); }
       if (!prior && group.items.size >= MAX_ITEMS) return;
       const current = prior && pose(prior, performance.now());
       const shape = after || prior?.item || before;
@@ -94,20 +109,27 @@ globalThis.WaffleCollabObjectMotion = (() => {
         x, y, alpha, start: null, duration: after && (x || y) ? duration("base", 200) : duration("fast", 140), finished: false});
       redraw(group);
     }
-    // The editor calls this while preparing its ordinary canvas frame. Restore
-    // finished objects in that frame; the frame listener then removes their ink.
-    // opts.hide holds the live objects (both renderers leave them out); a frame whose
-    // set changed is painted afresh, never reprojected from the previous pixels.
-    function renderOptions(doc) {
+    // The editor calls this while preparing its ordinary canvas frame. Keep finished
+    // entries until the post-render frame event so both split panes viewing the same
+    // document receive the exact same hide set and noReuse flag in the same frame.
+    function renderOptions(doc, info) {
       const group = documents.get(doc.id);
       if (!group) return null;
-      group.pending = false;
-      for (const [id, entry] of group.items) if (entry.finished) group.items.delete(id);
-      const hide = new Set();
-      if (group.items.size) for (const item of doc.items) if (group.items.has(item.id)) hide.add(item);
-      const key = [...group.items.keys()].join("\n"), changed = key !== group.shown;
-      group.shown = key;
-      if (!group.items.size) documents.delete(doc.id);
+      group.rendered = true;
+      const activeIds = new Set();
+      for (const [id, entry] of group.items) if (!entry.finished) activeIds.add(id);
+      const hide = new Set(lookupItems(doc, activeIds, host).values());
+      const key = [...activeIds].join("\n");
+      let changed;
+      if (info && typeof info.active === "boolean") {
+        const slot = info.active ? "active" : "other";
+        changed = key !== (group.shown.get(slot) ?? "");
+        group.shown.set(slot, key);
+      } else {
+        if (group.framePrev === undefined) group.framePrev = group.shown.get("default") ?? "";
+        changed = key !== group.framePrev;
+        group.shown.set("default", key);
+      }
       return hide.size || changed ? {hide: hide.size ? hide : null, noReuse: changed} : null;
     }
     function surface(canvas) {
@@ -132,6 +154,13 @@ globalThis.WaffleCollabObjectMotion = (() => {
       const panes = host.panes().filter(in2D), seen = new Set(), mode = level();
       let running = false;
       for (const [docId, group] of documents) {
+        if (group.rendered) {
+          group.pending = false;
+          group.rendered = false;
+          group.framePrev = undefined;
+          for (const [id, entry] of group.items) if (entry.finished) group.items.delete(id);
+          if (!group.items.size) { documents.delete(docId); continue; }
+        }
         const views = panes.filter(p => p.docId === docId), doc = host.docById(docId);
         if (!views.length || !doc) { documents.delete(docId); continue; }
         for (const p of views) seen.add(p.canvas);
@@ -163,8 +192,7 @@ globalThis.WaffleCollabObjectMotion = (() => {
         if (!doc) continue;
         // The document changed locally. Check only the active appearances, once
         // per edit, so a local properties change or deletion is visible at once.
-        const actual = new Map();
-        for (const item of doc.items) if (group.items.has(item.id)) actual.set(item.id, item);
+        const actual = lookupItems(doc, group.items, host);
         const canon = globalThis.WaffleCollabCRDT?.canon || JSON.stringify;
         for (const [id, entry] of group.items) if (canon(actual.get(id) ?? null) !== canon(entry.after ?? null)) {
           entry.finished = true; redraw(group);

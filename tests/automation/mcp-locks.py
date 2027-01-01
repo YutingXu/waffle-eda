@@ -499,5 +499,540 @@ class LockedRevision(unittest.TestCase):
                         if refusal:
                             self.assertIn(refusal, text)
 
+class FolderDocumentLocks(unittest.TestCase):
+    """MCP folder commits refuse writes to documents actively locked by another editing session
+    via <manifest>.d-*.waffle-lock sidecars unless WAFFLE_MCP_FORCE_LOCKED=1."""
+
+    def test_check_document_locks_unit(self):
+        import threading
+        from unittest.mock import patch
+        import folder_files
+        now_ms = 1_700_000_000_000
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manifest = root / "Board.waffle"
+            manifest.write_text(
+                '{"kind":"project","formatVersion":"2.0","id":"p1"}\n'
+                '{"kind":"document","id":"pcb","name":"Main Board","path":"Main Board.wpcb"}\n'
+                '{"kind":"document","id":"sch","name":"Main Sheet","path":"Main Sheet.wsch"}\n'
+                '{"kind":"document","id":"odd/doc id","name":"Odd","path":"Odd.wsch"}\n',
+                encoding="utf-8",
+            )
+            pcb_plan = [{"path": "Main Board.wpcb", "text": '{"kind":"pcb","id":"pcb","name":"Main Board"}\n'}]
+            sch_plan = [{"path": "Main Sheet.wsch", "text": '{"kind":"schematic","id":"sch","name":"Main Sheet"}\n'}]
+            odd_plan = [{"path": "Odd.wsch", "text": '{"kind":"schematic","id":"odd/doc id","name":"Odd"}\n'}]
+
+            # 1. Active <manifest>.d-pcb.waffle-lock blocks pcb write, allows sch write.
+            sidecar = root / "Board.waffle.d-pcb.waffle-lock"
+            sidecar.write_text(json.dumps({
+                "atrium-lock": 1, "machine": "remote-machine-1234", "session": "sess-alice", "pid": 42,
+                "written": now_ms - 5_000, "data": {"kind": "edit", "doc": "pcb", "docName": "Main Board", "name": "Alice"}
+            }), encoding="utf-8")
+            with self.assertRaises(folder_files.FolderError) as ctx:
+                folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms)
+            self.assertEqual(ctx.exception.code, "document_locked")
+            self.assertEqual(ctx.exception.state, "locked")
+            self.assertIn("Alice", str(ctx.exception))
+            self.assertEqual(folder_files.check_document_locks(manifest, sch_plan, now_ms=now_ms), [])
+            # Override via force_locked=True allows writing.
+            self.assertEqual(folder_files.check_document_locks(manifest, pcb_plan, force_locked=True, now_ms=now_ms), [])
+            # Stale lock (> LOCK_STALE_MS) from another machine FAILS CLOSED (clock skew / sleep protection).
+            stale_now = now_ms + folder_files.LOCK_STALE_MS + 60_000
+            with self.assertRaises(folder_files.FolderError) as stale_ctx:
+                folder_files.check_document_locks(manifest, pcb_plan, now_ms=stale_now)
+            self.assertEqual(stale_ctx.exception.code, "document_locked")
+            self.assertIn("stale", str(stale_ctx.exception).lower())
+            self.assertEqual(folder_files.check_document_locks(manifest, pcb_plan, force_locked=True, now_ms=stale_now), [])
+            # Real OS dead-PID liveness check on THIS machine (no monkeypatch of _process_alive_on_this_machine).
+            boot = folder_files._darwin_boot_mark() if sys.platform == "darwin" else folder_files.linux_boot_mark() if sys.platform.startswith("linux") else ""
+            if boot:
+                child = subprocess.Popen([sys.executable, "-c", ""])
+                child.wait()
+                own_started = folder_files._darwin_process_started(os.getpid()) if sys.platform == "darwin" else folder_files.linux_process_started(os.getpid())
+                with patch.object(folder_files, "_local_machine_id", lambda: "remote-machine-1234"):
+                    # Dead child PID on this boot -> skipped cleanly.
+                    sidecar.write_text(json.dumps({
+                        "atrium-lock": 1, "machine": "remote-machine-1234", "session": "sess-dead", "pid": child.pid,
+                        "started": f"{boot}:1", "written": now_ms - 1_000,
+                        "data": {"kind": "edit", "doc": "pcb", "docName": "Main Board", "name": "Dead"}
+                    }), encoding="utf-8")
+                    self.assertEqual(folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms), [])
+                    # Live current PID with matching start time -> still blocks.
+                    sidecar.write_text(json.dumps({
+                        "atrium-lock": 1, "machine": "remote-machine-1234", "session": "sess-live", "pid": os.getpid(),
+                        "started": f"{boot}:{own_started}", "written": now_ms - 1_000,
+                        "data": {"kind": "edit", "doc": "pcb", "docName": "Main Board", "name": "Live"}
+                    }), encoding="utf-8")
+                    with self.assertRaises(folder_files.FolderError) as live_ctx:
+                        folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms)
+                    self.assertEqual(live_ctx.exception.code, "document_locked")
+                    self.assertIn("Live", str(live_ctx.exception))
+            sidecar.unlink()
+
+            # 2. Hashed sidecar key for non-alphanumeric doc IDs (<manifest>.d-h*.waffle-lock) blocks write.
+            odd_key = folder_files.doc_lock_key("odd/doc id")
+            self.assertTrue(odd_key.startswith("d-h"))
+            odd_lock = root / f"Board.waffle.{odd_key}.waffle-lock"
+            odd_lock.write_text(json.dumps({
+                "atrium-lock": 1, "machine": "remote-machine-5678", "session": "sess-bob", "pid": 99,
+                "written": now_ms - 2_000, "data": {"kind": "edit", "doc": "odd/doc id", "docName": "Odd", "name": "Bob"}
+            }), encoding="utf-8")
+            with self.assertRaises(folder_files.FolderError) as ctx2:
+                folder_files.check_document_locks(manifest, odd_plan, now_ms=now_ms)
+            self.assertEqual(ctx2.exception.code, "document_locked")
+            self.assertIn("Bob", str(ctx2.exception))
+            odd_lock.unlink()
+
+            # 3. Case-insensitive prefix/suffix/key matching on macOS/Windows (fold=True).
+            mixed = root / "board.waffle.D-PCB.WAFFLE-LOCK"
+            mixed.write_text(json.dumps({
+                "atrium-lock": 1, "machine": "remote-machine-case", "session": "sess-case", "pid": 55,
+                "written": now_ms - 1_000, "data": {"kind": "edit", "doc": "pcb", "docName": "Main Board", "name": "Carol"}
+            }), encoding="utf-8")
+            with patch.object(folder_files.sys, "platform", "darwin"):
+                # Valid record with mixed-case manifest prefix/suffix/key matches pcb and reports owner Carol (not corrupt/unreadable).
+                with self.assertRaises(folder_files.FolderError) as case_ctx:
+                    folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms)
+                self.assertEqual(case_ctx.exception.code, "document_locked")
+                self.assertIn("Carol", str(case_ctx.exception))
+                self.assertNotIn("unreadable", str(case_ctx.exception))
+            mixed.unlink()
+            mixed_prefix = root / "board.waffle.d-pcb.WAFFLE-LOCK"
+            mixed_prefix.write_text(json.dumps({
+                "atrium-lock": 1, "machine": "remote-machine-case", "session": "sess-case", "pid": 55,
+                "written": now_ms - 1_000, "data": {"kind": "edit", "doc": "pcb", "docName": "Main Board", "name": "Carol"}
+            }), encoding="utf-8")
+            with patch.object(folder_files.sys, "platform", "darwin"):
+                with self.assertRaises(folder_files.FolderError) as prefix_ctx:
+                    folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms)
+                self.assertEqual(prefix_ctx.exception.code, "document_locked")
+                self.assertIn("Carol", str(prefix_ctx.exception))
+            mixed_prefix.unlink()
+
+            # 4. Corrupt/unreadable sidecars: 0-byte, >16 KiB oversized, and symlink ignored.
+            corrupt = root / "Board.waffle.d-pcb.waffle-lock"
+            corrupt.write_bytes(b"")
+            os.utime(corrupt, (now_ms / 1000, now_ms / 1000))
+            with self.assertRaises(folder_files.FolderError) as ctx3:
+                folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms)
+            self.assertEqual(ctx3.exception.code, "document_locked")
+            self.assertIn("unreadable", str(ctx3.exception))
+            with self.assertRaises(folder_files.FolderError) as ctx3_old:
+                folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms + folder_files.LOCK_STALE_MS + 120_000)
+            self.assertEqual(ctx3_old.exception.code, "document_locked")
+            self.assertIn("unreadable", str(ctx3_old.exception))
+            # Oversized (> LOCK_TEXT_CAP = 16 KiB) regular sidecar fails closed as unreadable (never silently skipped).
+            corrupt.write_bytes(b"x" * (folder_files.LOCK_TEXT_CAP + 512))
+            self.assertEqual(folder_files._read_lock_sidecar(corrupt)[0], None)
+            with self.assertRaises(folder_files.FolderError) as big_ctx:
+                folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms)
+            self.assertEqual(big_ctx.exception.code, "document_locked")
+            self.assertIn("unreadable", str(big_ctx.exception))
+            corrupt.unlink()
+
+            # 5. Heartbeat atomic-rename race:
+            # (a) Sidecar unlinked between listdir and open is treated as absent (not corrupt).
+            real_listdir = os.listdir
+            with patch.object(folder_files.os, "listdir", lambda p: [*real_listdir(p), "Board.waffle.d-pcb.waffle-lock"]):
+                self.assertEqual(folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms), [])
+            # (b) Concurrent atomic os.replace heartbeat never produces a false-open or false-unreadable read.
+            stop = threading.Event()
+            writer_err = []
+            payload = lambda seq: json.dumps({
+                "atrium-lock": 1, "machine": "remote-machine-race", "session": "sess-race", "pid": 77,
+                "written": now_ms + seq, "data": {"kind": "edit", "doc": "pcb", "docName": "Main Board", "name": "Alice"}
+            }).encode("utf-8")
+            sidecar.write_bytes(payload(0))
+
+            def heartbeat():
+                try:
+                    seq = 1
+                    while not stop.is_set():
+                        tmp = root / f".waffle.pending-race-{seq}.waffle-lock"
+                        tmp.write_bytes(payload(seq))
+                        os.replace(tmp, sidecar)
+                        seq += 1
+                except Exception as exc:  # pragma: no cover
+                    writer_err.append(exc)
+
+            worker = threading.Thread(target=heartbeat, daemon=True)
+            worker.start()
+            try:
+                for _ in range(40):
+                    with self.assertRaises(folder_files.FolderError) as race_ctx:
+                        folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms)
+                    self.assertEqual(race_ctx.exception.code, "document_locked")
+                    self.assertIn("Alice", str(race_ctx.exception))
+                    self.assertNotIn("unreadable", str(race_ctx.exception))
+            finally:
+                stop.set()
+                worker.join(timeout=5)
+            self.assertEqual(writer_err, [])
+            sidecar.unlink()
+
+            if os.name != "nt":
+                target = root / "outside.txt"
+                target.write_text("secret", encoding="utf-8")
+                corrupt.symlink_to(target)
+                self.assertEqual(folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms), [])
+                corrupt.unlink()
+
+    def test_mcp_server_respects_active_folder_locks(self):
+        ensure_native_host()
+        import time
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "S.waffle"
+            design = json.loads(sample_project())
+            write_design(path, design)
+            # Place an active .waffle-lock sidecar for the PCB document "pcb" from another machine.
+            now_ms = int(time.time() * 1000)
+            pcb_lock = path.parent / f"{path.name}.d-{P}.waffle-lock"
+            pcb_lock.write_text(json.dumps({
+                "atrium-lock": 1, "machine": "other-workstation-9999", "session": "other-win", "pid": 9999,
+                "written": now_ms, "data": {"kind": "edit", "doc": P, "docName": "Board", "name": "Alice"}
+            }), encoding="utf-8")
+            before = authored_files(path.parent)
+            server = Server(self, path, ["--allow-write"])
+            res = server.request("tools/call", {"name": "move_component", "arguments": {"component": "R1", "dx": 1, "dy": 0, "mode": "write"}})
+            self.assertTrue(res["isError"], res["content"][0]["text"])
+            self.assertEqual(res["structuredContent"]["error"]["code"], "document_locked")
+            self.assertIn("Alice", res["content"][0]["text"])
+            self.assertEqual(authored_files(path.parent), before, "refused write leaves every authored file untouched")
+            # Writing to the unlocked schematic sheet still succeeds while pcb is locked.
+            sch_res = server.request("tools/call", {"name": "add_net_label", "arguments": {"sheet": S, "text": "UNLOCKED_OK", "x": 50, "y": 50, "mode": "write"}})
+            self.assertFalse(sch_res["isError"], sch_res["content"][0]["text"])
+            # With WAFFLE_MCP_FORCE_LOCKED=1, the locked PCB write is explicitly overridden.
+            forced = Server(self, path, ["--allow-write"], WAFFLE_MCP_FORCE_LOCKED="1")
+            forced_res = forced.request("tools/call", {"name": "move_component", "arguments": {"component": "R1", "dx": 1, "dy": 0, "mode": "write"}})
+            self.assertFalse(forced_res["isError"], forced_res["content"][0]["text"])
+
+    def test_packaged_stage_imports_folder_files(self):
+        """Packaged payload stages native/collab_lock_common.py so mcp/folder_files.py imports without the repo root."""
+        with tempfile.TemporaryDirectory() as temp:
+            staged = Path(temp) / "staged"
+            subprocess.run(
+                [sys.executable, "-B", str(ROOT / "scripts" / "package_payload.py"), "stage", str(staged)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertTrue((staged / "native" / "collab_lock_common.py").is_file())
+            code = (
+                "import sys; from pathlib import Path; "
+                "staged = Path(sys.argv[1]).resolve(); "
+                "sys.path.insert(0, str(staged / 'native')); "
+                "sys.path.insert(0, str(staged / 'mcp')); "
+                "import folder_files, collab_lock_common; "
+                "assert Path(folder_files.__file__).resolve().parent == staged / 'mcp'; "
+                "assert Path(collab_lock_common.__file__).resolve().parent == staged / 'native'; "
+                "assert folder_files.doc_lock_key('pcb') == 'd-pcb'"
+            )
+            proc = subprocess.run(
+                [sys.executable, "-I", "-B", "-c", code, str(staged)],
+                cwd=str(staged),
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_windows_reparse_tag_filtering(self):
+        """On Windows, non-surrogate reparse tags (Cloud Files / OneDrive 0x9000101A) still block,
+        while name-surrogate reparse tags (symlink 0xA000000C) are ignored."""
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import folder_files
+        now_ms = 1_700_000_000_000
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manifest = root / "Board.waffle"
+            sidecar = root / "Board.waffle.d-pcb.waffle-lock"
+            sidecar.write_text(json.dumps({
+                "atrium-lock": 1, "machine": "remote-machine-win", "session": "sess-win", "pid": 88,
+                "written": now_ms - 1_000, "data": {"kind": "edit", "doc": "pcb", "docName": "Main Board", "name": "Alice"}
+            }), encoding="utf-8")
+            pcb_plan = [{"id": "pcb", "name": "Main Board", "path": "Main Board.wpcb"}]
+            real_lstat = os.lstat
+
+            def fake_lstat(tag):
+                def _lstat(p):
+                    st = real_lstat(p)
+                    return SimpleNamespace(st_mode=st.st_mode, st_mtime=st.st_mtime, st_size=st.st_size, st_reparse_tag=tag)
+                return _lstat
+
+            # IO_REPARSE_TAG_CLOUD_1 (0x9000101A): bit 29 (IO_REPARSE_TAG_NAME_SURROGATE) is 0 -> still blocks!
+            with patch.object(folder_files.os, "name", "nt"), patch.object(folder_files.os, "lstat", fake_lstat(0x9000101A)), \
+                    patch.object(folder_files, "_local_machine_id", lambda: "local-machine-win"):
+                found = folder_files._read_lock_sidecar(sidecar)
+                self.assertIsNotNone(found)
+                self.assertIsInstance(found[0], bytes)
+                with self.assertRaises(folder_files.FolderError) as ctx:
+                    folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms)
+                self.assertEqual(ctx.exception.code, "document_locked")
+                self.assertIn("Alice", str(ctx.exception))
+
+            # IO_REPARSE_TAG_SYMLINK (0xA000000C): bit 29 (IO_REPARSE_TAG_NAME_SURROGATE) is 1 -> ignored!
+            with patch.object(folder_files.os, "name", "nt"), patch.object(folder_files.os, "lstat", fake_lstat(0xA000000C)), \
+                    patch.object(folder_files, "_local_machine_id", lambda: "local-machine-win"):
+                self.assertIsNone(folder_files._read_lock_sidecar(sidecar))
+                self.assertEqual(folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms), [])
+
+    def test_collab_lock_common_windows_import_skips_cdll(self):
+        """On Windows, _init_rename_noreplace() returns None without calling ctypes.CDLL(None)."""
+        from unittest.mock import MagicMock, patch
+        import folder_files  # ensures native/ is on sys.path
+        import collab_lock_common
+        cdll_mock = MagicMock(side_effect=TypeError("LoadLibrary() argument 1 must be str, not None"))
+        with patch.object(collab_lock_common.sys, "platform", "win32"), patch.object(collab_lock_common.ctypes, "CDLL", cdll_mock):
+            self.assertIsNone(collab_lock_common._init_rename_noreplace())
+            cdll_mock.assert_not_called()
+        with patch.object(collab_lock_common.sys, "platform", "linux"), patch.object(collab_lock_common.ctypes, "CDLL", cdll_mock):
+            self.assertIsNone(collab_lock_common._init_rename_noreplace())
+            cdll_mock.assert_called_once_with(None, use_errno=True)
+
+    def test_commit_without_documents_resolves_splice_delete_base64_and_fails_closed(self):
+        """FolderFiles.commit(documents=None) still blocks locked docs on splice/remove/base64 plans
+        and fails closed if an edited document member path cannot be resolved against the manifest."""
+        import base64
+        from unittest.mock import MagicMock
+        import folder_files
+        now_ms = 1_700_000_000_000
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manifest = root / "Board.waffle"
+            manifest.write_text(
+                '{"kind":"project","formatVersion":"2.0","id":"p1"}\n'
+                '{"kind":"document","id":"pcb","name":"Main Board","path":"Main Board.wpcb"}\n'
+                '{"kind":"document","id":"sch","name":"Main Sheet","path":"Main Sheet.wsch"}\n',
+                encoding="utf-8",
+            )
+            sidecar = root / "Board.waffle.d-pcb.waffle-lock"
+            sidecar.write_text(json.dumps({
+                "atrium-lock": 1, "machine": "remote-machine-splice", "session": "sess-alice", "pid": 42,
+                "written": now_ms - 1_000, "data": {"kind": "edit", "doc": "pcb", "docName": "Main Board", "name": "Alice"}
+            }), encoding="utf-8")
+
+            ff = folder_files.FolderFiles.__new__(folder_files.FolderFiles)
+            ff.path = manifest
+            ff.pipe = MagicMock()
+            ff.native = None
+
+            b64_pcb = base64.b64encode(b'{"kind":"pcb","id":"pcb","name":"Main Board"}\n').decode("ascii")
+            b64_no_header = base64.b64encode(b"opaque-binary-or-partial").decode("ascii")
+            cases = [
+                ("splice", [{"path": "Main Board.wpcb", "splice": {"base": "abc", "edits": []}}]),
+                ("remove", [{"path": "Main Board.wpcb", "remove": True}]),
+                ("base64-header", [{"path": "Main Board.wpcb", "data": b64_pcb}]),
+                ("base64-manifest", [{"path": "Main Board.wpcb", "data": b64_no_header}]),
+            ]
+            for label, plan in cases:
+                with self.subTest(plan=label):
+                    with self.assertRaises(folder_files.FolderError) as ctx:
+                        ff.commit("p1", plan, {}, documents=None)
+                    self.assertEqual(ctx.exception.code, "document_locked")
+                    self.assertIn("Alice", str(ctx.exception))
+            ff.pipe.call.assert_not_called()
+
+            # Unresolvable document member path (not in manifest, no inline id) fails closed!
+            with self.assertRaises(folder_files.FolderError) as unknown_ctx:
+                ff.commit("p1", [{"path": "Unknown.wpcb", "splice": {"base": "abc", "edits": []}}], {}, documents=None)
+            self.assertEqual(unknown_ctx.exception.code, "document_locked")
+            self.assertIn("Unknown.wpcb", str(unknown_ctx.exception))
+            ff.pipe.call.assert_not_called()
+
+            # Unlocked schematic splice resolves via manifest and proceeds cleanly.
+            ff.pipe.call.return_value = {"transaction": "tx1", "hashes": {}}
+            self.assertEqual(
+                ff.commit("p1", [{"path": "Main Sheet.wsch", "splice": {"base": "abc", "edits": []}}], {}, documents=None),
+                {"transaction": "tx1", "hashes": {}},
+            )
+            ff.pipe.call.assert_called_once()
+
+            # Non-document manifest splice does not fail closed.
+            self.assertEqual(
+                folder_files.check_document_locks(manifest, [{"path": "Board.waffle", "splice": {"base": "abc", "edits": []}}], now_ms=now_ms),
+                [],
+            )
+
+    def test_lock_check_ignores_256_cap_for_unrelated_sidecars(self):
+        """More than LOCK_LIST_CAP (256) unrelated .waffle-lock files never cause check_document_locks to fail open."""
+        from unittest.mock import patch
+        import folder_files
+        now_ms = 1_700_000_000_000
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manifest = root / "Board.waffle"
+            manifest.write_text(
+                '{"kind":"project","formatVersion":"2.0","id":"p1"}\n'
+                '{"kind":"document","id":"pcb","name":"Main Board","path":"Main Board.wpcb"}\n',
+                encoding="utf-8",
+            )
+            # Create 300 unrelated sidecars sorting alphabetically before d-pcb.
+            for idx in range(300):
+                (root / f"Board.waffle.d-aaa{idx:03d}.waffle-lock").write_text("{}", encoding="utf-8")
+            sidecar = root / "Board.waffle.d-pcb.waffle-lock"
+            sidecar.write_text(json.dumps({
+                "atrium-lock": 1, "machine": "remote-machine-cap", "session": "sess-cap", "pid": 42,
+                "written": now_ms - 1_000, "data": {"kind": "edit", "doc": "pcb", "docName": "Main Board", "name": "Alice"}
+            }), encoding="utf-8")
+            pcb_plan = [{"id": "pcb", "name": "Main Board", "path": "Main Board.wpcb"}]
+
+            for plat in ("linux", "darwin"):
+                with self.subTest(platform=plat), patch.object(folder_files.sys, "platform", plat):
+                    with self.assertRaises(folder_files.FolderError) as ctx:
+                        folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms)
+                    self.assertEqual(ctx.exception.code, "document_locked")
+                    self.assertIn("Alice", str(ctx.exception))
+
+            # Also verify case-variant sidecar past 300 unrelated files on fold=True.
+            sidecar.unlink()
+            (root / "board.waffle.D-PCB.WAFFLE-LOCK").write_text(json.dumps({
+                "atrium-lock": 1, "machine": "remote-machine-cap", "session": "sess-cap", "pid": 42,
+                "written": now_ms - 1_000, "data": {"kind": "edit", "doc": "pcb", "docName": "Main Board", "name": "Carol"}
+            }), encoding="utf-8")
+            with patch.object(folder_files.sys, "platform", "darwin"):
+                with self.assertRaises(folder_files.FolderError) as ctx2:
+                    folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms)
+                self.assertEqual(ctx2.exception.code, "document_locked")
+                self.assertIn("Carol", str(ctx2.exception))
+
+    def test_doc_lock_key_utf16_parity_with_js(self):
+        """Python doc_lock_key matches JS WaffleCollabLock.docKey on ASCII, BMP, and non-BMP Unicode IDs."""
+        import folder_files  # ensures native/ is on sys.path
+        import collab_lock_common
+        samples = [
+            "pcb",
+            "sheet-1_main",
+            "odd/doc id",
+            "x" * 65,
+            "café-Ω",
+            "board-😀",
+            "pcb-🚀/1",
+            "𐐷-sheet",
+        ]
+        jsc = jsc_cli_path()
+        node = shutil.which("node")
+        if jsc:
+            js_code = (
+                f"load({json.dumps(str(ROOT / 'app/kernel/trace/kernel-host.js'))});\n"
+                f"load({json.dumps(str(ROOT / 'app/packages/collab-ui/collab-lock.js'))});\n"
+                f"print(JSON.stringify({json.dumps(samples)}.map(s => WaffleCollabLock.docKey(s))));\n"
+            )
+            out = subprocess.check_output([jsc, "-e", js_code], text=True).strip()
+            expected = json.loads(out)
+        elif node:
+            js_code = (
+                f"require({json.dumps(str(ROOT / 'app/packages/collab-ui/collab-lock.js'))});\n"
+                f"console.log(JSON.stringify({json.dumps(samples)}.map(s => globalThis.WaffleCollabLock.docKey(s))));\n"
+            )
+            out = subprocess.check_output([node, "-e", js_code], text=True).strip()
+            expected = json.loads(out)
+        else:
+            self.skipTest("Neither jsc nor node available to cross-check JS WaffleCollabLock.docKey")
+        actual = [collab_lock_common.doc_lock_key(s) for s in samples]
+        self.assertEqual(actual, expected)
+
+    def test_windows_dead_pid_detection(self):
+        """Windows dead-PID liveness compares HKCU\\Software\\WaffleSignIn\\mark and GetProcessTimes ticks."""
+        import ctypes
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import folder_files  # ensures native/ is on sys.path
+        import collab_lock_common
+
+        boot_mark = "win-signin-mark-abc"
+        creation_ft = 133_500_000_000_000_000  # FILETIME (100ns since 1601-01-01)
+        expected_ticks = str(creation_ft + 504_911_232_000_000_000)
+
+        class FakeKey:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        def make_winreg(mark):
+            return SimpleNamespace(
+                HKEY_CURRENT_USER=0x80000001,
+                OpenKey=lambda root, sub: FakeKey(),
+                QueryValueEx=lambda key, name: (mark, 1),
+            )
+
+        def make_kernel32(*, handle=101, last_error=0, exit_code=259, filetime=creation_ft, times_ok=1):
+            closed = []
+
+            def open_process(access, inherit, pid):
+                self.assertEqual(access, 0x1000)
+                return handle
+
+            def get_exit_code(h, out_ptr):
+                out_ptr._obj.value = exit_code
+                return 1
+
+            def get_process_times(h, creation_ptr, exit_ptr, kernel_ptr, user_ptr):
+                if not times_ok:
+                    return 0
+                creation_ptr._obj.dwLowDateTime = filetime & 0xFFFFFFFF
+                creation_ptr._obj.dwHighDateTime = (filetime >> 32) & 0xFFFFFFFF
+                return 1
+
+            def close_handle(h):
+                closed.append(h)
+                return 1
+
+            k32 = SimpleNamespace(
+                OpenProcess=open_process,
+                GetLastError=lambda: last_error,
+                GetExitCodeProcess=get_exit_code,
+                GetProcessTimes=get_process_times,
+                CloseHandle=close_handle,
+                closed=closed,
+            )
+            return k32
+
+        base_rec = {
+            "machine": "win-machine-1",
+            "pid": 4242,
+            "started": f"{boot_mark}:{expected_ticks}",
+        }
+
+        with patch.object(collab_lock_common.os, "name", "nt"), \
+                patch.object(collab_lock_common.sys, "platform", "win32"):
+            # 1. Non-existent PID (OpenProcess -> 0, ERROR_INVALID_PARAMETER = 87) -> dead (False).
+            k32 = make_kernel32(handle=0, last_error=87)
+            with patch.dict(sys.modules, {"winreg": make_winreg(boot_mark)}), \
+                    patch.object(ctypes, "windll", SimpleNamespace(kernel32=k32), create=True):
+                self.assertFalse(collab_lock_common.process_alive_on_this_machine(base_rec, "win-machine-1"))
+
+            # 2. Exited process (GetExitCodeProcess != STILL_ACTIVE 259) -> dead (False), handle closed.
+            k32 = make_kernel32(handle=202, exit_code=0)
+            with patch.dict(sys.modules, {"winreg": make_winreg(boot_mark)}), \
+                    patch.object(ctypes, "windll", SimpleNamespace(kernel32=k32), create=True):
+                self.assertFalse(collab_lock_common.process_alive_on_this_machine(base_rec, "win-machine-1"))
+                self.assertEqual(k32.closed, [202])
+
+            # 3. Live process with matching start ticks -> alive (True), handle closed.
+            k32 = make_kernel32(handle=303, exit_code=259, filetime=creation_ft)
+            with patch.dict(sys.modules, {"winreg": make_winreg(boot_mark)}), \
+                    patch.object(ctypes, "windll", SimpleNamespace(kernel32=k32), create=True):
+                self.assertTrue(collab_lock_common.process_alive_on_this_machine(base_rec, "win-machine-1"))
+                self.assertEqual(k32.closed, [303])
+
+            # 4. Reused PID with different creation time -> dead (False).
+            k32 = make_kernel32(handle=404, exit_code=259, filetime=creation_ft + 5_000_000)
+            with patch.dict(sys.modules, {"winreg": make_winreg(boot_mark)}), \
+                    patch.object(ctypes, "windll", SimpleNamespace(kernel32=k32), create=True):
+                self.assertFalse(collab_lock_common.process_alive_on_this_machine(base_rec, "win-machine-1"))
+                self.assertEqual(k32.closed, [404])
+
+            # 5. Access denied (ERROR_ACCESS_DENIED = 5) -> cannot tell -> fail closed (True).
+            k32 = make_kernel32(handle=0, last_error=5)
+            with patch.dict(sys.modules, {"winreg": make_winreg(boot_mark)}), \
+                    patch.object(ctypes, "windll", SimpleNamespace(kernel32=k32), create=True):
+                self.assertTrue(collab_lock_common.process_alive_on_this_machine(base_rec, "win-machine-1"))
+
+            # 6. Different Windows sign-in mark -> fail closed (True).
+            k32 = make_kernel32(handle=0, last_error=87)
+            with patch.dict(sys.modules, {"winreg": make_winreg("other-signin-mark")}), \
+                    patch.object(ctypes, "windll", SimpleNamespace(kernel32=k32), create=True):
+                self.assertTrue(collab_lock_common.process_alive_on_this_machine(base_rec, "win-machine-1"))
+
+
 if __name__ == "__main__":
     unittest.main()

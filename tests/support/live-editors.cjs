@@ -4,8 +4,8 @@
 const vm = require("node:vm"), fs = require("node:fs"), path = require("node:path");
 const root = path.resolve(__dirname, "../..");
 const FILES = ["app/kernel/trace/kernel-host.js", "app/shared/geometry-graphics/geometry.js", "app/shared/encoding-crypto/uuid-v7.js", "app/shared/encoding-crypto/order-keys.js", "app/kernel/records/revision-record.js", "app/kernel/model/layers.js", "app/kernel/geometry/copper.js", "app/kernel/model/sch-semantics.js", "app/kernel/model/model.js", "app/kernel/format2/format-2-codec.js", "app/packages/collab-ui/collab-crdt.js", "app/shell/workbench/nav-common.js",
-  "app/kernel/geometry/resolved-land.js", "app/kernel/geometry/resolved-geometry-curves.js", "app/packages/pcb-editing/pcb-appearance.js", "app/packages/pcb-editing/pcb-draw.js", "app/kernel/model/board-edit.js"];
-const JOURNAL = ["app/kernel/journal/fixed-journal.js", "app/kernel/journal/journal.js", "app/kernel/transactions/undo-store.js"];
+  "app/kernel/geometry/resolved-land.js", "app/kernel/geometry/resolved-geometry-curves.js", "app/kernel/geometry/board-shape-core.js", "app/packages/pcb-stackup/stackup-materials.js", "app/packages/pcb-stackup/stackup.js", "app/packages/pcb-editing/pcb-appearance.js", "app/packages/pcb-editing/pcb-draw.js", "app/kernel/model/board-edit.js"];
+const JOURNAL = ["app/kernel/journal/fixed-journal.js", "app/kernel/journal/journal-diff.js", "app/kernel/journal/journal.js", "app/kernel/transactions/undo-store.js"];
 const code = Object.fromEntries([...FILES, ...JOURNAL, "app/packages/collab-ui/collab-presence.js"].map(f => [f, fs.readFileSync(path.join(root, f), "utf8")]));
 const tick = () => new Promise(r => setImmediate(r));
 const paint = () => new Promise(r => setTimeout(r, 60));   // the bar repaints 30 ms after a change

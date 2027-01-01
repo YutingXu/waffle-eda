@@ -9,16 +9,18 @@ Object.assign(window.HTMLElement.prototype, {
 });
 window.HTMLCanvasElement.prototype.getContext = () => ({measureText: () => ({actualBoundingBoxLeft: 30, actualBoundingBoxRight: 30, actualBoundingBoxAscent: 40, actualBoundingBoxDescent: 0})});
 const intervals = [], realInterval = setInterval; globalThis.setInterval = (fn, ms) => (intervals.push(ms), realInterval(fn, ms));
-loadApp("model", "project-session", "format-2-codec", "collab-crdt"); const A = Waffle, C = WaffleCollabCRDT, def = resistorDef(), base = A.project("Shared", [def]);
+loadApp("kernel-host", "model", "project-session", "format-2-codec", "collab-crdt"); const A = Waffle, C = WaffleCollabCRDT, def = resistorDef(), base = A.project("Shared", [def]);
 base.documents[1].id = "doc-pcb"; base.documents[1].items.push({id: "v1", kind: "via", x: 3, y: 3, diameter: .6}); A.validate(base); let project = A.project("Mine", [def]), wire = null;
 const notes = [], listeners = new Map(), sent = [], prefs = new Map([["collab.realtime", true]]), stored = new Map();
+let currentCam = {cx: 0, cy: 0, scale: 1, flipped: false, rotation: 0}, sealHistoryCalls = 0, lastSealOpts = undefined, currentDocId = null;
+const cameraRestores = [];
 const emit = (type, arg) => { for (const f of listeners.get(type) || []) f(arg); };
 const host = {
   project: () => project, revision: () => 1, isDirty: () => false, drag: () => null, tool: () => "select", selection: () => [], defs: () => new Map(),
-  docById: id => project.documents.find(d => d.id === id), currentId: () => project.documents[0].id, selectDocument() {}, panes: () => [],
-  view: () => ({camera: () => ({cx: 0, cy: 0, scale: 1, flipped: false}), worldToScreen: p => p, screenToWorld: p => p}), canvas: () => null, pointer: () => null,
-  derive(fn) { fn(); }, markUnsaved() {}, info: t => notes.push(String(t)), undoSteps: () => ({history: [], future: []}), redraw() {},
-  async replaceProject(p, o) { if (o.current && !o.current()) return false; project = p; return true; },
+  docById: id => project.documents.find(d => d.id === id), currentId: () => currentDocId ?? project.documents[0].id, selectDocument(id) { currentDocId = id; }, panes: () => [],
+  view: () => ({camera: () => ({...currentCam}), restoreCamera(c) { currentCam = {...currentCam, ...c}; cameraRestores.push({...currentCam}); }, worldToScreen: p => p, screenToWorld: p => p}), canvas: () => null, pointer: () => null,
+  derive(fn) { fn(); }, markUnsaved() {}, sealHistory(o) { sealHistoryCalls++; lastSealOpts = o; }, info: t => notes.push(String(t)), undoSteps: () => ({history: [], future: []}), redraw() {},
+  async replaceProject(p, o) { if (o.current && !o.current()) return false; project = p; currentDocId = null; return true; },
   on(t, fn) { if (!listeners.has(t)) listeners.set(t, new Set()); listeners.get(t).add(fn); return () => listeners.get(t).delete(fn); }, registerAction() {}, addRenderer: () => () => {}
 };
 loadApp("nav-common", "ui/dialog", "ui/kit"); Object.assign(WaffleNavCommon, {ready: fn => fn(host), toast() {}});
@@ -251,5 +253,378 @@ require("../support/async-suite.cjs")(async () => {
   editCell("Measured"); sendToPeer(); assert.equal(readCell(), "Measured"); Live.undo(false); sendToPeer(); assert.equal(readCell(), undefined);
   Live.undo(true); sendToPeer(); assert.equal(readCell(), "Measured"); say("cursor", {doc: tableSheet.id, act: "editing the table", lock: [tableItem.id]}, HOST);
   editCell("Blocked"); assert.ok(readCell() === "Measured" && !sent.some(m => m.kind === "ops")); Live.leave(true); store.reset(); host.derive = origDerive;
+
+  // ---- Track A regressions: derived pour skip, historyTouches undo enforcement, post-session Undo seal,
+  // Follow auto-cancel, First Save survival, and WaffleKernelHost "collab" service ----
+  {
+    const collabSvc = globalThis.WaffleKernelHost?.get?.("collab");
+    assert.ok(collabSvc && collabSvc.syncPoursExcluded === true, "WaffleKernelHost collab service registered");
+    project = clone(base); currentDocId = project.documents[1].id;
+    currentCam = {cx: 0, cy: 0, scale: 1, flipped: false, rotation: 0};
+    cameraRestores.length = 0; sent.length = 0;
+    await Live.start("local", KEY);
+    wire.onState("open", {peers: 1});
+    const peerR = C.create({replica: HOST, snapshot: clone(Live.session().r.snapshot())});
+    say("hello", {name: "Peer", has: true, vv: {}, personalUndo: 2, joinRound: 1}, HOST);
+    const pcb = project.documents[1];
+
+    // 1. Derived pour updates (source: "pours") short-circuit in onLocal(): zero timers armed synchronously,
+    // zero r.commit() calls even after Live.flush(), zero ops — even when an unrecorded mutation sits on the project.
+    sent.length = 0;
+    const pourSession = Live.session(), origPourCommit = pourSession.r.commit, origSetTimeout = globalThis.setTimeout;
+    let pourCommitCalls = 0, timersArmed = 0;
+    pourSession.r.commit = function (...a) { pourCommitCalls++; return origPourCommit.apply(this, a); };
+    globalThis.setTimeout = function (fn, ms, ...a) { timersArmed++; return origSetTimeout.call(globalThis, fn, ms, ...a); };
+    try {
+      const origBoardName = pcb.name;
+      pcb.sourcePourSignature = "0123456789abcdef";
+      pcb.pcbDrawing = {annotations: {}, pours: [{id: "live-1", polygon: "p", layer: "Top", net: "GND"}], pourSignatures: {p: "0123456789abcdef"}};
+      pcb.name = "Unrecorded Non-Pour Side Mutation";
+      J.record(project);
+      timersArmed = 0;
+      for (const f of listeners.get("change") || []) f({source: "pours"});
+      assert.equal(timersArmed, 0, "change({source: 'pours'}) must not arm any commit timer synchronously");
+      Live.flush();
+      assert.equal(pourCommitCalls, 0, "change({source: 'pours'}) must not run r.commit() even on Live.flush()");
+      assert.equal(sent.filter(m => m.kind === "ops").length, 0, "derived pour change emits zero CRDT ops");
+      assert.equal(Live.historyAvailability().undo, false, "pour refill leaves undo availability unchanged");
+      // Contrast: a real authored change event arms a timer synchronously and runs r.commit() on flush.
+      pcb.name = "Real Authored Change";
+      J.record(project);
+      timersArmed = 0;
+      for (const f of listeners.get("change") || []) f({});
+      assert.ok(timersArmed >= 1, "authored change arms a commit timer synchronously");
+      Live.flush();
+      assert.equal(pourCommitCalls, 1, "authored change invokes r.commit()");
+      assert.equal(sent.filter(m => m.kind === "ops").length, 1, "authored change publishes ops");
+      // Restore name cleanly before subsequent assertions.
+      pcb.name = origBoardName;
+      J.record(project);
+      for (const f of listeners.get("change") || []) f({});
+      Live.flush();
+      sent.length = 0;
+    } finally {
+      pourSession.r.commit = origPourCommit;
+      globalThis.setTimeout = origSetTimeout;
+    }
+
+    // 2. historyTouches personal undo enforcement (soft-lock & hard-lock refusal without popping undoStack).
+    const v1 = item("v1");
+    edit(() => { v1.x = 55; J.record(project, {doc: pcb, items: [v1]}); });
+    assert.ok(Live.session().r.canUndo());
+    sent.length = 0;
+    say("cursor", {doc: pcb.id, act: "dragging via", lock: ["v1"]}, HOST);
+    // Silent guardObjects via kernel service does not emit toast/info; non-silent does.
+    const beforeNotes = notes.length;
+    assert.match(collabSvc.guardObjects(["v1"], {silent: true}), /Peer.*dragging via/);
+    assert.equal(notes.length, beforeNotes, "silent guardObjects emits no user notice");
+    assert.equal(Live.undo(false), true);
+    assert.equal(sent.filter(m => m.kind === "ops").length, 0, "personal undo refused while peer soft-locks the target");
+    assert.equal(item("v1").x, 55, "refused undo leaves item unchanged");
+    assert.ok(Live.session().r.canUndo(), "refused undo keeps undoStack intact");
+    // Release soft lock, then peer hard-locks v1 (locked: true) via CRDT ops.
+    say("cursor", {doc: pcb.id, act: "", lock: []}, HOST);
+    const lockDesign = clone(peerR.project());
+    lockDesign.documents[1].items.find(i => i.id === "v1").locked = true;
+    say("ops", clone(peerR.commit(lockDesign)), HOST);
+    assert.equal(item("v1").locked, true);
+    assert.equal(Live.undo(false), true);
+    assert.equal(sent.filter(m => m.kind === "ops").length, 0, "personal undo refused while item is hard-locked");
+    assert.ok(Live.session().r.canUndo(), "hard-locked undo refusal keeps undoStack intact");
+    const unlockDesign = clone(peerR.project());
+    unlockDesign.documents[1].items.find(i => i.id === "v1").locked = false;
+    say("ops", clone(peerR.commit(unlockDesign)), HOST);
+    assert.equal(Live.undo(false), true);
+    assert.ok(sent.some(m => m.kind === "ops"), "once unlocked, personal undo publishes");
+    assert.equal(item("v1").x, 3, "personal undo restores prior x");
+
+    // 3. Follow mode applies rotated camera without cancelling itself, then auto-cancels on local pan/zoom or doc switch.
+    say("cursor", {doc: pcb.id, cam: {cx: 15, cy: 25, scale: 2, flipped: false, rotation: 0.75}}, HOST);
+    Live.follow(HOST);
+    assert.equal(Live.session().followed, HOST, "Follow activates");
+    assert.equal(cameraRestores.at(-1).rotation, 0.75, "Follow applies peer camera rotation");
+    // Firing frame with unchanged camera keeps Follow active.
+    for (const f of listeners.get("frame") || []) f();
+    assert.equal(Live.session().followed, HOST, "unchanged camera keeps Follow active");
+    // Local pan cancels Follow.
+    currentCam.cx = 99;
+    for (const f of listeners.get("frame") || []) f();
+    assert.equal(Live.session().followed, null, "local pan/zoom auto-cancels Follow");
+    // Re-enable Follow, then local document switch cancels Follow.
+    Live.follow(HOST);
+    assert.equal(Live.session().followed, HOST);
+    for (const f of listeners.get("document") || []) f();
+    assert.equal(Live.session().followed, null, "local document switch auto-cancels Follow");
+
+    // 4. First Save / Save As (replace with {sameProject: true, reason: "save"}) flushes pending debounced edits
+    // BEFORE rebinding editProject and advancing editCursor.
+    sent.length = 0;
+    const v1Pending = item("v1");
+    v1Pending.y = 77;
+    J.record(project, {doc: pcb, items: [v1Pending]});
+    for (const f of listeners.get("change") || []) f({}); // arms 16ms commitTimer without flushing
+    const savedCopy = clone(project);
+    project = savedCopy;
+    for (const f of listeners.get("replace") || []) f({sameProject: true, reason: "save"});
+    assert.ok(Live.active() && Live.session().editProject === savedCopy, "First Save keeps live session alive and rebinds editProject");
+    assert.ok(sent.some(m => m.kind === "ops" && m.body.ops.some(op => op.o === "v1" && op.k === "y" && op.v === 77)),
+      "First Save flushes pending debounced edits before rebinding editProject and advancing editCursor");
+
+    // 5. Mid-drag soft-lock claim detected via WaffleJournal.changedIds + collab.lockedIds() in WaffleCommit.finish():
+    // Drag starts when NO peer holds any soft-lock; peer claims soft-lock on an undeclared item mid-drag; finish() rolls back ALL mutations atomically.
+    loadApp("commit");
+    const dragBoard = project.documents[1];
+    const tMid = {id: "t-mid", kind: "track", layer: "Top", width: 0.25, points: [[0, 0], [3, 3]]};
+    dragBoard.items.push(tMid);
+    store.reset(); J.sync(project);
+    const dragWork = WaffleCommit.begin({
+      project: () => project,
+      journal: () => J,
+      mark: () => store.mark(project, {current: dragBoard.id}),
+      lockedChanges: (s, hint) => J.lockedChanges(hint),
+      changedIds: s => {
+        if (!collabSvc.objectsBlocked(null)) return [];
+        return J.changedIds(s.pos, collabSvc.lockedIds());
+      },
+      putBack: (s, way) => { project = store[way](s); },
+      held: ids => collabSvc.guardObjects(ids, {silent: true}),
+      closed: () => ""
+    }, {doc: dragBoard, documents: [dragBoard.id], items: ["v1"], gesture: true});
+    assert.ok(!dragWork.refused, "gesture begins cleanly before peer soft-locks anything");
+    const v1BeforeDrag = item("v1").x, tMidBeforeDrag = item("t-mid").width;
+    item("v1").x = 123;
+    item("t-mid").width = 0.88; // undeclared connected track mutated mid-drag
+    // Remote peer claims soft-lock on t-mid MID-DRAG (after begin, before finish).
+    say("cursor", {doc: dragBoard.id, act: "routing track", lock: ["t-mid"]}, HOST);
+    assert.deepEqual(collabSvc.lockedIds(), ["t-mid"], "lockedIds exposes active peer soft-lock");
+    const dragDone = WaffleCommit.finish(dragWork, {touched: [item("v1")]});
+    assert.equal(dragDone.refused?.code, "held", "mid-drag soft-lock claim on undeclared item is caught atomically at finish()");
+    assert.equal(item("v1").x, v1BeforeDrag, "dragged part rolled back atomically");
+    assert.equal(item("t-mid").width, tMidBeforeDrag, "mid-drag soft-locked connected track rolled back atomically");
+    say("cursor", {doc: dragBoard.id, act: "", lock: []}, HOST);
+
+    // 6. Post-session Undo seal: leaving after applying remote peer edits seals local undo history,
+    //    and personal undo with follower mutations omits {synced: true} on sealHistory().
+    const peerDesign = clone(peerR.project());
+    peerDesign.name = "Peer Remote Edit";
+    lastSealOpts = "unset";
+    say("ops", clone(peerR.commit(peerDesign)), HOST);
+    assert.equal(project.name, "Peer Remote Edit");
+    assert.deepEqual(lastSealOpts, {synced: true}, "clean remote peer patch seals with {synced: true}");
+
+    const prevBoardEdit = globalThis.WaffleBoardEdit;
+    try {
+      edit(p => { p.documents[1].items.find(i => i.id === "v1").x = 88; });
+      globalThis.WaffleBoardEdit = {settle: () => ({teardrops: ["td-1"], followed: [], meanders: []})};
+      lastSealOpts = "unset";
+      assert.equal(Live.undo(false), true, "personal undo runs cleanly with follower teardrops");
+      assert.equal(lastSealOpts, undefined, "personal undo with settled.full omits {synced: true} so compareAll runs");
+
+      // M1: WaffleBoardEdit.settle() returns meanders as {gone: [], dropped: []} (non-iterable object),
+      // never an Array — personal undo must NOT throw TypeError and must commit cleanly.
+      const beforeM1 = item("v1").x;
+      sent.length = 0;
+      edit(p => { const v = p.documents[1].items.find(i => i.id === "v1"); v.x = 91; J.record(p, {doc: p.documents[1], items: [v]}); });
+      sent.length = 0;
+      globalThis.WaffleBoardEdit = {settle: () => ({teardrops: [], followed: [], meanders: {gone: [], dropped: []}})};
+      assert.equal(Live.undo(false), true, "M1: personal undo with meanders: {gone: [], dropped: []} does not throw");
+      assert.ok(sent.some(m => m.kind === "ops"), "M1: personal undo publishes ops cleanly");
+      assert.equal(item("v1").x, beforeM1, "M1: personal undo restores via position cleanly");
+
+      edit(p => { const v = p.documents[1].items.find(i => i.id === "v1"); v.x = 95; J.record(p, {doc: p.documents[1], items: [v]}); });
+      sent.length = 0;
+      globalThis.WaffleBoardEdit = {settle: () => ({teardrops: [], followed: [], meanders: {gone: ["m1"], dropped: ["m2"]}})};
+      lastSealOpts = "unset";
+      assert.equal(Live.undo(false), true, "M1: personal undo with populated meanders object does not throw");
+      assert.ok(sent.some(m => m.kind === "ops"), "M1: personal undo with populated meanders publishes ops cleanly");
+      assert.equal(item("v1").x, beforeM1, "M1: personal undo with populated meanders restores via position cleanly");
+    } finally { globalThis.WaffleBoardEdit = prevBoardEdit; }
+
+    const sealsBefore = sealHistoryCalls;
+    Live.leave();
+    assert.equal(sealHistoryCalls, sealsBefore + 1, "leaving after remote edits seals local undo history");
+    assert.equal(Live.active(), false);
+
+    // 7. Kernel collabService exposes leave(), lockingActive, liveActive, onSessionChange(), and forwards opts in guardDocument().
+    let sessionEvents = 0;
+    const offSession = collabSvc.onSessionChange(() => { sessionEvents++; });
+    assert.equal(typeof collabSvc.leave, "function", "collabService exposes leave()");
+    assert.equal(typeof collabSvc.lockingActive, "function", "collabService exposes lockingActive()");
+    assert.equal(typeof collabSvc.liveActive, "function", "collabService exposes liveActive()");
+    project = clone(base);
+    await Live.start("local", KEY);
+    wire.onState("open", {peers: 0});
+    assert.equal(collabSvc.liveActive(), true);
+    assert.equal(sessionEvents, 1, "onSessionChange fires on start");
+    const sealsSolo = sealHistoryCalls;
+    collabSvc.leave(true);
+    assert.equal(Live.active(), false, "WaffleKernelHost.get('collab').leave(true) terminates active live session");
+    assert.equal(collabSvc.liveActive(), false);
+    assert.equal(sessionEvents, 2, "onSessionChange fires on leave");
+    assert.equal(sealHistoryCalls, sealsSolo, "leaving without remote edits does not call sealHistory");
+    offSession();
+    // Unsubscribed listener no longer fires.
+    await Live.start("local", KEY);
+    collabSvc.leave(true);
+    assert.equal(sessionEvents, 2, "unsubscribed onSessionChange listener does not fire");
+    // Forward {silent} opts through collabService.guardDocument().
+    let seenLockOpts = null;
+    const prevLockGlobal = globalThis.WaffleCollabLock;
+    globalThis.WaffleCollabLock = {active: () => true, guard: (id, opts) => { seenLockOpts = opts; return "Locked"; }, manager: () => ({blocked: () => true})};
+    try {
+      assert.equal(collabSvc.guardDocument("d1", {silent: true}), "Locked");
+      assert.deepEqual(seenLockOpts, {silent: true}, "collabService.guardDocument forwards {silent} opts");
+      assert.equal(collabSvc.lockingActive(), true);
+    } finally { globalThis.WaffleCollabLock = prevLockGlobal; }
+    currentDocId = null;
+  }
+
+  // ---- group-library-sync early messages (buffered during T.connect and before drain(), dropped on cancel/close) ----
+  {
+    loadApp("group-library-sync");
+    const Sync = globalThis.WaffleGroupSync, origConnect = globalThis.WaffleCollabTransport.connect;
+    const info = {id: "grp-early-1", name: "Early Group"};
+    try {
+      // 1. Messages arriving during T.connect() and before drain() are buffered in order, filtered by `to`, and delivered once on drain().
+      let finishConnect, capturedOpts, closedCount = 0;
+      globalThis.WaffleCollabTransport.connect = o => {
+        capturedOpts = o;
+        return new Promise(resolve => {
+          finishConnect = () => resolve({peer: ME, room: "g", state: "open", send() { return Promise.resolve(); }, close() { closedCount++; }});
+        });
+      };
+      const got = [];
+      const opening = Sync.room(info, {relay: "local", roomKey: "ABCD-EFGH", salt: "S".repeat(22), host: HOST}, {
+        receive: (body, from) => got.push([body, from]), opened() {}, left() {}, offline() {}
+      });
+      // Fire early messages while connect() is still unresolved.
+      capturedOpts.onMessage("group-library", {op: "find", seq: 1}, HOST);
+      capturedOpts.onMessage("group-library", {to: MAL, op: "skip", seq: 99}, HOST);
+      capturedOpts.onMessage("group-library", {to: ME, op: "find", seq: 2}, HOST);
+      capturedOpts.onMessage("ops", {ignored: true}, HOST);
+      assert.deepEqual(got, [], "early messages do not deliver before T.connect resolves");
+      finishConnect();
+      const handle = await opening;
+      assert.ok(handle && typeof handle.drain === "function");
+      assert.deepEqual(got, [], "early messages stay buffered until drain() so caller can attach the handle first");
+      // Another message arriving before drain() queues behind the earlier ones.
+      capturedOpts.onMessage("group-library", {op: "find", seq: 3}, HOST);
+      assert.deepEqual(got, [], "pre-drain messages preserve queue until drain()");
+      handle.drain();
+      assert.deepEqual(got, [[{op: "find", seq: 1}, HOST], [{to: ME, op: "find", seq: 2}, HOST], [{op: "find", seq: 3}, HOST]],
+        "drain() delivers all queued early messages in order, filtering out other recipients");
+      handle.drain();
+      assert.equal(got.length, 3, "second drain() is idempotent");
+      capturedOpts.onMessage("group-library", {op: "find", seq: 4}, HOST);
+      assert.equal(got.length, 4, "post-drain messages deliver immediately");
+      handle.close();
+      assert.equal(closedCount, 1);
+
+      // 2. Closing the handle before drain() / timer drops all buffered early messages.
+      const dropped = [];
+      const opening2 = Sync.room(info, {relay: "local", roomKey: "ABCD-EFGH", salt: "S".repeat(22), host: HOST}, {
+        receive: (body, from) => dropped.push([body, from]), opened() {}, left() {}, offline() {}
+      });
+      capturedOpts.onMessage("group-library", {op: "find", seq: 10}, HOST);
+      finishConnect();
+      const handle2 = await opening2;
+      handle2.close();
+      await tick();
+      handle2.drain();
+      assert.deepEqual(dropped, [], "close() before drain() clears buffered early messages and cancels drain timer");
+
+      // 3. Cancellation during T.connect() closes the transport, returns null, and delivers nothing.
+      let isCancelled = false;
+      const dropped3 = [];
+      const opening3 = Sync.room(info, {relay: "local", roomKey: "ABCD-EFGH", salt: "S".repeat(22), host: HOST}, {
+        receive: (body, from) => dropped3.push([body, from]), opened() {}, left() {}, offline() {}
+      }, {cancelled: () => isCancelled});
+      capturedOpts.onMessage("group-library", {op: "find", seq: 20}, HOST);
+      isCancelled = true;
+      finishConnect();
+      assert.equal(await opening3, null, "cancelled room() returns null");
+      await tick();
+      assert.deepEqual(dropped3, [], "cancelled room() delivers zero early messages");
+      assert.equal(closedCount, 3, "cancelled room() closes the transport");
+    } finally {
+      globalThis.WaffleCollabTransport.connect = origConnect;
+    }
+  }
+
+  // ---- snapCache / catch-up stateKey & dirty Don't-save join with background pour ----
+  {
+    // 1. snapCache invalidates on concurrent remote op whose ts.c <= host clock (clock unchanged, applied increments).
+    const origConnect = globalThis.WaffleCollabTransport.connect;
+    globalThis.WaffleCollabTransport.connect = async o => ({...(await origConnect(o)), room: "r-snapcache"});
+    try {
+      project = clone(base); sent.length = 0;
+      await Live.start("local", KEY); wire.onState("open", {peers: 2});
+      const initialSnap = clone(Live.session().r.snapshot());
+      const PEER_A = "p" + "A".repeat(22), JOINER_1 = "p" + "1".repeat(22), JOINER_2 = "p" + "2".repeat(22);
+      const peerA = C.create({replica: PEER_A, snapshot: initialSnap});
+      for (let i = 1; i <= 5; i++) edit(p => { const v = p.documents[1].items.find(x => x.id === "v1"); v.x = 10 + i; J.record(p, {doc: p.documents[1], items: [v]}); });
+      assert.equal(Live.session().r.stats().clock, 5, "host clock reaches 5");
+
+      // Joiner 1 populates snapCache at clock = 5.
+      sent.length = 0;
+      say("hello", {name: "Joiner 1", has: false, vv: {}, personalUndo: 2, joinRound: 1}, JOINER_1);
+      say("want", {to: ME, joinRound: 1}, JOINER_1);
+      const snap1 = sent.find(m => m.kind === "snapshot" && m.body.to === JOINER_1)?.body.snap;
+      assert.ok(snap1, "host sends initial snapshot to Joiner 1");
+
+      // Concurrent peer op with ts.c = 1 leaves host clock at 5 while incrementing applied.
+      const beforeApplied = Live.session().r.stats().applied;
+      const concurrentBatch = H.collabChange(peerA, p => { p.documents[0].items.push({id: "concurrent-j", kind: "junction", x: 7, y: 8}); });
+      assert.equal(Math.min(...concurrentBatch.ops.map(op => op.ts.c)), 1, "concurrent peer op starts at ts.c = 1");
+      assert.ok(concurrentBatch.ops.every(op => op.ts.c <= 5), "concurrent peer op has ts.c <= 5");
+      say("ops", clone(concurrentBatch), PEER_A);
+      assert.equal(Live.session().r.stats().clock, 5, "host clock remains 5 after concurrent op with ts.c <= 5");
+      assert.ok(Live.session().r.stats().applied > beforeApplied, "applied count increments");
+
+      // Joiner 2 must receive an updated snapshot containing concurrent-j (not the stale cached snapshot).
+      sent.length = 0;
+      say("hello", {name: "Joiner 2", has: false, vv: {}, personalUndo: 2, joinRound: 1}, JOINER_2);
+      say("want", {to: ME, joinRound: 1}, JOINER_2);
+      const snap2 = sent.find(m => m.kind === "snapshot" && m.body.to === JOINER_2)?.body.snap;
+      assert.ok(snap2, "host sends updated snapshot to Joiner 2");
+      const joiner2R = C.create({replica: JOINER_2, snapshot: clone(snap2)});
+      assert.ok(joiner2R.project().documents[0].items.some(i => i.id === "concurrent-j"),
+        "new joiner receives updated snapshot containing concurrent op despite unchanged clock");
+      Live.leave(true);
+    } finally {
+      globalThis.WaffleCollabTransport.connect = origConnect;
+    }
+
+    // 2. Dirty "Don't save" join compares authoredRevision(), so a background pour incrementing
+    //    host.revision() during async join does not abort adopt().
+    const origDirty = host.isDirty, origRev = host.revision, origAuthored = host.authoredRevision;
+    let rawRev = 10, authRev = 3;
+    host.isDirty = () => true;
+    host.revision = () => rawRev;
+    host.authoredRevision = () => authRev;
+    project = A.project("Dirty Mine", [def]); sent.length = 0;
+    try {
+      const joinDlg = Live.dialog(), joining = btn(joinDlg, "Join with this key").onclick();
+      await tick();
+      const discardBtn = btn(document, "Don’t save");
+      assert.ok(discardBtn, "Don't save button shown for dirty project");
+      discardBtn.click();
+      await joining;
+      assert.ok(Live.session(), "live session started after Don't save");
+      wire.onState("open", {peers: 1});
+      const freshHost = C.create({replica: HOST, project: clone(base)});
+      // Background copper pour bumps raw revision while authoredRevision stays unchanged.
+      rawRev = 11;
+      hello(HOST, "Host", {vv: freshHost.vv(), sharedRestore: "host"});
+      say("snapshot", {to: ME, joinRound: Live.session().joinRound, snap: clone(freshHost.snapshot())}, HOST);
+      assert.ok(await until(() => Live.session()?.r), "adopt() succeeds when only raw host.revision() changed (background pour)");
+      assert.equal(project.name, "Shared");
+    } finally {
+      Live.leave(true); closeDialogs();
+      host.isDirty = origDirty; host.revision = origRev;
+      if (origAuthored === undefined) delete host.authoredRevision; else host.authoredRevision = origAuthored;
+    }
+  }
+
   console.log("collab-session: ok");
 }, {exit: true});

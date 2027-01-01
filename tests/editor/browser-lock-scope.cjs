@@ -61,7 +61,7 @@ async function run(browser, only) {
   const dialogStatus = () => page.evaluate(() => [...document.querySelectorAll("dialog[open]")].at(-1)?.querySelector(".ui-dialog-status")?.innerText ?? null);
   // Refuses every edit the way a document held by another person does.
   const HELD = "Held by Ada";
-  const hold = on => page.evaluate(([on, text]) => { if (on) { lockTest.lock = globalThis.WaffleCollabLock; globalThis.WaffleCollabLock = {...lockTest.lock, guard: () => text}; } else globalThis.WaffleCollabLock = lockTest.lock; }, [on, HELD]);
+  const hold = on => page.evaluate(([on, text]) => { if (on) lockTest.collabWas = globalThis.WaffleKernelHost.provide("collab", {guardDocument: () => text, isDocumentBlocked: () => true, lockingActive: () => true}); else globalThis.WaffleKernelHost.provide("collab", lockTest.collabWas); }, [on, HELD]);
   const shown = selector => page.waitForSelector(selector, {state: "visible"});
 
   // ---------------------------------------------------------------- the open fields, through their dialogs

@@ -54,12 +54,12 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
     const schedule=()=>{if(!detached && !frame)frame=requestAnimationFrame(()=>{frame=0;if(!detached)render();});};
     // An edit that is refused, here or by the main window (shown), says why here too, and the fields go back to what is
     // stored. One that is made is drawn with the host's change or replace.
-    const edit=(fn,label,touched)=>{
+    const edit=(fn,label,touched,scope={documents:[doc.id],items:[itemId]})=>{
       const answered=made=>{
         const kept=made!==false && !made?.changed && !made?.unknown;
         say(kept?"":h.lastInfo?.()||"Nothing was changed.");if(!kept)schedule();
       };
-      const made=h.edit(fn,label,touched,{documents:[doc.id]});
+      const made=h.edit(fn,label,touched,scope);
       if(made?.shown)made.shown.then(answered);else answered(made);
     };
     const write=(label,fn)=>{
@@ -133,7 +133,7 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
       items=K.list(s.rows.map(r=>{
         const check=el("input",null,"ui-checkbox");check.type="checkbox";check.checked=W.checked(project,r)===true;check.disabled=W.checked(project,r)===null;
         check.setAttribute("aria-label",r.text);check.onclick=e=>e.stopPropagation();
-        check.onchange=()=>{const live=get();focusAfter=r.id;try{edit(()=>W.setDone(project,live,r.id,check.checked),"Check to-do",r.threadId?[{fields:["review"]}]:[live]);}catch(e){say(e.message);}};
+        check.onchange=()=>{const live=get();focusAfter=r.id;const spec=W.doneEdit(live,r);try{edit(()=>W.setDone(project,live,r.id,check.checked,spec.ctx),"Check to-do",spec.touched,spec.scope);}catch(e){say(e.message);}};
         const row=K.row({icon:check,title:r.text,detail:rowDetail(r),selected:r.id===selectedRow,menu:[{label:"Remove item",run:()=>removeRow(r)}]});
         row.dataset.rowId=r.id;
         // Space toggles the item's done box, as the box's own Space did on main; Enter and a click choose the item.

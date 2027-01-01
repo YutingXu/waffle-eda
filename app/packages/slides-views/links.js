@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleMentionsParse && typeof require === "function") require("../../shared/encoding-crypto/mentions-parse.js");
 // One source owns its references. A journal update revisits only touched records.
 globalThis.WaffleLinks = (() => {
   const G = globalThis;
@@ -24,7 +25,6 @@ globalThis.WaffleLinks = (() => {
   }
   const locationsOf = (targets, objectId) => [...targets.get(objectId)?.values() ?? []];
 
-  const MENTION_RX = /(^|[^\w@])@([\p{L}\p{N}][\p{L}\p{N}._-]{0,39})/gu;
   let activeMentionResolver = null;
   function indexByName(rows) {
     const m = new Map();
@@ -72,22 +72,11 @@ globalThis.WaffleLinks = (() => {
   function mentionTargetIds(project, text) {
     if (!project || typeof text !== "string" || !text.includes("@")) return [];
     const ids = new Set();
-    if (G.WaffleMentions?.mentions) {
-      const resolve = activeMentionResolver?.project === project
-        ? (activeMentionResolver.resolve ??= createMentionResolver(project, G.WaffleMentions))
-        : createMentionResolver(project, G.WaffleMentions);
-      for (const m of G.WaffleMentions.mentions(text)) {
-        const id = resolve(m);
-        if (id) ids.add(id);
-      }
-      return [...ids];
-    }
+    const M = G.WaffleMentions || null;
     const resolve = activeMentionResolver?.project === project
-      ? (activeMentionResolver.resolve ??= createMentionResolver(project, null))
-      : createMentionResolver(project, null);
-    for (const match of text.matchAll(MENTION_RX)) {
-      const token = match[2].replace(/[._-]+$/, "");
-      if (!token) continue;
+      ? (activeMentionResolver.resolve ??= createMentionResolver(project, M))
+      : createMentionResolver(project, M);
+    for (const token of G.WaffleMentionsParse.mentions(text)) {
       const id = resolve(token);
       if (id) ids.add(id);
     }

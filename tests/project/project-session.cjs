@@ -6,7 +6,7 @@ require("../support/async-suite.cjs")(async () => {
   const loggedErrors = [];
   const ctx = vmSandbox(["app/kernel/trace/kernel-host.js", "app/shared/encoding-crypto/uuid-v7.js",
     "app/kernel/records/revision-record.js", "app/kernel/runtime/project-session.js", "app/shell/project-io-staging/leave-project.js",
-    "app/kernel/journal/fixed-journal.js", "app/kernel/journal/journal.js", "app/kernel/transactions/undo-store.js"], {console: {...console, error: (...a) => loggedErrors.push(a)}});
+    "app/kernel/journal/fixed-journal.js", "app/kernel/journal/journal-diff.js", "app/kernel/journal/journal.js", "app/kernel/transactions/undo-store.js"], {console: {...console, error: (...a) => loggedErrors.push(a)}});
   const PS = ctx.WaffleProjectSession, Leave = ctx.WaffleLeaveProject, Undo = ctx.WaffleUndoStore, J = ctx.WaffleJournal;
 
   // 1. ProjectScope, ProjectCacheStore & ProjectSession lifecycle

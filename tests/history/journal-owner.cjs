@@ -108,4 +108,100 @@ const fixed = globalThis.WaffleFixedJournal, names = {...a.journal, documentInde
 throws(() => fixed({root: () => p1, recordedChange: () => null}), /no recordedChange/);
 for (const k of read(appFile("fixed-journal.js")).match(/new Set\(\[([^\]]*)/)[1].match(/\w+(?=")/g)) ok(k in names, k);
 const mirror = fixed({root: () => p1}); ok(globalThis.WaffleJournal === J && mirror.root() === p1 && mirror.changed === undefined);
+
+// WaffleJournal.changedIds() (journal-diff.js): same-length swap, in-place .id rename, own-property undefined,
+// falsy metadata arrays, in-place table cell mutations, document-mode deletion, and asymmetric pcbDrawing.
+{
+  ok(globalThis.WaffleJournalDiff, "journal-diff.js is loaded with WaffleJournal");
+  const makeProj = () => ({
+    name: "ChangedIds", library: [],
+    documents: [
+      {id: "doc-sch", kind: "schematic", name: "Sheet", items: [{id: "w0", kind: "wire", points: [[0, 0], [10, 0]]}]},
+      {id: "doc-pcb", kind: "pcb", name: "Board", items: [
+        {id: "t0", kind: "track", layer: "Top", width: .25, points: [[0, 0], [5, 0]]},
+        {id: "v1", kind: "via", x: 5, y: 0, diameter: .6}
+      ]}
+    ]
+  });
+  // Same-length swap: remove "t0" and push brand-new "t-swap" (items.length unchanged).
+  U.reset();
+  const p = makeProj(), board = p.documents[1], startPos = U.mark(p).pos;
+  board.items.splice(board.items.findIndex(i => i.id === "t0"), 1);
+  board.items.push({id: "t-swap", kind: "via", x: 1, y: 2, diameter: .6});
+  deq(J.changedIds(startPos, ["t-swap"]), ["t-swap"], "same-length swap detects newly added id in onlyIds");
+  deq(J.changedIds(startPos, ["t0"]), ["t0"], "same-length swap detects removed id in onlyIds");
+  deq(J.changedIds(startPos, ["v1"]), [], "unchanged item is not reported by onlyIds");
+
+  // In-place .id rename (shadow before record and committed log record after record).
+  U.reset();
+  const p2 = makeProj(), board2 = p2.documents[1], pos2 = U.mark(p2).pos, v1 = board2.items.find(i => i.id === "v1");
+  v1.id = "v1-renamed";
+  const allRenamed = new Set(J.changedIds(pos2));
+  ok(allRenamed.has("v1") && allRenamed.has("v1-renamed"), "in-place .id rename reports both old shadow id and new live id");
+  deq(J.changedIds(pos2, ["v1"]), ["v1"], "onlyIds catches old shadow id after in-place .id rename");
+  deq(J.changedIds(pos2, ["v1-renamed"]), ["v1-renamed"], "onlyIds catches new live id after in-place .id rename");
+  J.record(p2, {doc: board2, items: [v1]});
+  deq(J.changedIds(pos2, ["v1"]), ["v1"], "committed log entry retains old shadow id for changedIds(onlyIds)");
+  deq(J.changedIds(pos2, ["v1-renamed"]), ["v1-renamed"], "committed log entry reports new live id for changedIds(onlyIds)");
+
+  // Own-property `doc.pcbDrawing = undefined` mutation is detected by sameDocMeta in changedIds().
+  U.reset();
+  const p3 = makeProj(), board3 = p3.documents[1];
+  board3.pcbDrawing = {annotations: {note: "authored"}};
+  const pos3 = U.mark(p3).pos;
+  board3.pcbDrawing = undefined;
+  ok(Object.hasOwn(board3, "pcbDrawing"), "pcbDrawing remains an own property set to undefined");
+  ok(J.changedIds(pos3).includes(board3.id), "changedIds() detects doc.pcbDrawing = undefined own-property mutation");
+  deq(J.changedIds(pos3, [board3.id]), [board3.id], "changedIds(onlyIds) detects doc.pcbDrawing = undefined");
+
+  // Falsy metadata array elements (e.g. doc.origin = [0, 0]) do not falsely flag an untouched PCB.
+  U.reset();
+  const p4 = makeProj(), sch4 = p4.documents[0], board4 = p4.documents[1];
+  board4.origin = [0, 0];
+  const pos4 = U.mark(p4).pos;
+  sch4.items[0].points[0] = [9, 9];
+  const ch4 = J.changedIds(pos4);
+  ok(ch4.includes(sch4.items[0].id) && !ch4.includes(board4.id), "untouched PCB with origin: [0, 0] is NOT reported");
+  deq(J.changedIds(pos4, [board4.id]), []);
+  deq(J.changedIds(pos4, {documents: [board4.id]}), []);
+
+  // In-place table cell mutation before sync() is detected by changedIds() (never bypassed by liveTables cache).
+  U.reset();
+  const p5 = makeProj(), sch5 = p5.documents[0];
+  const tbl = {id: "tbl1", kind: "textframe", x: 0, y: 0, width: 20, height: 10, widget: {type: "table", state: {tableVersion: 1, cells: [{row: 0, col: 0, text: "before"}]}}};
+  sch5.items.push(tbl);
+  const pos5 = U.mark(p5).pos;
+  tbl.widget.state.cells[0].text = "mutated";
+  deq(J.changedIds(pos5), ["tbl1"]);
+  deq(J.changedIds(pos5, ["tbl1"]), ["tbl1"]);
+  deq(J.changedIds(pos5, {documents: id => id === sch5.id}), [sch5.id]);
+
+  // Document-mode changedIds({documents}) catches item deletion inside a blocked doc without scanning unlocked docs.
+  U.reset();
+  const p5b = makeProj(), sch5b = p5b.documents[0], board5b = p5b.documents[1], pos5b = U.mark(p5b).pos;
+  board5b.items = board5b.items.filter(i => i.id !== "v1");
+  deq(J.changedIds(pos5b, {documents: id => id === board5b.id}), [board5b.id]);
+  deq(J.changedIds(pos5b, {documents: id => id === sch5b.id}), []);
+
+  // Asymmetric samePcbDraw: doc.pcbDrawing = null -> {} and null -> delete (before and after sync).
+  U.reset();
+  const p6 = makeProj(), board6 = p6.documents[1];
+  board6.pcbDrawing = null;
+  const pos6 = U.mark(p6).pos;
+  board6.pcbDrawing = {};
+  ok(J.changedIds(pos6).includes(board6.id));
+  deq(J.changedIds(pos6, [board6.id]), [board6.id]);
+  J.record(p6);
+  ok(J.changedIds(pos6).includes(board6.id));
+  deq(J.changedIds(pos6, {documents: [board6.id]}), [board6.id]);
+  board6.pcbDrawing = null; J.record(p6);
+  const pos6Del = U.mark(p6).pos;
+  delete board6.pcbDrawing;
+  ok(J.changedIds(pos6Del).includes(board6.id));
+  deq(J.changedIds(pos6Del, {documents: [board6.id]}), [board6.id]);
+  J.record(p6);
+  ok(J.changedIds(pos6Del).includes(board6.id));
+  deq(J.changedIds(pos6Del, {documents: [board6.id]}), [board6.id]);
+  U.reset();
+}
 console.log("PASS journal and undo steps: " + reads + " reads");

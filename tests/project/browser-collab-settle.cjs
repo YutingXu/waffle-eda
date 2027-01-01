@@ -160,6 +160,76 @@ const design = Waffle.validate({
         assert.deepEqual(m.errors, []);
       } finally { ms.close(); }
     }
+
+    // 3. Real-consumer editor.js gates: keeper.documents cross-doc lock refusal, multi-doc undo lock refusal,
+    //    and live branch-switch refusal.
+    {
+      const ctx = await browser.newContext({viewport: {width: 1300, height: 850}}), page = await ctx.newPage(), errs = [];
+      page.on("pageerror", e => errs.push(e.message));
+      await page.addInitScript(() => { if (top === self) localStorage.setItem("atrium.prefs", JSON.stringify({format: "atrium-prefs", version: 1, values: {"general.startPage": "never"}})); });
+      await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
+      await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
+      const res = await page.evaluate(async proj => {
+        await WaffleLazy.need("WaffleUndoStore");
+        const h = WaffleNavHost, KH = WaffleKernelHost, status = () => document.querySelector("#status")?.textContent || "";
+        await h.openProject(proj, {copy: true, dirty: false});
+        h.selectDocument("sheet");
+        const p = h.project(), sch = p.documents.find(d => d.id === "sheet"), pcb = p.documents.find(d => d.id === "board");
+        const a1 = sch.items.find(i => i.id === "a1"), v1 = pcb.items.find(i => i.id === "v1");
+        const lockedDocs = new Set(["board"]);
+        let liveOn = false;
+        const prior = KH.provide("collab", {
+          guardDocument: id => lockedDocs.has(id) ? "Held by Peer on " + id : "",
+          isDocumentBlocked: id => lockedDocs.has(id),
+          lockingActive: () => lockedDocs.size > 0,
+          liveActive: () => liveOn
+        });
+        try {
+          // (a) Cross-doc edit declared on unlocked sheet mutating locked board -> refused & rolled back atomically.
+          const a1Before = a1.value, v1Before = v1.x;
+          const crossOk = h.edit(() => { a1.value = "99k"; v1.x = 77; }, "Cross-doc edit", [a1]);
+          const crossStatus = status();
+          const crossState = [crossOk, a1.value, v1.x, crossStatus];
+
+          // (b) Multi-doc undo refusal: perform an unlocked edit touching both sheet and board, then lock board and Undo from sheet.
+          lockedDocs.clear();
+          const multiOk = h.edit(() => { a1.value = "47k"; v1.x = 22; }, "Multi-doc edit", [{doc: sch, items: [a1]}, {doc: pcb, items: [v1]}]);
+          lockedDocs.add("board");
+          h.selectDocument("sheet");
+          await h.act("undo");
+          const undoStatus = status();
+          const undoBlockedState = [multiOk !== false, a1.value, v1.x, undoStatus];
+
+          // Unlock board, undo, then fork a branch so WaffleUndoStore has a branch tip.
+          lockedDocs.clear();
+          await h.act("undo");
+          const undoneOk = [a1.value === a1Before, v1.x === v1Before];
+          h.edit(() => { a1.value = "2k2"; }, "Fork branch", [a1]);
+          const tip = WaffleUndoStore.branches().at(-1)?.trees?.at(-1);
+
+          // (c) Live branch-switch refusal: with liveActive() === true, historyGo(0, tip) refuses and keeps current branch.
+          liveOn = true;
+          h.historyGo(0, tip);
+          const branchStatus = status();
+          const branchRefusedState = [!!tip, a1.value, v1.x, branchStatus];
+          return {crossState, undoBlockedState, undoneOk, branchRefusedState};
+        } finally {
+          KH.provide("collab", prior);
+        }
+      }, design);
+      assert.equal(res.crossState[0], false, "cross-doc edit mutating locked board is refused");
+      assert.deepEqual(res.crossState.slice(1, 3), ["10k", 10], "both unlocked sheet and locked board rolled back atomically");
+      assert.match(res.crossState[3], /Held by Peer on board/, "status reports lock refusal reason");
+      assert.equal(res.undoBlockedState[0], true, "control: unlocked multi-doc edit succeeds");
+      assert.deepEqual(res.undoBlockedState.slice(1, 3), ["47k", 22], "multi-doc undo refused while board is locked");
+      assert.match(res.undoBlockedState[3], /Held by Peer on board/, "multi-doc undo refusal names locked board");
+      assert.deepEqual(res.undoneOk, [true, true], "multi-doc undo succeeds once board is unlocked");
+      assert.equal(res.branchRefusedState[0], true, "branch tip created for live branch-switch test");
+      assert.deepEqual(res.branchRefusedState.slice(1, 3), ["2k2", 10], "live branch switch leaves current branch unchanged");
+      assert.match(res.branchRefusedState[3], /Leave the live session before switching history branches/, "live branch switch refusal message shown");
+      assert.deepEqual(errs, []);
+      await ctx.close();
+    }
     console.log("PASS browser-collab-settle");
   } finally { await browser.close(); server.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
