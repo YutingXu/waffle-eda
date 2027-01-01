@@ -293,7 +293,8 @@ globalThis.WaffleSheetWidgetRuntime = (() => {
       if (x<=3.6) {
         const done=W.checked(project,r);
         if (done===null) return false;
-        h.edit(()=>W.setDone(project,item,r.id,!done),"Check to-do",r.threadId?[{fields:["review"]}]:[item]);return true;
+        const rev=r.threadId && G.WaffleReviewComments, ctx=r.threadId?{author:G.WaffleReviewCommentsUI?.author?.()}:undefined;
+        h.edit(()=>W.setDone(project,item,r.id,!done,ctx),"Check to-do",r.threadId?(rev?.REVIEW_TOUCHED || [{fields:["review"]}]):[item],r.threadId?(rev?.REVIEW_SCOPE || {documents:[],items:[]}):undefined);return true;
       }
       const M=G.WaffleMentions;
       let picked=null, first=null;

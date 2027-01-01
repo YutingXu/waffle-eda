@@ -1089,6 +1089,7 @@ declare var WaffleMCADStep: WaffleGen<"WaffleMCADStep">; // app/mcad-step.js
 declare var WaffleMerge3: WaffleGen<"WaffleMerge3">; // app/merge3.js
 declare var WaffleMergeDriver: WaffleGen<"WaffleMergeDriver">; // app/merge3.js
 declare var WaffleMentions: WaffleGen<"WaffleMentions">; // app/packages/notebook-authoring/mentions.js
+declare var WaffleMentionsParse: WaffleGen<"WaffleMentionsParse">; // app/shared/encoding-crypto/mentions-parse.js
 declare var WaffleMergeUI: WaffleGen<"WaffleMergeUI">; // app/merge-ui.js
 declare var WaffleMessages: WaffleGen<"WaffleMessages">; // app/messages.js
 declare var WaffleMinimap: WaffleGen<"WaffleMinimap">; // app/minimap.js

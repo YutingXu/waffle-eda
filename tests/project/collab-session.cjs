@@ -624,13 +624,44 @@ require("../support/async-suite.cjs")(async () => {
     say("hello", {name: "Peer", has: true, vv: {}, personalUndo: 2, joinRound: 1}, HOST);
     const pcb = project.documents[1];
 
-    // 1. Derived pour updates (source: "pours") emit zero CRDT ops.
+    // 1. Derived pour updates (source: "pours") short-circuit in onLocal(): zero 16 ms commitTimer,
+    // zero r.commit() calls, zero ops — even when an unrecorded mutation sits on the project (proving
+    // the test is not tautologically passing only because collab-crdt strips pour keys).
     sent.length = 0;
-    pcb.sourcePourSignature = "0123456789abcdef";
-    pcb.pcbDrawing = {annotations: {}, pours: [{id: "live-1", polygon: "p", layer: "Top", net: "GND"}], pourSignatures: {p: "0123456789abcdef"}};
-    for (const f of listeners.get("change") || []) f({source: "pours"});
-    Live.flush();
-    assert.equal(sent.filter(m => m.kind === "ops").length, 0, "derived pour change emits zero CRDT ops");
+    const pourSession = Live.session(), origPourCommit = pourSession.r.commit, origSetTimeout = globalThis.setTimeout;
+    let pourCommitCalls = 0, commitTimersArmed = 0;
+    pourSession.r.commit = function (...a) { pourCommitCalls++; return origPourCommit.apply(this, a); };
+    globalThis.setTimeout = function (fn, ms, ...a) { if (ms === 16) commitTimersArmed++; return origSetTimeout.call(globalThis, fn, ms, ...a); };
+    try {
+      const origBoardName = pcb.name;
+      pcb.sourcePourSignature = "0123456789abcdef";
+      pcb.pcbDrawing = {annotations: {}, pours: [{id: "live-1", polygon: "p", layer: "Top", net: "GND"}], pourSignatures: {p: "0123456789abcdef"}};
+      pcb.name = "Unrecorded Non-Pour Side Mutation";
+      J.record(project);
+      for (const f of listeners.get("change") || []) f({source: "pours"});
+      await new Promise(r => origSetTimeout(r, 30));
+      assert.equal(commitTimersArmed, 0, "change({source: 'pours'}) must not arm the 16 ms commitTimer");
+      assert.equal(pourCommitCalls, 0, "change({source: 'pours'}) must not run r.commit() or diff()");
+      assert.equal(sent.filter(m => m.kind === "ops").length, 0, "derived pour change emits zero CRDT ops");
+      assert.equal(Live.historyAvailability().undo, false, "pour refill leaves undo availability unchanged");
+      // Contrast: a real authored change event arms the 16 ms timer and runs r.commit().
+      pcb.name = "Real Authored Change";
+      J.record(project);
+      for (const f of listeners.get("change") || []) f({});
+      assert.equal(commitTimersArmed, 1, "authored change arms the 16 ms commitTimer");
+      Live.flush();
+      assert.equal(pourCommitCalls, 1, "authored change invokes r.commit()");
+      assert.equal(sent.filter(m => m.kind === "ops").length, 1, "authored change publishes ops");
+      // Restore name cleanly before subsequent assertions.
+      pcb.name = origBoardName;
+      J.record(project);
+      for (const f of listeners.get("change") || []) f({});
+      Live.flush();
+      sent.length = 0;
+    } finally {
+      pourSession.r.commit = origPourCommit;
+      globalThis.setTimeout = origSetTimeout;
+    }
 
     // 2. historyTouches personal undo enforcement (soft-lock & hard-lock refusal without popping undoStack).
     const v1 = item("v1");
@@ -769,6 +800,78 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(collabSvc.lockingActive(), true);
     } finally { globalThis.WaffleCollabLock = prevLockGlobal; }
     currentDocId = null;
+  }
+
+  // ---- group-library-sync early messages (buffered during T.connect and before drain(), dropped on cancel/close) ----
+  {
+    require("../../app/packages/group-library/group-library-sync.js");
+    const Sync = globalThis.WaffleGroupSync, origConnect = globalThis.WaffleCollabTransport.connect;
+    const info = {id: "grp-early-1", name: "Early Group"};
+    try {
+      // 1. Messages arriving during T.connect() and before drain() are buffered in order, filtered by `to`, and delivered once on drain().
+      let finishConnect, capturedOpts, closedCount = 0;
+      globalThis.WaffleCollabTransport.connect = o => {
+        capturedOpts = o;
+        return new Promise(resolve => {
+          finishConnect = () => resolve({peer: ME, room: "g", state: "open", send() { return Promise.resolve(); }, close() { closedCount++; }});
+        });
+      };
+      const got = [];
+      const opening = Sync.room(info, {relay: "local", roomKey: "ABCD-EFGH", salt: "S".repeat(22), host: HOST}, {
+        receive: (body, from) => got.push([body, from]), opened() {}, left() {}, offline() {}
+      });
+      // Fire early messages while connect() is still unresolved.
+      capturedOpts.onMessage("group-library", {op: "find", seq: 1}, HOST);
+      capturedOpts.onMessage("group-library", {to: MAL, op: "skip", seq: 99}, HOST);
+      capturedOpts.onMessage("group-library", {to: ME, op: "find", seq: 2}, HOST);
+      capturedOpts.onMessage("ops", {ignored: true}, HOST);
+      assert.deepEqual(got, [], "early messages do not deliver before T.connect resolves");
+      finishConnect();
+      const handle = await opening;
+      assert.ok(handle && typeof handle.drain === "function");
+      assert.deepEqual(got, [], "early messages stay buffered until drain() so caller can attach the handle first");
+      // Another message arriving before drain() queues behind the earlier ones.
+      capturedOpts.onMessage("group-library", {op: "find", seq: 3}, HOST);
+      assert.deepEqual(got, [], "pre-drain messages preserve queue until drain()");
+      handle.drain();
+      assert.deepEqual(got, [[{op: "find", seq: 1}, HOST], [{to: ME, op: "find", seq: 2}, HOST], [{op: "find", seq: 3}, HOST]],
+        "drain() delivers all queued early messages in order, filtering out other recipients");
+      handle.drain();
+      assert.equal(got.length, 3, "second drain() is idempotent");
+      capturedOpts.onMessage("group-library", {op: "find", seq: 4}, HOST);
+      assert.equal(got.length, 4, "post-drain messages deliver immediately");
+      handle.close();
+      assert.equal(closedCount, 1);
+
+      // 2. Closing the handle before drain() / timer drops all buffered early messages.
+      const dropped = [];
+      const opening2 = Sync.room(info, {relay: "local", roomKey: "ABCD-EFGH", salt: "S".repeat(22), host: HOST}, {
+        receive: (body, from) => dropped.push([body, from]), opened() {}, left() {}, offline() {}
+      });
+      capturedOpts.onMessage("group-library", {op: "find", seq: 10}, HOST);
+      finishConnect();
+      const handle2 = await opening2;
+      handle2.close();
+      await tick();
+      handle2.drain();
+      assert.deepEqual(dropped, [], "close() before drain() clears buffered early messages and cancels drain timer");
+
+      // 3. Cancellation during T.connect() closes the transport, returns null, and delivers nothing.
+      let isCancelled = false;
+      const dropped3 = [];
+      const opening3 = Sync.room(info, {relay: "local", roomKey: "ABCD-EFGH", salt: "S".repeat(22), host: HOST}, {
+        receive: (body, from) => dropped3.push([body, from]), opened() {}, left() {}, offline() {}
+      }, {cancelled: () => isCancelled});
+      capturedOpts.onMessage("group-library", {op: "find", seq: 20}, HOST);
+      isCancelled = true;
+      finishConnect();
+      assert.equal(await opening3, null, "cancelled room() returns null");
+      await tick();
+      assert.deepEqual(dropped3, [], "cancelled room() delivers zero early messages");
+      assert.equal(closedCount, 3, "cancelled room() closes the transport");
+    } finally {
+      globalThis.WaffleCollabTransport.connect = origConnect;
+    }
   }
 
   console.log("collab-session: ok (verified authors, host-only catch-up, merge and restore boundary, restore checks, timers, host-only start, forged-start reset, rejoin, format owner, set-aside, versions, Join recognition, journaled tables, Undo and table locks, Track A regressions)");

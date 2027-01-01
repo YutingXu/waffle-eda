@@ -416,8 +416,6 @@
   "packages/translator-worker/import-worker-client.js|WaffleShell": 1,
   "packages/translator-worker/import-worker-client.js|document": 2,
   "packages/widgets/sheet-widgets.js|WaffleMentions": 1,
-  "packages/widgets/sheet-widgets.js|WafflePref": 1,
-  "packages/widgets/sheet-widgets.js|WaffleReviewCommentsUI": 1,
   "packages/widgets/widget-catalogue.js|WafflePalette": 4,
   "packages/widgets/widget-catalogue.js|WaffleReviewNotes": 1,
   "packages/widgets/widget-catalogue.js|WaffleSheetWidgetRuntime": 4,

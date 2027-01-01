@@ -646,13 +646,13 @@ final class CollabLocks {
 
     private static func millis(_ date: Date) -> Double { (date.timeIntervalSince1970 * 1000).rounded() }
 
-    /// This boot of this computer (kern.boottime): process ids mean the same only within one boot.
+    /// This boot of this computer (kern.bootsessionuuid): immutable across sleep/wake and NTP adjustments.
     static func bootMark() -> String {
-        var tv = timeval()
-        var size = MemoryLayout<timeval>.size
-        var mib: [Int32] = [CTL_KERN, KERN_BOOTTIME]
-        guard sysctl(&mib, 2, &tv, &size, nil, 0) == 0, size == MemoryLayout<timeval>.size, tv.tv_sec > 0 else { return "" }
-        return "\(tv.tv_sec).\(tv.tv_usec)"
+        var size = 0
+        guard sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0, size > 1, size <= 128 else { return "" }
+        var buffer = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("kern.bootsessionuuid", &buffer, &size, nil, 0) == 0 else { return "" }
+        return String(cString: buffer).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// A process's start time: with its id it names one process, also after the id is used again.
@@ -672,28 +672,40 @@ final class CollabLocks {
         err == EPERM || err == EACCES || err == ENOTSUP || err == EOPNOTSUPP || err == ENOSYS || err == EXDEV || err == EINVAL
     }
 
-    private static func fsyncDir(_ folder: String) {
-        let dir = Darwin.open(folder, O_RDONLY | O_CLOEXEC)
-        if dir >= 0 { _ = fcntl(dir, F_FULLFSYNC) == 0 || fsync(dir) == 0; Darwin.close(dir) }
-    }
+    private enum PublishResult { case linked, renamed, created, exists }
 
-    private static func stage(_ bytes: Data, beside destination: URL) throws -> String {
+    private static func publishExclusive(staged: String, to destination: URL, payload: Data?, syncDir: Bool) throws -> PublishResult {
         let folder = destination.deletingLastPathComponent().path
-        let suffix = ".waffle-lock"
-        var template = Array((folder + "/.waffle.pending-XXXXXX" + suffix).utf8CString)
-        let fd = mkstemps(&template, Int32(suffix.utf8.count))
-        guard fd >= 0 else { throw HostFiles.failure("Could not create the lock file.") }
-        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
-        let temporary = String(cString: template)
-        var ok = false
-        defer { if !ok { unlink(temporary) } }
-        fchmod(fd, 0o644)
-        let written = ProjectWrites.writeAll(bytes, to: fd)
-        let synced = fcntl(fd, F_FULLFSYNC) == 0 || fsync(fd) == 0
+        if link(staged, destination.path) == 0 {
+            if syncDir { ProjectWrites.fsyncDir(folder) }
+            return .linked
+        }
+        let linkErr = errno
+        if linkErr == EEXIST { return .exists }
+        guard isLinkUnsupported(linkErr) else { throw HostFiles.failure("Could not create the lock file.") }
+        if renamex_np(staged, destination.path, UInt32(RENAME_EXCL)) == 0 {
+            if syncDir { ProjectWrites.fsyncDir(folder) }
+            return .renamed
+        }
+        let renameErr = errno
+        if renameErr == EEXIST { return .exists }
+        guard isLinkUnsupported(renameErr) else { throw HostFiles.failure("Could not create the lock file.") }
+        guard let bytes = payload else { throw HostFiles.failure("Could not create the lock file.") }
+        let fd = Darwin.open(destination.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644)
+        if fd < 0 {
+            if errno == EEXIST || errno == ELOOP { return .exists }
+            throw HostFiles.failure("Could not create the lock file.")
+        }
+        _ = fchmod(fd, 0o644)
+        let ok = ProjectWrites.writeAll(bytes, to: fd)
+        let synced = ok && (fcntl(fd, F_FULLFSYNC) == 0 || fsync(fd) == 0)
         Darwin.close(fd)
-        guard written, synced else { throw HostFiles.failure("Could not write the lock file.") }
-        ok = true
-        return temporary
+        guard ok, synced else {
+            unlink(destination.path)
+            throw HostFiles.failure("Could not write the lock file.")
+        }
+        if syncDir { ProjectWrites.fsyncDir(folder) }
+        return .created
     }
 
     private static func validEnvelope(_ object: [String: Any]?) -> Bool {
@@ -737,42 +749,21 @@ final class CollabLocks {
     /// window removed it first); false when it holds something else or cannot be removed.
     /// Never vacates `url` when it already differs, and never overwrites a newer takeover on restore.
     func drop(_ url: URL, expected: Data) -> Bool {
-        let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
-        if fd < 0 { return errno == ENOENT }
         var info = stat()
-        let currentMatches: Bool
-        do {
-            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-            if fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_size == off_t(expected.count),
-               let data = try? handle.read(upToCount: expected.count + 1) {
-                currentMatches = data == expected
-            } else {
-                currentMatches = false
-            }
-        }
-        guard currentMatches else { return false }
+        if lstat(url.path, &info) != 0 { return errno == ENOENT }
+        guard (info.st_mode & S_IFMT) == S_IFREG, info.st_size == off_t(expected.count),
+              let (currentBytes, _) = try? HostFiles.readRegular(url, cap: Self.textCap),
+              currentBytes == expected else { return false }
         let aside = url.deletingLastPathComponent().appendingPathComponent(".waffle.pending-" + UUID().uuidString.lowercased() + ".waffle-lock").path
         if rename(url.path, aside) != 0 { return errno == ENOENT }
         let asideBytes = (try? HostFiles.readRegular(URL(fileURLWithPath: aside), cap: Self.textCap))?.0
         let same = asideBytes == expected
         if !same {
-            var restored = false
-            if link(aside, url.path) == 0 || errno == EEXIST {
-                restored = true
-            } else if renamex_np(aside, url.path, UInt32(RENAME_EXCL)) == 0 {
+            guard let outcome = try? Self.publishExclusive(staged: aside, to: url, payload: asideBytes, syncDir: false) else {
+                // Keep `aside` intact if restoration failed so a concurrent takeover lock is not lost.
                 return false
-            } else if errno == EEXIST {
-                restored = true
             }
-            if !restored, let restoreBytes = asideBytes {
-                let rfd = Darwin.open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644)
-                if rfd >= 0 {
-                    fchmod(rfd, 0o644)
-                    _ = ProjectWrites.writeAll(restoreBytes, to: rfd)
-                    _ = fcntl(rfd, F_FULLFSYNC) == 0 || fsync(rfd) == 0
-                    Darwin.close(rfd)
-                }
-            }
+            if outcome == .renamed { return false }
         }
         unlink(aside)
         return same
@@ -860,43 +851,18 @@ final class CollabLocks {
         let folder = destination.deletingLastPathComponent().path
         switch mode as? String {
         case "create":
-            let temporary = try Self.stage(bytes, beside: destination)
+            let temporary = try ProjectWrites.stage(bytes, beside: destination, mode: 0o644, collaborationLock: true)
             var keepTemp = false
             defer { if !keepTemp { unlink(temporary) } }
-            if link(temporary, destination.path) == 0 {
-                unlink(temporary)
-                keepTemp = true
-                Self.fsyncDir(folder)
-                return ["written": true]
-            }
-            let linkErr = errno
-            if linkErr == EEXIST { return ["written": false, "exists": true] }
-            guard Self.isLinkUnsupported(linkErr) else { throw HostFiles.failure("Could not create the lock file.") }
-            if renamex_np(temporary, destination.path, UInt32(RENAME_EXCL)) == 0 {
-                keepTemp = true
-                Self.fsyncDir(folder)
-                return ["written": true]
-            }
-            let renameErr = errno
-            if renameErr == EEXIST { return ["written": false, "exists": true] }
-            guard Self.isLinkUnsupported(renameErr) else { throw HostFiles.failure("Could not create the lock file.") }
-            let fd = Darwin.open(destination.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644)
-            if fd < 0 {
-                if errno == EEXIST || errno == ELOOP { return ["written": false, "exists": true] }
-                throw HostFiles.failure("Could not create the lock file.")
-            }
-            fchmod(fd, 0o644)
-            let ok = ProjectWrites.writeAll(bytes, to: fd)
-            let synced = fcntl(fd, F_FULLFSYNC) == 0 || fsync(fd) == 0
-            Darwin.close(fd)
-            guard ok, synced else { unlink(destination.path); throw HostFiles.failure("Could not write the lock file.") }
-            Self.fsyncDir(folder)
+            let published = try Self.publishExclusive(staged: temporary, to: destination, payload: bytes, syncDir: true)
+            if published == .renamed { keepTemp = true }
+            if published == .exists { return ["written": false, "exists": true] }
             return ["written": true]
         case "replace":
             let found = current(destination)
             guard found.exists else { return ["written": false, "missing": true] }
             guard found.session == session else { return ["written": false, "owner": false] }
-            let temporary = try Self.stage(bytes, beside: destination)
+            let temporary = try ProjectWrites.stage(bytes, beside: destination, mode: 0o644, collaborationLock: true)
             var moved = false
             defer { if !moved { unlink(temporary) } }
             var info = stat()
@@ -909,7 +875,7 @@ final class CollabLocks {
             }
             guard rename(temporary, destination.path) == 0 else { throw HostFiles.failure("Could not replace the lock file.") }
             moved = true
-            Self.fsyncDir(folder)
+            ProjectWrites.fsyncDir(folder)
             return ["written": true]
         case "takeover":
             var info = stat()

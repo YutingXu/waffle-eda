@@ -1,47 +1,13 @@
 "use strict";
 if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleMentionsParse && typeof require === "function") require("../../shared/encoding-crypto/mentions-parse.js");
 // Shared @mention completion, resolution, input popover and jump-and-highlight across notes,
 // review comments and to-do lists. Pure model helpers work headless in Node tests.
 globalThis.WaffleMentions = (() => {
   const G = globalThis;
-  const TRIGGER = /(^|[^\w@])@(?:"([^"\n\r]{0,80})|([\p{L}\p{N}._-]*))$/u;
-  const MENTION = /(^|[^\w@])@(?:"([^"\n\r]{1,80})"|([\p{L}\p{N}][\p{L}\p{N}._-]{0,39}))/gu;
-  const BARE_TOKEN = /^[\p{L}\p{N}](?:[\p{L}\p{N}._-]{0,38}[\p{L}\p{N}])?$/u;
+  const {TRIGGER, MENTION, cleanLine, formatMention, mentions, segments} = G.WaffleMentionsParse;
   const lower = s => String(s ?? "").trim().toLowerCase();
-  const cleanLine = s => String(s ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\ufff9-\ufffb]/g, "").replace(/\s+/g, " ").trim();
   const natural = typeof Intl !== "undefined" ? new Intl.Collator("en", {numeric: true, sensitivity: "base"}) : {compare: (a, b) => (a < b ? -1 : a > b ? 1 : 0)};
-
-  function formatMention(name) {
-    const s = cleanLine(String(name ?? "").replace(/"/g, "")).slice(0, 80);
-    if (!s) return "";
-    return BARE_TOKEN.test(s) ? "@" + s : '@"' + s + '"';
-  }
-
-  function mentions(text) {
-    const out = new Set();
-    if (typeof text !== "string") return [];
-    for (const m of text.matchAll(MENTION)) {
-      const name = m[2] != null ? m[2].trim() : m[3].replace(/[._-]+$/, "");
-      if (name) out.add(name);
-    }
-    return [...out];
-  }
-
-  function segments(text) {
-    const s = typeof text === "string" ? text : "", out = [];
-    let last = 0;
-    for (const m of s.matchAll(MENTION)) {
-      const name = m[2] != null ? m[2].trim() : m[3].replace(/[._-]+$/, "");
-      if (!name) continue;
-      const at = m.index + m[1].length;
-      const token = m[2] != null ? m[0].slice(m[1].length) : "@" + name;
-      if (at > last) out.push({text: s.slice(last, at)});
-      out.push({text: token, mention: name});
-      last = at + token.length;
-    }
-    if (last < s.length) out.push({text: s.slice(last)});
-    return out;
-  }
 
   function orderedDocs(project, doc) {
     const docs = Array.isArray(project?.documents) ? project.documents : [];
@@ -117,10 +83,8 @@ globalThis.WaffleMentions = (() => {
       out.push({name, detail});
     };
     for (const p of G.WaffleCollabPresence?.people?.() || []) add(p.name, p.detail || "Collaborator");
-    const displayName = G.WafflePref?.get?.("collab.displayName", "");
-    if (displayName) add(displayName, "You");
-    const rcAuthor = G.WaffleReviewCommentsUI?.author?.();
-    if (rcAuthor && rcAuthor !== "Reviewer") add(rcAuthor, "Reviewer");
+    const selfName = G.WafflePref?.get?.("collab.displayName", "") || G.WaffleKernelHost.pref("collab.displayName", "") || G.WaffleReviewCommentsUI?.author?.("");
+    if (selfName && selfName !== "Reviewer") add(selfName, "You");
     for (const rec of Object.values(project?.review?.records || {})) {
       if (rec?.author) add(rec.author, "Comment author");
       if (rec?.resolved?.by) add(rec.resolved.by, "Reviewer");
@@ -660,7 +624,7 @@ globalThis.WaffleMentions = (() => {
       if (!row || !match) return;
       const value = el.value || "";
       const insertText = row.insert;
-      const start = match.start, end = insertText.endsWith('"') && value[match.end] === '"' ? match.end + 1 : match.end;
+      const start = match.start, end = match.quoted && value[match.end] === '"' ? match.end + 1 : match.end;
       const nextValue = value.slice(0, start) + insertText + value.slice(end);
       el.value = nextValue;
       const caret = start + insertText.length;
@@ -712,7 +676,7 @@ globalThis.WaffleMentions = (() => {
         ? complete(project, currentDoc, m[2] ?? m[3] ?? "", {kinds: opts.kinds, limit: opts.limit ?? 10, host: opts.host || G.WaffleNavHost})
         : G.WaffleNoteFields.completeForOwner(project, currentDoc, dot.owner, dot.fieldPrefix, opts.limit ?? 12);
       if (!rows.length) { hide(); return; }
-      match = {start: caret - (m ? m[0].length - m[1].length : dot.length), end: caret};
+      match = {start: caret - (m ? m[0].length - m[1].length : dot.length), end: caret, quoted: !!(m && m[2] != null)};
       items = rows;
       active = 0;
       list.replaceChildren(...rows.map((row, idx) => {

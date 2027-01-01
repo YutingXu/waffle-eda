@@ -325,12 +325,17 @@ globalThis.WaffleJournal = (() => {
   function leaf(n, i) {
     n.hr = undefined; shadowGen++;
     if (n.locked) holdLock(n, i);
+    if (n.sid) {
+      const prev = n.sids[i], next = shadowIdOf(n.vals[i], n.refs[i]);
+      if (prev !== next) { dropSid(n.sid, prev, i); addSid(n.sid, next, i); n.sids[i] = next; }
+    }
     if (!n.hs) return;
     n.hs[i] = undefined;
     if (n.sum !== undefined) { drop(n, i); drop(n, i + 1); }
   }
   function reshape(n, removed, inserted) {
     n.hr = undefined; shadowGen++;
+    if (n.sid) { n.sid = null; n.sids = null; }
     if (n.locked) { for (const op of removed) n.locked.delete(op[1]); for (const op of inserted) holdLock(n, op[0]); }
     // The position map (place) follows the change: an object after it is then off by at most
     // the number of elements that came or went, which place() looks across.
@@ -569,14 +574,17 @@ globalThis.WaffleJournal = (() => {
   function tableObject(value) {
     return JSON.parse(snapshotJSON(value));
   }
-  function snapshotJSON(value) {
-    if(!value?.table)return value;
-    vs.tableSnapshots++;
+  function tableJSON(value) {
     const hole=value.shellDigest.hole;
     if(hole)return hole[0]+cellArrayJSON(value)+hole[1];
     const item=JSON.parse(value.shell);
     item.widget.state.cells=JSON.parse(cellArrayJSON(value));
     return js(item);
+  }
+  function snapshotJSON(value) {
+    if(!value?.table)return value;
+    vs.tableSnapshots++;
+    return tableJSON(value);
   }
   function elementEdit(n,ref,before,after,tableEdit,offset) {
     /** @type {{t:string,node:any,ref:any,before?:any,after?:any,tableEdit?:any,cellOffset?:number,peer?:boolean}} */
@@ -836,6 +844,79 @@ globalThis.WaffleJournal = (() => {
     }
     return out;
   }
+  // Derived pcbDrawing keys (delegates to host.isDerived / WaffleCopper.isDerived when provided).
+  const DERIVED_PCB_DRAWING = new Set(["pours", "pourSignatures", "pourBoardSignatures", "pourSignatureVersion", "importedPourSignature", "sourceHatchSignature", "pourUnverified"]);
+  const isDerivedDrawingKey = k => host.isDerived ? !!host.isDerived(k) : DERIVED_PCB_DRAWING.has(k) || /^wafflePourUnverified(?:[1-9][0-9]*)?$/.test(k);
+  const isDerivedRecord = r => {
+    if (r.t === "r") return false;
+    const n = r.node;
+    if (n.sh) return true;
+    if (r.t === "k") {
+      if (n.path === "pcbDrawing") return isDerivedDrawingKey(r.key);
+      if (n.path === "" && n.doc && r.key === "sourcePourSignature") return true;
+    }
+    return false;
+  };
+  // Extract the top-level id stored in a shadow element value without trusting mutated live ref.id.
+  function shadowIdOf(v, ref) {
+    if (v?.table) return typeof v.id === "string" ? v.id : "";
+    if (typeof v !== "string") return typeof ref?.id === "string" ? ref.id : "";
+    const hint = typeof ref?.id === "string" && ref.id ? ref.id : "";
+    if (hint) {
+      const prefix = '{"id":' + JSON.stringify(hint);
+      if (v.startsWith(prefix) && (v[prefix.length] === "," || v[prefix.length] === "}")) return hint;
+    }
+    const at = v.indexOf('"id":');
+    if (at < 0) return "";
+    if (at === 1 && v[6] === '"') {
+      let j = 7;
+      while (j < v.length && v[j] !== '"') { if (v[j] === "\\") j++; j++; }
+      if (j < v.length) {
+        const raw = v.slice(6, j + 1);
+        return raw.includes("\\") ? JSON.parse(raw) : v.slice(7, j);
+      }
+    }
+    const id = JSON.parse(v)?.id;
+    return typeof id === "string" ? id : "";
+  }
+  function addSid(map, id, i) {
+    if (!id) return;
+    const cur = map.get(id);
+    if (cur === undefined) map.set(id, i);
+    else if (typeof cur === "number") map.set(id, [cur, i]);
+    else cur.push(i);
+  }
+  function dropSid(map, id, i) {
+    if (!id) return;
+    const cur = map.get(id);
+    if (cur === i) map.delete(id);
+    else if (Array.isArray(cur)) {
+      const at = cur.indexOf(i);
+      if (at >= 0) cur.splice(at, 1);
+      if (!cur.length) map.delete(id);
+      else if (cur.length === 1) map.set(id, cur[0]);
+    }
+  }
+  function shadowIndex(n) {
+    if (!n.sid) {
+      const sid = n.sid = new Map(), sids = n.sids = new Array(n.vals.length);
+      for (let i = 0; i < n.vals.length; i++) {
+        const id = shadowIdOf(n.vals[i], n.refs[i]);
+        sids[i] = id;
+        addSid(sid, id, i);
+      }
+    }
+    return n.sid;
+  }
+  function sameItemValue(now, was) {
+    if (!now) return false;
+    if (was?.table) {
+      const known = liveTables.get(now);
+      if (known && known.value === was && known.state === now.widget?.state && itemFrame(now) === was.frame) return true;
+      return js(now) === tableJSON(was);
+    }
+    return js(now) === was;
+  }
   // Compare a shadow value/node against a live value without mutating the shadow.
   function sameShadow(kid, val) {
     if (typeof kid === "string") return js(val) === kid;
@@ -856,56 +937,106 @@ globalThis.WaffleJournal = (() => {
       for (let i = 0; i < val.length; i++) {
         const w = kid.vals[i];
         if (kid.sh && w?.sh) { if (!plain(val[i]) || !sameShallow(val[i], w)) return false; continue; }
-        if (js(val[i]) !== (w?.table ? snapshotJSON(w) : w)) return false;
+        if (!sameItemValue(val[i], w)) return false;
       }
       return true;
     }
     return false;
   }
+  function samePcbDrawing(kid, val) {
+    if (!kid || kid.t !== "o") {
+      if (!plain(val)) return kid === undefined ? val === undefined : sameShadow(kid, val);
+      return !Object.keys(val).some(k => !skip(val[k]) && !isDerivedDrawingKey(k));
+    }
+    if (!plain(val)) {
+      if (val !== undefined) return false;
+      for (const k of kid.kids.keys()) if (!isDerivedDrawingKey(k)) return false;
+      return true;
+    }
+    let count = 0;
+    for (const k of Object.keys(val)) {
+      const x = val[k];
+      if (skip(x) || isDerivedDrawingKey(k)) continue;
+      count++;
+      if (!kid.kids.has(k) || !sameShadow(kid.kids.get(k), x)) return false;
+    }
+    let kidCount = 0;
+    for (const k of kid.kids.keys()) if (!isDerivedDrawingKey(k)) kidCount++;
+    return count === kidCount;
+  }
   function sameDocMeta(d, doc) {
+    const pcb = doc.kind === "pcb";
     let count = 0;
     for (const k of Object.keys(doc)) {
-      if (k === "items" || skip(doc[k])) continue;
+      if (k === "items" || skip(doc[k]) || (pcb && k === "sourcePourSignature")) continue;
+      if (pcb && k === "pcbDrawing") {
+        if (!samePcbDrawing(d.kids.get(k), doc[k])) return false;
+        continue;
+      }
       count++;
       if (!d.kids.has(k) || !sameShadow(d.kids.get(k), doc[k])) return false;
     }
-    return count === (d.kids.size - (d.kids.has("items") ? 1 : 0));
+    if (pcb && !Object.hasOwn(doc, "pcbDrawing") && d.kids.has("pcbDrawing")) {
+      if (!samePcbDrawing(d.kids.get("pcbDrawing"), undefined)) return false;
+    }
+    let kidCount = 0;
+    for (const k of d.kids.keys()) {
+      if (k === "items" || (pcb && (k === "sourcePourSignature" || k === "pcbDrawing"))) continue;
+      kidCount++;
+    }
+    return count === kidCount;
   }
   function addRecordIds(r, out, wanted) {
+    if (isDerivedRecord(r)) return;
     const keep = id => typeof id === "string" && id && (!wanted || wanted.has(id));
     if (r.t === "e") {
+      if (r.node.doc && r.node.path !== "items") {
+        if (keep(r.node.doc.ref?.id)) out.add(r.node.doc.ref.id);
+        return;
+      }
       if (keep(r.ref?.id)) out.add(r.ref.id);
-      const before = valuesOf(r).before;
-      if (before?.table && keep(before.id)) out.add(before.id);
-      else if (typeof before === "string" && (!r.ref?.id || !before.includes('"id":' + JSON.stringify(r.ref.id)))) {
-        const id = JSON.parse(before)?.id;
-        if (keep(id)) out.add(id);
-      }
+      const oldId = shadowIdOf(valuesOf(r).before, r.ref);
+      if (keep(oldId)) out.add(oldId);
     } else if (r.t === "s") {
-      for (const op of r.removed) {
-        const ref = op[1];
-        if (keep(ref?.id)) out.add(ref.id);
-        if (r.node.t === "l") for (const it of ref?.items || []) if (keep(it?.id)) out.add(it.id);
+      if (r.node.doc && r.node.path !== "items") {
+        if (keep(r.node.doc.ref?.id)) out.add(r.node.doc.ref.id);
+        return;
       }
-      for (const op of r.inserted) {
-        const ref = op[1];
-        if (keep(ref?.id)) out.add(ref.id);
-        if (r.node.t === "l") for (const it of ref?.items || []) if (keep(it?.id)) out.add(it.id);
+      for (const list of [r.removed, r.inserted]) {
+        for (const op of list) {
+          const ref = op[1];
+          if (keep(ref?.id)) out.add(ref.id);
+          if (r.node.t === "a") {
+            const oldId = shadowIdOf(op[2], ref);
+            if (keep(oldId)) out.add(oldId);
+          } else if (r.node.t === "l") {
+            for (const it of ref?.items || []) if (keep(it?.id)) out.add(it.id);
+          }
+        }
       }
     } else if (r.t === "k" && r.node.doc) {
+      if (r.node.path === "" && r.key === "pcbDrawing" && r.node.doc.ref?.kind === "pcb") {
+        const hasAuthored = v => v?.t === "o" && [...v.kids.keys()].some(k => !isDerivedDrawingKey(k));
+        if (!hasAuthored(r.before) && !hasAuthored(r.after)) return;
+      }
       if (keep(r.node.doc.ref?.id)) out.add(r.node.doc.ref.id);
     }
   }
   // Every item, document, or library id changed since `sincePos` (combining any committed log delta
-  // since `sincePos` with live mutations against the pre-edit shadow). When `onlyIds` is provided,
-  // checks only those candidate ids in O(|onlyIds|) per document without scanning unchanged items.
-  function changedIds(sincePos, hint, onlyIds) {
+  // since `sincePos` with live mutations against the pre-edit shadow). Returns null when the journal
+  // cannot safely bound the delta (no root, truncated/out-of-range sincePos, or whole-project replace).
+  // When `onlyIds` is provided (as 2nd or 3rd arg), checks only those candidate ids without scanning unchanged items.
+  function changedIds(sincePos, hintOrIds, onlyIds) {
     if (!root) return null;
+    const filter = onlyIds !== undefined ? onlyIds
+      : (hintOrIds instanceof Set || (Array.isArray(hintOrIds) && hintOrIds.every(x => typeof x === "string"))) ? hintOrIds
+      : null;
     const out = new Set();
-    const wanted = onlyIds ? new Set(onlyIds) : null;
+    const wanted = filter ? new Set(filter) : null;
     if (wanted && !wanted.size) return [];
     const keep = id => typeof id === "string" && id && (!wanted || wanted.has(id));
-    if (sincePos != null && sincePos >= base && sincePos <= end()) {
+    if (sincePos != null) {
+      if (sincePos < base || sincePos > end()) return null;
       for (let i = sincePos - base; i < log.length; i++) {
         if (log[i].t === "r") return null;
         addRecordIds(log[i], out, wanted);
@@ -915,35 +1046,44 @@ globalThis.WaffleJournal = (() => {
       if (n?.t !== "a") return;
       const list = Array.isArray(liveList) ? liveList : [];
       if (wanted) {
-        const sameLen = list.length === n.refs.length;
+        const sid = shadowIndex(n);
         let byId = null;
         const findLive = id => {
-          if (!byId) { byId = new Map(); for (const it of list) if (it?.id) byId.set(it.id, it); }
+          if (!byId) { byId = new Map(); for (const it of list) if (typeof it?.id === "string" && it.id) byId.set(it.id, it); }
           return byId.get(id);
         };
         for (const id of wanted) {
           if (out.has(id)) continue;
-          const i = place(n, id);
-          if (i >= 0) {
-            const e = n.refs[i], was = n.vals[i];
-            const now = list[i] === e ? e : findLive(id);
-            if (!now || js(now) !== (was?.table ? snapshotJSON(was) : was)) out.add(id);
-          } else if (!sameLen && findLive(id)) {
+          const at = sid.get(id);
+          if (at !== undefined) {
+            const indices = typeof at === "number" ? [at] : at;
+            for (const i of indices) {
+              const e = n.refs[i], was = n.vals[i];
+              const now = list[i] === e ? e : findLive(id);
+              if (!sameItemValue(now, was)) { out.add(id); break; }
+            }
+          } else if (findLive(id)) {
             out.add(id);
           }
         }
         return;
       }
-      const liveByRef = new Map();
-      const liveById = new Map();
-      for (const it of list) if (it) { liveByRef.set(it, it); if (it.id) liveById.set(it.id, it); }
+      const liveByRef = new Map(), liveById = new Map();
+      for (const it of list) if (it) { liveByRef.set(it, it); if (typeof it.id === "string" && it.id) liveById.set(it.id, it); }
       const seen = new Set();
       for (let i = 0; i < n.refs.length; i++) {
-        const e = n.refs[i], was = n.vals[i], id = e?.id;
-        if (!id) continue;
-        seen.add(id);
-        const now = liveByRef.has(e) ? e : liveById.get(id);
-        if (!now || js(now) !== (was?.table ? snapshotJSON(was) : was)) out.add(id);
+        const e = n.refs[i], was = n.vals[i];
+        if (liveByRef.has(e) && sameItemValue(e, was)) {
+          if (typeof e?.id === "string" && e.id) seen.add(e.id);
+          continue;
+        }
+        const oldId = shadowIdOf(was, e);
+        if (oldId) {
+          seen.add(oldId);
+          const now = liveByRef.has(e) && e?.id === oldId ? e : liveById.get(oldId);
+          if (!sameItemValue(now, was)) out.add(oldId);
+        }
+        if (liveByRef.has(e) && typeof e?.id === "string" && e.id && e.id !== oldId) out.add(e.id);
       }
       for (const id of liveById.keys()) if (!seen.has(id)) out.add(id);
     };
@@ -956,13 +1096,22 @@ globalThis.WaffleJournal = (() => {
       for (let k = 0; k < L.vals.length; k++) {
         const d = L.vals[k], doc = L.refs[k];
         if (!doc) continue;
+        const rawDocId = d?.kids?.get("id"), oldDocId = typeof rawDocId === "string" ? JSON.parse(rawDocId) : doc.id;
         if (!liveDocSet.has(doc)) {
           if (keep(doc.id)) out.add(doc.id);
+          if (keep(oldDocId)) out.add(oldDocId);
           const n = d?.kids?.get("items");
-          if (n?.t === "a") for (const e of n.refs) if (keep(e?.id)) out.add(e.id);
+          if (n?.t === "a") for (let i = 0; i < n.refs.length; i++) {
+            const e = n.refs[i], oldId = shadowIdOf(n.vals[i], e);
+            if (keep(e?.id)) out.add(e.id);
+            if (keep(oldId)) out.add(oldId);
+          }
           continue;
         }
-        if (keep(doc.id) && !sameDocMeta(d, doc)) out.add(doc.id);
+        if ((keep(doc.id) || keep(oldDocId)) && !sameDocMeta(d, doc)) {
+          if (keep(doc.id)) out.add(doc.id);
+          if (keep(oldDocId)) out.add(oldDocId);
+        }
         checkArray(d?.kids?.get("items"), doc.items);
       }
       for (const doc of liveDocs) {

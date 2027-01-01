@@ -96,7 +96,7 @@ globalThis.WaffleSheetWidgets = (() => {
     if (r.threadId) {
       const api=ctx.reviews || G.WaffleReviewComments;
       if (!api?.thread(project,r.threadId)) throw Error("Review thread unavailable.");
-      const pref=G.WafflePref, author=ctx.author || G.WaffleReviewCommentsUI?.author?.() || String(pref?.get?.("collab.displayName","") || "").trim() || pref?.get?.("review.author","") || "Reviewer";
+      const author=ctx.author || String(G.WaffleKernelHost?.pref("collab.displayName","") || "").trim() || G.WaffleKernelHost?.pref("review.author","") || "Reviewer";
       api.setStatus(project,r.threadId,done?"resolved":"open",{author});
     } else r.done=!!done;
   }

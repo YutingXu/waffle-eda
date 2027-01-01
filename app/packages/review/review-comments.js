@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleMentionsParse && typeof require === "function") require("../../shared/encoding-crypto/mentions-parse.js");
 // Design review comments (Panels › Comments, Project › Add comment): threads pinned to a part,
 // net, track, area or point of a schematic or board, with replies, resolve/reopen, plain-text
 // @mentions and a status filter. Offline and local-first: an answer to cloud commenting that
@@ -34,7 +35,13 @@ globalThis.WaffleReviewComments = (() => {
   const point = p => Array.isArray(p) && p.length === 2 && p.every(num);
   const box = b => Array.isArray(b) && b.length === 4 && b.every(num) && b[0] <= b[2] && b[1] <= b[3];
   const fail = m => { throw Error(m); };
-  const writable = p => { const warning=globalThis.WaffleCollabLive?.reviewWarning?.(p); if(warning) fail(warning); };
+  const REVIEW_TOUCHED = Object.freeze([Object.freeze({fields: Object.freeze(["review"])})]);
+  const REVIEW_SCOPE = Object.freeze({documents: Object.freeze([]), items: Object.freeze([])});
+  const writable = p => {
+    const collab = globalThis.WaffleKernelHost?.get("collab");
+    const warning = typeof collab?.reviewWarning === "function" ? collab.reviewWarning(p) : globalThis.WaffleCollabLive?.reviewWarning?.(p);
+    if (warning) fail(warning);
+  };
   const A = () => globalThis.Waffle;
   const newId = () => A().id();
   // Record keys must never name an Object prototype member.
@@ -52,32 +59,10 @@ globalThis.WaffleReviewComments = (() => {
     return s.length > max ? s.slice(0, max) : s;
   }
   function line(text, max) { return clean(text, max).replace(/\s+/g, " ").trim(); }
-  const MENTION = /(^|[^\w@])@(?:"([^"\n\r]{1,80})"|([\p{L}\p{N}][\p{L}\p{N}._-]{0,39}))/gu;
   // @mentions as plain names (no links, no lookups).
-  function mentions(text) {
-    const out = new Set();
-    for (const m of clean(text).matchAll(MENTION)) {
-      const name = m[2] != null ? m[2].trim() : m[3].replace(/[._-]+$/, "");
-      if (name) out.add(name);
-    }
-    return [...out];
-  }
+  const mentions = text => globalThis.WaffleMentionsParse.mentions(clean(text));
   // Text split into plain runs and mention runs, for display with textContent.
-  function segments(text) {
-    const s = clean(text), out = [];
-    let last = 0;
-    for (const m of s.matchAll(MENTION)) {
-      const name = m[2] != null ? m[2].trim() : m[3].replace(/[._-]+$/, "");
-      if (!name) continue;
-      const at = m.index + m[1].length;
-      const token = m[2] != null ? m[0].slice(m[1].length) : "@" + name;
-      if (at > last) out.push({text: s.slice(last, at)});
-      out.push({text: token, mention: name});
-      last = at + token.length;
-    }
-    if (last < s.length) out.push({text: s.slice(last)});
-    return out;
-  }
+  const segments = text => globalThis.WaffleMentionsParse.segments(clean(text));
 
   // ------------------------------------------------------------------ store
   function store(p, create = false) {
@@ -476,7 +461,7 @@ globalThis.WaffleReviewComments = (() => {
     } catch { return fallback; }
   }
 
-  return Object.freeze({VERSION, MAX_TEXT, MAX_GROUP, canvasColour, cssColour, motionOK, clean, mentions, segments, store, records, threads, thread, add, reply, setStatus, remove,
+  return Object.freeze({VERSION, MAX_TEXT, MAX_GROUP, REVIEW_TOUCHED, REVIEW_SCOPE, canvasColour, cssColour, motionOK, clean, mentions, segments, store, records, threads, thread, add, reply, setStatus, remove,
     candidates, locate, labelFor, pinBox, roomBox, roundBox, drawTarget, pinsFor, drawPins, pinPath, PIN_HEAD, PIN_REACH, printOverlay, headless,
     // The panel (review-comments-ui.js) reads these too.
     MAX_AUTHOR, line, orderedThreads, matchesThread, itemBox, themed});

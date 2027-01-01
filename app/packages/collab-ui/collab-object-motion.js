@@ -9,35 +9,16 @@ globalThis.WaffleCollabObjectMotion = (() => {
   const duration = (name, fallback) => globalThis.WaffleMotion?.duration?.(name) ?? fallback;
   const in2D = pane => !pane.covered && !globalThis.Waffle3D?.isOpen?.(pane.canvas.parentElement);
   const finitePair = p => p && Number.isFinite(p[0]) && Number.isFinite(p[1]);
-  const itemIndexes = new WeakMap();
 
-  function lookupItems(doc, ids, host, refreshIndex = false) {
+  function lookupItems(doc, ids, host) {
     const out = new Map();
     if (!ids.size || !doc?.items?.length) return out;
-    if (doc.items.length <= 64) {
-      for (const item of doc.items) if (ids.has(item.id)) out.set(item.id, item);
+    const byId = globalThis.WaffleJournal?.documentItems?.(doc, host.project?.())?.byId;
+    if (byId) {
+      for (const id of ids) { const it = byId.get(id); if (it) out.set(id, it); }
       return out;
     }
-    const rev = host.revision?.();
-    let cached = itemIndexes.get(doc);
-    const rebuild = () => {
-      const map = new Map();
-      for (let i = 0; i < doc.items.length; i++) {
-        const it = doc.items[i];
-        if (it?.id) map.set(it.id, i);
-      }
-      cached = {items: doc.items, len: doc.items.length, rev, map};
-      itemIndexes.set(doc, cached);
-    };
-    if (refreshIndex || !cached || cached.items !== doc.items || cached.len !== doc.items.length || (rev !== undefined && cached.rev !== rev)) rebuild();
-    let rebuilt = false;
-    for (const id of ids) {
-      let idx = cached.map.get(id);
-      if (idx === undefined || doc.items[idx]?.id !== id) {
-        if (!rebuilt) { rebuild(); rebuilt = true; idx = cached.map.get(id); }
-      }
-      if (idx !== undefined && doc.items[idx]?.id === id) out.set(id, doc.items[idx]);
-    }
+    for (const item of doc.items) if (item && ids.has(item.id)) out.set(item.id, item);
     return out;
   }
 
@@ -211,7 +192,7 @@ globalThis.WaffleCollabObjectMotion = (() => {
         if (!doc) continue;
         // The document changed locally. Check only the active appearances, once
         // per edit, so a local properties change or deletion is visible at once.
-        const actual = lookupItems(doc, group.items, host, host.revision === undefined);
+        const actual = lookupItems(doc, group.items, host);
         const canon = globalThis.WaffleCollabCRDT?.canon || JSON.stringify;
         for (const [id, entry] of group.items) if (canon(actual.get(id) ?? null) !== canon(entry.after ?? null)) {
           entry.finished = true; redraw(group);

@@ -28,7 +28,7 @@ func emit(_ value: Any) {
     let data = try! JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
     print(String(data: data, encoding: .utf8)!); fflush(stdout)
 }
-emit(["ready": true, "session": locks.session, "machine": locks.machine])
+emit(["ready": true, "session": locks.session, "machine": locks.machine, "boot": CollabLocks.bootMark(), "pid": Int(getpid())])
 while let line = readLine() {
     guard let request = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any], let op = request["op"] as? String else { continue }
     do {
@@ -36,6 +36,14 @@ while let line = readLine() {
         case "list": emit(locks.listing(project: project))
         case "write": emit(try locks.write(project: URL(fileURLWithPath: request["project"] as? String ?? project.path), key: request["key"], data: request["data"], mode: request["mode"]))
         case "remove": emit(try locks.remove(project: project, key: request["key"], force: request["force"] as? Bool ?? false))
+        case "drop":
+            let target = URL(fileURLWithPath: request["path"] as? String ?? "")
+            let expected = Data((request["expected"] as? String ?? "").utf8)
+            emit(["dropped": locks.drop(target, expected: expected)])
+        case "processStarted":
+            let pid = pid_t(request["pid"] as? Int ?? 0)
+            let started = CollabLocks.processStarted(pid)
+            emit(["started": started as Any])
         case "own": locks.removeOwn(project: project); emit(["done": true])
         default: emit(["error": "op"])
         }
@@ -93,6 +101,7 @@ class SwiftHost:
         self.proc = subprocess.Popen([str(binary), str(support), str(project)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         hello = json.loads(self.proc.stdout.readline())
         self.session, self.machine, self.project = hello["session"], hello["machine"], project
+        self.boot, self.pid = hello["boot"], hello["pid"]
 
     def call(self, op, **kw):
         kw["op"] = op
@@ -221,6 +230,57 @@ def check_ended(app, locks, other, project):
     left.unlink()
 
 
+def check_ended_mac(swift, other_machine, project):
+    """Same abandoned-process, reused-PID, boot-mark and atomic-drop invariants on macOS (SwiftHost)."""
+    suffix = ".atrium-lock" if project.suffix == ".atrium" else ".waffle-lock"
+    left = project.parent / (project.name + ".d-left" + suffix)
+    child = subprocess.Popen([sys.executable, "-c", ""])
+    child.wait()
+
+    def record(machine, pid, started):
+        return json.dumps({"atrium-lock": 1, "machine": machine, "session": "gone", "pid": pid, "started": started, "written": 1, "data": {}})
+
+    def listed(*args):
+        left.write_text(record(*args))
+        shown = any(lock["key"] == "d-left" for lock in swift.call("list")["locks"])
+        assert shown == left.exists(), "macOS: a lock is listed, or its file is gone"
+        return shown
+
+    assert swift.boot, "macOS kern.bootsessionuuid boot mark must be non-empty"
+    here = swift.boot + ":"
+    own_started = swift.call("processStarted", pid=os.getpid())["started"]
+    swift_started = swift.call("processStarted", pid=swift.pid)["started"]
+    assert own_started and swift_started
+    assert swift.call("write", key="d-check", data="{}", mode="create") == {"written": True}
+    written_row = next(lock for lock in swift.call("list")["locks"] if lock["key"] == "d-check")
+    assert json.loads(written_row["text"])["started"] == here + swift_started
+    assert swift.call("remove", key="d-check") == {"removed": True}
+
+    assert not listed(swift.machine, child.pid, here + "1"), "macOS: lock whose Waffle has ended is dropped"
+    assert swift.call("write", key="d-left", data="{}", mode="create") == {"written": True}, "macOS: document can be locked immediately after drop"
+    assert swift.call("remove", key="d-left") == {"removed": True}
+    assert not listed(swift.machine, os.getpid(), here + "1"), "macOS: reused PID with mismatched start time is dropped"
+    assert listed(swift.machine, os.getpid(), here + own_started), "macOS: running process with matching start time keeps its lock"
+    assert listed(swift.machine, child.pid, "other-boot:1"), "macOS: lock from another boot stays"
+    assert listed(swift.machine, child.pid, "1") and listed(swift.machine, child.pid, None), "macOS: lock without boot mark stays"
+    assert listed(other_machine, child.pid, here + "1"), "macOS: another machine's lock stays"
+
+    # Taken over between reading and drop(): file stays untouched and no staging file leaks.
+    left.write_text("taken over")
+    assert not swift.call("drop", path=str(left), expected="ended")["dropped"] and left.read_text() == "taken over"
+    assert not list(left.parent.glob(".waffle.pending-*"))
+    left.unlink()
+    assert swift.call("drop", path=str(left), expected="ended")["dropped"], "macOS: drop returns true when already removed"
+
+    # Damaged and oversized (>16 KiB) lock files are surfaced as corrupt and do not abort listing.
+    for size in (16000, 17000):
+        left.write_text("[" * size)
+        matches = [lock for lock in swift.call("list")["locks"] if lock["key"] == "d-left"]
+        assert len(matches) == 1 and matches[0].get("corrupt") is True, f"macOS: damaged lock ({size} B) listed as corrupt: {matches}"
+    swift.call("own")
+    left.unlink()
+
+
 def observed_mac_writer(path):
     """Inspect the actual flushed staging file in a scratch copy of the native writer."""
     source = (NATIVE / "macos" / "ProjectWrites.swift").read_text()
@@ -271,6 +331,14 @@ def main():
                         h.close()
                 runs += 1
         check_ended(app, app.CollabLocks(root / "support-a00"), app.CollabLocks(root / "support-b00"), project)
+        if sys.platform == "darwin":
+            mac_a = factories[1](root / "support-mac-ended-a", project)
+            mac_b = factories[1](root / "support-mac-ended-b", project)
+            try:
+                check_ended_mac(mac_a, mac_b.machine, project)
+            finally:
+                mac_a.close()
+                mac_b.close()
         assert oct(os.stat(root / "support-a00" / "machine-id").st_mode & 0o777) == "0o600"
     print("collab_locks: ok (%d host pairings: %s)" % (runs, ", ".join("linux" if i == 0 else "macos" for i in range(len(factories)))))
 

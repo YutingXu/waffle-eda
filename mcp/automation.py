@@ -1998,6 +1998,8 @@ class Automation:
         saved = folder_project.last
         source, read_set = self.loaded[0], saved["read_set"]
         plan = []
+        documents = []
+        seen_docs = set()
         approved = getattr(self, "_approved_datasheet_bytes", {})
         if approved:
             design = summary.get("untrusted_design_text", {}) if isinstance(summary, dict) else {}
@@ -2009,6 +2011,10 @@ class Automation:
                 raise ToolError("The embedded PDF does not match its checked manifest edit.", "invalid_pdf")
             plan.append({"path":"assets/" + digest, "expected":None, "data":base64.b64encode(raw).decode("ascii")})
         for target in targets:
+            doc = target.pop("doc", None)
+            if isinstance(doc, dict) and isinstance(doc.get("id"), str) and doc["id"] and doc["id"] not in seen_docs:
+                seen_docs.add(doc["id"])
+                documents.append({"id": doc["id"], "name": doc.get("name") or "", "path": doc.get("path") or target["path"]})
             expected = read_set.get(target["path"])
             row = dict(target, expected=expected)
             if "edits" in row:
@@ -2019,12 +2025,13 @@ class Automation:
             with self.audit_log(folder, log) as stream:
                 pending = None
                 try:
+                    folder_project.files.check_locks(documents)
                     pending, staged = self.folder_backup(folder, plan, source)
-                    receipt = folder_project.files.commit(saved["project_id"], plan, read_set)
+                    receipt = folder_project.files.commit(saved["project_id"], plan, read_set, documents=documents)
                 except (ValueError, OSError) as error:
                     # A durable descriptor can survive a host failure. Retain its staged prior
                     # bytes when the host cannot tell us whether publication completed.
-                    if pending is None or getattr(error, "code", None) in ("stale_source", "incomplete_project", "invalid_arguments"):
+                    if pending is None or getattr(error, "code", None) in ("stale_source", "incomplete_project", "invalid_arguments", "document_locked"):
                         if pending:
                             folder.remove_if_same(pending.name, staged)
                     raise

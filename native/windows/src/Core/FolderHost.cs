@@ -33,16 +33,7 @@ namespace Waffle.Windows
             watcher.Error += (s, e) => Changed(null);
             try { watcher.EnableRaisingEvents = true; } catch { Dispose(); throw; }
         }
-        static bool IsCollabLock(string path, string manifest)
-        {
-            if (path.IndexOf('/') >= 0) return false;
-            var prefix = manifest + ".";
-            const string suffix = ".waffle-lock";
-            if (path.Length <= prefix.Length + suffix.Length ||
-                !path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
-                !path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) return false;
-            return CollabLocks.ValidKey(path.Substring(prefix.Length, path.Length - prefix.Length - suffix.Length)) != null;
-        }
+        static bool IsCollabLock(string path, string manifest) => CollabLocks.IsLockFileName(path, manifest);
         void Changed(string full)
         {
             lock (gate)
@@ -163,11 +154,12 @@ namespace Waffle.Windows
         {
             if (folders.Count >= 8) throw new HostError("Close an open folder project first.");
             var grant = new FolderGrant { Project = project };
-            grant.Watch = new FolderWatch(project.Root, project.Manifest, (seq, paths, overflow, locks) => ui.Main(() =>
+            grant.Watch = new FolderWatch(project.Root, project.Manifest, (seq, paths, overflow, lockChanged) => ui.Main(() =>
             {
                 if (generation != pageGeneration || !folders.ContainsKey(project.Grant)) return;
+                if (paths.Length == 0 && !overflow && lockChanged && locks.RecentOwnWrite()) return;
                 var message = new Map { ["type"] = "folderChanged", ["grant"] = project.Grant, ["seq"] = ++grant.Sequence, ["paths"] = paths, ["overflow"] = overflow };
-                if (locks) message["locks"] = true;
+                if (lockChanged) message["locks"] = true;
                 ui.Post(Json.Write(message));
             }));
             folders.Add(project.Grant, grant);

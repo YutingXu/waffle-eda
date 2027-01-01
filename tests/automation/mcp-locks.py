@@ -500,9 +500,11 @@ class LockedRevision(unittest.TestCase):
 
 class FolderDocumentLocks(unittest.TestCase):
     """MCP folder commits refuse writes to documents actively locked by another editing session
-    via <manifest>.d-*.waffle-lock or .waffle-lock/d-*.json sidecars unless WAFFLE_MCP_FORCE_LOCKED=1."""
+    via <manifest>.d-*.waffle-lock sidecars unless WAFFLE_MCP_FORCE_LOCKED=1."""
 
     def test_check_document_locks_unit(self):
+        import threading
+        from unittest.mock import patch
         import folder_files
         now_ms = 1_700_000_000_000
         with tempfile.TemporaryDirectory() as temp:
@@ -540,24 +542,39 @@ class FolderDocumentLocks(unittest.TestCase):
             self.assertEqual(stale_ctx.exception.code, "document_locked")
             self.assertIn("stale", str(stale_ctx.exception).lower())
             self.assertEqual(folder_files.check_document_locks(manifest, pcb_plan, force_locked=True, now_ms=stale_now), [])
-            # Definitely-dead local PID on THIS machine is skipped cleanly.
-            orig_mid, orig_alive = folder_files._local_machine_id, folder_files._process_alive_on_this_machine
-            try:
-                folder_files._local_machine_id = lambda: "remote-machine-1234"
-                folder_files._process_alive_on_this_machine = lambda rec, mid: False
-                self.assertEqual(folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms), [])
-            finally:
-                folder_files._local_machine_id, folder_files._process_alive_on_this_machine = orig_mid, orig_alive
+            # Real OS dead-PID liveness check on THIS machine (no monkeypatch of _process_alive_on_this_machine).
+            boot = folder_files._darwin_boot_mark() if sys.platform == "darwin" else folder_files.linux_boot_mark() if sys.platform.startswith("linux") else ""
+            if boot:
+                child = subprocess.Popen([sys.executable, "-c", ""])
+                child.wait()
+                own_started = folder_files._darwin_process_started(os.getpid()) if sys.platform == "darwin" else folder_files.linux_process_started(os.getpid())
+                with patch.object(folder_files, "_local_machine_id", lambda: "remote-machine-1234"):
+                    # Dead child PID on this boot -> skipped cleanly.
+                    sidecar.write_text(json.dumps({
+                        "atrium-lock": 1, "machine": "remote-machine-1234", "session": "sess-dead", "pid": child.pid,
+                        "started": f"{boot}:1", "written": now_ms - 1_000,
+                        "data": {"kind": "edit", "doc": "pcb", "docName": "Main Board", "name": "Dead"}
+                    }), encoding="utf-8")
+                    self.assertEqual(folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms), [])
+                    # Live current PID with matching start time -> still blocks.
+                    sidecar.write_text(json.dumps({
+                        "atrium-lock": 1, "machine": "remote-machine-1234", "session": "sess-live", "pid": os.getpid(),
+                        "started": f"{boot}:{own_started}", "written": now_ms - 1_000,
+                        "data": {"kind": "edit", "doc": "pcb", "docName": "Main Board", "name": "Live"}
+                    }), encoding="utf-8")
+                    with self.assertRaises(folder_files.FolderError) as live_ctx:
+                        folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms)
+                    self.assertEqual(live_ctx.exception.code, "document_locked")
+                    self.assertIn("Live", str(live_ctx.exception))
             sidecar.unlink()
 
-            # 2. Active .waffle-lock/d-<key>.json (including hashed key for non-alphanumeric IDs) blocks write.
-            lock_dir = root / ".waffle-lock"
-            lock_dir.mkdir()
+            # 2. Hashed sidecar key for non-alphanumeric doc IDs (<manifest>.d-h*.waffle-lock) blocks write.
             odd_key = folder_files.doc_lock_key("odd/doc id")
             self.assertTrue(odd_key.startswith("d-h"))
-            odd_lock = lock_dir / f"{odd_key}.json"
+            odd_lock = root / f"Board.waffle.{odd_key}.waffle-lock"
             odd_lock.write_text(json.dumps({
-                "doc": "odd/doc id", "name": "Bob", "session": "sess-bob", "written": now_ms - 2_000
+                "atrium-lock": 1, "machine": "remote-machine-5678", "session": "sess-bob", "pid": 99,
+                "written": now_ms - 2_000, "data": {"kind": "edit", "doc": "odd/doc id", "docName": "Odd", "name": "Bob"}
             }), encoding="utf-8")
             with self.assertRaises(folder_files.FolderError) as ctx2:
                 folder_files.check_document_locks(manifest, odd_plan, now_ms=now_ms)
@@ -565,7 +582,33 @@ class FolderDocumentLocks(unittest.TestCase):
             self.assertIn("Bob", str(ctx2.exception))
             odd_lock.unlink()
 
-            # 3. Corrupt/unreadable sidecar fails closed regardless of age; symlink sidecar is ignored.
+            # 3. Case-insensitive prefix/suffix/key matching on macOS/Windows (fold=True).
+            mixed = root / "board.waffle.D-PCB.WAFFLE-LOCK"
+            mixed.write_text(json.dumps({
+                "atrium-lock": 1, "machine": "remote-machine-case", "session": "sess-case", "pid": 55,
+                "written": now_ms - 1_000, "data": {"kind": "edit", "doc": "pcb", "docName": "Main Board", "name": "Carol"}
+            }), encoding="utf-8")
+            with patch.object(folder_files.sys, "platform", "darwin"):
+                # Valid record with mixed-case manifest prefix/suffix/key matches pcb.
+                # Note: _parse_lock_record checks doc_lock_key(doc) == key (exact key), so an uppercase key
+                # becomes record=None (corrupt/unreadable) and still fails closed via folded key match!
+                with self.assertRaises(folder_files.FolderError) as case_ctx:
+                    folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms)
+                self.assertEqual(case_ctx.exception.code, "document_locked")
+            mixed.unlink()
+            mixed_prefix = root / "board.waffle.d-pcb.WAFFLE-LOCK"
+            mixed_prefix.write_text(json.dumps({
+                "atrium-lock": 1, "machine": "remote-machine-case", "session": "sess-case", "pid": 55,
+                "written": now_ms - 1_000, "data": {"kind": "edit", "doc": "pcb", "docName": "Main Board", "name": "Carol"}
+            }), encoding="utf-8")
+            with patch.object(folder_files.sys, "platform", "darwin"):
+                with self.assertRaises(folder_files.FolderError) as prefix_ctx:
+                    folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms)
+                self.assertEqual(prefix_ctx.exception.code, "document_locked")
+                self.assertIn("Carol", str(prefix_ctx.exception))
+            mixed_prefix.unlink()
+
+            # 4. Corrupt/unreadable sidecars: 0-byte, >16 KiB oversized, and symlink ignored.
             corrupt = root / "Board.waffle.d-pcb.waffle-lock"
             corrupt.write_bytes(b"")
             os.utime(corrupt, (now_ms / 1000, now_ms / 1000))
@@ -577,7 +620,54 @@ class FolderDocumentLocks(unittest.TestCase):
                 folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms + folder_files.LOCK_STALE_MS + 120_000)
             self.assertEqual(ctx3_old.exception.code, "document_locked")
             self.assertIn("unreadable", str(ctx3_old.exception))
+            # Oversized (> LOCK_TEXT_CAP = 16 KiB) regular sidecar fails closed as unreadable (never silently skipped).
+            corrupt.write_bytes(b"x" * (folder_files.LOCK_TEXT_CAP + 512))
+            self.assertEqual(folder_files._read_lock_sidecar(corrupt)[0], None)
+            with self.assertRaises(folder_files.FolderError) as big_ctx:
+                folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms)
+            self.assertEqual(big_ctx.exception.code, "document_locked")
+            self.assertIn("unreadable", str(big_ctx.exception))
             corrupt.unlink()
+
+            # 5. Heartbeat atomic-rename race:
+            # (a) Sidecar unlinked between listdir and open is treated as absent (not corrupt).
+            real_listdir = os.listdir
+            with patch.object(folder_files.os, "listdir", lambda p: [*real_listdir(p), "Board.waffle.d-pcb.waffle-lock"]):
+                self.assertEqual(folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms), [])
+            # (b) Concurrent atomic os.replace heartbeat never produces a false-open or false-unreadable read.
+            stop = threading.Event()
+            writer_err = []
+            payload = lambda seq: json.dumps({
+                "atrium-lock": 1, "machine": "remote-machine-race", "session": "sess-race", "pid": 77,
+                "written": now_ms + seq, "data": {"kind": "edit", "doc": "pcb", "docName": "Main Board", "name": "Alice"}
+            }).encode("utf-8")
+            sidecar.write_bytes(payload(0))
+
+            def heartbeat():
+                try:
+                    seq = 1
+                    while not stop.is_set():
+                        tmp = root / f".waffle.pending-race-{seq}.waffle-lock"
+                        tmp.write_bytes(payload(seq))
+                        os.replace(tmp, sidecar)
+                        seq += 1
+                except Exception as exc:  # pragma: no cover
+                    writer_err.append(exc)
+
+            worker = threading.Thread(target=heartbeat, daemon=True)
+            worker.start()
+            try:
+                for _ in range(40):
+                    with self.assertRaises(folder_files.FolderError) as race_ctx:
+                        folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms)
+                    self.assertEqual(race_ctx.exception.code, "document_locked")
+                    self.assertIn("Alice", str(race_ctx.exception))
+                    self.assertNotIn("unreadable", str(race_ctx.exception))
+            finally:
+                stop.set()
+                worker.join(timeout=5)
+            self.assertEqual(writer_err, [])
+            sidecar.unlink()
 
             if os.name != "nt":
                 target = root / "outside.txt"

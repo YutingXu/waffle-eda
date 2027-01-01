@@ -1148,4 +1148,280 @@ const nextMinor = version => {
   }
 }
 
+// ---- Additional Track A regressions: merge() local extra, LIMITS.authors via extra, sequence key rejection,
+// pcbDrawing+sourcePourSignature atomic undo, sourceHatchSignature, WaffleCommit.judge()/cross-doc locks,
+// and WaffleJournal same-length swap & .id rename ----
+{
+  // (a) CRDT merge() with pre-existing local `extra` entries whose clock/seq exceed incoming snap.clock.
+  const base = fixture();
+  const a = C.create({replica: "pA", project: clone(base)});
+  const b = C.create({replica: "pB", snapshot: clone(a.snapshot())});
+  // Receive an out-of-order op on `a` (n=25 without n=1..24) so `a` holds local extra "pX:25".
+  a.receive({from: "pX", ops: [{t: "meta", k: "name", v: "From X25", ts: {c: 30, r: "pX"}, n: 25}]});
+  assert.ok(a.snapshot().extra.includes("pX:25"), "local replica holds out-of-order extra entry");
+  // `b` makes a single edit with low clock (snap.clock = 1 < 25).
+  const pb = clone(b.project()); pb.documents[0].name = "Sheet B";
+  b.commit(pb);
+  const snapB = clone(b.snapshot());
+  assert.ok(snapB.clock < 25, "incoming snapshot clock is below local extra sequence");
+  const merged = a.merge(snapB);
+  assert.ok(merged.applied > 0, "merge() must not reject pre-existing local extra against snap.clock");
+  assert.ok(a.snapshot().extra.includes("pX:25"), "pre-existing local extra survives merge when not yet covered by snap.vv");
+  assert.equal(a.project().documents[0].name, "Sheet B");
+  // When an incoming snapshot bridges the gap (vv pX=24), local extra "pX:25" collapses into vv pX=25.
+  const c = C.create({replica: "pC", project: clone(base)});
+  for (let n = 1; n <= 24; n++) {
+    c.receive({from: "pX", ops: [{t: "meta", k: "name", v: "X" + n, ts: {c: n, r: "pX"}, n}]});
+  }
+  a.merge(clone(c.snapshot()));
+  assert.equal(a.vv().pX, 25, "local extra collapses into contiguous vv after merge bridges the gap");
+  assert.ok(!a.snapshot().extra.includes("pX:25"));
+  // Incoming snap.extra with n > snap.clock is still rejected.
+  const badSnap = clone(b.snapshot());
+  badSnap.extra.push("pEvil:" + (badSnap.clock + 10));
+  assert.throws(() => a.merge(badSnap), /snapshot sequence/, "incoming snap.extra above snap.clock is still rejected");
+}
+{
+  // (b) LIMITS.authors enforcement via `extra` in both receive() and snapshot/merge().
+  const base = fixture();
+  const r = C.create({replica: "p0", project: clone(base)});
+  // Fill exactly LIMITS.authors distinct authors via out-of-order ops (extra entries).
+  for (let i = 1; i <= C.LIMITS.authors; i++) {
+    r.receive({from: "a" + i, ops: [{t: "meta", k: "name", v: "N" + i, ts: {c: 2, r: "a" + i}, n: 2}]});
+  }
+  const before = C.canon(r.project());
+  assert.throws(
+    () => r.receive({from: "aOverflow", ops: [{t: "meta", k: "name", v: "Over", ts: {c: 2, r: "aOverflow"}, n: 2}]}),
+    /too many authors/,
+    "receive() enforces LIMITS.authors when new authors arrive via extra"
+  );
+  assert.equal(C.canon(r.project()), before, "rejected author overflow leaves state unchanged");
+  // Snapshot/merge author overflow combining vv + extra across distinct authors.
+  const s = C.create({replica: "pS", project: clone(base)});
+  for (let i = 1; i <= C.LIMITS.authors - 2; i++) {
+    s.receive({from: "v" + i, ops: [{t: "meta", k: "name", v: "V" + i, ts: {c: 1, r: "v" + i}, n: 1}]});
+  }
+  const snap = clone(s.snapshot());
+  snap.clock = Math.max(snap.clock, 10);
+  // Add 3 more distinct authors via snap.extra so combined vv + extra exceeds LIMITS.authors.
+  snap.extra.push("ex1:2", "ex2:2", "ex3:2");
+  assert.throws(() => C.create({replica: "pLoad", snapshot: snap}), /snapshot size/, "load() enforces LIMITS.authors across vv + extra");
+  const target = C.create({replica: "pT", project: clone(base)});
+  assert.throws(() => target.merge(snap), /snapshot size/, "merge() enforces LIMITS.authors across vv + extra");
+}
+{
+  // (c) Sequence key rejection for "id", "items", "$widget.prop.*", and "$widget.list.*" in ops and snapshots.
+  const base = fixture(), r = C.create({replica: "pSeq", project: clone(base)});
+  const before = C.canon(r.project());
+  const badKeys = ["id", "items", "$widget.prop.foo", "$widget.list.rows"];
+  let seq = 0;
+  for (const k of badKeys) {
+    const n = ++seq, c = n + 10;
+    const opsToReject = [
+      {t: "ins", o: "t0", k, e: c + ".m.0", v: [1, 2], ts: {c, r: "m"}, n},
+      {t: "del", o: "t0", k, e: "0.~.0", ts: {c, r: "m"}, n},
+      {t: "pset", o: "t0", k, e: "0.~.0", v: [1, 2], ts: {c, r: "m"}, n},
+      {t: "add", o: "new-" + n, p: "doc-pcb", tag: c + "@m", pos: "V", s: {[k]: [[0, 0]]}, ts: {c, r: "m"}, n},
+      {t: "undo", a: "ins", at: c - 1, on: false, o: "t0", k, e: (c - 1) + ".m.0", ts: {c, r: "m"}, n},
+      {t: "undo", a: "del", at: c - 1, on: false, o: "t0", k, e: "0.~.0", ts: {c, r: "m"}, n},
+      {t: "undo", a: "pset", at: c - 1, rank: null, on: false, o: "t0", k, e: "0.~.0", ts: {c, r: "m"}, n}
+    ];
+    for (const op of opsToReject) {
+      assert.throws(() => r.receive({from: "m", ops: [op]}), /op key/, "rejected sequence op key " + op.t + "/" + (op.a || "") + ":" + k);
+    }
+    const snap = clone(r.snapshot());
+    const row = snap.objs.find(([id]) => id === "t0");
+    row[5].push([k, {e: [], w: [], y: [], t: []}]);
+    assert.throws(() => C.create({replica: "pBadSnap", snapshot: snap}), /snapshot key/, "rejected snapshot sequence key: " + k);
+  }
+  assert.equal(C.canon(r.project()), before, "rejected sequence keys leave replica unchanged");
+}
+{
+  // (d) pcbDrawing + sourcePourSignature coupled atomic undo/redo (ART_SIG).
+  const artData = "A".repeat(91) + "=";
+  const artRegion = {layer: "Top", net: "GND", bounds: [0, 0, 10, 10], count: 1, data: artData};
+  const base = fixture();
+  base.documents[1].sourcePourSignature = "0123456789abcdef";
+  base.documents[1].pcbDrawing = {annotations: {"components/data#1": []}, pours: [artRegion]};
+  const a = C.create({replica: "pA", project: clone(base)});
+  const b = C.create({replica: "pB", snapshot: clone(a.snapshot())});
+  // Peer A clears the imported static copper artwork and removes sourcePourSignature.
+  const pa = clone(a.project());
+  pa.documents[1].pcbDrawing = {annotations: {"components/data#1": []}};
+  delete pa.documents[1].sourcePourSignature;
+  const clearBatch = a.commit(pa);
+  assert.ok(clearBatch && clearBatch.ops.every(op => op.k !== "sourcePourSignature"), "sourcePourSignature rides atomically inside pcbDrawing");
+  b.receive(clone(clearBatch), {author: "pA"});
+  assert.equal(b.project().documents[1].sourcePourSignature, undefined);
+  assert.equal(b.project().documents[1].pcbDrawing.pours, undefined);
+  A.validate(clone(b.project()));
+  // Undo restores BOTH pcbDrawing.pours AND sourcePourSignature atomically on both peers.
+  const undoBatch = a.undo();
+  b.receive(clone(undoBatch), {author: "pA"});
+  for (const r of [a, b]) {
+    const doc = r.project().documents[1];
+    assert.equal(doc.sourcePourSignature, "0123456789abcdef", "undo restores sourcePourSignature atomically with static artwork");
+    assert.deepEqual(doc.pcbDrawing.pours, [artRegion], "undo restores static artwork pours");
+    A.validate(clone(r.project()));
+  }
+  // Redo clears both again cleanly.
+  const redoBatch = a.redo();
+  b.receive(clone(redoBatch), {author: "pA"});
+  for (const r of [a, b]) {
+    const doc = r.project().documents[1];
+    assert.equal(doc.sourcePourSignature, undefined, "redo clears sourcePourSignature atomically");
+    assert.equal(doc.pcbDrawing.pours, undefined);
+    A.validate(clone(r.project()));
+  }
+}
+{
+  // (e) sourceHatchSignature: patch clears stale local sourcePourSignature and itemDependent re-validates when hatched track is removed.
+  const artData = "A".repeat(91) + "=";
+  const liveRegion = {polygon: "poly-h", layer: "Top", net: "GND", bounds: [1, 1, 5, 5], count: 1, data: artData};
+  const base = fixture();
+  base.documents[1].items.push(
+    {id: "poly-h", kind: "polygon", layer: "Top", net: "GND", points: [[0, 0], [10, 0], [10, 10]]},
+    {id: "trk-h", kind: "track", layer: "Top", net: "GND", width: 0.2, points: [[1, 1], [9, 1]], sourcePour: "poly-h"}
+  );
+  const a = C.create({replica: "pA", project: clone(base)});
+  const b = C.create({replica: "pB", snapshot: clone(a.snapshot())});
+  // Peer B sets hatched sourceFill with sourceHatchSignature; local editor project on A holds local live pours + sourcePourSignature.
+  const pb = clone(b.project());
+  pb.documents[1].pcbDrawing = {annotations: {}, sourceFill: true, sourceHatchSignature: "1122334455667788"};
+  const hatchBatch = b.commit(pb);
+  const res = a.receive(clone(hatchBatch), {author: "pB"});
+  const editorProj = clone(base);
+  editorProj.documents[1].sourcePourSignature = "fedcba9876543210";
+  editorProj.documents[1].pcbDrawing = {annotations: {}, pours: [liveRegion], pourSignatures: {"poly-h": "fedcba9876543210"}};
+  a.patch(editorProj, res.touched);
+  assert.equal(editorProj.documents[1].pcbDrawing.sourceHatchSignature, "1122334455667788", "patch adopts incoming sourceHatchSignature");
+  assert.equal(editorProj.documents[1].pcbDrawing.sourceFill, true, "patch adopts sourceFill with sourceHatchSignature");
+  assert.equal(editorProj.documents[1].sourcePourSignature, undefined, "patch removes stale local sourcePourSignature when hatched fill lands");
+  A.validate(clone(editorProj));
+  // Removing the hatched track while sourceHatchSignature remains triggers itemDependent document validation.
+  const pbNoTrack = clone(b.project());
+  pbNoTrack.documents[1].items = pbNoTrack.documents[1].items.filter(i => i.id !== "trk-h");
+  const remTrack = b.commit(pbNoTrack);
+  const remRes = a.receive(clone(remTrack), {author: "pB"});
+  assert.ok(remRes.applied > 0);
+  A.validate(clone(a.project()));
+}
+{
+  // (f) WaffleCommit.judge(), document-metadata held-lock, and cross-doc locks (primary & follower).
+  const KH = globalThis.WaffleKernelHost, Commit = globalThis.WaffleCommit, HK = globalThis.WaffleHeadlessKeeper;
+  const proj = fixture(), sch = proj.documents[0], pcb = proj.documents[1];
+  pcb.items = pcb.items.filter(i => i.kind !== "polygon");
+  const heldIds = new Set(), lockedDocs = new Set();
+  KH.provide("collab", {
+    guardDocument(id) { return lockedDocs.has(id) ? "Bob is editing " + id : ""; },
+    guardObjects(ids) {
+      if (ids == null) return heldIds.size ? "Alice is editing" : "";
+      for (const id of ids) if (heldIds.has(id)) return "Alice is editing " + id;
+      return "";
+    },
+    lockedIds: () => [...heldIds]
+  });
+  let crossFollowerActive = false;
+  Commit.follower({
+    id: "test-cross-doc-follower", title: "Cross-doc test follower", stage: "copy",
+    reads: () => crossFollowerActive,
+    settle(work) {
+      if (!crossFollowerActive) return null;
+      const b = work.project.documents.find(d => d.id === "doc-pcb");
+      if (b) b.name = "Follower Touched PCB";
+      return {did: [{doc: b, changed: true}], touched: [{doc: b, fields: ["name"]}]};
+    }
+  });
+  try {
+    const differ = (was, now) => {
+      const oldById = new Map((was?.documents || []).map(d => [d.id, d]));
+      const changed = [];
+      for (const d of now?.documents || []) {
+        const prev = oldById.get(d.id);
+        if (!prev || JSON.stringify(prev) !== JSON.stringify(d)) changed.push(d.id);
+      }
+      return changed;
+    };
+    const keeper = HK.inPlace(proj, differ);
+    // 1. Document-level metadata mutation on a soft-locked document caught by diffProjectIds + WaffleHeadlessKeeper.
+    heldIds.add(pcb.id);
+    const pcbNameBefore = pcb.name;
+    const metaRes = Commit.run(keeper, () => { pcb.name = "Renamed Locked Board"; }, {doc: pcb});
+    assert.equal(metaRes.refused?.code, "held", "document metadata edit on soft-locked doc refuses via diffProjectIds");
+    assert.equal(pcb.name, pcbNameBefore, "document metadata rolled back atomically");
+    heldIds.clear();
+
+    // 2. Undeclared cross-doc edit: declared on unlocked sch, mutates locked pcb -> refused & rolled back atomically.
+    lockedDocs.add(pcb.id);
+    const schNameBefore = sch.name, v1Before = item(proj, "v1").x;
+    const crossRes = Commit.run(keeper, () => {
+      sch.name = "Unlocked Sheet Change";
+      item(proj, "v1").x = 444;
+    }, {doc: sch, documents: [sch.id], touched: [{doc: sch, fields: ["name"]}]});
+    assert.equal(crossRes.refused?.code, "closed", "undeclared cross-doc edit touching locked pcb is refused");
+    assert.equal(sch.name, schNameBefore, "unlocked doc edit rolled back atomically on cross-doc lock refusal");
+    assert.equal(item(proj, "v1").x, v1Before, "locked doc mutation rolled back atomically");
+
+    // 3. Follower mutating locked pcb during an edit declared on unlocked sch -> refused & rolled back atomically.
+    crossFollowerActive = true;
+    const folRes = Commit.run(keeper, () => { sch.name = "Triggers Follower"; }, {doc: sch, documents: [sch.id], touched: [{doc: sch, fields: ["name"]}]});
+    assert.equal(folRes.refused?.code, "closed", "follower touching locked doc refuses the commit");
+    assert.equal(sch.name, schNameBefore, "primary edit rolled back when follower touches locked doc");
+    assert.equal(pcb.name, pcbNameBefore, "follower mutation rolled back atomically");
+    crossFollowerActive = false;
+
+    // 4. WaffleCommit.judge() enforces closed documents and held objects.
+    const mark1 = keeper.mark();
+    item(proj, "v1").x = 555;
+    assert.equal(Commit.judge(keeper, mark1)?.code, "closed", "judge() refuses mutation on locked document");
+    keeper.putBack(mark1, "reject");
+    lockedDocs.clear();
+
+    heldIds.add("v1");
+    const mark2 = keeper.mark();
+    item(proj, "v1").x = 666;
+    assert.equal(Commit.judge(keeper, mark2)?.code, "held", "judge() refuses mutation on soft-locked object");
+    keeper.putBack(mark2, "reject");
+    heldIds.clear();
+
+    const mark3 = keeper.mark();
+    item(proj, "v1").x = 777;
+    assert.equal(Commit.judge(keeper, mark3), null, "judge() accepts unlocked mutation");
+    keeper.putBack(mark3, "reject");
+  } finally {
+    crossFollowerActive = false;
+    KH.provide("collab", null);
+  }
+}
+{
+  // (g) WaffleJournal.changedIds(): same-length swap with onlyIds and in-place .id rename (shadow & log).
+  const U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal;
+  const p = fixture(), board = p.documents[1];
+  U.reset();
+  const startPos = U.mark(p).pos;
+  // Same-length swap: remove "t0" and push brand-new "t-swap" (items.length unchanged).
+  const idx0 = board.items.findIndex(i => i.id === "t0");
+  board.items.splice(idx0, 1);
+  board.items.push({id: "t-swap", kind: "via", x: 1, y: 2, diameter: 0.6});
+  assert.deepEqual(J.changedIds(startPos, ["t-swap"]), ["t-swap"], "same-length swap detects newly added id in onlyIds");
+  assert.deepEqual(J.changedIds(startPos, ["t0"]), ["t0"], "same-length swap detects removed id in onlyIds");
+  assert.deepEqual(J.changedIds(startPos, ["v1"]), [], "unchanged item is not reported by onlyIds");
+
+  // Restore clean baseline, then rename an item's `.id` in place.
+  U.reset();
+  const p2 = fixture(), board2 = p2.documents[1];
+  const pos2 = U.mark(p2).pos;
+  const v1 = board2.items.find(i => i.id === "v1");
+  v1.id = "v1-renamed";
+  const allRenamed = new Set(J.changedIds(pos2));
+  assert.ok(allRenamed.has("v1") && allRenamed.has("v1-renamed"), "in-place .id rename reports both old shadow id and new live id");
+  assert.deepEqual(J.changedIds(pos2, ["v1"]), ["v1"], "onlyIds catches old shadow id after in-place .id rename");
+  assert.deepEqual(J.changedIds(pos2, ["v1-renamed"]), ["v1-renamed"], "onlyIds catches new live id after in-place .id rename");
+  // After recording the edit into the journal log, changedIds(pos2, ["v1"]) still reports the old shadow id from log record.
+  J.record(p2, {doc: board2, items: [v1]});
+  assert.deepEqual(J.changedIds(pos2, ["v1"]), ["v1"], "committed log entry retains old shadow id for changedIds(onlyIds)");
+  assert.deepEqual(J.changedIds(pos2, ["v1-renamed"]), ["v1-renamed"], "committed log entry reports new live id for changedIds(onlyIds)");
+  U.reset();
+}
+
 console.log("collab-crdt: ok");

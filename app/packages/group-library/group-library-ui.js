@@ -45,10 +45,10 @@ globalThis.WaffleGroupLibraryUI = (() => {
     if (name !== undefined) {
       name = String(name).trim();
       if (!name) throw Error("Enter your display name for the revision history.");
-      G.WafflePref.set("collab.displayName", name);
+      G.WaffleKernelHost.setPref("collab.displayName", name);
       return name;
     }
-    const pref = String(G.WafflePref.get("collab.displayName", "") || "").trim();
+    const pref = String(G.WaffleKernelHost.pref("collab.displayName", "") || "").trim() || G.WaffleReviewCommentsUI?.author?.("") || "";
     if (pref) return pref;
     try { return String(JSON.parse(localStorage.getItem("atrium.group-member.v1"))?.name || "").trim(); } catch { return ""; /* silent: optional-cache */ }
   }
@@ -147,7 +147,7 @@ globalThis.WaffleGroupLibraryUI = (() => {
         channel.sync.close();
         return null;
       }
-      channel.room = true; channel.attach(transport); channel.sync.select(info.id);
+      channel.room = true; channel.attach(transport); channel.sync.select(info.id); transport.drain();
       return info;
     } catch (e) {
       channel?.sync.close();

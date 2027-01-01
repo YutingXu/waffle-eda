@@ -389,8 +389,9 @@ globalThis.WaffleUndoStore = (() => {
   // not ask for the comparison. held: as in reconcile().
   function seal(S, history, future, read, held) {
     const {J, branches} = S;
-    if (read) J.addScope(read);
-    if (held) J.sync(undefined, held); else compareAll(S);
+    const synced = read === "synced";
+    if (read && !synced) J.addScope(read);
+    if (held) J.sync(undefined, held); else if (!synced) compareAll(S);
     history.length = 0; future.length = 0;
     const copper = copperHeld(S);
     while (branches.length) copper.drop(branchRecs(branches.shift()));

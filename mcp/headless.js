@@ -249,6 +249,10 @@ globalThis.WaffleHeadless = (() => {
   // an operation that did not. An edit that finishes in a promise can land between two operations; it belongs to the one
   // that comes for its result.
   let opened = null;
+  const diffChanged = (was, now) => {
+    const c = globalThis.WaffleKernelHost?.collab?.();
+    return WaffleCommit.diffProjectIds(was, now, typeof c?.lockedIds === "function" ? c.lockedIds() : null);
+  };
   // Every edit is made on a copy of its own (state: the design as it was), which is what puts it back and tells what changed.
   const keeper = {
     project: () => S.work,
@@ -256,6 +260,7 @@ globalThis.WaffleHeadless = (() => {
     putBack: () => restore(edit.start, left),
     lockedChanges: was => Waffle.locks.changes(Waffle.locks.held(was), S.work),
     released: was => was && WaffleProposal.editsRelease(was, S.work) ? WaffleRevisionRecord.message(was) : "",
+    changedIds: was => diffChanged(was, S.work),
     documents: was => WaffleProposal.changedDocuments(was, S.work),
     report: error => globalThis.WaffleDiagnostics?.failed(error)
   };
@@ -304,6 +309,7 @@ globalThis.WaffleHeadless = (() => {
     let out;
     const made = WaffleCommit.run({...keeper, project: () => copy, mark: () => was, putBack() {}, released: () => "",
       lockedChanges: () => Waffle.locks.changes(Waffle.locks.held(was), copy),
+      changedIds: () => diffChanged(was, copy),
       documents: () => WaffleProposal.changedDocuments(was, copy)}, () => { out = change(copy); });
     if (made.refused) refuse(made.refused);
     settled(was, made);

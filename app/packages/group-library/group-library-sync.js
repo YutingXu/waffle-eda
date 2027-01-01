@@ -31,7 +31,11 @@ globalThis.WaffleGroupSync = (() => {
       let done;
       accepting = new Promise(resolve => { done = resolve; });
       await prev;
-      try { return await accept(info, items, from); }
+      try {
+        if (closed || selected !== info.id) return false;
+        await accept(info, items, from);
+        return !closed;
+      }
       finally { done(); }
     };
     const group = () => selected && current(selected);
@@ -114,18 +118,18 @@ globalThis.WaffleGroupSync = (() => {
         (job.pieces ||= []).push(msg.data);
         if (job.offset < job.total) {
           await pace(from, msg.data.length * 3, true);
-          if (reading.get(from) === job) post("want", {...head, ids: job.want, offset: job.offset}, from);
+          if (!closed && reading.get(from) === job) post("want", {...head, ids: job.want, offset: job.offset}, from);
         }
         else {
           const e = JSON.parse(job.pieces.join(""));
           if (e.key !== msg.key) throw Error("The group revision identifier differs from its transfer.");
-          await acceptSerial(g.info, [e], from);
+          if (!await acceptSerial(g.info, [e], from) || closed) return;
           await pace(from, msg.data.length * 3, job.next !== null);
-          if (!closed && reading.get(from) === job) finish(from, job);
+          if (!closed && group()?.info.id === msg.group && reading.get(from) === job) finish(from, job);
         }
       } else if (msg.op === "records" && job.want && Array.isArray(msg.items) && msg.items.length === job.want.length &&
         msg.items.every((e, i) => e?.key === job.want[i])) {
-        await acceptSerial(g.info, msg.items, from);
+        if (!await acceptSerial(g.info, msg.items, from) || closed) return;
         await pace(from, msg.items.reduce((n, e) => n + sizeOf(e) * 3, 0), job.next !== null);
         if (!closed && group()?.info.id === msg.group && reading.get(from) === job) finish(from, job);
       }
@@ -173,18 +177,28 @@ globalThis.WaffleGroupSync = (() => {
       const h = JSON.parse(G.localStorage?.getItem("atrium.collab.hostToken") || "null");
       if (h?.relay === relay && typeof h.token === "string") token = h.token;
     } catch { /* no host invitation */ }
-    let t, closed = false;
+    let t, closed = false, started = false, drainTimer = 0;
     const early = [];
     const cancelled = () => closed || !!options?.cancelled?.();
     const deliver = (body, from) => {
-      if (!closed && body && (!body.to || body.to === t.peer)) handlers.receive(body, from);
+      if (!cancelled() && body && (!body.to || body.to === t.peer)) handlers.receive(body, from);
+    };
+    const drain = () => {
+      if (drainTimer) { clearTimeout(drainTimer); drainTimer = 0; }
+      if (started) return;
+      started = true;
+      if (cancelled()) { closed = true; early.length = 0; return; }
+      for (const [body, from] of early.splice(0)) {
+        if (cancelled()) { early.length = 0; break; }
+        deliver(body, from);
+      }
     };
     t = await T.connect({url: relay, roomKey: key, salt, host: invite?.host, hostToken: token, path: G.WafflePref?.get?.("collab.path", "auto"),
       cancelled,
       owner: host ? Array.from(G.crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("") : undefined,
       onMessage(kind, body, from) {
-        if (closed || kind !== "group-library" || !body) return;
-        if (!t) { early.push([body, from]); return; }
+        if (cancelled() || kind !== "group-library" || !body) return;
+        if (!t || !started) { early.push([body, from]); return; }
         deliver(body, from);
       }, onState(state, detail) {
         if (cancelled()) return;
@@ -193,11 +207,12 @@ globalThis.WaffleGroupSync = (() => {
         else if (state === "offline" || state === "error" || state === "ended") handlers.offline();
         handlers.state?.(state, detail);
       }});
-    if (cancelled()) { closed = true; t.close(); return null; }
-    for (const [body, from] of early.splice(0)) deliver(body, from);
+    if (cancelled()) { closed = true; early.length = 0; t.close(); return null; }
+    drainTimer = setTimeout(drain, 0);
     return {invitation: host ? invitation(info, relay, key, salt, t.peer) : null,
       send(body) { if (!closed && t.state === "open") return t.send("group-library", body); },
-      close() { closed = true; t.close(); }};
+      drain,
+      close() { closed = true; if (drainTimer) { clearTimeout(drainTimer); drainTimer = 0; } early.length = 0; t.close(); }};
   }
   return Object.freeze({create, room, parseInvitation});
 })();

@@ -276,7 +276,7 @@ globalThis.WaffleProjectWindowClient = (() => {
         const delegate = await native({operation:"describe"});
         if (delegate.writer) return;
         identity = delegate;
-        G.WaffleKernelHost.get("collab")?.leave?.(true);
+        G.WaffleKernelHost.collab()?.leave?.(true);
         if (!isWatching) {
           isWatching = true;
           for (const type of ["selection", "highlight"]) host().on(type, () => publish(type));
@@ -457,18 +457,17 @@ globalThis.WaffleProjectWindowClient = (() => {
       if (!replay && editor.authoredRevision() !== data.revision) throw designChanged();
       const project = editor.project();
       if (!Array.isArray(data.ops) || data.ops.length === 0 || !ownChanges(data.ops, data.document)) throw Error(NOT_OWN);
-      const collab = G.WaffleKernelHost.get("collab");
+      const collab = G.WaffleKernelHost.collab();
       if (collab) {
         const touchesDoc = data.ops.some(op => op.target === "item" || op.target === "document");
         if (touchesDoc) {
-          const docReason = typeof collab.guardDocument === "function" ? collab.guardDocument(data.document, {silent: true})
-            : collab.isDocumentBlocked?.(data.document) ? "This document is locked by another editing session." : "";
+          const docReason = collab.guardDocument?.(data.document, {silent: true}) || "";
           if (docReason) throw Error(docReason);
         }
         const ids = [...new Set(data.ops.flatMap(op => op.target === "item" || op.target === "library" || op.target === "document"
           ? [op.id ?? op.value?.id] : []).filter(Boolean))];
         if (ids.length) {
-          const held = collab.guardObjects?.(ids, {silent: true}) || collab.held?.(ids) || "";
+          const held = collab.guardObjects?.(ids, {silent: true}) || "";
           if (held) throw Error(held);
         }
       }
@@ -639,9 +638,7 @@ globalThis.WaffleProjectWindowClient = (() => {
         const [before, revision] = await editor.afterWorkspaceGesture(() => {
           checkWriter(session);
           if (kind !== "units") {
-            const collab = G.WaffleKernelHost.get("collab");
-            const docReason = collab && (typeof collab.guardDocument === "function" ? collab.guardDocument(data.document, {silent: true})
-              : collab.isDocumentBlocked?.(data.document) ? "This document is locked by another editing session." : "");
+            const docReason = G.WaffleKernelHost.collab()?.guardDocument?.(data.document, {silent: true}) || "";
             if (docReason) throw Error(docReason);
           }
           const before = editor.authoredRevision();

@@ -6,6 +6,7 @@ globalThis.WaffleRichTextEditor = (() => {
   const options={paragraph:"Text",h1:"Heading 1",h2:"Heading 2",h3:"Heading 3",bullet:"Bulleted list",number:"Numbered list",check:"Checklist"};
   const {el, elWithAttributes, button} = WaffleNavCommon;
   const textMarks=["bold","italic","underline","strike","code"];
+  const CONFLICT_MSG="The note changed while you were editing it. What you typed was not saved.";
   let session=null;
   function paint(node,r) {
     if(r.bold) node.style.fontWeight="700";if(r.italic)node.style.fontStyle="italic";
@@ -132,7 +133,7 @@ globalThis.WaffleRichTextEditor = (() => {
     const range=selection(s);if(!range?.collapsed || range.endContainer.nodeType!==3)return null;
     const n=range.endContainer;return {n,pos:range.endOffset,before:n.textContent.slice(0,range.endOffset),range};
   }
-  function replaceSuffix(t,length,node,s) {const r=t.range.cloneRange();r.setStart(t.n,t.pos-length);insertNode(s,node,r);}
+  function replaceSuffix(t,length,node,s,after=0) {const r=t.range.cloneRange();r.setStart(t.n,t.pos-length);if(after)r.setEnd(t.n,t.pos+after);insertNode(s,node,r);}
   function insideMath(text) {
     let open=false;
     for(let i=0;i<text.length;i++) {
@@ -160,20 +161,21 @@ globalThis.WaffleRichTextEditor = (() => {
     const t=currentTextRange(s),M=globalThis.WaffleMentions;
     s.list.replaceChildren();s.rows=[];s.choice=0;hideSuggestions(s);
     if(!t || insideMath(t.before))return;
-    const field=/\{([^{}\n]*)$/.exec(t.before), at=!field && M.TRIGGER.exec(t.before);
+    const field=/\{([^{}\n]*)$/.exec(t.before), at=!field && M?.TRIGGER?.exec(t.before);
     const dot=!field && !at && Fields.dotTrigger?.(t.before);
     if(!field && !at && !dot)return;
     const rows=field ? Fields.complete(s.project,s.doc,field[1],10)
       : dot ? Fields.completeForOwner(s.project,s.doc,dot.owner,dot.fieldPrefix,12)
-      : M.complete(s.project,s.doc,at[2] ?? at[3] ?? "",{limit:10,host:s.host});
+      : M?.complete?.(s.project,s.doc,at[2] ?? at[3] ?? "",{limit:10,host:s.host}) || [];
     const replaceLen=field ? field[0].length : dot ? dot.length : at[0].length-at[1].length;
+    const quoted=!!(at && at[2]!=null);
     function pick(i){const row=rows[i];if(!row)return;s.root.focus({preventScroll:true});const source=currentTextRange(s) || t;
       let node;
       if(field || dot) node=atom({type:"field",expression:row.expression,binding:row.binding});
       else if(row.binding) node=atom({type:"field",expression:row.insert,binding:row.binding});
       else if((row.kind==="view"||row.kind==="slide")&&row.href) node=atom({type:"text",text:row.insert,href:row.href});
       else node=el("span",row.insert,"ui-mention");
-      replaceSuffix(source,replaceLen,node,s);hideSuggestions(s);}
+      replaceSuffix(source,replaceLen,node,s,quoted && source.n.textContent[source.pos]==='"'?1:0);hideSuggestions(s);}
     for(const [i,row] of rows.entries()) {
       const text=row.expression || row.label;
       const b=button(text,()=>pick(i),"ui-select-option",text,text);b.id="rn-field-"+i;b.setAttribute("role","option");b.tabIndex=-1;
@@ -191,7 +193,7 @@ globalThis.WaffleRichTextEditor = (() => {
     if(session!==s || s.saving)return;
     if(!here(s)) {
       const lost=s.held() && JSON.stringify(readBody(s))!==s.initial;
-      close(false);if(lost)s.host.info("The note changed in another window. What you typed was not saved.");
+      close(false);if(lost)s.host.info(CONFLICT_MSG);
       return;
     }
     const canvas=s.host.canvas(),r=canvas.getBoundingClientRect(),view=s.host.view(),scale=view.camera().scale;
@@ -262,17 +264,21 @@ globalThis.WaffleRichTextEditor = (() => {
   }
   function close(save) {
     const s=session;if(!s)return true;
-    if(save && here(s)) {
-      const body=readBody(s);
-      if(!N.validate(body))return false;
-      if(JSON.stringify(body)!==s.initial) {
-        s.saving=true;
-        try {
-          if(s.host.edit(()=>{s.item.richText=body;s.item.text=N.bodyText(body,null,null,{},true).text;const l=globalThis.WaffleRichText.layout(s.project,s.doc,s.item);s.item.h=Math.max(Math.abs(s.item.h),l.height);},"Edit engineering note",[s.item])===false)return false;
-        } finally { s.saving=false; }
-      }
+    let lost=false;
+    if(save) {
+      if(here(s)) {
+        const body=readBody(s);
+        if(!N.validate(body))return false;
+        if(JSON.stringify(body)!==s.initial) {
+          s.saving=true;
+          try {
+            if(s.host.edit(()=>{s.item.richText=body;s.item.text=N.bodyText(body,null,null,{},true).text;const l=globalThis.WaffleRichText.layout(s.project,s.doc,s.item);s.item.h=Math.max(Math.abs(s.item.h),l.height);},"Edit engineering note",[s.item])===false)return false;
+          } finally { s.saving=false; }
+        }
+      } else if(JSON.stringify(readBody(s))!==s.initial) lost=true;
     }
     session=null;s.abort.abort();s.unsub?.();s.root.remove();s.tools.remove();s.list.remove();s.host.redraw();s.host.canvas()?.focus?.({preventScroll:true});
+    if(lost)s.host.info(CONFLICT_MSG);
   }
   async function open(host,item) {
     if(session?.item===item){session.root.focus();return true;}

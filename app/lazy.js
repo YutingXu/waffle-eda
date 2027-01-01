@@ -387,7 +387,8 @@ globalThis.WaffleLazy = (() => {
     WaffleERC: {scripts: ["packages/erc/erc.js"], deps: ["WaffleMessages", "WaffleMultichannel"]},
     WaffleERCUI: {scripts: ["packages/erc/erc-ui.js"], deps: ["WaffleERC", "WaffleMessages"]},
     WaffleNoteFields: {scripts: ["kernel/records/note-fields.js"]},
-    WaffleMentions: {scripts: ["packages/notebook-authoring/mentions.js"], css: ["packages/notebook-authoring/mentions.css"], deps: ["WaffleNoteFields", "WaffleLinkRecord"]},
+    WaffleMentionsParse: {scripts: ["shared/encoding-crypto/mentions-parse.js"]},
+    WaffleMentions: {scripts: ["packages/notebook-authoring/mentions.js"], css: ["packages/notebook-authoring/mentions.css"], deps: ["WaffleMentionsParse", "WaffleNoteFields", "WaffleLinkRecord"]},
     WaffleCalculationIntent: {scripts: ["packages/calculations/calculation-intent.js"]},
     WaffleCalculationCore: {scripts: ["packages/calculations/calculation-core.js"], deps: ["WaffleCalculationIntent"]},
     WafflePreferredValues: {scripts: ["shared/engineering-constants/preferred-values.js"]},
@@ -569,7 +570,7 @@ globalThis.WaffleLazy = (() => {
   register("WaffleMarkup", {scripts:["packages/review/review-notes-model.js"], deps:["WaffleRichText","WaffleReviewComments","WaffleSheetWidgets","WaffleSchNoteInk","WaffleSchNoteLeader","WaffleSchNoteLayer"]});
   register("WaffleSketchShapes", {scripts:["packages/notebook-authoring/sketch-shapes.js"]});
   register("WaffleReviewNotes", {scripts:["packages/review/review-notes.js"], css:["packages/review/review-notes.css"], deps:["WaffleMarkup","WaffleCanvasInput","WaffleSheetWidgetRuntime","WaffleReviewCommentsUI"]}, ["review-notes"]);
-  register("WaffleReviewComments", {scripts: ["packages/review/review-comments.js"]});
+  register("WaffleReviewComments", {scripts: ["packages/review/review-comments.js"], deps: ["WaffleMentionsParse"]});
   register("WaffleReviewCommentsUI", {scripts: ["packages/review/review-comments-ui.js"], css: ["shell/ui/history-panels.css", "packages/review/review.css"], deps: ["WaffleReviewComments", "WaffleMentions", "WaffleUIKit"]}, ["comments-panel", "comment-add", "comment-add-area", "comments-show"]);
   // Annotate mode (review-annotate.js): click or drag to comment; C M, right-click › Add comment.
   register("WaffleReviewAnnotate", {scripts: ["packages/review/review-annotate.js"], css: ["packages/review/review.css"], deps: ["WaffleReviewCommentsUI", "WaffleCrossProbe", "WaffleMentions"]}, ["comment-mode"]);

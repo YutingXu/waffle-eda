@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PAGE = ROOT / "app" / "index.html"
 sys.path.insert(0, str(ROOT / "native"))
 sys.path.insert(0, str(ROOT / "native" / "linux"))
+import collab_lock_common
 
 
 class _LazyModule:
@@ -234,37 +235,21 @@ class AltiumCopySource:
 def durable_replace(temporary, destination):
     """rename(2) into place, then fsync the directory so the rename survives power loss."""
     os.replace(temporary, destination)
-    try:
-        fd = os.open(str(Path(destination).parent), os.O_RDONLY | os.O_DIRECTORY)
-    except OSError:
-        return
-    try:
-        os.fsync(fd)
-    except OSError:
-        pass
-    finally:
-        os.close(fd)
+    collab_lock_common.fsync_dir(Path(destination).parent)
 
 
 def atomic_write_mode(destination, payload, mode=None, *, collaboration_lock=False):
     """Temporary file beside destination (the old file's mode, or mode), fsync, rename, fsync dir."""
     destination = Path(destination)
-    prefix = ".waffle.pending-" if collaboration_lock else "." + destination.name + "."
-    suffix = ".waffle-lock" if collaboration_lock else ""
-    fd, temporary = tempfile.mkstemp(prefix=prefix, suffix=suffix, dir=str(destination.parent))
+    if mode is None:
+        try:
+            mode = destination.stat().st_mode & 0o777
+        except FileNotFoundError:
+            mask = os.umask(0)
+            os.umask(mask)
+            mode = 0o666 & ~mask
+    temporary = collab_lock_common.stage_file(destination, payload, mode, collaboration_lock=collaboration_lock)
     try:
-        if mode is None:
-            try:
-                mode = destination.stat().st_mode & 0o777
-            except FileNotFoundError:
-                mask = os.umask(0)
-                os.umask(mask)
-                mode = 0o666 & ~mask
-        os.fchmod(fd, mode)
-        with os.fdopen(fd, "wb") as out:
-            out.write(payload)
-            out.flush()
-            os.fsync(out.fileno())
         durable_replace(temporary, str(destination))
         temporary = None
     finally:
@@ -680,78 +665,19 @@ class LibraryFolders:
 # key 1-64 letters, digits, "-" or "_" starting with a letter or digit. The only names written,
 # always in the project's own folder, never through a final symlink. The host fills in a random
 # machine id (made once, $XDG_DATA_HOME/waffle/machine-id), its session id, pid and write time;
-# the page supplies a small JSON object. Created with O_EXCL, replaced only by the owning
-# session (or an explicit take-over) and removed only by the owning session, or here once the
-# Waffle that wrote it on this computer has ended.
-LOCK_TEXT_CAP = 16 * 1024
-LOCK_DATA_CAP = 8 * 1024
-LOCK_LIST_CAP = 256
-LOCK_STALE_PRESENCE_MS = 24 * 60 * 60 * 1000
-_LINK_UNSUPPORTED = frozenset((
-    errno.EPERM, errno.EACCES, errno.EOPNOTSUPP,
-    getattr(errno, "ENOTSUP", errno.EOPNOTSUPP), errno.ENOSYS, errno.EXDEV, errno.EINVAL,
-))
-
-
-def _fsync_dir(folder):
-    try:
-        fd = os.open(str(folder), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-    except OSError:
-        return
-    try:
-        os.fsync(fd)
-    except OSError:
-        pass
-    finally:
-        os.close(fd)
-
-
-def _rename_noreplace(source, destination):
-    """Atomic rename that fails with FileExistsError if destination exists.
-    Returns True on success, or None when the OS/filesystem does not support it."""
-    import ctypes
-    try:
-        libc = ctypes.CDLL(None, use_errno=True)
-    except OSError:
-        return None
-    src_b, dst_b = os.fsencode(source), os.fsencode(destination)
-    if sys.platform.startswith("linux") and hasattr(libc, "renameat2"):
-        fn = libc.renameat2
-        fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-        fn.restype = ctypes.c_int
-        rc = fn(-100, src_b, -100, dst_b, 1)  # AT_FDCWD, RENAME_NOREPLACE
-    elif sys.platform == "darwin" and hasattr(libc, "renamex_np"):
-        fn = libc.renamex_np
-        fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
-        fn.restype = ctypes.c_int
-        rc = fn(src_b, dst_b, 4)  # RENAME_EXCL
-    else:
-        return None
-    if rc == 0:
-        return True
-    err = ctypes.get_errno()
-    if err == errno.EEXIST:
-        raise FileExistsError(err, os.strerror(err), destination)
-    if err in _LINK_UNSUPPORTED:
-        return None
-    raise OSError(err, os.strerror(err), destination)
+# the page supplies a small JSON object. Created with atomic staged exclusive publish, replaced
+# only by the owning session (or an explicit take-over) and removed only by the owning session,
+# or here once the Waffle that wrote it on this computer has ended.
+LOCK_TEXT_CAP = collab_lock_common.LOCK_TEXT_CAP
+LOCK_DATA_CAP = collab_lock_common.LOCK_DATA_CAP
+LOCK_LIST_CAP = collab_lock_common.LOCK_LIST_CAP
+LOCK_STALE_PRESENCE_MS = collab_lock_common.LOCK_STALE_PRESENCE_MS
+boot_mark = collab_lock_common.linux_boot_mark
+process_started = collab_lock_common.linux_process_started
 
 
 def _stage_lock(destination, payload):
-    fd, temporary = tempfile.mkstemp(prefix=".waffle.pending-", suffix=".waffle-lock", dir=str(destination.parent))
-    try:
-        os.fchmod(fd, 0o644)
-        with os.fdopen(fd, "wb") as out:
-            out.write(payload)
-            out.flush()
-            os.fsync(out.fileno())
-        return temporary
-    except BaseException:
-        try:
-            os.unlink(temporary)
-        except OSError:
-            pass
-        raise
+    return collab_lock_common.stage_file(destination, payload, 0o644, collaboration_lock=True)
 
 
 def _valid_lock_envelope(value):
@@ -760,41 +686,11 @@ def _valid_lock_envelope(value):
 
 
 def lock_suffix(project):
-    return ".waffle-lock"
+    return collab_lock_common.LOCK_SUFFIX
 
 
 def lock_key(value):
-    if not isinstance(value, str) or not 1 <= len(value) <= 64 or not value.isascii():
-        return None
-    if not value[0].isalnum() or not all(ch.isalnum() or ch in "-_" for ch in value):
-        return None
-    return value
-
-
-def boot_mark():
-    """This boot of this computer and its process namespace: process ids mean the same only within both.
-    A home folder on the network, or a container, shares the machine id. "" when it can't be told."""
-    try:
-        return "%s.%d" % (Path("/proc/sys/kernel/random/boot_id").read_text("ascii").strip(), os.stat("/proc/self/ns/pid").st_ino)
-    except (OSError, UnicodeError):
-        return ""
-
-
-def process_started(pid):
-    """A process's start time: with its id it names one process, also after the id is used again.
-    None when no such process runs, "" when it can't be told."""
-    try:
-        state = Path("/proc", str(pid), "stat").read_bytes().rpartition(b") ")[2].split()
-        return None if state[0] in (b"Z", b"X") else state[19].decode("ascii")
-    except (OSError, IndexError, UnicodeError):
-        pass
-    try:
-        os.kill(pid, 0)   # /proc can hide another account's process
-    except ProcessLookupError:
-        return None
-    except OSError:
-        pass
-    return ""
+    return value if collab_lock_common.is_lock_key(value) else None
 
 
 class CollabLocks:
@@ -808,18 +704,12 @@ class CollabLocks:
     def machine(self):
         if self._machine is None:
             folder = Path(self.folder) if self.folder else data_dir()
-            path = folder / "machine-id"
-            try:
-                text = read_regular(path, 128)[0].decode("ascii").strip()
-                if 16 <= len(text) <= 64 and lock_key(text):
-                    self._machine = text
-            except (HostError, UnicodeError, OSError):
-                pass
+            self._machine = collab_lock_common.local_machine_id(folder)
             if self._machine is None:
                 self._machine = str(uuid.uuid4())
                 try:
                     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-                    private_atomic_write(path, self._machine.encode("ascii"))
+                    private_atomic_write(folder / "machine-id", self._machine.encode("ascii"))
                 except OSError:
                     pass
         return self._machine
@@ -887,36 +777,14 @@ class CollabLocks:
         except (HostError, OSError):
             aside_bytes = None
             same = False
+        if not same:   # someone took it over in between: put it back only if path is still vacant
+            try:
+                outcome = collab_lock_common.publish_exclusive(aside, path, aside_bytes, sync_dir=False)
+            except OSError:
+                return False   # keep aside intact if restore failed so takeover lock is not lost
+            if outcome == "renamed":
+                return False
         try:
-            if not same:   # someone took it over in between: put it back only if path is still vacant
-                restored = False
-                try:
-                    os.link(str(aside), str(path), follow_symlinks=False)
-                    restored = True
-                except FileExistsError:
-                    restored = True
-                except OSError:
-                    try:
-                        if _rename_noreplace(str(aside), str(path)):
-                            return False
-                    except FileExistsError:
-                        restored = True
-                    except OSError:
-                        pass
-                if not restored and aside_bytes is not None:
-                    try:
-                        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
-                    except (FileExistsError, OSError):
-                        pass
-                    else:
-                        try:
-                            os.fchmod(fd, 0o644)
-                            with os.fdopen(fd, "wb") as out:
-                                out.write(aside_bytes)
-                                out.flush()
-                                os.fsync(out.fileno())
-                        except OSError:
-                            pass
             os.unlink(str(aside))
         except OSError:
             pass
@@ -924,8 +792,6 @@ class CollabLocks:
 
     def listing(self, project):
         project = Path(project)
-        prefix = project.name + "."
-        suffix = lock_suffix(project)
         now_ms = round(time.time() * 1000)
         locks = []
         pruned = 0
@@ -936,10 +802,8 @@ class CollabLocks:
         for name in names:
             if len(locks) >= LOCK_LIST_CAP:
                 break
-            if not name.startswith(prefix) or not name.endswith(suffix):
-                continue
-            key = name[len(prefix):-len(suffix)]
-            if not lock_key(key):
+            key = collab_lock_common.extract_lock_key(name, project.name)
+            if not key:
                 continue
             file_path = project.parent / name
             try:
@@ -1029,45 +893,13 @@ class CollabLocks:
                 raise HostError("Could not create the lock file.") from None
             try:
                 try:
-                    os.link(temporary, str(path), follow_symlinks=False)
-                except FileExistsError:
+                    outcome = collab_lock_common.publish_exclusive(temporary, path, payload, sync_dir=True)
+                except OSError:
+                    raise HostError("Could not create the lock file.") from None
+                if outcome == "renamed":
+                    temporary = None
+                if outcome == "exists":
                     return {"written": False, "exists": True}
-                except OSError as error:
-                    if error.errno not in _LINK_UNSUPPORTED:
-                        raise HostError("Could not create the lock file.") from None
-                    try:
-                        renamed = _rename_noreplace(temporary, str(path))
-                    except FileExistsError:
-                        return {"written": False, "exists": True}
-                    except OSError:
-                        raise HostError("Could not create the lock file.") from None
-                    if renamed:
-                        temporary = None
-                        _fsync_dir(path.parent)
-                        return {"written": True}
-                    try:
-                        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
-                    except FileExistsError:
-                        return {"written": False, "exists": True}
-                    except OSError as open_error:
-                        if open_error.errno in (errno.EEXIST, errno.ELOOP):
-                            return {"written": False, "exists": True}
-                        raise HostError("Could not create the lock file.") from None
-                    try:
-                        os.fchmod(fd, 0o644)
-                        with os.fdopen(fd, "wb") as out:
-                            out.write(payload)
-                            out.flush()
-                            os.fsync(out.fileno())
-                    except OSError:
-                        try:
-                            os.unlink(str(path))
-                        except OSError:
-                            pass
-                        raise HostError("Could not write the lock file.") from None
-                    _fsync_dir(path.parent)
-                    return {"written": True}
-                _fsync_dir(path.parent)
                 return {"written": True}
             finally:
                 if temporary and os.path.exists(temporary):
@@ -2500,7 +2332,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         paths, overflow, locks = record["events"], record["overflow"], record["locks"]
         record.update(events=set(), overflow=False, locks=False, scheduled=0)
         if not paths and not overflow:
-            if locks:
+            if locks and time.monotonic() - record.get("own_lock_write", 0.0) >= 1.0:
                 folder_event(grant, record, (), False, locks=True)
             return False
         def verify():
@@ -2547,7 +2379,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             root.close()
             raise HostError("Close a Waffle project folder before opening another.")
         grant = uuid.uuid4().hex
-        record = {"root": root, "watch": None, "watch_id": 0, "scheduled": 0, "events": set(), "overflow": False, "locks": False, "seq": 0}
+        record = {"root": root, "watch": None, "watch_id": 0, "scheduled": 0, "events": set(), "overflow": False, "locks": False, "seq": 0, "own_lock_write": 0.0}
         folders[grant] = record
         try:
             observer = folder_project.FolderWatch(root)
@@ -3453,6 +3285,9 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 request_id = request["id"]
                 if action == "collabLockWrite":
                     collab_writers.add(grant)
+                record = folders.get(grant)
+                if action in ("collabLockWrite", "collabLockRemove") and record is not None:
+                    record["own_lock_write"] = time.monotonic()
                 def work():
                     if grant != folder_current:
                         raise HostError("The active Waffle project changed.")
@@ -3460,8 +3295,16 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                         if action == "collabLocks":
                             return collab_locks.listing(project)
                         if action == "collabLockWrite":
-                            return collab_locks.write(project, request.get("key"), request.get("data"), request.get("mode"))
-                        return collab_locks.remove(project, request.get("key"))
+                            try:
+                                return collab_locks.write(project, request.get("key"), request.get("data"), request.get("mode"))
+                            finally:
+                                if record is not None:
+                                    record["own_lock_write"] = time.monotonic()
+                        try:
+                            return collab_locks.remove(project, request.get("key"))
+                        finally:
+                            if record is not None:
+                                record["own_lock_write"] = time.monotonic()
                 def delivered(job):
                     def deliver():
                         try:

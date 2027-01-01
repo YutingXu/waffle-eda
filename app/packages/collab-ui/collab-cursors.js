@@ -107,24 +107,8 @@ globalThis.WaffleCollabCursors = (() => {
     }
     return null;
   }
-  const SOFT_LOCK_TTL = 8000;
   const power = () => globalThis.WafflePower;
-  const peerLocks = (p, nowMs) => p.lock?.length && (p.lockAt == null || nowMs - p.lockAt < SOFT_LOCK_TTL) ? p.lock : null;
-  function lookupItem(layer, doc, id) {
-    let idx = layer.index?.get(id);
-    if (idx !== undefined && doc.items[idx]?.id === id) return doc.items[idx];
-    if (layer.indexDoc !== doc || layer.indexItems !== doc.items || layer.indexRev !== layer.revision) {
-      layer.index = new Map();
-      for (let i = 0; i < doc.items.length; i++) {
-        const item = doc.items[i];
-        if (item?.id) layer.index.set(item.id, i);
-      }
-      layer.indexDoc = doc; layer.indexItems = doc.items; layer.indexRev = layer.revision;
-      idx = layer.index.get(id);
-      if (idx !== undefined && doc.items[idx]?.id === id) return doc.items[idx];
-    }
-    return null;
-  }
+  const peerLocks = (p, nowMs, ttl) => p.lock?.length && (p.lockAt == null || nowMs - p.lockAt < ttl) ? p.lock : null;
   function selectionBoxes(layer, doc, selected, host) {
     const ids = new Set(selected.flatMap(({sel, lock}) => [...(sel || []), ...(lock || [])])), revision = host.revision();
     const sameRev = layer.doc === doc && layer.revision === revision;
@@ -140,8 +124,10 @@ globalThis.WaffleCollabCursors = (() => {
     layer.boxes = next;
     if (!missing.length) return;
     const defs = host.defs(), A = globalThis.Waffle;
+    const byId = globalThis.WaffleJournal?.documentItems?.(doc, host.project?.())?.byId
+      || (missing.length > 1 && doc.items.length > 64 ? new Map(doc.items.map(it => [it?.id, it])) : null);
     for (const id of missing) {
-      const item = lookupItem(layer, doc, id);
+      const item = byId ? byId.get(id) : doc.items.find(it => it?.id === id);
       if (!item) continue;
       try {
         const points = A.itemPoints(item, defs.get(item.def), doc.kind);
@@ -161,8 +147,8 @@ globalThis.WaffleCollabCursors = (() => {
     ctx.clearRect(0, 0, width, height);
   }
   // Selections stay on their own surface while pointers animate above them.
-  function paintSelections(layer, pane, doc, peers, host, palette, width, height, nowMs) {
-    const selected = peers.map(p => ({peer: p, sel: p.sel, lock: peerLocks(p, nowMs)})).filter(x => x.sel?.length || x.lock?.length);
+  function paintSelections(layer, pane, doc, peers, host, palette, width, height, nowMs, softLockTtl) {
+    const selected = peers.map(p => ({peer: p, sel: p.sel, lock: peerLocks(p, nowMs, softLockTtl)})).filter(x => x.sel?.length || x.lock?.length);
     if (!selected.length) { layer.selection?.surface.remove(); layer.selection = null; return; }
     const {canvas, view} = pane, cam = view.camera(), rot = cam.rotation || 0;
     const key = [cam.cx, cam.cy, cam.scale, cam.flipped, rot, width, height, canvas.width, canvas.height].join("/");
@@ -199,11 +185,11 @@ globalThis.WaffleCollabCursors = (() => {
       }
     }
   }
-  function paint(layer, pane, doc, peers, host, palette, now, nowMs) {
+  function paint(layer, pane, doc, peers, host, palette, now, nowMs, softLockTtl) {
     const {canvas, view} = pane, {ctx} = layer;
     const width = canvas.clientWidth, height = canvas.clientHeight;
     if (!width || !height) return false;
-    paintSelections(layer, pane, doc, peers, host, palette, width, height, nowMs);
+    paintSelections(layer, pane, doc, peers, host, palette, width, height, nowMs, softLockTtl);
     const tips = [];
     let traveling = false;
     for (const p of peers) {
@@ -256,7 +242,8 @@ globalThis.WaffleCollabCursors = (() => {
     }
     return traveling;
   }
-  function create(host, people, colours) {
+  function create(host, people, colours, options = {}) {
+    const softLockTtl = options?.softLockTtl ?? 8000;
     const layers = new Map();
     let frame = 0, palette = null, themeKey = null;
     const dropPalette = () => { palette = null; };
@@ -286,7 +273,7 @@ globalThis.WaffleCollabCursors = (() => {
       const seen = new Set(), pal = readPalette(), nowMs = Date.now();
       for (const pane of host.panes()) {
         const canvas = pane.canvas, doc = host.docById(pane.docId);
-        const here = peers.filter(p => p.doc === pane.docId && (p.at || p.sel?.length || peerLocks(p, nowMs)?.length));
+        const here = peers.filter(p => p.doc === pane.docId && (p.at || p.sel?.length || peerLocks(p, nowMs, softLockTtl)?.length));
         if (!doc || !here.length || pane.covered || globalThis.Waffle3D?.isOpen?.(canvas.parentElement)) continue;
         seen.add(canvas);
         let layer = layers.get(canvas);
@@ -294,7 +281,7 @@ globalThis.WaffleCollabCursors = (() => {
           layer = {...surfaceAfter(canvas, "collab-cursors"), boxes: new Map(), slots: new WeakMap()};
           layers.set(canvas, layer);
         }
-        if (paint(layer, pane, doc, here, host, pal, now, nowMs)) request();
+        if (paint(layer, pane, doc, here, host, pal, now, nowMs, softLockTtl)) request();
       }
       for (const [canvas, layer] of layers) if (!seen.has(canvas)) { layer.surface.remove(); layer.selection?.surface.remove(); layers.delete(canvas); }
     }

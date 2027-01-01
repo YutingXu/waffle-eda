@@ -69,24 +69,27 @@ globalThis.WaffleCollabPresence = (() => {
   const UNSENT = 40000, UNSENT_BYTES = 32 * 1024 * 1024;
   const COLOURS = ["--accent", "--info", "--success", "--warning", "--danger"];
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
-  const btn = (text, fn, cls = "collab-button", title) => {
-    const b = el("button", text, cls); b.type = "button"; b.onclick = fn; if (title) b.title = title;
-    // Peers and nearby sessions are library chips; the rest are library buttons.
+  // One button factory: library action buttons delegate to WaffleUI.nativeButton (with a minimal-DOM
+  // fallback for headless Node tests); chips and strip/avatar controls keep their own classes.
+  function button(label, run, opts = {}) {
+    const {cls = "", variant = "secondary", size, title} = typeof opts === "string" ? {variant: opts} : opts;
+    if (!cls) return G.WaffleUI.nativeButton(label, run, null, title, {variant, size});
+    const b = el("button", label, cls);
+    b.type = "button";
+    if (run) b.onclick = run;
+    if (title) b.title = title;
     if (b.classList.contains("collab-chip")) b.classList.add("ui-chip");
-    else if (b.classList.contains("collab-button")) {
-      b.classList.add("ui-button");
-      b.dataset.variant = b.classList.contains("is-primary") ? "primary" : b.classList.contains("is-quiet") ? "quiet" : "secondary";
-    }
+    else if (b.classList.contains("collab-button")) { b.classList.add("ui-button"); b.dataset.variant = variant; }
     return b;
-  };
+  }
+  const quiet = (label, run, title) => button(label, run, {variant: "quiet", size: "sm", title});
   const pref = (k, d) => { try { return G.WafflePref?.get?.(k, d) ?? d; } catch { return d; } };
   const setPref = (k, v) => { try { G.WafflePref?.set?.(k, v); } catch { /* storage */ } };
   const relayAddress = u => /^wss?:\/\/[^\s/@?#]+(?:\/[^\s?#]*)?$/i.test(u);
   const initial = n => (String(n || "?").trim().match(/[\p{L}\p{N}]/u) || ["?"])[0].toUpperCase();
   const colourIndex = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.codePointAt(0)) >>> 0; return h % COLOURS.length; };
   const clock = t => { try { return new Date(t).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}); } catch { return ""; } };
-  const say = (t, kind, ms = 4200) => { G.WaffleNavCommon?.toast?.(t, {kind, ms}); host?.info?.(t); };
-  const notice = say;
+  const notify = (t, kind, ms = 4200) => { G.WaffleNavCommon?.toast?.(t, {kind, ms}); host?.info?.(t); };
   let host = null;
   // The live-session renderers load with the first session (lazy.js registers this module only).
   for (const [name, file] of [["WaffleCollabCursors", "packages/collab-ui/collab-cursors.js"], ["WaffleCollabObjectMotion", "packages/collab-ui/collab-object-motion.js"], ["WaffleCollabPair", "packages/collab-ui/collab-pair.js"]])
@@ -203,7 +206,7 @@ globalThis.WaffleCollabPresence = (() => {
     openDialog({title: "People here", body: [box], onClose() { if (roster === box) roster = null; }});
   }
   function personFace(id) {
-    const wrap = el("span", null, "collab-person"), face = btn("", openRoster, "ui-avatar collab-face collab-c" + colourIndex(id));
+    const wrap = el("span", null, "collab-person"), face = button("", openRoster, {cls: "ui-avatar collab-face collab-c" + colourIndex(id)});
     face.dataset.hue = String(colourIndex(id) % 5);
     const tip = el("span", null, "ui-tooltip is-card collab-person-tip");
     wrap.dataset.person = id;
@@ -315,8 +318,8 @@ globalThis.WaffleCollabPresence = (() => {
     if (key && dismissed.has(key)) { b.hidden = true; return; }
     b.dataset.kind = kind; b.replaceChildren(el("span", null, "collab-bar-icon"), el("span", message, "collab-bar-text"));
     const acts = el("span", null, "collab-bar-actions");
-    for (const [label, fn, primary, title] of actions) acts.append(btn(label, fn, "collab-button" + (primary ? " is-primary" : ""), title));
-    if (key) acts.append(btn("Dismiss", () => { dismissed.add(key); paintBar(); }, "collab-button is-quiet", "Hide this message"));
+    for (const [label, fn, primary, title] of actions) acts.append(button(label, fn, {cls: "collab-button" + (primary ? " is-primary" : ""), variant: primary ? "primary" : "secondary", title}));
+    if (key) acts.append(button("Dismiss", () => { dismissed.add(key); paintBar(); }, {cls: "collab-button is-quiet", variant: "quiet", title: "Hide this message"}));
     b.append(acts); b.hidden = false;
   }
   function paintBar() {
@@ -332,7 +335,7 @@ globalThis.WaffleCollabPresence = (() => {
           ["Take Over", () => takeOver(id, who, M), true, "Take the lock. If " + who + " is still editing, their unsaved changes to this document will conflict."],
           ["Open Read-Only", () => { dismissed.add("ro:" + id); paintBar(); }, false]], "stale:" + id);
         return show("info", who + " is editing " + name + (s.owner.started ? " (since " + clock(s.owner.started) + ")" : "") + ". You're viewing it read-only; it reloads when " + who + " saves.", [
-          [s.asked ? "Asked…" : "Ask to Edit", () => lockAction(M, () => M.ask(id), () => { say("Asked " + who + " for " + name); paintBar(); }), !s.asked, "Ask " + who + " to hand the document over"]], "ro:" + id);
+          [s.asked ? "Asked…" : "Ask to Edit", () => lockAction(M, () => M.ask(id), () => { notify("Asked " + who + " for " + name); paintBar(); }), !s.asked, "Ask " + who + " to hand the document over"]], "ro:" + id);
       }
       if (s.corrupt && !s.held) {
         return show("warning", "The editing lock for " + name + " is unreadable or damaged.", [
@@ -357,7 +360,7 @@ globalThis.WaffleCollabPresence = (() => {
     try {
       const result = await action();
       if (manager === L().manager()) done?.(result);
-    } catch (e) { if (manager === L().manager() && e.name !== "AbortError") say(e.message, "error"); }
+    } catch (e) { if (manager === L().manager() && e.name !== "AbortError") notify(e.message, "error"); }
   }
   async function takeOver(id, who, manager = L()?.manager()) {
     const prompt = who
@@ -365,17 +368,17 @@ globalThis.WaffleCollabPresence = (() => {
       : "Replace the unreadable edit lock file and take the lock?";
     if (!manager || manager !== L()?.manager() || G.confirm?.(prompt) !== true) return;
     const result = await L().takeOver(id, manager);
-    if (manager === L().manager()) say(result?.state === "held" ? "You now hold the lock" : "Could not take the lock");
+    if (manager === L().manager()) notify(result?.state === "held" ? "You now hold the lock" : "Could not take the lock");
     soon();
   }
   async function handOver(id, asker, manager) {
     if (!manager || manager !== L()?.manager()) return;
     try {
-      if (host.isDirty?.() && !await host.saveAll?.()) { say("Save first, then hand over."); return; }
+      if (host.isDirty?.() && !await host.saveAll?.()) { notify("Save first, then hand over."); return; }
       if (manager !== L().manager()) return;
       if (await manager.handOver(id, asker.session) && manager === L().manager())
-        say("Handed " + (host.docById?.(id)?.name || "the document") + " to " + asker.name);
-    } catch (e) { if (manager === L().manager()) say("Could not hand over. " + e.message, "error"); }
+        notify("Handed " + (host.docById?.(id)?.name || "the document") + " to " + asker.name);
+    } catch (e) { if (manager === L().manager()) notify("Could not hand over. " + e.message, "error"); }
     soon();
   }
   function onLock(e) {
@@ -385,11 +388,11 @@ globalThis.WaffleCollabPresence = (() => {
       L().take(e.doc, undefined, manager).then(async result => {
         if (manager !== L().manager() || result?.state !== "held") return;
         await L().synchronize(e.doc, manager);
-        if (manager === L().manager()) say("You can edit " + (host?.docById?.(e.doc)?.name || "the document") + " now.");
-      }).catch(error => { if (manager === L().manager()) say(error.message, "error"); });
+        if (manager === L().manager()) notify("You can edit " + (host?.docById?.(e.doc)?.name || "the document") + " now.");
+      }).catch(error => { if (manager === L().manager()) notify(error.message, "error"); });
     } else if (e.type === "lost") {
       const name = host?.docById?.(e.doc)?.name || "A document";
-      say(e.by ? e.by.name + " took over " + name : name + "'s lock was removed", "warning");
+      notify(e.by ? e.by.name + " took over " + name : name + "'s lock was removed", "warning");
     }
     soon();
   }
@@ -399,9 +402,6 @@ globalThis.WaffleCollabPresence = (() => {
   // collab-dialog marks them: a field in one is no unfinished edit, and a restore check waits for no other dialog.
   // WaffleUIKit loads with this module (lazy.js).
   const openDialog = options => G.WaffleShell.dialog({className: "collab-dialog", labelWidth: 120, scope: "app", ...options});
-  // A library button in a dialog's body; run is its onclick.
-  const button = (label, run, variant = "secondary", size, title) => G.WaffleUI.nativeButton(label, run, null, title, {variant, size});
-  const quiet = (label, run, title) => button(label, run, "quiet", "sm", title);
   // A row of buttons that follows what they act on, ending on the row's end, as the collaboration forms had them.
   const buttonRow = (...buttons) => { const row = el("div", null, "collab-actions"); row.append(...buttons); return row; };
   // The display name: Preferences, Collaboration… and Live session… edit the one preference. The field keeps its
@@ -433,13 +433,13 @@ globalThis.WaffleCollabPresence = (() => {
     for (const h of ["Document", "Edited by", "Also open for", ""]) { const th = el("th", h); th.scope = "col"; titles.append(th); }
     titles.lastChild.setAttribute("aria-label", "Action");
     head.append(titles); table.append(head, rows);
-    const small = (label, run) => button(label, run, "secondary", "sm");
+    const small = (label, run) => button(label, run, {variant: "secondary", size: "sm"});
     for (const doc of host.documentRefs()) {
       const s = M.docState(doc.id), tr = el("tr"), td = el("td"), actions = el("span", null, "ui-row-actions");
       tr.append(el("td", doc.name), el("td", s.held ? "You" : s.owner ? s.owner.name + (s.stale ? " (stale)" : "") : s.corrupt ? "Unreadable lock" : "—"), el("td", s.viewers.map(v => v.name).join(", ") || "—"));
       actions.dataset.reveal = "";
-      if (s.held) actions.append(small("Release", () => lockAction(M, () => M.release(doc.id), () => { say("Released " + doc.name); close(); })));
-      else if (s.owner && !s.stale) actions.append(small("Ask to edit", () => lockAction(M, () => M.ask(doc.id), () => { say("Asked " + s.owner.name); close(); })));
+      if (s.held) actions.append(small("Release", () => lockAction(M, () => M.release(doc.id), () => { notify("Released " + doc.name); close(); })));
+      else if (s.owner && !s.stale) actions.append(small("Ask to edit", () => lockAction(M, () => M.ask(doc.id), () => { notify("Asked " + s.owner.name); close(); })));
       else if (s.owner) actions.append(small("Take over…", () => { close(); takeOver(doc.id, s.owner.name, M); }));
       else if (s.corrupt) actions.append(small("Repair…", () => { close(); takeOver(doc.id, null, M); }));
       else actions.append(small("Lock", () => L().take(doc.id, undefined, M).then(() => close())));
@@ -556,8 +556,7 @@ globalThis.WaffleCollabPresence = (() => {
         if (invited) {
           const invitation = el("div", null, "prf-row prf-link");
           invitation.dataset.search = "host invitation private relay server";
-          const remove = btn("Remove", () => { setHostInvite(null); invitation.remove(); });
-          remove.classList.add("prf-button");
+          const remove = button("Remove", () => { setHostInvite(null); invitation.remove(); }, {cls: "collab-button prf-button"});
           invitation.append(el("span", "Host invitation"), el("small", (invited.name ? invited.name + " — " : "") + "you can start sessions on " + invited.relay + ".", "prf-help"), remove);
           live.append(invitation);
         }
@@ -575,15 +574,16 @@ globalThis.WaffleCollabPresence = (() => {
   const Live = (() => {
     let S = null;   // {t, r, me, host, roomKey, url, peers: Map, followed, applying, timers}
     let nextError = 0, joinRounds = 0;
-    const ownSeqs = new Map(), ownClocks = new Map();   // peer id -> edits and clock from earlier sessions in this window (N3)
-    const ownSeq = id => ownSeqs.get(id) || 0;
-    const ownClock = id => ownClocks.get(id) || 0;
+    const ownSeqs = new Map(), ownClocks = new Map();   // (room, peer) -> edits and clock from earlier sessions in this window (N3)
+    const ownKey = (room, id) => (room || "") + "\0" + id;
+    const ownSeq = (room, id) => ownSeqs.get(ownKey(room, id)) || 0;
+    const ownClock = (room, id) => ownClocks.get(ownKey(room, id)) || 0;
     const authoredRevision = () => PS()?.authoredRevision(host) ?? host.authoredRevision?.() ?? host.revision?.();
     // The CRDT for a received snapshot: the host owns the format stamp (N4); a snapshot from the
     // verified host may show this replica's own earlier edits (N3), anyone else's only those we made.
     const replicaFrom = (snap, from, seqFloor = 0, clockFloor = 0) => G.WaffleCollabCRDT.create({
       replica: S.me, snapshot: snap, owner: S.host || undefined,
-      ownSeq: Math.max(ownSeq(S.me), seqFloor), ownClock: Math.max(ownClock(S.me), clockFloor), resume: isHost(from)
+      ownSeq: Math.max(ownSeq(S.t?.room, S.me), seqFloor), ownClock: Math.max(ownClock(S.t?.room, S.me), clockFloor), resume: isHost(from)
     });
     function coordinateFolderLocks(session) {
       if (S !== session || !session?.r || !savedFolder()) return;
@@ -601,7 +601,7 @@ globalThis.WaffleCollabPresence = (() => {
         const key = res.blocked.map(b => b.id + ":" + (b.owner?.session || b.state)).sort().join("|");
         if (session.lockWarn !== key) {
           session.lockWarn = key;
-          say("Folder lock held elsewhere on " + names.join(", ") + " — resolve in Collaboration… before saving.", "warning", 8000);
+          notify("Folder lock held elsewhere on " + names.join(", ") + " — resolve in Collaboration… before saving.", "warning", 8000);
         }
       }, e => { if (S === session) host?.info?.(e.message); });
     }
@@ -640,7 +640,7 @@ globalThis.WaffleCollabPresence = (() => {
     function reviewWarning(project) {
       if (!S?.r || host?.project() !== project || presentPeers().every(p => p.reviewRecords)) return "";
       const message = "Everyone in this session needs an updated editor to change Review comments. Save a copy or rejoin after the update.";
-      say(message,"warning"); return message;
+      notify(message,"warning"); return message;
     }
     const clean = (v, n = 64) => typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g, "").slice(0, n) : "";
     const finite = v => typeof v === "number" && Number.isFinite(v) && Math.abs(v) < 1e8;
@@ -672,10 +672,11 @@ globalThis.WaffleCollabPresence = (() => {
     // url "pair": a session without a server, joined with pairing codes (collab-pair.js); a host's own
     // window is then the relay, and a paired guest passes o.socket (its connection to the host).
     async function begin(mode, url, roomKey, o = {}) {
+      if (G.WaffleProjectWindowClient?.isMirror?.()) return;
       if (typeof o === "string" || o === null) o = {host: o};
       const hostId = o.host || null;
       if (S) leave();
-      const session = S = {me: null, host: hostId, url, mode, started: Date.now(), peers: new Map(), claims: new Set(), followed: null, applying: false, status: "Connecting…", connection: "connecting", r: null, t: null, timers: [], offs: [], acked: 0};
+      const session = S = {me: null, host: hostId, url, mode, started: Date.now(), peers: new Map(), claims: new Set(), followed: null, applying: false, status: "Connecting…", connection: "connecting", r: null, t: null, timers: [], offs: [], acked: 0, ackedClock: 0};
       // Listen before loading the transport. A replacement during connection must
       // neither become the hosted project nor be overwritten by a guest snapshot.
       session.offs.push(host.on("replace", detail => {
@@ -683,8 +684,16 @@ globalThis.WaffleCollabPresence = (() => {
         if (detail?.sameProject && detail.reason !== "branch" && session.r) {
           const next = host.project();
           if (R.sameState(session.draft, R.draftState(next))) {
+            const changedProject = next !== session.editProject;
+            session.pendingRevert = null;
             if (!settle()) return;
+            const pendingRevert = session.pendingRevert;
+            session.pendingRevert = null;
             session.editProject = next;
+            if (changedProject && pendingRevert) {
+              patchHost(session, pendingRevert instanceof Set ? pendingRevert : null, undefined, next, true);
+              if (S !== session) return;
+            }
             rememberCursor(session);
             bindFolder(session);
             coordinateFolderLocks(session);
@@ -694,7 +703,7 @@ globalThis.WaffleCollabPresence = (() => {
           return;
         }
         leave();
-        say("Left the live session: this window opened another project.");
+        notify("Left the live session: this window opened another project.");
       }));
       if (mode === "join") session.joinRevision = authoredRevision();
       session.heartbeat = () => heartbeat(session);
@@ -706,7 +715,7 @@ globalThis.WaffleCollabPresence = (() => {
         const widgets = ["WaffleWidgetCatalogue", "WaffleTableData", "WaffleNotebook"];
         await G.WaffleLazy?.need?.(["WaffleCollabCRDT", "WaffleCollabTransport", "WaffleCollabCursors", "WaffleCollabObjectMotion", "WaffleUndoStore", ...widgets, ...(url === "pair" ? ["WaffleCollabPair"] : [])]);
         if (S !== session) return;
-        session.cursors = G.WaffleCollabCursors.create(host, peers, COLOURS);
+        session.cursors = G.WaffleCollabCursors.create(host, peers, COLOURS, {softLockTtl: SOFT_LOCK_TTL});
         session.objectMotion = G.WaffleCollabObjectMotion.create(host);
         session.waypoints = G.WaffleCollabCursors.waypoints((client, end, turn) => sendCursor(client, end, true, turn));
         const T = G.WaffleCollabTransport;
@@ -734,7 +743,7 @@ globalThis.WaffleCollabPresence = (() => {
         if (mode === "start") {
           session.host = t.peer;
           session.editProject = host.project();
-          session.r = G.WaffleCollabCRDT.create({replica: t.peer, project: session.editProject, owner: t.peer, ownSeq: ownSeq(t.peer), ownClock: ownClock(t.peer)});
+          session.r = G.WaffleCollabCRDT.create({replica: t.peer, project: session.editProject, owner: t.peer, ownSeq: ownSeq(t.room, t.peer), ownClock: ownClock(t.room, t.peer)});
           shareDraft(session);
           coordinateFolderLocks(session);
           // Materialise and validate the shared project once, when idle: later edits, undo and
@@ -832,14 +841,18 @@ globalThis.WaffleCollabPresence = (() => {
     // draft another window opened or released), so the project object does not tell: draft is the state it started on.
     const R = G.WaffleRevisionRecord;
     function shareDraft(session) { session.draft = R.draftState(session.editProject); rememberCursor(session); }
+    // End the session and keep the window's copy unsaved when it holds shared state.
+    function endSessionKeepCopy(session, noticeText, toastText = noticeText, {immediate = true, moved = false, markUnsaved = !!session.r && session.editProject === host.project()} = {}) {
+      leave(immediate, moved);
+      if (markUnsaved) host.markUnsaved();
+      if (noticeText) setSessionNotice({key: "ended:" + Date.now(), text: noticeText});
+      notify(toastText, "warning");
+    }
     // The session is over for this window, and with its host for everyone. Nothing of the other draft is sent or taken.
     function leaveDraft(session) {
       const joined = session.mode === "join", text = "The live session ended here: it shares one board revision, and the project went on to another. " +
         (joined ? "This window keeps your copy, unsaved: Save As keeps it." : "The others keep an unsaved copy.");
-      leave(false, true);
-      if (joined) host.markUnsaved();
-      setSessionNotice({key: "ended:" + Date.now(), text});
-      say(text, "warning");
+      endSessionKeepCopy(session, text, text, {immediate: false, moved: true, markUnsaved: joined});
     }
     const namesDraft = (session, revision) => R.sameState(session.draft, R.draftState({id: session.editProject.id, revision}));
     function onDraft(session) {
@@ -888,7 +901,7 @@ globalThis.WaffleCollabPresence = (() => {
           for (const c of changes(before, after)) if (gone || missing.has(target(c))) texts.add(Waffle.units.told(c, "text", host?.units?.()));
         }
         const all = [...texts], who = S.peers.get(by)?.name || "Someone else";
-        if (all.length) say(who + " changed " + name + " at the same time, and " + (S.peers.has(by) ? "their" : "that") + " version was kept. Not in it: " + all.slice(0, 3).join("; ") +
+        if (all.length) notify(who + " changed " + name + " at the same time, and " + (S.peers.has(by) ? "their" : "that") + " version was kept. Not in it: " + all.slice(0, 3).join("; ") +
           (all.length > 3 ? "; and " + (all.length - 3) + " more" : "") + ". Make your change again if you still need it.", "warning", 15000);
       }
     }
@@ -918,7 +931,7 @@ globalThis.WaffleCollabPresence = (() => {
       // File > Open can dispatch replace after switching the active project.
       // Finish a pending edit in the old session without touching the new editor.
       if (project !== host.project()) { plan.apply(); return plan; }
-      if (fromPeer || options?.settleFollowers) session.receivedRemote = true;
+      if (fromPeer || options?.settleFollowers || options?.sealUndo) session.receivedRemote = true;
       const timing = fromPeer ? globalThis.WaffleDiagnostics?.performance?.begin("collaboration", "sync") : null;
       let outcome = "failed", followed, settled = {hints: [], full: false};
       session.applying = true;
@@ -936,7 +949,7 @@ globalThis.WaffleCollabPresence = (() => {
         let b = null;
         if (extra.length || settled.full) {
           try { b = session.r.commit(project, {followed: extra, ...(settled.full && {full: true})}); }
-          catch (e) { notice("Follower update could not be shared. " + e.message, "warning"); }
+          catch (e) { notify("Follower update could not be shared. " + e.message, "warning"); }
         }
         if (b) queueMicrotask(() => publish(session, b, b.related));
         const touchedDocs = (plan.scopes || []).map(s => typeof s?.doc === "string" ? project.documents.find(d => d.id === s.doc) : s?.doc).filter(Boolean);
@@ -946,8 +959,8 @@ globalThis.WaffleCollabPresence = (() => {
           coordinateFolderLocks(session);
         }
         const drift = fromPeer && touchedDocs.length ? G.WaffleSchChannels?.driftNotes?.(project, null, touchedDocs) || [] : [];
-        if (drift.length) say(drift.join(" "), "warning", 12000);
-        if (options?.sealUndo) host.sealHistory?.();
+        if (drift.length) notify(drift.join(" "), "warning", 12000);
+        if (fromPeer || options?.sealUndo) host.sealHistory?.({synced: true});
         rememberCursor(session);
         outcome = "completed";
       } finally {
@@ -977,7 +990,15 @@ globalThis.WaffleCollabPresence = (() => {
     // What the host holds of this window's edits (its hello and heartbeat): the log keeps the rest.
     function noteAck(session, n) {
       if (!session.r || !Number.isSafeInteger(n) || n <= session.acked) return;
-      session.acked = Math.min(n, session.r.ownSeq());
+      const seq = session.r.ownSeq();
+      session.acked = Math.min(n, seq);
+      if (session.acked >= seq) {
+        session.ackedClock = Math.max(session.ackedClock || 0, session.r.ownClock?.() || session.r.stats?.().clock || 0);
+      } else {
+        const ops = session.r.since?.({[session.me]: session.acked - 1}, session.me);
+        const atAck = Array.isArray(ops) ? ops.find(op => op.n === session.acked) : null;
+        if (atAck?.ts?.c > (session.ackedClock || 0)) session.ackedClock = atAck.ts.c;
+      }
     }
     // The bounded log never drops this window's own edits before the host has them. An older host
     // never confirms (its hello has no `acks`): while it is here, the log is trimmed as before.
@@ -1002,7 +1023,7 @@ globalThis.WaffleCollabPresence = (() => {
       const take = () => { if (S !== session || session.base === "other") return; session.base = "other"; hello(); setSessionNotice({...sessionNotice, actions: []}); };
       setSessionNotice({key: "diverged:" + session.started, actions: [["Use the Host's Copy", take, false, "Replace this window's copy with the session's when the host is reachable; your changes that did not reach it are discarded"]],
         text: "You made more changes away from the session than this window can keep for it (" + n.toLocaleString() + "). They stay in this copy only and no longer reach the others. Save As keeps them."});
-      say("Your offline changes no longer fit the session. Save As keeps them.", "warning");
+      notify("Your offline changes no longer fit the session. Save As keeps them.", "warning");
     }
     // moved: the project is on another draft now (leaveDraft).
     function leave(immediate = false, moved = false) {
@@ -1014,8 +1035,11 @@ globalThis.WaffleCollabPresence = (() => {
       if (S !== session) return;
       // A copy that no longer fits the session (diverge) continues from what the host holds of it.
       if (session.r && session.me) {
-        ownSeqs.set(session.me, Math.max(ownSeq(session.me), (session.diverged ? session.acked : session.r.ownSeq?.()) || 0));
-        ownClocks.set(session.me, Math.max(ownClock(session.me), session.r.ownClock?.() || session.r.stats?.().clock || 0));
+        const key = ownKey(session.t?.room, session.me);
+        const seqFloor = (session.diverged ? session.acked : session.r.ownSeq?.()) || 0;
+        const clockFloor = (session.diverged ? session.ackedClock : (session.r.ownClock?.() || session.r.stats?.().clock)) || 0;
+        ownSeqs.set(key, Math.max(ownSeqs.get(key) || 0, seqFloor));
+        ownClocks.set(key, Math.max(ownClocks.get(key) || 0, clockFloor));
       }
       session.restoreCheck?.reject(Error("The session ended before restoring."));
       releaseRestoreHold(session);
@@ -1100,12 +1124,12 @@ globalThis.WaffleCollabPresence = (() => {
     function versionNotice(p, theyAreNewer) {
       if (!S) return;
       if (p && isHost(p.id) && theyAreNewer && S.mode === "join") {
-        const joining = !S.r; leave(); say("Update to join: this session's host uses a newer Waffle." + (joining ? " Your project is unchanged." : ""), "warning"); return;
+        const joining = !S.r; leave(); notify("Update to join: this session's host uses a newer Waffle." + (joining ? " Your project is unchanged." : ""), "warning"); return;
       }
       if (S.incompatibleShown) return;
       S.incompatibleShown = true;
       const who = p ? p.name : "Someone";
-      say(theyAreNewer ? who + " uses a newer Waffle that this one cannot work with. Update Waffle to edit with them." : who + " uses an older Waffle that cannot join; they need to update.", "warning");
+      notify(theyAreNewer ? who + " uses a newer Waffle that this one cannot work with. Update Waffle to edit with them." : who + " uses an older Waffle that cannot join; they need to update.", "warning");
     }
     // sharedRestore: "host" for the host; "guest" only for a guest that knows (and so can verify) its host.
     // acks: this build's host confirms everyone's edits (vv here, ack on its heartbeat); hub: the
@@ -1155,7 +1179,7 @@ globalThis.WaffleCollabPresence = (() => {
       let source = present.find(p => p.hasProject && isHost(p.id));
       if (!source && (!S.host || Date.now() - (S.waitFrom || Date.now()) > HOST_WAIT)) {
         source = present.find(p => p.hasProject);
-        if (source && S.host && !S.warnedSource) { S.warnedSource = true; say("The host isn't here. Joining with " + source.name + "'s copy; the host checks it when they return.", "warning"); }
+        if (source && S.host && !S.warnedSource) { S.warnedSource = true; notify("The host isn't here. Joining with " + source.name + "'s copy; the host checks it when they return.", "warning"); }
       }
       S.snapshotFrom = source?.id;
       if (source) S.t.send("want", {to: source.id, joinRound: S.joinRound});
@@ -1173,7 +1197,7 @@ globalThis.WaffleCollabPresence = (() => {
         const session = S;
         host.setTool("select"); // Cancels the preview and drains the existing queue via move-end.
         if (S !== session) return true;
-        say("The current drag was cancelled to apply the incoming shared changes.", "warning");
+        notify("The current drag was cancelled to apply the incoming shared changes.", "warning");
         return false;
       }
       waiting.messages.push([kind, body, sender]); waiting.size += size;
@@ -1221,7 +1245,7 @@ globalThis.WaffleCollabPresence = (() => {
         if (p.format && major(p.format) !== major(FORMAT())) { versionNotice(p, major(p.format) > major(FORMAT())); if (!S) return; }
         else if (minor(p.format) > minor(FORMAT()) && !p.newerNoted) {
           p.newerNoted = true;
-          say((clean(body.name) || "Someone") + " uses a newer Waffle. Objects only it understands are kept unchanged here (this window doesn't show them).");
+          notify((clean(body.name) || "Someone") + " uses a newer Waffle. Objects only it understands are kept unchanged here (this window doesn't show them).");
         }
         const round = roundOf(body), reconnected = p.joinRound !== undefined && p.joinRound !== round;
         p.joinRound = round; p.hasProject = body.has === true;
@@ -1244,7 +1268,7 @@ globalThis.WaffleCollabPresence = (() => {
           if (!p.personalUndo && (ops === null || ops.some(op => op.t === "undo"))) {
             if (!p.rejoinNotice && S.mode === "start") {
               p.rejoinNotice = true;
-              say(p.name + " needs to leave and rejoin to sync their older editor. They can save a copy first.", "warning");
+              notify(p.name + " needs to leave and rejoin to sync their older editor. They can save a copy first.", "warning");
             }
           } else if (ops === null) {
             if (isHost(S.me)) {
@@ -1276,7 +1300,7 @@ globalThis.WaffleCollabPresence = (() => {
         if (!p.greeted || reconnected) {
           if (S.r || !p.hasProject) hello(from);
           sendCursor(undefined, false, false, false, false, from);
-          if (!p.greeted) say(p.name + " joined the live session");
+          if (!p.greeted) notify(p.name + " joined the live session");
           p.greeted = true;
           S.refreshDialog?.();
         }
@@ -1287,7 +1311,7 @@ globalThis.WaffleCollabPresence = (() => {
         const round = roundOf(body);
         if (body.error && body.to === S.me && (!round || round === S.joinRound)) {
           if (!S.r) leave();
-          say(clean(body.error, 160), "warning"); return;
+          notify(clean(body.error, 160), "warning"); return;
         }
         if (!S.r && (!body.to || body.to === S.me) && (!round || round === S.joinRound) && (from === S.snapshotFrom || isHost(from))) {
           S.snapshotFrom = from;
@@ -1300,7 +1324,7 @@ globalThis.WaffleCollabPresence = (() => {
             if (changed && (S.mode === "start" || savedFolder())) host.markUnsaved();
           } catch (err) {
             G.console?.warn?.("Could not merge a collaboration snapshot", err.message);
-            if (/older editor.*Review/.test(err.message)) say(err.message, "warning");
+            if (/older editor.*Review/.test(err.message)) notify(err.message, "warning");
             else if (S && !S.diverged) {
               const session = S;
               const take = () => { if (S !== session || session.base === "other") return; session.base = "other"; hello(from); setSessionNotice(null); };
@@ -1353,12 +1377,10 @@ globalThis.WaffleCollabPresence = (() => {
       }
     }
     function hostEnded(p) {
-      const kept = !!S.r, copy = S.editProject;
-      leave(true);
-      // The copy is now this window's alone: unsaved, as the notice says.
-      if (kept && copy === host.project()) host.markUnsaved();
-      if (kept) setSessionNotice({key: "ended:" + Date.now(), text: p.name + " ended the session. This window keeps your copy, unsaved: Save As keeps it."});
-      say(p.name + " ended the session." + (kept ? " Your copy stays open; Save As keeps it." : " Your project is unchanged."), "warning");
+      const kept = !!S.r;
+      endSessionKeepCopy(S,
+        kept ? p.name + " ended the session. This window keeps your copy, unsaved: Save As keeps it." : "",
+        p.name + " ended the session." + (kept ? " Your copy stays open; Save As keeps it." : " Your project is unchanged."));
     }
     function dropPeer(p, from) {
       if (!S.peers.has(from)) return;
@@ -1366,7 +1388,7 @@ globalThis.WaffleCollabPresence = (() => {
       if (S.restoreHold?.from === from) releaseRestoreHold(S);
       S.incomingVersions?.delete(from); S.groupChannel?.left(from);
       S.peers.delete(from); if (S.followed === from) S.followed = null; if (!S.r) refreshJoin();
-      say(p.name + " left the live session"); soon(); renderStrip(); S.cursors.request(); S.refreshDialog?.();
+      notify(p.name + " left the live session"); soon(); renderStrip(); S.cursors.request(); S.refreshDialog?.();
     }
     // The host found this replica's history inconsistent with its own (a forged starting copy):
     // take the host's state whole. Unsent local edits since then are lost; say so.
@@ -1376,14 +1398,16 @@ globalThis.WaffleCollabPresence = (() => {
         clearTimeout(commitTimer); commitTimer = 0;
         if (!onDraft(session)) return;
         const seqFloor = session.diverged ? session.acked : (session.r?.ownSeq?.() || 0);
-        const clockFloor = session.r?.ownClock?.() || session.r?.stats?.().clock || 0;
+        const clockFloor = session.diverged ? (session.ackedClock || 0) : (session.r?.ownClock?.() || session.r?.stats?.().clock || 0);
         if (session.me) {
-          ownSeqs.set(session.me, Math.max(ownSeq(session.me), seqFloor));
-          ownClocks.set(session.me, Math.max(ownClock(session.me), clockFloor));
+          const key = ownKey(session.t?.room, session.me);
+          ownSeqs.set(key, Math.max(ownSeqs.get(key) || 0, seqFloor));
+          ownClocks.set(key, Math.max(ownClocks.get(key) || 0, clockFloor));
         }
         const nextR = replicaFrom(snap, p.id, seqFloor, clockFloor);
         session.r = nextR; session.base = "host"; session.snapCache = null;
         session.acked = nextR.vv()[session.me] || 0;
+        session.ackedClock = nextR.ownClock?.() || nextR.stats?.().clock || 0;
         if (session.diverged) { session.diverged = false; setSessionNotice(null); }
         rememberRestore(body || {}, p.id);
         const changed = !!patchHost(session, null, undefined, session.editProject, true, {sealUndo: true});
@@ -1392,9 +1416,9 @@ globalThis.WaffleCollabPresence = (() => {
         if (changed && (session.mode === "start" || savedFolder())) host.markUnsaved();
         coordinateFolderLocks(session);
         hello();
-        say(forged ? p.name + " (the host) replaced this window's copy of the shared project: it did not match the host's."
+        notify(forged ? p.name + " (the host) replaced this window's copy of the shared project: it did not match the host's."
           : "Now using " + p.name + "'s copy (the host's). Your edits that reached the host are in it.", forged ? "warning" : undefined);
-      } catch (e) { say("Could not take the host's project: " + e.message, "error"); }
+      } catch (e) { notify("Could not take the host's project: " + e.message, "error"); }
     }
     async function adopt(snap, p, message) {
       const session = S;
@@ -1404,7 +1428,7 @@ globalThis.WaffleCollabPresence = (() => {
         const C = G.WaffleCollabCRDT, r = replicaFrom(snap, p.id);
         // A session at its author limit could not accept this window's edits: say so instead.
         if (Object.keys(r.vv()).length >= C.LIMITS.authors && !Object.hasOwn(r.vv(), S.me)) {
-          leave(); say("This session has reached its limit of " + C.LIMITS.authors + " editors. Ask the host to start a new session.", "warning"); return;
+          leave(); notify("This session has reached its limit of " + C.LIMITS.authors + " editors. Ask the host to start a new session.", "warning"); return;
         }
         const project = r.project();
         await G.WaffleLazy.forProject(project);
@@ -1416,7 +1440,7 @@ globalThis.WaffleCollabPresence = (() => {
         if (host.isDirty() || authoredRevision() !== session.joinRevision || ["move", "resize"].includes(host.drag()?.kind) || !["select", "pan", "measure"].includes(host.tool()) ||
             editingField || document.querySelector("dialog[open]:not(.collab-dialog)")) {
           leave();
-          say("Kept your current project. Finish and save your work, then join the session again.", "warning");
+          notify("Kept your current project. Finish and save your work, then join the session again.", "warning");
           return;
         }
         session.applying = true;
@@ -1425,23 +1449,26 @@ globalThis.WaffleCollabPresence = (() => {
           if (!await host.replaceProject(project, {force: true, copy: true, dirty: false, current: () => S === session})) {
             if (S === session) {
               leave(true);
-              say("Kept your current project. Finish and save your work, then join the session again.", "warning");
+              notify("Kept your current project. Finish and save your work, then join the session again.", "warning");
             }
             return;
           }
         } finally { session.applying = session.adopting = false; }
         if (S !== session) return;
         S.r = r; S.editProject = host.project(); shareDraft(S); S.base = isHost(p.id) ? "host" : "other";
-        if (isHost(p.id)) S.acked = r.vv()[S.me] || 0;
+        if (isHost(p.id)) {
+          S.acked = r.vv()[S.me] || 0;
+          S.ackedClock = r.ownClock?.() || r.stats?.().clock || 0;
+        }
         rememberRestore(message, p.id);
         coordinateFolderLocks(S);
         G.WaffleHistoryPanel?.sessionChanged();
         emitSessionChange();
         if (S.connection === "open") status(connectedStatus());
         hello();
-        say("Joined " + p.name + "'s live session");
+        notify("Joined " + p.name + "'s live session");
         setAsideNotice(session);
-      } catch (e) { if (S === session) { leave(true); say("Couldn't join: " + e.message, "error"); } }
+      } catch (e) { if (S === session) { leave(true); notify("Couldn't join: " + e.message, "error"); } }
       finally { session.receiving = false; }
     }
     // A live edit must be its sender's own. Edits by others (a catch-up, a shared version) are
@@ -1450,7 +1477,7 @@ globalThis.WaffleCollabPresence = (() => {
       const changed = takeIn(r => {
         try {
           return receive(r, b, from);
-        } catch (e) { if (/older editor.*Review/.test(e.message)) say(e.message,"warning"); else G.console?.warn?.(e.message); return {}; }
+        } catch (e) { if (/older editor.*Review/.test(e.message)) notify(e.message,"warning"); else G.console?.warn?.(e.message); return {}; }
       }, observeMotion);
       // A host or someone saving a named copy needs Save to write incoming edits as well.
       if (changed && (S.mode === "start" || savedFolder())) host.markUnsaved();
@@ -1537,7 +1564,7 @@ globalThis.WaffleCollabPresence = (() => {
       const who = lockHolder(ids);
       if (!who) return "";
       const reason = who.name + " is " + (who.act || "editing") + " — wait for them to finish before applying this change";
-      if (!options?.silent) say(reason, "warning");
+      if (!options?.silent) notify(reason, "warning");
       return reason;
     }
     let commitTimer = 0;
@@ -1597,12 +1624,17 @@ globalThis.WaffleCollabPresence = (() => {
         b = session.r.commit(project, {updates: range?.updates, structure: range?.structure, recordUndo, reconcile: locked.size ? reconcile : undefined, after: outside && {batch: brought, project: outside.project}});
       } catch (e) {
         rememberCursor(session);
-        notice("This edit is only in your copy. " + e.message, "warning");
+        if (brought) {
+          publish(session, brought, brought.related?.length ? brought.related : null);
+          if (S === session) syncHistoryButtons();
+        }
+        notify("This edit is only in your copy. " + e.message, "warning");
         return;
       }
       if (conflict) {
+        if (!open) session.pendingRevert = revertAll?.size ? new Set(revertAll) : true;
         patchHost(session, revertAll?.size ? revertAll : null, undefined, project, true);
-        say(conflict.name + " is " + (conflict.act || "editing") + " — your change was undone", "warning");
+        notify(conflict.name + " is " + (conflict.act || "editing") + " — your change was undone", "warning");
       }
       rememberCursor(session);
       const sent = [brought, b].filter(Boolean), related = sent.flatMap(x => x.related || []);
@@ -1623,7 +1655,17 @@ globalThis.WaffleCollabPresence = (() => {
     function audit() {
       const session = S;
       if (!settle() || session.applying || session.editProject !== host.project() || host.drag?.()?.before) return;
-      const b = session.r.audit(session.editProject);
+      let b = null;
+      try { b = session.r.audit(session.editProject); }
+      catch (e) {
+        rememberCursor(session);
+        if (session.auditError !== e.message) {
+          session.auditError = e.message;
+          notify("Some edits could not be synced. " + e.message, "warning");
+        }
+        return;
+      }
+      session.auditError = null;
       rememberCursor(session);
       if (b) { publish(session, b, b.related); syncHistoryButtons(); }
     }
@@ -1643,11 +1685,12 @@ globalThis.WaffleCollabPresence = (() => {
       }
       const locked = [], unlocking = new Set(), touchedDocs = new Set();
       let heldBy = null, revisionEdit = false;
-      session.r.historyTouches(redo, (obj, k, v, prevV) => {
+      session.r.historyTouches(redo, (obj, k, v, prevV, ownerDocId) => {
         if (!obj) { if (k === "revision" || k === "revisions") revisionEdit = true; return false; }
         const id = obj.id;
         if (id) {
           if (soft.has(id) && !heldBy) heldBy = soft.get(id);
+          if (ownerDocId && !ownerDocId.startsWith("#")) touchedDocs.add(ownerDocId);
           const docId = docIds.has(id) ? id : docByItem.get(id);
           if (docId) touchedDocs.add(docId);
         }
@@ -1669,30 +1712,35 @@ globalThis.WaffleCollabPresence = (() => {
       return null;
     }
     // Per-user undo (editor.js asks before its own undo): only this person's operations.
-    function undo(redo) {
-      if (!S?.r) return false;
+    function undo(redo, opts) {
+      if (!S?.r) return {handled: false};
+      const silent = !!opts?.silent;
+      const refuse = (reason, kind) => { if (!silent) notify(reason, kind); return {handled: true, refused: reason}; };
       if (presentPeers().some(p => !p.personalUndo)) {
-        say("Personal undo and redo need everyone in this session to use the updated editor.", "warning");
-        return true;
+        return refuse("Personal undo and redo need everyone in this session to use the updated editor.", "warning");
       }
-      if (!settle()) return true;
-      if (!(redo ? S.r.canRedo() : S.r.canUndo())) { say(redo ? "Nothing of yours to redo" : "Nothing of yours to undo"); return true; }
+      if (!settle()) return {handled: true};
+      if (!(redo ? S.r.canRedo() : S.r.canUndo())) return refuse(redo ? "Nothing of yours to redo" : "Nothing of yours to undo");
       const denied = undoRefusal(S, redo);
-      if (denied) { if (!denied.told) say(denied.reason, "warning"); return true; }
+      if (denied) return refuse(denied.reason, "warning");
       let b;
       try { b = redo ? S.r.redo() : S.r.undo(); }
-      catch (e) { notice("Could not " + (redo ? "redo" : "undo") + ": " + e.message, "warning"); return true; }
-      if (!b) { say(redo ? "Nothing of yours to redo" : "Nothing of yours to undo"); return true; }
-      if (!publish(S, b, S.r.touches(b), {settleFollowers: true, sealUndo: true})) return true;
+      catch (e) {
+        const msg = "Could not " + (redo ? "redo" : "undo") + ": " + e.message;
+        if (!silent) notify(msg, "warning");
+        return {handled: true, refused: msg};
+      }
+      if (!b) return refuse(redo ? "Nothing of yours to redo" : "Nothing of yours to undo");
+      if (!publish(S, b, S.r.touches(b), {settleFollowers: true, sealUndo: true})) return {handled: true};
       syncHistoryButtons();
       host.markUnsaved();
-      host.info?.(redo ? "Redone (your changes only)" : "Undone (your changes only)");
-      return true;
+      if (!silent) host.info?.(redo ? "Redone (your changes only)" : "Undone (your changes only)");
+      return {handled: true};
     }
     function sendEdits(batch) {
       if (S.diverged) return;   // this copy no longer fits the session (diverge): its edits stay here
       try { for (const part of operationBatches(batch)) S.t.send("ops", part); }
-      catch (e) { say("This edit is only in your copy. " + e.message, "warning"); }
+      catch (e) { notify("This edit is only in your copy. " + e.message, "warning"); }
     }
     function operationBatches(batch, validate = false) {
       // Allow a large project to change in one action, within each recipient's message limits.
@@ -1797,8 +1845,8 @@ globalThis.WaffleCollabPresence = (() => {
       } else if (S.restoreHold?.id === body.id && S.restoreHold.from === peer.id && isHost(peer.id) && ["finish", "cancel"].includes(body.phase)) {
         releaseRestoreHold(S);
         if (body.phase === "finish") {
-          if (S.restoreBoundary?.restore === body.id) say(peer.name + " restored the shared project.");
-          else { say("Syncing the restored version…"); hello(); }
+          if (S.restoreBoundary?.restore === body.id) notify(peer.name + " restored the shared project.");
+          else { notify("Syncing the restored version…"); hello(); }
         }
       }
     }
@@ -1851,7 +1899,7 @@ globalThis.WaffleCollabPresence = (() => {
           ensure();
           if (!roster() || unfinishedEdit()) throw Error("The session changed. Review the version again.");
           const batch = session.r.commit(after, {recordUndo: false});
-          patchHost(session, session.r.touches(batch), undefined, project); host.markUnsaved();
+          patchHost(session, session.r.touches(batch), undefined, project, false, {sealUndo: true}); host.markUnsaved();
           let offset = 0;
           for (const part of parts) {
             part.ops = batch.ops.slice(offset, offset + part.ops.length);
@@ -1864,7 +1912,7 @@ globalThis.WaffleCollabPresence = (() => {
           const restoredCurrent = () => S === session && project === host.project() && bound() && restoredRevision === authoredRevision();
           // This entry describes the committed version. Newer edits still get ordinary autosaves.
           Hp.checkpoint("restored", restoredCurrent).then(() => G.WaffleHistoryPanel?.sessionChanged(),
-            err => { if (restoredCurrent()) say("The shared version was restored. Timeline could not record the new version. " + err.message, "warning"); });
+            err => { if (restoredCurrent()) notify("The shared version was restored. Timeline could not record the new version. " + err.message, "warning"); });
         } finally {
           clearTimeout(timer); session.restoreCheck = null; session.restoring = false;
           if (people.length && S === session && hosting()) session.t.send("restore", {id, phase: finished ? "finish" : "cancel"});
@@ -1937,7 +1985,7 @@ globalThis.WaffleCollabPresence = (() => {
         S.lastCamera = host.view().camera();
       } finally { S.followingApply = false; }
     }
-    function setFollow(id) { if (!S) return; S.followed = S.followed === id ? null : id; const p = S.peers.get(id); if (S.followed && p) { follow(p); say("Following " + p.name + " (move the view to stop)"); } renderStrip(); }
+    function setFollow(id) { if (!S) return; S.followed = S.followed === id ? null : id; const p = S.peers.get(id); if (S.followed && p) { follow(p); notify("Following " + p.name + " (move the view to stop)"); } renderStrip(); }
     // The strip in the status bar: who is here, what they do, follow buttons.
     let strip = null, stripSignature = "";
     function renderStrip() {
@@ -1950,18 +1998,18 @@ globalThis.WaffleCollabPresence = (() => {
       stripSignature = signature;
       strip.replaceChildren(el("span", S.status || "Live", "collab-strip-state"));
       for (const p of here) {
-        const b = btn("", () => setFollow(p.id), "collab-strip-peer" + (S.followed === p.id ? " is-following" : ""));
+        const b = button("", () => setFollow(p.id), {cls: "collab-strip-peer" + (S.followed === p.id ? " is-following" : "")});
         b.setAttribute("aria-label", (S.followed === p.id ? "Stop following " : "Follow ") + p.name + (p.act ? " — " + p.act : ""));
         b.append(avatar(p.name, "is-live", p.name, p.id), el("span", p.act ? p.name + " is " + p.act : p.name));
         strip.append(b);
       }
       const waiting = S.mode === "join" && !S.r;
-      strip.append(btn(waiting ? "Cancel Join" : "Leave", () => leave(), "collab-strip-leave"));
+      strip.append(button(waiting ? "Cancel Join" : "Leave", () => leave(), {cls: "collab-strip-leave"}));
     }
     // Copies, then says so on the button for two seconds.
     async function copyFrom(b, label, text) {
       try { await G.navigator.clipboard.writeText(text); b.textContent = "Copied"; setTimeout(() => { b.textContent = label; }, 2000); }
-      catch { say("Copy it from the field instead.", "warning"); }
+      catch { notify("Copy it from the field instead.", "warning"); }
     }
     function copyButton(label, value) {
       const b = button(label, () => copyFrom(b, label, value()));
@@ -1969,14 +2017,14 @@ globalThis.WaffleCollabPresence = (() => {
     }
     function setAsideNotice(session) {
       const n = session.r?.hiddenCount?.() || 0;
-      if (n && S === session) say(n + (n === 1 ? " object" : " objects") + " from a newer Waffle " + (n === 1 ? "is" : "are") + " kept unchanged and not shown here. Share lists " + (n === 1 ? "it" : "them") + ".");
+      if (n && S === session) notify(n + (n === 1 ? " object" : " objects") + " from a newer Waffle " + (n === 1 ? "is" : "are") + " kept unchanged and not shown here. Share lists " + (n === 1 ? "it" : "them") + ".");
     }
     function discardSetAside(session) {
       if (S !== session || !isHost(session.me) || !settle()) return;
       let b;
       try { b = session.r.discardHidden?.(); }
-      catch (e) { notice("Could not discard set-aside objects: " + e.message, "warning"); return; }
-      if (b) { sendEdits(b); say("Discarded the objects this Waffle cannot show, for everyone in the session."); }
+      catch (e) { notify("Could not discard set-aside objects: " + e.message, "warning"); return; }
+      if (b) { sendEdits(b); notify("Discarded the objects this Waffle cannot show, for everyone in the session."); }
       session.refreshDialog?.();
     }
     // The invitation link as a QR code (dark modules on white for any scanner, in both themes).
@@ -2112,7 +2160,7 @@ globalThis.WaffleCollabPresence = (() => {
           const panel = G.WaffleHistoryPanel || await G.WaffleLazy.need("WaffleHistoryPanel");
           if (S !== session || !session.r || !d.open) return;
           d.close(); panel.openTimeline();
-        } catch (err) { say(err.message, "error"); }
+        } catch (err) { notify(err.message, "error"); }
       });
       const leaveButton = button("", () => leave(), "primary"), ends = el("div");
       ends.append(history, " ", leaveButton);
@@ -2133,7 +2181,7 @@ globalThis.WaffleCollabPresence = (() => {
           const path = session.url === "local" ? "local" : pathOf(session, p.id);
           let chip = chips.get(p.id);
           if (!chip) {
-            chip = btn("", () => { explained = p.id; explain.textContent = explainPath(chip.dataset.name, chip.dataset.path); }, "collab-chip");
+            chip = button("", () => { explained = p.id; explain.textContent = explainPath(chip.dataset.name, chip.dataset.path); }, {cls: "collab-chip"});
             chips.set(p.id, chip); people.append(chip);
           }
           chip.dataset.path = path; chip.dataset.name = p.name;
@@ -2226,11 +2274,10 @@ globalThis.WaffleCollabPresence = (() => {
         session.pairing = o.pairing;
         o.pairing?.onEnd?.(() => {
           if (S !== session) return;
-          const kept = !!session.r, copy = session.editProject;
-          leave(true);
-          if (kept && copy === host.project()) host.markUnsaved();
-          if (kept) setSessionNotice({key: "ended:" + Date.now(), text: "The pairing with the host ended. This window keeps your copy, unsaved: Save As keeps it."});
-          say("The pairing with the host ended." + (kept ? " Your copy stays open; Save As keeps it." : " Ask them for a new pairing code to join again."), "warning");
+          const kept = !!session.r;
+          endSessionKeepCopy(session,
+            kept ? "The pairing with the host ended. This window keeps your copy, unsaved: Save As keeps it." : "",
+            "The pairing with the host ended." + (kept ? " Your copy stays open; Save As keeps it." : " Ask them for a new pairing code to join again."));
         });
       } else if (G.WaffleHost?.lanSocket && /^ws:\/\//i.test(url)) {
         WebSocket = await G.WaffleHost.lanSocket();   // ws:// on this network through the host (Windows)
@@ -2344,7 +2391,7 @@ globalThis.WaffleCollabPresence = (() => {
       const run = fn => async () => {
         if (starting) return;
         starting = true; clearError();
-        try { await fn(); } catch (e) { if (d.open) showError(e.message); else say(e.message, "error"); } finally { starting = false; }
+        try { await fn(); } catch (e) { if (d.open) showError(e.message); else notify(e.message, "error"); } finally { starting = false; }
       };
       let owner = G.WaffleProjectSession.capture(host), firstSave;
       const current = () => d.open && owner();
@@ -2359,7 +2406,7 @@ globalThis.WaffleCollabPresence = (() => {
         if (mode === "join" && host.isDirty() && !await saveBeforeJoining(current, save)) { if (d.open) d.close(); return false; }
         return current();
       };
-      const opened = mode => { const was = d.open; d.close(); if (was) dialogLive(); else if (mode === "join") say("Joining…"); };
+      const opened = mode => { const was = d.open; d.close(); if (was) dialogLive(); else if (mode === "join") notify("Joining…"); };
       // Host. Without a relay server: pairing codes where this window has WebRTC, else this computer only.
       const canPair = typeof G.RTCPeerConnection === "function";
       // Visible on this network (the Waffle app): a listener and an announcement only while hosting.
@@ -2438,9 +2485,9 @@ globalThis.WaffleCollabPresence = (() => {
         try {
           const found = (await G.WaffleHost.lanBrowse())?.sessions || [];
           nearbyState.textContent = found.length ? "Choose one, then enter its code:" : "No shared sessions found on this network. You can type the host's address instead.";
-          nearby.replaceChildren(...found.slice(0, 20).map(f => btn(f.name + " — " + f.address + ":" + f.port, () => {
+          nearby.replaceChildren(...found.slice(0, 20).map(f => button(f.name + " — " + f.address + ":" + f.port, () => {
             invite.value = (f.address.includes(":") ? "[" + f.address + "]" : f.address) + ":" + f.port; detect(); codeInput.focus();
-          }, "collab-chip")));
+          }, {cls: "collab-chip"})));
           nearby.querySelector("button")?.focus();
         } catch (e) { nearbyState.textContent = e.message; }
         finally { find.disabled = false; }
@@ -2476,6 +2523,7 @@ globalThis.WaffleCollabPresence = (() => {
     // An invitation link opened in a browser (#atrium=1&… to join, #atrium-host=1&… to become a host on
     // a private relay): act on it, and drop the secret from the address bar and history at once.
     function joinFromLink(hash) {
+      if (G.WaffleProjectWindowClient?.isMirror?.()) return false;
       const text = String(hash || "");
       if (!/^#?atrium(-host)?=1&/.test(text)) return false;
       try { G.history?.replaceState?.(null, "", G.location.pathname + G.location.search); } catch { /* not a page */ }
@@ -2489,7 +2537,7 @@ globalThis.WaffleCollabPresence = (() => {
       const h = G.WaffleCollabTransport?.parseHostInvitation(text);
       if (!h) return false;
       setPref(PREF_RELAY, h.relay); setHostInvite(h); setPref(PREF_LIVE, true);
-      say("You can now host live sessions on " + h.relay + (h.name ? " as " + h.name : "") + ". Share › Start session.");
+      notify("You can now host live sessions on " + h.relay + (h.name ? " as " + h.name : "") + ". Share › Start session.");
       return true;
     }
 
@@ -2511,8 +2559,8 @@ globalThis.WaffleCollabPresence = (() => {
   const ACTIONS = [
     ["collab-status", "Collaboration…", () => statusDialog()],
     ["collab-live", "Live session…", () => Live.dialog()],
-    ["collab-ask", "Ask to edit document", () => { const id = host.currentId(); const M = L()?.manager(); if (!M?.owner(id)) { say("No one else is editing this document."); return; } L().ask(id).then(() => say("Asked " + M.owner(id).name)); }],
-    ["collab-release", "Release document lock", () => { const id = host.currentId(); L()?.release(id)?.then(r => say(r ? "Released the lock" : "You don't hold this document's lock")) ?? say("Document locking is off."); }]
+    ["collab-ask", "Ask to edit document", () => { const id = host.currentId(); const M = L()?.manager(); if (!M?.owner(id)) { notify("No one else is editing this document."); return; } L().ask(id).then(() => notify("Asked " + M.owner(id).name)); }],
+    ["collab-release", "Release document lock", () => { const id = host.currentId(); L()?.release(id)?.then(r => notify(r ? "Released the lock" : "You don't hold this document's lock")) ?? notify("Document locking is off."); }]
   ];
   function attach(h) {
     if (host) return;
@@ -2547,33 +2595,32 @@ globalThis.WaffleCollabPresence = (() => {
     }
     return Live.begin("join", a, b, c);
   }
-  G.WaffleCollabLive = Object.freeze({bindGroupLibrary: Live.bindGroupLibrary, active: () => Live.active(), undo: redo => Live.undo(redo), guardObjects: Live.guardObjects, objectsBlocked: Live.objectsBlocked, historyAvailability: Live.historyAvailability, reviewWarning:Live.reviewWarning, prepareRestore: Live.prepareRestore, flush: Live.flush,
+  G.WaffleCollabLive = Object.freeze({bindGroupLibrary: Live.bindGroupLibrary, active: () => Live.active(), undo: (redo, opts) => opts ? Live.undo(redo, opts) : Live.undo(redo).handled, guardObjects: Live.guardObjects, objectsBlocked: Live.objectsBlocked, historyAvailability: Live.historyAvailability, reviewWarning:Live.reviewWarning, prepareRestore: Live.prepareRestore, flush: Live.flush,
     start: (url, key, o) => Live.begin("start", url, key, o), join,
     leave: () => Live.leave(), peers: () => Live.peers(), follow: id => Live.follow(id), session: () => Live.session(), dialog: o => Live.dialog(o), joinFromLink: h => Live.joinFromLink(h),
     recognise: t => Live.recognise(t), testConnection: url => Live.testRelay(url)});
-  const collabService = Object.freeze({
-    active: () => Live.active(),
+  const liveOverrides = {
     liveActive: () => Live.active(),
-    lockingActive: () => !!L()?.active?.(),
-    lockActive: () => !!L()?.active?.(),
-    guardDocument: (id, opts) => L()?.guard?.(id, opts) || "",
-    isDocumentBlocked: id => !!L()?.manager?.()?.blocked?.(id),
-    beforeSave: (session, ids) => L()?.active?.() ? L().beforeSave(session, ids) : Promise.resolve(),
     guardObjects: (ids, opts) => Live.guardObjects(ids, opts),
-    held: (ids, opts) => Live.guardObjects(ids, opts),
     objectsBlocked: ids => Live.objectsBlocked(ids),
     lockedIds: () => Live.lockedIds(),
-    undo: redo => Live.undo(redo),
+    undo: (redo, opts) => Live.undo(redo, opts),
     historyAvailability: () => Live.historyAvailability(),
     flush: () => Live.flush(),
     leave: (immediate, moved) => Live.leave(immediate, moved),
     onSessionChange: fn => Live.onSessionChange(fn),
-    reviewWarning: project => Live.reviewWarning(project),
-    prepareRestore: entry => Live.prepareRestore(entry),
-    people: () => people(),
-    peers: () => Live.peers(),
-    syncPoursExcluded: true
-  });
+    reviewWarning: project => Live.reviewWarning(project)
+  };
+  const collabService = typeof L()?.composeCollabService === "function"
+    ? L().composeCollabService(liveOverrides)
+    : Object.freeze({
+        guardDocument: (id, opts) => L()?.guard?.(id, opts) || "",
+        isDocumentBlocked: id => !!L()?.manager?.()?.blocked?.(id),
+        beforeSave: (session, ids) => L()?.active?.() ? L().beforeSave(session, ids) : Promise.resolve(),
+        lockingActive: () => !!L()?.active?.(),
+        ...liveOverrides,
+        syncPoursExcluded: true
+      });
   G.WaffleKernelHost.provide("collab", collabService);
   return Object.freeze({paintBadges, paintBar, statusDialog, people, live: G.WaffleCollabLive});
 })();

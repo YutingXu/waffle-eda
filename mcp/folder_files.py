@@ -1,6 +1,7 @@
 """Use the native folder transaction API for one explicit CLI/MCP selection."""
 from contextlib import contextmanager, suppress
 import base64
+import ctypes
 import errno
 import hashlib
 import json
@@ -9,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import struct
 import subprocess
 import sys
 import time
@@ -19,16 +21,24 @@ APP_ROOT = HERE.parent
 NATIVE = APP_ROOT / "native"
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(NATIVE))
+if str(NATIVE) not in sys.path:
+    sys.path.insert(0, str(NATIVE))
+from collab_lock_common import (
+    LOCK_LIST_CAP,
+    LOCK_STALE_MS,
+    LOCK_TEXT_CAP,
+    doc_lock_key,
+    is_lock_key,
+    linux_boot_mark,
+    linux_process_started,
+    local_machine_id,
+)
 from pipe_io import write_parts
+
 MAX_REPLY = (512 << 20) * 4 // 3 + (4 << 20)
-LOCK_TEXT_CAP = 16 * 1024
-LOCK_LIST_CAP = 256
-LOCK_STALE_MS = 45_000
-LOCK_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
-DOC_EXTENSIONS = (".wpcb", ".wsch", ".wpanel", ".wdraw")
-DOC_KINDS = frozenset(("pcb", "schematic", "panel", "drawing"))
 _UNSAFE_TEXT = re.compile(r"[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+_DARWIN_LIB = None
+_local_machine_id = local_machine_id
 
 
 class FolderError(ValueError):
@@ -43,140 +53,99 @@ class FolderError(ValueError):
 
 
 def _clean_text(value, limit=64):
-    if not isinstance(value, str):
-        return ""
-    return _UNSAFE_TEXT.sub("", value).strip()[:limit]
+    return _UNSAFE_TEXT.sub("", value).strip()[:limit] if isinstance(value, str) else ""
 
 
-def _base36(value):
-    digits = "0123456789abcdefghijklmnopqrstuvwxyz"
-    if value == 0:
-        return "0"
-    out = []
-    while value:
-        value, rem = divmod(value, 36)
-        out.append(digits[rem])
-    return "".join(reversed(out))
+def _finite_timestamp_ms(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+        return 0
+    return int(value * 1000) if value < 1e11 else int(value)
 
 
-def _fnv1a_32(text):
-    h = 2166136261
-    for ch in text:
-        h = ((h ^ ord(ch)) * 16777619) & 0xFFFFFFFF
-    return _base36(h)
-
-
-def doc_lock_key(doc_id):
-    """Canonical edit-lock key for a document ID (matches WaffleCollabLock.docKey)."""
-    s = str(doc_id)
-    if re.fullmatch(r"[A-Za-z0-9_-]{1,60}", s):
-        return "d-" + s
-    cleaned = re.sub(r"[^A-Za-z0-9_-]", "", s)[:40]
-    return f"d-h{_fnv1a_32(s)}-{cleaned}"
-
-
-def _read_regular_file(path, cap=LOCK_TEXT_CAP):
-    """Read a regular, non-symlink file up to cap bytes. Returns (bytes, mtime_ms) or None if absent/symlink/oversized."""
+def _read_lock_sidecar(path, cap=LOCK_TEXT_CAP):
+    """Open a regular non-symlink lock sidecar directly with O_NOFOLLOW|O_CLOEXEC + fstat.
+    Returns (bytes, mtime_ms) when readable, None when absent/symlink/non-regular,
+    or (None, mtime_ms) when a regular lock file is oversized or unreadable (fail closed)."""
+    if os.name == "nt":
+        try:
+            st = os.lstat(str(path))
+        except FileNotFoundError:
+            return None
+        except OSError:
+            return None, int(time.time() * 1000)
+        if not stat.S_ISREG(st.st_mode) or getattr(st, "st_reparse_tag", 0):
+            return None
+    flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+             | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
     try:
-        st = os.lstat(path)
-    except FileNotFoundError:
-        return None
-    if not stat.S_ISREG(st.st_mode):
-        return None
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-    try:
-        fd = os.open(path, flags)
+        fd = os.open(str(path), flags)
     except FileNotFoundError:
         return None
     except OSError as exc:
-        if exc.errno == errno.ELOOP:
+        if exc.errno in (errno.ELOOP, getattr(errno, "EMLINK", errno.ELOOP)):
             return None
-        raise
+        try:
+            st = os.lstat(str(path))
+        except FileNotFoundError:
+            return None
+        except OSError:
+            return None, int(time.time() * 1000)
+        return (None, int(st.st_mtime * 1000)) if stat.S_ISREG(st.st_mode) else None
     try:
-        opened = os.fstat(fd)
-        if not stat.S_ISREG(opened.st_mode) or not os.path.samestat(st, opened):
-            return None
-        chunks = []
-        total = 0
-        while total <= cap:
-            chunk = os.read(fd, min(8192, cap - total + 1))
-            if not chunk:
-                break
-            chunks.append(chunk)
-            total += len(chunk)
-        if total > cap:
-            return None
-        return b"".join(chunks), int(opened.st_mtime * 1000)
-    finally:
-        os.close(fd)
-
-
-def _read_first_line(path, cap=65536):
-    try:
-        st = os.lstat(path)
+        with os.fdopen(fd, "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                return None
+            mtime_ms = int(info.st_mtime * 1000)
+            if info.st_size > cap:
+                return None, mtime_ms
+            payload = handle.read(cap + 1)
+            if len(payload) > cap:
+                return None, mtime_ms
+            return payload, mtime_ms
     except OSError:
-        return None
-    if not stat.S_ISREG(st.st_mode):
-        return None
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        return None, int(time.time() * 1000)
+
+
+def _darwin_lib():
+    global _DARWIN_LIB
+    if _DARWIN_LIB is None:
+        lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+        lib.sysctlbyname.argtypes = [ctypes.c_char_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t]
+        lib.sysctlbyname.restype = ctypes.c_int
+        lib.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+        lib.proc_pidinfo.restype = ctypes.c_int
+        _DARWIN_LIB = lib
+    return _DARWIN_LIB
+
+
+def _darwin_boot_mark():
     try:
-        fd = os.open(path, flags)
+        buf = ctypes.create_string_buffer(128)
+        size = ctypes.c_size_t(len(buf))
+        if _darwin_lib().sysctlbyname(b"kern.bootsessionuuid", buf, ctypes.byref(size), None, 0) != 0:
+            return ""
+        return buf.value.decode("ascii", "ignore").strip()
     except OSError:
-        return None
-    try:
-        opened = os.fstat(fd)
-        if not stat.S_ISREG(opened.st_mode) or not os.path.samestat(st, opened):
-            os.close(fd)
-            return None
-    except BaseException:
-        with suppress(OSError):
-            os.close(fd)
-        raise
-    with os.fdopen(fd, "rb") as stream:
-        return stream.readline(cap + 1)
-
-
-def _local_machine_id():
-    if sys.platform == "darwin":
-        candidate = Path.home() / "Library" / "Application Support" / "Waffle" / "machine-id"
-    elif os.name == "nt":
-        base = os.environ.get("LOCALAPPDATA")
-        if not base:
-            return None
-        candidate = Path(base) / "Waffle" / "machine-id"
-    else:
-        base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
-        candidate = Path(base) / "waffle" / "machine-id"
-    try:
-        found = _read_regular_file(candidate, 128)
-    except OSError:
-        return None
-    if not found:
-        return None
-    text = found[0].decode("ascii", "ignore").strip()
-    return text if 16 <= len(text) <= 64 and LOCK_KEY_RE.fullmatch(text) else None
-
-
-def _linux_boot_mark():
-    try:
-        boot = Path("/proc/sys/kernel/random/boot_id").read_text("ascii").strip()
-        return f"{boot}.{os.stat('/proc/self/ns/pid').st_ino}"
-    except (OSError, UnicodeError):
         return ""
 
 
-def _linux_process_started(pid):
+def _darwin_process_started(pid):
     try:
-        state = Path("/proc", str(pid), "stat").read_bytes().rpartition(b") ")[2].split()
-        return None if state[0] in (b"Z", b"X") else state[19].decode("ascii")
-    except (OSError, IndexError, UnicodeError):
-        pass
+        buf = ctypes.create_string_buffer(136)
+        if _darwin_lib().proc_pidinfo(pid, 3, 0, buf, 136) == 136:
+            if struct.unpack_from("=I", buf.raw, 4)[0] == 5:  # SZOMB
+                return None
+            sec, usec = struct.unpack_from("=QQ", buf.raw, 120)
+            return f"{sec}.{usec}"
+    except OSError:
+        return ""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return None
     except OSError:
-        pass
+        return ""
     return ""
 
 
@@ -187,250 +156,134 @@ def _process_alive_on_this_machine(record, local_machine):
     pid = record.get("pid")
     if type(pid) is not int or not (0 < pid < (1 << 31)):
         return True
+    mark, _, was = str(record.get("started") or "").partition(":")
+    if not mark or not was:
+        return True
     if sys.platform.startswith("linux"):
-        boot = _linux_boot_mark()
-        mark, _, was = str(record.get("started") or "").partition(":")
-        if not boot or not mark or mark != boot or not was:
+        boot = linux_boot_mark()
+        if not boot or mark != boot:
             return True
-        started = _linux_process_started(pid)
+        started = linux_process_started(pid)
         return not (started is None or (started != "" and started != was))
     if sys.platform == "darwin":
-        try:
-            os.kill(pid, 0)
+        boot = _darwin_boot_mark()
+        if not boot or mark != boot:
             return True
-        except ProcessLookupError:
-            return False
-        except OSError:
-            return True
+        started = _darwin_process_started(pid)
+        return not (started is None or (started != "" and started != was))
     return True
 
 
-def _finite_timestamp_ms(value):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
-        return 0
-    return int(value * 1000) if value < 1e11 else int(value)
-
-
-def _parse_lock_record(key, raw, mtime_ms, *, allow_flat=False):
-    if not isinstance(key, str) or not LOCK_KEY_RE.fullmatch(key) or not key.startswith("d-"):
-        return None
-    if len(raw) > LOCK_TEXT_CAP:
+def _parse_lock_record(key, raw, mtime_ms):
+    if not is_lock_key(key) or not key.startswith("d-") or len(raw) > LOCK_TEXT_CAP:
         return None
     try:
         obj = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError):
         return None
-    if not isinstance(obj, dict):
+    if not isinstance(obj, dict) or type(obj.get("atrium-lock")) is not int or obj.get("atrium-lock") != 1:
         return None
-    if obj.get("atrium-lock") == 1 and isinstance(obj.get("data"), dict):
-        data = obj["data"]
-        doc = _clean_text(data.get("doc"), 128)
-        if not doc or doc_lock_key(doc) != key:
-            return None
-        pid = obj.get("pid")
-        return {
-            "key": key,
-            "doc": doc,
-            "doc_name": _clean_text(data.get("docName"), 120),
-            "owner": _clean_text(data.get("name"), 64) or "Someone",
-            "session": _clean_text(obj.get("session"), 80),
-            "machine": _clean_text(obj.get("machine"), 80),
-            "pid": pid if type(pid) is int and 0 < pid < (1 << 31) else None,
-            "started": obj.get("started") if isinstance(obj.get("started"), str) else "",
-            "written": _finite_timestamp_ms(obj.get("written")) or mtime_ms,
-        }
-    if not allow_flat:
+    data = obj.get("data")
+    if not isinstance(data, dict):
         return None
-    doc = _clean_text(obj.get("doc") or obj.get("docId") or key[2:], 128)
+    doc = _clean_text(data.get("doc"), 128)
     if not doc or doc_lock_key(doc) != key:
         return None
     pid = obj.get("pid")
-    written = 0
-    for field in ("written", "updatedAt", "heartbeat", "timestamp"):
-        written = _finite_timestamp_ms(obj.get(field))
-        if written:
-            break
-    owner = _clean_text(obj.get("name") or obj.get("owner") or obj.get("user"), 64) or "Someone"
     return {
         "key": key,
         "doc": doc,
-        "doc_name": _clean_text(obj.get("docName") or obj.get("documentName"), 120),
-        "owner": owner,
+        "doc_name": _clean_text(data.get("docName"), 120),
+        "owner": _clean_text(data.get("name"), 64) or "Someone",
         "session": _clean_text(obj.get("session"), 80),
         "machine": _clean_text(obj.get("machine"), 80),
         "pid": pid if type(pid) is int and 0 < pid < (1 << 31) else None,
         "started": obj.get("started") if isinstance(obj.get("started"), str) else "",
-        "written": written or mtime_ms,
+        "written": _finite_timestamp_ms(obj.get("written")) or mtime_ms,
     }
 
 
 def _scan_edit_locks(manifest_path):
-    """Discover edit-lock sidecars beside the manifest (<manifest>.d-*.waffle-lock) and under .waffle-lock/d-*.json."""
+    """Discover edit-lock sidecars beside the manifest (<manifest>.d-*.waffle-lock)."""
     root = manifest_path.parent
     prefix = manifest_path.name + "."
-    suffixes = (".waffle-lock", ".atrium-lock") if manifest_path.suffix.lower() == ".atrium" else (".waffle-lock",)
-    entries = []
+    suffix = ".waffle-lock"
+    fold = sys.platform == "darwin" or os.name == "nt"
+    match_prefix = prefix.lower() if fold else prefix
+    match_suffix = suffix.lower() if fold else suffix
     try:
         names = sorted(os.listdir(root))
-    except OSError:
-        return entries
+    except OSError as exc:
+        raise FolderError(f"Could not inspect project lock files in {root}: {exc}") from exc
+    entries = []
     for name in names:
         if len(entries) >= LOCK_LIST_CAP:
             break
-        if not name.startswith(prefix):
+        if len(name) <= len(prefix) + len(suffix):
             continue
-        matched_suffix = next((s for s in suffixes if name.endswith(s)), None)
-        if not matched_suffix:
+        head, tail = name[:len(prefix)], name[-len(suffix):]
+        if (head.lower() if fold else head) != match_prefix or (tail.lower() if fold else tail) != match_suffix:
             continue
-        key = name[len(prefix):-len(matched_suffix)]
-        if not key.startswith("d-") or not LOCK_KEY_RE.fullmatch(key):
+        key = name[len(prefix):-len(suffix)]
+        if not (key.lower() if fold else key).startswith("d-") or not is_lock_key(key):
             continue
-        sidecar = root / name
-        try:
-            found = _read_regular_file(sidecar, LOCK_TEXT_CAP)
-        except OSError:
-            entries.append((key, name, None, int(time.time() * 1000)))
-            continue
+        found = _read_lock_sidecar(root / name, LOCK_TEXT_CAP)
         if found is None:
             continue
         raw, mtime_ms = found
-        entries.append((key, name, _parse_lock_record(key, raw, mtime_ms, allow_flat=False), mtime_ms))
-
-    lock_dir = root / ".waffle-lock"
-    try:
-        dir_st = os.lstat(lock_dir)
-    except OSError:
-        dir_st = None
-    if dir_st is not None and stat.S_ISDIR(dir_st.st_mode):
-        try:
-            dir_names = sorted(os.listdir(lock_dir))
-        except OSError:
-            dir_names = ()
-        for name in dir_names:
-            if len(entries) >= LOCK_LIST_CAP:
-                break
-            if not name.startswith("d-") or not name.endswith(".json"):
-                continue
-            key = name[:-5]
-            if not LOCK_KEY_RE.fullmatch(key):
-                continue
-            sidecar = lock_dir / name
-            try:
-                found = _read_regular_file(sidecar, LOCK_TEXT_CAP)
-            except OSError:
-                entries.append((key, f".waffle-lock/{name}", None, int(time.time() * 1000)))
-                continue
-            if found is None:
-                continue
-            raw, mtime_ms = found
-            entries.append((key, f".waffle-lock/{name}", _parse_lock_record(key, raw, mtime_ms, allow_flat=True), mtime_ms))
+        record = None if raw is None else _parse_lock_record(key, raw, mtime_ms)
+        entries.append((key, name, record, mtime_ms))
     return entries
 
 
-def _manifest_documents(manifest_path):
-    """Map saved document relative paths (case-folded) -> (doc_id, doc_name, path) from the NDJSON manifest."""
+def _target_documents(targets):
+    """Extract {doc_id: (doc_name, rel_path)} from touched-document metadata or inline plan headers."""
     docs = {}
-    try:
-        st = os.lstat(manifest_path)
-    except OSError:
-        return docs
-    if not stat.S_ISREG(st.st_mode):
-        return docs
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-    try:
-        fd = os.open(manifest_path, flags)
-    except OSError:
-        return docs
-    try:
-        opened = os.fstat(fd)
-        if not stat.S_ISREG(opened.st_mode) or not os.path.samestat(st, opened):
-            os.close(fd)
-            return docs
-    except OSError:
-        with suppress(OSError):
-            os.close(fd)
-        return docs
-    try:
-        with os.fdopen(fd, "rb") as stream:
-            first = True
-            for line in stream:
-                if first:
-                    first = False
-                    continue
-                if not line.strip():
-                    continue
-                try:
-                    row = json.loads(line)
-                except (ValueError, RecursionError):
-                    continue
-                if isinstance(row, dict) and row.get("kind") == "document":
-                    doc_id, rel_path = row.get("id"), row.get("path")
-                    if isinstance(doc_id, str) and doc_id and isinstance(rel_path, str) and rel_path:
-                        docs[rel_path.lower()] = (doc_id, _clean_text(row.get("name"), 120) or Path(rel_path).stem, rel_path)
-    except OSError:
-        return docs
+    for entry in targets or ():
+        if not isinstance(entry, dict):
+            continue
+        meta = entry.get("doc") if isinstance(entry.get("doc"), dict) else entry
+        doc_id = meta.get("id")
+        rel_path = meta.get("path") or entry.get("path") or ""
+        if isinstance(doc_id, str) and doc_id:
+            name = _clean_text(meta.get("name"), 120) or (Path(rel_path).stem if rel_path else doc_id)
+            docs.setdefault(doc_id, (name, rel_path))
+            continue
+        text = entry.get("text")
+        if isinstance(text, str) and rel_path:
+            try:
+                head = json.loads(text.split("\n", 1)[0])
+            except (ValueError, RecursionError):
+                head = None
+            if isinstance(head, dict) and head.get("kind") != "project" and isinstance(head.get("id"), str) and head["id"]:
+                docs.setdefault(head["id"], (_clean_text(head.get("name"), 120) or Path(rel_path).stem, rel_path))
     return docs
 
 
-def _plan_document_targets(manifest_path, plan):
-    """Return {doc_id: (doc_name, rel_path)} for every document modified, renamed, or removed by plan."""
-    saved_docs = _manifest_documents(manifest_path)
-    targets = {}
-    root = manifest_path.parent
-    for entry in plan or ():
-        if not isinstance(entry, dict):
-            continue
-        rel_path = entry.get("path")
-        if not isinstance(rel_path, str) or not rel_path or rel_path == manifest_path.name:
-            continue
-        matched = saved_docs.get(rel_path.lower())
-        if matched:
-            doc_id, doc_name, _ = matched
-            targets.setdefault(doc_id, (doc_name, rel_path))
-        text = entry.get("text")
-        if isinstance(text, str):
-            first_line = text.split("\n", 1)[0]
-            try:
-                head = json.loads(first_line)
-            except (ValueError, RecursionError):
-                head = None
-            if isinstance(head, dict) and head.get("kind") in DOC_KINDS and isinstance(head.get("id"), str) and head["id"]:
-                targets.setdefault(head["id"], (_clean_text(head.get("name"), 120) or Path(rel_path).stem, rel_path))
-        elif not matched and rel_path.lower().endswith(DOC_EXTENSIONS):
-            candidate = root / rel_path
-            line = _read_first_line(candidate)
-            if line:
-                try:
-                    head = json.loads(line)
-                except (ValueError, RecursionError):
-                    head = None
-                if isinstance(head, dict) and head.get("kind") in DOC_KINDS and isinstance(head.get("id"), str) and head["id"]:
-                    targets.setdefault(head["id"], (_clean_text(head.get("name"), 120) or Path(rel_path).stem, rel_path))
-    return targets
-
-
-def check_document_locks(manifest_path, plan, *, force_locked=None, session_id=None, now_ms=None, stale_ms=LOCK_STALE_MS):
+def check_document_locks(manifest_path, targets, *, force_locked=None, session_id=None, now_ms=None, stale_ms=LOCK_STALE_MS):
     """Refuse writes to any document with a non-dead edit lock sidecar (active, stale, or unreadable).
     Only skips locks whose local PID is definitely dead on this machine, or when WAFFLE_MCP_FORCE_LOCKED=1.
     Raises FolderError(state='locked')."""
     override = (os.environ.get("WAFFLE_MCP_FORCE_LOCKED") == "1") if force_locked is None else bool(force_locked)
     if override:
         return []
-    targets = _plan_document_targets(manifest_path, plan)
-    if not targets:
+    docs = _target_documents(targets)
+    if not docs:
         return []
     locks = _scan_edit_locks(manifest_path)
     if not locks:
         return []
     now = int(time.time() * 1000) if now_ms is None else int(now_ms)
+    fold = sys.platform == "darwin" or os.name == "nt"
     local_machine = _local_machine_id()
     blocked = []
-    for doc_id, (doc_name, rel_path) in targets.items():
+    for doc_id, (doc_name, rel_path) in docs.items():
         wanted_key = doc_lock_key(doc_id)
+        wanted_match = wanted_key.lower() if fold else wanted_key
         for key, sidecar_name, record, mtime_ms in locks:
-            if key != wanted_key and (record is None or record["doc"] != doc_id):
-                continue
             if record is None:
+                if (key.lower() if fold else key) != wanted_match:
+                    continue
                 blocked.append({
                     "doc_id": doc_id,
                     "doc_name": doc_name,
@@ -440,6 +293,8 @@ def check_document_locks(manifest_path, plan, *, force_locked=None, session_id=N
                     "stale": False,
                 })
                 break
+            if record["doc"] != doc_id:
+                continue
             if session_id and record["session"] == session_id:
                 continue
             if not _process_alive_on_this_machine(record, local_machine):
@@ -629,11 +484,11 @@ class FolderFiles:
         else:
             release()
 
-    def check_locks(self, plan, *, force_locked=None, session_id=None, now_ms=None, stale_ms=LOCK_STALE_MS):
-        return check_document_locks(self.path, plan, force_locked=force_locked, session_id=session_id, now_ms=now_ms, stale_ms=stale_ms)
+    def check_locks(self, targets, *, force_locked=None, session_id=None, now_ms=None, stale_ms=LOCK_STALE_MS):
+        return check_document_locks(self.path, targets, force_locked=force_locked, session_id=session_id, now_ms=now_ms, stale_ms=stale_ms)
 
-    def commit(self, project_id, plan, read_set, *, force_locked=None):
-        check_document_locks(self.path, plan, force_locked=force_locked)
+    def commit(self, project_id, plan, read_set, *, documents=None, force_locked=None):
+        check_document_locks(self.path, plan if documents is None else documents, force_locked=force_locked)
         request = {"projectId": project_id, "manifest": self.path.name, "plan": plan}
         if self.pipe:
             return self.pipe.call("commit", request=request, readSet=read_set)

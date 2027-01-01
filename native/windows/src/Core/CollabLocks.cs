@@ -11,9 +11,16 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
+using System.Threading;
 
 namespace Waffle.Windows
 {
+    internal interface IStagedLockFs
+    {
+        string StageLock(string path, byte[] bytes);
+        void CommitStaged(string temporary, string path);
+    }
+
     public sealed class CollabLocks
     {
         static string SuffixFor(string project) => ".waffle-lock";
@@ -23,7 +30,15 @@ namespace Waffle.Windows
         readonly IHostFs fs;
         readonly string supportFolder;
         string machine;
+        long lastOwnWriteStamp;
         public readonly string Session = Guid.NewGuid().ToString();
+
+        void NoteOwnWrite() => Interlocked.Exchange(ref lastOwnWriteStamp, Stopwatch.GetTimestamp());
+        internal bool RecentOwnWrite(double windowSeconds = 1.0)
+        {
+            var last = Interlocked.Read(ref lastOwnWriteStamp);
+            return last != 0 && (double)(Stopwatch.GetTimestamp() - last) / Stopwatch.Frequency < windowSeconds;
+        }
 
         public CollabLocks(IHostFs fs, string supportFolder) { this.fs = fs; this.supportFolder = supportFolder; }
 
@@ -36,6 +51,20 @@ namespace Waffle.Windows
             foreach (var c in key) if (!alnum(c) && c != '-' && c != '_') return null;
             return key;
         }
+
+        internal static string ExtractKey(string name, string manifest, StringComparison comparison = StringComparison.OrdinalIgnoreCase)
+        {
+            if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(manifest) || name.IndexOf('/') >= 0 || name.IndexOf('\\') >= 0) return null;
+            var prefix = manifest + ".";
+            const string suffix = ".waffle-lock";
+            if (name.Length <= prefix.Length + suffix.Length ||
+                !name.StartsWith(prefix, comparison) ||
+                !name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) return null;
+            return ValidKey(name.Substring(prefix.Length, name.Length - prefix.Length - suffix.Length));
+        }
+
+        public static bool IsLockFileName(string name, string manifest, StringComparison comparison = StringComparison.OrdinalIgnoreCase)
+            => ExtractKey(name, manifest, comparison) != null;
 
         public string PathFor(string project, string key)
         {
@@ -122,8 +151,8 @@ namespace Waffle.Windows
             CheckProject(project);
             var canonical = fs.Canonical(project);
             var folder = fs.Parent(canonical);
-            var prefix = fs.Name(canonical) + ".";
-            var suffix = SuffixFor(canonical);
+            var manifest = fs.Name(canonical);
+            var comparison = fs.PathComparer == StringComparer.OrdinalIgnoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
             var nowMs = Millis(DateTime.UtcNow);
             var locks = new List<object>();
             int pruned = 0;
@@ -132,16 +161,22 @@ namespace Waffle.Windows
             foreach (var name in names)
             {
                 if (locks.Count >= ListCap) break;
-                if (!name.StartsWith(prefix, fs.PathComparer == StringComparer.OrdinalIgnoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
-                    || !name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) continue;
-                var key = name.Substring(prefix.Length, name.Length - prefix.Length - suffix.Length);
-                if (ValidKey(key) == null) continue;
+                var key = ExtractKey(name, manifest, comparison);
+                if (key == null) continue;
                 var path = fs.Join(folder, name);
                 long entrySize;
                 if (fs.Kind(path, out entrySize) != EntryKind.File) continue;
-                RegularRead read;
-                try { read = fs.ReadRegular(path, TextCap); }
-                catch (Exception)
+                RegularRead read = null;
+                for (int attempt = 0; attempt < 3; attempt++)
+                {
+                    try { read = fs.ReadRegular(path, TextCap); break; }
+                    catch (Exception)
+                    {
+                        if (fs.Kind(path, out entrySize) != EntryKind.File) break;
+                        if (attempt < 2) Thread.Sleep(15);
+                    }
+                }
+                if (read == null)
                 {
                     if (fs.Kind(path, out entrySize) == EntryKind.File)
                     {
@@ -228,22 +263,80 @@ namespace Waffle.Windows
             var m = mode as string;
             if (m == "create")
             {
-                if (!fs.AtomicCreate(path, bytes)) return new Dictionary<string, object> { { "written", false }, { "exists", true } };
-                return new Dictionary<string, object> { { "written", true } };
+                NoteOwnWrite();
+                try
+                {
+                    if (!fs.AtomicCreate(path, bytes)) return new Dictionary<string, object> { { "written", false }, { "exists", true } };
+                    return new Dictionary<string, object> { { "written", true } };
+                }
+                finally { NoteOwnWrite(); }
             }
-            if (m == "replace" || m == "takeover")
+            if (m == "replace")
             {
+                var initialStamp = fs.Stamp(path);
                 string session;
                 EntryKind kind;
                 bool exists = Current(path, out session, out _, out kind);
-                if (m == "replace")
+                if (!exists) return new Dictionary<string, object> { { "written", false }, { "missing", true } };
+                if (session != Session || kind != EntryKind.File) return new Dictionary<string, object> { { "written", false }, { "owner", false } };
+                NoteOwnWrite();
+                try
                 {
-                    if (!exists) return new Dictionary<string, object> { { "written", false }, { "missing", true } };
-                    if (session != Session) return new Dictionary<string, object> { { "written", false }, { "owner", false } };
+                    if (fs is IStagedLockFs stagedFs)
+                    {
+                        var temporary = stagedFs.StageLock(path, bytes);
+                        bool committed = false;
+                        try
+                        {
+                            var afterStamp = fs.Stamp(path);
+                            if (afterStamp == null)
+                            {
+                                long sz;
+                                return fs.Kind(path, out sz) == EntryKind.None
+                                    ? new Dictionary<string, object> { { "written", false }, { "missing", true } }
+                                    : new Dictionary<string, object> { { "written", false }, { "owner", false } };
+                            }
+                            if (!afterStamp.Equals(initialStamp))
+                            {
+                                if (!Current(path, out session, out _, out kind)) return new Dictionary<string, object> { { "written", false }, { "missing", true } };
+                                if (session != Session || kind != EntryKind.File) return new Dictionary<string, object> { { "written", false }, { "owner", false } };
+                            }
+                            stagedFs.CommitStaged(temporary, path);
+                            committed = true;
+                            return new Dictionary<string, object> { { "written", true } };
+                        }
+                        finally { if (!committed) fs.Unlink(temporary); }
+                    }
+                    var currentStamp = fs.Stamp(path);
+                    if (currentStamp == null)
+                    {
+                        long sz;
+                        return fs.Kind(path, out sz) == EntryKind.None
+                            ? new Dictionary<string, object> { { "written", false }, { "missing", true } }
+                            : new Dictionary<string, object> { { "written", false }, { "owner", false } };
+                    }
+                    if (!currentStamp.Equals(initialStamp))
+                    {
+                        if (!Current(path, out session, out _, out kind)) return new Dictionary<string, object> { { "written", false }, { "missing", true } };
+                        if (session != Session || kind != EntryKind.File) return new Dictionary<string, object> { { "written", false }, { "owner", false } };
+                    }
+                    fs.AtomicWrite(path, bytes, false, collaborationLock: true);
+                    return new Dictionary<string, object> { { "written", true } };
                 }
+                finally { NoteOwnWrite(); }
+            }
+            if (m == "takeover")
+            {
+                long size;
+                var kind = fs.Kind(path, out size);
                 if (kind != EntryKind.None && kind != EntryKind.File && kind != EntryKind.FileLink) throw new HostError("The lock path is not a file.");
-                fs.AtomicWrite(path, bytes, false, collaborationLock: true);
-                return new Dictionary<string, object> { { "written", true } };
+                NoteOwnWrite();
+                try
+                {
+                    fs.AtomicWrite(path, bytes, false, collaborationLock: true);
+                    return new Dictionary<string, object> { { "written", true } };
+                }
+                finally { NoteOwnWrite(); }
             }
             throw new HostError("Unknown lock mode.");
         }
@@ -261,14 +354,21 @@ namespace Waffle.Windows
             if (!force)
             {
                 if (session != Session || existing == null) return new Dictionary<string, object> { { "removed", false }, { "owner", false } };
-                if (fs.RemoveIfUnchanged(path, existing)) return new Dictionary<string, object> { { "removed", true } };
+                NoteOwnWrite();
+                try
+                {
+                    if (fs.RemoveIfUnchanged(path, existing)) return new Dictionary<string, object> { { "removed", true } };
+                }
+                finally { NoteOwnWrite(); }
                 if (!Current(path, out session, out _, out _)) return new Dictionary<string, object> { { "removed", true } };
                 return session != Session
                     ? new Dictionary<string, object> { { "removed", false }, { "owner", false } }
                     : new Dictionary<string, object> { { "removed", false } };
             }
             if (kind != EntryKind.File && kind != EntryKind.FileLink) return new Dictionary<string, object> { { "removed", false } };
-            fs.Unlink(path);
+            NoteOwnWrite();
+            try { fs.Unlink(path); }
+            finally { NoteOwnWrite(); }
             return new Dictionary<string, object> { { "removed", true } };
         }
 

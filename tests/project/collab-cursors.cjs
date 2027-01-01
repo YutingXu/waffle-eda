@@ -188,27 +188,34 @@ assert.deepEqual(sent.slice(-3).map(p => [p.at, p.turn, p.end]), [
   };
   const rotHost = {panes: () => [rotPane], docById: () => rotBoard, revision: () => 1, defs: () => new Map()};
   globalThis.Waffle = {itemPoints: () => [[0, 0], [40, 0], [40, 20], [0, 20]], bounds: () => [0, 0, 40, 20]};
-  const peer = {name: "Rot", colour: 0, doc: "rot", sel: ["rect1"], lock: ["rect1"], lockAt: Date.now()};
-  const rotOverlay = WaffleCollabCursors.create(rotHost, () => [peer], ["--ink"]);
-  rotOverlay.refresh();
-  const hctx = rotPane.canvas.highlights.ctx;
-  assert.equal(hctx.strokes, 1);
-  const rect = hctx.rects.at(-1);
-  const s2 = Math.SQRT1_2;
-  const wantMinX = 100 - 20 * s2 - 4, wantMaxX = 100 + 40 * s2 + 4;
-  const wantMinY = 100 - 4, wantMaxY = 100 + 60 * s2 + 4;
-  assert.ok(Math.abs(rect.x - wantMinX) < 1e-6, "rotated minX encloses all 4 corners");
-  assert.ok(Math.abs((rect.x + rect.w) - wantMaxX) < 1e-6, "rotated maxX encloses all 4 corners");
-  assert.ok(Math.abs(rect.y - wantMinY) < 1e-6, "rotated minY encloses all 4 corners");
-  assert.ok(Math.abs((rect.y + rect.h) - wantMaxY) < 1e-6, "rotated maxY encloses all 4 corners");
-  assert.deepEqual(rect.dash, [], "fresh soft lock renders with solid stroke");
-  rotAngle = Math.PI / 2;
-  rotOverlay.refresh();
-  assert.equal(hctx.strokes, 2, "rotation change redraws selection overlay");
-  peer.lockAt = Date.now() - 10000;
-  rotOverlay.refresh();
-  assert.equal(hctx.strokes, 3, "expired soft lock triggers redraw");
-  assert.deepEqual(hctx.rects.at(-1).dash, [5, 3], "expired soft lock no longer draws solid lock stroke");
-  rotOverlay.stop();
+  const realDateNow = Date.now;
+  let wallMs = 1_700_000_000_000;
+  Date.now = () => wallMs;
+  try {
+    const peer = {name: "Rot", colour: 0, doc: "rot", sel: ["rect1"], lock: ["rect1"], lockAt: wallMs};
+    const rotOverlay = WaffleCollabCursors.create(rotHost, () => [peer], ["--ink"]);
+    rotOverlay.refresh();
+    const hctx = rotPane.canvas.highlights.ctx;
+    assert.equal(hctx.strokes, 1);
+    const rect = hctx.rects.at(-1);
+    const s2 = Math.SQRT1_2;
+    const wantMinX = 100 - 20 * s2 - 4, wantMaxX = 100 + 40 * s2 + 4;
+    const wantMinY = 100 - 4, wantMaxY = 100 + 60 * s2 + 4;
+    assert.ok(Math.abs(rect.x - wantMinX) < 1e-6, "rotated minX encloses all 4 corners");
+    assert.ok(Math.abs((rect.x + rect.w) - wantMaxX) < 1e-6, "rotated maxX encloses all 4 corners");
+    assert.ok(Math.abs(rect.y - wantMinY) < 1e-6, "rotated minY encloses all 4 corners");
+    assert.ok(Math.abs((rect.y + rect.h) - wantMaxY) < 1e-6, "rotated maxY encloses all 4 corners");
+    assert.deepEqual(rect.dash, [], "fresh soft lock renders with solid stroke");
+    rotAngle = Math.PI / 2;
+    rotOverlay.refresh();
+    assert.equal(hctx.strokes, 2, "rotation change redraws selection overlay");
+    wallMs += 10000;
+    rotOverlay.refresh();
+    assert.equal(hctx.strokes, 3, "expired soft lock triggers redraw");
+    assert.deepEqual(hctx.rects.at(-1).dash, [5, 3], "expired soft lock no longer draws solid lock stroke");
+    rotOverlay.stop();
+  } finally {
+    Date.now = realDateNow;
+  }
 }
 console.log("collab-cursors: sparse motion, high-DPI labels, collisions, split views, rotation and cleanup passed");

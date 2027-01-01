@@ -172,11 +172,12 @@ require("../support/async-suite.cjs")(async () => {
     collabLockWrite: (grant,key,data,mode) => bound(grant,"write").write(key,data,mode),
     collabLockRemove: (grant,key) => bound(grant,"remove").remove(key,false)
   };
-  const listeners = new Map(), notice = [];
+  const listeners = new Map(), editListeners = [], notice = [];
   const nav = {
-    folderProject:() => current, currentId:() => "sheet", docById:id => current?.project.documents.find(d => d.id === id),
-    panes:() => [], on(event,fn) { listeners.set(event,fn); }, info:message => notice.push(message),
-    derive(fn) { fn(); }
+    folderProject:() => current, currentId:() => current?.project?.documents?.[0]?.id || "sheet",
+    docById:id => current?.project.documents.find(d => d.id === id),
+    panes:() => [], on(event,fn) { listeners.set(event,fn); }, onEdit(fn) { editListeners.push(fn); },
+    info:message => notice.push(message), derive(fn) { fn(); }
   };
   const select = (session, grant = session?.grant || null) => {
     current = session; H.folderGitGrant = grant; H.projectGeneration++;
@@ -317,9 +318,10 @@ require("../support/async-suite.cjs")(async () => {
     const svc = globalThis.WaffleKernelHost.get("collab");
     assert.ok(svc, "collab-lock.js registers the base collab service on WaffleKernelHost immediately on load");
     assert.equal(svc.lockingActive(), true, "lockingActive() reflects active folder lock manager");
-    assert.equal(svc.lockActive(), true, "lockActive() alias matches lockingActive()");
+    assert.equal(svc.lockActive, undefined, "deprecated lockActive alias is absent from collab service");
     assert.equal(svc.liveActive(), false, "base service reports liveActive() === false");
-    assert.equal(svc.active(), false, "base service reports active() === false");
+    assert.equal(svc.active, undefined, "deprecated active alias is absent from collab service");
+    assert.equal(svc.held, undefined, "deprecated held alias is absent from collab service");
     assert.equal(svc.guardObjects(["x"]), "", "base service guardObjects is a safe no-op");
     assert.equal(svc.objectsBlocked(["x"]), false, "base service objectsBlocked is false");
     assert.equal(svc.undo(false), false, "base service undo is a safe no-op");
@@ -348,12 +350,18 @@ require("../support/async-suite.cjs")(async () => {
     // alive until the lock actually disappears, then emit "granted".
     const hSidecars = new Map();
     const ownerBase = host("m-o", "owner-s", 13, hSidecars), askerBase = host("m-a", "asker-s", 14, hSidecars);
-    let releaseRemove;
+    let releaseRemove, onRemoveEntered;
+    const removeEntered = new Promise(resolve => { onRemoveEntered = resolve; });
     const ownerHost = {
       list: () => ownerBase.list(),
       write: (k, d, m) => ownerBase.write(k, d, m),
       remove(k, f) {
-        if (k === "d-handoff") return new Promise(resolve => { releaseRemove = () => resolve(ownerBase.remove(k, f)); });
+        if (k === "d-handoff") {
+          return new Promise(resolve => {
+            releaseRemove = () => resolve(ownerBase.remove(k, f));
+            onRemoveEntered();
+          });
+        }
         return ownerBase.remove(k, f);
       }
     };
@@ -367,7 +375,7 @@ require("../support/async-suite.cjs")(async () => {
     await O.tick();
     assert.equal(O.docState("handoff").askers.length, 1);
     const handingOver = O.handOver("handoff", K.session());
-    for (let i = 0; i < 20 && !releaseRemove; i++) await Promise.resolve();
+    await removeEntered;
     assert.ok(releaseRemove, "handOver wrote grant and is waiting to remove the lock");
     await K.refresh();
     assert.ok(K.docState("handoff").asked, "ask stays pending while owner's lock with grant is still on disk");
@@ -379,6 +387,56 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(granted && granted.by?.name === "Owner", "granted fires once the lock disappears, naming the owner");
     assert.equal((await K.acquire("handoff")).state, "held", "asker acquires cleanly after release");
     await O.stop(); await K.stop();
+  }
+
+  {
+    // backstop() ignores derived pour updates (source: "pours") and refreshes its rollback snapshot
+    // so subsequent unauthorized authored edits revert while keeping the poured copper intact.
+    const pSidecars = new Map();
+    const pPeer = host("m-p", "peer-pour", 20, pSidecars), pWin = host("m-p", "win-pour", 21, pSidecars);
+    await pPeer.write("d-board", {kind: "edit", doc: "board", name: "Alice"}, "create");
+    const boardDoc = {id: "board", name: "Board", kind: "pcb", items: [{id: "v1", kind: "via", x: 1, y: 1}]};
+    const pSession = {
+      grant: "grant-pour", readOnly: false,
+      document: id => id === "board" ? boardDoc : null,
+      project: {id: "pour-proj", documents: [boardDoc]},
+      getDocumentRef: id => id === "board" ? boardDoc : null,
+      modified: () => false, canEdit: () => true
+    };
+    const prevList = H.collabLocks, prevWrite = H.collabLockWrite, prevRemove = H.collabLockRemove;
+    H.collabLocks = () => pWin.list();
+    H.collabLockWrite = (g, k, d, m) => pWin.write(k, d, m);
+    H.collabLockRemove = (g, k) => pWin.remove(k, false);
+    const blockedEvs = [];
+    const offBlocked = L.on(e => { if (e.type === "blocked") blockedEvs.push(e); });
+    try {
+      await select(pSession);
+      assert.ok(L.manager()?.blocked("board"), "board is read-only under Alice's lock");
+      assert.equal(editListeners.length, 1, "attach() subscribes backstop via nav.onEdit");
+      const backstop = editListeners[0];
+      // 1. Derived pour update updates ro snapshot without reverting or warning.
+      boardDoc.sourcePourSignature = "0123456789abcdef";
+      boardDoc.pcbDrawing = {annotations: {}, pours: [{id: "reg-1", polygon: "p1", layer: "Top"}]};
+      backstop({source: "pours"});
+      assert.equal(boardDoc.sourcePourSignature, "0123456789abcdef", "backstop({source: 'pours'}) keeps derived pour signature");
+      assert.equal(boardDoc.pcbDrawing.pours.length, 1, "backstop({source: 'pours'}) keeps derived pours");
+      assert.equal(blockedEvs.length, 0, "backstop({source: 'pours'}) emits no blocked warning");
+      // 2. Shown-only detail is ignored.
+      backstop({shown: true});
+      assert.equal(blockedEvs.length, 0);
+      // 3. Unauthorized authored edit reverts to the synced snapshot (keeping poured copper) and emits blocked.
+      boardDoc.name = "Tampered";
+      boardDoc.items[0].x = 999;
+      backstop({});
+      assert.equal(boardDoc.name, "Board", "backstop reverts unauthorized authored doc field");
+      assert.equal(boardDoc.items[0].x, 1, "backstop reverts unauthorized authored item change");
+      assert.equal(boardDoc.pcbDrawing.pours.length, 1, "backstop preserves poured copper synced by roSync()");
+      assert.equal(blockedEvs.length, 1, "backstop emits blocked warning on reverted edit");
+      await select(null); await L.disable();
+    } finally {
+      offBlocked();
+      H.collabLocks = prevList; H.collabLockWrite = prevWrite; H.collabLockRemove = prevRemove;
+    }
   }
 
   console.log("collab-lock: ok");

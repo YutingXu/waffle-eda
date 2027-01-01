@@ -13,7 +13,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Waffle.Windows
 {
-    sealed partial class WinFs : IHostFs
+    sealed partial class WinFs : IHostFs, IStagedLockFs
     {
         public StringComparer PathComparer => StringComparer.OrdinalIgnoreCase;
 
@@ -173,13 +173,13 @@ namespace Waffle.Windows
             return temporary;
         }
 
-        public void AtomicWrite(string path, byte[] bytes, bool privateFile, DateTime? modifiedUtc = null, bool collaborationLock = false)
+        public string StageLock(string path, byte[] bytes) => WriteTemporary(path, bytes, false, collaborationLock: true);
+
+        public void CommitStaged(string temporary, string path)
         {
-            var temporary = WriteTemporary(path, bytes, privateFile, collaborationLock);
             bool moved = false;
             try
             {
-                if (modifiedUtc.HasValue) File.SetLastWriteTimeUtc(temporary, modifiedUtc.Value);
                 // MoveFileEx replaces a link at the destination rather than writing through it, and
                 // MOVEFILE_WRITE_THROUGH returns only once the rename is on the drive.
                 // Antivirus and indexers hold files briefly, so retry a sharing violation a few times.
@@ -194,9 +194,20 @@ namespace Waffle.Windows
             finally { if (!moved) Native.DeleteFileW(temporary); }
         }
 
+        public void AtomicWrite(string path, byte[] bytes, bool privateFile, DateTime? modifiedUtc = null, bool collaborationLock = false)
+        {
+            var temporary = WriteTemporary(path, bytes, privateFile, collaborationLock);
+            try
+            {
+                if (modifiedUtc.HasValue) File.SetLastWriteTimeUtc(temporary, modifiedUtc.Value);
+            }
+            catch { Native.DeleteFileW(temporary); throw; }
+            CommitStaged(temporary, path);
+        }
+
         public bool AtomicCreate(string path, byte[] bytes)
         {
-            var temporary = WriteTemporary(path, bytes, false);
+            var temporary = WriteTemporary(path, bytes, false, collaborationLock: true);
             bool moved = false;
             try
             {

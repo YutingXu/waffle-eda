@@ -20,6 +20,11 @@ import tempfile
 import unicodedata
 import uuid
 
+_NATIVE_DIR = str(Path(__file__).resolve().parents[1])
+if _NATIVE_DIR not in sys.path:
+    sys.path.insert(0, _NATIVE_DIR)
+from collab_lock_common import is_collab_lock_filename
+
 
 MAGIC = b"WAFFLE-TXN 1\n"
 CHUNK = 256 * 1024
@@ -2751,15 +2756,7 @@ class FolderWatch:
 
     @staticmethod
     def _is_collab_lock(directory, name, manifest):
-        if directory != ():
-            return False
-        prefix = manifest + "."
-        suffix = ".waffle-lock"
-        if not (name.startswith(prefix) and name.endswith(suffix)):
-            return False
-        key = name[len(prefix):-len(suffix)]
-        return (1 <= len(key) <= 64 and key.isascii() and key[0].isalnum()
-                and all(ch.isalnum() or ch in "-_" for ch in key))
+        return directory == () and is_collab_lock_filename(name, manifest)
 
     def drain(self):
         folders_changed = False

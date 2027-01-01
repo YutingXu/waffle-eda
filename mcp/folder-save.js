@@ -186,9 +186,10 @@ globalThis.WaffleMCPFolderSave = (() => {
       checkWritable(old);
       const prior = oldDocs.get(id) ?? oldLibrary.get(id);
       const next = docs.get(id) ?? library.get(id), isDoc = docs.has(id) || oldDocs.has(id);
+      const docMeta = isDoc ? {id, name: next?.name || prior?.name || ref?.name || ""} : null;
       if (additive && (!old || !prior || !next || old.readOnly || prior.kind !== next.kind || prior.name !== next.name)) throw readOnly();
       if (!next) {
-        plan.push({path: ref.path, remove: true}); refs.delete(id);
+        plan.push({path: ref.path, remove: true, ...(docMeta && {doc: {...docMeta, path: ref.path}})}); refs.delete(id);
         membershipChanged = true; continue;
       }
       const suffix = isDoc ? F.documentSuffix[next.kind] : ".wlib";
@@ -232,10 +233,13 @@ globalThis.WaffleMCPFolderSave = (() => {
         const caseOnly = Boolean(old && F.pathKey(path) === F.pathKey(ref.path));
         if (!caseOnly && saved.manifest.members.some(m => m.id !== id && F.pathKey(m.path) === F.pathKey(path)))
           throw Error("Cannot reuse saved document filename " + path + " in the same folder transaction where it is removed or renamed away; commit the removal or rename first.");
-        if (old && caseOnly) plan.push({path: ref.path, remove: true});
-        plan.push(own(file, path));
-        if (old && !caseOnly) plan.push({path: ref.path, remove: true});
-      } else if (delta.changedRows || delta.headerChanged) plan.push(changed(path, delta));
+        if (old && caseOnly) plan.push({path: ref.path, remove: true, ...(docMeta && {doc: {...docMeta, path: ref.path}})});
+        plan.push({...own(file, path), ...(docMeta && {doc: {...docMeta, path}})});
+        if (old && !caseOnly) plan.push({path: ref.path, remove: true, ...(docMeta && {doc: {...docMeta, path: ref.path}})});
+      } else if (delta.changedRows || delta.headerChanged) {
+        const entry = changed(path, delta);
+        if (entry) plan.push(docMeta ? {...entry, doc: {...docMeta, path}} : entry);
+      }
     }
     const blockOrderItems = [];
     if (layoutBlocksChanged) {

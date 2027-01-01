@@ -1,6 +1,7 @@
 "use strict";
 globalThis.WaffleReviewNotes=(()=>{
-  const G=globalThis,M=G.WaffleMarkup,W=G.WaffleSheetWidgets,R=G.WaffleReviewComments,RUI=G.WaffleReviewCommentsUI;
+  const G=globalThis,M=G.WaffleMarkup,W=G.WaffleSheetWidgets,R=G.WaffleReviewComments,RUI=()=>G.WaffleReviewCommentsUI;
+  const reviewAuthor=()=>RUI()?.author?.() || String(G.WaffleKernelHost.pref("collab.displayName","") || "").trim() || "Reviewer";
   const el=(tag,text)=>WaffleNavCommon.el(tag, text);
   const names={sticky:"Sticky note",callout:"Callout",reviewChecklist:"Review checklist",inkStroke:"Sketch"};
   const pretty=s=>s[0].toUpperCase()+s.slice(1);
@@ -49,10 +50,10 @@ globalThis.WaffleReviewNotes=(()=>{
   function editCurrent(id,label,fn,touchesReview=false) {
     const d=host.doc(),i=d.items.find(x=>x.id===id);
     if(!i)throw Error("The selected note was removed.");
-    host.edit(()=>fn(i,d,host.project()),label,touchesReview?[{fields:["review"]}]:[i],touchesReview?{documents:[],items:[]}:undefined);
+    host.edit(()=>fn(i,d,host.project()),label,touchesReview?R.REVIEW_TOUCHED:[i],touchesReview?R.REVIEW_SCOPE:undefined);
   }
   function makeThread(p,d,i,row) {
-    return R.add(p,{doc:d.id,anchor:{kind:"item",id:i.id,at:[i.x,i.y],label:"Review checklist"},text:row.text,author:RUI.author()}).id;
+    return R.add(p,{doc:d.id,anchor:{kind:"item",id:i.id,at:[i.x,i.y],label:"Review checklist"},text:row.text,author:reviewAuthor()}).id;
   }
   function place(type,at,text) {
     const d=host.doc(),p=host.project();
@@ -247,10 +248,10 @@ globalThis.WaffleReviewNotes=(()=>{
     if(k==="reviewChecklist"){
       for(const row of i.widget.state.rows) {
         const done=W.checked(p,row);
-        const c=input(s,row.text,done===true,x=>editCurrent(i.id,"Set Review status",live=>W.setDone(host.project(),live,row.id,x),!!row.threadId),{type:"checkbox"});
+        const c=input(s,row.text,done===true,x=>editCurrent(i.id,"Set Review status",live=>W.setDone(host.project(),live,row.id,x,row.threadId?{author:reviewAuthor()}:undefined),!!row.threadId),{type:"checkbox"});
         c.disabled=done===null;
         if(done===null)s.append(el("span","Review thread missing"));
-        if(row.threadId&&done!==null)btn(s,"Open in Comments",()=>RUI.focus(row.threadId,true));
+        if(row.threadId&&done!==null)btn(s,"Open in Comments",()=>RUI()?.focus?.(row.threadId,true));
       }
       btn(s,"Edit checklist",()=>editChecklist(i));return;
     }
@@ -304,7 +305,7 @@ globalThis.WaffleReviewNotes=(()=>{
     const choices=[["","Unlinked"],...R.threads(project,{doc:doc.id,status:"all"}).map(r=>[r.id,r.text])];
     input(parent,"Review thread",row.threadId || "",v=>{edit(live=>{if(v)live.threadId=v;else{live.done=t?.status==="resolved";delete live.threadId;}});render();},{options:choices});
     if(!t)btn(parent,"Create Review thread",()=>{edit(live=>{live.threadId=makeThread(project,doc,item,live);});render();});
-    else btn(parent,"Open in Comments",()=>{closeDialog();RUI.focus(t.id,true);});
+    else btn(parent,"Open in Comments",()=>{closeDialog();RUI()?.focus?.(t.id,true);});
   }
   function attach(h) {
     if(!h||host===h)return;host=h;

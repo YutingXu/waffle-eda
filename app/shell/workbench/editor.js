@@ -703,49 +703,17 @@
     PS.putBack(project,was);undoStore();journal()?.touch(project);
     return project;
   };
-  const collab=()=>WaffleKernelHost.get("collab");
-  const whyCollabDocument=(id,opts)=>{
-    const c=collab();
-    if(!c)return "";
-    if(typeof c.guardDocument==="function")return c.guardDocument(id,opts)||"";
-    return c.isDocumentBlocked?.(id)?"This document is locked by another editing session.":"";
-  };
-  const docMetaJSON=d=>JSON.stringify({...d,items:undefined});
-  function diffProjectIds(was,now){
-    const changed=new Set(),diffList=(a=[],b=[])=>{
-      const before=new Map();for(const o of a)if(o?.id)before.set(o.id,JSON.stringify(o));
-      const seen=new Set();
-      for(const o of b){if(!o?.id)continue;seen.add(o.id);if(!before.has(o.id)||JSON.stringify(o)!==before.get(o.id))changed.add(o.id);}
-      for(const id of before.keys())if(!seen.has(id))changed.add(id);
-    };
-    diffList(was?.library,now?.library);
-    const oldDocs=new Map((was?.documents||[]).filter(d=>d?.id).map(d=>[d.id,d]));
-    const newDocs=new Map((now?.documents||[]).filter(d=>d?.id).map(d=>[d.id,d]));
-    for(const [id,d] of oldDocs){
-      const next=newDocs.get(id);
-      if(!next){changed.add(id);for(const it of d.items||[])if(it?.id)changed.add(it.id);continue;}
-      if(docMetaJSON(d)!==docMetaJSON(next))changed.add(id);
-      diffList(d.items,next.items);
-    }
-    for(const [id,d] of newDocs){
-      if(oldDocs.has(id))continue;
-      changed.add(id);for(const it of d.items||[])if(it?.id)changed.add(it.id);
-    }
-    return [...changed];
-  }
-  function collabChangedIds(state,touched){
+  const collab=()=>WaffleKernelHost.collab();
+  function collabChangedIds(state){
     const c=collab();
     if(!c||(typeof c.objectsBlocked==="function"&&!c.objectsBlocked(null)))return [];
+    const filter=typeof c.lockedIds==="function"?c.lockedIds():null;
     if(UNDO&&state&&state.project==null){
       const J=journal();
-      if(typeof J?.changedIds==="function"){
-        const filter=typeof c.lockedIds==="function"?c.lockedIds():null;
-        const ids=J.changedIds(state.pos,touched,filter);
-        if(ids)return ids;
-      }
+      return typeof J?.changedIds==="function"?J.changedIds(state.pos,filter):null;
     }
-    if(state?.project!=null)return diffProjectIds(JSON.parse(state.project),project);
-    return [];
+    if(state?.project!=null)return WaffleCommit.diffProjectIds(JSON.parse(state.project),project,filter);
+    return null;
   }
   const snapshot=()=>{followJournal();A.locks.begin();const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture(),projectEpoch:activeEntry.projectEpoch,draft:WaffleRevisionRecord.draftState(project)};
     if(!undoStore())return {project:JSON.stringify(project),...meta};
@@ -765,14 +733,15 @@
   function whyClosed(targets){
     const files=folder();
     if(files&&targets.some(id=>!files.canEdit(id)))return "This Waffle document is read-only.";
-    for(const id of targets){const why=whyCollabDocument(id,{silent:true});if(why)return why;}
+    const c=collab();
+    if(c)for(const id of targets){const why=c.guardDocument?.(id,{silent:true});if(why)return why;}
     return "";
   }
   // How WaffleCommit reads, marks and puts back the open design. (A second window drafts: its main window is asked.)
   const keeper={
     project:()=>project,journal,defs:()=>defs,mark:snapshot,
     lockedChanges:(state,hint)=>lockedChanges(state,hint),
-    changedIds:(state,touched)=>collabChangedIds(state,touched),
+    changedIds:state=>collabChangedIds(state),
     putBack(state,way,error){
       project=revive(state,null,way);current=state.current;assignSelection(state.ids||[state.selected].filter(Boolean),state.selected);
       refreshDefs();invalidateViews(doc());refresh();
@@ -780,7 +749,7 @@
     },
     released:state=>state&&revisionBlocked()?"released":"",
     closed:work=>mirrorWorkspace()?"":whyClosed(work.documents),
-    held:ids=>{const c=collab();return c?(c.guardObjects?.(ids,{silent:true})||c.held?.(ids)||""):"";},
+    held:ids=>collab()?.guardObjects?.(ids,{silent:true})||"",
     failed:name=>WaffleLazy.failed(name),
     report:error=>globalThis.WaffleDiagnostics?.failed(error),
   };
@@ -833,20 +802,32 @@
     if(live){if(redo||tree||n<-1)info("Finish or cancel the "+live.name+" first.");else if(live.back)live.back();else live.cancel();return;}
     if(mirrorWorkspace())return !starter&&forwardMirror(redo?"redo":"undo");
     if(drag)endDrag(true);
-    syncCollabSession(true);
     const c=collab();
-    const liveUndo=!tree&&typeof c?.undo==="function"&&(typeof c.active==="function"?c.active():!!c.historyAvailability?.());
+    if(tree&&c?.liveActive?.()){
+      const msg="Leave the live session before switching history branches.";
+      if(requestDoc)throw Error(msg);
+      return refuse(msg);
+    }
+    const liveUndo=!tree&&typeof c?.undo==="function"&&c.historyAvailability?.()!=null;
+    if(liveUndo){
+      if(requestDoc){const locked=c.guardDocument?.(requestDoc,{silent:true});if(locked)throw Error(locked);}
+      if(requestDoc?WaffleRevisionRecord.blocked(project):revisionBlocked()){
+        if(requestDoc)throw Error(WaffleRevisionRecord.message(project));
+        return false;
+      }
+      const res=c.undo(redo,{silent:!!requestDoc});
+      if(res&&typeof res==="object"){
+        if(res.refused){if(requestDoc)throw Error(res.refused);return refuse(res.refused);}
+        if(res.handled)return;
+      }else if(res)return;
+    }
     const source=n>0?future:history,target=n>0?history:future;
     const next=tree||n&&source[source.length-Math.min(Math.abs(n),source.length)],other=!!next&&next.projectEpoch!==activeEntry.projectEpoch;
     const guardDocs=new Set([requestDoc||current]);
-    if(!liveUndo&&next&&!other&&next.current)guardDocs.add(next.current);
-    for(const id of guardDocs){
-      const locked=whyCollabDocument(id,{silent:true});
+    if(next&&!other&&next.current)guardDocs.add(next.current);
+    if(c)for(const id of guardDocs){
+      const locked=c.guardDocument?.(id,{silent:true});
       if(locked){if(requestDoc)throw Error(locked);return refuse(locked);}
-    }
-    if(!tree&&typeof c?.undo==="function"){
-      if(liveUndo){if(revisionBlocked())return false;if(c.undo(redo))return;}
-      else if(!WaffleRevisionRecord.blocked(project)&&c.undo(redo))return;
     }
     if(!tree&&!source.length)return;
     // A step that brings another project back (an Open undone or redone; a branch of the history across one) is a
@@ -1306,7 +1287,7 @@
   // edited: the call follows an edit that changed only objects (refreshEdited). The controls are then those
   // of the last sync, and they are visited again only when a state they show has moved since.
   let toolState=null,toolNodes=null,toolNeeds=null,toolAsks=[],layerState=null,checkState=null,checkNodes=null;
-  function syncTools(edited=false){chromeTools=false;syncCollabSession(true);if(!edited)pcbEdit?.sync?.();const h=collab()?.historyAvailability?.();
+  function syncTools(edited=false){chromeTools=false;if(!edited)pcbEdit?.sync?.();const h=collab()?.historyAvailability?.();
     selectComponent();
     // What the layer control shows: the lists are the same objects for as long as the board uses the same layers.
     const layersNow=()=>pcb()&&globalThis.WafflePCBLayerBar?[currentLayers(),WafflePCBLayerBar.otherLayers(navHost),layer,layerMode,viewportVisible,[...hidden].join("\n")]:null;
@@ -1485,18 +1466,12 @@
   // no later step holds them. Documents and library entries read from disk are recorded as they are installed
   // (folder-project-ui.js install, uninstall: U.reconcile); what is left is the project's own fields (its settings, the
   // revision list and record), so the seal names those: what was read asks for no whole-project comparison.
-  function sealHistory(read=false){if(UNDO?.seal)UNDO.seal(history,future,read?[{fields:true}]:undefined,drag?.before);else{history=[];future=[];}lockRevert=null;refresh();}
-  let collabLive=false,offCollabSession=null;
-  function syncCollabSession(quiet=false){
-    const liveNow=!!collab()?.active?.();
-    if(liveNow===collabLive)return;
-    collabLive=liveNow;
-    if(!quiet)syncTools();
-  }
+  function sealHistory(read=false){if(UNDO?.seal)UNDO.seal(history,future,read==="synced"?"synced":read?[{fields:true}]:undefined,drag?.before);else{history=[];future=[];}lockRevert=null;refresh();}
+  let offCollabSession=null;
   WaffleKernelHost.when("collab",c=>{
     offCollabSession?.();
-    offCollabSession=c?.onSessionChange?.(()=>syncCollabSession())||null;
-    syncCollabSession();
+    offCollabSession=c?.onSessionChange?.(()=>syncTools())||null;
+    if(c?.historyAvailability?.()!=null)syncTools();
   },"editor-collab-session");
   function edit(fn,label,touched,scope){
     if(revisionBlocked())return false;
@@ -1524,7 +1499,6 @@
       error=>{info(error.message);return error.unknown?{unknown:true,error:error.message}:error.changed?{changed:true}:false;});
   }
   function applyEdit(fn,label,touched,amending,scope){
-    syncCollabSession(true);
     const mirror=mirrorWorkspace();
     if(mirror){
       const held=scope?.items?keeper.held(scope.items):"";
@@ -1871,7 +1845,6 @@
     // Close Project or replacing Starter: drop any prior Undo journal and start from a clean baseline.
     if(o.closeProject||wasStarter)resetHistory();
     showProject(p,targetDocId(p,o),{quiet:o.dirty===false||!!o.starter,same:mirror,sameRevision:mirror&&!!o.sameRevision,nextStarter:!!o.starter});
-    syncCollabSession(true);
     importSessionChanged();
     notifyGitBindingChanged(false);
   }
@@ -4076,7 +4049,7 @@
     // The design's files as a save would leave them (folder-project.js designFiles): a revision's snapshot.
     designFiles:override=>folder()?.designFiles?.(override)||Promise.resolve(null),
     // A release is a point Undo does not cross (revisions-ui.js): a released revision's label is never free again.
-    sealHistory:o=>sealHistory(!!o?.read),
+    sealHistory:o=>sealHistory(o?.synced?"synced":!!o?.read),
     selection:()=>[...selectedIds],selectedItems,fieldFocus,tool:()=>tool,
     // The tool buttons' pressed, disabled, hidden and named states, as after an action (bars.js redraws the Active Bar).
     // lastInfo: what the status bar was last told; after edit() returned false, why.
@@ -4209,7 +4182,7 @@
     // true also asks an autosave (interruptedRefill's marker, a collaborator's edit). In a folder the journal
     // is synced first, so a kept change reaches the folder session even right after the folder opened.
     // Returns the hints of the dimensions that followed it (WaffleCommit.arrived).
-    derive(fn,{source,touched,persistDerived}={}){
+    derive(fn,{source,touched,persistDerived,sealHistory:seal=false}={}){
       // (Copper touches nothing a move holds, so it lands under it.)
       const pours=source==="pours",resume=pours?null:clearForEdit(touched,{derived:true}).resume;
       if(folder()){undoStore();journal()?.sync(project);}
@@ -4217,7 +4190,7 @@
         fn();
         const followed=pours?[]:WaffleCommit.arrived(project,touched);
         change({source,touched:touched&&[].concat(touched,followed),derived:true,persistDerived});
-        if(source==="collaboration-lock")sealHistory();
+        if(seal)sealHistory();
         return followed;
       }finally{resume?.();}
     },
