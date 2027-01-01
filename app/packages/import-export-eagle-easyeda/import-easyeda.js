@@ -77,19 +77,26 @@ globalThis.WaffleEasyEDAImport = (() => {
   // A path of several rings fills by even-odd: a ring inside another is a hole in it, and a ring in that is copper again.
   // A ring given twice counts once. The polygon kernel joins rings that touch or cross. points has the holes cut in, for a
   // reader of one ring.
-  const WHOLE = "A filled region whose rings could not be joined is filled whole, without its holes, near ";
+  const WHOLE = "A filled region whose holes could not be cut out is filled whole, without its holes, near ";
+  const CANCELLED = "The rings of a filled region leave no area between them, so the largest one is filled, near ";
+  // The sides of a ring and its extent, whatever its first point, its direction and the points along a side.
+  function ringKey(ring) {
+    const points = ring.map(p => p.map(r4)).filter((p, i, a) => !A.same(p, a.at(i - 1))), next = (a, i) => a[(i + 1) % a.length];
+    const off = ([x, y], a, b) => Math.abs((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) > 2e-4 * Math.hypot(b[0] - a[0], b[1] - a[1]) || A.same(a, b);
+    const corners = points.filter((p, i) => off(p, points.at(i - 1), next(points, i))), xs = points.map(p => p[0]), ys = points.map(p => p[1]);
+    return [...corners.map((p, i) => [p.join(), next(corners, i).join()].sort().join(" ")).sort(), ...[xs, ys].flatMap(v => [v.reduce((a, b) => Math.min(a, b)), v.reduce((a, b) => Math.max(a, b))])].join("|");
+  }
   function regions(rings, notes) {
-    const sides = ring => ring.map((p, i) => [p, ring[(i + 1) % ring.length]].map(q => q.map(r4).join()).sort()).filter(([a, b]) => a !== b);
-    const once = new Map(rings.map(ring => [sides(ring).sort().join(" "), ring])), list = [...once.values()];
+    const list = [...new Map(rings.map(ring => [ringKey(ring), ring])).values()];
     if (list.length < 2) return list.map(points => ({points}));
     const edges = ring => ring.map((a, i) => ({kind: "line", a, b: ring[(i + 1) % ring.length]})), closed = ring => [...ring, ring[0]], size = ring => Math.abs(G().area(ring));
-    const whole = ring => { notes.add(WHOLE + ring[0].map(r4).join(", ")); return {points: closed(ring)}; };
+    const whole = (ring, why) => { notes.add(why + ring[0].map(r4).join(", ")); return {points: closed(ring)}; };
     const areas = WafflePolygonOverlay.boolean([list], ([winding]) => winding % 2 !== 0, 1e6).map(a => ({outline: a.outline.map(p => p.map(r6)), holes: a.holes.map(h => h.map(p => p.map(r6)))}));
-    if (!areas.length) return [whole(list.reduce((a, b) => size(b) > size(a) ? b : a))];
+    if (!areas.length) return [whole(list.reduce((a, b) => size(b) > size(a) ? b : a), CANCELLED)];
     return areas.map(({outline, holes}) => {
       if (!holes.length) return {points: closed(outline)};
       const cutouts = holes.map(edges), path = WaffleBoardShapeSources.cutInContours(edges(outline), cutouts);
-      if (!path) return whole(outline);
+      if (!path) return whole(outline, WHOLE);
       const points = WaffleBoardShape.flattenContour(path);
       return {points, regionShape: {version: 1, contour: edges(outline), cutouts, sig: WaffleBoardShape.signature(points)}};
     });
@@ -940,7 +947,7 @@ globalThis.WaffleEasyEDAImport = (() => {
     for (const [id, name] of Object.entries(table)) byName[name] ??= +id;
     return name => { const m = /^Inner (\d+)$/.exec(name || ""); return byName[name] || (m && +m[1] >= 1 && +m[1] <= 32 ? inner + +m[1] : 0); };
   }
-  const tables = {U, MIL, ownName: name => PLAIN_NAME.test(name || "") ? "" : name || "", locks: {sheet: SHEET_LOCK, board: BOARD_LOCK}, standardLayer: writeLayers(STD_LAYERS, 20, {Outline: 10})};
+  const tables = {U, MIL, partFields: STANDARD_FIELDS, ownName: name => PLAIN_NAME.test(name || "") ? "" : name || "", locks: {sheet: SHEET_LOCK, board: BOARD_LOCK}, standardLayer: writeLayers(STD_LAYERS, 20, {Outline: 10})};
   const shared = {
     soft, num, norm, minorNum, on, used, outlineSource, finishOutline, textPaint, painted, regions, placed, pick, addPin, rectPath, isCopper, boardRules, namedStack,
     arcItemPoints, usedInnerMax, writeLayers, r4, r6, DASHED, dashed, OFF_BOARD, LOCKS, FILLS, PLAIN_NAME, ASSUMED, INCOMPLETE, ELECTRIC, drawing

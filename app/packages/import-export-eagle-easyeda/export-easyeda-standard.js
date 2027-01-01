@@ -82,17 +82,24 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       for(let k=head.length;k<at;k++)head[k]="";
       head[at]=1;return head.join("~")+(end<0?"":text.slice(end));
     }
-    const attributes=pairs=>pairs.map(clean).join("`")+"`";
+    // The parameters of a part: EasyEDA's own, then those of the part that do not take one of its names (the last one counts).
+    const attributes=(own,given)=>{
+      const pairs=Object.entries(own);
+      for(const [k,v] of Object.entries(given || {}))if(typeof v==="string" || typeof v==="number"){
+        if(!tables().partFields.has(k))pairs.push([k,v]);
+        else if(String(v)!==String(own[k==="Value"?"value":k] ?? ""))add("Part parameter","dropped","EasyEDA Standard keeps the name "+JSON.stringify(k)+" for its own parameter.");
+      }
+      return pairs.flat().map(clean).join("`")+"`";
+    };
     // strokeStyle 1 is dashed (EasyEDA Standard schematic file format).
     const poly=(ps,closed,fill,width,dash=false)=>row(closed?"PG":"PL",points(ps),"#880000",n(width ?? .254),+dash,fill?"#FFFFFF":"none",id(),0);
     function symbol(item,def) {
       const geo=Waffle.gate(def?.symbol,item,def); if(!geo)return null;
       const abs=p=>Waffle.world(p,item), unit=geo!==def.symbol && (Waffle.unitOf(item) || 1);
       const refs=item.ref+(unit?"."+unit:""), prefix=(def.prefix || "U")+"?"+(unit?"."+unit:"");
-      const params=["package",def.footprint?.name || def.footprintName || "","pre",prefix,"spiceSymbolName",def.name,"value",item.value ?? def.value ?? ""];
-      for(const [k,v] of Object.entries({...def.parameters,...item.parameters}))if(typeof v==="string" || typeof v==="number")params.push(k,v);
+      const params=attributes({package:def.footprint?.name || def.footprintName || "",pre:prefix,spiceSymbolName:def.name,value:item.value ?? def.value ?? ""},{...def.parameters,...item.parameters});
       for(const k of Object.keys(item.paramShow || {}))if(item.paramShow[k])add("Shown parameter","dropped","EasyEDA Standard shows no parameter beside its part, only the designator and the value.");
-      const sub=[row("LIB",...pt(loc(item)),attributes(params),item.angle || 0,0,id(),0,"","","","",item.excludeFromBOM?"no":"yes"),
+      const sub=[row("LIB",...pt(loc(item)),params,item.angle || 0,0,id(),0,"","","","",item.excludeFromBOM?"no":"yes"),
         fieldText("P",item,abs(item.refAt || [-2.54,-2.54]),refs,item.showRef!==false,item.schPaint?.ref),
         fieldText("N",item,abs(item.valueAt || [-2.54,2.54]),item.value ?? def.value ?? "",item.showValue!==false,item.schPaint?.value)];
       const drawing=c.pinDrawing(geo,def);
@@ -199,7 +206,8 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       // Standard footprints have no mirror flag: a mirrored part writes its reflected footprint.
       const {item:frame,footprint:fp}=Waffle.pcbMirror.placed(i,chosen);
       const textItem=stands.item, abs=p=>Waffle.world(p,textItem), local=p=>Waffle.world(p,frame), angle=i.angle || 0, silk=layer(i.layer==="Bottom"?"Bottom silk":"Silk");
-      const sub=[row("LIB",...pt(loc(i)),attributes(["package",fp.name || def.name,"pre",(def.prefix || "U")+"?","value",i.value || "",...Object.entries(i.parameters || {}).flat()]),-(stands.item.angle || 0),"",id(),i.layer==="Bottom"?2:1,"",0),
+      if(i.excludeFromBOM)add("Part left out of the BOM","dropped","EasyEDA Standard has this setting on a sheet only.");
+      const sub=[row("LIB",...pt(loc(i)),attributes({package:fp.name || def.name,pre:(def.prefix || "U")+"?",value:i.value || ""},i.parameters),-(stands.item.angle || 0),"",id(),i.layer==="Bottom"?2:1,"",0),
         ...[["P","ref",textItem.refAt || [-2,-2],i.ref],["N","value",textItem.valueAt || [-2,2],i.value ?? def.value ?? ""]].map(([role,field,at,text])=>{
           const {row:style,shown}=c.boardLabel(textItem,field);
           return boardText(role,abs(style?.at || at),text,(textItem.angle || 0)+(style?.angle || 0),layer(style?.layer) || silk,style,shown);
