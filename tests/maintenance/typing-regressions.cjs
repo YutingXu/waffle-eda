@@ -26,6 +26,7 @@ class FakeNode {
   contains(node) { return this.all().includes(node); }
   getClientRects() { return [this.getBoundingClientRect()]; }
   get parentElement() { return this.parentNode; }
+  get rows() { return this.children.filter(c => c.tagName === "TR"); } // (of a <tbody>)
   append(...nodes) { for (const n of nodes) { const c = typeof n === "string" ? Object.assign(new FakeNode("#text"), {_text: n}) : n; c.remove?.(); c.parentNode = this; this.children.push(c); } }
   prepend(...nodes) { const old = this.children; this.children = []; this.append(...nodes); this.children.push(...old); }
   after(...nodes) { const all = this.parentNode.children, rest = all.splice(all.indexOf(this) + 1); this.parentNode.append(...nodes); all.push(...rest); }
