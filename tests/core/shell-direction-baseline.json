@@ -234,7 +234,6 @@
   "shell/navigation/nets-table.js|WaffleRouter": 1,
   "shell/navigation/nets-table.js|WaffleRules": 2,
   "shell/navigation/project-connections.js|WaffleRules": 1,
-  "shell/navigation/project-tree.js|WaffleConnectionPreview": 8,
   "shell/navigation/project-tree.js|WaffleMultichannel": 1,
   "shell/navigation/split-follow.js|WaffleAgentOverlay": 1,
   "shell/navigation/split-follow.js|WaffleConnectionPreview": 1,
