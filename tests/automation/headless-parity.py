@@ -184,7 +184,7 @@ class Inventory(unittest.TestCase):
             worker = load("bundle_worker_script", ROOT / "scripts" / "bundle-worker.py")
         app = ROOT / "app"
         table = json.loads((app / "translator-worker-modules.js").read_text(encoding="utf-8").split(" = ", 1)[1].rstrip(";\n"))
-        guarded = re.compile(r'^if \(!globalThis\.\w+ && typeof require === "function"\) require\("([^"]+)"\);', re.M)
+        guarded = re.compile(r'^if ?\(!globalThis\.\w+ ?&& ?typeof require ?=== ?"function"\) ?require\("([^"]+)"\);', re.M)
         missing = set()
         for bundle, files in table.items():
             for file in files:

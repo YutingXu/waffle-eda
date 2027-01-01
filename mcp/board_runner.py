@@ -224,7 +224,7 @@ MODULES = ModuleTable({
     "polygon-pour": _app("packages/pcb-pours/polygon-pour", "project-session", "rule-scope-demand", "geometry", "polygon-overlay", "model", "pcb-appearance", "pcb-text", "sch-appearance", "pcb-pours", "board-shape", "stackup", "rigid-flex", "rules", "engine-core", "rooms", "dfa", "viastack"),
     "pour-manager": _app("packages/pcb-pours/pour-manager", "polygon-pour", "pcb-edit"),
     "kicad-footprint": _app("packages/import-export-kicad/kicad-footprint", "part-body", "kicad-records", "model", "net-ties", "pcb-appearance", "pcb-text", "pcb-draw", "board-shape", "mask-openings"),
-    "kicad-export": _app("packages/import-export-kicad/kicad-export", "kicad-records", "kicad-copper", "kicad-footprint", "model", "stackup", "flex-transfer", "rigid-flex", "viastack", "mask-openings", "pcb-draw", "design-query-parser", "rules", "pcb-pours", "polygon-pour", "pcb-appearance",
+    "kicad-export": _app("packages/import-export-kicad/kicad-export", "multichannel", "kicad-records", "kicad-copper", "kicad-footprint", "model", "stackup", "flex-transfer", "rigid-flex", "viastack", "mask-openings", "pcb-draw", "design-query-parser", "rules", "pcb-pours", "polygon-pour", "pcb-appearance",
                         "pcb-text", "designator-place", "board-shape", "zip"),
     "kicad-library-export": _app("packages/import-export-kicad/kicad-library-export", "kicad-records", "kicad-footprint", "model", "pcb-appearance", "sch-appearance", "sch-curves", "board-shape", "zip"),
     "frame-conversion": _app("packages/translator-worker/frame-conversion", "hierarchy", "sch-objects", "sch-appearance", "multichannel", "erc"),
