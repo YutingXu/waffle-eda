@@ -2,8 +2,6 @@
 // Shell direction & WaffleKernelHost port checks:
 // 1. app/shell/ may not gain uses of app/packages/ (globals or paths). Today's uses are counted per
 //    file and target in shell-direction-baseline.json, which may only shrink (tests/support/ratchet.cjs).
-//    Generated shell/commands-keymap/command-catalog.js is left out until Step 1 moves it, so the count
-//    never depends on whether scripts/butter-catalog.py has been run.
 // 2. Globals defined in both app/shell/ and app/packages/ must match REDEFINED below (no new stand-ins).
 // 3. WaffleKernelHost port checks over all non-generated app/ scripts (and index.html inline scripts):
 //    - Every port asked for via get(), when() or version() must have at least one provide() provider in app/.
@@ -20,7 +18,7 @@ const {settle, lower} = require("../support/ratchet.cjs");
 
 const SHELL = LAYERS.indexOf("shell"), PACKAGES = LAYERS.indexOf("packages");
 const ENFORCED = ["shell"];
-const COMMAND_CATALOG = "shell/commands-keymap/command-catalog.js";
+const GENERATED_ROOT = new Set(["butter-catalog.js"]);
 const WORKER_SOURCE = /(?:^|\/)(?:[\w-]+-)?worker-source\.js$/;
 const KERNEL_HOST_FILE = "kernel/trace/kernel-host.js";
 const PORT_METHODS = new Set(["provide", "get", "when", "version"]);
@@ -32,9 +30,7 @@ const REDEFINED = {};
 // Ports that app/packages/ provides and app/shell/ asks for (port -> owner file in app/packages/).
 // May only shrink: remove an entry once app/shell/ stops asking for it or the owner moves down.
 const SHELL_PORTS = {
-  importSidecars: "packages/translator-worker/import-sidecars.js",
   prefs: "packages/drc/drc-worker.js", // only for the DRC worker; shell/prefs-theme-i18n/{theme,prefs}.js provide "prefs" in the page
-  translatorProvenance: "packages/translator-worker/translator-provenance.js",
 };
 
 // Extract all WaffleKernelHost.{provide,get,when,version} calls in one token stream, following local
@@ -383,12 +379,12 @@ function checkHostPorts(callsByFile, shellPorts) {
   return {provided, asked, nonLiteral, shellPkgPorts, problems};
 }
 
-// Collect shell -> packages uses from parsed scripts, always excluding generated command-catalog.js.
+// Collect shell -> packages uses from parsed scripts.
 function collectShellUses(scripts, homes) {
   const found = new Map();
   let total = 0, fileCount = 0;
   for (const {f, layer, tok} of scripts) {
-    if (layer !== SHELL || f === COMMAND_CATALOG) continue;
+    if (layer !== SHELL) continue;
     const uses = upward(tok, SHELL, homes);
     if (!uses.size) continue;
     fileCount++;
@@ -416,18 +412,15 @@ function countRootPackageRefs(rootScripts, homes) {
 // ---- Self-test -------------------------------------------------------------------------------
 {
   const homes = new Map([["WaffleShared", 0], ["WaffleKernel", 1], ["WaffleShell", 2], ["WafflePackage", 3]]);
-  // 1. Shell -> packages upward uses and command-catalog.js exclusion
+  // 1. Shell -> packages upward uses
   const sampleScripts = [
     {f: "shell/a.js", layer: SHELL, tok: scan("WafflePackage.f(); WaffleShell.g(); WaffleKernel.h(); require('../../packages/p/x.js'); // WafflePackage.z()")},
-    {f: COMMAND_CATALOG, layer: SHELL, tok: scan("WafflePackage.f(); require('packages/p/y.js');")},
     {f: "kernel/k.js", layer: 1, tok: scan("WafflePackage.f();")},
   ];
   const shellUses = collectShellUses(sampleScripts, homes);
   assert.equal(shellUses.total, 2);
   assert.equal(shellUses.fileCount, 1);
   assert.deepEqual([...shellUses.found.keys()], ["shell/a.js|WafflePackage", "shell/a.js|packages/p/x.js"]);
-  const withoutCatalog = collectShellUses(sampleScripts.filter(s => s.f !== COMMAND_CATALOG), homes);
-  assert.deepEqual([...withoutCatalog.found], [...shellUses.found]);
 
   // 2. Dual-layer twice detection for shell + packages only
   const both = homesOf([
@@ -558,7 +551,7 @@ function countRootPackageRefs(rootScripts, homes) {
 
 // ---- The app ---------------------------------------------------------------------------------
 const {files, source} = appScripts();
-const scripts = files.filter(f => layerOf(f) >= 0 && f !== COMMAND_CATALOG).map(f => ({f, layer: layerOf(f), tok: tokensOf(f)}));
+const scripts = files.filter(f => layerOf(f) >= 0).map(f => ({f, layer: layerOf(f), tok: tokensOf(f)}));
 const {homes, twice} = homesOf(scripts.flatMap(({layer, tok}) => defines(tok).map(name => [name, layer])), ENFORCED);
 assert.deepEqual([...twice].sort(), Object.keys(REDEFINED).sort(),
   "Globals that app/shell and app/packages both define, against REDEFINED in this check. A stand-in in app/shell hides every use of the package's global.");
@@ -577,7 +570,7 @@ assert.deepEqual(ratchetProblems, [], "\n" + ratchetProblems.join("\n"));
 if (fallen.length) assert.fail(lower(fallen));
 
 // ---- 2. WaffleKernelHost port checks ---------------------------------------------------------
-const portFiles = [...files, INLINE].filter(f => f !== COMMAND_CATALOG && !WORKER_SOURCE.test(f) && !f.startsWith("extensions/"));
+const portFiles = [...files, INLINE].filter(f => !GENERATED_ROOT.has(f) && !WORKER_SOURCE.test(f) && !f.startsWith("extensions/"));
 const callsByFile = new Map();
 for (const f of portFiles) {
   if (!source(f).includes("WaffleKernelHost")) continue;
@@ -588,9 +581,9 @@ const ports = checkHostPorts(callsByFile, SHELL_PORTS);
 assert.deepEqual(ports.problems, [], "\n" + ports.problems.join("\n"));
 
 // ---- 3. App-root package references (reported, not ratcheted) --------------------------------
-// Exclude generated worker bundles and generated app/extensions/ bundles (whose "packages/" paths
-// point to app/extensions/packages/, not app/packages/).
-const rootFiles = [...files.filter(f => layerOf(f) === -1 && !WORKER_SOURCE.test(f) && !f.startsWith("extensions/")), INLINE];
+// Exclude generated worker bundles, generated root manifests (butter-catalog.js), and generated
+// app/extensions/ bundles (whose "packages/" paths point to app/extensions/packages/, not app/packages/).
+const rootFiles = [...files.filter(f => layerOf(f) === -1 && !GENERATED_ROOT.has(f) && !WORKER_SOURCE.test(f) && !f.startsWith("extensions/")), INLINE];
 const rootRefs = countRootPackageRefs(rootFiles.map(f => ({f, tok: tokensOf(f)})), homes);
 const rootBreakdown = rootRefs.byFile.map(([f, n]) => f + ": " + n).join(", ");
 

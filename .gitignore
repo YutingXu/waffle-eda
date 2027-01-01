@@ -36,7 +36,7 @@ native/tests/macos-harness/target/
 /app/packages/fab-outputs/presets/*.js
 /app/search-data.js
 /app/getting-started-guide.js
-/app/shell/commands-keymap/command-catalog.js
+/app/butter-catalog.js
 /app/shell/commands-keymap/legacy-command-contract.js
 /app/packages/ai-assistant/agent-tool-list.js
 /app/packages/notebook-authoring/notebook-fonts/faces.js

@@ -213,7 +213,7 @@ async function letGo() {
 
 async function everyKind() {
   const {project: any, board: one} = census(), known = new Set(requests(any, one, true).map(([operation]) => operation));
-  for (const file of ["design-worker.js", "design-query-worker.js", "find-worker.js", "schematic-worker.js"]) for (const [, name] of fs.readFileSync(appFile(file), "utf8").matchAll(/"((?:eco|pcb|find|query|schematic)-[a-z-]+)"/g))
+  for (const file of ["design-worker.js", "design-worker-modules.js", "design-query-worker.js", "find-worker.js", "schematic-worker.js"]) for (const [, name] of fs.readFileSync(appFile(file), "utf8").matchAll(/"((?:eco|pcb|find|query|schematic)-[a-z-]+)"/g))
     assert.ok(known.has(name), "requests() asks no " + name);
   for (const many of [1, "undefined"]) {
     const {project: p, board} = census(), index = p.documents.indexOf(board), asked = requests(p, board, true), W = pair({many}), r = scoped.rng(3);

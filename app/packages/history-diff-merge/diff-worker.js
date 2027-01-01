@@ -71,7 +71,7 @@ globalThis.WaffleDiffWorker = (() => {
           load(false);
           if (!globalThis.WaffleSHA256) importScripts("../../shared/encoding-crypto/sha256.js");
           if (!globalThis.WaffleFormat2Git) importScripts("../../shared/encoding-crypto/order-keys.js", "../../kernel/format2/source-file.js", "../../kernel/format2/format-2-codec.js", "../../kernel/format2/format-2-units.js", "../../kernel/format2/format-2-values.js",
-            "../../kernel/format2/format-2-model.js", "../translator-worker/import-sidecars.js", "../../kernel/format2/format-2-closure.js", "../../shared/encoding-crypto/zip.js", "../../shared/encoding-crypto/vendor/zipjs-deflate.js",
+            "../../kernel/format2/format-2-model.js", "../../kernel/format2/import-sidecars.js", "../../kernel/format2/format-2-closure.js", "../../shared/encoding-crypto/zip.js", "../../shared/encoding-crypto/vendor/zipjs-deflate.js",
             "../../kernel/format2/format-2-models.js", "../../shell/project-io-staging/folder-project-engine.js", "./project-history-summary.js", "./format-2-git.js");
           self.postMessage({result: await globalThis.WaffleFormat2Git.run(e.data.folder)});
           return;
