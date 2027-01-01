@@ -1043,7 +1043,7 @@ function pourArea(regions, layer) {
   const files = save("standard"), names = report.filter(r => /^Part parameter/.test(r)).map(r => /"(.*)"/.exec(r)[1]).sort(), standard = importFiles(files).model;
   assert.deepEqual(names, ["Contributor", "Contributor", "package", "package"], "a name of EasyEDA's is not the part's, and the same value is no loss");
   assert.equal(report.filter(r => /^Part left out of the BOM/.test(r)).length, 1, "a board of EasyEDA Standard has no such setting");
-  for (const doc of standard.documents) { const back = doc.items.find(i => i.ref === "U1"), def = defsOf(standard).get(back.def); assert.deepEqual([def.footprintName || def.footprint.name, back.parameters], ["FPX", {...doc.kind === "schematic" && {Grade: "A", Name: "nm"}, Note: "n"}], doc.kind); }
+  for (const doc of standard.documents) { const back = doc.items.find(i => i.ref === "U1"), def = defsOf(standard).get(back.def); assert.deepEqual([def.footprintName || def.footprint.name, back.parameters], ["FPX", {Grade: "A", Name: "nm", Note: "n"}], doc.kind); }
   assert.match(files.map(f => f.text || dec.decode(f.bytes)).join(), /PL~[^"]*~#880000~[^~"]*~1~none/, "a dashed line is written dashed");
   const pro = importFiles(save("pro")).model;
   assert.deepEqual(report.filter(r => /^Part parameter/.test(r)).map(r => /"(.*)"/.exec(r)[1]), ["Name"], "a library part's own, once");

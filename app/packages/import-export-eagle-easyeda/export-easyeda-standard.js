@@ -207,7 +207,7 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       const {item:frame,footprint:fp}=Waffle.pcbMirror.placed(i,chosen);
       const textItem=stands.item, abs=p=>Waffle.world(p,textItem), local=p=>Waffle.world(p,frame), angle=i.angle || 0, silk=layer(i.layer==="Bottom"?"Bottom silk":"Silk");
       if(i.excludeFromBOM)add("Part left out of the BOM","dropped","EasyEDA Standard has this setting on a sheet only.");
-      const sub=[row("LIB",...pt(loc(i)),attributes({package:fp.name || def.name,pre:(def.prefix || "U")+"?",value:i.value ?? def.value ?? ""},i.parameters),-(stands.item.angle || 0),"",id(),i.layer==="Bottom"?2:1,"",0),
+      const sub=[row("LIB",...pt(loc(i)),attributes({package:fp.name || def.name,pre:(def.prefix || "U")+"?",value:i.value ?? def.value ?? ""},{...def.parameters,...i.parameters}),-(stands.item.angle || 0),"",id(),i.layer==="Bottom"?2:1,"",0),
         ...[["P","ref",textItem.refAt || [-2,-2],i.ref],["N","value",textItem.valueAt || [-2,2],i.value ?? def.value ?? ""]].map(([role,field,at,text])=>{
           const {row:style,shown}=c.boardLabel(textItem,field);
           return boardText(role,abs(style?.at || at),text,(textItem.angle || 0)+(style?.angle || 0),layer(style?.layer) || silk,style,shown);
