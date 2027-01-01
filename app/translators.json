@@ -42,6 +42,12 @@
     "modules": {"import": ["import-formats"], "export": ["export-easyeda"]}
   },
   {
+    "id": "orcad", "label": "OrCAD Capture", "import": true, "export": false,
+    "adapter": {"import": "design"},
+    "extensions": [".dsn"], "group": "design",
+    "modules": {"import": ["import-formats"]}
+  },
+  {
     "id": "step", "label": "STEP mechanical model", "import": true, "export": true,
     "adapter": {"import": "manufacturing", "export": "manufacturing"},
     "extensions": [".step", ".stp"],

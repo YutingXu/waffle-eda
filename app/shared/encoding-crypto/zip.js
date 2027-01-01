@@ -219,9 +219,8 @@ globalThis.WaffleZip = (() => {
   function stepText(asset) {
     return new TextDecoder().decode(stepBytes(asset));
   }
-  // STEP bytes as the base64 zlib payload stepBytes reads back unchanged: stored (uncompressed)
-  // blocks, for a model file whose bytes are not UTF-8 text (io.js read).
-  function stepZlib(bytes) {
+  // Bytes as a zlib stream of stored (uncompressed) blocks.
+  function storedZlib(bytes) {
     const blocks = Math.max(1, Math.ceil(bytes.length / 65535)), out = new Uint8Array(2 + 5 * blocks + bytes.length + 4);
     out[0] = 0x78; out[1] = 0x01;
     let at = 2, a = 1, b = 0;
@@ -233,8 +232,11 @@ globalThis.WaffleZip = (() => {
     }
     for (const x of bytes) { a = (a + x) % 65521; b = (b + a) % 65521; }
     new DataView(out.buffer).setUint32(at, (b << 16 | a) >>> 0);
-    return globalThis.WaffleBase64.encode(out);
+    return out;
   }
+  // STEP bytes as the base64 zlib payload stepBytes reads back unchanged, for a model file whose bytes are not UTF-8
+  // text (io.js read).
+  const stepZlib = bytes => globalThis.WaffleBase64.encode(storedZlib(bytes));
   // ZIP archives (.epro, Gerber ZIPs, XLSX): central directory, stored and deflated entries.
   // Entry count, per-entry and total sizes and the compression ratio are capped (ZIP bombs).
   const ZIP = {entries: 10000, entry: 128 * 1024 * 1024, total: 512 * 1024 * 1024, ratio: 400};
@@ -294,5 +296,5 @@ globalThis.WaffleZip = (() => {
     }
   }
 
-  return Object.freeze({create, crc32, utf8, decodeText, inflate, inflateZlib, inflateStepBytes, stepBytes, stepText, stepZlib, unzip});
+  return Object.freeze({create, crc32, utf8, decodeText, inflate, inflateZlib, inflateStepBytes, stepBytes, stepText, storedZlib, stepZlib, unzip});
 })();

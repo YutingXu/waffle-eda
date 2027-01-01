@@ -2111,7 +2111,7 @@ globalThis.WaffleExtensions = (() => {
   // in a group named after the extension, so it can neither replace nor pose as the editor's own
   // checks. Plain text only, Error/Warning/Info, at most MAX_REPORT rows.
   // Messages Source column (F7): always marked "(extension)", and never a built-in source's name.
-  const RESERVED_SOURCES = /^(waffle|atrium|editor|compiler|drc|erc|rules?|rule summary|import|altium|kicad|eagle|easyeda|pdn|si|spice( \.op)?|waived|net antennae|netlist|netlist-import|messages|board|schematic|pcb|eco|bom|teardrops?|length|timing|dfa|z-clearance)$/i;
+  const RESERVED_SOURCES = /^(waffle|atrium|editor|compiler|drc|erc|rules?|rule summary|import|altium|kicad|eagle|easyeda|orcad|pdn|si|spice( \.op)?|waived|net antennae|netlist|netlist-import|messages|board|schematic|pcb|eco|bom|teardrops?|length|timing|dfa|z-clearance)$/i;
   const sourceName = e => (RESERVED_SOURCES.test(String(e.manifest.name).trim()) ? e.id : String(e.manifest.name).trim()) + " (extension)";
   const REPORT_CLASSES = ["Error", "Warning", "Info"], MAX_REPORT = 2000;
   function report(e, list) {

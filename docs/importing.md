@@ -102,6 +102,17 @@ The same native PCB check preserved PiDP-11’s two polygons, five stored copper
 - `.lbr` libraries open like KiCad libraries: with **File → Open…**, **Import library files…** or a library folder in the Library panel.
 - Binary Eagle files (before version 6) are not imported.
 
+## OrCAD
+
+- OrCAD® Capture designs (`.dsn`), read directly: you do not need OrCAD. Each page becomes a schematic sheet with its parts, pins, wires, buses, labels, power symbols, off-page connectors, text, drawings, pictures and title block. Properties of a part become its parameters. Sheets are in the order of their names, as in Capture.
+- A net keeps the name OrCAD gives it. Pins that touch without a wire between them are the exception: OrCAD makes a name for such a net, and Waffle makes its own.
+- A footprint is a name only, because the design does not hold its shape. Link or import footprints before you start a board.
+- The sheets inside hierarchical blocks are not imported yet. The block, its pins and a note in the import report show where they belong. Until they are, a designator in such a design can differ from the one Capture shows.
+- When a file has a record that Waffle cannot read, or a newer format than Waffle knows, the import report says so and names the sheet. Check the nets there. A part whose symbol does not fit its pins becomes a box that keeps its nets.
+- Objects of other programs that are embedded in a page (OLE) are left out, and the import report names the sheet.
+- A pin that has no number in the design gets its position in the symbol as its number, and a note names the package. Check these against the footprint.
+- Save a design from before Capture 10 (file format 1 or 2) again in a newer version first. Remove a password before you import. OrCAD libraries (`.olb`) and Allegro boards (`.brd`) are not read.
+
 ## EasyEDA
 
 - EasyEDA Standard `.json` documents and EasyEDA Pro `.epro` projects (best-effort; check layers, footprints and labels).
@@ -120,7 +131,7 @@ The same native PCB check preserved PiDP-11’s two polygons, five stored copper
 
 ## Automation
 
-The MCP server imports headlessly with `import_design` (Altium, KiCad, Eagle and EasyEDA files), in a sandboxed child process with time and memory limits ([mcp-and-cli.md](mcp-and-cli.md)). For example: `python3 mcp/server.py --project Board.waffle --cli import_design --args '{"paths": ["Board.PrjPcb", "Board.SchDoc", "Board.PcbDoc"]}'`. The paths are relative to the project folder, and the converted project is written to `<project>-outputs/import/`.
+The MCP server imports headlessly with `import_design` (Altium, KiCad, Eagle, EasyEDA and OrCAD files), in a sandboxed child process with time and memory limits ([mcp-and-cli.md](mcp-and-cli.md)). For example: `python3 mcp/server.py --project Board.waffle --cli import_design --args '{"paths": ["Board.PrjPcb", "Board.SchDoc", "Board.PcbDoc"]}'`. The paths are relative to the project folder, and the converted project is written to `<project>-outputs/import/`.
 
 ## What is not imported yet
 
