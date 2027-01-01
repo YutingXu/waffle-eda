@@ -653,7 +653,8 @@ const GRAPHIC = {
 // ------------------------------------------------------------------ the design
 // A row of the font list is compared at each text that uses it.
 const FONT = {find: (e, ctx) => ctx.texts.includes(e.fields) ? {} : null, fields: Object.fromEntries("height weight italic underline strikeOut face".split(" ").map(k => [k, held])),
-  outside: {width: "How wide Windows makes the letters of this height.", ...Object.fromEntries("charSet outPrecision clipPrecision quality pitchAndFamily".split(" ").map(k => [k, "How Windows finds and draws the font."])),
+  outside: {width: "How wide Windows makes the letters of this height.", charSet: "The alphabet of its letters. Waffle does not use it, and the Import Report says so when a design has letters beyond ASCII.",
+    ...Object.fromEntries("outPrecision clipPrecision quality pitchAndFamily".split(" ").map(k => [k, "How Windows finds and draws the font."])),
     escapement: "The turn of the letters. Each text that uses the font has its own turn.", orientation: "The turn of the letters. Each text that uses the font has its own turn.", unknownAfterFace: UNKNOWN}};
 const USED_SLOTS = new Set(Object.values(SLOT));
 const DEFAULT_FONT = {outside: {slot: CHECKED}, fields: {font: (v, e) => USED_SLOTS.has(e.fields.slot) ? HELD : outside("The font for one kind of text, when a text names none. Nobody knows which kind this row serves.")},

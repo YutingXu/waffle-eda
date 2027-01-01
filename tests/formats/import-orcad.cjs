@@ -249,6 +249,9 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     }
     const missing = opened({"TOP.DSN": opens("LOW.DSN", "NONE", "R1"), "LOW.DSN": design([{}])});
     assert.deepEqual(missing.notes, ["Blocks without their sheets: B0. LOW.DSN has no schematic NONE."]); assert.match(missing.reasons.get("Hierarchical block"), /LOW\.DSN has no schematic NONE/);
+    const torn = design([{}], symbols, packages, {below: {LIB: [sheet]}}), {page} = torn; torn.page = (f, name) => { if (f.name === "LIB") throw Error("torn"); return page(f, name); };
+    for (const order of [["TOP.DSN", "LOW.DSN"], ["LOW.DSN", "TOP.DSN"]])
+      assert.throws(() => opened(Object.fromEntries(order.map(f => [f, f === "LOW.DSN" ? torn : opens("LOW.DSN", "LIB", "R1")]))), /^Error: LOW\.DSN — torn/, "the file with the damage is named");
     const loop = opened({"A.DSN": opens("B.DSN", "S", "R1"), "B.DSN": opens("A.DSN", "S", "R2")});
     assert.deepEqual(loop.notes, ["Blocks without their sheets: B0. Its schematic contains itself."], "a loop through two files");
     assert.match(loop.reasons.get("Hierarchical block"), /contains itself/);
@@ -363,13 +366,19 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     const damaged = read(changed((stream, data) => stream.endsWith(page) ? (damage(data), data) : null));
     assert.deepEqual(damaged.notes, ["Unreadable records left out on sheet " + model.documents[0].name + ". Check its nets"]);
   }
-  // A pin without a number in its symbol: its part is left out, and the rest of the design is there.
+  // A placed pin without a number is the one that its place tells. When another pin has that number, it is one that none has.
   {
-    const design = WaffleOrcadRecords.open(source, () => {}), pins = model.documents.flatMap(({name}) => design.page(design.root, name, () => {}).parts.flatMap(p => p.pins.map(pin => ({name, pin}))));
-    const {name, pin: {at, wire, index, flagged}} = pins.find(({pin}) => pin.wire), record = Buffer.alloc(10);
-    [flagged ? -index : index, ...at].forEach((v, i) => record.writeInt16LE(v, i * 2)); record.writeUInt32LE(wire, 6);
-    const unnumbered = read(changed((stream, data) => { const found = data.indexOf(record); return stream.endsWith("/Pages/" + name) ? (assert.ok(found > 0), data.writeInt16LE(0, found), data) : null; }));
-    assert.deepEqual(unnumbered.notes, ["Unreadable records left out on sheet " + name + ". Check its nets"]);
+    const design = WaffleOrcadRecords.open(source, () => {}), parts = model.documents.flatMap(({name}) => design.page(design.root, name, () => {}).parts.map(q => ({name, q})));
+    const {name, q} = parts.find(({q}) => q.pins.length === 2 && q.pins.every(p => p.wire)), made = m => m.documents.flatMap(d => d.items).find(i => i.kind === "part" && i.ref === q.ref);
+    const record = ({index, flagged, at, wire}) => { const b = Buffer.alloc(10); [flagged ? -index : index, ...at].forEach((v, i) => b.writeInt16LE(v, i * 2)); b.writeUInt32LE(wire, 6); return b; };
+    const words = (...list) => { const said = [], m = read(changed((stream, data) => { if (!stream.endsWith("/Pages/" + name)) return null; const at = q.pins.map(p => data.indexOf(record(p))); list.forEach((w, n) => { assert.ok(at[n] > 0); data.writeInt16LE(w, at[n]); }); return data; }),
+      {add() {}, track: (kind, status, ref, items, reason) => said.push(reason || "")}); return {m, said: said.join(" "), nets: netsOf(m).map(pinsOf).filter(s => s.includes(q.ref + ".")).sort()}; };
+    const nets = netsOf(model).map(pinsOf).filter(s => s.includes(q.ref + ".")).sort(), first = words(0, 2), taken = words(2, 0);
+    assert.deepEqual([made(first.m), first.nets], [made(model), nets], "the part is as it is without the damage");
+    assert.deepEqual(first.m.notes, ["Damaged pins on sheet " + name + ", known only by their place. Check the nets of " + q.ref]);
+    assert.match(first.said, /record of a pin is damaged/);
+    assert.equal(taken.m.library.find(d => d.id === made(taken.m).def).symbol.pins.length, 2, "both pins are there");
+    assert.match(taken.m.notes.join(), /Damaged pins/);
   }
   // A part of a record that says it has no length.
   const endless = read(changed((stream, data) => { const at = data.indexOf("1 9 Reference "); return stream.includes("/Pages/") && at > 0 ? (data.writeUInt32LE(0, at - 12), data) : null; }));

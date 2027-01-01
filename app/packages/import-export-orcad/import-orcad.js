@@ -49,7 +49,7 @@ globalThis.WaffleOrcadImport = (() => {
     [(p, font) => p.kind === "text" && font.struck(p.font), STRUCK]]);
   const looks = (p, font) => LOOKS.filter(([test]) => test(p, font)).map(([, reason]) => reason);
   const reasonOf = reasons => [...new Set(reasons)].filter(Boolean).join(" ") || undefined;
-  const SYMBOL_COLOUR = "The colour of its symbol is not kept.", OWN = "It is drawn with Waffle's own symbol. The shape, the font, the colour and the place of its name in Capture are not kept.";
+  const SYMBOL_COLOUR = "The colour of its symbol is not kept.", PIN_DAMAGED = "The record of a pin is damaged. Which pin it is follows from its place among the others. Check its net.", OWN = "It is drawn with Waffle's own symbol. The shape, the font, the colour and the place of its name in Capture are not kept.";
   // One drawing as native shapes, in millimetres. `place` moves a drawing's point to where it is wanted.
   function shapes(p, font, place = q => q) {
     const at = q => mm(place(q)), width = WIDTHS[p.width] ?? WIDTHS[0], fill = p.fill === 0, ink = R().colour(p.colour);
@@ -399,14 +399,15 @@ globalThis.WaffleOrcadImport = (() => {
         put("Bus entry", e.a.join(), [{id: A.id(), kind: "busentry", x, y, size: r6(Math.hypot(dx, dy) / Math.SQRT2), angle: r6((Math.atan2(dy, dx) * 180 / Math.PI + 405) % 360)}], reasonOf([R().colour(e.colour) && "Its colour is not kept."]));
       }
       for (const q of page.parts) {
-        const {item, reason} = q.block ? block(q) : part(q), items = [item];
+        const {item, reason} = q.block ? block(q) : part(q), items = [item], damaged = q.pins.some(p => p.unnumbered);
+        if (damaged) notes.add("Damaged pins on sheet " + page.title + ", known only by their place. Check the nets of " + (q.placed?.ref || q.ref));
         q.item = item;
         for (const p of q.pins) if (joined.has(p)) { const [x, y] = mm(p.at); items.push({id: A.id(), kind: "netlabel", x, y, text: joined.get(p), size: 1.27}); }
         // Every pin with a wire is at an end of it. A file where one is not is damaged, or of a kind Waffle does not know.
         for (const p of q.pins) if (p.wire && p.wire !== R().TOUCHED) { const w = wires.get(p.wire); if (w?.a + "" !== p.at + "" && w?.b + "" !== p.at + "") astray(); }
         // OrCAD draws its no-connect mark on a pin. On a wired pin it says nothing.
         for (const p of q.pins) if (p.flagged && !p.wire && !p.net) { const [x, y] = mm(p.at); items.push({id: A.id(), kind: "noerc", x, y}); }
-        put(q.block ? "Hierarchical block" : "Part", (q.placed?.ref || q.ref) + " " + q.id, items, reason);
+        put(q.block ? "Hierarchical block" : "Part", (q.placed?.ref || q.ref) + " " + q.id, items, reasonOf([reason, damaged && PIN_DAMAGED]));
       }
       const connect = (kind, list, make) => {
         for (const q of list) {
@@ -506,6 +507,7 @@ globalThis.WaffleOrcadImport = (() => {
     }
   }
   // The designs that are opened together, by file, each part with what Capture shows when the design at the top is open.
+  // One that cannot be read is its `error`, so that reading the file names it. `joined` ones have blocks that open another file.
   const sets = new WeakMap();
   function prepare({name, bytes}, files) {
     const cx = /** @type {any} */ (context(F().baseName(name), bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes))); schematics(cx, files.map(f => f.name));
@@ -516,16 +518,16 @@ globalThis.WaffleOrcadImport = (() => {
   }
   function opened(files) {
     if (sets.has(files)) return sets.get(files);
-    const set = new Map(), checked = new Set(); sets.set(files, set);
-    for (const f of files) if (/\.dsn$/i.test(f.name)) try { set.set(f, prepare(f, files)); } catch (error) { /* silent: probe (reading the file itself says why) */ }
-    const all = [...set.values()], blocks = () => all.flatMap(cx => [...allOf(cx)]).flatMap(f => [...f.parts.values()].filter(q => q.away).map(q => ({f, q}))), away = () => blocks().filter(({q}) => !q.away.child);
+    const set = new Map(), all = [], checked = new Set(); sets.set(files, set);
+    for (const f of files) if (/\.dsn$/i.test(f.name)) try { const cx = prepare(f, files); set.set(f, cx); all.push(cx); } catch (error) { /* silent: probe (reading the file itself says why) */ set.set(f, {error}); }
+    const blocks = () => all.flatMap(cx => [...allOf(cx)]).flatMap(f => [...f.parts.values()].filter(q => q.away).map(q => ({f, q}))), away = () => blocks().filter(({q}) => !q.away.child);
     // The designs that no block of another one opens.
     const tops = () => { const lower = new Set(blocks().map(({q}) => q.away.child)); return all.filter(cx => !lower.has(cx.design.root)); };
     // A schematic that is opened here can have blocks of its own.
     for (let list = away(); list.length; list = away()) for (const {f, q} of list) {
       const file = q.away.file.split(/[\\/]/).pop(), other = all.find(o => fileKey(o.name) === fileKey(file)), child = other?.design.folders.get(q.away.target.toUpperCase());
-      if (!child) { unlink(q, f.notes, other ? file + " has no schematic " + q.away.target + "." : "Its sheets are in " + file + ", which cannot be read."); continue; }
-      other.open(child); q.away.child = child;
+      if (child) try { other.open(child); q.away.child = child; continue; } catch (error) { /* silent: probe (reading the file itself says why) */ set.set(files.find(f => set.get(f) === other), {error}); all.splice(all.indexOf(other), 1); }
+      unlink(q, f.notes, other && !child ? file + " has no schematic " + q.away.target + "." : "Its sheets are in " + file + ", which cannot be read.");
     }
     // A block that leads back to a sheet it is on opens nothing.
     function unloop(folder, above) {
@@ -534,8 +536,9 @@ globalThis.WaffleOrcadImport = (() => {
       for (const q of folder.parts.values()) { const child = q.child || q.away?.child; if (child === folder || above.includes(child)) unlink(q, folder.notes, "Its schematic contains itself."); else if (child) unloop(child, [...above, folder]); }
     }
     for (const cx of [...tops(), ...all]) for (const f of cx.roots) unloop(f, []);
+    const joined = blocks().length > 0;
     for (const cx of tops()) settle(cx.design.root, cx.tree, cx.notes);
-    for (const cx of set.values()) settle(cx.design.root, cx.tree, null);
+    for (const cx of all) { settle(cx.design.root, cx.tree, null); cx.joined = joined; }
     return set;
   }
   // A schematic below a block is one sheet. When it has several pages, or connectors between them, that is a sheet with a
@@ -594,14 +597,15 @@ globalThis.WaffleOrcadImport = (() => {
 
   const designs = new WeakMap(); // what `link` needs of a result
   function read(name, bytes, {fidelity: sink = null, file = {name, bytes}, files = [file]} = {}) {
-    const cx = opened(files).get(file) || prepare(file, files), {design, notes, lost, unkept} = cx, defs = F().definitions(), sheet = sheetsOf(cx, partsOf(cx, defs), sink);
+    const cx = opened(files).get(file) || prepare(file, files); if (cx.error) throw cx.error;
+    const {design, notes, lost, unkept} = cx, defs = F().definitions(), sheet = sheetsOf(cx, partsOf(cx, defs), sink);
     const folders = [...allOf(cx)], documents = [];
     for (const f of folders) {
       f.docs = f.sheets.map((page, n) => sheet(page, n + 1, f));
       documents.push(...f === design.root ? [] : cover(f, name, f.name), ...f.docs);
     }
     for (const f of folders) for (const q of f.parts.values()) if (q.child) q.item.sheet = q.child.top.id;
-    annotate([cx]);
+    if (!cx.joined) annotate([cx]);
     for (const f of folders) for (const n of f.named || []) if (unkept({placed: n})) sink?.add(n.kind, "dropped", {file: name, object: (f === design.root ? "" : f.name + "/") + n.kind + " " + n.name}, unkept({placed: n}));
     if (/[^\0-\x7f]/.test(JSON.stringify([documents, defs.list], (key, v) => key === "sourceName" ? undefined : v))) sink?.add("Text", "approximated", {file: name, object: "Texts"}, "Letters beyond ASCII are read as Western European ones. Texts in another alphabet, such as Chinese, come out wrong.");
     for (const f of design.folders.values()) if (!folders.includes(f)) { notes.add("Schematics that the design does not use left out: " + f.name); sink?.add("Schematic", "dropped", {file: name, object: f.name}, "No block of the root schematic leads to it."); }
@@ -614,7 +618,7 @@ globalThis.WaffleOrcadImport = (() => {
     designs.set(documents, cx);
     return result;
   }
-  // Blocks whose sheets are in another of the files that were opened.
+  // Blocks whose sheets are in another of the files that were opened. Only then is it known where each sheet is placed.
   function link(results) {
     const known = results.map(r => designs.get(r.documents)).filter(Boolean), resultOf = new Map(results.map(r => [designs.get(r.documents)?.design, r])), below = new Set();
     for (const d of known) for (const f of allOf(d)) for (const q of f.parts.values()) if (q.away) {

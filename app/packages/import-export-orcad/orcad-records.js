@@ -174,7 +174,17 @@ globalThis.WaffleOrcadRecords = (() => {
   // The pin word counts pins from 1; a flagged pin stores the count as a negative number. `wire` is 0, a wire that ends at
   // the pin, or TOUCHED: a symbol or another pin is on it.
   const TOUCHED = 0xffffffff;
-  const pin = (c, type, pairs) => { const word = c.i16(); if (!word) throw damaged("a pin has no number in its symbol"); return {pairs, index: Math.abs(word), flagged: word < 0, at: c.point16(), wire: c.u32(), net: c.u32(), displays: displays(c)}; };
+  const pin = (c, type, pairs) => { const word = c.i16(); return {pairs, index: Math.abs(word), flagged: word < 0, at: c.point16(), wire: c.u32(), net: c.u32(), displays: displays(c)}; };
+  // The symbol's pins stand in the record in their order, so the place of a pin without a number (`unnumbered`) tells which
+  // one it is. When another pin has that number, it is the first one that no pin has.
+  function numbered(pins) {
+    const taken = new Set(pins.map(p => p.index));
+    return pins.map((p, n) => {
+      if (p.index) return p;
+      let index = n + 1; if (taken.has(index)) for (index = 1; taken.has(index);) index++;
+      taken.add(index); return {...p, index, unnumbered: true};
+    });
+  }
   function part(c, type, pairs) {
     const out = /** @type {any} */ ({...base(c, type, pairs), block: null, pins: [], package: "", device: 0});
     c.skip(1);
@@ -182,7 +192,7 @@ globalThis.WaffleOrcadRecords = (() => {
     out.ref = c.text(); out.value = c.u32();
     // A block names its schematic, and the design file that holds it when that is another one.
     out.file = c.u32(); out.schematic = c.u32(); out.showsPower = c.u16() >> 15;
-    out.pins = c.times(c.u16(), q => record(q, pin));
+    out.pins = numbered(c.times(c.u16(), q => record(q, pin)));
     if (type !== BLOCK) { out.package = c.text(); out.device = c.u16(); }
     return out;
   }
