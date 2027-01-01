@@ -7,6 +7,7 @@
 
 Run: python3 tests/automation/headless-parity.py
 """
+from functools import lru_cache
 import importlib.util
 import json
 import re
@@ -173,8 +174,9 @@ class Inventory(unittest.TestCase):
 
     def test_worker_bundles_hold_what_each_file_requires(self):
         # A file registered under two names loads twice in one run, and a second name can drop the first one's
-        # dependencies. A worker runs its bundle with no require, so every file a bundle member requires under
-        # Node must be in the same bundle (pdf-fonts.js without truetype.js decoded no Altium TrueType text).
+        # dependencies. A worker and a run_command run their files with no require, so every file that one of them requires
+        # under Node, at the top or in a function, must be in the same set (pdf-fonts.js without truetype.js decoded no
+        # Altium TrueType text; a release froze no design with a table; route_gloss failed on a board with a polygon).
         names = {}
         for name, (path, _, _) in MODULES.items():
             if path is not None:
@@ -182,21 +184,46 @@ class Inventory(unittest.TestCase):
         self.assertEqual({str(p): n for p, n in names.items() if len(n) > 1}, {})
         with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
             worker = load("bundle_worker_script", ROOT / "scripts" / "bundle-worker.py")
-        app = ROOT / "app"
+        app = (ROOT / "app").resolve()
+        call = re.compile(r'\brequire\("(\.[^"]+)"\)')
+
+        @lru_cache(maxsize=None)
+        def required(source):
+            found = {source.parent.joinpath(target if target.endswith(".js") else target + ".js").resolve()
+                     for target in call.findall(source.read_text(encoding="utf-8"))}
+            self.assertEqual([str(file) for file in found if not file.is_file()], [], f"{source} requires files that do not exist")
+            return {file for file in found if app in file.parents and file.relative_to(app).as_posix() not in worker.OMIT}
+
+        for source in names:
+            if app in source.parents and source.is_file():
+                required(source)
         table = json.loads((app / "translator-worker-modules.js").read_text(encoding="utf-8").split(" = ", 1)[1].rstrip(";\n"))
-        guarded = re.compile(r'^if ?\(!globalThis\.\w+ ?&& ?typeof require ?=== ?"function"\) ?require\("([^"]+)"\);', re.M)
-        missing = set()
-        for bundle, files in table.items():
-            for file in files:
-                source = (ROOT if file.startswith("mcp/") else app) / file  # (the agent's draft runs two files of the server)
-                for target in guarded.findall(source.read_text(encoding="utf-8")):
-                    need = source.parent.joinpath(target).resolve().relative_to(app.resolve()).as_posix()
-                    if need not in files and need not in worker.OMIT:
-                        missing.add((file, need))
-        # pcb-draw.js needs WafflePCBText only for a dimension's text strokes, which only resolved-geometry.js,
-        # fab-outputs.js and kicad-export.js ask for; no bundle without pcb-text.js holds them, and pcb-text.js
-        # would add four files (about 113 KB) to the pour worker and seven other bundles.
-        self.assertEqual(missing - {("packages/pcb-editing/pcb-draw.js", "packages/pcb-editing/pcb-text.js")}, set())
+        loads = [{((ROOT if file.startswith("mcp/") else app) / file).resolve() for file in files}  # (the agent's draft runs two files of the server)
+                 for files in table.values()]
+        loads += [{path.resolve() for _, path in resolve(("headless", "core", *spec["modules"]))} for spec in C.COMMANDS.values()]
+        missing = {(source.name, need.name) for files in loads for source in files for need in required(source) - files}
+        # What a set may lack, and why nothing there asks for it.
+        self.assertEqual(missing, {
+            # Only a dimension's text strokes, which only resolved-geometry.js, fab-outputs.js and kicad-export.js ask for.
+            # It would add four files (about 113 KB) to the pour worker and seven other bundles.
+            ("pcb-draw.js", "pcb-text.js"),
+            # Filled shapes with cutouts. All who draw them (artworkInk) name geometry-material.js, which itself needs the curves.
+            ("resolved-geometry-curves.js", "geometry-material.js"),
+            # A project with board revisions. What works on them names revision-store.js, which itself needs the format; an import has none.
+            ("format-2-model.js", "revision-store.js"),
+            # A scope on the length of a whole net. Only the DRC asks rules of whole nets, and it names length-tuning.js (238 KB).
+            ("rules.js", "length-tuning.js"),
+            # The whole check of a board (checkBoard). All who run it name drc-pours.js, and it throws without.
+            ("rules.js", "drc-pours.js"),
+            # The page's live refill, which starts the worker. The worker loads the file when it is told to (ensureServices).
+            ("polygon-pour.js", "length-tuning.js"),
+            # A board whose zones hold stored fills. The library scan reads symbols and footprints only.
+            ("import-kicad.js", "polygon-pour.js"),
+            # Hints under a search field of the page.
+            ("query-filter.js", "query-lint.js"),
+            # The page's loader, from which Node learns the files of the outputs. The sets of step-export.js hold those.
+            ("step-export.js", "lazy.js"),
+        })
 
     def test_modules_that_flip_copper_load_the_layer_stack(self):
         def loaded(name, seen):

@@ -84,7 +84,7 @@ MODULES = ModuleTable({
     "project-session": _app("kernel/runtime/project-session", "kernel-host", "uuid-v7", "revision-record"),
     "revision-record": _app("kernel/records/revision-record"),
     "order-keys": _app("shared/encoding-crypto/order-keys"),
-    "format-2-model": _app("kernel/format2/format-2-model", "order-keys", "layers", "revision-record", "base64", "uuid-v7", "copper", "format-2-codec", "format-2-values", "notebook-image-format", "design-query-record", "link-record", "datasheet-record"),
+    "format-2-model": _app("kernel/format2/format-2-model", "board-shape-core", "table-format", "order-keys", "layers", "revision-record", "base64", "uuid-v7", "copper", "format-2-codec", "format-2-values", "notebook-image-format", "design-query-record", "link-record", "datasheet-record"),
     "format-2-git": _app("packages/history-diff-merge/format-2-git", "format-2-model"),
     "saved-views": _app("packages/slides-views/saved-views", "format-2-model"),
     "slides": _app("packages/slides-views/slides", "saved-views", "sch-objects"),
@@ -160,7 +160,7 @@ MODULES = ModuleTable({
     "land-contours": _app("kernel/geometry/land-contours", "geometry", "resolved-land", "geometry-material", "net-ties", "rigid-flex"),  # (the lands of a hole follow its board region)
     # What the edits between two journal positions changed, and the one definition of an object's nets and boxes.
     "edit-summary": _app("kernel/transactions/edit-summary", "kernel-host"),
-    "geometry-material": _app("kernel/geometry/geometry-material", "resolved-land", "geometry-curves", "polygon-overlay", "spatial"),
+    "geometry-material": _app("kernel/geometry/geometry-material", "resolved-land", "geometry-curves", "board-shape-core", "polygon-overlay", "spatial"),
     "resolved-geometry": _app("kernel/geometry/resolved-geometry", "resolved-land", "geometry-material", "viastack", "polygon-pour", "mask-openings", "pcb-text", "board-shape", "pcb-draw"),
     "pcb-draw": _app("packages/pcb-editing/pcb-draw", "geometry", "model", "geometry-curves", "land-contours", "pcb-appearance", "spatial"),
     "component-classes": _app("packages/pcb-editing/component-classes", "model"),
@@ -295,7 +295,7 @@ MODULES = ModuleTable({
     "extension-turns": _app("shell/extension-host/turns"),
     "extension-manifests": _app("extensions/manifests", optional=True),
     "extension-bundled": _app("extensions/bundled", optional=True),
-    "table-data": _app("kernel/records/table-data", "source-file"),
+    "table-data": _app("kernel/records/table-data", "source-file", "notebook"),
     "table-format": _app("kernel/records/table-format", "table-data", "format-2-codec", "notebook"),
     "table-exchange": _app("packages/tables/table-exchange", "table-data"),
     "table-formulas": _app("packages/tables/table-formulas", "table-data", "calculation-graph"),
@@ -321,7 +321,7 @@ MODULES = ModuleTable({
     "sexpr": _app("shared/parsers/sexpr"),
     "import-scrub": _app("packages/translator-worker/import-scrub"),
     "import-formats-base": _app("packages/translator-worker/import-formats", "base64", "zip", "geometry", "sexpr", "import-scrub", "kicad-records", "model", "geometry-curves"),
-    "import-kicad": _app("packages/import-export-kicad/import-kicad", "import-formats-base", "kicad-records", "kicad-copper", "sch-curves", "land-contours", "rules"),
+    "import-kicad": _app("packages/import-export-kicad/import-kicad", "import-formats-base", "kicad-records", "kicad-copper", "sch-curves", "land-contours", "rules", "flex-transfer"),
     # KiCad symbol and footprint libraries paired into components; folder libraries (library-sources.js).
     "library-import-kicad": _app("packages/import-export-kicad/library-import-kicad", "kicad-records", "import-kicad", "library-store"),
     "catalogue": _app("packages/library/catalogue", "model", "component-families"),
@@ -374,7 +374,7 @@ MODULES = ModuleTable({
     "translator-exports": _app("packages/translator-worker/translator-exports"),
     "translator-manufacturing": _app("packages/translator-worker/translator-manufacturing"),
     "translators": _app("packages/translator-worker/translators", "translator-registry", "translator-provenance"),
-    "viastack": _app("packages/pcb-stackup/viastack", "stackup", optional=True),
+    "viastack": _app("packages/pcb-stackup/viastack", "stackup", "spatial", "pcb-appearance", optional=True),
     "via-fence": _app("packages/pcb-editing/via-fence", "geometry", "rules", "stackup", optional=True),
     "via-stubs": _app("packages/pcb-stackup/via-stubs", "rules", "stackup", "viastack", "pcb-pours", optional=True),
     "si": _app("packages/si/si", "rules", "stackup", "impedance", "rigid-flex", "pcb-pours", "variants", optional=True),
@@ -382,7 +382,7 @@ MODULES = ModuleTable({
     "jobs": _app("kernel/jobs/jobs", "trace"),
     "copper-solver": _app("shared/geometry-graphics/copper-solver", "electrical-material", optional=True),
     "pdn": _app("packages/pdn/pdn", "model", "jobs", "copper-solver", "land-contours", "stackup", "pcb-pours", optional=True),
-    "peec": _app("packages/peec/peec", "model", "copper-solver", "land-contours", "stackup", optional=True),
+    "peec": _app("packages/peec/peec", "model", "electrical-material", "copper-solver", "land-contours", "stackup", optional=True),
     "emc": _app("packages/emc/emc", "model", "geometry", "stackup", "board-shape", "net-intent", "creepage", "variants", optional=True),
     # Thermal: IPC-2152 current capacity (also the Current Capacity DRC rule) and the temperature rise map.
     "ipc2152": _app("packages/thermal/ipc2152", "rules", "jobs", "stackup", "copper-solver", "pdn", optional=True),
@@ -487,7 +487,7 @@ MODULES = ModuleTable({
     "si-solver": (HERE.parent / "extensions" / "si" / "solver.js", ("headless",), True),
     "si-channel": (HERE.parent / "extensions" / "si" / "channel.js", ("headless",), True),
     "si-sim": (HERE.parent / "extensions" / "si" / "engine.js", ("headless", "si-ibis", "si-solver", "si-channel", *SI_SUPPORT), True),
-    "router": _app("packages/pcb-routing/router", "geometry", "rules", "pcb-appearance", "region-limits", optional=True),
+    "router": _app("packages/pcb-routing/router", "geometry", "rules", "pcb-pours", "pcb-appearance", "region-limits", optional=True),
     # Route Suggestions (suggest_route): the engine and the habits profile.
     "route-ends": _app("packages/pcb-routing/route-ends", "router"),
     "route-habits": _app("packages/pcb-routing/route-habits", optional=True),
@@ -504,7 +504,7 @@ MODULES = ModuleTable({
     "api": _app("kernel/runtime/atrium-api", "api-calls", *API_CALLS, "model", "commit-followers", "headless-keeper", "rules", "proposal", "hierarchy", "sch-appearance", "board-shape-core", "pcb-edit", "sch-place", optional=True),  # sch-appearance, board-shape-core: setDocument sheet, outline
     "scripting": _app("shell/commands-keymap/scripting", "model", "api", optional=True),
     # Library tools (create_footprint, create_symbol, validate_library_def, update_parts_from_library).
-    "component-families": _app("packages/library/component-families", "model"),
+    "component-families": _app("packages/library/component-families", "model", "library-pairing"),
     "library-pairing": _app("packages/library/library-pairing"),
     "library-harvest": _app("packages/library/library-harvest", "model", "body-models", "library-pairing", "library-store"),
     "library-store": _app("packages/library/library-store", "layers", "sha256", "library-pairing"),  # content hashes, 3D blob table, health checks (library-management)
