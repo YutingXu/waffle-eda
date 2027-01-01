@@ -23,6 +23,12 @@ const editor = p => H.makeEditor(p, {meta: {current: "b1", fileSession: SESSION,
   const beforeLib = J.libraryVersion(); U.reconcile(p3, () => p3.library.push({id: "d-new", name: "Loaded"}), {library: true});
   ok(J.libraryVersion() > beforeLib && U.stats().shadow === 0); U.reset();
   const p4 = makeBoard(16), d = B(p4), item = d.items[5], h = [], f = [], x = item.x;
+  { // A folder as it was read gives its definitions the versions they keep once the journal holds it.
+    U.reset(p4); const [def] = p4.library, first = J.definitionVersion(def); ok(first != null && J.root() !== p4); eq(J.definitionVersion({...def}), null);
+    J.sync(p4); eq(J.definitionVersion(def), first); U.reconcile(p4, () => p4.library.push({id: "d-unused", name: "Unused"}), {library: true});
+    deq([J.root() === p4, J.definitionVersion(def), J.definitionVersion(p4.library.at(-1)) > first], [true, first, true]);
+    U.reconcile(p4, () => { def.name = "Edited"; }, {library: true}); ok(J.definitionVersion(def) > first); U.reset();
+  }
   const seq0 = () => { U.reset(p4); return J.recordedChanges(d, null).seq; };
   const shown = seq0(), v4 = J.libraryVersion(); eq(U.stats().shadow, 0);
   const b = U.mark(p4, {current: d.id}); item.x += 1; U.checkpoint(h, f, b, "Move part"); J.record(p4, {doc: d, items: [item]});

@@ -573,7 +573,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
             if (rawSteps > maxRingSteps)
               report(ap.code + ":6s", "aperture D" + ap.code + " (" + ap.name + "): moire ring steps " + rawSteps + " clamped to " + maxRingSteps);
             if (verts + 2 * steps > MAX_MOIRE_VERTS) {
-              report(ap.code + ":6v", "aperture D" + ap.code + " (" + ap.name + "): moire exceeded vertex budget; truncated after ring " + k);
+              report(ap.code + ":6v", "aperture D" + ap.code + " (" + ap.name + "): moire exceeded vertex budget; truncated at " + k + (k === 1 ? " ring" : " rings"));
               break;
             }
             verts += 2 * steps;

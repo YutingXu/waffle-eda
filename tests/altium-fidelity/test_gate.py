@@ -58,6 +58,11 @@ class RegressionGate(unittest.TestCase):
             for broken in ({"kept":5,"approximated":3}, {"kept":True,"approximated":3,"dropped":2},
                            {"kept":5,"approximated":3,"dropped":-1}):
                 self.assertTrue(regressions(self.report,change(broken)))
+            # A dropped record may turn out to hold no design data. A kept or approximated one may not, and none may vanish.
+            for counts, passes in [((5,3,0,2),True), ((4,3,2,1),False), ((5,2,2,1),False), ((5,3,0,1),False), ((5,3,2,-1),False)]:
+                with self.subTest(phase=phase,counts=counts):
+                    updated = change(dict(zip(("kept","approximated","dropped","notApplicable"),counts)))
+                    self.assertEqual(not regressions(self.report,updated),passes)
             absent = deepcopy(self.report)
             del absent["projects"]["fixture"]["translation"][phase]["Track"]
             self.assertTrue(regressions(self.report,absent))

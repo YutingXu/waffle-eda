@@ -84,7 +84,7 @@
   --ui-control-focus:var(--on-danger);
 }
 
-:root {--field-height:28px;--field-number-width:80px;--field-stepper-width:132px;--settings-control-width:max(240px,calc(240px * var(--fs-scale)));--ui-switch-w:34px;--field-text-lift:calc(11px / 32)}
+:root {--field-height:28px;--field-number-width:80px;--field-stepper-width:132px;--settings-control-width:max(240px,calc(240px * var(--fs-scale)));--ui-switch-w:34px;--field-text-lift:calc(11px / 32);--field-text-lift-sm:var(--field-text-lift);--field-text-lift-lg:var(--field-text-lift);--field-text-lift-xl:var(--field-text-lift);--field-text-lift-2xl:var(--field-text-lift)}
 /* Where a field's text sits: one rule for every single-line field of every height (text, number, search, combobox,
    select, a stepper's value, a number with its unit inside). Its line is the font's own (line-height:normal, so no
    half-leading for an engine to round: Chromium floors a select's), its content box is exactly that line, and the box
@@ -93,7 +93,8 @@
    line at the top of its content box and centres an input's) and Chromium put the text on one baseline. The lift is
    where a same-row caption, centred on its capitals (text-box trim), has its baseline: measured in WebKit at 11, 12
    and 13 px, at device scale 1 and 2 and at four sub-pixel row positions, the window is 10/32 to 12/32 px
-   (native/tests/macos-harness/field-text.js); Chromium agrees across it. */
+   (native/tests/macos-harness/field-text.js); Chromium agrees across it. That is the Mac's system font: WaffleTheme sets
+   the lift of any other, for each size of a field's text (-sm: 11 px, -lg: 13 px, -xl: 14 px, -2xl: 16 px). */
 :where(input,select) {
   --ui-field-text-pad:calc((var(--ui-field-box,var(--field-height)) - 2px - 1lh) / 2 - var(--field-text-lift))
     calc((var(--ui-field-box,var(--field-height)) - 2px - 1lh) / 2 + var(--field-text-lift));
@@ -168,7 +169,8 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 .ui-severity-cell[data-severity] {box-sizing:border-box;display:inline-grid;place-items:center;inline-size:var(--ctl-h);block-size:var(--ctl-h);min-height:0;padding:0;border-radius:var(--r-sm);font:600 var(--fs-10)/1 var(--mono);color:var(--ink)}
 .ui-severity-cell:hover {outline:1px solid var(--focus)}
 .ui-severity-swatch {width:12px;height:12px}
-.ui-compact-field {--ui-field-box:var(--ctl-h-sm);height:var(--ctl-h-sm);padding-block:var(--ui-field-text-pad);line-height:normal;padding-inline-start:var(--s-6);border:1px solid var(--input-line);border-radius:var(--chrome-control-radius);background-color:var(--field);color:var(--ink);font-size:var(--fs-11)}
+.ui-compact-field {--ui-field-box:var(--ctl-h-sm);--field-text-lift:var(--field-text-lift-sm);height:var(--ctl-h-sm);padding-block:var(--ui-field-text-pad);line-height:normal;padding-inline-start:var(--s-6);border:1px solid var(--input-line);border-radius:var(--chrome-control-radius);background-color:var(--field);color:var(--ink);font-size:var(--fs-11)}
+.ui-compact-field.ui-field {--field-text-lift:inherit} /* its text is 12 px */
 .ui-field[data-grid-editing] {width:100%;border-color:var(--focus)}
 #inspector input:not([type="checkbox"],[type="range"],[type="color"]):focus,#inspector select:focus {border-color:var(--focus);outline:none}
 .ui-field[data-field-face=paper] {min-height:36px;max-width:100%;color:var(--ink);background:var(--sheet);border:1px solid var(--line)}
@@ -289,7 +291,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 }
 :where(.ui-field-row) {display:grid;gap:var(--s-4)}
 /* A caption stacked over its field is a whole number of pixels tall, so the field below starts on a whole pixel. */
-:where(.ui-field-row) > :where(span:first-child) {line-height:round(var(--lh) * 1em,1px)}
+:where(.ui-field-row) > :where(span:first-child) {line-height:round(var(--lh) * 1em,1px);min-block-size:1lh}
 /* Field text alignment (docs/design-system.md). A caption beside its field is centred on the field's box, and a
    wrapped caption is centred as one block. Beside a textarea or a list box the caption keeps to the first text
    line. Two-column grids and flex rows share this rule without changing their spacing.
@@ -337,7 +339,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   ) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}
   /* A narrow Preferences window stacks each caption above its control (shell/prefs-theme-i18n/prefs.css), where it keeps its line. */
   @container not (max-width:620px) {
-    :where(.prf-row:not(.prf-check,.prf-link,:has(> .prf-help)) > .prf-label) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}
+    :where(.prf-row:not(.prf-check,.prf-link,:has(> .prf-help)) > .prf-label) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2);min-block-size:1lh}
   }
   /* Centre button, segment and tab labels optically on their cap height so controls sit on the same line as adjacent text. */
   :where(.ui-button,.ui-segment,.ui-tab) {text-box:trim-both cap alphabetic}
@@ -345,7 +347,8 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   :where(.ui-button,.ui-segment,.ui-layer-action) > :where(span) {text-box:trim-both cap alphabetic}
   /* A dialog title beside its badges or × sits on their centre line by its capitals, as a section title does. */
   :is(.ui-split-head-main) > :is(.ui-dialog-title) {text-box:trim-both cap alphabetic;
-    padding-block:round(up,calc((1lh - 1cap) / 2),1px / 64) round(down,calc((1lh - 1cap) / 2),1px / 64)}
+    padding-block:round(up,calc((1lh - 1cap) / 2),1px / 64) round(down,calc((1lh - 1cap) / 2 - 1px / 64),1px / 64);
+    min-block-size:1lh}   /* a font's trimmed capitals can be 1/64 px taller than 1cap: the line stays whole */
   /* A button that holds an icon (a leading glyph, a menu button's chevron) lays its label out as a flex item with a
      full line box, so the cap-height padding above would make it 26 or 28 px tall: it paints at its size instead,
      its label and icon centred, like every other button. */

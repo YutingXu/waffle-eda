@@ -203,6 +203,7 @@ function poured(...more) {
 // its own. The rules a slice holds are of the board before the edit, so the run starts over (polygon-pour.js).
 async function editedMeanwhile() {
   const PP = WafflePolygonPour, G = globalThis, saved = {performance: G.performance, MessageChannel: G.MessageChannel, setTimeout: G.setTimeout, host: G.WaffleNavHost};
+  // (slice is counted here alone: JavaScriptCore on macOS 15 can read a stale value of a loop's own variable that act sets.)
   let clock = 0, slice = 0, act = null;
   Object.defineProperty(G, "performance", {configurable: true, writable: true, value: {now: () => clock += 50}});
   G.MessageChannel = undefined;
@@ -235,33 +236,31 @@ async function editedMeanwhile() {
       "the copper of an output": async c => { assert.equal((await PP.settle(c.doc, c.defs, {project: c.project})).state, "current"); }
     };
     for (const [run, go] of Object.entries(runs)) for (const [name, edit] of Object.entries(edits)) {
-      let at = 0, reached;
+      let at = 0;
       do {
         const c = edited("manual"), what = run + ", the anchor " + name + " at slice " + ++at;
-        act = k => { reached = k; edit(c, k, at); };
-        reached = 0;
+        act = k => edit(c, k, at);
         await go(c).catch(e => { throw Error(what + ": " + e.message); });
         act = null;
         right(c, what);
         assert.ok(!c.said.some(m => /Couldn/.test(m)), what);
-      } while (reached >= at);
+      } while (slice >= at);
       assert.ok(at > 12, run + " takes many slices: " + at);
       console.log("ok - " + run + " with the anchor " + name + " at each of " + (at - 1) + " slices pours the board as it is");
     }
     // Live pours without a worker: the tiles the canvas shows between an edit and its refill are prepared in slices too.
-    let at = 0, reached;
+    let at = 0;
     do {
       const c = edited("live"), what = "a live refill, the anchor deleted at slice " + ++at, tiles = PP._internal.keptState().tiles;
-      act = k => { reached = k; edits.deleted(c, k, at); };
-      reached = 0;
-      for (let k = 0; k < 100 && (reached < at || !tiles.state || tiles.building || tiles.busy || PP.live.busy || PP.stale(c.doc, c.defs, {project: c.project}).length); k++) {
+      act = k => edits.deleted(c, k, at);
+      for (let k = 0; k < 100 && (slice < at || !tiles.state || tiles.building || tiles.busy || PP.live.busy || PP.stale(c.doc, c.defs, {project: c.project}).length); k++) {
         await new Promise(done => saved.setTimeout(done, 5));
       }
       act = null;
       assert.deepEqual(failures, [], what);
       assert.ok(tiles.state && !tiles.building, what + ": the tiles are of a board that was built");
       right(c, what);
-    } while (reached >= at);
+    } while (slice >= at);
     assert.ok(at > 12, "a live refill takes many slices: " + at);
     console.log("ok - a live refill and its tiles with the anchor deleted at each of " + (at - 1) + " slices are of the board as it is");
     U.reset();

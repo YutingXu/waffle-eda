@@ -37,6 +37,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -159,6 +160,9 @@ def request_for(project, cache, offline):
     return {"fixture": fixture, "files": files, "translator": project["translator"]}
 
 
+MUTATION_JOBS = max(1, min(4, (os.cpu_count() or 1) - 1))  # a run takes up to 1.3 GB and one to two cores
+
+
 def run_one(node, request, mutation=None):
     with tempfile.TemporaryDirectory(prefix="waffle-e2e-") as tmp:
         out = Path(tmp) / "result.json"
@@ -232,8 +236,10 @@ def main():
                 status = 1
         if args.mutations and not project.get("private"):
             non_private_ran += 1
-            for mutation in all_mutations:
-                mutated = run_one(args.node, request, mutation)
+            # Side by side: each is a process of its own that reads the clean run's project and writes its own folder.
+            with ThreadPoolExecutor(MUTATION_JOBS) as pool:
+                runs = list(pool.map(lambda mutation: run_one(args.node, request, mutation), all_mutations))
+            for mutation, mutated in zip(all_mutations, runs):
                 applied = mutated.get("mutationApplied")
                 if applied is True:
                     mutation_applied[mutation] += 1

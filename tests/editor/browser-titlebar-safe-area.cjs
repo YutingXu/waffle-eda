@@ -416,11 +416,11 @@ async function sweepChrome(page, problems, report) {
 // A roomy window and the smallest one the macOS host allows (window.minSize), where the app bar
 // collapses and menus and popovers run out of room; and a touch screen.
 const SMALLEST = {width:770, height:500};
-const VIEWPORTS = [{width:1440, height:900}, SMALLEST, {width:1280, height:800, touch:true}];
+const WINDOWS = {roomy:{width:1440, height:900}, smallest:SMALLEST, touch:{width:1280, height:800, touch:true}};
 
 async function titlebarSafeArea(browser, options = {}) {
   const problems = [];
-  for (const viewport of options.viewports || VIEWPORTS) problems.push(...await sweep(browser, viewport, options));
+  for (const viewport of options.viewports || Object.values(WINDOWS)) problems.push(...await sweep(browser, viewport, options));
   assert.deepEqual(problems, [], options.platform === "windows" ? "Surfaces drawn under the caption Waffle draws on Windows, or over canvas controls and dock tabs"
     : `Surfaces drawn under the macOS title bar (${CAPTION} px caption, window controls in the first ${LIGHTS} px), or over canvas controls and dock tabs`);
   console.log("ok titlebar safe area" + (options.platform === "windows" ? " (Windows)" : ""));
@@ -455,6 +455,7 @@ async function sweep(browser, viewport, options) {
 }
 
 module.exports = titlebarSafeArea;
+module.exports.WINDOWS = WINDOWS;
 
 async function main() {
   let chromium;
