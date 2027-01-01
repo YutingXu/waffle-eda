@@ -133,7 +133,8 @@ namespace Waffle.Windows.Tests
 
         public bool AtomicCreate(string path, byte[] bytes)
         {
-            var temporary = Path.Combine(Path.GetDirectoryName(path), "." + Path.GetFileName(path) + "." + Guid.NewGuid().ToString("N").Substring(0, 12) + ".tmp");
+            var nonce = Guid.NewGuid().ToString("N").Substring(0, 12);
+            var temporary = Path.Combine(Path.GetDirectoryName(path), CollabLocks.PendingName(nonce));
             try
             {
                 using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -141,11 +142,23 @@ namespace Waffle.Windows.Tests
                     stream.Write(bytes, 0, bytes.Length);
                     stream.Flush(true);
                 }
-                long size;
-                if (Kind(path, out size) != EntryKind.None) return false;
-                try { File.Move(temporary, path, false); } // link(2) on Unix: refuses an existing name
-                catch (IOException) { return false; }
-                return true;
+                for (int attempt = 0; ; attempt++)
+                {
+                    long size;
+                    if (Kind(path, out size) != EntryKind.None) return false;
+                    try { File.Move(temporary, path, false); return true; } // link(2) on Unix: refuses an existing name
+                    catch (IOException ex)
+                    {
+                        if (Kind(path, out size) != EntryKind.None) return false;
+                        int code = ex.HResult & 0xFFFF;
+                        if (OperatingSystem.IsWindows() && attempt < 4 && (code == 5 || code == 32))
+                        {
+                            System.Threading.Thread.Sleep(60);
+                            continue;
+                        }
+                        return false;
+                    }
+                }
             }
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
         }

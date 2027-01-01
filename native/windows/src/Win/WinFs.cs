@@ -204,10 +204,16 @@ namespace Waffle.Windows
             try
             {
                 // Without MOVEFILE_REPLACE_EXISTING the rename fails if anything (even a link) is at the name.
-                if (Native.MoveFileExW(temporary, path, Native.MOVEFILE_WRITE_THROUGH)) { moved = true; return true; }
-                int error = Marshal.GetLastWin32Error();
-                if (error == Native.ERROR_ALREADY_EXISTS || error == Native.ERROR_FILE_EXISTS) return false;
-                throw Failure(error == 5 ? "Waffle does not have permission to create that file." : "Could not create the file.");
+                // Antivirus and indexers briefly hold newly created files on Windows, so retry sharing/access errors.
+                for (int attempt = 0; ; attempt++)
+                {
+                    if (Native.MoveFileExW(temporary, path, Native.MOVEFILE_WRITE_THROUGH)) { moved = true; return true; }
+                    int error = Marshal.GetLastWin32Error();
+                    if (error == Native.ERROR_ALREADY_EXISTS || error == Native.ERROR_FILE_EXISTS) return false;
+                    if (attempt >= 4 || (error != 5 && error != 32))
+                        throw Failure(error == 5 ? "Waffle does not have permission to create that file." : "Could not create the file.");
+                    Thread.Sleep(60);
+                }
             }
             finally { if (!moved) Native.DeleteFileW(temporary); }
         }
