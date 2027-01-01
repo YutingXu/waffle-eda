@@ -1618,7 +1618,6 @@ globalThis.WaffleHeadless = (() => {
   const butterJobs = new Map();
   let nextButterJob = 0;
   let butterWorkspace;
-  const butterError = error => ({error:String(error?.message || error), code:error?.code || "tool_failed"});
   function butterCommand(a) {
     const B = need("WaffleButter", "shell/commands-keymap/command-broker.js"), P = WaffleProposal, p = a.spec.kind === "edit" ? design() : project(), revision = S.version;
     if (!butterWorkspace || butterWorkspace.id !== p.id) butterWorkspace = {id:p.id, scope:{}};
@@ -1650,11 +1649,14 @@ globalThis.WaffleHeadless = (() => {
         project:input.project ?? p,documentId:input.documentId,selection:input.selection}, B.requireSuccess);
     }
     let follow = null, asyncJob = false, pendingApply = null;
+    // A command says "read_only", in its answer or by throwing it; of a released design that means the release.
+    const butterError = error => error?.code === "read_only" && WaffleRevisionRecord.locked(p) ? readOnly(p) :
+      {error:String(error?.message || error), code:error?.code || "tool_failed"};
     function complete(done, output) {
       const {command, result, mode} = done, {ops, file, commit, failure} = output;
       if (!current()) return {error:"The design revision changed during this Butter command.", code:"stale_source"};
-      if (failure?.code === "read_only" && WaffleRevisionRecord.locked(p)) return readOnly(p); // a field of a released design
-      if (a.pipeline && failure) return {error:failure.message, code:failure.code};
+      const refused = failure && butterError(failure);
+      if (refused && (a.pipeline || refused.read_only_revision)) return refused;
       const head = {result, changes:ops?.length ?? 0};
       let apply = null;
       if (ops?.length) {

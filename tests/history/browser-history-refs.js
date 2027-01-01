@@ -20,9 +20,10 @@ const ref = "s-R1";
 const server = appServer();
 const queries = [];
 const writes = [];
+// (After a commit Git tidies the repository in the background, which writes under .git while the test compares it.)
 const git = (...args) => execFileSync("git", [
   "-C", dir, "-c", "user.name=Fixture", "-c", "user.email=history@example.invalid",
-  "-c", "commit.gpgSign=false", "-c", "core.hooksPath=" + os.devNull, ...args
+  "-c", "maintenance.auto=false", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=" + os.devNull, ...args
 ], {encoding:"utf8", env:{...process.env, GIT_AUTHOR_DATE:"2025-01-02T03:04:05Z", GIT_COMMITTER_DATE:"2025-01-02T03:04:05Z"}});
 const member = name => {
   const file = path.resolve(dir,name);

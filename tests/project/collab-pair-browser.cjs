@@ -268,8 +268,11 @@ async function sameNetwork(browser, port, viaHost = false) {
     const detectMs = Date.now() - stalledAt; assert.ok((await live()).joined === false && detectMs < 10000 && (await live()).stalls > before.stalls && pending > 0);
     for (let k = 0; k < 60 && state.connects.length === before.connects; k++) await new Promise(r => setTimeout(r, 100)); assert.ok(state.connects.length > before.connects);
     state.proc.kill("SIGCONT"); state.release(); const resumedAt = Date.now(); for (let k = 0; k < 200 && (await live()).joined !== true; k++) await new Promise(r => setTimeout(r, 100));
-    assert.ok((await live()).joined === true && (await buffered()) === 0); await hasItem(A, "stalled-via", 15000);
-    state.stallRound = {detectMs, rejoinMs: Date.now() - resumedAt, redials: state.connects.length - before.connects, pending};
+    assert.equal((await live()).joined, true); const rejoinMs = Date.now() - resumedAt;
+    // What it sends on joining counts as buffered until the host reports that it left.
+    for (let k = 0; k < 50 && await buffered(); k++) await new Promise(r => setTimeout(r, 100));
+    assert.equal(await buffered(), 0); await hasItem(A, "stalled-via", 15000);
+    state.stallRound = {detectMs, rejoinMs, redials: state.connects.length - before.connects, pending};
     for (const e of editors) assert.deepEqual((await e.page.evaluate(() => window.__plainSockets)).filter(u => !u.includes(":" + port)), []);
   }
   const quiet = await quietNudge(A), stopped = new Promise(resolve => state.proc.once("close", resolve)); await A.evaluate(() => WaffleCollabLive.leave());

@@ -790,12 +790,20 @@ async function demoProjectWorkflow(browser){
 }
 
 function resolvedGeometry(browser){return require("./e2e/a1-resolved-geometry.cjs").checkResolvedGeometry(browser);}
-function titlebarWindows(browser){return require("./editor/browser-titlebar-safe-area.cjs")(browser,{platform:"windows",viewports:[{width:770,height:500}]});}
+// One step for each window size: all of them in one would run out of time.
+const titlebar=(name,size,platform)=>Object.defineProperty(browser=>{
+  const check=require("./editor/browser-titlebar-safe-area.cjs");
+  return check(browser,{platform,viewports:[check.WINDOWS[size]]});
+},"name",{value:"titlebar"+name});
 
 // A step is a module that takes the browser, [module, browser => its arguments], or a function in this file.
 // Its name is the name of the module's file or of the function. Write each path in full: ci-suites.py reads them.
 // The groups of browser-typed-text.js that one step takes (all of them would run out of time).
 const typedText=(name,...groups)=>Object.defineProperty(()=>require("./editor/browser-typed-text.js").alone(...groups),"name",{value:"typedText"+name});
+// The walk of browser-dialog-refresh.cjs, on a board and on a sheet.
+const dialogRefresh=(name,kind)=>Object.defineProperty(browser=>require("./editor/browser-dialog-refresh.cjs")(browser,kind),"name",{value:"dialogRefresh"+name});
+// The checks of browser-live-tools.cjs in two halves.
+const liveTools=(name,part)=>Object.defineProperty(browser=>require("./pcb/browser-live-tools.cjs")(browser,part,2),"name",{value:"liveTools"+name});
 const groups={
   projects:[
     extensionPackages,
@@ -834,10 +842,7 @@ const groups={
     "./checks/browser-overlay-press.js",
     "./editor/browser-canvas-hover.js",
     "./editor/browser-cursor-ownership.js",
-    "./editor/browser-command-targets.cjs",
     "./editor/browser-mirror-window-tools.js",
-    "./project/browser-detached-commands.cjs",
-    "./editor/browser-dialog-refresh.cjs",
     "./checks/browser-annular-problems.js",
     "./checks/browser-drc-messages.js",
     "./checks/browser-drc-unrouted.js",
@@ -852,20 +857,36 @@ const groups={
     "./schematic/browser-sch-transform.js",
     "./schematic/browser-sch-one-change.js",
     "./schematic/browser-scripted-poses.js",
-    "./pcb/browser-route-no-op.cjs",
-    "./pcb/browser-cold-drag-reroute.js",
-    "./pcb/browser-track-slide.js",
-    "./pcb/browser-bus-reroute.cjs",
-    "./pcb/browser-route-corridor.js",
-    "./pcb/browser-polygon-actions.cjs",
-    "./pcb/browser-live-tools.cjs",
-    "./editor/browser-live-commands.cjs",
+    "./checks/browser-rule-check-selection.js",
+    "./analysis/browser-spice-plot.js",
+    "./checks/browser-rules-query-ui.cjs",
+    "./notebook/browser-annotate-quick.cjs",
+    "./canvas/browser-dense-edit-refresh.js",
+    "./editor/browser-properties-keep.js",
+    "./editor/browser-views-frame.js",
+  ],
+  "editor-windows":[
+    "./editor/browser-command-targets.cjs",
+    "./project/browser-detached-commands.cjs",
+    dialogRefresh("Sheet","schematic"),
+  ],
+  "dialog-refresh":[dialogRefresh("Board","pcb")],
+  "live-commands":["./editor/browser-live-commands.cjs"],
+  "editor-commands":[
     "./editor/browser-state-follows.cjs",
     "./editor/browser-settings-follow.cjs",
     "./editor/browser-catalogue-commands.cjs",
     "./editor/browser-silent-press.cjs",
     "./editor/browser-command-edits.cjs",
     "./editor/browser-panel-edits.cjs",
+  ],
+  "editor-board":[
+    "./pcb/browser-route-no-op.cjs",
+    "./pcb/browser-cold-drag-reroute.js",
+    "./pcb/browser-track-slide.js",
+    "./pcb/browser-bus-reroute.cjs",
+    "./pcb/browser-route-corridor.js",
+    "./pcb/browser-polygon-actions.cjs",
     "./pcb/browser-board-cutouts.cjs",
     "./pcb/browser-pour-cutout.cjs",
     "./pcb/browser-waffle-icon.cjs",
@@ -875,13 +896,10 @@ const groups={
     "./pcb/browser-property-edits.cjs",
     "./pcb/browser-stackup-field-solver.cjs",
     "./pcb/browser-pcb-tool-dialogs.cjs",
-    "./checks/browser-rule-check-selection.js",
-    "./analysis/browser-spice-plot.js",
-    "./checks/browser-rules-query-ui.cjs",
-    "./notebook/browser-annotate-quick.cjs",
-    "./canvas/browser-dense-edit-refresh.js",
-    "./editor/browser-properties-keep.js",
-    "./editor/browser-views-frame.js",
+  ],
+  "live-tools":[
+    liveTools("One",1),
+    liveTools("Two",2),
   ],
   "editor-gpu":[
     ["./canvas/browser-zoom-geometry.js",()=>[["surfaces","settle"]]],
@@ -929,12 +947,6 @@ const groups={
     accessibility,
     "./editor/browser-focus-rings.js",
     "./editor/browser-no-quirks.js",
-    "./history/browser-project-history.js",
-    "./history/browser-visual-history.js",
-    "./history/browser-history-refs.js",
-    "./history/browser-butter-history.cjs",
-    "./history/browser-compare-release.js",
-    "./history/browser-history-dialogs.cjs",
     "./editor/browser-inspector-layout.js",
     "./checks/browser-class-filter.js",
     "./formats/browser-bom-ui.js",
@@ -960,6 +972,14 @@ const groups={
     "./project/browser-home-projects.js",
     keyboardProfiles,
   ],
+  history:[
+    "./history/browser-project-history.js",
+    "./history/browser-visual-history.js",
+    "./history/browser-history-refs.js",
+    "./history/browser-butter-history.cjs",
+    "./history/browser-compare-release.js",
+    "./history/browser-history-dialogs.cjs",
+  ],
   // First-party edits recorded from what they declare, under strict journal verification, with undo and redo.
   "declared-edits":[
     "./history/browser-declared-edits-board.cjs",
@@ -977,19 +997,23 @@ const groups={
   "resolved-geometry":[resolvedGeometry],
   saveback:[["./formats/browser-saveback-journey.js",browser=>[browser,{screenshotDir:snapshot()}]]],
   titlebar:[
-    "./editor/browser-titlebar-safe-area.cjs",
-    titlebarWindows,
+    titlebar("Roomy","roomy"),
+    titlebar("Smallest","smallest"),
+    titlebar("Touch","touch"),
+    titlebar("Windows","smallest","windows"),
     "./editor/browser-windows-caption.cjs",
     "./editor/browser-appbar-contrast.js",
     "./editor/browser-search-keys.js",
     "./project/browser-split-controls.js",
   ],
+  "late-openers":["./editor/browser-late-openers.js"],
   typing:[
-    "./editor/browser-late-openers.js",
     typedText("Properties","pcb properties","schematic properties","drawing properties"),
     typedText("Panels","panels","preferences"),
     typedText("Extensions","extension panels"),
     typedText("Fixtures","fixtures"),
+  ],
+  "typing-dialogs":[
     typedText("BoardDialogs","pcb dialogs","panel dialogs"),
     typedText("SheetDialogs","schematic dialogs","drawing dialogs"),
     typedText("Numbers","numbers","units"),

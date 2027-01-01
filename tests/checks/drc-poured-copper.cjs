@@ -50,6 +50,13 @@ test("copper of another net in a pour or in an imported region is a short, one f
   assert.deepEqual(poured(b).map(v => v.type), Array(3).fill("pourClearance"), "allowed by the Short-Circuit rule");
 });
 
+test("a stroke of an imported hatched pour shorts as a track does: the pour check does not see it", () => {
+  const stroke = (id, net, points) => ({...track(id, net, points), sourcePour: "hatch"}), hatch = net => pour("hatch", net, [2, 2, 38, 10]);
+  const shorts = b => batch(b).filter(v => v.type === "short").map(v => v.subject.nets.join("+"));
+  assert.deepEqual(shorts(board([hatch("GND"), stroke("h", "GND", [[5, 5], [15, 5]]), track("t", "B", [[10, 1], [10, 9]])])), ["B+GND"]);
+  assert.deepEqual(shorts(board([hatch(""), stroke("h", "", [[5, 5], [15, 5]]), track("t", "B", [[7, 1], [7, 9]]), track("u", "GND", [[13, 1], [13, 9]])])), ["B+GND"], "a stroke of no net that joins two");
+});
+
 test("two pours of different nets are compared: apart, too near, overlapping and one inside the other", () => {
   const two = (box, net = "B", more) => board([pour("a", "A", [2, 2, 12, 12]), pour("b", net, box)], [region("A", [2, 2, 12, 12], {polygon: "a", ...more}), region(net, box, {polygon: "b"})]);
   const seen = b => poured(b).map(v => says(v) + (v.actual == null ? "" : " " + +v.actual.toFixed(6)));

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pypdfium2 as pdfium
 from pypdf import PdfReader
+from pypdf.generic import DecodedStreamObject, NameObject
 
 logging.getLogger("pypdf").setLevel(logging.ERROR)
 
@@ -147,6 +148,15 @@ def schematic_bookmarks(reader):
     return sheets
 
 
+def drawn_text(page):
+    # The app also writes text that only a search finds (render mode 3), such as a multi-part symbol's
+    # designator without its part letter. Nothing of it shows on the page, so it is no label of the page.
+    stream = DecodedStreamObject()
+    stream.set_data(re.sub(rb"(?m)^BT .* 3 Tr .* ET$", b"", page.get_contents().get_data()))
+    page[NameObject("/Contents")] = stream
+    return page.extract_text() or ""
+
+
 def pdf_comparisons(fixture, files, scratch, detail, bom_refs, views):
     generated = PdfReader(scratch / "generated.pdf")
     assert len(generated.pages) == len(detail["pages"])
@@ -158,7 +168,7 @@ def pdf_comparisons(fixture, files, scratch, detail, bom_refs, views):
         return set(regex.findall(text))
     out_text = {}
     for info, page in zip(detail["pages"], generated.pages):
-        out_text.setdefault(info["kind"], set()).update(designators(page.extract_text() or ""))
+        out_text.setdefault(info["kind"], set()).update(designators(drawn_text(page)))
     out_text["bom"] = bom_refs
     with pdfium.PdfDocument(scratch / "generated.pdf") as doc:
         thumbnails = [thumbnail(doc, i) for i in range(len(doc))]

@@ -1942,6 +1942,23 @@ def take_thumb_buttons(Gdk, view, *, step=False):
     return [view.connect(signal, taken) for signal in ("button-press-event", "button-release-event")]
 
 
+def avoid_view_transitions(WebKit2, view):
+    """Take view transitions from the page where WebKitGTK paints without hardware acceleration.
+
+    WEBKIT_DISABLE_DMABUF_RENDERER and WEBKIT_DISABLE_COMPOSITING_MODE, set where a graphics driver leaves the window
+    blank, do that. The first view transition (a theme change) then ends the app: WebKitGTK 2.52 enters accelerated
+    compositing with no backing store. Without them the theme changes at once. Before 2.42 there are none to take.
+    """
+    settings = view.get_settings()
+    if settings.get_hardware_acceleration_policy() != WebKit2.HardwareAccelerationPolicy.NEVER \
+            or not hasattr(settings, "set_feature_enabled"):
+        return
+    features = WebKit2.Settings.get_all_features()
+    for feature in map(features.get, range(features.get_length())):
+        if feature.get_identifier() == "ViewTransitions":
+            settings.set_feature_enabled(feature, False)
+
+
 def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, windows, recent, application, startup_link=None, workspace=None, located=None):
     manager = WebKit2.UserContentManager()
     manager.register_script_message_handler("atriumHost")
@@ -1977,6 +1994,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
 
     install_bridge(initial_files)
     editor = WebKit2.WebView.new_with_user_content_manager(manager)
+    avoid_view_transitions(WebKit2, editor)
     accent = None
 
     def accent_changed(view):

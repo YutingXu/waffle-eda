@@ -184,7 +184,7 @@ globalThis.WaffleShell = (() => {
     // Released off the control, or as a drag (also a slip on a document tab), the press ends without a click.
     const off = event.type === "dragend" || event.type === "pointerup" && pressed !== controlAt(event.target);
     const control = off ? pressed === doc.activeElement && pressed : real && controlAt(event.target);
-    if (control && !control.matches("[aria-haspopup][aria-expanded=true]")) drawingAt(control)();
+    if (control && !control.matches("[aria-haspopup][aria-expanded=true]:not([aria-busy=true])")) drawingAt(control)();
   }
   for (const type of ["pointerdown", "pointerup", "click", "auxclick", "contextmenu", "dragend"]) winOf(doc).addEventListener?.(type, onFramePress, true);
   // Who has the keyboard back when the menu of a control closes: the control, or the drawing if a click left it there.

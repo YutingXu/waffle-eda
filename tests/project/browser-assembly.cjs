@@ -92,6 +92,10 @@ require("../support/async-suite.cjs")(async () => {
   page.setDefaultTimeout(25000);
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
+  // The code of the menus arrives when the first one has been asked for, and its panel drawn again meanwhile.
+  let menusArrive;
+  const menusHeld = new Promise(resolve => { menusArrive = resolve; });
+  await page.route(/\/context-menu\.js/, async route => { await menusHeld; await route.continue(); });
 
   try {
     await page.goto(editorUrl);
@@ -269,6 +273,7 @@ require("../support/async-suite.cjs")(async () => {
       return det.includes("Fit") && det.includes("Position")
         && document.querySelectorAll(".asm-page[data-view='3d'] > .ui-toolbar").length === 1
         && aside && aside.style.display !== "none" && (aside.textContent || "").includes("No position")
+        && aside.querySelectorAll(".ui-row").length === [...WaffleAssemblyUI.current().state.model.instances.values()].filter(i => !i.pose).length
         && canvas && canvas.width > 0;
     });
     const d3Check649 = await page.evaluate(() => {
@@ -332,11 +337,13 @@ require("../support/async-suite.cjs")(async () => {
     const exportOf = bar => page.locator(bar).getByRole("button", {name: "Export", exact: true});
     for (const [view, button] of [["3D", noPosition.first().getByRole("button", {name: "Actions"})], ["3D", page.locator(".asm-bar [data-key=bar-add]")], ["3D", exportOf(".asm-bar")], ["Quantities", exportOf(".asm-page > .ui-toolbar")]]) {
       await page.locator(".asm .ui-tab", {hasText: view}).click();
-      await button.click(); await menu.waitFor();
-      await page.evaluate(async () => { const tab = WaffleAssemblyUI.current(); await tab.refresh({compare: true}); await tab.need("fit", {force: true}); await new Promise(r => setTimeout(r, 100)); });
+      const results = () => page.evaluate(async () => { const tab = WaffleAssemblyUI.current(); await tab.refresh({compare: true}); await tab.need("fit", {force: true}); await new Promise(r => setTimeout(r, 100)); });
+      await button.click(); await results();
+      menusArrive(); await menu.waitFor();
+      await results();
       assert.equal(await menu.count(), 1, "the menu stays open: " + view);
       await page.keyboard.press("Escape"); await menu.waitFor({state: "detached"});
-      assert.equal(await button.evaluate(b => b === document.activeElement), true, "the focus is on the menu's button: " + view);
+      await button.and(page.locator(":focus")).waitFor().catch(() => assert.fail("the focus is on the menu's button: " + view));
     }
     await page.locator(".asm .ui-tab", {hasText: "3D"}).click();
     await noPosition.last().getByRole("button", {name: "Actions"}).click(); await menu.waitFor();

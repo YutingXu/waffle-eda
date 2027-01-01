@@ -198,6 +198,9 @@ async function othersKnown(t, w) {
   const asks = (page, action) => page.evaluate(async action => {
     const h = WaffleNavHost;
     if (h.refusal(action)) return;
+    // (Its code first: another message can take the place of "Loading…", and its own would then be the next command's.)
+    const code = await WaffleLazy.forAction(action, h.doc().kind);
+    if (code) await WaffleLazy.need(code);
     window.__said.length = 0; h.act(action);
     await new Promise(resolve => setTimeout(resolve, 40));
     while (/^Loading/.test(document.querySelector("#status").textContent)) await new Promise(resolve => setTimeout(resolve, 40));
@@ -243,6 +246,8 @@ async function blocked(t, w) {
 }
 // 2: a command brought the document to the main window, where it has a tab for as long as it is in front.
 async function closedThere(t, w, own) {
+  // (The commands before left it in front there already.)
+  await t.main.evaluate(id => WaffleNavHost.selectDocument(id), own);
   t.log.length = 0;
   await w.page.evaluate(() => { const h = WaffleNavHost, label = {id: Waffle.id(), kind: "netlabel", x: 0, y: -25.4, text: "UNSAVED"}; h.edit(() => h.doc().items.push(label), "Add label", [label]); h.act("sheet-overview"); });
   await later(t.main, id => WaffleNavHost.currentId() === id && WaffleDocTabs.modified(id) && WaffleNavHost.doc().items.some(i => i.text === "UNSAVED"), w.tab, "the main window shows the changed document");

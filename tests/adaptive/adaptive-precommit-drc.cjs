@@ -22,6 +22,10 @@ for (const m of [
 const Online = globalThis.WaffleDRCOnline, View = globalThis.WaffleDRCView;
 const Rules = globalThis.WaffleRules, Markers = globalThis.WaffleDRCMarkers;
 const Adaptive = globalThis.WaffleAdaptive, Sensors = globalThis.WaffleAdaptiveSensors;
+// The preview has 20 ms for a check. By this clock a check takes no time, so what it finds does not depend on the machine;
+// a test of the budget lets each reading take some.
+let reading = 0, time = 0;
+performance.now = () => time += reading;
 const {test, run} = makeTestRunner("adaptive-precommit-drc", {prefix: "ok   ", failPrefix: "FAIL "});
 
 const moveDrag = (item, x = 5, extra) => ({kind: "move", before: {x, y: 0}, item, translation: {affected: [item]}, ...extra});
@@ -129,6 +133,10 @@ test("2. previewTentative skips safely when changedIds > 64, respects budgetMs, 
   doc.items.find(i => i.id === "via-a").x = 0.65;
   const budgetRes = Online.previewTentative(doc, defs, rules, ["via-a"], {project, budgetMs: 0});
   assert.deepEqual([budgetRes.partial, budgetRes.violations], [true, []]);
+  reading = 1;
+  try { const late = Online.previewTentative(doc, defs, rules, ["via-a"], {project, budgetMs: 3}); assert.deepEqual([late.partial, late.ms > 3 && late.ms < 9], [true, true]); }
+  finally { reading = 0; }
+  assert.deepEqual([Online.previewTentative(doc, defs, rules, ["via-a"], {project, budgetMs: 3}).partial], [false]);
 });
 
 test("3. previewTentative NEVER mutates committed WaffleDRCOnline.create() engine state, cursor, or doc", () => {

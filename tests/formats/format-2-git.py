@@ -4,8 +4,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]; SERVER = Path(os.environ.get("WAFFLE_MCP_SERVER", ROOT / "mcp/server.py")).resolve()
 sys.path.insert(0, str(ROOT / "native"))
 from git_head import BaselineError, ProjectHistory, query
+# (After a commit Git tidies the repository in the background, which writes under .git while the tests compare it.)
 def git(root, *a):
-    return subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false",
+    return subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "-c", "maintenance.auto=false",
                            "-c", "core.hooksPath=" + os.devnull, "-C", str(root), *a], check=True, capture_output=True, text=True).stdout.strip()
 def commit(root, *a): git(root, *a); return git(root, "rev-parse", "HEAD")
 def snapshot(root): return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob("*") if p.is_file()}

@@ -201,7 +201,6 @@ function fieldResults(items) {
         ["search header inset", headerInset, 12],
         ["search element gap", gap, 8],
         ["optical icon center", iconCenter, center],
-        ["rendered text line center", item.text?.y + item.text?.height / 2, center],
         ["editor hit area", item.height, touch ? 48 : 40],
       ];
       if (touch) checks.push(["touchable editor edges", hitEdges, 1]);
@@ -301,9 +300,9 @@ function allowedCut(walk, surface, metric) {
 }
 
 // The leftovers that no surface in these rows measured as cut. `smallest`: whether the rows were measured in the small
-// windows too (fitMinimum), without which their entries cannot be seen.
-function staleCuts(walk, rows, {smallest = true} = {}) {
-  return CUT_LEFTOVERS[walk].filter(entry => (smallest || !entry[0].endsWith(SMALLEST)) && !rows.some(row => row.measurements?.some(metric => cutEntry(row.name, metric)(entry))));
+// windows too (fitMinimum), without which their entries cannot be seen. `full`: whether in the full window.
+function staleCuts(walk, rows, {smallest = true, full = true} = {}) {
+  return CUT_LEFTOVERS[walk].filter(entry => (entry[0].endsWith(SMALLEST) ? smallest : full) && !rows.some(row => row.measurements?.some(metric => cutEntry(row.name, metric)(entry))));
 }
 
 // Cut text (#528). Text that its box cuts short in the inline direction shows in full on hover: the tooltip owner

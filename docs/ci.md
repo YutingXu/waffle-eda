@@ -3,7 +3,7 @@
 Waffle EDA's CI splits work between **GitHub-hosted** standard runners and optional **self-hosted**
 hardware runners:
 
-- **GitHub-hosted** (`ubuntu-24.04`, `macos-15`, `windows-latest`): static checks, Rust/WebAssembly
+- **GitHub-hosted** (`ubuntu-24.04`, `macos-15`, `xcode-27`, `windows-latest`): static checks, Rust/WebAssembly
   kernels, JavaScript/Node/MCP suites, format equivalency, Altium fidelity, WebKitGTK and `.deb`
   packaging, headless browser suites, five-minute editing suite, native macOS/Windows builds, and
   all release packaging jobs. These run on every push to `main` and every pull request (including
@@ -248,6 +248,7 @@ runner such as `tests/integration-browser.cjs`). Maintenance lints read the file
 imports count. Add a new suite to the step where its neighbours run; a suite that is run only by hand (it needs a
 corpus, an installed tool or a Python package no CI image has, or it only measures) goes in `MANUAL` with the reason.
 An entry that CI now runs, or that matches no unrun suite, fails too.
+The check also fails when a group of `tests/integration-browser.cjs` is not in exactly one job of `ci.yml`.
 
 ### Live window equals a fresh open
 
@@ -288,11 +289,13 @@ All three use the disk-backed host double in `tests/support/browser-folder-host.
 
 ## What runs where
 
-**macOS (GitHub-hosted `macos-15` + optional self-hosted `[self-hosted, macOS, ARM64, atrium]`)**, via `scripts/ci-local.sh`:
+**macOS (GitHub-hosted `macos-15` and `xcode-27` + optional self-hosted `[self-hosted, macOS, ARM64, atrium]`)**, via `scripts/ci-local.sh`:
 
-Hosted jobs (`macos-jsc`, `macos-core`, and `macos-e2e-click` in `ci.yml`, plus `altium-fidelity.yml`) run:
+Hosted jobs (`macos-jsc` and `macos-mcp`, sharded `1/2`, `2/2`, `macos-core`, and `macos-e2e-click` in `ci.yml`, plus `altium-fidelity.yml`) run the
+list below. `macos-core` and the release's `macos` job use the `xcode-27` image (macOS 27): `native/macos` needs the macOS 27 SDK, which the
+`macos-15` and `macos-26` images do not have.
 
-- JS suites under JavaScriptCore (`scripts/test-jsc.sh`). Only failures not listed in `tests/known-failures.txt` fail the job.
+- JS suites under JavaScriptCore (`scripts/test-jsc.sh`), each shard as two halves side by side. Only failures not listed in `tests/known-failures.txt` fail the job. `WAFFLE_SHARD=K/N` runs one part of the `jsc` or `mcp` step. The suite runners divide only a whole list: a suite asked for by name runs in every shard.
 - `tests/automation/mcp.py`, `mcp_runner.py`, `headless-parity.py`, `eco-e2e.py`.
 - **Format Equivalency (`equiv`, alias `e2e`)** covers import, edit round-trip, pour fidelity, and mutation self-tests across five sub-stages (fast tier runs offline on vendored fixtures; full tier adds the fetched pinned corpora under `~/.cache/waffle/altium-fidelity` and optional `WAFFLE_E2E_PRIVATE`):
 
@@ -326,7 +329,7 @@ Self-hosted macOS jobs (`macos-interactive` in `ci.yml` and `performance.yml`, e
 - `linux-node` (sharded `1/3`, `2/3`, `3/3`): `node` (standalone CommonJS and native Node suites).
 - `linux-mcp-native`: `mcp` (against JavaScriptCore-GTK and Node) and `native` (Python syntax, imports, `native/tests/*.py`).
 - `linux-webkitgtk-deb`: `webkitgtk` (web view smoke test, `native/linux/waffle.py` under Xvfb, UI probes with real X input), `deb` (build and inspect), and `deb-install` (`sudo dpkg -i` and installed native smoke tests).
-- `linux-browser-suites` (sharded `1/4` to `4/4`) and `linux-browser-integration` (sharded by group): Chromium reachability, click-through, standalone browser suites, `integration-browser`, `palette-actions.browser`, and `browser-format-2-git` (with `WAFFLE_SKIP_PERF=1` and `WAFFLE_SKIP_GPU=1` so strict frame-budget probes and macOS-calibrated GPU pixel checks stay on dedicated hardware). `integration-browser` runs each step in a process and browser of its own, carries on after a failure and ends with the names of the failed steps. `node tests/integration-browser.cjs --list-steps` prints the groups and steps. `--group NAME` runs one group and `--step NAME` one step. The browser suites use `playwright-core` from the lockfile. The folder Git suite opens a real Git fixture in Chromium and its exit status directly determines its result.
+- `linux-browser-suites` (sharded `1/5` to `5/5`) and `linux-browser-integration` (split by group): Chromium reachability, click-through, standalone browser suites, `integration-browser`, `palette-actions.browser`, and `browser-format-2-git` (with `WAFFLE_SKIP_PERF=1` and `WAFFLE_SKIP_GPU=1` so strict frame-budget probes and macOS-calibrated GPU pixel checks stay on dedicated hardware). `integration-browser` runs each step in a process and browser of its own, carries on after a failure and ends with the names of the failed steps. `node tests/integration-browser.cjs --list-steps` prints the groups and steps. `--group NAME` runs one group and `--step NAME` one step. Each entry of the job's matrix in `ci.yml` names its groups, and `tests/maintenance/ci-suites.py` fails when a group is in no entry or in two. A group that comes near the step's 30 minutes is split in `tests/integration-browser.cjs`, and the new group gets an entry; the limit stays. The browser suites use `playwright-core` from the lockfile. The folder Git suite opens a real Git fixture in Chromium and its exit status directly determines its result. The interface font is Inter (`scripts/ci/interface-fonts.conf`); the setup fails when Chromium paints another.
 - `editing-suite.yml`: five-minute Chromium editing suite (`editing-suite` step; `soak` alias kept for `scripts/ci-linux.sh`).
 
 **Windows (GitHub-hosted `windows-latest` + optional self-hosted `[self-hosted, Windows, X64, atrium]`)**:
@@ -512,7 +515,7 @@ When adding work, use its existing command, scheduler, worker or transaction bou
 **Release** (`release.yml`, all jobs on GitHub-hosted runners):
 
 - `privacy` (`ubuntu-24.04`, `release` environment) verifies the pinned `scripts/check-public-tree.py` digest and scans the exact commit/tag before any build runs.
-- `macos` (`macos-15`) generates the worker, extension, locale and other runtime assets, checks freshness and shortcut documentation, then builds:
+- `macos` (`xcode-27`) generates the worker, extension, locale and other runtime assets, checks freshness and shortcut documentation, then builds:
   - `Waffle-<version>.dmg` (drag to Applications, with a "Read Me First.txt" for the first, unnotarised launch) and its `.sha256`, from `scripts/build-dmg.sh`;
   - `Waffle-<version>-macOS.zip` from the same step, the disk image's app (ad hoc signed here, so it doesn't install itself; signed release builds come from the build Mac, above);
   - the cross-built `Waffle-<version>-windows.zip`;
@@ -569,7 +572,7 @@ Repository settings to apply:
 3. **Settings › Actions › General › Workflow permissions.** Choose **Read repository contents and packages permissions**, and leave **Allow GitHub Actions to create and approve pull requests** off.
 4. **Settings › Environments.** Create `release` and add yourself as a required reviewer, so publishing a draft needs a click. Required reviewers on private repositories need a paid plan; without one the environment still names the job.
 5. **Rulesets.**
-   - Protect `main`: require pull requests and the GitHub-hosted status checks (`Linux static & Rust (x64)`, `Linux Node suites (1/3..3/3)`, `Linux MCP & native (x64)`, `Linux WebKitGTK & .deb (x64)`, `Linux browser suites (1/4..4/4)`, `Linux browser integration (projects-audits, interaction, interface-palette)`, `macOS JavaScriptCore suites (arm64)`, `macOS core & packaging (arm64)`, `macOS e2e & click-through (arm64)`, `Windows build & host tests (x64)`).
+   - Protect `main`: require pull requests and the GitHub-hosted status checks (`Linux static & Rust (x64)`, `Linux Node suites (1/3..3/3)`, `Linux MCP & native (x64)`, `Linux WebKitGTK & .deb (x64)`, `Linux browser suites (1/5..5/5)`, each `Linux browser integration (...)`, `macOS JavaScriptCore suites (1/2, 2/2)`, `macOS MCP (1/2, 2/2)`, `macOS core & packaging (arm64)`, `macOS e2e & click-through (arm64)`, `Windows build & host tests (x64)`).
    - Restrict who can create `v*` tags, because tags start release builds.
 6. **Variables.** Set `MACOS_RUNNER=true` only while a self-hosted Mac runner is online, and `WINDOWS_RUNNER=true` only while a self-hosted Windows runner is online.
 

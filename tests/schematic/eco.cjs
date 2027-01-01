@@ -419,20 +419,23 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
 }
 // M4. A board with 2,000 parts and 20,000 tracks validates within the test budget.
 {
-  const p=A.project("Big",WaffleParts.catalogue),[sch,pcb]=p.documents;
-  for(let n=0;n<2000;n++){const r=W.placePart(p,{def:"std-r",x:(n%40)*12.7,y:Math.floor(n/40)*7.62,designator:"R"+(n+1)});
-    W.addNetLabel(p,{text:"N"+(n%700),at:{designator:r.ref,pin:"1"}});W.addNetLabel(p,{text:"M"+((n+1)%700),at:{designator:r.ref,pin:"2"}});}
+ const big=parts=>{
+  const p=A.project("Big",WaffleParts.catalogue),[sch,pcb]=p.documents,nets=Math.round(parts*.35);
+  for(let n=0;n<parts;n++){const r=W.placePart(p,{def:"std-r",x:(n%40)*12.7,y:Math.floor(n/40)*7.62,designator:"R"+(n+1)});
+    W.addNetLabel(p,{text:"N"+(n%nets),at:{designator:r.ref,pin:"1"}});W.addNetLabel(p,{text:"M"+((n+1)%nets),at:{designator:r.ref,pin:"2"}});}
   E.update(p,{board:pcb.id});
-  for(let n=0;n<20000;n++)pcb.items.push({id:"t"+n,kind:"track",points:[[n,0],[n,1]],width:.2,layer:"Top",net:"N"+(n%700)});
+  for(let n=0;n<parts*10;n++)pcb.items.push({id:"t"+n,kind:"track",points:[[n,0],[n,1]],width:.2,layer:"Top",net:"N"+(n%nets)});
   for(const l of sch.items)if(l.kind==="netlabel"&&l.text.startsWith("N"))l.text="Q"+l.text;
   const planStart=now(),plan=E.plan(p,{board:pcb.id}),planned=now()-planStart;
-  assert.equal(byAction(plan,"renameNet").length,700);
-  const {ms:validated}=checkThroughput(clock=>{
+  assert.equal(byAction(plan,"renameNet").length,nets);
+  return {plan,planned,validate(clock){
     const start=clock(),result=E.validate(p,plan),ms=clock()-start;
     assert.equal(result.failed,0);
     assert.ok(result.valid,result.error);
     return {ms};
-  },"ECO validation took",1000);
+  }};
+ };
+ const {plan,planned,validate}=big(2000),{ms:validated}=checkThroughput(validate,"ECO validation took",1000,big(250).validate);
   console.log("perf: plan "+planned.toFixed(1)+" ms, validate "+validated.toFixed(1)+" ms for "+plan.changes.length+" changes");
 }
 // Footprint-owned vias (kind: "via") and thermal vias (thermalVia: true) are excluded from ECO pad matching.
