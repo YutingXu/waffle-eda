@@ -453,19 +453,23 @@ globalThis.WaffleBoardShapeSources = (() => {
   // A line that the ring runs along there and back joins two of them. null: it has no island. The line can be part of a longer
   // one where a tool has merged them, so each level line is split at the points on it.
   function cutApart(ring) {
-    const key = (a, b) => [...a, ...b].map(v => Math.round(v * 1e5)).join(), open = [], at = new Map(), loops = [], levels = new Map();
-    for (const g of ring) { const p = ends(g)[0], y = Math.round(p[1] * 1e5); levels.has(y) ? levels.get(y).push(p[0]) : levels.set(y, [p[0]]); }
+    // Where an arc meets a line their ends differ by a rounding step: values that close are one place.
+    const place = new Map(), open = [], at = new Map(), loops = [], levels = new Map();
+    let n = 0, last = -Infinity;
+    for (const v of ring.flatMap(g => ends(g).flat()).sort((p, q) => p - q)) { if (v - last > 1e-5) n++; place.set(v, n); last = v; }
+    const key = (a, b) => [...a, ...b].map(v => place.get(v)).join();
+    for (const g of ring) { const p = ends(g)[0], y = place.get(p[1]); levels.has(y) ? levels.get(y).push(p[0]) : levels.set(y, [p[0]]); }
     for (const [y, xs] of levels) levels.set(y, xs.sort((p, q) => p - q).filter((x, i) => !i || x - xs[i - 1] > 1e-5));
     const pieces = g => {
-      const y = g.kind === "line" ? Math.round(g.a[1] * 1e5) : NaN;
-      if (y !== Math.round(g.b?.[1] * 1e5)) return [g];
+      const y = g.kind === "line" ? place.get(g.a[1]) : NaN;
+      if (y !== place.get(g.b?.[1])) return [g];
       const xs = levels.get(y), x0 = Math.min(g.a[0], g.b[0]) + 1e-5, x1 = Math.max(g.a[0], g.b[0]) - 1e-5, on = [];
       let lo = 0, hi = xs.length;
       while (lo < hi) { const m = (lo + hi) >> 1; if (xs[m] <= x0) lo = m + 1; else hi = m; }
       for (; xs[lo] < x1; lo++) on.push([xs[lo], g.a[1]]);
       if (g.a[0] > g.b[0]) on.reverse();
       const P = [g.a, ...on, g.b];
-      return P.slice(1).map((b, i) => line(P[i], b));
+      return P.slice(1).map((b, i) => ({kind: "line", a: P[i], b}));
     };
     for (const g of ring.flatMap(pieces)) {
       const [a, b] = ends(g), i = g.kind === "line" ? at.get(key(b, a)) : undefined;
@@ -478,6 +482,20 @@ globalThis.WaffleBoardShapeSources = (() => {
     const [contour, ...cutouts] = [...area.keys()].sort((a, b) => Math.abs(area.get(b)) - Math.abs(area.get(a)));
     // An island runs the other way round than the cutout; a second cutout joined by a line runs the same way.
     return cutouts.length && cutouts.every(c => area.get(c) * area.get(contour) < 0) ? {contour, cutouts} : null;
+  }
+  // How many islands the changed cutouts of a file lose, as polygons. Each is the nearest own cutout that it overlaps; one that is
+  // filled in, or new, loses none.
+  function islandsLost(own, changed) {
+    const islands = points => cutApart(polySegments(points, true))?.cutouts.length || 0;
+    const left = new Set(own.map(c => ({n: islands(c), box: contourBounds(polySegments(c, true))})));
+    if (![...left].some(c => c.n)) return 0;
+    return changed.reduce((lost, points) => {
+      const box = contourBounds(polySegments(points, true)), off = c => c.box.reduce((d, v, k) => d + Math.abs(v - box[k]), 0);
+      let near = null, best = Infinity;
+      for (const c of left) if (c.box[0] < box[2] && c.box[2] > box[0] && c.box[1] < box[3] && c.box[3] > box[1] && off(c) < best) { near = c; best = off(c); }
+      left.delete(near);
+      return lost + (near?.n ? Math.max(0, near.n - islands(points)) : 0);
+    }, 0);
   }
   // Many tools write a curve as short lines: runs of lines are fitted with arcs, the arcs the file states stay as they are.
   // An arc further from its lines than two outlines may be apart would change the shape, and the file would propose it again.
@@ -521,5 +539,5 @@ globalThis.WaffleBoardShapeSources = (() => {
       if (region) (made.cutoutRegions ||= {})[i] = region;
     });
   }
-  return Object.assign(shape, {updateOutline, keepIslands, joinIslands, cutApart, chain, shapeFromLoops, fromSegments, fromItems, fromComponent, itemSegments, cutInContours});
+  return Object.assign(shape, {updateOutline, islandsLost, keepIslands, joinIslands, cutApart, chain, shapeFromLoops, fromSegments, fromItems, fromComponent, itemSegments, cutInContours});
 })();

@@ -102,6 +102,17 @@ for (const [name, before] of [["IDF", board], ["IDX", board], ["IDF", old], ["ID
   less.board.cutouts = alone; less.board.cutoutContours = undefined;
   assert.match(outline(two.p, two.d, less).label, /\(1 cutout, 1 island removed\)/);
   assert.match(outline(two.p, two.d, {...less, source: "step", board: {...less.board, cutouts: alone.map(c => c.map(([x, y]) => [x + 1, y]))}}).label, /1 island would go: islands are not read/);
+  // The cutout is moved so far that the place of its island is outside it, and one with an island is filled in beside a C-shaped island.
+  const far = files.IDF(two.p, two.d); far.board.cutouts = [alone[0].map(([x, y]) => [x + 18, y]), ...far.board.cutouts.slice(1)]; far.board.cutoutContours = undefined;
+  assert.match(outline(two.p, two.d, far).label, /1 island removed/);
+  const c = [[10, 10], [30, 10], [30, 14], [14, 14], [14, 26], [30, 26], [30, 30], [10, 30]].map((p, i, l) => S.line(p, l[(i + 1) % l.length]));
+  const both = made([board, rect(5, 5, 35, 35), c, rect(40, 5, 55, 20), rect(45, 10, 50, 15)]), filled = files.IDF(both.p, both.d);
+  assert.equal(filled.board.cutouts.length, 2);
+  filled.board.cutouts = filled.board.cutouts.filter(r => Math.min(...r.map(p => p[0])) < 20); filled.board.cutoutContours = undefined;
+  assert.doesNotMatch(outline(both.p, both.d, filled).label, /island/);
+  // The line to the island and the line back end a rounding step apart, as they do where a file states its arcs.
+  const ring = S.cutInContours(rect(0, 0, 30, 20), [[S.arc([15, 10], 3, 0, 180, true), S.arc([15, 10], 3, 180, 0, true)]]), by = (p, d) => [p[0] + d, p[1]];
+  for (const d of [0, 4e-6, 4.5e-6, 4.8e-6, 9e-6]) assert.equal(S.cutApart(ring.map(g => g.kind === "line" ? {...g, a: by(g.a, d), b: by(g.b, d + 1e-6)} : {...g, c: by(g.c, d)}))?.cutouts.length, 1, "ends " + d);
   assert.match(made([board, circle(2), [S.arc([20, 21], 2, 0, 180, true), S.arc([20, 21], 2, 180, 0, true)]]).warnings[0], /was ignored/);
   // A hole drawn twice is one hole. Many loops in a frame are read in one pass: 2000 took half a minute.
   const twice = made([board, circle(1.6), circle(1.59)]);

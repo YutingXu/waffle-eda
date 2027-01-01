@@ -690,18 +690,16 @@ globalThis.WaffleMCAD = (() => {
         const parts = [!sameOuter && "outline", !sameCuts && "cutouts"].filter(Boolean).join(" and ");
         // A contour the file did not change stays the board's own; a changed one is the file's exact lines and arcs.
         const copy = v => JSON.parse(JSON.stringify(v ?? null)), round = P => P.map(p => [r4(p[0]), r4(p[1])]);
-        const own = i => ({points: copy(b.cutouts[i]), contour: copy(b.cutoutContours[i])}), used = new Set();
+        const own = i => ({points: copy(b.cutouts[i]), contour: copy(b.cutoutContours[i])}), used = new Set(), changed = [];
         const outer = samePoly(file.outline, b.outline, tol) ? {points: copy(b.outline), contour: copy(b.contour)} : {points: round(file.outline), contour: copy(file.contour)};
         const cutIndex = file.cutouts && polyIndex(b.cutouts, tol);
         const cuts = file.cutouts ? file.cutouts.map((c, i) => {
           const k = cutIndex.find(c, used);
           if (k >= 0) { used.add(k); return own(k); }
+          changed.push(c);
           return {points: round(c), contour: copy(file.cutoutContours?.[i])};
         }) : b.cutouts.map((_, i) => own(i));
-        // An island is gone where its place is now in a cutout, and the file has fewer of them.
-        const islands = list => list.flatMap(c => G.WaffleBoardShapeSources.cutApart(BS().polySegments(c, true))?.cutouts || []), had = file.cutouts ? islands(b.cutouts) : [];
-        const gone = had.filter(c => { const [x0, y0, x1, y1] = BS().contourBounds(c); return file.cutouts.some(f => BS().polyContains(f, [(x0 + x1) / 2, (y0 + y1) / 2])); });
-        const lost = had.length ? Math.min(gone.length, had.length - islands(file.cutouts).length) : 0, what = lost + " island" + (lost === 1 ? "" : "s");
+        const lost = changed.length ? G.WaffleBoardShapeSources.islandsLost(b.cutouts.filter((_, i) => !used.has(i)), changed) : 0, what = lost + " island" + (lost === 1 ? "" : "s");
         add("outline", "board", file.ident, "Board " + parts + " changed" + (file.cutouts ? " (" + file.cutouts.length + " cutout" + (file.cutouts.length === 1 ? "" : "s") + (lost > 0 ? step ? ", and " + what + " would go: islands are not read from a STEP file" : ", " + what + " removed" : "") + ")" : ""),
           {outline: b.outline, cutouts: b.cutouts}, {outline: outer.points, cutouts: cuts.map(c => c.points), contour: outer.contour, cutoutContours: cuts.map(c => c.contour)});
       }
