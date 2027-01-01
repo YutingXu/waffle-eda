@@ -317,14 +317,40 @@ N.resetAll(); N.setPreset("altium"); N.addBinding("save", "F9"); N.addBinding("u
 
 // A key that several changed commands share still runs the same one, also after a switch to another set and back. Presses
 // of a command whose own keys or contexts changed on purpose are left out, and the sequences KiCad-like gave up on sheets.
-for (const set of SETS) {
+for (const set of SETS) for (const all of [false, true]) {
   const changed = new Set([...ON_PURPOSE[set], ...Object.keys(PASSED_ON[set] ?? {}), ...set === "kicad" ? ["prefix"] : []]);
   edits(old, set, id => O.addBinding(id, X)); O.setBindings("measure", [...O.bindingsFor("measure"), ...ids.flatMap((id, i) => i % 9 ? [] : O.bindingsFor(id).slice(0, 1))]);
+  // (`all`: each command also got a key that the set has for another one.)
+  if (all) { const taken = [...new Set(ids.flatMap(id => O.bindingsFor(id).map(b => b.key)))].filter(k => k !== O.normalize(X)); taken.forEach((key, i) => O.addBinding(ids[i * 7 % ids.length], key)); }
   const keys = [...new Set(ids.flatMap(id => O.bindingsFor(id).map(b => b.key)))], runs = (K, state) => STATES.map(s => keys.map(k => K.resolve(k, state(s))));
-  const before = runs(O, s => s), unlike = (a, b) => a.map((list, s) => list.flatMap((id, k) => id === b[s][k] || [id, b[s][k]].some(x => changed.has(x)) ? [] : [keys[k], id, b[s][k]]));
+  const before = runs(O, s => s), smaller = (k, now, was) => { if (N.normalize(k) !== N.normalize(X)) return false; const wide = id => Math.max(...N.table().byCommand.get(id)?.filter(r => r.source === "user" && N.normalize(r.key) === N.normalize(k)).map(r => { const on = N.contexts().filter(s => r.test(s, s.canvas)); return on.some(s => s.kind === "schematic") && on.some(s => s.kind === "pcb") ? 2 : on.length && on.every(s => s.view3d) ? 0 : 1; }) ?? [], -1); return wide(now) >= 0 && wide(now) < wide(was); }, // (X is the one key that the user gave here; of two such keys the smaller place wins now)
+    unlike = (a, b) => a.map((list, s) => list.flatMap((id, k) => id === b[s][k] || all && set === "vscode" && keys[k] === "P W" && id === "route" /* its two keys changed places there since */ || smaller(keys[k], b[s][k], id) || [id, b[s][k]].some(x => changed.has(x)) ? [] : [keys[k], id, b[s][k]]));
   const none = STATES.map(() => []); now.read(old.text()); same(unlike(before, runs(N, CARRY)), none, "keys shared in 0.8.7's " + set);
   N.setPreset(set === "kicad" ? "rts" : "kicad"); now.read(now.text()); N.setPreset(set); now.read(now.text()); same(unlike(before, runs(N, CARRY)), none, "keys shared in 0.8.7's " + set + ", after another set");
 }
+// Two keys that the user gives here are settled by their places also where the map comes from 0.8.7 and a command changed there
+// has the same key from its set; the key map, its list of conflicts and the check of one key agree on it.
+for (const set of SETS) for (const id of ids.filter((id, i) => i % 9 === 0 && !["save", "undo", "redo"].includes(id))) {
+  O.resetAll(); O.setPreset(set); const key = O.bindingsFor(id).map(b => b.key).find(k => !/ /.test(k)); if (!key) continue;
+  O.addBinding(id, X); now.read(old.text()); if (!N.bindingsFor(id).some(b => b.key === N.normalize(key))) continue;
+  N.addBinding("undo", key); N.addBinding("save", key, "pcb"); const at = kind => N.resolve(key, N.stateOf({kind, tool: "select", canvas: true, count: 1}));
+  if (at("schematic") !== "prefix") assert.equal(at("schematic"), "undo", [set, id, key].join()); if (at("pcb") !== "prefix") assert.equal(at("pcb"), "save", [set, id, key].join());
+  const pair = c => [c.a.command, c.b.command].sort().join() === "save,undo"; assert.ok(!N.conflicts().some(pair), [set, id, key].join()); assert.ok(!N.checkKey(key, "pcb", "save").clashes.some(c => c.command === "undo")); assert.equal(N.checkKey(key, "", "undo").clashes.length, N.conflicts().filter(c => [c.a.command, c.b.command].includes("undo")).length, [set, id, key].join());
+  // The check says the same before a command has the key, and every command that its notes name runs somewhere.
+  N.removeBinding("save", N.bindingsFor("save").findIndex(b => b.key === N.normalize(key) && b.when === "pcb"));
+  for (const when of ["pcb", "schematic"]) {
+    const early = N.checkKey(key, when, "save"); N.addBinding("save", key, when); const late = N.checkKey(key, when, "save"); assert.deepEqual([early.problems, early.notes], [late.problems, late.notes], [set, id, key, when].join());
+    const run = new Set(N.contexts().map(s => N.resolve(key, s))); for (const n of late.notes) assert.ok([...run].some(c => N.command(c) && n.includes(" runs " + N.command(c).title.replace(/…$/, ""))), [set, id, key, n].join());
+    N.removeBinding("save", N.bindingsFor("save").findIndex(b => b.key === N.normalize(key) && b.when === when));
+  }
+  // Another key for a command, and its removal, change nothing about the key that it shares since 0.8.7.
+  O.addBinding("redo", key); now.read(old.text()); const shared = () => N.contexts().map(s => N.resolve(key, s)), was = shared();
+  // (0.8.8 to 0.8.10 wrote such an edit without the mark `given`.)
+  N.addBinding("redo", "Ctrl+Alt+Shift+F19"); assert.deepEqual(shared(), was, [set, id, key].join());
+  const edited = now.text(); now.read(JSON.stringify(JSON.parse(edited, (k, v) => k === "given" ? undefined : v))); assert.deepEqual(shared(), was, "without the mark: " + [set, id, key].join()); now.read(edited);
+  N.removeBinding("redo", N.bindingsFor("redo").findIndex(b => /F19/.test(b.key))); now.read(now.text()); assert.deepEqual(shared(), was, [set, id, key].join());
+}
+N.resetAll(); N.setPreset("altium");
 // A command cleared in 0.8.7 has no key in any set, whichever was chosen at the update, until it is given one.
 O.resetAll(); O.setPreset("altium"); O.setBindings("find", []); O.setPreset("classic"); now.read(old.text());
 for (const set of SETS) { N.setPreset(set); now.read(now.text()); same(rows(N, "find"), [], "find in " + set); }
