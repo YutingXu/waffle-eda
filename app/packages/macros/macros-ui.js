@@ -380,7 +380,7 @@ globalThis.WaffleMacrosUI = (() => {
   function build() {
     panel = U.dockPanel({id:"macros", title:"Macros"});
     const spec = {id:"macros", title:"Macros", element:panel.el, area:"right"};
-    if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
+    WaffleKernelHost.when("dock", d => d.register(spec), "dock:macros");
     recordButton = K.button(recording.status === "recording" ? "Stop" : "Record", {variant:"quiet", size:"sm", run:toggleRecording, pressed:recording.status === "recording"});
     panel.actions.append(recordButton);
     host().on?.("replace", kept => {

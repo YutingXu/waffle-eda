@@ -61,7 +61,7 @@ function checkDamagedBodies() {
   const ring = points => points.map(([x, y], k) => "|VX" + k + "=" + x + "mm|VY" + k + "=" + y + "mm").join("");
   const square = [[2, 2], [6, 2], [6, 5], [2, 5]], body = (id, points, extra = "") => "RECORD=ComponentBody|LAYER=MECHANICAL1|IDENTIFIER=" + id +
     "|MODEL.MODELTYPE=0|MODEL.EXTRUDED.MINZ=0mm|MODEL.EXTRUDED.MAXZ=2mm" + extra + ring(points);
-  const read = (...rows) => WaffleIO.read("p.PcbDoc", enc.encode(["RECORD=Board" + ring([[0, 0], [20, 0], [20, 20], [0, 20]]), ...rows].join("\r\n")));
+  const read = (...rows) => WaffleAltiumIO.read("p.PcbDoc", enc.encode(["RECORD=Board" + ring([[0, 0], [20, 0], [20, 20], [0, 20]]), ...rows].join("\r\n")));
   const whole = read(body("One", square)).documents[0];
   for (const [bad, note] of [[body("Dot", [[3, 3]]), /3D body contour could not be read/], [body("Turned", square, "|MODEL.2D.ROTATION=none"), /3D body could not be imported/]]) {
     const r = read(bad, body("One", square)), d = r.documents[0];
@@ -77,7 +77,7 @@ function checkCylinders() {
   const ring = Array.from({length: 48}, (_, k) => [5 + 2 * Math.cos(k * Math.PI / 24), 6 + 2 * Math.sin(k * Math.PI / 24)]);
   const row = (id, extra) => "RECORD=ComponentBody|LAYER=MECHANICAL1|IDENTIFIER=" + id + "|MODEL.MODELTYPE=2|MODEL.CYLINDER.RADIUS=2mm|MODEL.CYLINDER.HEIGHT=3mm|STANDOFFHEIGHT=1mm|OVERALLHEIGHT=4mm" + extra +
     ring.map(([x, y], k) => "|VX" + k + "=" + x + "mm|VY" + k + "=" + y + "mm").join("");
-  const read = WaffleIO.read("p.PcbDoc", enc.encode(["RECORD=Board|VX0=0mm|VY0=0mm|VX1=20mm|VY1=0mm|VX2=20mm|VY2=20mm|VX3=0mm|VY3=20mm", row("Post", ""), row("Roll", "|MODEL.3D.ROTX=90")].join("\r\n")));
+  const read = WaffleAltiumIO.read("p.PcbDoc", enc.encode(["RECORD=Board|VX0=0mm|VY0=0mm|VX1=20mm|VY1=0mm|VX2=20mm|VY2=20mm|VX3=0mm|VY3=20mm", row("Post", ""), row("Roll", "|MODEL.3D.ROTX=90")].join("\r\n")));
   const drawn = S.model(projectFor(read), read.documents[0], {deterministic: true}).parts.filter(p => p.body);
   assert.deepEqual(drawn.map(p => [p.body.z0, p.body.z1].map(z => +z.toFixed(3))), [[1, 4]]);
   assert.equal(read.notes.filter(n => /^1 body record uses an unsupported 3D model type/.test(n)).length, 1, read.notes.join("\n"));
@@ -118,7 +118,7 @@ function checkBodyTurn() {
     return [...m.slice(0, 12), m[12] - part.x, m[13] + part.y];
   };
   const reads = file => {
-    const back = WaffleIO.read(file.name, file.bytes);
+    const back = WaffleAltiumIO.read(file.name, file.bytes);
     for (const holder of [back.documents?.[0], ...back.library.map(d => d.footprint)]) for (const a of holder?.bodyModels || []) a.stepText = step;
     return back;
   };
@@ -141,7 +141,7 @@ function checkBodyTurn() {
     same(pose(projectFor(before), before.documents[0]), "earlier ASCII board");
     // A footprint library, placed the same way. (A library footprint is drawn for the top.)
     const lib = globalThis.WaffleAltiumLibraryExport.exportPcbLib([def], {name: "Turn"}), read = reads(lib);
-    assert.match(Buffer.from([...WaffleIO.streams(lib.bytes)].find(([k]) => /^pkg\/data$/i.test(k))[1]).toString("latin1"), /\|MODEL\.2D\.ROTATION=0\|/);
+    assert.match(Buffer.from([...WaffleAltiumIO.streams(lib.bytes)].find(([k]) => /^pkg\/data$/i.test(k))[1]).toString("latin1"), /\|MODEL\.2D\.ROTATION=0\|/);
     if (side === "Top") same(pose({...project, library: [{...read.library[0], id: "d"}]}, doc), "library");
   }
 }
@@ -229,7 +229,7 @@ async function run() {
     stepBytes(asset) { inflations++; return origZip.stepBytes(asset); }
   });
   try {
-  const parsed = WaffleIO.read(name, original), project = projectFor(parsed), doc = parsed.documents[0];
+  const parsed = WaffleAltiumIO.read(name, original), project = projectFor(parsed), doc = parsed.documents[0];
   assert.equal(doc.bodyModelVersion, 1);
   assert.equal(records(doc).length, 23); assert.equal(doc.bodyModels.length, 8);
   assert.deepEqual(new Set(records(doc).map(b => b.modelId)), new Set(doc.bodyModels.map(a => a.id)));
@@ -290,9 +290,9 @@ async function run() {
   // and exact shape stream bit-for-bit intact, including the unused models.
   const copy = WaffleSourceCopy.prepare(doc, project.library, original);
   assert.equal(copy.records.length, 1);
-  const sourceStreams = WaffleIO.streams(original), copyStreams = WaffleIO.streams(copy.bytes);
+  const sourceStreams = WaffleAltiumIO.streams(original), copyStreams = WaffleAltiumIO.streams(copy.bytes);
   for (const [k, v] of sourceStreams) if (/^(?:models|(?:shapebased)?componentbodies6)\//.test(k)) assert.deepEqual(copyStreams.get(k), v);
-  const copyBoard = WaffleIO.read(name, copy.bytes).documents[0];
+  const copyBoard = WaffleAltiumIO.read(name, copy.bytes).documents[0];
   near(copyBoard.items.find(i => i.sourceRecord === track.sourceRecord).width, track.width);
   assert.equal(records(copyBoard).length, 23); assert.equal(inflations, 0);
   const legacy = {...doc, bodyModels: assets.map(({checksum,...a}) => a)};
@@ -349,7 +349,7 @@ async function run() {
     "Designer’s linked-model fields describe the external STEP members");
   assert.match(bundle.diagnostics.join("\n"), /plain extrusions/);
   assert.match(bundle.diagnostics.join("\n"), /Altium source copy/);
-  const ascii = WaffleIO.read(board.name, board.bytes), sidecars = bundle.files.filter(f => /\.step$/i.test(f.name));
+  const ascii = WaffleAltiumIO.read(board.name, board.bytes), sidecars = bundle.files.filter(f => /\.step$/i.test(f.name));
   assert.equal(sidecars.length, 8); assert.equal(records(ascii.documents[0]).length, 23);
   const indices = d => records(d).map(b => [b.sourceRecord, b.shapeRecord, b.modelId].join(" ")).sort();
   assert.deepEqual(indices(ascii.documents[0]), indices(doc));
@@ -368,7 +368,7 @@ async function run() {
   const body = "RECORD=ComponentBody|COMPONENT=0|LAYER=MECHANICAL1|BODYPROJECTION=1";
   const source = [pack, component, body + "|IDENTIFIER=Pocket|MODELID=extr|MODEL.MODELTYPE=0|MODEL.EXTRUDED.MINZ=0.4mm|MODEL.EXTRUDED.MAXZ=2.4mm" + outline + hole,
     body + "|MODELID=external|MODEL.MODELTYPE=1|MODEL.FILENAME=models/tray.step|MODEL.2D.X=10mm|MODEL.2D.Y=10mm|MODEL.2D.ROTATION=90|MODEL.3D.ROTZ=90|MODEL.3D.DZ=0.8mm" + outline].join("\r\n");
-  const ext = WaffleIO.read("p.PcbDoc", enc.encode(source)), ed = ext.documents[0], ep = projectFor(ext), owner = ed.items.find(i => i.kind === "part");
+  const ext = WaffleAltiumIO.read("p.PcbDoc", enc.encode(source)), ed = ext.documents[0], ep = projectFor(ext), owner = ed.items.find(i => i.kind === "part");
   const unresolved = S.model(ep, ed, opts);
   assert.equal(unresolved.parts.length, 1); assert.match(unresolved.notes.join(" "), /^U1: the 3D model models\/tray\.step is not in the project\. It is left out\.$/);
   const prism = unresolved.parts[0]; assert.equal(prism.side, "Bottom"); assert.equal(prism.body.loops.length, 2);
@@ -405,7 +405,7 @@ async function run() {
   const nativeMesh = V.buildScene({parts:S.mesh(resolved).parts.filter(p => p.bodyRecord)});
   backMesh.bbox.forEach((v,k) => near(v, nativeMesh.box[k], .001));
   const bodyAscii = WaffleAltiumExport.exportBoard(ep, ed);
-  const again = WaffleIO.read(bodyAscii.name, bodyAscii.bytes);
+  const again = WaffleAltiumIO.read(bodyAscii.name, bodyAscii.bytes);
   assert.match(bodyAscii.content, /\|HOLE0VERTEXCOUNT=4\|H0VX0=/);
   assert.match(bodyAscii.content, /\|IDENTIFIER=80,111,99,107,101,116\|/);
   assert.match(bodyAscii.content, /\|MODEL\.NAME=tray\.step\|/);
@@ -445,7 +445,7 @@ async function run() {
   assert.match(collisionFiles.find(f => /\.PcbDoc$/i.test(f.name)).content, /MODEL\.NAME=TRAY-2\.STEP\|/);
   // A portable library keeps its authored local bodies; two placements use
   // the same source mesh. Footprint assets remain available after native reopen.
-  const library = WaffleIO.read("pack.PcbLib", enc.encode(source));
+  const library = WaffleAltiumIO.read("pack.PcbLib", enc.encode(source));
   const libraryFile = {name: "pack.PcbLib", altiumPath: "libraries/pack.PcbLib"};
   const rootModel = choice("models/tray.step");
   await WaffleImport.attachBodyModels([library], [libraryFile], [rootModel, choice("libraries/models/tray.step")], {check() {}});
@@ -471,7 +471,7 @@ async function run() {
   const exportLibrary = WaffleAltiumExport.exportProject(restored);
   assert.equal(exportLibrary.files.filter(f => /\.step$/i.test(f.name)).length, 1);
   const boardFile = exportLibrary.files.find(f => /\.PcbDoc$/i.test(f.name));
-  assert.equal(records(WaffleIO.read(boardFile.name, boardFile.bytes).documents[0]).length, 4);
+  assert.equal(records(WaffleAltiumIO.read(boardFile.name, boardFile.bytes).documents[0]).length, 4);
   assert.equal((await J.build(restored, restored.documents[0], opts)).data, S.build(restored, restored.documents[0], opts).data);
   const broken = {...assets[0], zlib: assets[0].zlib.slice(0, -8) + "AAAAAAAA"};
   assert.throws(() => fmt.stepBytes(broken), /checksum|compressed/i);

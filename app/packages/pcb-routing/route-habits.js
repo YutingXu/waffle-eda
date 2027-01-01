@@ -336,13 +336,13 @@ globalThis.WaffleRouteHabits = (() => {
     const project = globalThis.WaffleNavHost?.project?.(), {status} = api;
     const exportHabits = async () => {
       try {
-        const ok = await globalThis.WaffleIO?.exportFile?.("routing-habits.json", exportText(load(project)));
+        const ok = await api.exportFile?.("routing-habits.json", exportText(load(project)));
         if (ok === false) return;
         if (ok) status("Routing habits exported.");
       } catch (e) { status(e.message, true); }
     };
     const importHabits = async () => {
-      try { const f = await globalThis.WaffleIO?.pickFile?.([".json"], {doc: d}); const text = f?.text ? await f.text() : typeof f === "string" ? f : null; if (!text) return; save(project, importText(text)); fill(); status("Routing habits imported."); }
+      try { const f = await api.pickFile?.([".json"], {doc: d}); const text = f?.text ? await f.text() : typeof f === "string" ? f : null; if (!text) return; save(project, importText(text)); fill(); status("Routing habits imported."); }
       catch (e) { status(e.message, true); }
     };
     const box = api.group(container, "Learned habits", {note: "Stored only in this browser's local storage (" + (scope() === "project" ? "for this project" : "for you, across projects") + "). Never sent anywhere and never saved in the project file unless you export it. Rules always win: habits only choose among routes that pass every design rule.",

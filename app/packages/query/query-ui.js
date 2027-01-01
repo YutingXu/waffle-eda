@@ -555,7 +555,7 @@ globalThis.WaffleQueryUI = (() => {
   function build() {
     panel = U.dockPanel({id:"design-query", title:"Query", onHide:stopSearch});
     const spec = {id:"design-query", title:"Query", element:panel.el, area:"right", action:"design-query-panel"};
-    if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
+    WaffleKernelHost.when("dock", d => d.register(spec), "dock:design-query");
     tabs = K.tabs([["search", "Search"], ["saved", "Saved"], ["rules", "Rules"]], {value:tab, strip:true, label:"Query views", onChange:id => setTab(id)});
     panel.strip.append(tabs); panel.strip.hidden = false;
     input = /** @type {HTMLTextAreaElement} */ (K.el("textarea", "ui-field intel-query-source"));

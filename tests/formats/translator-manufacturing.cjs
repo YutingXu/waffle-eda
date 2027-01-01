@@ -316,7 +316,7 @@ const folder = path.join(__dirname, "../fixtures/altium/pidp11-io-expander"), or
 const pin = Waffle.project("PiDP-11 I/O Expander");
 pin.documents = []; pin.library = [];
 for (const name of ["PCB-PiDP11IOExpander.PrjPcb","PiDP11IOExpander.SchDoc","PiDP11IOExpander.PcbDoc"]) {
-  const r = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(folder, name))));
+  const r = WaffleAltiumIO.read(name, new Uint8Array(fs.readFileSync(path.join(folder, name))));
   pin.documents.push(...(r.documents || [])); pin.library.push(...(r.library || []));
   if (r.manifest?.parameters) pin.parameters = {...r.manifest.parameters};
 }

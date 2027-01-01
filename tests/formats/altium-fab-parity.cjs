@@ -67,7 +67,7 @@ for (const L of LAYERS) assert.ok(new RegExp("^\\." + L.ext + "\\s+" + L.altium 
 // ---------------------------------------------------------------- import (File › Import › Altium) and generate
 const FILES = ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"];
 function importProject() {
-  const read = FILES.map(name => WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(FIX, name)))));
+  const read = FILES.map(name => WaffleAltiumIO.read(name, new Uint8Array(fs.readFileSync(path.join(FIX, name)))));
   const p = A.project("PiDP-11 I/O Expander"); p.documents = []; p.library = []; p.importNotes = [];
   for (const r of read) { p.documents.push(...(r.documents || [])); p.library.push(...(r.library || [])); p.importNotes.push(...(r.notes || [])); }
   // As the editor does (editor.js importFiles; MCP headless.js importDesign): the PrjPcb's
