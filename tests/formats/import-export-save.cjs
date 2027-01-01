@@ -2,7 +2,7 @@
 // Run the registered foreign writers and re-import their actual output. Simulated host
 // methods expose just the receipt contract exercised independently by the native host tests.
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-for (const m of ['model','i18n','i18n-core','translator-table','translator-registry','import-export','import-link']) require(require("../support/app-source-paths.cjs").appFile(m+'.js'));
+for (const m of ['model','i18n','i18n-core','translator-table','translator-registry','import-export','import-link','translator-provenance','design-reader']) require(require("../support/app-source-paths.cjs").appFile(m+'.js'));
 let workers = 0;
 const cleanup = require('../support/import-worker.cjs')({client:true,configureWorker:()=>workers++});
 const E = WaffleImportExport, C = WaffleTranslatorClient;
@@ -345,7 +345,8 @@ async function repeatedSheets() {
       add('DUAL',[1,2,3].flatMap(part=>symbolPins.map((q,k)=>({...q,number:String(2*part-1+k),name:String(2*part-1+k),part}))),{unitCount:3,footprint:{...res.footprint,pads:['1','2','3','4','5','6'].map((number,k)=>({...res.footprint.pads[0],number,x:k*2}))}});
       for (const d of p.documents) [['NAMED','1'],['OTHER','2'],['DUAL','3',2],['DUAL','3',1],['DUAL','3',3]].forEach(([def,ref,unit],k)=>d.items.push({id:d.id+'U'+k,kind:'part',def,ref:'U'+p.documents.indexOf(d)+ref,value:'1k',link:'link'+d.id+'U'+ref,...(unit&&{unit}),x:0,y:100+k*10.16,angle:0,pinNets:{}},
         {id:d.id+'n'+k,kind:'netlabel',x:0,y:100+k*10.16,text:'N'+(k>>1)}));},
-      altium:says=>assert.match(says,/Hidden pins on other nets are written with a power port\./),
+      altium:(says,files)=>{ assert.match(says,/Hidden pins on other nets are written with a power port\./); // U2 of both sheets, not U1
+        assert.equal(files.filter(f=>/\.SchDoc$/.test(f.name)).flatMap(f=>text(f).match(/\|RECORD=17\|[^\r]*\|TEXT=VDD\b/g)||[]).length,2); },
       kicad:(says,files)=>{ // The path of a board part ends with the first section, as KiCad has it.
         const sections=files.filter(f=>/_sch$/.test(f.name)).flatMap(f=>text(f).split(/\n(?=\s*\(symbol\s+\(lib_id)/).slice(1)).filter(s=>/DUAL/.test(s.split('\n')[0])), first=sections.filter(s=>/\(unit 1\)/.test(s)).map(s=>/\(uuid "?([0-9a-f-]+)/.exec(s)[1]);
         assert.equal(first.length,2); const board=text(files.find(f=>/_pcb$/.test(f.name))); for (const id of first) assert.ok(board.includes(id+'")'),'the first section of a part'); }},
@@ -398,41 +399,79 @@ async function repeatedSheets() {
     // KiCad has no label for the sheets of one channel.
     'a label on two sheets of one channel':{scope:'global',tree:{Top:[['A','Mid'],['B','Mid']],Mid:[['L','Leaf']],Leaf:[]},apart:'kicad',annotate:()=>{},kicad:says=>assert.match(says,/come apart: LOC_A, LOC_B\. Join them with sheet pins\./)},
     // The board's designators are its own, so only the ids say which placement a part is.
-    'ordinary channels that keep one sheet':{scope:'hierarchical',tree:nested,only:'altium',annotate:()=>{},change:p=>p.documents.at(-1).items.forEach((i,k)=>{i.ref='R'+(700+k);}),altium:(says,files)=>{
-      const ids=name=>files.filter(f=>f.name.endsWith(name)).flatMap(f=>text(f).split(/\r\n/)).flatMap(l=>/\|RECORD=(?:1|15)\|/.test(l)?[/\|UNIQUEID=([^|]*)/.exec(l)[1]]:[]), paths=text(files.find(f=>/\.PcbDoc$/.test(f.name))).match(/SOURCEUNIQUEID=[^|\r]*/g).map(s=>s.split('\\').slice(1));
-      assert.ok(paths.length===14&&paths.every(p=>p.every((id,k)=>ids(['Top','Mid','Leaf'][k]+'.SchDoc').includes(id)))&&new Set(paths.map(String)).size===14,'the ids of the sheet symbols above a part, then its own'); }},
+    'ordinary channels that keep one sheet':{scope:'hierarchical',tree:nested,only:'altium',annotate:()=>{},saved:files=>{
+        const symbols=files.flatMap(f=>[...text(f).matchAll(/\|RECORD=15\|[^\r]*?\|UNIQUEID=([^|\r]*)/g)].map(m=>m[1])); return files.map(f=>({name:f.name,text:symbols.reduce((all,id,k)=>all.replaceAll(id,'SYMBOLI'+'ABCD'[k]),text(f))})); },
+      change:p=>p.documents.at(-1).items.forEach((i,k)=>{i.ref='R'+(700+k);}),altium:(says,files)=>{
+      const ids=name=>files.filter(f=>f.name.endsWith(name)).flatMap(idsOf), paths=pathsOf(files);
+      assert.ok(paths.length===14&&paths.every(p=>p.every((id,k)=>ids(['Top','Mid','Leaf'][k]+'.SchDoc').includes(id)))&&new Set(paths.map(String)).size===14,'the ids of the sheet symbols above a part, then its own'); },
+      again:async(read,files)=>{
+        const sheets=list=>list.filter(f=>/\.SchDoc$/.test(f.name)), {model,provenance}=read, write=(m=model)=>C.export('altium',m,{scope:'project',provenance});
+        const kept=[...(await write()).files];
+        const ids=list=>[...sheets(list).map(f=>idsOf(f).sort()),pathsOf(list).map(String).sort()]; assert.deepEqual(ids(kept),ids(files),'an export keeps the ids of the source');
+        // Each copy of a sheet has ids of its own.
+        const copies=[...(await write({...model,rules:{version:3,list:[{id:'ns',type:'ercNetScope',enabled:true,scope:{languageVersion:1,source:'object'},netScope:'global'}]}})).files], all=sheets(copies).flatMap(idsOf);
+        assert.ok(sheets(copies).length===7&&new Set(all).size===all.length&&pathsOf(copies).flat().every(id=>all.includes(id)),'ids of copied sheets'); }},
+    // Altium can give the first channel the designators of the sheet.
+    'a channel with the designators of its sheet':{scope:'hierarchical',tree:twice,only:'altium',annotate:()=>{},change:p=>p.documents.at(-1).items.forEach(i=>{i.ref=i.ref.replace('_CH1','');})},
+    // The label D0 and the bus of the port are one net in Waffle. In KiCad a sheet pin joins a bus only to the same bus.
+    'a label beside the bus of a port':{scope:'global',tree:twice,only:'kicad',annotate:p=>{
+      const [top,sheet]=p.documents, [symbol]=top.items.filter(i=>i.kind==='sheetsymbol'), entry={id:'e',name:'D0',side:'left',offset:5.08,io:'input'}, [x,y]=WaffleSchObjects.entryPoint(symbol,entry);
+      symbol.entries.push(entry); top.items.push({id:'dt',kind:'netlabel',x,y,text:'D0'});
+      for (const d of [top,sheet]) d.items.push({id:d.id+'d',kind:'netlabel',x:0,y:0,text:'D0'},{id:d.id+'bus',kind:'bus',points:[[60,0],[60,20]]},{id:d.id+'tag',kind:d===top?'netlabel':'port',io:'input',width:3,angle:180,x:60,y:0,text:'D[0..1]'});}},
     // A copied sheet file keeps the ids of its parts, so only the path of a board part or a variant row says which sheet it is of.
     'two sheets whose parts have the same ids':{scope:'hierarchical',tree:{Top:[['A','Left'],['B','Right']],Left:[],Right:[]},only:'altium',annotate:p=>{p.variants=[{id:'v1',name:'One',parts:{linkRight1:{fitted:false}}}];},change:p=>p.documents.at(-1).items.forEach((i,k)=>{i.ref='R'+(700+k);}),saved:files=>{
       const ids=name=>[...text(files.find(f=>f.name===name)).matchAll(/\|RECORD=1\|[^\r]*?\|UNIQUEID=([^|\r]*)/g)].map(m=>m[1]), left=ids('Left.SchDoc'), right=ids('Right.SchDoc'); assert.equal(left.length,2);
-      return files.map(f=>({name:f.name,text:right.reduce((all,id,k)=>all.replaceAll(id,left[k]),text(f))})); }},
-    // Altium can name a channel's parts in another way than Waffle. The names on the board stay.
-    'channels with other names on the board':{scope:'hierarchical',tree:twice,only:'altium',annotate:()=>{},change:p=>p.documents.at(-1).items.forEach(i=>{i.ref=i.ref.replace('_CH1','X').replace('_CH2','Y');}),
-      read:p=>[0,1].forEach(k=>{leaf(p,k).instanceRefs={TopCH1:'R1'+(k+1)+'X',TopCH2:'R1'+(k+1)+'Y'};})},
+      return files.map(f=>({name:f.name,text:right.reduce((all,id,k)=>all.replaceAll(id,left[k]),text(f)).replace(/(Designator=)R21(?=\|)/,'$1R999')})); },
+      // The same links come from one import and from files that are added later, in any order.
+      again:async(read,files,expected)=>{
+        const open=list=>C.import(list.map(f=>({name:f.name,bytes:f.bytes||new TextEncoder().encode(f.text)})),{source_rules:'use'}), named=(...names)=>names.map(n=>files.find(f=>f.name.startsWith(n))), board=['Board'], was=globalThis.WaffleImportReports;
+        const links=m=>[...m.documents].flatMap(d=>d.items.filter(i=>i.kind==='part').map(i=>d.name+' '+i.ref+' '+i.link)).sort();
+        assert.deepEqual(links((await open([...files].reverse())).model),links(read.model),'the order of the files');
+        const add=async(project,provenance,names)=>{ const next={files:named(...names),...await open(named(...names))}; globalThis.WaffleImportReports={provenance:()=>provenance,sourceDocument:d=>d};
+          try { return {...await WaffleDesignReader.assemble(next,project,project.documents[0].id,{into:true}),notes:next.report.notes,provenance:[...provenance,next.provenance]}; } finally { globalThis.WaffleImportReports=was; } };
+        for (const [first,later] of [[board,['Right','Left','Top']],[['Top','Right','Left'],board],[['Top','Right','Board'],['Left']]]) {
+          const start=await open(named(...first)), {after}=await add(start.model,[start.provenance],later);
+          assert.deepEqual(onBoard(after),expected,first+', then '+later); assert.ok(after.documents.every(d=>!d.sourceName&&d.items.every(i=>!i.altiumSourceId)));
+        }
+        // Without the sheet symbols the paths say nothing, so the parts are named until the sheet with the symbols comes.
+        const loose=await open(named('Left','Right','Board')), old=A.clone(loose.model), note=/without a place on it; [^·]* · R702, R703, R704, R705\./;
+        assert.match(loose.provenance.notes.join(),note);
+        assert.deepEqual(onBoard((await add(loose.model,[loose.provenance],['Top'])).after),expected);
+        // Sheets that an earlier Waffle imported with the same links keep them.
+        for (const d of old.documents) for (const i of d.items) if (i.kind==='part') i.link=loose.provenance.fields.find(f=>f.id===i.id).values.altiumSourceId;
+        const ours=m=>links(m).filter(l=>!l.startsWith('Top')); assert.deepEqual(ours((await add(old,[loose.provenance],['Top'])).after),ours(old)); }},
     // An entry of a variant for a part's link is for all its placements, but not for one that has its own.
     'variants':{scope:'hierarchical',tree:twice,only:'altium',variant:true,annotate:p=>{p.multichannel={naming:'index'};}},
     'variants without a board':{scope:'hierarchical',tree:twice,only:'altium',variant:true,annotate:p=>{p.multichannel={naming:'index'};},change:p=>p.documents.pop()},
     'variants of a sheet that is written once':{scope:'hierarchical',tree:twice,only:'altium',variant:true,annotate:()=>{}},
     'the same without a board':{scope:'hierarchical',tree:twice,only:'altium',variant:true,annotate:()=>{},change:p=>p.documents.pop()}
   };
-  const text=f=>f.text??new TextDecoder().decode(f.bytes), notFitted=p=>[...p.variants].map(({name,parts})=>[name,...placedParts(p).filter(q=>(parts[q.link]||parts[q.part.link])?.fitted===false).map(q=>q.ref).sort()]);
+  const text=f=>f.text??new TextDecoder().decode(f.bytes), idsOf=f=>text(f).split(/\r\n/).flatMap(l=>/\|RECORD=(?:1|15)\|/.test(l)?[/\|UNIQUEID=([^|]*)/.exec(l)[1]]:[]), pathsOf=files=>text(files.find(f=>/\.PcbDoc$/.test(f.name))).match(/SOURCEUNIQUEID=[^|\r]*/g).map(s=>s.split('\\').slice(1));
+  let made; const onBoard=m=>{ const placed=new Map(placedParts(m).map(q=>[q.link,q])); return [...m.documents].filter(d=>d.kind==='pcb').flatMap(d=>[...d.items]).filter(i=>i.kind==='part').map(i=>{ const at=placed.get(i.link); if (m!==made&&at) assert.equal(i.channel||'',at.inst.channelScope||'',i.ref); return i.ref+' of '+at?.ref; }).sort(); };
+  const notFitted=p=>[...p.variants].map(({name,parts})=>[name,...placedParts(p).filter(q=>(parts[q.link]||parts[q.part.link])?.fitted===false).map(q=>q.ref).sort()]);
   for (const [name,plan] of Object.entries(cases)) for (const [format,edition] of [['kicad'],['altium'],['eagle'],['easyeda','standard'],['easyeda','pro']]) if (!plan.only||plan.only===format) {
-    const p=design(plan); plan.change?.(p);
+    const p=made=design(plan); plan.change?.(p);
     if (plan.variant) p.variants=[{id:'v1',name:'All',parts:{linkLeaf1:{fitted:false}}},{id:'v2',name:'One',parts:{'linkLeaf1@Top/TopCH1':{fitted:true},linkLeaf1:{fitted:false},'linkLeaf2@Top/TopCH2':{fitted:false},gone:{fitted:false}}}];
     const at=name+', '+[format,edition].filter(Boolean).join(' ');
     // A worker that failed is not used again, so this export starts one, which has loaded nothing for another format.
     await assert.rejects(C.export(format,{...p,documents:[]},{scope:'project'})); const before=workers;
     const out=await C.export(format,p,{scope:'project',...(edition&&{edition})});
     assert.equal(workers,before+1,at+': a new worker');
-    const back=(await C.import((plan.saved?.([...out.files])||out.files).map(f=>({name:f.name,bytes:f.bytes||new TextEncoder().encode(f.text??f.content)})),{source_rules:'use'})).model;
-    plan.read?.(p);
+    await assert.rejects(C.export(format,{...p,documents:[]},{scope:'project'}));
+    const files=plan.saved?.([...out.files])||[...out.files], read=await C.import(files.map(f=>({name:f.name,bytes:f.bytes||new TextEncoder().encode(f.text??f.content)})),{source_rules:'use'}), back=read.model;
     if (plan.apart!==format) assert.deepEqual(nets(back),nets(p),at);
     plan[format]?.(JSON.stringify(out.report),[...out.files]);
     if (p.variants) assert.deepEqual(notFitted(back),notFitted(p),at);
     if (plan.variant) assert.match(JSON.stringify(out.report),/Variant One: 1 part that no sheet or board has was not written\./);
     if (plan.unlinked) continue;
-    const onBoard=m=>{ const placed=new Map(placedParts(m).map(q=>[q.link,q.ref])); return [...m.documents].filter(d=>d.kind==='pcb').flatMap(d=>[...d.items]).filter(i=>i.kind==='part').map(i=>i.ref+' of '+placed.get(i.link)).sort(); };
     assert.deepEqual(onBoard(back),onBoard(p),at+': board parts and their placements');
+    await plan.again?.(read,files,onBoard(p));
   }
+  // A wire carries the name of its net, so a flat sheet gets a joining label only where it has no wire.
+  const wired=design({scope:'hierarchical',tree:twice,annotate:p=>{ const [top,sheet]=p.documents; Object.assign(sheet.items[3],{kind:'port',io:'input',width:3,angle:180});
+    for (const s of top.items.filter(i=>i.kind==='sheetsymbol')) { const e={id:s.id+'e',name:'LOC',side:'left',offset:5.08,io:'input'}, [x,y]=WaffleSchObjects.entryPoint(s,e); s.entries.push(e); top.items.push({id:s.id+'t',kind:'netlabel',x,y,text:'LOC'}); } }});
+  const flat=p=>WaffleMultichannel.flatSheets(p,p.documents.filter(d=>d.kind==='schematic'),defs(p)).flatMap(d=>d.items).filter(i=>/#\d+$/.test(i.id)).length;
+  assert.equal(flat(wired),0,'joining labels beside wires');
 }
 require("../support/async-suite.cjs")(async()=>{
   try{await test();await repeatedSheets();}finally{cleanup();}

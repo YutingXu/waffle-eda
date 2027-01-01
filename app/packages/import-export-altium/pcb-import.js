@@ -834,6 +834,8 @@ globalThis.WafflePCB = (() => {
     if(yes(p.OPTIMALVOIDROTATION))report?.("Pours with Altium's Optimal Void Rotation setting, which Waffle does not keep");
     return {kind:"polygon",points,closed:true,...fields};
   }
+  // Altium names a channel's component after the schematic's: R1A, R1_CH2, CH2_R1.
+  const channelName=(ref,base)=>ref.startsWith(base)&&/^\D/.test(ref.slice(base.length))||ref.endsWith(base)&&/[^A-Za-z0-9]$/.test(ref.slice(0,-base.length));
   function setBoardGeometry(doc,p,legacy=false,explicitClose=false){
     const o=outline(p,legacy,explicitClose);doc.outline=o.points;if(o.shape)doc.boardShape=o.shape;
     // The stored geometry is absolute. ORIGINX/Y are the independent relative
@@ -2441,7 +2443,7 @@ globalThis.WafflePCB = (() => {
           }
         }
         const target=trackTarget(addToFootprint(part,obj));
-        if(obj.role==="designator"&&part.schematicRef&&part.item.ref!==part.schematicRef&&!(instances.get(part.item.altiumSourceId)>1&&WaffleAltiumIds.channelName(part.item.ref,part.schematicRef)))report("Components with another designator on the board than in the schematic, where the board's is kept");
+        if(obj.role==="designator"&&part.schematicRef&&part.item.ref!==part.schematicRef&&!(instances.get(part.item.altiumSourceId)>1&&channelName(part.item.ref,part.schematicRef)))report("Components with another designator on the board than in the schematic, where the board's is kept");
         return target;
       }
       if(!isLib){

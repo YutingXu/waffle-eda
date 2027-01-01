@@ -520,7 +520,7 @@ globalThis.WaffleSchPatch = (() => {
     }
     if(header.raw("Weight")!==undefined)header.set("Weight",String(records.length));
   }
-  const ignored=new Set(["id","def","link","instanceRefs","schSource"]);
+  const ignored=new Set(["id","def","link","schSource"]);
   function plan(streams,edits,context={}){
     const source=streams.get("fileheader");if(!source)throw Error("Missing SchDoc FileHeader stream.");
     const {header,records:initialRecords}=split(source),children=new Map(),changes=[],renamedDesig=new Map(),longWires=[];

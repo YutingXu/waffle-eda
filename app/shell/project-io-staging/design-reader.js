@@ -155,7 +155,7 @@ globalThis.WaffleDesignReader = (() => {
       }
       after.documents.push(...docs);
       if (model.rules) for (const d of docs) if (d.kind === "pcb") d.rules = WaffleProjectRules.forBoard(model, d);
-      const links = link.reconcile(after, docs);
+      const links = link.reconcileStored(after, docs, [...globalThis.WaffleImportReports?.provenance() || [], read.provenance]);
       if (links.notes.length) report.notes.push(...links.notes);
     } else {
       const occupied = new Set([after.id, ...docs.map(d => d.id), ...docs.flatMap(d => d.items.map(i => i.id)),

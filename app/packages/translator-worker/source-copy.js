@@ -1,6 +1,7 @@
 "use strict";
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if(!globalThis.WaffleSchPatch && typeof require==="function")require("../import-export-altium/sch-patch.js");
+if(!globalThis.WaffleImportLink && typeof require==="function")require("./import-link.js");
 
 // Plan against the exact original file. A Waffle project stores the source digest and
 // record identities, so unknown Altium data need never be reconstructed from the editor.
@@ -14,7 +15,7 @@ globalThis.WaffleSourceCopy = (() => {
     "items", "rules", "appliedSourceRuleRecords", "ruleCheckSelection", "sourceRuleChecks", "sourceLockVersion", "sourceLayerVersion", "sourceRecordVersion"]);
   // Copper certification records Waffle's current fill inputs. The source geometry and
   // every editable polygon field remain independently checked against the original.
-  const itemFields = new Set(["id", "link", "sourceLink", "channel", "def", "instanceRefs", "sourceRecord", "schSource", "copperBasis"]);
+  const itemFields = new Set(["id", "link", "sourceLink", "channel", "def", "sourceRecord", "schSource", "copperBasis"]);
   const definitionFields = new Set(["id", "mirrorOf", "mirrorSig", "modelTurned", "turnedOver", "state", "layerSpellings"]);
 
   function equal(a, b, tolerance=0) {
@@ -371,6 +372,8 @@ globalThis.WaffleSourceCopy = (() => {
     }
     // Earlier imports left a pour's own tracks without the pour's net.
     if(original.kind==="track"&&original.sourcePour!=null&&saved?.sourcePour===original.sourcePour&&saved.net===""&&original.net)return {...original,net:""};
+    // Earlier imports did not read the id of a sheet symbol.
+    if(original.kind==="sheetsymbol"&&saved&&!Object.hasOwn(saved,"altiumSourcePath"))return without(original,new Set(["altiumSourcePath"]));
     if(original.kind!=="polygon")return original;
     const optional=["sourcePourOver"];
     if(original.fillMode!=="hatched")optional.push("hatchPitch");
@@ -1450,6 +1453,8 @@ globalThis.WaffleSourceCopy = (() => {
           diagnostics.push("Altium’s connectivity cache and violation records are retained. Rerun DRC in Altium after opening the copy.");
         }else diagnostics.push(...WaffleSchPatch.checkCase(activeDoc,[...(project?.library||[]),...base.defs.values(),...activeLib],beforeDoc,project));
       }
+      const relinked=activeDoc.kind==="pcb"&&project?WaffleImportLink.relinked(project,activeDoc):[];
+      if(relinked.length)diagnostics.push("The copy keeps the links of the original, and this project links these parts to other schematic parts: "+relinked.join(", ")+".");
       if(activeDoc.kind==="pcb")diagnostics.push("Waffle’s active rule overrides stay in the project. The copy retains the original Altium rule records.");
       const name=fileName.replace(/\.[^.]+$/,"").replace(/[\\/:*?"<>|\u0000-\u001f]/g,"-")+"-edited."+ext;
       return {ok:true,writtenCount:written,result:{name,bytes,changes:plan.changes,records:plan.records||[],lostPads:plan.lostPads,diagnostics,sourceSha256:digest}};

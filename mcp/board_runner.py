@@ -335,7 +335,7 @@ MODULES = ModuleTable({
     "export-easyeda-pro": _app("packages/import-export-eagle-easyeda/export-easyeda-pro"),
     "export-easyeda": _app("packages/import-export-eagle-easyeda/export-easyeda", "model", "board-shape", "flex-transfer", "source-file", "zip", "import-formats",
                            "translator-provenance", "export-easyeda-standard", "export-easyeda-pro"),
-    "import-link": _app("packages/translator-worker/import-link", "model", "rules", "pcb-pours"),
+    "import-link": _app("packages/translator-worker/import-link", "model", "rules", "pcb-pours", "altium-ids", "multichannel"),
     # Altium Designer files (binary OLE through the vendored SheetJS cfb reader, or ASCII): io.js picks the importer.
     "cfb": _app("shared/encoding-crypto/vendor/cfb.min"),
     "sha256": _app("shared/encoding-crypto/sha256"),

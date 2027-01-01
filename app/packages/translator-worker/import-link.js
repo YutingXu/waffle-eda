@@ -1,4 +1,5 @@
 "use strict";
+if(!globalThis.WaffleMultichannel&&typeof require==="function")require("../schematic-authoring/multichannel.js");
 globalThis.WaffleImportLink=(()=>{
   const A=Waffle;
   const key=s=>String(s||"").trim().toUpperCase();
@@ -102,55 +103,58 @@ globalThis.WaffleImportLink=(()=>{
   // A sheet made as a copy of another has parts with the same ids, and so the same links. Each of them gets a link of its
   // own here. The gates of one component have one designator and may share an id.
   function separateParts(project,incoming){
-    const held=new Map(),list=project.documents.filter(d=>d.kind==="schematic").flatMap(doc=>doc.items.filter(i=>i.kind==="part"&&i.link).map(part=>({part,doc,fresh:incoming.has(doc.id)})));
-    for(const e of [...list.filter(e=>!e.fresh),...list.filter(e=>e.fresh)]){
-      const {part,doc}=e,id=part.link,unit=i=>A.unitOf(i)||i.schPaint?.designatorUnit||1;
-      const same=o=>key(o.part.ref)===key(part.ref)&&(!o.fresh||unit(o.part)!==unit(part));
-      if(e.fresh&&id===part.altiumSourceId)for(let n=1;held.has(part.link)&&!held.get(part.link).some(same);n++)part.link="au-"+altiumIds().hash([id,base(doc.sourceName),n].join("\0"));
+    const held=new Map(),unit=i=>A.unitOf(i)||i.schPaint?.designatorUnit||1;
+    const list=project.documents.filter(d=>d.kind==="schematic").flatMap(doc=>doc.items.filter(i=>i.kind==="part"&&i.link).map(part=>({part,name:base(doc.sourceName),fresh:incoming.has(doc.id)})));
+    // Sheets already in the project keep their links, and the order in which files were read changes nothing.
+    list.sort((a,b)=>a.fresh-b.fresh||(a.name<b.name?-1:+(a.name>b.name)));
+    for(const {part,name,fresh} of list){
+      const id=part.link,same=o=>key(o.ref)===key(part.ref)&&unit(o)!==unit(part);
+      if(fresh&&id===part.altiumSourceId)for(let n=1;held.has(part.link)&&!held.get(part.link).some(same);n++)part.link="au-"+altiumIds().hash([id,name,n].join("\0"));
       if(!held.has(part.link))held.set(part.link,[]);
-      held.get(part.link).push(e);
+      held.get(part.link).push(part);
     }
   }
-  // The Altium parts whose id alone does not tell them: those of sheets that are used more than once, and those of sheets
-  // that share part ids. Altium names a part by its path: the ids of the sheet symbols above it, then its own. find()
-  // gives the part that a path is for, by its designator where the path does not say it (Repeat() channels, files without
-  // the symbols' ids).
+  // The Altium parts by their id. The id alone does not tell several(): those of sheets that are used more than once, and
+  // those of sheets that share part ids. Altium names a part by its path: the ids of the sheet symbols above it, then its
+  // own. find() gives the part that a path is for, by its designator where the path does not say it (Repeat() channels,
+  // files without the symbols' ids).
   function placements(project){
-    const H=globalThis.WaffleHierarchy,all=H?.instances(project).instances||[],uses=new Map(),parts=new Map();
-    for(const i of all){if(!uses.has(i.doc))uses.set(i.doc,[]);uses.get(i.doc).push(i.symbol?.id);}
+    const H=globalThis.WaffleHierarchy,all=H?.instances(project).instances||[],parts=new Map(),get=id=>parts.get(id)||[];
     for(const inst of all)for(const part of inst.doc.items)if(part.kind==="part"&&part.altiumSourceId){
       if(!parts.has(part.altiumSourceId))parts.set(part.altiumSourceId,[]);
-      parts.get(part.altiumSourceId).push({part,inst,link:part.link+(uses.get(inst.doc).length>1?"@"+inst.id:"")});
+      parts.get(part.altiumSourceId).push({part,inst,link:globalThis.WaffleMultichannel.chLink(part.link,inst)});
     }
-    for(const [id,list] of parts)if(new Set(list.map(p=>p.link)).size<2)parts.delete(id);
-    const only=list=>new Set(list.map(p=>p.link)).size===1&&list[0],above=i=>i.parent?above(i.parent)+String(i.symbol.altiumSourcePath||"\\").toUpperCase():"";
+    const links=list=>new Set(list.map(p=>p.link)).size,only=list=>links(list)===1&&list[0],above=i=>i.parent?above(i.parent)+String(i.symbol.altiumSourcePath||"\\").toUpperCase():"";
     return {
-      // The sheet symbol that makes the channel, as multichannel.js has it.
-      channel(inst){if(uses.get(inst.doc).length<2)return null;while(!inst.channel&&new Set(uses.get(inst.doc)).size<2)inst=inst.parent;return inst.id;},
-      has:id=>parts.has(id),
+      get,several:id=>links(get(id))>1||!!get(id)[0]?.inst.suffix,
       find(id,path,ref){
-        const list=parts.get(id)||[],sheet=String(path||"").trim().toUpperCase().replace(/\\[^\\]*$/,""),there=list.filter(p=>sheet&&above(p.inst)===sheet);
+        const list=get(id),sheet=String(path||"").trim().toUpperCase().replace(/\\[^\\]*$/,""),there=list.filter(p=>sheet&&above(p.inst)===sheet);
         return only(there)||only((there.length?there:list).filter(p=>key(H.refIn(p.inst,p.part))===key(ref)))||null;
       }
     };
   }
-  // A sheet that comes with its board keeps the board's designators for its channels, where they are its own with the
-  // name that Altium gave the channel.
-  function linkPlacements(project,incoming,warn){
+  // A part that has its own id as its link is as it was imported.
+  function linkPlacements(project,warn){
     const places=placements(project);
     let linked=0;
-    for(const d of project.documents)if(d.kind==="pcb")for(const item of d.items)if(item.kind==="part"&&item.altiumSourceId&&item.link===item.altiumSourceId&&places.has(item.altiumSourceId)){
-      const at=places.find(item.altiumSourceId,item.altiumSourcePath,item.ref),read=incoming.has(d.id);
-      if(!at&&read)warn("Parts of a sheet that is used more than once, or that shares part ids with another sheet, without a place on it; link them in Update PCB",item.ref);
-      if(!at||!read&&!incoming.has(at.inst.doc.id))continue;
-      const {part,inst}=at,channel=places.channel(inst);
+    for(const d of project.documents)if(d.kind==="pcb")for(const item of d.items){
+      const id=item.altiumSourceId;
+      if(item.kind!=="part"||!id||item.link!==id||!places.several(id))continue;
+      const at=places.find(id,item.altiumSourcePath,item.ref);
+      if(!at){warn("Parts of a sheet that is used more than once, or that shares part ids with another sheet, without a place on it; link them in Update PCB",item.ref);continue;}
       item.link=at.link;linked++;
-      if(!channel)continue;
-      item.sourceLink=part.link;item.channel=channel;
-      if(read&&incoming.has(inst.doc.id)&&altiumIds().channelName(key(item.ref),key(part.ref))&&key(item.ref)!==key(globalThis.WaffleHierarchy.refIn(inst,part)))
-        for(const gate of inst.doc.items)if(gate.kind==="part"&&gate.ref===part.ref)gate.instanceRefs={...gate.instanceRefs,[inst.id]:item.ref};
+      if(at.inst.channelScope){item.sourceLink=at.part.link;item.channel=at.inst.channelScope;}
     }
     return linked;
+  }
+  // The designators of a board's Altium parts that are linked to another schematic part, or to another channel, than the
+  // file says.
+  function relinked(project,board){
+    const places=placements(project);
+    return board.items.filter(i=>i.kind==="part"&&i.altiumSourceId&&i.link!==i.altiumSourceId&&places.get(i.altiumSourceId).length).filter(i=>{
+      const at=places.find(i.altiumSourceId,i.altiumSourcePath,i.ref);
+      return at?at.link!==i.link||(at.inst.channelScope||"")!==(i.channel||""):!places.get(i.altiumSourceId).some(p=>p.link===i.link);
+    }).map(i=>i.ref);
   }
   function reconcile(project,importedDocs,netScope = ""){
     const incoming=new Set(importedDocs.map(d=>typeof d==="string"?d:d.id));
@@ -199,7 +203,7 @@ globalThis.WaffleImportLink=(()=>{
     const defs=new Map(project.library.map(d=>[d.id,d])),groups=new Map(),used=new Map(),messages=new Map();
     const warn=(why,ref)=>{if(!messages.has(why))messages.set(why,new Set());messages.get(why).add(ref);};
     separateParts(project,incoming);
-    let linked=linkPlacements(project,incoming,warn);
+    let linked=linkPlacements(project,warn);
     for(const name of twice)warn("Several sheets have the file name of a child sheet; its sheet symbols open the first",name);
     for(const doc of project.documents){
       const altium=doc.kind==="pcb"?/\.pcbdoc$/i.test(doc.sourceName||""):/\.schdoc$/i.test(doc.sourceName||"");
@@ -258,7 +262,7 @@ globalThis.WaffleImportLink=(()=>{
       const multi=g.schematic.length>1&&isMultiUnit(g.schematic);
       if((g.schematic.length!==1&&!multi)||g.pcb.length!==1){warn("Ambiguous designators across sheets or boards",ref);continue;}
       const [b]=g.pcb,sch=g.schematic;
-      if(b.item.link && sch.every(s=>s.item.link===b.item.link.split("@")[0]))continue;
+      if(b.item.link && sch.every(s=>s.item.link===globalThis.WaffleMultichannel.baseLink(b.item.link)))continue;
       if(!b.altium||!sch.every(s=>s.altium))continue;
       const sIds=new Set(sch.map(s=>s.item.altiumSourceId).filter(Boolean));
       if(b.item.altiumSourceId&&sIds.size&&!sIds.has(b.item.altiumSourceId)){
@@ -282,6 +286,18 @@ globalThis.WaffleImportLink=(()=>{
     const notes=[...messages].map(([reason,refs])=>reason+" · "+[...refs].sort((a,b)=>a.localeCompare(b,"en",{numeric:true})).join(", ")+".");
     notes.push(...spellings);
     return {linked,removed,notes};
+  }
+  // The same for documents whose source names and ids are in the provenance of their imports, as a project in the editor
+  // has them. They are on the documents only while the links are made.
+  const SOURCE={document:["sourceName","sourceProject"],item:["altiumSourceId","altiumSourcePath","schSource"]};
+  function reconcileStored(project,importedDocs,groups){
+    const owners=new Map(project.documents.flatMap(d=>[["document/"+d.id,d],...d.items.map(i=>["item/"+i.id,i])])),lent=[];
+    for(const {type,id,values} of groups.flatMap(g=>g?.fields||[])){
+      const owner=owners.get(type+"/"+id);
+      for(const k of owner&&SOURCE[type]||[])if(Object.hasOwn(values,k)&&!Object.hasOwn(owner,k)){owner[k]=values[k];lent.push({owner,k,values});}
+    }
+    try{return reconcile(project,importedDocs);}
+    finally{for(const {owner,k,values} of lent){if(values[k]!==owner[k])values[k]=owner[k];delete owner[k];}}
   }
   // Altium's "Generate Component Classes" (project options) makes one component class per schematic sheet:
   // the same class component-classes.js generates from the linked schematic (list(), source "sheet"). After
@@ -353,7 +369,7 @@ globalThis.WaffleImportLink=(()=>{
     }
     const places=placements(project),matchKeys=(uniqueId,designator)=>{
       const refKey=key(designator);
-      const sid=uniqueId&&Ids?.sourceLink?Ids.sourceLink(uniqueId):"",at=places.find(sid,uniqueId,designator);
+      const sid=uniqueId&&Ids?.sourceLink?Ids.sourceLink(uniqueId):"",at=places.several(sid)&&places.find(sid,uniqueId,designator);
       if(at&&at.link.length<=VARIANT_LIMIT.key)return [at.link];
       let hits=sid?bySourceId.get(sid)||[]:[];
       if(hits.length){
@@ -496,5 +512,5 @@ globalThis.WaffleImportLink=(()=>{
     if(project.variants!=null)globalThis.WaffleVariants?.validate?.(project.variants);
     return {variants:added,matched,unmatched:unmatchedTotal,notes};
   }
-  return {opensChild,placeholder,preferred:A.preferredDocument,reconcile,manifestScope,settleComponentClasses,applyVariants};
+  return {opensChild,relinked,placeholder,preferred:A.preferredDocument,reconcile,reconcileStored,manifestScope,settleComponentClasses,applyVariants};
 })();

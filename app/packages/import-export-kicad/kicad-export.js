@@ -1,4 +1,5 @@
 "use strict";
+if(!globalThis.WaffleMultichannel&&typeof require==="function")require("../schematic-authoring/multichannel.js");
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleKiCadRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/kicad-records.js"); else if (typeof require === "function") require("../../shared/parsers/kicad-records.js"); }
 if (!globalThis.WaffleKiCadCopper) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../packages/import-export-kicad/kicad-copper.js"); else if (typeof require === "function") require("./kicad-copper.js"); }
@@ -852,7 +853,7 @@ globalThis.WaffleKiCad = (() => {
       const lines=["(footprint "+q(entry||footprintId(g.name))+lock(item)+" (layer "+q(side+"Cu")+") "+own(item,fk),"  "+at([item.x,item.y],item.angle,wrapper||spun?undefined:observer?.precision?.angle(given))];
       const path=item.link&&boardLinkCounts.get(item.link)===1&&symbolPath(item.link);
       if(path)lines.push("  (path "+q(path)+")");
-      else if(!wrapper&&schematicLinks.has(item.link?.split("@")[0]))addNote("Ambiguous schematic links omitted from footprint paths.");
+      else if(!wrapper&&schematicLinks.has(WaffleMultichannel.baseLink(item.link)))addNote("Ambiguous schematic links omitted from footprint paths.");
       // Without its schematic in the project, a footprint read from KiCad keeps its own sheet path to its symbol.
       else if(!wrapper&&!schematicLinks.size&&/^(\/[0-9a-f-]{1,64})+$/i.test(item.kicadPath||"")&&boardLinkCounts.get(item.link)===1)lines.push("  (path "+q(item.kicadPath)+")");
       const descr=drawn.description||def?.description;if(!wrapper&&descr)lines.push("  (descr "+q(descr)+")");
