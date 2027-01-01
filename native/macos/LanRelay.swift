@@ -438,6 +438,7 @@ final class LanRelay {
             guard !finished else { return }
             switch state {
             case .ready:
+                self.startTimeout?.cancel(); self.startTimeout = nil
                 firstListener.stateUpdateHandler = nil
                 guard let boundPort = firstListener.port?.rawValue, boundPort > 0 else {
                     failStart(LanError("Could not determine the bound local network port."), true); return

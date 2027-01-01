@@ -163,6 +163,10 @@ async def _stop_proc_async(proc, timeout=0.5):
                 await asyncio.wait_for(proc.wait(), timeout=1.0)
             except asyncio.TimeoutError:
                 pass
+        except asyncio.CancelledError:
+            if proc.returncode is None:
+                _signal_process(proc, signal.SIGKILL)
+            raise
     else:
         try:
             await proc.wait()
@@ -305,16 +309,35 @@ class SshTunnels:
             with self._lock:
                 self._pending = max(0, self._pending - 1)
 
+    async def _teardown_proc_async(self, proc, writer, stderr_task):
+        if writer is not None:
+            try:
+                writer.close()
+            except Exception:
+                pass
+        if stderr_task is not None and not stderr_task.done():
+            stderr_task.cancel()
+        if stderr_task is not None:
+            await asyncio.gather(stderr_task, return_exceptions=True)
+        try:
+            await _stop_proc_async(proc, timeout=0.5)
+        except BaseException:
+            if proc is not None and proc.returncode is None:
+                _signal_process(proc, signal.SIGKILL)
+            raise
+        finally:
+            if proc is not None and proc.returncode is not None:
+                with self._lock:
+                    self._live_procs.discard(proc)
+
     async def _connect_async(self, gen, ssh_bin, ssh_dest, ssh_port, remote_port, timeout):
         task = asyncio.current_task()
-        with self._lock:
-            if self._closed or self._generation != gen:
-                raise ValueError("Connection cancelled.")
-            self._connect_tasks.add(task)
         try:
             for attempt in range(3):
-                if self._is_stale(gen):
-                    raise ValueError("Connection cancelled.")
+                with self._lock:
+                    if self._closed or self._generation != gen:
+                        raise ValueError("Connection cancelled.")
+                    self._connect_tasks.add(task)
                 local_port = _pick_local_port()
                 argv = build_ssh_argv(ssh_bin, ssh_dest, local_port, remote_port, ssh_port=ssh_port)
                 try:
@@ -332,19 +355,16 @@ class SshTunnels:
                 deadline, reader, writer, retry_bind = time.monotonic() + timeout, None, None, False
 
                 async def teardown():
-                    if writer is not None:
-                        try:
-                            writer.close()
-                        except Exception:
-                            pass
-                    if not stderr_task.done():
-                        stderr_task.cancel()
-                    await asyncio.gather(stderr_task, return_exceptions=True)
+                    with self._lock:
+                        self._connect_tasks.discard(task)
+                    reap = asyncio.create_task(self._teardown_proc_async(proc, writer, stderr_task))
+                    self._reap_tasks.add(reap)
+                    reap.add_done_callback(self._reap_tasks.discard)
                     try:
-                        await _stop_proc_async(proc, timeout=0.5)
-                    finally:
-                        with self._lock:
-                            self._live_procs.discard(proc)
+                        await asyncio.shield(reap)
+                        return False
+                    except asyncio.CancelledError:
+                        return True
 
                 async def check_exit(wait_s=0.0):
                     if wait_s > 0 and proc.returncode is None:
@@ -393,7 +413,8 @@ class SshTunnels:
                     raise
 
                 if retry_bind:
-                    await teardown()
+                    if await teardown():
+                        raise ValueError("Connection cancelled.") from None
                     continue
 
                 with self._lock:
@@ -551,9 +572,14 @@ class SshTunnels:
             pass
         try:
             await _stop_proc_async(conn.proc, timeout=0.5)
+        except BaseException:
+            if conn.proc is not None and conn.proc.returncode is None:
+                _signal_process(conn.proc, signal.SIGKILL)
+            raise
         finally:
-            with self._lock:
-                self._live_procs.discard(conn.proc)
+            if conn.proc is not None and conn.proc.returncode is not None:
+                with self._lock:
+                    self._live_procs.discard(conn.proc)
 
     def _schedule_reap(self, loop, conn):
         task = loop.create_task(self._close_conn_async(conn))
@@ -608,18 +634,24 @@ class SshTunnels:
             with self._lock:
                 procs = list(self._live_procs)
             for p in procs:
-                _signal_process(p, signal.SIGKILL)
+                if p.returncode is None:
+                    _signal_process(p, signal.SIGKILL)
 
         async def shutdown_async():
             try:
-                for t in connect_tasks:
-                    if not t.done():
-                        t.cancel()
+                with self._lock:
+                    to_cancel = [t for t in connect_tasks if t in self._connect_tasks and not t.done()]
+                for t in to_cancel:
+                    t.cancel()
                 reaps = [self._schedule_reap(loop, c) for c in conns]
                 pending = list(set(connect_tasks) | set(reaps) | set(self._reap_tasks))
                 if pending:
                     await asyncio.gather(*pending, return_exceptions=True)
+                while self._reap_tasks:
+                    remaining = list(self._reap_tasks)
+                    await asyncio.gather(*remaining, return_exceptions=True)
             finally:
+                kill_remaining()
                 if permanent:
                     loop.stop()
 

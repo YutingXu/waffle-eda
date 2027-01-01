@@ -26,6 +26,7 @@ namespace Waffle.Windows
             public ClientWebSocket Socket;
             public Action OnClose;
             public Func<string> CloseReason;
+            public Func<Task<string>> CloseReasonAsync;
             public Action<int> OnCommitted;
         }
 
@@ -42,11 +43,14 @@ namespace Waffle.Windows
             public Action<Dictionary<string, object>> Events;
             public Action OnClose;
             public Func<string> CloseReason;
+            public Func<Task<string>> CloseReasonAsync;
             public readonly Queue<OutFrame> Out = new Queue<OutFrame>();
             public long Queued;
             public readonly SemaphoreSlim Wake = new SemaphoreSlim(0);
             public readonly CancellationTokenSource Stop = new CancellationTokenSource();
-            public bool Closed, Started, PendingCloseEvent;
+            public bool Closed, Started, PendingCloseEvent, PendingEmitError;
+            public int? PendingCloseCode;
+            public string PendingCloseReason;
             public int ActiveTasks;
             int disposed;
 
@@ -119,6 +123,7 @@ namespace Waffle.Windows
                         Events = events,
                         OnClose = dialed.OnClose,
                         CloseReason = dialed.CloseReason,
+                        CloseReasonAsync = dialed.CloseReasonAsync,
                     };
                     onCommitted = dialed.OnCommitted;
                     dialed = null;   // ownership transferred to pool
@@ -149,7 +154,9 @@ namespace Waffle.Windows
         public void Run(int id, bool emitOpen = false)
         {
             Conn c;
-            bool deferredClose = false;
+            bool deferredClose = false, pendingEmitError = false;
+            int? pendingCode = null;
+            string pendingReason = null;
             lock (gate)
             {
                 if (!open.TryGetValue(id, out c) || c.Started) return;
@@ -157,6 +164,9 @@ namespace Waffle.Windows
                 {
                     open.Remove(id);
                     deferredClose = c.PendingCloseEvent;
+                    pendingCode = c.PendingCloseCode;
+                    pendingReason = c.PendingCloseReason;
+                    pendingEmitError = c.PendingEmitError;
                     c.PendingCloseEvent = false;
                 }
                 else
@@ -167,7 +177,7 @@ namespace Waffle.Windows
             }
             if (deferredClose)
             {
-                EmitClose(id, c);
+                EmitClose(id, c, pendingCode, pendingReason, pendingEmitError);
                 return;
             }
             if (emitOpen) c.Events?.Invoke(Event(id, "open"));
@@ -184,14 +194,26 @@ namespace Waffle.Windows
             if (binary)
             {
                 try { bytes = Convert.FromBase64String(data); }
-                catch (FormatException) { return false; }
-                if (bytes.Length > msgLimit) return false;
+                catch (FormatException)
+                {
+                    Close(id, tell: true, code: 1002, reason: "Invalid binary frame encoding.", emitError: true);
+                    return false;
+                }
+                if (bytes.Length > msgLimit)
+                {
+                    Close(id, tell: true, code: 1009, reason: "WebSocket message exceeded limit.", emitError: true);
+                    return false;
+                }
                 drainBytes = bytes.Length;
             }
             else
             {
+                if (Encoding.UTF8.GetByteCount(data) > msgLimit)
+                {
+                    Close(id, tell: true, code: 1009, reason: "WebSocket message exceeded limit.", emitError: true);
+                    return false;
+                }
                 bytes = Encoding.UTF8.GetBytes(data);
-                if (bytes.Length > msgLimit) return false;
                 drainBytes = data.Length;
             }
             Conn c;
@@ -202,12 +224,16 @@ namespace Waffle.Windows
                 if (c.Queued + bytes.Length > queueLimit) over = true;   // the other end stopped reading
                 else { c.Out.Enqueue(new OutFrame { Bytes = bytes, Binary = binary, DrainBytes = drainBytes }); c.Queued += bytes.Length; }
             }
-            if (over) { Close(id); return false; }
+            if (over)
+            {
+                Close(id, tell: true, code: 1013, reason: "WebSocket write queue overflow.", emitError: true);
+                return false;
+            }
             try { c.Wake.Release(); } catch (Exception) { }
             return true;
         }
 
-        public void Close(int id, bool tell = true)
+        public void Close(int id, bool tell = true, int? code = null, string reason = null, bool emitError = false)
         {
             Conn c;
             bool emitNow = false;
@@ -224,7 +250,13 @@ namespace Waffle.Windows
                 if (!c.Started)
                 {
                     // Defer 'close' until Run(id) so the page receives the connect reply first (no zombie socket).
-                    if (tell) c.PendingCloseEvent = true;
+                    if (tell)
+                    {
+                        c.PendingCloseEvent = true;
+                        c.PendingCloseCode = code;
+                        c.PendingCloseReason = reason;
+                        c.PendingEmitError = emitError;
+                    }
                     else open.Remove(id);
                 }
                 else
@@ -239,7 +271,7 @@ namespace Waffle.Windows
             try { c.Wake.Release(); } catch (Exception) { }
             try { c.OnClose?.Invoke(); } catch (Exception) { }
             TaskFinished(c);
-            if (emitNow) EmitClose(id, c);
+            if (emitNow) EmitClose(id, c, code, reason, emitError);
         }
 
         public void CloseAll()
@@ -264,13 +296,39 @@ namespace Waffle.Windows
         Dictionary<string, object> Event(int id, string kind) =>
             new Dictionary<string, object> { { "type", eventType }, { "socket", id }, { "event", kind } };
 
-        void EmitClose(int id, Conn c)
+        void EmitClose(int id, Conn c, int? code = null, string reason = null, bool emitError = false)
         {
+            string finalReason = reason;
+            if (string.IsNullOrEmpty(finalReason) && (!code.HasValue || code.Value == 1006))
+            {
+                try { finalReason = c.CloseReason?.Invoke(); } catch (Exception) { }
+            }
+            if (emitError)
+            {
+                var msg = !string.IsNullOrEmpty(finalReason) ? finalReason : "The connection failed.";
+                var err = Event(id, "error");
+                err["message"] = msg;
+                err["error"] = msg;
+                c.Events?.Invoke(err);
+            }
             var ev = Event(id, "close");
-            string reason = null;
-            try { reason = c.CloseReason?.Invoke(); } catch (Exception) { }
-            if (!string.IsNullOrEmpty(reason)) ev["reason"] = reason;
+            if (code.HasValue) ev["code"] = code.Value;
+            if (!string.IsNullOrEmpty(finalReason)) ev["reason"] = finalReason;
             c.Events?.Invoke(ev);
+        }
+
+        static async Task<string> ResolveAbnormalReasonAsync(Conn c, string fallback)
+        {
+            if (c.CloseReasonAsync != null && !c.Closed)
+            {
+                try
+                {
+                    var detail = await c.CloseReasonAsync().ConfigureAwait(false);
+                    if (!string.IsNullOrEmpty(detail)) return detail;
+                }
+                catch (Exception) { }
+            }
+            return fallback;
         }
 
         void TaskFinished(Conn c)
@@ -283,17 +341,43 @@ namespace Waffle.Windows
             var buffer = new byte[64 * 1024];
             var message = new MemoryStream();
             WebSocketMessageType? currentType = null;
+            int? closeCode = null;
+            string closeReason = null;
+            bool emitError = false;
             try
             {
                 while (true)
                 {
                     var r = await c.Socket.ReceiveAsync(new ArraySegment<byte>(buffer), c.Stop.Token).ConfigureAwait(false);
-                    if (r.MessageType == WebSocketMessageType.Close) break;
-                    if (r.MessageType != WebSocketMessageType.Text && r.MessageType != WebSocketMessageType.Binary) break;
+                    if (r.MessageType == WebSocketMessageType.Close)
+                    {
+                        closeCode = r.CloseStatus.HasValue ? (int)r.CloseStatus.Value : 1000;
+                        closeReason = r.CloseStatusDescription;
+                        break;
+                    }
+                    if (r.MessageType != WebSocketMessageType.Text && r.MessageType != WebSocketMessageType.Binary)
+                    {
+                        closeCode = 1002;
+                        closeReason = "Invalid WebSocket frame.";
+                        emitError = true;
+                        break;
+                    }
                     if (currentType == null) currentType = r.MessageType;
-                    else if (currentType != r.MessageType) break;
+                    else if (currentType != r.MessageType)
+                    {
+                        closeCode = 1002;
+                        closeReason = "Invalid WebSocket frame.";
+                        emitError = true;
+                        break;
+                    }
                     message.Write(buffer, 0, r.Count);
-                    if (message.Length > maxMessage()) break;
+                    if (message.Length > maxMessage())
+                    {
+                        closeCode = 1009;
+                        closeReason = "WebSocket message exceeded limit.";
+                        emitError = true;
+                        break;
+                    }
                     if (!r.EndOfMessage) continue;
                     var raw = message.ToArray();
                     var kind = currentType.Value;
@@ -313,16 +397,27 @@ namespace Waffle.Windows
                     c.Events?.Invoke(e);
                 }
             }
-            catch (Exception) { }
+            catch (OperationCanceledException) when (c.Stop.IsCancellationRequested)
+            {
+            }
+            catch (Exception ex)
+            {
+                closeCode = 1006;
+                emitError = true;
+                closeReason = await ResolveAbnormalReasonAsync(c, ex.Message).ConfigureAwait(false);
+            }
             finally
             {
-                Close(id);
+                Close(id, tell: true, code: closeCode, reason: closeReason, emitError: emitError);
                 TaskFinished(c);
             }
         }
 
         async Task Write(int id, Conn c)
         {
+            int? closeCode = null;
+            string closeReason = null;
+            bool emitError = false;
             try
             {
                 while (true)
@@ -347,10 +442,18 @@ namespace Waffle.Windows
                     }
                 }
             }
-            catch (Exception) { }
+            catch (OperationCanceledException) when (c.Stop.IsCancellationRequested)
+            {
+            }
+            catch (Exception ex)
+            {
+                closeCode = 1006;
+                emitError = true;
+                closeReason = await ResolveAbnormalReasonAsync(c, ex.Message).ConfigureAwait(false);
+            }
             finally
             {
-                Close(id);
+                Close(id, tell: true, code: closeCode, reason: closeReason, emitError: emitError);
                 TaskFinished(c);
             }
         }

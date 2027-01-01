@@ -260,9 +260,9 @@ namespace Waffle.Windows
             }
         }
 
-        static async Task<string> ReadStderrAfterExit(Task stderrTask, StderrCapture stderr)
+        static async Task<string> ReadStderrAfterExit(Task stderrTask, StderrCapture stderr, int timeoutMs = 250)
         {
-            try { await Task.WhenAny(stderrTask, Task.Delay(250)).ConfigureAwait(false); }
+            try { await Task.WhenAny(stderrTask, Task.Delay(timeoutMs)).ConfigureAwait(false); }
             catch (Exception) { }
             return stderr.FirstLine();
         }
@@ -395,6 +395,19 @@ namespace Waffle.Windows
                                 if (Interlocked.Exchange(ref killed, 1) == 0)
                                     _ = Task.Run(() => UnregisterAndKillChild(ownedChild));
                             };
+                            Func<Task<string>> closeReasonAsync = async () =>
+                            {
+                                try
+                                {
+                                    if (!ownedChild.HasExited)
+                                        await Task.Delay(50).ConfigureAwait(false);
+                                    if (ownedChild.HasExited)
+                                        return await ReadStderrAfterExit(stderrTask, stderr, 200).ConfigureAwait(false);
+                                }
+                                catch (ObjectDisposedException) { return await ReadStderrAfterExit(stderrTask, stderr, 200).ConfigureAwait(false); }
+                                catch (InvalidOperationException) { return await ReadStderrAfterExit(stderrTask, stderr, 200).ConfigureAwait(false); }
+                                return stderr.FirstLine();
+                            };
                             child = null;    // ownership transferred to DialedSocket
                             socket = null;
                             return new BridgeSocketPool.DialedSocket
@@ -402,15 +415,26 @@ namespace Waffle.Windows
                                 Socket = ownedSocket,
                                 OnClose = killOwned,
                                 CloseReason = stderr.FirstLine,
+                                CloseReasonAsync = closeReasonAsync,
                                 OnCommitted = sockId =>
                                 {
+                                    int exitHandled = 0;
+                                    Action handleExit = () =>
+                                    {
+                                        if (Interlocked.Exchange(ref exitHandled, 1) != 0) return;
+                                        _ = Task.Run(async () =>
+                                        {
+                                            var detail = await ReadStderrAfterExit(stderrTask, stderr, 200).ConfigureAwait(false);
+                                            pool.Close(sockId, tell: true, code: 1006, reason: detail, emitError: !string.IsNullOrEmpty(detail));
+                                        });
+                                    };
                                     try
                                     {
-                                        ownedChild.Exited += (_, __) => pool.Close(sockId, true);
-                                        if (ownedChild.HasExited) pool.Close(sockId, true);
+                                        ownedChild.Exited += (_, __) => handleExit();
+                                        if (ownedChild.HasExited) handleExit();
                                     }
-                                    catch (ObjectDisposedException) { pool.Close(sockId, true); }
-                                    catch (InvalidOperationException) { pool.Close(sockId, true); }
+                                    catch (ObjectDisposedException) { handleExit(); }
+                                    catch (InvalidOperationException) { handleExit(); }
                                 },
                             };
                         }

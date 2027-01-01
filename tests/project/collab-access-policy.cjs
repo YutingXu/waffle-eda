@@ -401,4 +401,48 @@ assert.equal(objWsV6.family, 6);
 assert.equal(objWsV6.host, "fd7a:115c:a1e0::1");
 assert.equal(P.evaluateTarget({version: 1, includeTailscale: true, allowlist: [], blocklist: ["fd7a:115c:a1e0::/48"]}, {scheme: "ws", host: "fd7a:115c:a1e0::1", port: 48765}).allowed, false, "IPv6 object target cannot bypass blocklist");
 
-console.log("collab-access-policy: ok (version:1, Tailscale defaults, fail-closed corrupt & non-CIDR listenerFilters, 256 limits, non-canonical IPv4 rejection, IPv4/IPv6 CIDR precedence, ::ffff: single CIDR, wildcards, prod-cadence-server-001 host vs peer, gpu_box SSH alias, ssh://[::1]/80 remotePort, parseTarget IPv6 object, peer allow/block, validation)");
+// RB04: normalize()/normalizePolicy() must clone allowlist/blocklist so mutating results never poisons FROZEN_CACHE.
+{
+  const defNorm = P.normalizePolicy(P.DEFAULT_POLICY);
+  defNorm.allowlist.push("10.0.0.0/8");
+  defNorm.blocklist.push("192.168.1.50");
+  assert.deepEqual(P.normalizePolicy(P.DEFAULT_POLICY), P.defaults(), "mutating normalizePolicy(DEFAULT_POLICY) does not poison cache");
+
+  const frozenCustom = Object.freeze({
+    version: 1,
+    includeTailscale: true,
+    allowlist: Object.freeze(["192.168.1.0/24"]),
+    blocklist: Object.freeze(["10.0.0.0/8"])
+  });
+  const norm1 = P.normalize(frozenCustom);
+  norm1.policy.allowlist.push("172.16.0.0/12");
+  norm1.policy.blocklist.push("10.1.0.0/16");
+  const norm2 = P.normalizePolicy(frozenCustom);
+  assert.deepEqual(norm2.allowlist, ["192.168.1.0/24"], "frozen policy allowlist is not aliased across normalize() calls");
+  assert.deepEqual(norm2.blocklist, ["10.0.0.0/8"], "frozen policy blocklist is not aliased across normalize() calls");
+}
+
+// RB08: outboundFilters() preserves includeTailscale and CIDR blocklists without blocking hostname/wildcard allowlists.
+assert.deepEqual(
+  P.outboundFilters({version: 1, includeTailscale: true, allowlist: ["*.ts.net"], blocklist: []}),
+  {includeTailscale: true, allowCidrs: [], blockCidrs: []},
+  "outboundFilters does not block hostname-only allowlist"
+);
+assert.deepEqual(
+  P.outboundFilters({version: 1, includeTailscale: true, allowlist: ["192.168.1.0/24", "*.ts.net"], blocklist: ["10.0.0.0/8", "*.evil.local"]}),
+  {includeTailscale: true, allowCidrs: [], blockCidrs: ["10.0.0.0/8"]},
+  "outboundFilters clears allowCidrs for mixed CIDR+hostname allowlist while keeping CIDR blocklist"
+);
+assert.deepEqual(
+  P.outboundFilters({version: 1, includeTailscale: false, allowlist: ["*.local"], blocklist: ["192.168.1.50"]}),
+  {includeTailscale: false, allowCidrs: [], blockCidrs: ["192.168.1.50/32"]},
+  "outboundFilters preserves includeTailscale:false and CIDR blocklist"
+);
+const corruptOutbound = P.outboundFilters({version: 99, allowlist: [], blocklist: []});
+assert.equal(corruptOutbound.corrupt, true);
+assert.equal(corruptOutbound.includeTailscale, false);
+assert.deepEqual(corruptOutbound.allowCidrs, []);
+assert.deepEqual(corruptOutbound.blockCidrs, ["0.0.0.0/0", "::/0"]);
+assert.ok(typeof corruptOutbound.reason === "string" && corruptOutbound.reason.length > 0);
+
+console.log("collab-access-policy: ok (version:1, Tailscale defaults, fail-closed corrupt & non-CIDR listenerFilters, outboundFilters, FROZEN_CACHE immutability, 256 limits, non-canonical IPv4 rejection, IPv4/IPv6 CIDR precedence, ::ffff: single CIDR, wildcards, prod-cadence-server-001 host vs peer, gpu_box SSH alias, ssh://[::1]/80 remotePort, parseTarget IPv6 object, peer allow/block, validation)");

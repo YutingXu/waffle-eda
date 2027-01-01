@@ -85,7 +85,6 @@ function fakeRelay({ice = [], echo = true, bin = false} = {}) {
         for (const s of others) post(s, {t: "peer", id: this.id, joined: true});
       } else if (m.t === "m") {
         const out = {t: "m", d: m.d, from: this.id};
-        if (m.b === 1 && !relay.stripBinMeta) { out.b = 1; out.l = m.l; out.f = m.f; }
         for (const s of sockets.values()) if (s !== this && s.room === this.room && (!m.to || m.to.includes(s.id)) && !relay.drop?.(this, s, m))
           post(s, out);
       } else if (m.t === "sig") { const s = sockets.get(m.to); if (s) post(s, {t: "sig", from: this.id, d: m.d}); }
@@ -1030,7 +1029,7 @@ async function testBinaryPqAndAccessPolicy() {
     assert.ok(dcOpens.some(x => x.lane === T.constants.LANES.BULK && (x.flags & T.constants.FLAGS.COMPRESSED) !== 0), "DC fragmented 0x50/0x45 preserves lane & FLAG_COMPRESSED");
     d1.close(); d2.close();
 
-    // Non-binary relay fallback (bin: false): b64 decoded back to Uint8Array + meta.lane/flags intact.
+    // Non-binary relay fallback (bin: false): b1:<lane>:<flags>:<b64> inside m.d survives legacy relays that strip extra fields.
     const rFb = fakeRelay({bin: false});
     const F1 = editor("F1", rFb, null, {salt, suite: "v6-dc-flags", RTCPeerConnection: null, path: "relay"});
     const F2 = editor("F2", rFb, null, {salt, suite: "v6-dc-flags", RTCPeerConnection: null, path: "relay"});
@@ -1038,14 +1037,66 @@ async function testBinaryPqAndAccessPolicy() {
     await until(() => f1.paths().has(f2.peer) && f2.paths().has(f1.peer), "non-binary relay fallback peers bound");
     dcOpens.length = 0;
     f1.send("ops", {fallbackFlag: true});
-    await until(() => F2.got.some(g => g.body?.fallbackFlag), "non-binary relay fallback delivered");
-    assert.ok(dcOpens.some(x => x.lane === T.constants.LANES.INTERACTIVE && (x.flags & T.constants.FLAGS.COMPRESSED) !== 0), "non-binary relay fallback preserves Uint8Array, lane, and FLAG_COMPRESSED");
+    f1.send("snapshot", {fallbackBulk: true});
+    await until(() => F2.got.some(g => g.body?.fallbackFlag) && F2.got.some(g => g.body?.fallbackBulk), "non-binary relay fallback delivered");
+    const fbFrames = rFb.log.filter(l => l.from === f1.connectionId() && l.m?.t === "m");
+    assert.ok(fbFrames.length > 0 && fbFrames.every(l => typeof l.m.d === "string" && l.m.d.startsWith("b1:") && !("b" in l.m) && !("l" in l.m) && !("f" in l.m)),
+      "non-binary fallback packs lane/flags inside m.d (b1:) with no extra outer fields");
+    assert.ok(dcOpens.some(x => x.lane === T.constants.LANES.INTERACTIVE && (x.flags & T.constants.FLAGS.COMPRESSED) !== 0), "non-binary relay fallback preserves Uint8Array, interactive lane, and FLAG_COMPRESSED");
+    assert.ok(dcOpens.some(x => x.lane === T.constants.LANES.BULK && (x.flags & T.constants.FLAGS.COMPRESSED) !== 0), "non-binary relay fallback preserves Uint8Array, bulk lane, and FLAG_COMPRESSED");
     f1.close(); f2.close();
+
+    // RB02/RB03: Priority-lane "path" barrier must use LANE_BULK so it never overtakes queued relay bulk frames.
+    const rBar = fakeRelay({bin: true}), rtcBar = fakeRTC();
+    const heldSigs = [];
+    let holdSigs = true;
+    rBar.delay = (ws, obj, deliver) => {
+      if (holdSigs && obj.t === "sig") { heldSigs.push(deliver); return true; }
+      return false;
+    };
+    const B1 = editor("B1", rBar, rtcBar, {salt, suite: "v6-dc-flags"});
+    const B2 = editor("B2", rBar, rtcBar, {salt, suite: "v6-dc-flags"});
+    const b1 = await B1.connect(roomKey), b2 = await B2.connect(roomKey);
+    await until(() => b1.paths().has(b2.peer) && b2.paths().has(b1.peer), "priority barrier peers bound over relay");
+    const b1Sock = rBar.sockets.get(b1.connectionId());
+    // Backpressure B1's relay socket so bulk snapshot #1 sits in relayQueues[3] when dc.onopen enqueues "path".
+    b1Sock.bufferedAmount = 4 * T.constants.CHUNK;
+    const logBeforeBar = rBar.log.length;
+    await b1.send("snapshot", {barSeq: 1});
+    holdSigs = false;
+    for (const deliver of heldSigs.splice(0)) deliver();
+    await until(() => b1.paths().get(b2.peer) === "direct", "B1 switched to direct while relayQueues[3] holds bulk #1 and path");
+    // Send bulk snapshot #2 over the newly-opened direct DataChannel (held at B2 behind the barrier).
+    await b1.send("snapshot", {barSeq: 2});
+    // Release relay backpressure so relayQueues drains in priority order.
+    b1Sock.bufferedAmount = 0;
+    await until(() => B2.got.filter(g => g.kind === "snapshot").length === 2, "both bulk snapshots delivered in order across path switch");
+    assert.deepEqual(B2.got.filter(g => g.kind === "snapshot").map(g => g.body.barSeq), [1, 2], "queued relay lane 3 bulk frame is not overtaken or dropped by path barrier");
+    assert.equal(b2.stats.dropped, 0, "no bulk frames dropped as replays");
+    const b1RelayBins = rBar.log.slice(logBeforeBar).filter(l => l.from === b1.connectionId() && l.bin instanceof Uint8Array);
+    assert.ok(b1RelayBins.length >= 2 && b1RelayBins[0].bin[1] === T.constants.LANES.BULK && b1RelayBins[1].bin[1] === T.constants.LANES.BULK,
+      "both queued bulk snapshot and path marker travel on LANE_BULK (3)");
+    // RB03: Empty 0x50 binary continuation frame on DataChannel closes the link cleanly (OOM DoS guard).
+    const b2Pc = rtcBar.all.find(pc => pc.owner === "B2" && pc.dc?.readyState === "open");
+    assert.ok(b2Pc, "B2 has open binary DataChannel");
+    b2Pc.dc.onmessage({data: new Uint8Array([0x50])});
+    await until(() => b2.paths().get(b1.peer) === "relay" && b2Pc.dc.readyState === "closed", "empty 0x50 continuation closes binary DataChannel cleanly");
+    b1.close(); b2.close();
+
+    // RB03: Empty "P" text continuation frame on DataChannel closes the link cleanly (OOM DoS guard).
+    const rTxt = fakeRelay(), rtcTxt = fakeRTC();
+    const T1 = editor("T1", rTxt, rtcTxt, {salt}), T2 = editor("T2", rTxt, rtcTxt, {salt});
+    const t1 = await T1.connect(roomKey), t2 = await T2.connect(roomKey);
+    await until(() => t1.paths().get(t2.peer) === "direct" && t2.paths().get(t1.peer) === "direct", "text DC open");
+    const t2Pc = rtcTxt.all.find(pc => pc.owner === "T2" && pc.dc?.readyState === "open");
+    t2Pc.dc.onmessage({data: "P"});
+    await until(() => t2.paths().get(t1.peer) === "relay" && t2Pc.dc.readyState === "closed", "empty 'P' continuation closes text DataChannel cleanly");
+    t1.close(); t2.close();
   }
 
-  // 2c. RB02/RB03: transport-owned proofEpoch reconnect for suites WITHOUT nextProofEpoch().
+  // 2c. RB02/RB03: transport-owned proofEpoch reconnect for suites WITHOUT nextProofEpoch() (including pre-initialized proofEpoch >= 1).
   {
-    const signedEpochs = [];
+    const signedEpochs = [], preInitEpochs = [];
     T.registerSuite("v6-no-nextepoch", async ({roomKey: rk, salt: st, persist}) => {
       const base = await T.createSuite({roomKey: rk, salt: st, suite: "v5-aes256-ecdsa", persist});
       const s = {
@@ -1057,6 +1108,17 @@ async function testBinaryPqAndAccessPolicy() {
       };
       assert.equal(s.nextProofEpoch, undefined);
       return s;
+    });
+    T.registerSuite("v6-preinit-epoch", async ({roomKey: rk, salt: st, persist}) => {
+      const base = await T.createSuite({roomKey: rk, salt: st, suite: "v5-aes256-ecdsa", persist});
+      return {
+        id: "v6-preinit-epoch", protocol: base.protocol, binary: false, room: base.room, auth: base.auth, peer: base.peer,
+        proofEpoch: 5,
+        get seq() { return base.seq; }, set seq(v) { base.seq = v; },
+        async signProof(cid, epoch) { preInitEpochs.push(epoch); return base.signProof(cid, epoch); },
+        verifyProof: base.verifyProof, seal: base.seal, open: base.open,
+        sealSignal: base.sealSignal, openSignal: base.openSignal, dispose: base.dispose
+      };
     });
     const rEp = fakeRelay({bin: true});
     const E1 = editor("E1", rEp, null, {salt, suite: "v6-no-nextepoch", RTCPeerConnection: null, path: "relay", beat: 100});
@@ -1071,11 +1133,24 @@ async function testBinaryPqAndAccessPolicy() {
     e1.send("ops", {afterReconnect: true});
     await until(() => E2.got.some(g => g.body?.afterReconnect), "E2 accepted E1 after proofEpoch reconnect");
     e1.close(); e2.close();
+
+    // Pre-initialized proofEpoch: 5 must emit 6 on first connect, then 7 on reconnect.
+    const rPre = fakeRelay({bin: true});
+    const E3 = editor("E3", rPre, null, {salt, suite: "v6-preinit-epoch", RTCPeerConnection: null, path: "relay", beat: 100});
+    const e3 = await E3.connect(roomKey);
+    await until(() => e3.joined() && preInitEpochs.length >= 1, "E3 initial pre-initialized proofEpoch");
+    assert.equal(preInitEpochs[0], 6, "pre-initialized proofEpoch: 5 advances to 6 on first connect");
+    rPre.cut(e3.connectionId());
+    await until(() => !e3.joined(), "E3 lost relay");
+    e3.wake();
+    await until(() => e3.joined() && preInitEpochs.length >= 2, "E3 reconnected with next proofEpoch");
+    assert.deepEqual(preInitEpochs.slice(0, 2), [6, 7], "pre-initialized proofEpoch emits 6 then 7");
+    e3.close();
   }
 
-  // 2d. RB02/RB03: per-lane seq independence & full PQ lifecycle hooks (attach, onPeerBound, isReady, onControl, onPeerLeft).
+  // 2d. RB02/RB03: per-lane seq independence, synchronous sendControl() in onPeerBound, and notifyBound abort cleanup.
   {
-    const hooks = {bound: [], left: [], control: [], readyGated: 0};
+    const hooks = {bound: [], left: [], control: [], readyGated: 0, peersDuringBound: []};
     const sealedLanes = [];
     T.registerSuite("v6-lifecycle-lanes", async ({roomKey: rk, salt: st, persist}) => {
       const base = await T.createSuite({roomKey: rk, salt: st, suite: "v5-aes256-ecdsa", persist});
@@ -1088,7 +1163,9 @@ async function testBinaryPqAndAccessPolicy() {
         isReady(who) { return readySet.has(who); },
         async onPeerBound(who) {
           hooks.bound.push([base.peer, who]);
-          setImmediate(() => ctx.sendControl({kind: "ready-ack"}, who));
+          hooks.peersDuringBound.push(ctx.peers().includes(who));
+          // Call sendControl synchronously inside onPeerBound (no setImmediate workaround).
+          ctx.sendControl({kind: "ready-ack"}, who);
         },
         async onControl(who, body) {
           hooks.control.push([base.peer, who, body.kind]);
@@ -1109,7 +1186,8 @@ async function testBinaryPqAndAccessPolicy() {
     const P1 = editor("P1", rPq, null, {salt, suite: "v6-lifecycle-lanes", RTCPeerConnection: null, path: "relay"});
     const P2 = editor("P2", rPq, null, {salt, suite: "v6-lifecycle-lanes", RTCPeerConnection: null, path: "relay"});
     const p1 = await P1.connect(roomKey), p2 = await P2.connect(roomKey);
-    await until(() => hooks.control.length >= 2 && p1.paths().has(p2.peer) && p2.paths().has(p1.peer), "PQ attach/onPeerBound/onControl/isReady completed");
+    await until(() => hooks.control.length >= 2 && p1.paths().has(p2.peer) && p2.paths().has(p1.peer), "PQ attach/onPeerBound/onControl/isReady completed with sync sendControl");
+    assert.ok(hooks.peersDuringBound.length >= 2 && hooks.peersDuringBound.every(Boolean), "ctx.peers() includes peer during onPeerBound");
     assert.equal(hooks.readyGated, 0, "non-control frames are never decrypted before isReady(who)");
     // Send several interactive edits (lane 1, seq 1..3) then a bulk snapshot (lane 3, seq 1): per-lane seq must not drop lane 3 seq=1!
     sealedLanes.length = 0;
@@ -1121,6 +1199,38 @@ async function testBinaryPqAndAccessPolicy() {
     p2.close();
     await until(() => hooks.left.some(([me, who]) => me === p1.peer && who === p2.peer), "onPeerLeft fires when peer disconnects");
     p1.close();
+
+    // notifyBound abort cleanup: if a peer disconnects while onPeerBound is awaiting, peerPubKey is cleaned up and onPeerLeft fires.
+    let resumeBound = null, boundTarget = null, abortCtx = null;
+    const abortLeft = [];
+    T.registerSuite("v6-abort-bound", async ({roomKey: rk, salt: st, persist}) => {
+      const base = await T.createSuite({roomKey: rk, salt: st, suite: "v5-aes256-ecdsa", persist});
+      return {
+        ...base, id: "v6-abort-bound",
+        get seq() { return base.seq; }, set seq(v) { base.seq = v; },
+        attach(c) { abortCtx = c; },
+        async onPeerBound(who) {
+          boundTarget = who;
+          await new Promise(r => { resumeBound = r; });
+        },
+        onPeerLeft(who) { abortLeft.push(who); }
+      };
+    });
+    const rAb = fakeRelay();
+    const A1 = editor("A1", rAb, null, {salt, suite: "v6-abort-bound", RTCPeerConnection: null, path: "relay"});
+    const A2 = editor("A2", rAb, null, {salt, RTCPeerConnection: null, path: "relay"});
+    const a1 = await A1.connect(roomKey);
+    await until(() => a1.state === "open", "A1 open");
+    const a2 = await A2.connect(roomKey);
+    await until(() => boundTarget === a2.peer && typeof resumeBound === "function", "A1 entered onPeerBound for A2");
+    assert.ok(abortCtx.peerKey(a2.peer) instanceof Uint8Array, "peerPubKey populated during onPeerBound");
+    a2.close();
+    await tick(30);
+    resumeBound();
+    await until(() => abortLeft.includes(a2.peer), "onPeerLeft fires when notifyBound aborts after peer disconnect");
+    assert.equal(abortLeft.filter(p => p === a2.peer).length, 1, "onPeerLeft fires exactly once on notifyBound abort");
+    assert.equal(abortCtx.peerKey(a2.peer), null, "peerPubKey is cleaned up when notifyBound aborts");
+    a1.close();
   }
 
   // 3. Access policy gate on dial & peer admission

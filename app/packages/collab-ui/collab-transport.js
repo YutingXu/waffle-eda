@@ -64,6 +64,7 @@ globalThis.WaffleCollabTransport = (() => {
   const PEER_ID = /^p[A-Za-z0-9_-]{22}$/;
   const SALT_RE = /^[A-Za-z0-9_-]{16,64}$/;
   const CID_ASCII = /^[\x21-\x7e]{1,32}$/;
+  const BIN_FALLBACK_RE = /^b1:([0-3]):(\d{1,3}):/;
   const LOOPBACK_V4 = /^127(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
   const MAX_TRACKED = 4096;
 
@@ -469,13 +470,19 @@ globalThis.WaffleCollabTransport = (() => {
     let localProofEpoch = 0;
     const nextProofEpoch = () => typeof suite.nextProofEpoch === "function"
       ? suite.nextProofEpoch()
-      : (suite.proofEpoch = Math.max(Number(suite.proofEpoch) || 0, ++localProofEpoch));
+      : (suite.proofEpoch = localProofEpoch = Math.max(localProofEpoch, Number(suite.proofEpoch) || 0) + 1);
     const baseSeq = suite.seq || 0;
     const outSeq = [baseSeq, baseSeq, baseSeq, baseSeq];
     const iceWaiters = [];
     const last = new Map(), rate = new Map(), chunks = new Map();
     const peerOfCid = new Map(), cidOfPeer = new Map(), peerPubKey = new Map(), peerEpoch = new Map(), readyPeers = new Set();
     const departedCids = new Set(), pending = new Map(), pendingSig = new Map(), links = new Map();
+    const cidForPeer = who => {
+      const c = cidOfPeer.get(who);
+      if (c) return c;
+      for (const [k, p] of peerOfCid) if (p === who && !departedCids.has(k)) return k;
+      return null;
+    };
     const incompatiblePeers = new Set();
     const stats = {sent: 0, received: 0, dropped: 0, bad: 0, relayed: 0, direct: 0, stalls: 0, kept: 0};
     const t = {peer, room: suite.room, state: "connecting", stats, rtc: typeof RTC === "function", owner: false, suite: suite.id};
@@ -704,7 +711,19 @@ globalThis.WaffleCollabTransport = (() => {
       else if (old && old !== from) { peerOfCid.delete(old); closeLink(K); links.delete(old); chunks.delete(who); }
       if (old && old !== from && cidOfPeer.get(who) === old) cidOfPeer.delete(who);
       peerOfCid.set(from, who);
-      if (!await notifyBound(who, from, rec)) return;
+      if (!await notifyBound(who, from, rec)) {
+        if (peerOfCid.get(from) === who) peerOfCid.delete(from);
+        if (!closed && !cidOfPeer.has(who) && !cidForPeer(who)) {
+          const wasReady = readyPeers.delete(who);
+          peerPubKey.delete(who); chunks.delete(who);
+          try { suite.onPeerLeft?.(who); } catch { /* silent: best-effort-cleanup */ }
+          if (wasReady) {
+            onState("left", {peer: who});
+            onState("peers", {peers: readyPeers.size, relay: joined || local});
+          }
+        }
+        return;
+      }
       cidOfPeer.set(who, from);
       // A channel offer waits for the proof while kept channels may already reach this editor.
       const L = links.get(from);
@@ -746,7 +765,7 @@ globalThis.WaffleCollabTransport = (() => {
     function laneOf(kind, transient) {
       if (kind === "id" || kind === "pq") return LANE_CONTROL;
       if (transient) return LANE_TRANSIENT;
-      if (kind === "snapshot" || kind === "chunk") return LANE_BULK;
+      if (kind === "snapshot" || kind === "chunk" || kind === "path") return LANE_BULK;
       return LANE_INTERACTIVE;
     }
     function post(kind, body, to) {
@@ -850,9 +869,8 @@ globalThis.WaffleCollabTransport = (() => {
       const {wire, to, lane, flags} = entry;
       if (wire instanceof Uint8Array) {
         if (relayBin) return encodeBinaryFrame({lane, flags, to, payload: wire});
-        const msg = {t: "m", d: b64(wire), b: 1, l: lane, f: flags};
-        if (to) msg.to = to;
-        return JSON.stringify(msg);
+        const d = "b1:" + (lane & 0x03) + ":" + (flags & 0xff) + ":" + b64(wire);
+        return JSON.stringify(to ? {t: "m", d, to} : {t: "m", d});
       }
       return JSON.stringify(to ? {t: "m", d: wire, to} : {t: "m", d: wire});
     }
@@ -985,13 +1003,19 @@ globalThis.WaffleCollabTransport = (() => {
         } else if (!joined) {
           if (m.t === "error") { refused = String(m.e || "The relay refused the connection.").slice(0, 200); onState("error", refused); }
         } else if (m.t === "m" && typeof m.d === "string" && typeof m.from === "string") {
-          if (m.b === 1 || (suite.binary && !frameOf(m.d))) {
+          const fb = BIN_FALLBACK_RE.exec(m.d);
+          if (fb) {
+            const lane = Number(fb[1]), flags = Number(fb[2]);
+            if (flags > 255) { stats.bad++; return; }
+            let bin;
+            try { bin = unb64(m.d.slice(fb[0].length)); } catch { /* silent: probe */ stats.bad++; return; }
+            receive(bin, m.from, "relay", {lane, flags});
+          } else if (m.d.startsWith("b1:")) {
+            stats.bad++; return;
+          } else if (suite.binary && !frameOf(m.d)) {
             let bin;
             try { bin = unb64(m.d); } catch { /* silent: probe */ stats.bad++; return; }
-            const meta = m.b === 1
-              ? {lane: Number.isInteger(m.l) && m.l >= 0 && m.l <= 3 ? m.l : LANE_INTERACTIVE, flags: Number.isInteger(m.f) ? m.f : 0}
-              : null;
-            receive(bin, m.from, "relay", meta);
+            receive(bin, m.from, "relay", null);
           } else {
             receive(m.d, m.from, "relay");
           }
@@ -1353,9 +1377,12 @@ globalThis.WaffleCollabTransport = (() => {
       if (tag !== 0x50 && tag !== 0x45) return;   // 'P' part or 'E' end
       if (L.reasm && L.reasm.bin !== isBin) { L.reasm = null; return; }
       const part = isBin ? bin.subarray(1) : data.slice(1);
+      const partLen = isBin ? part.byteLength : part.length;
+      if (tag === 0x50 && !partLen) { L.reasm = null; closeLink(L, true); return; }
       const r = L.reasm || (L.reasm = {bin: isBin, parts: [], size: 0});
-      r.parts.push(part); r.size += isBin ? part.byteLength : part.length;
-      if (r.size > MAX_BODY * 1.4 + 1024) { L.reasm = null; return; }
+      if (r.parts.length >= 16384) { L.reasm = null; closeLink(L, true); return; }
+      r.parts.push(part); r.size += partLen;
+      if (r.size > MAX_BODY * 1.4 + 1024) { L.reasm = null; closeLink(L, true); return; }
       if (tag === 0x45) {
         L.reasm = null;
         if (isBin) {
@@ -1417,13 +1444,17 @@ globalThis.WaffleCollabTransport = (() => {
       suite.attach({
         peer, room: suite.room,
         peerKey: who => peerPubKey.get(who) || null,
-        peers: () => [...cidOfPeer.keys()],
+        peers: () => {
+          const out = new Set(cidOfPeer.keys());
+          for (const [c, p] of peerOfCid) if (!departedCids.has(c)) out.add(p);
+          return [...out];
+        },
         onPeerReady: who => flushSuiteReady(who),
         sendControl(body, toPeers = null) {
           if (closed) return Promise.resolve();
           const list = typeof toPeers === "string" ? [toPeers] : Array.isArray(toPeers) ? toPeers : null;
           if (!list) return control("pq", body);
-          const targets = [...new Set(list.map(p => cidOfPeer.get(p)).filter(Boolean))];
+          const targets = [...new Set(list.map(cidForPeer).filter(Boolean))];
           return targets.length ? control("pq", body, targets) : Promise.resolve();
         }
       });

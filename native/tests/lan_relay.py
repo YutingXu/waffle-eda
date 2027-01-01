@@ -43,11 +43,13 @@ import platform
 import re
 import shlex
 import shutil
+import signal
 import socket
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1060,7 +1062,66 @@ def linux_unit():
     argv = S.build_ssh_argv("/usr/bin/ssh", "alice@dgx", 51234, 48765, ssh_port=2222)
     assert argv[:4] == ["/usr/bin/ssh", "-N", "-T", "-o"] and "BatchMode=yes" in argv and "ExitOnForwardFailure=yes" in argv
     assert argv[-6:] == ["-p", "2222", "-L", "127.0.0.1:51234:127.0.0.1:48765", "--", "alice@dgx"]
-    return "addresses, tailscale vs CGNAT, CIDR, SSH validation, avahi parsing, loopback binding"
+
+    # Rapid double close_all(permanent=False, sync=False) + close_all(permanent=True, sync=False)
+    # during a slow-exiting (SIGTERM-ignoring) child must still SIGKILL/reap it and clear _live_procs.
+    with tempfile.TemporaryDirectory() as ssh_tmp:
+        pid_file = Path(ssh_tmp) / "child.pid"
+        fake_ssh = Path(ssh_tmp) / "fake_ssh.py"
+        fake_ssh.write_text(
+            "#!%s\nimport os, signal, time\n"
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            "open(%r, 'w').write(str(os.getpid()))\n"
+            "time.sleep(60)\n" % (sys.executable, str(pid_file)),
+            encoding="utf-8",
+        )
+        fake_ssh.chmod(0o755)
+        mgr = S.SshTunnels(on_event=None, ssh_bin=str(fake_ssh))
+        conn_exc = []
+
+        def run_connect():
+            try:
+                mgr.connect("ssh://127.0.0.1", remote_port=48765, timeout=10.0)
+            except BaseException as exc:
+                conn_exc.append(exc)
+
+        t = threading.Thread(target=run_connect, daemon=True)
+        t.start()
+        child_pid = None
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            if pid_file.exists():
+                raw_pid = pid_file.read_text(encoding="utf-8").strip()
+                if raw_pid.isdigit():
+                    child_pid = int(raw_pid)
+                    break
+            time.sleep(0.02)
+        assert child_pid is not None, "fake ssh child did not start"
+        try:
+            mgr.close_all(permanent=False, sync=False)
+            time.sleep(0.05)
+            mgr.close_all(permanent=True, sync=False)
+            if mgr._thread is not None:
+                mgr._thread.join(timeout=5.0)
+            t.join(timeout=5.0)
+            assert mgr._thread is None or not mgr._thread.is_alive(), "SSH tunnel event loop did not stop"
+            assert conn_exc, "connect() should have aborted on close_all()"
+            assert len(mgr._live_procs) == 0, ("_live_procs must be empty after reap", mgr._live_procs)
+            alive = True
+            for _ in range(25):
+                try:
+                    os.kill(child_pid, 0)
+                    time.sleep(0.02)
+                except ProcessLookupError:
+                    alive = False
+                    break
+            assert not alive, ("child pid %d survived rapid double close_all()" % child_pid)
+        finally:
+            try:
+                os.kill(child_pid, signal.SIGKILL)
+            except OSError:
+                pass
+    return "addresses, tailscale vs CGNAT, CIDR, SSH validation & teardown, avahi parsing, loopback binding"
 
 
 # The default port is taken (another window or app already shares on this network): a second relay must

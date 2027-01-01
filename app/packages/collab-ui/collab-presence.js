@@ -647,9 +647,15 @@ globalThis.WaffleCollabPresence = (() => {
         return;
       }
       const lines = AP().describe(draft);
+      const filters = AP().listenerFilters(draft);
+      if (filters.nonCidrAllow && filters.reason) lines.push(filters.reason);
       if (Live.session()?.lan) lines.push("Listener CIDR filters take effect the next time you start a local network session.");
       if (stored.corrupt) {
         lines.push("Click Save to replace the invalid stored policy.");
+        previewHost.replaceChildren(K.notice({tone: "warning", items: lines, live: true}));
+        return;
+      }
+      if (filters.nonCidrAllow) {
         previewHost.replaceChildren(K.notice({tone: "warning", items: lines, live: true}));
         return;
       }
@@ -2257,7 +2263,7 @@ globalThis.WaffleCollabPresence = (() => {
         WebSocket = class extends SshSocket { constructor() { super(url); } };
         address = "ws://ssh.invalid"; path = "relay";
       } else if (G.WaffleHost?.lanSocket && /^ws:\/\//i.test(url)) {
-        WebSocket = await G.WaffleHost.lanSocket(AP()?.nativeOptions?.(accessPolicy()));   // ws:// on this network through the host (Windows)
+        WebSocket = await G.WaffleHost.lanSocket(AP()?.outboundFilters?.(accessPolicy()));   // ws:// on this network through the host (Windows)
       }
       const dialPolicy = {checkDial: target => (selfLan || url === "pair" || url === "local") ? {allowed: true} : checkTarget(isSsh ? url : target)};
       return {address, WebSocket, path, accessPolicy: dialPolicy, allowPeer: checkPeer};
@@ -2267,7 +2273,7 @@ globalThis.WaffleCollabPresence = (() => {
       const verdict = checkTarget(url);
       if (!verdict.allowed) return {ok: false, message: verdict.reason};
       const Socket = G.WaffleHost?.lanSocket && /^ws:\/\//i.test(url)
-        ? await G.WaffleHost.lanSocket(AP()?.nativeOptions?.(accessPolicy()))
+        ? await G.WaffleHost.lanSocket(AP()?.outboundFilters?.(accessPolicy()))
         : G.WebSocket;
       const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
       const authBytes = G.crypto.getRandomValues(new Uint8Array(32)), auth = hex(authBytes), room = hex(await G.crypto.subtle.digest("SHA-256", authBytes));
@@ -2357,7 +2363,7 @@ globalThis.WaffleCollabPresence = (() => {
         if (typeof G.WaffleHost?.sshSocket !== "function") throw Error("SSH connections need the Waffle desktop app.");
         Socket = await G.WaffleHost.sshSocket();
       } else {
-        Socket = G.WaffleHost?.lanSocket && /^ws:\/\//i.test(url) ? await G.WaffleHost.lanSocket(AP()?.nativeOptions?.(accessPolicy())) : G.WebSocket;
+        Socket = G.WaffleHost?.lanSocket && /^ws:\/\//i.test(url) ? await G.WaffleHost.lanSocket(AP()?.outboundFilters?.(accessPolicy())) : G.WebSocket;
       }
       if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
       return new Promise((resolve, reject) => {
@@ -2514,7 +2520,7 @@ globalThis.WaffleCollabPresence = (() => {
           const T = G.WaffleCollabTransport, code = sessionCode(T.newRoomKey().replace(/-/g, "").slice(0, 16)), salt = T.newSalt(), k = await T.keys(code, salt);
           if (!d.open) return;
           const filters = AP()?.nativeOptions?.(accessPolicy());
-          if (filters?.corrupt) throw Error(filters.reason || "Collaboration access policy is invalid; check Preferences › Collaboration.");
+          if (filters?.corrupt || filters?.nonCidrAllow) throw Error(filters.reason || "Collaboration access policy cannot be applied to LAN listeners.");
           const lan = await G.WaffleHost.lanStart(k.room, salt, lanName.value.trim() || "Waffle session", filters);
           let ok = false;
           try { ok = d.open && !!await begin("start", "ws://127.0.0.1:" + lan.port, code, {salt, lan: {...lan, code}}); }

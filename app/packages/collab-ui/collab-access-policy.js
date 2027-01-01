@@ -411,15 +411,21 @@ globalThis.WaffleCollabAccessPolicy = (() => {
       allowlist: allow.out, blocklist: block.out,
       allowEntries: allow.entries, blockEntries: block.entries, errors, corrupt
     };
-    if (cacheable) FROZEN_CACHE.set(policy, res);
+    if (cacheable) {
+      Object.freeze(res.allowlist);
+      Object.freeze(res.blocklist);
+      Object.freeze(res.errors);
+      Object.freeze(res);
+      FROZEN_CACHE.set(policy, res);
+    }
     return res;
   }
 
   function normalize(raw) {
     const p = inspectPolicy(raw);
     const policy = p.corrupt
-      ? {version: p.version, includeTailscale: p.includeTailscale, allowlist: p.allowlist, blocklist: p.blocklist, corrupt: true, errors: [...p.errors]}
-      : {version: SCHEMA_VERSION, includeTailscale: p.includeTailscale, allowlist: p.allowlist, blocklist: p.blocklist};
+      ? {version: p.version, includeTailscale: p.includeTailscale, allowlist: [...p.allowlist], blocklist: [...p.blocklist], corrupt: true, errors: [...p.errors]}
+      : {version: SCHEMA_VERSION, includeTailscale: p.includeTailscale, allowlist: [...p.allowlist], blocklist: [...p.blocklist]};
     return {policy, errors: [...p.errors], corrupt: p.corrupt};
   }
 
@@ -584,6 +590,12 @@ globalThis.WaffleCollabAccessPolicy = (() => {
     return {includeTailscale: p.includeTailscale, allowCidrs, blockCidrs: extractCidrsFromEntries(p.blockEntries)};
   }
 
+  function outboundFilters(policy) {
+    const p = inspectPolicy(policy);
+    if (p.corrupt) return {includeTailscale: false, allowCidrs: [], blockCidrs: ["0.0.0.0/0", "::/0"], corrupt: true, reason: p.errors[0] || CORRUPT_REASON};
+    return {includeTailscale: p.includeTailscale, allowCidrs: [], blockCidrs: extractCidrsFromEntries(p.blockEntries)};
+  }
+
   function describe(policy) {
     const p = inspectPolicy(policy), lines = [];
     if (p.corrupt) lines.push(CORRUPT_REASON);
@@ -603,7 +615,7 @@ globalThis.WaffleCollabAccessPolicy = (() => {
     parseTarget, parseSshTarget,
     evaluateTarget, evaluatePeer, checkAddress,
     checkDial: evaluateTarget, checkPeer: evaluatePeer,
-    listenerFilters, nativeOptions: listenerFilters,
+    listenerFilters, nativeOptions: listenerFilters, outboundFilters,
     isTailscaleIp, isTailscaleHost, isTailscaleTarget, describe,
     constants: Object.freeze({
       SCHEMA_VERSION, DEFAULT_SSH_PORT, DEFAULT_REMOTE_PORT,

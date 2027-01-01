@@ -228,8 +228,33 @@ namespace Waffle.Windows.Tests
             Check(info != null && ((string)info["data"]).Contains("\"name\":\"Bench\"") && (int)info["socket"] == id && (string)info["type"] == "lanSocket", "the listener answers info");
             Check(Await(() => { lock (events) return events.FirstOrDefault(e => (string)e["event"] == "drain"); }, "drain") != null, "a sent message is reported as drained");
             sockets.Send(id, "{\"t\":\"info\"}");   // a second info is no join: refused and closed
-            Check(Await(() => { lock (events) return events.FirstOrDefault(e => (string)e["event"] == "close"); }, "close") != null && sockets.Count == 0,
-                  "the listener's close reaches the page");
+            var remoteClose = Await(() => { lock (events) return events.FirstOrDefault(e => (string)e["event"] == "close"); }, "close");
+            Check(remoteClose != null && sockets.Count == 0 && remoteClose.TryGetValue("code", out var closeCode) && (int)closeCode == 1008,
+                  "the listener's close code reaches the page");
+
+            // Oversized frame and invalid base64 on Send() close the socket with error + close (no bufferedAmount leak).
+            var savedMaxMsg = LanSockets.MaxMessage;
+            try
+            {
+                LanSockets.MaxMessage = 32;
+                var overEvents = new List<Dictionary<string, object>>();
+                var overId = sockets.Connect("ws://127.0.0.1:" + port, e => { lock (overEvents) overEvents.Add(e); }).GetAwaiter().GetResult();
+                sockets.Run(overId);
+                Check(!sockets.Send(overId, new string('x', 64)), "oversized Send returns false");
+                var overErr = Await(() => { lock (overEvents) return overEvents.FirstOrDefault(e => (string)e["event"] == "error"); }, "oversized error");
+                var overClose = Await(() => { lock (overEvents) return overEvents.FirstOrDefault(e => (string)e["event"] == "close"); }, "oversized close");
+                Check(overErr != null && overClose != null && overClose.TryGetValue("code", out var overCode) && (int)overCode == 1009 && sockets.Count == 0,
+                      "oversized Send closes socket with 1009 + error event");
+            }
+            finally { LanSockets.MaxMessage = savedMaxMsg; }
+            var badB64Events = new List<Dictionary<string, object>>();
+            var badB64Id = sockets.Connect("ws://127.0.0.1:" + port, e => { lock (badB64Events) badB64Events.Add(e); }).GetAwaiter().GetResult();
+            sockets.Run(badB64Id);
+            Check(!sockets.Send(badB64Id, "not-valid-base64!!!", binary: true), "invalid base64 Send returns false");
+            var badB64Err = Await(() => { lock (badB64Events) return badB64Events.FirstOrDefault(e => (string)e["event"] == "error"); }, "invalid base64 error");
+            var badB64Close = Await(() => { lock (badB64Events) return badB64Events.FirstOrDefault(e => (string)e["event"] == "close"); }, "invalid base64 close");
+            Check(badB64Err != null && badB64Close != null && badB64Close.TryGetValue("code", out var badB64Code) && (int)badB64Code == 1002 && sockets.Count == 0,
+                  "invalid base64 Send closes socket with 1002 + error event");
             try { sockets.Connect("ws://127.0.0.1:9", collect).GetAwaiter().GetResult(); Check(false, "nothing listens on port 9"); }
             catch (HostError e) { Check(e.Message.StartsWith("No Waffle session answered at 127.0.0.1:9"), "nothing answered: " + e.Message); }
 
