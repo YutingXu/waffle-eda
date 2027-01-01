@@ -532,9 +532,8 @@ interface DocumentBase {
   outline: Point[];
   notes: string[];
   rules?: Rules;
-  /** Set by an Altium import that read details earlier imports left out, where the source has some (source-copy.js). Sheets: alternate
-      pin functions, the switches of a pin's own text places, fills and text heights of text frames, and what Altium leaves out
-      as 0. Boards: stack colours, loss tangents and net colours. */
+  /** Set by an Altium import that reads what 0.8.10 left out or read otherwise (`detail` in sch-import.js and pcb-import.js).
+      The Altium copy of a design without it reads the source as 0.8.10 did (source-copy.js). */
   sourceDetailVersion?: 1;
   [extra: string]: any;
 }

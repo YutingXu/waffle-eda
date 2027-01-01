@@ -328,10 +328,12 @@ globalThis.WafflePCB = (() => {
     if(b[0]>b.length-1)throw Error("Truncated PCB string");
     return R.decodeCp1252(b.subarray(1,b[0]+1)).replace(/\0+$/,"");
   }
+  // False while read() reads for an import from before doc.sourceDetailVersion, whose Altium copy must find what it holds.
+  let detailed=true;
   function arcPath(c,r,start,end,l,width,clockwise=false,legacy=false) {
     if(![...c,r,start,end].every(Number.isFinite))throw Error("Invalid PCB arc geometry");
     // Equal angles are a full circle in Altium, also when they are equal only on the native nanodegree grid.
-    if((end-start)%360&&!WaffleGeometry.wrapDegrees(end-start))end=start;
+    if(detailed&&(end-start)%360&&!WaffleGeometry.wrapDegrees(end-start))end=start;
     if(legacy){
       const w=sweep(start,end),n=Math.max(2,Math.ceil(w/6));
       return path(Array.from({length:n+1},(_,i)=>A.arcPoint({c,r},start+w*i/n)),l,width);
@@ -615,7 +617,7 @@ globalThis.WafflePCB = (() => {
       obj.regionShape={version:1,contour:contour||linesOf(rings[0]),cutouts:rings.slice(1).map(linesOf)};
       if(globalThis.WaffleBoardShape)obj.regionShape.sig=WaffleBoardShape.signature(points);
     }
-    if(copper(layer)){
+    if(copper(layer)||!detailed){
       const pendingMask={};
       Object.assign(obj,manualMaskFields(p,report,"region",pendingMask));
       if(pendingMask.maskExpansion||pendingMask.pasteExpansion)ruleMaskPending.set(obj,pendingMask);
@@ -799,7 +801,7 @@ globalThis.WafflePCB = (() => {
       fields.regionShape=o.shape;
     }
     if(plane){
-      if(yes(p.KEEPOUT))return null;
+      if(yes(p.KEEPOUT)||!detailed&&!fields.net)return null;
       fields.powerPlane={sourceLayer:String(p.LAYER).toUpperCase()};
       fields.removeDeadCopper=false;fields.minPrimLength=0;fields.arcApproximation=.001;
     }
@@ -1123,7 +1125,7 @@ globalThis.WafflePCB = (() => {
       const s=side.toUpperCase(),height=p[s+"HEIGHT"]!=null?mm(p[s+"HEIGHT"]):.01016;
       return {type:"Solder Mask",name:side+" Solder",material:p[s+"MATERIAL"]||"Solder Resist",thickness:height>=0&&height<10?height:.01016,dk:number(p[s+"CONST"],3.5)};
     }
-    const isOneLayer = !(Number(p.LAYER1NEXT) || 0) &&
+    const isOneLayer = detailed && !(Number(p.LAYER1NEXT) || 0) &&
       (p.LAYER32NAME == null || (String(p.LAYER32PREV ?? "").trim() === "1" && !(Number(p.LAYER32NEXT) || 0)));
     if(isOneLayer){
       const cuRaw=p.LAYER1COPTHICK!=null?mm(p.LAYER1COPTHICK):.03556;
@@ -1160,7 +1162,7 @@ globalThis.WafflePCB = (() => {
           try{const pb=mm(pbRaw);if(Number.isFinite(pb)&&pb>=0&&pb<100){entry.pullback=pb;if(pb<10)pullback[name]=pb;}}catch{/* an unreadable pullback is left out */}
         }
         const pn=String(p["PLANE"+planeIdx+"NETNAME"]||"").trim();
-        if(pn && !/^\((?:no net|multiple nets)\)$/i.test(pn))entry.planeNet=pn;
+        if(pn && !(detailed?/^\((?:no net|multiple nets)\)$/i:/^\(no net\)$/i).test(pn))entry.planeNet=pn;
       }else if(layer(id)!==key(i))keys[layer(id)]=key(i);
       layers.push(entry);
       if(id>=39||layer(id)!==key(i))ruleLayers[key(i)]=null;
@@ -1197,9 +1199,14 @@ globalThis.WafflePCB = (() => {
     const dpCount=Math.min(128,Math.max(0,Number(p.DRILLPAIRCOUNT)||0));
     for(let k=0;k<dpCount;k++)addPair(p["DRILLPAIR"+k+"LOWLAYER"],p["DRILLPAIR"+k+"HIGHLAYER"]);
     // Top-Bottom through pair is Waffle's implicit default (matching altium-stackup.js).
-    const drillPairs=rawPairs.filter(pr=>!(pr.from==="Top"&&pr.to==="Bottom"));
+    const inner=rawPairs.filter(pr=>!(pr.from==="Top"&&pr.to==="Bottom")),drillPairs=detailed||!inner.length?inner:rawPairs;
     const bdCount=Math.min(128,Math.max(0,Number(p.BACKDRILLPAIRCOUNT)||0));
     const backdrillPairs=[],seenBdPairs=new Set();
+    const size=(raw,fits)=>{
+      if(raw==null||raw==="")return {};
+      if(!detailed)return {v:mm(raw)};
+      try{const v=mm(raw);return fits(v)&&v<100?{v}:{};}catch{/* silent: probe (an invalid backdrill size is left out) */return {};}
+    };
     for(let k=0;k<bdCount;k++){
       const toLayer=mapLayer(p["BACKDRILLPAIR"+k+"TOLAYER"]);
       if(!toLayer)continue;
@@ -1208,13 +1215,12 @@ globalThis.WafflePCB = (() => {
       if(seenBdPairs.has(bk))continue;
       seenBdPairs.add(bk);
       const entry={side,toLayer};
-      const sm=p["BACKDRILLPAIR"+k+"STUBMAX"];
-      if(sm!=null&&sm!==""){try{const v=mm(sm);if(Number.isFinite(v)&&v>=0&&v<100)entry.stubMax=v;}catch{/* silent: probe (invalid backdrill stub ignored) */}}
-      const dia=p["BACKDRILLPAIR"+k+"DIAMETER"];
-      if(dia!=null&&dia!==""){try{const v=mm(dia);if(Number.isFinite(v)&&v>0&&v<100)entry.diameter=v;}catch{/* silent: probe (invalid backdrill diameter ignored) */}}
+      const {v:stubMax}=size(p["BACKDRILLPAIR"+k+"STUBMAX"],v=>v>=0),{v:diameter}=size(p["BACKDRILLPAIR"+k+"DIAMETER"],v=>v>0);
+      if(stubMax!==undefined)entry.stubMax=stubMax;
+      if(diameter!==undefined)entry.diameter=diameter;
       backdrillPairs.push(entry);
     }
-    if(!backdrillPairs.length && globalThis.WaffleAltiumStackup?.backdrillPairsFromBoard){
+    if(detailed && !backdrillPairs.length && globalThis.WaffleAltiumStackup?.backdrillPairsFromBoard){
       for(const bp of globalThis.WaffleAltiumStackup.backdrillPairsFromBoard(p)){
         if(!copperOrder.has(bp.toLayer))continue;
         const bk=bp.side+"\0"+bp.toLayer;
@@ -1279,7 +1285,7 @@ globalThis.WafflePCB = (() => {
     const mid=[(x1+x2)/2,(y1+y2)/2];
     return [[x1,y1],[x2,y1],[x2,y2],[x1,y2],[x1,y1]].map(p=>A.world([p[0]-mid[0],p[1]-mid[1]],{x:mid[0],y:mid[1],angle}));
   }
-  const padShape = R.padShapeFromAltium;
+  const padShape = v=>{const shape=R.padShapeFromAltium(v);return shape==="octagon"&&!detailed?"rect":shape;};
   // Pads6 and Vias6 record the final mask state on each outside face. Their
   // settings distinguish a manual expansion (2) from a value cached from a rule (1).
   // Altium 20+ pads (length >= 125) store independent bottom solder mask expansion
@@ -1289,7 +1295,7 @@ globalThis.WafflePCB = (() => {
     fields.tent={top,bottom};
     if(type===2 && geom.length>=103){
       if(geom[102]===2){
-        const unlinked=geom.length>=125 && geom[120]===1;
+        const unlinked=detailed && geom.length>=125 && geom[120]===1;
         if(unlinked && (layerName==="Bottom" || geom[0]===32)){
           fields.maskExpansion=L(121);
         }else{
@@ -1478,7 +1484,7 @@ globalThis.WafflePCB = (() => {
       if(fullRecords&&padDetails?.length>=531)offsetAt=k=>full&&replaced(k)?[0,0]:[tickMM(detail.getInt32(275+4*k,true)),-tickMM(detail.getInt32(403+4*k,true))];
       const stack=full?stackRows(fullRow,layers?.mids||allMids,k=>[fullRow(k),offsetAt?.(k)]):geom[62]===1?{stackMode:"tmb",padStack:{Top:rowAt(0),Mid:rowAt(1),Bottom:rowAt(31)}}:null,rows=stack?.padStack;
       let land=stack?stackPad(rows,drill,stack.stackMode):padLand(w,h,drill);
-      if(!land && w===0 && h===0 && drill===0 && !stack && copper(l) && l!=="Multi" && (owner!==noOwner || number || net!==noOwner || isLib))land={w:0,h:0};
+      if(detailed && !land && w===0 && h===0 && drill===0 && !stack && copper(l) && l!=="Multi" && (owner!==noOwner || number || net!==noOwner || isLib))land={w:0,h:0};
       if(!land){report("Pads without top geometry");return null;}
       obj={kind:"pad",number,x,y,shape:padShape(geom[49]),...land,...hole,angle:-D(52),layer:l,...binaryMask(geom,type,L,l,report)};
       if(rows){
@@ -1707,7 +1713,7 @@ globalThis.WafflePCB = (() => {
     const fields={};
     for(const [key,field,cache] of [["SOLDERMASK","maskExpansion","CSE"],["PASTEMASK","pasteExpansion","CPE"]]){
       const mode=p[key+"EXPANSIONMODE"]||p[key+"EXPANSION_MODE"];
-      const isRule=/^rule$/i.test(mode||"")&&kind!=="pad"&&kind!=="via";
+      const isRule=detailed&&/^rule$/i.test(mode||"")&&kind!=="pad"&&kind!=="via";
       if(isRule){
         const cached=p[cache+"V"]?.trim()==="1"&&p[cache]?p[cache]:null;
         if(cached!=null){
@@ -1934,8 +1940,8 @@ globalThis.WafflePCB = (() => {
     };
     return {tell,take(key,index,obj){
       const at=key+"#"+index,row=obj&&rows.get(at),opening=row&&/ (?:mask|paste)$/.test(obj.layer);
-      if(!row||!opening&&!copper(obj.layer))return false;
-      rows.delete(at);if(opening)return false;
+      if(!row||detailed&&!opening&&!copper(obj.layer))return false;
+      rows.delete(at);if(detailed&&opening)return false;
       Object.assign(obj,row.fields);
       if(row.rules.maskExpansion||row.rules.pasteExpansion)ruleMaskPending.set(obj,{...ruleMaskPending.get(obj),...row.rules});
       return true;
@@ -2213,6 +2219,8 @@ globalThis.WafflePCB = (() => {
     // Every board, binary or ASCII, with arcs or without: the stamp also tells the rule checks that it came from an
     // Altium file (rules.js judgement).
     if(!isLib&&!legacyArcPaths)doc.sourceArcVersion=1;
+    // Every board too: the stamp says that it has all that is read since 0.8.10 (detail).
+    detailed=detail;if(!isLib&&detail)doc.sourceDetailVersion=1;
     const preserveText=appearance && nativeText && textPlacement===2;
     const drawing=appearance && !isLib && streams ? {annotations:{}} : null;
     if(drawing){if(textPlacement)drawing.textPlacement=textPlacement;if(preserveText)drawing.nativeText=true;doc.pcbDrawing=drawing;}
@@ -2222,7 +2230,7 @@ globalThis.WafflePCB = (() => {
     // The colour that Altium draws the copper of a net in. Without the switch it is only that of the net's airwires.
     const netColor=(name,net)=>{
       const color=detail&&name&&yes(net.OVERRIDECOLORFORDRAW)&&WaffleAltiumRecords.colorHex(net.COLOR??0);
-      if(color){doc.netColors={...doc.netColors,[name]:color};doc.sourceDetailVersion=1;}
+      if(color)doc.netColors={...doc.netColors,[name]:color};
     };
     const coverlayDropped=src=>{
       report("Coverlay outlines not kept, as Waffle draws the coverlay from the layer stack and the board regions");
@@ -2293,7 +2301,7 @@ globalThis.WafflePCB = (() => {
     // before these were read has no stamp, and its Altium copy re-reads the source without them (detail: false).
     function readStackDetail(p,ref){
       if(!detail)return;
-      const colors=viewColors(p),layers=doc.stackup?.layers||[],losses=[[]],plain=JSON.stringify(layers);
+      const colors=viewColors(p),layers=doc.stackup?.layers||[],losses=[[]];
       if(colors&&layers.length)WaffleStackup.paint(doc.stackup,colors);
       if(colors)evidence?.("3D view colours",ref,layers.length?"approximated":"dropped",null,layers.length?"The solder mask and overlay colours are kept in the layer stack. The colours of copper and core, and the opacities, are not.":"The board has no layer stack for these colours.");
       for(let k=0;p["V9_STACK_LAYER"+k+"_NAME"]!=null;k++){
@@ -2306,7 +2314,6 @@ globalThis.WafflePCB = (() => {
         const df=WaffleAltiumStackup.parseNumber(losses[k][i]);
         if(l.df==null&&df!=null&&df>=0&&df<=1)l.df=df;
       }));
-      if(JSON.stringify(layers)!==plain)doc.sourceDetailVersion=1;
     }
     // Substacks, board regions and bending lines replace the legacy stack only on a board that uses them
     // (altium-stackup.js board()). An import made before they were read has no stamp, and its Altium copy
@@ -2316,7 +2323,7 @@ globalThis.WafflePCB = (() => {
       // The layer list of a single-sided board ends at the top layer, and only the bottom layer still points back.
       const oneSided=!stack&&p.LAYER1NEXT==="0"&&p.LAYER32PREV==="1";
       const own=oneSided?layerStack({...p,LAYER1NEXT:"32"}):stack;
-      const found=globalThis.WaffleAltiumStackup.board(p,rows,own?.stackup,doc.outline);
+      const found=globalThis.WaffleAltiumStackup.board(p,rows,own?.stackup,doc.outline,detail);
       if(!found?.stackup&&!stack&&p.LAYER1NAME!=null)notes.push("The layer stack could not be read, so the board keeps a default one: its layer list has "+(oneSided?"one copper layer":"no way from the top to the bottom layer")+".");
       if(!found)return false;
       notes.push(...found.notes);

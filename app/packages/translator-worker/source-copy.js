@@ -9,9 +9,9 @@ globalThis.WaffleSourceCopy = (() => {
   // Net identifier scope comes from the project manifest, outside the binary sheet or board.
   // The lock stamp says the source was read with its locks; the locks themselves are compared on every item,
   // and a copy whose locks were all removed reopens without the stamp. So for a copy without the objects that
-  // sourceLayerVersion, sourceRecordVersion (pcb-import.js) or sourceDetailVersion (also sch-import.js) were set for.
+  // sourceLayerVersion or sourceRecordVersion (pcb-import.js) was set for.
   const editorFields = new Set(["id", "name", "grid", "notes", "netScope", "sourceName", "sourceProject", "sourceSha256", "schRestored", "sourcePourSignature", "layerSpellings",
-    "items", "rules", "appliedSourceRuleRecords", "ruleCheckSelection", "sourceRuleChecks", "sourceLockVersion", "sourceLayerVersion", "sourceRecordVersion", "sourceDetailVersion"]);
+    "items", "rules", "appliedSourceRuleRecords", "ruleCheckSelection", "sourceRuleChecks", "sourceLockVersion", "sourceLayerVersion", "sourceRecordVersion"]);
   // Copper certification records Waffle's current fill inputs. The source geometry and
   // every editable polygon field remain independently checked against the original.
   const itemFields = new Set(["id", "link", "def", "sourceRecord", "schSource", "copperBasis"]);
