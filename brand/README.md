@@ -51,16 +51,16 @@ The exploration version was three identical flat rhombi seen dead-on. That is th
 
 ## Release flavours
 
-Names come from `docs/releases.md`. They are labelled by build order, not version number: Apricot, Butter, Cinnamon, Dark Chocolate, Espresso, Fig, Ginger, Hazelnut. A flavour **glazes the pocket floors and walls and tints the via ring**. Nothing else changes, so every release is recognisably the same icon and the colour shows at Dock size.
+Names come from `docs/releases.md`. They are labelled by build order, not version number: Apricot, Butter, Coconut, Dark Chocolate, Espresso, Fig, Ginger, Hazelnut. A flavour **glazes the pocket floors and walls and tints the via ring**. Nothing else changes, so every release is recognisably the same icon and the colour shows at Dock size.
 
 | Order | Flavour | Pool (far / near) | Walls | Via ring |
 |---|---|---|---|---|
 | 1 | Apricot | `#E2632A` / `#FFB27E` | `#93300D` / `#C04A18` | `#FFEBDD` to `#F39058` |
 | 2 | Butter | `#E9B93A` / `#FFE9A0` | `#A8770E` / `#CF9E2C` | `#FFFCEB` to `#F2D27A` |
-| 3 | Cinnamon | `#8E3416` / `#C8643A` | `#4E1806` / `#74290E` | `#FFE6D6` to `#C0582C` |
+| 3 | Coconut | `#EFE6D8` / `#FFFFFF` | `#3E2212` / `#6E4427` | `#FFFFFF` to `#D9C3AC` |
 | 4 | Dark Chocolate | `#24120A` / `#5A3424` | `#120803` / `#24120A` | `#EADBD0` to `#6B4030` |
 
-Apricot is a peach-orange glaze. It is lighter and pinker than the copper foil (`#DC7A3E`), redder than the gold top and Butter, and much lighter than Cinnamon. "Apple" is not used, following the trademark check.
+Apricot is a peach-orange glaze. It is lighter and pinker than the copper foil (`#DC7A3E`), and redder than the gold top and Butter. Coconut is a white glaze in dark brown walls, like a cracked shell: at Dock size the walls keep it apart from Butter. "Apple" is not used, following the trademark check.
 
 Each flavour pool also gets a small glossy glint, to say "glaze" rather than "hole".
 
@@ -80,7 +80,7 @@ svg/
   waffle-macos.svg              macOS icon, cocoa plate (824 pt plate on the 1024 grid)
   waffle-macos-cream.svg        same, cream plate (alternative)
   waffle-macos-16-32.svg        simplified art for the 16 and 32 px icon slots
-  waffle-macos-<flavour>.svg    apricot, butter, cinnamon, dark-chocolate
+  waffle-macos-<flavour>.svg    apricot, butter, coconut, dark-chocolate
   waffle-mark-<flavour>.svg
   waffle-wordmark.svg, waffle-wordmark-on-dark.svg
   waffle-lockup-on-light.svg, waffle-lockup-on-dark.svg            primary lockup
@@ -89,7 +89,7 @@ svg/
 macos/
   Waffle.icns                   built with iconutil from a temporary 10-PNG .iconset (16-32 px slots use the small art);
                                 pass --keep-iconset to also write macos/Waffle.iconset/
-  Waffle-<flavour>.icns         apricot, butter, cinnamon, dark-chocolate
+  Waffle-<flavour>.icns         apricot, butter, coconut, dark-chocolate
   WaffleTemplate.png, WaffleTemplate@2x.png, WaffleTemplate.svg   NSStatusItem image; the "Template" suffix lets AppKit tint it
 windows/
   waffle.ico                    PNG entries: 16, 24, 32, 48, 64, 256
