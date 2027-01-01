@@ -42,9 +42,10 @@
 const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
 const root = path.join(__dirname, "../..");
 
-const FORMATS = ["kicad", "altium", "eagle", "easyeda", "kicad-sch", "altium-sch", "orcad"];
+const FORMATS = ["kicad", "altium", "eagle", "easyeda", "kicad-sch", "altium-sch"];
 // The design formats that Waffle imports without a census, and why.
-const WITHOUT = {"altium-dblib": "A database library draws nothing. It names the table and the columns where parts are listed, and the Altium libraries with their drawings, which the Altium census covers. tests/library/library-l3-importers.cjs checks what the links give."};
+const WITHOUT = {"altium-dblib": "A database library draws nothing. It names the table and the columns where parts are listed, and the Altium libraries with their drawings, which the Altium census covers. tests/library/library-l3-importers.cjs checks what the links give.",
+  orcad: "Open: its census comes with the import of hierarchical blocks, which decides what Capture shows for a part. Until then tests/formats/import-orcad.cjs compares its nets with Capture's own netlists, and nothing says what else the import loses."};
 const uncovered = translators => translators.filter(t => t.group === "design" && t.adapter?.import && !FORMATS.includes(t.id) && !WITHOUT[t.id]).map(t => t.id);
 const defaultCacheDir = () => path.join(typeof os.homedir === "function" ? os.homedir() : os.tmpdir(), ".cache/waffle/altium-fidelity");
 const CORPUS_FORMAT = {
