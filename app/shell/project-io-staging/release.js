@@ -30,7 +30,7 @@
 if (!globalThis.WaffleProjectSession && typeof require === "function") require("../../kernel/runtime/project-session.js");
 globalThis.WaffleRelease = (() => {
   const VERSION = 1, MAX_RECORDS = 200, MAX_FILES = 2000;
-  const J = () => globalThis.WaffleOutputJobs || fail("Release needs output-jobs.js.");
+  const J = () => globalThis.WaffleOutputJobs || fail("The output jobs module is not loaded.");
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const str = v => typeof v === "string";
   const fail = m => { throw Error(m); };
@@ -92,22 +92,20 @@ globalThis.WaffleRelease = (() => {
     return {packages, checked: [...checked.values()]};
   }
   const targets = (project, set, choice) => variantSelection(project, set, choice).packages;
+  // The variant that decides how the bare board of an assembly variant is made: null, the base design,
+  // for one that changes only what is fitted.
+  function fabricationVariant(project, ref) {
+    const record = findVariant(project, ref);
+    return record && Object.values(record.parts || {}).every(entry => !entry?.alternate && !entry?.params) ? null : ref;
+  }
   function outputsFor(project, outputs, target) {
-    const fabrication = new Map();
     return outputs.map(out => {
       const original = out.options?.variant, requested = original === undefined && !target.lost ? target.ref ?? null : original;
       let variant = requested === "" ? null : requested;
-      if ((out.kind === "gerber" || out.kind === "ipc356") && variant != null) {
-        if (!fabrication.has(variant)) {
-          const record = findVariant(project, variant);
-          const assemblyOnly = record && Object.values(record.parts || {}).every(entry => !entry?.alternate && !entry?.params);
-          fabrication.set(variant, assemblyOnly ? null : variant);
-        }
-        // A fit-only assembly variant has no manufacturing changes. Render Gerbers
-        // and bare-board test netlists from the base explicitly so the fabrication
-        // README and warnings agree too.
-        variant = fabrication.get(variant);
-      }
+      // Component files say which parts are fitted, so they keep the variant.
+      // Gerbers and bare-board test netlists are rendered from the base explicitly, so the fabrication
+      // README and warnings agree too.
+      if ((out.kind === "gerber" && !out.options?.x3 || out.kind === "ipc356") && variant != null) variant = fabricationVariant(project, variant);
       return variant === original ? out : {...out, options:{...out.options, variant}};
     });
   }
@@ -137,7 +135,7 @@ globalThis.WaffleRelease = (() => {
   // first items; whatFound has what tells all its findings from others: that, or the item's target, and its text.
   const whatFound = new WeakMap();
   function check(id, label, status, summary, items = [], fix = null) {
-    const row = {id, label, status, summary, items: items.slice(0, 50).map(({finding, ...item}) => Waffle.units.record(item, "text")), more: Math.max(0, items.length - 50), fix};
+    const row = Waffle.units.record({id, label, status, summary, items: items.slice(0, 50).map(({finding, ...item}) => Waffle.units.record(item, "text")), more: Math.max(0, items.length - 50), fix}, "summary");
     whatFound.set(row, hash([status, summary, ...items.map(({finding, text, target}) => JSON.stringify([finding ?? target, text])).sort()]));
     return row;
   }
@@ -151,7 +149,7 @@ globalThis.WaffleRelease = (() => {
     const R = globalThis.WaffleRules;
     if (!R) return check("drc", "Design rules (DRC)", "skip", "The rules engine is not loaded.");
     const items = [], summaries = [];
-    let total = 0;
+    let total = 0, full = true;
     for (const board of boards) {
       const {result, waived, raw} = R.reportInput(board, {project, limit: 200, keep, tell: begin(board.name)});
       measured(board, raw);
@@ -160,9 +158,11 @@ globalThis.WaffleRelease = (() => {
         text: [boards.length > 1 ? board.name + ": " : "", v.ruleName ? v.ruleName + ": " : "", v.said?.title || v.title || v.what || v.type],
         target: {doc: board.id, id: v.id || null, at: v.at || null}});
       const extra = waived.length ? " (" + waived.length + " waived)" : "";
-      summaries.push((result.total ? plural(result.total, "violation") : "No violations") + extra + " on " + board.name + ".");
+      const rest = R.fullyChecked(result) ? [] : ["Not everything on " + board.name + " could be checked.", ...(result.unassessed || []).map(u => u.said?.text || u.text)];
+      if (rest.length) full = false;
+      summaries.push((result.total ? plural(result.total, "violation") : "No violations") + extra + " on " + board.name + ".", ...rest);
     }
-    return check("drc", "Design rules (DRC)", total ? "fail" : "pass", summaries.join(" "), items, {action: "drc", label: "Open DRC"});
+    return check("drc", "Design rules (DRC)", total ? "fail" : full ? "pass" : "warn", summaries.flatMap((s, i) => i ? [" ", s] : [s]), items, {action: "drc", label: "Open DRC"});
   }
   function ercCheck(project, about, calculationSnapshot) {
     const E = globalThis.WaffleERC;
@@ -177,7 +177,7 @@ globalThis.WaffleRelease = (() => {
     const items = [...errors, ...warns].map(m => ({finding: findingOf("erc", m), text: m.class + ": " + m.text, level: m.class === "Warning" ? "warn" : "fail", target: {doc: m.documentId || null, id: m.objectId || null, at: m.point || null}}));
     return check("erc", "Electrical rules (ERC)", errors.length ? "fail" : warns.length ? "warn" : "pass",
       errors.length ? plural(errors.length, "error") + (warns.length ? ", " + plural(warns.length, "warning") : "") + "." : warns.length ? plural(warns.length, "warning") + ", no errors." : "No errors or warnings.",
-      items, {action: "compile", label: "Open Messages"});
+      items, {action: "compile", label: "Open messages"});
   }
   function bomCheck(project, selected, tgts) {
     const {set} = selected;
@@ -250,13 +250,21 @@ globalThis.WaffleRelease = (() => {
     if (g.dirty) items.push({text: "The saved project differs from Git commit " + String(g.commit || "").slice(0, 10) + ".", level: "fail", target: null});
     if (g.conflicted) items.push({text: "The project has unresolved merge conflicts.", level: "fail", target: null});
     return check("git", "Saved and committed", items.length ? "fail" : "pass", items.length ? items.map(i => i.text).join(" ") : "Committed at " + String(g.commit || "").slice(0, 10) + (g.branch ? " on " + g.branch : "") + ".", items,
-      items.length ? {action: opts.unsaved ? "save" : "history", label: opts.unsaved ? "Save" : "Open History"} : null);
+      items.length ? {action: opts.unsaved ? "save" : "history", label: opts.unsaved ? "Save" : "Open history"} : null);
   }
   function outputsCheck(set) {
     const K = J().KINDS, items = [];
     for (const o of set.outputs) if (o.enabled && K[o.kind]?.needs && !globalThis[K[o.kind].needs] && !["pdf", "drawing"].includes(o.kind)) items.push({text: (o.label || K[o.kind].label) + " is not available in this build.", level: "warn", target: null});
     if (!set.outputs.some(o => o.enabled)) items.push({text: "Every output is switched off.", level: "fail", target: null});
     return check("outputs", "Outputs", items.some(i => i.level === "fail") ? "fail" : items.length ? "warn" : "pass", items.length ? items[0].text : plural(set.outputs.filter(o => o.enabled).length, "output") + " switched on.", items);
+  }
+  // A product (packages/assemblies/) is released with its assembly (assembly-release.js), from every door. null without any. The reason of a
+  // project that also has a board of its own covers the files of that board. boardOnly: it is one of the boards of a product.
+  function assemblyCheck(project, {boardOnly} = {}) {
+    const n = Object.keys(project).filter(k => k.startsWith("assembly.") && project[k]?.type === "instance").length;
+    if (!n) return null;
+    if (boardOnly) return check("assembly", "Assembly", "skip", "Not a part of this board: " + plural(n, "installed board") + " of other projects.");
+    return {...check("assembly", "Assembly", "fail", "Not checked. Release this product with its assembly."), overridable: project.documents.some(d => d.kind === "pcb")};
   }
   const GATE_LABEL = {drc: "Design rules (DRC)", erc: "Electrical rules (ERC)", bom: "BOM completeness", variants: "Assembly variants", git: "Saved and committed", dfm: "Manufacturability (DFM)" /* fab-presets */, placeholders: "Placeholders resolved"};
   // Only reuse checks issued for this project, effective job and reviewed state.
@@ -367,7 +375,7 @@ globalThis.WaffleRelease = (() => {
       if (id !== "drc") begin(GATE_LABEL[id]);
       try { return gates[id](); } catch (e) { return check(id, GATE_LABEL[id], "fail", "The check could not run: " + e.message); }
     };
-    const checks = [...Object.keys(gates).map(run).filter(Boolean), outputsCheck(set)];
+    const checks = [...Object.keys(gates).map(run), outputsCheck(set), assemblyCheck(project, opts)].filter(Boolean);
     for (const row of checks) reading.found.set(row.id, whatFound.get(row));
     // The release dialog can add override reasons, never rewrite a reviewed result.
     checks.forEach(Object.freeze);
@@ -395,18 +403,18 @@ globalThis.WaffleRelease = (() => {
     const R = globalThis.WaffleRules;
     // The DRC gate checks every rule: load the optional modules the board's rules use first.
     if (R && set.gates?.drc !== false) for (const board of sourceBoards)
-      await globalThis.WaffleDRC?.prepare?.(R.stored(board, project) || R.defaults());
+      await globalThis.WaffleDRC?.prepare?.(R.stored(board, project) || R.defaults(), board);
     return set.gates?.erc === false ? null : globalThis.WaffleERC?.prepareCalculations?.(project, {signal: opts.signal});
   }
   // Failed checks that no override (with a reason) covers.
   function blocking(checks, overrides = []) {
     const ok = new Set(overrides.filter(o => o && str(o.check) && str(o.reason) && o.reason.trim()).map(o => o.check));
-    return checks.filter(c => c.status === "fail" && (c.overridable === false || !ok.has(c.id)));
+    return checks.filter(c => c.status === "fail" && (c.overridable === false || !(ok.has(c.id) || (c.blocking_keys?.length && c.blocking_keys.every(k => ok.has(k))))));
   }
 
   function blockingMessage(blocked) {
     const required = blocked.find(c => c.overridable === false);
-    return required ? required.summary : "Fix or give a reason for " + blocked.map(c => c.label).join(", ") + ".";
+    return required ? required.summary : "Fix or give a reason for " + [...new Set(blocked.map(c => c.label))].join(", ") + ".";
   }
 
   // ---------------------------------------------------------------- generating
@@ -424,10 +432,10 @@ globalThis.WaffleRelease = (() => {
     unchanged();
     return result;
   }
-  // A hash that ignores what changes on every run: dates and times, and the SHA-256 lines that
-  // list other files. Two releases of the same design on different days get the same stable hash,
+  // A hash that ignores what changes on every run: dates and times (the last form is a pick and place
+  // header's), and the SHA-256 lines that list other files. Two releases of the same design on different days get the same stable hash,
   // so Compare shows real changes. Stored ZIPs (Gerber packs, xlsx) hash their entries' stable hashes.
-  const DATES = /\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:?\d{2}(?::?\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?|D:\d{8,14}(?:[-+Z][\d']*)?|\b[0-9a-f]{64}\b|\b\d{8}T?\d{4,6}\b/g;
+  const DATES = /\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:?\d{2}(?::?\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?|D:\d{8,14}(?:[-+Z][\d']*)?|\b[0-9a-f]{64}\b|\b\d{8}T?\d{4,6}\b|^(?:Date|Time): +\d{2}[/:]\d{2}(?:\/\d{2})?$/gm;
   function latin1(b) { let t = ""; for (let i = 0; i < b.length; i += 8192) t += String.fromCharCode.apply(null, b.subarray(i, i + 8192)); return t; }
   function stableHash(data, depth = 0) {
     const b = J().bytesOf(data);
@@ -500,7 +508,15 @@ globalThis.WaffleRelease = (() => {
       L.push("- " + (g.status === "pass" ? "[x]" : g.status === "skip" ? "[-]" : "[ ]") + " **" + esc(g.label) + "**: " + esc(g.summary) + (o ? " *Overridden: " + esc(o.reason) + "*" : ""));
     }
     L.push("");
-    if (m.waivers.length) { L.push("## DRC waivers", ""); for (const w of m.waivers) L.push("- " + esc(w.board) + ": " + esc(w.rule || "rule") + (w.note ? ": " + esc(w.note) : "")); L.push(""); }
+    if (m.waivers?.length) {
+      const assembly = m.waivers.some(w => !w.board && w.check);
+      L.push(assembly ? "## Waivers" : "## DRC waivers", "");
+      for (const w of m.waivers) {
+        if (assembly) L.push("- " + esc(w.check) + ": " + esc(w.text || w.key) + (w.note ? " — " + esc(w.note) : "") + (w.from ? " (" + esc(w.from) + ")" : ""));
+        else L.push("- " + esc(w.board) + ": " + esc(w.rule || "rule") + (w.note ? ": " + esc(w.note) : ""));
+      }
+      L.push("");
+    }
     L.push("## Outputs", "", "| Output | Status | Summary |", "|---|---|---|");
     for (const o of m.outputs) {
       const label = o.variant ? o.label + " (" + o.variant.name + ")" : o.label;
@@ -783,7 +799,7 @@ globalThis.WaffleRelease = (() => {
     const p = h.project();
     const setOf = () => {
       let set = J().resolve(p, a.definition ?? a.job ?? fail("Name a job set (job) or pass a definition."), a);
-      if (a.package) set = {...set, package: a.package === "vendor" ? {mode: "vendor", vendor: a.vendor || set.package?.vendor || "JLCPCB"} : {mode: a.package}, zip: a.package === "zip"};
+      if (a.package || a.vendor) set = J().repack(set, a.package || set.package.mode, a.vendor);
       if (a.board != null) set.board = h.board(p, a.board).id;
       return set;
     };
@@ -817,6 +833,6 @@ globalThis.WaffleRelease = (() => {
     fail("Unknown release operation " + op + ".");
   }
 
-  return Object.freeze({VERSION, GATE_MODULES, canon, designHash, rulesHash, stableHash, storedEntries, targets, revisionOf, packageName, packagesOf,
+  return Object.freeze({VERSION, MAX_RECORDS, GATE_MODULES, canon, designHash, rulesHash, stableHash, storedEntries, targets, fabricationVariant, revisionOf, packageName, packagesOf,
     preflight, preflightAsync, examine, blocking, blockingMessage, releaseAsync, previewAsync, releaseSync, headless, releaseMarkdown, list, add, remove: removeRecord, compare, bomSnapshot});
 })();

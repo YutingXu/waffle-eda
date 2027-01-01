@@ -45,7 +45,7 @@ COPY --from=rust /usr/local/rustup /usr/local/rustup
 ENV CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup PATH=/usr/local/cargo/bin:$PATH
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl xz-utils zsh python3 git chromium fonts-dejavu-core fonts-liberation \
+      ca-certificates curl xz-utils zsh python3 git chromium fonts-dejavu-core fonts-liberation fonts-inter \
     && rm -rf /var/lib/apt/lists/*
 COPY install-node.sh /tmp/install-node.sh
 RUN sh /tmp/install-node.sh && rm /tmp/install-node.sh
@@ -54,3 +54,5 @@ RUN cd /opt/ci-node && npm ci --ignore-scripts --no-audit --no-fund
 # Chromium's own sandbox needs privileges a container does not grant; the container is the sandbox.
 RUN printf '#!/bin/sh\nexec /usr/bin/chromium --no-sandbox --disable-dev-shm-usage "$@"\n' > /usr/local/bin/chromium-ci \
     && chmod 755 /usr/local/bin/chromium-ci
+COPY interface-fonts.conf /etc/fonts/interface-fonts.conf
+ENV FONTCONFIG_FILE=/etc/fonts/interface-fonts.conf

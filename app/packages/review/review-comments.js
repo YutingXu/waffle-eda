@@ -367,11 +367,17 @@ globalThis.WaffleReviewComments = (() => {
     ctx.restore();
   }
   // Pins for one document, in drawing order (resolved first, so open ones sit on top).
+  const itemIndex = doc => {
+    const m = new Map();
+    for (const i of doc.items || []) if (i && !m.has(i.id)) m.set(i.id, i);
+    return m;
+  };
   function pinsFor(p, doc, defs, {status = "open", selected = null, index = null} = {}) {
     const list = threads(p, {doc: doc.id, status});
+    const idx = index || (list.length > 1 || list.some(t => t.anchor.kind === "group" && t.anchor.ids?.length > 1) ? itemIndex(doc) : null);
     const out = [];
     for (const t of list) {
-      const at = locate(doc, defs, t, index);
+      const at = locate(doc, defs, t, idx);
       out.push({id: t.id, at: at.at, box: at.box, area: t.anchor.kind === "area", number: t.number, status: t.status, hot: t.id === selected, thread: t});
     }
     return out.sort((a, b) => (a.status === b.status ? (a.hot ? 1 : 0) - (b.hot ? 1 : 0) : a.status === "resolved" ? -1 : 1));
@@ -395,9 +401,18 @@ globalThis.WaffleReviewComments = (() => {
     if (a.op === "list") {
       const p = project(), d = docOf(p, a.document_id), defs = defsOf(p);
       const docs = new Map(p.documents.map(x => [x.id, x]));
-      const list = threads(p, {doc: d?.id || null, status: a.status || "open", query: a.query || ""});
+      const all = orderedThreads(p), q = line(a.query || "", 200).toLowerCase(), docId = d?.id || null;
+      const list = all.filter(t => matchesThread(t, docId, a.status || "open", q));
+      let openCount = 0;
+      for (const t of all) if ((!docId || t.doc === docId) && t.status === "open") openCount++;
+      const docIndexes = new Map();
+      const indexFor = doc => {
+        let m = docIndexes.get(doc);
+        if (!m) docIndexes.set(doc, m = itemIndex(doc));
+        return m;
+      };
       const items = list.map(t => {
-        const doc = docs.get(t.doc), at = doc ? locate(doc, defs, t) : {at: t.anchor.at, box: t.anchor.box || null};
+        const doc = docs.get(t.doc), at = doc ? locate(doc, defs, t, indexFor(doc)) : {at: t.anchor.at, box: t.anchor.box || null};
         return {id: t.id, document_id: t.doc, number: t.number, status: t.status, created: t.created, ...(t.resolved ? {resolved_at: t.resolved.at} : {}),
           anchor: {kind: t.anchor.kind, ...(t.anchor.id ? {object_id: t.anchor.id} : {}), at: at.at.map(round), ...(at.box ? {box: at.box.map(round)} : {}), current: !!at.live || !t.anchor.id},
           ...(t.diff ? {change_status: t.diff.status} : {}), reply_count: t.replies.length,
@@ -409,7 +424,7 @@ globalThis.WaffleReviewComments = (() => {
         ...(t.anchor.label ? {anchor_label: t.anchor.label} : {}), ...(t.anchor.net ? {net: t.anchor.net} : {}), ...(t.diff?.name ? {change: t.diff.name} : {}),
         ...(t.resolved ? {resolved_by: t.resolved.by} : {}), document_name: docs.get(t.doc)?.name || "",
         replies: t.replies.map(r => ({id: r.id, text: r.text, author: r.author}))}));
-      return {...pg, open: threads(p, {doc: d?.id || null, status: "open"}).length, untrusted_design_text: {comments: text}};
+      return {...pg, open: openCount, untrusted_design_text: {comments: text}};
     }
     const p = mutable();
     if (a.op === "add") {

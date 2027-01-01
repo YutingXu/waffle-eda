@@ -157,9 +157,10 @@ function run(extra, steps, seed, label) {
   assert.ok(kept.track.shared > kept.track.rows / 2, label + ": most rows read the live objects");
   // The rows of the editor's main view (features read at every step) keep results; the second view's tracks read once keep extents.
   if (extra) assert.ok(kept.track.extents > 0, label + ": tracks read once keep their extents");
-  // The views read the live objects and keep what they resolved: none of it may freeze an object.
+  // The views read the live objects and keep what they resolved: none of it may freeze an object or a definition.
   const frozen = (v, depth = 0) => v !== null && typeof v === "object" && (Object.isFrozen(v) || depth < 8 && Object.values(v).some(x => frozen(x, depth + 1)));
   assert.ok(!doc.items.some(i => frozen(i)), label + ": no part of a live object is frozen");
+  assert.ok(!project.library.some(d => frozen(d)), label + ": no part of a live definition is frozen");
   assert.ok(incremental > n * .5, label + ": most views were brought up to date, not rebuilt");
   assert.ok(copper > 0 && copper < n, label + ": the copper was current at some steps and not at others");
   U.reset();
@@ -211,7 +212,86 @@ function run(extra, steps, seed, label) {
   assert.equal(view.changes(second).kind, "cold", "and go once the steps together hold most of the board");
   const third = view.revision; view = step([tracks[0]]);
   assert.equal(items(third), 1);
+  const bulk = step(tracks.slice(0, 2040)).revision; view = step(tracks.slice(0, 2040));
+  assert.equal(items(bulk), 2040, "an edit of very many objects names them to a reader one step behind");
+  assert.equal(view.changes(third).kind, "cold", "and lets the steps before it go");
   U.reset();
+}
+// S3 #7: captureDefinitions must not reuse stale cloned def when definitionVersion returns null.
+{
+  const {project, doc} = board({});
+  const def = {id: "d-null-ver", name: "NullVerPart", prefix: "R", footprint: {name: "FP_NV", shapes: [], pads: [
+    {number: "1", x: -1, y: 0, w: 0.8, h: 0.8, drill: 0, shape: "rect", layer: "Top", angle: 0},
+    {number: "2", x: 1, y: 0, w: 0.8, h: 0.8, drill: 0, shape: "rect", layer: "Top", angle: 0}
+  ]}};
+  const part = {id: "p-null-ver", kind: "part", def: def.id, ref: "R99", value: "10k", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {"1": "GND", "2": "VCC"}};
+  project.library.push(def);
+  doc.items.push(part);
+  U.reset(); J.touch(project); J.sync(project);
+  const prevJ = globalThis.WaffleJournal;
+  globalThis.WaffleJournal = new Proxy({}, {get: (_, k) => k === "definitionVersion" ? () => null : J[k]});
+  try {
+    const v1 = G.readEditor(project, doc);
+    const pad1Before = [...v1.features()].find(f => f.key.owner.kind === "item" && f.key.owner.id === part.id && f.key.layer === "Top");
+    assert.ok(pad1Before);
+    const wBefore = pad1Before.bounds[2] - pad1Before.bounds[0];
+    // Mutate def pad width in place and bump library version while definitionVersion returns null.
+    def.footprint.pads[0].w += 1.0;
+    J.touch(project, {library: [def]}); J.sync(project);
+    const v2 = G.readEditor(project, doc);
+    const pad1After = [...v2.features()].find(f => f.key.owner.kind === "item" && f.key.owner.id === part.id && f.key.layer === "Top");
+    const wAfter = pad1After.bounds[2] - pad1After.bounds[0];
+    assert.ok(wAfter > wBefore + 0.5, "captureDefinitions re-clones def when definitionVersion is null (" + wBefore + " -> " + wAfter + ")");
+  } finally {
+    globalThis.WaffleJournal = prevJ;
+    U.reset();
+  }
+}
+// Live tracks, vias and definitions are read without a copy and without freezing them, and a change of the copper alone
+// copies no board field and names the regions that went.
+{
+  const {project, doc} = board({twoNets: true}), via = doc.items.find(i => i.kind === "via"), track = doc.items.find(i => i.kind === "track");
+  via.tent = {top: true, bottom: false}; track.maskExpansion = .1;
+  P.apply(doc, new Map(), {project}); P.live.reset(); U.reset(); J.touch(project); J.sync(project);
+  const {clone} = Waffle, copied = []; Waffle.clone = v => { copied.push(v); return clone(v); };
+  try {
+    let view = G.readEditor(project, doc);
+    const key = id => ({documentId: doc.id, instancePath: [], kind: id ? "item" : "board", ...(id && {id})});
+    copied.length = 0;
+    assert.ok(view.owner(key(track.id), true).features.length > 1 && view.owner(key(via.id), true).bores.length > 0);
+    assert.ok(copied.every(v => v !== track && v !== via), "a live object is not cloned");
+    assert.ok(!Object.isFrozen(track.points[0]) && !Object.isFrozen(via.tent));
+    view.owner(key(), true); // the board's copper before the change
+    const since = view.revision, [kept, ...gone] = doc.pcbDrawing.pours; assert.ok(gone.length);
+    doc.pcbDrawing.pours = [kept]; doc.sourcePourSignature = "changed"; J.touch(project, {doc, pours: true}); J.sync(project);
+    copied.length = 0; view = G.readEditor(project, doc);
+    const {kind, layers, bounds} = view.changes(since);
+    assert.equal(kind, "incremental"); assert.ok(gone.every(r => layers.includes(r.layer)) && bounds.length >= 1, "the regions that went are damage");
+    assert.ok(!copied.some(v => v.outline || v.stackup), "no board field is copied");
+    assert.equal(JSON.stringify([...view.features()]), JSON.stringify([...G.read({kind: "snapshot", project, root: doc, revision: view.revision}).features()]));
+  } finally { Waffle.clone = clone; U.reset(); }
+}
+// A definition edited in place: what was drawn before is the damage, also of a part that no view had resolved, now or
+// when an older revision was read. Its pads' own outlines are not frozen, and a preview leaves the kept extents alone.
+{
+  const project = Waffle.project("Live definition"), doc = project.documents.find(d => d.kind === "pcb"), poly = [[-1, -1], [1, -1], [1, 1], [-1, 2]];
+  const def = {id: "D1", name: "D1", kind: "component", footprint: {pads: [{number: "1", x: 0, y: 0, w: 2, h: 2, shape: "custom", poly, layer: "Top"}], shapes: []}}, pad = def.footprint.pads[0];
+  const part = {id: "p1", kind: "part", def: "D1", ref: "U1", x: 10, y: 10, angle: 0}, track = {id: "tr1", kind: "track", layer: "Top", width: .2, points: [[0, 0], [5, 0]]};
+  project.library.push(def); doc.items.push(part, track); U.reset(); J.touch(project); J.sync(project);
+  const owner = id => ({documentId: doc.id, instancePath: [], kind: "item", id}), movePad = x => { pad.x = x; J.touch(project, {library: [def]}); J.sync(project); return G.readEditor(project, doc); };
+  const xs = change => { assert.equal(change.kind, "incremental"); return change.bounds.map(b => Math.round((b[0] + b[2]) / 2)).sort((a, b) => a - b); };
+  const first = G.readEditor(project, doc).revision, second = movePad(50);
+  assert.deepEqual(xs(second.changes(first)), [10, 60], "never resolved before the edit");
+  const {revision} = second;
+  part.y = 12; J.touch(project, {doc, items: [part]}); J.sync(project); G.readEditor(project, doc);
+  assert.deepEqual([...new Set(xs(movePad(75).changes(revision)))], [60, 85], "never resolved, from an older revision");
+  const view = G.readEditor(project, doc), box = () => String(WaffleGeometryReceipts.ownerBounds(view, owner("tr1")));
+  view.owner(owner("p1"), true); view.owner(owner("tr1"), true); const was = box();
+  for (let i = 1; i < 40; i++) { const seen = G.preview(view, [{kind: "item", owner: owner("tr1"), value: {...track, points: [[i, 0], [i + 5, 0]]}}]); assert.equal(seen.owner(owner("tr1"), true).features[0].bounds[0], i - .1); }
+  assert.equal(box(), was, "a preview keeps its extents apart");
+  assert.ok(!Object.isFrozen(poly[0]) && !Object.isFrozen(poly)); U.reset();
+  const alternate = {...def, footprints: [{name: "alt", pads: [], shapes: []}]}, placed = () => Waffle.placedDefinition(new Map([["D1", alternate]]), {def: "D1", footprintName: "alt"}, doc), before = placed();
+  assert.equal(placed(), before); alternate.name = "renamed"; assert.equal(placed().name, "renamed", "a definition with another footprint follows an edit in place");
 }
 run(0, quick ? 80 : 300, 3, "small board");
 run(0, quick ? 80 : 300, 8, "small board, two nets");

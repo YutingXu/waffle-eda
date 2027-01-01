@@ -349,8 +349,9 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
     }
   }
   assert.ok(pads >= 12, "pads " + pads);
-  // Free pads become one-pad footprints, as kicad-export writes them.
-  assert.equal(b2.items.filter(i => i.kind === "part" && /^ATR_PAD/.test(i.ref)).length, board.items.filter(i => i.kind === "pad").length);
+  // Free pads wrapped in synthetic Waffle:BoardPad (ATR_PAD*) footprints unwrap back to standalone pads.
+  assert.equal(b2.items.filter(i => i.kind === "pad").length, board.items.filter(i => i.kind === "pad").length);
+  assert.equal(b2.items.filter(i => i.kind === "part" && /^ATR_PAD/.test(i.ref)).length, 0);
   // Tracks: the same set of copper segments, layers, widths and nets.
   const segs = doc => doc.items.filter(i => i.kind === "track").flatMap(t => t.points.slice(1).map((p, k) => {
     const a = t.points[k].map(v => v.toFixed(3)).join(","), b = p.map(v => v.toFixed(3)).join(",");
@@ -616,7 +617,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   const def = r.library.find(d => d.id === part.def);
   assert.ok(nearP(A.pins(part, def, "schematic").find(p => p.number === "1").at, [20, 23.81]));
   assert.throws(() => I.readSet([file("demo.kicad_pro", fixture("demo.kicad_pro"))]), /together with/);
-  assert.throws(() => I.read("broken.kicad_pcb", enc.encode("(kicad_pcb (version 20240108)")), /broken\.kicad_pcb.*truncated/);
+  assert.throws(() => I.read("broken.kicad_pcb", enc.encode("(kicad_pcb (version 20240108)")), /broken\.kicad_pcb.*ends too early/);
   assert.throws(() => I.read("old.sch", enc.encode("EESchema Schematic File Version 4\n")), /Legacy KiCad/);
   assert.equal(I.handles("x.kicad_pcb") && I.handles("x.brd") && I.handles("x.json") && !I.handles("x.PcbDoc"), true);
   // Every fixture parses as S-expressions with balanced parentheses and quoted strings.
@@ -626,7 +627,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   // Strings, comments and hidden fields as KiCad reads them (kicad-cli 10.0.9, netlist export).
   const strings = WaffleSexpr.parse('(a "\\x41\\101\\b\\t\\\\" "C:\\Parts\\q" b"c" #d\n  # a line (of comment\n "#e")');
   assert.deepEqual(strings, ["a", "AA\b\t\\", "C:\\Parts\\q", 'b"c"', "#d", "#e"]);
-  assert.throws(() => WaffleSexpr.parse('(a "b\\'), /truncated/);
+  assert.throws(() => WaffleSexpr.parse('(a "b\\'), /ends too early/);
   // More words than the reader remembers, each read twice, short and long.
   const words = Array.from({length: 40000}, (_, i) => (i * 7919).toString(36) + (i % 3 ? "" : "-longer-than-12"));
   assert.deepEqual(WaffleSexpr.parse("(" + words.map(w => w + " (" + w + ' "' + w + '")').join(" ") + ")"), words.flatMap(w => [w, [w, w]]));
@@ -645,7 +646,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   const clean = () => assert.equal(({}).polluted, undefined, "Object.prototype polluted");
   // S-expressions: nesting, truncation, prototype keys, non-finite numbers.
   quick("deep nesting", () => assert.throws(() => I.read("deep.kicad_pcb", enc.encode("(kicad_pcb " + "(".repeat(200000))), /too deeply/));
-  quick("open string", () => assert.throws(() => I.read("s.kicad_sch", enc.encode('(kicad_sch "' + "x".repeat(1e6))), /truncated/));
+  quick("open string", () => assert.throws(() => I.read("s.kicad_sch", enc.encode('(kicad_sch "' + "x".repeat(1e6))), /ends too early/));
   const evil = '(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user) (99 "constructor" user))' +
     ' (net 0 "") (net 1 "__proto__")' +
     ' (footprint "x:__proto__" (layer "F.Cu") (at 1 1) (property "Reference" "U9" (at 0 0)) (property "__proto__" "polluted") (property "constructor" "c")' +
@@ -656,11 +657,27 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   const U9 = bad.documents[0].items.find(i => i.ref === "U9");
   assert.ok(!Object.hasOwn(U9.pinNets, "__proto__") && Object.getPrototypeOf(U9.pinNets) === Object.prototype);
   assert.ok(bad.notes.some(n => /invalid coordinates/.test(n)), "non-finite track skipped");
-  const pro = JSON.stringify({net_settings: {classes: [{name: "__proto__", clearance: 1}, {name: "Default", clearance: .2, track_width: .2, via_drill: .3}],
-    netclass_assignments: {__proto__: "__proto__", constructor: "x"}, netclass_patterns: [{netclass: "Default", pattern: "*a*a*a*a*a*a*a*a*a*b"}]}});
-  const brd = '(kicad_pcb (version 20240108) (net 0 "") (net 1 "' + "a".repeat(4000) + '") (segment (start 0 0) (end 1 0) (width 0.2) (layer "F.Cu") (net 1)))';
-  const [, b2] = quick("wildcards", () => I.readSet([file("evil.kicad_pro", pro), file("evil2.kicad_pcb", brd)]));
+  const pro = JSON.stringify({net_settings: {classes: [{name: "__proto__", clearance: 1}, {name: "Default", clearance: .2, track_width: .2, via_drill: .3}, {name: "ReDoS", clearance: .4}],
+    netclass_assignments: {__proto__: "__proto__", constructor: "x"}, netclass_patterns: [
+      {netclass: "Default", pattern: "*a*a*a*a*a*a*a*a*a*b"},
+      {netclass: "ReDoS", pattern: "(a|aa)".repeat(30) + "b"},
+      {netclass: "ReDoS", pattern: "aa?".repeat(30) + "b"}
+    ]}});
+  const brd = '(kicad_pcb (version 20240108) (net 0 "") (net 1 "' + "a".repeat(4000) + '") (net 2 "' + "a".repeat(32) + 'c") (segment (start 0 0) (end 1 0) (width 0.2) (layer "F.Cu") (net 1)) (segment (start 0 1) (end 1 1) (width 0.2) (layer "F.Cu") (net 2)))';
+  const [, b2] = quick("wildcards", () => I.readSet([file("evil2.kicad_pro", pro), file("evil2.kicad_pcb", brd)]));
   clean(); assert.ok(b2.documents[0].rules);
+  assert.ok(b2.documents[0].notes.some(n => n.includes("(a|aa)") && n.includes("does not match")), "chained alternation ReDoS pattern is skipped and noted");
+  assert.ok(b2.documents[0].notes.some(n => n.includes("aa?") && n.includes("does not match")), "chained optional ReDoS pattern is skipped and noted");
+  // S4-5: WaffleImportScrub.scrub must reject non-array truthy points/outline without throwing TypeError.
+  const scrubbed = WaffleImportScrub.scrub({
+    library: [{id: "d1", name: "D", symbol: {shapes: [{kind: "poly", points: "abc"}, {kind: "line", points: [[0, 0], [1, 0]]}], pins: []}, footprint: {shapes: [{kind: "poly", points: {0: [0, 0]}}], pads: []}}],
+    documents: [{id: "doc1", kind: "pcb", name: "B", outline: "abc", items: [{id: "t1", kind: "track", points: "abc"}, {id: "t2", kind: "track", layer: "Top", width: 0.2, points: [[0, 0], [1, 0]]}], notes: []}],
+    notes: []
+  });
+  assert.equal(scrubbed.library[0].symbol.shapes.length, 1, "symbol shape with non-array points rejected cleanly");
+  assert.equal(scrubbed.library[0].footprint.shapes.length, 0, "footprint shape with non-array points rejected cleanly");
+  assert.deepEqual(scrubbed.documents[0].items.map(i => i.id), ["t2"], "item with non-array points rejected cleanly");
+  assert.deepEqual(scrubbed.documents[0].outline, [], "non-array outline cleared cleanly");
   // XML: entity expansion, nesting, prototype attributes.
   const laughs = '<?xml version="1.0"?><!DOCTYPE eagle [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;"><!ENTITY c "&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;">]>' +
     '<eagle><drawing><board><plain><text x="1" y="1" size="1" layer="21" __proto__="x" constructor="y">&c;&#x110000;</text></plain></board></drawing></eagle>';

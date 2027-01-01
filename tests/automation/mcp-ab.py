@@ -186,7 +186,7 @@ def main():
             for arm in ("full", "tiny"):
                 assert trials["absent", arm, task["id"]]["status"] == "skipped", trials["absent", arm, task["id"]]
                 assert trials["absent", arm, task["id"]]["reason"] == "harness not installed: waffle-mcp-ab-absent-cli"
-        assert trials["scripted", "full", "delete-thin-control-tracks"]["targets"] == {"delete_items": 1}
+        assert trials["scripted", "full", "delete-thin-control-tracks"]["targets"] == {"delete_objects": 1}
         tiny_runs = [r for r in records if r["harness"] == "scripted" and r["arm"] == "tiny"]
         assert trials["scripted", "tiny", "thin-track-count"]["status"] == "pass"
         failed = [r for r in tiny_runs if r["status"] == "fail"]

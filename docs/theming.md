@@ -1,6 +1,6 @@
 # Theming and customisation
 
-Appearance settings live in **File → Preferences… → Appearance** (`Mod+,`) and **View → Theme → Appearance settings…**.
+Appearance settings live in **File → Preferences… → Appearance** (`Mod+,`) and **View → Theme → Appearance preferences…**.
 
 ## Presets and options
 
@@ -62,7 +62,7 @@ The Mac interface uses the same modifier symbols as System Settings. For example
 
 ## Further customisation
 
-- **Project templates:** `WaffleTemplates.register(spec)` adds an entry to the start page and File → New from template (see `app/templates.js`).
+- **Project templates:** `WaffleTemplates.register(spec)` adds an entry to the start page and File → New project from template… (see `app/templates.js`).
 - **Active Bar:** **View → Customise active bar…** opens **Preferences → Toolbars**, where each document kind's bar can be rearranged, grouped into flyouts and extended with any command or macro ([design note](design/customisable-bars.md)).
 - **Extensions** can add commands, menus, Active Bar buttons, panels and status items ([extensions.md](extensions.md)). An extension's Active Bar button is an ordinary bar item: it is added to the default bar and can be moved, grouped or removed on the Toolbars page.
 - **Panels:** dock sections collapse and remember their state. **Window → Panels** shows or hides each panel (a check marks the open ones), and a dock's tab header ends in a menu of the tabs that do not fit.

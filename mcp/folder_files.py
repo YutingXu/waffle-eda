@@ -326,6 +326,11 @@ def check_document_locks(manifest_path, targets, *, force_locked=None, session_i
     return []
 
 
+def nothing_committed(error):
+    """Whether a refused save says by its code that no file of the project was changed. Any other failure leaves that open."""
+    return getattr(error, "code", None) in ("stale_source", "incomplete_project", "invalid_arguments", "document_locked")
+
+
 def is_folder_selection(path):
     if path.is_dir():
         return True

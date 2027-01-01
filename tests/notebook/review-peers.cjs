@@ -55,9 +55,9 @@ async function main(){
     wa.release();wb.release();await Promise.all([A,B].map(x=>waitFor(x,["resolved","resolved"])));
     await A.evaluate(()=>WaffleNavHost.act("undo"));await Promise.all([A,B].map(x=>waitFor(x,["open","resolved"])));
     await A.evaluate(()=>WaffleNavHost.act("redo"));await Promise.all([A,B].map(x=>waitFor(x,["resolved","resolved"])));
-    await (await row(A,0)).getByRole("button",{name:"Open in Comments",exact:true}).click();
+    await (await row(A,0)).getByRole("button",{name:"Open in comments",exact:true}).click();
     await A.locator(".rc-delete").click();await Promise.all([A,B].map(x=>waitFor(x,["missing","resolved"])));
-    const bpanel=await row(B,1);await bpanel.getByRole("button",{name:"Open in Comments",exact:true}).click();
+    const bpanel=await row(B,1);await bpanel.getByRole("button",{name:"Open in comments",exact:true}).click();
     await B.getByRole("textbox",{name:"Reply",exact:true}).fill("Verified against the drawing");
     await B.getByRole("button",{name:"Reply",exact:true}).click();
     await A.waitForFunction(()=>Object.values(WaffleNavHost.project().review.records).some(r=>r.type==="reply"));

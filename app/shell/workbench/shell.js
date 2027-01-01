@@ -25,7 +25,8 @@ globalThis.WaffleShell = (() => {
     write(key, values) { try { globalThis.localStorage?.setItem(key, JSON.stringify([...values])); } catch {} }
   };
   const SECTION_KEY = "atrium.collapsed-sections";
-  const collapsedSections = new Set(store.read(SECTION_KEY, ["Selection Filter"]));
+  // By title, whatever its case: titles have changed theirs, and what the user collapsed stays collapsed.
+  const sectionKey = title => String(title).toLowerCase(), collapsedSections = new Set(Array.from(store.read(SECTION_KEY, ["Selection filter"]) || [], sectionKey));
   function collapseBody(container, heading) {
     const wrapper = doc.createElement("div"), content = doc.createElement("div");
     const focused = container.contains(doc.activeElement) && doc.activeElement;
@@ -111,7 +112,7 @@ globalThis.WaffleShell = (() => {
       const heading = child(section, n => n.matches("h3,.inspect-section-heading"))[0];
       const header = heading?.tagName === "H3" ? heading : child(heading, n => n.tagName === "H3")[0];
       if (!header || header.dataset.collapsible) continue;
-      const title = section.dataset.collapseKey || header.textContent.trim();
+      const title = sectionKey(section.dataset.collapseKey || header.textContent.trim());
       const collapsed = collapsedSections.has(title);
       section.classList.toggle("collapsed", collapsed);
       const body = collapseBody(section, heading), state = {title, header, body, button: null};
@@ -133,7 +134,7 @@ globalThis.WaffleShell = (() => {
   const titled = new WeakMap();
   function retitled() {
     for (const section of child(inspector, n => n.classList?.contains("inspect-section"))) {
-      const state = titled.get(section), title = state && (section.dataset.collapseKey || state.header.textContent.trim());
+      const state = titled.get(section), title = state && sectionKey(section.dataset.collapseKey || state.header.textContent.trim());
       if (!state || title === state.title) continue;
       const collapsed = collapsedSections.has(title);
       state.title = title;
@@ -183,7 +184,7 @@ globalThis.WaffleShell = (() => {
     // Released off the control, or as a drag (also a slip on a document tab), the press ends without a click.
     const off = event.type === "dragend" || event.type === "pointerup" && pressed !== controlAt(event.target);
     const control = off ? pressed === doc.activeElement && pressed : real && controlAt(event.target);
-    if (control && !control.matches("[aria-haspopup][aria-expanded=true]")) drawingAt(control)();
+    if (control && !control.matches("[aria-haspopup][aria-expanded=true]:not([aria-busy=true])")) drawingAt(control)();
   }
   for (const type of ["pointerdown", "pointerup", "click", "auxclick", "contextmenu", "dragend"]) winOf(doc).addEventListener?.(type, onFramePress, true);
   // Who has the keyboard back when the menu of a control closes: the control, or the drawing if a click left it there.
@@ -340,9 +341,19 @@ globalThis.WaffleShell = (() => {
       const control = target?.closest && target !== d.body && target !== root && !target.matches("canvas");
       navigating(!!control && NAV_KEYS.has(event.key));
     };
+    // A finger after the mouse shows the controls that had waited for a hover. One that was not there to be seen when the
+    // finger came down is not pressed by it.
+    const PRESSED = "button,a,[role=button]";
+    let seen = null;
     const onPointerDownNav = e => {
-      navigating(false);
-      if (e.pointerType === "touch") root.dataset.pointer = "touch";
+      navigating(false); seen = null;
+      if (e.pointerType !== "touch") return;
+      if (root.dataset.pointer !== "touch") seen = (e.target.closest?.(PRESSED) || e.target).checkVisibility?.({opacityProperty: true}) === false ? d : e.target;
+      root.dataset.pointer = "touch";
+    };
+    const onFirstTap = e => {
+      const at = seen, control = e.detail && e.target.closest?.(PRESSED); seen = null;
+      if (at?.isConnected && control && !control.contains(at)) { e.preventDefault(); e.stopPropagation(); }
     };
     const onPointerMoveNav = e => {
       if (e.pointerType !== "touch" && !e.buttons && (e.movementX || e.movementY)) delete root.dataset.pointer;
@@ -376,6 +387,7 @@ globalThis.WaffleShell = (() => {
     d.addEventListener("focusin", onRoveFocusIn);
     d.addEventListener("keydown", onNavKey, true);
     d.addEventListener("pointerdown", onPointerDownNav, true);
+    d.addEventListener("click", onFirstTap, true);
     d.addEventListener("pointermove", onPointerMoveNav, true);
     win.addEventListener?.("keydown", onWinKey);
     d.addEventListener("focusin", onFieldFocus, true);
@@ -400,6 +412,7 @@ globalThis.WaffleShell = (() => {
       d.removeEventListener("focusin", onRoveFocusIn);
       d.removeEventListener("keydown", onNavKey, true);
       d.removeEventListener("pointerdown", onPointerDownNav, true);
+      d.removeEventListener("click", onFirstTap, true);
       d.removeEventListener("pointermove", onPointerMoveNav, true);
       win.removeEventListener?.("keydown", onWinKey);
       d.removeEventListener("focusin", onFieldFocus, true);

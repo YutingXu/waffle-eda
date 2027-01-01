@@ -220,6 +220,8 @@ namespace Waffle.Windows
             public readonly Dictionary<string, PipeConn> Pending = new Dictionary<string, PipeConn>();
             public readonly List<PipeConn> Conns = new List<PipeConn>();
             public void Touch() => Interlocked.Exchange(ref lastActivityTicks, DateTime.UtcNow.Ticks);
+            /// <summary>The CLI waits for an answer of Waffle: a long tool is no silence of the CLI.</summary>
+            public bool Waiting() { lock (PipeLock) return Pending.Count > 0; }
             public double IdleMs() => (DateTime.UtcNow - new DateTime(Interlocked.Read(ref lastActivityTicks), DateTimeKind.Utc)).TotalMilliseconds;
         }
 
@@ -242,22 +244,18 @@ namespace Waffle.Windows
             return v;
         }
 
-        static Dictionary<string, object> BuildWaffleMcpConfig(string exe, string endpoint, string token) =>
-            new Dictionary<string, object>
+        static Dictionary<string, object> LiveEnv(string endpoint, string token) =>
+            new Dictionary<string, object> { { "WAFFLE_LIVE_ENDPOINT", endpoint }, { "WAFFLE_LIVE_TOKEN", token } };
+
+        static Dictionary<string, object> BuildWaffleMcpConfig(string exe, string endpoint, string token, string agentId)
+        {
+            var server = new Dictionary<string, object>
             {
-                { "mcpServers", new Dictionary<string, object>
-                    {
-                        { "waffle", new Dictionary<string, object>
-                            {
-                                { "type", "stdio" },
-                                { "command", exe },
-                                { "args", new List<object> { McpStdioFlag } },
-                                { "env", new Dictionary<string, object> { { "WAFFLE_LIVE_ENDPOINT", endpoint }, { "WAFFLE_LIVE_TOKEN", token } } }
-                            }
-                        }
-                    }
-                }
+                { "type", "stdio" }, { "command", exe }, { "args", new List<object> { McpStdioFlag } }, { "env", LiveEnv(endpoint, token) }
             };
+            if (agentId == "pi") server["exposure"] = "direct"; // Pi declares a server's tools to the model only then
+            return new Dictionary<string, object> { { "mcpServers", new Dictionary<string, object> { { "waffle", server } } } };
+        }
 
         static List<string> ExpandArgs(List<string> rawArgs, string exe, string cfgPath)
         {
@@ -334,8 +332,11 @@ namespace Waffle.Windows
                 string cfgPath = null;
                 if (includeMcp)
                 {
-                    cfgPath = Path.Combine(scratch, "mcp.json");
-                    fs.AtomicWrite(cfgPath, Encoding.UTF8.GetBytes(Json.Write(BuildWaffleMcpConfig(hostExecutable, state.PipeName, state.Token))), privateFile: true);
+                    // Pi has no argument for it: it reads .pi/mcp.json in its working folder.
+                    var folder = agentId == "pi" ? Path.Combine(scratch, ".pi") : scratch;
+                    Directory.CreateDirectory(folder);
+                    cfgPath = Path.Combine(folder, "mcp.json");
+                    fs.AtomicWrite(cfgPath, Encoding.UTF8.GetBytes(Json.Write(BuildWaffleMcpConfig(hostExecutable, state.PipeName, state.Token, agentId))), privateFile: true);
                 }
                 var args = ExpandArgs(checkedArgs, hostExecutable, cfgPath);
                 var firstPipe = CreatePrivatePipe(state.PipeName);
@@ -391,7 +392,8 @@ namespace Waffle.Windows
                 return new Dictionary<string, object>
                 {
                     { "turnId", turnId }, { "started", true }, { "scratchDir", scratch },
-                    { "mcpCommand", hostExecutable }, { "mcpArgs", new List<object> { McpStdioFlag } }
+                    { "mcpCommand", hostExecutable }, { "mcpArgs", new List<object> { McpStdioFlag } },
+                    { "mcpEnv", LiveEnv(state.PipeName, state.Token) }
                 };
             }
             catch
@@ -615,7 +617,7 @@ namespace Waffle.Windows
             var start = DateTime.UtcNow;
             while (!state.Proc.WaitForExit(100))
             {
-                var reason = (DateTime.UtcNow - start).TotalMilliseconds >= wallMs ? "wall" : (state.IdleMs() >= idleMs ? "idle" : null);
+                var reason = (DateTime.UtcNow - start).TotalMilliseconds >= wallMs ? "wall" : (state.IdleMs() >= idleMs && !state.Waiting() ? "idle" : null);
                 if (reason != null) { state.TimedOut = reason; ExternalTools.KillProcessTree(state.Proc, 2000); break; }
             }
             tOut.Join(2000); tErr.Join(2000);

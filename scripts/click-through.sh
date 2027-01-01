@@ -18,8 +18,8 @@
 #   --via click    real clicks on the menu items (default)
 #   --via command  the "atrium-command" event used by the command palette and extensions
 #   --warm/--cold  run only that pass (default: both)
-# Env: CHROME=/path/to/chrome   VTB=virtual-time budget in ms for the warm pass (default 120000)
-#      COLD_VTB=virtual-time budget for the cold pass (default 1200000)
+# Env: CHROME=/path/to/chrome   VTB=virtual-time budget in ms for the warm pass (default 6000000)
+#      COLD_VTB=virtual-time budget for the cold pass (default 60000000)
 #      CLICK_WALL_TIMEOUT=real seconds per Chromium launch (default 300).
 #      APP=/path/to/app (default: this checkout's app/), e.g. to compare against an eager build
 #      RENDERER=gpu|2d|auto  Preferences › Display › Renderer for every page (default: the app's own default).
@@ -41,7 +41,7 @@ fail=0
 gpuflag=--disable-gpu; [[ ${RENDERER:-} == gpu ]] && gpuflag=--ignore-gpu-blocklist
 wall=${CLICK_WALL_TIMEOUT:-300}
 cold_real=(save save-all save-as save-project-zip export-netlist-kicad export-netlist-protel export-netlist-csv export-idx-baseline export-idf
-  messages navigator-panel library-panel find-similar start-page)
+  messages navigator-panel library-panel find-similar start-page check-design)
 timeout_bin=${commands[timeout]:-${commands[gtimeout]:-}}
 for t in /opt/homebrew/bin/gtimeout /usr/local/bin/gtimeout; do
   [[ -z $timeout_bin && -x $t ]] && timeout_bin=$t
@@ -93,21 +93,32 @@ h=open(app+"/index.html").read()
 pre='''<base href="file://%s/"><script>window.__errs=[];
 window.ONE=location.hash.startsWith("#one=")?decodeURIComponent(location.hash.slice(5)):null;
 if(ONE){try{localStorage.clear();sessionStorage.clear();}catch{}}
-// A cold frame counts the workers it starts and refuses new ones once it has reported (see settleWorkers).
-window.__workers={started:0,closed:false};
-if(ONE&&window.Worker)window.Worker=class extends Worker{constructor(...a){if(__workers.closed)throw Error("The click-through frame has reported");super(...a);__workers.started++;}};
+// Counts the workers started, and keeps those asked for something that have not answered yet, with the number of the
+// request. A cold frame refuses new ones once it has reported (see settleWorkers).
+window.__workers={started:0,closed:false,asked:new Map(),requests:0};
+if(window.Worker)window.Worker=class extends Worker{
+  constructor(...a){if(__workers.closed)throw Error("The click-through frame has reported");super(...a);__workers.started++;
+    this.addEventListener("message",e=>{if(!("progress" in Object(e.data)))__workers.asked.delete(this);});
+    this.addEventListener("error",()=>__workers.asked.delete(this));}
+  postMessage(...a){super.postMessage(...a);__workers.asked.set(this,++__workers.requests);}
+  terminate(){__workers.asked.delete(this);super.terminate();}
+};
 const RENDERER=%s;if(RENDERER){try{const k="atrium.prefs",o=JSON.parse(localStorage.getItem(k)||"null")||{format:"atrium-prefs",version:1,values:{}};o.values["display.renderer"]=RENDERER;localStorage.setItem(k,JSON.stringify(o));}catch{}}
 addEventListener("error",e=>__errs.push("error: "+e.message+" @"+(e.filename||"").split("/").pop()+":"+e.lineno));
 addEventListener("unhandledrejection",e=>__errs.push("rejection: "+(e.reason&&e.reason.message||e.reason)));
 {const ce=console.error;console.error=(...a)=>{__errs.push("console.error: "+a.map(String).join(" "));ce.apply(console,a);};}
 </script>'''%(app,json.dumps(renderer))
 probe=r'''
-const KIND=%s, VIA=%s;
+const KIND=%s, VIA=%s, TURN=%s;
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 // Exports run in workers, on the real clock, while Chromium's virtual time jumps ahead whenever the page is
 // idle: a timer wait of seconds passes in milliseconds. A message task runs at once without moving virtual
 // time, so the export waits yield through those and let the page's own timers run every 100 of them.
 const tick=()=>new Promise(r=>{const c=new MessageChannel();c.port1.onmessage=()=>r();c.port2.postMessage(0);});
+// Some real time for the page's workers and its next frame, and 10 ms for its timers: a script being loaded holds
+// virtual time. (With many messages in a row virtual time can jump to the end of its budget.)
+const load=()=>new Promise(r=>{const s=document.createElement("script");s.src=TURN;s.onload=s.onerror=()=>{s.remove();r();};document.head.append(s);});
+async function turn(){for(let k=0;k<20;k++)await load();await wait(10);}
 // Actions that legitimately change nothing in a fresh, unselected starter project.
 const QUIET=new Set(["open","close-dialog","copy","cut","duplicate","delete","paste","rotate","redo","undo","fit","fit-objects","fit-document",
   "align-left","align-right","align-top","align-bottom","align-hcenter","align-vcenter","distribute-h","distribute-v","align-grid","make-row","make-column",
@@ -115,6 +126,8 @@ const QUIET=new Set(["open","close-dialog","copy","cut","duplicate","delete","pa
   "drc-clear", // drc-clear with no markers is a valid no-op
   // View-only camera commands: turning the view changes no DOM, and Zoom to Selected Object keeps a fitted view.
   "camera-zoom-selection","camera-turn-left","camera-turn-right","camera-turn-reset"]);
+// The menu rows of a feature that a browser has not (WaffleNavCommon.showMenuRow): project windows. Any other hidden row fails.
+const HIDDEN=new Set(["list-windows","move-tab-to-new-window","merge-all-windows"].map(command=>"butter.windows."+command));
 // A module that failed to load, or a feature reported missing, is a failure even with a status.
 const MISSING=/unavailable in this build|Couldn.t load|did not load|is not loaded|not available in this build|support is not loaded|on the way/i;
 // Board-only actions do nothing on a schematic, and schematic-only ones nothing on a board.
@@ -182,14 +195,49 @@ function cleanup(){
 }
 function toKind(){const t=[...document.querySelectorAll("#document-tabs [data-tab]")].find(t=>t.dataset.kind===KIND);t?.click();}
 const actionList=()=>[...new Set([...document.querySelectorAll(".menu-items [data-action],.toolbar [data-action],[role=menuitem][data-action],header [data-action],#tools [data-action]")].map(n=>n.dataset.action))].filter(Boolean);
+// What the page still does by itself, such as closing the last action's dialog, must not count as the next one's answer:
+// wait until a drawn frame changes nothing. (Chromium tells a dialog that it closed with the next frame, on the real clock.)
+async function settle(){
+  for(let i=100,last="";i>0&&(last!==(last=JSON.stringify(sig()))||__workers.asked.size);i--){
+    for(const running of document.getAnimations())try{running.finish();}catch{} // an endless one cannot finish
+    let drawn=false;requestAnimationFrame(()=>{drawn=true;});
+    for(let k=50;k>0&&!drawn;k--)await turn();
+  }
+}
+// The app loads some packages only when the page is idle after its first frame (watchEditor in app/lazy.js), and they add
+// buttons, such as History. Wait for the button asked for, or until those packages have finished.
+async function packages(found=()=>false){
+  let begun=false;
+  requestAnimationFrame(()=>requestIdleCallback(()=>{begun=true;},{timeout:2000})); // after the app's own request
+  const L=globalThis.WaffleLazy,loading=()=>!begun||L?.modules().some(name=>L.pending(name));
+  for(let i=600;i>0&&!found()&&loading();i--)await turn();
+}
+// The errors, status texts (seen) and missing features on the page up to the last judgement. What comes after it, while
+// the page is cleaned up or settles, fails the next action, or after the last one that one (lastLook).
+let judged=0,shown=0;
+const judge=(errs,marks)=>{
+  const errors=__errs.slice(errs),missing=seen.splice(0).filter(t=>MISSING.test(t)).map(t=>t.slice(0,90)),now=missingCount();
+  if(now>marks)missing.push(("page text: "+((document.body.innerText||"").match(MISSING)||[""])[0]).slice(0,90));
+  judged=__errs.length;shown=now;
+  return {errors,missing};
+};
+const lastLook=r=>{
+  const {errors,missing}=judge(judged,shown);
+  return errors.length||missing.length?{...r,ok:false,skip:undefined,missing:[...r.missing||[],...missing],errors:[...r.errors||[],...errors]}:r;
+};
 async function runOne(a,loadWait){
-  toKind();await wait(5);
-  const candidates=[...document.querySelectorAll('[data-action="'+a+'"]')].filter(node=>!node.closest("[data-extension]"));
+  const errs=judged,marks=Math.min(shown,missingCount());
+  toKind();await wait(5);await settle();
+  const buttons=()=>[...document.querySelectorAll('[data-action="'+a+'"]')].filter(node=>!node.closest("[data-extension]"));
+  if(!buttons().length)await packages(()=>buttons().length);
+  const candidates=buttons();
   // The cold roster comes from the warm session. A nested menu may still contain
   // commands for another editor even though the active editor cannot offer them.
-  const otherScope='[data-scope]:not([data-scope="'+KIND+'"])';
-  const n=candidates.find(node=>!node.closest(otherScope));
-  if(!n && candidates.length)return {a,skip:"out-of-scope"};
+  const otherScope='[data-scope]:not([data-scope~="'+KIND+'"])';
+  const offered=candidates.filter(node=>!node.closest(otherScope));
+  if(!offered.length && candidates.length)return {a,skip:"out-of-scope"};
+  const n=offered.find(node=>!node.closest(".work-menu [hidden]"));
+  if(!n && offered.length)return HIDDEN.has(a)?{a,skip:"hidden"}:{a,ok:false,changed:false,status:"",missing:[],errors:["its menu row is hidden"]};
   const startPageVisible=()=>document.querySelector("dialog.sp-dialog[open]")?.getClientRects().length>0;
   const startPageWasOpen=a==="start-page"&&startPageVisible();
   const suffixes=EXPORTS[a] || (ONE&&COLD_SAVES.has(a)&&!globalThis.WaffleHost?.chooseProjectFolder ? [".zip"] : null);
@@ -202,17 +250,24 @@ async function runOne(a,loadWait){
     return {open,front:!!at&&at.group.active===panelId&&!document.body.classList.contains("hide-"+at.where)};
   };
   const panelWas=panelId&&panelView();
-  const before=JSON.stringify(sig()),errs=__errs.length,marks=missingCount(),from=downloadRequests.length,pickerStart=pickerRequests.length;
-  document.getElementById("status").textContent="·";seen.length=0;
+  const before=JSON.stringify(sig()),from=downloadRequests.length,pickerStart=pickerRequests.length,asked=__workers.requests;
+  document.getElementById("status").textContent="·";
   const t0=performance.now();
   try{
     // A disabled menu item is not offered by the menus or the palette either.
     if(VIA==="command"){if(n?.disabled)return {a,skip:"disabled"};window.dispatchEvent(new CustomEvent("atrium-command",{detail:a}));}
     else{if(!n)return {a,skip:"absent"};if(n.disabled)return {a,skip:"disabled"};n.click();}
   }catch(e){__errs.push("throw: "+e.message);}
-  // Lazy modules: wait until "Loading…" clears.
-  let st=()=>document.getElementById("status").textContent;
-  for(let i=0;i<loadWait&&/^Loading/.test(st());i++)await wait(10);
+  // Workers answer on the real clock: wait while "Loading…" stands or a worker asked since the click owes its answer,
+  // until an action that has to show something does. One that started nothing is judged at once. (A script being
+  // loaded holds virtual time by itself. What the actions below wait for themselves is not asked here.)
+  await wait(30);
+  const st=()=>document.getElementById("status").textContent;
+  const quiet=QUIET.has(a)||QUIET_KIND[KIND].has(a);
+  const own=suffixes||panelId||["add-existing","insights-panel","find-similar","start-page"].includes(a), was=JSON.parse(before).st;
+  const answered=()=>quiet||own||st()!=="·"||JSON.stringify({...sig(),st:was})!==before;
+  const open=()=>/^Loading/.test(st())||!answered()&&[...__workers.asked.values()].some(request=>request>asked);
+  for(let i=ONE?2000:600;i>0&&open()&&__errs.length===errs;i--)await turn();
   if(suffixes){
     // Keep the cold frame alive until its save worker and archive request have completed.
     const exportBudget=ONE?20000:6000;
@@ -243,6 +298,11 @@ async function runOne(a,loadWait){
     // The selection inspector-demand path does not write "Loading…" to the status.
     for(let i=0;i<loadWait&&!similarReady()&&__errs.length===errs;i++)await wait(10);
   }
+  // Check design says what it found once every check has run, some of them in workers (see tick).
+  const checked=()=>/^Check design/.test(st());
+  if(a==="check-design"){
+    for(let i=0;i<loadWait*100&&!checked()&&__errs.length===errs;i++)await(i%%100===99?wait(10):tick());
+  }
   if(a==="start-page"&&!startPageWasOpen){
     // Help > Start page opens through Preferences without setting a loading status.
     for(let i=0;i<loadWait&&!startPageVisible()&&__errs.length===errs;i++)await wait(10);
@@ -258,14 +318,14 @@ async function runOne(a,loadWait){
     panelId ? (panelStepped() ? (panelWas.front ? "panel closed" : "panel in front") : "") :
     insights ? (insightsInView() ? "Design Insights shown in the focused Messages dock" : "") :
     similar ? (similarReady() ? "selection hint or matching dialog shown" : "") :
+    a==="check-design" ? (checked() ? "design checked" : "") :
     a==="start-page" ? (!startPageWasOpen && startPageVisible() ? "Start Page opened" : "") :
     suffixes?exportOutcome(a,from,s,suffixes):null;
-  const e=__errs.slice(errs);
-  const missing=seen.filter(t=>MISSING.test(t));if(missingCount()>marks)missing.push("page text: "+((document.body.innerText||"").match(MISSING)||[""])[0]);
+  const {errors:e,missing}=judge(errs,marks);
   if(/^Loading/.test(s))e.push("still loading");
-  return {a,ok:!e.length&&!missing.length&&(outcome===null?(changed||QUIET.has(a)||QUIET_KIND[KIND].has(a)):!!outcome),changed,status:s==="·"?"":s.slice(0,90),
+  return {a,ok:!e.length&&!missing.length&&(outcome===null?(changed||quiet):!!outcome),changed,status:s==="·"?"":s.slice(0,90),
     ...(outcome===null?{}:{outcome,downloadRequests:downloadRequests.slice(from)}),
-    missing:missing.map(t=>t.slice(0,90)),ms:Math.round(performance.now()-t0),errors:e};
+    missing,ms:Math.round(performance.now()-t0),errors:e};
 }
 async function runAction(a,loadWait){
   if(a!=="insert-palette")return runOne(a,loadWait);
@@ -300,14 +360,17 @@ async function probe(){
     for(let i=0;i<500&&welcome.open;i++)await wait(10);
     if(welcome.open)throw Error("Welcome did not finish opening the editor");
   }
-  toKind();await wait(50);
-  if(ONE){cleanup();await wait(50);const r=await runAction(ONE,500);await settleWorkers();parent.postMessage({one:r},"*");return {one:r};}
+  toKind();await wait(50);judge(0,0);
+  if(ONE){cleanup();await wait(50);let r=await runAction(ONE,500);await settleWorkers();r=lastLook(r);parent.postMessage({one:r},"*");return {one:r};}
+  await packages();
   const out=[];
   for(const a of actionList()){out.push(await runAction(a,200));cleanup();await wait(10);}
+  await settle();out.push(lastLook(out.pop()));
   return {kind:KIND,via:VIA,pass:"warm",count:out.length,actions:actionList(),loaded:Object.keys(globalThis).filter(k=>/^Waffle/.test(k)).length,results:out,
     renderer:globalThis.WaffleCanvasGPUPref?.describe?.()||"2D (canvas-gpu-pref.js not loaded)"};
 }
-'''%(json.dumps(kind),json.dumps(via))
+'''%(json.dumps(kind),json.dumps(via),json.dumps("file://"+tmp+"/turn.js"))
+open(tmp+"/turn.js","w").close()
 h=h.replace("<head>","<head>"+pre,1)
 h=h.replace("</body>","<script>%s\nsetTimeout(async()=>{let r;try{r=JSON.stringify(await probe())}catch(e){r=JSON.stringify({fatal:e.message+' '+e.stack});if(ONE){await settleWorkers();parent.postMessage({one:{a:ONE,ok:false,changed:false,status:'',missing:[],errors:['fatal: '+e.message]}},'*')}}const p=document.createElement('pre');p.id='CLICK';p.textContent=r;document.body.append(p)},500)</script></body>"%probe)
 open(tmp+"/page.html","w").write(h)
@@ -317,7 +380,7 @@ PY
       # The action list comes from the warm pass when it ran, else from a quick listing run.
       if [[ ! -s $tmp/dom-$kind-warm.html ]]; then
         if ! dump_chrome "$kind cold action listing" "$tmp/dom-$kind-warm.html" --headless=new $gpuflag --no-first-run --use-mock-keychain --allow-file-access-from-files --user-data-dir=$tmp/profile-$kind-list \
-          --window-size=1440,900 --virtual-time-budget=${VTB:-120000} --dump-dom "file://$tmp/page.html"; then
+          --window-size=1440,900 --virtual-time-budget=${VTB:-6000000} --dump-dom "file://$tmp/page.html"; then
           fail=1; continue
         fi
       fi
@@ -335,17 +398,19 @@ async function runCold(){
   if(running)throw Error("Cold actions already started");
   running=true;
   for(const a of acts){console.info("click-through cold action "+a);const f=document.createElement("iframe");f.style.cssText="border:0;width:1440px;height:900px";
-  const r=await new Promise(res=>{const t=setTimeout(()=>res({a,ok:false,changed:false,status:"",missing:[],errors:["no result (page did not finish)"]}),60000);
+  const r=await new Promise(res=>{const t=setTimeout(()=>res({a,ok:false,changed:false,status:"",missing:[],errors:["no result (page did not finish)"]}),300000);
     onmessage=e=>{if(e.data&&e.data.one&&e.data.one.a===a){clearTimeout(t);res(e.data.one);}};f.src="page.html#one="+encodeURIComponent(a);document.body.append(f);});
   f.remove();out.push(r);}
   const p=document.createElement("pre");p.id="CLICK";p.textContent=JSON.stringify({kind:%s,via:"",pass:"cold",count:out.length,results:out});document.body.append(p);return p.textContent;
 }
 %s
 </script>'''
-for page, actions in (("cold", [a for a in acts if a not in real]), ("cold-real", [a for a in acts if a in real])):
+virtual=[a for a in acts if a not in real]
+for page, actions in (("cold", virtual[::4]), ("cold-2", virtual[1::4]), ("cold-3", virtual[2::4]), ("cold-4", virtual[3::4]),
+                      ("cold-real", [a for a in acts if a in real])):
     path=Path(tmp, page+".html")
     if actions or page == "cold":
-        path.write_text(driver % (json.dumps(actions), json.dumps(kind), "runCold();" if page == "cold" else ""))
+        path.write_text(driver % (json.dumps(actions), json.dumps(kind), "" if page == "cold-real" else "runCold();"))
     else:
         path.unlink(missing_ok=True)
 PY
@@ -357,13 +422,24 @@ PY
           fail=1; continue
         fi
       fi
-      if ! dump_chrome "$kind cold" "$tmp/dom-$kind-cold.html" --headless=new $gpuflag --no-first-run --use-mock-keychain --allow-file-access-from-files --user-data-dir=$tmp/profile-$kind-cold \
-        --window-size=1440,900 --virtual-time-budget=${COLD_VTB:-1200000} --dump-dom "file://$tmp/cold.html"; then
-        fail=1; continue
-      fi
+      # Four browsers share the actions, two at a time: more side by side is no faster on four cores,
+      # and in two rounds each has half as many actions to finish within its own time limit.
+      ended=0
+      for pair in "cold cold-2" "cold-3 cold-4"; do
+        pids=()
+        for page in ${=pair}; do
+          [[ -f $tmp/$page.html ]] || continue
+          dump_chrome "$kind $page" "$tmp/dom-$kind-$page.html" --headless=new $gpuflag --no-first-run --use-mock-keychain --allow-file-access-from-files --user-data-dir=$tmp/profile-$kind-$page \
+            --window-size=1440,900 --virtual-time-budget=${COLD_VTB:-60000000} --dump-dom "file://$tmp/$page.html" &
+          pids+=$!
+        done
+        for pid in $pids; do wait $pid || ended=1; done
+        (( ended )) && break
+      done
+      if (( ended )); then fail=1; continue; fi
     else
       if ! dump_chrome "$kind warm" "$tmp/dom-$kind-warm.html" --headless=new $gpuflag --no-first-run --use-mock-keychain --allow-file-access-from-files --user-data-dir=$tmp/profile-$kind \
-        --window-size=1440,900 --virtual-time-budget=${VTB:-120000} --dump-dom "file://$tmp/page.html"; then
+        --window-size=1440,900 --virtual-time-budget=${VTB:-6000000} --dump-dom "file://$tmp/page.html"; then
         fail=1; continue
       fi
     fi
@@ -378,8 +454,7 @@ path=Path(sys.argv[1])
 r=read_result(path)
 if "fatal" in r: print("FATAL",r["fatal"]); sys.exit(1)
 if r["pass"]=="cold":
-    real=path.with_name(path.stem+"-real.html")
-    rows=r["results"]+(read_result(real)["results"] if real.is_file() else [])
+    rows=[row for part in (path, *path.parent.glob(path.stem+"-*.html")) for row in read_result(part)["results"]]
     order=json.loads(path.with_name("cold-actions.json").read_text())
     by_action={row["a"]:row for row in rows}
     if len(by_action)!=len(rows) or by_action.keys()!=set(order):

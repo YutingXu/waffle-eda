@@ -6,7 +6,7 @@ the engine is called. scripts/legacy-command-catalog.py projects the worker's ba
 and locked revision exceptions from this catalogue. Commands are either:
 
   - DOM-free model transforms in app/shell/commands-keymap/commands-headless.js (align, rotate, teardrops, ...)
-  - aliases of existing MCP tools (repour -> pour_polygons, drc -> run_drc, ...)
+  - aliases of existing MCP tools (repour -> pour_copper, drc -> run_drc, ...)
 
 Editing commands run on the server's private working copy and finish like every other
 editing tool: a .waffle-ai proposal beside the project (default), `mode: "plan"` (report
@@ -19,6 +19,7 @@ scripts/headless-inventory.py and docs/headless-parity.md.
 """
 import re
 
+from agent_tool_list import ABOUT, OLD_COMMANDS, current
 from automation import REPORT_PAGE, needs, object_schema, published, release_overrides
 from board_runner import MODULES, APP
 
@@ -38,7 +39,7 @@ MODULES.update({
     "arrange": _mod("packages/pcb-placement/arrange", "geometry", "model", "pcb-draw", "board-edit"),
     "legacy-command-contract": _mod("shell/commands-keymap/legacy-command-contract", optional=False),
     "commands-headless": _mod("shell/commands-keymap/commands-headless", "model", "wire-edit", "legacy-command-contract", "commit-followers", "headless-keeper", optional=False),
-    "checks": _mod("shell/problems-diagnostics/checks", "model", "waivers", "drc-findings", "erc-findings", "dfm-findings", "insights-findings"),  # unified checks: check, waive, waivers
+    "checks": _mod("shell/problems-diagnostics/checks", "model", "waivers", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "assembly-findings"),  # unified checks: check, waive, waivers
     "eco-findings": _mod("packages/eco-netlist/eco-findings"),  # Update PCB changes as cross.sync findings (checks-cross)
     "checks-cross": _mod("packages/cross-checks/cross-findings", "checks", "eco", "eco-findings", "signals"),  # cross-domain checks (check)
     "channel-tabs": _mod("packages/schematic-authoring/channel-tabs", "model", "sch-objects", "hierarchy", "sheet-connections"),  # sheet_cross_refs
@@ -48,8 +49,6 @@ MODULES.update({
     "placeholder-parts": _mod("packages/library/placeholder-parts", "generic-parts", "symbol-wizard"),  # placeholders (library-management §14)
     "hdi": _mod("packages/pcb-stackup/hdi", "stackup", "viastack", "rules"),  # hdi-mcp
     "support-placement": _mod("packages/pcb-placement/support-placement", "model", "connectivity", "board-edit", "pcb-draw", "region-limits"),  # sync-placement
-    "project-selection": _mod("kernel/model/project-selection", "revision-store", optional=False),
-    "revisions": _mod("packages/history-diff-merge/revisions", "project-selection", "variants", optional=False),  # board revisions: loaded with every command (read-only gate)
     "rule-groups": _mod("packages/drc/rule-groups", "model", "rules", "rule-sets"),  # parity-coming-soon: board rule sets
     "related-parts": _mod("packages/library/related-parts", "model"),  # parity-coming-soon: related components
 })
@@ -69,7 +68,7 @@ WHERE = S(2000, minLength=1, description="Design query selecting the objects ins
 EXPECT = {"type": "integer", "minimum": 1, "maximum": 5000, "description": "With where: refuse unless it selects exactly this many objects."}
 WHERE_MODULES = ("query", "rules", "viastack")  # as the query command: the Filter's measurement providers
 # What an authoring tool needs besides sch-author.
-AUTHOR_MODULES = {"set_board_outline": ("board-shape", "board-shape-editing"), "delete_items": ("edit-selection", "channels")}
+AUTHOR_MODULES = {"set_board_outline": ("board-shape", "board-shape-editing")}
 SEL = {"document_id": DOC, "ids": IDS, "designators": REFS, "where": WHERE, "expect_count": EXPECT}
 TARGETS = ("ids", "designators", ("where", "document_id"))  # the objects a command acts on: needs(*TARGETS)
 
@@ -143,9 +142,19 @@ def cmd(description, kind, modules, props, required=(), actions=(), *, group=Non
             "required": list(required), "actions": list(actions)}
 
 
+# One contact of an interface (WaffleAssembly.named), also an argument of edit_assembly.
+CONTACTS = {"type": "array", "minItems": 1, "maxItems": 2000, "items": {"type": "object", "additionalProperties": False, "required": ["object"], "properties": {
+    "object": S(256, minLength=1, description="Component ID or designator, or the ID of a free pad."),
+    "pad": S(64, description="Pad number. Omitted: every pad of the component, each named by its number."),
+    "name": S(160, minLength=1, description="Contact name (default: the pad number)."),
+    "role": S(160, description="What the contact carries, such as signal, return or identification. Both ends of a connection must agree."),
+    "required": dict(BOOL, description="Report it when nothing connects to it (default true)."),
+    "land": dict(BOOL, description="The bare copper under a part, which stays when the part is not fitted.")}}}
+
+
 COMMANDS = {
     # selection and search
-    "select": cmd("Select objects by structured filter (Altium selection filter / Select All). Returns the matching IDs for other commands. For predicate filtering, use the query tool.", "read", ("pcb-edit", "query-fields"),
+    "select": cmd("Select objects by structured filter (Altium selection filter / Select All). Returns the matching IDs for other commands. For predicate filtering, use find_objects.", "read", ("pcb-edit", "query-fields"),
                   dict(document_id=DOC, kinds={"type": "array", "items": S(32), "maxItems": 40, "uniqueItems": True,
                                                "description": "Item kinds (track, via, part, ...) or filter groups (parts, tracks, vias, pads, polygons, regions, keepouts, text, wires, labels, ...)."},
                        layer=S(64), net=S(), locked=BOOL,
@@ -155,7 +164,7 @@ COMMANDS = {
     # headless command needs the same body, courtyard and per-layer copper providers.
     "query": cmd("Objects matching a design query, such as track where width < 0.2 mm, part where value = \"10k\", via in net GND or pad on layer Top near U3 within 2 mm "
                  "(Design Query Language), or the Filter panel's spelling (IsTrack And OnLayer('Top') And Width < 0.2mm). Returns object IDs and component pads/pins. "
-                 "Edit commands take the same query as where. To read fields of the matches, use the query tool.", "read", WHERE_MODULES,
+                 "Edit commands take the same query as where. To read fields of the matches, use find_objects.", "read", WHERE_MODULES,
                   dict(expression=S(2000, minLength=1), document_id=DOC, apply={"enum": ["none", "select", "zoom", "mask", "highlight"]}), ["expression"]),
     "find_similar": cmd("Find Similar Objects: objects of the same kind whose properties match (same/different/any) a reference object. "
                         "On schematics: parts, wires, net labels, ports and power ports (criteria such as libRef, value, footprint, net, sheet; "
@@ -226,9 +235,7 @@ COMMANDS = {
                             dict(action={"enum": ["update", "clear"]}), ["action"], group="place and edit items"),
     "sync_sheet_entries": cmd("Synchronize Sheet Entries and Ports of a sheet symbol with its child sheet's ports.", "edit", ("sch-place",),
                               dict(document_id=DOC, id=S()), ["id"], group="place and edit items"),
-    "edit_components": cmd("Edit one or more placed components (ref, value, x, y, angle, mirror, layer, link, dnp, parameters, refAt, valueAt, designator_placement, designator_height, show_ref, show_value). "
-                           "component_id, designator or where selects the component; ref renames it, and is refused when another part has "
-                           "that designator after all the changes (two parts trade names in one call). mirror is for schematics; on a board set layer. "
+    "set_values": cmd(ABOUT["set_values"] + " Also x, y, angle, mirror, link, refAt, valueAt, designator_placement, designator_height, show_ref and show_value. mirror is for schematics; on a board set layer. "
                            "On a sheet attached wires follow, and nothing changes if a net would. Positions " + FIELD_AT + "; null puts the text back in its default place. "
                            "On a PCB, designator_placement ({x, y, angle?, height?} or null) positions the active centre-anchored designator in part-local mm (refAt is a left-anchored fallback that warns when shadowed by an explicit designator or imported boardLabels; valueAt is schematic-only). "
                            "designator_height (PCB components) sets the board designator's text height in mm, its stroke following the height (a designator not yet placed is placed where the board draws it now); "
@@ -309,6 +316,25 @@ COMMANDS = {
                                  revision=S(80, description="Letter or ID of the draft to release. Defaults to the open draft."),
                                  overrides=release_overrides(include_git=False)),
                             group="revisions and variants"),
+    "publish_interface": cmd("Publish an interface of a board: the named contacts, with their roles, at which other boards of a product connect to it (assembly_report). "
+                             "One of the same name is changed; its contacts keep their identity by name. Optional connector records a board-side ribbon, ffc or joint statement (opens, at, play). Each revision freezes its interfaces.", "edit", ("assembly", "format-2-models"),
+                             dict(document_id=DOC, name=S(160, minLength=1), interface=S(160, minLength=1, description="ID or name of the interface to change, when name is a new name for it."),
+                                  contacts=dict(CONTACTS, minItems=0, description="Contacts of the interface; empty [] is allowed for non-contact parts (e.g. magnet or coil) with a joint statement."),
+                                  connector={"type": "object", "additionalProperties": False, "required": ["object"], "description": "Optional board-side connector or joint statement frozen with the board.", "properties": {
+                                      "object": S(256, minLength=1, description="Component ID or designator."),
+                                      "kind": {"enum": ["ribbon", "ffc", "joint"]},
+                                      "entry": {"enum": ["up", "left", "right", None]},
+                                      "contact_side": {"enum": ["board", "away", "left", "right", "both", None]},
+                                      "first": {"type": ["string", "null"], "maxLength": 160},
+                                      "opens": {"type": ["object", "null"], "additionalProperties": False, "properties": {
+                                          "at": {"type": "array", "items": {"type": "number", "minimum": -100000, "maximum": 100000}, "minItems": 3, "maxItems": 3},
+                                          "dir": {"type": "array", "items": {"type": "number", "minimum": -100000, "maximum": 100000}, "minItems": 3, "maxItems": 3},
+                                          "ref": {"type": "array", "items": {"type": "number", "minimum": -100000, "maximum": 100000}, "minItems": 3, "maxItems": 3}}},
+                                      "at": {"type": ["number", "null"], "minimum": -1000000, "maximum": 1000000},
+                                      "play": {"type": ["object", "null"], "additionalProperties": False, "properties": {
+                                          "nearer": {"type": "number", "minimum": 0}, "farther": {"type": "number", "minimum": 0},
+                                          "beside": {"type": "number", "minimum": 0}, "bend": {"type": "number", "minimum": 0, "maximum": 180}}},
+                                      "source": S(1024, minLength=1)}}), ["name", "contacts"], group="revisions and variants"),
     "set_revision_status": cmd("Mark a frozen revision obsolete or released again. Its snapshot never changes.", "edit", (),
                                dict(revision=S(80, minLength=1), status={"enum": ["released", "obsolete"]}), ["revision", "status"],
                                group="revisions and variants"),
@@ -340,12 +366,15 @@ COMMANDS = {
     "teardrops": cmd("Add or remove teardrops on pads, vias and T junctions (all, or the given objects).", "edit", ("teardrops",),
                      dict(SEL, action={"enum": ["add", "remove"]}, style={"enum": ["curved", "line"]}, length=MM(1, 400, description="% of the anchor size."),
                           width=MM(1, 400, description="% of the anchor size."), pads=BOOL, vias=BOOL, tjunctions=BOOL, clearance=BOOL), ["action"], group="routing clean-up"),
-    "via_fence": cmd("Via fencing and stitching: place a fence (path, edge, area, return), regenerate or remove fences, or list their status.", "edit",
+    "stitch_vias": cmd(ABOUT["stitch_vias"], "edit",
                      # board_runner's "via-fence" entry is the light one DRC loads; placing a fence also needs these.
                      ("via-fence", "model", "router", "board-shape", "polygon-pour"),
-                     dict(SEL, action={"enum": ["place", "regenerate", "remove", "status"]}, kind={"enum": ["path", "edge", "area", "return"]},
+                     dict(SEL, where=dict(WHERE, description="Design query for the tracks of a path in document_id, which it requires."),
+                          action={"enum": ["place", "regenerate", "remove", "status"]}, kind={"enum": ["path", "edge", "area", "return"]},
                           name=S(200), net=S(description="Stitch net (default: the ground net)."), source=FENCE_SOURCE, params=FENCE_PARAMS,
-                          fence_ids={"type": "array", "items": S(), "maxItems": 1000, "uniqueItems": True}, stale_only=BOOL, repour=BOOL), ["action"], group="vias and shielding"),
+                          fence_ids={"type": "array", "items": S(), "maxItems": 1000, "uniqueItems": True}, stale_only=BOOL, repour=BOOL),
+                     ["action", needs(*[({"action": "place", "kind": "path"}, *k) for k in (("where", "document_id"), ("ids",), ("source",))], {"action": "place", "kind": ["edge", "area", "return"]},
+                                      {"action": ["regenerate", "remove", "status"]})], group="vias and shielding"),
     "place_designators": cmd("Auto-place component designators on the silkscreen (all, or the given components).", "edit", ("designator-plan",), SEL, group="place and edit items"),
     "length_tune": cmd("Tune short members of matched-length groups automatically; with phase, static phase matching of pairs.", "edit", ("length",),
                        dict(document_id=DOC, groups={"type": "array", "items": S(), "maxItems": 1000, "uniqueItems": True}, phase=BOOL,
@@ -432,10 +461,10 @@ COMMANDS = {
 
 # run_command names that run an existing MCP tool with that tool's own schema.
 ALIASES = {
-    "repour": "pour_polygons", "annotate": "annotate", "drc": "run_drc", "erc": "run_erc", "bom": "generate_bom", "fab": "generate_fabrication",
-    "output_jobs": "run_output_job", "step": "export_step", "export_pdf": "export_pdf", "export_kicad": "export_kicad", "eco": "update_pcb",
-    "autoroute": "autoroute", "fanout": "fanout", "route": "route_connection", "stackup": "stackup_propose", "rules": "propose_rule_change",
-    "replicate_layout": "replicate_layout", "delete": "delete_items", "move": "move_component", "place_part": "place_part",
+    "repour": "pour_copper", "annotate": "annotate", "drc": "run_drc", "erc": "run_erc", "bom": "generate_bom", "fab": "generate_fabrication",
+    "output_jobs": "run_output_job", "step": "export_step", "export_pdf": "export_pdf", "export_kicad": "export_kicad", "eco": "update_board",
+    "autoroute": "autoroute_nets", "fanout": "fanout", "route": "route_connection", "stackup": "stackup_propose", "rules": "propose_rule_change",
+    "replicate_layout": "replicate_layout", "delete": "delete_objects", "move": "move_parts", "place_part": "place_part",
     "via_stubs": "via_stub_report", "board_outline": "set_board_outline",
 }
 
@@ -447,10 +476,11 @@ def I(reason):  # noqa: E743
     return ("interactive", reason)
 
 
-VIEW = "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight)."
-LIVE_ROUTE = "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands."
+VIEW = "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight)."
+LIVE_ROUTE = "live pointer routing; covered by route_connection, autoroute_nets and the diffpair_*/route_tabs commands."
 PLACE_TOOL = "pointer placement tool; covered by run_command add_items (and place_part, add_wire, add_net_label, add_power_port)."
 PREF = "per-user editor preference stored in the browser; no design change."
+WINDOWS = "opens, moves or closes windows of the desktop app; no design change."
 CURSOR = "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates."
 NAV = "navigation between documents; headless tools take document_id."
 COVERAGE = {
@@ -474,6 +504,8 @@ COVERAGE = {
     "import-stackup": I("picks an external Altium .stackup file in the editor; headless stack-up edits use stackup_propose."),
     "import-report": (T, "import_design"),
     "panelize": (T, "panelize"),
+    "assembly": (T, "assembly_report"), "assembly-add-board": (T, "edit_assembly"), "assembly-connect": (T, "edit_assembly"), "assembly-copy-pairing": (T, "edit_assembly"),
+    "assembly-review-update": (T, "assembly_report"), "assembly-locate": (T, "edit_assembly"), "assembly-release": (T, "release_assembly"), "publish-interface": (C, "publish_interface"),
     # drawings (draftsman): created and edited with edit_drawing, exported with export_drawing (and export_pdf)
     "add-drawing": (T, "edit_drawing"), "drawing-view": (T, "edit_drawing"), "drawing-dim-linear": (T, "edit_drawing"),
     "drawing-dim-radial": (T, "edit_drawing"), "drawing-dim-ordinate": (T, "edit_drawing"), "drawing-callout": (T, "edit_drawing"),
@@ -486,28 +518,28 @@ COVERAGE = {
     "fab": (T, "generate_fabrication"), "fab-outputs": (T, "generate_fabrication"), "output-jobs": (T, "run_output_job"), "step": (T, "export_step"),
     "print": (T, "export_pdf"), "export-pdf": (T, "export_pdf"), "export": (T, "export_kicad"), "export-altium": (T, "export_altium"), "export-schlib": (T, "export_design"), "export-pcblib": (T, "export_design"), "export-kicad-sym": (T, "export_design"), "export-kicad-mod": (T, "export_design"),
     "preferences": I(PREF), "preferences-page": I(PREF), "customise-active-bar": I(PREF),
-    "query-panel": (C, "query"), "design-query-panel": I(VIEW + " Run Design Query searches, counts, saved groups and rule applicability via run_command butter.query.*."), "query-clear": I(VIEW + " A filter mask is editor view state; query returns the matches."),
+    "query-panel": (C, "query"), "design-query-panel": I(VIEW + " Run design query searches, counts, saved groups and rule applicability via run_command butter.query.*."), "query-clear": I(VIEW + " A filter mask is editor view state; query returns the matches."),
     "sheet-overview": I("Read-only diagram of schematic hierarchy and connections. Headless net connections are available through read_netlist."),
-    "navigator-panel": I(VIEW + " Navigator: list_nets, list_components and query."), "layer-sets": I(VIEW + " Layer visibility is view state; render takes layers."),
+    "navigator-panel": I(VIEW + " Navigator: list_nets, list_components and query."), "layer-sets": I(VIEW + " Layer visibility is view state; show_picture takes layers."),
     "constraints": (T, "constraints"), "xsignal-wizard": (T, "xsignals"), "signals-panel": (T, "signals"), "export-settings": I(PREF), "import-settings": I(PREF), "import-vscode-theme": I(VIEW), "import-vscode-keybindings": I(PREF),
     # edit
     "undo": I("Review a proposal before applying it. A committed write records the preceding member bytes in its backup ZIP."),
     "redo": I("headless edits are proposals reviewed before they apply, so there is nothing to redo."),
-    "cut": I("system clipboard; covered by duplicate and delete_items."), "copy": I("system clipboard; covered by duplicate."),
+    "cut": I("system clipboard; covered by duplicate and delete_objects."), "copy": I("system clipboard; covered by duplicate."),
     "paste": I("system clipboard; covered by duplicate and add_items."), "paste-special": (C, "duplicate"), "paste-array": (C, "duplicate"),
     "rubber-stamp": (C, "duplicate"), "duplicate": (C, "duplicate"), "select-all": (C, "select"), "deselect": I(CURSOR),
-    "find": I("Opens the palette scoped to objects in the open project. For saved designs, use list_components, inspect_component, list_nets and list_notebook."),
+    "find": I("Opens the palette scoped to objects in the open project. For saved designs, use list_components, inspect_part, list_nets and list_notebook."),
     "find-replace": (C, "find_replace"), "find-text": (C, "find_replace"),
     "rotate": (C, "rotate"), "rotate-ccw": (C, "rotate"), "rotate-cw": (C, "rotate"), "mirror-x": (C, "mirror"), "mirror-y": (C, "mirror"),
     "align-left": (C, "align"), "align-right": (C, "align"), "align-top": (C, "align"), "align-bottom": (C, "align"),
     "align-hcenter": (C, "align"), "align-vcenter": (C, "align"), "distribute-h": (C, "distribute"), "distribute-v": (C, "distribute"),
     "align-grid": (C, "align_to_grid"), "make-row": (C, "make_array"), "make-column": (C, "make_array"),
-    "split-wire": I("pointer edit of one wire; covered by delete_items and add_wire."), "delete": (T, "delete_items"),
+    "split-wire": I("pointer edit of one wire; covered by delete_objects and add_wire."), "delete": (T, "delete_objects"),
     "flip-side": (C, "flip_side"), "find-similar": (C, "find_similar"), "lock": (C, "set_locked"), "unlock": (C, "set_locked"),
     "union-create": (C, "union"), "union-add": (C, "union"), "union-break": (C, "union"),
     "swap-components": (C, "swap_components"), "swap-components-origin": (C, "swap_components"),
     "swap-variant": (C, "swap_footprint"), "swap-variant-back": (C, "swap_footprint"), "swap-variant-pick": (C, "swap_footprint"),
-    "swap-library": (C, "swap_footprint"), "move-object": (T, "move_component"), "nudge": (T, "move_component"),
+    "swap-library": (C, "swap_footprint"), "move-object": (T, "move_parts"), "nudge": (T, "move_parts"),
     "goto-object": I(NAV), "goto-location": I(CURSOR), "context-menu": I(CURSOR), "escape": I(CURSOR), "prefix-cancel": I(CURSOR), "drawing-only": I(CURSOR),
     # view
     "fit": I(VIEW), "fit-objects": I(VIEW), "fit-document": I(VIEW), "zoom-in": I(VIEW), "zoom-out": I(VIEW), "zoom-at": I(VIEW),
@@ -518,7 +550,7 @@ COVERAGE = {
     "toggle-units": (C, "set_units"), "measure": I("pointer measurement; positions come from list_components and select, lengths from net_lengths."),
     "smart-guides": I(PREF), "sch-hop-overs": (C, "set_hop_overs"), "view-config": I(VIEW), "view-planning": I(VIEW), "view-2d": I(VIEW),
     "view-3d": I(VIEW + " 3D models export with export_step."), "view3d-top": I(VIEW), "view3d-bottom": I(VIEW), "view3d-flip": I(VIEW),
-    "layer-mode": I(VIEW), "layer-controls": I(VIEW), "flip-board": I(VIEW + " render side=bottom draws the flipped board."), "hud": I(VIEW),
+    "layer-mode": I(VIEW), "layer-controls": I(VIEW), "flip-board": I(VIEW + " show_picture side=bottom draws the flipped board."), "hud": I(VIEW),
     "snap-object": I(PREF), "snap-options": I(PREF), "unrouted": I(VIEW + " Airwires: board_connectivity section airwires."),
     "net-colours": I(VIEW), "split-right": I(VIEW), "split-down": I(VIEW), "split-close": I(VIEW), "split-toggle": I(VIEW),
     "split-counterpart": I(VIEW + " Cross-probing is headless: list_components and select match parts by link and designator."), "split-follow": I(VIEW),
@@ -529,13 +561,13 @@ COVERAGE = {
     "theme-toggle": I(VIEW), "theme-preferences": I(VIEW), "theme-follow-system": I(VIEW), "scripting-console": (T, "run_script"),
     # project
     "compile": (T, "run_erc"), "erc": (T, "run_erc"), "add-schematic": (C, "add_document"), "add-pcb": (C, "add_document"),
-    "rename-document": (C, "rename_document"), "eco": (T, "update_pcb"), "eco-reverse": (T, "update_pcb"), "compare": (T, "compare_git_head"),
+    "rename-document": (C, "rename_document"), "eco": (T, "update_board"), "eco-reverse": (T, "update_board"), "compare": (T, "compare_git_head"),
     "symbols": I(PREF), "blocks": I("layout block library dialog; block placement is scripted with run_script (WaffleAPI)."),
     "connectivity": (T, "board_connectivity"), "mcp": (T, "project_summary"), "variants": (C, "set_variant"), "multichannel": (T, "replicate_layout"),
     # place
     "library": (T, "place_part"), "quick-place": (T, "place_part"), "library-catalogue": (T, "place_part"), "sch-auto-increment": I(PREF), "route": I(LIVE_ROUTE), "junction": I(PLACE_TOOL), "label": (T, "add_net_label"),
-    "sch-power": (T, "add_power_port"), "via": I(PLACE_TOOL), "polygon-pour": I(PLACE_TOOL + " Pour with pour_polygons."),
-    "pcb-pour-cutout": I(PLACE_TOOL + " Cutouts are polygons with cutout: true; repour with pour_polygons."), "via-fence": (C, "via_fence"),
+    "sch-power": (T, "add_power_port"), "via": I(PLACE_TOOL), "polygon-pour": I(PLACE_TOOL + " Pour with pour_copper."),
+    "pcb-pour-cutout": I(PLACE_TOOL + " Cutouts are polygons with cutout: true; repour with pour_copper."), "via-fence": (C, "stitch_vias"),
     "logo": I("needs a picked image file; logos are graphics, so add_items covers the result."),
     **{action: I("places Waffle's own artwork at the cursor; it is graphics, so add_items covers the result.")
        for action in ("waffle-icon", "waffle-typemark", "waffle-lockup", "waffle-icon-copper")},
@@ -549,11 +581,11 @@ COVERAGE = {
     "route-gloss": (C, "route_gloss"), "route-retrace": (C, "route_retrace"),
     "route-corridor": (T, "route_connection"),
     "route-follow": I(LIVE_ROUTE),
-    "route-tabs-trapezoid": (C, "route_tabs"), "drag-reroute-toggle": I(PREF), "autoroute": (T, "autoroute"), "autoroute-all": (T, "autoroute"),
-    "autoroute-net": (T, "autoroute"), "autoroute-connection": (T, "route_connection"), "autoroute-component": (T, "autoroute"),
-    "autoroute-area": (T, "autoroute"), "fanout": (T, "fanout"), "length": (T, "matched_length_report"),
+    "route-tabs-trapezoid": (C, "route_tabs"), "drag-reroute-toggle": I(PREF), "autoroute": (T, "autoroute_nets"), "autoroute-all": (T, "autoroute_nets"),
+    "autoroute-net": (T, "autoroute_nets"), "autoroute-connection": (T, "route_connection"), "autoroute-component": (T, "autoroute_nets"),
+    "autoroute-area": (T, "autoroute_nets"), "fanout": (T, "fanout"), "length": (T, "matched_length_report"),
     # design
-    "library-panel": (T, "list_library"), "library-workspace": (T, "list_library"), "library-sources": (T, "list_library"), "related-components": (C, "related_components"), "symbol-editor": (T, "create_symbol"), "edit-symbol": (T, "create_symbol"),
+    "library-panel": (T, "list_library"), "library-workspace": (T, "list_library"), "library-sources": (T, "list_library"), "library-harvest": (T, "library_import"), "related-components": (C, "related_components"), "symbol-editor": (T, "create_symbol"), "edit-symbol": (T, "create_symbol"),
     "footprint-editor": (T, "create_footprint"), "edit-footprint": (T, "create_footprint"), "footprint-wizard": (T, "create_footprint"),
     # Keys of the focused Library list (lazy.js LIST_COMMANDS; app/packages/library/library-ui.js listCommand).
     "library-edit-symbol": (T, "create_symbol"), "library-edit-footprint": (T, "create_footprint"),
@@ -566,7 +598,7 @@ COVERAGE = {
     "board-shape": (T, "set_board_outline"), "board-dimensions": (T, "set_board_outline"), "board-cutouts": (T, "set_board_outline"), "board-wizard": (T, "set_board_outline"),
     "board-edit-vertices": (T, "set_board_outline"), "board-cutout-rect": (T, "set_board_outline"), "board-cutout-poly": (T, "set_board_outline"), "viaTemplates": (T, "stackup_propose"), "viaStack": (T, "stackup_propose"),
     "fabProfiles": (C, "activate_rule_set"), "rule-sets": (C, "activate_rule_set"), "mc-sync": (T, "replicate_layout"),
-    "room-replicate": (T, "replicate_layout"), "room-move": (T, "move_component"), "rooms-fit": (C, "rooms_fit"), "rooms-lock": (C, "rooms_lock"),
+    "room-replicate": (T, "replicate_layout"), "room-move": (T, "move_parts"), "rooms-fit": (C, "rooms_fit"), "rooms-lock": (C, "rooms_lock"),
     "rooms-show": I(VIEW), "room-delete": (C, "room"), "room-rect": (C, "room"), "room-poly": (C, "room"), "room-edit-vertices": (C, "room"),
     "component-classes": (C, "component_classes"), "dynamic-connector": (C, "dynamic_symbol"), "dynamic-connector-pins": (C, "dynamic_symbol"),
     # tools
@@ -577,18 +609,17 @@ COVERAGE = {
     "drc-next": I(VIEW + " Violations and their locations come from run_drc."), "drc-prev": I(VIEW + " Violations and their locations come from run_drc."),
     "insights-panel": (T, "list_insights"), "insights-next": I(VIEW + " Insights and their locations come from list_insights."),
     "insights-prev": I(VIEW + " Insights and their locations come from list_insights."), "insights-markers": I(VIEW + " list_insights returns the same insights."),
-    "close": I("closes the Insights card open over the canvas (app/packages/insights/insights-ui.js). " + VIEW),
     "lasso-select": (C, "select"),
-    "pin-swap": I("interactive two-click pad picking with a live airwire preview; headless pad nets sync with update_pcb, whose schematic direction back-annotates pin and gate swaps."),
-    "gate-swap": I("interactive two-click gate picking with a live airwire preview; headless pad nets sync with update_pcb, whose schematic direction back-annotates gate swaps."),
-    "swap-optimise": I("reviewable proposal dialog previewed on the live board; headless pad nets sync with update_pcb in either direction."),
+    "pin-swap": I("interactive two-click pad picking with a live airwire preview; headless pad nets sync with update_board, whose schematic direction back-annotates pin and gate swaps."),
+    "gate-swap": I("interactive two-click gate picking with a live airwire preview; headless pad nets sync with update_board, whose schematic direction back-annotates gate swaps."),
+    "swap-optimise": I("reviewable proposal dialog previewed on the live board; headless pad nets sync with update_board in either direction."),
     "timing-vision": I(VIEW + " Lengths, delays and targets come from the constraints tool and run_drc."),
     "timing-vision-live": I(VIEW + " Lengths, delays and targets come from the constraints tool and run_drc."),
     "return-path-live": I(VIEW + " Return-path voids, splits and layer changes are reported by si_analysis and run_drc."),
-    "return-path-stitch": I("interactive one-click companion stitching via while routing; headless return vias are placed with via_fence (return) or add_items."),
-    "cross-probe": I(NAV), "cross-select": I(NAV), "via-stubs": (T, "via_stub_report"), "si-analysis": (T, "si_analysis"), "pdn-analysis": (T, "pdn_analyze"), "peec-parasitics": (T, "extract_parasitics"), "emc-screen": (T, "emc_screen"), "thermal-map": (T, "thermal_map"), "thermal-current-check": (T, "current_capacity_check"), "rules-current-capacity": (T, "current_capacity_check"), "component-stress": (T, "stress_check"), "repour": (T, "pour_polygons"), "pour-live": I(PREF + " Headless edits repour with pour_polygons."), "polygon-slice": I("interactive canvas polyline slice tool; headless, replace polygon outlines with delete_items and run_command add_items, then repour with pour_polygons."), "polygon-combine": I("interactive selection boolean merge; headless, replace polygon outlines with delete_items and run_command add_items, then repour with pour_polygons."), "polygon-subtract": I("interactive selection boolean subtraction; headless, replace polygon outlines or add cutouts with delete_items and run_command add_items, then repour with pour_polygons."), "z-clearance-overlay": I(VIEW + " Z-axis violations are reported by run_drc."), "calculators": (T, "calculate"), "pour-manager": (T, "pour_polygons"), "teardrops": (C, "teardrops"),
-    "fence-selected": (C, "via_fence"), "fence-edge": (C, "via_fence"), "fence-area": (C, "via_fence"), "fence-return": (C, "via_fence"),
-    "fence-regenerate": (C, "via_fence"), "fence-remove": (C, "via_fence"), "annotate": (T, "annotate"), "annotate-quiet": (T, "annotate"), "annotate-force": (T, "annotate"), "annotate-reset": (T, "annotate"),
+    "return-path-stitch": I("interactive one-click companion stitching via while routing; headless return vias are placed with stitch_vias (return) or add_items."),
+    "cross-probe": I(NAV), "cross-select": I(NAV), "via-stubs": (T, "via_stub_report"), "si-analysis": (T, "si_analysis"), "pdn-analysis": (T, "pdn_analyze"), "peec-parasitics": (T, "extract_parasitics"), "emc-screen": (T, "emc_screen"), "thermal-map": (T, "thermal_analyze"), "thermal-current-check": (T, "current_capacity_check"), "rules-current-capacity": (T, "current_capacity_check"), "component-stress": (T, "stress_check"), "repour": (T, "pour_copper"), "pour-live": I(PREF + " Headless edits repour with pour_copper."), "polygon-slice": I("interactive canvas polyline slice tool; headless, replace polygon outlines with delete_objects and run_command add_items, then repour with pour_copper."), "polygon-combine": I("interactive selection boolean merge; headless, replace polygon outlines with delete_objects and run_command add_items, then repour with pour_copper."), "polygon-subtract": I("interactive selection boolean subtraction; headless, replace polygon outlines or add cutouts with delete_objects and run_command add_items, then repour with pour_copper."), "z-clearance-overlay": I(VIEW + " Z-axis violations are reported by run_drc."), "calculators": (T, "calculate"), "pour-manager": (T, "pour_copper"), "teardrops": (C, "teardrops"),
+    "fence-selected": (C, "stitch_vias"), "fence-edge": (C, "stitch_vias"), "fence-area": (C, "stitch_vias"), "fence-return": (C, "stitch_vias"),
+    "fence-regenerate": (C, "stitch_vias"), "fence-remove": (C, "stitch_vias"), "annotate": (T, "annotate"), "annotate-quiet": (T, "annotate"), "annotate-force": (T, "annotate"), "annotate-reset": (T, "annotate"),
     "sch-hierarchy-up": I(NAV), "sch-hierarchy-down": I(NAV), "sch-sync-entries": (C, "sync_sheet_entries"),
     "extensions": I("extension manager; extensions run in their own sandboxed host."), "designators-place": (C, "place_designators"),
     "designators-follow": I(PREF),
@@ -596,19 +627,19 @@ COVERAGE = {
     "arrange-rect": I("two corner clicks on the canvas; headless placement in a region is propose_placement constraints.region."),
     "autoplace-proposal": (T, "propose_placement"), "plan-power-planes": (T, "propose_planes"),
     "place-decoupling": (T, "place_support_components"), "place-terminations": (T, "place_support_components"), "place-support": (T, "place_support_components"),
-    "sync-settings": (T, "update_pcb"),
+    "sync-settings": (T, "update_board"),
     # reports
     "bom": (T, "generate_bom"), "measure-primitives": I("pointer measurement; clearances come from run_drc."),
     "measure-selected": (T, "net_lengths"),
     # help
     "about": I(VIEW), "licenses": I(VIEW), "whats-new": I(VIEW), "check-updates": I(VIEW),
-    "tutorial": I("an interactive walkthrough in the editor UI; each step it teaches is a tool here: place_part, add_wire, add_power_port, annotate, run_erc, update_pcb, set_board_outline, move_component, route, autoroute, pour_polygons, run_drc, generate_fabrication."),
+    "tutorial": I("an interactive walkthrough in the editor UI; each step it teaches is a tool here: place_part, add_wire, add_power_port, annotate, run_erc, update_board, set_board_outline, move_parts, route_connection, autoroute_nets, pour_copper, run_drc, generate_fabrication."),
     # context menus (app/shell/workbench/context-menu.js)
-    "select-net": (C, "select"), "highlight-net": I(VIEW + " render highlight draws a net."), "net-properties": I(VIEW + " Nets: list_nets."),
-    "delete-net-copper": (T, "delete_items"), "drc-fix": I("suggested fixes are reviewed on the canvas; headless fixes are run_command edits after run_drc."),
+    "select-net": (C, "select"), "highlight-net": I(VIEW + " show_picture highlight draws a net."), "net-properties": I(VIEW + " Nets: list_nets."),
+    "delete-net-copper": (T, "delete_objects"), "drc-fix": I("suggested fixes are reviewed on the canvas; headless fixes are run_command edits after run_drc."),
     "drc-explain": I(VIEW + " Violations and their measurements come from run_drc."), "drc-ignore": I(VIEW + " Checks run with run_drc."),
     "drc-waive": (T, "waive"),  # unified checks: check lists the problem keys, waive records the sign-off
-    "drc-waivers": (T, "drc_waivers"), "repour-selected": (T, "pour_polygons"),
+    "drc-waivers": (T, "drc_waivers"), "repour-selected": (T, "pour_copper"),
     # keyboard-only
     "select": I(CURSOR), "select-at-pointer": I(CURSOR), "place-at-pointer": I(CURSOR), "cursor-step": I(CURSOR), "tool-properties": I(CURSOR),
     "keep-routing": I(LIVE_ROUTE), "start-wire": (T, "add_wire"),
@@ -616,15 +647,15 @@ COVERAGE = {
     "layer-next": I(VIEW + " The current layer is editor state; headless tools take a layer."), "layer-prev": I(VIEW + " The current layer is editor state; headless tools take a layer."),
     "layer-signal-next": I(VIEW + " The current layer is editor state; headless tools take a layer."),
     "route-width-pick": I(LIVE_ROUTE), "route-via-pick": I(LIVE_ROUTE),
-    "delete-pick": (T, "delete_items"), "select-inside": (C, "select"), "select-outside": (C, "select"),
-    "move-selection": (T, "move_component"), "drag-object": (T, "move_component"),
-    "net-click": I(VIEW + " render highlight draws a net."), "highlight-filter-clear": I(VIEW + " A filter mask and net highlight are editor view state."),
+    "delete-pick": (T, "delete_objects"), "select-inside": (C, "select"), "select-outside": (C, "select"),
+    "move-selection": (T, "move_parts"), "drag-object": (T, "move_parts"),
+    "net-click": I(VIEW + " show_picture highlight draws a net."), "highlight-filter-clear": I(VIEW + " A filter mask and net highlight are editor view state."),
     "select-net-pick": (C, "select"), "board-properties": I("opens the Properties panel on a double-clicked object; headless edits use run_command."),
-    "unroute-all": (T, "delete_items"), "unroute-connection": (T, "delete_items"), "unroute-component": (T, "delete_items"), "unroute-room": (T, "delete_items"),
+    "unroute-all": (T, "delete_objects"), "unroute-connection": (T, "delete_objects"), "unroute-component": (T, "delete_objects"), "unroute-room": (T, "delete_objects"),
     # Altium chords part 2 (app/packages/schematic-authoring/altium-tools.js), split-pane tabs (app/shell/navigation/split-tabs.js), Design › Simulate (app/packages/spice/sim-menu.js)
     "select-touching": (C, "select"), "select-connection": (C, "select"), "select-physical": (C, "select"),
-    "align-dialog": (T, "move_component"), "spacing-h-more": (T, "move_component"), "spacing-h-less": (T, "move_component"),
-    "spacing-v-more": (T, "move_component"), "spacing-v-less": (T, "move_component"), "autoroute-room": (T, "autoroute"),
+    "align-dialog": (T, "move_parts"), "spacing-h-more": (T, "move_parts"), "spacing-h-less": (T, "move_parts"),
+    "spacing-v-more": (T, "move_parts"), "spacing-v-less": (T, "move_parts"), "autoroute-room": (T, "autoroute_nets"),
     "move-corner-mode": I(CURSOR), "move-properties": I(CURSOR),
     "focus-pane-next": I(VIEW), "focus-pane-prev": I(VIEW), "focus-pane-other": I(VIEW),
     "next-project": I(VIEW), "prev-project": I(VIEW),
@@ -632,12 +663,13 @@ COVERAGE = {
     "focus-part-next": I(VIEW), "focus-part-prev": I(VIEW), "move-panel": I(VIEW), "zen-mode": I(VIEW), "layout-save": I(VIEW),
     "layout-manage": I(VIEW), "layout-default": I(VIEW), "layout-schematic": I(VIEW), "layout-pcb": I(VIEW), "layout-review": I(VIEW),
     "layout-agent": I(VIEW), "agent-toggle": I(VIEW), "agent-mode-toggle": I(VIEW),
+    "agent-new-thread": I("a conversation in the agent's panel; no design change."), "agent-snip-region": I("a picture of the canvas for the agent's conversation; show_picture draws a region."),
     "layout-auto": I(VIEW),
-    "simulate": I("opens the SPICE Simulation extension panel; headless simulation is the extension's own spice.simulate command."),
-    "simulate-op": I("runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
-    "simulate-dc": I("runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
-    "simulate-ac": I("runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
-    "simulate-tran": I("runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
+    "simulate": I("opens the SPICE simulation extension panel; headless simulation is the extension's own spice.simulate command."),
+    "simulate-op": I("runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
+    "simulate-dc": I("runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
+    "simulate-ac": I("runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
+    "simulate-tran": I("runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
 }
 # Live collaboration and document locks are scoped to the open editor session.
 COVERAGE.update({
@@ -693,7 +725,7 @@ COVERAGE.update({"escape-done": I(CURSOR), "escape-cancel": I(CURSOR), "command-
                  **{"doc-tab-%d" % n: I(NAV) for n in range(1, 10)}})
 COVERAGE.update({"quick-open": I(NAV + " Quick open searches documents, recent files and components; headless tools take document_id and list parts (list_components, find_parts)."),
                  "doc-next": I(NAV), "doc-prev": I(NAV), "close-document": I(NAV + " Closing hides the tab; the document stays in the project."),
-                 "reopen-document": I(NAV), "focus-projects": I(VIEW), "cheatsheet": I(VIEW + " The key map is per-user; docs/shortcuts.md lists it."),
+                 "reopen-document": I(NAV), "focus-projects": I(VIEW),
                  "rename-object": I("focuses the Designator, label Text or Net field in Properties; headless designators come from annotate and nets from add_net_label.")})
 # Keys of the focused Saved views and Slides lists (lazy.js LIST_COMMANDS; app/packages/slides-views/views-panel.js). The panel runs the optional
 # Butter commands, which are not in COMMANDS: run_command offers them only when the server starts with --enable-butter savedViews / slides.
@@ -701,6 +733,8 @@ BUTTER_LIST = "acts on the row focused in the Views panel; headless, with --enab
 COVERAGE.update({
     "views-panel": I(VIEW + " Window › Panels › Views (or Slides) opens the Saved views and Slides panel; headless, run_command "
                    "butter.slides.list and (with --enable-butter savedViews) butter.savedViews.list return their contents."),
+    "butter.datasheets.reader": I(VIEW + " Window › Panels › Datasheet opens the reader."),
+    "butter.windows.list-windows": I(WINDOWS), "butter.windows.move-tab-to-new-window": I(WINDOWS), "butter.windows.merge-all-windows": I(WINDOWS),
     "views-rename": I(BUTTER_LIST % ("savedViews", "butter.savedViews.rename", "the view id and the new name")),
     "views-remove": I(BUTTER_LIST % ("savedViews", "butter.savedViews.remove", "one view id per call")),
     "views-copy-link": I("copies the focused saved view's waffle:// link to the system clipboard; headless, with --enable-butter savedViews, "
@@ -715,25 +749,25 @@ COVERAGE.update({
 COVERAGE.update({
     "sch-update-cross-refs": (C, "sheet_cross_refs"), "sch-clear-cross-refs": (C, "sheet_cross_refs"),
     "sch-cross-refs": I(PREF + " Shows live port and off-sheet cross-references; headless sheet_cross_refs writes them into the design."),
-    "sch-move-detach": I("drags the schematic selection with the pointer and leaves attached wires where they are; headless edit_components sets each component's x and y."),
+    "sch-move-detach": I("drags the schematic selection with the pointer and leaves attached wires where they are; headless set_values sets each component's x and y."),
     "sch-auto-wire": I("a pointer tool that routes a schematic wire between two clicked pins around bodies; headless add_wire draws a wire from pin to pin or through given points."),
     "sch-smart-paste": I("pastes the clipboard's names as ports, net labels or sheet entries; headless add_items places ports, net labels and sheet symbols with entries."),
-    "sch-parameter-manager": I("a staged spreadsheet of component, sheet and project parameters with a change preview; headless edit_components sets component parameters."),
+    "sch-parameter-manager": I("a staged spreadsheet of component, sheet and project parameters with a change preview; headless set_values sets component parameters."),
     "sch-sheet-template": I("applies a saved sheet template (size, orientation, title block, border and zones) to one sheet or all, saves the current sheet as one "
                             "and edits custom title block fields, in a dialog. Headless sheet_setup sets a sheet's size and orientation; no headless tool applies "
-                            "a template or sets the title block, border or zones, and render draws the sheet with its title block."),
+                            "a template or sets the title block, border or zones, and show_picture draws the sheet with its title block."),
     "project-connection-scope": I("chooses the project's net identifier scope (how names connect across sheets) in a dialog. No headless tool sets it; "
                                   "read_netlist and run_erc follow the stored choice."),
     "pcb-annotate": I("renumbers footprints by board position in a dialog with a change preview and back-annotation. No headless tool renumbers by position; "
-                      "edit_components sets each footprint's designator, and annotate renumbers the schematic and renames linked footprints."),
-    "board-channel-overrides": I("edits per-channel designator overrides in a grid. No headless tool edits the overrides; replicate_layout copies channel rooms and edit_components sets designators."),
+                      "set_values sets each footprint's designator, and annotate renumbers the schematic and renames linked footprints."),
+    "board-channel-overrides": I("edits per-channel designator overrides in a grid. No headless tool edits the overrides; replicate_layout copies channel rooms and set_values sets designators."),
     "import-spice-model": I("imports a vendor SPICE model file and maps its pins to a library part in a visual dialog. No headless tool imports SPICE models."),
     "testpoint-manager": I("reviews testpoint coverage per net and assigns testpoints in a dialog. Headless run_drc checks the testpoint rules, and add_items places pads and vias with fabTestpoint and assyTestpoint."),
-    "simulate-noise": I("runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
+    "simulate-noise": I("runs the SPICE simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),
 })
 # Single-sheet channels (#373, app/packages/schematic-authoring/channels.js) and status bar customisation (#371).
 _CHANNELS = I("repeats a selection, frame or dragged region as linked channels on one sheet, with a live preview in a dialog. "
-              "No headless tool makes channel groups; add_items places the copies and edit_components sets their designators.")
+              "No headless tool makes channel groups; add_items places the copies and set_values sets their designators.")
 _CHANNEL_STACK = I("collapses or expands a channel group's stacked view in the editor; the stack only hides the copies from view and picking, so headless reads see every channel.")
 COVERAGE.update({
     "sch-repeat-channels": _CHANNELS, "channels:repeat": _CHANNELS,
@@ -754,7 +788,7 @@ PATTERNS = [(re.compile(r"^route-(arc|autoshrink|back|bend|conflict|gloss-effort
             (re.compile(r"^length-(amplitude|gap|miter|rounding|properties)"), I(CURSOR)),
             (re.compile(r"^theme-"), I(VIEW)),
             # Camera and mouse (app/shell/canvas-host/camera.js, minimap.js): pans, saved views, view history, last alert.
-            (re.compile(r"^(camera-(pan|store|recall)-|view-(back|forward)$|jump-alert$|minimap$)"), I(VIEW + " The camera, saved views and history are per-user view state; render takes a region.")),
+            (re.compile(r"^(camera-(pan|store|recall)-|view-(back|forward)$|jump-alert$|minimap$)"), I(VIEW + " The camera, saved views and history are per-user view state; show_picture takes a region.")),
             # Selection memory (app/packages/editor-tools/selection-memory.js): stored selections are editor state; select takes IDs.
             (re.compile(r"^(selmem-(store|add|recall)-|selection-memory$)"), I(CURSOR))]
 # Panelisation v2 (app/packages/panelize/panel.js headless): presets, the new panel fields and a read-only report.
@@ -774,8 +808,8 @@ _PANEL_PARAMS = {"type": "object", "additionalProperties": False, "description":
     "thieving": {"type": "object", "additionalProperties": False, "properties": {"enabled": BOOL, "pattern": {"enum": ["dots", "hatch"]}, "size": _PANEL_MM(0.2, 5),
                                                                                 "pitch": _PANEL_MM(0.5, 20), "clearance": _PANEL_MM(0, 10)}},
     "mill": {"type": "object", "additionalProperties": False, "properties": {"radius": _PANEL_MM(0, 5)}},
-    "cells": {"type": "object", "maxProperties": 900, "description": "{\"row,col\" (1-based): {board, rotation, skip}}",
-              "additionalProperties": {"type": "object", "additionalProperties": False, "properties": {"board": S(), "rotation": {"enum": [0, 90, 180, 270]}, "skip": BOOL}}},
+    "cells": {"type": "object", "maxProperties": 900, "description": "{\"row,col\" (1-based, as the reports' cells): {board, rotation, mirror, skip}}",
+              "additionalProperties": {"type": "object", "additionalProperties": False, "properties": {"board": S(), "rotation": {"enum": [0, 90, 180, 270]}, "mirror": BOOL, "skip": BOOL}}},
     "cuts": {"type": "object", "maxProperties": 64, "description": "Separation of single gaps, merged over the panel's: {\"x:n\" (between columns n and n+1, 0-based), \"y:n\" (rows) or "
              "\"rail:top|bottom|left|right\": \"vscore\" | \"mousebite\" | null (back to separation)}. V-score gaps beside routed ones are 0 wide.",
              "additionalProperties": {"enum": ["vscore", "mousebite", None]}},
@@ -942,9 +976,10 @@ def tool_named(automation, tool, a):
         if not isinstance(name, str) or name in COMMANDS or name in ALIASES:
             return
         tools = tools or set(automation.tools) | {t["name"] for t in automation.server.tool_list()}
-        if name in tools:
-            use = "give it as the step's tool." if inside and name in STEP_TOOLS else "call it directly."
-            raise ValueError('%s "%s": %s is a tool, not a command: %s list_commands lists the commands run_command takes.' % (where, name, name, use))
+        now = current(name)
+        if now in tools:
+            use = "give it as the step's tool." if inside and now in STEP_TOOLS else "call it directly."
+            raise ValueError('%s "%s": %s is a tool, not a command: %s list_commands lists the commands run_command takes.' % (where, name, now, use))
     if tool == "run_command":
         named(a.get("command"), "command", False)
         return
@@ -953,8 +988,8 @@ def tool_named(automation, tool, a):
         args = step.get("args") if isinstance(step, dict) else None
         if name == "run_command" and isinstance(args, dict):
             named(args.get("command"), "steps[%d].args.command" % i, True)
-        elif isinstance(name, str) and name not in STEP_TOOLS and (name in COMMANDS or name in ALIASES):
-            raise ValueError('steps[%d].tool "%s" is a command, not a tool: give it as {"tool": "run_command", "args": {"command": "%s", "args": {...}}}.' % (i, name, name))
+        elif isinstance(name, str) and name not in STEP_TOOLS and ((now := current(name, OLD_COMMANDS)) in COMMANDS or now in ALIASES):
+            raise ValueError('steps[%d].tool "%s" is a command, not a tool: give it as {"tool": "run_command", "args": {"command": "%s", "args": {...}}}.' % (i, name, now))
 
 
 # Commands that read or store revision chunks, which a folder project loads on demand (automation.revision_store),

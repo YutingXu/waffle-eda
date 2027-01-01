@@ -19,7 +19,10 @@ globalThis.WaffleTooltip = (() => {
   const unseen = "svg, .visually-hidden, .sr-only, [hidden]", unread = unseen + ", [aria-hidden=true]:not(.ui-shortcut-step)";
   const disabled = ":disabled, [aria-disabled=true]", lettering = /[\p{L}\p{N}]/u;
   const halo = 8, slop = 4;
-  let trigger, visible, timer, warmUntil = 0, touch, spatial, following;
+  // asked: when and how trigger was asked for, and the list that has the focus while trigger is its active row.
+  let trigger, asked, visible, timer, warmUntil = 0, repeating = false, acted = false, touch, spatial, following;
+  // Where the pointer was last, and whether a key has been the last input since.
+  let pointer = {}, keyed = false;
   const remaining = (event,ms) => {
     const now = (winOf(event?.target)?.performance || performance).now();
     return Math.max(0,ms-Math.max(0,now-event.timeStamp));
@@ -93,9 +96,17 @@ globalThis.WaffleTooltip = (() => {
       const parent = node.parentElement;
       let cut = null;
       for (let clip = parent; !cut && element.contains(clip); clip = clip.parentElement) {
-        if (css(clip).overflowX === "visible" || !clip.clientWidth) continue;
-        const bounds = clip.getBoundingClientRect(), left = bounds.left+clip.clientLeft, right = left+clip.clientWidth;
-        if (rects.some(rect=>rect.left < left-1 || rect.right > right+1)) cut = clip;
+        const style = css(clip);
+        if (style.overflowX === "visible" || !clip.clientWidth) continue;
+        const bounds = clip.getBoundingClientRect();
+        let left = bounds.left+clip.clientLeft, right = left+clip.clientWidth, spare = 1;
+        // An ellipsis takes the last letters as soon as the text is a fraction of a pixel wider than the box's own room.
+        if (style.textOverflow === "ellipsis" && !/flex|grid/.test(style.display)) {
+          left = bounds.left+parseFloat(style.borderLeftWidth)+parseFloat(style.paddingLeft);
+          right = bounds.right-parseFloat(style.borderRightWidth)-parseFloat(style.paddingRight);
+          spare = .02;
+        }
+        if (rects.some(rect=>rect.left < left-spare || rect.right > right+spare)) cut = clip;
       }
       found.push(cut);
     }
@@ -202,7 +213,7 @@ globalThis.WaffleTooltip = (() => {
   }
   function hide(instant = false) {
     clearTimeout(timer);
-    trigger = null;
+    trigger = asked = null;
     follow(null);
     const last = visible;
     if (!last && !instant) return;
@@ -304,12 +315,13 @@ globalThis.WaffleTooltip = (() => {
     }
     return true;
   }
-  function queue(element, delay, source) {
+  function queue(element, delay, source, list) {
     if (element === trigger || visible?.element === element) return;
     hide(source === "keyboard");
     if (!element) return;
     manage(element);
     trigger = element;
+    asked = {at:performance.now(),source,list};
     if (delay <= 0) show(element,null,source);
     else timer = setTimeout(() => show(element,null,source), delay);
   }
@@ -326,7 +338,7 @@ globalThis.WaffleTooltip = (() => {
     if (!hit?.item || !canvasHover.preferred("object",canvas,x,y,hit)) return;
     const {doc:design,item,point,pane:{view}} = hit;
     const A = G.Waffle, defs = nav.defs(), board = design.kind === "pcb", origin = canvas.getBoundingClientRect();
-    const nets = board ? null : G.WaffleHierarchy.sheetNets(nav.project(),design,defs,nav,G.WaffleNavCommon.paletteInstance(nav,design.id));
+    const nets = board ? null : G.WaffleNavCommon.netsShown(nav,design);
     const netFor = row => A.itemNet(design,row,() => nets);
     const pinNet = (row,pin) => board ? row.pinNets?.[pin.number] ?? pin.net : nets?.byPin.get(row.id+"/"+pin.number);
     const definition = item.kind === "part" ? defs.get(item.def) : null;
@@ -341,7 +353,7 @@ globalThis.WaffleTooltip = (() => {
     const rawKind = {part:"Component",pad:"Pad",via:"Via",wire:"Wire",track:"Track",netlabel:"Net label",zone:"Copper area"}[item.kind] ||
       item.kind.replace(/^./,letter=>letter.toUpperCase());
     const kind = G.WaffleI18n?.text?.(rawKind) || rawKind;
-    const label = item.ref || item.text || net || kind;
+    const label = (board ? item : G.WaffleNavCommon.asShown(nav,design,item)).ref || item.text || net || kind;
     const detail = [item.ref && (item.value || definition?.name), pin && (pin.name || pin.number),
       item.layer && board && WaffleLayers.name(item.layer),
       net && net !== label && net].filter(Boolean).join(" · ");
@@ -430,23 +442,44 @@ globalThis.WaffleTooltip = (() => {
     reset(reason) { if (reason !== "frame") spatial = null; }
   });
 
+  // Whether the pointer has not moved since the last key: the event is about what that key brought under it.
+  function rests({clientX:x,clientY:y}) {
+    if (keyed && pointer.x === x && pointer.y === y) return true;
+    pointer = {x,y};
+    return keyed = false;
+  }
   function pointerOver(event) {
     if (event.pointerType === "touch" || event.buttons) return;
-    const element = anchor(event.target);
+    const element = rests(event) ? null : anchor(event.target);
     if (element) {
       stopSpatial();
       queue(element,performance.now() < warmUntil || visible?.element ? 0 : remaining(event,500),"hover");
-    } else if (trigger) hide();
+    } else if (trigger && !(keyed && asked?.source === "keyboard")) hide();
     if (!element) spatialAt(event);
   }
-  function focusIn(event) {
-    if (event.target.matches?.(":focus-visible")) queue(anchor(event.target),performance.now() < warmUntil ? 0 : remaining(event,500),"keyboard");
+  // Whether a key moves the active row of such a list: in a text field, the keys along the line move the caret.
+  function steps({key,target}) {
+    return /^(Arrow(Up|Down)|Page)/.test(key) || /^(Arrow|Home$|End$)/.test(key) && !target.matches?.("input, textarea, [contenteditable]");
   }
+  // The row or cell that a list which keeps the focus itself names as active, while its text is cut.
+  function activeRow(list) {
+    const id = list.getAttribute("aria-activedescendant"), row = id && anchor(docOf(list).getElementById(id));
+    return row && !row.contains(list) && tip(row) ? row : null;
+  }
+  // A held key moves on before anyone can read: the tooltip waits until it rests.
+  function keyboard(event, focus) {
+    if (!focus?.matches?.(":focus-visible")) return;
+    const row = activeRow(focus), element = row || event.type === "focusin" && anchor(focus);
+    if (element) queue(element,repeating ? 500 : performance.now() < warmUntil ? 0 : remaining(event,500),"keyboard",row && focus);
+  }
+  // A key step asks for the tooltip of what it reaches; the focus that a window takes as it opens or gives back does not.
+  const focusIn = event => { if (!acted) keyboard(event,event.target); };
   function cancelTouch() {
     if (touch) clearTimeout(touch.timer);
     touch = null;
   }
   function pointerDown(event) {
+    keyed = false;
     cancelTouch();
     stopSpatial();
     hide();
@@ -479,13 +512,17 @@ globalThis.WaffleTooltip = (() => {
         if (spatial?.canvas === event.target && event.relatedTarget !== event.target) stopSpatial();
       };
       const onFocusOut = event => {
-        if (trigger?.contains(event.target) && !trigger.contains(event.relatedTarget)) hide(true);
+        const from = asked?.list || trigger;
+        if (from?.contains(event.target) && !from.contains(event.relatedTarget)) hide(true);
       };
       const onMove = event => {
         if (event.pointerType === "touch") {
           if (touch && !touch.shown && Math.hypot(touch.x-event.clientX,touch.y-event.clientY)>slop) cancelTouch();
           return;
         }
+        // The first move after a key asks for what is under the pointer, which that key may have brought there.
+        const asks = keyed;
+        if (!rests(event) && asks) pointerOver(event);
         if (spatial || event.target.tagName === "CANVAS") spatialAt(event);
       };
       const onUp = event => {
@@ -509,6 +546,20 @@ globalThis.WaffleTooltip = (() => {
         // A hint never costs an Escape: it hides, and the press goes on.
         if (event.key === "Escape") dismiss();
         else if (spatial) stopSpatial(true);
+        // The key leaves the row that shows, whether the pointer or an earlier key asked for it.
+        if (asked?.list || steps(event) && d.activeElement?.hasAttribute("aria-activedescendant")) hide(true);
+        repeating = event.repeat;
+        acted = !/^(Tab|F6)$/.test(event.key) && !steps(event);
+        keyed = true;
+      };
+      const onWheel = () => { keyed = false; dismiss(); };
+      // By now a list that keeps the focus has moved its active row.
+      const onKeyUp = event => { if (keyed && steps(event)) keyboard(event,d.activeElement); };
+      // The key or the pointer that asked for the tooltip may bring its element into view: it is asked for again.
+      const onScroll = event => {
+        const element = trigger, last = asked;
+        dismiss();
+        if (last && performance.now()-last.at < 500 && event.target !== element && event.target.contains(element)) queue(element,500,last.source,last.list);
       };
       d.addEventListener("pointerover", pointerOver, true);
       d.addEventListener("pointerout", onOut, true);
@@ -521,9 +572,10 @@ globalThis.WaffleTooltip = (() => {
       d.addEventListener("click", onClick, true);
       d.addEventListener("pointercancel", dismiss, true);
       d.addEventListener("visibilitychange", dismiss);
-      d.addEventListener("scroll", dismiss, {capture:true,passive:true});
+      d.addEventListener("scroll", onScroll, {capture:true,passive:true});
       d.addEventListener("keydown", onKey, true);
-      d.addEventListener("wheel", dismiss, {capture:true,passive:true});
+      d.addEventListener("keyup", onKeyUp, true);
+      d.addEventListener("wheel", onWheel, {capture:true,passive:true});
       win.addEventListener?.("resize", dismiss, {passive:true});
       win.addEventListener?.("blur", dismiss);
       win.visualViewport?.addEventListener("resize", dismiss, {passive:true});
@@ -567,9 +619,10 @@ globalThis.WaffleTooltip = (() => {
         d.removeEventListener("click", onClick, true);
         d.removeEventListener("pointercancel", dismiss, true);
         d.removeEventListener("visibilitychange", dismiss);
-        d.removeEventListener("scroll", dismiss, true);
+        d.removeEventListener("scroll", onScroll, true);
         d.removeEventListener("keydown", onKey, true);
-        d.removeEventListener("wheel", dismiss, true);
+        d.removeEventListener("keyup", onKeyUp, true);
+        d.removeEventListener("wheel", onWheel, true);
         win.removeEventListener?.("resize", dismiss);
         win.removeEventListener?.("blur", dismiss);
         win.visualViewport?.removeEventListener("resize", dismiss);

@@ -24,7 +24,7 @@ globalThis.waffleZoomGeometry = async function ({fixtures = [], renderers = ["gp
   const GPU = WaffleCanvasGPU;
   document.documentElement.setAttribute("data-motion", "off");
   for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
-  globalThis.WaffleDRCMarkers?.setVisible?.(false, H);
+  globalThis.WaffleProblemMarks?.setVisible(false);
   globalThis.confirm = () => true;
 
   const movingScreenCases = ["caption-crossover", "R1-and-SIG", "clipped-band-coverage"];

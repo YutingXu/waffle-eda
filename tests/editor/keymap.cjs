@@ -270,7 +270,7 @@ KM.setPreset("altium");
   // Status-bar hints name the new prefixes.
   const hk=[],hh=WaffleEditorKeys.create(()=>{},t=>hk.push(t));
   for(const [k,s,re] of [["r",P,/^Reports · M Measure distance   P Measure primitives   S Measure selected objects   B Bill of materials$/],["u",P,/^Route · .*A Auto route….*U Un-route…/],
-    ["e",P,/^Edit · D Delete   S Select…   M Move…   G Align…$/],["a",S,/^Align · L Left/],["c",S,/^Project · C Compile   M Annotate \(comment mode\)$/]]){
+    ["e",P,/^Edit · D Delete   S Select…   M Move…   G Align…$/],["a",S,/^Align · L Left/],["c",S,/^Project · C Validate project   M Annotate mode$/]]){
     hh.handle(event(k,{},"canvas"),{...s,documentId:"h"+k});assert.match(hk.at(-1),re);hh.clear();
   }
   // The classic preset keeps R rotate, + zoom and Ctrl+D layer controls; KiCad builds on it.
@@ -388,7 +388,7 @@ KM.setPreset("altium");
     ["Mod+B",pcb,"toggle-left"],["Mod+Alt+B",sch,"toggle-right"],["Mod+J",pcb,"messages"],["Mod+K Mod+S",pcb,"keyboard-shortcuts"],["Mod+K Mod+T",sch,"theme-picker"],
     ["Mod+K Z",pcb,"zen-mode"],["Mod+Shift+O",pcb,"goto-object"],["Mod+Shift+E",sch,"focus-projects"],["Mod+Shift+X",pcb,"focus-extensions"],["Mod+Shift+F",pcb,"find-replace"],
     ["Ctrl+Tab",pcb,"doc-next"],["Ctrl+Shift+Tab",sch,"doc-prev"],["Mod+Alt+Right",pcb,"doc-next"],["Mod+F4",pcb,"close-document"],["F2",sel,"rename-object"],
-    ["Mod+=",sch,"zoom-in"],["Mod+-",pcb,"zoom-out"],[KM.documentFitBinding[0],pcb,"fit-document"],["Mod+N",sch,"new"],["Ctrl+`",pcb,"toggle-console"],["Mod+?",pcb,"cheatsheet"],["Mod+Shift+/",sch,"cheatsheet"],
+    ["Mod+=",sch,"zoom-in"],["Mod+-",pcb,"zoom-out"],[KM.documentFitBinding[0],pcb,"fit-document"],["Mod+N",sch,"new"],["Ctrl+`",pcb,"toggle-console"],["Mod+?",pcb,"shortcuts"],["Mod+Shift+/",sch,"shortcuts"],
     ["Mod+1",sel,"selmem-store-1"],["Mod+9",sel,"selmem-store-9"]])assert.equal(KM.resolve(k,s),id,"default: "+k);
   assert.equal(KM.resolve("F2",{...pcb,tool:"place",interactive:true}),null,"F2 is free while placing");
   // The VS Code-like preset takes VS Code meanings everywhere.
@@ -397,11 +397,12 @@ KM.setPreset("altium");
     ["Mod+F",pcb,"find"],["Mod+F",sch,"find"],["Ctrl+W",pcb,"close-document"],["Ctrl+W",route,"keep-routing"],["Mod+F4",sch,"close-document"],
     ["Mod+Shift+T",sel,"reopen-document"],["A T",sel,"align-top"],["Mod+J",pcb,"messages"],["Mod+Shift+M",pcb,"messages"],["R P",pcb,"measure-primitives"],
     ["Mod+PageDown",pcb,"doc-next"],["Mod+PageUp",sch,"doc-prev"],["V D",pcb,"fit-document"],["V B",pcb,"flip-board"],["Mod+Alt+F",pcb,"find-replace"],
-    ["Ctrl+H",pcb,"select-net"],["P T",pcb,"route"],["W",pcb,"route"],["J L",pcb,"goto-location"],["Mod+B",sch,"toggle-left"],["Mod+?",pcb,"cheatsheet"],
+    ["Ctrl+H",pcb,"select-net"],["P T",pcb,"route"],["W",pcb,"route"],["J L",pcb,"goto-location"],["Mod+B",sch,"toggle-left"],["Mod+?",pcb,"shortcuts"],
     ["Mod+1",sel,"selmem-store-1"],["Mod+K Mod+T",pcb,"theme-picker"],["+",pcb,"layer-next"],["Q",sch,"toggle-units"]])assert.equal(KM.resolve(k,s),id,"VS Code preset: "+k);
   assert.equal(KM.resolve("Mod+P",{...pcb}),"quick-open");assert.deepEqual(KM.bindingsFor("print"),[],"print stays on File › Print…");
   KM.setPlatform(true);assert.equal(KM.resolve("Meta+W",pcb),"close-document","⌘W closes the document in the VS Code preset");assert.deepEqual(KM.conflicts(),[]);KM.setPlatform(false);
-  for(const p of ["altium","kicad","vscode","rts"]){KM.setPreset(p);assert.ok(KM.resolve("Mod+?",pcb)==="cheatsheet","cheat sheet key in "+p);}
+  for(const p of ["altium","kicad","vscode","rts"]){KM.setPreset(p);assert.ok(KM.resolve("Mod+?",pcb)==="shortcuts","cheat sheet key in "+p);}
+  for(const id of ["cheatsheet","shortcuts"])assert.equal(KM.command(KM.successor(id)).action,"shortcuts","a stored tool bar or a script that names "+id);
   const D=globalThis.WaffleKeymapPresets.vscodeDecisions;assert.ok(D.length>=30&&D.every(r=>r.length===5),"every VS Code key decision is documented");
   KM.setPreset("altium");
 }
@@ -415,7 +416,7 @@ KM.setPreset("altium");
     KM.setPreset(id);assert.equal(KM.preset(),id);
     for(const mac of [false,true]){KM.setPlatform(mac);assert.deepEqual(KM.conflicts().map(c=>c.message),[],id+" has no conflicts ("+(mac?"Mac":"PC")+")");}
     KM.setPlatform(false);assert.deepEqual(KM.table().errors,[],id+": every binding parses");
-    assert.equal(KM.resolve("Mod+?",P),"cheatsheet","cheat sheet key in "+id);
+    assert.equal(KM.resolve("Mod+?",P),"shortcuts","cheat sheet key in "+id);
   }
   for(const [keys,cid] of KP.modern)assert.ok(KM.command(cid),"Modern binds a real command: "+cid+" ("+keys+")");
   for(const [,cid] of KP.allegro)if(cid)assert.ok(KM.command(cid),"preset binds a real command: "+cid);
@@ -508,7 +509,34 @@ KM.setPreset("altium");
 KM.setBindings("toggle-units",[{key:"Mod+Z"}]);
 let c=KM.conflicts();assert.equal(c.length,1);assert.equal(c[0].type,"conflict");assert.match(c[0].message,/Undo/);
 assert.equal(KM.resolve("Mod+Z",sch),"toggle-units","a user binding wins its conflict");
-KM.setBindings("toggle-units",[{key:"Mod+Z",when:"pcb"}]);assert.equal(KM.conflicts().length,1);assert.equal(KM.resolve("Mod+Z",sch),"undo");
+KM.setBindings("toggle-units",[{key:"Mod+Z",when:"pcb"}]);assert.equal(KM.conflicts().length,1);assert.equal(KM.resolve("Mod+Z",sch),"undo");assert.equal(KM.resolve("Mod+Z",pcb),"toggle-units");KM.resetAll();
+// Of two keys that the user set the one with the smaller place wins there, whichever command and order; the same place, or
+// a key of Waffle's own, is a conflict.
+{
+  const at=["","schematic","pcb","pcb && view3d","!pcb && !schematic"],ids=["save","undo"],wide=when=>!when?2:when==="pcb && view3d"?0:1;
+  for(const a of at)for(const b of at)for(const turn of [false,true]){
+    const own=[["save",a],["undo",b]];for(const [id,when] of turn?[...own].reverse():own)KM.addBinding(id,"F11",when);
+    for(const s of KM.contexts()){const on=own.filter(([,when])=>KM.statesOf(when)[KM.contexts().indexOf(s)]).sort((x,y)=>wide(x[1])-wide(y[1])),got=KM.resolve("F11",s);
+      assert.ok(on.length?on.some(x=>x[0]===got&&wide(x[1])===wide(on[0][1])):!ids.includes(got),JSON.stringify([a,b,s.kind,got]));}
+    const meet=KM.statesOf(a).some((v,i)=>v&&KM.statesOf(b)[i]),clash=meet&&wide(a)===wide(b),check=KM.checkKey("F11",a,"save");
+    assert.equal(KM.conflicts().length,+clash,a+" / "+b);assert.equal(check.problems.length,+clash);assert.equal(check.notes.length,+(meet&&!clash));KM.resetAll();
+  }
+  // What the notes say of three keys is what the key map runs, in every state.
+  const holds={"In the 3D view":s=>s.view3d,"On boards":s=>s.kind==="pcb","On schematics":s=>s.kind==="schematic","In drawings and panels":s=>s.kind!=="pcb"&&s.kind!=="schematic","Elsewhere on boards":s=>s.kind==="pcb",Elsewhere:()=>true},by=title=>["save","undo","redo"].find(id=>KM.command(id).title===title);
+  // (U starts sequences on boards only, V everywhere but in drawings and panels.)
+  for(const key of ["F11","U","V"])for(const a of at)for(const b of at)for(const c of at){
+    [["save",a],["undo",b],["redo",c]].forEach(([id,when])=>KM.addBinding(id,key,when));
+    if(!KM.conflicts().some(c=>c.type==="conflict")){const notes=KM.checkKey(key,a,"save").notes.map(n=>/^(.+), \w+ runs (.+?)(?: first)?\.$/.exec(n).slice(1)),mine=KM.statesOf(a);
+      KM.contexts().forEach((s,i)=>{const note=notes.find(([where])=>!where.startsWith("Elsewhere")&&holds[where](s))||!mine[i]&&notes.find(([where])=>where.startsWith("Elsewhere")&&holds[where](s)),got=KM.resolve(key,s);
+        if(note||mine[i]&&got!=="prefix")assert.equal(got,note?by(note[1]):"save",JSON.stringify([key,a,b,c,s.kind,notes]));
+        // (A command in another place than this key's is named only beside a wider one.)
+        const other={undo:b,redo:c}[got];if(key==="F11"&&other!==undefined&&!note)assert.ok(!KM.statesOf(other).some((v,i)=>v&&mine[i]),JSON.stringify([a,b,c,s.kind,got,notes]));});}
+    KM.resetAll();
+  }
+  // A key keeps its place among the others of its command when one before it is removed.
+  for(const id of ["align-left","select-all"]){KM.replaceBinding(id,KM.bindingsFor(id)[1],"F11","");const was=KM.bindingsFor(id).map(b=>b.key);assert.equal(was[1],"F11");KM.removeBinding(id,KM.bindingsFor(id)[0]);assert.deepEqual(KM.bindingsFor(id).map(b=>b.key),was.slice(1),id);KM.resetAll();}
+  KM.addBinding("toggle-units","P W","");assert.ok(KM.conflicts().length);assert.equal(KM.resolve("P W",sch),"toggle-units");KM.resetAll();
+}
 KM.setBindings("toggle-units",[{key:"P"}]);c=KM.conflicts();assert.equal(c.length,26+16/*pcb-draw P sequences*/);assert.ok(c.every(x=>x.type==="shadow"));
 assert.equal(KM.resolve("P",sch),"prefix","the sequence prefix hides the single key");
 KM.setBindings("toggle-units",[{key:"D"}]);assert.equal(KM.resolve("D",sch),"prefix","D U (Update PCB Document) makes D a prefix in schematics too");
@@ -614,7 +642,7 @@ KM.setBindings("fit",[{key:"F"}]);assert.notEqual(KM.table(),t1);KM.resetAll();
   const power=net=>({dataset:{action:"sch-power",powerNet:net}});
   assert.equal(KM.menuHintKey(power("GND"),"schematic"),"","a net placement cannot advertise the generic Power Port picker");
   let placed=0;
-  const port=KM.registerCommand({id:"power:GND",title:"Place Power Port: GND",defaultKeys:"Alt+F12",when:"schematic",run:()=>placed++});
+  const port=KM.registerCommand({id:"power:GND",title:"Place power port: GND",defaultKeys:"Alt+F12",when:"schematic",run:()=>placed++});
   assert.equal(KM.menuHintKey(power("GND"),"schematic"),"Alt+F12");
   assert.equal(KM.menuHintKey(power("VCC"),"schematic"),"");
   assert.ok(KM.hintKey("sch-power","schematic"),"the picker keeps its own shortcut");

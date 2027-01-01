@@ -7,19 +7,17 @@
 // (WaffleBoardEdit). The model functions here are DOM-free: sharedFields / applyField, similarProps / findSimilar,
 // objectSnap, hudLines. install(ctx) wires them into the editor (editor.js passes accessors; see the patch).
 //
-// Pick-and-place rotation of bottom-side parts follows Altium's convention, which the
-// importer also produces: the board is viewed from the top, X is the top-view X, and the
-// reported rotation θ is counter-clockwise viewed from the top (the model angle negated,
-// as Y points down). IPC-7351B instead views bottom parts from the bottom; for a part
-// mirrored about its Y axis, as Waffle flips, that is (360° − θ) mod 360. X is the
-// top-view X in both. Assemblers must be told which one a file uses.
+// Pick-and-place rotation of bottom-side parts follows Altium's convention: the board is viewed from the top, X is the
+// top-view X, and the reported rotation θ is counter-clockwise viewed from the top (Waffle.pcbMirror.rotation).
+// IPC-7351B instead views bottom parts from the bottom, which is (180° − θ) mod 360. X is the top-view X in both.
+// Assemblers must be told which one a file uses.
 // @ts-ignore Node loads the board edits and layer stack with this module.
 if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (!globalThis.WaffleStackup && typeof require === "function") require("../pcb-stackup/stackup.js");
 if (!globalThis.WaffleBoardEdit && typeof require === "function") require("../../kernel/model/board-edit.js");
 globalThis.WafflePCBEdit = (() => {
   const A = () => globalThis.Waffle;
-  const {innerCount, refreshMirrors, mirrorsStale, keptFor, transformPlan, applyTransform, place: placeOnBoard, refusal, KEPT, hintOf, lockPlan, applyLock, unionOf, mates, unionPlan, applyUnion, settle, recorded} = globalThis.WaffleBoardEdit;
+  const {innerCount, chooseFootprint, lostBodies, refreshMirrors, mirrorsStale, keptFor, transformPlan, applyTransform, place: placeOnBoard, refusal, KEPT, hintOf, lockPlan, applyLock, unionOf, mates, unionPlan, applyUnion, settle, recorded} = globalThis.WaffleBoardEdit;
   const isLocked = Waffle.locks.is;
   const norm = a => { const v = ((Math.round((a || 0) * 1e6) / 1e6) % 360 + 360) % 360; return v === 0 ? 0 : v; };
   const isBottom = part => part?.layer === "Bottom";
@@ -44,8 +42,8 @@ globalThis.WafflePCBEdit = (() => {
   // Selection filter, as Altium's: one set of object kinds per editor, each toggled independently.
   const KINDS = [["parts", "Components"], ["tracks", "Tracks"], ["vias", "Vias"], ["pads", "Pads"], ["polygons", "Polygons"],
     ["regions", "Regions"], ["fills", "Fills"], ["keepouts", "Keepouts"], ["text", "Texts"], ["other", "Other"]];
-  const SCH_KINDS = [["parts", "Components"], ["wires", "Wires"], ["buses", "Buses"], ["labels", "Net Labels"], ["ports", "Ports"],
-    ["power", "Power Ports"], ["sheets", "Sheet Symbols"], ["text", "Texts"], ["graphics", "Drawing"], ["other", "Other"]];
+  const SCH_KINDS = [["parts", "Components"], ["wires", "Wires"], ["buses", "Buses"], ["labels", "Net labels"], ["ports", "Ports"],
+    ["power", "Power ports"], ["sheets", "Sheet symbols"], ["text", "Texts"], ["graphics", "Drawing"], ["other", "Other"]];
   const copperName = l => l === "Top" || l === "Bottom" || /^Inner \d+$/.test(l || "");
   const isKeepout = i => WaffleLayers.isKeepout(i);
   function kindOf(i, docKind = "pcb") {
@@ -82,16 +80,17 @@ globalThis.WafflePCBEdit = (() => {
   // ------------------------------------------------------------------ multi-object Properties
   const VARIES = Symbol("varies");
   const LABELS = {track: "Tracks", via: "Vias", pad: "Pads", part: "Components", label: "Text", graphic: "Graphics", polygon: "Polygons"};
-  // [key, label, type] per item kind. Types: length, number, layer, text, side, bool.
+  // [key, label, type] per item kind. Types: length, number, layer, text, side, bool. The order is that of one
+  // object's form (tests/editor/cohesion-ui.cjs): its place first (after a component's comment), Locked last.
   const FIELDS = {
-    track: [["width", "Width", "length"], ["layer", "Layer", "layer"], ["net", "Net", "text"], ["locked", "Locked", "bool"]],
-    via: [["diameter", "Diameter", "length"], ["drill", "Drill", "length"], ["net", "Net", "text"], ["locked", "Locked", "bool"]],
-    pad: [["net", "Net", "text"], ["slotLength", "Slot length", "length"], ["slotAngle", "Slot angle (°)", "number"], ["plated", "Plated", "bool"], ["locked", "Locked", "bool"]],
+    track: [["layer", "Layer", "layer"], ["net", "Net", "text"], ["width", "Width", "length"], ["locked", "Locked", "bool"]],
+    via: [["net", "Net", "text"], ["diameter", "Diameter", "length"], ["drill", "Drill", "length"], ["locked", "Locked", "bool"]],
+    pad: [["slotLength", "Slot length", "length"], ["slotAngle", "Slot angle (°)", "number"], ["net", "Net", "text"], ["plated", "Plated", "bool"], ["locked", "Locked", "bool"]],
     part: [["value", "Comment", "text"], ["angle", "Rotation (°)", "number"], ["side", "Side", "side"], ["locked", "Locked", "bool"]],
-    label: [["size", "Text height", "length"], ["layer", "Layer", "anylayer"], ["locked", "Locked", "bool"]],
-    graphic: [["layer", "Layer", "anylayer"], ["width", "Width", "length"], ["net", "Net", "text"], ["locked", "Locked", "bool"]],
+    label: [["layer", "Layer", "anylayer"], ["size", "Text height", "length"], ["locked", "Locked", "bool"]],
+    graphic: [["layer", "Layer", "anylayer"], ["net", "Net", "text"], ["width", "Width", "length"], ["locked", "Locked", "bool"]],
     polygon: [["layer", "Layer", "layer"], ["net", "Net", "text"], ["locked", "Locked", "bool"]],
-    keepout: [["layer", "Layer", "keepout"], ["width", "Width", "length"], ["locked", "Locked", "bool"]]
+    keepout: [["layer", "Keep-out layer", "keepout"], ["width", "Width", "length"], ["locked", "Locked", "bool"]]
   };
   const SCH_ROT_OPTS = [["0", "0°"], ["90", "90°"], ["180", "180°"], ["270", "270°"]];
   const SCH_IO_OPTS = [["unspecified", "Unspecified"], ["input", "Input"], ["output", "Output"], ["bidirectional", "Bidirectional"]];
@@ -109,30 +108,30 @@ globalThis.WafflePCBEdit = (() => {
   const SCH_FIELDS = {
     part: [["value", "Comment", "text"], ...XY, ROT, ["mirror", "Mirrored", "bool"], ["showRef", "Show designator", "bool"], ["showValue", "Show comment", "bool"], ["componentKind", "Component type", "select", SCH_COMP_OPTS], LOCK],
     wire: [["width", "Width", "length"], ...SIG_FULL, LOCK],
-    bus: [["net", "Net / Bus", "text"], ["width", "Width", "length"], LOCK],
+    bus: [["net", "Net / bus", "text"], ["width", "Width", "length"], LOCK],
     busentry: [...XY, ROT, ["size", "Size", "length"], LOCK],
-    netlabel: [["text", "Text", "text"], ...XY, ROT, ["size", "Text height", "length"], ...SIG_FULL, LOCK],
-    power: [["text", "Net", "text"], ["style", "Style", "select", SCH_POWER_OPTS], ["direction", "Rotation (°)", "select", SCH_DIR_OPTS], ["showName", "Show net name", "bool"], ...XY, ...SIG_SHORT, LOCK],
-    port: [["text", "Name", "text"], ["io", "I/O type", "select", SCH_IO_OPTS], ["harnessType", "Harness type", "text"], ["width", "Width", "length"], ROT, ...XY, ...SIG_SHORT, LOCK],
-    offsheet: [["text", "Name", "text"], ["io", "I/O type", "select", SCH_IO_OPTS], ["harnessType", "Harness type", "text"], ROT, ...XY, ...SIG_SHORT, LOCK],
+    netlabel: [...XY, ROT, ["text", "Text", "text"], ["size", "Text height", "length"], ...SIG_FULL, LOCK],
+    power: [...XY, ["direction", "Rotation (°)", "select", SCH_DIR_OPTS], ["text", "Net", "text"], ["style", "Style", "select", SCH_POWER_OPTS], ["showName", "Show net name", "bool"], ...SIG_SHORT, LOCK],
+    port: [...XY, ROT, ["text", "Name", "text"], ["io", "I/O type", "select", SCH_IO_OPTS], ["harnessType", "Harness type", "text"], ["width", "Width", "length"], ...SIG_SHORT, LOCK],
+    offsheet: [...XY, ROT, ["text", "Name", "text"], ["io", "I/O type", "select", SCH_IO_OPTS], ["harnessType", "Harness type", "text"], ...SIG_SHORT, LOCK],
     junction: [...XY, ["size", "Size", "length"], LOCK],
-    sheetsymbol: [["name", "Designator", "text"], ["file", "File", "text"], ...XY, ...WH, LOCK],
-    label: [["text", "Text", "text"], ...XY, ROT, ["size", "Text height", "length"], ["url", "URL", "text"], LOCK],
-    textframe: [["text", "Text", "text"], ...XY, ...WH, ["size", "Text height", "length"], ["note", "Note style", "bool"], ["border", "Border", "bool"], ["fill", "Fill colour", "color"], ["url", "URL", "text"], LOCK],
-    note: [["text", "Text", "text"], ...XY, ...WH, ["size", "Text height", "length"], ["note", "Note style", "bool"], ["border", "Border", "bool"], ["fill", "Fill colour", "color"], LOCK],
-    frame: [["text", "Name", "text"], ...XY, ...WH, LOCK],
+    sheetsymbol: [...XY, ["name", "Designator", "text"], ["file", "File", "text"], ...WH, LOCK],
+    label: [...XY, ROT, ["text", "Text", "text"], ["size", "Text height", "length"], ["url", "URL", "text"], LOCK],
+    textframe: [...XY, ["text", "Text", "text"], ...WH, ["size", "Text height", "length"], ["note", "Note style", "bool"], ["border", "Border", "bool"], ["fill", "Fill colour", "color"], ["url", "URL", "text"], LOCK],
+    note: [...XY, ["text", "Text", "text"], ...WH, ["size", "Text height", "length"], ["note", "Note style", "bool"], ["border", "Border", "bool"], ["fill", "Fill colour", "color"], LOCK],
+    frame: [...XY, ["text", "Name", "text"], ...WH, LOCK],
     noerc: [...XY, ["symbol", "Symbol", "select", SCH_NOERC_OPTS], ["color", "Colour", "color"], LOCK],
     graphic: [["width", "Width", "length"], ["closed", "Closed", "bool"], ["fill", "Filled", "bool"], LOCK],
     image: [...XY, ...WH, LOCK],
-    compilemask: [["enabled", "Enabled", "bool"], ["text", "Label", "text"], ...XY, ...WH, LOCK],
-    blanket: [["text", "Name", "text"], ...XY, ...WH, ["signal", "Signal", "text"], ["netClass", "Net class", "text"], ["diffPair", "Differential pair", "text"], ["tags", "Tags", "text"], LOCK],
-    directive: [["text", "Label", "text"], ...XY, ROT, ["netClass", "Net class", "text"], ["diffPair", "Differential pair", "text"], ["signal", "Signal", "text"], ["polarity", "Polarity", "select", SCH_POL_OPTS], ["tags", "Tags", "text"], LOCK],
-    harnessconnector: [["harnessType", "Harness type", "text"], ...XY, ...WH, LOCK],
+    compilemask: [...XY, ["enabled", "Enabled", "bool"], ["text", "Label", "text"], ...WH, LOCK],
+    blanket: [...XY, ["text", "Name", "text"], ...WH, ["signal", "Signal", "text"], ["tags", "Tags", "text"], ["netClass", "Net class", "text"], ["diffPair", "Differential pair", "text"], LOCK],
+    directive: [...XY, ROT, ["text", "Label", "text"], ["netClass", "Net class", "text"], ["diffPair", "Differential pair", "text"], ["signal", "Signal", "text"], ["polarity", "Polarity", "select", SCH_POL_OPTS], ["tags", "Tags", "text"], LOCK],
+    harnessconnector: [...XY, ["harnessType", "Harness type", "text"], ...WH, LOCK],
     signalharness: [["width", "Width", "length"], LOCK]
   };
   const BOOL_FALSE_DEF = new Set(["mirror", "note", "closed"]);
   const BOOL_TRUE_DEF = new Set(["plated", "showRef", "showValue", "showName", "border", "enabled"]);
-  function read(i, key, doc) {
+  function read(i, key, doc, library) {
     if (key === "side") return isBottom(i) ? "Bottom" : "Top";
     if (key === "locked") return isLocked(i);
     if (BOOL_FALSE_DEF.has(key)) return !!i[key];
@@ -140,7 +139,7 @@ globalThis.WafflePCBEdit = (() => {
     if (key === "fill") return doc?.kind === "schematic" && i.kind === "graphic" ? !!i.fill : i.fill || (i.note ? "#ffffd5" : "#ffffff");
     if (key === "color") return i.color || (Array.isArray(i.checks) && i.checks.length ? "#d97706" : "#ff0000");
     if (key === "symbol") return i.symbol || (Array.isArray(i.checks) && i.checks.length ? "triangle" : "cross");
-    if (key === "componentKind") return globalThis.WaffleSchObjects?.componentKind?.(i) || i.componentKind || "standard";
+    if (key === "componentKind") return Waffle.componentKind(i, library?.get(i.def));
     if (key === "io") return A()?.offsheetIO?.(i.io) || i.io || "unspecified";
     if (key === "style") return i.style || "gnd";
     if (key === "direction") return String(i.direction ?? 0);
@@ -167,8 +166,9 @@ globalThis.WafflePCBEdit = (() => {
     return "";
   }
   /** Kinds in the selection and, when they share one kind, the shared fields (VARIES when mixed). A caller that
-   *  holds the selected objects gives them (given), in the order they were selected, and the list is not read. */
-  function sharedFields(doc, ids, given) {
+   *  holds the selected objects gives them (given), in the order they were selected, and the list is not read.
+   *  library: the definitions by id, for what a part has from its symbol. */
+  function sharedFields(doc, ids, given, library) {
     const s = ids instanceof Set ? ids : new Set(ids), items = given || doc.items.filter(i => s.has(i.id)), kinds = new Map(), byKind = new Map();
     for (const i of items) {
       const k = bucketKind(doc, i);
@@ -191,7 +191,7 @@ globalThis.WafflePCBEdit = (() => {
       const scope = board ? items.filter(i => !lacks(i, key)) : items;
       if (!scope.length) return [];
       if (key === "layer" && kind === "polygon" && items.every(i => i.cutout)) type = "cutoutlayer";
-      const first = read(scope[0], key, doc), same = scope.every(i => { const v = read(i, key, doc); return v === first || typeof v === "number" && Math.abs(v - first) < 1e-9; });
+      const first = read(scope[0], key, doc, library), same = scope.every(i => { const v = read(i, key, doc, library); return v === first || typeof v === "number" && Math.abs(v - first) < 1e-9; });
       return [{key, label, type, ...(options ? {options} : {}), value: same ? first : VARIES}];
     });
     return {kinds, byKind, kind, ...(allKeepout ? {keepout: true} : {}), items, fields};
@@ -401,10 +401,15 @@ globalThis.WafflePCBEdit = (() => {
       case "plated": case "showRef": case "showValue": case "showName": case "border": case "enabled": if (value) delete i[key]; else i[key] = false; return;
       case "note": case "closed": setOrDelete(i, key, !!value); return;
       case "fill": if (i.kind === "graphic") { setOrDelete(i, key, !!value); return; } break;
-      case "componentKind": setOrDelete(i, key, value !== "standard" && value); return;
+      // A type is stated where the part would be of another one without it: by its symbol, or by its record in the source file.
+      case "componentKind": setOrDelete(i, key, (value !== Waffle.componentKind(null, defs.get(i.def)) || i.sourceRecord && i[key]) && value); return;
       case "symbol": setOrDelete(i, key, value !== "cross" && value); return;
       case "io": setOrDelete(i, key, !(i.kind === "offsheet" && value === "unspecified") && value); return;
-      case "signal": case "netClass": case "diffPair": case "url": case "file": case "harnessType": case "footprintName": setOrDelete(i, key, String(value ?? "").trim()); return;
+      case "signal": case "netClass": case "diffPair": case "url": case "file": case "harnessType": setOrDelete(i, key, String(value ?? "").trim()); return;
+      case "footprintName":
+        if (!part) return NOT_HERE;
+        if (chooseFootprint(i, defs.get(i.def), String(value ?? "").trim(), !sheet)) c.bodies.push(i.ref);
+        return;
       case "number": setOrDelete(i, key, value); return;
       case "name": if (i.kind === "polygon") { setOrDelete(i, key, value); return; } break;
     }
@@ -459,13 +464,14 @@ globalThis.WafflePCBEdit = (() => {
     let changed = 0;
     const done = i => { changed++; o.touched?.add(i); };
     const valueOf = i => o.values?.has(i.id) ? o.values.get(i.id) : value;
-    const c = {doc, defs, layers: boardLayers(doc, defs), notes, touched: o.touched, moves: [], inserted: null};
+    const c = {doc, defs, layers: boardLayers(doc, defs), notes, touched: o.touched, moves: [], bodies: [], inserted: null};
     const refused = key === "ref" ? setRefs(c, items, valueOf) : null;
     for (const i of items) {
       const reason = refused ? refused.get(i) : setOne(c, i, key, valueOf(i));
       if (reason) skipped.push({id: i.id, reason}); else done(i);
     }
     if (c.moves.length) for (const [id, reason] of place(c, project, o)) { skipped.push({id, reason}); changed--; }
+    if (c.bodies.length) notes.add(lostBodies(c.bodies));
     return {changed, skipped, notes: [...notes], ...(c.inserted && {inserted: c.inserted}), ...(c.refused && {refused: true})};
   }
   /** Gives objects their poses (Map id → pose, as applyField takes them) for a program: every one of them, or it
@@ -981,7 +987,7 @@ globalThis.WafflePCBEdit = (() => {
       // (Put back as it was, its tooltips stand: tooltip.js does not read it again.)
       if (filterBuilt?.key === key && filterBuilt.doc.deref() === ctx.doc()) { globalThis.WaffleTooltip?.standing?.([filterBuilt.section]); panel.append(filterBuilt.section); return; }
       const section = el("section", null, "inspect-section pcb-edit-filter-section");
-      section.dataset.collapseKey = "Selection Filter";
+      section.dataset.collapseKey = "Selection filter";
       const header = el("div", null, "inspect-section-heading");
       const head = el("h3", "Selection filter"), count = kinds.filter(([k]) => f[k]).length;
       if (count < kinds.length) head.append(el("span", " " + count + "/" + kinds.length, "pcb-edit-filter-count"));
@@ -1034,7 +1040,7 @@ globalThis.WafflePCBEdit = (() => {
       const S = globalThis.WaffleSchSimilar;
       if (S) { S.open(host); return; }
       const L = globalThis.WaffleLazy;
-      if (!L?.need) { ctx.info("Find Similar Objects is unavailable in this build."); return; }
+      if (!L?.need) { ctx.info("Find similar objects is unavailable in this build."); return; }
       L.need("WaffleSchSimilar").then(m => m.open(host), e => ctx.info(e.message));
     }
 
@@ -1078,7 +1084,7 @@ globalThis.WafflePCBEdit = (() => {
         case "find-similar": if (ctx.pcb()) openPropertiesDialog(ui => ui.findSimilarDialog()); else if (d?.kind === "schematic") schSimilar(); return true;
         case "snap-object": changeSnap("objects", !snapPrefs.objects); ctx.info("Object snap " + (snapPrefs.objects ? "on" : "off") + "."); return true;
         case "snap-options": openPropertiesDialog(ui => ui.snapPopover(document.querySelector('[data-action="snap-options"]'))); return true;
-        case "hud": hud = !hud; if (!hud) { overlay && overlayCanvas && overlay.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height); } else paintOverlay(); ctx.info("Heads-up display " + (hud ? "on" : "off") + "[ ({hud})]."); return true;
+        case "hud": hud = !hud; ctx.dismissHover(); if (!hud) { overlay && overlayCanvas && overlay.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height); } else paintOverlay(); ctx.info("Heads-up display " + (hud ? "on" : "off") + "[ ({hud})]."); return true;
         case "teardrops":
           if (globalThis.WaffleTeardrops) WaffleTeardrops.open(Object.assign(WaffleProjectSession.command(ctx), {selection: [...ctx.selection()]}));
           else ctx.info("This feature is unavailable in this build.");

@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 function load(name) { require(require("../support/app-source-paths.cjs").appFile(name + ".js")); }
-for (const name of ["model", "parts", "component-families", "pcb-appearance", "pcb-pours", "board-shape",
+for (const name of ["model", "net-ties", "parts", "component-families", "pcb-appearance", "pcb-pours", "board-shape",
   "stackup", "variants", "step-export", "mcad", "drawing-views"]) load(name);
 
 const A = Waffle, V = WaffleVariants;
@@ -276,4 +276,25 @@ for (const name of ["Full", "Lean"]) {
   }
 }
 assert.equal(JSON.stringify(project), original);
+// The assembly drawing of a large panel: more pads than a call takes arguments.
+{
+  const pads = 130000, fp = {pads: Array.from({length: pads}, (_, i) => ({number: String(i), x: i % 400, y: Math.floor(i / 400), w: .5, h: .5}))};
+  const item = board.items.find(i => i.ref === "R1"), drawn = F.assembly({doc: board, outline: [], parts: [{item, fp, side: "Top"}]}, "Top", F.settle({date})).content;
+  assert.equal(drawn.split('<g id="pads"')[1].split("</g>")[0].trim().split("\n").length, pads + 1);
+}
+// WaffleFabOutputs.build forwards options.variant (explicit variant and explicit base design).
+{
+  const builtLean = F.build(project, board.id, {date, variant: "lean"});
+  assert.equal(builtLean.model.project.variantApplied?.id, "lean", "build() applies requested variant");
+  const leanPnp = builtLean.files.find(f => f.kind === "pnp").content;
+  const leanAsm = builtLean.files.find(f => f.kind === "assembly" && f.name.endsWith("-Assembly-Top.svg")).content;
+  assert.ok(!/"R2"/.test(leanPnp), "build(variant: lean) omits not-fitted R2 from pick and place");
+  assert.ok(/"R1"/.test(leanPnp) && leanPnp.includes('"Standard 0805"'), "build(variant: lean) uses lean alternate for R1");
+  assert.ok(leanAsm.includes("Variant Lean"), "build(variant: lean) stamps variant in assembly drawing");
+
+  const builtBase = F.build(project, board.id, {date, variant: ""});
+  assert.equal(builtBase.model.project.variantApplied ?? null, null, "build(variant: '') fabricates base design even when another variant is active");
+  const basePnp = builtBase.files.find(f => f.kind === "pnp").content;
+  assert.ok(/"R2"/.test(basePnp) && !/"R3"/.test(basePnp), "build(variant: '') fits R2 and omits base-DNP R3");
+}
 console.log("PASS fitted descriptions, physical footprint, DNP, PCB BOM job reuse and package mismatch warnings");

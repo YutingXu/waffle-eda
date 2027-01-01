@@ -98,7 +98,7 @@ module.exports = async function run(browser) {
     const flyout = page.locator("#active-bar-flyout");
     await flyout.waitFor({state: "visible"});
     const flyoutLabels = await flyout.locator('[role="menuitem"] > span:first-child').allTextContents();
-    assert.deepEqual(flyoutLabels, ["Polygon pour", "Polygon pour cutout", "Solid region", "Fill", "Keepout region", "Keepout track", "Board cutout (polygon)", "Board cutout (rectangle)"]);
+    assert.deepEqual(flyoutLabels, ["Polygon pour", "Polygon pour cutout", "Solid region", "Fill", "Place keepout region", "Place keepout track", "Place polygonal board cutout", "Place rectangular board cutout"]);
     await flyout.getByRole("menuitem", {name: "Polygon pour cutout"}).click();
     await page.waitForFunction(() => globalThis.WafflePCBDrawUI?.session?.id === "pcb-pour-cutout");
     await page.keyboard.press("Escape");
@@ -187,7 +187,7 @@ module.exports = async function run(browser) {
     await ctxMenu.waitFor({state: "visible"});
     const ctxLabels = await ctxMenu.locator('[role="menuitem"]').allTextContents();
     assert.ok(ctxLabels.some(t => /Edit outline/.test(t)), "Edit outline kept on cutout");
-    assert.ok(!ctxLabels.some(t => /Pour Properties/.test(t)), "Pour Properties hidden on cutout");
+    assert.ok(!ctxLabels.some(t => /Pour properties/.test(t)), "Pour properties hidden on cutout");
     assert.ok(!ctxLabels.some(t => /Repour this pour|Repour GND/.test(t)), "Repour this pour hidden on cutout");
     assert.ok(!ctxLabels.some(t => /Select net|Highlight net|Net properties/.test(t)), "Net items hidden on cutout");
     await page.keyboard.press("Escape");
@@ -281,13 +281,13 @@ module.exports = async function run(browser) {
     await page.locator(".polygon-pour-dialog button", {hasText: /^Pour$/}).click();
     await stopped("the pour dialog");
     await page.evaluate(() => WaffleDock.reveal("pours"));
-    await page.locator(".panel-pours button", {hasText: "Repour all"}).click();
+    await page.locator(".panel-pours button", {hasText: /^Repour all$/}).click();
     await page.waitForFunction(() => /^2 pours \(GND Top, GND Bot\) kept their previous copper and stay stale: a design rule could not be applied \(Wide gap/.test(document.querySelector(".panel-pours .pm-status").textContent));
     // A stopped pour's row says it kept its copper only where it has some: a pour shelved and restored has none.
     await page.evaluate(() => { const H = WaffleNavHost, id = H.doc().items.find(i => i.name === "GND Bot").id; H.select([id], id); });
     const row = name => page.locator(".panel-pours .pm-row", {hasText: name}).locator(".pm-why").textContent({timeout: 20000});
     assert.match(await row("GND Bot"), /^Kept its previous copper: a design rule could not be applied \(Wide gap/);
-    for (const name of ["Shelve", "Restore"]) await page.locator(".panel-pours .pm-actions").getByRole("button", {name, exact: true}).click();
+    for (const name of ["Shelve", "Restore"]) await page.locator(".panel-pours .pm-detail .ui-toolbar").getByRole("button", {name, exact: true}).click();
     await page.waitForFunction(() => /^The GND Bot pour has no copper: a design rule could not be applied \(Wide gap/.test(document.querySelector(".panel-pours .pm-status").textContent));
     assert.match(await row("GND Bot"), /^No copper: a design rule could not be applied \(Wide gap/);
     assert.match(await row("GND Top"), /^Kept its previous copper: a design rule could not be applied \(Wide gap/);

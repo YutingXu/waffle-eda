@@ -11,7 +11,7 @@ globalThis.WaffleInspectorHost = (() => {
     const inspectorButton = (text, act, cls) => { const n = btn(text, act, cls); return G.WaffleUI?.button(n, "secondary") ?? n; };
     const expanded = new Set();
     let visible = true, dirty = false, stamp = null;
-    let watched = null, given = null, moved = false;
+    let watched = null, handsBack = null;
     const forms = new Map(), FORMS = 32;
     let formShown = null, formBuilding = null, overviewAside = null, selectionBuilt = null, linkIndex = null;
 
@@ -124,14 +124,9 @@ globalThis.WaffleInspectorHost = (() => {
       watched = panel;
       // Without it a rebuild leaves the keyboard on the page, as before the kit is loaded.
       panel.addEventListener("focusin", () => G.WaffleLazy.need("WaffleUIKit").catch(() => { /* silent: optional-cache */ }), {once: true});
-      // Until something is typed in a field the keyboard was brought back to, Undo there is the design's (editor-keys.js).
-      panel.addEventListener("focusin", e => { given = null; if (moved) e.target.dataset.editorHistory = "field"; moved = false; });
-      panel.addEventListener("input", e => { if (e.isTrusted) delete e.target.dataset.editorHistory; }, true);
-      panel.addEventListener("change", e => { given = e.target.form ? null : e.target; }, true); // (A form gives at its button.)
+      handsBack = G.WaffleEditorKeys.handsBack(panel);
     }
-    // A field that Tab moved on to keeps the keyboard, not the one whose value made this edit: after Enter or a click the
-    // keys are the drawing's again. Another object's fields do not take over what is typed for this one.
-    const keepsKeyboard = (from, alike) => (moved = alike && from !== given) || from.matches("[data-selection-kind],[data-keepout-restriction],[data-planned]");
+    const keepsKeyboard = (from, alike) => handsBack(from, alike) || from.matches("[data-selection-kind],[data-keepout-restriction],[data-planned]");
 
     function revealInspector(launch = false) {
       if (dirty && $("inspector")?.getClientRects().length) { visible = true; inspect(false, launch); }
@@ -423,7 +418,7 @@ globalThis.WaffleInspectorHost = (() => {
         const changeLayer = v => h.changeRouteLayer(v);
         if (!options.includes(h.layer())) changeLayer(options[0] || "");
         const s = section(panel, h.toolName(h.tool()));
-        field(s, "Copper layer", h.layer(), v => { changeLayer(v); h.syncLayerControl(); inspect(); h.draw(); }, {values: options}).disabled = !options.length;
+        field(s, "Copper layer", h.layer(), v => { changeLayer(v); h.syncLayerControl(); inspect(); h.draw(); }, {values: options.map(name => [name, WaffleLayers.name(name)])}).disabled = !options.length;
         if (h.routing()) field(s, h.unitLabel("Width"), h.routeWidth(), v => h.setRouteWidth(v), {length: true, min: .001});
         field(s, "Net", h.routeNet(), v => h.setRouteNet(v), {allowEmpty: true});
       }
@@ -452,6 +447,22 @@ globalThis.WaffleInspectorHost = (() => {
           const g = at[key] ||= ((order.slice(0, order.indexOf(key)).reverse().map(k => at[k]).find(n => n && n.parentNode === s.parentNode) || s).after(node ||= section(document.createDocumentFragment(), key)), node);
           return g.querySelector(":scope > .ui-collapse > .ui-collapse-content") || g;
         };
+        // Where the object is comes first in every form; a component's names stand before it.
+        const place = () => {
+          if (!("x" in item)) return;
+          const p = group("Placement");
+          for (const k of ["x", "y"]) field(p, h.unitLabel(k.toUpperCase()), item[k], v => {
+            if (pcbEdit && !pcbEdit.guardLocked([item.id], "Move")) { inspect(); return; }
+            set(k, v);
+          }, {length: true, key: k});
+          if (item.kind !== "part") return;
+          // One component takes any typed angle, on a sheet as on a board; several on a sheet choose a quarter turn.
+          field(p, "Rotation (°)", item.angle || 0, v => {
+            if (pcbEdit && !pcbEdit.guardLocked([item.id], "Rotate")) { inspect(); return; }
+            set("angle", v);
+          }, {number: true, numericUnit: "deg", key: "angle", or: 0, period: 360});
+        };
+        if (item.kind !== "part") place();
         let linkedParts = null;
         if (item.kind === "part") {
           if (pcb && !G.WaffleSupportPlaceUI) G.WaffleLazy?.need?.("WaffleSupportPlaceUI").catch(() => {});
@@ -466,14 +477,7 @@ globalThis.WaffleInspectorHost = (() => {
             const footprint = parent => {
               const fp = activeFp(), fps = A.footprintsOf(def);
               if (fps.length > 1) {
-                const fpSel = field(parent, "Footprint", fp?.name || fps[0].name, v => {
-                  if (pcbEdit && !pcbEdit.guardLocked([item.id], "Change footprint")) { inspect(); return; }
-                  editItem(() => {
-                    const isDef = def.footprint && String(def.footprint.name || "").trim().toUpperCase() === String(v).trim().toUpperCase();
-                    if (isDef) delete item.footprintName; else item.footprintName = v;
-                    if (item.pinNets) { const next = A.resolveFootprint(def, item); const keep = new Set((next?.pads || []).map(p => String(p.number))); item.pinNets = Object.fromEntries(Object.entries(item.pinNets).filter(([k]) => keep.has(k))); }
-                  });
-                }, {values: fps.map(f => f.name)});
+                const fpSel = field(parent, "Footprint", fp?.name || fps[0].name, v => set("footprintName", v), {values: fps.map(f => f.name)});
                 fpSel.dataset.partFootprint = "1";
               } else row(parent, "Footprint", fp?.name || def.name);
               return parent.lastChild;
@@ -515,6 +519,7 @@ globalThis.WaffleInspectorHost = (() => {
           else if (matches.length) s.append(inspectorButton("Show on board", go));
           else if (!pcb) s.append(inspectorButton("Place footprint on board", () => h.placeLinkedFromInspector(item, def)));
         }
+        if (item.kind === "part") place();
         if (G.WaffleSchObjects) {
           if (item.kind === "part") {
             if (!pcb) { if (formBuilding) formBuilding.ok = false; G.WaffleSchObjects.inspector(s, item, h.schCtx(editItem)); }
@@ -522,24 +527,13 @@ globalThis.WaffleInspectorHost = (() => {
           } else if (!pcb) G.WaffleSchObjects.inspector(s, item, h.schCtx(editItem));
         } else if (board && formBuilding) formBuilding.ok = false;
         if (item.kind === "label" && pcb && G.WafflePCBText) bound(() => G.WafflePCBText.inspector(s, item, fn => editItem(() => fn(item)), h.unit(), {info: h.info, setField: (text, key, v) => navHost.setField([text], key, v, {doc: d})}));
-        else if (item.kind === "label" || item.kind === "netlabel") { if (formBuilding) formBuilding.ok = false; field(s, "Text", item.text, v => set("text", v)); }
+        else if (item.kind === "label" && pcb) { if (formBuilding) formBuilding.ok = false; field(s, "Text", item.text, v => set("text", v)); }
         if (!pcb) G.WaffleSchObjects?.directives?.(s, item, h.schCtx(editItem));
-        if ("x" in item) {
-          const p = group("Placement");
-          for (const k of ["x", "y"]) field(p, h.unitLabel(k.toUpperCase()), item[k], v => {
-            if (pcbEdit && !pcbEdit.guardLocked([item.id], "Move")) { inspect(); return; }
-            set(k, v);
-          }, {length: true, key: k});
-          if (item.kind === "part") field(p, "Rotation (°)", item.angle || 0, v => {
-            if (pcbEdit && !pcbEdit.guardLocked([item.id], "Rotate")) { inspect(); return; }
-            set("angle", v);
-          }, {number: true, numericUnit: "deg", key: "angle", or: 0, period: 360});
-        }
         bound(() => { if (pcb) G.WafflePCBDrawUI?.inspectItem(s, item); });
         bound(() => pcbEdit?.inspectItem(s, item, group));
         if (item.kind === "track") inspectMeander(panel, d, [item]);
         if (item.kind === "part") {
-          const extend = (inspector, target) => inspector.extend(target, item, def, {pcb, unit: h.unit(), edit: editItem, info: h.info, group, definition: i => defs.get(i.def)});
+          const extend = (inspector, target) => inspector.extend(target, item, def, {pcb, unit: h.unit(), edit: editItem, set, info: h.info, group, definition: i => defs.get(i.def)});
           if (G.WafflePartInspector) bound(() => extend(G.WafflePartInspector, s));
           else { if (formBuilding) formBuilding.ok = false; G.WaffleLazy?.appendOnLoad("WafflePartInspector", s, extend, h.info); }
           if (board) last = () => bound(() => G.WaffleSupportPlaceUI?.inspect?.(panel, item));
@@ -564,15 +558,15 @@ globalThis.WaffleInspectorHost = (() => {
         row(s, pcb ? "Tracks" : "Wires", String(lines));
         {
           const sch = pcb && !parts && project.documents.some(x => x.kind === "schematic" && x.items.some(i => i.kind === "part"));
-          const next = pcb ? (!parts && sch ? ["This board has no components yet. Pull them in from the schematic.", "Update PCB Document (Design › Update PCB document…)", "eco"]
+          const next = pcb ? (!parts && sch ? ["This board has no components yet. Pull them in from the schematic.", "Update PCB document (Design › Update PCB document…)", "eco"]
             : !parts ? ["Empty board. Place a component, or draw on a schematic first.", "Place component[ ({library})]", "library"]
-            : !d.outline.length ? ["Set the board shape before routing.", "Define Board Shape…", "board-wizard"] : null)
+            : !d.outline.length ? ["Set the board shape before routing.", "Define board shape…", "board-wizard"] : null)
             : !d.items.length ? ["Empty sheet. Place a component to start, then wire it up.", "Place component[ ({library})]", "library"] : null;
           if (next) s.append(el("p", next[0], "side-note empty-hint"), inspectorButton(G.WaffleKeymap.phrase(next[1]), next[2]));
         }
         if (pcb && !d.outline.length) {
-          if (!parts) s.append(inspectorButton("Define Board Shape…", "board-wizard"));
-          s.append(inspectorButton("Enter Coordinates…", () => h.outlineDialog(d)));
+          if (!parts) s.append(inspectorButton("Define board shape…", "board-wizard"));
+          s.append(inspectorButton("Enter coordinates…", () => h.outlineDialog(d)));
         }
         const parentSheet = !pcb && G.WaffleHierarchy?.parentOf(project, d.id);
         if (parentSheet) s.append(inspectorButton("Up to " + parentSheet.doc.name + " · " + parentSheet.symbol.name, "sch-hierarchy-up"));

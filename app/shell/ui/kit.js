@@ -16,15 +16,15 @@ globalThis.WaffleUIKit = (() => {
     return () => {};
   };
   /** @param {string} tag @param {string} [cls] @param {string|null} [text] */
-  function el(tag, cls, text, targetDoc = doc) {
-    const n = targetDoc.createElement(tag);
+  function el(tag, cls, text, targetDoc) {
+    const n = (targetDoc || doc).createElement(tag);
     if (cls) n.className = cls;
     if (text != null) n.textContent = text;
     return n;
   }
   /** @param {string} name the icon-bank id without "i-" */
-  function icon(name, targetDoc = doc) {
-    const ns = "http://www.w3.org/2000/svg", svg = targetDoc.createElementNS(ns, "svg"), use = targetDoc.createElementNS(ns, "use");
+  function icon(name, targetDoc) {
+    const ns = "http://www.w3.org/2000/svg", d = targetDoc || doc, svg = d.createElementNS(ns, "svg"), use = d.createElementNS(ns, "use");
     svg.setAttribute("class", "icon"); svg.setAttribute("aria-hidden", "true");
     use.setAttribute("href", "#i-" + name); svg.append(use);
     return svg;
@@ -39,14 +39,13 @@ globalThis.WaffleUIKit = (() => {
   const tone = (node, value) => { if (value) node.dataset.tone = value; else delete node.dataset.tone; return node; };
 
   /** A text button. variant: "secondary" (default), "primary", "quiet" or "danger"; size "sm", "md" or "lg". */
-  function button(label, {variant = "secondary", size, run, title, pressed, disabled} = {}) {
-    return globalThis.WaffleUI.nativeButton(label, null, null, title, {variant, size, run, pressed, disabled});
+  function button(label, {variant = "secondary", size, run, title, pressed, disabled, doc: targetDoc = doc} = {}) {
+    return globalThis.WaffleUI.nativeButton(label, null, null, title, {variant, size, run, pressed, disabled, doc: targetDoc || doc});
   }
   /** A labelled button that opens a menu: a quiet small button with a down chevron. commands are the menu's entries
    *  (or a function that returns them), opened through WaffleNavCommon.actionMenu like every menu button. */
   function menuButton(label, commands, {variant = "quiet", size = "sm", title} = {}) {
     const b = button("", {variant, size, title});
-    b.dataset.menuIndicator = "custom"; // the chevron is its indicator, not the action menu's caret
     b.append(el("span", null, label), icon("chevron"));
     return G.WaffleNavCommon.actionMenu(b, commands);
   }
@@ -96,30 +95,21 @@ globalThis.WaffleUIKit = (() => {
       lead = icon(iconName, d);
       lead.classList.add("ui-chip-icon");
     }
-    const textNode = el("span", "ui-chip-label", label, d);
-    if (onOpen && !buttonRoot) {
-      const act = /** @type {HTMLButtonElement} */ (el("button", "ui-chip-action", null, d));
-      act.type = "button";
-      if (lead) act.append(lead);
-      act.append(textNode);
-      act.addEventListener("click", () => onOpen(c));
-      c.append(act);
-    } else {
-      if (lead) c.append(lead);
-      put(c, textNode);
-    }
+    // What opens is the chip itself, or a button in it beside the one that removes it.
+    const act = /** @type {HTMLButtonElement} */ (onOpen && !buttonRoot ? el("button", "ui-chip-action", null, d) : c);
+    if (act !== c) c.append(act);
+    if (act.tagName === "BUTTON") act.type = "button";
+    if (onOpen && !onToggle) act.addEventListener("click", () => onOpen(c));
+    if (lead) act.append(lead);
+    act.append(el("span", "ui-chip-label", label, d));
     if (title) c.title = title;
     if (invalid) c.dataset.invalid = "true";
     if (onToggle) {
-      const b = /** @type {HTMLButtonElement} */ (c); b.type = "button";
-      b.setAttribute("aria-pressed", String(!!pressed));
-      b.addEventListener("click", () => {
-        const on = b.getAttribute("aria-pressed") !== "true";
-        b.setAttribute("aria-pressed", String(on)); onToggle(on, b);
+      act.setAttribute("aria-pressed", String(!!pressed));
+      act.addEventListener("click", () => {
+        const on = act.getAttribute("aria-pressed") !== "true";
+        act.setAttribute("aria-pressed", String(on)); onToggle(on, act);
       });
-    } else if (onOpen && buttonRoot) {
-      const b = /** @type {HTMLButtonElement} */ (c); b.type = "button";
-      b.addEventListener("click", () => onOpen(c));
     } else if (pressed) c.classList.add("is-on");
     if (onRemove) {
       const x = /** @type {HTMLButtonElement} */ (el("button", "ui-chip-remove", "×", d));
@@ -316,11 +306,11 @@ globalThis.WaffleUIKit = (() => {
     return row;
   }
   /** A dropdown: a native single-line <select>; WaffleSelectPopup opens its list. */
-  function select(options, {value, label, onChange, disabled, native} = {}) {
-    const s = /** @type {HTMLSelectElement} */ (el("select", native ? null : "ui-field"));
+  function select(options, {value, label, onChange, disabled, native, doc: d} = {}) {
+    const s = /** @type {HTMLSelectElement} */ (el("select", native ? null : "ui-field", null, d));
     for (const o of options) {
       const [v, text] = Array.isArray(o) ? o : [o, o];
-      const opt = /** @type {HTMLOptionElement} */ (el("option", null, String(text))); opt.value = String(v); s.append(opt);
+      const opt = /** @type {HTMLOptionElement} */ (el("option", null, String(text), d)); opt.value = String(v); s.append(opt);
     }
     if (value != null) s.value = String(value);
     if (label) s.setAttribute("aria-label", label);
@@ -351,15 +341,23 @@ globalThis.WaffleUIKit = (() => {
     if (meta != null) row.append(typeof meta === "string" ? el("span", "ui-row-meta", meta) : meta);
   }
   /** label.ui-checkbox-row > input.ui-checkbox + text; detail adds a muted sentence under the label, meta a badge or
-   *  swatch at the row's end. */
-  function checkbox(label, {checked, indeterminate, onChange, disabled, detail, meta} = {}) {
+   *  swatch at the row's end. hideLabel names the box by aria-label only, for a box in a column or beside its caption. */
+  function checkbox(label, {checked, indeterminate, onChange, disabled, detail, meta, hideLabel} = {}) {
     const row = el("label", "ui-checkbox-row"), input = /** @type {HTMLInputElement} */ (el("input", "ui-checkbox"));
     input.type = "checkbox"; input.checked = !!checked; input.indeterminate = !!indeterminate;
     if (disabled) input.disabled = true;
     if (onChange) input.addEventListener("change", () => onChange(input.checked, input));
     row.append(input);
-    optionText(row, label, detail, meta);
+    if (hideLabel) input.setAttribute("aria-label", label); else optionText(row, label, detail, meta);
     return row;
+  }
+  // The sliders of one form end together: before they paint, each output takes the width of the form's widest value.
+  function alignSliders(row) {
+    const form = row.closest("dialog,.ui-tool-surface,.ui-popover,#inspector");
+    if (!form) return;
+    const rows = /** @type {HTMLElement[]} */ ([...form.querySelectorAll(".ui-slider-row")]);
+    const width = Math.max(...rows.map(r => parseInt(r.style.getPropertyValue("--ui-slider-output"))));
+    for (const r of rows) r.style.setProperty("--ui-slider-output", width + "ch");
   }
   /** A range slider: input.ui-slider[type=range] with a 4 px track and 14 px primary thumb. output shows its value
    *  beside it (true, or a function that formats the number): the node is then .ui-slider-row, with .input. */
@@ -380,6 +378,7 @@ globalThis.WaffleUIKit = (() => {
     // moves as the value changes and "100 %" or "100 mm" never overflows.
     row.style.setProperty("--ui-slider-output", Math.max(text(min).length, text(max).length) + 1 + "ch");
     row.append(input, out);
+    requestAnimationFrame(() => alignSliders(row));
     return Object.assign(row, {input});
   }
   /** A compact color picker well matching field height and control radius. empty draws "No colour": the well with no
@@ -553,8 +552,11 @@ globalThis.WaffleUIKit = (() => {
     const name = el(check ? "label" : "span", null, caption);
     if (check) name.setAttribute("for", check.id ||= "ui-property-" + ++propertyIds);
     row.append(name, control);
-    if (error) { const e = el("span", "ui-prop-error", error); row.append(e); control.setAttribute?.("aria-invalid", "true"); }
-    else if (help) row.append(el("span", "ui-prop-help", help));
+    const note = error ? el("span", "ui-prop-error", error) : help ? el("span", "ui-prop-help", help) : null;
+    if (error) control.setAttribute?.("aria-invalid", "true");
+    // The note goes where the segments go: beside the caption, or under it where they need the whole row (components.css).
+    if (note && isEl(control) && control.matches(".ui-segmented")) { const box = el("div", "ui-segmented-help"); control.dataset.fill = ""; control.replaceWith(box); box.append(control, note); }
+    else if (note) row.append(note);
     return row;
   }
   /** A hairline-separated settings group with a heading, optional quiet buttons on its heading row and intro note. */
@@ -630,9 +632,9 @@ globalThis.WaffleUIKit = (() => {
    *  accent ink), not a choice. menu gives the row a context menu (the entries of WaffleContextMenu.dropdown, or a
    *  function that returns them), headed by its title: Rename, Duplicate, Delete live there, not as glyphs. lead puts a
    *  checkbox or a status dot in the icon's place (the row's one leading item), at its own size. */
-  function row({title, detail, icon: iconName, lead, meta, actions = [], selected, checked, current, depth, expanded, state, role = "option", reveal = true, run, press, menu} = {}) {
+  function row({title, detail, icon: iconName, lead, meta, actions = [], selected, checked, current, depth, expanded, state, role = "option", reveal = true, run, press, menu, doc: d} = {}) {
     const tree = depth != null || expanded != null;
-    const r = el(run ? "button" : "div", "ui-row" + (tree ? " ui-tree-row" : ""));
+    const r = el(run ? "button" : "div", "ui-row" + (tree ? " ui-tree-row" : ""), null, d);
     if (run) { /** @type {HTMLButtonElement} */ (r).type = "button"; r.addEventListener("click", run); }
     else if (role) r.setAttribute("role", tree ? "treeitem" : role);
     if (press) r.dataset.press = "";
@@ -643,15 +645,15 @@ globalThis.WaffleUIKit = (() => {
     if (current) r.setAttribute("aria-current", "true");
     if (checked != null) { r.setAttribute("role", "radio"); r.setAttribute("aria-checked", String(!!checked)); }
     if (state) r.dataset.state = state;
-    if (tree) r.append(el("span", "ui-disclosure"));
+    if (tree) r.append(el("span", "ui-disclosure", null, d));
     if (lead) { lead.classList.add("ui-row-icon", "ui-row-lead"); r.append(lead); }
-    else if (iconName) { const i = typeof iconName === "string" ? icon(iconName) : iconName; i.classList.add("ui-row-icon"); r.append(i); }
-    const text = el("span", "ui-row-text");
-    text.append(el("span", "ui-row-title", title));
-    if (detail) text.append(el("span", "ui-row-detail", detail));
+    else if (iconName) { const i = typeof iconName === "string" ? icon(iconName, d) : iconName; i.classList.add("ui-row-icon"); r.append(i); }
+    const text = el("span", "ui-row-text", null, d);
+    text.append(el("span", "ui-row-title", title, d));
+    if (detail) text.append(el("span", "ui-row-detail", detail, d));
     r.append(text);
-    if (meta != null) r.append(typeof meta === "string" ? el("span", "ui-row-meta", meta) : meta);
-    if (actions.length) { const a = el("span", "ui-row-actions"); if (reveal) a.dataset.reveal = ""; a.append(...actions); r.append(a); }
+    if (meta != null) r.append(typeof meta === "string" ? el("span", "ui-row-meta", meta, d) : meta);
+    if (actions.length) { const a = el("span", "ui-row-actions", null, d); if (reveal) a.dataset.reveal = reveal === "hover" ? reveal : ""; a.append(...actions); r.append(a); }
     return r;
   }
   /** Edit a list row's name in place: its title becomes a field holding value (the title by default), its text
@@ -666,11 +668,17 @@ globalThis.WaffleUIKit = (() => {
     focusable(row).dataset.editing = "";
     title.replaceWith(input);
     input.focus(); input.select();
+    // Leaving the field keeps the name, but a press on the dialog's Close or Cancel is no answer: it comes before the blur.
+    const dialog = row.closest("dialog");
+    const leave = event => { if (event.target.closest?.("[data-ui-dismiss],.ui-close")) close(null); };
+    let close;
+    dialog?.addEventListener("pointerdown", leave, true);
     return new Promise(resolve => {
       let open = true;
-      const close = name => {
+      close = name => {
         if (!open) return;
         open = false;
+        dialog?.removeEventListener("pointerdown", leave, true);
         title.textContent = name ?? before;
         input.replaceWith(title);
         line?.remove();
@@ -708,9 +716,9 @@ globalThis.WaffleUIKit = (() => {
   }
   /** A list container for rows (listbox or tree). It lends its rows its columns (data-columns), so their meta and
    *  actions line up. fixed gives a picker's list its fixed height of eight rows, which scrolls inside the dialog's body. */
-  function list(rows, {label, role = "listbox", fixed, onSelect, search, multi, followFocus} = {}) {
+  function list(rows, {label, role = "listbox", fixed, onSelect, search, multi, followFocus, doc: d} = {}) {
     if (multi && role !== "listbox") throw Error(`K.list "${label || ""}": multi needs role listbox.`);
-    const l = el("div", "ui-list"); l.setAttribute("role", role); if (label) l.setAttribute("aria-label", label);
+    const l = el("div", "ui-list", null, d); l.setAttribute("role", role); if (label) l.setAttribute("aria-label", label);
     l.dataset.columns = "";
     if (fixed) l.dataset.fixed = "";
     if (multi) l.setAttribute("aria-multiselectable", "true");
@@ -855,20 +863,20 @@ globalThis.WaffleUIKit = (() => {
     return t;
   }
   /** An inline notice. tone: info, success, warning, danger or none. */
-  function notice({tone: toneName, title, text, items, actions = [], live, floating, doc: targetDoc = doc} = {}) {
+  function notice({tone: toneName, title, text, items, details, open, actions = [], live, floating, doc: targetDoc = doc} = {}) {
     const d = targetDoc || doc;
     const n = tone(el("div", "ui-notice", null, d), toneName);
     if (floating) n.dataset.floating = ""; // a banner over the canvas: solid surface under the tint, --elev-2
     if (live) n.setAttribute("role", toneName === "danger" ? "alert" : "status");
     n.append(dot(toneName, {doc: d}));
-    const body = el("div", "ui-notice-text", null, d);
-    if (title) body.append(el("span", "ui-notice-title", title, d), text ? d.createTextNode(" ") : "");
-    if (text) body.append(text);
-    if (items?.length) {
-      const list = el("ul", null, null, d);
-      for (const item of items) list.append(el("li", null, item, d));
-      body.append(list);
-    }
+    const body = el("div", "ui-notice-text", null, d), said = details?.length ? el("span", null, null, d) : body, list = el("ul", null, null, d);
+    if (title) said.append(el("span", "ui-notice-title", title, d), text ? d.createTextNode(" ") : "");
+    if (text) said.append(text);
+    for (const item of (details?.length ? details : items) || []) list.append(el("li", null, item, d));
+    if (said !== body) {
+      const fold = /** @type {HTMLDetailsElement} */ (el("details", null, null, d)), head = el("summary", "ui-disclosure-marker", null, d);
+      fold.open = !!open; G.WaffleUI.labelBy(said, fold, head); head.append(said); fold.append(head, list); body.append(fold);
+    } else if (list.firstChild) body.append(list);
     n.append(body);
     if (actions.length) { const a = el("div", "ui-notice-actions", null, d); a.append(...actions); n.append(a); }
     return n;
@@ -1131,12 +1139,12 @@ globalThis.WaffleUIKit = (() => {
    *  the one now in its place, else on the container. The same control has the same name (its data-key, label or text) in the
    *  same row (the nearest [data-key] or [data-command] around it). A focus that rebuild() sets itself stays. Returns what
    *  rebuild() returns. A surface with text fields in it draws through redraw(). */
-  const keepFocus = (container, rebuild) => refocus(container, rebuild);
+  const keepFocus = (container, rebuild) => refocus(container, () => G.WaffleNavCommon.keepPress(container, rebuild, placeOf));
   // text: what was typed in the focused field and is typed again in the one that takes its place. late: a control that is
   // not there at once may still come (a section that loads); until then the keyboard waits on the container.
   function refocus(container, rebuild, {text, late} = {}) {
     const d = container.ownerDocument, from = d?.activeElement;
-    if (!from || from === container || !container.contains(from)) return rebuild();
+    if (!from || from === container || !container.contains(from)) return G.WaffleContextMenu ? G.WaffleContextMenu.keep(container, rebuild, placeOf) : rebuild();
     const place = placeOf(container, from), {selectionStart, selectionEnd} = from, out = rebuild();
     if (d.activeElement && d.activeElement !== d.body) return out;
     const again = () => {
@@ -1156,19 +1164,20 @@ globalThis.WaffleUIKit = (() => {
   }
   // Where a control stands in its container, asked before that is drawn again. find() is the same control after it, and
   // next() the tab stop now in its place or after it, else the last one. key names it; among(control): what it is told from.
+  /** @param {(n: Element) => any} [among] */
   function placeOf(container, from, among = n => n.getClientRects().length) {
     const ROW = "[data-key],[data-command]", keyOf = n => n.localName + "\n" + (n.dataset.key ?? n.dataset.command);
     const rowOf = n => { const r = n.parentElement.closest(ROW); return r !== container && container.contains(r) ? r : null; };
     const nameOf = n => n.dataset.key != null ? keyOf(n) : [n.localName, n.type === "number" ? "text" : n.type, n.getAttribute("aria-label") || (n.labels?.[0] || n).textContent].join("\n");
     const controls = within => [...within.querySelectorAll("button,a[href],input,select,textarea,summary,[tabindex]")].filter(n => !n.disabled && among(n));
     const row = rowOf(from), rowKey = row && keyOf(row), name = nameOf(from), inRow = row && controls(row).indexOf(from), inAll = controls(container).indexOf(from);
-    // (Controls with one name and no row to tell them apart are told by their order, as long as none came or went.)
+    // (Controls with one name in no row are told by their order while none came or went; one that was off, if its name is its own.)
     const alike = (list, row) => list.filter(n => nameOf(n) === name && (row || !rowOf(n))), twins = alike(controls(row || container), row), nth = twins.indexOf(from);
     const rowNow = () => row && [...container.querySelectorAll(ROW)].find(r => keyOf(r) === rowKey);
     const near = (list, place) => { const stops = list.filter(n => n.tabIndex >= 0 && G.getComputedStyle(n).visibility !== "hidden"); return stops.find(n => list.indexOf(n) >= place) || stops.at(-1); };
     return {
       key: [rowKey, name, nth].join("\n"),
-      find() { const at = rowNow(), now = alike(controls(at || container), at); return twins.length < 2 || now.length === twins.length ? now[Math.max(nth, 0)] : null; },
+      find() { const at = rowNow(), now = alike(controls(at || container), at); return nth < 0 ? twins.length || now.length > 1 ? null : now[0] : twins.length < 2 || now.length === twins.length ? now[nth] : null; },
       next() { const at = rowNow(); return at && near(controls(at), inRow) || near(controls(container), inAll); }
     };
   }
@@ -1225,12 +1234,13 @@ globalThis.WaffleUIKit = (() => {
     on("keydown", e => { if ((e.key === "Enter" || e.key === "Escape") && !e.isComposing) { s.typed = null; pay(); } });
     on("focusout", pay);
     on("scroll", e => { s.scrolled.add(e.target); });
-    // A press that leaves a field is for the control under it, which stays until its click.
+    // A press that leaves a field is for the control under it, which stays until its click. (A click that comes later than
+    // that finds no press: what it changes is drawn at once.)
     on("pointerdown", () => {
       s.press?.abort(); s.press = new AbortController(); s.busy = true;
       const w = winOf(container), at = {capture: true, signal: s.press.signal}, end = () => { s.press?.abort(); s.press = null; };
       w.addEventListener("click", () => { end(); s.busy = false; }, at);
-      for (const type of ["pointerup", "pointercancel", "keydown", "blur"]) w.addEventListener(type, e => { if (type !== "blur" || e.target === w) setTimeout(() => { end(); pay(); }); }, at);
+      for (const type of ["pointerup", "pointercancel", "keydown", "blur"]) w.addEventListener(type, e => { if (type !== "blur" || e.target === w) setTimeout(() => { end(); s.busy = false; pay(); }); }, at);
     }, false);
     holds.set(container, s);
     return s;
@@ -1270,7 +1280,7 @@ globalThis.WaffleUIKit = (() => {
     const w = winOf(container), quiet = e => { if (e.target === from) e.stopImmediatePropagation(); }, types = from ? ["change", "blur", "focusout"] : [];
     for (const type of types) w.addEventListener(type, quiet, true);
     try {
-      if (from && (!keep || keep(from, alike))) refocus(container, draw, {late, text: alike && (!stays && inForm(container, from) || typed && s.units === units) ? from.value : undefined}); else draw();
+      if (from ? !keep || keep(from, alike) : alike) refocus(container, alike ? () => G.WaffleNavCommon.keepPress(container, draw, placeOf) : draw, {late, text: alike && (!stays && inForm(container, from) || typed && s.units === units) ? from.value : undefined}); else draw();
     } finally { for (const type of types) w.removeEventListener(type, quiet, true); }
     if (typed && container.contains(from)) s.typed = from;
     if (!fillDrafts(s.drafts)) { if (late) s.awaited = arriving(container, () => fillDrafts(s.drafts), 0); else s.drafts.clear(); }
@@ -1439,7 +1449,8 @@ globalThis.WaffleUIKit = (() => {
     if (to === from) return; // a label's click comes before its radio's change
     segmentFrom.delete(g);
     const d = docOf(g) || doc, w = winOf(d), root = d.documentElement;
-    if (!from || !to || !from.isConnected || root.matches("[data-theme=hc],[data-theme-id=hc-light],[data-hc]") ||
+    // (the thumb is as tall as the group, so it slides along one line of segments only)
+    if (!from || !to || !from.isConnected || g.firstElementChild.offsetTop !== g.lastElementChild.offsetTop || root.matches("[data-theme=hc],[data-theme-id=hc-light],[data-hc]") ||
       !G.WaffleMotionUI?.moves?.(event)) return;
     const toBg = segFill(to);
     const box = g.getBoundingClientRect(), a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
@@ -1485,5 +1496,5 @@ globalThis.WaffleUIKit = (() => {
   return {el, icon, button, menuButton, iconButton, overflowButton, closeButton, chip, chips, badge, count, dot, field, fieldWith, stepper, adoptStepper, nullableNumber, analysisField, select, switchRow, checkbox, slider, colorWell, radioGroup,
     segmented, tabs, search, adoptSearch, section, propRow, settingGroup, settingRow, row, list, analysisTable, toolbar, toolbarField, notice, empty, progress, jobProgress, statusJob, spinner, statusLine, thumb, pager, steps, codeBlock, diff,
     avatar, overlayLabel,
-    splitter, dragHandle, dropState, keepFocus, redraw, reorderable, nameRow, turn, cite, recording, popover, panel};
+    splitter, dragHandle, dropState, keepFocus, placeOf, redraw, reorderable, nameRow, turn, cite, recording, popover, panel};
 })();

@@ -20,7 +20,8 @@ Object.defineProperty(globalThis, "localStorage", {configurable: true, value: {g
   JSON.stringify([{id: "user-mine", name: "Mine", track: .1, space: .1, viaDrill: .2, viaDiameter: .4, annularRing: .1, pickAndPlace: {centroidMode: "origin"}}])}});
 const page = threads.install();
 require(app + "shell/loader-workers/job-host.js"); for (const name of ["import-worker-client", "translator-jobs"]) require(app + "packages/translator-worker/" + name + ".js");
-globalThis.WaffleLazy = {need: async () => {}}; // all is loaded
+globalThis.WafflePartModels || require(app + "packages/mcad-dxf/part-models.js"); require(app + "packages/mcad-dxf/part-files.js");
+globalThis.WaffleLazy = {need: async name => globalThis[name]}; // all is loaded
 const A = Waffle, R = WaffleRules, RF = WaffleRigidFlex, ST = WaffleStackup, S = WaffleSTEP, options = {git: {available: false}};
 const JOB = {name: "Checks", outputs: [{id: "drc", kind: "drc"}, {id: "bom", kind: "bom"}]};
 const rect = (x0, y0, x1, y1) => { const p = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]; return p.map((a, i) => ({a, b: p[(i + 1) % 4]})); };
@@ -167,7 +168,7 @@ require("../support/async-suite.cjs")(async () => {
     const sent = /^(general\.language|schematic\.(singleNegation|convertSpecialStrings)|butter\.odb)$/;
     const editor = /^(pcb\.(livePours|livePourDrag|speculativeRepour|trackWidth|viaDrill|viaDiameter)|routing\.liveReturnPath)$/;
     const texts = ALL.map(name => [name, fs.readFileSync(app + name, "utf8").replace(/\/\*[^]*?\*\/|(^|\s)\/\/.*$/gm, "$1")]);
-    const keys = texts.flatMap(([name, text]) => [...text.matchAll(/WafflePrefs?\)?\??\.get(?:\?\.)?\(\s*(?:"([^"]+)"|([^,)]+))/g)].map(([, key, held]) => key || name + " " + held));
+    const keys = texts.flatMap(([name, text]) => [...text.matchAll(/(?:WafflePrefs?\)?\??\.get|WaffleKernelHost\??\.pref)(?:\?\.)?\(\s*(?:"([^"]+)"|([^,)]+))/g)].map(([, key, held]) => key || name + " " + held));
     const others = new Set(keys.filter(key => !sent.test(key) && !editor.test(key)));
     // Keys held in a variable: the checks that a preference turns on, none of them asked for by a release, and a panel's columns.
     assert.ok(keys.length > 10); assert.deepEqual([...others], ["packages/drc/rules.js key", "shell/problems-diagnostics/messages.js COLUMN_PREF"]);

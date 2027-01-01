@@ -2,7 +2,7 @@
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
 // Start page: new project (blank or from a template), open, recent projects, the example design
 // and an offline Getting Started guide. Shown at launch when no project is open (Preferences › General)
-// and from File › Start page; File › New project opens it on the templates.
+// and from Help › Start page; File › New project opens it on the templates.
 //
 //   WaffleStartPage.open({focus: "templates"|"recent", launch, welcome})  WaffleStartPage.close()
 //   WaffleStartPage.recent() -> Promise<[{name, path, when, timeKind, kind, badge, badgeKind, thumbnail, open()}]>
@@ -481,7 +481,7 @@ globalThis.WaffleStartPage = (() => {
     mark.src = "brand/waffle-mark-butter.svg"; mark.alt = ""; mark.width = mark.height = 48;
     const release = globalThis.WaffleAbout;
     head.append(mark, welcomeWordmark(), el("p", "sp-release", t("start.release_label", {
-      name:release?.CODENAME ?? "Butter", version:release?.VERSION ?? "0.8.9",
+      name:release?.CODENAME ?? "Butter", version:release?.VERSION ?? "0.8.10",
     })));
     const actions = el("nav", "sp-actions"); actions.setAttribute("aria-label", "Start");
     const fresh = startAction("new", "New project…", "plus", () => pend(h => h?.act?.("new")));
@@ -505,7 +505,7 @@ globalThis.WaffleStartPage = (() => {
 
     const title = el("h1", "sp-page-title", "Welcome to Waffle"); title.id = "sp-title";
     const rightHead = el("header", "sp-right-head"), filter = el("input", "ui-field");
-    filter.type = "search"; filter.placeholder = "Filter"; filter.setAttribute("aria-label", "Filter recent projects");
+    filter.type = "search"; filter.placeholder = "Filter recent projects"; filter.setAttribute("aria-label", "Filter recent projects");
     filter.oninput = () => paintRecent();
     const filterWrap = WaffleUI.searchField(filter); filterWrap.classList.add("sp-filter");
     rightHead.append(title, filterWrap);
@@ -536,7 +536,7 @@ globalThis.WaffleStartPage = (() => {
     const link = (text, fn) => button(text, fn, null, "quiet", "sm");
     const tutorial = link("Your first board · 10 min", () => run("tutorial"));
     learn.append(el("span", "sp-learn-label", "Learn"), tutorial, link("Getting started", openGuide),
-      link("Keyboard shortcuts", () => run("shortcuts")), link("What’s new", () => run("whats-new")));
+      link("Shortcut reference", () => run("shortcuts")), link("What’s new", () => run("whats-new")));
     const welcome = el("div", "sp-welcome");
     const st = el("p", "sp-status"); st.setAttribute("role", "status"); st.setAttribute("aria-live", "polite");
     right.append(rightHead, coming, recentSection, templates, learn, welcome, st);
@@ -648,7 +648,7 @@ globalThis.WaffleStartPage = (() => {
   }
   function renderTutorial() {
     const v = tutorialProgress();
-    ui.tutorial.textContent = v && !v.finished && v.index > 0 ? "Resume Your First Board" : "Your first board · 10 min";
+    ui.tutorial.textContent = v && !v.finished && v.index > 0 ? "Resume your first board" : "Your first board · 10 min";
   }
   function renderTemplates() {
     ui.grid.replaceChildren();

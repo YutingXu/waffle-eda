@@ -152,7 +152,7 @@ async function testEditor(browser, {dpr, width, height, theme}) {
 
     const grid = page.locator("#status-grid-menu");
     await grid.locator("summary").click();
-    await grid.getByRole("menuitemcheckbox",{name:"Show grid"}).waitFor();
+    await grid.getByRole("menuitemcheckbox",{name:"Visible grid"}).waitFor();
     await check("Status Grid menu",["#status-grid-menu > .menu-items,#status-grid-menu [role^=menuitem]"]);
     await page.keyboard.press("Escape");
 
@@ -263,8 +263,9 @@ async function testEditor(browser, {dpr, width, height, theme}) {
 
 // WebKit (the macOS app) has no calc-size(), which rounds content-sized chrome up to whole pixels in CSS.
 // Emulate that here: CSS.supports() says no and those widths fall back to auto, as WebKit drops the
-// declaration. WaffleWholePixels then rounds the same boxes, so menu titles, document and dock tabs and
-// context menus (and the labels after them) still start on whole pixels, with no label cut short.
+// declaration, and text is as wide as its glyphs, which Chromium on Linux rounds to whole pixels unless asked for
+// precision. WaffleWholePixels then rounds the same boxes, so menu titles, document and dock tabs and context menus
+// (and the labels after them) still start on whole pixels, with no label cut short.
 async function withoutCalcSize(browser) {
   const page = await browser.newPage({viewport:{width:1440,height:900}});
   page.setDefaultTimeout(6500);
@@ -276,7 +277,7 @@ async function withoutCalcSize(browser) {
       CSS.supports = (...args) => !args.join(" ").includes("calc-size") && supports(...args);
       addEventListener("DOMContentLoaded", () => {
         const style = document.createElement("style");
-        style.textContent = ":is(.work-menu > summary,.document-tab,.dock-tab-wrap,.dock-tab,.nav-menu) {inline-size:auto !important}";
+        style.textContent = ":is(.work-menu > summary,.document-tab,.dock-tab-wrap,.dock-tab,.nav-menu) {inline-size:auto !important} * {text-rendering:geometricPrecision !important}";
         document.head.append(style);
       });
     });

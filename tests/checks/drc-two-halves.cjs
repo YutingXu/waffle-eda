@@ -5,11 +5,11 @@
 // current, they do not go and come back, and one of an object that is gone goes at once. A board without pours, or one
 // whose copper stays, has one request. The view here is the page's own, over the board worker's engine in this thread.
 // Run: node tests/checks/drc-two-halves.cjs
-const assert = require("node:assert/strict");
+const {assert, withOwnTime} = require("../support/kernel-test.cjs");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["model", "nav-common", "spatial", "connectivity", "connectivity-live", "rules", "drc", "drc-findings", "checks", "drc-pours", "drc-online", "drc-fixes", "drc-view", "shell/problems-diagnostics/problem-marks",
   "drc-markers", "drc-certs", "waivers", "drc-waivers", "undo-store", "pcb-appearance", "stackup", "viastack", "board-shape", "pcb-pours", "polygon-pour", "stroke-font", "vectorize", "pcb-text-rich", "pcb-text",
-  "pcb-draw", "kernel/geometry/mask-openings", "kernel/geometry/resolved-geometry-curves", "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "parts", "drc-worker"]) require(appFile(m + ".js"));
+  "pcb-draw", "kernel/geometry/mask-openings", "kernel/geometry/resolved-geometry-curves", "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "parts", "finding-table", "drc-worker"]) require(appFile(m + ".js"));
 const P = WafflePolygonPour, U = WaffleUndoStore, J = WaffleJournal, R = WaffleRules, V = WaffleDRCView, K = WaffleChecks, rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
 const track = (id, net, ...points) => ({id, kind: "track", net, layer: "Top", width: .2, points}), via = (id, net, x, y) => ({id, kind: "via", net, x, y, diameter: .6, drill: .3, layer: "Multi"});
 // Four pads of the pour's net, each with tracks of another net about it that leave it one spoke. Two of those tracks are
@@ -87,7 +87,7 @@ async function open(pours) {
 }
 let passed = 0;
 const test = async (name, fn) => { await fn(); passed++; console.log("ok - " + name); };
-require("../support/async-suite.cjs")(async () => {
+require("../support/async-suite.cjs")(() => withOwnTime(async () => {
   await test("an edit that a refill follows: each half once, and the copper's last findings stay, pending", async () => {
     await open(true); same("opened");
     assert.equal(thermals(shown()).length, 4); assert.deepEqual(of("unrouted")(V.netWide(doc.id)).map(v => v.net).includes("LONG"), true);
@@ -163,5 +163,154 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(requests, ["online"]); assert.equal(settled.length, 0, "and waits for no copper"); assert.equal(V.status(), null);
     assert.deepEqual([count(runs, "drc"), count(runs, "drc-shorts")], [1, 1]); same("without pours");
   });
+  await test("P0-7: viaStub rule change defers when copper is false, and netAntennae does not run on stale pours", async () => {
+    require(appFile("via-stubs.js"));
+    assert.equal(R.types.viaStub.poured(), "board", "rules.js already declares viaStub reads poured copper");
+    // Part 1: viaStub must NOT be in SELF, so editing a viaStub rule while copper===false defers until refill.
+    const p4 = Waffle.project("ViaStubDefer"), d4 = p4.documents.find(x => x.kind === "pcb");
+    d4.outline = rect(0, 0, 30, 30);
+    d4.stackup = WaffleStackup.build(["Signal", "Plane", "Signal", "Signal"]);
+    d4.items = [
+      via("v1", "GND", 10, 10),
+      track("t1", "GND", [5, 10], [10, 10]),
+      P.make(rect(2, 2, 28, 28), {id: "p_in1", net: "GND", layer: "Inner 1", removeDeadCopper: false})
+    ];
+    P.apply(d4, defs, {project: p4, reuse: false});
+    const r4 = R.create();
+    r4.list.push({id: "vs1", type: "viaStub", name: "Via stub", enabled: true, priority: 1, scope: {languageVersion: 1, source: "object"}, max: 5});
+    R.store(d4, p4, r4);
+    const E = WaffleDRCOnline.create({shorts: false, unrouted: false});
+    let res = E.update(d4, defs, r4, {project: p4, from: null, to: 1, ids: null, items: null, outer: "o1", pours: 1});
+    assert.equal(res.violations.filter(v => v.type === "viaStub").length, 0);
+    // Tighten viaStub max to 0.05 while copper===false: must NOT run viaStub on stale pours yet!
+    const r4b = structuredClone(r4);
+    r4b.list.find(r => r.id === "vs1").max = 0.05;
+    R.store(d4, p4, r4b);
+    res = E.update(d4, defs, r4b, {project: p4, from: 1, to: 2, ids: new Set(), items: new Map(), outer: "o2", pours: 1, copper: false});
+    assert.equal(res.violations.filter(v => v.type === "viaStub").length, 0, "viaStub must defer during copper:false instead of running via SELF on stale pours");
+    // Once copper settles (copper !== false), viaStub runs fresh and reports the stub violation.
+    res = E.update(d4, defs, r4b, {project: p4, from: 2, to: 3, ids: new Set(), items: new Map(), outer: "o2", pours: 2});
+    assert.ok(res.violations.filter(v => v.type === "viaStub").length > 0, "viaStub reports violation after copper settles");
+
+    // Part 2: netAntennae must NOT run on stale pours when request.copper === false, and updates when refill lands (even if pour regions don't change).
+    await open(true);
+    // Add a GND track completely inside the GND pour (not an antenna).
+    edit(() => { doc.items.push(track("ant", "GND", [3, 5], [5, 5])); });
+    await rest(); await answer();
+    assert.equal(of("netAntennae")(shown()).filter(v => v.id === "ant").length, 0, "track inside GND pour is not an antenna");
+    // Move the track outside the GND pour while refill is owed (copper: false).
+    begin(); owed = true;
+    edit(() => move("ant", -4.5)); // moves to y=0.5, outside pour rect(1,1,59,29)
+    await rest(); await answer();
+    assert.deepEqual(requests, ["online without copper"]);
+    assert.equal(of("netAntennae")(current()).filter(v => v.id === "ant").length, 0, "netAntennae must not report as current while copper is false");
+    assert.equal(of("netAntennae")(shown()).filter(v => v.id === "ant").length, 0, "netAntennae must not run on stale pours during copper:false");
+    // Land without changing pour regions (no-op refill): owed netAntennae must still re-run now that copper is settled!
+    land(); await rest(); await answer();
+    assert.equal(of("netAntennae")(current()).filter(v => v.id === "ant").length, 1, "netAntennae runs once copper settles and flags the dangling track");
+  });
+  await test("Review 3 #2: impedance-controlled width rule defers on copper:false instead of running rulesChange fast path", async () => {
+    const pZ = Waffle.project("ImpWidthDefer"), dZ = pZ.documents.find(x => x.kind === "pcb");
+    dZ.outline = rect(0, 0, 30, 30);
+    dZ.stackup = WaffleStackup.build(["Signal", "Plane", "Signal", "Signal"]);
+    dZ.items = [
+      track("tw", "SIG", [5, 10], [20, 10]),
+      P.make(rect(2, 2, 28, 28), {id: "gnd_p", net: "GND", layer: "Inner 1", removeDeadCopper: false})
+    ];
+    P.apply(dZ, defs, {project: pZ, reuse: false});
+    const rZ = R.create();
+    rZ.list.push({id: "w-imp", type: "width", name: "50 ohm", enabled: true, priority: 1, scope: {languageVersion: 1, source: "object"}, min: .15, max: .5, impedanceProfile: "p50"});
+    R.store(dZ, pZ, rZ);
+    const E = WaffleDRCOnline.create({shorts: false, unrouted: false});
+    let res = E.update(dZ, defs, rZ, {project: pZ, from: null, to: 1, ids: null, items: null, outer: "o1", pours: 1});
+    assert.equal(res.mode, "full");
+    const rZ2 = structuredClone(rZ);
+    rZ2.list.find(r => r.id === "w-imp").min = .25;
+    R.store(dZ, pZ, rZ2);
+    res = E.update(dZ, defs, rZ2, {project: pZ, from: 1, to: 2, ids: new Set(), items: new Map(), outer: "o2", pours: 1, copper: false});
+    assert.equal(res.mode, "full", "impedance-controlled width rule change during copper:false must fall back to full (deferring poured width) instead of rulesChange fast path");
+  });
+  await test("Auditor 4 #4: editing scoped clearance with impedance-controlled diffPairsRouting defers on copper:false", async () => {
+    const pD = Waffle.project("ImpDiffClearDefer"), dD = pD.documents.find(x => x.kind === "pcb");
+    dD.outline = rect(0, 0, 30, 30);
+    dD.stackup = WaffleStackup.build(["Signal", "Plane", "Signal", "Signal"]);
+    dD.items = [
+      track("dp1", "USB_P", [5, 10], [20, 10]),
+      track("dp2", "USB_N", [5, 10.4], [20, 10.4]),
+      P.make(rect(2, 2, 28, 28), {id: "gnd_d", net: "GND", layer: "Inner 1", removeDeadCopper: false})
+    ];
+    P.apply(dD, defs, {project: pD, reuse: false});
+    const rD = R.create();
+    rD.diffPairs = [{name: "USB", positive: "USB_P", negative: "USB_N"}];
+    const dpBase = rD.list.find(r => r.type === "diffPairsRouting");
+    // Remove default All/All clearance rule so R.pairClearance(compiled, dD) is active (requires scoped clearance + Altium-imported rule).
+    rD.list = rD.list.filter(r => r.type !== "clearance");
+    const usbScope = WaffleDesignQueryRecord.fromSelector({kind: "diffpair", value: "USB"});
+    rD.list.push(
+      {id: "clr-dp", type: "clearance", name: "USB Clr", enabled: true, priority: 1, gap: .15, scope: usbScope, scope2: usbScope},
+      {...dpBase, id: "dp-imp", name: "90 ohm", enabled: true, priority: 1, scope: usbScope, impedanceProfile: "p90"}
+    );
+    R.store(dD, pD, rD);
+    // Attach Altium origin on the project rule book entry so R.altiumRules sees it.
+    const markAltium = () => { const b = pD.rules.list.find(r => r.id === "clr-dp"); if (b) b.origin = {kind: "import", tool: "Altium"}; };
+    markAltium();
+    const E = WaffleDRCOnline.create({shorts: false, unrouted: false});
+    let res = E.update(dD, defs, rD, {project: pD, from: null, to: 1, ids: null, items: null, outer: "o1", pours: 1});
+    assert.equal(res.mode, "full");
+    // Edit the scoped clearance rule while copper:false: pairNeed adds diffPairsRouting (impedance-controlled -> poured!),
+    // so rulesChange MUST bail out and defer diffPairsRouting via full(copper:false) instead of running it on stale pours!
+    const rD2 = structuredClone(rD);
+    rD2.list.find(r => r.id === "clr-dp").gap = .18;
+    R.store(dD, pD, rD2);
+    markAltium();
+    const seenTypes = [];
+    const origDrc = R.drc;
+    R.drc = (docArg, defsArg, rulesArg, optsArg) => { seenTypes.push(...(optsArg?.types || [])); return origDrc(docArg, defsArg, rulesArg, optsArg); };
+    try {
+      res = E.update(dD, defs, rD2, {project: pD, from: 1, to: 2, ids: new Set(), items: new Map(), outer: "o2", pours: 1, copper: false});
+    } finally {
+      R.drc = origDrc;
+    }
+    assert.equal(res.mode, "full", "clearance edit triggering impedance-controlled diffPairsRouting during copper:false must fall back to full");
+    assert.ok(!seenTypes.includes("diffPairsRouting"), "diffPairsRouting must not run synchronously on stale pours during copper:false");
+  });
+  await test("Auditor 4 #5: shrinking inner-layer pour below minPlaneArea refreshes currentCapacity in WaffleDRCOnline.update", async () => {
+    require(appFile("ipc2152.js"));
+    assert.equal(R.types.currentCapacity.poured(), "board", "currentCapacity must be classified as poured: () => 'board'");
+    const pC = Waffle.project("CurrCapPourArea"), dC = pC.documents.find(x => x.kind === "pcb");
+    dC.outline = rect(0, 0, 30, 30); // outlineArea = 900 -> minPlaneArea = 4 mm^2
+    // 4-layer stackup where Inner 1 is Signal (NOT Plane), so only poured copper >= 4 mm^2 makes it a solid reference plane!
+    dC.stackup = WaffleStackup.build(["Signal", "Signal", "Signal", "Signal"]);
+    const innerPour = P.make(rect(2, 2, 28, 28), {id: "p_in1", net: "GND", layer: "Inner 1", removeDeadCopper: false});
+    dC.items = [
+      {id: "t_pwr", kind: "track", net: "PWR", layer: "Top", width: .3, points: [[5, 10], [20, 10]]},
+      innerPour
+    ];
+    P.apply(dC, defs, {project: pC, reuse: false});
+    // Measure exact capacity with large inner pour vs tiny inner pour so we pick a current strictly between them.
+    const probeCap = () => WaffleIPC2152.evaluate(dC, defs, {ruleFor: () => ({rule: "Power", maxRise: 10, current: 10, method: "ipc2152", source: "rule", checkVias: false, checkPads: false, plating: 25})}).rows[0].allowed;
+    const capBig = probeCap();
+    // Shrink pour to 1x1 mm (area = 1 mm^2 < minPlaneArea = 4 mm^2) — Inner 1 STILL has poured copper, so carriersOf(doc) is unchanged!
+    const savedPts = innerPour.points;
+    innerPour.points = rect(2, 2, 3, 3);
+    P.apply(dC, defs, {project: pC, reuse: false});
+    const capSmall = probeCap();
+    assert.ok(capBig > capSmall + 0.05, `large inner pour increases IPC-2152 capacity (big=${capBig}, small=${capSmall})`);
+    const midCurrent = (capBig + capSmall) / 2;
+    // Restore large pour for initial online DRC pass
+    innerPour.points = savedPts;
+    P.apply(dC, defs, {project: pC, reuse: false});
+    const rC = R.create();
+    rC.list = [{id: "cc1", type: "currentCapacity", name: "Power", enabled: true, priority: 1, scope: WaffleDesignQueryRecord.fromSelector({kind: "net", value: "PWR"}), current: midCurrent, maxRise: 10, method: "ipc2152", source: "rule", checkVias: false, checkPads: false, plating: 25}];
+    R.store(dC, pC, rC);
+    const E = WaffleDRCOnline.create({shorts: false, unrouted: false});
+    let res = E.update(dC, defs, rC, {project: pC, from: null, to: 1, ids: null, items: null, outer: "o1", pours: 1});
+    assert.equal(res.violations.filter(v => v.type === "currentCapacity").length, 0, "initially clear with large Inner 1 pour (>= minPlaneArea)");
+    // Shrink Inner 1 pour below minPlaneArea and repour (only pours stamp changes, Inner 1 still carries copper!)
+    innerPour.points = rect(2, 2, 3, 3);
+    P.apply(dC, defs, {project: pC, reuse: false});
+    res = E.update(dC, defs, rC, {project: pC, from: 1, to: 2, ids: new Set(["p_in1"]), items: new Map(), outer: "o1", pours: 2});
+    assert.equal(res.violations.filter(v => v.type === "currentCapacity").length, 1, "shrinking Inner 1 pour below minPlaneArea refreshes currentCapacity violation in online DRC");
+  });
   console.log(passed + " tests of the two halves of the online check passed");
-});
+}));

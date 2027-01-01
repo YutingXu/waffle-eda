@@ -1,0 +1,5 @@
+/* The calculation assertions of Project options and the Rules editor (calculation-checks.js): the predicate takes the
+   rest of the row and is cut, the other columns fit what they hold. */
+.calc-assertions :is(td,th):nth-child(2) {inline-size:100%;max-inline-size:0;min-inline-size:160px}
+.calc-assertions td:nth-child(3) {min-inline-size:112px}
+.calc-assertions code {font:var(--fs-11)/1.4 var(--mono)}

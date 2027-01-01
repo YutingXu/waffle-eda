@@ -2,8 +2,8 @@
 
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const {synthetic} = require("./odb-output.cjs");
-const {bboxOf,holeShapes,parseExcellon,parseGerber,rasterize} = require("./gerber-compare.cjs");
-const R = require("../support/odb-read.cjs");
+const {bboxOf,holeShapes,parseExcellon,rasterize} = require("./gerber-compare.cjs");
+const R = require("../support/odb-read.cjs"), parseGerber = text => require("./gerber-compare.cjs").parseGerber(text, {chord: R.CHORD});
 const {WaffleODB:ODB,WaffleBoardShape:S,WaffleFabOutputs:F,WafflePanel:P} = globalThis;
 const date = "2000-01-01T00:30:00Z", options = {date,origin:"absolute"};
 const film = (files,ext) => parseGerber(files.find(file => file.name.endsWith("." + ext)).content);
@@ -79,7 +79,8 @@ function boardShape(board,cutouts) {
 function tabPanel(cutout) {
   const {project,board} = synthetic();
   if (cutout) boardShape(board,[circle()]);
-  const panel = P.create(project,{board:board.id,rows:1,cols:2,cells:{"0,1":{rotation:90}},...(cutout ? {mill:{radius:.5}} : {})});
+  // The legend is small enough to stand between the marks of this short rail.
+  const panel = P.create(project,{board:board.id,rows:1,cols:2,text:{size:.4},cells:{"0,1":{rotation:90}},...(cutout ? {mill:{radius:.5}} : {})});
   project.documents.push(panel);
   const panelOptions = {...options,panelId:panel.id};
   const {bytes} = ODB.build(project,board.id,panelOptions), result = R.read(bytes), pcb = result.steps.get("pcb"), step = result.steps.get("panel");

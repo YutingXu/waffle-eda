@@ -118,7 +118,24 @@ globalThis.WaffleQuery = (() => {
   const same = (a, b) => a != null && b != null && lower(a) === lower(b);
   const ALL_NETS = "all nets", ALL_COMPONENTS = "all components";
   const insidePoly = globalThis.WaffleGeometry.inRing;
-  const roomNamed = (rooms, name) => (Array.isArray(rooms) ? rooms : []).find(r => same(r.name, name) && Array.isArray(r.points) && r.points.length > 2) || null;
+  // Reference+length room index shared by itemBinder and ruleBinder; callers that mutate rooms in place
+  // without changing length must pass a fresh array or context.
+  function createRoomLookup() {
+    let list = null, len = -1, byLower = null;
+    return (rooms, name) => {
+      if (!Array.isArray(rooms) || !rooms.length) return null;
+      if (rooms !== list || rooms.length !== len) {
+        list = rooms; len = rooms.length; byLower = new Map();
+        for (const r of rooms) {
+          if (Array.isArray(r?.points) && r.points.length > 2) {
+            const lk = lower(r.name);
+            if (!byLower.has(lk)) byLower.set(lk, r);
+          }
+        }
+      }
+      return byLower.get(lower(name)) || null;
+    };
+  }
   // Altium layer groups: signal (any copper), mid (inner copper), outside (top or bottom), multi-layer.
   function layerGroup(group, layer, span) {
     if (span) {
@@ -278,6 +295,7 @@ globalThis.WaffleQuery = (() => {
       return Number.isFinite(o.x) && Number.isFinite(o.y) ? [[o.x, o.y]] : [];
     }
     const padsOf = part => {const d = c.defs.get(part.def); return (c.kind === "pcb" ? Waffle.placedFootprint(c.defs, part, c.doc)?.pads : d?.symbol?.pins || d?.pins) || [];};
+    const roomLookup = createRoomLookup();
     const fn = (name, arg, args = [arg]) => {
       switch (name) {
         case "InNet": return o => same(netOf(c, o), arg);
@@ -285,7 +303,7 @@ globalThis.WaffleQuery = (() => {
         case "InComponent": return o => same(refOf(o), arg);
         case "InComponentClass": return o => {const s = c.componentClass(arg), r = refOf(o); return s ? !!r && s.has(lower(r)) : lower(arg) === ALL_COMPONENTS && !!r;};
         case "InNamedPolygon": return o => kind(o) === "polygon" && same(o.name || "", arg);
-        case "InRoom": return o => {const room = roomNamed(c.doc.rooms, arg); if (!room || c.kind !== "pcb") return false; const pts = pointsOf(o); return pts.length > 0 && pts.every(p => insidePoly(p, room.points));};
+        case "InRoom": return o => {const room = roomLookup(c.doc.rooms, arg); if (!room || c.kind !== "pcb") return false; const pts = pointsOf(o); return pts.length > 0 && pts.every(p => insidePoly(p, room.points));};
         case "HasPad": {
           const [a, b] = args.length > 1 ? args : [null, args[0]];
           return o => {
@@ -302,8 +320,8 @@ globalThis.WaffleQuery = (() => {
         case "InxSignal": {let ix = null; return o => {ix ??= c.xs(); const n = netOf(c, o); return !!n && !!ix.byName.get(lower(arg))?.has(lower(n));};}
         case "InxSignalClass": {let ix = null; return o => {ix ??= c.xs(); const n = netOf(c, o); return !!n && !!ix.classNets.get(lower(arg))?.has(lower(n));};}
         // Signals and tags (signals.js); without a store: pairs and xSignals, classes of any kind.
-        case "InSignal": return o => {const n = netOf(c, o); if (!n) return false; const env = c.signals(); if (env) return env.netsOfSignal(arg).has(n);
-          return same(c.pairs().byNet.get(lower(n)), arg) || !!c.xs().byName.get(lower(arg))?.has(lower(n));};
+        case "InSignal": {let sigEnv = null, sigNets = null; return o => {const n = netOf(c, o); if (!n) return false; const env = c.signals(); if (env) { if (env !== sigEnv) { sigEnv = env; sigNets = env.netsOfSignal(arg); } return sigNets.has(n); }
+          return same(c.pairs().byNet.get(lower(n)), arg) || !!c.xs().byName.get(lower(arg))?.has(lower(n));};}
         case "HasTag": return o => {const n = netOf(c, o); if (!n) return false; const env = c.signals(); if (env) return env.hasTag(n, arg);
           const p = c.pairs().byNet.get(lower(n)), pc = c.pairs().classes.get(lower(arg));
           return !!c.netClass(arg)?.has(lower(n)) || !!p && !!pc?.has(lower(p)) || !!c.xs().classNets.get(lower(arg))?.has(lower(n));};
@@ -338,13 +356,69 @@ globalThis.WaffleQuery = (() => {
     };
     return {pred, fn, prop};
   }
+  // Per-rule-matcher caches keyed by collection reference + size/length; env collections are treated as
+  // immutable snapshots during a rule pass (callers pass a fresh collection or env after edits).
+  function createRuleCaches() {
+    const lowerMaps = new WeakMap(), lowerSets = new WeakMap(), sigNetsCache = new WeakMap(), pathTagsCache = new WeakMap();
+    const classOf = (map, name) => {
+      if (!map || !map.size) return null;
+      const exact = map.get(name);
+      if (exact) return exact;
+      let entry = lowerMaps.get(map);
+      if (!entry || entry.size !== map.size) {
+        const low = new Map();
+        for (const [k, v] of map) { const lk = lower(k); if (!low.has(lk)) low.set(lk, v); }
+        entry = {size: map.size, low};
+        lowerMaps.set(map, entry);
+      }
+      return entry.low.get(lower(name)) || null;
+    };
+    const has = (set, v) => {
+      if (!set || !set.size || v == null) return false;
+      if (set.has(v)) return true;
+      let entry = lowerSets.get(set);
+      if (!entry || entry.size !== set.size) {
+        const low = new Set();
+        for (const x of set) low.add(lower(x));
+        entry = {size: set.size, low};
+        lowerSets.set(set, entry);
+      }
+      return entry.low.has(lower(v));
+    };
+    const roomLookup = createRoomLookup();
+    let pathList = null, pathLen = -1, pathSignalByLower = null;
+    const signalOfPath = (S, name) => {
+      const paths = S.model.paths();
+      if (!Array.isArray(paths) || !paths.length) return null;
+      if (paths !== pathList || paths.length !== pathLen) {
+        pathList = paths; pathLen = paths.length; pathSignalByLower = new Map();
+        for (const p of paths) {
+          const lk = lower(p?.name);
+          if (!pathSignalByLower.has(lk)) pathSignalByLower.set(lk, p);
+        }
+      }
+      return pathSignalByLower.get(lower(name)) || null;
+    };
+    const cachedBySignal = (store, S, key, compute) => {
+      let byKey = store.get(S);
+      if (!byKey) store.set(S, byKey = new Map());
+      const lk = lower(key);
+      let s = byKey.get(lk);
+      if (!s) byKey.set(lk, s = compute(key));
+      return s;
+    };
+    return {
+      classOf, has, roomLookup, signalOfPath,
+      netsOfSignal: (S, arg) => cachedBySignal(sigNetsCache, S, arg, a => S.netsOfSignal(a)),
+      pathTagsOf: (S, name) => cachedBySignal(pathTagsCache, S, name, n => S.pathTags(n)),
+    };
+  }
   // Rule objects (rules.js compile): {net, pair?, span?, layer?, component?, kind?, width?, drill?, diameter?,
   // pin?, padKind?, teardrop?, polygon?, box?, at?}. DRC copper carries its kind (track, arc, pad, via, region,
   // fill); polygons carry kind "polygon" and their name.
   // A rule object without a kind satisfies every Is* test (the rule decides what it checks).
   function ruleBinder(env = {}) {
-    const classOf = (map, name) => {if (!map) return null; if (map.get(name)) return map.get(name); for (const [k, v] of map) if (lower(k) === lower(name)) return v; return null;};
-    const has = (set, v) => !!set && v != null && (set.has(v) || [...set].some(x => lower(x) === lower(v)));
+    const {classOf, has, roomLookup, signalOfPath, netsOfSignal, pathTagsOf} = createRuleCaches();
     const pairName = o => env.pairName ? env.pairName(o) : o.pair;
     const pred = name => {
       if (name === "All") return () => true;
@@ -367,7 +441,7 @@ globalThis.WaffleQuery = (() => {
         case "InComponent": return o => same(o.component, arg);
         case "InComponentClass": {const builtin = lower(arg) === ALL_COMPONENTS; return o => {if (!o.component) return false; const s = classOf(env.ccMap?.(), arg); return s ? has(s, o.component) : builtin;};}
         case "InNamedPolygon": return o => o.kind === "polygon" && same(o.polygon || "", arg);
-        case "InRoom": return o => {const room = roomNamed(env.rooms?.(), arg); return !!room && boxIn(o, room.points);};
+        case "InRoom": return o => {const room = roomLookup(env.rooms?.(), arg); return !!room && boxIn(o, room.points);};
         case "HasPad": {const [a, b] = args.length > 1 ? args : [null, args[0]]; return o => o.pin != null && (a == null || same(o.component, a)) && glob(b, o.pin);}
         case "OnLayer": return o => {const k = layerKey(arg), idx = (env.copperIndex || copperIndex)(k); return idx != null && o.span ? o.span[0] <= idx && idx <= o.span[1] : layerMatches(o.layer, null, arg);};
         // A diff signal's name covers all its stages (signals.js), as the rule scope kind does.
@@ -377,9 +451,9 @@ globalThis.WaffleQuery = (() => {
         case "InxSignal": {let ix = null; return o => {ix ??= env.signals?.xs || xsIndex(env.doc?.()); return o.xSignal != null ? same(o.xSignal, arg) : !!o.net && !!ix.byName.get(lower(arg))?.has(lower(o.net));};}
         case "InxSignalClass": {let ix = null; return o => {ix ??= env.signals?.xs || xsIndex(env.doc?.()); return o.xSignal != null ? !!ix.classes.get(lower(arg))?.has(lower(o.xSignal)) : !!o.net && !!ix.classNets.get(lower(arg))?.has(lower(o.net));};}
         // Signals and tags (signals.js scopeEnv as env.signals); without a store: pairs and xSignals, classes of any kind.
-        case "InSignal": {let ix = null; return o => {const S = env.signals; if (o.xSignal != null && S) { const p = S.model.paths().find(x => same(x.name, o.xSignal)); if (p) return same(p.signal, arg); }
-          if (!o.net) return false; if (S) return S.netsOfSignal(arg).has(o.net); ix ??= xsIndex(env.doc?.()); return same(pairName(o), arg) || !!ix.byName.get(lower(arg))?.has(lower(o.net));};}
-        case "HasTag": {let ix = null; return o => {const S = env.signals; if (S) return o.xSignal != null ? S.pathTags(o.xSignal).has(lower(arg)) : S.hasTag(o.net, arg);
+        case "InSignal": {let ix = null; return o => {const S = env.signals; if (o.xSignal != null && S) { const p = signalOfPath(S, o.xSignal); if (p) return same(p.signal, arg); }
+          if (!o.net) return false; if (S) return netsOfSignal(S, arg).has(o.net); ix ??= xsIndex(env.doc?.()); return same(pairName(o), arg) || !!ix.byName.get(lower(arg))?.has(lower(o.net));};}
+        case "HasTag": {let ix = null; return o => {const S = env.signals; if (S) return o.xSignal != null ? pathTagsOf(S, o.xSignal).has(lower(arg)) : S.hasTag(o.net, arg);
           ix ??= xsIndex(env.doc?.()); if (o.xSignal != null) return !!ix.classes.get(lower(arg))?.has(lower(o.xSignal));
           return !!o.net && (has(classOf(env.classes, arg), o.net) || has(classOf(env.pairClasses, arg), pairName(o)) || !!ix.classNets.get(lower(arg))?.has(lower(o.net)));};}
       }
@@ -607,7 +681,7 @@ globalThis.WaffleQuery = (() => {
     if (!X.nativeInput(text)) {
       const head=/^[A-Za-z]+/.exec(text)?.[0];
       refuse(head && X.nativeInput(head) ? 'has an error after "'+head+'": continue with where, in, on layer or near, for example '+head+" where locked."
-        : 'must be in the Design Query Language, for example track where width < 0.2 mm or part where value = "10k".');
+        : 'must be in the design query language, for example track where width < 0.2 mm or part where value = "10k".');
     }
     let r;
     try {r=run(project,doc,text,{maxSteps:o.maxSteps || MAX_STEPS,suggestions:true});}

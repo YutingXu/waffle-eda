@@ -198,6 +198,13 @@ test("relayout keeps a moved part's clean designator and re-places one it now co
   assert.equal(again.stats.kept, 1);
   assert.ok(!again.moves.some(m => m.id === b.id));
   void bBefore;
+  // asDrawn: a designator that nobody placed stays where it is upright and free, and is put right where the part was turned.
+  const c = {...part("std-c", 6, 6), id: "c1", ref: "C77", boardLabels: [{field: "ref", at: [-1, -1.2], angle: 0, size: 1, layer: "Silk"}]}, plain = {...doc, items: [c]};
+  assert.deepEqual(D.relayout(plain, catalogue, ["c1"], {asDrawn: true}).moves, []);
+  c.angle = 180;
+  const turned = D.relayout(plain, catalogue, ["c1"], {asDrawn: true});
+  D.apply(plain, turned);
+  assert.deepEqual([c.designator.height, D.label(c, catalogue.get("std-c")).angle], [1, 0], "upright, with the height it had");
 });
 
 test("designators meet the fab preset's minimum text, and a hand-set height stays", () => {
@@ -266,17 +273,22 @@ test("a locked part's designator stays, the others keep clear of it, and the pla
   verify({...doc, items: doc.items.filter(i => !i.locked)}, catalogue);
 });
 
+// A plan of a copy of the board, timed, applied and checked.
+function planned(base, clock) {
+  const doc = {...base, items: base.items.map(i => ({...i}))};
+  const t0 = clock(), r = D.plan(doc, catalogue), ms = clock() - t0;
+  D.apply(doc, r);
+  verify(doc, catalogue);
+  return {doc, r, ms};
+}
 test("1,500-part synthetic board under 100 ms", () => {
-  const base = synthetic(1500);
+  const base = synthetic(1500), small = synthetic(1500 / 8);
   D.plan(base, catalogue); // warm the JIT
   const {doc, r, ms} = checkThroughput(clock => {
-    const doc = {...base, items: base.items.map(i => ({...i}))};
-    const t0 = clock(), r = D.plan(doc, catalogue), ms = clock() - t0;
-    D.apply(doc, r);
-    verify(doc, catalogue);
-    assert.ok(r.stats.placed >= 1490);
-    return {doc, r, ms};
-  }, "1,500-part designator plan took", 100);
+    const run = planned(base, clock);
+    assert.ok(run.r.stats.placed >= 1490);
+    return run;
+  }, "1,500-part designator plan took", 100, clock => planned(small, clock));
   console.log("  1500 parts: " + ms.toFixed(1) + " ms total (setup " + r.stats.setupMs + " ms), placed " + r.stats.placed + ", shrunk " + r.stats.shrunk + ", unplaced " + r.stats.unplaced + ", " + r.stats.evaluated + " candidate evaluations, " + r.stats.rounds + " rounds");
   // Relayout of a handful of moved parts is interactive-fast.
   const moved = doc.items.filter(i => i.kind === "part").slice(700, 705);
@@ -289,14 +301,8 @@ test("1,500-part synthetic board under 100 ms", () => {
   console.log("  relayout 5 moved parts: " + rms.toFixed(1) + " ms, " + rr.moves.length + " designators moved, " + rr.stats.kept + " kept");
 });
 test("dense 2,000-part board", () => {
-  const base = synthetic(2000, .82);
-  const {r, ms} = checkThroughput(clock => {
-    const doc = {...base, items: base.items.map(i => ({...i}))};
-    const t0 = clock(), r = D.plan(doc, catalogue), ms = clock() - t0;
-    D.apply(doc, r);
-    verify(doc, catalogue);
-    return {r, ms};
-  }, "dense 2,000-part designator plan took", 150);
+  const base = synthetic(2000, .82), small = synthetic(2000 / 8, .82);
+  const {r, ms} = checkThroughput(clock => planned(base, clock), "dense 2,000-part designator plan took", 150, clock => planned(small, clock));
   console.log("  2000 dense parts: " + ms.toFixed(1) + " ms, placed " + r.stats.placed + ", shrunk " + r.stats.shrunk + ", unplaced " + r.stats.unplaced);
 });
 

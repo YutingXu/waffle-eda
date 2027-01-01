@@ -125,6 +125,27 @@ try {
   check("pours not poured yet", ["bottom", "gone", "late", "run"], "incremental");
   P.apply(doc, defs, {project: p});
   check("the refill", ["run"], "copper");
+  // Undo and Redo of a rule edit with its refill, checked as the DRC worker does (no resolved geometry): the copper that
+  // comes back with the rules is no other board, so only the rules run.
+  R.store(doc, p, rules()); J.touch(p); J.sync(p);
+  const E = V.online({budget: 30}), back = [], ahead = [], mark = U.mark(p);
+  const pass = (what, mode) => {
+    J.touch(p); J.sync(p);
+    const online = E.update(doc, defs, rules(), {...hint(E), geometry: undefined}), fresh = V.online({budget: 30});
+    assert.equal(online.mode, mode, what);
+    assert.deepEqual(affected(online.violations), affected(fresh.update(doc, defs, rules(), hint(fresh)).violations), what + ": as a full check");
+  };
+  pass("the first check", "full");
+  R.store(doc, p, {...rules(), list: rules().list.map(r => r.type === "clearance" ? {...r, gap: .35} : r)});
+  pass("a rule edit", "rules");
+  doc.pcbDrawing.pours = doc.pcbDrawing.pours.slice(); doc.sourcePourSignature = "1".repeat(16); // a refill's stamp
+  pass("its refill", "copper");
+  U.checkpoint(back, ahead, mark);
+  for (const [what, dir, gap] of [["Undo", -1, .2], ["Redo", 1, .35]]) {
+    assert.ok(U.jump(back, ahead, U.mark(p), dir));
+    assert.equal(rules().list.find(r => r.type === "clearance").gap, gap);
+    pass(what + " of both", "rules");
+  }
   // Also with that rule alone, no other of which reads poured copper.
   R.store(doc, p, {...rules(), list: rules().list.filter(r => r.type === "flexLayers")});
   assert.equal(rules().list.length, 1);

@@ -13,6 +13,9 @@ globalThis.WaffleForeignDraftUI = (() => {
     "foreignDraft.keep":"Keep for later",
     "foreignDraft.dontSave":"Don’t save",
     "foreignDraft.discard":"Discard draft",
+    "foreignDraft.discardAsk":"Discard draft…",
+    "foreignDraft.discardTitle":"Discard the draft of “{name}”?",
+    "foreignDraft.discardDetail":"It was never saved as a project, so this draft is the only copy of its changes.",
     "foreignDraft.save":"Save",
     "foreignDraft.cancel":"Cancel"
   });
@@ -49,7 +52,9 @@ globalThis.WaffleForeignDraftUI = (() => {
         finally { for(const b of buttons)b.disabled=false; }
       };
       const restore=K.button(t("foreignDraft.restore"),{size:"sm",run:()=>busy(async()=>{if(await G.WaffleForeignDrafts.restore(head,host))restored();})});
-      const discard=K.button(t("foreignDraft.discard"),{size:"sm",run:()=>busy(async()=>{await G.WaffleForeignDrafts.discard(head);row.remove();discarded();})});
+      const discard=K.button(t("foreignDraft.discardAsk"),{size:"sm",run:()=>busy(async()=>{
+        if(!await G.WaffleShell.confirm(t("foreignDraft.discardDetail"),{title:t("foreignDraft.discardTitle",{name:head.pending.name}),scope:"app",confirmLabel:t("foreignDraft.discard"),danger:true}))return;
+        await G.WaffleForeignDrafts.discard(head);row.remove();discarded();})});
       restore.dataset.choice="restore"; discard.dataset.choice="discard";
       row=K.row({title:head.pending.name,detail:status(head.pending),actions:[restore,discard]});
       row.classList.add("foreign-import-draft");

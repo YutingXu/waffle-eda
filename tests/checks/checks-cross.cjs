@@ -44,6 +44,50 @@ test("footprint pads without symbol pins, and the board net the schematic keeps 
   for (const v of r.list) { assert.ok(WaffleFindings.check(v.check), v.check); assert.ok(v.key.startsWith(v.check + ":")); }
 });
 
+test("P0-9: cross.pinMatrix headless (without WaffleChecks UI state) compiles hierarchy and avoids false positives", () => {
+  const prevChecks = globalThis.WaffleChecks;
+  globalThis.WaffleChecks = undefined;
+  try {
+    const p = design();
+    // Schematic keeps OUT1 and OUT2 apart, board shorts them -> 1 finding.
+    assert.equal(WaffleCrossFindings.run(p, {checks: ["cross.pinMatrix"]}).list.length, 1, "board-only short detected headless");
+    // Schematic joins both outputs on OUT1 -> ERC owns it, cross.pinMatrix must stay quiet (0 false positives).
+    p.documents[0].items[3].text = "OUT1";
+    assert.equal(WaffleCrossFindings.run(p, {checks: ["cross.pinMatrix"]}).list.length, 0, "schematic-joined outputs must not false-positive headless");
+  } finally { globalThis.WaffleChecks = prevChecks; }
+});
+
+test("Review 3 #3: cross.pinMatrix guards missing WaffleHierarchy, catches pinConflicts errors, and passes publish:false", () => {
+  const p = design();
+  // 1. Missing WaffleHierarchy without precomputed conflicts records engine-failed instead of throwing.
+  const prevH = globalThis.WaffleHierarchy;
+  globalThis.WaffleHierarchy = undefined;
+  try {
+    const r = WaffleCrossFindings.run(p, {checks: ["cross.pinMatrix"]});
+    assert.equal(r.list.length, 0);
+    assert.ok(r.diagnostics.some(d => d.code === "engine-failed" && /hierarchy/i.test(d.message)), JSON.stringify(r.diagnostics));
+  } finally { globalThis.WaffleHierarchy = prevH; }
+  // 2. Throwing pinConflicts routes to fail(notes, diagnostics, ...) before resolveHierarchy.
+  const prevClashes = WaffleERC.pinClashes;
+  WaffleERC.pinClashes = () => { throw Error("clashes boom"); };
+  try {
+    const r = WaffleCrossFindings.run(p, {checks: ["cross.pinMatrix"]});
+    assert.equal(r.list.length, 0);
+    assert.ok(r.diagnostics.some(d => d.code === "engine-failed" && /clashes boom/.test(d.message)), JSON.stringify(r.diagnostics));
+  } finally { WaffleERC.pinClashes = prevClashes; }
+  // 3. Headless compileCached receives {publish: false} and never mutates published editor hierarchy cache.
+  const origCompileCached = WaffleHierarchy.compileCached;
+  let seenOpts = null;
+  WaffleHierarchy.invalidatePublished?.(p);
+  WaffleHierarchy.compileCached = (proj, opts) => { seenOpts = opts; return origCompileCached(proj, opts); };
+  try {
+    const r = WaffleCrossFindings.run(p, {checks: ["cross.pinMatrix"]});
+    assert.equal(r.list.length, 1);
+    assert.equal(seenOpts?.publish, false, "compileCached must be called with publish: false");
+    assert.equal(WaffleHierarchy.peek?.(p), null, "headless pinMatrix must not publish into editor cache");
+  } finally { WaffleHierarchy.compileCached = origCompileCached; }
+});
+
 test("sync differences: what Update PCB would change", () => {
   const p = design();
   p.documents[0].items.push({kind: "part", id: "su3", def: "drv", ref: "U3", x: 80, y: 0, angle: 0});
@@ -180,6 +224,24 @@ test("multichannel: channel designators find their schematic part in the pin che
     K.clear(); WaffleERCLive.compiled(p, E.run(p));
     assert.deepEqual(X.run(p).list.filter(v => v.check === "cross.footprintPins").map(v => v.objects.map(o => o.id)), [["su1", "bu1"]], "plain U1 is checked against U1's symbol");
   } finally { K.clear(); }
+});
+
+test("cross.footprintPins guards missing WaffleHierarchy and catches hierarchy errors without throwing", () => {
+  const p = design();
+  const savedH = globalThis.WaffleHierarchy;
+  try {
+    delete globalThis.WaffleHierarchy;
+    const res = X.run(p);
+    assert.ok(res.notes.some(n => n.includes("cross.footprintPins: sheet hierarchy is not loaded.")), "missing hierarchy noted for footprintPins: " + JSON.stringify(res.notes));
+    assert.ok(res.diagnostics.some(d => d.message.includes("cross.footprintPins: sheet hierarchy is not loaded.")), "missing hierarchy diagnostic for footprintPins");
+
+    globalThis.WaffleHierarchy = {projectChannels() { throw Error("broken channels"); }, boardRefs() { return []; }};
+    const res2 = X.run(p, {checks: ["cross.footprintPins"]});
+    assert.ok(res2.notes.some(n => n.includes("cross.footprintPins: broken channels")), "thrown error in footprintPins caught and surfaced in notes");
+    assert.ok(res2.diagnostics.some(d => d.message.includes("cross.footprintPins: broken channels")), "thrown error in footprintPins surfaced in diagnostics");
+  } finally {
+    globalThis.WaffleHierarchy = savedH;
+  }
 });
 
 test("PCB projection ignores board-owned ERC and pending schematic hints without removing findings", () => {
@@ -320,7 +382,7 @@ async function live() {
   const G = globalThis, U = WaffleUndoStore, J = WaffleJournal, p = design(), asked = [];
   const old = Object.fromEntries(["document", "Worker", "WaffleNavHost", "WafflePrefs", "WafflePower", "WaffleDesignWorker"].map(k => [k, G[k]]));
   let revision = 1, opened = p;
-  const now = [], framed = [], host = {project: () => opened, revision: () => revision, authoredRevision: () => revision, defs: () => null, doc: () => opened.documents[0], panes: () => [], info() {},
+  const now = [], framed = [], host = {project: () => opened, revision: () => revision, authoredRevision: () => revision, defs: () => null, doc: () => opened.documents[0], panes: () => [], info() {}, registerAction() {},
     on(name, f, o) { if (name === "change") (o?.frame ? framed : now).push(f); return () => {}; }};
   const until = async (is, n = 2000) => { while (!is() && n--) await new Promise(done => setTimeout(done, 1)); }, say = list => { for (const f of list) f({}); };
   Object.assign(G, {document: {hidden: false, addEventListener() {}, getElementById: () => null, querySelector: () => null}, Worker: function () {}, WaffleNavHost: host,

@@ -12,6 +12,21 @@ namespace Waffle.Windows
 
     public interface IFolderUi { void PickFolder(bool create, Action<string> done); }
 
+    /// A native shared-memory transfer buffer written on a background thread and posted to the main frame on the UI thread.
+    public interface ISharedBuffer : IDisposable
+    {
+        long Size { get; }
+        void Write(byte[] buffer, int offset, int count);
+    }
+
+    public interface ISharedBufferUi
+    {
+        /// Allocates a shared buffer of exact byte size (safe to call off the UI thread). Null falls back to Base64 JSON.
+        ISharedBuffer CreateSharedBuffer(long size, CancellationToken cancel);
+        /// Posts the prepared buffer to the main frame with JSON metadata and disposes the host handle. UI thread only.
+        bool PostSharedBuffer(ISharedBuffer buffer, string additionalDataAsJson);
+    }
+
     internal sealed class FolderWatch : IDisposable
     {
         readonly FileSystemWatcher watcher;
@@ -87,13 +102,19 @@ namespace Waffle.Windows
         {
             internal FolderProject Project;
             internal FolderWatch Watch;
+            internal bool ReadOnly;
             internal NotebookDropOffer Drop;
             internal string DropOwner;
             internal long DropEpoch;
             internal long Sequence;
             internal readonly CancellationTokenSource Cancellation = new CancellationTokenSource();
             internal readonly Dictionary<string, Stream> Selected = new Dictionary<string, Stream>();
+            internal string ParentGrant;
         }
+        static readonly HashSet<string> ChildAllowedActions = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "folderReadLease", "folderRead", "folderRelease", "folderClose"
+        };
         readonly Dictionary<string, FolderGrant> folders = new Dictionary<string, FolderGrant>();
         volatile string adoptedFolder;
         FolderProject failedProject;   // of a page that ended, perhaps during a save
@@ -143,6 +164,18 @@ namespace Waffle.Windows
             foreach (var s in grant.Selected.Values) s.Dispose(); grant.Selected.Clear();
             grant.Project.BeginClose(); ui.Background(grant.Project.Dispose);
         }
+        void CloseFolder(string key)
+        {
+            if (!folders.TryGetValue(key, out var g)) return;
+            ReleaseFolderLocks(key);
+            folders.Remove(key);
+            if (adoptedFolder == key) adoptedFolder = null;
+            foreach (var ticket in documentCopyReceipts.Where(entry => entry.Value.Scope == key).Select(entry => entry.Key).ToArray())
+                documentCopyReceipts.Remove(ticket);
+            Retire(g);
+            foreach (var child in folders.Where(entry => entry.Value.ParentGrant == key).Select(entry => entry.Key).ToArray())
+                CloseFolder(child);
+        }
         void ClearFolders()
         {
             mediaPage.Cancel(); mediaPage = new CancellationTokenSource();
@@ -150,18 +183,21 @@ namespace Waffle.Windows
             foreach (var g in folders.Values) Retire(g);
             folders.Clear(); adoptedFolder = null;
         }
-        void Register(FolderProject project, int generation)
+        void Register(FolderProject project, int generation, bool readOnly = false, string parentGrant = null)
         {
-            if (folders.Count >= 8) throw new HostError("Close an open folder project first.");
-            var grant = new FolderGrant { Project = project };
-            grant.Watch = new FolderWatch(project.Root, project.Manifest, (seq, paths, overflow, lockChanged) => ui.Main(() =>
+            if (folders.Count >= 8) throw new HostError("Close an open folder project first.", "no-access");
+            var grant = new FolderGrant { Project = project, ReadOnly = readOnly, ParentGrant = parentGrant };
+            if (!readOnly)
             {
-                if (generation != pageGeneration || !folders.ContainsKey(project.Grant)) return;
-                if (paths.Length == 0 && !overflow && lockChanged && locks.RecentOwnWrite()) return;
-                var message = new Map { ["type"] = "folderChanged", ["grant"] = project.Grant, ["seq"] = ++grant.Sequence, ["paths"] = paths, ["overflow"] = overflow };
-                if (lockChanged) message["locks"] = true;
-                ui.Post(Json.Write(message));
-            }));
+                grant.Watch = new FolderWatch(project.Root, project.Manifest, (seq, paths, overflow, lockChanged) => ui.Main(() =>
+                {
+                    if (generation != pageGeneration || !folders.ContainsKey(project.Grant)) return;
+                    if (paths.Length == 0 && !overflow && lockChanged && locks.RecentOwnWrite()) return;
+                    var message = new Map { ["type"] = "folderChanged", ["grant"] = project.Grant, ["seq"] = ++grant.Sequence, ["paths"] = paths, ["overflow"] = overflow };
+                    if (lockChanged) message["locks"] = true;
+                    ui.Post(Json.Write(message));
+                }));
+            }
             folders.Add(project.Grant, grant);
         }
         void CheckProjectSelection(string selection)
@@ -183,27 +219,28 @@ namespace Waffle.Windows
             }
         }
 
-        bool TryOpenFolder(string path, int id, int generation)
+        bool TryOpenFolder(string path, int id, int generation, bool readOnly = false)
         {
             if (!(fs is IFolderPlatform native) || !path.EndsWith(".waffle", StringComparison.OrdinalIgnoreCase)) return false;
             CheckProjectSelection(path);
-            OfferFolder(path, id, true, null, generation);
+            OfferFolder(path, id, true, null, generation, readOnly: readOnly);
             return true;
         }
 
         // Only native OS selection and a successfully published archive may call this entry point.
-        internal void OfferFolder(string selection, int id, bool asFile = false, string newManifest = null, int? expectedGeneration = null, string selectedDocument = null, string memberPath = null)
+        internal void OfferFolder(string selection, int id, bool asFile = false, string newManifest = null, int? expectedGeneration = null, string selectedDocument = null, string memberPath = null, bool readOnly = false)
         {
             var native = fs as IFolderPlatform ?? throw new HostError("Folder projects are unavailable here.");
             int generation = expectedGeneration ?? pageGeneration;
             var cancellation = mediaPage.Token;
+            bool ro = readOnly && newManifest == null;
             ui.Background(() =>
             {
                 FolderProject project = null;
                 Map conflict = null;
                 try
                 {
-                    Interlocked.Exchange(ref failedProject, null)?.CloseAfterSave();
+                    if (!ro) Interlocked.Exchange(ref failedProject, null)?.CloseAfterSave();
                     if (newManifest == null) CheckProjectSelection(selection);
                     else
                     {
@@ -221,7 +258,7 @@ namespace Waffle.Windows
                         if (owner == null || owner.Manifest != selection || owner.MemberPath != memberPath)
                             throw new HostError("The selected document's project changed. Reopen it.");
                     }
-                    project = new FolderProject(native, root, name);
+                    project = new FolderProject(native, root, name, readOnly: ro);
                     if (newManifest != null)
                     {
                         if (Directory.EnumerateFileSystemEntries(root).Any()) throw new HostError("Choose an empty folder for the new project.");
@@ -230,7 +267,12 @@ namespace Waffle.Windows
                     {
                         bool detected = project.Detect();
                         if (!detected && File.Exists(Path.Combine(root, name))) throw new HostError("Choose a Waffle folder-format project manifest.");
-                        if (selectedDocument == null)
+                        if (ro)
+                        {
+                            if (project.HasActive())
+                                throw new HostError("The child project has an unfinished save and cannot be read.", "damaged");
+                        }
+                        else if (selectedDocument == null)
                         {
                             // The grant also serves the explicit conflict review, which the page opens from status.
                             try { project.Recover(); }
@@ -246,21 +288,22 @@ namespace Waffle.Windows
                         if (cancellation.IsCancellationRequested || generation != pageGeneration) { opened.Dispose(); return; }
                         try
                         {
-                            Register(opened, generation);
+                            Register(opened, generation, readOnly: ro);
                             var info = opened.Info;
+                            if (ro && !asFile) info["locator"] = Located.Remember(Path.Combine(opened.Root, opened.Manifest));
                             if (conflict != null) info["status"] = conflict;
                             var file = new Map { ["name"] = selectedDocument == null ? opened.Manifest : Path.GetFileName(selectedDocument),
                                                  ["folderProject"] = info };
                             if (memberPath != null) file["memberPath"] = memberPath;
                             Reply(id, asFile ? (object)new List<object> { file } : info);
                         }
-                        catch (Exception e) { opened.Dispose(); if (asFile) ClearOpening(); Reply(id, null, Message(e)); }
+                        catch (Exception e) { opened.Dispose(); if (asFile && !ro) ClearOpening(); ReplyError(id, e); }
                     });
                 }
                 catch (Exception e)
                 {
                     project?.Dispose();
-                    ui.Main(() => { if (generation == pageGeneration) { if (asFile) ClearOpening(); Reply(id, null, Message(e)); } });
+                    ui.Main(() => { if (generation == pageGeneration) { if (asFile && !ro) ClearOpening(); ReplyError(id, e); } });
                 }
             });
         }
@@ -269,6 +312,7 @@ namespace Waffle.Windows
         {
             if (!(ui is IFolderUi dialogs) || !(fs is IFolderPlatform native)) throw new HostError("Folder projects are unavailable here.");
             string mode = Str(request, "mode"); if (mode != "open" && mode != "create") throw FolderFormat.Invalid("chooser mode");
+            bool readOnly = mode == "open" && True(request, "readOnly");
             int generation = pageGeneration;
             dialogs.PickFolder(mode == "create", root =>
             {
@@ -276,25 +320,97 @@ namespace Waffle.Windows
                 if (root == null) { Reply(id, false); return; }
                 // A new project's manifest is named after the folder the user chose, as on macOS and Linux;
                 // the page names an untitled project after it.
-                OfferFolder(root, id, false, mode == "create" ? new DirectoryInfo(root).Name + ".waffle" : null);
+                OfferFolder(root, id, false, mode == "create" ? new DirectoryInfo(root).Name + ".waffle" : null, readOnly: readOnly);
             });
         }
         void FolderAction(int id, string action, Map r)
         {
             if (action == "chooseProjectFolder") { ChooseFolder(id, r); return; }
+            if (action == "folderOpenLocated")
+            {
+                var native = fs as IFolderPlatform ?? throw new HostError("Folder projects are unavailable here.");
+                if (folders.Count >= 8) throw new HostError("Close an open folder project first.", "no-access");
+                string locator = Str(r, "locator"), childId = Str(r, "projectId");
+                if (locator == null || childId == null) throw new HostError("Invalid located project request.", "no-access");
+                int locGen = pageGeneration;
+                var locCancel = mediaPage.Token;
+                ui.Background(() =>
+                {
+                    FolderProject child = null;
+                    try
+                    {
+                        var path = Located.Resolve(locator);
+                        child = FolderProject.OpenLocated(native, path, childId);
+                        var opened = child;
+                        var pending = locCancel.Register(() => { opened.BeginClose(); ui.Background(opened.Dispose); });
+                        ui.Main(() =>
+                        {
+                            pending.Dispose();
+                            if (locCancel.IsCancellationRequested || locGen != pageGeneration) { opened.Dispose(); return; }
+                            try
+                            {
+                                Register(opened, locGen, readOnly: true);
+                                var info = opened.Info;
+                                info["locator"] = locator;
+                                Reply(id, info);
+                            }
+                            catch (Exception e) { opened.Dispose(); ReplyError(id, e); }
+                        });
+                    }
+                    catch (Exception e)
+                    {
+                        child?.Dispose();
+                        ui.Main(() => { if (locGen == pageGeneration) ReplyError(id, e); });
+                    }
+                });
+                return;
+            }
             var key = Str(r, "grant");
-            if (key == null || !folders.TryGetValue(key, out var g)) throw new HostError("Open a folder project first.");
+            if (key == null || !folders.TryGetValue(key, out var g)) throw new HostError("Open a folder project first.", "no-access");
             int generation = pageGeneration;
             bool Current() => generation == pageGeneration && folders.ContainsKey(key);
+            HostError ParentClosed() => new HostError("The project that holds this child was closed.", "no-access");
+            if (g.ReadOnly && !ChildAllowedActions.Contains(action))
+                throw new HostError("This folder grant is read-only.", "no-access");
+            if (action == "folderOpenChild")
+            {
+                if (folders.Count >= 8) throw new HostError("Close an open folder project first.", "no-access");
+                string childPath = Str(r, "path"), childId = Str(r, "projectId");
+                if (childPath == null || childId == null) throw new HostError("Invalid child project request.", "no-access");
+                var cancellation = mediaPage.Token;
+                ui.Background(() =>
+                {
+                    FolderProject child = null;
+                    try
+                    {
+                        child = g.Project.OpenChild(childPath, childId);
+                        var opened = child;
+                        var pending = cancellation.Register(() => { opened.BeginClose(); ui.Background(opened.Dispose); });
+                        ui.Main(() =>
+                        {
+                            pending.Dispose();
+                            if (cancellation.IsCancellationRequested || generation != pageGeneration) { opened.Dispose(); return; }
+                            try
+                            {
+                                if (!Current()) throw ParentClosed();
+                                Register(opened, generation, readOnly: true, parentGrant: key);
+                                Reply(id, opened.Info);
+                            }
+                            catch (Exception e) { opened.Dispose(); ReplyError(id, e); }
+                        });
+                    }
+                    catch (Exception e)
+                    {
+                        child?.Dispose();
+                        ui.Main(() => { if (generation == pageGeneration) ReplyError(id, Current() ? e : ParentClosed()); });
+                    }
+                });
+                return;
+            }
             if (action.StartsWith("notebookDrop", StringComparison.Ordinal)) { NotebookDropAction(id, action, key, g, r); return; }
             if (action == "folderClose")
             {
-                ReleaseFolderLocks(key);
-                folders.Remove(key);
-                if (adoptedFolder == key) adoptedFolder = null;
-                foreach (var ticket in documentCopyReceipts.Where(entry => entry.Value.Scope == key).Select(entry => entry.Key).ToArray())
-                    documentCopyReceipts.Remove(ticket);
-                Retire(g);
+                CloseFolder(key);
                 Reply(id, true);
                 return;
             }
@@ -370,16 +486,34 @@ namespace Waffle.Windows
             }
             List<(DocumentCopyReceipt Receipt, string Path, bool Remove)> copied = null;
             var copies = action == "folderCommit" ? AuthorisedDocumentCopies(r, key, out copied) : null;
+            var sharedUi = action == "folderRead" ? ui as ISharedBufferUi : null;
+            var closing = g.Cancellation.Token;
             ui.Background(() =>
             {
                 Action apply = null;
+                List<ISharedBuffer> sharedBuffers = null;
+                bool largeWork = action == "folderCommit" || action == "folderResolve";
                 try
                 {
                     object result;
                     switch (action)
                     {
                         case "folderReadLease": result = g.Project.AcquireLease(); break;
-                        case "folderRead": result = g.Project.Read(Str(r, "lease"), FolderFormat.Get(r, "paths") as List<object>); break;
+                        case "folderRead":
+                            if (sharedUi != null)
+                            {
+                                var allocated = new List<ISharedBuffer>();
+                                try
+                                {
+                                    result = g.Project.Read(Str(r, "lease"), FolderFormat.Get(r, "paths") as List<object>,
+                                        size => sharedUi.CreateSharedBuffer(size, closing), allocated);
+                                    sharedBuffers = allocated;
+                                    allocated = null;
+                                }
+                                finally { if (allocated != null) foreach (var b in allocated) b.Dispose(); }
+                            }
+                            else result = g.Project.Read(Str(r, "lease"), FolderFormat.Get(r, "paths") as List<object>);
+                            break;
                         case "folderRelease": result = g.Project.Release(Str(r, "lease")); break;
                         case "folderCommit": result = g.Project.Commit(r, out apply, nativeCopyHashes: copies); break;
                         case "folderConflict": result = g.Project.Conflict(); break;
@@ -391,7 +525,7 @@ namespace Waffle.Windows
                         case "notebookClip":
                             var renderer = fs as INotebookMedia ?? throw new HostError("This Windows PDF decoder is unavailable.");
                             if (!mediaWork.Wait(0)) throw new HostError("Another notebook image is decoding. Retry shortly.");
-                            try { result = g.Project.Clip(renderer, r, g.Cancellation.Token); } finally { mediaWork.Release(); }
+                            try { result = g.Project.Clip(renderer, r, closing); } finally { mediaWork.Release(); }
                             break;
                         case "folderDraftAssetProof": case "folderRestoreDraftAsset":
                             result = g.Project.DraftAsset(r, action == "folderRestoreDraftAsset", supportFolder); break;
@@ -401,35 +535,78 @@ namespace Waffle.Windows
                         case "folderLocalState": result = g.Project.LocalState(r); break;
                         default: throw new HostError("Unknown folder action.");
                     }
-                    ui.Main(() =>
-                    {
-                        if (!Current()) return;
-                        if (copied != null && result is Map committed && Equals(FolderFormat.Get(committed, "saved"), true))
-                            NoteDocumentCopies(copied);
-                        Reply(id, result);
-                    });
+                    // Release the parsed request payload promptly before replying or installing in the background.
+                    r = null;
+                    var buffersToSend = sharedBuffers;
+                    sharedBuffers = null;
+                    DeliverFolderReply(id, key, generation, result, copied, buffersToSend);
                 }
-                catch (Exception e) { ui.Main(() => { if (Current()) Reply(id, null, Message(e)); }); }
+                catch (Exception e)
+                {
+                    r = null;
+                    if (sharedBuffers != null) foreach (var b in sharedBuffers) b.Dispose();
+                    ui.Main(() => { if (Current()) ReplyError(id, e); });
+                }
                 finally
                 {
                     selection?.Dispose();
-                    if (apply != null) ui.Background(() =>
-                    {
-                        apply(); var status = (Map)g.Project.Status();
-                        ui.Main(() =>
-                        {
-                            if (Current()) ui.Post(Json.Write(new Map
-                            {
-                                ["type"] = "folderChanged",
-                                ["grant"] = key,
-                                ["seq"] = ++g.Sequence,
-                                ["paths"] = status["paths"],
-                                ["overflow"] = false,
-                                ["status"] = status
-                            }));
-                        });
-                    });
+                    if (apply != null) RunFolderApply(g, key, generation, apply, largeWork);
+                    else if (largeWork) MemoryTrim.NoteLargeTransfer(MemoryTrim.LargeThreshold);
                 }
+            });
+        }
+
+        void DeliverFolderReply(int id, string key, int generation, object result,
+            List<(DocumentCopyReceipt Receipt, string Path, bool Remove)> copied, List<ISharedBuffer> sharedBuffers)
+        {
+            ui.Main(() =>
+            {
+                try
+                {
+                    if (generation != pageGeneration || !folders.ContainsKey(key)) return;
+                    if (sharedBuffers != null && sharedBuffers.Count > 0 && ui is ISharedBufferUi sender)
+                    {
+                        for (int i = 0; i < sharedBuffers.Count; i++)
+                        {
+                            var meta = Json.Write(new Map { ["type"] = "folderReadBuffer", ["id"] = id, ["index"] = i });
+                            if (!sender.PostSharedBuffer(sharedBuffers[i], meta))
+                            {
+                                Reply(id, null, "The editor window closed while reading the project.");
+                                return;
+                            }
+                        }
+                    }
+                    if (copied != null && result is Map committed && Equals(FolderFormat.Get(committed, "saved"), true))
+                        NoteDocumentCopies(copied);
+                    Reply(id, result);
+                }
+                finally
+                {
+                    if (sharedBuffers != null) foreach (var b in sharedBuffers) b.Dispose();
+                }
+            });
+        }
+
+        void RunFolderApply(FolderGrant g, string key, int generation, Action apply, bool trimAfter)
+        {
+            ui.Background(() =>
+            {
+                apply();
+                var status = (Map)g.Project.Status();
+                ui.Main(() =>
+                {
+                    if (generation == pageGeneration && folders.ContainsKey(key))
+                        ui.Post(Json.Write(new Map
+                        {
+                            ["type"] = "folderChanged",
+                            ["grant"] = key,
+                            ["seq"] = ++g.Sequence,
+                            ["paths"] = status["paths"],
+                            ["overflow"] = false,
+                            ["status"] = status
+                        }));
+                });
+                if (trimAfter) MemoryTrim.NoteLargeTransfer(MemoryTrim.LargeThreshold);
             });
         }
     }

@@ -73,36 +73,144 @@ globalThis.WaffleTranslatorAdapters = (() => {
       produced:(d,s,o) => sink.produced(d,qualify(s),o), reject:o => sink.reject(o), note:s => sink.note(s)
     };
   }
-  function attachModels(results, designs, assets, fidelity) {
-    const loaded = new Map(), changed = new Map(), used = new Set();
-    let bytes = 0;
-    for (const {f,asset,parsed} of WaffleIO.modelLinks(results, designs, assets, fileName)) {
-      if (!loaded.has(f)) {
-        let payload = null;
-        if (f.bytes.length <= Math.min(32 * 1048576, 64 * 1048576 - bytes)) {
-          try { const {file, ...model} = WaffleIO.read(f.name, f.bytes).modelFile; payload = model; bytes += f.bytes.length; }
-          catch { /* Preserve an unreadable candidate in the provenance with its own reference. */ }
-        }
-        loaded.set(f, payload);
-      }
-      // The file's exact bytes: its text, or its bytes when they are not UTF-8 (io.js read).
-      if (loaded.get(f)) { delete asset.stepText; delete asset.zlib; Object.assign(asset, loaded.get(f)); used.add(f); changed.set(parsed,(changed.get(parsed)||0)+1); }
-    }
-    for (const [parsed,n] of changed) WaffleIO.modelNotes(parsed,n);
-    for (const f of assets) fidelity.add("STEP model",used.has(f)?"kept":"dropped",{file:fileName(f)},
-      used.has(f) ? undefined : "No unique, readable selected asset matched a board or footprint body.");
+  const STEP_ONE = 32 * 1048576, STEP_TOTAL = 64 * 1048576;
+  function deflateStepZlib(raw) {
+    if (!globalThis.WaffleZipDeflate && typeof importScripts === "function") importScripts("../../shared/encoding-crypto/vendor/zipjs-deflate.js");
+    // @ts-ignore: CommonJS (tests, tools); the browser/worker loads it on demand
+    if (!globalThis.WaffleZipDeflate && typeof require === "function") require("../../shared/encoding-crypto/vendor/zipjs-deflate.js");
+    const Deflate = globalThis.WaffleZipDeflate;
+    if (!Deflate || !globalThis.WaffleBase64) return null;
+    const w = new Deflate({level: 6}), first = w.append(raw), last = w.flush();
+    const bodyLen = (first?.length || 0) + last.length, out = new Uint8Array(2 + bodyLen + 4);
+    out[0] = 0x78; out[1] = 0x9c;
+    if (first) out.set(first, 2);
+    out.set(last, 2 + (first?.length || 0));
+    let a = 1, b = 0;
+    for (let i = 0; i < raw.length; i++) { a = (a + raw[i]) % 65521; b = (b + a) % 65521; }
+    new DataView(out.buffer).setUint32(out.length - 4, ((b << 16) | a) >>> 0);
+    return {payload: {zlib: globalThis.WaffleBase64.encode(out)}, storedBytes: out.length};
   }
+  function decodeStepSidecar(f, compress) {
+    const raw = f.bytes;
+    if (raw.length > STEP_ONE) return {reason: "STEP model exceeds the 32 MB per-file size limit."};
+    if (!/^\s*ISO-10303-21\s*;/i.test(new TextDecoder().decode(raw.subarray(0, 256))))
+      return {reason: "Selected STEP asset is not a readable ISO-10303-21 STEP model."};
+    if (compress) {
+      const deflated = deflateStepZlib(raw);
+      if (deflated) return deflated;
+    }
+    if (!(raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf)) {
+      try {
+        const stepText = new TextDecoder("utf-8", {fatal: true}).decode(raw);
+        return {payload: {stepText}, storedBytes: stepText.length};
+      } catch { /* Not UTF-8 text: fall back to zlib bytes below. */ }
+    }
+    const deflated = deflateStepZlib(raw);
+    if (deflated) return deflated;
+    if (globalThis.WaffleZip?.stepZlib) {
+      const zlib = globalThis.WaffleZip.stepZlib(raw);
+      return {payload: {zlib}, storedBytes: Math.floor(zlib.length * 3 / 4)};
+    }
+    return {reason: "Selected STEP asset could not be encoded without the ZIP reader."};
+  }
+  function cleanModelPath(path) {
+    const s = String(path || "").replace(/\\/g, "/").normalize("NFC").replace(/^\$\{KIPRJMOD\}\//i, "").toLowerCase();
+    if (!s || s.length > 1024 || /[:\x00-\x1f\x7f]|^\//.test(s) || s.split("/").includes("..")) return "";
+    return s.split("/").filter(p => p && p !== ".").join("/");
+  }
+  function collectModelLinks(results, designs, assets) {
+    const links = [], linkedTargets = new Set();
+    if (globalThis.WaffleAltiumIO?.modelLinks) {
+      for (const link of WaffleAltiumIO.modelLinks(results, designs, assets, fileName)) {
+        links.push({...link, isAltiumBody: true});
+        linkedTargets.add(link.asset);
+      }
+    }
+    const choices = new Map();
+    for (const f of assets) {
+      const key = cleanModelPath(fileName(f));
+      if (key && /\.(stp|step)$/.test(key)) choices.set(key, choices.has(key) ? null : f);
+    }
+    const match = (dir, rawPath) => {
+      const rel = cleanModelPath(rawPath);
+      if (!rel) return null;
+      const local = dir ? dir + "/" + rel : rel;
+      const keys = [...new Set([local, rel])].filter(k => choices.has(k));
+      return keys.length === 1 ? choices.get(keys[0]) : null;
+    };
+    const targetsOf = parsed => {
+      const out = [];
+      for (const doc of parsed.documents || []) {
+        if (doc.model3d) out.push(doc.model3d);
+        if (doc.bodyModels) out.push(...doc.bodyModels);
+        for (const item of doc.items || []) if (item.kind === "part" && item.model3d) out.push(item.model3d);
+      }
+      for (const def of parsed.library || []) {
+        if (def.model3d) out.push(def.model3d);
+        for (const fp of [def.footprint, ...(def.footprints || [])]) {
+          if (fp?.model3d) out.push(fp.model3d);
+          if (fp?.bodyModels) out.push(...fp.bodyModels);
+        }
+      }
+      return out;
+    };
+    for (const [index, parsed] of results.entries()) {
+      const dir = cleanModelPath(fileName(designs[index])).split("/").slice(0, -1).join("/");
+      for (const asset of targetsOf(parsed)) {
+        if (!asset || linkedTargets.has(asset) || asset.zlib || asset.stepText || asset.assetId || asset.model) continue;
+        const f = match(dir, asset.link) || match(dir, asset.file);
+        if (f) { linkedTargets.add(asset); links.push({f, asset, parsed, isAltiumBody: false}); }
+      }
+    }
+    return links;
+  }
+  function attachModels(results, designs, assets, fidelity) {
+    if (!assets.length) return;
+    const links = collectModelLinks(results, designs, assets);
+    const loaded = new Map(), reasons = new Map(), changed = new Map(), used = new Set();
+    let rawTotal = 0;
+    for (const f of new Set(links.map(l => l.f))) if (f.bytes.length <= STEP_ONE) rawTotal += f.bytes.length;
+    const compressAll = rawTotal > STEP_TOTAL;
+    let bytes = 0;
+    for (const {f, asset, parsed, isAltiumBody} of links) {
+      if (!loaded.has(f)) {
+        const decoded = decodeStepSidecar(f, compressAll);
+        if (!decoded.payload) {
+          reasons.set(f, decoded.reason);
+          loaded.set(f, null);
+        } else if (decoded.storedBytes > STEP_ONE || bytes + decoded.storedBytes > STEP_TOTAL) {
+          reasons.set(f, "STEP model exceeds the 64 MB cumulative attached STEP model limit.");
+          loaded.set(f, null);
+        } else {
+          bytes += decoded.storedBytes;
+          loaded.set(f, decoded.payload);
+        }
+      }
+      // The file's exact bytes: its text, or its compressed zlib bytes when non-UTF-8 or over the text budget.
+      if (loaded.get(f)) {
+        delete asset.stepText; delete asset.zlib;
+        Object.assign(asset, loaded.get(f));
+        used.add(f);
+        if (isAltiumBody) changed.set(parsed, (changed.get(parsed) || 0) + 1);
+      }
+    }
+    for (const [parsed, n] of changed) globalThis.WaffleAltiumIO?.modelNotes?.(parsed, n);
+    for (const f of assets) fidelity.add("STEP model", used.has(f) ? "kept" : "dropped", {file: fileName(f)},
+      used.has(f) ? undefined : (reasons.get(f) || "No unique, readable selected asset matched a board or footprint body."));
+  }
+  // use: "use" converts the board's own rules here. "after" says that the host converts them as it opens the design, with the same
+  // converter, so that the report counts them so. Otherwise they stay source records.
   function rules(model, use, results, files, fidelity) {
-    const summaries = [], defs = new Map(model.library.map(d => [d.id,d]));
+    const summaries = [], defs = new Map(model.library.map(d => [d.id,d])), told = use === "use" || use === "after";
     for (const [i,result] of results.entries()) for (const doc of result.documents || []) {
       if (!doc.sourceRules?.length) continue;
       const base = {document_id:doc.id, tool:"Altium", count:doc.sourceRules.length};
-      const converted = use && WaffleImportRules.apply(doc,model,defs);
+      const converted = use === "use" && WaffleImportRules.apply(doc,model,defs);
       const rows = converted ? converted.report : WaffleAltiumRuleConversion.sourceReport(doc.sourceRules, doc);
       for (const row of rows) {
-        const status = !use || row.status === "source-only" ? "dropped" : row.status === "partial" ? "approximated" : "kept";
+        const status = !told || row.status === "source-only" ? "dropped" : row.status === "partial" ? "approximated" : "kept";
         const diagnostics=(row.scopeDiagnostics || []).map(d=>"Scope "+d.side+" ["+d.span.join(",")+"]. "+d.message);
-        const reason=!use ? "Original rule retained in import data. The active rule book uses its existing rules." : row.reason;
+        const reason=!told ? "Original rule retained in import data. The active rule book uses its existing rules." : row.reason;
         fidelity.add("Design rule",status,{file:fileName(files[i]),object:result.ruleRefs?.[row.record-1] || "Rules record " + row.record},
           [reason,...diagnostics].filter(Boolean).join(" ") || undefined);
       }
@@ -112,6 +220,21 @@ globalThis.WaffleTranslatorAdapters = (() => {
     }
     return summaries;
   }
+  // The files that a project names, and whether the selection has them.
+  function projectMembers(manifest, files) {
+    // Folder and browser selections can provide exact paths. A flat selection can match a
+    // basename only when the file and the requested basename are each unambiguous.
+    const key = n => n.replace(/\\/g,"/").normalize("NFC").toLowerCase();
+    const base = n => key(n).split("/").pop();
+    const refs = [...manifest.paths,...(manifest.modelPaths || [])], integrated = manifest.integratedLibraries || [];
+    const counts = new Map();
+    for (const ref of [...refs,...integrated]) counts.set(base(ref),(counts.get(base(ref))||0)+1);
+    const exact = new Map(), flat = new Map();
+    for (const f of files) { const map = f.path ? exact : flat, k = f.path ? key(f.path) : base(f.name); map.set(k,(map.get(k)||0)+1); }
+    const selected = ref => exact.get(key(ref)) === 1 || !exact.has(key(ref)) && counts.get(base(ref)) === 1 && flat.get(base(ref)) === 1;
+    return {refs, integrated, selected};
+  }
+  const notOpened = ref => "Referenced file could not be opened: " + ref;
   function designImport(files, options, fidelity) {
     const sink = tracking(fidelity), assets = [], designs = [];
     const formats = new Map(files.map((f,i)=>[f,options.formats?.[i]]));
@@ -142,7 +265,7 @@ globalThis.WaffleTranslatorAdapters = (() => {
     // Altium reads file by file here. KiCad and the others report from readSet.
     const altiumRead = (f,i) => {
       options.progress?.({done:i,total:designs.length,name:fileName(f)});
-      return WaffleIO.read(f.name,f.bytes,{fidelity:source(f),selectedImage:graphic,existing:options.existing});
+      return WaffleAltiumIO.read(f.name,f.bytes,{fidelity:source(f),selectedImage:graphic,existing:options.existing,wholeParts:options.role === "harvest"});
     };
     const results = onlyAltium ? designs.map(altiumRead) :
       WaffleImportFormats.readSet(designs,{formatFor:f=>formats.get(f),fidelityFor:source,existing:options.existing,libraryOrigins,progress:options.progress});
@@ -233,11 +356,33 @@ globalThis.WaffleTranslatorAdapters = (() => {
       P().adoptIdentities(p, provenance, options.identityBindings);
       return WaffleImportLink.reconcile(p, docs, manifest?.netScope);
     }, p, deferred ? {deferred} : undefined);
+    if (options.role === "harvest") {
+      globalThis.WaffleLoadExportModules?.(["library-harvest"]);
+      const {library, report} = WaffleLibraryHarvest.harvest(p);
+      const parts = {...p, documents:[], library}; // The sheets and boards stay behind.
+      globalThis.WaffleFormat2Model.quantize(parts);
+      validate(parts); provenance.pairing = report;
+      const members = manifest && projectMembers(manifest, files);
+      provenance.absent = (members?.refs || []).filter(ref => /\.(schdoc|pcbdoc)$/i.test(ref) && !members.selected(ref));
+      provenance.notes = provenance.absent.map(notOpened);
+      return {model:parts, provenance};
+    }
     // KiCad keeps its variants on the sheets.
     const variantIndex = manifest ? manifestIndex : all.findIndex(r => r.variants);
     const appliedVariants = WaffleImportLink.applyVariants(p, manifest || all[variantIndex], sink, designs[variantIndex] && fileName(designs[variantIndex]));
     for (const note of appliedVariants?.notes || []) { notes.push(note); sink.note(note); }
     P().adoptVariantIdentities?.(p, provenance, options.identityBindings);
+    // An integrated library beside a design is where its parts came from, not one of its documents: only the parts placed from it join.
+    // The sheets and boards draw their own copies, and name the library and the part that each was placed from.
+    const placed = new Set(all.flatMap(r => r.placedFrom || []).filter(Boolean)), defs = new Map(p.library.map(d => [d.id, d]));
+    for (const e of docs.length ? entries.filter(e => /\.intlib$/i.test(e.name)) : []) {
+      const key = id => WaffleAltiumRecords.libraryPart(e.name, defs.get(id).name), unused = new Set(e.library.filter(id => !placed.has(key(id))));
+      if (unused.size < e.library.length) sink.add("Library part","kept",{file:fileName(e)},undefined,e.library.length - unused.size);
+      if (!unused.size) continue;
+      p.library = p.library.filter(d => !unused.has(d.id)); e.library = e.library.filter(id => !unused.has(id));
+      provenance.identityBindings = provenance.identityBindings?.filter(([, id]) => !unused.has(id));
+      sink.add("Library part","dropped",{file:fileName(e)},"The design does not use this part. Open the integrated library on its own to add its parts.",unused.size);
+    }
     // Altium's per-sheet component classes that equal the classes Waffle generates from the linked sheets.
     for (const {board, note} of WaffleImportLink.settleComponentClasses(p, docs) || []) {
       const line = (board.sourceName || board.name) + " — " + note; notes.push(line); sink.note(line);
@@ -245,22 +390,16 @@ globalThis.WaffleTranslatorAdapters = (() => {
     notes.unshift(...linked.notes);
     notes.push(...(p.importNotes || []));
     if (manifest) {
-      // Folder and browser selections can provide exact paths. A flat selection can match a
-      // basename only when the file and the requested basename are each unambiguous.
-      const key = n => n.replace(/\\/g,"/").normalize("NFC").toLowerCase();
-      const base = n => key(n).split("/").pop();
-      const refs = [...manifest.paths,...(manifest.modelPaths || [])];
-      const counts = new Map();
-      for (const ref of refs) counts.set(base(ref),(counts.get(base(ref))||0)+1);
-      const exact = new Map(), flat = new Map();
-      for (const f of files) { const map = f.path ? exact : flat, k = f.path ? key(f.path) : base(f.name); map.set(k,(map.get(k)||0)+1); }
+      const {refs, integrated, selected} = projectMembers(manifest, files);
+      for (const ref of integrated) sink.add("Project member",selected(ref)?"kept":"dropped",{file:fileName(manifestFile),object:ref},
+        selected(ref) ? undefined : "The library was not in the selection. The design has its own copies of the parts that it uses.");
       for (const ref of refs) {
-        const found = exact.get(key(ref)) === 1 || !exact.has(key(ref)) && counts.get(base(ref)) === 1 && flat.get(base(ref)) === 1;
+        const found = selected(ref);
         sink.add("Project member",found?"kept":"dropped",{file:fileName(manifestFile),object:ref},found ? undefined : "Referenced file was not in the selection.");
-        if (!found) notes.push("Referenced file could not be opened: " + ref);
+        if (!found) notes.push(notOpened(ref));
       }
     }
-    provenance.sourceRules = rules(p, options.source_rules === "use", all, designs, sink);
+    provenance.sourceRules = rules(p, options.source_rules, all, designs, sink);
     if (!provenance.pairing && options.role === "library") {
       const P = globalThis.WaffleLibraryPairing, mismatches = [];
       for (const d of libs) if (d.symbol && d.footprint && P) {
@@ -310,5 +449,5 @@ globalThis.WaffleTranslatorAdapters = (() => {
     return {model: p, provenance};
   }
   const design = {import:designImport};
-  return Object.freeze({altium:design,"altium-dblib":{import:dbLibImport},kicad:design,eagle:design,easyeda:design});
+  return Object.freeze({altium:design,"altium-dblib":{import:dbLibImport},kicad:design,eagle:design,easyeda:design,orcad:design});
 })();

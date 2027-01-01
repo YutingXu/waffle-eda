@@ -55,7 +55,7 @@ globalThis.WaffleDiffView = (() => {
     "diff.view.choose_before": "Choose the before project ZIP…",
     "diff.view.choose_after": "Choose the after project ZIP…",
     "diff.view.compare_doc": "Compare {name}",
-    "diff.view.choose_revisions": "Compare revisions",
+    "diff.view.choose_revisions": "Compare versions",
     "diff.view.recent": "{before}  →  {after}",
     "diff.view.recent_file": "{before}  →  {after} (choose the file again)",
     "diff.view.compare_text": "Compare {text}",
@@ -583,7 +583,7 @@ globalThis.WaffleDiffView = (() => {
     stage.append(panes, prog, layers);
     const side = el("aside", null, "dv-side"); side.setAttribute("aria-label", "Changes");
     const filters = el("div", null, "dv-filters");
-    const search = el("input", null, "dv-search ui-field"); search.type = "search"; search.placeholder = "Find a designator, net, layer…"; search.setAttribute("aria-label", "Find changes (/)");
+    const search = el("input", null, "dv-search ui-field"); search.type = "search"; search.placeholder = "Find a designator, net or layer"; search.setAttribute("aria-label", "Find changes (/)");
     search.oninput = () => { S.filter.query = search.value; refreshList(); };
     S.search = search;
     const sev = el("div", null, "dv-sev"); sev.setAttribute("role", "group"); sev.setAttribute("aria-label", "Severity (E: electrical only)");
@@ -1785,7 +1785,7 @@ globalThis.WaffleDiffView = (() => {
       return await start(B, Aa, {doc});
     } catch (e) { say(e.message); return null; }
   }
-  // Project › Changes since last save: the working design against its baseline, without a picker. The
+  // Project › Compare › Changes since last save: the working design against its baseline, without a picker. The
   // baseline is Git HEAD in the desktop app for a project in a repository, else the last explicit save
   // in the local history (autosave.js), else the copy as it was opened. With none, say why.
   async function sinceSave(current = () => true) {

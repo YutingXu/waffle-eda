@@ -92,6 +92,95 @@ globalThis.WaffleFindingTable = (() => {
     for (const f of TABLED) if (out[f + "Table"]) { out[f] = list(out[f + "Table"]); delete out[f + "Table"]; }
     return out;
   }
-  return {of, builder, read, list, buffers, pack, unpack, SEP};
+  // A reader's copies of the replies of its workers, by board (drc-view.js). A worker reply is a copy: each finding the worker
+  // kept since its previous reply has the same number, so the reader keeps its earlier copy, and what it hangs on it.
+  function replies() {
+    const identities = new WeakMap(), mark = d => identities.get(d)?.mark;
+    function adopt(d, checked, lists) {
+      const held = identities.get(d), before = checked.worker != null && held?.worker === checked.worker ? held.byNumber : null;
+      // Partial replies reconstructed by whole() already resolved every kept finding from held.byNumber.
+      if (checked._fromHeld === held && before && checked._updates) {
+        const byNumber = before;
+        for (const [removed, added] of checked._updates) {
+          for (let i = 0; i < removed.length; i++) byNumber.delete(removed[i]);
+          for (let i = 0; i < added.length; i += 2) byNumber.set(added[i], added[i + 1]);
+        }
+        identities.set(d, {worker: checked.worker, mark: checked.mark, byNumber,
+          vList: lists[0]?.[0] || null, vSerials: lists[0]?.[1] || null,
+          pList: lists[1]?.[0] || null, pSerials: lists[1]?.[1] || null});
+        return lists.map(([list]) => list);
+      }
+      const byNumber = new Map();
+      const out = lists.map(([list, numbers]) => !list || !numbers ? list : list.map((v, k) => {
+        const kept = before?.get(numbers[k]) ?? v;
+        byNumber.set(numbers[k], kept);
+        return kept;
+      }));
+      identities.set(d, {worker:checked.worker, mark:checked.mark, byNumber,
+        vList: out[0] || null, vSerials: lists[0]?.[1] || null,
+        pList: out[1] || null, pSerials: lists[1]?.[1] || null});
+      return out;
+    }
+    // An online reply leaves out the findings of the reply the request named (have), which the editor
+    // still holds by number: put them back, so every reader sees whole lists. Null when they are not
+    // the ones held (the caller then asks for every finding).
+    function whole(d, checked, have) {
+      if (!checked.partial) return checked;
+      const held = identities.get(d);
+      if (!held || have == null || held.mark !== have || held.worker !== checked.worker) return null;
+      let complete = true, canReuse = true;
+      const updates = [];
+      const fill = (fresh, numbers, prevList, prevSerials) => {
+        if (!fresh || !numbers) {
+          if (prevSerials?.length) canReuse = false;
+          return fresh;
+        }
+        const n = numbers.length;
+        // Fast two-pointer path on typed serial arrays avoids N Map lookups for kept findings.
+        if (prevList && prevSerials && prevList.length === prevSerials.length) {
+          const pl = prevSerials.length, list = new Array(n);
+          let pi = 0, ni = 0, k = 0, fast = true;
+          const removed = [], added = [], removedSet = new Set();
+          while (pi < pl && ni < n) {
+            const sn = numbers[ni];
+            if (prevSerials[pi] === sn) { list[ni++] = prevList[pi++]; continue; }
+            if (removedSet.has(sn)) { fast = false; break; }
+            if (held.byNumber.has(sn)) {
+              removed.push(prevSerials[pi]); removedSet.add(prevSerials[pi]); pi++;
+            } else {
+              const v = fresh[k++];
+              if (v === undefined) { complete = false; fast = false; break; }
+              list[ni++] = v; added.push(sn, v);
+            }
+          }
+          if (fast) {
+            while (pi < pl) { removed.push(prevSerials[pi]); removedSet.add(prevSerials[pi]); pi++; }
+            while (ni < n) {
+              const sn = numbers[ni];
+              if (removedSet.has(sn) || held.byNumber.has(sn)) { fast = false; break; }
+              const v = fresh[k++];
+              if (v === undefined) { complete = false; fast = false; break; }
+              list[ni++] = v; added.push(sn, v);
+            }
+          }
+          if (fast && k === fresh.length) {
+            updates.push([removed, added]);
+            return list;
+          }
+          if (!complete) return null;
+        }
+        canReuse = false;
+        let k = 0;
+        const list = Array.from(numbers, n => held.byNumber.get(n) ?? fresh[k++]);
+        if (k !== fresh.length || list.includes(undefined)) complete = false;
+        return list;
+      };
+      const violations = fill(checked.violations, checked.serials, held.vList, held.vSerials);
+      const pours = fill(checked.pours, checked.pourSerials, held.pList, held.pSerials);
+      return complete ? {...checked, violations, pours, partial: false, ...(canReuse ? {_fromHeld: held, _updates: updates} : null)} : null;
+    }
+    return {mark, adopt, whole};
+  }
+  return {of, builder, read, list, buffers, pack, unpack, replies, SEP};
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleFindingTable;

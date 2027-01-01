@@ -29,6 +29,7 @@ namespace Waffle.Windows
             lock (gate)
             {
                 CheckOpen();
+                RequireWritable();
                 using (var reader = disk.Barrier(false))
                 {
                     var d = Pending(null, out _);
@@ -55,6 +56,7 @@ namespace Waffle.Windows
             lock (gate)
             {
                 CheckOpen();
+                RequireWritable();
                 using (var reader = disk.Barrier(false))
                 {
                     string tx = FolderFormat.Text(request, "transaction") ?? throw FolderFormat.Invalid("review transaction");
@@ -101,6 +103,7 @@ namespace Waffle.Windows
             lock (gate)
             {
                 CheckOpen();
+                RequireWritable();
                 if (applying || leases.Count != 0) throw new HostError("A project read or save is still in progress.");
                 using (var reader = disk.Barrier(false))
                     if (disk.Spelling(disk.Active) == null) throw new HostError("There is no pending project conflict.");

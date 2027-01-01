@@ -43,8 +43,10 @@ globalThis.WaffleViewsPanel = (() => {
     ui.views = buildViews(); ui.slides = buildSlides();
     panel.append(head, tabs, ui.views.pane, ui.slides.pane);
     (document.getElementById("properties") || document.body).append(panel);
-    const spec = {id: "views", title, element: panel, area: "right", action: "views-panel"};
-    if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
+    WaffleKernelHost.when("dock", d => {
+      const on = enabled("slides") || enabled("savedViews");
+      d.register({id: "views", title: panelTitle(), element: panel, area: "right", action: on ? "views-panel" : null});
+    }, "dock:views");
     host.on?.("change", schedule); host.on?.("document", schedule);
   }
   function choose(id, repaint = true) {
@@ -93,7 +95,7 @@ globalThis.WaffleViewsPanel = (() => {
     return {slot, paint() {
       const n = model.notice;
       slot.replaceChildren(...(n ? [K.notice({tone: n.tone, title: n.title, text: n.text, live: true,
-        actions: [...(n.actions || []), K.button("Dismiss", {variant: "quiet", size: "sm", run: () => { model.notice = null; slot.replaceChildren(); }})]})] : []));
+        actions: [...(n.actions || []), K.button("Close", {variant: "quiet", size: "sm", run: () => { model.notice = null; slot.replaceChildren(); }})]})] : []));
       slot.hidden = !n;
     }};
   }
@@ -115,8 +117,7 @@ globalThis.WaffleViewsPanel = (() => {
     const notice = noticeSlot(views);
     const list = K.list([], {label: "Saved views"}); list.tabIndex = 0;
     const status = K.statusLine("");
-    const empty = K.empty({title: "No saved views", text: "Save the camera, layers, selection and filter you are looking at, then come back to it in one step.",
-      actions: [K.button("Save current view", {run: () => void captureView()})]});
+    const empty = K.empty({title: "No saved views", text: "Save the camera, layers, selection and filter you are looking at, then come back to it in one step."});
     pane.append(bar, notice.slot, list, empty, status);
     list.addEventListener("keydown", viewKeys);
     return {pane, list, empty, status, present, exportPdf, notice: notice.paint};
@@ -322,11 +323,9 @@ globalThis.WaffleViewsPanel = (() => {
   // ------------------------------------------------------------------ slides
   function buildSlides() {
     const pane = K.el("div", "docs-pane"); pane.dataset.pane = "slides";
-    const add = K.button("Add slide…", {variant: "quiet", size: "sm", run: () => void addMenu(add)});
-    add.setAttribute("aria-haspopup", "menu");
+    const add = K.menuButton("Add slide", () => menu(addEntries(spec => void addSlide(spec))));
     const present = K.button("Present", {variant: "quiet", size: "sm", run: () => void presentSlides()});
-    const exportBtn = K.button("Export…", {variant: "quiet", size: "sm", run: () => void exportMenu(exportBtn)});
-    exportBtn.setAttribute("aria-haspopup", "menu");
+    const exportBtn = K.menuButton("Export", exportEntries);
     const bar = K.toolbar([add, "->", present, exportBtn], {label: "Slides"});
     const notice = noticeSlot(slides);
     const strip = F().strip(K, {label: "Slides", ratio: "16 / 9", orientation: "row", onPick: (id, how) => pickSlide(id, how), onKey: slideKeys});
@@ -351,10 +350,6 @@ globalThis.WaffleViewsPanel = (() => {
       saved.length ? {label: "Saved view", items: saved.slice(0, 40).map(v => ({label: v.name, run: () => apply({name: v.name, source: {kind: "savedView", savedViewId: v.id}})}))}
         : {label: "No saved views yet", enabled: false});
     return entries;
-  }
-  async function addMenu(anchor) {
-    const M = await G.WaffleLazy.need("WaffleContextMenu");
-    M.dropdown(anchor, menu(addEntries(spec => void addSlide(spec))));
   }
   async function addSlide({name, source}) {
     try {
@@ -389,12 +384,8 @@ globalThis.WaffleViewsPanel = (() => {
     const frames = frameChoices(), saved = enabled("savedViews") ? host.project().savedViews || [] : [];
     const actions = [];
     if (frames.length) actions.push(K.button("Add current frame", {run: () => void addSlide({name: frames[0].name, source: {kind: "frame", documentId: frames[0].documentId, frameId: frames[0].frameId}})}));
-    if (saved.length) {
-      const b = K.button("Add saved view…", {variant: frames.length ? "quiet" : "secondary"});
-      b.setAttribute("aria-haspopup", "menu");
-      b.onclick = () => void G.WaffleLazy.need("WaffleContextMenu").then(M => M.dropdown(b, menu(addEntries(spec => void addSlide(spec)).slice(-1)[0].items)));
-      actions.push(b);
-    }
+    if (saved.length) actions.push(K.menuButton("Add saved view", () => menu(addEntries(spec => void addSlide(spec)).slice(-1)[0].items),
+      {variant: frames.length ? "quiet" : "secondary", size: "md"}));
     const text = frames.length || saved.length
       ? (enabled("savedViews") ? "Each slide shows a schematic frame or a saved view. Present them in order or export them as PDF or PowerPoint."
         : "Each slide shows a schematic frame. Present them in order or export them as PDF or PowerPoint.")
@@ -447,9 +438,7 @@ globalThis.WaffleViewsPanel = (() => {
     const d = docOf(s.documentId);
     const frame = s.source.kind === "frame" ? d?.items?.find(i => i.id === s.source.frameId) : null;
     const sourceTitle = s.source.kind === "frame" ? "Frame" + (frame ? " · " + (frame.title || frame.name || frame.text || "untitled") : "") : "Saved view" + (view ? " · " + view.name : "");
-    const change = K.button("Change…", {variant: "quiet", size: "sm"});
-    change.setAttribute("aria-haspopup", "menu");
-    change.onclick = () => void G.WaffleLazy.need("WaffleContextMenu").then(M => M.dropdown(change, menu(addEntries(spec => void updateSlide(s.id, {source: spec.source})))));
+    const change = K.menuButton("Change", () => menu(addEntries(spec => void updateSlide(s.id, {source: spec.source}))));
     const problem = s.status !== "ready" && s.status !== "loading-document";
     const source = K.row({title: sourceTitle, detail: d?.name || (problem ? statusText(s) : ""), icon: KIND_ICON[d?.kind] || "dview",
       state: problem ? "broken" : s.status === "loading-document" ? "pending" : undefined, role: null, actions: [change], reveal: false});
@@ -585,14 +574,13 @@ globalThis.WaffleViewsPanel = (() => {
     const ext = X.list?.().find(e => e.id === "waffle.pptx");
     return !!ext && ext.enabled && ext.status !== "blocked";
   }
-  async function exportMenu(anchor) {
-    const [M, X] = await G.WaffleLazy.need(["WaffleContextMenu", "WaffleExtensions"]);
-    const pptxOk = pptxState(X);
-    M.dropdown(anchor, menu([
+  async function exportEntries() {
+    const X = await G.WaffleLazy.need("WaffleExtensions"), pptxOk = pptxState(X);
+    return menu([
       {label: "Export PDF…", run: () => void exportSlides()},
       {label: "Export PowerPoint (.pptx)…", enabled: pptxOk, run: () => void exportSlidesPptx()},
       ...(pptxOk ? [] : ["-", {label: "Enable PowerPoint export…", run: () => X?.openManager?.()}])
-    ]));
+    ]);
   }
   async function exportSlides() {
     if (host.handOver("butter.slides.export-pdf")) return;
@@ -608,7 +596,7 @@ globalThis.WaffleViewsPanel = (() => {
     if (!slides.total) return;
     await exporting(slides, ui.slides, ui.slides.exportBtn, "Exporting PowerPoint", async () => {
       const X = G.WaffleExtensions || await G.WaffleLazy.need("WaffleExtensions");
-      if (!pptxState(X)) throw Error("PowerPoint Export is disabled or paused. Enable it in Tools › Extensions.");
+      if (!pptxState(X)) throw Error("PowerPoint export is disabled or paused. Enable it in Tools › Extensions.");
       const r = await X.execute("pptx.exportSlides");
       return r && !r.cancelled && r.exported !== false && {name: r.name, notes: r.warnings, size: r.count + (r.count === 1 ? " slide" : " slides")};
     });

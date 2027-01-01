@@ -265,6 +265,8 @@ const KICAD = [
   assert.deepEqual(L.checkFootprint({pads: sq, shapes: []}).filter(x => x.code === "clearance").map(x => x.message), ["Copper gap between pads 1 and 2 is 0.047 mm, under 0.1 mm."]);
   sq[0].shape = "rect"; sq[1].shape = "rect"; sq[1].x = sq[1].y = 1.3;
   assert.deepEqual(L.checkFootprint({pads: sq, shapes: []}).filter(x => x.code === "clearance").map(x => x.message), ["Copper gap between pads 1 and 2 is 0.071 mm, under 0.1 mm."], "square pads apart on both axes");
+  sq[1].number = ""; sq[1].x = sq[0].x; sq[1].y = sq[0].y;
+  assert.deepEqual(L.checkFootprint({pads: sq, shapes: []}).filter(x => x.code === "short").map(x => x.message), ["Pad 1 overlaps an unnumbered pad."]);
   // Jittered pin grids against every pair: the grid search finds the pair that bounds the land.
   let seed = 7;
   const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647, g = W.goal("tht", "N");

@@ -74,11 +74,14 @@ assert.equal(r.content.match(/<[A-Za-z]/g).length, all(tree, "IPC-2581").length 
   pcb.items.push({id: "v1", kind: "via", x: 5, y: -5, diameter: .6, drill: .3, layer: "Multi", net: "GND"},
     {id: "v2", kind: "via", x: 8, y: -5, diameter: .5, drill: .2, net: "SIG", fromLayer: "Top", toLayer: "Inner 1"},
     {id: "v3", kind: "via", x: 11, y: -5, diameter: .6, drill: .3, net: "CLK", backdrill: {from: "bottom", toLayer: "Inner 1", stubMax: .15, diameter: .5}},
-    {id: "t1", kind: "track", layer: "Inner 2", width: .15, net: "CLK", points: [[11, -5], [30, -5], [30, -20]]});
+    {id: "t1", kind: "track", layer: "Inner 2", width: .15, net: "CLK", points: [[11, -5], [30, -5], [30, -20]]},
+    {id: "m1", kind: "graphic", layer: "Mechanical 3", width: .1, points: [[2, -25], [8, -25]]});
   const out = X.build(p, pcb, {date}), chk = X.check(out.content), t = X.parse(out.content);
   assert.deepEqual(chk.errors, []);
   const layers = all(t, "Layer").map(l => l.attrs.name + ":" + l.attrs.layerFunction);
   for (const l of ["TOP:SIGNAL", "INNER_1:PLANE", "INNER_2:PLANE", "BOTTOM:SIGNAL", "DIELECTRIC_1:DIELPREG", "DIELECTRIC_2:DIELCORE", "DIELECTRIC_3:DIELPREG"]) assert.ok(layers.includes(l), l + " in " + layers);
+  // A mechanical film is a layer for people to read.
+  assert.ok(layers.includes("MECHANICAL_3:DOCUMENT"), layers.join()); assert.equal(chk.counts.byLayer.MECHANICAL_3?.lines, 1);
   const spans = all(t, "Layer").filter(l => l.attrs.layerFunction === "DRILL").map(l => l.attrs.name + " " + child(l, "Span").attrs.fromLayer + "-" + child(l, "Span").attrs.toLayer);
   assert.ok(spans.includes("DRILL_PTH_TOP_BOTTOM TOP-BOTTOM"), spans.join());
   assert.ok(spans.some(s => /^DRILL_PTH_TOP_INNER_1 TOP-INNER_1$/.test(s)), "blind via span " + spans.join());
@@ -214,9 +217,9 @@ assert.match(mutate("<LogisticHeader>", "<LogisticHeader><Bogus/>").errors.join(
   const out2 = X.build(p2, pcb2, {date}), chk2 = X.check(out2.content), t2 = X.parse(out2.content);
   assert.deepEqual(chk2.errors, []);
   assert.deepEqual(all(all(t2, "Package")[0], "Pin").map(pin => pin.attrs.number), ["1", "UNNUMBERED", "UNNUMBERED'"]);
-  assert.deepEqual(all(all(t2, "LogicalNet").find(n => n.attrs.name === "GND"), "PinRef").map(pr => [pr.attrs.componentRef, pr.attrs.pin]), [["U2", "UNNUMBERED"]]);
+  assert.deepEqual(all(all(t2, "LogicalNet").find(n => n.attrs.name === "GND"), "PinRef").map(pr => [pr.attrs.componentRef, pr.attrs.pin]), [["U2", "UNNUMBERED"], ["U2", "UNNUMBERED'"]]);
   const topPinRefs2 = all(all(t2, "LayerFeature").find(n => n.attrs.layerRef === "TOP"), "Pad").map(pad => child(pad, "PinRef")?.attrs).filter(Boolean);
-  assert.deepEqual(topPinRefs2.map(a => [a.componentRef, a.pin]), [["U2", "1"], ["U2", "UNNUMBERED"], ["U2", "UNNUMBERED"]]);
+  assert.deepEqual(topPinRefs2.map(a => [a.componentRef, a.pin]), [["U2", "1"], ["U2", "UNNUMBERED"], ["U2", "UNNUMBERED'"]]);
   console.log("PASS ipc2581 unnumbered exposed pad and thermalVia checks.");
 }
 

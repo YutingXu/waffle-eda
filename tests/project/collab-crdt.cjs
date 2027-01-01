@@ -1,874 +1,402 @@
 "use strict";
-// Real-time co-editing CRDT (app/kernel/collab/collab-crdt.js): randomised concurrent edits on three replicas
-// converge, and applying the same operations in any order gives the same project; per-user
-// undo; sequences (track and polygon vertices); untrusted remote operations; snapshots and the
-// bounded log. Runs under Node and JavaScriptCore (scripts/test-jsc.sh collab-crdt).
-const assert = require("node:assert/strict");
-require("../../app/kernel/model/model.js");
-require("../../app/kernel/format2/format-2-codec.js");
-require("../../app/kernel/collab/collab-crdt.js");
-const A = globalThis.Waffle, C = globalThis.WaffleCollabCRDT;
-
-// ---- a deterministic random source -----------------------------------------------------------
-function rng(seed) { let s = seed >>> 0 || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
-let rand = rng(12345);
-const pick = list => list[Math.floor(rand() * list.length)];
-const int = (lo, hi) => lo + Math.floor(rand() * (hi - lo + 1));
-const shuffle = list => { const a = [...list]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
-const clone = v => JSON.parse(JSON.stringify(v));
-let uid = 0; const nid = p => p + "-" + (++uid);
-
-// ---- fixture -----------------------------------------------------------------------------------
-function fixture() {
-  const def = {id: "def-r", name: "Resistor", prefix: "R",
-    symbol: {shapes: [{kind: "path", points: [[-2, 0], [2, 0]]}], pins: [{x: -3, y: 0, number: "1"}, {x: 3, y: 0, number: "2"}]},
-    footprint: {shapes: [], pads: [{x: -1, y: 0, w: .8, h: .9, number: "1"}, {x: 1, y: 0, w: .8, h: .9, number: "2"}]}};
-  const p = A.project("Collab test", [def]);
-  const [sch, pcb] = p.documents;
-  sch.id = "doc-sch"; pcb.id = "doc-pcb";
-  for (let i = 0; i < 6; i++) {
-    sch.items.push({id: "w" + i, kind: "wire", points: [[i * 5, 0], [i * 5 + 4, 0], [i * 5 + 4, 3]]});
-    pcb.items.push({id: "t" + i, kind: "track", points: [[i, 0], [i + 3, 0], [i + 3, 2]], width: .25, layer: "Top", net: "N" + i});
-  }
-  sch.items.push({id: "p1", kind: "part", def: "def-r", ref: "R1", value: "10k", x: 10, y: 10, angle: 0});
-  pcb.items.push({id: "p1b", kind: "part", def: "def-r", ref: "R1", value: "10k", x: 5, y: 5, angle: 0});
-  pcb.items.push({id: "poly", kind: "polygon", points: [[0, 0], [10, 0], [10, 10], [0, 10]], layer: "Top", net: "GND"});
-  pcb.items.push({id: "v1", kind: "via", x: 3, y: 3, diameter: .6});
-  A.validate(p);
-  return p;
-}
-
-// ---- random local edits ------------------------------------------------------------------------
+// Real-time co-editing CRDT (collab-crdt.js): convergence, per-user undo, vertex sequences, untrusted ops, snapshots & bounded log.
+const assert = require("node:assert/strict"); const H = require("../support/project-test.cjs");
+const {clone, loadApp, rngTools, checkThrows, collabFixture: fixture, collabItem: item, collabChange: change, collabPair: pair} = H; loadApp("model", "format-2-codec", "collab-crdt");
+const A = globalThis.Waffle, C = globalThis.WaffleCollabCRDT, R0 = rngTools(12345);
+let uid = 0; const nid = p => p + "-" + (++uid), canon = r => C.canon(r.project()), via1 = p => item(p, "v1");
+const rep = (replica, src, o) => C.create({replica, ...(src?.objs ? {snapshot: clone(src)} : {project: src}), ...o});
 function edit(p) {
-  const docs = p.documents.filter(d => d.kind === "pcb" || d.kind === "schematic");
-  const d = pick(docs), items = d.items;
-  const pathItems = items.filter(i => Array.isArray(i.points));
-  const r = rand();
+  const {rand, pick, int} = R0, docs = p.documents.filter(d => d.kind === "pcb" || d.kind === "schematic"), d = pick(docs), items = d.items;
+  const pathItems = items.filter(i => Array.isArray(i.points)), r = rand();
   if (r < .14 && items.length) { const i = pick(items); if (i.points) i.points = i.points.map(([x, y]) => [x + 1, y]); else { i.x += int(-2, 2); i.y += 1; } return "move"; }
   if (r < .26) {
-    const kind = d.kind === "pcb" ? "track" : "wire", n = int(2, 4), pts = [];
-    for (let k = 0; k < n; k++) pts.push([int(0, 40), int(0, 40) + k]);
-    items.splice(int(0, items.length), 0, {id: nid("n"), kind, points: pts, ...(kind === "track" ? {width: .2, layer: "Top"} : {})});
-    return "add";
+    const kind = d.kind === "pcb" ? "track" : "wire", pts = Array.from({length: int(2, 4)}, (_, k) => [int(0, 40), int(0, 40) + k]);
+    items.splice(int(0, items.length), 0, {id: nid("n"), kind, points: pts, ...(kind === "track" ? {width: .2, layer: "Top"} : {})}); return "add";
   }
   if (r < .36 && items.length > 2) { items.splice(int(0, items.length - 1), 1); return "delete"; }
   if (r < .5 && pathItems.length) { const i = pick(pathItems); i.points.splice(int(1, i.points.length - 1), 0, [int(0, 50), int(0, 50)]); return "insert-vertex"; }
-  if (r < .6 && pathItems.length) { const i = pick(pathItems), min = i.kind === "polygon" ? 3 : 2; if (i.points.length > min) i.points.splice(int(0, i.points.length - 1), 1); return "delete-vertex"; }
+  if (r < .6 && pathItems.length) { const i = pick(pathItems); if (i.points.length > (i.kind === "polygon" ? 3 : 2)) i.points.splice(int(0, i.points.length - 1), 1); return "delete-vertex"; }
   if (r < .72 && pathItems.length) { const i = pick(pathItems), k = int(0, i.points.length - 1); i.points[k] = [i.points[k][0] + .5, i.points[k][1] - .5]; return "move-vertex"; }
-  if (r < .78 && items.length > 1) { const k = int(0, items.length - 1), [it] = items.splice(k, 1); items.splice(rand() < .5 ? 0 : items.length, 0, it); return "reorder"; }
-  if (r < .82) { d.name = pick(["Board", "Main", "Rev B", "Power"]) + " " + int(1, 9); return "rename"; }
-  if (r < .86) { p.name = "Project " + int(1, 99); return "meta"; }
+  if (r < .78 && items.length > 1) { const [it] = items.splice(int(0, items.length - 1), 1); items.splice(rand() < .5 ? 0 : items.length, 0, it); return "reorder"; }
+  if (r < .82) { d.name = pick(["Board", "Main", "Rev B", "Power"]) + " " + int(1, 9); return "rename"; } if (r < .86) { p.name = "Project " + int(1, 99); return "meta"; }
   if (r < .9) { const t = items.find(i => i.kind === "track"); if (t) { if (t.net) delete t.net; else t.net = "GND"; } return "field-delete"; }
-  if (r < .93) { const nd = {id: nid("doc"), kind: "schematic", name: "Sheet " + int(1, 9), grid: 1.27, items: [{id: nid("w"), kind: "wire", points: [[0, 0], [1, 1]]}], outline: [], notes: []}; p.documents.splice(int(0, p.documents.length), 0, nd); return "add-doc"; }
-  if (r < .95 && p.documents.length > 3) { const extra = p.documents.filter(x => x.id !== "doc-sch" && x.id !== "doc-pcb"); if (extra.length) p.documents.splice(p.documents.indexOf(pick(extra)), 1); return "delete-doc"; }
-  if (r < .98) { const same = docs.filter(x => x !== d && x.kind === d.kind && x.items.length); if (same.length && items.length) { const k = int(0, items.length - 1), [it] = items.splice(k, 1); if (it.kind !== "part") pick(same).items.push(it); else items.push(it); } return "move-between-docs"; }
-  const part = items.find(i => i.kind === "part"); if (part) part.value = pick(["1k", "4k7", "10k", "100k"]);
-  return "part-value";
+  if (r < .93) {
+    p.documents.splice(int(0, p.documents.length), 0,
+      {id: nid("doc"), kind: "schematic", name: "Sheet " + int(1, 9), grid: 1.27, items: [{id: nid("w"), kind: "wire", points: [[0, 0], [1, 1]]}], outline: [], notes: []});
+    return "add-doc";
+  }
+  if (r < .95 && p.documents.length > 3) {
+    const ex = p.documents.filter(x => x.id !== "doc-sch" && x.id !== "doc-pcb"); if (ex.length) p.documents.splice(p.documents.indexOf(pick(ex)), 1); return "delete-doc";
+  }
+  if (r < .98) {
+    const same = docs.filter(x => x !== d && x.kind === d.kind && x.items.length);
+    if (same.length && items.length) { const [it] = items.splice(int(0, items.length - 1), 1); (it.kind !== "part" ? pick(same) : d).items.push(it); } return "move-between-docs";
+  }
+  const part = items.find(i => i.kind === "part"); if (part) part.value = pick(["1k", "4k7", "10k", "100k"]); return "part-value";
 }
 
-// ---- convergence: three replicas, random concurrent edits and random delivery ------------------
+// ---- 1. Three-replica randomised convergence + any delivery order ----
 function converge(seed, rounds, withUndo = false) {
-  rand = rng(seed);
-  const base = fixture();
-  const names = ["alice", "bob", "carol"];
-  const R = names.map(n => C.create({replica: n, project: base}));
-  const inbox = names.map(() => []), all = [];
-  const counts = {};
+  R0.reset(seed); const {rand, int, shuffle} = R0; const [base, ...R] = pair(fixture(), ["alice", "bob", "carol"]), inbox = [[], [], []], all = [], counts = {};
   for (let step = 0; step < rounds; step++) {
-    const who = int(0, 2), r = R[who];
-    const p = clone(r.project());
-    const draw = withUndo ? rand() : 1;
-    const kind = draw < .5 && r.canRedo() ? "redo" : draw < .2 && r.canUndo() ? "undo" : edit(p);
-    counts[kind] = (counts[kind] || 0) + 1;
-    A.validate(clone(p));
-    const b = kind === "undo" ? r.undo() : kind === "redo" ? r.redo() : r.commit(p);
+    const who = int(0, 2), r = R[who], p = clone(r.project()), draw = withUndo ? rand() : 1; const kind = draw < .5 && r.canRedo() ? "redo" : draw < .2 && r.canUndo() ? "undo" : edit(p);
+    counts[kind] = (counts[kind] || 0) + 1; A.validate(clone(p)); const b = kind === "undo" ? r.undo() : kind === "redo" ? r.redo() : r.commit(p);
     if (b) {
-      if (kind !== "undo" && kind !== "redo") assert.equal(C.canon(r.project()), C.canon(p), "a local commit reproduces the edited project (" + kind + ")");
-      all.push(b);
+      if (kind !== "undo" && kind !== "redo") assert.equal(canon(r), C.canon(p), kind); all.push(b);
       for (let k = 0; k < 3; k++) if (k !== who) { inbox[k].push(b); if (rand() < .05) inbox[k].push(clone(b)); }
     }
-    // Deliver a random subset, in random order (with duplicates above).
-    for (let k = 0; k < 3; k++) if (inbox[k].length && rand() < .4) {
-      const take = shuffle(inbox[k]).slice(0, int(1, inbox[k].length));
-      for (const m of take) { inbox[k].splice(inbox[k].indexOf(m), 1); R[k].receive(clone(m)); }
-    }
+    for (let k = 0; k < 3; k++) if (inbox[k].length && rand() < .4)
+      for (const m of shuffle(inbox[k]).slice(0, int(1, inbox[k].length))) { inbox[k].splice(inbox[k].indexOf(m), 1); R[k].receive(clone(m)); }
   }
   for (let k = 0; k < 3; k++) for (const m of shuffle(inbox[k])) R[k].receive(clone(m));
-  const results = R.map(r => C.canon(r.project()));
-  assert.equal(results[0], results[1], "alice and bob converge (seed " + seed + ")");
-  assert.equal(results[1], results[2], "bob and carol converge (seed " + seed + ")");
-  A.validate(JSON.parse(results[0]));
-  // The same operations in any order, one at a time, on fresh replicas.
+  const res = R.map(canon); assert.ok(res[0] === res[1] && res[1] === res[2], "seed " + seed); A.validate(JSON.parse(res[0]));
   const ops = all.flatMap(b => b.ops.map(op => ({from: b.from, ops: [op]})));
-  for (let t = 0; t < 3; t++) {
-    const f = C.create({replica: "fresh" + t, project: base});
-    for (const m of shuffle(ops)) f.receive(clone(m));
-    assert.equal(C.canon(f.project()), results[0], "any delivery order gives the same project (seed " + seed + ", order " + t + ")");
-  }
-  // Batches in reverse order too (inserts wait for their predecessors).
-  const rev = C.create({replica: "reverse", project: base});
-  for (const m of [...all].reverse()) rev.receive(clone(m));
-  assert.equal(C.canon(rev.project()), results[0], "reverse delivery converges");
-  return {counts, ops: ops.length, project: JSON.parse(results[0])};
+  for (let t = 0; t < 3; t++) { const f = rep("fresh" + t, base); for (const m of shuffle(ops)) f.receive(clone(m)); assert.equal(canon(f), res[0]); }
+  const rev = rep("reverse", base); for (const m of [...all].reverse()) rev.receive(clone(m)); assert.equal(canon(rev), res[0]); return {counts, ops: ops.length};
 }
 {
-  let total = 0;
-  for (const seed of [1, 7, 42, 99, 2024, 31337]) { const r = converge(seed, 160); total += r.ops; }
-  for (const seed of [81, 104, 941]) { const r = converge(seed, 180, true); assert.ok(r.counts.undo && r.counts.redo); }
-  assert.ok(total > 1000, "the suite exercised many operations: " + total);
+  let total = 0; for (const seed of [1, 7, 42, 99, 2024, 31337]) total += converge(seed, 160).ops;
+  for (const seed of [81, 104, 941]) { const r = converge(seed, 180, true); assert.ok(r.counts.undo && r.counts.redo); } assert.ok(total > 1000);
 }
 
-// ---- sequences: concurrent vertex edits keep both -----------------------------------------------
+// ---- 2. Concurrent vertices, per-property LWW, and lost-edit reporting ----
 {
-  const base = fixture();
-  const a = C.create({replica: "a", project: base}), b = C.create({replica: "b", project: base});
-  const pa = clone(a.project()), pb = clone(b.project());
-  const ta = pa.documents[1].items.find(i => i.id === "poly"), tb = pb.documents[1].items.find(i => i.id === "poly");
-  ta.points.splice(1, 0, [5, -1]);           // a inserts a vertex on the first edge
-  tb.points.splice(3, 0, [-1, 5]);           // b inserts one on the last edge
-  tb.points[2] = [11, 11];                   // and moves a corner
-  const ba = a.commit(pa), bb = b.commit(pb);
-  a.receive(bb); b.receive(ba);
-  const poly = a.project().documents[1].items.find(i => i.id === "poly").points;
-  assert.deepEqual(poly, [[0, 0], [5, -1], [10, 0], [11, 11], [-1, 5], [0, 10]], "both inserts and the move survive");
-  assert.equal(C.canon(a.project()), C.canon(b.project()));
-  // A moved vertex is a value update, not a delete and an insert.
-  assert.ok(bb.ops.some(op => op.t === "pset") && !bb.ops.some(op => op.t === "del"), "moving a vertex keeps its id");
+  const [, a, b] = pair(); const ba = change(a, p => item(p, "poly").points.splice(1, 0, [5, -1]));
+  const bb = change(b, p => { const poly = item(p, "poly"); poly.points.splice(3, 0, [-1, 5]); poly.points[2] = [11, 11]; }); a.receive(bb); b.receive(ba);
+  assert.deepEqual(item(a.project(), "poly").points, [[0, 0], [5, -1], [10, 0], [11, 11], [-1, 5], [0, 10]]);
+  assert.ok(canon(a) === canon(b) && bb.ops.some(op => op.t === "pset") && !bb.ops.some(op => op.t === "del"));
 }
-
-// ---- concurrent property edits: last writer wins, per property -----------------------------------
 {
-  const base = fixture();
-  const a = C.create({replica: "a", project: base}), b = C.create({replica: "b", project: base});
-  const pa = clone(a.project()), pb = clone(b.project());
-  pa.documents[1].items.find(i => i.id === "v1").x = 7;      // a moves the via in x
-  pb.documents[1].items.find(i => i.id === "v1").diameter = .8; // b changes its size
-  const ba = a.commit(pa), bb = b.commit(pb);
-  a.receive(bb); b.receive(ba);
-  const v = a.project().documents[1].items.find(i => i.id === "v1");
-  assert.equal(v.x, 7); assert.equal(v.diameter, .8);
-  assert.equal(C.canon(a.project()), C.canon(b.project()));
+  const [, a, b] = pair(), ba = change(a, p => { via1(p).x = 7; }), bb = change(b, p => { via1(p).diameter = .8; }); a.receive(bb); b.receive(ba);
+  assert.deepEqual([via1(a.project()).x, via1(a.project()).diameter, canon(a)], [7, .8, canon(b)]);
 }
-
-// ---- a document's property is one value: whose edit is lost is told once ---------------------------
-// Against a model that keeps every value's whole history: an edit is lost when a value that wins over it was not made from it.
 {
-  const same = (a, b) => assert.equal(C.canon(a), C.canon(b));
   for (let run = 0; run < 60; run++) {
-    const names = ["a", "b", "c"], base = fixture(), r = names.map(replica => C.create({replica, project: base})), said = [[], [], []], writes = [], mail = [];
+    const names = ["a", "b", "c"], [, ...r] = pair(fixture(), names), said = [[], [], []], writes = [], mail = [];
     for (let step = 0; step < 40; step++) {
-      const k = int(0, 2), box = mail.filter(m => m.to === k);
-      if (rand() < .4 || !box.length) {
-        const p = clone(r[k].project()), v = {n: writes.length, by: names[k]}, from = writes[p.documents[1].stackup?.n];
-        p.documents[1].stackup = {layers: [], ...v};
+      const k = R0.int(0, 2), box = mail.filter(m => m.to === k);
+      if (R0.rand() < .4 || !box.length) {
+        const p = clone(r[k].project()), v = {n: writes.length, by: names[k]}, from = writes[p.documents[1].stackup?.n]; p.documents[1].stackup = {layers: [], ...v};
         const {ops: [op]} = r[k].commit(p), w = {...v, ts: op.ts, seen: new Set(from && [...from.seen, from.n])};
-        writes.push(w);
-        for (const to of [0, 1, 2]) if (to !== k) mail.push({to, w, batch: clone({ops: [op]})});
+        writes.push(w); for (const to of [0, 1, 2]) if (to !== k) mail.push({to, w, batch: clone({ops: [op]})});
       } else {
         const m = box[0]; mail.splice(mail.indexOf(m), 1);
         for (const l of r[k].receive(m.batch, {author: m.w.by}).lost) { assert.deepEqual([l.o, l.k], ["doc-pcb", "stackup"]); said[k].push(l); }
       }
     }
-    while (mail.length) { const m = mail.shift(), got = r[m.to].receive(m.batch, {author: m.w.by}); said[m.to].push(...got.lost); }
-    same(r[0].project(), r[1].project()); same(r[1].project(), r[2].project());
-    const over = (x, y) => x.ts.c > y.ts.c || x.ts.c === y.ts.c && x.ts.r > y.ts.r;
+    while (mail.length) { const m = mail.shift(); said[m.to].push(...r[m.to].receive(m.batch, {author: m.w.by}).lost); }
+    assert.ok(canon(r[0]) === canon(r[1]) && canon(r[1]) === canon(r[2])); const over = (x, y) => x.ts.c > y.ts.c || x.ts.c === y.ts.c && x.ts.r > y.ts.r;
     for (const k of [0, 1, 2]) {
-      const mine = writes.filter(w => w.by === names[k]);
-      const want = mine.filter(w => writes.some(x => x.by !== w.by && over(x, w) && !x.seen.has(w.n))).map(w => w.n);
-      // One entry can cover edits made in a row: from before the first to the last.
-      const got = mine.filter(w => said[k].some(l => w.n <= l.after.n && (l.before === undefined || w.n > l.before.n))).map(w => w.n);
-      for (const n of want) assert.ok(got.includes(n), "run " + run + ": " + names[k] + " is told of edit " + n);
-      assert.equal(new Set(said[k].map(l => l.after.n)).size, said[k].length, "once each");
-      assert.ok(said[k].every(l => want.includes(l.after.n) && l.after.by === names[k]), "and of no other");
+      const mine = writes.filter(w => w.by === names[k]); const want = mine.filter(w => writes.some(x => x.by !== w.by && over(x, w) && !x.seen.has(w.n))).map(w => w.n);
+      const got = mine.filter(w => said[k].some(l => w.n <= l.after.n && (l.before === undefined || w.n > l.before.n))).map(w => w.n); for (const n of want) assert.ok(got.includes(n));
+      assert.ok(new Set(said[k].map(l => l.after.n)).size === said[k].length && said[k].every(l => want.includes(l.after.n) && l.after.by === names[k]));
     }
   }
-  // An item's properties are values of their own, and an older editor's operation does not say what it had seen.
-  const base = fixture(), a = C.create({replica: "a", project: base}), b = C.create({replica: "b", project: base});
-  const change = (r, fn) => { const p = clone(r.project()); fn(p.documents[1]); return clone(r.commit(p)); };
-  change(a, d => { d.grid = 2; d.items.find(i => i.id === "v1").x = 7; });
-  const old = change(b, d => { d.grid = 3; d.items.find(i => i.id === "v1").x = 8; });
-  for (const op of old.ops) delete op.base;
-  assert.deepEqual(a.receive(old).lost, []);
-  // A copy too far behind takes a whole snapshot: what the sender never had is lost.
-  const host = C.create({replica: "h", project: base}), guest = C.create({replica: "g", project: base});
-  const sent = change(guest, d => { d.grid = 5; }); host.receive(sent);
-  change(guest, d => { d.name = "Mine"; }); for (let i = 0; i < 3; i++) change(host, d => { d.name = "Theirs " + i; d.grid = 6; });
+  const [base, a, b] = pair(), chDoc = (r, fn) => clone(change(r, p => fn(p.documents[1]))); chDoc(a, d => { d.grid = 2; d.items.find(i => i.id === "v1").x = 7; });
+  const old = chDoc(b, d => { d.grid = 3; d.items.find(i => i.id === "v1").x = 8; }); for (const op of old.ops) delete op.base; assert.deepEqual(a.receive(old).lost, []);
+  const [, host, guest] = pair(base, ["h", "g"]); host.receive(chDoc(guest, d => { d.grid = 5; })); chDoc(guest, d => { d.name = "Mine"; });
+  for (let i = 0; i < 3; i++) chDoc(host, d => { d.name = "Theirs " + i; d.grid = 6; });
   assert.deepEqual(guest.merge(clone(host.snapshot())).lost.map(l => [l.k, l.after, l.by]), [["name", "Mine", "h"]]);
   assert.throws(() => a.receive({ops: [{...old.ops[0], n: 9, base: {c: "x"}}]}), /op clock/);
 }
 
-// ---- undo restores only deletions owned by its author ----------------------------------------------
-{
-  const base = fixture();
-  const a = C.create({replica: "a", project: base}), b = C.create({replica: "b", project: base});
-  const pa = clone(a.project()); pa.documents[1].items = pa.documents[1].items.filter(i => i.id !== "t0");
-  const ba = a.commit(pa);                 // a deletes t0
-  b.receive(ba); b.undo();                 // nothing of b's to undo
-  const pb = clone(b.project());
-  assert.ok(!pb.documents[1].items.some(i => i.id === "t0"));
-  // a undoes its delete while c, concurrently, deletes it again having seen only the original.
-  const c = C.create({replica: "c", project: base});
-  const pc = clone(c.project()); pc.documents[1].items = pc.documents[1].items.filter(i => i.id !== "t0");
-  const bc = c.commit(pc);
-  const ua = a.undo();
-  for (const r of [a, b, c]) { r.receive(ba); r.receive(bc); r.receive(ua); }
-  for (const r of [a, b, c]) assert.ok(!r.project().documents[1].items.some(i => i.id === "t0"), "Carol's independent deletion stays in effect");
-  const uc = c.undo();
-  for (const r of [a, b, c]) { r.receive(uc); assert.ok(r.project().documents[1].items.some(i => i.id === "t0"), "both authors withdrew their deletion"); }
-}
-
-// ---- per-user undo touches only the user's own operations ------------------------------------------
-{
-  const base = fixture();
-  const a = C.create({replica: "a", project: base}), b = C.create({replica: "b", project: base});
-  const pa = clone(a.project()); pa.documents[1].items.find(i => i.id === "v1").x = 20; const ba = a.commit(pa);
-  const pb = clone(b.project()); pb.documents[1].items.find(i => i.id === "t1").width = .5; const bb = b.commit(pb);
-  a.receive(bb); b.receive(ba);
-  const ua = a.undo();
-  assert.ok(ua && ua.ops.length, "alice can undo");
-  b.receive(ua);
-  for (const r of [a, b]) {
-    const items = r.project().documents[1].items;
-    assert.equal(items.find(i => i.id === "v1").x, 3, "alice's move is undone");
-    assert.equal(items.find(i => i.id === "t1").width, .5, "bob's edit stays");
-  }
-  const ra = a.redo(); b.receive(ra);
-  assert.equal(b.project().documents[1].items.find(i => i.id === "v1").x, 20, "redo");
-  // A hidden contribution can be withdrawn without changing the current winner.
-  const pb2 = clone(b.project()); pb2.documents[1].items.find(i => i.id === "v1").x = 30; a.receive(b.commit(pb2));
-  const u2 = a.undo();
-  b.receive(u2);
-  assert.equal(a.project().documents[1].items.find(i => i.id === "v1").x, 30);
-  // Undo of an added track with vertices, after another user inserted a vertex into it.
-  const pa3 = clone(a.project()); pa3.documents[1].items.push({id: "new-t", kind: "track", points: [[0, 0], [5, 0]], width: .2, layer: "Top"}); const ba3 = a.commit(pa3);
-  b.receive(ba3);
-  const pb3 = clone(b.project()); pb3.documents[1].items.find(i => i.id === "new-t").points.splice(1, 0, [2, 2]); a.receive(b.commit(pb3));
-  const ua3 = a.undo(); b.receive(ua3);
-  for (const r of [a, b]) assert.deepEqual(r.project().documents[1].items.find(i => i.id === "new-t").points, [[0, 0], [2, 2], [5, 0]], "a collaborator's vertex keeps its parent track");
-}
-
-// Replay across an arbitrary divide between a saved snapshot and delayed operations.
+// ---- 3. Per-user undo, deletion ownership, snapshot replay, dependencies, legacy v1 & limits ----
 function replay(base, batches, check) {
   const ops = batches.flatMap(b => b.ops);
-  for (const order of [ops, [...ops].reverse(), shuffle(ops)]) {
-    let r = C.create({replica: "observer", project: base});
-    for (let i = 0; i < order.length; i++) {
-      if (i === Math.floor(order.length / 2)) r = C.create({replica: "observer", snapshot: clone(r.snapshot())});
-      r.receive({ops: [order[i]]});
-    }
+  for (const order of [ops, [...ops].reverse(), R0.shuffle(ops)]) {
+    let r = rep("observer", base); for (let i = 0; i < order.length; i++) { if (i === Math.floor(order.length / 2)) r = rep("observer", r.snapshot()); r.receive({ops: [order[i]]}); }
     A.validate(clone(r.project())); check(r);
   }
 }
-function change(r, fn, options) { const p = clone(r.project()); fn(p); return r.commit(p, options); }
-function item(p, id) { return p.documents.flatMap(d => d.items).find(i => i.id === id); }
 {
-  const base = fixture(), a = C.create({project: base, replica: "zoe"}), b = C.create({project: base, replica: "amy"});
-  const edit = (r, name, x) => change(r, p => { p.name = name; item(p, "v1").x = x; item(p, "poly").points[0] = [x, x]; });
-  const mine = edit(a, "Zoe", 20), theirs = edit(b, "Amy", 40);
-  // A different wall-clock delivery order must not promote an inverse to a new winning write.
-  const undone = a.undo(); a.receive(theirs); b.receive(mine); b.receive(undone);
-  const expect = (r, name, x) => { assert.equal(r.project().name, name); assert.equal(item(r.project(), "v1").x, x); assert.deepEqual(item(r.project(), "poly").points[0], [x, x]); };
-  replay(base, [mine, theirs, undone], r => expect(r, "Amy", 40));
-  const later = edit(b, "Amy updated", 60), redone = a.redo();
-  replay(base, [mine, theirs, undone, later, redone], r => expect(r, "Amy updated", 60));
-  // Someone else's earlier losing value is still available when the visible winner is undone.
-  a.receive(later); b.receive(redone);
-  const undoLater = b.undo(); a.receive(undoLater);
-  expect(a, "Zoe", 20);
-  const undoAgain = a.undo();
-  replay(base, [mine, theirs, undone, later, redone, undoLater, undoAgain], r => expect(r, "Amy", 40));
+  const [, a, b, c] = pair(fixture(), ["a", "b", "c"]); const dropT0 = r => change(r, p => { p.documents[1].items = p.documents[1].items.filter(i => i.id !== "t0"); });
+  const ba = dropT0(a); b.receive(ba); b.undo(); assert.ok(!item(b.project(), "t0")); const bc = dropT0(c), ua = a.undo();
+  for (const r of [a, b, c]) { r.receive(ba); r.receive(bc); r.receive(ua); assert.ok(!item(r.project(), "t0")); }
+  const uc = c.undo(); for (const r of [a, b, c]) { r.receive(uc); assert.ok(item(r.project(), "t0")); }
 }
 {
-  const base = fixture(), a = C.create({project: base, replica: "a"}), b = C.create({project: base, replica: "b"});
+  const [, a, b] = pair(), ba = change(a, p => { via1(p).x = 20; }), bb = change(b, p => { item(p, "t1").width = .5; });
+  a.receive(bb); b.receive(ba); const ua = a.undo(); assert.ok(ua?.ops.length); b.receive(ua);
+  for (const r of [a, b]) assert.deepEqual([via1(r.project()).x, item(r.project(), "t1").width], [3, .5]); b.receive(a.redo()); assert.equal(via1(b.project()).x, 20);
+  a.receive(change(b, p => { via1(p).x = 30; })); b.receive(a.undo()); assert.equal(via1(a.project()).x, 30);
+  const ba3 = change(a, p => p.documents[1].items.push({id: "new-t", kind: "track", points: [[0, 0], [5, 0]], width: .2, layer: "Top"}));
+  b.receive(ba3); a.receive(change(b, p => item(p, "new-t").points.splice(1, 0, [2, 2]))); b.receive(a.undo());
+  for (const r of [a, b]) assert.deepEqual(item(r.project(), "new-t").points, [[0, 0], [2, 2], [5, 0]]);
+}
+{
+  const [base, a, b] = pair(fixture(), ["zoe", "amy"]); const ed = (r, name, x) => change(r, p => { p.name = name; via1(p).x = x; item(p, "poly").points[0] = [x, x]; });
+  const expect = (r, name, x) => assert.deepEqual([r.project().name, via1(r.project()).x, item(r.project(), "poly").points[0]], [name, x, [x, x]]);
+  const mine = ed(a, "Zoe", 20), theirs = ed(b, "Amy", 40), undone = a.undo();
+  a.receive(theirs); b.receive(mine); b.receive(undone); replay(base, [mine, theirs, undone], r => expect(r, "Amy", 40)); const later = ed(b, "Amy updated", 60), redone = a.redo();
+  replay(base, [mine, theirs, undone, later, redone], r => expect(r, "Amy updated", 60));
+  a.receive(later); b.receive(redone); const undoLater = b.undo(); a.receive(undoLater); expect(a, "Zoe", 20);
+  replay(base, [mine, theirs, undone, later, redone, undoLater, a.undo()], r => expect(r, "Amy", 40));
+}
+{
+  const [base, a, b] = pair();
   const created = change(a, p => {
     p.library.push({...clone(p.library[0]), id: "adopted-lib"});
-    p.documents.push({...clone(p.documents[0]), id: "shared-sheet", items: [
-      {id: "created-wire", kind: "wire", points: [[0, 0], [4, 0]]},
-      {id: "spare-wire", kind: "wire", points: [[0, 0], [0, 4]]}
-    ]});
+    p.documents.push({...clone(p.documents[0]), id: "shared-sheet",
+      items: [{id: "created-wire", kind: "wire", points: [[0, 0], [4, 0]]}, {id: "spare-wire", kind: "wire", points: [[0, 0], [0, 4]]}]});
   });
   b.receive(created);
-  const adopted = change(b, p => {
-    p.documents.at(-1).items.push({...clone(item(p, "p1")), id: "bob-part", def: "adopted-lib"});
-    item(p, "created-wire").points[1] = [8, 0];
-  });
+  const adopted = change(b, p => { p.documents.at(-1).items.push({...clone(item(p, "p1")), id: "bob-part", def: "adopted-lib"}); item(p, "created-wire").points[1] = [8, 0]; });
   const withdrawn = a.undo();
-  const check = r => {
+  replay(base, [created, adopted, withdrawn], r => {
     const p = r.project();
-    assert.ok(p.documents.some(d => d.id === "shared-sheet"), "a collaborator's child keeps the document");
-    assert.equal(item(p, "bob-part").def, "adopted-lib");
-    assert.ok(p.library.some(d => d.id === "adopted-lib"), "a referenced definition stays available");
+    assert.ok(p.documents.some(d => d.id === "shared-sheet") && item(p, "bob-part").def === "adopted-lib" && p.library.some(d => d.id === "adopted-lib") && !item(p, "spare-wire"));
     assert.deepEqual(item(p, "created-wire").points, [[0, 0], [8, 0]]);
-    assert.equal(item(p, "spare-wire"), undefined, "other original creations are withdrawn");
-  };
-  replay(base, [created, adopted, withdrawn], check);
-  const again = a.redo();
-  replay(base, [created, adopted, withdrawn, again], r => {
-    assert.ok(item(r.project(), "spare-wire")); assert.deepEqual(item(r.project(), "created-wire").points, [[0, 0], [8, 0]]);
   });
+  replay(base, [created, adopted, withdrawn, a.redo()], r => { assert.ok(item(r.project(), "spare-wire")); assert.deepEqual(item(r.project(), "created-wire").points, [[0, 0], [8, 0]]); });
 }
 {
-  const base = fixture(), a = C.create({project: base, replica: "a"}), b = C.create({project: base, replica: "b"});
-  const added = change(a, p => item(p, "poly").points.splice(1, 0, [5, 1]));
-  b.receive(added);
-  const moved = change(b, p => { item(p, "poly").points[1] = [5, 3]; item(p, "poly").points.splice(2, 0, [7, 2]); });
-  const undone = a.undo(), redone = a.redo();
-  for (const controls of [[undone], [undone, redone]]) replay(base, [added, moved, ...controls], r => {
-    assert.deepEqual(item(r.project(), "poly").points.slice(0, 4), [[0, 0], [5, 3], [7, 2], [10, 0]], "a moved vertex and its descendants keep their identities");
-  });
-  const bothCut = r => change(r, p => item(p, "poly").points.splice(-1));
-  const cutA = bothCut(a), cutB = bothCut(b), uncutA = a.undo();
-  replay(base, [added, moved, undone, redone, cutA, cutB, uncutA], r => {
-    assert.ok(!item(r.project(), "poly").points.some(p => p[0] === 0 && p[1] === 10), "the independent vertex deletion stays in effect");
-  });
-  replay(base, [added, moved, undone, redone, cutA, cutB, uncutA, b.undo()], r => {
-    assert.deepEqual(item(r.project(), "poly").points.at(-1), [0, 10], "undo restores the original vertex after both deletes are withdrawn");
-  });
+  const [base, a, b] = pair(), added = change(a, p => item(p, "poly").points.splice(1, 0, [5, 1])); b.receive(added);
+  const moved = change(b, p => { item(p, "poly").points[1] = [5, 3]; item(p, "poly").points.splice(2, 0, [7, 2]); }), undone = a.undo(), redone = a.redo();
+  for (const ctrls of [[undone], [undone, redone]])
+    replay(base, [added, moved, ...ctrls], r => assert.deepEqual(item(r.project(), "poly").points.slice(0, 4), [[0, 0], [5, 3], [7, 2], [10, 0]]));
+  const cutA = change(a, p => item(p, "poly").points.splice(-1)), cutB = change(b, p => item(p, "poly").points.splice(-1)), uncutA = a.undo();
+  replay(base, [added, moved, undone, redone, cutA, cutB, uncutA], r => assert.ok(!item(r.project(), "poly").points.some(p => p[0] === 0 && p[1] === 10)));
+  replay(base, [added, moved, undone, redone, cutA, cutB, uncutA, b.undo()], r => assert.deepEqual(item(r.project(), "poly").points.at(-1), [0, 10]));
 }
 {
-  const base = fixture(), a = C.create({project: base, replica: "a"}), b = C.create({project: base, replica: "b"});
-  const editA = change(a, p => { p.name = "mine"; }), editB = change(b, p => { p.name = "other"; });
-  const startA = a.vv(), startB = b.vv();
-  const snapA = clone(a.snapshot()), snapB = clone(b.snapshot());
-  assert.ok(a.merge(snapB).applied && b.merge(snapA).applied);
-  assert.equal(a.project().name, "other"); assert.equal(a.project().name, b.project().name);
-  assert.ok(!a.merge(snapB).applied, "duplicate join is harmless");
-  assert.equal(a.since(startA), null, "send a snapshot if the joined state contains history missing from the log");
-  assert.equal(b.since(startB), null);
-  b.receive(a.undo()); assert.equal(b.project().name, "other");
-  a.receive(b.undo()); assert.equal(a.project().name, base.name, "offline personal undo survives a full snapshot join");
-  assert.ok(editA && editB);
-  assert.throws(() => C.create({replica: "a", snapshot: clone(a.snapshot())}), /edits by this replica/, "an untrusted snapshot never sets our own counter");
-  const restored = C.create({replica: "a", snapshot: clone(a.snapshot()), resume: true});
-  const after = change(restored, p => { p.name = "restored"; }, {recordUndo: false});
-  assert.equal(after.ops[0].n, (a.vv().a || 0) + 1, "a replica resumes its own sequence from a snapshot");
-  assert.equal(restored.undo(), null); assert.equal(restored.redo(), null);
+  const [base, a, b] = pair(); assert.ok(change(a, p => { p.name = "mine"; }) && change(b, p => { p.name = "other"; }));
+  const startA = a.vv(), startB = b.vv(), snapA = clone(a.snapshot()), snapB = clone(b.snapshot()); assert.ok(a.merge(snapB).applied && b.merge(snapA).applied && !a.merge(snapB).applied);
+  assert.deepEqual([a.project().name, b.project().name, a.since(startA), b.since(startB)], ["other", "other", null, null]);
+  b.receive(a.undo()); assert.equal(b.project().name, "other"); a.receive(b.undo()); assert.equal(a.project().name, base.name);
+  assert.throws(() => rep("a", a.snapshot()), /edits by this replica/); const restored = rep("a", a.snapshot(), {resume: true});
+  assert.deepEqual([change(restored, p => { p.name = "restored"; }, {recordUndo: false}).ops[0].n, restored.undo(), restored.redo()], [(a.vv().a || 0) + 1, null, null]);
 }
 {
-  const base = fixture();
-  base.library.push({id: "board-only", name: "Board only", footprint: clone(base.library[0].footprint)});
-  const a = C.create({project: base, replica: "a"}), b = C.create({project: base, replica: "b"});
-  const symbol = change(a, p => { p.library.at(-1).symbol = clone(p.library[0].symbol); }); b.receive(symbol);
-  const part = change(b, p => { p.documents[0].items.push({...clone(item(p, "p1")), id: "relying-on-symbol", def: "board-only"}); });
-  const undone = a.undo();
-  replay(base, [symbol, part, undone], r => {
-    assert.ok(item(r.project(), "relying-on-symbol"), "undo must keep a symbol that a collaborator's placed part requires");
-  });
-  const editor = clone(a.project()), related = a.receive(part);
-  assert.ok(related.touched.has("board-only")); a.patch(editor, related.touched);
-  assert.ok(editor.library.at(-1).symbol, "patch refreshes an existing definition after a dependent part arrives");
-  b.receive(undone);
-  const remove = change(b, p => { p.documents[0].items = p.documents[0].items.filter(it => it.id !== "relying-on-symbol"); });
-  assert.ok(remove.related.includes("board-only"), "the local editor also refreshes the withdrawn geometry when the last part is removed");
-  replay(base, [symbol, part, undone, remove], r => assert.equal(r.project().library.at(-1).symbol, undefined, "an unused withdrawn symbol no longer needs retaining"));
+  const base = fixture(); base.library.push({id: "board-only", name: "Board only", footprint: clone(base.library[0].footprint)});
+  const [, a, b] = pair(base), symbol = change(a, p => { p.library.at(-1).symbol = clone(p.library[0].symbol); }); b.receive(symbol);
+  const part = change(b, p => p.documents[0].items.push({...clone(item(p, "p1")), id: "relying-on-symbol", def: "board-only"})), undone = a.undo();
+  replay(base, [symbol, part, undone], r => assert.ok(item(r.project(), "relying-on-symbol")));
+  const editor = clone(a.project()), related = a.receive(part); assert.ok(related.touched.has("board-only")); a.patch(editor, related.touched); assert.ok(editor.library.at(-1).symbol);
+  b.receive(undone); const remove = change(b, p => { p.documents[0].items = p.documents[0].items.filter(it => it.id !== "relying-on-symbol"); });
+  assert.ok(remove.related.includes("board-only")); replay(base, [symbol, part, undone, remove], r => assert.equal(r.project().library.at(-1).symbol, undefined));
 }
 {
-  const base = fixture(), a = C.create({project: base, replica: "a"}), b = C.create({project: base, replica: "b"});
-  const added = change(a, p => item(p, "t0").points.push([5, 5])); b.receive(added);
-  const cut = change(b, p => item(p, "t0").points.splice(0, 2));
-  const undone = a.undo();
-  replay(base, [added, cut, undone], r => assert.deepEqual(item(r.project(), "t0").points, [[3, 2], [5, 5]], "a collaborator's remaining valid path survives"));
-  b.receive(undone);
-  const more = change(b, p => item(p, "t0").points.push([8, 8]));
+  const [base, a, b] = pair(), added = change(a, p => item(p, "t0").points.push([5, 5])); b.receive(added);
+  const cut = change(b, p => item(p, "t0").points.splice(0, 2)), undone = a.undo();
+  replay(base, [added, cut, undone], r => assert.deepEqual(item(r.project(), "t0").points, [[3, 2], [5, 5]]));
+  b.receive(undone); const more = change(b, p => item(p, "t0").points.push([8, 8]));
   assert.ok(more.related.includes("t0")); assert.deepEqual(item(b.project(), "t0").points, [[3, 2], [8, 8]]);
 }
 {
   const base = fixture(); base.documents.push({...clone(base.documents[1]), id: "other-board", items: []});
-  const a = C.create({project: base, replica: "a"}), b = C.create({project: base, replica: "b"});
-  const moved = change(a, p => {
-    const items = p.documents[1].items, via = items.splice(items.findIndex(i => i.id === "v1"), 1)[0];
-    p.documents[2].items.push(via);
-  });
-  b.receive(moved);
-  const updated = change(b, p => { item(p, "v1").diameter = 1; });
-  const undone = a.undo(), redone = a.redo();
-  for (const [index, history] of [[1, [undone]], [2, [undone, redone]]]) replay(base, [moved, updated, ...history], r => {
-    assert.equal(r.project().documents[index].items.find(i => i.id === "v1").diameter, 1, "personal relocation preserves the collaborator's edit");
-  });
+  const [, a, b] = pair(base), moved = change(a, p => { const items = p.documents[1].items; p.documents[2].items.push(items.splice(items.findIndex(i => i.id === "v1"), 1)[0]); });
+  b.receive(moved); const updated = change(b, p => { via1(p).diameter = 1; }), undone = a.undo(), redone = a.redo();
+  for (const [idx, hist] of [[1, [undone]], [2, [undone, redone]]])
+    replay(base, [moved, updated, ...hist], r => assert.equal(r.project().documents[idx].items.find(i => i.id === "v1").diameter, 1));
 }
 {
-  // A v1 snapshot predating author-controlled undo has only its current register
-  // winners and permanent tombstones. Reads and subsequent personal edits still work.
-  const base = fixture(), seeded = C.create({project: base, replica: "a"}), legacy = clone(seeded.snapshot());
-  const row = legacy.objs.find(([id]) => id === "v1"); row[2] = []; row[3] = ["0@~"];
-  const cut = legacy.objs.find(([id]) => id === "poly")[5][0][1]; cut.e[0][4] = 1;
-  const a = C.create({snapshot: legacy, replica: "a"}), old = C.canon(a.project());
-  assert.ok(!item(a.project(), "v1")); assert.deepEqual(item(a.project(), "poly").points[0], [10, 0]);
-  change(a, p => { p.name = "edit after join"; }); a.undo();
-  assert.equal(C.canon(a.project()), old);
-  const b = C.create({snapshot: clone(a.snapshot()), replica: "b"});
-  assert.equal(C.canon(b.project()), old);
+  const legacy = clone(rep("a", fixture()).snapshot()), row = legacy.objs.find(([id]) => id === "v1");
+  row[2] = []; row[3] = ["0@~"]; legacy.objs.find(([id]) => id === "poly")[5][0][1].e[0][4] = 1; const a = rep("a", legacy), old = canon(a);
+  assert.ok(!via1(a.project())); assert.deepEqual(item(a.project(), "poly").points[0], [10, 0]); change(a, p => { p.name = "edit after join"; }); a.undo();
+  assert.deepEqual([canon(a), canon(rep("b", a.snapshot()))], [old, old]);
 }
 {
-  const a = C.create({project: fixture(), replica: "a"});
-  const kept = change(a, p => { p.documents[1].items.push({...clone(item(p, "v1")), id: "kept-by-host"}); });
-  const after = change(a, p => { p.name = "offline after checkpoint"; });
-  a.undo();
-  a.forgetHistoryThrough(kept.ops.at(-1).n);
-  assert.equal(a.undo(), null, "pre-restore creation is retired");
-  assert.ok(a.redo()); assert.equal(a.project().name, "offline after checkpoint");
-  assert.ok(a.undo()); assert.ok(item(a.project(), "kept-by-host"), "a later offline action keeps its own undo");
-  a.forgetHistoryThrough(after.ops.at(-1).n);
-  assert.equal(a.redo(), null, "pre-restore redo is retired too");
+  const a = rep("a", fixture()), kept = change(a, p => p.documents[1].items.push({...clone(via1(p)), id: "kept-by-host"}));
+  const after = change(a, p => { p.name = "offline after checkpoint"; }); a.undo(); a.forgetHistoryThrough(kept.ops.at(-1).n);
+  assert.ok(a.undo() === null && a.redo() && a.project().name === "offline after checkpoint" && a.undo() && item(a.project(), "kept-by-host"));
+  a.forgetHistoryThrough(after.ops.at(-1).n); assert.equal(a.redo(), null);
 }
 {
-  const base = fixture(), a = C.create({project: base, replica: "a"}), b = C.create({project: base, replica: "b"});
-  // Both sides have dropped the operations needed for replay; their snapshots must join in either order.
+  const [, a, b] = pair();
   for (const [r, actor, key] of [[a, "local-a", "localA"], [b, "local-b", "localB"]]) {
-    const ops = Array.from({length: C.LIMITS.log + 1}, (_, i) => ({t: "meta", k: key, v: i, ts: {r: actor, c: i + 1}, n: i + 1}));
-    r.receive({ops}); assert.ok(r.trim()); assert.equal(r.since({}), null);
+    r.receive({ops: Array.from({length: C.LIMITS.log + 1}, (_, i) => ({t: "meta", k: key, v: i, ts: {r: actor, c: i + 1}, n: i + 1}))}); assert.ok(r.trim() && r.since({}) === null);
   }
-  change(a, p => { item(p, "v1").x = 18; }); change(b, p => { item(p, "v1").diameter = .9; });
-  const aBefore = clone(a.snapshot()), bBefore = clone(b.snapshot());
-  a.merge(bBefore); b.merge(aBefore);
-  assert.equal(C.canon(a.project()), C.canon(b.project()));
-  assert.equal(a.project().localA, C.LIMITS.log); assert.equal(a.project().localB, C.LIMITS.log);
-  b.receive(a.undo()); assert.equal(item(b.project(), "v1").x, 3); assert.equal(item(b.project(), "v1").diameter, .9);
+  change(a, p => { via1(p).x = 18; }); change(b, p => { via1(p).diameter = .9; }); const aB = clone(a.snapshot()), bB = clone(b.snapshot()); a.merge(bB); b.merge(aB);
+  assert.deepEqual([canon(a), a.project().localA, a.project().localB], [canon(b), C.LIMITS.log, C.LIMITS.log]);
+  b.receive(a.undo()); assert.deepEqual([via1(b.project()).x, via1(b.project()).diameter], [3, .9]);
 }
 {
-  const r = C.create({project: fixture(), replica: "author"});
-  for (let i = 1; i <= C.LIMITS.undo + 2; i++) change(r, p => { p.name = "name " + i; });
-  for (let i = 0; i < C.LIMITS.undo; i++) assert.ok(r.undo());
-  assert.equal(r.undo(), null); assert.equal(r.project().name, "name 2");
-  const name = r.snapshot().meta.find(([k]) => k === "name")[1];
-  assert.equal(name.writers.length, 2, "one baseline and one author contribution suffice after hundreds of edits");
+  const r = rep("author", fixture()); for (let i = 1; i <= C.LIMITS.undo + 2; i++) change(r, p => { p.name = "name " + i; }); for (let i = 0; i < C.LIMITS.undo; i++) assert.ok(r.undo());
+  assert.deepEqual([r.undo(), r.project().name, r.snapshot().meta.find(([k]) => k === "name")[1].writers.length], [null, "name 2", 2]);
 }
 
-// ---- untrusted operations ---------------------------------------------------------------------------
+// ---- 4. Untrusted ops, snapshots/log, in-place patch, scoped journal commit & audit ----
 {
-  const base = fixture();
-  const r = C.create({replica: "victim", project: base});
-  const before = C.canon(r.project());
-  const bad = [
-    {from: "m", ops: [{t: "set", o: "v1", k: "__proto__", v: {polluted: 1}, ts: {c: 5, r: "m"}, n: 1}]},
+  const [, r, ok] = pair(fixture(), ["victim", "peer"]), before = canon(r), mOp = o => ({from: "m", ops: [{ts: {c: 5, r: "m"}, n: 1, ...o}]});
+  for (const m of [mOp({t: "set", o: "v1", k: "__proto__", v: {polluted: 1}}),
     JSON.parse('{"from":"m","ops":[{"t":"set","o":"v1","k":"x","v":{"a":{"__proto__":{"polluted":1}}},"ts":{"c":5,"r":"m"},"n":1}]}'),
-    {from: "m", ops: [{t: "eval", o: "v1", ts: {c: 5, r: "m"}, n: 1}]},
-    {from: "m", ops: [{t: "set", o: "v1", k: "x", v: 1, ts: {c: "5", r: "m"}, n: 1}]},
-    {from: "m", ops: [{t: "set", o: "v1", k: "x", v: "x".repeat(C.LIMITS.value + 10), ts: {c: 5, r: "m"}, n: 1}]},
-    {from: "m", ops: new Array(C.LIMITS.ops + 1).fill(0).map((_, i) => ({t: "pos", o: "v1", v: "V", ts: {c: i + 1, r: "m"}, n: i + 1}))},
-    {from: "m", ops: [{t: "ins", o: "t0", k: "points", e: "../x", v: [1, 1], ts: {c: 5, r: "m"}, n: 1}]},
-    {from: "m", ops: [{t: "meta", k: "documents", v: [], ts: {c: 5, r: "m"}, n: 1}]},
+    mOp({t: "eval", o: "v1"}), mOp({t: "set", o: "v1", k: "x", v: 1, ts: {c: "5", r: "m"}}), mOp({t: "set", o: "v1", k: "x", v: "x".repeat(C.LIMITS.value + 10)}),
+    {from: "m", ops: Array.from({length: C.LIMITS.ops + 1}, (_, i) => ({t: "pos", o: "v1", v: "V", ts: {c: i + 1, r: "m"}, n: i + 1}))},
+    mOp({t: "ins", o: "t0", k: "points", e: "../x", v: [1, 1]}), mOp({t: "meta", k: "documents", v: []}),
     {ops: [{t: "undo", a: "ins", at: 1, on: false, o: "poly", k: "points", e: "1.someone-else.0", ts: {c: 5, r: "m"}, n: 1}]},
     {ops: [{t: "undo", a: "meta", at: 1, rank: 9, on: true, k: "name", v: "future", ts: {c: 5, r: "m"}, n: 1}]},
-    {from: "m", ops: [{t: "set", o: "v1", k: "x", v: 1, ts: {c: 5, r: "m"}, n: 1}, {t: "set", o: "v1", k: "constructor", v: 1, ts: {c: 6, r: "m"}, n: 2}]},
-    "not a batch", {ops: "x"}
-  ];
-  for (const m of bad) assert.throws(() => r.receive(m), /collaboration message/, "rejected: " + JSON.stringify(m).slice(0, 80));
-  assert.equal(C.canon(r.project()), before, "a rejected batch changes nothing (all or nothing)");
-  assert.equal(({}).polluted, undefined, "no prototype pollution");
-  // A well-formed op that makes an object invalid is filtered out of the project, the same way
-  // on every replica (model validation, as for a file load).
-  const ok = C.create({replica: "peer", project: base});
+    {from: "m", ops: [{t: "set", o: "v1", k: "x", v: 1, ts: {c: 5, r: "m"}, n: 1}, {t: "set", o: "v1", k: "constructor", v: 1, ts: {c: 6, r: "m"}, n: 2}]}, "not a batch", {ops: "x"}
+  ]) assert.throws(() => r.receive(m), /collaboration message/);
+  assert.deepEqual([canon(r), ({}).polluted], [before, undefined]);
   const evil = {from: "m", ops: [{t: "set", o: "v1", k: "x", v: 1e12, ts: {c: 9, r: "m"}, n: 1}, {t: "set", o: "p1b", k: "def", v: "missing", ts: {c: 10, r: "m"}, n: 2}]};
-  r.receive(clone(evil)); ok.receive(clone(evil));
-  const pr = r.project();
-  A.validate(clone(pr));
-  assert.ok(!pr.documents[1].items.some(i => i.id === "v1" || i.id === "p1b"), "invalid objects are not materialised");
-  assert.equal(C.canon(pr), C.canon(ok.project()), "filtering is deterministic");
-  assert.ok(r.stats().filtered >= 2);
-  // A later valid fix brings the object back.
-  const fix = {from: "m", ops: [{t: "set", o: "v1", k: "x", v: 4, ts: {c: 11, r: "m"}, n: 3}]};
-  r.receive(fix);
-  assert.equal(r.project().documents[1].items.find(i => i.id === "v1").x, 4);
+  r.receive(clone(evil)); ok.receive(clone(evil)); const pr = r.project(); A.validate(clone(pr));
+  assert.ok(!pr.documents[1].items.some(i => i.id === "v1" || i.id === "p1b") && C.canon(pr) === canon(ok) && r.stats().filtered >= 2);
+  r.receive({from: "m", ops: [{t: "set", o: "v1", k: "x", v: 4, ts: {c: 11, r: "m"}, n: 3}]}); assert.equal(via1(r.project()).x, 4);
 }
-
-// ---- snapshots, version vectors and the bounded log ---------------------------------------------------
 {
-  rand = rng(5);
-  const base = fixture();
-  const a = C.create({replica: "a", project: base});
-  for (let i = 0; i < 40; i++) { const p = clone(a.project()); edit(p); a.commit(p); }
-  const snap = JSON.parse(JSON.stringify(a.snapshot()));
-  const b = C.create({replica: "b", snapshot: snap});
-  assert.equal(C.canon(b.project()), C.canon(a.project()), "a snapshot restores the project");
-  assert.deepEqual(b.vv(), a.vv());
-  // b catches up with ops from the log since its version vector.
-  for (let i = 0; i < 10; i++) { const p = clone(a.project()); edit(p); a.commit(p); }
-  const missing = a.since(b.vv());
-  assert.ok(missing.length > 0);
-  b.receive({from: "a", ops: missing});
-  assert.equal(C.canon(b.project()), C.canon(a.project()), "catch-up from the log");
-  // Offline edits on both sides sync on reconnect.
-  const pa = clone(a.project()); pa.name = "Offline A"; a.commit(pa);
-  const pb = clone(b.project()); pb.documents[0].name = "Offline B"; b.commit(pb);
+  R0.reset(5); const a = rep("a", fixture()); for (let i = 0; i < 40; i++) change(a, edit); const b = rep("b", a.snapshot()); assert.deepEqual([canon(b), b.vv()], [canon(a), a.vv()]);
+  for (let i = 0; i < 10; i++) change(a, edit); const missing = a.since(b.vv()); assert.ok(missing.length > 0); b.receive({from: "a", ops: missing}); assert.equal(canon(b), canon(a));
+  change(a, p => { p.name = "Offline A"; }); change(b, p => { p.documents[0].name = "Offline B"; });
   a.receive({from: "b", ops: b.since(a.vv())}); b.receive({from: "a", ops: a.since(b.vv())});
-  assert.equal(C.canon(a.project()), C.canon(b.project()), "offline edits merge on reconnect");
-  assert.equal(a.project().name, "Offline A"); assert.equal(a.project().documents[0].name, "Offline B");
-  // A long session trims the log; a replica that far behind needs a snapshot.
-  const stale = {a: 1};
-  let trimmed = false;
-  for (let i = 0; i < 400 && !trimmed; i++) { const p = clone(a.project()); const v = p.documents[1].items.find(x => x.kind === "via"); if (v) v.x = (v.x + 1) % 50; else edit(p); a.commit(p); trimmed = a.trim() || trimmed; if (a.stats().log > C.LIMITS.log) trimmed = a.trim(); }
-  for (let i = 0; i < C.LIMITS.log && !trimmed; i++) { const p = clone(a.project()); p.name = "n" + i; a.commit(p); trimmed = a.trim(); }
-  assert.ok(trimmed, "the log is bounded");
-  assert.ok(a.stats().log <= C.LIMITS.log);
-  assert.equal(a.since(stale), null, "too far behind: snapshot");
-  const c = C.create({replica: "c", snapshot: JSON.parse(JSON.stringify(a.snapshot()))});
-  assert.equal(C.canon(c.project()), C.canon(a.project()));
+  assert.deepEqual([canon(a), a.project().name, a.project().documents[0].name], [canon(b), "Offline A", "Offline B"]); let trimmed = false;
+  for (let i = 0; i < 400 && !trimmed; i++) {
+    change(a, p => { const v = p.documents[1].items.find(x => x.kind === "via"); if (v) v.x = (v.x + 1) % 50; else edit(p); }); trimmed = a.trim() || trimmed;
+  }
+  for (let i = 0; i < C.LIMITS.log && !trimmed; i++) { change(a, p => { p.name = "n" + i; }); trimmed = a.trim(); }
+  assert.ok(trimmed && a.stats().log <= C.LIMITS.log && a.since({a: 1}) === null && canon(rep("c", a.snapshot())) === canon(a));
 }
-
-// ---- patching an editor project in place keeps untouched objects --------------------------------------
 {
-  const base = fixture();
-  const a = C.create({replica: "a", project: base}), b = C.create({replica: "b", project: base});
-  const editorProject = clone(base), keepT2 = editorProject.documents[1].items.find(i => i.id === "t2"), keepDoc = editorProject.documents[0];
-  const pa = clone(a.project()); const t1 = pa.documents[1].items.find(i => i.id === "t1"); t1.points.push([9, 9]); pa.documents[1].items.push({id: "z", kind: "via", x: 1, y: 1, diameter: .5});
-  pa.documents[1].items = pa.documents[1].items.filter(i => i.id !== "v1");
-  const res = b.receive(a.commit(pa));
-  const observed = new Map();
-  const observe = (before, after) => observed.set((before || after).id, [clone(before), clone(after)]);
-  b.patch(editorProject, res.touched, new Map([[pa.documents[1].id, observe]]));
-  assert.deepEqual([...observed.keys()].sort(), ["t1", "v1", "z"]);
-  assert.equal(observed.get("z")[0], null); assert.equal(observed.get("v1")[1], null);
-  assert.equal(observed.get("t1")[0].points.length + 1, observed.get("t1")[1].points.length);
-  assert.equal(C.canon(editorProject), C.canon(b.project()), "patched to the replica state");
-  assert.equal(editorProject.documents[1].items.find(i => i.id === "t2"), keepT2, "untouched item keeps its identity");
-  assert.equal(editorProject.documents[0], keepDoc, "untouched document keeps its identity");
+  const [base, a, b] = pair(), ed = clone(base), keepT2 = item(ed, "t2"), keepDoc = ed.documents[0];
+  const res = b.receive(change(a, p => {
+    item(p, "t1").points.push([9, 9]); p.documents[1].items.push({id: "z", kind: "via", x: 1, y: 1, diameter: .5}); p.documents[1].items = p.documents[1].items.filter(i => i.id !== "v1");
+  }));
+  const obs = new Map(); b.patch(ed, res.touched, new Map([[base.documents[1].id, (bf, af) => obs.set((bf || af).id, [clone(bf), clone(af)])]]));
+  assert.deepEqual([[...obs.keys()].sort(), obs.get("z")[0], obs.get("v1")[1], obs.get("t1")[1].points.length, C.canon(ed), item(ed, "t2"), ed.documents[0]],
+    [["t1", "v1", "z"], null, null, obs.get("t1")[0].points.length + 1, canon(b), keepT2, keepDoc]);
 }
-
-// An independent, full replica must stamp the exact same operations for a settled
-// burst, even when records arrive in a different order from the project lists.
 {
-  require("../../app/kernel/transactions/undo-store.js");
-  const U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal, p = fixture(), board = p.documents[1], sheet = p.documents[0];
-  const scoped = C.create({replica: "mine", project: p}), full = C.create({replica: "mine", project: p});
-  const peer = C.create({replica: "peer", project: p}), target = clone(p);
-  const keepBoard = target.documents[1].items, keepSheet = target.documents[0].items, keepLibrary = target.library;
-  U.reset(); U.mark(p);
-  let cursor = J.itemEdits(p).cursor;
+  loadApp("undo-store"); const U = WaffleUndoStore, J = WaffleJournal, p = fixture(), [sheet, board] = p.documents, target = clone(p);
+  const scoped = rep("mine", p), full = rep("mine", p), peer = rep("peer", p), keep = [target.library, target.documents[1].items, target.documents[0].items];
+  U.reset(); U.mark(p); let cursor = J.itemEdits(p).cursor;
   const compare = () => {
-    const range = J.itemEdits(p, cursor, true); cursor = range.cursor;
-    const a = scoped.commit(p, {updates: range.updates}), b = full.commit(p);
-    assert.deepEqual(a, b);
-    if (a) {
-      const result = peer.receive(a, {author: "mine"});
-      peer.patch(target, result.touched);
-      assert.equal(peer.receive(a, {author: "mine"}).applied, 0);
-    }
-    assert.deepEqual(scoped.vv(), peer.vv());
-    assert.deepEqual(scoped.raw(), full.raw()); assert.deepEqual(target, scoped.project());
-    return range.updates;
+    const range = J.itemEdits(p, cursor, true); cursor = range.cursor; const a = scoped.commit(p, {updates: range.updates}), b = full.commit(p); assert.deepEqual(a, b);
+    if (a) { peer.patch(target, peer.receive(a, {author: "mine"}).touched); assert.equal(peer.receive(a, {author: "mine"}).applied, 0); }
+    assert.deepEqual([scoped.vv(), scoped.raw(), target], [peer.vv(), full.raw(), scoped.project()]); return range.updates;
   };
-  const track = board.items[2], wire = sheet.items[0], via = board.items.at(-1);
-  via.x += 1; J.record(p, {doc: board, items: [via]});
-  track.points.splice(1, 0, [2, 3], [3, 4]); J.record(p, {doc: board, items: [track]});
-  wire.points.splice(1, 1); J.record(p, {doc: sheet, items: [wire]});
-  via.x += 1; J.record(p, {doc: board, items: [via]});
-  assert.equal(compare().length, 3);
-  assert.equal(target.library, keepLibrary); assert.equal(target.documents[1].items, keepBoard); assert.equal(target.documents[0].items, keepSheet);
-  assert.deepEqual(compare(), [], "a settled no-op stamps nothing");
-  // A remote contribution on another sheet survives each author's personal history.
-  const other = clone(peer.project()); other.documents[0].items[2].points[0][1] += 2;
-  const incoming = peer.commit(other), received = scoped.receive(incoming, {author: "peer"});
-  full.receive(incoming, {author: "peer"});
-  const effect = scoped.preparePatch(p, received.touched);
-  assert.deepEqual(effect.scopes.map(s => [s.doc.id, s.items.map(it => it.id)]), [[sheet.id, [sheet.items[2].id]]]);
-  effect.apply(); J.record(p, effect.scopes); cursor = J.itemEdits(p).cursor;
-  peer.patch(target, peer.touches(incoming));
-  for (const action of ["undo", "redo"]) {
-    const a = scoped[action](), b = full[action](); assert.deepEqual(a, b);
-    scoped.patch(p, scoped.touches(a)); J.record(p); cursor = J.itemEdits(p).cursor;
-    peer.patch(target, peer.receive(a).touched);
-    assert.deepEqual(scoped.raw(), full.raw()); assert.deepEqual(target, p);
-    assert.deepEqual(target.documents[0].items[2], other.documents[0].items[2]);
+  const trk = board.items[2], w0 = sheet.items[0], v = board.items.at(-1);
+  v.x += 1; J.record(p, {doc: board, items: [v]}); trk.points.splice(1, 0, [2, 3], [3, 4]); J.record(p, {doc: board, items: [trk]});
+  w0.points.splice(1, 1); J.record(p, {doc: sheet, items: [w0]}); v.x += 1; J.record(p, {doc: board, items: [v]});
+  assert.deepEqual([compare().length, target.library, target.documents[1].items, target.documents[0].items, compare()], [3, ...keep, []]);
+  const incoming = change(peer, q => { q.documents[0].items[2].points[0][1] += 2; }), received = scoped.receive(incoming, {author: "peer"}); full.receive(incoming, {author: "peer"});
+  const effect = scoped.preparePatch(p, received.touched); assert.deepEqual(effect.scopes.map(s => [s.doc.id, s.items.map(it => it.id)]), [[sheet.id, [sheet.items[2].id]]]);
+  effect.apply(); J.record(p, effect.scopes); cursor = J.itemEdits(p).cursor; peer.patch(target, peer.touches(incoming));
+  for (const act of ["undo", "redo"]) {
+    const a = scoped[act](), b = full[act](); assert.deepEqual(a, b);
+    scoped.patch(p, scoped.touches(a)); J.record(p); cursor = J.itemEdits(p).cursor; peer.patch(target, peer.receive(a).touched);
+    assert.deepEqual([scoped.raw(), target, target.documents[0].items[2]], [full.raw(), p, peer.project().documents[0].items[2]]);
   }
-  // A drag already previewing its next position must publish the saved value.
-  via.y += 3; J.record(p, {doc: board, items: [via]});
-  const saved = clone(p), range = J.itemEdits(p, cursor); via.y += 99;
-  assert.deepEqual(scoped.commit(p, {updates: range.updates}), full.commit(saved));
-  via.y -= 99; cursor = range.cursor;
-  // A reordered item list is reported as structure ({doc, items, added, removed}) and stamps the
-  // same operations as the complete diff; non-item records still require the complete diff.
-  board.items.reverse(); J.record(p);
-  const reordered = J.itemEdits(p, cursor); cursor = reordered.cursor;
-  assert.deepEqual(reordered.updates, []);
-  assert.deepEqual(reordered.structure.map(s => [s.doc, s.removed.length, s.added.length]), [[board.id, 0, board.items.length]]);
-  assert.deepEqual(scoped.commit(p, {updates: reordered.updates, structure: reordered.structure}), full.commit(p));
-  for (const mutate of [
-    () => { p.componentFamilies = [{id: "family"}]; },
-    () => { p.parameters = {test: "changed"}; }, () => { sheet.name += " renamed"; }
-  ]) {
-    mutate(); J.record(p); const range = J.itemEdits(p, cursor); cursor = range.cursor;
-    assert.equal(range.updates, null, "non-item records require a complete diff");
-    assert.deepEqual(scoped.commit(p, {updates: range.updates}), full.commit(p));
+  v.y += 3; J.record(p, {doc: board, items: [v]}); const saved = clone(p), rg = J.itemEdits(p, cursor); v.y += 99;
+  assert.deepEqual(scoped.commit(p, {updates: rg.updates}), full.commit(saved)); v.y -= 99; cursor = rg.cursor;
+  board.items.reverse(); J.record(p); const reord = J.itemEdits(p, cursor); cursor = reord.cursor;
+  assert.deepEqual([reord.updates, reord.structure.map(s => [s.doc, s.removed.length, s.added.length])], [[], [[board.id, 0, board.items.length]]]);
+  assert.deepEqual(scoped.commit(p, {updates: reord.updates, structure: reord.structure}), full.commit(p));
+  for (const mut of [() => { p.componentFamilies = [{id: "family"}]; }, () => { p.parameters = {test: "changed"}; }, () => { sheet.name += " renamed"; }]) {
+    mut(); J.record(p); const r2 = J.itemEdits(p, cursor); cursor = r2.cursor; assert.equal(r2.updates, null); assert.deepEqual(scoped.commit(p, {updates: r2.updates}), full.commit(p));
   }
-  const m = U.mark(p);
-  via.x += 1; J.record(p, {doc: board, items: [via]}); const abandoned = J.itemEdits(p).cursor;
-  U.rollback(m); via.y += 1; J.record(p, {doc: board, items: [via]});
-  assert.equal(J.itemEdits(p, abandoned).updates, null, "forking at the same absolute position expires the cursor");
+  const m = U.mark(p); v.x += 1; J.record(p, {doc: board, items: [v]}); const abandoned = J.itemEdits(p).cursor;
+  U.rollback(m); v.y += 1; J.record(p, {doc: board, items: [v]}); assert.equal(J.itemEdits(p, abandoned).updates, null); U.reset();
+}
+{
+  const U = WaffleUndoStore, J = WaffleJournal, p = fixture(), board = p.documents[1], seen = clone(p); const a = rep("alice", p), b = rep("bob", p);
+  U.reset(); U.mark(p); const cursor = J.itemEdits(p).cursor, quiet = via1(p), hinted = item(p, "p1b");
+  H.withGlobals({ATRIUM_UNDO_VERIFY: false}, () => {
+    quiet.x += 5; hinted.x += 1; J.record(p, {doc: board, items: [hinted]}); const rg = J.itemEdits(p, cursor, true), sent = a.commit(p, {updates: rg.updates, structure: rg.structure});
+    assert.deepEqual(sent.ops.map(o => o.o), ["p1b"]); b.patch(seen, b.receive(sent, {author: "alice"}).touched); assert.notEqual(via1(b.project()).x, quiet.x);
+    const repair = a.audit(p); assert.deepEqual(repair.ops.map(o => [o.t, o.o, o.k]), [["set", "v1", "x"]]);
+    b.patch(seen, b.receive(repair, {author: "alice"}).touched); assert.equal(a.audit(p), null); const {audits, repairs, repairedOps} = a.stats();
+    assert.deepEqual([canon(b), C.canon(seen), {audits, repairs, repairedOps}], [C.canon(p), C.canon(p), {audits: 2, repairs: 1, repairedOps: 1}]);
+  });
   U.reset();
 }
 
-// An edit the Undo journal never heard of (changed without its hint) is not in the scoped
-// publication; the audit (a whole-project comparison at save or before leaving) publishes it and
-// counts it, and finds nothing when the replica already holds the editor's project.
+// ---- 5. Fractional keys, authorship, counters, format compatibility & trim(keep) ----
 {
-  const U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal, p = fixture(), board = p.documents[1];
-  const a = C.create({replica: "alice", project: p}), b = C.create({replica: "bob", project: p}), seen = clone(p);
-  U.reset(); U.mark(p);
-  const cursor = J.itemEdits(p).cursor, quiet = item(p, "v1"), hinted = item(p, "p1b"), verify = globalThis.ATRIUM_UNDO_VERIFY;
-  globalThis.ATRIUM_UNDO_VERIFY = false;
-  quiet.x += 5;
-  hinted.x += 1; J.record(p, {doc: board, items: [hinted]});
-  const range = J.itemEdits(p, cursor, true), sent = a.commit(p, {updates: range.updates, structure: range.structure});
-  assert.deepEqual(sent.ops.map(o => o.o), ["p1b"], "the scoped publication carries the reported edit only");
-  b.patch(seen, b.receive(sent, {author: "alice"}).touched);
-  assert.notEqual(item(b.project(), "v1").x, quiet.x);
-  const repair = a.audit(p);
-  assert.deepEqual(repair.ops.map(o => [o.t, o.o, o.k]), [["set", "v1", "x"]], "the audit publishes the missed edit");
-  b.patch(seen, b.receive(repair, {author: "alice"}).touched);
-  assert.equal(C.canon(b.project()), C.canon(p)); assert.equal(C.canon(seen), C.canon(p));
-  assert.equal(a.audit(p), null, "an audit in agreement publishes nothing");
-  const {audits, repairs, repairedOps} = a.stats();
-  assert.deepEqual({audits, repairs, repairedOps}, {audits: 2, repairs: 1, repairedOps: 1});
-  U.reset(); globalThis.ATRIUM_UNDO_VERIFY = verify;
-}
-
-// ---- fractional keys ----------------------------------------------------------------------------------
-{
-  const base = fixture(), a = C.create({replica: "alice", project: base}), b = C.create({replica: "bob", project: base});
-  const via = id => ({id, kind: "via", x: 4, y: 5, diameter: .8});
-  const append = (r, id) => { const p = r.project(); p.documents[1].items.push(via(id)); return r.commit(p); };
-  const first = append(a, "alice-via"), second = append(b, "bob-via");
-  assert.equal(first.ops[0].pos, second.ops[0].pos);
-  b.receive(first); a.receive(second);
-  assert.equal(b.commit(b.project()), null, "two ordered concurrent placements create no extra Undo step");
-  const p = b.project(), items = p.documents[1].items;
-  items.find(v => v.id === "bob-via").x++;
-  assert.deepEqual(b.diff(p).map(o => o.t), ["set"], "a field edit does not move a collaborator's item");
-  const at = items.findIndex(v => v.id === "bob-via");
-  items.splice(at, 0, ...Array.from({length: 1500}, (_, i) => via("pasted-" + i)));
-  a.receive(b.commit(p));
-  assert.equal(C.canon(a.project()), C.canon(p), "an entire paste fits between concurrent positions and survives transmission");
-}
-{
-  let lo = "", hi = null;
-  for (let i = 0; i < 200; i++) { const k = C.between(lo, hi); assert.ok(k > lo && (hi == null || k < hi), "between"); if (i % 2) lo = k; else hi = k; }
-  const keys = C.spread(1000);
-  for (let i = 1; i < keys.length; i++) assert.ok(keys[i] > keys[i - 1], "spread is increasing");
-  // No key lies between "1" and "10" (or between equal or reversed keys): an error, never a hang.
-  for (const [lo, hi] of [["1", "10"], ["1", "100"], ["1", "1"], ["2", "1"], ["", "0"]]) assert.throws(() => C.between(lo, hi), RangeError, lo + " … " + hi);
-}
-{
-  // A remote position that ends in "0" is rejected, so a later local insert beside it always finishes.
-  const base = fixture(), via = id => ({id, kind: "via", x: 4, y: 5, diameter: .8});
-  const pair = (lo, hi) => {
-    const a = C.create({replica: "alice", project: base}), b = C.create({replica: "bob", project: base});
-    const p = b.project(); p.documents[1].items.push(via("lo"), via("hi"));
-    const batch = clone(b.commit(p)), adds = batch.ops.filter(o => o.t === "add");
-    adds[0].pos = lo; adds[1].pos = hi;
-    return {a, batch};
+  const [base, a, b] = pair(fixture(), ["alice", "bob"]), mkVia = id => ({id, kind: "via", x: 4, y: 5, diameter: .8});
+  const first = change(a, p => p.documents[1].items.push(mkVia("alice-via"))), second = change(b, p => p.documents[1].items.push(mkVia("bob-via")));
+  assert.equal(first.ops[0].pos, second.ops[0].pos); b.receive(first); a.receive(second); assert.equal(b.commit(b.project()), null);
+  const p = b.project(), items = p.documents[1].items; items.find(v => v.id === "bob-via").x++; assert.deepEqual(b.diff(p).map(o => o.t), ["set"]);
+  items.splice(items.findIndex(v => v.id === "bob-via"), 0, ...Array.from({length: 1500}, (_, i) => mkVia("pasted-" + i))); a.receive(b.commit(p)); assert.equal(canon(a), C.canon(p));
+  let lo = "", hi = null; for (let i = 0; i < 200; i++) { const k = C.between(lo, hi); assert.ok(k > lo && (hi == null || k < hi)); if (i % 2) lo = k; else hi = k; }
+  const keys = C.spread(1000); for (let i = 1; i < keys.length; i++) assert.ok(keys[i] > keys[i - 1]);
+  for (const [l, h] of [["1", "10"], ["1", "100"], ["1", "1"], ["2", "1"], ["", "0"]]) assert.throws(() => C.between(l, h), RangeError);
+  const mkPair = (l, h) => {
+    const [, x, y] = pair(base, ["alice", "bob"]), batch = clone(change(y, q => q.documents[1].items.push(mkVia("lo"), mkVia("hi"))));
+    const adds = batch.ops.filter(o => o.t === "add"); adds[0].pos = l; adds[1].pos = h; return {a: x, batch};
   };
-  for (const bad of ["10", "0", "V0"]) { const {a, batch} = pair("1", bad); assert.throws(() => a.receive(batch), /op pos/, "position " + bad); }
-  const {a, batch} = pair("1", "2");
-  a.receive(batch);
-  const p = a.project(), items = p.documents[1].items;
-  items.splice(items.findIndex(v => v.id === "hi"), 0, via("between"));
-  assert.ok(a.commit(p).ops.some(o => o.t === "add" && o.o === "between" && o.pos > "1" && o.pos < "2"), "an insert between 1 and 2");
-  const snap = clone(a.snapshot()), row = snap.objs.find(o => o[0] === "hi");
-  row[6] = {...row[6], v: "10", ...(row[6].writers && {writers: row[6].writers.map(w => ({...w, v: "10"}))})};
-  assert.throws(() => C.create({replica: "carol", snapshot: snap}), /snapshot pos/, "a snapshot position that ends in 0");
+  for (const bad of ["10", "0", "V0"]) { const {a: x, batch} = mkPair("1", bad); assert.throws(() => x.receive(batch), /op pos/); }
+  const {a: x, batch} = mkPair("1", "2"); x.receive(batch); const px = x.project(); px.documents[1].items.splice(px.documents[1].items.findIndex(v => v.id === "hi"), 0, mkVia("between"));
+  assert.ok(x.commit(px).ops.some(o => o.t === "add" && o.o === "between" && o.pos > "1" && o.pos < "2")); const snap = clone(x.snapshot()), row = snap.objs.find(o => o[0] === "hi");
+  row[6] = {...row[6], v: "10", ...(row[6].writers && {writers: row[6].writers.map(w => ({...w, v: "10"}))})}; assert.throws(() => rep("carol", snap), /snapshot pos/);
 }
-
-// ---- authorship and counters (security review) ----------------------------------------------------
 {
-  // Forged authors: a live batch is accepted only when every operation is the verified sender's own.
-  const base = fixture(), a = C.create({replica: "alice", project: base}), b = C.create({replica: "bob", project: base});
-  const m = clone(a.project()); m.name = "by alice"; item(m, "v1").x = 7;
-  const batch = a.commit(m);
-  assert.throws(() => b.receive(clone(batch), {author: "mallory"}), /someone else|sender/, "a peer cannot relay edits in another's name");
+  const [, a, b] = pair(fixture(), ["alice", "bob"]), batch = change(a, p => { p.name = "by alice"; via1(p).x = 7; });
   const forged = clone(batch); forged.from = "mallory"; for (const op of forged.ops) op.ts.r = "mallory";
-  assert.throws(() => b.receive(clone(forged), {author: "eve"}), /someone else|sender/);
-  b.receive(clone(batch), {author: "alice"});
-  assert.equal(b.project().name, "by alice");
-  // A personal undo in someone else's name would withdraw their edit.
-  const undo = a.undo(); const stolen = clone(undo); stolen.from = "bob"; for (const op of stolen.ops) op.ts.r = "bob";
-  assert.throws(() => b.receive(clone(stolen), {author: "mallory"}), /someone else|sender/);
-  // Tags and element ids follow the stamp: an "add" cannot claim another author's tag.
-  const p2 = clone(a.project()); p2.documents[1].items.push({id: "v-new", kind: "via", x: 1, y: 1, diameter: .6});
-  const added = clone(a.commit(p2)), add = added.ops.find(op => op.t === "add");
-  add.tag = "1@bob";
-  assert.throws(() => b.receive(added), /op tag/);
-  const t2 = clone(a.project()); item(t2, "t1").points.splice(1, 0, [9, 9]);
-  const ins = clone(a.commit(t2)); ins.ops.find(op => op.t === "ins").e = "99.bob.0";
-  assert.throws(() => b.receive(ins), /op element/);
+  const stolen = clone(a.undo()); stolen.from = "bob"; for (const op of stolen.ops) op.ts.r = "bob";
+  const added = clone(change(a, p => p.documents[1].items.push({id: "v-new", kind: "via", x: 1, y: 1, diameter: .6}))); added.ops.find(op => op.t === "add").tag = "1@bob";
+  const ins = clone(change(a, p => item(p, "t1").points.splice(1, 0, [9, 9]))); ins.ops.find(op => op.t === "ins").e = "99.bob.0";
+  checkThrows([[() => b.receive(clone(batch), {author: "mallory"}), /someone else|sender/], [() => b.receive(clone(forged), {author: "eve"}), /someone else|sender/],
+    [() => b.receive(clone(stolen), {author: "mallory"}), /someone else|sender/], [() => b.receive(added), /op tag/], [() => b.receive(ins), /op element/]]);
+  b.receive(clone(batch), {author: "alice"}); assert.equal(b.project().name, "by alice");
 }
 {
-  // Counter inflation: clocks, sequence numbers and this replica's own counter stay bounded.
-  const base = fixture(), a = C.create({replica: "alice", project: base}), b = C.create({replica: "bob", project: base});
-  const ahead = {from: "alice", ops: [{t: "meta", k: "name", v: "x", ts: {r: "alice", c: C.LIMITS.skew + 50}, n: 1}]};
-  assert.throws(() => b.receive(clone(ahead), {author: "alice"}), /clock too far ahead/);
-  assert.throws(() => b.receive({from: "alice", ops: [{t: "meta", k: "name", v: "x", ts: {r: "alice", c: 2 ** 53 - 1}, n: 1}]}, {author: "alice"}), /clock/);
-  assert.throws(() => b.receive({ops: [{t: "meta", k: "name", v: "x", ts: {r: "alice", c: 5}, n: C.LIMITS.gap + 10}]}), /sequence out of range/);
-  assert.throws(() => b.receive({ops: [{t: "meta", k: "name", v: "x", ts: {r: "bob", c: 5}, n: 3}]}), /sequence out of range/, "nobody else can number edits by us");
-  assert.equal(b.stats().clock, 0, "rejected batches leave the clock alone");
-  // A snapshot with an inflated clock, our own counter or an army of authors is refused whole.
-  const snap = clone(a.snapshot());
-  assert.throws(() => b.merge({...clone(snap), clock: C.LIMITS.skew * 3}), /clock too far ahead/);
-  const mine = clone(snap); mine.vv.push(["bob", 40]);
-  assert.throws(() => b.merge(mine), /sequence/);
-  const crowd = clone(snap); crowd.vv = Array.from({length: C.LIMITS.authors + 1}, (_, i) => ["r" + i, 1]);
-  assert.throws(() => b.merge(crowd), /too many authors|snapshot size/);
-  assert.throws(() => C.create({replica: "bob", snapshot: mine}), /edits by this replica|snapshot sequence/, "a joiner never adopts a counter for itself");
-  assert.equal(b.stats().clock, 0); assert.deepEqual(b.vv(), {});
-  // Too many authors over a session.
-  const many = Array.from({length: C.LIMITS.authors + 1}, (_, i) => ({t: "meta", k: "k" + (i % 5), v: i, ts: {r: "w" + i, c: i + 1}, n: 1}));
-  assert.throws(() => b.receive({ops: many}), /too many authors/);
+  const [, a, b] = pair(fixture(), ["alice", "bob"]), meta = (r, c, n) => ({ops: [{t: "meta", k: "name", v: "x", ts: {r, c}, n}]});
+  checkThrows([[() => b.receive({from: "alice", ...meta("alice", C.LIMITS.skew + 50, 1)}, {author: "alice"}), /clock too far ahead/],
+    [() => b.receive({from: "alice", ...meta("alice", 2 ** 53 - 1, 1)}, {author: "alice"}), /clock/],
+    [() => b.receive(meta("alice", 5, C.LIMITS.gap + 10)), /sequence out of range/], [() => b.receive(meta("bob", 5, 3)), /sequence out of range/]]);
+  assert.equal(b.stats().clock, 0); const snap = clone(a.snapshot()), mine = clone(snap), crowd = clone(snap);
+  mine.vv.push(["bob", 40]); crowd.vv = Array.from({length: C.LIMITS.authors + 1}, (_, i) => ["r" + i, 1]);
+  checkThrows([[() => b.merge({...clone(snap), clock: C.LIMITS.skew * 3}), /clock too far ahead/], [() => b.merge(mine), /sequence/],
+    [() => b.merge(crowd), /too many authors|snapshot size/], [() => rep("bob", mine), /edits by this replica|snapshot sequence/],
+    [() => b.receive({ops: Array.from({length: C.LIMITS.authors + 1}, (_, i) => ({t: "meta", k: "k" + (i % 5), v: i, ts: {r: "w" + i, c: i + 1}, n: 1}))}), /too many authors/]]);
+  assert.deepEqual([b.stats().clock, b.vv()], [0, {}]);
 }
 {
-  // Withdrawing other authors' work must retain the current via and its original position.
-  const base=fixture(), host=C.create({replica:"host",project:clone(base)}), editors=[];
-  for(let i=0;i<33;i++){
-    const author="writer-"+String(i).padStart(2,"0"), replica=C.create({replica:author,project:clone(base)});
-    const next=clone(replica.project());
-    item(next,"v1").x=1000+i;
-    host.receive(replica.commit(next),{author});
-    editors.push({author,replica});
+  const base = fixture(), host = rep("host", clone(base)), editors = [];
+  for (let i = 0; i < 33; i++) {
+    const author = "writer-" + String(i).padStart(2, "0"), replica = rep(author, clone(base));
+    host.receive(change(replica, p => { via1(p).x = 1000 + i; }), {author}); editors.push({author, replica});
   }
-  assert.equal(item(host.project(),"v1")?.x,1032);
-  for(const {author,replica} of editors.slice(0,-1))host.receive(replica.undo(),{author});
-  assert.equal(item(host.project(),"v1")?.x,1032,"another author's undo must not remove the remaining contribution");
-  const restored=C.create({replica:"restored",snapshot:host.snapshot()});
-  assert.equal(item(restored.project(),"v1")?.x,1032);
-  const {author,replica}=editors.at(-1), undo=replica.undo();
-  host.receive(undo,{author});restored.receive(undo,{author});
-  assert.equal(item(host.project(),"v1")?.x,item(base,"v1").x);
-  assert.equal(item(restored.project(),"v1")?.x,item(base,"v1").x);
+  assert.equal(via1(host.project())?.x, 1032); for (const {author, replica} of editors.slice(0, -1)) host.receive(replica.undo(), {author}); assert.equal(via1(host.project())?.x, 1032);
+  const restored = rep("restored", host.snapshot()); assert.equal(via1(restored.project())?.x, 1032);
+  const {author, replica} = editors.at(-1), undo = replica.undo(); host.receive(undo, {author}); restored.receive(undo, {author});
+  assert.deepEqual([via1(host.project())?.x, via1(restored.project())?.x], [via1(base).x, via1(base).x]);
 }
 {
-  // Every admitted author and the initial value survive in the same order on every replica.
   const base = fixture(), W = C.LIMITS.authors;
   const ops = Array.from({length: W}, (_, i) => ({from: "w" + i, ops: [{t: "set", o: "v1", k: "x", v: i, ts: {r: "w" + i, c: 1 + (i * 7) % W}, n: 1}]}));
-  const replicas = [0, 1, 2].map(k => C.create({replica: "obs" + k, project: base}));
-  replicas[0].receive({ops: ops.flatMap(b => b.ops)});
-  for (const b of shuffle(ops)) replicas[1].receive(clone(b), {author: b.from});
-  for (const b of [...ops].reverse()) replicas[2].receive(clone(b), {author: b.from});
-  const states = replicas.map(r => C.canon(r.snapshot().objs.find(o => o[0] === "v1")[4].find(([k]) => k === "x")[1]));
-  assert.equal(states[0], states[1]); assert.equal(states[0], states[2]);
-  assert.equal(JSON.parse(states[0]).writers.length, W + 1);
-  assert.ok(W + 1 <= C.LIMITS.writers, "the register keeps a bounded set of authors");
-  assert.equal(new Set(replicas.map(r => item(r.project(), "v1").x)).size, 1);
+  const reps = [0, 1, 2].map(k => rep("obs" + k, base)); reps[0].receive({ops: ops.flatMap(b => b.ops)}); for (const b of R0.shuffle(ops)) reps[1].receive(clone(b), {author: b.from});
+  for (const b of [...ops].reverse()) reps[2].receive(clone(b), {author: b.from});
+  const states = reps.map(r => C.canon(r.snapshot().objs.find(o => o[0] === "v1")[4].find(([k]) => k === "x")[1]));
+  assert.ok(states[0] === states[1] && states[1] === states[2] && JSON.parse(states[0]).writers.length === W + 1 && W + 1 <= C.LIMITS.writers);
+  assert.equal(new Set(reps.map(r => via1(r.project()).x)).size, 1); const snap = clone(rep("pMAL", fixture()).snapshot()); snap.vv.push(["pHOST", 2 ** 40]);
+  assert.throws(() => rep("pGUEST", snap), /snapshot sequence/);
 }
-
 {
-  // A forged starting snapshot that claims a huge count for the host would silence the host's edits
-  // (security review #4): a sequence number is never above the snapshot's Lamport clock.
-  const base = fixture(), m = C.create({replica: "pMAL", project: base}), snap = clone(m.snapshot());
-  snap.vv.push(["pHOST", 2 ** 40]);
-  assert.throws(() => C.create({replica: "pGUEST", snapshot: snap}), /snapshot sequence/);
-}
-const nextMinor = version => {
-  const [major, minor] = version.split(".").map(Number);
-  return major + "." + (minor + 1);
-};
-{
-  // The network replica owns peer-only objects, including data outside the current editor's projection.
-  const base=fixture();
-  base.formatVersion=nextMinor(WaffleFormat2.FORMAT);
-  base.documents[1].items.push({id: "holo-1", kind: "hologram", x: 1, y: 2, glow: 3});
+  const base = fixture(), current = WaffleFormat2.FORMAT, [ma, mi] = current.split(".").map(Number), future = ma + "." + (mi + 1);
+  base.formatVersion = future; base.documents[1].items.push({id: "holo-1", kind: "hologram", x: 1, y: 2, glow: 3});
   base.documents.push({id: "doc-harness", kind: "harness", name: "Harness", items: [{id: "wire-h1", kind: "harnesswire", gauge: 22}]});
-  const newer = C.create({replica: "pNEW", project: clone(base), validate: null});   // the newer build understands these kinds
-  const older = C.create({replica: "pCUR", snapshot: clone(newer.snapshot())});      // this build
-  const view = clone(older.project());
-  assert.ok(!view.documents.some(d => d.id === "doc-harness") && !item(view, "holo-1"), "unknown objects are not shown");
-  assert.equal(view.formatVersion, base.formatVersion);
-  assert.ok(older.hiddenCount() >= 2,"the session retains the unseen object and document");
-  // The older editor edits something it knows; nothing it cannot see is touched.
-  item(view, "v1").x = 42; view.name = "Edited in the current format";
-  const ops = older.commit(view);
-  assert.deepEqual([...new Set(ops.ops.map(op => op.t))].sort(), ["meta", "set"]);
-  assert.ok(!ops.ops.some(op => op.k === "atriumCompat"), "bookkeeping is never shared");
-  newer.receive(clone(ops), {author: "pCUR"});
-  const full = newer.project();
-  assert.equal(item(full, "holo-1").glow, 3); assert.equal(full.documents.find(d => d.id === "doc-harness").items[0].gauge, 22);
-  assert.equal(item(full, "v1").x, 42); assert.equal(full.name, "Edited in the current format");
-  // A later peer edit survives another actual session snapshot and advances the replica clock.
-  const n2 = clone(newer.project()); item(n2, "holo-1").glow = 9;
-  older.receive(clone(newer.commit(n2)), {author: "pNEW"});
-  const seen=older.project(), saved=C.create({replica:"pREJOIN",snapshot:clone(older.snapshot()),validate:null}).project();
-  assert.equal(item(saved,"holo-1").glow,9,"the shared snapshot keeps the unseen peer change");
-  assert.ok(saved.documents.some(d => d.id === "doc-harness"));
-  assert.equal(older.commit(clone(seen)), null, "an unchanged view produces no operations");
-}
-
-{
-  // N4: only the session's owner (the host) changes the format stamp; a guest's change is seen and
-  // ignored the same way on every replica, so it can neither lock the host out nor mark the file newer.
-  const base = fixture(), current = WaffleFormat2.FORMAT, future = nextMinor(current);
-  base.formatVersion = current;
-  const host = C.create({replica: "pH", project: clone(base), owner: "pH"});
-  const guest = C.create({replica: "pG", snapshot: clone(host.snapshot()), owner: "pH"});
-  const other = C.create({replica: "pO", snapshot: clone(host.snapshot()), owner: "pH"});
-  const p = clone(guest.project()); p.formatVersion = "3.0"; p.name = "renamed by guest";
-  const b = guest.commit(p);
-  host.receive(clone(b), {author: "pG"}); other.receive(clone(b), {author: "pG"});
-  for (const r of [host, guest, other]) {
-    assert.equal(r.project().formatVersion, current, "the format stamp stays the host's");
-    assert.equal(r.project().name, "renamed by guest", "the rest of the edit applies");
-  }
-  const hp = clone(host.project()); hp.formatVersion = future;
-  guest.receive(clone(host.commit(hp)), {author: "pH"});
-  assert.equal(guest.project().formatVersion, future, "the host may change it");
-  // Set-aside objects can be counted and discarded (an edit like any other).
-  const n = C.create({replica: "pN", project: (() => { const q = clone(base); q.formatVersion = future; q.documents[1].items.push({id: "odd", kind: "hologram"}); return q; })(), validate: null});
-  const viewer = C.create({replica: "pV", snapshot: clone(n.snapshot())});
-  assert.equal(viewer.hiddenCount(), 1);
-  const gone = viewer.discardHidden();
-  n.receive(clone(gone), {author: "pV"});
-  assert.ok(!n.project().documents[1].items.some(i => i.id === "odd"), "discarding removes them for everyone");
-  assert.equal(viewer.hiddenCount(), 0);
+  const newer = rep("pNEW", clone(base), {validate: null}), older = rep("pCUR", newer.snapshot()), view = clone(older.project());
+  assert.ok(!view.documents.some(d => d.id === "doc-harness") && !item(view, "holo-1") && view.formatVersion === future && older.hiddenCount() >= 2);
+  via1(view).x = 42; view.name = "Edited in the current format"; const ops = older.commit(view);
+  assert.deepEqual([...new Set(ops.ops.map(op => op.t))].sort(), ["meta", "set"]); assert.ok(!ops.ops.some(op => op.k === "atriumCompat"));
+  newer.receive(clone(ops), {author: "pCUR"}); const full = newer.project();
+  assert.deepEqual([item(full, "holo-1").glow, full.documents.find(d => d.id === "doc-harness").items[0].gauge, via1(full).x, full.name], [3, 22, 42, "Edited in the current format"]);
+  older.receive(clone(change(newer, p => { item(p, "holo-1").glow = 9; })), {author: "pNEW"});
+  const seen = older.project(), saved = rep("pREJOIN", older.snapshot(), {validate: null}).project();
+  assert.ok(item(saved, "holo-1").glow === 9 && saved.documents.some(d => d.id === "doc-harness") && older.commit(clone(seen)) === null); const b2 = fixture(); b2.formatVersion = current;
+  const host = rep("pH", clone(b2), {owner: "pH"}), guest = rep("pG", host.snapshot(), {owner: "pH"}), other = rep("pO", host.snapshot(), {owner: "pH"});
+  const gb = change(guest, p => { p.formatVersion = "3.0"; p.name = "renamed by guest"; }); host.receive(clone(gb), {author: "pG"}); other.receive(clone(gb), {author: "pG"});
+  for (const r of [host, guest, other]) assert.deepEqual([r.project().formatVersion, r.project().name], [current, "renamed by guest"]);
+  guest.receive(clone(change(host, p => { p.formatVersion = future; })), {author: "pH"}); assert.equal(guest.project().formatVersion, future);
+  const q = clone(b2); q.formatVersion = future; q.documents[1].items.push({id: "odd", kind: "hologram"}); const n = rep("pN", q, {validate: null}), viewer = rep("pV", n.snapshot());
+  assert.equal(viewer.hiddenCount(), 1); n.receive(clone(viewer.discardHidden()), {author: "pV"}); assert.ok(!item(n.project(), "odd") && viewer.hiddenCount() === 0);
 }
 {
-  // N3: a rejoin in the same window keeps its replica id; a snapshot may show the edits it made before.
-  const base = fixture(), host = C.create({replica: "pH", project: clone(base)}), me = C.create({replica: "pR", snapshot: clone(host.snapshot())});
-  const p = clone(me.project()); p.name = "mine"; host.receive(clone(me.commit(p)), {author: "pR"});
-  const made = me.vv().pR;
-  assert.throws(() => C.create({replica: "pR", snapshot: clone(host.snapshot())}), /edits by this replica/);
-  const again = C.create({replica: "pR", snapshot: clone(host.snapshot()), ownSeq: made});
-  const q = clone(again.project()); q.name = "mine again";
-  const next = again.commit(q);
-  assert.equal(next.ops[0].n, made + 1, "the sequence continues");
-  host.receive(clone(next), {author: "pR"});
-  assert.equal(host.project().name, "mine again");
+  const host = rep("pH", fixture()), me = rep("pR", host.snapshot()); host.receive(clone(change(me, p => { p.name = "mine"; })), {author: "pR"}); const made = me.vv().pR;
+  assert.throws(() => rep("pR", host.snapshot()), /edits by this replica/); const again = rep("pR", host.snapshot(), {ownSeq: made}), next = change(again, p => { p.name = "mine again"; });
+  assert.equal(next.ops[0].n, made + 1); host.receive(clone(next), {author: "pR"}); assert.equal(host.project().name, "mine again");
 }
 {
-  // A guest never trims away its own edits before the host has them (trim(keep)), so the host gets
-  // every one when the guest returns: since(vv, author) sends that guest's edits alone. The session
-  // bounds what is kept with unsent(). Measured: the scenario of scripts/perf-collab.cjs (trim),
-  // a guest deleting more objects while away than the bounded log holds.
-  const base = fixture();
-  for (let i = 0; i < 4300; i++) base.documents[1].items.push({id: "kv" + i, kind: "via", x: i % 50, y: 20 + Math.floor(i / 50), diameter: .5});
-  const host = C.create({replica: "pH", project: clone(base)}), guest = C.create({replica: "pG", snapshot: clone(host.snapshot())});
-  // Online: a few edits reach the host (it confirms them), then the host edits too.
-  const g0 = clone(guest.project()); g0.name = "seen by host"; host.receive(clone(guest.commit(g0)), {author: "pG"});
-  const acked = host.vv().pG;
-  const h0 = clone(host.project()); h0.documents[1].items.find(i => i.id === "v1").x = 7; guest.receive(clone(host.commit(h0)), {author: "pH"});
-  // Away: the guest deletes 4,300 objects, past LIMITS.log, and the heartbeat trims.
-  const twin = C.create({replica: "pG", snapshot: clone(guest.snapshot()), resume: true});   // the same guest, for the earlier behaviour
-  const g1 = clone(guest.project()); g1.documents[1].items = g1.documents[1].items.filter(i => !/^kv/.test(i.id));
-  const away = guest.commit(g1);
-  assert.ok(away.ops.length > C.LIMITS.log, "more operations than the log holds");
-  assert.equal(guest.unsent(acked).ops, away.ops.length);
-  assert.ok(guest.unsent(acked).bytes > away.ops.length * 20, "and their size");
-  const before = guest.stats().log;
-  assert.ok(guest.trim(acked), "older operations go: the host's, and the guest's that the host holds");
-  assert.equal(guest.stats().log, away.ops.length, "the guest's unconfirmed operations stay, however old");
-  assert.equal(guest.since({pH: 0}), null, "a peer that far behind the host's edits needs a snapshot");
-  assert.ok(before > guest.stats().log);
-  // The host returns: it asks for the guest's own edits past what it holds, and gets all of them.
-  const mine = guest.since({pG: acked}, "pG");
-  assert.equal(mine.length, away.ops.length);
-  assert.ok(mine.every(op => op.ts.r === "pG"));
-  host.receive({from: "pG", ops: clone(mine)}, {author: "pG"});
-  assert.equal(host.vv().pG, guest.vv().pG, "the host holds every one of the guest's edits");
-  assert.equal(C.canon(host.project()), C.canon(guest.project()), "and the same project");
-  // Confirmed, they may go: the log is bounded again.
-  assert.ok(guest.trim(host.vv().pG));
-  assert.ok(guest.stats().log <= C.LIMITS.log >> 1);
-  assert.equal(guest.unsent(host.vv().pG).ops, 0);
-  // Without keep (the earlier behaviour, and the host's own log) the same edits would have gone.
-  const g2 = clone(twin.project()); g2.documents[1].items = g2.documents[1].items.filter(i => !/^kv/.test(i.id));
-  assert.ok(twin.commit(g2) && twin.trim());
-  assert.equal(twin.since({pG: acked}, "pG"), null, "trim() without keep drops unconfirmed edits: what keep prevents");
+  const host = rep("pH", fixture({extraVias: 4300})), guest = rep("pG", host.snapshot());
+  host.receive(clone(change(guest, p => { p.name = "seen by host"; })), {author: "pG"}); const acked = host.vv().pG;
+  guest.receive(clone(change(host, p => { via1(p).x = 7; })), {author: "pH"}); const twin = rep("pG", guest.snapshot(), {resume: true});
+  const dropKv = r => change(r, p => { p.documents[1].items = p.documents[1].items.filter(i => !/^kv/.test(i.id)); }); const away = dropKv(guest), before = guest.stats().log;
+  assert.ok(away.ops.length > C.LIMITS.log && guest.unsent(acked).ops === away.ops.length && guest.unsent(acked).bytes > away.ops.length * 20);
+  assert.ok(guest.trim(acked) && guest.stats().log === away.ops.length && guest.since({pH: 0}) === null && before > guest.stats().log); const mine = guest.since({pG: acked}, "pG");
+  assert.ok(mine.length === away.ops.length && mine.every(op => op.ts.r === "pG")); host.receive({from: "pG", ops: clone(mine)}, {author: "pG"});
+  assert.deepEqual([host.vv().pG, canon(host)], [guest.vv().pG, canon(guest)]);
+  assert.ok(guest.trim(host.vv().pG) && guest.stats().log <= C.LIMITS.log >> 1 && guest.unsent(host.vv().pG).ops === 0);
+  assert.ok(dropKv(twin) && twin.trim() && twin.since({pG: acked}, "pG") === null);
 }
 
 // ---- Track A regressions: UNSHARED local keys, derived pour exclusion, pre-seqNo LIMITS.value,
@@ -1081,9 +609,7 @@ const nextMinor = version => {
 }
 {
   // Universal WaffleCommit held rollback (non-scoped, gesture, changedIds, and followers).
-  require("../../app/kernel/trace/kernel-host.js");
-  require("../../app/kernel/transactions/commit.js");
-  require("../../app/kernel/transactions/headless-keeper.js");
+  loadApp("kernel-host", "commit", "headless-keeper");
   const KH = globalThis.WaffleKernelHost, Commit = globalThis.WaffleCommit, HK = globalThis.WaffleHeadlessKeeper;
   const proj = fixture(), pcb = proj.documents[1]; pcb.items = pcb.items.filter(i => i.kind !== "polygon");
   const heldIds = new Set(["v1"]);
@@ -1532,5 +1058,4 @@ const nextMinor = version => {
   assert.equal(t0B.width, 0.88, "pre-seal uncompared mutation is NOT reverted by post-seal Undo");
   U.reset();
 }
-
 console.log("collab-crdt: ok");

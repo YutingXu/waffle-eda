@@ -3,7 +3,7 @@
 // compaction, the build cache, GL resource lifetime against a recording mock
 // context, the WebGL fallback decision, and the editor's lazy loading.
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
-for(const m of ["model","parts","pcb-appearance","canvas","pcb-pours","stackup","board-shape","rigid-flex","zip","bom","variants","fab-outputs","step-export","step-import","undo-store","nav-common","view3d","diagnostics"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for(const m of ["i18n-core","model","parts","pcb-appearance","canvas","pcb-pours","stackup","board-shape","rigid-flex","zip","bom","variants","fab-outputs","step-export","step-import","part-models","part-files","undo-store","nav-common","view3d","diagnostics","altium-rules","pcb-draw","component-classes","query","rules","flex-fold","collision-3d"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 require("../support/3d-geometry.cjs");
 const A=Waffle,S=WaffleSTEP,V=Waffle3D,M=V.math;
 const log=(...a)=>(globalThis.console?.log||globalThis.print||(()=>{}))(...a);
@@ -361,7 +361,7 @@ function mockGL(version,{exts={},samples=4,allocateVertexArray=()=>true,renderTo
   const metals=(...colors)=>V.buildScene({parts:colors.map((color,i)=>({kind:"component",id:"a",sub:i>0,color,...box()}))}).batches.map(b=>b.metal);
   const dark=[.3,.3,.3];
   for(const c of [[.734,.773,.797],[.792,.82,.933],[.753,.753,.753],[.898,.918,.929],[.859,.738,.496],[.957,.898,.655],[.83,.68,.32]])assert.deepEqual(metals(dark,c),[false,true],c+" beside a dark body is metal");
-  for(const c of [[.8,.6,.2],[1,.745,.085],[1,.6,0],[1,1,0],[.812,.788,.71],[.99,.99,.99],[.5,.5,.5]])assert.deepEqual(metals(dark,c),[false,false],c+" is plastic or ceramic");
+  for(const c of [[.8,.6,.2],[.883,.711,.492],[.76,.58,.36],[1,.745,.085],[1,.6,0],[1,1,0],[.812,.788,.71],[.99,.99,.99],[.5,.5,.5]])assert.deepEqual(metals(dark,c),[false,false],c+" is plastic or ceramic");
   assert.deepEqual(metals([.55,.55,.57]),[false],"a generated box");assert.deepEqual(metals([.62,.62,.64],[.62,.62,.64]),[false,false],"a model that names no colours");
   assert.deepEqual(V.buildScene({parts:["opening","barrel","copper"].map(kind=>({kind,color:[.83,.68,.32],...box()}))}).batches.map(b=>b.metal),[true,true,false]);
 }
@@ -437,7 +437,8 @@ for(const version of [1,2]){
 }
 // Options and reduced motion work without a DOM.
 assert.equal(V.isOpen(),false);assert.equal(V.command("fit"),false);assert.equal(V.stats(),null);
-assert.ok(V.MASKS.some(([n,c])=>n==="Green"&&c===V.DEFAULTS.mask),"green solder mask by default");
+assert.ok(V.MASKS.some(([n,c])=>n==="Green"&&c==="#0d5426"),"a green solder mask can be picked");
+assert.ok(!("mask" in V.DEFAULTS),"the mask colour is the board's, not one for every board");
 assert.equal(typeof V.reducedMotion(),"boolean");
 
 // A real viewer using a minimal surface and recording GL context. A hidden edit
@@ -446,7 +447,7 @@ async function viewerLifetime(){
   const restored=new Map(), frames=new Map(), timers=new Map(), powerListeners=new Set(), observers=new Set(), mk=mockGL(2), U=WaffleUndoStore, J = WaffleJournal;
   const install=(name,value)=>{if(!restored.has(name))restored.set(name,Object.getOwnPropertyDescriptor(globalThis,name));globalThis[name]=value;};
   let seq=0, shown=true, builds=0, gl=mk.gl, covered;
-  const elt=()=>({style:{},dataset:{},children:[],attributes:new Map(),isConnected:true,clientWidth:500,clientHeight:360,
+  const elt=()=>({style:{},dataset:{},classList:{toggle(){}},children:[],attributes:new Map(),isConnected:true,clientWidth:500,clientHeight:360,
     get lastChild(){return this.children.at(-1);},
     append(...children){this.children.push(...children);},insertBefore(){},setAttribute(k,v){this.attributes.set(k,v);},
     getAttribute(k){return this.attributes.get(k)??null;},hasAttribute(k){return this.attributes.has(k);},removeAttribute(k){this.attributes.delete(k);},
@@ -764,6 +765,58 @@ async function viewerLifetime(){
       S2.assignStack(board,flex.id,"main");
       for(const x of shown(board))assert.ok(near(x[3],x[0]==="board"?green:lift(green)),"a board without coverlay keeps the mask colour: "+x);
     }
+    // Each board is drawn in the solder mask colour of its own layer stack; one picked in the view stands for that board
+    // alone, and a colour an older version kept for every board is not used.
+    {
+      gl=mockGL(2).gl;
+      const S2=WaffleStackup,real=globalThis.localStorage;
+      Object.defineProperty(globalThis,"localStorage",{configurable:true,value:{getItem:()=>JSON.stringify({mask:"#123d8a"}),setItem(){},removeItem(){}}});
+      const make=(name,color)=>{const d=Waffle.sheet("pcb",name);d.outline=[[0,0],[40,0],[40,10],[0,10]];d.stackup=S2.preset(4);for(const l of d.stackup.layers)if(l.type==="Solder Mask"&&color)l.color=color;return d;};
+      const black=make("Black","#101010"),red=make("Red","#c01010"),plain=make("Plain"),session={localState:{},setView(x){this.localState={...this.localState,...x};}};
+      const openOn=(doc,more={})=>{const v=V.open({doc,document:()=>doc,stage:elt(),project:{...project,documents:[black,red,plain]},revision:()=>revision,...more});run(timers);run(frames);return v;};
+      const seen=v=>{v.renderNow();return v.scene().batches.flatMap(b=>b.instances).find(x=>x.kind==="board").rgba.slice(0,3).map(x=>Math.round(x*255));};
+      let a=openOn(black,{folder:()=>session});const b=openOn(red),c=openOn(plain);
+      assert.deepEqual([a,b,c].map(seen),[[16,16,16],[192,16,16],[13,84,38]]);
+      for(const l of black.stackup.layers)if(l.type==="Solder Mask")l.color="#e8eaed";
+      revision++;a.refresh();run(timers);run(frames);
+      assert.deepEqual(seen(a),[232,234,237],"a new colour in the layer stack shows");
+      a.setMask("#123d8a");
+      assert.deepEqual([a,b,c].map(seen),[[18,61,138],[192,16,16],[13,84,38]],"the colour picked in one view is for its board");
+      assert.deepEqual(session.localState.masks3d,{[black.id]:"#123d8a"},"kept in the folder's workspace state, not in the design");
+      assert.ok(!JSON.stringify(black).includes("#123d8a"));
+      a.close();run(timers);a=openOn(black,{folder:()=>session});assert.deepEqual(seen(a),[18,61,138],"and it is there when the view opens again");
+      a.setMask(null);assert.deepEqual(seen(a),[232,234,237],"until the layer stack's colour is chosen again");
+      // Print, bare copper and core follow the stack too, and print goes with a mask picked in the view.
+      const C=WaffleStackup.boardColors,of=(doc,picked)=>{const {silk,finish,core,matte}=C(doc,picked);return [silk.Top,finish,core,matte];},dark="#1a1a1c",fr4="#c7b580";
+      const build=(finish,more={})=>{const d=make("X",more.mask);if(finish!=null)d.stackup.layers.unshift({type:"Surface Finish",name:"Finish",material:finish,thickness:.0001});for(const l of d.stackup.layers){if(l.type==="Overlay"&&more.print)l.color=more.print;if(l.type==="Dielectric"&&more.core)l.material=more.core;if(l.type==="Solder Mask"&&more.name)l.material=more.name;}return d;};
+      const gold="#d4ad52",tin="#a8abb0",copper="#a8683f";
+      assert.deepEqual(of(build(null)),[null,null,fr4,false],"a stack that names no finish says nothing about it");
+      for(const [name,color] of [["ENIG (Ni/Au)",gold],["Immersion gold",gold],["ENEPIG",gold],["Lead-Free HASL",tin],["HAL SnPb",tin],["Immersion tin",tin],["Immersion Silver",tin],["OSP",copper],["HT_OSP",copper],["ImAg",tin],["HASL + gold fingers",tin],["None",null],["Coating",null]])assert.equal(C(build(name)).finish,color,name);
+      assert.deepEqual(of(build("OSP",{mask:"#e6e6e2",core:"Polyimide"})),[dark,copper,"#b8782b",false]);
+      assert.deepEqual(of(build("OSP",{mask:"#e6e6e2",print:"#e3c52b",name:"LPI Matte White"})),["#e3c52b",copper,fr4,true]);
+      assert.equal(C(build(null),{mask:"#e6e6e2"}).silk.Top,dark);assert.equal(C(build(null,{mask:"#e6e6e2"}),{mask:"#141414"}).silk.Top,null);
+      const sides=build(null);sides.stackup.layers.at(-1).color=dark;assert.deepEqual(C(sides).silk,{Top:null,Bottom:dark},"each side has its own print");
+      const named=build("");named.stackup.layers[0].name="Immersion Silver";assert.equal(C(named).finish,tin);assert.equal(C(build(null,{core:"\n"})).core,fr4);
+      const board=make("Tin","#0d5426");board.stackup.layers.unshift({type:"Surface Finish",name:"Finish",material:"HASL",thickness:.0001});
+      board.items.push({id:"t1",kind:"track",points:[[5,5],[15,5]],width:2,layer:"Top"},{id:"m1",kind:"track",points:[[8,5],[12,5]],width:1,layer:"Top mask"},{id:"s1",kind:"track",points:[[20,5],[30,5]],width:.3,layer:"Silk"},{id:"s2",kind:"track",points:[[20,5],[30,5]],width:.3,layer:"Bottom silk"});
+      const w=openOn(board,{project:{...project,documents:[board]}}),got=kind=>{w.renderNow();return w.scene().batches.flatMap(b=>b.instances).find(x=>x.kind===kind)?.rgba.slice(0,3).map(x=>Math.round(x*255));};
+      assert.deepEqual([got("opening"),got("silk")],[[168,171,176],[240,240,240]]);
+      const coat=()=>{w.renderNow();return w.scene().batches.find(x=>x.kind==="board").coat;},core=()=>w.scene().core.map(x=>Math.round(x*255));
+      assert.deepEqual([coat(),core()],[1,[199,181,128,255]]);
+      w.setOption("board",false);assert.deepEqual([coat(),got("copper")],[0,[168,171,176]],"without the mask its copper is bare");w.setOption("board",true);
+      const film=board.stackup.layers.find(l=>l.type==="Solder Mask"),was=film.material;film.material="LPI Matte Black";revision++;w.refresh();run(timers);run(frames);assert.equal(coat(),.15);film.material=was;revision++;w.refresh();run(timers);run(frames);
+      w.setColor("finishes3d",gold);w.setColor("silks3d",dark);assert.deepEqual([got("opening"),got("silk")],[[212,173,82],[26,26,28]]);
+      w.setColor("finishes3d",null);w.setColor("silks3d",null);w.setMask("#e6e6e2");assert.deepEqual([got("opening"),got("silk")],[[168,171,176],[26,26,28]]);
+      const print=o=>WaffleSTEP.model({...project,documents:[board]},board,{silk:true,...o}).layers.find(l=>l.kind==="silk").color.map(x=>Math.round(x*255));
+      assert.deepEqual([print(),print({boardColor:"#e6e6e2"})],[[240,240,240],[26,26,28]],"an exported board has the print of its mask");
+      w.setMask(null);board.stackup.layers.findLast(l=>l.type==="Overlay").color="#e3c52b";revision++;w.refresh();run(timers);run(frames);w.renderNow();
+      const both=list=>Object.fromEntries(list.filter(x=>x.kind==="silk").map(x=>[x.side,(x.rgba||x.color).slice(0,3).map(v=>Math.round(v*255))])),each={Top:[240,240,240],Bottom:[227,197,43]};
+      assert.deepEqual(both(w.scene().batches.flatMap(b=>b.instances)),each);
+      assert.deepEqual(both(WaffleSTEP.model({...project,documents:[board]},board,{silk:true}).layers),each);
+      w.close();run(timers);
+      for(const v of [a,b,c])v.close();run(timers);
+      Object.defineProperty(globalThis,"localStorage",{configurable:true,writable:true,value:real});
+    }
     const previousHost=globalThis.WaffleNavHost;
     let completeGeometry;
     install("WaffleNavHost",{project:()=>project,boardGeometry:()=>null,
@@ -822,11 +875,144 @@ async function viewerLifetime(){
     const afterFallback=measured("load");
     assert.deepEqual([afterFallback.ready-beforeFallback.ready,afterFallback.completed-beforeFallback.completed,
       afterFallback.visible-beforeFallback.visible,afterFallback.failed-beforeFallback.failed],[1,1,0,0]);
+    v.close();run(timers);
+
+    // What the view has read of a board's STEP bodies stays with the board through its edits.
+    const settle=async()=>{for(let n=0;n<30;n++){run(timers);run(frames);await flush();if(!timers.size&&!frames.size){await flush();if(!timers.size&&!frames.size)return;}}assert.fail("the view is never done");};
+    const cube={positions:Float32Array.of(0,0,0,1,0,0,0,1,0),normals:Float32Array.of(0,0,1,0,0,1,0,0,1),indices:Uint32Array.of(0,1,2),color:[.5,.5,.5]};
+    const mesh=bytes=>({parts:[{...cube,indices:bytes?Object.defineProperty(cube.indices.slice(),"byteLength",{value:bytes}):cube.indices}],bbox:[0,0,0,1,1,1],stats:{},notes:[]});
+    const boardOf=(defs,cover={})=>{
+      const p=A.project("Bodies"),d=p.documents.find(d=>d.kind==="pcb");d.outline=[[0,0],[80,0],[80,80],[0,80]];
+      defs.forEach((def,i)=>{p.library.push({id:"d"+i,name:"D"+i,...def,footprint:{name:"D",pads:[{number:"1",x:0,y:0,w:1,h:1,shape:"rect",layer:"Top"}],shapes:[{kind:"circle",style:"package",x:0,y:0,r:1}],...def.footprint}});
+        d.items.push({id:"u"+i,kind:"part",def:"d"+i,ref:"U"+i,value:"",x:4+i%10*7,y:4+Math.floor(i/10)*7,angle:0,layer:"Top",pinNets:{}});});
+      U.reset();J.record(p);
+      const said=[],view=V.open({doc:d,stage:elt(),project:p,revision:()=>revision,info:text=>said.push(text),...cover});
+      return {p,d,view,said,drawn:()=>view.scene().parts.filter(x=>x.id&&!x.boundsOnly).map(x=>x.id).sort(),
+        async edit(change){J.duringEdit(change);J.record(p);revision++;view.refresh();await settle();}};
+    };
+    const bodies=(file,model)=>({footprint:{bodyModels:[{id:"m",file,...model}],bodies3d:[{type:"step",side:"Top",ownerSide:"Top",sourceRecord:"b",modelId:"m",at:[0,0],angle:0,rotation:[0,0,0],dz:0}]}});
+    {
+      // 70 models by their text, and an importer that keeps the last 64 it read.
+      const kept=new Map();let read=0;
+      install("WaffleSTEPImport",{cached:text=>kept.get(text)});install("WaffleSTEPJobs",{async load(text){
+        read++;kept.set(text,text===texts[0]?{parts:[],stats:{},notes:[],error:"damaged"}:mesh());if(kept.size>64)kept.delete(kept.keys().next().value);return kept.get(text);}});
+      const b=boardOf(Array.from({length:70},(_,i)=>({model3d:{stepText:texts[0]+" ".repeat(i),offset:[0,0,0],rotation:[0,0,0]}})));
+      await settle();
+      assert.deepEqual([read,b.drawn().length],[70,69],"the first cannot be read and stays a box");
+      await b.edit(()=>{b.d.items[0].x+=1;});
+      assert.deepEqual([read,b.drawn().length],[70,69],"moving a part reads no model again, also none that failed");
+      b.view.close();run(timers);
+    }
+    {
+      // Bodies stored with the project, by their compressed text or by a file of the folder. One is too large beside the others.
+      const size={"a.step":0,"b.step":100*1048576,"c.step":100*1048576};let read=[];
+      install("WaffleSTEPImport",{cached:()=>null,cachedAsset:()=>null,assetsLoaded:()=>0});install("WaffleSTEPJobs",{async readAssets(assets,_,receive){for(const a of assets){read.push(a.file);receive(a,mesh(size[a.file]));}}});
+      const folder={readModel:async()=>new Uint8Array(1)},file=k=>({model:{mediaType:"model/step",sha256:k.repeat(64),byteLength:9}});
+      for(const model of [k=>({zlib:"packed "+k}),file]){
+        const b=boardOf([bodies("a.step",model("a")),bodies("b.step",model("b")),bodies("c.step",model("c"))],{folder:()=>folder});
+        const hud=()=>b.view.root.children.find(c=>c.className==="v3d-hud").textContent;
+        await settle();
+        assert.deepEqual([read,b.drawn()],[["a.step","b.step","c.step"],["u0","u1"]]);assert.match(hud(),/STEP body c\.step was omitted/);
+        read=[];
+        for(let i=0;i<3;i++){
+          await b.edit(()=>{b.d.items[0].x+=1;});
+          assert.deepEqual([read,b.drawn()],[[],["u0","u1"]],"each body is drawn once after edit "+(i+1)+", and none is read again");
+          assert.match(hud(),/STEP body c\.step was omitted/,"and the view still says what is missing");
+        }
+        await b.edit(()=>{b.d.items.splice(1,1);});
+        assert.deepEqual([read,b.drawn()],[["c.step"],["u0","u2"]],"there is room for it now");assert.doesNotMatch(hud(),/omitted/);
+        read=[];b.view.close();run(timers);
+      }
+    }
+    {
+      // Models that KiCad finds in folders of its own. Without a chosen folder nothing is read and one line tells; then a body from the footprint
+      // stands in for the file that is not there, through edits, and only for that one.
+      let chosen=false,read=[];const heard={};install("addEventListener",(type,fn)=>{(heard[type]||=[]).push(fn);});const link=k=>"${KICAD10_3DMODEL_DIR}/A.3dshapes/"+k+".step";
+      install("WaffleKiCadModels",{known:()=>chosen,read:async l=>{read.push(l);if(!chosen)throw Error("No folder is chosen for KICAD10_3DMODEL_DIR under KiCad 3D model folders.");if(l===link("b"))throw Error("The KiCad 3D model "+l+" was not found.");return new Uint8Array(1);}});
+      let sent=[];install("WaffleSTEPJobs",{async readAssets(assets,o,receive){for(const a of assets){sent.push(a.link);let r=mesh();try{await o.readModel(a);}catch(e){r={parts:[],stats:{},notes:[],error:e.message};}receive(a,r);}}});
+      const b=boardOf(["a","b","b"].map(k=>({footprint:{model3d:{file:link(k),offset:[0,0,0],rotation:[0,0,0]}}}))),hud=()=>b.view.root.children.find(c=>c.className==="v3d-hud").textContent;
+      const seen=()=>b.view.scene().parts.filter(x=>x.id&&!x.boundsOnly).length;
+      await settle();
+      assert.deepEqual([sent,seen()],[[],3],"nothing is sent to the STEP reader, and every part has a body");assert.match(hud(),/2 KiCad 3D models were not found\. No folder is chosen for KICAD10_3DMODEL_DIR/);
+      chosen=true;read=[];for(const fn of heard["atrium-kicad-models-change"])fn();await settle();
+      assert.deepEqual([read.sort(),seen()],[[link("a"),link("b")],3]);
+      assert.match(hud(),/The KiCad 3D model .*b\.step was not found\. A body drawn from the footprint stands in for it\./);assert.doesNotMatch(hud(),/2 KiCad 3D models/);
+      read=[];await b.edit(()=>{b.d.items[0].x+=1;});
+      assert.deepEqual([read,seen()],[[],3],"an edit reads neither again");assert.match(hud(),/b\.step was not found/);
+      b.view.close();run(timers);
+      // A part with one model there and one lost shows the one, without a box round it, whichever of them is first and after an edit too.
+      const pose={offset:[0,0,0],rotation:[0,0,0]},two=boardOf([["a","b"],["b","a"]].map(([x,y])=>({footprint:{model3d:{file:"x.step",link:link(x),...pose,more:[{modelId:"m2",...pose}]},bodyModels:[{id:"m2",file:"y.step",link:link(y)}]}})));
+      const bodiesOf=()=>["u0","u1"].map(id=>two.view.scene().parts.filter(x=>x.id===id&&!x.boundsOnly).length),line=()=>two.view.root.children.find(c=>c.className==="v3d-hud").textContent;
+      await settle();assert.deepEqual(bodiesOf(),[1,1]);assert.match(line(),/b\.step was not found/);assert.doesNotMatch(line(),/stands? in for/);
+      await two.edit(()=>{two.d.items[0].x+=1;});assert.deepEqual(bodiesOf(),[1,1]);
+      two.view.close();run(timers);
+    }
+    {
+      // A lost WebGL context: nothing is drawn, also when the part under the pointer changes colour, until the context is back.
+      const b=boardOf([{}]);await settle();b.view.camera({yaw:-90,pitch:90});await settle();
+      const send=(type,more)=>{for(const fn of b.view.canvas.listeners[type]||[])fn({type,preventDefault(){},stopPropagation(){},...more});};
+      send("webglcontextlost");
+      const at=M.project(b.view.lastMatrices.vp,[4,-4,2],500,360);
+      assert.equal(b.view.hover(...at)?.id,"u0");run(frames);b.view.renderNow();
+      send("webglcontextrestored");await settle();
+      assert.ok(b.view.scene().batches.every(x=>x.gl),"the restored context has the scene");
+      b.view.close();run(timers);
+    }
+    {
+      // Collisions by Component Clearance rules: each pair by its own rule, and only by one that holds as the board lies.
+      const body={footprint:{height:1,shapes:[{kind:"path",layer:"Mechanical 13",closed:true,points:[[-2,-1],[2,-1],[2,1],[-2,1]]}]}},b=boardOf([body,body,body,body]);
+      b.d.items.forEach((part,i)=>{part.x=[10,14.1,40,44.1][i];part.y=10;});
+      const rule=(id,priority,gap,more,only)=>({id,type:"componentClearance",name:id,comment:"",enabled:true,priority,scope:only?WaffleDesignQueryRecord.create('part where component.designator = "'+only+'"'):WaffleDesignQueryRecord.selector("all"),
+        scope2:WaffleDesignQueryRecord.selector("all"),gap,vertical:gap,mode:"bodies",fold:"both",board:true,...more});
+      const collide=async rules=>{const set=WaffleRules.create();set.list=rules;WaffleRules.store(b.d,b.p,set);const found=await b.view.collisions(true);return [found.map(f=>f.a.ref+f.b.ref).sort(),b.view.collisions().text.replace(/ · [\d.]+ ms$/,"")];};
+      assert.deepEqual(await collide([rule("near",1,.25)]),[["U0U1","U2U3"],"2 clearance issues (closer than 0.25 / 0.25 mm): U0 ↔ U1 0.10 mm, U2 ↔ U3 0.10 mm"]);
+      assert.deepEqual(await collide([rule("exempt",1,.05,{mode:"boxes"},"U0"),rule("rest",2,.25)]),[["U2U3"],"1 clearance issue (closer than their rules allow): U2 ↔ U3 0.10 mm"]);
+      const source=[rule("source",1,.25,{mode:"authored"})];
+      assert.deepEqual(await collide(source),[[],"No collisions (closer than 0.25 / 0.25 mm) · 4 parts not fully checked"]);
+      // An enclosure the board names, whose shape is not there, is no part and was not checked.
+      b.d.mcad={enclosure:{name:"case.step",gap:1}};
+      assert.deepEqual(await collide(source),[[],"No collisions (closer than 0.25 / 0.25 mm) · 4 parts not fully checked · enclosure case.step not loaded, not checked"]);
+      assert.deepEqual(await collide([]),[[],"No collisions (touching) · enclosure case.step not loaded, not checked"]);
+      delete b.d.mcad;
+      WaffleRigidFlex.addBend(b.d,{name:"B",a:[70,-1],b:[70,81],angle:90,radius:2});
+      assert.deepEqual(await collide([rule("bent",1,.25,{fold:"folded"})]),[[],"Collisions not checked: no Component Clearance rule covers the flat board"]);
+      assert.deepEqual(await collide([]),[[],"No collisions (touching)"]);b.d.items[1].x=11;
+      assert.deepEqual(await collide([]),[["U0U1"],"1 collision (touching): U0 ↔ U1"],"without a rule, what touches");
+      b.view.close();run(timers);
+    }
   } finally {
     trace.stop();
     V.close();run(timers);U.reset();
     for(const [name,descriptor] of restored)if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];
   }
+}
+
+// The kept meshes follow the definition that the active variant fits, which no part of the board names.
+{
+  const p=A.project("Alternate"),d=p.documents.find(d=>d.kind==="pcb"),def=(id,height)=>({id,name:id,prefix:"U",footprint:{name:id,height,pads:[{number:"1",x:0,y:0,w:1,h:1,shape:"rect",layer:"Top"}],shapes:[{kind:"circle",style:"package",x:0,y:0,r:1}]}});
+  d.outline=[[0,0],[20,0],[20,20],[0,20]];d.items.push({id:"u",kind:"part",def:"base",ref:"U1",x:9,y:9,angle:0,layer:"Top",pinNets:{}});
+  p.library.push(def("base",1));p.variants=[{id:"v",name:"V",parts:{u:{alternate:{def:"other"}}}}];p.activeVariant="v";
+  WaffleUndoStore.reset();WaffleJournal.record(p);let rev=0;
+  const height=()=>{const z=V.buildScene(V.meshFor(p,d,++rev,false).meshed).parts.find(x=>x.id==="u").box;return +(z[5]-z[2]).toFixed(3);};
+  const edit=change=>{WaffleJournal.duringEdit(change);WaffleJournal.record(p);return height();};
+  assert.equal(height(),1,"the alternate is not in the library yet");
+  assert.equal(edit(()=>{p.library.push(def("other",3));}),3);
+  assert.equal(edit(()=>{p.library[p.library.findIndex(x=>x.id==="other")]=def("other",5);}),5);
+  const kept=V.meshFor(p,d,rev,false);
+  edit(()=>{p.library.push(def("unrelated",2));});
+  assert.equal(V.meshFor(p,d,rev,false),kept,"another definition keeps the meshes");
+  // So does the alternate of a part that is not fitted. When nothing can name what changed, the meshes are built again.
+  p.variants[0].parts.gone={fitted:false,alternate:{def:"unfitted"}};d.items.push({id:"gone",kind:"part",def:"base",ref:"U2",x:15,y:9,angle:0,layer:"Top",pinNets:{}});
+  edit(()=>{p.library.push(def("unfitted",2));});
+  const before=V.meshFor(p,d,rev,false);
+  edit(()=>{p.library[p.library.findIndex(x=>x.id==="unfitted")]=def("unfitted",4);});
+  assert.equal(V.meshFor(p,d,rev,false),before,"an alternate that is not fitted");
+  p.library[p.library.findIndex(x=>x.id==="other")]=def("other",7);WaffleUndoStore.reset();WaffleJournal.record(p);
+  assert.equal(height(),7,"a change the journal does not name");
+  const store=WaffleJournal;
+  try{globalThis.WaffleJournal={...store,libraryChanges:()=>null};assert.equal(edit(()=>{p.library[p.library.findIndex(x=>x.id==="other")]=def("other",9);}),9,"nor when its log no longer reaches back");}
+  finally{globalThis.WaffleJournal=store;}
+  WaffleUndoStore.reset();
 }
 
 // ---- lazy loading ---------------------------------------------------------------------
@@ -883,7 +1069,26 @@ async function viewerLifetime(){
   assert.equal(hb.inst?.kind,"board","surface pick reaches the board");
   log("synthetic: model+mesh "+(t1-t0).toFixed(0)+" ms, scene "+(t2-t1).toFixed(1)+" ms, "+scene.triangles+" triangles (no copper/silk), "+(scene.cpuBytes/1048576).toFixed(1)+" MB; hover pick "+((t4-t3)/200).toFixed(3)+" ms ("+hits+"/200 hits); board surface pick "+(t6-t5).toFixed(1)+" ms");
 }
+// Every edit builds the view again: the state before it goes, or the memory of an open view grows with each edit.
+async function earlierStates() {
+  const gc=globalThis.gc||(()=>{try{require("node:v8").setFlagsFromString("--expose-gc");return require("node:vm").runInNewContext("gc");}catch{return null;}})();
+  if(!gc)return;
+  const p=A.project("States"),d=p.documents.find(d=>d.kind==="pcb"),part={id:"u",kind:"part",def:"base",ref:"U1",x:9,y:9,angle:0,layer:"Top",pinNets:{}},states=[];
+  d.outline=[[0,0],[20,0],[20,20],[0,20]];d.items.push(part);
+  p.library.push({id:"base",name:"base",prefix:"U",footprint:{name:"base",height:1,pads:[{number:"1",x:0,y:0,w:1,h:1,shape:"rect",layer:"Top"}],shapes:[]}});
+  WaffleUndoStore.reset();WaffleJournal.record(p);
+  for(let k=0;k<8;k++){
+    part.x+=.1;WaffleJournal.record(p,{doc:d,items:[part]});
+    states.push(new WeakRef(V.meshFor(p,d,k+1,false).meshed));
+    await new Promise(done=>setTimeout(done));
+  }
+  gc();await new Promise(done=>setTimeout(done));gc();
+  const held=states.map(state=>state.deref()!==undefined);
+  assert.equal(held.at(-1),true);assert.ok(held.filter(Boolean).length<=2,"states held: "+held);
+  WaffleUndoStore.reset();
+}
 require("../support/async-suite.cjs")(async()=>{
   await viewerLifetime();
+  await earlierStates();
   log("PASS view3d: camera maths, instanced scene, picking, layer compaction, cache, GL and STEP lifetime, fallback and lazy loading.");
 });

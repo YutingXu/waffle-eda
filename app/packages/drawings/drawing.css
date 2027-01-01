@@ -1,29 +1,8 @@
 /* Drawing documents (drawing-ui.js): the Properties panel sections for a drawing; its rows are the library's .ui-prop-row. */
 .drawing-hint {margin:0;color:var(--muted);font-size:var(--fs-12);line-height:var(--lh-loose)}
 /* Properties panel. */
-.drawing-actions {display:flex;flex-wrap:wrap;gap:var(--s-4);margin:var(--s-4) 0}
-.drawing-sheet {display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1fr);align-items:center;gap:var(--s-4);margin:var(--s-6) 0;padding-bottom:var(--s-6);border-bottom:1px solid var(--line)}
-.drawing-sheet > strong {grid-row:span 3;align-self:start;padding-top:var(--s-4)}
-.drawing-sheet > input:not([type=checkbox]) {grid-column:2 / span 2}
-.drawing-sheet > .drawing-remove {justify-self:end}
-@container (max-width:219px) {
-  .drawing-sheet {grid-template-columns:auto minmax(0,1fr)}
-  .drawing-sheet > strong {grid-row:span 5}
-  .drawing-sheet > input:not([type=checkbox]) {grid-column:2}
-}
-/* Library fields (.ui-field) at the inspector's dense height. */
-.drawing-sheet input:not([type=checkbox]),.drawing-sheet select,.drawing-note textarea,.drawing-rev input {min-height:var(--ctl-h-sm);min-width:0;width:100%}
-.drawing-note {display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:start;gap:var(--s-4);margin:var(--s-4) 0}
-.drawing-note > strong {padding-top:var(--s-2)}
-.drawing-note textarea {grid-column:2 / span 3;resize:vertical;padding:var(--s-2) var(--s-4)}
-.drawing-note > .ui-button {grid-row:2;justify-self:start}
-.drawing-note > .ui-button:nth-of-type(1) {grid-column:2}
-.drawing-note > .ui-button:nth-of-type(2) {grid-column:3}
-.drawing-rev {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-4);margin:var(--s-4) 0}
-.drawing-rev input {width:auto;flex:1 1 40px}
-.drawing-rev input:nth-child(3) {flex:3 1 100%}
-.drawing-check {display:inline-flex;align-items:center;gap:var(--s-4);color:var(--ink);font-size:var(--fs-12);min-height:var(--ctl-h-sm)}
-.drawing-check input {accent-color:var(--accent)}
+/* The fields of the row chosen in the list above them. */
+.drawing-fields {margin-block-start:var(--s-8)}
 .drawing-warning {margin:var(--s-4) 0}
 /* Title block editor: a custom field's label, its value and its remove button on one line. */
 .drawing-tb-custom-list {display:grid;gap:var(--s-4)}

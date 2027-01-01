@@ -624,7 +624,7 @@ require("../support/async-suite.cjs")(async () => {
   WaffleNavHost.registerAction = (id,run) => {menu[id]=run;};
   WaffleNavHost.info = message => diagnostics.push(message);
   WafflePrefs.on = () => {};
-  globalThis.WaffleNavCommon = {menuItem(){}};
+  globalThis.WaffleNavCommon = {showMenuRow(){}};
   globalThis.addEventListener = (type, fn) => {listeners[type] = fn;};
   globalThis.WaffleLazy = {need:async name => {
     loaded.push(name);

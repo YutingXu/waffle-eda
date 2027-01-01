@@ -184,7 +184,7 @@ const run = async () => {
     const rich = by.get("A/B");
     assert.deepEqual([rich.parameters.Review, rich.parameters.private, rich.parameters.Vendor, rich.bom], ["ask the vendor", undefined, "Lab", true]);
     assert.deepEqual(rich.keepouts.map(s => [s.layer, s.keepout, s.points.length]), [["Top", true, 5]], "a rule area stays in the footprint");
-    const lost = ["Board cut-outs (Edge.Cuts) in a footprint are not kept", "Copper zones in a footprint are not kept", "Only the first of several 3D models is kept",
+    const lost = ["Board cut-outs (Edge.Cuts) in a footprint are not kept", "Copper zones in a footprint are not kept",
       "3D models embedded in the footprint file are not kept", "The do-not-populate mark is not kept: set it on the placed part"];
     for (const message of lost) assert.equal(direct.report.notes.filter(n => n === message + ": Rich.").length, 1, message);
     assert.ok(direct.report.notes.some(n => /^Footprint filters chose .*Filtered → SO-3 \(1 more fits?\)/.test(n)));
@@ -327,10 +327,10 @@ const run = async () => {
     console.log("PASS mixed folder: Altium pairs, Waffle component files and library.json; only library files listed; save writes one file");
   }
   {
-    const original = globalThis.WaffleIO;
+    const original = globalThis.WaffleAltiumIO;
     const bytes = new Map([["Chip.SchLib", {data: "1", mtime: 1}], ["A.PcbLib", {data: "a", mtime: 1}], ["B.PcbLib", {data: "b", mtime: 1}]]);
     let different = true;
-    globalThis.WaffleIO = {read(name) {
+    globalThis.WaffleAltiumIO = {read(name) {
       if (name.endsWith(".SchLib")) return {library: [{id: "u", name: "Chip", symbol: {pins: [], shapes: []}, footprintName: "QFN"}]};
       return {library: [{id: "package", name: "QFN", footprint: {name: "QFN", pads: [], shapes: [],
         bodies3d: [{kind: "body", model: "m"}], bodyModels: [{id: "m", file: "body.step", zlib: different && name === "B.PcbLib" ? "second" : "first"}]}}]};
@@ -344,7 +344,7 @@ const run = async () => {
       const same = await S.refresh({id: "bodies", name: "Models"}, S.providers.memory(bytes), {index: first.index});
       assert.equal(same.library.report.paired, 1);
       assert.equal(same.library.report.ambiguous.length, 0);
-    } finally { globalThis.WaffleIO = original; }
+    } finally { globalThis.WaffleAltiumIO = original; }
   }
   {
     const libraries = [], providers = [];

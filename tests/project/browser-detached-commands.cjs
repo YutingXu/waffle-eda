@@ -169,11 +169,14 @@ async function chosenThere(t, w) {
       await w.page.getByRole("menuitem", {name: /^Present from here/}).click();
     }],
     ["pptx.exportSlides", undefined, async () => {
-      await panel.getByRole("button", {name: "Export…", exact: true}).click();
+      await panel.getByRole("button", {name: "Export", exact: true}).click();
       await w.page.getByRole("menuitem", {name: "Export PowerPoint (.pptx)…"}).click();
     }],
     ["pptx.exportSlides", undefined, () => w.page.evaluate(() => [...document.querySelectorAll('.menubar .ext-menuitem')].find(b => b.textContent.startsWith("Slides (PowerPoint)")).click())],
-    ["drawing-templates", undefined, () => drawing.page.getByRole("button", {name: "Templates…", exact: true}).click()]
+    ["drawing-templates", undefined, async () => {
+      await drawing.page.locator('.menubar [data-menu="place"] > summary').click();
+      await drawing.page.getByRole("menuitem", {name: "Sheet templates…", exact: true}).click();
+    }]
   ]) {
     await t.main.evaluate(() => { window.__asked.length = 0; });
     await press();
@@ -195,6 +198,9 @@ async function othersKnown(t, w) {
   const asks = (page, action) => page.evaluate(async action => {
     const h = WaffleNavHost;
     if (h.refusal(action)) return;
+    // (Its code first: another message can take the place of "Loading…", and its own would then be the next command's.)
+    const code = await WaffleLazy.forAction(action, h.doc().kind);
+    if (code) await WaffleLazy.need(code);
     window.__said.length = 0; h.act(action);
     await new Promise(resolve => setTimeout(resolve, 40));
     while (/^Loading/.test(document.querySelector("#status").textContent)) await new Promise(resolve => setTimeout(resolve, 40));
@@ -240,8 +246,13 @@ async function blocked(t, w) {
 }
 // 2: a command brought the document to the main window, where it has a tab for as long as it is in front.
 async function closedThere(t, w, own) {
+  // (The commands before left it in front there already.)
+  await t.main.evaluate(id => WaffleNavHost.selectDocument(id), own);
+  t.log.length = 0;
   await w.page.evaluate(() => { const h = WaffleNavHost, label = {id: Waffle.id(), kind: "netlabel", x: 0, y: -25.4, text: "UNSAVED"}; h.edit(() => h.doc().items.push(label), "Add label", [label]); h.act("sheet-overview"); });
   await later(t.main, id => WaffleNavHost.currentId() === id && WaffleDocTabs.modified(id) && WaffleNavHost.doc().items.some(i => i.text === "UNSAVED"), w.tab, "the main window shows the changed document");
+  // (The edit alone can show the change there. The command, which comes after it, shows the document again.)
+  assert.ok(await t.ran("sheet-overview"), "the command runs in the main window");
   await t.main.evaluate(() => { WaffleNavHost.act("close-document"); });
   await later(t.main, id => WaffleNavHost.currentId() !== id && !document.querySelector('#document-tabs [data-tab="' + id + '"]:not([hidden])'), w.tab, "the main window shows another document, without that tab and without a question");
   assert.ok(t.windows().includes(w));

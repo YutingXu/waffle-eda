@@ -135,15 +135,16 @@ async function terminals() {
 async function netNavigation() {
   const def = definitions(project), net = (await S.search('net where name = "Rail"',options)).rows[0];
   // Exercise the Query panel's actual result activation with an in-memory editor host.
-  globalThis.WaffleLazy = {register() {}};
+  globalThis.WaffleLazy = {register() {}, modules: () => []};
   require(appFile("project-session.js"));
+  require(appFile("split-follow.js"));
   require(appFile("butter-intel-ui.js"));
-  const actions = [];
+  const actions = [], view = {camera:()=>({cx:-500,cy:0,scale:4}), restoreCamera:()=>actions.push(["camera"])};
   globalThis.WaffleNavHost = {project:()=>project, currentId:()=>board.id, doc:()=>board, defs:()=>def,
     info:message=>actions.push(["info",message]), select:ids=>actions.push(["select",ids.sort()]),
-    setHighlight:net=>actions.push(["highlight",net]),zoomTo:()=>actions.push(["zoom"])};
+    setHighlight:net=>actions.push(["highlight",net]),panes:()=>[{active:true, docId:board.id, view, canvas:{clientWidth:800, clientHeight:600}}]};
   assert.deepEqual(await WaffleIntelUI.probe(net),{status:"found",label:"Rail"});
-  assert.deepEqual(actions,[["select",railIds],["highlight","Rail"],["zoom"]],"net probe uses exact member IDs, highlight and camera");
+  assert.deepEqual(actions,[["select",railIds],["highlight","Rail"],["camera"]],"net probe uses exact member IDs, highlight and camera");
 
   // The result's owner may expire while the URL handler is loading.
   let valid = true, opened = 0;

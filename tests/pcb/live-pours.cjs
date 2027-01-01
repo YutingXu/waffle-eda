@@ -2,7 +2,7 @@
 // Live pours: incremental repour after edits, one undo step per edit (copper
 // is derived data), redo kept, manual mode, pour-on-commit, affected() and
 // stateOf() and the main-thread budget.
-const assert = require("node:assert/strict");
+const {assert, withOwnTime} = require("../support/kernel-test.cjs");
 const {appFile} = require("../support/app-source-paths.cjs");
 
 function load(names) {
@@ -241,6 +241,21 @@ async function incremental() {
     PP.apply(d,defs,{});d.items.push(PP.make(rect(2,2,6,6),{net:"GND",layer:"Bottom",pourIndex:5}));assert.equal(PP.current(d,defs),false,"a pour never poured");
     PP.apply(d,defs,{});const cu=d.pcbDrawing.pours.find(r=>r.net==="GND"),[x,y]=cu.bounds;d.pcbDrawing.pours.push(WafflePCBPours.region([rect(x+1,y+1,x+2,y+2)],cu.layer,"GND"));assert.equal(PP.current(d,defs),false,"imported copper is replaced by Repour All");
   }
+  // Pours that change each other's islands without end (polygon-boolean-actions.cjs 9j): the refill in the page ends too.
+  {
+    const d=A.sheet("pcb","Endless");d.outline=rect(-20,-20,60,60);
+    const pour=(name,net,pourIndex,points)=>PP.make(points,{id:name,net,layer:"Top",pourIndex});
+    d.items.push(via("w",25,27,"W",.8),via("g",35,5,"G",.8),pour("held","G",0,rect(10,0,20,10)),pour("v_","V",1,[[13,-8],[17,-8],[17,12],[30,12],[30,16],[13,16]]),
+      pour("w_","W",2,rect(24,-5,26,30)),pour("holds","G",3,rect(19.9,0,40,10)));
+    PP.apply(d,defs,{});
+    const H=editor({name:"Endless",documents:[d]});PP.live.reset();PP.live.setMode("live");WaffleFollowHost.attach(H); PP.live.attach(H);
+    const before=JSON.stringify(H.doc().pcbDrawing.pours),revision=H.revision();
+    H.edit(()=>{H.doc().items.push(via("v",15,-6,"V",.8));});
+    await until(settled,"the refill of pours that never agree ends",{attempts:500});
+    assert.deepEqual([H.revision()-revision,JSON.stringify(H.doc().pcbDrawing.pours)],[2,before],"one edit, one refill, the copper there was");
+    assert.deepEqual(Object.keys(PP.failures(H.doc())).sort(),["held","holds","v_","w_"]);
+    PP.live.reset();
+  }
   // 9. Main-thread budget on a 4-layer board with 10 pours: one track move.
   {
     const d=A.sheet("pcb","Budget");d.outline=rect(0,0,100,80);d.rules=rules;
@@ -328,13 +343,13 @@ async function speculate() {
   assert.equal(S.stats.started,started,"a weak intent cancelled by an edit never starts");
 
   // Efficiency pauses speculation even when a saved preference opts in.
-  globalThis.WafflePower={efficient:()=>true};
+  globalThis.WafflePower = {efficient:()=>true}; globalThis.WaffleKernelHost?.provide?.("power", globalThis.WafflePower);
   const sp=S.stats.skippedPower;S.intent("submenu",true);await idle();
   assert.equal(S.stats.started,started,"no speculation in Efficiency mode");assert.equal(S.stats.skippedPower,sp+1);
   S.setMode("always");S.intent("submenu",true);await idle();
   assert.equal(S.stats.started,started,"Efficiency still pauses opted-in speculation");
   S.setMode("off");S.intent("submenu",true);await idle();assert.equal(S.stats.started,started,"off");
-  S.setMode(null);delete globalThis.WafflePower;
+  S.setMode(null);delete globalThis.WafflePower; globalThis.WaffleKernelHost?.provide?.("power", null);
   // Live mode: the live repour does this work already.
   PP.live.setMode("live");const st=S.stats.started;S.intent("submenu",true);await idle();assert.equal(S.stats.started,st,"not in live mode");
   console.log("repour-speculate: "+JSON.stringify(S.stats));
@@ -525,7 +540,7 @@ async function exactTiles() {
 
 // A refill that is due starts whatever becomes of the tile pass it waits for. (No refill worker here: the
 // boards that repour in the page, whose refill waits for the tiles.)
-async function refillStarts() {
+const refillStarts = () => withOwnTime(async () => {
   let pointerMoved;
   globalThis.document = {addEventListener(type, listener) { if (type === "pointermove") pointerMoved = listener; }};
   // What runs, in order: the tile pass and the refill.
@@ -732,7 +747,7 @@ async function refillStarts() {
   await onlySave;
   assert.deepEqual(PP.stale(board, defs, {project:H.project()}), [], "partial Save stores the left board's copper");
   show(board);
-}
+});
 
 // A Save and outputs that wait for copper look again when something happened to it, and never by the clock.
 async function waits() {
@@ -782,7 +797,7 @@ async function waits() {
   const pool = {size: 1, available: true, run: async task => PP._internal.core.solve(task), stats: () => ({workerMs: 0})};
   let visible = true;
   globalThis.WaffleWorkerPool = {get: () => pool, find: () => pool};
-  globalThis.WafflePower = {visible: () => visible, efficient: () => false, idle: () => false, onChange: fn => hear.on("change", fn)};
+  globalThis.WafflePower = {visible: () => visible, efficient: () => false, idle: () => false, onChange: fn => hear.on("change", fn)}; globalThis.WaffleKernelHost?.provide?.("power", globalThis.WafflePower);
   WaffleFollowHost.attach(H); PP.live.attach(H);
   await until(() => settled() && !PP.stale(board, defs).length, "the board is at rest");
   H.edit(() => { via.x += .3; });
@@ -794,7 +809,7 @@ async function waits() {
   visible = true;
   hear.get("change")({visible});
   delete globalThis.WaffleWorkerPool;
-  if (power) globalThis.WafflePower = power; else delete globalThis.WafflePower;
+  if (power) { globalThis.WafflePower = power; globalThis.WaffleKernelHost?.provide?.("power", power); } else { delete globalThis.WafflePower; globalThis.WaffleKernelHost?.provide?.("power", null); }
   await until(settled, "nothing is left over when the window shows");
 }
 
@@ -1060,7 +1075,7 @@ async function pooled() {
 
   let visible = false;
   const power = listeners();
-  globalThis.WafflePower = {visible: () => visible, efficient: () => true, onChange: fn => power.on("change", fn)};
+  globalThis.WafflePower = {visible: () => visible, efficient: () => true, onChange: fn => power.on("change", fn)}; globalThis.WaffleKernelHost?.provide?.("power", globalThis.WafflePower);
   WaffleFollowHost.attach(H); PP.live.attach(H);
   const hiddenJobs = pool.jobs;
   H.edit(() => { for (const v of vias()) v.y += .01; });
@@ -1329,6 +1344,7 @@ async function run(cases = Object.keys(CASES)) {
       try { require("../../app/engine-core.js"); } catch { /* Optional WebAssembly engine. */ }
     }
     const original = mocked.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
+    const savedPowerSlot = globalThis.WaffleKernelHost?.get?.("power") ?? null;
     try {
       await run();
       console.log("live-pours: " + name + " passed");
@@ -1344,6 +1360,7 @@ async function run(cases = Object.keys(CASES)) {
         if (original[i]) Object.defineProperty(globalThis, key, original[i]);
         else delete globalThis[key];
       });
+      globalThis.WaffleKernelHost?.provide?.("power", savedPowerSlot);
     }
   }
 }

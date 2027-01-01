@@ -49,33 +49,55 @@ globalThis.WaffleButter = (() => {
     return JSON.stringify(value);
   }
 
+  // What a schema accepts, for the sentence that refuses a value.
+  const between = (low, high) => low === undefined ? "at most " + high : high === undefined ? "at least " + low : low === high ? String(low) : low + " to " + high;
+  const accepts = s => s.enum ? s.enum.join(", ") : s.type ? [].concat(s.type).join(" or ") : "JSON data";
+  const alternative = b => b.required.map(k => k + (b.properties?.[k] ? " " + (b.properties[k].enum ?? [b.properties[k].const]).join("/") : "")).join(" and ");
+  function meets(s, value) {
+    try { validate(s, value); return true; }
+    catch (error) {
+      if (error.code !== "invalid_arguments") throw error;
+      return false;
+    }
+  }
+
+  // The subset of JSON Schema that commands and tools use. Each refusal says what is accepted.
   function validate(s, value, where = "args") {
     const type = value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
     if (s.type && ![].concat(s.type).some(k => k === "integer" ? Number.isInteger(value) : k === type && (k !== "number" || Number.isFinite(value))))
-      bad(where + " has the wrong type.");
-    if (s.enum && !s.enum.some(e => keyOf(e) === keyOf(value))) bad(where + " has an invalid value.");
+      bad(where + " has the wrong type. It takes " + accepts(s) + ".");
+    if (s.enum && !s.enum.some(e => keyOf(e) === keyOf(value))) bad(where + " has an invalid value. It takes " + accepts(s) + ".");
+    if (own(s, "const") && keyOf(s.const) !== keyOf(value)) bad(where + " has an invalid value. It takes " + s.const + ".");
     if (type === "string") {
       const n = [...value].length;
       if (n < (s.minLength ?? 0) || n > (s.maxLength ?? Infinity) || s.pattern && !new RegExp(s.pattern, "u").test(value))
-        bad(where + " does not match the expected format.");
+        bad(where + " does not match the expected format" + (s.pattern ? " " + s.pattern : "") + "." +
+          (own(s, "minLength") || own(s, "maxLength") ? " It takes " + between(s.minLength, s.maxLength) + " characters." : ""));
     } else if (type === "number") {
-      if (!Number.isFinite(value) || value < (s.minimum ?? -Infinity) || value > (s.maximum ?? Infinity)) bad(where + " is out of range.");
+      if (!Number.isFinite(value) || value < (s.minimum ?? -Infinity) || value > (s.maximum ?? Infinity)) bad(where + " is out of range. It takes " + between(s.minimum, s.maximum) + ".");
     } else if (type === "array") {
       if (value.length < (s.minItems ?? 0) || value.length > (s.maxItems ?? Infinity) ||
-          s.uniqueItems && new Set(value.map(keyOf)).size !== value.length) bad(where + " has invalid entries.");
+          s.uniqueItems && new Set(value.map(keyOf)).size !== value.length) bad(where + " has invalid entries." +
+          (own(s, "minItems") || own(s, "maxItems") ? " It takes " + between(s.minItems, s.maxItems) + "." : "") + (s.uniqueItems ? " None may repeat." : ""));
       for (const [i, item] of value.entries()) validate(s.items ?? {}, item, where + "[" + i + "]");
     } else if (type === "object") {
       const keys = Object.keys(value), props = s.properties ?? {};
       if (keys.length < (s.minProperties ?? 0) || keys.length > (s.maxProperties ?? Infinity))
         bad(where + " has the wrong number of fields.");
-      for (const key of s.required ?? []) if (!own(value, key)) bad(where + " requires " + key + ".");
+      for (const key of s.required ?? []) if (!own(value, key)) bad(where + " requires " + key + " (" + accepts(props[key] ?? {}) + ").");
       for (const key of keys) {
         if (["constructor", "prototype", "__proto__"].includes(key)) bad(where + " has an invalid field.");
         if (own(props, key)) validate(props[key], value[key], where + "." + key);
-        else if (s.additionalProperties === false) bad(where + " has the unknown field " + key + ".");
+        else if (s.additionalProperties === false) bad(where + " has the unknown field " + key + ". It takes " + (Object.keys(props).join(", ") || "none") + ".");
         else validate(object(s.additionalProperties) ? s.additionalProperties : {}, value[key], where + "." + key);
       }
     } else if (type !== "null" && type !== "boolean") bad(where + " must contain JSON data.");
+    for (const [key, only] of [["anyOf", false], ["oneOf", true]]) {
+      const met = s[key]?.filter(branch => meets(branch, value)).length;
+      if (met === undefined || met === 1 || met && !only) continue;
+      if (!s[key].every(branch => branch.required)) bad(where + " has an invalid value.");
+      bad(where + (met ? " takes only one of " : " needs ") + s[key].map(alternative).join(", or ") + ".");
+    }
   }
 
   const defaultSurfaces = ["editor", "macro", "mcp"];

@@ -12,7 +12,7 @@ if (dirs.length === 2) {
     const files=fs.readdirSync(dir).sort().filter(n=>/\.(prjpcb|schdoc|pcbdoc)$/i.test(n))
       .map(name=>({name,bytes:new Uint8Array(fs.readFileSync(path.join(dir,name)))}));
     assert.ok(files.some(f=>/\.schdoc$/i.test(f.name))&&files.some(f=>/\.pcbdoc$/i.test(f.name)),"Expected schematic and board snapshots");
-    const records=files.map(f=>WaffleIO.read(f.name,f.bytes));
+    const records=files.map(f=>WaffleAltiumIO.read(f.name,f.bytes));
     return Waffle.validate(WaffleImport.assemble(records,files,Waffle.project("Revision",WaffleParts.catalogue),null).after);
   }
   function counts(p,kind) {

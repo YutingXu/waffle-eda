@@ -19,7 +19,7 @@
 // The loader requests startup() on a version change or when an opted-in daily check is due.
 globalThis.WaffleUpdate = (() => {
   const G = globalThis;
-  const APP_VERSION = "0.8.9";             // app/about.js VERSION (tests/update-check.cjs keeps them equal)
+  const APP_VERSION = "0.8.10";            // app/about.js VERSION (tests/update-check.cjs keeps them equal)
   // Ed25519 public key that signs release manifests: 64 hex digits from
   // `scripts/release-manifest.py keygen`. Empty: update checks are not available in this build.
   const PUBLIC_KEY = "7d128edc4ea2da4046ec17ed5ea29ce6866de98d3ad0b356e1a8f5d6e0343fa4";
@@ -29,7 +29,9 @@ globalThis.WaffleUpdate = (() => {
   const STORE = "atrium.update", FORMAT = "atrium-update", VERSION = 1, PREF = "general.updateCheck", DAY = 864e5;
   // First supported release for each native project format, in chronological order.
   const FORMATS = [["2.0", "0.7.0"]];
-  const ROLLBACK = "docs/upgrading.md, “Rolling back”";
+  // No package carries this page, so a release names its web address.
+  const GUIDE = (RELEASE_REPOSITORY && "https://github.com/" + RELEASE_REPOSITORY + "/blob/main/") + "docs/upgrading.md";
+  const ROLLBACK = GUIDE + ", “Rolling back”", BAD_SIGNATURE = GUIDE + ", “When the signature is not valid”";
   // i18n (docs/translating.md): static text is extracted from this file ("update"); built text goes
   // through t(). The stub keeps English where i18n.js is absent (tests/update-check.cjs).
   // "\u0029" is ")" after a placeholder: scripts/i18n-extract.py ends a define() table at the first "})".
@@ -53,6 +55,7 @@ globalThis.WaffleUpdate = (() => {
     "update.saved": "Checked and saved. {how}",
     "update.never_installs": "Waffle never installs updates by itself. To go back to this version later, see {where}.",
     "update.installs_on_click": "Waffle installs an update only when you click Install update. To go back to this version later, see {where}.",
+    "update.bad_signature": "The release manifest's signature is not valid, so it was ignored. If this keeps happening, see {where}.",
     "update.close_first": "Close “{title}”, then click Install update again.",
     "update.save_first": "Save or close {title}, then click Install update again."
   });
@@ -232,7 +235,7 @@ globalThis.WaffleUpdate = (() => {
     if (!body) throw Error("The release manifest is too large.");
     let text = null;
     try { text = signatureText(utf8(sig.bytes)); } catch {} // silent: probe (unreadable or long text is refused below)
-    if (!text || !verify(body, b64(text), key)) throw Error("The release manifest's signature is not valid, so it was ignored.");
+    if (!text || !verify(body, b64(text), key)) throw Error(t("update.bad_signature", {where: BAD_SIGNATURE}));
     const manifest = readManifest(body);
     // signed: the exact bytes and signature, for a host that checks them itself before installing.
     return {status: compare(manifest.app, current) > 0 ? "available" : "up-to-date", manifest, notes: notes(manifest),

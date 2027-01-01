@@ -7,8 +7,9 @@ It runs in CI when the CI entry points reach it: scripts/ci-local.sh, scripts/ci
 .github/workflows/*, following every path they name into scripts/, tests/ and native/tests/, then every path
 those files name or load. Once the entry points reach scripts/test-jsc.sh or scripts/ci/node-suites.sh, the
 standalone suites of tests/support/suite-paths.py are reached too, except those the Linux node step leaves
-out with SKIP=. Maintenance lints read the files they name as data, so only their imports count.
+out with SKIP= and names nowhere. Maintenance lints read the files they name as data, so only their imports count.
 A suite that is run only by hand goes in MANUAL with the reason.
+Each group of tests/integration-browser.cjs must also be in exactly one job of ci.yml.
 """
 import argparse
 import os
@@ -21,16 +22,23 @@ ENTRY_POINTS = ("scripts/ci-local.sh", "scripts/ci-linux.sh", "scripts/ci/", ".g
 FOLLOW = ("scripts/", "tests/", "native/tests/", ".github/")
 DISCOVERY = {"scripts/test-jsc.sh", "scripts/ci/node-suites.sh"}
 DATA_READERS = "tests/maintenance/"
+INDEX = "tests/support/suite-paths.tsv"  # the old and new path of every suite: naming one there runs nothing
 # Browser suites the Linux browser step (CHROME=/usr/local/bin/chromium-ci) cannot run as they are.
 CHANNEL = "launches Chrome by channel and ignores CHROME, which the Linux browser image sets; passes on macOS by hand"
+UNRUN = "left out of the Node step with SKIP=, and no browser step has it yet; passes on macOS by hand"
 # Suites (or folders of them) that no CI step runs, each with the reason.
 MANUAL = {
     "tests/altium-fidelity/body-models.cjs": "reads the Altium corpus that tests/altium-fidelity/fetch.py downloads",
     "tests/altium-wine/": "drives Altium Designer under Wine on a Mac that has it installed",
+    "tests/automation/browser-butter-ai-ui.cjs": "left out of the Node step with SKIP=, and no browser step has it yet; fails at times by hand",
+    "tests/automation/browser-butter-ai.cjs": UNRUN,
+    "tests/automation/browser-butter-macros-ui.cjs": UNRUN,
+    "tests/automation/butter-macros-browser.cjs": UNRUN,
     "tests/automation/mcp_headless_performance.py": "measures the headless engine on the dense board; budgets nothing",
     "tests/canvas/browser-minimap-projection.js": CHANNEL,
     "tests/canvas/canvas-damage.js": "page script of canvas-damage.html, which tests/canvas/browser-damage-pages.cjs opens",
     "tests/canvas/minimap-damage.js": "page script of minimap-damage.html, which tests/canvas/browser-damage-pages.cjs opens",
+    "tests/checks/browser-butter-query-ui.cjs": UNRUN,
     "tests/checks/browser-query-fields.js": CHANNEL,
     "tests/connection-preview/corpus.cjs": "reads exported .waffle snapshots outside the checkout",
     "tests/connection-preview/perf.cjs": "measures input and compositor timing; budgets nothing",
@@ -57,6 +65,7 @@ MANUAL = {
     "tests/notebook/image-drop-browser.cjs": CHANNEL,
     "tests/notebook/ink-browser.cjs": CHANNEL,
     "tests/notebook/math-pdf-independent.py": "needs pypdf, pypdfium2, resvg-py, Pillow and fontTools",
+    "tests/notebook/math-sheet-performance.cjs": CHANNEL,
     "tests/notebook/review-foreign.cjs": CHANNEL,
     "tests/notebook/review-pan.cjs": CHANNEL,
     "tests/notebook/review-peers.cjs": CHANNEL,
@@ -64,6 +73,7 @@ MANUAL = {
     "tests/pcb/browser-board-connectivity-lazy.cjs": CHANNEL,
     "tests/pcb/browser-plane-planner-lazy.cjs": CHANNEL,
     "tests/pcb/pcb-pours-interop.py": "needs olefile and a pcb-pours.cjs --fixtures dump",
+    "tests/project/browser-butter-links-ui.cjs": UNRUN,
     "tests/real-design-tour/": "tours licensed cached designs in the shipping macOS app",
     "tests/real-history/": "compares pinned public Git histories that tests/real-history/fetch.py prepares",
     "tests/real-repos/": "clones public design repositories",
@@ -78,6 +88,7 @@ IMPORT = re.compile(r"^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w.]+))", re.M)
 JS_COMMENT = re.compile(r"/\*[\s\S]*?\*/|(?<![:\\\"'`\w])//.*")
 HASH_COMMENT = re.compile(r"(?:^|(?<=\s))#(?![!{]).*$", re.M)
 NODE_SKIP = re.compile(r'SKIP="([^"$]*)')
+NODE_NAMED = re.compile(r"scripts/ci/node-suites\.sh((?: [\w.-]+)+)")
 
 
 def code(text, suffix):
@@ -150,7 +161,7 @@ def reached(root, files):
         loads, names = references(path, text, files)
         if path.startswith("tests/"):
             loaded |= loads - {path}
-        edges[path] = loads if path.startswith(DATA_READERS) else loads | names
+        edges[path] = set() if path == INDEX else loads if path.startswith(DATA_READERS) else loads | names
 
     def walk(start):
         seen, queue = set(), list(start)
@@ -166,8 +177,9 @@ def reached(root, files):
     if seen & DISCOVERY:
         steps = (root / "scripts/ci/linux-steps.sh").read_text(encoding="utf-8")
         skipped = set(NODE_SKIP.search(steps).group(1).split())
+        named = set(" ".join(NODE_NAMED.findall(code(steps, ".sh"))).split())
         finder = runpy.run_path(str(root / "tests/support/suite-paths.py"))
-        seen = walk(entries + [target for _, target, report, _ in finder["suites"]() if report not in skipped])
+        seen = walk(entries + [target for _, target, report, _ in finder["suites"]() if report not in skipped or report in named])
     return seen, loaded
 
 
@@ -179,6 +191,22 @@ def suites(root, files, loaded):
         if (path.startswith("tests/") and PurePosixPath(path).suffix in suffixes and path not in shared["NOT_SUITES"]
                 and path not in loaded and not {"support", "fixtures"} & set(parts[1:-1])):
             yield path
+
+
+def group_faults(runner, workflow):
+    """The groups of tests/integration-browser.cjs that ci.yml runs in no job, twice, or that do not exist."""
+    table = re.search(r"^const groups=\{$(.*?)^\};$", runner, re.M | re.S).group(1)
+    groups = re.findall(r'^  "?([\w-]+)"?:\[', table, re.M)
+    run = " ".join(re.findall(r"^ +groups: (.+)$", workflow, re.M)).split()
+    return [f"tests/integration-browser.cjs group {name}: in {run.count(name)} jobs of ci.yml, expected {int(name in groups)}"
+            for name in dict.fromkeys(groups + run) if run.count(name) != (name in groups)]
+
+
+def shard_faults(workflow):
+    """The shard lists of ci.yml that are not 1/N to N/N: a part that no job runs."""
+    lists = [re.findall(r"[\w/]+", row) for row in re.findall(r"^ +shard: \[(.+)\]", workflow, re.M)]
+    return [f"ci.yml shard {', '.join(shards)}: expected 1/{len(shards)} to {len(shards)}/{len(shards)}" for shards in lists
+            if shards != [f"{k}/{len(shards)}" for k in range(1, len(shards) + 1)]] + ([] if lists else ["ci.yml has no shards"])
 
 
 def controls():
@@ -197,7 +225,15 @@ def controls():
     for path, text, expected in cases:
         if references(path, text, files) != expected:
             raise SystemExit(f"ci-suites control failed: {path}: {text!r} gave {references(path, text, files)}")
-    print("ci-suites controls: found named, loaded and joined paths, ignored comments")
+    runner = 'const groups={\n  one:[\n    "./a.js",\n  ],\n  "two-b":[step],\n};\n'
+    for workflow, count in (("  groups: one two-b\n", 0), ("  groups: one\n", 1), ("  groups: one two-b\n  groups: one\n", 1),
+                            ("  groups: one two-b three\n", 1)):
+        if len(group_faults(runner, workflow)) != count:
+            raise SystemExit(f"ci-suites control failed: {workflow!r} gave {group_faults(runner, workflow)}")
+    for workflow, count in (("  shard: ['1/2', '2/2']\n", 0), ("  shard: ['1/3', '2/3']\n", 1), ("  shard: ['1/2', '1/2']\n", 1), ("", 1)):
+        if len(shard_faults(workflow)) != count:
+            raise SystemExit(f"ci-suites control failed: {workflow!r} gave {shard_faults(workflow)}")
+    print("ci-suites controls: found named, loaded and joined paths, browser groups and shards, ignored comments")
 
 
 def main():
@@ -210,7 +246,11 @@ def main():
     seen, loaded = reached(root, files)
     found = list(suites(root, files, loaded))
     manual = lambda path: next((entry for entry in MANUAL if path == entry or entry.endswith("/") and path.startswith(entry)), None)
-    failed = False
+    runner, workflow = ((root / name).read_text(encoding="utf-8") for name in ("tests/integration-browser.cjs", ".github/workflows/ci.yml"))
+    faults = group_faults(runner, workflow) + shard_faults(workflow)
+    for fault in faults:
+        print(fault)
+    failed = bool(faults)
     for entry in MANUAL:
         covered = [path for path in found if manual(path) == entry]
         if not covered:

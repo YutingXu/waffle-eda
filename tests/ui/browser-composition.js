@@ -54,9 +54,11 @@ const press = (page, key, init) => page.evaluate(([key, init]) => {
 const settle = page => page.evaluate(() => new Promise(r => setTimeout(r, 60)));
 
 async function composition(browser) {
-  const context = await browser.newContext({viewport:{width:1400, height:900}, reducedMotion:"reduce"}), errors = [], wrong = [], done = [];
-  try {
-    for (const [name, open] of Object.entries(FIELDS)) {
+  const errors = [], wrong = [], done = [];
+  for (const [name, open] of Object.entries(FIELDS)) {
+    // (Storage of its own: what the last page kept for recovery would open in place of the Start page.)
+    const context = await browser.newContext({viewport:{width:1400, height:900}, reducedMotion:"reduce"});
+    try {
       const page = await context.newPage();
       page.setDefaultTimeout(10000);
       page.on("pageerror", e => errors.push(name + ": " + e.message));
@@ -89,12 +91,11 @@ async function composition(browser) {
         assert.ok(taken || own.isClosed() || JSON.stringify(await look(own)) !== JSON.stringify(before), name + ": pressed plainly, the keys reach the app");
       }
       done.push(name);
-      await page.close({runBeforeUnload:false});
-    }
-    assert.deepEqual(wrong, [], "keys of an input method reach nothing of the app");
-    assert.deepEqual(errors, []);
-    console.log("PASS keys of an input method stay in the field: " + done.join(", "));
-  } finally { await context.close(); }
+    } finally { await context.close(); }
+  }
+  assert.deepEqual(wrong, [], "keys of an input method reach nothing of the app");
+  assert.deepEqual(errors, []);
+  console.log("PASS keys of an input method stay in the field: " + done.join(", "));
 }
 
 module.exports = composition;

@@ -109,7 +109,7 @@ async function fixture() {
         operation: ["move_component", {component: "R90", dx: 3, dy: 0, mode: "write"}],
         expected(p) { item(p, "board", "solo").x += 3; const dim = item(p, "board", "dim"); dim.points[1][0] += 3; dim.dimension.anchor[1][0] += 3; }},
       {name: "edit a channel's Master", doc: "amps", script: `tx.update("a1", {value: "22k"})`, raw: `item("amps", "a1").value = "22k";`,
-        operation: ["run_command", {command: "edit_components", args: {document_id: "amps", changes: [{designator: "R71_CH1", value: "22k"}]}, mode: "write"}],
+        operation: ["run_command", {command: "set_values", args: {document_id: "amps", changes: [{designator: "R71_CH1", value: "22k"}]}, mode: "write"}],
         expected(p) { item(p, "amps", "a1").value = item(p, "amps", "a2").value = "22k"; }},
       {name: "take the last part of a generic definition", doc: "lone", script: `tx.remove(${JSON.stringify(chip)})`, raw: `doc("lone").items.length = 0;`,
         operation: ["delete_items", {document_id: "lone", ids: [chip], mode: "write"}],
@@ -120,7 +120,7 @@ async function fixture() {
       {name: "edit a released revision", from: released.design, doc: "board", script: `tx.move("solo", 3, 0)`, raw: `item("board", "solo").x += 3;`,
         operation: ["move_component", {component: "R90", dx: 3, dy: 0, mode: "write"}], refused: /released|read-only/i},
       {name: "throw half way", doc: "amps", script: `tx.update("a1", {value: "22k"}); tx.update("nothing", {value: "1k"})`, raw: `item("amps", "a1").value = "22k"; throw Error("half way");`,
-        operation: ["run_command", {command: "edit_components", args: {document_id: "amps", changes: [{designator: "R71_CH1", value: "22k"}, {designator: "R999", value: "1k"}]}, mode: "write"}],
+        operation: ["run_command", {command: "set_values", args: {document_id: "amps", changes: [{designator: "R71_CH1", value: "22k"}, {designator: "R999", value: "1k"}]}, mode: "write"}],
         broken: ops => [...ops, {...ops.at(-1), before: "a value nobody has", after: "1k"}], refused: /./}
     ];
 

@@ -16,7 +16,7 @@ globalThis.WaffleEMCView = (() => {
     board_edge_setback: "Board edge setback",
     parallel_crosstalk: "Parallel crosstalk",
     isolation_barrier: "Isolation barrier",
-    stubs_and_islands: "Stubs & islands"
+    stubs_and_islands: "Stubs and islands"
   };
 
   const activeDoc = () => ui?.tDoc?.() || document;
@@ -53,8 +53,8 @@ globalThis.WaffleEMCView = (() => {
       text: f.title + ": " + f.message
     }));
     list.push({class: "Info", source: "EMC", document: name, documentId: result.docId,
-      text: "EMC screening: " + result.res.summary.total + " findings (score " + result.res.summary.score + "/100)."});
-    if (show) M.show(H.messageContext?.(), {title: "EMC Screening", group: "EMC", messages: list, focus: true});
+      text: "EMC screening: " + WaffleI18n.plural(result.res.summary.total, "finding") + " (score " + result.res.summary.score + "/100)."});
+    if (show) M.show(H.messageContext?.(), {title: "EMC screening", group: "EMC", messages: list, focus: true});
     else M.set("EMC", list);
   }
 
@@ -64,11 +64,11 @@ globalThis.WaffleEMCView = (() => {
     if (!doc) return;
     try {
       H.putMoveBack();
-      const res = E().screen(doc, H.defs(), {thresholds: {...thresholds}});
+      const res = E().screen(doc, H.defs(), {project: H.project(), thresholds: {...thresholds}});
       result = {docId: doc.id, revision: H.revision(), res};
       view.selected = res.findings[0] || null;
       const s = res.summary;
-      setStatus(s.total ? s.total + " EMC finding" + (s.total === 1 ? "" : "s") + " (" + s.errors + " error, " + s.warnings + " warning)" : "No EMC geometric issues found.",
+      setStatus(s.total ? WaffleI18n.plural(s.total, "EMC finding") + " (" + WaffleI18n.plural(s.errors, "error") + ", " + WaffleI18n.plural(s.warnings, "warning") + ")" : "No EMC geometric issues found.",
         s.errors ? "danger" : s.warnings ? "warning" : "success");
       toMessages(false);
       paint();
@@ -126,7 +126,7 @@ globalThis.WaffleEMCView = (() => {
     rBody.append(WaffleUIKit.analysisTable(["Severity", "Check", "Net", "Layer", "Measured", "Limit"], rows, f => {
       const tr = el("tr", null, "ui-tool-row is-" + (f.severity === "error" ? "fail" : f.severity === "warning" ? "warn" : "ok"));
       tr.tabIndex = 0;
-      const cells = [f.severity.toUpperCase(), CHECK_LABELS[f.check] || f.check, f.net || "—", f.layer || "—",
+      const cells = [WaffleFindings.SEVERITY[f.severity].word, CHECK_LABELS[f.check] || f.check, f.net || "—", f.layer || "—",
         f.measured != null ? f.measured + " " + f.unit : "missing", f.limit + " " + f.unit];
       for (const c of cells) tr.append(el("td", c));
       const go = () => {
@@ -154,7 +154,7 @@ globalThis.WaffleEMCView = (() => {
     ui.body.replaceChildren();
     ui.footEnd.replaceChildren();
     if (!doc) { ui.body.append(WaffleUIKit.empty({title: "Open a PCB layout"})); return; }
-    ui.badge.textContent = R ? (R.res.summary.passed ? "Pass" : R.res.summary.total + " findings") : "8 checks";
+    ui.badge.textContent = R ? (R.res.summary.passed ? "Pass" : WaffleI18n.plural(R.res.summary.total, "finding")) : "8 checks";
     if (R) ui.badge.dataset.tone = R.res.summary.errors ? "danger" : R.res.summary.warnings ? "warning" : "success";
     else delete ui.badge.dataset.tone;
     ui.msgBtn.disabled = !R;
@@ -183,7 +183,7 @@ globalThis.WaffleEMCView = (() => {
         const badge = WaffleNavCommon.elementIn(tDoc(), "span", "8 checks", "ui-badge");
         sctx.setBadge(badge);
         const body = WaffleNavCommon.elementIn(tDoc(), "div", null, "ui-split-workspace");
-        const msgBtn = WaffleUI.nativeButton("Send to messages", () => toMessages(true), "ui-button", "List EMC findings in Messages", {doc: tDoc()});
+        const msgBtn = WaffleUI.nativeButton("Send to messages", () => toMessages(true), "ui-button", "List EMC findings in messages", {doc: tDoc()});
         const status = WaffleUIKit.statusLine("8 quantitative EMC geometric rules");
         status.setAttribute("aria-live", "polite");
         const footStart = WaffleNavCommon.elementIn(tDoc(), "div", null, "ui-split-foot-start");

@@ -8,17 +8,23 @@
 //  - locale en-US and time zone UTC. Without them Chromium follows the host's language settings
 //    (en-GB on one Mac, en-US in CI) and the TZ environment variable.
 //  - mains power: navigator.getBattery reports a charging battery. On a laptop running on battery,
-//    Automatic Efficiency mode (app/kernel/runtime/power.js) otherwise sets <html data-efficient> and turns
+//    Automatic Efficiency mode (app/shell/loader-workers/power.js) otherwise sets <html data-efficient> and turns
 //    motion, coasting and decorative transitions off. A suite that covers battery or Efficiency mode
 //    sets general.efficiency, or redefines navigator.getBattery in its own init script (it runs later).
 // Playwright already pins the colour scheme (light), reduced motion (no-preference), forced colours
 // (none), the viewport (1280 x 720) and the device scale factor (1), whatever the host's settings.
 //  - packed rows guarded (packed-mirror.cjs): a bundled worker that holds a board packed refuses a
 //    whole-row expression on a row. Workers served as files get the same from browser-app-server.cjs.
+//  - a script run in a page ends within EVALUATE_LIMIT seconds. Playwright limits every other wait, but not this one: a
+//    promise of the page that never settles left a suite with no word until its runner's own limit.
+//  - a reload stays in its process. Chrome otherwise loads the page again in a new one, at times before what the old one
+//    stored has arrived there: the page then found localStorage empty or as it was (one reload of the app in twenty).
 const playwright = require("playwright-core");
+const fs = require("node:fs"), path = require("node:path");
 const {prelude} = require("./packed-mirror.cjs");
 
 const DEFAULTS = Object.freeze({locale: "en-US", timezoneId: "UTC"});
+const EVALUATE_LIMIT = 180;
 const PINNED = Symbol.for("waffle.tests.pinnedHost");
 
 function mainsPower() {
@@ -41,8 +47,25 @@ function contextOptions(options) {
   return result;
 }
 
+// Page.evaluate runs through its main frame's.
+function limitEvaluate(page) {
+  const frame = Object.getPrototypeOf(page.mainFrame());
+  if (Object.hasOwn(frame, PINNED)) return;
+  frame[PINNED] = true;
+  for (const name of ["evaluate", "evaluateHandle"]) {
+    const run = frame[name];
+    frame[name] = function (script, ...rest) {
+      const late = Error("The script given to " + name + "() did not end within " + EVALUATE_LIMIT + " s: " + String(script).replace(/\s+/g, " ").slice(0, 200));
+      let timer;
+      return Promise.race([run.call(this, script, ...rest), new Promise((_, reject) => { timer = setTimeout(reject, EVALUATE_LIMIT * 1000, late); })])
+        .finally(() => clearTimeout(timer));
+    };
+  }
+}
+
 function pinContext(context) {
   if (!context || context[PINNED]) return context;
+  context.pages().forEach(limitEvaluate); context.on("page", limitEvaluate);   // (a persistent context has its first page)
   context[PINNED] = Promise.all([context.addInitScript(mainsPower), context.addInitScript(guardWorkers, prelude)]);
   return context;
 }
@@ -63,13 +86,26 @@ function pin(browser) {
   return browser;
 }
 
+// Chrome reads only the last --disable-features, so this one repeats Playwright's own.
+const RELOAD_FEATURES = ["ProactivelySwapBrowsingInstance", "RenderDocument"];
+let playwrightFeatures = null;
+function sameProcess(options = {}) {
+  if (!playwrightFeatures) {
+    const bundle = fs.readFileSync(path.join(path.dirname(require.resolve("playwright-core/package.json")), "lib/coreBundle.js"), "utf8");
+    playwrightFeatures = [...(/\bdisabledFeatures = \[([^\]]*)\]/.exec(bundle)?.[1] || "").matchAll(/^\s*"(\w+)"/gm)].map(m => m[1]);
+    if (!playwrightFeatures.includes("ThirdPartyStoragePartitioning")) throw Error("tests/support/playwright.cjs no longer finds the features that Playwright switches off.");
+  }
+  const flag = "--disable-features=", args = options.args || [], own = args.filter(a => a.startsWith(flag)).flatMap(a => a.slice(flag.length).split(","));
+  return {...options, args: [...args.filter(a => !a.startsWith(flag)), flag + [...new Set([...playwrightFeatures, ...own, ...RELOAD_FEATURES])]]};
+}
+
 function pinType(type) {
   if (!type || type[PINNED]) return type;
   type[PINNED] = true;
   const launch = type.launch.bind(type), persistent = type.launchPersistentContext?.bind(type);
-  type.launch = async (...args) => pin(await launch(...args));
+  type.launch = async (options, ...rest) => pin(await launch(sameProcess(options), ...rest));
   if (persistent) type.launchPersistentContext = async (dir, options, ...rest) =>
-    pinnedContext(await persistent(dir, contextOptions(options), ...rest));
+    pinnedContext(await persistent(dir, contextOptions(sameProcess(options)), ...rest));
   return type;
 }
 

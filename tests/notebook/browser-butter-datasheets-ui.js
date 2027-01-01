@@ -34,11 +34,11 @@ module.exports = async function datasheetsUI(browser) {
     const palette = page.locator("#palette[open]");
     await palette.waitFor();
     await palette.getByRole("combobox").fill(">Datasheet");
-    await palette.locator(".nav-palette-label", {hasText: "Panels: Datasheet"}).waitFor();
+    await palette.locator(".nav-palette-label", {hasText: "Datasheet reader"}).waitFor();
     const paletteLabels = await palette.locator(".nav-palette-label").allTextContents();
-    assert.ok(paletteLabels.includes("Panels: Datasheet"));
+    assert.ok(paletteLabels.includes("Datasheet reader"));
     assert.ok(paletteLabels.includes("Open datasheet PDF…"));
-    assert.ok(!paletteLabels.includes("Extract Datasheet Text"), "arg-only commands are suppressed from Quick Search");
+    assert.ok(!paletteLabels.includes("Extract datasheet text"), "arg-only commands are suppressed from Quick Search");
     await page.keyboard.press("Escape");
 
     // 3. Window › Panels › Datasheet opens and closes the docked panel.
@@ -85,7 +85,7 @@ module.exports = async function datasheetsUI(browser) {
     assert.equal(await pagerInput.inputValue(), "15");
     assert.equal(await pagerInput.getAttribute("aria-invalid"), null);
 
-    // Narrow dock (<= 340px and 256px min): toolbar wraps without clipping More…, rail starts closed.
+    // Narrow dock (<= 340px and 256px min): toolbar wraps without clipping More, rail starts closed.
     for (const width of [null, "256px"]) {
       if (width) await page.evaluate(w => document.getElementById("workbench").style.setProperty("--dock-right", w), width);
       const fit = await panel.evaluate(() => {
@@ -225,8 +225,8 @@ module.exports = async function datasheetsUI(browser) {
     await panel.locator(".docs-pages").press("Home");
     await panel.locator('.docs-page[data-page="1"] img').waitFor();
 
-    // 9. More… › Extract pin table from this page… works (uses region: [0,0,1000000,1000000]).
-    await panel.getByRole("button", {name:"More…"}).click();
+    // 9. More › Extract pin table from this page… works (uses region: [0,0,1000000,1000000]).
+    await panel.getByRole("button", {name:"More"}).click();
     await page.getByRole("menuitem", {name:"Extract pin table from this page…"}).click();
     const wizPaste = page.locator("dialog[open] .sw-paste");
     await wizPaste.waitFor();
@@ -295,7 +295,7 @@ module.exports = async function datasheetsUI(browser) {
     assert.match(await card.textContent(), /Page \d+ · \d+ × \d+ mm/);
     await card.getByRole("button", {name:"Place on sheet"}).waitFor();
     assert.equal(await card.getByRole("button", {name:"Cancel"}).count(), 0, "a popover has no Cancel");
-    assert.deepEqual(await card.locator(".ui-split-foot-end > button").allTextContents(), ["Copy PNG", "Place on sheet"], "the primary ends the footer");
+    assert.deepEqual(await card.locator(".ui-split-foot-end > button").allTextContents(), ["Send to agent", "Copy PNG", "Place on sheet"], "the primary ends the footer");
     await card.getByRole("button", {name:"More snip actions"}).click();
     for (const name of ["Save PNG…", "Copy text", "Extract pins…"]) assert.equal(await page.getByRole("menuitem", {name, exact:true}).isEnabled(), true, name + " is in the More menu");
     await page.keyboard.press("Escape");
@@ -361,7 +361,7 @@ module.exports = async function datasheetsUI(browser) {
     await openSrcBtn.click();
     await panel.locator(".docs-clip-flash").waitFor();
 
-    // 11. Part integration: #inspector shows Datasheet row, More… › Assign to part links it.
+    // 11. Part integration: #inspector shows Datasheet row, More › Assign to part links it.
     const partInfo = await page.evaluate(() => {
       const h = WaffleNavHost, d = h.doc(), part = d.items.find(i => i.kind === "part");
       if (!part) return null;
@@ -372,7 +372,7 @@ module.exports = async function datasheetsUI(browser) {
       const dsRow = page.locator('#inspector [data-butter-datasheet]');
       await dsRow.waitFor();
       await dsRow.getByRole("button", {name:"Assign…"}).waitFor();
-      await panel.getByRole("button", {name:"More…"}).click();
+      await panel.getByRole("button", {name:"More"}).click();
       await page.getByRole("menuitem", {name:"Assign to " + partInfo.ref}).click();
       await dsRow.getByRole("button", {name:/LMV321/}).waitFor();
     }
@@ -426,7 +426,7 @@ module.exports = async function datasheetsUI(browser) {
     // 13. Project list & missing source.
     await page.evaluate(() => WaffleNavHost.project().datasheets.push({id:"018cc251-f400-7000-8000-0000000000ee", sha256:"0".repeat(63) + "1",
       byteLength:4096, title:"TPS7A20 regulator", version:"C", sourceURL:"https://www.ti.com/lit/ds/symlink/tps7a20.pdf"}));
-    await panel.getByRole("button", {name:"More…"}).click();
+    await panel.getByRole("button", {name:"More"}).click();
     await page.getByRole("menuitem", {name:"Show all datasheets"}).click();
     await panel.locator(".ui-row", {hasText:"LMV321 datasheet"}).waitFor();
     await panel.locator(".ui-row", {hasText:"TPS7A20"}).click();
@@ -455,7 +455,7 @@ module.exports = async function datasheetsUI(browser) {
     // 14. Explicit false opt-out turns off datasheets cleanly.
     await page.evaluate(() => WafflePrefs.set("butter.datasheets", false));
     await panel.waitFor({state:"hidden"});
-    assert.equal(await page.locator('#sub-window-panels [data-dock-target="datasheet"]').count(), 0);
+    assert.equal(await page.locator('#sub-window-panels [data-dock-target="datasheet"]:not([hidden])').count(), 0);
     assert.equal(await page.locator('#inspector [data-butter-datasheet]').count(), 0);
     assert.deepEqual(await S.commands(page, "butter.datasheets."), []);
 

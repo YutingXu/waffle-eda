@@ -7,8 +7,8 @@ const assert=require("node:assert/strict");
 require("../../app/shell/prefs-theme-i18n/i18n.js");
 if(!globalThis.performance)globalThis.performance={now:()=>Date.now()};
 const mem=new Map();globalThis.localStorage??={getItem:k=>mem.has(k)?mem.get(k):null,setItem:(k,v)=>mem.set(k,String(v)),removeItem:k=>mem.delete(k)};
-for(const m of ["model","parts","altium-rules","rules","connectivity","drc","messages","erc","spatial","stackup","pcb-pours","pcb-appearance","board-shape","rigid-flex","zip",
-  "fab-outputs","fab-presets","packages/fab-outputs/presets/jlcpcb","fab-profiles","bom","step-export","kicad-export","kicad-schematic","ipc2581","panel","output-jobs"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for(const m of ["model","parts","altium-rules","rules","connectivity","drc","messages","erc","spatial","stackup","impedance","pcb-pours","pcb-appearance","board-shape","rigid-flex","zip",
+  "fab-outputs","fab-presets","packages/fab-outputs/presets/jlcpcb","fab-profiles","bom","step-export","kicad-export","kicad-schematic","ipc2581","shared/encoding-crypto/vendor/zipjs-deflate","odb-eda","odb","board-edit","panel","output-jobs"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const {check:gerberCheck}=require("../formats/gerber-check.cjs");
 const A=Waffle,P=WafflePanel,F=WaffleFabOutputs,J=WaffleOutputJobs;
 const date=new Date(Date.UTC(2026,10,18,12,0,0));
@@ -253,8 +253,11 @@ for(const name of ["main","Main"]){
   p.documents.push(other);d.panel.cells={"0,1":{board:"b2",rotation:180}};
   const G=P.layout(p,d);
   assert.deepEqual(G.instances.map(i=>i.board.name),["Sensor board","Small"]);assert.equal(G.instances[1].rotation,180);
-  assert.equal(G.fiducials.length,3);assert.equal(G.texts[0].angle,-90,"text runs along vertical rails");
-  assert.match(G.texts[0].value,/Sensor board \+ Small/);
+  assert.equal(G.fiducials.length,3);assert.equal(G.texts.length,0,"the text is longer than this rail");
+  const tall=P.layout(p,{...d,panel:{...d.panel,rows:4}}),[text]=tall.texts;
+  assert.equal(text.angle,-90,"text runs along vertical rails");assert.match(text.value,/Sensor board \+ Small/);
+  const ink=A.bounds(WafflePCBText.strokeText(text.value,text.at,text.angle,text.size).strokes.flat());
+  assert.ok(ink[0]>0&&ink[2]<5&&ink[1]>9&&ink[3]<tall.H-9,"the text lies on the rail, clear of the fiducials: "+ink);
   const r=P.build(p,d,{date});for(const f of r.files.filter(f=>f.kind==="gerber"))assert.deepEqual(gerberCheck(f.content).issues,[],f.name);
   // Mechanical 15 is footprint artwork on both boards. Selecting its film includes both copies.
   assert.ok(r.model.optInMechanical.has("Mechanical 15"));
@@ -337,6 +340,29 @@ for(const name of ["main","Main"]){
   assert.ok(P.check(p,d).items.some(i=>i.code==="vscore-misaligned"&&i.level==="error"));
   assert.throws(()=>P.build(p,d,{date}),/cannot be fabricated.*V-score line/);
 }
+// The routed outline is the rails, tabs and boards, whatever edges lie on each other: outlines with a cut-out on a grid of
+// places put tabs flush with a step of either board. Points are asked, not the code that joins the edges.
+{
+  const cuts=(w,h,x,cw,ch)=>[[[0,0],[w-cw,0],[w-cw,ch],[w,ch],[w,h],[0,h]],[[0,0],[x,0],[x,ch],[x+cw,ch],[x+cw,0],[w,0],[w,h],[0,h]],[[0,0],[x,0],[x+ch/2,ch],[x+cw+ch,ch],[x+cw+ch,0],[w,0],[w,h],[0,h]],
+    [[cw,0],[w-cw,0],[w-cw,ch],[w,ch],[w,h-ch],[w-cw,h-ch],[w-cw,h],[cw,h],[cw,h-ch],[0,h-ch],[0,ch],[cw,ch]]];
+  for(const [w,h] of [[100,60],[60,60],[41,37]])for(const cw of [5,8,10])for(const ch of [5,10,12])for(const x of [7,15])cuts(w,h,x,cw,ch).forEach((outline,shape)=>{
+    const {p,b,d}=withPanel({rows:2,cols:2,spacing:2,mill:{radius:0},alternate:x===7?"none":"both",rails:{top:x===7,bottom:true,left:false,right:false,width:5}});
+    b.outline=outline;delete b.boardShape;b.items=[];
+    const G=P.layout(p,d),{outer,holes}=G.profile,name=[w,h,cw,ch,x,shape].join(),inside=WaffleGeometry.inRing;
+    assert.deepEqual(G.errors,[],name);
+    for(let i=0;i<41;i++)for(let j=0;j<41;j++){
+      const q=[(i+.37)*G.W/41,(j+.41)*G.H/41],made=[...G.rails,...G.tabs].some(({rect:r})=>q[0]>r[0]&&q[0]<r[2]&&q[1]>r[1]&&q[1]<r[3])||G.instances.some(k=>inside(q,k.poly));
+      assert.equal(outer.some(l=>inside(q,l))&&!holes.some(l=>inside(q,l)),made,name+" at "+q);
+    }
+  });
+}
+
+// One V-scored board without rails has nothing to score, and is made.
+{
+  const off={top:false,bottom:false,left:false,right:false,width:5},{p,b,d}=withPanel({rows:1,cols:1,separation:"vscore",rails:off});rectangular(b);
+  assert.match(file(P.build(p,d,{date}),/-Panel\.txt$/).content,/Separation: V-score \(no lines\)/);
+}
+
 // H2: the real outline is routed (chamfers reach GM1) and tabs land on it; V-score refuses it.
 {
   const {p,d}=withPanel({rows:1,cols:1});
@@ -377,7 +403,7 @@ for(const name of ["main","Main"]){
   const cplRefs=new Set(cpl.split("\r\n").slice(1).filter(Boolean).map(l=>l.split(",")[0].replace(/"/g,"")));
   const bomRefs=new Set();for(const line of bom.split("\r\n").slice(1).filter(Boolean)){const m=/^[^,]*,"?([^"]*)"?,/.exec(line);for(const r of m[1].split(/\s*,\s*/))bomRefs.add(r);}
   assert.deepEqual([...bomRefs].sort(),[...cplRefs].sort(),"BOM and CPL designators agree");
-  assert.ok(bomRefs.has("C1_4"));assert.deepEqual(P.expandRefs("R1-R3, C2"),["R1","R2","R3","C2"]);
+  assert.ok(bomRefs.has("C1_4"));
 }
 // Slots follow the same placement as the round drill hits on each board.
 {
@@ -403,6 +429,11 @@ for(const name of ["main","Main"]){
   const vcut=r.files.find(f=>/%TF\.FileFunction,Vcut\*%/.test(f.content||""));
   assert.ok(vcut&&!/\.GM2$/.test(vcut.name),vcut?.name);
   assert.ok(r.warnings.some(w=>/V-score lines are on Mechanical \d+ \(GM\d+/.test(w)));
+  // The description, the drawing, the notes and the canvas name the layer the lines are really on.
+  const ext=vcut.name.match(/GM\d+$/)[0],where=text=>[...text.matchAll(/GM\d+/g)].map(m=>m[0]);
+  for(const re of [/-Panel\.txt$/,/-Panel-Drawing\.svg$/])assert.deepEqual([...new Set(where(file(r,re).content))],[ext],re.source);
+  assert.equal(P.layout(p,d).vcut.ext,ext);
+  assert.ok(P.flatten(p,d).doc.items.some(i=>i.layer==="Mechanical "+ext.slice(2)));
 }
 // M1: a board with another copper stack is an error and the panel is not built.
 {
@@ -507,6 +538,168 @@ for(const name of ["main","Main"]){
     }
   }
 }
+// ---- the outline of a board, its tabs and what stands on the rails ----
+// A plain board for one test: a closed outline and the items given.
+function plain(outline,items=[],options={},prepare){
+  const p=A.project("Plain"),b=A.sheet("pcb","Plain");p.documents=[b];b.outline=outline;b.items.push(...items);prepare?.(b);
+  const d=P.create(p,{board:b.id,...options});p.documents.push(d);return {p,b,d};
+}
+const boxOf=(w,h)=>[[0,0],[w,0],[w,h],[0,h]];
+const errorsOf=G=>G.errors.map(e=>e.code);
+{
+  // V-score: corners come out square, which is said; a notch as small as the corners is refused.
+  const arcs=(w,h,r)=>[[r,r,180],[w-r,r,270],[w-r,h-r,0],[r,h-r,90]].flatMap(([x,y,a])=>Array.from({length:9},(_,i)=>{const t=(a+i*90/8)*Math.PI/180;return [x+r*Math.cos(t),y+r*Math.sin(t)];}));
+  const score={rows:1,cols:2,separation:"vscore"},of=outline=>{const {p,d}=plain(outline,[],score);return P.layout(p,d);};
+  const round=of(arcs(100,100,1.05));
+  assert.deepEqual(errorsOf(round),[]);assert.ok(round.warnings.some(w=>/corners come out square/.test(w)),round.warnings.join());
+  assert.ok(!of(boxOf(100,100)).warnings.some(w=>/corners/.test(w)));
+  assert.deepEqual(errorsOf(of([[0,0],[100,0],[100,40],[99,40],[99,40.9],[100,40.9],[100,100],[0,100]])),["vscore-shape"],"a notch is not a corner");
+}
+{
+  // A tab over a step in the outline would fill the recess beside it, welded along a side without holes.
+  const step=[[0,0],[20,0],[20,8],[40,8],[40,30],[0,30]],{p,d}=plain(step,[],{rows:1,cols:1,tabs:{perEdge:1,width:3}});
+  const G=P.layout(p,d),x0=G.instances[0].box[0],top=G.tabs.find(t=>t.side==="top");
+  assert.ok(top.rect[2]<=x0+20+1e-6||top.rect[0]>=x0+20-1e-6,"the tab moves off the step: "+top.rect);
+  assert.ok(top.rect[2]-top.rect[0]>2.99);
+  // A tab between two boards holds to both: the step may be on the second. Without a straight stretch there is no tab.
+  const pair=plain([[0,0],[40,0],[40,30],[0,30],[0,15],[8,15],[8,0]],[],{rows:1,cols:2,tabs:{perEdge:1,width:3}}),G2=P.layout(pair.p,pair.d);
+  const between=G2.tabs.find(t=>t.side==="right"&&t.to===2),y0=G2.instances[1].box[1];
+  assert.ok(between.rect[3]<=y0+15+1e-6||between.rect[1]>=y0+15-1e-6,"the tab clears the step of the board on its right: "+between.rect);
+  const teeth=Array.from({length:20},(_,i)=>[[2*i,3],[2*i,0],[2*i+1,0],[2*i+1,3]]).flat(),comb=plain([...teeth,[40,3],[40,30],[0,30]],[],{rows:1,cols:1,tabs:{perEdge:1,width:3}}),G3=P.layout(comb.p,comb.d);
+  assert.deepEqual(G3.tabs.map(t=>t.side).filter(s=>s==="top"),[]);assert.deepEqual(G3.skipped.map(s=>s.side),["top"]);assert.match(G3.skipped[0].reason,/no straight stretch is free/);
+  d.panel.tabs={...d.panel.tabs,manual:{[top.key]:[.5]}};
+  const hand=P.layout(p,d);
+  assert.ok(hand.tabs.some(t=>t.key===top.key&&Math.abs(t.frac-.5)<1e-9),"a tab set by hand stays");
+  assert.ok(hand.warnings.length>G.warnings.length,"and is warned about");
+}
+{
+  // No room for the router beside a side rail.
+  const {p,d}=plain(boxOf(40,20),[],{rows:2,cols:1,spacing:0,spacingY:2,rails:{left:true,right:true,top:false,bottom:false,width:5}});
+  assert.ok(errorsOf(P.layout(p,d)).includes("route-gap-zero"));
+  assert.match(P.layout(p,d).errors.find(e=>e.code==="route-gap-zero").message,/and the rails/);
+  d.panel.spacing=2;assert.ok(!errorsOf(P.layout(p,d)).includes("route-gap-zero"));
+}
+{
+  // Tooling holes that would be off the panel stop the build.
+  const {p,d}=plain(boxOf(10,10),[],{rows:1,cols:1,tooling:{enabled:true,diameter:2,inset:15}});
+  assert.ok(errorsOf(P.layout(p,d)).includes("rail-features"));assert.throws(()=>P.build(p,d,{date}));
+  // Across the rail: a hole leaves material on both sides, and the mask opening of a fiducial, not its copper, lies on it.
+  const rail=(w,panel)=>{const {p,d}=plain(boxOf(w,30),[],{rows:1,cols:1,...panel});return P.layout(p,d);};
+  const holes=diameter=>rail(60,{tooling:{enabled:true,diameter,inset:6},fiducials:{enabled:false}}),marks=opening=>rail(60,{tooling:{enabled:false},fiducials:{enabled:true,diameter:1,opening}});
+  assert.equal(holes(4.4).params.rails.width,5);
+  assert.deepEqual([holes(4.4),holes(4.6),holes(5),marks(5),marks(6)].map(errorsOf),[[],["rail-features"],["rail-features"],[],["rail-features"]]);
+  // Along the rail: fiducials on the tooling holes are an error, a third one without room is left out and said.
+  const short=rail(12);
+  assert.deepEqual(errorsOf(short),["rail-features"]);assert.match(short.errors[0].message,/^The fiducials do not fit/);assert.equal(short.tooling.length,4);assert.equal(short.fiducials.length,0);
+  const one=w=>rail(w,{rails:{top:true,bottom:false,left:false,right:false,width:5}}),said=G=>G.warnings.some(w=>/third fiducial/.test(w));
+  assert.deepEqual([one(24),one(60)].map(G=>[errorsOf(G),G.fiducials.length,said(G)]),[[[],2,true],[[],3,false]]);
+}
+{
+  // Arcs of the outline are arcs in the panel's profile, and an island in a cutout has a contour of its own.
+  const S=WaffleBoardShape,ring=q=>q.map((a,i)=>S.line(a,q[(i+1)%q.length]));
+  const contour=[S.line([0,0],[40,0]),S.line([40,0],[40,20]),{kind:"arc",c:[30,20],r:10,start:0,end:270,ccw:false,a:[40,20],b:[30,30]},S.line([30,30],[0,30]),S.line([0,30],[0,0])];
+  const cutin=ring([[10,6],[25,6],[25,18],[10,18],[10,6],[14,9],[14,14],[20,14],[20,9],[14,9]]);
+  const {p,b,d}=plain(S.flattenContour(contour),[],{rows:1,cols:2,tabs:{perEdge:1}},b=>{
+    b.boardShape={version:1,contour,cutouts:[cutin],cutoutRegions:{0:{version:1,contour:ring([[10,6],[25,6],[25,18],[10,18]]),cutouts:[ring([[14,9],[20,9],[20,14],[14,14]])],sig:S.signature(S.flattenContour(cutin))}},sig:S.signature(b.outline)};
+  });
+  assert.ok(S.fresh(b));
+  const arcs=t=>t.split("\n").filter(l=>/I-?\d+J-?\d+D01/.test(l)).length,contours=t=>t.split("\n").filter(l=>/D02\*/.test(l)).length;
+  const board=file(F.build(p,b.id,{date}),/\.GM1$/).content,gm1=file(P.build(p,d,{date}),/\.GM1$/).content;
+  assert.deepEqual([arcs(board),contours(board)],[1,3]);
+  assert.equal(arcs(gm1),2,"the arc of each board is an arc of the panel");
+  const traced=P.layout(p,d).profile;assert.equal(contours(gm1),traced.outer.length+traced.holes.length+4,"each void and each island is a contour of its own");
+  assert.deepEqual(gerberCheck(gm1).issues,[]);
+  assert.ok(WaffleIPC2581.build(p,b.id,{date}).warnings.some(w=>/Islands in cutouts are/.test(w)));
+}
+// ---- the names and layers of a panel in the other formats ----
+{
+  const X=WaffleIPC2581,{p,b,d}=withPanel({rows:1,cols:2,separation:"vscore"});rectangular(b);
+  // A part really called R1_1 must not take the pads of R1 on the first board.
+  const r1=b.items.find(i=>i.ref==="R1");b.items.push({...JSON.parse(JSON.stringify(r1)),id:"twin",ref:"R1_1",y:r1.y+4});
+  const single=X.build(p,b.id,{date}),model=P.analyse(p,d,{date}),r=X.build(p,d.id,{date,model}),c=X.check(r.content);
+  assert.deepEqual(c.errors,[]);
+  const named=(xml,el)=>new Set([...xml.matchAll(new RegExp("<"+el+" name=\"([^\"]*)\"","g"))].map(m=>m[1]));
+  const own=named(single.content,"LogicalNet"),nets=named(r.content,"LogicalNet");
+  assert.ok(own.size>2);assert.deepEqual([...nets].sort(),[1,2].flatMap(k=>[...own].map(n=>"B"+k+"_"+n)).sort(),"the nets of the boards are apart");
+  assert.deepEqual([...named(r.content,"PhyNet")].filter(n=>!/^B[12]_/.test(n)),[]);
+  const pins=t=>[...t.matchAll(/<Pad>.*?<\/Pad>/g)].map(m=>/<PinRef[^>]*componentRef="([^"]*)"/.exec(m[0])?.[1]).filter(Boolean);
+  assert.ok(pins(single.content).length>0);assert.equal(pins(r.content).length,2*pins(single.content).length,"each pad names its pin");
+  const count=ref=>pins(r.content).filter(x=>x===ref).length;
+  assert.equal(count("R1_1"),count("R1_2"));assert.equal(count("R1_1_1"),count("R1_1"));
+  // A width rule for one net of the board holds for that net of each board.
+  const net=[...own].find(n=>b.items.some(i=>i.kind==="track"&&i.net===n)),top=b.items.find(i=>i.kind==="track"&&i.net===net).layer;
+  b.stackup={...WaffleStackup.preset(2),impedanceProfiles:[{id:"se50",name:"SE 50",type:"single",target:50,tolerance:10,layers:{[top]:{enabled:true}}}]};
+  const rules=WaffleRules.create();rules.list.unshift({...rules.list.find(x=>x.type==="width"),id:"one",name:"One net",priority:1,scope:WaffleDesignQueryRecord.selector("net",net),impedanceProfile:"se50"});WaffleRules.store(b,p,rules);
+  const controlled=xml=>[...xml.matchAll(/<Set net="([^"]*)"[^>]*><SpecRef id="IMPEDANCE_/g)].map(m=>m[1]).sort();
+  assert.deepEqual([...new Set(controlled(X.build(p,b.id,{date,impedance:true}).content))],[net]);
+  assert.deepEqual([...new Set(controlled(X.build(p,d.id,{date,impedance:true,model:P.analyse(p,d,{date})}).content))],["B1_"+net,"B2_"+net]);
+  // V-score lines are a layer of the file, and every format's note names its own.
+  assert.match(r.content,/<Layer name="V_CUT"[^>]*layerFunction="V_CUT"/);assert.match(r.content,/<LayerFeature layerRef="V_CUT">/);
+  assert.ok(r.warnings.some(w=>/V_CUT in IPC-2581/.test(w)));
+  assert.match(P.step(p,d).notes.join(),/before it is scored/);
+  // STEP names the parts as the pick and place file does; the designator the rules use stays.
+  const step=text(P.step(p,d).data);
+  for(const ref of ["U1_1","U1_2"])assert.equal(step.split("PRODUCT('"+ref+"'").length,2,ref);
+  assert.ok(!step.includes("PRODUCT('U1'"));
+  assert.ok(P.flatten(p,d).doc.items.some(i=>i.ref==="U1"));
+}
+// ---- one board flipped over: what it carries turns, what belongs to the panel stays ----
+for(const separation of ["vscore","mousebite"]) {
+  const {p,b,d}=withPanel({rows:1,cols:2,separation,rails:{top:true,bottom:true,width:5},fiducials:{enabled:true},tooling:{enabled:true}});rectangular(b);
+  const make=()=>P.build(p,d,{date}),same=(G,H)=>assert.deepEqual(G,H,separation+": the frame does not change");
+  const frame=()=>{const G=P.layout(p,d);return [G.W,G.H,G.vlines,G.tabs.map(t=>t.rect),G.bites,G.fiducials,G.tooling];};
+  const before=frame(),plain=make();d.panel.cells={"0,1":{mirror:true}};d.panel=P.normalize(d.panel);
+  assert.deepEqual(d.panel.cells,{"0,1":{mirror:true}});same(frame(),before);
+  const turned=make(),flashes=(r,re)=>new Set(vertices(file(r,re).content.replace(/D03/g,"D01")).map(q=>q.map(v=>v.toFixed(3)).join()));
+  for(const f of turned.files.filter(f=>/\.G/.test(f.name)))assert.deepEqual(gerberCheck(f.content).errors||[],[]);
+  // A pad of the board at x from its left edge is on the other side, at x from the right edge.
+  const G=P.layout(p,d),box=G.instances[1].box,centre=box[0]+box[2],r1=b.items.find(i=>i.ref==="R1"),def=p.library.find(x=>x.id===r1.def);
+  const pad=def.footprint.pads[0],[px,py]=A.world([pad.x,pad.y],r1),at=x=>[x,G.H-(box[1]+py)].map(v=>v.toFixed(3)).join(),right=box[0]+px;
+  assert.ok(flashes(plain,/\.GTL$/).has(at(right))&&!flashes(turned,/\.GTL$/).has(at(right)),separation);
+  assert.ok(!flashes(plain,/\.GBL$/).has(at(centre-right))&&flashes(turned,/\.GBL$/).has(at(centre-right)),separation);
+  for(const re of [/\.GTL$/,/\.GBL$/])for(const f of G.fiducials)assert.ok(flashes(turned,re).has([f.at[0],G.H-f.at[1]].map(v=>v.toFixed(3)).join()),"the panel's fiducials stay on both sides");
+  // Boards of one build-up both ways up: said only where the layers are not the same from below.
+  const said=()=>P.check(p,d,{date}).items.filter(i=>i.code==="stack-difference").map(i=>i.message);
+  b.stackup=WaffleStackup.preset(4);assert.deepEqual(said(),[]);
+  const sheets=b.stackup.layers.filter(l=>l.type==="Dielectric");sheets[0].thickness+=.1;
+  assert.equal(said().length,1);assert.match(said()[0],/Sensor board \(flipped\) have different layer stacks/);
+}
+{ // A cell that says it is not flipped is an ordinary one.
+  assert.deepEqual(P.normalize({board:"b",rows:1,cols:2,cells:{"0,0":{mirror:false},"0,1":{mirror:true,later:1}}}).cells,{"0,1":{mirror:true,later:1}});
+}
+// ---- the BOM, its cost and the order notes cover every board of the panel ----
+{
+  const {p,b,d}=withPanel({rows:1,cols:3});
+  const other=JSON.parse(JSON.stringify(b));other.id="b2";other.name="Second";for(const i of other.items)i.id="b2-"+i.id;
+  other.items.find(i=>i.ref==="R1").value="1 MΩ";other.items.push({id:"thin",kind:"track",layer:"Top",net:"GND",points:[[5,2],[8,2]],width:.08});
+  p.documents.push(other);d.panel.cells={"0,1":{board:"b2",mirror:true}};
+  const run=(kind,options={},extra={})=>J.run(p,{name:"o",panel:d.id,...extra,outputs:[{kind,options}]},{date});
+  const refsIn=t=>new Set(t.match(/\b[A-Z]+\d+_\d+\b/g)),bom=run("bom"),pnp=run("pnp"),table=text(bom.files[0].data);
+  const placed=refsIn(text(pnp.files.find(f=>/Pick Place/.test(f.name)).data));
+  assert.ok(placed.has("R1_2"));assert.deepEqual([...refsIn(table)].sort(),[...placed].sort(),"BOM and pick and place name the same parts");
+  assert.ok(!bom.report.warnings.some(w=>/covers .* only/.test(w)));
+  assert.match(table.split("\n").find(l=>l.includes("1 MΩ")),/R1_2/);assert.match(table,new RegExp("Total parts,"+placed.size+"\\r?\\n"));
+  // R1 of two boards is not one part used twice; R1 twice on one board is.
+  p.bomViews=[{name:"Kinds",columns:["designator","status"]},{name:"By footprint",columns:["designator","comment"],groupBy:["footprint"]}];
+  const kinds=()=>text(run("bom",{format:"csv",view:"Kinds"}).files[0].data),r2=b.items.find(i=>i.ref==="R2");
+  assert.match(kinds(),/Status/);assert.doesNotMatch(kinds(),/Duplicate/);
+  r2.ref="R1";assert.match(kinds(),/Duplicate/);r2.ref="R2";
+  // The release record of parts that share a line names each part's own designators.
+  const [{rows}]=J.releaseBOMs(p,{name:"o",panel:d.id,outputs:[{kind:"bom",enabled:true,options:{view:"By footprint"}}]}),record=J.bomSnapshot(rows);
+  assert.deepEqual(record.filter(r=>r[1]==="1 MΩ").map(r=>r[0]),["R1_2"]);
+  assert.deepEqual(record.flatMap(r=>r[0].split(",")).sort(),[...placed].sort());
+  const cost=text(run("bomcost",{format:"csv"}).files[0].data).split("\r\n"),head=cost[0].split(",");
+  assert.ok(head.includes("Per panel"));
+  assert.equal(cost.slice(1,-2).reduce((n,l)=>n+ +l.split(",").at(-3),0),placed.size,"the cost counts every instance");
+  assert.ok(run("kicad",{sheets:false}).report.outputs[0].warnings.some(w=>/not the panel/.test(w)));
+  const notes=P.orderNotes(p,d,{date}),one=P.orderNotes(p,d,{date,board:b.id});
+  assert.equal(notes.facts.minTrack,.08);assert.ok(one.facts.minTrack>.08);assert.equal(notes.facts.parts,placed.size);
+  assert.match(notes.text,/^Order notes: Sensor board panel/);assert.match(notes.text,/Boards: +Sensor board \(2\), Second \(1\)/);
+  assert.match(notes.text,/Assembly sides: +top and bottom/,"a flipped board has parts at the bottom");
+  assert.match(one.text,/Also on the panel: +Second/);
+  assert.match(text(run("notes").files[0].data),/^Order notes: Sensor board panel/);
+  assert.match(text(run("notes",{},{board:b.id}).files[0].data),/^Order notes: Sensor board\b(?! panel)/);
+}
 // ---- the panel inspector reuses one check until the panel, the project or the fab profiles change ----
 {
   const node=()=>({children:[],append(...c){this.children.push(...c);},replaceChildren(){this.children=[];},dataset:{},classList:{add(){}}});
@@ -544,6 +737,62 @@ for(const name of ["main","Main"]){
     assert.deepEqual([checks,codes()],[11,"bite-copper"],"with the engine loaded, at the same revision, the check runs again and finds the pour at the bites");
     inspect();assert.equal(checks,11,"and that check is kept");
     board.items=items;
+    // An emptied cell keeps its place and can be picked there, also where its whole column is empty.
+    for(const cells of [{"0,1":{skip:true}},{"0,1":{skip:true},"1,1":{skip:true},"2,1":{skip:true}}]){
+      const G=P.layout(p,{...d,panel:{...d.panel,cells}}),[x0,y0,x1,y1]=G.empty.find(e=>e.row===0).box,hit=WafflePanelUI.hitAt(G,[(x0+x1)/2,(y0+y1)/2],.3);
+      assert.deepEqual([hit?.kind,hit?.inst.row,hit?.inst.col],["cell",0,1]);assert.ok(x1-x0>=4);
+      const drawn=[],pick=[],dom={createElementNS:()=>{const n={attrs:{},on:{},setAttribute(k,v){this.attrs[k]=v;},append(){},addEventListener(k,f){this.on[k]=f;}};drawn.push(n);return n;}};
+      WafflePanelUI.preview(G,i=>pick.push(i.row+","+i.col),dom);
+      const cell=drawn.find(n=>n.attrs["data-cell"]==="0,1");assert.match(cell?.attrs.class??"",/is-empty/);cell.on.click();assert.deepEqual(pick,["0,1"],"the preview shows it and picks it too");
+    }
   }finally{globalThis.WafflePanel=P;delete globalThis.document;delete globalThis.WaffleNavCommon;localStorage.removeItem("atrium.fabProfiles.v1");}
+}
+// ---- a panel whose boards all lie flipped has their build-up turned over, in every output -------------------------
+{
+  const {p,b,d}=withPanel({rows:1,cols:2,cells:{"0,0":{mirror:true},"0,1":{mirror:true}}}),S=WaffleStackup;
+  b.stackup=S.preset("6");
+  const rows=b.stackup.layers,own=rows.filter(l=>l.type==="Dielectric");
+  own.forEach((l,i)=>{l.thickness=.1+i/50;l.material="M"+i;});
+  rows.find(l=>l.key==="Inner 4").type="Signal";b.stackup.drillPairs=[{from:"Top",to:"Inner 1"}];
+  b.items.push({id:"blind",kind:"via",x:18,y:3,diameter:.5,drill:.2,fromLayer:"Top",toLayer:"Inner 1",net:"GND"});
+  const drawn=own.map(l=>l.material),turned=drawn.slice().reverse(),of=stack=>stack.layers.filter(l=>l.type==="Dielectric").map(l=>l.material);
+  const model=P.analyse(p,d),r=P.build(p,d,{date});
+  assert.deepEqual(of(model.physicalStack),turned);
+  assert.deepEqual(of(P.flatten(p,d).doc.stackup),turned,"the 3D model");
+  // Inner 1, the ground plane next to the drawn top, is Inner 4 of the panel, and the blind vias come from the other side.
+  assert.deepEqual(model.physicalStack.layers.filter(l=>l.type==="Plane").map(l=>l.key),["Inner 4"]);
+  assert.match(text(file(r,/drill-report|\.drr$|drill.*\.txt$/i).content),/Inner 4|Mid-Layer 4|GND/);
+  assert.doesNotMatch(r.files.map(f=>text(f.content)).join("\n")+r.warnings.join("\n"),/not (on )?a drill pair/i);
+  const order=t=>[...new Set(t.match(/\bM\d\b/g))];
+  assert.deepEqual(order(text(WaffleIPC2581.build(p,b,{model,date}).content)),turned,"IPC-2581");
+  const odb=require("node:zlib").gunzipSync(WaffleODB.build(p,b,{panelId:d.id,date}).bytes).toString("latin1");
+  assert.deepEqual(order(odb.slice(odb.indexOf("<",odb.indexOf("matrix/stackup.xml")))),turned,"ODB++");
+  // One board of a mixed panel that lies as drawn keeps the panel's build-up as drawn.
+  d.panel.cells={"0,0":{mirror:true}};
+  assert.deepEqual([of(P.analyse(p,d).physicalStack),of(P.flatten(p,d).doc.stackup)],[drawn,drawn]);
+}
+
+// ---- UX regressions: tooling-hole error matches UI controls; stack-difference warning uses unit-aware lengths ----
+{
+  const {p,b,d}=withPanel({rows:1,cols:1});
+  d.panel.rails={top:true,bottom:true,left:false,right:false,width:2};
+  d.panel.tooling={enabled:true,diameter:3,inset:5};
+  const err=P.layout(p,d).errors.find(e=>/tooling holes do not fit/.test(e.message))?.message;
+  assert.ok(err,"narrow rail triggers tooling hole error");
+  assert.doesNotMatch(err,/inset/i,"tooling error must not tell user to change a non-existent inset control");
+  assert.match(err,/diameter or the rail width/,"tooling error points to actual UI controls");
+  const s=WaffleStackup.preset(4);
+  const d1=s.layers.find(l=>l.name==="Dielectric 1"),d3=s.layers.find(l=>l.name==="Dielectric 3");
+  d1.thickness=0.3;d3.thickness=0.2;b.stackup=s;
+  const flipped=P.create(p,{rows:1,cols:2,cells:{"0,1":{mirror:true}}});
+  const warn=P.check(p,flipped).items.find(i=>i.code==="stack-difference");
+  assert.ok(warn,"asymmetric flipped board emits stack-difference warning");
+  assert.doesNotMatch(warn.message,/\bum\b/,"stack-difference must not hardcode ASCII um");
+  assert.match(warn.message,/0\.3 mm.*0\.2 mm/,"mm message formats layer thickness");
+  assert.match(Waffle.units.told(warn,"message","mil"),/mil.*mil/,"mil mode formats layer thickness in mil");
+  // Bottom-only (all-flipped) panel orderNotes reports "bottom", not "top and bottom".
+  const botOnly=withPanel({rows:1,cols:2,cells:{"0,0":{mirror:true},"0,1":{mirror:true}}});
+  for(const i of botOnly.b.items)if(i.kind==="part")i.layer="Top";
+  assert.match(P.orderNotes(botOnly.p,botOnly.d).text,/Assembly sides:\s+bottom, /,"all-flipped panel orderNotes reports bottom-only assembly");
 }
 console.log("PASS panel: layout, profile, embedded array, Gerber/drill/PnP (gerber-check), V-score, mixed boards, check, order notes, jobs, STEP");

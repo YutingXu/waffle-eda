@@ -161,7 +161,7 @@ const seeded = {
     const reply = page.locator(dock("comments") + " textarea[aria-label=Reply]"), head = page.locator(dock("comments") + " .rc-head").first(); await head.waitFor(); await settle(page);
     if (!await reply.count()) await head.click(); await reply.waitFor();
   }, {given:false}],
-  "a pour": [dock("pours"), async page => { await go(page, "pcb"); await page.evaluate(() => { const h = WaffleNavHost, d = h.doc(); if (!d.items.some(i => i.kind === "polygon")) h.edit(() => d.items.push({id:"typed-pour", kind:"polygon", name:"P", net:"GND", layer:"Bottom", points:[[1, 1], [9, 1], [9, 9], [1, 9]]}), "Pour"); }); await act(page, "pour-manager"); await page.evaluate(async () => { WafflePourManagerUI.toggle(WaffleNavHost, true); await new Promise(done => setTimeout(done, 250)); if (!document.querySelector(".pm-form")) document.querySelector('[data-dock-panel="pours"] [role=option]').click(); }); }],
+  "a pour": [dock("pours"), async page => { await go(page, "pcb"); await page.evaluate(() => { const h = WaffleNavHost, d = h.doc(); if (!d.items.some(i => i.kind === "polygon")) h.edit(() => d.items.push({id:"typed-pour", kind:"polygon", name:"P", net:"GND", layer:"Bottom", points:[[1, 1], [9, 1], [9, 9], [1, 9]]}), "Pour"); }); await act(page, "pour-manager"); await page.evaluate(async () => { WafflePourManagerUI.toggle(WaffleNavHost, true); await new Promise(done => setTimeout(done, 250)); if (!document.querySelector(".pm-detail .ui-prop-row")) document.querySelector('[data-dock-panel="pours"] [role=option]').click(); }); }],
   "a note": ["#review-notes-panel", async page => { await go(page, "schematic"); await act(page, "review-notes"); await page.evaluate(() => { const h = WaffleNavHost, note = h.doc().items.find(i => i.callout); if (note) h.select([note.id]); else WaffleReviewNotes.place("callout", [20, 20]); }); await settle(page); await page.evaluate(() => { document.querySelectorAll("dialog[open]").forEach(d => d.close()); }); }],
   "a class name": [tool("component-classes"), async page => { await go(page, "pcb"); await act(page, "component-classes"); await page.locator(tool("component-classes") + " [aria-label='New class']").click(); await page.locator(tool("component-classes") + " [data-editing] input").waitFor(); }],
   "the board's size": [tool("board-shape"), page => boardShape(page, "dims")],
@@ -291,7 +291,7 @@ async function numbers(page, faults, fresh) {
     else if (now.text !== typed.before.text) fault(where + `"${typed.before.text}" is "${now.text}"`);
     else if (given) {
       const landed = await page.evaluate(mark => Typed.holds(mark), left.mark), entered = await enter(page, typed.mark);
-      for (const [field, ok] of [[from, landed], [to, entered]]) if (!ok) { await page.keyboard.press("Escape"); await open(page); if (await gives(page, within, field)) fault(where + field.split("|")[1] + " gave nothing to the project"); }
+      for (const [field, ok] of [[from, landed], [to, entered]]) if (!ok) { await page.keyboard.press("Escape"); if (entered) await act(page, "undo"); await open(page); if (await gives(page, within, field)) fault(where + field.split("|")[1] + " gave nothing to the project"); }
     }
   });
 }

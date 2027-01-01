@@ -26,7 +26,7 @@ globalThis.WaffleAltiumIO = (() => {
     if(!(bytes[0]===0xef&&bytes[1]===0xbb&&bytes[2]===0xbf)){
       try{return {stepText:new TextDecoder("utf-8",{fatal:true}).decode(bytes)};}catch{/* silent: probe (not UTF-8 text: kept as bytes below) */}
     }
-    if(!globalThis.WaffleZip?.stepZlib)throw Error("A STEP model that is not UTF-8 text requires WaffleZip.");
+    if(!globalThis.WaffleZip?.stepZlib)throw Error("A STEP model that is not UTF-8 text needs the ZIP reader.");
     return {zlib:globalThis.WaffleZip.stepZlib(bytes)};
   }
   function read(name,bytes,options = {}) {
@@ -39,7 +39,7 @@ globalThis.WaffleAltiumIO = (() => {
       const encoding=bytes[0]===0xff&&bytes[1]===0xfe?"utf-16le":bytes[0]===0xfe&&bytes[1]===0xff?"utf-16be":"utf-8";
       let data;
       try{data=new TextDecoder(encoding,{fatal:true}).decode(bytes);}catch{data=new TextDecoder("windows-1252").decode(bytes);}
-      const paths=[],modelPaths=[],seen=new Set();let documentSection=true,section="Project";
+      const paths=[],modelPaths=[],integratedLibraries=[],seen=new Set();let documentSection=true,section="Project";
       const evidence=options.fidelity,reportedSections=new Set();
       for(const line of data.split(/\r\n|\r|\n/)){
         const s=line.trim();
@@ -66,6 +66,7 @@ globalThis.WaffleAltiumIO = (() => {
           if(/\.(SchDoc|PcbDoc|SchLib|PcbLib)$/i.test(path))paths.push(path);
           else if(/^notebook-[0-9a-f]{64}\.png$/.test(path))modelPaths.push(path);
           else if(/\.(stp|step)$/i.test(path)&&!/^\/|:|(?:^|\/)\.\.(?:\/|$)/.test(key))modelPaths.push(path);
+          else if(/\.intlib$/i.test(path))integratedLibraries.push(path);
           else evidence?.add("Project member","dropped",{file:name,object:section+"/"+path},"Unsupported project member type or external model path.");
           seen.add(key);
         }
@@ -153,7 +154,7 @@ globalThis.WaffleAltiumIO = (() => {
       }
       const {drill:drillPlots,profile:profilePlots}=globalThis.WafflePCB?.gerberPlots?.(data)||{};
       return {manifest:{name:name.replace(/\.[^.]+$/,""),paths,...(drillPlots?.length?{drillPlots}:{}),
-        ...(profilePlots?.some(r=>r.options)?{profilePlots}:{}),...(modelPaths.length?{modelPaths}:{}),...(Object.keys(parameters).length?{parameters}:{}),
+        ...(profilePlots?.some(r=>r.options)?{profilePlots}:{}),...(modelPaths.length?{modelPaths}:{}),...(integratedLibraries.length?{integratedLibraries}:{}),...(Object.keys(parameters).length?{parameters}:{}),
         ...(variants.length?{variants}:{})},documents:[],library:[],notes:[]};
     }
     function unpackIntLibStream(raw) {
@@ -161,12 +162,12 @@ globalThis.WaffleAltiumIO = (() => {
       const inflator = globalThis.WaffleZip?.inflateZlib;
       const isZlibAt = i => raw.length >= i + 6 && (raw[i] & 15) === 8 && (raw[i] >> 4) <= 7 && !((raw[i] * 256 + raw[i + 1]) % 31) && !(raw[i + 1] & 32);
       if (raw[0] === 2 && isZlibAt(1)) {
-        if (!inflator) throw Error("Compressed IntLib streams require WaffleZip.");
+        if (!inflator) throw Error("Compressed IntLib streams need the ZIP reader.");
         return inflator(raw.subarray(1), 256 * 1048576, false, "IntLib stream");
       }
       if (raw[0] === 0 && raw.length >= 9) return raw.subarray(1);
       if (isZlibAt(0)) {
-        if (!inflator) throw Error("Compressed IntLib streams require WaffleZip.");
+        if (!inflator) throw Error("Compressed IntLib streams need the ZIP reader.");
         return inflator(raw, 256 * 1048576, false, "IntLib stream");
       }
       return raw;
@@ -224,8 +225,44 @@ globalThis.WaffleAltiumIO = (() => {
     if(!parsed.documents.length&&!parsed.library.length)throw Error("No supported documents or library entries were found.");
     return parsed;
   }
-  const modelLinks = (all, designs, files, pathOf) => globalThis.WaffleSourceFile.modelLinks(all, designs, files, pathOf);
-  const modelNotes = (parsed, count) => globalThis.WaffleSourceFile.modelNotes(parsed, count);
+  // Only exact, unambiguous names from the user's selected project members can supply model bytes.
+  const modelOwners = parsed => [...(parsed.documents || []), ...(parsed.library || []).map(d => d.footprint).filter(fp => fp?.bodyModels)];
+  function* modelLinks(all, designs, files, pathOf = f => f.name) {
+    const clean = path => {
+      const s = String(path || "").replace(/\\/g, "/").normalize("NFC").toLowerCase();
+      if (!s || s.length > 1024 || /[:\x00-\x1f\x7f]|^\//.test(s) || s.split("/").includes("..")) return "";
+      return s.split("/").filter(p => p && p !== ".").join("/");
+    };
+    const choices = new Map();
+    for (const f of files) {
+      const key = clean(pathOf(f));
+      if (key && /\.(stp|step)$/.test(key)) choices.set(key, choices.has(key) ? null : f);
+    }
+    for (const [index, parsed] of all.entries()) for (const d of modelOwners(parsed)) {
+      const dir = clean(pathOf(designs[index])).split("/").slice(0, -1).join("/");
+      for (const asset of d.bodyModels || []) {
+        const path = clean(asset.file);
+        if (asset.zlib || asset.stepText || asset.assetId || !path) continue;
+        const local = dir ? dir + "/" + path : path;
+        const keys = [...new Set([local, path])].filter(k => choices.has(k));
+        if (keys.length === 1 && choices.get(keys[0])) yield {asset, f: choices.get(keys[0]), parsed};
+      }
+    }
+  }
+  function modelNotes(parsed, count) {
+    let unresolved = 0;
+    for (const doc of modelOwners(parsed)) {
+      const supplied = new Map();
+      for (const a of doc.bodyModels || []) {
+        if (a.stepText && supplied.has(a.stepText)) { a.assetId = supplied.get(a.stepText); delete a.stepText; }
+        else if (a.stepText) supplied.set(a.stepText, a.id);
+        else if (!a.zlib && !a.assetId) unresolved++;
+      }
+    }
+    const update = notes => notes.filter(n => !/^\d+ STEP body reference(?:\(s\)|s)? needs? a matching project model\.$/.test(n))
+      .concat(count + (count === 1 ? " supplied STEP model linked." : " supplied STEP models linked."), ...(unresolved ? [unresolved + (unresolved === 1 ? " STEP model unresolved." : " STEP models unresolved.")] : []));
+    parsed.notes = update(parsed.notes);
+    for (const d of parsed.documents || []) if (d.bodyModels) d.notes = update(d.notes);
+  }
   return {read,streams,modelLinks,modelNotes};
 })();
-Object.assign(globalThis.WaffleIO ??= {}, globalThis.WaffleAltiumIO);

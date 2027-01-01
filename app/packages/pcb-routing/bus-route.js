@@ -34,7 +34,7 @@ globalThis.WaffleBusRoute = (() => {
   const finite = v => typeof v === "number" && Number.isFinite(v);
   const r6 = v => Math.round(v * 1e6) / 1e6 + 0;
   const now = typeof performance !== "undefined" && performance.now ? () => performance.now() : () => Date.now();
-  const RT = () => globalThis.WaffleRouter || fail("Bus routing needs the router (router.js).");
+  const RT = () => globalThis.WaffleRouter || fail("Bus routing needs the router.");
   const MAX = 64, EPS = 1e-6, SQ2 = Math.SQRT2, SLACK = 5e-5;   // SLACK: lanes sit this far outside the exact gap (survives rounding)
   const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
   const plen = pts => (globalThis.WaffleGeometry?.polylineLength || RT().core.pathLength)(pts);
@@ -1104,7 +1104,7 @@ globalThis.WaffleBusRoute = (() => {
       for (let k = 0; k < dest.length; k++) {
         const want = wantOrderPads[k], have = cur.get(k);
         if (want === have) continue;
-        if (!PS.peers(def, have).includes(want)) return null;
+        if (!PS.peers(def, have, part).includes(want)) return null;
         const j = [...cur.entries()].find(([, p]) => p === want)?.[0];
         plans.push({kind: "pin", partId: part.id, ref: part.ref, pairs: [[have, want]], label: part.ref + " " + have + " ↔ " + want});
         cur.set(k, want); if (j != null) cur.set(j, have);
@@ -1975,7 +1975,7 @@ globalThis.WaffleBusRoute = (() => {
     box.append(...WaffleNavCommon.shortcutParts("Bus routing: the ribbon follows the cursor. Click anchors[ · {route-back} undoes][ · {layer-next} / {layer-prev} change layer with a via array]" +
       "[ · {bus:neck} necks down][ · {bus:via-pattern} changes the via pattern][ · {bus:reverse} reverses the order] · Ctrl+click reaches the next load or finishes · {escape} ends.",
       {escape:"Escape"}, {kind: "pcb", facts: ROUTING_BUS}));
-    const x = uiBtn("Got it", e => { e.stopPropagation(); box.remove(); }, {size: "sm"});
+    const x = uiBtn("Close", e => { e.stopPropagation(); box.remove(); }, {size: "sm"});
     box.append(x); anchor.after(box);
     setTimeout(() => box.remove(), 20000);
   }

@@ -3,7 +3,7 @@
 // definitions with function-tagged pins, provisional footprints, Resolve by function with nets kept,
 // Revert, the BOM status and the Design Insight; a build without the placeholder module keeps them.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "component-families", "library-store", "library-panel", "library-panel-ui", "footprint-wizard", "symbol-wizard", "generic-parts", "placeholder-parts"]) require(require("../support/app-source-paths.cjs").appFile(m));
+for (const m of ["model", "parts", "component-families", "library-store", "board-edit","library-panel", "library-panel-ui", "footprint-wizard", "symbol-wizard", "generic-parts", "placeholder-parts"]) require(require("../support/app-source-paths.cjs").appFile(m));
 const A = Waffle, GP = WaffleGenericParts, PH = WafflePlaceholders, L = WaffleLibrary, SW = WaffleSymbolWizard;
 const clone = v => JSON.parse(JSON.stringify(v));
 
@@ -45,7 +45,7 @@ const clone = v => JSON.parse(JSON.stringify(v));
 {
   // Function inference from library pin names.
   const f = (name, family) => { const r = PH.infer(name, family); return r ? r.fn + "/" + r.unit : null; };
-  assert.equal(f("+INA", "opamp"), "IN+/1"); assert.equal(f("INB-", "opamp"), "IN-/2"); assert.equal(f("1IN+", "opamp"), "IN+/1"); assert.equal(f("OUT2", "opamp"), "OUT/2");
+  assert.equal(f("+INA", "opamp"), "IN+/1"); assert.equal(f("INB-", "opamp"), "IN-/2"); assert.equal(f("IN−", "opamp"), "IN-/0"); assert.equal(f("1IN+", "opamp"), "IN+/1"); assert.equal(f("OUT2", "opamp"), "OUT/2");
   assert.equal(f("OUTA", "opamp"), "OUT/1"); assert.equal(f("VCC", "opamp"), "V+/0"); assert.equal(f("GND", "opamp"), "V-/0");
   assert.equal(f("~{SHDN}", "opamp"), "EN/0"); assert.equal(f("2Y", "logic"), "OUT/2"); assert.equal(f("A", "logic"), "IN1/1");
   assert.equal(f("ADJ", "ldo"), "FB/0"); assert.equal(f("PA7", "mcu"), "GPIO/0"); assert.equal(f("A12", "memory"), "A12/0"); assert.equal(f("CS#", "memory"), "CS#/0");

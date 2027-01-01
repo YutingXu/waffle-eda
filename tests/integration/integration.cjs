@@ -113,9 +113,16 @@ async function setup({demo=true,coldScripts=[]}={}) {
   for(const owner of [window.Document.prototype,window.Element.prototype]){
     for(const method of ["querySelector","querySelectorAll","matches","closest"]){
       const original=owner[method];
-      if(original)owner[method]=function(selector){return original.call(this,selector.replace(/:modal\b/g,"[data-test-modal]").replace(/:invalid\b/g,"[data-test-invalid]").replace(/:popover-open\b/g,"[data-test-popover]"));};
+      if(original)owner[method]=function(selector){return method==="querySelector"&&this===document&&/^#[\w-]+$/.test(selector)?document.getElementById(selector.slice(1)):original.call(this,selector.replace(/:modal\b/g,"[data-test-modal]").replace(/:invalid\b/g,"[data-test-invalid]").replace(/:popover-open\b/g,"[data-test-popover]"));};
     }
   }
+  // LinkeDOM walks the page for each id. The element found last is the one while it has the id and is in the page.
+  const byId=new Map(),getElementById=document.getElementById;
+  document.getElementById=id=>{
+    let found=byId.get(id);
+    if(found?.id!==id||!found.isConnected)byId.set(id,found=getElementById.call(document,id));
+    return found;
+  };
   prototype.show=function(){this.setAttribute("open","");this.open=true;};
   prototype.showModal=function(){this.setAttribute("data-test-modal","");this.setAttribute("open","");this.open=true;};
   prototype.close=function(){
@@ -359,7 +366,7 @@ async function run(){
   node(toggleSelector).click();assert.notEqual(node(toggleSelector).getAttribute("aria-pressed"),overlay);
   action("connectivity");await until(()=>/^Board connectivity · /.test(document.querySelector('dialog[open] h2')?.textContent||""),"board connectivity");
   const search=node('[aria-label="Filter nets or terminals"]');search.value="VIN";search.oninput();
-  const gap=node("dialog[open] .ui-row");
+  await until(()=>document.querySelector("dialog[open] .ui-row"),"the connections are listed");const gap=node("dialog[open] .ui-row");
   assert.match(gap.textContent,/VIN/);assert.match(gap.textContent,/R1/);
   const pinpoint=[...gap.querySelectorAll("button")].find(b=>b.getAttribute("aria-label").includes("R1"));
   assert.ok(pinpoint,"R1 disconnected terminal");pinpoint.click();assert.equal(node('[aria-label="Designator"]').value,"R1");
@@ -446,7 +453,7 @@ async function run(){
   node("dialog[open] button.is-primary").click();
   await until(()=>node("#project-name").textContent==="Fresh board","new project");
   await openPanel("components");
-  await until(()=>document.querySelector("#parts .side-note")?.textContent==="No components placed","empty component list");
+  await until(()=>document.querySelector("#parts .ui-empty")?.textContent==="No components placed","empty component list");
   assert.equal(document.querySelectorAll("#parts button").length,0);
   await openPanel("properties");
   host.edit(()=>{host.doc().name="Unsaved replacement";});

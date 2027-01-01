@@ -34,33 +34,33 @@ def one(pattern, text, what):
 
 
 def extract(src):
+    src = re.sub(r"\s+", "", src)  # how the validator is spaced and wrapped says nothing
     c = {}
-    c["format"], c["version"] = one(r'p\.format!=="(\w+)"\|\|p\.version!==(\d+)', src, "format/version")
+    c["format"], c["version"] = one(r'p\.format==="(\w+)"&&p\.version===(\d+)', src, "format/version")
     c["version"] = int(c["version"])
     # Format version major.minor that new projects carry (app/compat.js CURRENT).
     c["formatVersion"] = one(r'version:\d+,formatVersion:"(\d+\.\d+)"', src, "project() formatVersion")
-    items = one(r'allowedItems=new Set\(\[([^\]]*)\]\)', src, "allowedItems")
+    items = one(r'allowedItems=newSet\(\[([^\]]*)\]\)', src, "allowedItems")
     c["items"] = re.findall(r'"(\w+)"', items)
-    text_justify = one(r'pcbTextJustifications=new Set\(\[([^\]]*)\]\)', src, "PCB text justifications")
+    text_justify = one(r'pcbTextJustifications=newSet\(\[([^\]]*)\]\)', src, "PCB text justifications")
     c["pcbTextJustifications"] = re.findall(r'"([\w-]+)"', text_justify)
     # Every kind in the chain (it grew from three to four with drawing documents).
     kinds = one(r'if\(((?:d\.kind!=="\w+"&&)+d\.kind!=="\w+")\|\|!str\(d\.name\)', src, "document kinds")
     c["docKinds"] = re.findall(r'"(\w+)"', kinds)
     paths = one(r'if\(((?:i\.kind==="\w+"\|\|)+i\.kind==="\w+")\)\{points\(i\.points\)', src, "path item kinds")
     c["pathKinds"] = re.findall(r'"(\w+)"', paths)
-    poly, more, fewer = one(r'i\.points\.length<\(i\.kind==="(\w+)"\?(\d+):(\d+)\)', src, "minimum vertices")
+    poly, more, fewer = one(r'i\.points\.length>=\(i\.kind==="(\w+)"\?(\d+):(\d+)\)', src, "minimum vertices")
     c["polyKind"], c["polyMin"], c["pathMin"] = poly, int(more), int(fewer)
-    c["bound"] = float(one(r'const xy = v => typeof v==="number" && Number\.isFinite\(v\) && Math\.abs\(v\)<([0-9e.]+);', src, "coordinate bound"))
-    variants, key = one(r'const LIMIT = Object\.freeze\(\{variants:\s*(\d+),[^}]*\bkey:\s*(\d+)', src, "variant limits")
+    c["bound"] = float(one(r'constxy=v=>typeofv==="number"&&Number\.isFinite\(v\)&&Math\.abs\(v\)<([0-9e.]+);', src, "coordinate bound"))
+    variants, key = one(r'constLIMIT=Object\.freeze\(\{variants:(\d+),[^}]*\bkey:(\d+)', src, "variant limits")
     c["variants"], c["activeVariant"] = int(variants), int(key)
-    c["outputJobs"] = int(one(r'p\.outputJobs\.length>(\d+)', src, "outputJobs limit"))
-    c["bomViews"] = int(one(r'p\.bomViews\.length>(\d+)', src, "bomViews limit"))
-    c["sha"] = one(r'd\.sourceSha256!=="string" \|\| !/(\^\[0-9a-f\]\{64\}\$)/', src, "sourceSha256 pattern")
+    c["outputJobs"] = int(one(r'p\.outputJobs\.length<=(\d+)', src, "outputJobs limit"))
+    c["bomViews"] = int(one(r'p\.bomViews\.length<=(\d+)', src, "bomViews limit"))
+    c["sha"] = one(r'str\(d\.sourceSha256\)&&/(\^\[0-9a-f\]\{64\}\$)/', src, "sourceSha256 pattern")
     # Sanity: the checks the schema encodes by hand still exist in the validator.
-    for needle in ['if(!xy(v.w)||v.w<=0||!xy(v.h)||v.h<=0)invalid();', '!str(i.ref)||!str(i.value)',
-                   '(i.kind==="label"||i.kind==="netlabel")&&!str(i.text)', 'if(!xy(i.diameter)||i.diameter<=0)invalid();',
-                   '!xy(d.grid)||d.grid<=0', 'if(!str(d.name)||(!d.symbol&&!d.footprint&&!(Array.isArray(d.footprints)&&d.footprints.length)))invalid();',
-                   'for(const fp of d.footprints)yield* validateFootprint(fp);']:
+    for needle in ['str(i.ref)&&str(i.value)', '(i.kind!=="label"&&i.kind!=="netlabel"||str(i.text))', 'chk(xy(i.diameter)&&i.diameter>0);',
+                   'chk(xy(v.w)&&v.w>0&&xy(v.h)&&v.h>0);', '!xy(d.grid)||d.grid<=0', 'chk(str(d.name)&&(d.symbol||d.footprint||Array.isArray(d.footprints)&&d.footprints.length>0)',
+                   'for(constfpofd.footprints)yield*vFootprint(fp,c);']:
         if needle not in src:
             sys.exit("gen-schema: app/kernel/model/model.js no longer contains " + needle + "; update gen-schema.py")
     return c

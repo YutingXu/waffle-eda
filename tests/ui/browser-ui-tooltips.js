@@ -60,6 +60,12 @@ module.exports = async function tooltips(browser) {
     await tip.waitFor({state:"hidden"});
     await page.locator("#leave-hint").hover();
     await tip.waitFor({state:"hidden"});
+    // The focus that a window takes after the key that opened it asks for no tooltip; a key step to the control does.
+    await page.keyboard.press("F9");
+    await first.focus();
+    await page.waitForTimeout(700);
+    assert.equal(await tip.isVisible(),false);
+    await first.blur();
     await page.keyboard.press("Tab");
     await first.focus();
     await tip.waitFor({state:"visible"});
@@ -203,6 +209,16 @@ module.exports = async function tooltips(browser) {
     await quiet(gallery.locator("#ui-row [role=tree] .ui-row").last(), "a row whose text fits has no tooltip");
     await shows(gallery.locator("#ui-toast .ui-status-line").first(), "Saved 2 minutes ago", "a cut status line");
     await shows(gallery.locator("#ui-select select.ui-field").first(), "Millimetres", "a closed select too narrow for its value");
+    // An ellipsis takes the last letters of a text a third of a pixel too wide for its box; one that has just its room shows whole.
+    assert.deepEqual(await gallery.evaluate(() => {
+      const tab = document.createElement("button"), name = document.createElement("span"), range = document.createRange();
+      tab.className = "ui-tab"; name.textContent = "Properties"; tab.append(name); document.body.append(tab);
+      name.style.cssText = "display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis";
+      range.selectNodeContents(name);
+      const {width} = range.getBoundingClientRect(), texts = [0, 1 / 3].map(lack => { name.style.width = width - lack + "px"; return WaffleTooltip.text(tab); });
+      tab.remove();
+      return texts;
+    }), ["", "Properties"], "a name cut by a fraction of a pixel has its tooltip");
     await shows(gallery.locator("#ui-prop-row [data-clip]"), "Waffle standard parts · passive components · thick-film chip resistors, 0402", "a cut property value");
     await row.evaluate(r => { r.dataset.tooltip = "Its own words"; });
     await shows(row, "Its own words", "a tooltip of the row's own wins over its cut text");
@@ -260,16 +276,83 @@ module.exports = async function tooltips(browser) {
     await licence.evaluate(n => n.closest("dialog").close());
     await licence.waitFor({state:"detached"});
 
+    // A list that keeps the focus (Quick Search): the tooltip is for the row the last input went to, a key or the
+    // pointer, also when that input scrolled the list, and never for what a key moves under a resting pointer.
+    await gallery.evaluate(() => WaffleNavHost.act("search"));
+    const palette = gallery.locator("dialog#palette"), field = palette.getByRole("combobox"), options = palette.getByRole("option");
+    await palette.evaluate(n => { n.style.inlineSize = "360px"; }); // long details, narrowed until they cut
+    await field.fill("pin");
+    await gallery.waitForFunction(() => [...document.querySelectorAll("#palette .nav-palette-detail")].filter(n => n.scrollWidth > n.clientWidth + 1).length > 3);
+    const active = () => field.evaluate(n => {
+      const row = document.getElementById(n.getAttribute("aria-activedescendant"));
+      return {i: +row.dataset.i, text: WaffleTooltip.text(row), scroll: row.closest("[role=listbox]").scrollTop};
+    });
+    const now = () => gallery.evaluate(() => { const t = document.getElementById("waffle-tooltip"); return t.hidden ? "" : t.textContent; });
+    let scroll = 0, followed = 0;
+    for (let i = 0; i < 24 && followed < 2; i++) {
+      await gallery.keyboard.press("ArrowDown");
+      await gallery.waitForTimeout(700);
+      const row = await active();
+      assert.equal(await now(), row.text, "a key shows the active row's text, only while it is cut");
+      if (row.text && row.scroll !== scroll) followed++;
+      scroll = row.scroll;
+    }
+    assert.equal(followed, 2, "two cut rows that the key scrolled into view");
+    for (let i = 0; i < 8; i++) { await gallery.keyboard.down("ArrowUp"); assert.equal(await now(), "", "nothing while a key is held"); }
+    await gallery.keyboard.up("ArrowUp");
+    // The first two rows are cut and the third is not, in whichever order the results came.
+    await palette.getByRole("listbox").evaluate(n => { n.scrollTop = 0; });
+    const names = palette.locator(".nav-palette-label"), pointed = options.nth(1);
+    await palette.locator('[role=option][data-i="0"]').waitFor();
+    await names.evaluateAll(list => list.slice(0,3).forEach((n,i) => {
+      n.textContent = i < 2 ? "Name " + i + " is far too long for a list as narrow as this one" : "Fits";
+      n.parentElement.replaceChildren(n);
+    }));
+    const listed = await pointed.evaluate(n => WaffleTooltip.text(n));
+    assert.ok(listed, "the row under the pointer is cut");
+    await gallery.waitForTimeout(100);
+    await pointed.hover();
+    await gallery.waitForTimeout(700);
+    assert.equal(await now(), listed, "the pointer shows the row under it");
+    await gallery.keyboard.press("ArrowDown");
+    await gallery.waitForTimeout(700);
+    assert.equal((await active()).i, 2);
+    assert.equal(await now(), "", "a key that moves on to a row that is not cut leaves no tooltip");
+    const at = await pointed.boundingBox();
+    await gallery.mouse.move(at.x + at.width / 2 + 6, at.y + at.height / 2);
+    await gallery.waitForTimeout(700);
+    assert.equal(await now(), listed, "the pointer that moves again shows the row under it, though it never left the row");
+    await gallery.mouse.move(3,3);
+    await pointed.hover();
+    await pointed.evaluate(n => { n.closest("[role=listbox]").scrollTop = 6; }); // as the list does when its preview opens
+    await gallery.waitForTimeout(800);
+    assert.equal(await now(), listed, "a row that moves under the pointer that chose it keeps its tooltip");
+    for (const [step, key] of [["ArrowUp", "ArrowLeft"], ["ArrowDown", "x"]]) {
+      await field.press(step);
+      await gallery.waitForTimeout(700);
+      assert.match(await now(), /^Name/, "a key shows the active row's text again");
+      await field.press(key);
+      await gallery.waitForTimeout(700);
+      assert.equal(await now(), "", "moving the caret or typing asks for no tooltip: " + key);
+    }
+    await gallery.keyboard.press("Escape");
+
     const keys = ["F7", "F8", "F9"];
     await gallery.evaluate(keys => {
       WaffleKeymap.setBindings("save", keys.map(key => ({key, when:"pcb && !placing && !routing && selection"})));
       WaffleNavHost.act("keyboard-shortcuts");
     }, keys);
-    const save = gallery.locator('.km-table [data-command="save"]'), contextButton = save.locator(".km-ctx");
-    const text = await save.locator(".ui-shortcut-edit").first().evaluate(n => WaffleTooltip.text(n));
-    for (const key of keys) assert.ok(text.includes(key), "the tooltip includes " + key);
-    assert.ok(await contextButton.evaluate(n => n.scrollWidth > n.clientWidth));
-    assert.equal(await contextButton.evaluate(n => WaffleTooltip.text(n)), await contextButton.textContent() + "\n" + await contextButton.getAttribute("aria-label"), "a cut context shows its wording and expression");
+    const save = gallery.locator('.km-table [data-command="save"]'), back = gallery.locator('.km-table [data-command="route-back"]'), place = back.locator(".km-place");
+    await save.waitFor();
+    const rows = await gallery.locator('.km-table tr:is([data-command="save"],[data-more="save"])').evaluateAll(all => all.map(tr => [tr.querySelector(".ui-shortcut-edit").getAttribute("aria-label"), tr.getBoundingClientRect().height]));
+    assert.equal(rows.length, keys.length, "each shortcut has its own row");
+    rows.forEach(([label, height], n) => { assert.ok(label.includes(keys[n]), label); assert.equal(height, rows[0][1], "every row is as tall as the others"); });
+    // The place shows whole on its button, so the full rule is the tooltip of what stands around it.
+    const rule = "While routing or while drawing corners";
+    for (const ask of [() => place.locator("button").hover(), () => place.hover(), async () => { await back.locator(".ui-chip-remove").focus(); await gallery.keyboard.press("Tab"); }]) {
+      await gallery.mouse.move(2, 2); await gallery.waitForTimeout(150); assert.equal(await now(), ""); await ask(); await gallery.waitForTimeout(900);
+      assert.equal(await now(), rule, "the tooltip of a place has the whole rule");
+    }
   } finally { await gallery.close(); }
 
   const context = await browser.newContext({hasTouch:true,isMobile:true,viewport:{width:480,height:800}});

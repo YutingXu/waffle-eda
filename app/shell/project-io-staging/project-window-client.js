@@ -740,12 +740,10 @@ globalThis.WaffleProjectWindowClient = (() => {
   function install() {
     if (installed || !G.WaffleHost?.workspaceWindow) return;
     installed = true;
-    const actions = [["list-windows","List windows"], ["move-tab-to-new-window","Move tab to new window"], ["merge-all-windows","Merge all windows"]];
-    const buttons = [];
-    for (const [command,label] of actions) {
+    const actions = ["list-windows", "move-tab-to-new-window", "merge-all-windows"];
+    const showRows = () => { for (const command of actions) G.WaffleNavCommon.showMenuRow("butter.windows." + command, enabled()); };
+    for (const command of actions) {
       const action = "butter.windows." + command;
-      const button = G.WaffleNavCommon.menuItem("window",action,label);
-      if (button) buttons.push(button);
       host().registerAction(action, async () => {
         if (!enabled()) return;
         const current = G.WaffleProjectSession.capture(host(), {document:command === "move-tab-to-new-window"});
@@ -759,9 +757,8 @@ globalThis.WaffleProjectWindowClient = (() => {
         } catch (error) { if (current()) diagnostic(error); }
       });
     }
-    G.WafflePrefs.on("butter.windows", () => {
-      for (const button of buttons) button.hidden = !enabled();
-    });
+    showRows();
+    G.WafflePrefs.on("butter.windows", showRows);
     G.addEventListener("atrium-window-workspace-ready", () => serial(restore).catch(diagnostic));
     serial(restore).catch(diagnostic);
     G.WaffleLazy.need("WaffleWindowsUI").then(ui => ui.installTabs(), diagnostic);

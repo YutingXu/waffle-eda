@@ -143,6 +143,93 @@ async function test() {
     assert.equal(reviewed.at(-1).formatLabel,'EasyEDA '+edition);
     assert.equal(reviewed.at(-1).converted.find(r=>r.label==='EasyEDA document edition').count,converted);
   }
+  // An imported binary board goes back as a copy of its original. What the copy lacks is in the review, by part and pad.
+  const source={name:'PiDP11IOExpander.PcbDoc',bytes:new Uint8Array(fs.readFileSync(path.join(root,'../altium/pidp11-io-expander/PiDP11IOExpander.PcbDoc')))};
+  const native=await C.import([source]), connector=native.model.documents[0].items.find(i=>i.ref==='J4');
+  const nativeSession={sourceKey:'binary',sourceFile:source,sourceFiles:[source],entry:native,translator:native.report.translator};
+  const lostPads=async()=>{
+    assert.equal((await E.exportImported({session:nativeSession,project:native.model,choice:'export'})).status,'exported');
+    return reviewed.at(-1).lost.filter(row=>row.label==='Pad shape');
+  };
+  assert.deepEqual(await lostPads(),[]);
+  native.model.library.find(def=>def.id===connector.def).footprint.pads[0].w=3;
+  const [lostPad,...others]=await lostPads();
+  assert.equal(lostPad.count,1);assert.match(lostPad.detail,/^Component J4 .* pad 1: its own size or shape is not in the copy/);
+  assert.deepEqual(others,[]);
+
+  // First-time save-back of an unlinked binary Altium import calls bindSource(), which bumps
+  // host.revision() synchronously. The save-back must refresh its revision for that bindSource
+  // transition alone, while still aborting as stale if any edit or project switch happens asynchronously.
+  {
+    const {appFile} = require('../support/app-source-paths.cjs');
+    for (const m of ['sha256', 'source-file', 'uuid-v7', 'project-session', 'translator-provenance', 'source-copy', 'import-reports']) require(appFile(m + '.js'));
+    const prevLazy = globalThis.WaffleLazy;
+    const unlinked = await C.import([source]);
+    const docId = unlinked.model.documents[0].id;
+    for (const row of unlinked.provenance.fields || []) {
+      if (row.type === 'document' && row.id === docId) delete row.values.sourceSha256;
+      if (row.type === 'item') { delete row.values.sourceRecord; delete row.values.schSource; }
+    }
+    let rev = 10, sessOpen = true, fileSess = {}, editCount = 0;
+    const fakeHost = {
+      project: () => unlinked.model, doc: () => unlinked.model.documents[0], currentId: () => docId,
+      revision: () => rev, fileSession: () => fileSess,
+      edit(fn) { editCount++; fn(); rev++; return true; },
+      on() {}, registerAction() {}, info() {}
+    };
+    WaffleImportReports.attach(fakeHost);
+    const rememberUnlinked = () => {
+      fileSess = {};
+      return WaffleImportReports.remember(fileSess, {report: unlinked.report, provenance: structuredClone(unlinked.provenance), files: [source]}, [docId], [source.name]);
+    };
+    try {
+      // 1. Happy path: bindSource bumps rev (10 -> 11), save-back succeeds with revision 11.
+      rememberUnlinked();
+      globalThis.WaffleLazy = {need: async () => [WaffleTranslatorProvenance, WaffleSourceCopy]};
+      const bindSession = {sourceKey: 'binary-bind', sourceFile: source, sourceFiles: [source], entry: unlinked,
+        translator: unlinked.report.translator, current: () => sessOpen, revision: () => rev};
+      const firstBind = await E.exportImported({session: bindSession, project: unlinked.model, getProject: () => unlinked.model, choice: 'export'});
+      assert.equal(firstBind.status, 'exported', 'first-time unlinked binary Altium save-back succeeds instead of aborting as stale');
+      assert.equal(firstBind.binaryCopy, true);
+      assert.equal(firstBind.revision, rev);
+      assert.equal(editCount, 1);
+
+      // 2. Concurrent external edit DURING bindSource's async lazy load must still abort as stale.
+      rememberUnlinked();
+      let lazyBumped = false;
+      globalThis.WaffleLazy = {need: async () => { if (!lazyBumped) { lazyBumped = true; rev++; } return [WaffleTranslatorProvenance, WaffleSourceCopy]; }};
+      const editsBefore = editCount;
+      const staleDuringBind = await E.exportImported({session: bindSession, project: unlinked.model, getProject: () => unlinked.model, choice: 'export'});
+      assert.equal(staleDuringBind.status, 'stale', 'external edit during bindSource aborts as stale');
+      assert.equal(editCount, editsBefore, 'stale bindSource did not apply binding edit');
+
+      // 3. Concurrent external edit AFTER bindSource (during review dialog) must still abort as stale.
+      rememberUnlinked();
+      globalThis.WaffleLazy = {need: async () => [WaffleTranslatorProvenance, WaffleSourceCopy]};
+      duringReview = () => { rev++; };
+      const staleAfterBind = await E.exportImported({session: bindSession, project: unlinked.model, getProject: () => unlinked.model, choice: 'export'});
+      duringReview = null;
+      assert.equal(staleAfterBind.status, 'stale', 'external edit after bindSource aborts as stale');
+
+      // 4. Project switch after bindSource must still abort as stale.
+      rememberUnlinked();
+      duringReview = () => { sessOpen = false; };
+      const switchedAfterBind = await E.exportImported({session: bindSession, project: unlinked.model, getProject: () => unlinked.model, choice: 'export'});
+      duringReview = null; sessOpen = true;
+      assert.equal(switchedAfterBind.status, 'stale', 'project switch after bindSource aborts as stale');
+
+      // 5. Session without a revision getter must not falsely abort as stale after bindSource.
+      rememberUnlinked();
+      const bindSessionNoRev = {sourceKey: 'binary-bind-norev', sourceFile: source, sourceFiles: [source], entry: unlinked,
+        translator: unlinked.report.translator, current: () => sessOpen};
+      const noRevBind = await E.exportImported({session: bindSessionNoRev, project: unlinked.model, getProject: () => unlinked.model, choice: 'export'});
+      assert.equal(noRevBind.status, 'exported', 'session without revision getter succeeds after bindSource');
+      assert.equal(noRevBind.binaryCopy, true);
+    } finally {
+      if (prevLazy !== undefined) globalThis.WaffleLazy = prevLazy; else delete globalThis.WaffleLazy;
+      delete globalThis.WaffleImportReports;
+    }
+  }
   globalThis.WaffleHost=originalHost;
 
   // The writers may emit required target defaults even when none were chosen. Source-explicit

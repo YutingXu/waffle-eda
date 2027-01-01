@@ -32,7 +32,7 @@ globalThis.WaffleSignalsPanelUI = (() => {
     paint();
   }
   function selectedNets() {
-    const d = host.doc(), ids = new Set(host.selection?.() || []), nets = [], sheet = () => G.WaffleHierarchy.sheetNets(host.project(), d, host.defs(), host, G.WaffleNavCommon.paletteInstance(host, d.id));
+    const d = host.doc(), ids = new Set(host.selection?.() || []), nets = [], sheet = () => G.WaffleNavCommon.netsShown(host, d);
     for (const i of d.items || []) if (ids.has(i.id)) { const net = G.Waffle.itemNet(d, i, sheet); if (net) nets.push(net.trim()); else for (const n of Object.values(i.pinNets || {})) if (n) nets.push(n); }
     return [...new Set(nets.filter(Boolean))];
   }
@@ -65,7 +65,7 @@ globalThis.WaffleSignalsPanelUI = (() => {
     tools.append(find, filter);
     const actionsBar = el("div", null, "sig-actions");
     const moreBtn = el("button", null, "ui-icon-button sig-more-btn");
-    moreBtn.type = "button"; moreBtn.dataset.size = "sm"; moreBtn.dataset.menuIndicator = "custom"; moreBtn.title = "More signal actions"; moreBtn.setAttribute("aria-label", "More signal actions");
+    moreBtn.type = "button"; moreBtn.dataset.size = "sm"; moreBtn.title = "More signal actions"; moreBtn.setAttribute("aria-label", "More signal actions");
     moreBtn.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-more"/></svg>';
     const moreEntries = () => {
       const isSig = sel?.type === "signal", hasSecond = isSig && !!ui.second;
@@ -96,7 +96,7 @@ globalThis.WaffleSignalsPanelUI = (() => {
     ui = {count, find, search, filter, list, body, input, second: null, tabs, tools, actionsBar, flipBtn, naming, create};
     list.addEventListener("keydown", keys);
     const spec = {id: "signals", title: "Signals", element: panel, area: "right", action: "signals-panel"};
-    if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
+    WaffleKernelHost.when("dock", d => d.register(spec), "dock:signals");
     return true;
   }
   // An inline field (no pop-up): Enter applies, Escape cancels.

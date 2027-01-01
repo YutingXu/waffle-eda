@@ -4,7 +4,8 @@ if (!globalThis.WaffleZip && typeof require === "function") require("../../share
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleSexpr && typeof require === "function") require("../../shared/parsers/sexpr.js");
 if (!globalThis.WaffleImportScrub && typeof require === "function") require("./import-scrub.js");
-// Shared dispatcher and importer helpers for the KiCad, Eagle and EasyEDA importers.
+if (!globalThis.WaffleKiCadRecords && typeof require === "function") require("../../shared/parsers/kicad-records.js");
+// Shared dispatcher and importer helpers for the KiCad, Eagle, EasyEDA and OrCAD importers.
 //
 // WaffleImportFormats is the entry point the editor and the MCP server use:
 //   handles(name)            -> true for an extension one of these importers reads
@@ -13,7 +14,7 @@ if (!globalThis.WaffleImportScrub && typeof require === "function") require("./i
 //                               linking (KiCad project settings, sheet references)
 // Everything is written from the publicly documented file formats.
 globalThis.WaffleImportFormats = (() => {
-  const EXT = /\.(kicad_pro|kicad_sch|kicad_pcb|kicad_dru|kicad_sym|kicad_mod|sch|brd|lbr|json|epro|esch|epcb|epro2|eprj3|esch2|epcb2|eprj|eprj2)$/i;
+  const EXT = /\.(kicad_pro|kicad_sch|kicad_pcb|kicad_dru|kicad_sym|kicad_mod|sch|brd|lbr|json|epro|esch|epcb|epro2|eprj3|esch2|epcb2|eprj|eprj2|dsn)$/i;
   const handles = name => EXT.test(String(name || ""));
   const utf8 = bytes => new TextDecoder("utf-8").decode(bytes).replace(/^\uFEFF/, "");
   const ext = name => (/\.([^.\\/]+)$/.exec(name || "")?.[1] || "").toLowerCase();
@@ -125,7 +126,11 @@ globalThis.WaffleImportFormats = (() => {
         if (seg) input.push({seg, id: "e" + i});
       });
       try {
-        const r = sources.fromSegments(input, {source: "import", collectSourceIds: !!observe});
+        let r = sources.fromSegments(input, {source: "import", collectSourceIds: !!observe});
+        if (!r.shape && r.gaps?.some(g => g.distance <= 0.05)) {
+          const bridged = sources.fromSegments(input, {source: "import", closeGaps: 0.05, collectSourceIds: !!observe});
+          if (bridged.shape) r = bridged;
+        }
         if (r.shape) {
           const flat = BS.flatten(r.shape);
           if (flat.outline.length >= 3) {
@@ -301,21 +306,8 @@ globalThis.WaffleImportFormats = (() => {
   const dict = (init) => Object.assign(Object.create(null), init || {});
   // Stores value under a content-supplied key on a model object; refuses "__proto__".
   const put = (o, k, v) => { if (k === "__proto__") return false; o[k] = v; return true; };
-  // Glob (* and ?) match without regular expressions: O(n·m), no backtracking blow-up.
-  // `cost` (optional {steps, max}) caps the total work of many matches.
-  function wildcard(pattern, text, cost) {
-    const p = String(pattern).slice(0, 256), t = String(text).slice(0, 255);
-    let pi = 0, ti = 0, star = -1, mark = 0;
-    while (ti < t.length) {
-      if (cost && ++cost.steps > cost.max) throw fatal("Net class patterns are too costly to match (over " + cost.max.toLocaleString("en") + " steps).");
-      if (pi < p.length && (p[pi] === "?" || p[pi] === t[ti])) { pi++; ti++; }
-      else if (pi < p.length && p[pi] === "*") { star = pi++; mark = ti; }
-      else if (star >= 0) { pi = star + 1; ti = ++mark; }
-      else return false;
-    }
-    while (pi < p.length && p[pi] === "*") pi++;
-    return pi === p.length;
-  }
+  // Glob (* and ?) match delegated to single owner WaffleKiCadRecords.wildcard.
+  const wildcard = (pattern, text, cost) => globalThis.WaffleKiCadRecords.wildcard(pattern, text, cost);
   const scrub = (result, fidelity) => globalThis.WaffleImportScrub.scrub(result, fidelity);
 
   // Runs one object's import; a missing or malformed required value skips that object
@@ -370,6 +362,7 @@ globalThis.WaffleImportFormats = (() => {
       throw Error(`Unrecognised .${e} file. Waffle reads Eagle 6+ XML designs.`);
     }
     if (e === "json" || /^(epro2?|esch2?|epcb2?|eprj[23]?)$/.test(e)) return Y || missing("EasyEDA");
+    if (e === "dsn") return globalThis.WaffleOrcadImport || missing("OrCAD");
     throw Error("Unsupported file type ." + e + ".");
   }
   function read(name, bytes) {
@@ -391,8 +384,8 @@ globalThis.WaffleImportFormats = (() => {
       if (total > MAX_SET) throw Error("The selected files are larger than 1 GB in total.");
       const format = options.formatFor?.(f);
       if (format === "altium" || !format && !handles(f.name)) {
-        if (!globalThis.WaffleIO) throw Error("Unsupported file type.");
-        try { results.push(WaffleIO.read(f.name, bytes, {fidelity})); }
+        if (!globalThis.WaffleAltiumIO) throw Error("Unsupported file type.");
+        try { results.push(WaffleAltiumIO.read(f.name, bytes, {fidelity})); }
         catch (error) { throw Error(baseName(f.name) + " — " + (error instanceof RangeError || error instanceof TypeError ? "the file is damaged or too complex to read" : error?.message || String(error))); }
         continue;
       }
@@ -400,7 +393,7 @@ globalThis.WaffleImportFormats = (() => {
       try {
         const r = importer.read(baseName(f.name), bytes, {utf8, unzip, base64, fidelity});
         results.push(scrub(r, fidelity));
-        if (importer.link && !hooks.includes(importer)) hooks.push(importer);
+        if ("link" in importer && !hooks.includes(importer)) hooks.push(importer);
       } catch (error) {
         // Stack overflows and allocation failures from hostile input become ordinary errors.
         const m = error instanceof RangeError ? "the file is malformed or too complex (" + error.message + ")" :

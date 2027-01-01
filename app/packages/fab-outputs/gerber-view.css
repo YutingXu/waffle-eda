@@ -182,6 +182,7 @@ body.gerber-viewer-mode #status-more {
   display: grid;
   gap: var(--s-8);
   align-content: start;
+  grid-auto-rows: max-content; /* a short panel scrolls: it never squeezes the second line of the actions under the next row */
 }
 
 .go-nudge {

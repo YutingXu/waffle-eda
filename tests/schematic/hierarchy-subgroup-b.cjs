@@ -500,6 +500,197 @@ function dualGateDef(id = "dual-opamp", extraPins = []) {
   assert.deepEqual([hidPin.hidden, hidPin.connectTo, A.implicitPowerNet(hidPin)], [true, "VDD_3V3", "VDD_3V3"]);
   A.validate(hierProj("ImpTest", [impDoc], null, imp.library));
   console.log("PASS Item 11: schematic signal harnesses (local, bus, nested, hierarchical, multichannel, ERC, Format 2, Altium import)");
+
+  // P0-15: Repeat() harness sheet entries do not drop connections when parent has no matching harnessType or uses per-channel connector entries.
+  {
+    // Case A: untyped Repeat(BUS) entry on signal harness, no parent connector, only parent netlabels BUS1.SCK / BUS2.SCK.
+    const topA = A.sheet("schematic", "TopRepA"), childA = A.sheet("schematic", "ChildRepA");
+    const pA = hierProj("RepHarnessA", [topA, childA], "hierarchical", [rD]);
+    const symA = SO.make("sheetsymbol", [60, 20], {name: "Repeat(CH,1,2)", sheet: childA.id,
+      entries: [{id: "ea1", name: "Repeat(BUS)", side: "left", offset: 5.08, io: "bidirectional"}]});
+    const epA = SO.entryPoint(symA, symA.entries[0]);
+    const rA1 = A.instantiate(pA, rD, [0, 60]), rA2 = A.instantiate(pA, rD, [0, 80]);
+    topA.items.push(symA, sigH([epA[0] - 10, epA[1]], epA), rA1, rA2,
+      ...stub(A.pins(rA1, rD, "schematic")[0].at, -5, "BUS1.SCK"),
+      ...stub(A.pins(rA2, rD, "schematic")[0].at, -5, "BUS2.SCK"));
+    const cPortA = SO.make("port", [10, 20], {text: "BUS", io: "bidirectional"});
+    const cHcA = SH.make("harnessconnector", [40, 20], {harnessType: "SPI", side: "left", entries: ["SCK", "MOSI"]});
+    const cResA = A.instantiate(pA, rD, [90, 20]);
+    childA.items.push(cPortA, cHcA, sigH([cPortA.x, cPortA.y], SH.pinPoint(cHcA)), cResA, ...wireToHC(cResA, cHcA));
+    const compA = H.compile(pA, {defs: defsFor(pA)});
+    const topIA = compA.instances.find(i => i.doc.id === topA.id), chIsA = compA.instances.filter(i => i.doc.id === childA.id);
+    assert.equal(chIsA.length, 2);
+    const [a1, a2] = [pinNet(compA, chIsA[0], cResA, "1"), pinNet(compA, chIsA[1], cResA, "1")];
+    assert.ok(a1 && a2 && a1 !== a2, "channels stay isolated");
+    assert.equal(pinNet(compA, topIA, rA1, "1"), a1, "CH1 SCK connects to BUS1.SCK");
+    assert.equal(pinNet(compA, topIA, rA2, "1"), a2, "CH2 SCK connects to BUS2.SCK");
+
+    // Case B: parent connector with per-channel entries SCK1/SCK2/MOSI1/MOSI2 and outer harnessType "SPI_ARRAY" != child "SPI".
+    const topB = A.sheet("schematic", "TopRepB"), childB = A.sheet("schematic", "ChildRepB");
+    const pB = hierProj("RepHarnessB", [topB, childB], "hierarchical", [rD]);
+    const symB = SO.make("sheetsymbol", [80, 20], {name: "Repeat(CH,1,2)", sheet: childB.id,
+      entries: [{id: "eb1", name: "Repeat(BUS)", side: "left", offset: 5.08, io: "bidirectional"}]});
+    const pHcB = SH.make("harnessconnector", [20, 20], {harnessType: "SPI_ARRAY", side: "right", entries: ["SCK1", "SCK2", "MOSI1", "MOSI2"]});
+    const rB = A.instantiate(pB, rD, [0, 0]);
+    topB.items.push(symB, pHcB, sigH(SH.pinPoint(pHcB), SO.entryPoint(symB, symB.entries[0])), rB,
+      wire(A.pins(rB, rD, "schematic")[0].at, SH.entryPoint(pHcB, pHcB.entries[0])),
+      wire(A.pins(rB, rD, "schematic")[1].at, SH.entryPoint(pHcB, pHcB.entries[1])));
+    const cPortB = SO.make("port", [10, 20], {text: "BUS", io: "bidirectional", harnessType: "SPI"});
+    const cHcB = SH.make("harnessconnector", [40, 20], {harnessType: "SPI", side: "left", entries: ["SCK", "MOSI"]});
+    const cResB = A.instantiate(pB, rD, [90, 20]);
+    childB.items.push(cPortB, cHcB, sigH([cPortB.x, cPortB.y], SH.pinPoint(cHcB)), cResB, ...wireToHC(cResB, cHcB));
+    const compB = H.compile(pB, {defs: defsFor(pB)});
+    const topIB = compB.instances.find(i => i.doc.id === topB.id), chIsB = compB.instances.filter(i => i.doc.id === childB.id);
+    assert.equal(pinNet(compB, topIB, rB, "1"), pinNet(compB, chIsB[0], cResB, "1"), "parent SCK1 connects to CH1 SCK");
+    assert.equal(pinNet(compB, topIB, rB, "2"), pinNet(compB, chIsB[1], cResB, "1"), "parent SCK2 connects to CH2 SCK");
+    assert.notEqual(pinNet(compB, chIsB[0], cResB, "1"), pinNet(compB, chIsB[1], cResB, "1"));
+    console.log("PASS P0-15: Repeat() harness sheet entries preserve channel connections");
+  }
+
+  // Review 4 #5: nested Repeat() harness blocks propagate child port members upward through ports and nestedSources.
+  {
+    const topN = A.sheet("schematic", "TopNestedRep"), midN = A.sheet("schematic", "MidNestedRep"), leafN = A.sheet("schematic", "LeafNestedRep");
+    const pN = hierProj("NestedRepHarness", [topN, midN, leafN], "hierarchical", [rD]);
+    // Leaf sheet: port SIG connected to harness connector (SCK, MOSI) wired to leaf resistor.
+    const lPort = SO.make("port", [10, 20], {text: "SIG", io: "bidirectional"});
+    const lHc = SH.make("harnessconnector", [40, 20], {harnessType: "SPI", side: "left", entries: ["SCK", "MOSI"]});
+    const lRes = A.instantiate(pN, rD, [90, 20]);
+    leafN.items.push(lPort, lHc, sigH([lPort.x, lPort.y], SH.pinPoint(lHc)), lRes, ...wireToHC(lRes, lHc));
+    // Mid sheet: Repeat(LEAF,1,2) with Repeat(SIG) connected via signal harness directly to upward port OUT.
+    const mSym = SO.make("sheetsymbol", [60, 20], {name: "Repeat(LEAF,1,2)", sheet: leafN.id,
+      entries: [{id: "em1", name: "Repeat(SIG)", side: "left", offset: 5.08, io: "bidirectional"}]});
+    const mPort = SO.make("port", [10, 20], {text: "OUT", io: "bidirectional"});
+    midN.items.push(mSym, mPort, sigH([mPort.x, mPort.y], SO.entryPoint(mSym, mSym.entries[0])));
+    // Top sheet: Repeat(MID,1,2) with Repeat(OUT) connected via signal harness, and netlabels OUT1.SIG1.SCK .. OUT2.SIG2.SCK.
+    const tSym = SO.make("sheetsymbol", [60, 20], {name: "Repeat(MID,1,2)", sheet: midN.id,
+      entries: [{id: "et1", name: "Repeat(OUT)", side: "left", offset: 5.08, io: "bidirectional"}]});
+    const epT = SO.entryPoint(tSym, tSym.entries[0]);
+    const tRes = [];
+    for (let i = 0; i < 4; i++) tRes.push(A.instantiate(pN, rD, [0, 60 + i * 20]));
+    topN.items.push(tSym, sigH([epT[0] - 10, epT[1]], epT), ...tRes,
+      ...stub(A.pins(tRes[0], rD, "schematic")[0].at, -5, "OUT1.SIG1.SCK"),
+      ...stub(A.pins(tRes[1], rD, "schematic")[0].at, -5, "OUT1.SIG2.SCK"),
+      ...stub(A.pins(tRes[2], rD, "schematic")[0].at, -5, "OUT2.SIG1.SCK"),
+      ...stub(A.pins(tRes[3], rD, "schematic")[0].at, -5, "OUT2.SIG2.SCK"));
+    const compN = H.compile(pN, {defs: defsFor(pN)});
+    const topIN = compN.instances.find(i => i.doc.id === topN.id);
+    const leafIs = compN.instances.filter(i => i.doc.id === leafN.id);
+    assert.equal(leafIs.length, 4, "2x2 nested Repeat creates 4 leaf instances");
+    const leafNets = leafIs.map(inst => pinNet(compN, inst, lRes, "1"));
+    assert.equal(new Set(leafNets).size, 4, "all 4 leaf channels stay isolated");
+    const topNets = tRes.map(r => pinNet(compN, topIN, r, "1"));
+    assert.deepEqual(topNets, leafNets, "Top OUT{1,2}.SIG{1,2}.SCK connects to all 4 nested leaf channels");
+    console.log("PASS Review 4 #5: nested Repeat() harness blocks propagate members upward");
+  }
+
+  // S3 #1: Repeat() harness upward-consumer sibling non-Repeat sheet entry, sibling Repeat(TX)<->Repeat(RX), and mixed nested subNet.
+  {
+    // 1a. Repeat(A,1,2) with Repeat(BUS) wired directly to a non-repeated sibling sheet symbol Collector (entry IN).
+    const top1a = A.sheet("schematic", "TopRep1a"), ch1a = A.sheet("schematic", "ChRep1a"), col1a = A.sheet("schematic", "ColRep1a");
+    const p1a = hierProj("RepToSibling", [top1a, ch1a, col1a], "hierarchical", [rD]);
+    const chPort = SO.make("port", [10, 20], {text: "BUS", io: "bidirectional"});
+    const chHc = SH.make("harnessconnector", [40, 20], {harnessType: "SPI", side: "left", entries: ["SCK", "MOSI"]});
+    const chR = A.instantiate(p1a, rD, [90, 20]);
+    ch1a.items.push(chPort, chHc, sigH([chPort.x, chPort.y], SH.pinPoint(chHc)), chR, ...wireToHC(chR, chHc));
+    const colPort = SO.make("port", [10, 20], {text: "IN", io: "bidirectional"});
+    const colHc = SH.make("harnessconnector", [40, 20], {harnessType: "SPI_COL", side: "left", entries: ["BUS1.SCK", "BUS2.SCK"]});
+    const colR = A.instantiate(p1a, rD, [90, 20]);
+    // Collector only exposes BUS1.SCK/BUS2.SCK via a second child sheet so Collector's own connector does not pre-seed Top's memberSet!
+    const colLeaf = A.sheet("schematic", "ColLeaf1a");
+    p1a.documents.push(colLeaf);
+    col1a.items.push(colPort, SO.make("sheetsymbol", [60, 20], {name: "U_Leaf", sheet: colLeaf.id, entries: [{id: "ecl", name: "IN2", side: "left", offset: 5.08, io: "bidirectional"}]}));
+    col1a.items.push(sigH([colPort.x, colPort.y], SO.entryPoint(col1a.items[1], col1a.items[1].entries[0])));
+    const leafPort = SO.make("port", [10, 20], {text: "IN2", io: "bidirectional"});
+    colLeaf.items.push(leafPort, colHc, sigH([leafPort.x, leafPort.y], SH.pinPoint(colHc)), colR, ...wireToHC(colR, colHc));
+    const symA = SO.make("sheetsymbol", [20, 20], {name: "Repeat(A,1,2)", sheet: ch1a.id, entries: [{id: "e1a", name: "Repeat(BUS)", side: "right", offset: 5.08, io: "bidirectional"}]});
+    const symCol = SO.make("sheetsymbol", [80, 20], {name: "U_Col", sheet: col1a.id, entries: [{id: "ec1a", name: "IN", side: "left", offset: 5.08, io: "bidirectional"}]});
+    // Also test direct collector with NO entries pre-seeding BUS1.SCK: put netlabels BUS1.SCK / BUS2.SCK on Collector via connector on ColLeaf.
+    top1a.items.push(symA, symCol, sigH(SO.entryPoint(symA, symA.entries[0]), SO.entryPoint(symCol, symCol.entries[0])));
+    // Even simpler: ColPort -> nested connector entry or subsheet; check linkedMembers propagates Repeat(BUS) when only sibling non-Repeat sheet entry exists.
+    const top1a2 = A.sheet("schematic", "TopRep1a2"), ch1a2 = A.sheet("schematic", "ChRep1a2"), col1a2 = A.sheet("schematic", "ColRep1a2");
+    const p1a2 = hierProj("RepToSiblingDirect", [top1a2, ch1a2, col1a2], "hierarchical", [rD]);
+    const chP2 = SO.make("port", [10, 20], {text: "BUS", io: "bidirectional"});
+    const chH2 = SH.make("harnessconnector", [40, 20], {harnessType: "SPI", side: "left", entries: ["SCK", "MOSI"]});
+    const chR2 = A.instantiate(p1a2, rD, [90, 20]);
+    ch1a2.items.push(chP2, chH2, sigH([chP2.x, chP2.y], SH.pinPoint(chH2)), chR2, ...wireToHC(chR2, chH2));
+    // Collector sheet has port IN wired to an outer harness connector with nested entry SUB (no local connector on IN itself!).
+    const colP2 = SO.make("port", [10, 20], {text: "IN", io: "bidirectional"});
+    const colOuter = SH.make("harnessconnector", [40, 20], {harnessType: "OUTER", side: "right", entries: [{name: "SUB", side: "left", offset: 2.54}]});
+    const colUnpack = SH.make("harnessconnector", [90, 20], {harnessType: "OUTER", side: "left", entries: ["SUB.BUS1.SCK", "SUB.BUS2.SCK"]});
+    const colR2 = A.instantiate(p1a2, rD, [140, 20]);
+    col1a2.items.push(colP2, colOuter, colUnpack, colR2,
+      sigH([colP2.x, colP2.y], SH.entryPoint(colOuter, colOuter.entries[0])),
+      sigH(SH.pinPoint(colOuter), SH.pinPoint(colUnpack)), ...wireToHC(colR2, colUnpack));
+    const symA2 = SO.make("sheetsymbol", [20, 20], {name: "Repeat(A,1,2)", sheet: ch1a2.id, entries: [{id: "e1a2", name: "Repeat(BUS)", side: "right", offset: 5.08, io: "bidirectional"}]});
+    const symC2 = SO.make("sheetsymbol", [80, 20], {name: "U_Col", sheet: col1a2.id, entries: [{id: "ec1a2", name: "IN", side: "left", offset: 5.08, io: "bidirectional"}]});
+    top1a2.items.push(symA2, symC2, sigH(SO.entryPoint(symA2, symA2.entries[0]), SO.entryPoint(symC2, symC2.entries[0])));
+    const c1a2 = H.compile(p1a2, {defs: defsFor(p1a2)});
+    const aIs = c1a2.instances.filter(i => i.doc.id === ch1a2.id), colI = c1a2.instances.find(i => i.doc.id === col1a2.id);
+    assert.equal(pinNet(c1a2, aIs[0], chR2, "1"), pinNet(c1a2, colI, colR2, "1"), "Repeat(BUS) ch1 propagates into non-repeated sibling sheet entry IN");
+    assert.equal(pinNet(c1a2, aIs[1], chR2, "1"), pinNet(c1a2, colI, colR2, "2"), "Repeat(BUS) ch2 propagates into non-repeated sibling sheet entry IN");
+    assert.notEqual(pinNet(c1a2, aIs[0], chR2, "1"), pinNet(c1a2, aIs[1], chR2, "1"));
+
+    // 1b. Sibling Repeat() sheet symbols wired directly on Top with different entry names: Repeat(TX) <-> Repeat(RX).
+    const top1b = A.sheet("schematic", "TopRep1b"), src1b = A.sheet("schematic", "Src1b"), dst1b = A.sheet("schematic", "Dst1b");
+    const p1b = hierProj("RepSiblingDiffNames", [top1b, src1b, dst1b], "hierarchical", [rD]);
+    const sPort = SO.make("port", [10, 20], {text: "TX", io: "bidirectional"});
+    const sHc = SH.make("harnessconnector", [40, 20], {harnessType: "SPI", side: "left", entries: ["SCK", "MOSI"]});
+    const sR = A.instantiate(p1b, rD, [90, 20]);
+    src1b.items.push(sPort, sHc, sigH([sPort.x, sPort.y], SH.pinPoint(sHc)), sR, ...wireToHC(sR, sHc));
+    const dPort = SO.make("port", [10, 20], {text: "RX", io: "bidirectional"});
+    const dHc = SH.make("harnessconnector", [40, 20], {harnessType: "SPI", side: "left", entries: ["SCK", "MOSI"]});
+    const dR = A.instantiate(p1b, rD, [90, 20]);
+    dst1b.items.push(dPort, dHc, sigH([dPort.x, dPort.y], SH.pinPoint(dHc)), dR, ...wireToHC(dR, dHc));
+    const symTx1 = SO.make("sheetsymbol", [20, 20], {name: "Repeat(SRC,1,2)", sheet: src1b.id, entries: [{id: "etx1", name: "Repeat(TX)", side: "right", offset: 5.08, io: "bidirectional"}]});
+    const symRx1 = SO.make("sheetsymbol", [80, 20], {name: "Repeat(DST,1,2)", sheet: dst1b.id, entries: [{id: "erx1", name: "Repeat(RX)", side: "left", offset: 5.08, io: "bidirectional"}]});
+    // Second independent pair on the same Top sheet with the same Repeat(TX)/Repeat(RX) names must NOT short with pair 1.
+    const symTx2 = SO.make("sheetsymbol", [20, 80], {name: "Repeat(SRC_B,1,2)", sheet: src1b.id, entries: [{id: "etx2", name: "Repeat(TX)", side: "right", offset: 5.08, io: "bidirectional"}]});
+    const symRx2 = SO.make("sheetsymbol", [80, 80], {name: "Repeat(DST_B,1,2)", sheet: dst1b.id, entries: [{id: "erx2", name: "Repeat(RX)", side: "left", offset: 5.08, io: "bidirectional"}]});
+    top1b.items.push(symTx1, symRx1, sigH(SO.entryPoint(symTx1, symTx1.entries[0]), SO.entryPoint(symRx1, symRx1.entries[0])),
+      symTx2, symRx2, sigH(SO.entryPoint(symTx2, symTx2.entries[0]), SO.entryPoint(symRx2, symRx2.entries[0])));
+    const c1b = H.compile(p1b, {defs: defsFor(p1b)});
+    const srcA = c1b.instances.filter(i => i.symbol?.id === symTx1.id), dstA = c1b.instances.filter(i => i.symbol?.id === symRx1.id);
+    const srcB = c1b.instances.filter(i => i.symbol?.id === symTx2.id), dstB = c1b.instances.filter(i => i.symbol?.id === symRx2.id);
+    assert.equal(pinNet(c1b, srcA[0], sR, "1"), pinNet(c1b, dstA[0], dR, "1"), "Repeat(TX) ch0 connects to Repeat(RX) ch0 SCK");
+    assert.equal(pinNet(c1b, srcA[1], sR, "1"), pinNet(c1b, dstA[1], dR, "1"), "Repeat(TX) ch1 connects to Repeat(RX) ch1 SCK");
+    assert.equal(pinNet(c1b, srcA[0], sR, "2"), pinNet(c1b, dstA[0], dR, "2"), "Repeat(TX) ch0 connects to Repeat(RX) ch0 MOSI");
+    assert.notEqual(pinNet(c1b, srcA[0], sR, "1"), pinNet(c1b, srcA[1], sR, "1"), "channel 0 and channel 1 stay isolated");
+    assert.equal(pinNet(c1b, srcB[0], sR, "1"), pinNet(c1b, dstB[0], dR, "1"), "second pair ch0 connects");
+    assert.notEqual(pinNet(c1b, srcA[0], sR, "1"), pinNet(c1b, srcB[0], sR, "1"), "independent signal harnesses stay isolated");
+
+    // 1c. Mixed nested subNet: subNet has BOTH a local connector (LOCAL) AND a Repeat() sheet entry, fed into outer connector entry SUB.
+    const top1c = A.sheet("schematic", "TopMix1c"), ch1c = A.sheet("schematic", "ChMix1c"), dst1c = A.sheet("schematic", "DstMix1c");
+    const p1c = hierProj("MixedNestedSubNet", [top1c, ch1c, dst1c], "hierarchical", [rD]);
+    const chP1c = SO.make("port", [10, 20], {text: "BUS", io: "bidirectional"});
+    const chH1c = SH.make("harnessconnector", [40, 20], {harnessType: "SPI", side: "left", entries: ["SCK", "MOSI"]});
+    const chR1c = A.instantiate(p1c, rD, [90, 20]);
+    ch1c.items.push(chP1c, chH1c, sigH([chP1c.x, chP1c.y], SH.pinPoint(chH1c)), chR1c, ...wireToHC(chR1c, chH1c));
+    // On Top: subNet joins local connector (LOCAL_A) + Repeat(CH,1,2) entry Repeat(BUS) -> outer connector nested entry SUB -> Dst sheet.
+    const localSubHc = SH.make("harnessconnector", [0, 0], {harnessType: "SUB", side: "right", entries: ["LOCAL_A", "LOCAL_B"]});
+    const localR = A.instantiate(p1c, rD, [-30, 0]);
+    const repSym1c = SO.make("sheetsymbol", [0, 40], {name: "Repeat(CH,1,2)", sheet: ch1c.id, entries: [{id: "emix", name: "Repeat(BUS)", side: "right", offset: 5.08, io: "bidirectional"}]});
+    const outerHc = SH.make("harnessconnector", [50, 20], {harnessType: "OUTER", side: "right", entries: [{name: "SUB", side: "left", offset: 2.54}]});
+    const dstSym1c = SO.make("sheetsymbol", [100, 20], {name: "U_Dst", sheet: dst1c.id, entries: [{id: "edmix", name: "ALL", side: "left", offset: 5.08, io: "bidirectional"}]});
+    const subEntryPt = SH.entryPoint(outerHc, outerHc.entries[0]);
+    top1c.items.push(localSubHc, localR, ...wireToHC(localR, localSubHc), repSym1c, outerHc, dstSym1c,
+      sigH(SH.pinPoint(localSubHc), subEntryPt),
+      sigH(SO.entryPoint(repSym1c, repSym1c.entries[0]), subEntryPt),
+      sigH(SH.pinPoint(outerHc), SO.entryPoint(dstSym1c, dstSym1c.entries[0])));
+    const dstP1c = SO.make("port", [10, 20], {text: "ALL", io: "bidirectional"});
+    const dstHc1c = SH.make("harnessconnector", [40, 20], {harnessType: "OUTER", side: "left", entries: ["SUB.LOCAL_A", "SUB.BUS1.SCK", "SUB.BUS2.SCK"]});
+    const dstR1 = A.instantiate(p1c, rD, [100, 10]), dstR2 = A.instantiate(p1c, rD, [100, 40]);
+    dst1c.items.push(dstP1c, dstHc1c, dstR1, dstR2, sigH([dstP1c.x, dstP1c.y], SH.pinPoint(dstHc1c)),
+      wire(A.pins(dstR1, rD, "schematic")[0].at, SH.entryPoint(dstHc1c, dstHc1c.entries[0])),
+      wire(A.pins(dstR1, rD, "schematic")[1].at, SH.entryPoint(dstHc1c, dstHc1c.entries[1])),
+      wire(A.pins(dstR2, rD, "schematic")[0].at, SH.entryPoint(dstHc1c, dstHc1c.entries[2])));
+    const c1c = H.compile(p1c, {defs: defsFor(p1c)});
+    const topI1c = c1c.instances.find(i => i.doc.id === top1c.id), dstI1c = c1c.instances.find(i => i.doc.id === dst1c.id);
+    const chIs1c = c1c.instances.filter(i => i.doc.id === ch1c.id);
+    assert.equal(pinNet(c1c, topI1c, localR, "1"), pinNet(c1c, dstI1c, dstR1, "1"), "mixed nested subNet propagates local connector member");
+    assert.equal(pinNet(c1c, chIs1c[0], chR1c, "1"), pinNet(c1c, dstI1c, dstR1, "2"), "mixed nested subNet propagates Repeat() ch1 member");
+    assert.equal(pinNet(c1c, chIs1c[1], chR1c, "1"), pinNet(c1c, dstI1c, dstR2, "1"), "mixed nested subNet propagates Repeat() ch2 member");
+    console.log("PASS S3 #1: sibling non-Repeat upward guard, sibling Repeat(TX)<->Repeat(RX), mixed nested subNet");
+  }
 }
 
 console.log("hierarchy-subgroup-b: ALL CHECKS PASSED");

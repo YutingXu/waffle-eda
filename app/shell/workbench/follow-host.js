@@ -65,6 +65,7 @@ globalThis.WaffleFollowHost = (() => {
       on("document", () => { if (!left()) { F.arrived(); F.replan(); } }),
       on("replace", left),
       on("panes", () => F.replan()),
+      on("reread", () => F.replan()), // a file of the project was read, or a module: what followed the design as it was is due again
       on("move-end", () => F.resume()),
       WafflePower.onChange(s => {
         F.show(s.visible);

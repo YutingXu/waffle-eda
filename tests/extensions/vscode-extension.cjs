@@ -149,10 +149,10 @@ if (process.versions.node) {
     // The production packaging path must pick up every edge and archive subdirectories.
     const dependency = path.join(scratch,"app","kernel","format2","preview-test-dependency");
     fs.mkdirSync(dependency);
-    const modelSource = path.join(scratch,"app","kernel","format2","format-2-model.js"), entry = "function queryRecords() {";
+    const modelSource = path.join(scratch,"app","kernel","format2","format-2-model.js"), entry = "  const queryRecords = () => ";
     const model = fs.readFileSync(modelSource,"utf8");
     assert.ok(model.includes(entry));
-    fs.writeFileSync(modelSource,model.replace(entry,entry+'\n    if(typeof require === "function") require("./preview-test-dependency/check.js");'));
+    fs.writeFileSync(modelSource,model.replace(entry,'  if(typeof require === "function") require("./preview-test-dependency/check.js");\n'+entry));
     fs.writeFileSync(path.join(dependency,"check.js"),'require("./validate.cjs");\n');
     fs.writeFileSync(path.join(dependency,"validate.cjs"),'if(require("./value.json").token !== "preview-test") throw Error("Missing packaged format dependency");\n');
     const data = path.join(dependency,"value.json");

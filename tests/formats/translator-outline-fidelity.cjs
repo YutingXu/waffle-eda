@@ -15,6 +15,13 @@ function check(edges, expected) {
 }
 check([...outline, cutout, outside, outline[0]], ["kept", "kept", "dropped", "dropped"]);
 check([{kind: "line", a: [0,0], b: [6,0]}], ["dropped"]);
+// A ring board keeps its hole and a board standing in that hole. A hole in that one, and a loop across the edge, are left
+// out, and said so.
+const ringBoard = [15, 5, 2, 1].map(r => ({kind: "circle", c: [20,20], r}));
+check(ringBoard.slice(0, 3), ["kept", "kept", "kept"]);
+check(ringBoard, ["kept", "kept", "kept", "dropped"]);
+check([...ringBoard.slice(0, 2), {kind: "circle", c: [24,20], r: 2}], ["kept", "kept", "dropped"]);
+assert.match(trace({}, ringBoard).join(), /1 loop inside a cutout was ignored/);
 const boardShape = globalThis.WaffleBoardShape;
 try {
   globalThis.WaffleBoardShape = null;

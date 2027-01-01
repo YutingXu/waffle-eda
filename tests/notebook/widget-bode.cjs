@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict"),harness=require("../../extensions/examples/harness.cjs");
 const run=async()=>{
-  const h=await harness.setup();for(const m of ["variants","bom","widget-catalogue","sheet-widgets","sheet-widget-runtime"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+  const h=await harness.setup();for(const m of ["variants","bom","bom-calls","widget-catalogue","sheet-widgets","sheet-widget-runtime"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
   const R=WaffleSheetWidgetRuntime,W=WaffleSheetWidgets,p=h.project,d=h.sheet(),part=ref=>d.items.find(i=>i.ref===ref);
   part("J1").parameters={"Spice.Prefix":"V","Spice.Pins":"2 3",DC:"0",AC:"1"};part("U1").parameters={Spice:"OPAMP"};
   const fc=1/(2*Math.PI*10000*10e-9);

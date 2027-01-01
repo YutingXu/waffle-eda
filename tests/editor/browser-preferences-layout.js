@@ -163,6 +163,17 @@ async function checkPageLayout(pane, title, narrow) {
         if (texts[i].text !== texts[j].text && overlap(texts[i].box, texts[j].box)) out.push("overlapping text " + texts[i].text.textContent + " / " + texts[j].text.textContent);
       }
     }
+    // A reference table's words fit their column (a narrow window shows the rest on hover).
+    if (!narrow) for (const cell of [...node.querySelectorAll("td")].filter(shown)) if (cell.scrollWidth > cell.clientWidth + 1) out.push("cut table text " + cell.textContent);
+    // An action stands at the end of its heading or of a captioned row, never loose on the page.
+    for (const action of [...node.querySelectorAll("button")].filter(shown))
+      if (!action.closest(".prf-content-head,.ui-section-actions,.thg-tools,.thp-heading,.ui-settings-row,.prf-row,.thp-field,.thp-swatches,.ui-row")) out.push("loose action " + action.textContent);
+    // The line of the row after what a group has learned, or after its empty state, does not touch the text.
+    for (const text of [...node.querySelectorAll(".ui-settings-group > .ui-empty,.ui-settings-group > .ui-list > li")].filter(shown)) {
+      const next = text.nextElementSibling || text.parentElement.parentElement.querySelector(":scope > .ui-list ~ .ui-settings-row");
+      const last = [...text.querySelectorAll("p,.ui-settings-label,.ui-settings-help")].at(-1) || text;
+      if (next && shown(next) && rect(next).top - rect(last).bottom < 8) out.push("text against the next row " + last.textContent);
+    }
     const font = document.createElement("canvas").getContext("2d");
     for (const select of [...node.querySelectorAll("select")].filter(shown)) {
       const style = getComputedStyle(select), option = select.selectedOptions[0];
@@ -201,10 +212,10 @@ async function checkExternalToolsFirstOpen(browser) {
       WaffleStartPage.close();
       WafflePrefs.open("external-tools");
     });
-    const section = page.getByRole("dialog", {name:"Preferences", exact:true}).getByRole("group", {name:"External Tools", exact:true});
+    const section = page.getByRole("dialog", {name:"Preferences", exact:true}).getByRole("group", {name:"External tools", exact:true});
     await section.getByText("Running external tools needs the Waffle desktop app.", {exact:true}).waitFor();
     assert.equal(await page.evaluate(() => WaffleLazy.has("WaffleExternalTools")), true);
-    console.log("PASS opening External Tools directly loads its provider on first use");
+    console.log("PASS opening External tools directly loads its provider on first use");
   } finally { await page.close(); }
 }
 
@@ -238,6 +249,11 @@ async function checkStorageWalk(browser) {
     assert.deepEqual(actual[id]?.restore, page.restore, id + ": Restore defaults… takes back what it did on main");
   }
   assert.deepEqual(Object.keys(actual).sort(), Object.keys(expected).sort(), "the same pages");
+  // One setting has one control: a control that also writes what another control shows is that setting a second time.
+  const all = Object.values(actual).flatMap(page => page.edits || []), names = new Set(all.map(([name]) => name));
+  const twice = all.flatMap(([name, writes]) => (Array.isArray(writes) ? writes : []).map(([path]) => "#prf-" + path.split(" › ").at(-1).replaceAll(".", "-"))
+    .filter(other => other !== name && names.has(other)).map(other => name + " also sets " + other));
+  assert.deepEqual(twice, [], "each setting stands on one page");
   console.log("PASS every control's storage writes and every page's Restore defaults match main (" +
     Object.values(expected).reduce((n, page) => n + (page.edits?.length || 0), 0) + " controls)");
 }
@@ -281,13 +297,21 @@ async function checkSwitchMotion(browser) {
   try {
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await openDemo(page);
-    await page.evaluate(async () => { await WaffleLazy.need("WafflePrefs"); WaffleTheme.set({motion:"full"}, {persist:false}); WafflePrefs.open("general"); });
+    await page.evaluate(async () => {
+      await WaffleLazy.need("WafflePrefs"); WaffleTheme.set({motion:"full"}, {persist:false});
+      // Each transition is noted as it starts: on a busy machine it is over before the next look at the page.
+      window.started = [];
+      document.addEventListener("transitionrun", event => { for (const animation of document.getAnimations())
+        if (animation.effect?.target === event.target && animation.transitionProperty === event.propertyName && (animation.effect.pseudoElement || "") === event.pseudoElement)
+          window.started.push([event.target, [event.propertyName, event.pseudoElement, animation.effect.getTiming().duration]]); });
+      WafflePrefs.open("general");
+    });
     await page.waitForFunction(() => globalThis.WafflePrefsControls);
     const toggle = page.getByRole("switch", {name:"Autosave recovery snapshots while editing",exact:true});
-    const motion = () => toggle.evaluate(input => {
+    const motion = () => toggle.evaluate(async input => {
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
       const label = input.closest("label"), knob = getComputedStyle(label, "::after"), track = getComputedStyle(input);
-      const running = document.getAnimations().filter(animation => [input, label].includes(animation.effect?.target))
-        .map(animation => [animation.transitionProperty, animation.effect.pseudoElement || "", animation.effect.getTiming().duration]);
+      const running = window.started.splice(0).filter(([node]) => [input, label].includes(node)).map(([, transition]) => transition);
       return {knob:[knob.transitionProperty, knob.transitionDuration], track:[track.transitionProperty, track.transitionDuration], running};
     });
     const opened = await motion();
@@ -401,6 +425,12 @@ module.exports = async function preferencesLayout(browser) {
         assert.doesNotMatch(await pane.innerText(), /This page failed to load/, title);
         assert.ok(await pane.evaluate(el => el.clientWidth >= el.scrollWidth - 1), `${title} fits ${name}`);
         await checkPageLayout(pane, `${name} ${title}`, touch);
+        if (id === "routing") { // and once something is learned, which the Adaptive page lists too
+          await page.evaluate(() => WaffleRouteHabits.save(WaffleNavHost.project(), {...WaffleRouteHabits.empty(), routes:14, corners:{"45":20,"90":1,any:0,arc:0}}));
+          await pane.getByText("Learned from 14 routes.", {exact:true}).waitFor();
+          await checkPageLayout(pane, `${name} ${title} with habits`, touch);
+        }
+        if (id === "adaptive") await pane.getByText("Routing habits: Learned from 14 routes.", {exact:true}).waitFor();
         captionRows += await checkCaptions(page, pane, `${name} ${title}`);
         if (evidence) {
           if (id === "appearance") await page.waitForFunction(() => {
@@ -584,7 +614,7 @@ module.exports = async function preferencesLayout(browser) {
         // lie over the next row.
         await page.evaluate(() => { globalThis.__launched = []; globalThis.__act = WaffleNavHost.act; WaffleNavHost.act = id => { __launched.push(id); return true; }; });
         for (const [route, label, action] of [["extensions", "Open Extensions", "extensions"], ["extensions", "Open AI integration", "mcp"], ["extensions", "Open Scripting console", "scripting-console"],
-          ["keyboard", "Open Keyboard shortcuts", "keyboard-shortcuts"], ["keyboard", "Open Shortcut reference", "shortcuts"], ["library", "Open Library sources (.atrlib)", "library-sources"], ["library", "Open Library panel", "library-panel"]]) {
+          ["keyboard", "Open Keyboard shortcuts", "keyboard-shortcuts"], ["keyboard", "Open Shortcut reference", "shortcuts"], ["library", "Open Library sources", "library-sources"], ["library", "Open Library panel", "library-panel"]]) {
           await page.evaluate(route => { WafflePrefs.open(route); }, route);
           await dialog.getByRole("button", {name:label, exact:true}).click();
           await page.waitForFunction(action => __launched.at(-1) === action, action);
@@ -660,7 +690,7 @@ module.exports = async function preferencesLayout(browser) {
         assert.equal(await theme(), preview);
         await kept(preview);
         await page.evaluate(() => WaffleNavHost.act("theme-picker"));
-        await picker.getByRole("button", {name:"Appearance settings…",exact:true}).click();
+        await picker.getByRole("button", {name:"Appearance preferences…",exact:true}).click();
         await picker.waitFor({state:"hidden"});
         await appearance.waitFor();
         await close.click();

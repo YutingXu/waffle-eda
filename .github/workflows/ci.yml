@@ -105,7 +105,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ['1/2', '2/2']
+        shard: ['1/3', '2/3', '3/3']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -229,7 +229,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ['1/3', '2/3', '3/3']
+        shard: ['1/5', '2/5', '3/5', '4/5', '5/5']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -264,16 +264,31 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Each group of tests/integration-browser.cjs is in exactly one job (tests/maintenance/ci-suites.py checks it).
         include:
-          - label: projects-audits
-            groups: projects audits declared-edits object-locks lock-scope resolved-geometry saveback
-            palette: '0'
-          - label: interaction
+          - label: projects
+            groups: projects saveback resolved-geometry object-locks lock-scope
+          - label: audits
+            groups: audits late-openers
+          - label: live-tools
+            groups: live-tools declared-edits
+          - label: editor
             groups: editor-interaction editor-gpu
-            palette: '0'
+          - label: windows
+            groups: editor-windows
+          - label: commands
+            groups: editor-commands
+          - label: board
+            groups: editor-board history live-commands
           - label: interface-palette
-            groups: editor-interface titlebar typing
+            groups: editor-interface dialog-refresh
             palette: '1'
+          - label: titlebar
+            groups: titlebar
+          - label: typing
+            groups: typing
+          - label: typing-dialogs
+            groups: typing-dialogs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -296,15 +311,19 @@ jobs:
           WAFFLE_CI_INPLACE: '1'
           WAFFLE_SKIP_PERF: '1'
           WAFFLE_INTEGRATION_GROUPS: ${{ matrix.groups }}
-          WAFFLE_INCLUDE_PALETTE: ${{ matrix.palette }}
+          WAFFLE_INCLUDE_PALETTE: ${{ matrix.palette || '0' }}
         run: sh scripts/ci/linux-steps.sh browser-integration
 
   macos-jsc:
-    name: macOS JavaScriptCore suites (arm64)
+    name: macOS JavaScriptCore suites (${{ matrix.shard }})
     if: >-
       !inputs.windows_exact_package && !inputs.windows_view_feel && !inputs.macos_interactive
     runs-on: macos-15
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/2', '2/2']
     defaults:
       run:
         shell: zsh {0}
@@ -320,13 +339,52 @@ jobs:
         run: CARGO_HOME="$HOME/.cache/atrium-rust/cargo" RUSTUP_HOME="$HOME/.cache/atrium-rust/rustup" scripts/ci/install-rust.sh
       - name: JS suites under JavaScriptCore (known failures in tests/known-failures.txt)
         timeout-minutes: 50
+        env:
+          WAFFLE_SHARD: ${{ matrix.shard }}
         run: scripts/ci-local.sh jsc
+
+  macos-mcp:
+    name: macOS MCP (${{ matrix.shard }})
+    if: >-
+      !inputs.windows_exact_package && !inputs.windows_view_feel && !inputs.macos_interactive
+    runs-on: macos-15
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/2', '2/2']
+    defaults:
+      run:
+        shell: zsh {0}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/atrium-rust
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/rust-toolchain.toml', 'scripts/ci/install-rust.sh') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/atrium-ci/node-*
+          key: ci-node-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/install-node.sh') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/atrium-ci/ci-node-*
+          key: ci-npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/package-lock.json') }}
+      - name: Install the pinned Rust toolchain for application assets
+        run: CARGO_HOME="$HOME/.cache/atrium-rust/cargo" RUSTUP_HOME="$HOME/.cache/atrium-rust/rustup" scripts/ci/install-rust.sh
+      - name: MCP, headless parity, ECO end to end (${{ matrix.shard }})
+        timeout-minutes: 25
+        env:
+          WAFFLE_SHARD: ${{ matrix.shard }}
+        run: scripts/ci-local.sh mcp
 
   macos-core:
     name: macOS core & packaging (arm64)
     if: >-
       !inputs.windows_exact_package && !inputs.windows_view_feel && !inputs.macos_interactive
-    runs-on: macos-15
+    runs-on: xcode-27   # native/macos uses the macOS 27 SDK, which no macos-* image has
     timeout-minutes: 75
     defaults:
       run:
@@ -357,11 +415,7 @@ jobs:
       - name: Install the pinned Rust toolchain for application assets
         run: CARGO_HOME="$HOME/.cache/atrium-rust/cargo" RUSTUP_HOME="$HOME/.cache/atrium-rust/rustup" scripts/ci/install-rust.sh
       # Every step below runs even when an earlier one failed, so one run reports everything.
-      - name: MCP, headless parity, ECO end to end
-        timeout-minutes: 25
-        run: scripts/ci-local.sh mcp
       - name: Static checks (tokens, ratchets, reachability, shortcuts, startup budget, bundles)
-        if: ${{ !cancelled() }}
         timeout-minutes: 10
         run: scripts/ci-local.sh static
       - name: Rust/WebAssembly kernels (cargo test, reproducible engine-core.js, JS/Wasm equivalence)

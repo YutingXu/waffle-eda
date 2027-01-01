@@ -156,7 +156,7 @@ globalThis.WafflePaletteActions = (() => {
       const value = valueOf(r);
       if (!value) throw Error("Enter a resistance such as 10k, 4k7 or 220 Ω.");
       return placeLibrary(def, r, value);
-    }, {inline:["res", "resistor"], group:"Library", options:[named("value", "Resistance", def.value || "10 kΩ")],
+    }, {stands:def.id, inline:["res", "resistor"], group:"Library", options:[named("value", "Resistance", def.value || "10 kΩ")],
       describe:r => {const v = valueOf(r); return {options:[named("value", "Resistance", v || raw(r))], ...(v ? {label:"Resistor · " + v} : {detail:"Enter a resistance such as 10k or 4k7."})};},
       preview:r => ({kind:ctx.kind === "pcb" ? "footprint" : "symbol", def:{...def, value:valueOf(r) || raw(r)}})});
   }
@@ -291,7 +291,7 @@ globalThis.WafflePaletteActions = (() => {
     const out = [];
     const boost = ctx.net ? 130 : 0;
     out.push(row("pcb-track", "Route track", ctx.net || "Start routing at this point", "track wire route interactive routing", r => arm(r, "route", true), {boost}));
-    out.push(row("pcb-via", "Via", "Board layout", "place via drill plated through hole", async ({context:c}) => {
+    out.push(row("pcb-via", "Via", "Place a via at this point", "place via drill plated through hole", async ({context:c}) => {
       const V = await need("WaffleViaStack"), p = anchor(c);
       return add(c, "Place via", (doc, project) => V.place(doc, {id:model().id(), x:p[0], y:p[1], net:c.net || ""}, {project}));
     }));

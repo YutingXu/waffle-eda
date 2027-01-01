@@ -131,6 +131,7 @@
       failure = Error("The verified read did not match its native lease.");
     else if (error) {
       failure = Error(error);
+      if (typeof result?.code === "string" && result.code) failure.code = result.code;
       if (/^The export destination (?:changed|grant expired)/.test(error))
         Object.assign(failure,{code:"stale_destination"});
     }
@@ -321,7 +322,7 @@
           const revision = next.authoredRevision;
           const choice = await LP.confirmSave(next.name);
           if (!leave.current() || leave.inactive || next.disposed) { approved = false; break; }
-          if (choice === "Don’t Save") discarded.set(next, revision);
+          if (choice === "discard") discarded.set(next, revision);
           else if (choice !== "Save" || !await LP.saveForClose(host, next)) approved = false;
         }
         if (approved && id) {
@@ -404,6 +405,46 @@
     } catch (error) {globalThis.WaffleNavHost?.info(error.message); return false;}
   };
   // WebView2 replies arrive as host messages: {id,result,error} or {command}.
+  // Large folderRead payloads may arrive over WebView2 shared memory (sharedbufferreceived)
+  // in either order relative to their JSON metadata reply.
+  const sharedBuffers = new Map();
+  function deliverSharedReply(id, entry) {
+    if (!entry.reply || entry.buffers.size < entry.expected) return;
+    sharedBuffers.delete(id);
+    const {result, error} = entry.reply;
+    if (!error && Array.isArray(result?.files)) {
+      for (const file of result.files) {
+        const index = file?.__sharedBuffer;
+        if (typeof index === "number") {
+          const buf = entry.buffers.get(index);
+          if (!buf) { receive(id, null, "The shared project read buffer was missing.", false); return; }
+          file.bytes = buf;
+          delete file.__sharedBuffer;
+        }
+      }
+    }
+    receive(id, result, error, false);
+  }
+  webview?.addEventListener("sharedbufferreceived", event => {
+    const meta = event.additionalData;
+    let buffer = null;
+    try {
+      buffer = event.getBuffer();
+      if (meta?.type !== "folderReadBuffer" || typeof meta.id !== "number" || typeof meta.index !== "number" || !getPending(meta.id)) return;
+      if (!buffer) throw Error("it is empty");
+      const copy = new Uint8Array(buffer.byteLength);
+      copy.set(new Uint8Array(buffer));
+      let entry = sharedBuffers.get(meta.id);
+      if (!entry) sharedBuffers.set(meta.id, entry = {expected: 0, buffers: new Map(), reply: null});
+      entry.buffers.set(meta.index, copy);
+      deliverSharedReply(meta.id, entry);
+    } catch (error) { // The read ends here: its reply would wait for this buffer for ever.
+      sharedBuffers.delete(meta?.id);
+      receive(meta?.id, null, "The shared project read buffer could not be read: " + error.message, false);
+    } finally {
+      if (buffer) webview.releaseBuffer?.(buffer);
+    }
+  });
   webview?.addEventListener("message", event => {
     const message = event.data;
     if (!message || typeof message !== "object") return;
@@ -437,7 +478,21 @@
       if (Array.isArray(message.files)) return window.__waffleCopyNativeDocuments?.(message.files);
       return;
     }
-    if (typeof message.id === "number") window.__waffleReceive(message.id, message.result ?? null, message.error ?? null);
+    if (typeof message.id === "number") {
+      const result = message.result ?? null, error = message.error ?? null;
+      const sharedCount = !error && Array.isArray(result?.files)
+        ? result.files.reduce((n, f) => n + (typeof f?.__sharedBuffer === "number" ? 1 : 0), 0) : 0;
+      if (sharedCount > 0 && getPending(message.id)) {
+        let entry = sharedBuffers.get(message.id);
+        if (!entry) sharedBuffers.set(message.id, entry = {expected: sharedCount, buffers: new Map(), reply: null});
+        else entry.expected = sharedCount;
+        entry.reply = {result, error};
+        deliverSharedReply(message.id, entry);
+      } else {
+        sharedBuffers.delete(message.id);
+        window.__waffleReceive(message.id, result, error);
+      }
+    }
     else if (message.command === "pause-extensions") globalThis.WaffleExtensions?.pauseAll?.();
     else if (message.command === "review-foreign-close") window.__waffleReviewClose(message.importId,true);
     else if (message.command === "save-for-close") window.__waffleSaveForClose(true);
@@ -754,6 +809,8 @@
     toolWindow(payload){return request("toolWindow", payload);},
     workspaceWindow(payload){return request("workspaceWindow", payload);},
     chooseProjectFolder(payload){return request("chooseProjectFolder", payload);},
+    folderOpenChild(payload){return request("folderOpenChild", payload);},
+    folderOpenLocated(payload){return request("folderOpenLocated", payload);},
     async folderAdopt({fromSave = false,...payload}){
       const generation = projectGeneration;
       const attempt = pendingAdopt = {grant:payload.grant};
@@ -862,7 +919,8 @@
         branches:list.filter(x=>x.kind==="branch").map(x=>({name:x.short,revision:x.revision,current:x.name===r.ref})),
         tags:list.filter(x=>x.kind==="tag").map(x=>({name:x.short,revision:x.revision}))};
     },
-    async pickFile(extensions){const files=await request("pick",{extensions});return files.length?makeFile(files[0]):null;},
+    // multiple: more files than one can be chosen; the answer is a list.
+    async pickFile(extensions,{multiple=false}={}){const files=(await request("pick",{extensions,...(multiple&&{multiple})})).map(makeFile);return multiple?files:files[0]??null;},
     // Text exports travel as UTF-8 text; binary ones (zip, xlsx) as base64 data.
     exportFile(name,data,options){return request("export",data instanceof Uint8Array?{name,data:encodeBytes(data)}:{name,text:data},
       undefined,options?.diagnostics!==true);},
@@ -1005,7 +1063,7 @@
       return request("recentFiles").then(list=>{recent=Array.isArray(list)?list:[];return recent;},()=>recent);
     },
     linkRecentProjects(projectId){return request("linkRecentProjects",{projectId});},
-    async openRecent(entry,options){return (await request("openRecent",{path:entry?.path||String(entry),activate:options?.activate===true})).map(makeFile);},
+    async openRecent(entry,options){return (await request("openRecent",{path:entry?.path||String(entry),activate:options?.activate===true,...(options?.readOnly===true?{readOnly:true}:{})})).map(makeFile);},
     // run:external (app/external-tools.js) and local CLI agents (native/agent_tools.py, AgentTools.swift, AgentTools.cs):
     // isolated stores, native binary confirmation, no shell.
     externalToolList(){return request("externalToolList");},
@@ -1029,13 +1087,15 @@
       return ()=>{agentListeners.delete(fn);};
     },
     aiCredential(operation, provider){return request("aiCredential",{operation,provider});},
-    // macOS and Linux issue opaque grants from their folder pickers. Every path below is relative.
+    // The host issues opaque grants, from its folder picker and for the user's own library in Documents:
+    // {grant, name, root}, or null when that folder does not exist and create is false. Every path below is relative.
+    chooseLibraryFolder(purpose = "read"){return request("chooseLibraryFolder",{purpose});},
+    personalLibraryFolder(create = false){return request("personalLibraryFolder",{create:create===true});},
+    libraryFolderList(grant){return request("libraryFolderList",{grant});},
+    libraryFolderRead(grant, paths){return request("libraryFolderRead",{grant,paths});},
+    libraryFolderWrite(grant, path, text){return request("libraryFolderWrite",{grant,path,text});},
+    forgetLibraryFolder(grant){return request("forgetLibraryFolder",{grant});},
     ...(!webview ? {
-      chooseLibraryFolder(purpose = "read"){return request("chooseLibraryFolder",{purpose});},
-      libraryFolderList(grant){return request("libraryFolderList",{grant});},
-      libraryFolderRead(grant, paths){return request("libraryFolderRead",{grant,paths});},
-      libraryFolderWrite(grant, path, text){return request("libraryFolderWrite",{grant,path,text});},
-      forgetLibraryFolder(grant){return request("forgetLibraryFolder",{grant});},
       openKiCadLicence(){return request("openKiCadLicence");},
       // An external http(s) link the user followed opens in the system browser (shell.js).
       openURL(url){

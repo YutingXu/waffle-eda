@@ -1,5 +1,5 @@
 "use strict";
-// Two-way Sheet Entry & Port Synchronization (Design » Synchronise sheet entries and ports…).
+// Two-way Sheet Entry & Port Synchronization (Tools » Synchronise sheet entries and ports…).
 globalThis.WaffleSheetSync = (() => {
   const A = () => globalThis.Waffle;
   const SO = () => globalThis.WaffleSchObjects;
@@ -83,26 +83,71 @@ globalThis.WaffleSheetSync = (() => {
     return {pairs: list, rows, counts};
   }
 
-  function nextPortPoint(child, io) {
-    const a = A(), existingPorts = child.items.filter(isPortItem), leftSide = io !== "output";
-    let x = leftSide ? 12.7 : 180.34, y = 12.7;
-    if (existingPorts.length) {
-      const sameSide = existingPorts.filter(p => leftSide ? (p.angle || 0) !== 180 : (p.angle || 0) === 180);
-      const ref = sameSide.length ? sameSide : existingPorts;
-      x = leftSide ? Math.min(...ref.map(p => p.x)) : Math.max(...ref.map(p => p.x));
-      y = Math.max(...ref.map(p => p.y)) + GRID * 2;
-    } else if (child.items.length) {
-      const xs = [], ys = [];
+  function portPlacer(child, dropped) {
+    const a = A();
+    const occupied = new Map();
+    const noteOcc = (x, y, delta) => {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      const k = a.pointKey([x, y]), n = (occupied.get(k) || 0) + delta;
+      if (n > 0) occupied.set(k, n); else occupied.delete(k);
+    };
+    let stats = null;
+    const scanStats = () => {
+      let leftCount = 0, leftMinX = Infinity, leftMaxY = -Infinity;
+      let rightCount = 0, rightMaxX = -Infinity, rightMaxY = -Infinity;
+      let allMinX = Infinity, allMaxX = -Infinity, allMaxY = -Infinity;
+      let anyPt = false, minX = Infinity, maxX = -Infinity, minY = Infinity;
       for (const i of child.items) {
-        if (Number.isFinite(i.x) && Number.isFinite(i.y)) { xs.push(i.x); ys.push(i.y); }
-        else if (Array.isArray(i.points)) for (const q of i.points) { xs.push(q[0]); ys.push(q[1]); }
+        if (dropped.has(i)) continue;
+        if (isPortItem(i)) {
+          if (i.x < allMinX) allMinX = i.x;
+          if (i.x > allMaxX) allMaxX = i.x;
+          if (i.y > allMaxY) allMaxY = i.y;
+          if ((i.angle || 0) !== 180) {
+            leftCount++; if (i.x < leftMinX) leftMinX = i.x; if (i.y > leftMaxY) leftMaxY = i.y;
+          } else {
+            rightCount++; if (i.x > rightMaxX) rightMaxX = i.x; if (i.y > rightMaxY) rightMaxY = i.y;
+          }
+        }
+        if (Number.isFinite(i.x) && Number.isFinite(i.y)) {
+          anyPt = true; if (i.x < minX) minX = i.x; if (i.x > maxX) maxX = i.x; if (i.y < minY) minY = i.y;
+        } else if (Array.isArray(i.points)) {
+          for (const q of i.points) { anyPt = true; if (q[0] < minX) minX = q[0]; if (q[0] > maxX) maxX = q[0]; if (q[1] < minY) minY = q[1]; }
+        }
       }
-      if (xs.length) { x = a.snap(leftSide ? Math.min(...xs) - GRID * 4 : Math.max(...xs) + GRID * 4, GRID); y = a.snap(Math.min(...ys), GRID); }
-    }
-    const occupied = new Set(child.items.filter(i => Number.isFinite(i.x) && Number.isFinite(i.y)).map(i => a.pointKey([i.x, i.y])));
-    let py = a.snap(y, GRID);
-    for (let guard = 0; guard < 500 && occupied.has(a.pointKey([x, py])); guard++) py = a.snap(py + GRID * 2, GRID);
-    return [a.snap(x, GRID), py];
+      return {leftCount, leftMinX, leftMaxY, rightCount, rightMaxX, rightMaxY, allMinX, allMaxX, allMaxY, anyPt, minX, maxX, minY};
+    };
+    for (const i of child.items) if (!dropped.has(i)) noteOcc(i.x, i.y, 1);
+    return {
+      next(io) {
+        const s = stats ||= scanStats(), leftSide = io !== "output";
+        let x = leftSide ? 12.7 : 180.34, y = 12.7;
+        if (s.leftCount + s.rightCount > 0) {
+          const sameCount = leftSide ? s.leftCount : s.rightCount;
+          if (sameCount > 0) {
+            x = leftSide ? s.leftMinX : s.rightMaxX;
+            y = (leftSide ? s.leftMaxY : s.rightMaxY) + GRID * 2;
+          } else {
+            x = leftSide ? s.allMinX : s.allMaxX;
+            y = s.allMaxY + GRID * 2;
+          }
+        } else if (s.anyPt) {
+          x = a.snap(leftSide ? s.minX - GRID * 4 : s.maxX + GRID * 4, GRID);
+          y = a.snap(s.minY, GRID);
+        }
+        let py = a.snap(y, GRID);
+        for (let guard = 0; guard < 500 && occupied.has(a.pointKey([x, py])); guard++) py = a.snap(py + GRID * 2, GRID);
+        const pt = [a.snap(x, GRID), py];
+        noteOcc(pt[0], pt[1], 1);
+        if (pt[0] < s.allMinX) s.allMinX = pt[0];
+        if (pt[0] > s.allMaxX) s.allMaxX = pt[0];
+        if (pt[1] > s.allMaxY) s.allMaxY = pt[1];
+        if (leftSide) { s.leftCount++; if (pt[0] < s.leftMinX) s.leftMinX = pt[0]; if (pt[1] > s.leftMaxY) s.leftMaxY = pt[1]; }
+        else { s.rightCount++; if (pt[0] > s.rightMaxX) s.rightMaxX = pt[0]; if (pt[1] > s.rightMaxY) s.rightMaxY = pt[1]; }
+        return pt;
+      },
+      removed(item) { noteOcc(item.x, item.y, -1); stats = null; }
+    };
   }
 
   // Carries out the chosen rows. Throws why when a symbol cannot take its new entries without changing a net.
@@ -136,24 +181,37 @@ globalThis.WaffleSheetSync = (() => {
           so.fitSymbol(symbol);
         })) touch(parent, item);
       } catch (e) { if (e.quiet) e.message = (symbol.name || "Sheet") + ": " + e.message; throw e; }
+      const childById = new Map(child.items.map(i => [i.id, i]));
+      const dropped = new Set(), toRemove = new Set();
+      for (const r of group) if (r.action === "remove-port" && r.port) {
+        const p = childById.get(r.port.id);
+        if (p) toRemove.add(p);
+      }
+      if (toRemove.size && WE?.wireSnapshot) removedPortPolys.push(...WE.wireSnapshot(child, defs, [...toRemove]));
+      let placer = null;
       for (const r of group) {
         if (r.action === "add-port" && r.entry) {
-          const port = so.make("port", nextPortPoint(child, r.entry.io), {
+          placer ||= portPlacer(child, dropped);
+          const port = so.make("port", placer.next(r.entry.io), {
             text: r.name, io: r.entry.io || "unspecified", angle: r.entry.io === "output" ? 180 : 0,
             ...(r.entry.harnessType ? {harnessType: r.entry.harnessType} : {})
           });
-          child.items.push(port); touch(child, port); counts.addedPorts++;
+          child.items.push(port); childById.set(port.id, port); touch(child, port); counts.addedPorts++;
         } else if (r.action === "remove-port" && r.port) {
-          const idx = child.items.findIndex(i => i.id === r.port.id);
-          if (idx >= 0) {
-            if (WE?.wireSnapshot) removedPortPolys.push(...WE.wireSnapshot(child, defs, [child.items[idx]]));
-            touch(child, child.items.splice(idx, 1)[0]);
-            counts.removedPorts++;
+          const p = childById.get(r.port.id);
+          if (p && !dropped.has(p)) {
+            dropped.add(p); childById.delete(r.port.id); placer?.removed(p);
+            touch(child, p); counts.removedPorts++;
           }
         } else if (r.action === "port-from-entry" && r.entry && r.port) {
-          const p = child.items.find(i => i.id === r.port.id);
+          const p = childById.get(r.port.id);
           if (p) { syncAttrs(p, r.entry); touch(child, p); counts.updatedPorts++; }
         }
+      }
+      if (dropped.size) {
+        let next = 0;
+        for (const item of child.items) if (!dropped.has(item)) child.items[next++] = item;
+        child.items.length = next;
       }
       if (removedPortPolys.length && WE?.finish) {
         for (const j of WE.finish(child, defs, [], {beforePolys: removedPortPolys})) touch(child, j);

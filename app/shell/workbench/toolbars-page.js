@@ -300,7 +300,7 @@ globalThis.WaffleToolbarsPage = (() => {
       }
       for (const c of G.WaffleKeymap?.commands() || []) {
         if (c.palette === false) continue;
-        const label = c.titles?.[kind] || c.title;
+        const label = G.WaffleKeymap.nameOf(c, kind, true);
         if (want && (label + " " + c.id + " " + c.category).toLowerCase().includes(want)) keep(c.id, label, c.category);
       }
       return [...out.values()];

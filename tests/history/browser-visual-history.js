@@ -94,6 +94,10 @@ async function run(browser){
         await page.evaluate(()=>[histCase.oldValue,histCase.x+5]));
       await page.evaluate(()=>WaffleNavHost.act("undo"));
       assert.equal(await page.evaluate(()=>WaffleNavHost.doc().items.find(i=>i.id===histCase.id).value),"Butter test");
+      // A step that sets one plain value says what it was and became; one that moves an object does not.
+      const renamed=await page.evaluate(()=>{const h=WaffleNavHost,d=h.doc(),was=d.name;h.edit(()=>{d.name="Renamed";},"",()=>[{doc:d,items:[],fields:true}]);return was+" → Renamed";});
+      await panel.locator('.hist-row.is-current .ui-row-detail').getByText(renamed+" · ").waitFor();
+      assert.doesNotMatch(await entry.locator(".ui-row-detail").textContent(),/→/);await page.evaluate(()=>WaffleNavHost.act("undo"));
       await list.focus();await page.keyboard.press("Home");await panel.locator(".hist-preview:not([hidden])").waitFor();
       await page.keyboard.press("Escape");await panel.locator(".hist-preview").waitFor({state:"hidden"});
       await closeTab(page,"history");

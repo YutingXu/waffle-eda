@@ -5,7 +5,7 @@ if (!globalThis.WaffleDesignQueryParser && typeof require === "function") requir
 // Scope: non-geometric clauses only (geometric predicates wait for #292).
 globalThis.WaffleQueryBuilder = (() => {
   const G = globalThis;
-  const KIND_LABELS = {object: "Any object", part: "Component / Part", led: "LED", netlabel: "Net label", power: "Power port"};
+  const KIND_LABELS = {object: "Any object", part: "Component / part", led: "LED", netlabel: "Net label", power: "Power port"};
   const KIND_IDS = [
     "object", "part", "resistor", "capacitor", "inductor", "led", "track", "arc", "via", "pad", "pin",
     "hole", "net", "polygon", "region", "fill", "text", "label", "wire", "bus", "netlabel", "port", "power", "keepout", "signal", "tag"
@@ -149,7 +149,7 @@ globalThis.WaffleQueryBuilder = (() => {
       const inner = astNodeToClause(node.arg, source);
       return inner && !inner.negated ? {...inner, negated: true} : raw();
     }
-    if (node.type === "compare" && node.field) {
+    if (node.type === "compare" && node.field && node.left?.type !== "text") {
       const rt = node.right?.type;
       if (rt === "text") return {type: "compare", negated: false, field: node.field, op: node.op, value: String(node.value ?? ""), unit: "", quoted: true};
       if (rt === "word" && /^(true|false)$/i.test(String(node.right.value ?? "")))

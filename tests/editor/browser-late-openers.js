@@ -23,13 +23,15 @@ async function run(browser, only, show) {
     await page.evaluate(() => WaffleLazy.need("WaffleUIKit"));
     let hold = false;
     await page.route(url => url.protocol === "file:", route => { if (hold) held.push(route); else route.continue().catch(() => {}); });
-    // Shows the first object of a kind on a board or a sheet, alone selected; says where it is on the screen.
+    // Shows the first object of a kind on a board or a sheet, alone selected, in the design as it was before the last entry
+    // (Delete takes the object away, and an entry may name it); says where it is on the screen.
     const object = (kind, item) => page.evaluate(async ([kind, item]) => {
       const h = WaffleNavHost;
-      if (!h.project().documents.some(d => d.id === globalThis.lateDemo?.[kind])) {
+      if (h.revision() !== globalThis.lateRevision) {
         globalThis.lateProject ||= structuredClone(h.project());
         await h.replaceProject(structuredClone(globalThis.lateProject), {force:true, dirty:false});
         globalThis.lateDemo = Object.fromEntries(h.project().documents.map(d => [d.kind, d.id]));
+        globalThis.lateRevision = h.revision();
       }
       h.selectDocument(globalThis.lateDemo[kind]); if (h.tool?.() !== "select") h.act("select");
       const found = item && h.doc().items.find(i => i.kind === item);

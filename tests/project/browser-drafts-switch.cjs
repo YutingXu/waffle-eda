@@ -47,6 +47,8 @@ require("../support/async-suite.cjs")(async () => {
     await s.page.evaluate(() => { globalThis.ATRIUM_UNDO_VERIFY = "throw"; WafflePower.setMode("always"); WaffleNavHost.act("open"); });
     await s.page.waitForFunction(() => { const f = WaffleNavHost.folderProject?.(); return f && f.hasPresented(f.activeId); }, null, {timeout: 30000});
     await s.page.evaluate(() => WaffleNavHost.requireProjectClosure({purpose: "release"}));
+    // The headless API is for hosts without a page, which load its keeper themselves (mcp/headless.js), as this one does.
+    await s.page.addScriptTag({url: "kernel/transactions/headless-keeper.js"});
     if (loadHistory) await s.page.evaluate(() => WaffleLazy.need("WaffleRevisionsUI"));
     return s;
   };
@@ -369,7 +371,7 @@ require("../support/async-suite.cjs")(async () => {
       await page.waitForFunction(() => WaffleRevisions.working(WaffleNavHost.project()).letter === "D");
       await page.waitForFunction(() => !!document.activeElement?.closest("dialog.revisions-dialog tbody tr"));
       await rowAction(page, "Delete the draft Rev E");
-      await page.getByRole("dialog", {name: "Delete draft", exact: true}).getByRole("button", {name: "Delete", exact: true}).click();
+      await page.getByRole("dialog", {name: "Delete the draft Rev E?", exact: true}).getByRole("button", {name: "Delete", exact: true}).click();
       await page.waitForFunction(() => !WaffleRevisions.find(WaffleNavHost.project(), "E"));
       await page.waitForFunction(() => !!document.activeElement?.closest("dialog.revisions-dialog tbody tr"));
       assert.match(await status(page), /Undo brings it back/);

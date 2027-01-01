@@ -32,8 +32,8 @@ if (!globalThis.WaffleCopper && typeof require === "function") require("../../ke
 // replicatePlan()/applyReplicate() copy a reference room's placement and routing to the
 // other rooms of the same sheet (Altium's Copy Room Formats), as one edit, turned and mirrored
 // per room as its outline shows or as the caller gives (detectTurn).
-// sheetParts(), ercParts() and netlist() give ECO, ERC, BOM and the netlist the expanded
-// channels. Everything here is DOM-free and runs headless; the dialogs are multichannel-ui.js (WaffleMultichannelUI).
+// sheetParts() and ercParts() give ECO, ERC and BOM the expanded channels.
+// Everything here is DOM-free and runs headless; the dialogs are multichannel-ui.js (WaffleMultichannelUI).
 if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 globalThis.WaffleMultichannel = (() => {
   const A = () => globalThis.Waffle, H = () => globalThis.WaffleHierarchy, R = () => globalThis.WaffleRooms, B = () => globalThis.WaffleBoardEdit, ST = () => globalThis.WaffleStackup;
@@ -48,8 +48,10 @@ globalThis.WaffleMultichannel = (() => {
     const out = [];
     for (const doc of project?.documents || []) {
       if (doc.kind !== "schematic" || !Array.isArray(doc.channelGroups)) continue;
+      const seenPrefixes = new Set();
       doc.channelGroups.forEach((group, k) => {
-        const tag = doc.channelGroups.slice(0, k).some(g => g.prefix === group.prefix) ? " (group " + (k + 1) + ")" : "";
+        const tag = seenPrefixes.has(group.prefix) ? " (group " + (k + 1) + ")" : "";
+        seenPrefixes.add(group.prefix);
         for (const channel of group.channels || []) out.push({doc, group, channel, name:doc.name + " " + channel.label + tag});
       });
     }
@@ -253,12 +255,29 @@ globalThis.WaffleMultichannel = (() => {
   // ------------------------------------------------------------------ expanded parts
   // A view of a schematic part as one channel's component: ref and link are the channel's,
   // every other field reads and writes the schematic part.
+  const VIRTUAL = new Set(["ref", "link", "mcInstance", "mcSource", "channel"]);
   function virtual(part, inst, project) {
     if (!inst?.suffix) return part;
     const ref = inst.designator(part), link = chLink(part.link, inst);
-    return new Proxy(A().partParameters.appliedChannel(project, part, link), {
-      get(t, k) {return k === "ref" ? ref : k === "link" ? link : k === "mcInstance" ? inst : k === "mcSource" ? t : k === "channel" ? inst.channelScope : t[k];},
-      set(t, k, v) {if (k !== "ref" && k !== "link") t[k] = v; return true;}
+    const view = A().partParameters.appliedChannel(project, part, link), overlay = view !== part ? view : null;
+    let written = null;
+    const readOverlay = k => !!overlay && !written?.has(k) && Object.hasOwn(overlay, k);
+    return new Proxy(part, {
+      get(t, k) {return k === "ref" ? ref : k === "link" ? link : k === "mcInstance" ? inst : k === "mcSource" ? t : k === "channel" ? inst.channelScope : readOverlay(k) ? overlay[k] : t[k];},
+      has(t, k) {return VIRTUAL.has(k) || readOverlay(k) || k in t;},
+      ownKeys(t) {if (!overlay) return Reflect.ownKeys(t); const ks = new Set(Reflect.ownKeys(t)); for (const k of Reflect.ownKeys(overlay)) if (!written?.has(k)) ks.add(k); return [...ks];},
+      getOwnPropertyDescriptor(t, k) {
+        if (k === "ref" || k === "link" || k === "channel") {
+          const val = k === "ref" ? ref : k === "link" ? link : inst.channelScope;
+          const d = Reflect.getOwnPropertyDescriptor(t, k);
+          return d ? {...d, value: val} : (k === "channel" && Reflect.isExtensible(t) ? {value: val, writable: true, enumerable: true, configurable: true} : d);
+        }
+        if (readOverlay(k)) { const d = Object.getOwnPropertyDescriptor(overlay, k); if (d) return {...d, configurable: true}; }
+        return Reflect.getOwnPropertyDescriptor(t, k);
+      },
+      set(t, k, v) {if (!VIRTUAL.has(k)) { t[k] = v; if (overlay) (written ??= new Set()).add(k); } return true;},
+      defineProperty(t, k, d) {if (VIRTUAL.has(k)) return false; const ok = Reflect.defineProperty(t, k, d); if (ok && overlay) (written ??= new Set()).add(k); return ok;},
+      deleteProperty(t, k) {if (!VIRTUAL.has(k)) { delete t[k]; if (overlay) (written ??= new Set()).add(k); } return true;}
     });
   }
   // The parts of one sheet across all its instances, or null when the sheet is not part
@@ -277,31 +296,6 @@ globalThis.WaffleMultichannel = (() => {
     if (!hasChannels(all)) return null;
     return sheets.flatMap(s => (sheetParts(project, s, {instances:all}) || s.items.filter(isPart)).map(i => ({i, doc:s})));
   }
-  // JSON netlist over every channel (the format of WaffleAPI's netlist, plus channel).
-  function netlist(project, defs = new Map(project.library.map(d => [d.id, d]))) {
-    if (!H() || !hasChannels(instances(project).instances)) return null;
-    const hier = H().compile(project, {defs}), insts = decorate(project, hier.instances);
-    const comps = [], nets = new Map();
-    for (const inst of insts) {
-      const map = hier.byInstance.get(inst.id);
-      for (const item of inst.doc.items) {
-        if (!isPart(item)) continue;
-        const v = virtual(item, inst), def = defs.get(item.def);
-        const pins = (A().geometries(def, "schematic")?.pins || []).filter(pin => !pin.hidden || pin.net);
-        const rows = pins.map(pin => {
-          const net = map?.byPin.get(item.id + "/" + pin.number) || pin.net || "NC_" + v.ref + "_" + pin.number;
-          if (!nets.has(net)) nets.set(net, []);
-          nets.get(net).push(v.ref + "." + pin.number);
-          return {number:String(pin.number), name:pin.name || "", net, ...(typeof pin.fn === "string" && pin.fn ? {fn:pin.fn} : {}), ...(pin.part ? {unit:pin.part} : {})};
-        }).sort((a, b) => natural(a.number, b.number));
-        comps.push({id:item.id, ref:v.ref, value:item.value || "", definition:def?.name || "", footprint:Waffle.placedFootprint(defs, item)?.name || null, sheet:inst.doc.id,
-          channel:inst.suffix ? inst.suffix.slice(1) : null, pins:rows});
-      }
-    }
-    comps.sort((a, b) => natural(a.ref, b.ref));
-    return {project:project.name, components:comps, nets:[...nets].map(([name, pins]) => ({name, pins})).sort((a, b) => a.name.localeCompare(b.name))};
-  }
-
   // ------------------------------------------------------------------ board sync
   function bboxOf(points) {return R().bbox(points);}
   // Footprint extent at the origin, unrotated.
@@ -346,10 +340,23 @@ globalThis.WaffleMultichannel = (() => {
     if (!groups.size) return null;
     const defs = new Map(project.library.map(d => [d.id, d])), cfg = settings(project), made = [];
     const have = new Set(R().list(board).map(r => r.channel).filter(Boolean));
+    const docPartOrder = new WeakMap();
+    const partOrderOf = doc => {
+      let map = docPartOrder.get(doc);
+      if (!map) {
+        map = new Map();
+        let k = 0;
+        for (const sp of doc.items) if (isPart(sp)) map.set(sp.link, k++);
+        docPartOrder.set(doc, map);
+      }
+      return map;
+    };
     const blocks = [...groups].filter(([scope]) => !have.has(scope)).map(([scope, entries]) => {
-      const order = new Map();
-      for (const e of entries) e.inst.doc.items.filter(isPart).forEach((sp, k) => order.set(e.inst.id + "|" + sp.link, e.inst.order * 1e5 + k));
-      entries.sort((a, b) => (order.get(a.inst.id + "|" + a.item.sourceLink) ?? 0) - (order.get(b.inst.id + "|" + b.item.sourceLink) ?? 0));
+      const keyOf = e => {
+        const k = partOrderOf(e.inst.doc).get(e.item.sourceLink);
+        return k === undefined ? 0 : e.inst.order * 1e5 + k;
+      };
+      entries.sort((a, b) => keyOf(a) - keyOf(b));
       return {scope, inst:byId.get(scope), entries, ar:arrange(entries, defs)};
     }).sort((a, b) => (a.inst?.order ?? 0) - (b.inst?.order ?? 0));
     const o = Array.isArray(bounds) && bounds.length === 4 ? [bounds[0], bounds[1]] : [0, 0];
@@ -379,7 +386,8 @@ globalThis.WaffleMultichannel = (() => {
   // in inlineChannels() and, given the hierarchy's instances, other channel rooms no instance has.
   function staleRooms(project, board, insts = null) {
     const live = new Set(inlineChannels(project).map(e => e.channel.id));
-    return (Array.isArray(board.rooms) ? board.rooms : []).filter(r => r.channel && (r.channelGroup ? !live.has(r.channel) : !!insts && !insts.some(i => i.id === r.channel)));
+    const instIds = insts ? new Set(insts.map(i => i.id)) : null;
+    return (Array.isArray(board.rooms) ? board.rooms : []).filter(r => r.channel && (r.channelGroup ? !live.has(r.channel) : !!instIds && !instIds.has(r.channel)));
   }
   function syncPlan(project, boardId, defs = new Map(project.library.map(d => [d.id, d])), opts = {}) {
     if (!H()) throw Error("The sheet hierarchy is not loaded.");
@@ -391,7 +399,8 @@ globalThis.WaffleMultichannel = (() => {
     const parts = board.items.filter(isPart), byLink = new Map(), claimed = new Set(), expected = new Set();
     for (const p of parts) if (p.link && !byLink.has(p.link)) byLink.set(p.link, p);
     const scopes = new Map(); // channel scope -> {inst, adds:[]}
-    const scopeOf = id => insts.find(i => i.id === id);
+    const instById = new Map(insts.map(i => [i.id, i]));
+    const scopeOf = id => instById.get(id);
     for (const inst of insts) {
       if (!inst.suffix) continue;
       const map = hier.byInstance.get(inst.id);
@@ -440,11 +449,20 @@ globalThis.WaffleMultichannel = (() => {
     const padNets = new Set();
     for (const p of [...after.values(), ...plan.add]) for (const v of Object.values(p.pinNets || {})) if (v) padNets.add(v);
     for (const [from, to] of netMoves) if (to.size === 1 && !padNets.has(from)) plan.renames.push({from, to:[...to][0]});
-    const members = scope => [...after.values()].filter(p => p.channel === scope);
+    const afterByChannel = new Map();
+    for (const p of after.values()) if (p.channel) {
+      let list = afterByChannel.get(p.channel);
+      if (!list) afterByChannel.set(p.channel, list = []);
+      list.push(p);
+    }
+    const members = scope => afterByChannel.get(scope) || [];
+    const boardRooms = R().list(board);
+    const roomByChannel = new Map();
+    for (const r of boardRooms) if (r.channel && !roomByChannel.has(r.channel)) roomByChannel.set(r.channel, r);
     const occupied = [];
     if (board.outline?.length) occupied.push(...board.outline);
     for (const i of board.items) {const b = bboxOf(A().itemPoints(i, defs.get(i.def), "pcb")); if (b) occupied.push([b[0], b[1]], [b[2], b[3]]);}
-    for (const r of R().list(board)) occupied.push(...r.points);
+    for (const r of boardRooms) occupied.push(...r.points);
     const occ = bboxOf(occupied) || [0, 0, 0, 0];
     const fresh = [];
     for (const [scope, s] of scopes) {
@@ -464,10 +482,12 @@ globalThis.WaffleMultichannel = (() => {
       const cols = Math.ceil(Math.sqrt(fresh.length)), gap = 2 * cfg.margin + 2;
       // Leave room for a channel laid out like one already on the board (its room, or its
       // parts), so copying that layout later does not make rooms overlap.
-      const laid = [0, 0];
-      for (const scope of new Set([...after.values()].filter(p => !p.channelGroup).map(p => p.channel).filter(Boolean))) {
-        const room = R().list(board).find(r => r.channel === scope), have = members(scope);
-        const b = room ? bboxOf(room.points) : have.length ? bboxOf(have.flatMap(p => R().partPoints(p, defs.get(p.def)))) : null;
+      const laid = [0, 0], seenScopes = new Set();
+      for (const p of after.values()) {
+        if (p.channelGroup || !p.channel || seenScopes.has(p.channel)) continue;
+        seenScopes.add(p.channel);
+        const room = roomByChannel.get(p.channel), have = members(p.channel);
+        const b = room ? bboxOf(room.points) : have.length ? bboxOf(have.flatMap(q => R().partPoints(q, defs.get(q.def)))) : null;
         if (b) {laid[0] = Math.max(laid[0], b[2] - b[0] + (room ? 0 : 2 * cfg.margin)); laid[1] = Math.max(laid[1], b[3] - b[1] + (room ? 0 : 2 * cfg.margin));}
       }
       const cw = Math.max(laid[0] + 2, ...fresh.map(f => f.ar.size[0] + gap)), ch = Math.max(laid[1] + 2, ...fresh.map(f => f.ar.size[1] + gap));
@@ -477,12 +497,17 @@ globalThis.WaffleMultichannel = (() => {
       });
     }
     // One room per channel with components.
-    const all = [...after.values(), ...plan.add];
-    const roomed = new Set(R().list(board).map(r => r.channel).filter(Boolean));
+    const allByChannel = new Map();
+    for (const [ch, list] of afterByChannel) allByChannel.set(ch, list.slice());
+    for (const p of plan.add) if (p.channel) {
+      let list = allByChannel.get(p.channel);
+      if (!list) allByChannel.set(p.channel, list = []);
+      list.push(p);
+    }
     for (const inst of insts) {
-      if (!inst.channelLabel || roomed.has(inst.id)) continue;
-      const mine = all.filter(p => p.channel === inst.id);
-      if (!mine.length) continue;
+      if (!inst.channelLabel || roomByChannel.has(inst.id)) continue;
+      const mine = allByChannel.get(inst.id);
+      if (!mine?.length) continue;
       const points = R().around(mine, defs, cfg.margin);
       plan.rooms.push(R().make({name:inst.suffix.slice(1), points, channel:inst.id, sheet:inst.doc.id}));
     }
@@ -600,7 +625,8 @@ globalThis.WaffleMultichannel = (() => {
     targets = targets.filter(t => t !== ref);
     if (!targets.length) throw Error("No other room shows the same sheet as " + ref.name + ".");
     const given = givenTurns(rooms, o.transforms);
-    for (const id of given.keys()) if (!targets.some(t => t.id === id)) throw Error("Room " + rooms.find(r => r.id === id).name + " is not a target.");
+    const targetIds = new Set(targets.map(t => t.id));
+    for (const id of given.keys()) if (!targetIds.has(id)) throw Error("Room " + rooms.find(r => r.id === id).name + " is not a target.");
     const refParts = R().members(board, ref);
     if (!refParts.length) throw Error("Room " + ref.name + " has no components.");
     const o0 = R().origin(ref), refByKey = new Map(refParts.map(p => [keyOf(p), p])), copies = [];
@@ -643,7 +669,10 @@ globalThis.WaffleMultichannel = (() => {
         // the reference's side before set takes the reference's state there (set's layer then only normalises how that
         // side is written); side flips it afterwards, for a mirrored copy. A part with another footprint keeps its own
         // text positions and only changes side when a mirrored copy needs it to.
-        const move = {id:tp.id, to, set, unset};
+        const move = {id:tp.id, to, set, unset}, M = A().pcbMirror;
+        // The reference's angle, turn and texts go with its footprint's drawing; an imported bottom one is drawn half a turn round.
+        if (same || turn.mirror || sideOf(tp) === sideOf(rp)) to.over = M.turned(defs.get(rp.def), defs, rp) !== !!turn.mirror;
+        const from = to.over != null && !same && to.over !== M.turned(defs.get(tp.def), defs, tp) ? M.halfTurnedPart(rp) : rp;
         if (same) {
           set.def = rp.def; if (rp.layer != null) set.layer = rp.layer; else unset.push("layer");
           to.side = sideOf(rp);
@@ -652,7 +681,7 @@ globalThis.WaffleMultichannel = (() => {
           rep.footprints.push(tp.ref);
           if (turn.mirror && sideOf(tp) === sideOf(rp)) move.side = otherSide(sideOf(rp));
         }
-        if (same || !turn.mirror) for (const k of COPY_FIELDS) if (rp[k] !== undefined) set[k] = A().clone(rp[k]); else if (tp[k] !== undefined) unset.push(k);
+        if (same || !turn.mirror) for (const k of COPY_FIELDS) if (from[k] !== undefined) set[k] = A().clone(from[k]); else if (tp[k] !== undefined) unset.push(k);
         plan.moves.push(move); rep.placed++;
       }
       const matched = new Set(mates.map(m => m[1].id));
@@ -712,7 +741,7 @@ globalThis.WaffleMultichannel = (() => {
     const routed = copies.filter(([c]) => c.kind === "track" || c.kind === "via").map(([c]) => c);
     if (!routed.length) return copies;
     const RU = globalThis.WaffleRules;
-    if (!RU?.resolver) throw Error("Copy room formats needs the design rules module (rules.js) to keep copied routing clear of the copper that stays.");
+    if (!RU?.resolver) throw Error("Copy room formats needs the design rules module to keep copied routing clear of the copper that stays.");
     const K = RU.kit, rules = RU.resolver(board, {project}), reach = rules.clearanceMax, far = r => [r.box[0] - reach, r.box[1] - reach, r.box[2] + reach, r.box[3] + reach];
     // The copies' copper features, and the copper that stays near them: tracks and vias not removed, pads of parts that do not move.
     const made = K.extract(WaffleCopper.part(board, routed), defs, {copperOnly:true}).copper, near = WaffleSpatial.create(made, far);
@@ -745,7 +774,13 @@ globalThis.WaffleMultichannel = (() => {
     items.push(...flipped.items);
     const gone = new Set(plan.remove);
     if (gone.size) {
-      for (let k = board.items.length - 1; k >= 0; k--) if (gone.has(board.items[k].id)) {items.push(board.items[k]); board.items.splice(k, 1);}
+      let next = 0;
+      for (let k = 0; k < board.items.length; k++) {
+        const it = board.items[k];
+        if (gone.has(it.id)) items.push(it);
+        else board.items[next++] = it;
+      }
+      board.items.length = next;
       WaffleCopper.drop(board, gone);
     }
     for (const i of plan.add) {const made = A().clone(i); board.items.push(made); items.push(made);}
@@ -790,7 +825,7 @@ globalThis.WaffleMultichannel = (() => {
     return out;
   }
 
-  const exported = {NAMING, settings, validate, store, designator, formulaDesignator, overrideKey, overrideOf, setOverride, clearOverrides, overrideRows, decorate, instances, channels, inlineChannels, staleRooms, chLink, baseLink, virtual, sheetParts, ercParts, netlist,
+  const exported = {NAMING, settings, validate, store, designator, formulaDesignator, overrideKey, overrideOf, setOverride, clearOverrides, overrideRows, decorate, instances, channels, inlineChannels, staleRooms, chLink, baseLink, virtual, sheetParts, ercParts,
     ecoRooms, syncPlan, applySync, renameChannels, syncSummary, detectTurn, replicatePlan, applyReplicate, replicateSummary, replicateIssues,
     // for the dialogs (multichannel-ui.js)
     isPart, plural, referenceGuess, idleWhy, sameChannelGroup, TURNS};

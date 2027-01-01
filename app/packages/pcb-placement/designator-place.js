@@ -123,7 +123,7 @@ globalThis.WaffleDesignators = (() => {
    *  opts.project        project, for project-level rules
    */
   const plan = (doc, defs, opts = {}) => engineFor("plan").run(doc, defs, opts, null);
-  /** relayout(doc, defs, ids, opts): after moving/rotating parts. Keeps their managed designators that still fit. */
+  /** relayout(doc, defs, ids, opts): after moving/rotating parts. Keeps their managed designators that still fit, and with opts.asDrawn also those that nobody placed. */
   const relayout = (doc, defs, ids, opts = {}) => engineFor("relayout")?.run(doc, defs, opts, [...ids]) ||
     {moves: [], unplaced: [], shrunk: [], issues: [], stats: {parts: 0, ms: 0, note: "Designator placement is loading."}};
   function apply(doc, p) {

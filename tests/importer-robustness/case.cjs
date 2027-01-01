@@ -30,7 +30,7 @@ globalThis.WaffleDiagnostics = {performance: null};
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const mod of ["model", "parts", "altium-ids", "source-file", "altium-rules", "pcb-pours", "sch-import", "pcb-import",
   "io", "translator-table", "translator-registry", "worker-pool", "jobs", "job-host", "import-worker-client", "translator-jobs", "board-shape", "board-shape-sources", "sexpr", "import-formats", "import-kicad", "import-eagle", "import-easyeda-log", "import-easyeda", "library-import-kicad",
-  "library-import-altium", "import-link", "rules", "design-reader", "zip", "theme", "kicad-models", "step-import", "step-jobs"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
+  "library-import-altium", "import-link", "import-rules", "rules", "design-reader", "zip", "theme", "kicad-models", "step-import", "step-jobs"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
 
 function diagnostic(message) {
   assert.equal(typeof message, "string");
@@ -55,7 +55,7 @@ function legacyStreams(bytes) {
   return new Map(entries);
 }
 function checkStreams(bytes, expected) {
-  const actual = WaffleIO.streams(new Uint8Array(bytes));
+  const actual = WaffleAltiumIO.streams(new Uint8Array(bytes));
   assert.deepEqual([...actual.keys()], [...expected.keys()], "original compound directory order");
   for (const [name, content] of actual) assert.ok(expected.get(name).equals(content), name + " stream bytes");
 }
@@ -98,7 +98,7 @@ async function stepReference(library, mode) {
   };
   const kept = new Map(); globalThis.localStorage = {getItem: k => kept.get(k) ?? null, setItem: (k, v) => { kept.set(k, String(v)); }, removeItem: k => { kept.delete(k); }};
   await WaffleKiCadModels.choose();
-  const text = await WaffleKiCadModels.load(model.file);
+  const text = await WaffleKiCadModels.read(model.link || model.file).then(b => new TextDecoder().decode(b), () => null);
   if (mode === "missing" || mode === "truncated") {
     assert.equal(text, null);
     assert.equal(reads, mode === "missing" ? 1 : 0);

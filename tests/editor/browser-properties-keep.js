@@ -142,6 +142,25 @@ module.exports = async function propertiesKeep(browser) {
       assert.equal(r.same, true, label + ": after undo the panel reads as one built afresh");
     }
 
+    // What it says of an object is the same whichever tools were opened before: a board with only a fab preset has the
+    // limits of that preset's profile, which the panel loads itself.
+    {
+      assert.equal(await run(() => !!globalThis.WaffleFabProfiles), false, "nothing has loaded the fab profiles yet");
+      const said = await run(async () => {
+        const h = WaffleNavHost, d = h.doc(), v = {id: "fab-via", kind: "via", x: 5, y: 5, net: "", layer: "Multi", diameter: .6, drill: .3, viaInPad: true, ipc4761: "VII"};
+        h.edit(() => { d.items.push(v); d.fabPreset = {id: "jlcpcb-2l-enig"}; }, "Preset", [v, {doc: d, items: [], fields: ["fabPreset"]}]);
+        h.select([v.id]);
+        for (const end = Date.now() + 5000; !globalThis.WaffleFabProfiles && Date.now() < end;) await __frames();
+        const first = await __quiet(), kind = h.doc().kind;
+        await WaffleLazy.need(["via", "viaStack", "viaTemplates", "fabProfiles", "dfm-check", "drc"].flatMap(a => WaffleLazy.forAction(a, kind)));
+        h.inspect(); const second = await __quiet();
+        h.act("undo"); await __quiet();
+        return {first, second};
+      });
+      assert.match(said.first, /does not offer via-in-pad/);
+      assert.equal(said.first, said.second, "a via reads the same before and after the board's tools are opened");
+    }
+
     // Two objects selected: the same rule.
     {
       const [a, b] = kinds[0], other = kinds[1][0];

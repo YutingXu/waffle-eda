@@ -229,6 +229,10 @@ enum HostFiles {
         return base.appendingPathComponent("Waffle", isDirectory: true)
     }()
 
+    /// The user's Documents folder, which holds the personal library. Tests and the harness point this at a scratch folder.
+    static var documentsDirectory: URL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Documents", isDirectory: true)
+
     static func failure(_ message: String, code: Int = 1) -> NSError {
         NSError(domain: "WaffleHost", code: code, userInfo: [NSLocalizedDescriptionKey: message])
     }
@@ -312,14 +316,38 @@ enum HostFiles {
 /// Recent projects: canonical paths of native projects and Altium manifests chosen by the user.
 final class RecentProjects {
     private let file = "recent-projects.json"
-    private(set) var entries: [(name: String, path: String, openedAt: Double)] = []
+    private(set) var entries: [(name: String, path: String, openedAt: Double, projectId: String?)] = []
 
     init() { reload() }
+
+    private static func validProjectId(_ value: Any?) -> String? {
+        guard let s = value as? String, !s.isEmpty, s.utf8.count <= 1024,
+              !s.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else { return nil }
+        return s
+    }
+
+    static func manifestProjectId(_ path: String) -> String? {
+        guard (path as NSString).pathExtension.lowercased() == "waffle" else { return nil }
+        let fd = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { Darwin.close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
+        var buf = [UInt8](repeating: 0, count: 65536)
+        let n = Darwin.read(fd, &buf, buf.count)
+        guard n > 0 else { return nil }
+        let slice = buf[..<n]
+        let end = slice.firstIndex(of: 10) ?? slice.endIndex
+        guard let head = try? JSONSerialization.jsonObject(with: Data(slice[..<end])) as? [String: Any],
+              head["kind"] as? String == "project",
+              (head["formatVersion"] as? String)?.hasPrefix("2.") == true else { return nil }
+        return validProjectId(head["id"])
+    }
 
     func reload() {
         entries = HostFiles.loadJSON(file).compactMap { item in
             guard let path = item["path"] as? String, path.hasPrefix("/"), (ProjectFileType.readable + ["prjpcb"]).contains((path as NSString).pathExtension.lowercased()) else { return nil }
-            return ((path as NSString).lastPathComponent, path, item["openedAt"] as? Double ?? 0)
+            return ((path as NSString).lastPathComponent, path, item["openedAt"] as? Double ?? 0, Self.validProjectId(item["projectId"]))
         }
         entries = Array(entries.prefix(HostFiles.recentLimit))
     }
@@ -327,8 +355,9 @@ final class RecentProjects {
     func note(_ url: URL, at date: Date = Date()) {
         let path = ProjectWrites.canonical(url).path
         guard (ProjectFileType.readable + ["prjpcb"]).contains((path as NSString).pathExtension.lowercased()) else { return }
+        let pid = Self.manifestProjectId(path)
         entries.removeAll { $0.path == path }
-        entries.insert((url.lastPathComponent, path, (date.timeIntervalSince1970 * 1000).rounded()), at: 0)
+        entries.insert((url.lastPathComponent, path, (date.timeIntervalSince1970 * 1000).rounded(), pid), at: 0)
         entries = Array(entries.prefix(HostFiles.recentLimit))
         save()
     }
@@ -338,7 +367,13 @@ final class RecentProjects {
     /// Cached Welcome metadata skips filesystem checks. Opening validates the selected path.
     func listing(checkAvailability: Bool = true) -> [[String: Any]] {
         entries.filter { !checkAvailability || FileManager.default.fileExists(atPath: $0.path) }
-            .map { ["name": $0.name, "path": $0.path, "openedAt": $0.openedAt] }
+            .map { entry in
+                var row: [String: Any] = ["name": entry.name, "path": entry.path, "openedAt": entry.openedAt]
+                if let pid = entry.projectId ?? (checkAvailability ? Self.manifestProjectId(entry.path) : nil) {
+                    row["projectId"] = pid
+                }
+                return row
+            }
     }
 
     /// The URL for a page-supplied path, only if it is a remembered project that is still a regular file.
@@ -355,7 +390,64 @@ final class RecentProjects {
     }
 
     private func save() {
-        HostFiles.storeJSON(file, entries.map { ["name": $0.name, "path": $0.path, "openedAt": $0.openedAt] })
+        HostFiles.storeJSON(file, entries.map { entry in
+            var row: [String: Any] = ["name": entry.name, "path": entry.path, "openedAt": entry.openedAt]
+            if let pid = entry.projectId { row["projectId"] = pid }
+            return row
+        })
+    }
+}
+
+/// Opaque read-only locators for child project folders chosen via the native picker.
+final class LocatedProjects {
+    private let file = "located-projects.json"
+    private let lock = NSLock()
+    private var entries: [(locator: String, path: String, bookmark: String?)] = []
+
+    init() { reload() }
+
+    func reload() {
+        lock.lock()
+        defer { lock.unlock() }
+        entries = HostFiles.loadJSON(file).compactMap { item in
+            guard let locator = item["locator"] as? String, !locator.isEmpty, locator.count <= 128,
+                  let path = item["path"] as? String, path.hasPrefix("/"),
+                  (path as NSString).pathExtension.lowercased() == "waffle" else { return nil }
+            return (locator, path, item["bookmark"] as? String)
+        }
+        entries = Array(entries.prefix(HostFiles.allowLimit))
+    }
+
+    func remember(_ url: URL) -> String {
+        let canonical = ProjectWrites.canonical(url)
+        let path = canonical.path
+        let bookmark = ((try? url.bookmarkData(options: [.withSecurityScope])) ?? (try? canonical.bookmarkData()))?.base64EncodedString()
+        lock.lock()
+        defer { lock.unlock() }
+        let existing = entries.first { $0.path == path }?.locator
+        let locator = existing ?? UUID().uuidString.lowercased()
+        entries.removeAll { $0.locator == locator || $0.path == path }
+        entries.insert((locator, path, bookmark), at: 0)
+        entries = Array(entries.prefix(HostFiles.allowLimit))
+        HostFiles.storeJSON(file, entries.map { entry in
+            var row: [String: Any] = ["locator": entry.locator, "path": entry.path]
+            if let bookmark = entry.bookmark { row["bookmark"] = bookmark }
+            return row
+        })
+        return locator
+    }
+
+    func resolve(_ value: Any?) -> URL? {
+        guard let locator = value as? String, !locator.isEmpty, locator.count <= 128 else { return nil }
+        let storedPath: String?
+        lock.lock()
+        storedPath = entries.first(where: { $0.locator == locator })?.path
+        lock.unlock()
+        guard let path = storedPath else { return nil }
+        var info = stat()
+        guard lstat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+              let url = HostFiles.checkedPath(path), url.path == path else { return nil }
+        return url
     }
 }
 
@@ -394,7 +486,8 @@ final class LibraryReads {
 }
 
 /// Folder grants come from the native picker. A grant records the chosen directory's identity and
-/// whether it holds libraries, is an explicit save destination, or holds STEP models.
+/// whether it holds libraries, is an explicit save destination, or holds STEP models. The personal
+/// library is the one folder granted without the picker: the host fixes its place, the page cannot name it.
 enum LibraryFolders {
     static let queue = DispatchQueue(label: "com.atrium.library-folders", qos: .userInitiated)
     static let purposes = ["read", "write", "models"]
@@ -417,6 +510,26 @@ enum LibraryFolders {
         let row = ["grant": token, "key": key, "bookmark": bookmark.base64EncodedString(), "purpose": purpose]
         HostFiles.storeJSON(file, [row] + Array(group.filter { $0["grant"] as? String != token }.prefix(HostFiles.allowLimit - 1)))
         return ["grant": token, "name": root.lastPathComponent]
+    }
+    /// Documents/Waffle/Libraries/My library, granted for saving. nil when it does not exist, unless create makes it.
+    static func personal(create: Bool) throws -> [String: String]? {
+        var url = HostFiles.documentsDirectory
+        for name in ["", "Waffle", "Libraries", "My library"] {
+            if !name.isEmpty { url.appendPathComponent(name, isDirectory: true) }
+            var info = stat()
+            if stat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR { continue }
+            guard lstat(url.path, &info) != 0 else {
+                throw HostFiles.failure("\(url.path) is not a folder, so the library folder cannot be there. Move or rename it.")
+            }
+            guard errno == ENOENT else { throw HostFiles.failure("The library folder \(url.path) could not be opened.") }
+            guard create else { return nil }
+            do { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+            catch { throw HostFiles.failure("The folder \(url.path) could not be created: \(error.localizedDescription)") }
+        }
+        guard let grant = try? remember(url, purpose: "write")["grant"] else {
+            throw HostFiles.failure("The library folder \(url.path) could not be opened.")
+        }
+        return ["grant": grant, "name": "My library", "root": ProjectWrites.canonical(url).path]
     }
     static func forget(_ grant: Any?) {
         guard let token = grant as? String else { return }
@@ -454,8 +567,8 @@ enum LibraryFolders {
         if ["atrlib", "schlib", "pcblib", "kicad_sym"].contains(ext) { return 64 << 20 }
         if ext == "kicad_mod" { return 8 << 20 }
         if ["license", "licence", "license.md", "licence.md", "license.txt", "licence.txt"].contains(name) { return 64 << 10 }
-        if ["sym-lib-table", "fp-lib-table"].contains(name) || p.count == 1 && name == "library.json" ||
-            ext == "json" && p.count > 1 && p[p.count - 2] == "components" { return 4 << 20 }
+        if ["sym-lib-table", "fp-lib-table"].contains(name) || p.count == 1 && name == "library.json" { return 4 << 20 }
+        if ext == "json" && p.count > 1 && p[p.count - 2] == "components" { return 16 << 20 }
         return nil
     }
     private static func skip(_ name: String) -> Bool {
@@ -533,7 +646,7 @@ enum LibraryFolders {
     }
     static func write(_ grant: Any?, _ value: Any?, _ text: Any?) throws {
         guard let p = parts(value), p.count == 2, p[0] == "components", p[1].lowercased().hasSuffix(".json"),
-              let text = text as? String, text.utf8.count <= 4 << 20,
+              let limit = cap(p, purpose: "write"), let text = text as? String, text.utf8.count <= limit,
               (try? JSONSerialization.jsonObject(with: Data(text.utf8))) is [String: Any] else {
             throw HostFiles.failure("Save a component JSON file inside the components folder.")
         }

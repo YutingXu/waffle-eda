@@ -85,6 +85,11 @@ assert.deepEqual(lint([width("C",scopedClass,1),width("V",net("VIN"),2)],options
   "opaque membership alone is not a universal priority proof");
 
 assert.deepEqual(kinds(lint([width("x",all,1,{min:.4,max:.2})]),"x"),["limits"]);
+// A limit is told with its unit, which its field's definition carries: every number that is not a length has one or is a count.
+assert.deepEqual([["delay",{min:10,max:2}],["smtNeckDown",{minPercent:60,maxPercent:50}]].map(([type,limits]) =>
+  [lint([{...width("x",all,1),type,...limits}])[0].explanation].flat().join("")),
+  ["Min delay (10 ps) exceeds Max delay (2 ps).","Min neck-down (60%) exceeds Max track-to-pad width (50%)."]);
+assert.deepEqual(Object.values(R.types).flatMap(t => t.fields).filter(f => ["ps","volts","amps"].includes(f.kind) && !f.unit).map(f => f.label),[]);
 const vr = (id, min, priority, selector = net("VIN")) => ({...width(id,selector,priority),type:"viaStyle",holeMin:min});
 const hole = {...width("Hole",net("VIN"),1),type:"holeSize",max:.25};
 assert.deepEqual(kinds(lint([vr("Via",.4,1),hole],options),"Via"),["limits"]);

@@ -3,6 +3,7 @@
 // hidden duplicates of the built-in parts, unique footprints in the picker, parametric facets,
 // and Unicode-folded search that leaves stored names alone.
 const assert = require("node:assert/strict");
+const {checkThroughput} = require("../analysis/timing-check.js");
 for (const m of ["model", "connectivity", "parts", "component-families", "library-panel", "footprint-wizard", "starter-library", "catalogue"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const C = WaffleCatalogue, P = WaffleParts, L = WaffleLibrary;
 const starter = WaffleStarterLibrary.defs(), lib = [...P.catalogue, ...starter], ids = new Set(lib.map(d => d.id));
@@ -211,18 +212,43 @@ multiFp.footprints = [multiFp.footprints[0]];
 assert.equal(C.matches(multiFp, "fp:R_1206_ALT"), false, "replacing footprints array invalidates cache");
 
 // ---- Performance: search + facet counts over 5,000 defs per keystroke, under 16 ms.
-const big = [];
-for (let i = 0; big.length < 5000; i++) for (const d of starter) { if (big.length >= 5000) break;
-  big.push({...d, id: d.id + "-" + i, name: d.name + " v" + i, value: d.value + (i % 7 ? "" : " (alt)"), parameters: {...d.parameters, Tolerance: ["1%", "5%", "10%"][i % 3]}}); }
-const bigIds = new Set(big.map(d => d.id)), t0 = Date.now();
-C.query(big, "", {ids: bigIds});
-const indexMs = Date.now() - t0, times = [];
-const stBig = {mounting: new Map([["smd", "SMD"]])};
-for (const typed of ["r", "re", "res", "resi", "resis", "resist", "resisto", "resistor", "resistor 0", "resistor 06", "resistor 060", "resistor 0603", "c", "ca", "cap", "100n", "10k", "d−", "usb"]) {
-  const t = Date.now(); C.query(big, typed, {ids: bigIds, state: stBig}); times.push(Date.now() - t);
+const library = size => {
+  const defs = [];
+  for (let i = 0; defs.length < size; i++) for (const d of starter) { if (defs.length >= size) break;
+    defs.push({...d, id: d.id + "-" + i, name: d.name + " v" + i, value: d.value + (i % 7 ? "" : " (alt)"), parameters: {...d.parameters, Tolerance: ["1%", "5%", "10%"][i % 3]}}); }
+  C.query(defs, "", {ids: new Set(defs.map(d => d.id))});   // (the first query indexes them)
+  return {defs, ids: new Set(defs.map(d => d.id))};
+};
+const typing = ({defs, ids}) => clock => {
+  const state = {mounting: new Map([["smd", "SMD"]])}, times = [];
+  for (const typed of ["r", "re", "res", "resi", "resis", "resist", "resisto", "resistor", "resistor 0", "resistor 06", "resistor 060", "resistor 0603", "c", "ca", "cap", "100n", "10k", "d−", "usb"]) {
+    const start = clock(); C.query(defs, typed, {ids, state}); times.push(clock() - start);
+  }
+  return {ms: times.sort((x, y) => x - y)[times.length >> 1]};
+};
+checkThroughput(typing(library(5000)), "median keystroke of 5000 definitions", 16, typing(library(625)));
+
+// ---- S3 #7: definitionVersion -> null never serves stale WeakMap cache on nested in-place mutations.
+{
+  const prevJ = globalThis.WaffleJournal;
+  globalThis.WaffleJournal = {definitionVersion: () => null};
+  try {
+    const mut = {
+      id: "mut-cat", name: "MutRes", prefix: "R", value: "10k", category: "Resistors",
+      parameters: {Tolerance: "1%", Voltage: "25V"},
+      symbol: {pins: [{number: "1", name: "A"}, {number: "2", name: "B"}], shapes: []},
+      footprint: {name: "R_0603", pads: [{number: "1", x: -0.8, y: 0, w: 0.8, h: 0.8}, {number: "2", x: 0.8, y: 0, w: 0.8, h: 0.8}], shapes: []}
+    };
+    assert.equal(C.matches(mut, "tol:1%"), true);
+    mut.parameters.Tolerance = "5%";
+    assert.equal(C.matches(mut, "tol:5%"), true, "in-place parameter mutation refreshes cache when definitionVersion is null");
+    assert.equal(C.matches(mut, "tol:1%"), false);
+    mut.footprint.name = "R_1206";
+    assert.equal(C.matches(mut, "pkg:1206"), true, "in-place footprint.name mutation refreshes cache when definitionVersion is null");
+    mut.symbol.pins[0].name = "SDA_NEW";
+    assert.equal(C.matches(mut, "SDA_NEW"), true, "in-place pin name mutation refreshes cache when definitionVersion is null");
+    mut.model3d = {file: "r.step"};
+    assert.equal(C.record(mut).has.model, true, "in-place model3d mutation refreshes cache when definitionVersion is null");
+  } finally { globalThis.WaffleJournal = prevJ; }
 }
-times.sort((x, y) => x - y);
-const median = times[times.length >> 1], worst = times[times.length - 1];
-console.log("PERF catalogue 5000 defs: first index " + indexMs + " ms, per keystroke median " + median + " ms, worst " + worst + " ms");
-assert.ok(median < 16, "median keystroke " + median + " ms");
 console.log("SHIM-OK catalogue");

@@ -670,8 +670,11 @@ def load_any_project(raw_path, runner_fn, workspace_roots, *, base_dir=None, sou
     if is_folder_selection(real):
         files = FolderFiles(real)
         try:
-            folder = FolderProject(files, runner_fn)
-            data, digest = folder.full()
+            folder = FolderProject(files, runner_fn, beside=True)  # an edit of the session's own project follows, and is saved over its saved files
+            try:
+                data, digest = folder.full()
+            finally:
+                folder.run("let_go")
             return data, {
                 "path": str(files.path),
                 "kind": "native",

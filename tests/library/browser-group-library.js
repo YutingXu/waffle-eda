@@ -120,7 +120,7 @@ async function namingConventions(browser, url, {theme, capture}) {
     return page;
   };
   const dialog = page => page.getByRole("dialog", {name: "Group library", exact: true});
-  const openGroup = page => page.getByRole("button", {name: "Open Group Library…", exact: true}).click();
+  const openGroup = page => page.getByRole("button", {name: "Open group library…", exact: true}).click();
   const propose = page => page.getByRole("dialog", {name: /^Review proposal · Naming conventions$/});
   try {
     const source = await open(sourceContext, "Conventions source");
@@ -163,6 +163,8 @@ async function namingConventions(browser, url, {theme, capture}) {
     await propose(recipient).getByRole("checkbox", {name: /checked the signing key/}).check();
     await approval.click();
     await propose(recipient).waitFor({state: "hidden"});
+    // The focus comes back a frame after the review closes; until then Escape goes to the closed dialog.
+    await dialog(recipient).and(recipient.locator(":focus-within")).waitFor();
     await recipient.keyboard.press("Escape");
     await dialog(recipient).waitFor({state: "hidden"});
     assert.equal(await toggle.isChecked(), false, "approval does not opt the project in");
@@ -408,7 +410,7 @@ module.exports = async function groupLibrary(browser, {theme = "light", capture}
     const snapshot = await page.evaluate(() => WaffleAutosave.flush());
     assert.equal(snapshot?.dirty, true);
     await page.reload();
-    const recovery = page.getByRole("dialog", {name: "Recover unsaved work", exact: true});
+    const recovery = page.getByRole("dialog", {name: "Recover unsaved work?", exact: true});
     await recovery.getByRole("button", {name: "Restore", exact: true}).click();
     await recovery.waitFor({state: "hidden"});
     const restored = await page.evaluate(id => WaffleNavHost.project().library.find(d => d.id === id), copy.id);

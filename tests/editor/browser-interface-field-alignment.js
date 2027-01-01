@@ -192,6 +192,13 @@ async function surfaces(page, sample, profile) {
   ]) {
     await openAction(page,action);
     const scope = page.locator(selector + ":visible");
+    // Proposed changes from the enclosure's side, for the section with the most actions.
+    if (id === "mcad") await page.evaluate(async () => {
+      await WaffleLazy.need(["WaffleMCADPanel","WaffleMCADStep"]);
+      const parts = WaffleNavHost.doc().items.filter(item => item.kind === "part").slice(0,3).map((part, index) => ({
+        ident:{scope:"ATRIUM",number:part.id,version:1}, ref:part.ref, name:part.ref, x:part.x + 1 + index, y:part.y, z:0, angle:part.rotation || 0, side:part.side || "Top"}));
+      WaffleMCADPanel.receive({source:"idx",kind:"changes",full:false,parts},"fixture.idx","idx");
+    });
     if (id === "scripting") await scope.getByRole("textbox",{name:"Script",exact:true}).fill("// Field alignment fixture\n// No execution");
     await sample("Dock · " + id,scope,fields,id);
     const closeButton = close && scope.getByRole("button",{name:close}).first();
@@ -221,9 +228,9 @@ async function surfaces(page, sample, profile) {
     await scope.waitFor({state:"hidden"});
   }
   await page.evaluate(() => { for (const feature of ["savedViews","slides","datasheets"]) WafflePrefs.set("butter." + feature,false); });
-  // Butter Dock panels (Ask AI, Query, Macros) exist only with their flags. Turn them on, open each
+  // Butter Dock panels (Ask AI in the Agent tool, Query, Macros) exist only with their flags. Turn them on, open each
   // through its command, measure it, close it, and turn the flags off again before Properties.
-  const butter = {ask:["ai","assist.ask-ai"], "design-query":["query","assist.design-query"], macros:["macros","assist.macros"]};
+  const butter = {agent:["ai","assist.ask-ai"], "design-query":["query","assist.design-query"], macros:["macros","assist.macros"]};
   await page.evaluate(async flags => {
     for (const [flag] of flags) WafflePrefs.set("butter." + flag, true);
     await WaffleLazy.need("WaffleButterEditor");
@@ -232,10 +239,10 @@ async function surfaces(page, sample, profile) {
     await page.waitForFunction(command => !!WaffleKeymap.command(command), command);
     await page.evaluate(command => WaffleKeymap.command(command).run(), command);
     const scope = page.locator(`[data-dock-panel="${id}"]:visible`);
-    await scope.locator(".intel-body > *").first().waitFor();
+    await scope.locator(":is(.intel-body, .agent-body) > *").first().waitFor();
     if (id === "design-query") await scope.getByRole("combobox",{name:"Query"}).fill("resistor where value < 1 kΩ");
     await sample("Dock · " + id,scope,id === "design-query" ? ["Query"] : [],id);
-    await scope.evaluate(node => node.querySelector(":scope > .pane-heading .ui-close").click());
+    await scope.evaluate(node => node.querySelector(":scope > :is(.pane-heading, .ui-tool-head) .ui-close").click());
     await scope.waitFor({state:"hidden"});
   }
   await page.evaluate(flags => { for (const [flag] of flags) WafflePrefs.set("butter." + flag, false); }, Object.values(butter));
@@ -275,17 +282,29 @@ async function surfaces(page, sample, profile) {
 
   await populateDrawings(page);
   await changeDocument(page,"drawing");
-  await inspector.getByRole("button",{name:"Add Note",exact:true}).waitFor();
+  await inspector.getByRole("button",{name:"Add note",exact:true}).waitFor();
   await sample("Drawing · sheet and title block",inspector,[
-    "Board","Drawing number",{control:"Sheet 1 size",mode:"standalone"},
+    "Board","Drawing number","Sheet 1 size",
   ]);
-  const existingNotes = await inspector.locator(".drawing-note").count();
-  await click(inspector.getByRole("button",{name:"Add Note",exact:true}));
+  const notes = inspector.getByRole("listbox",{name:"Notes",exact:true}), existingNotes = await notes.getByRole("option").count();
+  await click(inspector.getByRole("button",{name:"Add note",exact:true}));
   // Properties shows the added note in the frame after the edit (the views follow an action in its frame).
-  await inspector.locator(".drawing-note").nth(existingNotes).waitFor();
-  await sample("Drawing · added note",inspector.locator(".drawing-note").last(),[
-    {control:"Note " + (existingNotes + 1),mode:"standalone"},
-  ]);
+  const added = notes.getByRole("option").nth(existingNotes);
+  await added.waitFor();
+  assert.equal(await added.getAttribute("aria-selected"),"true","the added note is the one shown");
+  await sample("Drawing · added note",inspector,[{control:"Text",mode:"stacked"}]);
+  // The arrows show another note in the same fields, and nothing here is lost for good: no red.
+  await click(notes.getByRole("option").first());
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await inspector.getByRole("textbox",{name:"Note 2",exact:true}).inputValue(),await page.evaluate(() => WaffleNavHost.doc().drawing.notes[1].text));
+  assert.equal(await inspector.locator("[data-variant=danger]").count(),0);
+  // The row after a removed one takes its place, chosen and with the keyboard; at the end, the one before.
+  const left = await notes.getByRole("option").count();
+  for (const [remove, next] of [[2, 2], [left - 1, left - 2]]) {
+    await click(notes.getByRole("option").nth(remove - 1));
+    await click(inspector.getByRole("button",{name:"Remove note " + remove,exact:true}));
+    await notes.getByRole("option").nth(next - 1).and(page.locator(":focus[aria-selected=true]")).waitFor();
+  }
   await changeDocument(page,"panel");
   await sample("Panel · document summary",inspector,[]);
   await panelCell(page);

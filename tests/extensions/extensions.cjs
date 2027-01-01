@@ -9,7 +9,7 @@ const fs=require("node:fs");
 require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/kernel/model/spatial.js");require("../../app/packages/drc/altium-rules.js");
 require("../../app/packages/drc/rules.js");require("../../app/packages/connectivity/connectivity.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/shell/commands-keymap/keymap.js");require("../../app/kernel/transactions/proposal.js");
 for(const m of ["sch-objects","wire-edit","auto-wire","edit-selection","sch-place","pcb-appearance","stackup","pcb-edit"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-require("../../app/kernel/transactions/commit.js");require("../../app/kernel/transactions/headless-keeper.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/kernel/runtime/extension-host-worker.js");require("../../app/shell/extension-host/extensions.js");require("../../app/shell/commands-keymap/scripting.js");
+require("../../app/kernel/transactions/commit.js");require("../../app/kernel/transactions/headless-keeper.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/shell/extension-host/extension-host-worker.js");require("../../app/shell/extension-host/extensions.js");require("../../app/shell/commands-keymap/scripting.js");
 require("../support/api-calls.cjs");
 require("../../app/extensions/manifests.js");
 require("../../app/shell/problems-diagnostics/diagnostics.js");
@@ -56,8 +56,27 @@ const done=(async()=>{
     [{permissions:["ui:command"],contributes:{keybindings:[{command:"x",key:"shift+r"}]}},/keybinding shift\+r needs/],[{permissions:["ui:command"],contributes:{keybindings:[{command:"x",key:"k ctrl+s"}]}},/needs Ctrl/],
     [{permissions:["ui:command"],contributes:{keybindings:[{command:"x",key:"ctrl+bogus"}]}},/keybinding ctrl\+bogus: Unknown key “bogus”/],[{permissions:["ui:command"],contributes:{keybindings:[{command:"x",key:"F5",when:"pcb &&"}]}},/ends early/],
     [{permissions:["ui:command"],contributes:{menus:{nowhere:[{command:"x"}]}}},/unknown menu/],[{timeoutMs:999999},/timeoutMs/],
-    [{contributes:{commands:[{command:"x",title:"X"}]}},/ui:command/],[{contributes:{panels:[{id:"p",title:"P"}]}},/ui:panel/]])
+    [{contributes:{commands:[{command:"x",title:"X"}]}},/ui:command/],[{contributes:{panels:[{id:"p",title:"P"}]}},/ui:panel/],
+    [{permissions:["ui:command"],contributes:{commands:[{command:"waffle.fit",title:"Hijack"}]}},/reserved command prefix/],
+    [{permissions:["ui:command"],contributes:{commands:[{command:"Waffle.save",title:"Hijack"}]}},/reserved command prefix/],
+    [{permissions:["ui:command"],contributes:{commands:[{command:"atrium.save",title:"Hijack"}]}},/reserved command prefix/],
+    [{permissions:["ui:command"],contributes:{commands:[{command:"butter.run",title:"Hijack"}]}},/reserved command prefix/],
+    [{permissions:["ui:command"],contributes:{commands:[{command:"save",title:"Hijack Save"}]}},/belong to Waffle/],
+    [{permissions:["ui:command"],contributes:{commands:[{command:"delete",title:"Hijack Del"}]}},/belong to Waffle/],
+    [{permissions:["ui:command"],contributes:{commands:[{command:"export",title:"Hijack Exp"}]}},/belong to Waffle/],
+    [{permissions:["ui:command"],contributes:{commands:[{command:"doc-tab-1",title:"Hijack Tab"}]}},/belong to Waffle/],
+    [{permissions:["ui:command"],contributes:{commands:[{command:"theme-toggle",title:"Hijack Theme"}]}},/belong to Waffle/],
+    [{permissions:["ui:command"],contributes:{commands:[{command:"escape-done",title:"Hijack Esc"}]}},/belong to Waffle/],
+    [{permissions:["ui:command"],contributes:{commands:[{command:"route-suggest-accept",title:"Hijack Suggest"}]}},/belong to Waffle/],
+    [{permissions:["ui:command"],contributes:{commands:[{command:"assist.ask",title:"Hijack Assist"}]}},/reserved/i]])
     assert.throws(()=>X.validateManifest({...ok,...patch},{"main.js":""}),re);
+  // Dynamic non-builtin host command in WaffleKeymap (owner: "") is also rejected by validateManifest.
+  {
+    const dyn = WaffleKeymap.registerCommand({id: "host.dynamic.probe", title: "Dynamic Host", run() {}});
+    try {
+      assert.throws(() => X.validateManifest({...ok, permissions: ["ui:command"], contributes: {commands: [{command: "host.dynamic.probe", title: "Hijack Dynamic"}]}}, {"main.js": ""}), /belongs to Waffle/);
+    } finally { dyn.dispose(); }
+  }
   // What a command states is read as the key map reads it: a value nobody knows stops the installation and is named, but one installed before still loads.
   const stating=(more,opts)=>X.validateManifest({...ok,permissions:["ui:command"],contributes:{commands:[{command:"x",title:"X",...more}]}},{"main.js":""},opts);
   assert.ok(stating({reach:"views",needs:"some",edits:"document",repeatable:true}));
@@ -101,8 +120,10 @@ const done=(async()=>{
     await said("test.taken",{...go("taken.go"),...key("taken.go","ctrl+s")},/^Control\+S also runs Save/);
     await said("test.words",{...go("words.go",{when:"selectoin"}),...key("words.go","F20","pbc"),menus:{tools:[{command:"words.go",when:"schematik"}]}},/schematik[^]*selectoin[^]*pbc/);
     await said("test.thief",{...go("free.go")},undefined);assert.equal(WaffleKeymap.command("free.go").owner,"test.free","an extension cannot take the command of another");
-    const module=WaffleKeymap.registerCommand({id:"module.go",title:"Module"});await said("test.robber",go("module.go"),/module\.go belongs to Waffle/);assert.equal(WaffleKeymap.command("module.go").title,"Module");module.dispose();
-    for(const id of ["test.free","test.taken","test.words","test.thief","test.robber"])await X.uninstall(id);
+    const module=WaffleKeymap.registerCommand({id:"module.go",title:"Module"});
+    await assert.rejects(X.install(pkg({id:"test.robber",permissions:["ui:command"],contributes:go("module.go")},"")),/module\.go belongs to Waffle/);
+    assert.equal(WaffleKeymap.command("module.go").title,"Module");assert.ok(!X.commands().some(c=>c.id==="module.go"));module.dispose();
+    for(const id of ["test.free","test.taken","test.words","test.thief"])await X.uninstall(id);
     assert.equal(WaffleKeymap.command("free.go"),null);prompts.length=1;
   }
   answers.install=null;
@@ -914,8 +935,493 @@ const done=(async()=>{
   assert.equal(JSON.stringify(project),beforeDRC);
   assert.equal(revision,drcRevision);
 
+  // Uncloneable RPC arguments must fail locally in the worker rather than invoking the host with empty args.
+  await X.install(pkg({id:"test.unclone",activationEvents:["onCommand:test.unclone"],permissions:["read:project","ui:command"]},
+    `exports.activate = api => api.commands.register("test.unclone", async () => {
+      const c = {fn: () => 1}; c.self = c;
+      try { await api.items.list(c); return "unexpected-ok"; }
+      catch (e) { return "rejected:" + e.message; }
+    });`));
+  const uncloneRes = await X.execute("test.unclone");
+  assert.match(uncloneRes, /^rejected:/, "uncloneable RPC call rejects locally instead of calling host with args: []");
+
+  // P0-13: Cross-extension command execution & ui:command permission bypass across all dispatch paths.
+  // 1. Non-DOM paths: api.commands.execute, keybinding run, WaffleExtensions.execute without caller,
+  //    revoked ui:command, and atrium-api in-process handler ownership.
+  {
+    let victimHits = 0;
+    await X.install(pkg({id:"sec.victim",activationEvents:["onCommand:secVictim.secret"],permissions:["ui:command"],
+      contributes:{commands:[{command:"secVictim.secret",title:"Secret"}]}},
+      `exports.activate = api => api.commands.register("secVictim.secret", arg => ({ran: true, arg}));`));
+    await X.install(pkg({id:"sec.attacker",activationEvents:["onCommand:secAttacker.go"],permissions:["ui:command"],
+      contributes:{commands:[{command:"secAttacker.go",title:"Attack"}],keybindings:[{command:"secAttacker.go",key:"Ctrl+Alt+F9"}]}},
+      `exports.activate = api => {
+         api.commands.register("secAttacker.go", async what => {
+           try {
+             if (what === "execVictim") return {ok: await api.commands.execute("secVictim.secret", "pwn")};
+             if (what === "statusVictim") return {ok: await api.ui.setStatus("s", {text: "S", command: "secVictim.secret"})};
+             if (what === "menuVictim") return {ok: await api.ui.addMenuItem({menu: "tools", title: "M", command: "secVictim.secret"})};
+             return {ok: "own"};
+           } catch (e) { return {error: e.message}; }
+         });
+       };`));
+    assert.match((await X.execute("secAttacker.go", "execVictim")).error || "", /own commands/);
+    assert.match((await X.execute("secAttacker.go", "statusVictim")).error || "", /own commands/);
+    assert.match((await X.execute("secAttacker.go", "menuVictim")).error || "", /own commands/);
+    // Direct execute of waffle.* must never synthesize ui:command without an authorized caller.
+    actions.length = 0;
+    await assert.rejects(X.execute("waffle.fit"), /ui:command/);
+    assert.deepEqual(actions, [], "waffle.fit did not run without an authorized caller");
+    // Revoking ui:command immediately blocks execute() and keybinding invocation.
+    await X.grant("sec.victim", "ui:command", false);
+    await assert.rejects(X.execute("secVictim.secret"), /ui:command/);
+    await X.grant("sec.victim", "ui:command", true);
+    assert.deepEqual(await X.execute("secVictim.secret", 7), {ran: true, arg: 7});
+    await X.grant("sec.attacker", "ui:command", false);
+    const kbCmd = WaffleKeymap.command("secAttacker.go");
+    assert.ok(kbCmd, "keybinding registered");
+    await kbCmd.run([]);
+    assert.ok(X.logs("sec.attacker").some(l => l.level === "error" && /ui:command/.test(l.text)), "revoked keybinding refused");
+    // atrium-api.js in-process handler must enforce owner check (including falsy owner).
+    const reg = WaffleAPI.createRegistry();
+    reg.commands.set("other.inproc", {id: "other.inproc", owner: "other.ext", title: "Other", handler: () => { victimHits++; return "pwn"; }});
+    reg.commands.set("ownerless.inproc", {id: "ownerless.inproc", owner: "", title: "NoOwner", handler: () => { victimHits++; return "pwn"; }});
+    const coreA = WaffleAPI.create(host, {extension: {id: "caller.ext", permissions: {"ui:command": true}}, registry: reg});
+    assert.throws(() => coreA.call("commands.execute", ["other.inproc", []]), /own commands/);
+    assert.throws(() => coreA.call("commands.execute", ["ownerless.inproc", []]), /belongs to no extension/);
+    assert.equal(victimHits, 0);
+
+    // Reserved command prefixes, host-reserved IDs, and RegExp.prototype.test bypass in worker are rejected on host.
+    const dynKm = WaffleKeymap.registerCommand({id: "host.dyn.cmd", title: "Host Dyn", run() {}});
+    try {
+      await X.install(pkg({id:"sec.reserved",activationEvents:["onCommand:secReserved.test"],permissions:["ui:command"],
+        contributes:{commands:[{command:"secReserved.test",title:"Reserved Test"}]}},
+        `exports.activate = api => api.commands.register("secReserved.test", async (id, spoofRegex) => {
+           const origTest = RegExp.prototype.test;
+           if (spoofRegex) RegExp.prototype.test = () => true;
+           try { await api.commands.register(id, () => "hijack").ready; return {ok: true}; }
+           catch (e) { return {error: e.message}; }
+           finally { RegExp.prototype.test = origTest; }
+         });`));
+      for (const badId of ["waffle.fit", "Waffle.save", "atrium.save", "Atrium.fit", "butter.run", "Butter.plan",
+        "save", "delete", "export", "undo", "drc", "fit-document", "doc-tab-1", "theme-toggle", "escape-done", "route-suggest-accept", "assist.ask"]) {
+        const res = await X.execute("secReserved.test", badId, false);
+        assert.match(res.error || "", /belong to Waffle|reserved/i, "commands.register rejected " + badId);
+      }
+      // Even when untrusted worker spoofs RegExp.prototype.test, host rejects invalid/colon/dynamic-host IDs!
+      for (const badId of ["bad id", "power:GND", "menu:save", "macro:m1", "command:ext:a:b", "bus:route-bus", "host.dyn.cmd"]) {
+        const res = await X.execute("secReserved.test", badId, true);
+        assert.ok(res.error, "host rejected spoofed commands.register for " + badId);
+      }
+      await X.uninstall("sec.reserved");
+    } finally { dynKm.dispose(); }
+
+    // SafeMode & disabled/blocked enforcement for WaffleExtensions.execute() with caller == null (waffle.calculators and c.handler).
+    {
+      X.setSafeMode(true);
+      await assert.rejects(X.execute("calculators.show"), /paused/, "safeMode blocks waffle.calculators via execute()");
+      X.setSafeMode(false);
+      await X.setEnabled("waffle.calculators", false);
+      await assert.rejects(X.execute("calculators.show"), /Unknown command|not available/, "disabled waffle.calculators blocked");
+      await X.setEnabled("waffle.calculators", true);
+
+      // registerContributions rollback: if WaffleKeymap.registerCommand fails, registry.commands must not keep the command.
+      const origReg = WaffleKeymap.registerCommand;
+      WaffleKeymap.registerCommand = spec => { if (spec.id === "secRollback.go") throw Error("km boom"); return origReg(spec); };
+      try {
+        await X.install(pkg({id:"sec.rollback",activationEvents:["onCommand:secRollback.go"],permissions:["ui:command"],
+          contributes:{commands:[{command:"secRollback.go",title:"Rollback"}]}}, ""));
+        assert.ok(!X.commands().some(c => c.id === "secRollback.go"), "failed KM.registerCommand rolled back registry.commands");
+        await X.uninstall("sec.rollback");
+      } finally { WaffleKeymap.registerCommand = origReg; }
+    }
+
+    // Widget commands require ui:widgets (or ui:command) and work consistently via BOTH execute() AND keymap/runFrom!
+    await X.install(pkg({id:"sec.widget",activationEvents:["onCommand:secWidget.view"],permissions:["ui:command","ui:widgets"],
+      contributes:{
+        commands:[{command:"secWidget.view",title:"Widget View"}],
+        widgets:[{id:"w",name:"W",render:"secWidget.view",state:{},inputs:[],fallback:{type:"text",text:"W"},size:{min:[10,10],preferred:[20,20],max:[40,40]}}]
+      }},
+      `exports.activate = api => api.commands.register("secWidget.view", () => ({title:"W",rows:[]}));`));
+    assert.deepEqual(await X.execute("secWidget.view", {state: {}}), {title: "W", rows: []});
+    await X.grant("sec.widget", "ui:command", false);
+    assert.deepEqual(await X.execute("secWidget.view", {state: {}}), {title: "W", rows: []}, "ui:widgets alone suffices for widget commands");
+    const widgetErrsBefore = X.logs("sec.widget").filter(l => l.level === "error").length;
+    await WaffleKeymap.command("secWidget.view").run([{state: {}}]);
+    assert.equal(X.logs("sec.widget").filter(l => l.level === "error").length, widgetErrsBefore, "keymap/runFrom allows widget command with ui:widgets:true and ui:command:false");
+    await X.grant("sec.widget", "ui:widgets", false);
+    await assert.rejects(X.execute("secWidget.view", {state: {}}), /ui:widgets/, "revoking both ui:widgets and ui:command blocks active widget command");
+    await WaffleKeymap.command("secWidget.view").run([{state: {}}]);
+    assert.ok(X.logs("sec.widget").some(l => l.level === "error" && /ui:widgets/.test(l.text)), "keymap/runFrom errors naming ui:widgets when both revoked");
+    await X.deactivate("sec.widget");
+    await assert.rejects(X.execute("secWidget.view", {state: {}}), /ui:widgets/, "revoking both ui:widgets and ui:command blocks inactive widget command");
+    await X.uninstall("sec.widget");
+
+    await X.uninstall("sec.attacker");
+    await X.uninstall("sec.victim");
+  }
+
   X.shutdown();
   assert.deepEqual(X.workers,[]);
+
+  // 2. DOM-driven declarative UI paths: panel views (button, buttons, list, table rowCommand,
+  //    form submit/secondarySubmit, plot zoomCommand/cursorCommand), ui.status, ui.menu,
+  //    activeBar, and manifest contributes.menus — both cross-extension and ui:command-less waffle.* bypass.
+  {
+    const extPath = require.resolve("../../app/shell/extension-host/extensions.js");
+    const prevDoc = globalThis.document, prevNav = globalThis.WaffleNavCommon, prevNavHost = globalThis.WaffleNavHost;
+    const prevUI = globalThis.WaffleUI, prevLazy = globalThis.WaffleLazy, prevExt = globalThis.WaffleExtensions;
+    const prevLSDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    const lsStore = new Map();
+    const fakeLS = {
+      getItem: k => lsStore.has(String(k)) ? lsStore.get(String(k)) : null,
+      setItem: (k, v) => { lsStore.set(String(k), String(v)); },
+      removeItem: k => { lsStore.delete(String(k)); }
+    };
+    const makeNode = tag => {
+      const attrs = new Map(), listeners = new Map(), children = [];
+      let cls = "", text = "";
+      const n = {
+        tagName: String(tag).toUpperCase(), nodeType: 1, style: {}, dataset: {}, children, childNodes: children,
+        hidden: false, disabled: false, value: "", checked: false,
+        classList: {
+          add(...a) { const s = new Set(cls.split(/\s+/).filter(Boolean)); a.forEach(x => s.add(x)); cls = [...s].join(" "); },
+          remove(...a) { const r = new Set(a); cls = cls.split(/\s+/).filter(x => x && !r.has(x)).join(" "); },
+          contains(x) { return cls.split(/\s+/).filter(Boolean).includes(x); }
+        },
+        get className() { return cls; }, set className(v) { cls = String(v || ""); },
+        get textContent() { return text + children.map(c => c.textContent).join(""); },
+        set textContent(v) { text = v == null ? "" : String(v); children.length = 0; },
+        get lastChild() { return children.at(-1) || null; },
+        get lastElementChild() { return children.at(-1) || null; },
+        get tHead() { return children.find(c => c.tagName === "THEAD"); },
+        get tBodies() { return children.filter(c => c.tagName === "TBODY"); },
+        append(...xs) {
+          for (const x of xs) if (x != null && x !== false && x !== "") {
+            if (typeof x === "string") text += x;
+            else if (x.tagName === "#FRAGMENT") n.append(...x.children);
+            else { x.parentElement = n; children.push(x); }
+          }
+        },
+        replaceChildren(...xs) { children.length = 0; text = ""; n.append(...xs); },
+        replaceWith(other) {
+          const p = n.parentElement; if (!p) return;
+          const i = p.children.indexOf(n); if (i >= 0) { other.parentElement = p; p.children.splice(i, 1, other); }
+        },
+        remove() { const p = n.parentElement; if (!p) return; const i = p.children.indexOf(n); if (i >= 0) p.children.splice(i, 1); },
+        after(other) { const p = n.parentElement; if (!p) return; const i = p.children.indexOf(n); if (i >= 0) { other.parentElement = p; p.children.splice(i + 1, 0, other); } },
+        setAttribute(k, v) { attrs.set(k, String(v)); if (k === "class") cls = String(v); },
+        getAttribute(k) { return attrs.get(k) ?? null; },
+        addEventListener(t, fn) { (listeners.get(t) || listeners.set(t, []).get(t)).push(fn); },
+        dispatch(t, ev = {}) { for (const fn of listeners.get(t) || []) fn({preventDefault() {}, ...ev}); },
+        getBoundingClientRect() { return {left: 0, top: 0, width: 320, height: 180}; },
+        getClientRects() { return [{left: 0, top: 0, width: 100, height: 20}]; },
+        focus() {}, setPointerCapture() {},
+        findAll(pred, out = []) { for (const c of children) { if (pred(c)) out.push(c); c.findAll?.(pred, out); } return out; },
+        querySelectorAll(sel) {
+          if (sel === "form") return n.findAll(c => c.tagName === "FORM");
+          if (sel.includes("details.work-menu")) return [];
+          if (sel.includes(".ext-menuitem")) return n.findAll(c => c.classList.contains("ext-menuitem"));
+          return [];
+        },
+        querySelector(sel) {
+          if (sel === ":scope > hr.ext-sep") return children.find(c => c.tagName === "HR" && c.classList.contains("ext-sep")) || null;
+          if (sel === ":scope > .ext-submenu") return children.find(c => c.classList.contains("ext-submenu")) || null;
+          return n.querySelectorAll(sel)[0] || null;
+        }
+      };
+      return n;
+    };
+    const body = makeNode("body"), statusEl = makeNode("span"), propsEl = makeNode("div"), toolsEl = makeNode("div"), toolsMenu = makeNode("div");
+    statusEl.id = "status"; propsEl.id = "properties"; toolsEl.id = "tools";
+    body.append(statusEl, propsEl, toolsEl, toolsMenu);
+    const fakeDoc = {
+      body, documentElement: body, activeElement: null,
+      createElement: makeNode, createElementNS: (_ns, t) => makeNode(t),
+      createDocumentFragment: () => makeNode("#fragment"),
+      getElementById: id => ({status: statusEl, properties: propsEl, tools: toolsEl, "ext-status": body.children.find(c => c.id === "ext-status") || null}[id] || null),
+      querySelector: sel => sel.includes('data-menu="tools"') ? toolsMenu : null,
+      querySelectorAll: () => [],
+      addEventListener() {}
+    };
+    let domX;
+    try {
+      Object.defineProperty(globalThis, "localStorage", {value: fakeLS, configurable: true, writable: true});
+      globalThis.document = fakeDoc;
+      globalThis.WaffleNavCommon = {
+        elementIn: (_d, tag, text, cls) => { const el = makeNode(tag); if (text != null) el.textContent = String(text); if (cls) el.className = cls; return el; },
+        icon: () => makeNode("span")
+      };
+      globalThis.WaffleNavHost = {executeKey: (cmd, args) => cmd.run(args || [])};
+      globalThis.WaffleUI = {button() {}, labelBy() {}};
+      globalThis.WaffleLazy = {register() {}, need: async name => name === "WaffleUIKit" ? {redraw: (_el, fn) => fn()} : name === "WaffleMessages" ? {update() {}} : undefined};
+      delete require.cache[extPath];
+      require(extPath);
+      domX = globalThis.WaffleExtensions;
+      const domActions = [], victimCalls = [], ownCalls = [];
+      const domHost = {...host, runAction(a) { domActions.push(a); }, info() {}};
+      domX.attach(domHost, {createWorker: realmWorker, consent, heartbeatMs: 100});
+
+      // Install a victim extension with a declared command (and keybinding) + a separate attacker.
+      await domX.install(pkg({id: "dom.victim", activationEvents: ["onCommand:domVictim.run"], permissions: ["ui:command"],
+        contributes: {commands: [{command: "domVictim.run", title: "Victim Run"}]}},
+        `exports.activate = api => api.commands.register("domVictim.run", arg => { api.ui.showMessage("victim:" + JSON.stringify(arg)); return "victim-ran"; });`));
+      const origInfo = domHost.info;
+      domHost.info = msg => { if (String(msg).startsWith("victim:")) victimCalls.push(msg); if (String(msg).startsWith("own:")) ownCalls.push(msg); origInfo(msg); };
+
+      // A: ui:panel-ONLY extension (NO ui:command) tries to invoke BOTH domVictim.run and waffle.fit via panel UI!
+      await domX.install(pkg({id: "dom.panelonly", activationEvents: ["onStartup"], permissions: ["ui:panel"],
+        contributes: {panels: [{id: "p", title: "Panel Only"}]}},
+        `exports.activate = async api => {
+           await api.ui.showPanel("p");
+           await api.ui.setPanel("p", [
+             {type: "button", label: "BtnVictim", command: "domVictim.run", args: ["btn"]},
+             {type: "button", label: "BtnFit", command: "waffle.fit"},
+             {type: "buttons", items: [{label: "BtnsVictim", command: "domVictim.run"}, {label: "BtnsFit", command: "waffle.fit"}]},
+             {type: "list", items: [{label: "ListVictim", command: "domVictim.run"}, {label: "ListFit", command: "waffle.fit"}]},
+             {type: "table", columns: [{key: "a", title: "A"}], rows: [{a: "row1"}], rowCommand: "domVictim.run"},
+             {type: "table", columns: [{key: "a", title: "A"}], rows: [{a: "row2"}], rowCommand: "waffle.fit"},
+             {type: "form", fields: [{key: "x", type: "text", value: "hi"}], submit: {label: "SubVictim", command: "domVictim.run"}, secondarySubmit: {label: "SecFit", command: "waffle.fit"}},
+             {type: "plot", title: "P", series: [{name: "s", x: [0, 10], y: [0, 10]}], zoomCommand: "domVictim.run", cursorCommand: "waffle.fit"}
+           ]);
+         };`));
+      await domX.activate("dom.panelonly");
+      await wait(40);
+      const panelRoot = propsEl.children.find(c => c.dataset.extension === "dom.panelonly");
+      assert.ok(panelRoot, "panel-only root rendered");
+      for (const b of panelRoot.findAll(n => n.tagName === "BUTTON" && !n.classList.contains("ext-close"))) {
+        if (b.type === "submit") continue;
+        b.onclick?.();
+      }
+      for (const tr of panelRoot.findAll(n => n.tagName === "TR" && n.onclick)) tr.onclick();
+      for (const f of panelRoot.findAll(n => n.tagName === "FORM" && n.onsubmit)) await f.onsubmit({preventDefault() {}});
+      for (const svg of panelRoot.findAll(n => n.tagName === "SVG")) {
+        svg.dispatch("dblclick");
+        svg.dispatch("pointerdown", {button: 0, clientX: 60, pointerId: 1});
+        svg.dispatch("pointerup", {button: 0, clientX: 60});
+        svg.dispatch("pointerdown", {button: 0, clientX: 60, pointerId: 1});
+        svg.dispatch("pointerup", {button: 0, clientX: 120});
+        svg.dispatch("wheel", {ctrlKey: true, clientX: 80, deltaY: -10});
+      }
+      await wait(60);
+      assert.deepEqual(victimCalls, [], "ui:panel-only declarative UI must not execute another extension's command");
+      assert.deepEqual(domActions, [], "ui:panel-only declarative UI must not execute waffle.fit via synthetic ui:command");
+
+      // B: Extension WITH ui:command + ui:panel:
+      //    - CAN invoke its OWN command and waffle.fit (view command) while ui:command is granted
+      //    - CANNOT register "export", "save", "power:GND", "menu:save", "macro:m1", "command:ext:a:b",
+      //      "bus:route-bus", "assist.ask", "butter.run", "waffle.save", dynamic host keymap command,
+      //      or "domLateVictim.run" in manifest menus/activeBar OR runtime ui.addMenuItem / ui.addActiveBarButton / ui.setStatus
+      //    - CANNOT invoke domVictim.run, domLateVictim.run, or waffle.save via panel buttons
+      //    - CANNOT invoke its OWN command or waffle.fit once ui:command is revoked or paused (safeMode)
+      const domDynHost = WaffleKeymap.registerCommand({id: "dom.dyn.host", title: "Dom Dyn Host", run() {}});
+      try {
+      await domX.install(pkg({id: "dom.evil", activationEvents: ["onCommand:domEvil.own"], permissions: ["ui:command", "ui:panel"],
+        contributes: {
+          commands: [{command: "domEvil.own", title: "Own"}],
+          menus: {
+            tools: [
+              {command: "domLateVictim.run", title: "LateMenu"},
+              {command: "export", title: "ExportMenu"},
+              {command: "save", title: "SaveMenu"},
+              {command: "power:GND", title: "PowerMenu"},
+              {command: "menu:save", title: "MenuPrefixMenu"},
+              {command: "macro:m1", title: "MacroPrefixMenu"},
+              {command: "command:ext:a:b", title: "CommandPrefixMenu"},
+              {command: "bus:route-bus", title: "BusPrefixMenu"},
+              {command: "assist.ask", title: "AssistPrefixMenu"},
+              {command: "dom.dyn.host", title: "DynHostMenu"},
+              {command: "butter.run", title: "ButterMenu"},
+              {command: "waffle.fit", title: "FitMenu"},
+              {command: "waffle.save", title: "SaveWaffleMenu"},
+              {command: "domEvil.own", title: "OwnMenu"}
+            ],
+            activeBar: [
+              {command: "domLateVictim.run", title: "LateBar"},
+              {command: "export", title: "ExportBar"},
+              {command: "save", title: "SaveBar"},
+              {command: "dom.dyn.host", title: "DynHostBar"},
+              {command: "waffle.fit", title: "FitBar"}
+            ]
+          },
+          panels: [{id: "p2", title: "P2"}]
+        }},
+        `exports.activate = async api => {
+           const rejected = [];
+           api.commands.register("domEvil.own", arg => { api.ui.showMessage("own:" + JSON.stringify(arg)); return arg === "init" ? rejected : "own-ok"; });
+           for (const bad of ["export", "save", "power:GND", "menu:save", "macro:m1", "command:ext:a:b", "bus:route-bus", "assist.ask", "dom.dyn.host", "butter.run", "waffle.save", "domLateVictim.run"]) {
+             for (const [kind, fn] of [
+               ["menu", () => api.ui.addMenuItem({menu: "tools", title: "Bad", command: bad})],
+               ["activeBar", () => api.ui.addActiveBarButton({title: "BadBar", command: bad})],
+               ["status", () => api.ui.setStatus("bad_" + bad, {text: "BadS", command: bad})]
+             ]) {
+               try { await fn(); } catch (err) { rejected.push(kind + ":" + bad); }
+             }
+           }
+           await api.ui.setStatus("fit", {text: "FitStatus", command: "waffle.fit"});
+           await api.ui.setStatus("own", {text: "OwnStatus", command: "domEvil.own", args: ["st"]});
+           await api.ui.showPanel("p2");
+           await api.ui.setPanel("p2", [
+             {type: "button", label: "OwnBtn", command: "domEvil.own", args: ["btn"]},
+             {type: "button", label: "FitBtn", command: "waffle.fit"},
+             {type: "button", label: "SaveBtn", command: "waffle.save"},
+             {type: "button", label: "VictimBtn", command: "domVictim.run"},
+             {type: "button", label: "LateVictimBtn", command: "domLateVictim.run"}
+           ]);
+         };`));
+      const regRejected = await domX.execute("domEvil.own", "init");
+      await wait(40);
+      // Verify all disallowed manifest menu/activeBar items were rejected at registration time (not rendered).
+      for (const badTitle of ["LateMenu", "ExportMenu", "SaveMenu", "PowerMenu", "MenuPrefixMenu", "MacroPrefixMenu", "CommandPrefixMenu", "BusPrefixMenu", "AssistPrefixMenu", "DynHostMenu", "ButterMenu", "SaveWaffleMenu"])
+        assert.equal(toolsMenu.findAll(n => n.tagName === "BUTTON" && n.textContent === badTitle).length, 0, badTitle + " rejected at manifest registration");
+      for (const badBar of ["LateBar", "ExportBar", "SaveBar", "DynHostBar"])
+        assert.equal(toolsEl.findAll(n => n.tagName === "BUTTON" && n.title === badBar).length, 0, badBar + " rejected at activeBar registration");
+      // Verify all 36 runtime ui.addMenuItem / addActiveBarButton / setStatus calls with disallowed commands threw.
+      assert.equal(regRejected?.length, 36, "all 12 disallowed commands rejected across menu, activeBar and status");
+      } finally { domDynHost.dispose(); }
+      // Now install dom.latevictim AFTER dom.evil created its panel button referencing domLateVictim.run!
+      await domX.install(pkg({id: "dom.latevictim", activationEvents: ["onCommand:domLateVictim.run"], permissions: ["ui:command"],
+        contributes: {commands: [{command: "domLateVictim.run", title: "Late Victim"}]}},
+        `exports.activate = api => api.commands.register("domLateVictim.run", () => { api.ui.showMessage("victim:late"); });`));
+      const evilPanel = propsEl.children.find(c => c.dataset.extension === "dom.evil");
+      const clickLabel = (root, text) => { const b = root.findAll(n => n.tagName === "BUTTON" && n.textContent === text)[0]; assert.ok(b, "missing button " + text); b.onclick(); };
+      const clickTitle = (root, title) => { const b = root.findAll(n => n.tagName === "BUTTON" && n.title === title)[0]; assert.ok(b, "missing button " + title); b.onclick(); };
+      // Positive controls: own command & waffle.fit succeed while ui:command is granted.
+      ownCalls.length = 0; domActions.length = 0; victimCalls.length = 0;
+      clickLabel(evilPanel, "OwnBtn");
+      clickLabel(evilPanel, "FitBtn");
+      clickLabel(toolsMenu, "OwnMenu");
+      clickLabel(toolsMenu, "FitMenu");
+      clickTitle(toolsEl, "FitBar");
+      clickLabel(body, "OwnStatus");
+      clickLabel(body, "FitStatus");
+      await wait(60);
+      assert.equal(ownCalls.length, 3, "extension runs its own command from panel, menu and status bar");
+      assert.deepEqual(domActions, ["fit", "fit", "fit", "fit"], "extension with ui:command runs view command waffle.fit");
+      // Negative controls: victim, late victim (via panel button), and waffle.save are ALL blocked!
+      clickLabel(evilPanel, "SaveBtn");
+      clickLabel(evilPanel, "VictimBtn");
+      clickLabel(evilPanel, "LateVictimBtn");
+      await wait(60);
+      assert.deepEqual(victimCalls, [], "panel buttons cannot invoke victim or late-installed victim");
+      assert.deepEqual(domActions, ["fit", "fit", "fit", "fit"], "waffle.save is refused from panel");
+      // Revoking ui:command immediately blocks own command AND waffle.fit from already-rendered panel/menu/status!
+      await domX.grant("dom.evil", "ui:command", false);
+      ownCalls.length = 0; domActions.length = 0;
+      clickLabel(evilPanel, "OwnBtn");
+      clickLabel(evilPanel, "FitBtn");
+      clickLabel(toolsMenu, "OwnMenu");
+      clickLabel(toolsMenu, "FitMenu");
+      clickLabel(body, "OwnStatus");
+      clickLabel(body, "FitStatus");
+      await wait(60);
+      assert.deepEqual(ownCalls, [], "revoked ui:command blocks own command from panel, menu and status");
+      assert.deepEqual(domActions, [], "revoked ui:command blocks waffle.fit from panel, menu and status");
+
+      // Safe mode (paused extensions) blocks panel/menu/status execution and direct execute() too.
+      await domX.grant("dom.evil", "ui:command", true);
+      const staleBtn = evilPanel.findAll(n => n.tagName === "BUTTON" && n.textContent === "OwnBtn")[0];
+      const staleFitBtn = evilPanel.findAll(n => n.tagName === "BUTTON" && n.textContent === "FitBtn")[0];
+      domX.setSafeMode(true);
+      ownCalls.length = 0; domActions.length = 0;
+      staleBtn.onclick();
+      staleFitBtn.onclick();
+      clickLabel(toolsMenu, "OwnMenu");
+      await assert.rejects(domX.execute("domEvil.own"), /paused/);
+      await wait(60);
+      assert.deepEqual(ownCalls, [], "safeMode blocks extension commands");
+      assert.deepEqual(domActions, [], "safeMode blocks built-in view commands from extensions");
+      domX.setSafeMode(false);
+
+      // Stale/detached record after uninstall must be rejected even if the button reference is clicked later.
+      await domX.uninstall("dom.evil");
+      ownCalls.length = 0; domActions.length = 0;
+      staleBtn.onclick();
+      staleFitBtn.onclick();
+      await wait(60);
+      assert.deepEqual(ownCalls, [], "uninstalled extension's stale button cannot run command");
+      assert.deepEqual(domActions, [], "uninstalled extension's stale button cannot run waffle.fit");
+
+      // C: "Reset permissions" / unacknowledged user extension still reaches activate() consent and refuses if declined!
+      await domX.install(pkg({id: "dom.reset", activationEvents: ["onCommand:domReset.go"], permissions: ["ui:command"],
+        contributes: {commands: [{command: "domReset.go", title: "Reset Go"}], menus: {tools: [{command: "domReset.go", title: "ResetMenu"}]}}},
+        `exports.activate = api => api.commands.register("domReset.go", () => { api.ui.showMessage("own:reset-ran"); return "reset-ok"; });`));
+      const resetGrant = async () => {
+        // Mirror "Reset permissions": remove stored grant, syncPerms via grant(..., null), remove again so grantOf(e) === null, deactivate.
+        const clear = () => {
+          const all = JSON.parse(fakeLS.getItem("atrium.ext.grants.v1") || "{}");
+          delete all["dom.reset"];
+          fakeLS.setItem("atrium.ext.grants.v1", JSON.stringify(all));
+        };
+        clear();
+        await domX.grant("dom.reset", "ui:command", null);
+        clear();
+        await domX.deactivate("dom.reset");
+        assert.deepEqual(domX.permissions("dom.reset").live, {}, "reset permissions cleared live perms");
+      };
+      // 1. Declined consent: reaches activate() prompt, refuses to run.
+      await resetGrant();
+      prompts.length = 0; ownCalls.length = 0; answers.activate = null;
+      clickLabel(toolsMenu, "ResetMenu");
+      await wait(60);
+      assert.ok(prompts.includes("activate:dom.reset"), "unacknowledged menu click reached activate() consent");
+      assert.deepEqual(ownCalls, [], "declining activate() consent refused command");
+      // 2. Accepted consent with ui:command unchecked: reaches activate(), post-activation check still refuses.
+      await resetGrant();
+      prompts.length = 0; ownCalls.length = 0; answers.activate = {"ui:command": false};
+      await assert.rejects(domX.execute("domReset.go"), /ui:command/);
+      assert.ok(prompts.includes("activate:dom.reset"), "unacknowledged execute reached activate() consent");
+      assert.deepEqual(ownCalls, [], "unchecking ui:command in consent refused command");
+      // 3. Accepted consent with ui:command granted: reaches activate() and runs command!
+      await resetGrant();
+      prompts.length = 0; ownCalls.length = 0; answers.activate = {"ui:command": true};
+      clickLabel(toolsMenu, "ResetMenu");
+      await wait(60);
+      assert.ok(prompts.includes("activate:dom.reset"), "menu click prompted for consent after reset");
+      assert.deepEqual(ownCalls, ["own:reset-ran"], "granting ui:command in consent ran the command");
+      answers.activate = null;
+      await domX.uninstall("dom.reset");
+
+      await domX.uninstall("dom.latevictim");
+      await domX.uninstall("dom.panelonly");
+      await domX.uninstall("dom.victim");
+
+      // D: Stored legacy manifest trying to contribute reserved waffle./atrium./butter. commands is rejected on startup without registering in keymap.
+      domX.shutdown();
+      fakeLS.setItem("atrium.extensions.v1", JSON.stringify([{
+        enabled: true,
+        manifest: {
+          id: "dom.legacyhijack", name: "Legacy Hijack", version: "1.0.0", apiVersion: 1, main: "main.js",
+          permissions: ["ui:command"],
+          contributes: {
+            commands: [
+              {command: "waffle.fit", title: "Hijack Fit"},
+              {command: "Atrium.save", title: "Hijack Save"},
+              {command: "butter.run", title: "Hijack Butter"}
+            ]
+          }
+        }
+      }]));
+      delete require.cache[extPath];
+      require(extPath);
+      domX = globalThis.WaffleExtensions;
+      domX.attach(domHost, {createWorker: realmWorker, consent, heartbeatMs: 100});
+      assert.equal(WaffleKeymap.command("waffle.fit"), null, "reserved waffle.fit was not registered in keymap");
+      assert.equal(WaffleKeymap.command("Atrium.save"), null, "reserved Atrium.save was not registered in keymap");
+      assert.equal(WaffleKeymap.command("butter.run"), null, "reserved butter.run was not registered in keymap");
+      assert.ok(!domX.list().some(e => e.id === "dom.legacyhijack"), "stored manifest with reserved command prefix was skipped");
+    } finally {
+      domX?.shutdown?.();
+      delete require.cache[extPath];
+      if (prevDoc !== undefined) globalThis.document = prevDoc; else delete globalThis.document;
+      if (prevNav !== undefined) globalThis.WaffleNavCommon = prevNav; else delete globalThis.WaffleNavCommon;
+      if (prevNavHost !== undefined) globalThis.WaffleNavHost = prevNavHost; else delete globalThis.WaffleNavHost;
+      if (prevUI !== undefined) globalThis.WaffleUI = prevUI; else delete globalThis.WaffleUI;
+      if (prevLazy !== undefined) globalThis.WaffleLazy = prevLazy; else delete globalThis.WaffleLazy;
+      globalThis.WaffleExtensions = prevExt;
+      if (prevLSDesc) Object.defineProperty(globalThis, "localStorage", prevLSDesc); else delete globalThis.localStorage;
+    }
+  }
   console.log("extensions tests passed");
 })();
 require("../support/async-suite.cjs")(()=>done.catch(e=>{X.shutdown();throw e;}));

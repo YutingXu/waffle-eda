@@ -30,6 +30,11 @@ globalThis.WaffleFolderProjectUI = (() => {
     try {return apply();}
     finally {atomicWork.delete(session);}
   }
+  // Poured regions are replaced, never edited in place (polygon-pour.js; journal.js shares them the same
+  // way), so document snapshots hold the board's regions by reference: a JSON copy would keep a second copy of all
+  // poured copper and join every region's copper as text. The message to the worker copies them when sent.
+  const cloneDoc = (doc, omitItems) => fields(doc, (k, v) => omitItems && k === "items" ? undefined :
+    k === "pcbDrawing" && Array.isArray(v?.pours) ? fields(v, (j, x) => j === "pours" ? x.slice() : jsonField(x)) : jsonField(v));
   function ownerChanges(records, dir, project) {
     const out = new Map();
     const get = (id, kind) => {
@@ -44,20 +49,27 @@ globalThis.WaffleFolderProjectUI = (() => {
     };
     function settings(change, doc) {
       // Owner settings do not carry its placed objects. The worker retains their saved rows.
-      // Poured regions are replaced, never edited in place (polygon-pour.js; journal.js shares them the same
-      // way), so the settings hold the board's regions by reference: a JSON copy would keep a second copy of all
-      // poured copper and join every region's copper as text. The message to the worker copies them when sent.
-      change.settings = fields(doc, (k, v) => k === "items" ? undefined :
-        k === "pcbDrawing" && Array.isArray(v?.pours) ? fields(v, (j, x) => j === "pours" ? x.slice() : jsonField(x)) : jsonField(v));
+      change.settings = cloneDoc(doc, true);
       change.name = doc.name;
     }
+    // Whether entries came into a list anywhere but at its end, or moved in it: a save writes their place then.
+    const between = (n, removed, inserted) => inserted.some(([i, entry]) => i < n.refs.length - inserted.length || removed.some(([, old]) => old?.id === entry?.id));
+    // Definitions and layout blocks: each is a file of its own, written whole. entries: [index, object, its text].
+    function members(kind, removed, inserted, moved) {
+      for (const [, entry] of removed) if (entry?.id) get(entry.id, kind).deleted = true;
+      for (const [, entry, text] of inserted) if (entry?.id) {
+        const owner = JSON.parse(text);
+        Object.assign(get(entry.id, kind), {owner, name: owner.name, deleted: false, ...(moved && {moved})});
+      }
+    }
+    const memberKinds = {library: "library", layoutBlocks: "block"};
     function step(r) {
       const n = r.node, doc = n?.doc?.ref;
       if (!n || r.t === "r") return;
+      const [removed, inserted] = r.t !== "s" ? [] : dir > 0 ? [r.removed, r.inserted] : [r.inserted, r.removed], moved = !!inserted && between(n, removed, inserted);
       if (n.t === "l" && r.t === "s") {
-        const [removed, inserted] = dir > 0 ? [r.removed, r.inserted] : [r.inserted, r.removed];
         for (const [, d] of removed) if (d?.id) get(d.id, d.kind).deleted = true;
-        for (const [, d] of inserted) if (d?.id) Object.assign(get(d.id, d.kind), {deleted: false, owner: clone(d), name: d.name});
+        for (const [, d] of inserted) if (d?.id) Object.assign(get(d.id, d.kind), {deleted: false, owner: cloneDoc(d, false), name: d.name, ...(moved && {moved})});
         return;
       }
       if (doc) {
@@ -67,7 +79,7 @@ globalThis.WaffleFolderProjectUI = (() => {
           const next=store?.tableItemSnapshot?.(r,dir)??(dir>0?r.after:r.before);
           add(change,r.ref.id,next,proof);
         } else if (n.path === "items" && r.t === "s") {
-          const [removed, inserted] = dir > 0 ? [r.removed, r.inserted] : [r.inserted, r.removed];
+          if (moved) change.placed = true;
           for (const [, item] of removed) if (item?.id) add(change, item.id, null);
           for(const [,item,saved] of inserted)if(item?.id){
             const next=globalThis.WaffleJournal?.tableItemSnapshot?.(saved)??saved;
@@ -78,17 +90,19 @@ globalThis.WaffleFolderProjectUI = (() => {
           const before = dir > 0 ? r.before : r.after, after = dir > 0 ? r.after : r.before;
           for (const item of before?.refs || []) if (item?.id) add(change, item.id, null);
           for (const item of after?.refs || []) if (item?.id) add(change, item.id, clone(item));
+          change.placed = true;
         } else settings(change, doc);
         return;
       }
-      if (n.path === "library") {
-        if (r.t === "e" && r.ref?.id) Object.assign(get(r.ref.id, "library"), {owner: JSON.parse(dir > 0 ? r.after : r.before), deleted: false});
-        if (r.t === "s") {
-          const [removed, inserted] = dir > 0 ? [r.removed, r.inserted] : [r.inserted, r.removed];
-          for (const [, def] of removed) if (def?.id) get(def.id, "library").deleted = true;
-          for (const [, def, text] of inserted) if (def?.id) Object.assign(get(def.id, "library"), {owner: JSON.parse(text), deleted: false});
-        }
-      } else if (!(n.path === "" && r.t === "k" && ["blobs", "documents", "library"].includes(r.key))) {
+      const kind = memberKinds[n.path];
+      if (kind) {
+        if (r.t === "e") members(kind, [], [[0, r.ref, dir > 0 ? r.after : r.before]]);
+        else if (r.t === "s") members(kind, removed, inserted, moved);
+      } else if (n.path === "" && r.t === "k" && memberKinds[r.key]) {
+        // The list itself came, went or was replaced.
+        const [before, after] = (dir > 0 ? [r.before, r.after] : [r.after, r.before]).map(list => (list?.refs || []).map((entry, i) => [i, entry, JSON.stringify(entry)]));
+        members(memberKinds[r.key], before, after, before.length > 0);
+      } else if (!(n.path === "" && r.t === "k" && ["blobs", "documents"].includes(r.key))) {
         get(project.id, "project").settings = globalThis.WaffleFolderProject.projectSettings(project);
       }
     }
@@ -148,15 +162,18 @@ globalThis.WaffleFolderProjectUI = (() => {
       for (const k of Object.keys(project)) if (!structural.has(k) && !(k in next)) delete project[k];
       for (const [k,v] of Object.entries(next)) if (!structural.has(k)) project[k] = v;
       if (next.revisionStore) project.revisionStore = {...project.revisionStore,...next.revisionStore};
-      // A draft can contain a full layout block list in settings. Explicit owner rows then apply over it.
-      if (Array.isArray(next.layoutBlocks)) project.layoutBlocks = clone(next.layoutBlocks);
+    }
+    const {listOf,arrange,update} = globalThis.WaffleFolderProject, list = kind => listOf(project,kind);
+    // A draft of an earlier Waffle has the layout blocks in its settings, those deleted in it unnamed. Rows apply over it.
+    for (const block of bundle.header.settings?.value.layoutBlocks || []) {
+      const held = list("block").find(b => b.id === block.id);
+      if (held) update(held,clone(block)); else list("block").push(clone(block));
     }
     // Files the folder does not have are held as this window's own are, for the next save to write.
     for (const {path,assetRef,data} of bundle.originals) if (path) (project.revisionAssets ||= {})[path] = {mediaType:assetRef.mediaType,data};
     for (const row of bundle.rows) {
-      const list = row.kind === "library" ? project.library : row.kind === "block" ? (project.layoutBlocks ||= []) : project.documents;
-      const i = list.findIndex(d => d.id === row.id);
-      if (row.deleted) { if (i >= 0) list.splice(i,1); continue; }
+      const rows = list(row.kind), i = rows.findIndex(d => d.id === row.id);
+      if (row.deleted) { if (i >= 0) rows.splice(i,1); continue; }
       const next = row.owner;
       for (const item of next.items || []) if (item.kind === "image" && item.asset) {
         // (An older draft kept an image that was in memory only as its document's.)
@@ -165,8 +182,9 @@ globalThis.WaffleFolderProjectUI = (() => {
         item.src = "data:"+a.assetRef.mediaType+";base64,"+a.data;
         delete item.asset;
       }
-      if (i < 0) list.push(next); else globalThis.WaffleFolderProject.update(list[i],next);
+      if (i < 0) rows.push(next); else update(rows[i],next);
     }
+    for (const ids of bundle.header.lists || []) for (const kind of ["document","library","block"]) arrange(list(kind),ids);
     if (separate) project.name += " (Recovered copy)";
   }
   // A recovery never stops at the board revisions: the folder's saved revisions stay, and one the draft names whose
@@ -232,11 +250,6 @@ globalThis.WaffleFolderProjectUI = (() => {
     if (host.project() === project) host.markUnsaved();
     return null;
   }
-  // When a draft was recorded: "today at 9:30 AM", or "on Dec 17, 2026 at 9:30 AM".
-  const recorded = date => {
-    const time = date.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
-    return date.toDateString() === new Date().toDateString() ? "today at " + time : "on " + date.toLocaleDateString([],{dateStyle:"medium"}) + " at " + time;
-  };
   // True: a draft was offered.
   async function offerDrafts(session,ctx) {
     // Listed again after each answer: a draft that a discarded or damaged one had taken in is offered then.
@@ -249,11 +262,11 @@ globalThis.WaffleFolderProjectUI = (() => {
       const options = unsupported ? [] : [{label:changed ? "Open as separate copy" : "Restore draft",value:changed ? "separate" : "restore",role:"primary"}];
       if (!changed && !unsupported && (offers.length > 1 || asked.size > 1)) options.push({label:"Open as separate copy",value:"separate"});
       // Keeping the draft for later is the way out (Escape too): it leaves the offer for the next open, as Cancel did.
-      options.push({label:"Discard draft",value:"discard"},{label:"Keep for later",value:"keep",role:"dismiss",focus:true});
+      options.push({label:"Discard draft",value:"discard"},{label:"Keep for later",value:"keep",role:"dismiss"});
       const message = unsupported ? "A newer Waffle version created this private draft." :
-        names + (changed ? " changed after this private draft began. Open the recovered documents and their linked sheets and libraries in a separate copy." :
+        names + (changed ? (offer.fault ? " could not be compared with the saved project. " + offer.fault : " changed after this private draft began.") + " Open the recovered documents and their linked sheets and libraries in a separate copy." :
         " has unsaved changes from " + (offer.open ? "another window" : "when the project was last open") + ". Restore them to continue editing.");
-      const written = offer.head.written && recorded(new Date(offer.head.written));
+      const written = offer.head.written && WaffleNavCommon.when(offer.head.written);
       const answer = await confirm(written ? message + " Draft recorded " + written + "." : message,"Recover private draft",options,{cancel:false});
       // (One that cannot be restored is kept, and the drafts it had taken in are offered.)
       if (answer && ctx.session() === session) await session.resolveDraft(offer,answer).catch(error => { if (ctx.session() === session) ctx.info(label(error)); });
@@ -315,6 +328,7 @@ globalThis.WaffleFolderProjectUI = (() => {
       else enter(project, mutate, block ? {fields:["layoutBlocks"]} : {doc: !library && old || null, library: library && [owner], structureChanged: !old && !library}, !external);
       return owner;
     }
+    const preparedOwners = new WeakSet();
     function prepareOwner(owner) {
       if (folder.standalone && owner.kind === "drawing" && !owner.drawing)
         return WaffleLazy.need("WaffleDrawing").then(drawing => { owner.drawing = drawing.normalize({}); });
@@ -322,6 +336,7 @@ globalThis.WaffleFolderProjectUI = (() => {
       const follows = session && WaffleLazy.forContent(session.project,{documents:[owner]});
       if (owner.kind !== "pcb") return follows;
       // What draws the board, and what an edit of it needs (its dimensions follow as it is installed).
+      preparedOwners.add(owner);
       const project = {documents:[owner],library:[]}, modules = globalThis.WaffleLazy?.boardRenderers(project);
       return Promise.all([follows, modules?.length && WaffleLazy.need(modules), ctx.host().prepareWorkbench?.(project,{starterView:false})]);
     }
@@ -339,13 +354,13 @@ globalThis.WaffleFolderProjectUI = (() => {
         pendingDownload:fromSave && ctx.host().isDirty(),
         restoreDraft:options => restoreDraft(ctx,options),
         installDefinitions:(project,apply,ids) => enter(project,apply,{library:ids ?? true},true),
-        installSettings:(project,apply) => enter(project,apply,{fields:true}),
+        installSettings:(project,apply,ordered) => enter(project,apply,{fields:true,structureChanged:ordered,library:ordered}),
         lostSteps:() => { const steps = lost; lost = 0; return steps; },
         // Documents removed outside Waffle leave the editor's project as an outside change enters it. When the
         // shown document is one of them, the first open tab left, else the first document, shows instead.
         uninstall(project,apply,ids) {
           const definitions = project.library.filter(d => ids.includes(d.id)), shown = ctx.project() === project && ids.includes(ctx.current());
-          enter(project,apply,{structureChanged:true,library:definitions.length > 0 && definitions});
+          enter(project,apply,{structureChanged:true,library:definitions.length > 0 && definitions,fields:["layoutBlocks"]});
           if (!shown) return;
           const next = tabs(session,null)[0] || session.documents()[0];
           if (next) ctx.host().selectDocument(next.id);
@@ -353,10 +368,14 @@ globalThis.WaffleFolderProjectUI = (() => {
         ignoredStores:async () => (await WaffleLazy.need("WaffleImportSidecars")).ignoreText,
         prepareSidecars:async options => (await WaffleLazy.need("WaffleProjectArchiveUI")).sidecarPlan({host:ctx.host(),fileSession,...options})});
       if (expectedProjectId && session.project.id !== expectedProjectId) throw Error("The selected project does not match this link.");
-      if (session.project.rules?.list?.length && !globalThis.WaffleDesignQueryRecord) await WaffleLazy.need("WaffleDesignQueryRecord");
-      await globalThis.WaffleLazy?.forProject(session.project);
       const editor = ctx.host(), edited = editor.authoredRevision?.();
-      await editor.prepareWorkbench?.(session.project,{starterView:false});
+      // prepareOwner already prepared the workbench for every hydrated PCB document; avoid repeating that walk.
+      const allPrepared = session.project.documents.length > 0 && session.project.documents.every(d => preparedOwners.has(d));
+      await Promise.all([
+        session.project.rules?.list?.length && !globalThis.WaffleDesignQueryRecord && WaffleLazy.need("WaffleDesignQueryRecord"),
+        globalThis.WaffleLazy?.forProject(session.project),
+        !allPrepared && editor.prepareWorkbench?.(session.project,{starterView:false})
+      ]);
       // A Save's reopen holds only what it saved: an edit made since stops it. Any other open asks again instead.
       if (!leave.current() || fromSave && editor.authoredRevision?.() !== edited || current && !current()) {
         outcome = "cancelled";
@@ -573,7 +592,7 @@ globalThis.WaffleFolderProjectUI = (() => {
     });
   }
   function revertOwner(session,id,host) {
-    return session.discardDocument(id,previous => host.edit(Waffle.locks.declared("restored",() => globalThis.WaffleFolderProject.update(host.docById(id),previous)),"Don’t Save",() => whole(host.docById(id)),{documents:[id]}));
+    return session.discardDocument(id,previous => host.edit(Waffle.locks.declared("restored",() => globalThis.WaffleFolderProject.update(host.docById(id),previous)),"Don’t save",() => whole(host.docById(id)),{documents:[id]}));
   }
   function restoreView(session, views) {
     for (const [id, v] of Object.entries(session.localState.cameras || {})) {
@@ -581,17 +600,14 @@ globalThis.WaffleFolderProjectUI = (() => {
     }
   }
   // A question: Cancel (the dismiss; cancel:false leaves it out) and the answers in options ({label, value, role,
-  // variant, default, focus}; a "Keep …" answer may be the dismiss when there is no Cancel). Focus starts on Cancel,
-  // so Enter on a question about the user's files changes nothing unless an answer asks for the focus. Resolves the
-  // value of the answer pressed, or null for Cancel and for Escape without a dismiss of its own.
+  // variant, default}; a "Keep …" answer may be the dismiss when there is no Cancel). Resolves the value of the answer
+  // pressed, or null for Cancel and for Escape without a dismiss of its own.
   async function confirm(message, name, options, {cancel = true} = {}) {
-    const Shell = globalThis.WaffleShell;
-    if (!Shell?.dialog) return globalThis.confirm?.(message) ? options[0]?.value : null;
     let value = null;
     const text = document.createElement("p");
     text.textContent = message;
-    const d = Shell.dialog({title:name, body:[text],
-      actions:[...(cancel ? [{label:"Cancel", role:"dismiss", focus:!options.some(option => option.focus), run:() => {}}] : []), ...options.map(({value:chosen, ...action}) => ({...action, run:() => { value = chosen; }}))]});
+    const d = WaffleShell.dialog({title:name, body:[text],
+      actions:[...(cancel ? [{label:"Cancel", role:"dismiss", run:() => {}}] : []), ...options.map(({value:chosen, ...action}) => ({...action, run:() => { value = chosen; }}))]});
     await d.done;
     return value;
   }
@@ -648,8 +664,8 @@ globalThis.WaffleFolderProjectUI = (() => {
     const message = names + (one ? " was removed from the project outside Waffle and has unsaved changes here. Keep it in the project to write it back on the next save, or discard it." :
       " were removed from the project outside Waffle and have unsaved changes here. Keep them in the project to write them back on the next save, or discard them.");
     const choice = await confirm(message, one ? "Document removed" : "Documents removed", [
-      {label:"Keep in Project", value:"keep", primary:true, focus:true},
-      {label:one ? "Discard Document" : "Discard Documents", value:"discard", variant:"danger", default:false}], {cancel:false});
+      {label:"Keep in project", value:"keep", role:"primary"},
+      {label:one ? "Discard document" : "Discard documents", value:"discard", variant:"danger", default:false}], {cancel:false});
     if (choice !== "discard" || !current()) return;
     const discarded = await session.discardRemoved(rows,current);
     if (!current()) return;
@@ -697,7 +713,7 @@ globalThis.WaffleFolderProjectUI = (() => {
       const H = globalThis.WaffleHost, info = await H.folderConflict({grant});
       const paths = new Set(info.paths), rows = [], K = await globalThis.WaffleLazy.need("WaffleUIKit");
       const message = document.createElement("p");
-      message.textContent = "Compare the saved transaction with the files on disk and choose a version for each path.";
+      message.textContent = "These files changed on disk after your last save. Choose the version to keep for each file.";
       // What went wrong (a choice missing, an export or the apply failed) is the footer's status.
       let dialog;
       const say = (text,tone) => dialog.update({status:K.statusLine(text,{tone})});
@@ -718,12 +734,12 @@ globalThis.WaffleFolderProjectUI = (() => {
       // Each path is one row: the version to keep, the merged records when the user writes them, and an export of
       // each side that exists, stacked in the value column.
       for (const member of info.plan.filter(row => paths.has(row.path))) {
-        const choose = K.select([["","Choose a version"],["external","Keep disk version"],["staged","Use saved transaction"],
-          ...(/\.(waffle|wsch|wpcb|wdraw|wpanel|wlib|wblock)$/.test(member.path) ? [["merged","Enter merged records"]] : [])],{label:member.path});
+        const choose = K.select([["","Choose a version"],["external","Keep disk version"],["staged","Use your saved version"],
+          ...(/\.(waffle|wsch|wpcb|wdraw|wpanel|wlib|wblock)$/.test(member.path) ? [["merged","Enter a merged version"]] : [])],{label:member.path});
         const merged = K.el("textarea","ui-field");
-        merged.setAttribute("aria-label","Merged records for " + member.path); merged.hidden = true; merged.spellcheck = false; merged.rows = 3;
+        merged.setAttribute("aria-label","Merged version of " + member.path); merged.hidden = true; merged.spellcheck = false; merged.rows = 3;
         choose.onchange = () => { merged.hidden = choose.value !== "merged"; };
-        const exports = [["external","Export disk file",member.current],["staged","Export saved file",member.desired]].filter(([, , exists]) => exists)
+        const exports = [["external","Export disk version",member.current],["staged","Export your saved version",member.desired]].filter(([, , exists]) => exists)
           .map(([side,text]) => K.button(text,{size:"sm",run:() => download(member,side).catch(error => say(label(error),"danger"))}));
         const value = K.el("div","external-choice"), sides = K.el("div","external-exports");
         sides.append(...exports);
@@ -735,7 +751,7 @@ globalThis.WaffleFolderProjectUI = (() => {
       dialog = globalThis.WaffleShell.dialog({scope:"app", title:"Resolve external changes",labelWidth:120,body:[message,...rows.map(r => r.row)],
         actions:[{label:"Cancel",role:"dismiss"},{label:"Apply choices",role:"primary",async run() {
           if (rows.some(r => !r.choose.value || r.choose.value === "merged" && !r.merged.value.trim())) {
-            say("Choose one version for each path."); return false;
+            say("Choose one version for each file."); return false;
           }
           const choices = rows.map(({member,choose,merged}) => ({path:member.path,current:member.current,use:choose.value,
             ...(choose.value === "merged" ? {text:merged.value} : {})}));
@@ -810,14 +826,15 @@ globalThis.WaffleFolderProjectUI = (() => {
       return true;
     }
     const library = ["library-place","library-panel","library-catalogue"].includes(action);
-    const purpose = library ? "library-import" : action;
+    const own = library || action === "blocks", purpose = library ? "library-import" : action;
     if (!session) return false;
     const {wholeProject} = WaffleKeymap;
+    const first = () => wholeProject(action, "board") && readFirst(session, "pcb") || wholeProject(action, "sheet") && readFirst(session, "schematic");
     let reading;
-    if ((library || wholeProject(action, "all")) && !session.completeFor(purpose)) {
+    if ((own || wholeProject(action, "all")) && !session.completeFor(purpose)) {
       report(t("import_save.folder.reading"));
-      reading = session.requireClosure({purpose});
-    } else reading = wholeProject(action, "board") && readFirst(session, "pcb") || wholeProject(action, "sheet") && readFirst(session, "schematic");
+      reading = session.requireClosure({purpose}).then(first);
+    } else reading = first();
     if (reading) reading.then(run, error => report(label(error)));
     return !!reading;
   }
@@ -862,8 +879,9 @@ globalThis.WaffleFolderProjectUI = (() => {
       if (prior && !source) prepared = await prior.copyTo(target.manifest,signal,renamed);
       else {
         const project = current;
+        const archiveLoading = globalThis.WaffleLazy.need("WaffleProjectArchiveUI");
         worker = await globalThis.WaffleFolderProject.conversionWorker(project);
-        const archive = await globalThis.WaffleLazy.need("WaffleProjectArchiveUI");
+        const archive = await archiveLoading;
         for (;;) {
           checkAuthored();
           const projection = host.revision();
@@ -878,6 +896,8 @@ globalThis.WaffleFolderProjectUI = (() => {
           // Keep the latest completed derived copper without treating a background fill as an edit.
           if (!firstSave || host.revision() === projection) break;
         }
+        // Release the conversion worker and its serialized files before committing and opening the folder worker.
+        stop(); worker = null;
         const binary = recoveryFiles.get(project);
         if (binary) {
           const paths = new Set(prepared.plan.map(row => row.path));

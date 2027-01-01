@@ -505,7 +505,7 @@ globalThis.WaffleGenericParts = (() => {
     const n = normalise(spec, project);
     if (EXTRA[n.family]) return finishDef(EXTRA[n.family].make(n), n);
     const f = FAMILIES[n.family], P = PACKAGES[n.package];
-    if (!L()?.buildSymbol || !W()?.generate) fail("Generic parts need the library modules (library-panel.js, footprint-wizard.js).");
+    if (!L()?.buildSymbol || !W()?.generate) fail("Generic parts need the library modules.");
     const s = SYMBOLS[n.family](n.style, n.subtype);
     const fp = P.make(n.family);
     const sub = f.subtypes?.find(([k]) => k === n.subtype)?.[1];
@@ -549,26 +549,36 @@ globalThis.WaffleGenericParts = (() => {
   // from (optional): the definitions the edit moved parts away from, the only ones that can have lost their
   // last part; without it every generic definition is checked against every placed part.
   function prune(project, keep = new Set(), gone, from) {
+    const L = project.library;
     let unused;
     if (from) {
-      unused = new Set();
+      const byId = new Map();
+      for (const d of L) if (d && !byId.has(d.id)) byId.set(d.id, d);
+      const candidates = [];
       for (const id of from) {
-        const d = project.library.find(x => x.id === id);
-        if (isGeneric(d) && !keep.has(id) && !customised(d) && !partsUsing(project, [id], from).length) unused.add(id);
+        const d = byId.get(id);
+        if (isGeneric(d) && !keep.has(id) && !customised(d)) candidates.push(id);
       }
+      if (!candidates.length) return 0;
+      const stillUsed = new Set(partsUsing(project, candidates, from).map(([, i]) => i.def));
+      unused = new Set(candidates.filter(id => !stillUsed.has(id)));
     } else {
       const used = new Set();
       for (const d of project.documents) for (const i of d.items || []) if (i.kind === "part") used.add(i.def);
-      unused = new Set(project.library.filter(d => isGeneric(d) && !used.has(d.id) && !keep.has(d.id) && !customised(d)).map(d => d.id));
+      unused = new Set(L.filter(d => isGeneric(d) && !used.has(d.id) && !keep.has(d.id) && !customised(d)).map(d => d.id));
     }
     if (unused.size && Array.isArray(project.componentFamilies)) for (const family of project.componentFamilies) {
       if (Array.isArray(family?.members)) for (const member of family.members) unused.delete(member?.defId);
     }
     if (!unused.size) return 0;
-    const L = project.library, before = L.length, removed = [];
-    for (let k = L.length - 1; k >= 0; k--) if (unused.has(L[k]?.id) && isGeneric(L[k])) removed.push(...L.splice(k, 1));
-    // In library order, as a filter would have listed them.
-    for (let k = removed.length - 1; k >= 0; k--) gone?.push(removed[k]);
+    const before = L.length;
+    let w = 0;
+    for (let r = 0; r < L.length; r++) {
+      const d = L[r];
+      if (unused.has(d?.id) && isGeneric(d)) gone?.push(d);
+      else L[w++] = d;
+    }
+    L.length = w;
     return before - L.length;
   }
 
@@ -675,7 +685,7 @@ globalThis.WaffleGenericParts = (() => {
   // follow pins that moved (matched by number); nets of pads that no longer exist are dropped.
   // report.library: the definitions added (def, when the project did not have it).
   function retarget(project, part, def) {
-    const Lib = L(), report = {parts: 0, rewired: 0, stubs: 0, dropped: 0, removedGates: 0, library: []};
+    const Lib = L(), report = {parts: 0, rewired: 0, stubs: 0, dropped: 0, removedGates: 0, library: [], bodies: []};
     const oldDef = project.library.find(d => d.id === part.def);
     if (!project.library.some(d => d.id === def.id)) { project.library.push(def); report.library.push(def); }
     const members = family(project, part);
@@ -702,6 +712,7 @@ globalThis.WaffleGenericParts = (() => {
             else droppedPins.push(p.at);
           }
         } else i.def = def.id;
+        if (!sch && Lib.leaveBody(i, {def: oldDef, footprintName: i.footprintName}, def)) report.bodies.push(i.ref);
         if (i.pinNets) for (const k of Object.keys(i.pinNets)) if (!pads.has(k)) { delete i.pinNets[k]; report.dropped++; }
         touched.add(i.id); report.parts++;
       }

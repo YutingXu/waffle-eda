@@ -29,6 +29,30 @@ const kinds=r=>r.findings.map(f=>f.kind+":"+f.a.ref+"-"+(f.b?.ref||"board")).sor
   ({doc,defs}=flat([{def:"disc",x:10,y:10},{def:"b4",x:14.1,y:12.1}],[box("b4",4,2,1),disc]));
   assert.equal(C.check(doc,defs,{gap:.25,vertical:.25}).findings.length,0,"round body clear");assert.equal(C.check(doc,defs,{gap:.25,vertical:.25,mode:"boxes"}).findings.length,1,"its box is not");
 }
+// The preferred height of a Height rule is what the rule aims for, not the height of a part without a 3D model.
+{
+  const plain=box("plain",4,2,1);delete plain.footprint.height;
+  const {doc,project}=flat([{def:"plain",ref:"FID1",x:10,y:10},{def:"plain",ref:"R2",x:20,y:10}],[plain]),heights=()=>S.model(project,doc,{}).parts.map(p=>p.height),before=heights();
+  const rules=R.create();rules.list.push({id:"h",type:"componentHeight",name:"Height",comment:"",enabled:true,priority:1,scope:WaffleDesignQueryRecord.selector("all"),min:0,preferred:12.7,max:25.4});WaffleProjectRules.store(project,doc,rules);
+  assert.equal(R.resolver(doc,{project})("componentHeight",{component:"R2",layer:"Top",at:[20,10]}).preferred,12.7);
+  assert.deepEqual(heights(),before);assert.deepEqual(before,[1,.6]);
+}
+// A pair is judged by the first rule that scopes it and holds in the board's state, in that rule's mode, whatever the others' modes.
+{
+  const L={id:"L",name:"L",prefix:"U",footprint:{name:"L",pads:[{number:"1",x:-3,y:-3,w:.5,h:.5}],shapes:[{kind:"path",layer:"Mechanical 13",closed:true,points:[[-4,-4],[4,-4],[4,-2],[-2,-2],[-2,4],[-4,4]]}],height:1}};
+  const {doc,defs,project}=flat([{def:"L",x:10,y:10},{def:"b2",x:12,y:12},{def:"L",x:40,y:10},{def:"b2",x:42,y:12}],[L,box("b2",2,2,1)]);
+  const rule=(id,refs,mode,more)=>({id,m1:o=>refs.includes(o.component),gap:.25,vertical:.25,mode,...more});
+  const by=(rules,o)=>C.check(doc,defs,{project,rules,...o}).findings.map(f=>f.a.ref+"-"+f.b.ref+":"+f.rule.id);
+  const boxed=rule("boxed",["U1","U2"],"boxes"),rest=rule("rest",["U1","U2","U3","U4"],"bodies");
+  assert.deepEqual(by([boxed,rest]),["U1-U2:boxed"],"the boxes of U1 and U2 meet; U3 and U4 have a rule for bodies");
+  assert.deepEqual(by([rest,boxed]),[],"the bodies stand clear, and the later rule is not asked");
+  // A board that never folds is held to every rule; one that folds, to those of its state.
+  const folded=rule("folded",["U1","U2"],"boxes",{fold:"folded"}),level=rule("level",["U1","U2"],"boxes",{fold:"flat"});
+  assert.deepEqual(by([folded]),["U1-U2:folded"]);
+  RF.addBend(doc,{name:"B",a:[55,0],b:[55,40],angle:90,radius:2});
+  assert.deepEqual([by([folded,boxed]),by([level],{t:1}),by([level,folded],{t:1}),by([level],{t:0})],[["U1-U2:boxed"],[],["U1-U2:folded"],["U1-U2:level"]]);
+  assert.deepEqual(by([folded]),[],"the state it does not cover");
+}
 // More than 30 Component Clearance rules: each still scopes its bodies (rules past the 30th were ignored).
 {
   const {doc,defs}=flat([{def:"b4",x:10,y:10},{def:"b4",x:14.1,y:10},{def:"b4",x:30,y:10},{def:"b4",x:34.1,y:10},{def:"b4",x:10,y:30},{def:"b4",x:14.1,y:30}]);
@@ -72,8 +96,8 @@ const kinds=r=>r.findings.map(f=>f.kind+":"+f.a.ref+"-"+(f.b?.ref||"board")).sor
   const r=C.check(doc,defs,{gap:.25,vertical:3},{project});
   near(r.findings.find(f=>f.a.ref==="U1"&&f.b?.ref==="U2").actual,2.085,1e-6,"collision measures the same authored outside faces");
 }
-// A board whose source requires actual body shapes can check two authored
-// extrusions. An unresolved STEP envelope or a generated box is not solid proof.
+// A rule that asks for the parts' own bodies measures those a part has. An estimated body, and the envelope that stands
+// in for a missing model, are no proof: the part is named as not checked.
 {
   const {doc,defs}=flat([0,1,2,3].map(i=>({def:"b4",x:10+.1*i,y:10})));
   const original=globalThis.WaffleSTEP;
@@ -82,8 +106,8 @@ const kinds=r=>r.findings.map(f=>f.kind+":"+f.a.ref+"-"+(f.b?.ref||"board")).sor
       const scene=original.model(...args);scene.parts.forEach((p,i)=>p.source=["extruded","extruded","envelope","generated"][i]);return scene;
     }};
     const run=skip=>C.check(doc,defs,{mode:"authored",skipMissingBody:skip,gap:.254,vertical:.254,board:false});
-    const checked=run(true);assert.equal(checked.findings.length,1);assert.equal(checked.stats.unassessedComponents,1);
-    assert.equal(run(false).stats.unassessedComponents,2);
+    const checked=run(true);assert.equal(checked.findings.length,1);assert.deepEqual(checked.unassessed,[]);
+    assert.deepEqual(run(false).unassessed.map(u=>u.ref+" "+u.reason),["U3 no 3D body","U4 no 3D body"]);
     assert.ok(C.check(doc,defs,{gap:.254,vertical:.254}).findings.length>1,"native envelope check remains available");
   }finally{globalThis.WaffleSTEP=original;}
 }
@@ -142,8 +166,8 @@ function flexBoard(angle,hA,hB,xA=12,xB=88){
 // GJK sanity: unit cubes 2 mm apart, touching, overlapping.
 {
   const cube=(x,y,z)=>{const o=[];for(let i=0;i<8;i++)o.push(x+(i&1),y+(i>>1&1),z+(i>>2&1));return o;};
-  near(C.gjk(cube(0,0,0),cube(3,0,0)),2,1e-9);near(C.gjk(cube(0,0,0),cube(2,2,0)),Math.SQRT2,1e-9);assert.equal(C.gjk(cube(0,0,0),cube(.5,.5,.5)),0);
-  near(C.gjk(cube(0,0,0),[3,3,3, 4,3,3, 3,4,3]),Math.sqrt(12),1e-9,"cube to triangle");
+  near(WaffleMeshDistance.gjk(cube(0,0,0),cube(3,0,0)),2,1e-9);near(WaffleMeshDistance.gjk(cube(0,0,0),cube(2,2,0)),Math.SQRT2,1e-9);assert.equal(WaffleMeshDistance.gjk(cube(0,0,0),cube(.5,.5,.5)),0);
+  near(WaffleMeshDistance.gjk(cube(0,0,0),[3,3,3, 4,3,3, 3,4,3]),Math.sqrt(12),1e-9,"cube to triangle");
 }
 // A flex folded through itself: its pieces against each other, as thick as the layers and stiffeners make them. Pieces that
 // lie clear of each other or only touch are no finding, whatever joins them.
@@ -165,6 +189,18 @@ function flexBoard(angle,hA,hB,xA=12,xB=88){
   assert.equal(F.plan(tail,defs).notes.filter(n=>note.test(n)).length,1,"a fold note");
   assert.ok(S.model({name:"x",documents:[tail],library:[]},tail,{fold:1}).notes.some(n=>note.test(n)),"and a note of the folded STEP file");
   assert.deepEqual([[[40,90],[55,-90]],[[30,180],[60,-180]],[[40,90],[55,90],[88,90]],[[40,180,1]]].map(b=>self(strip(b))),[[],[],[],[]],"steps, a stack of three and a frame that stays open");
+  // With rules of several modes, the folded board, the board against itself and the enclosure are each judged once, by the first rule.
+  {
+    const {doc,defs}=flexBoard(180,6,.5,12,60),wall={name:"Wall",tris:Float64Array.of(12,-40,-20,12,40,-20,12,40,40, 12,-40,-20,12,40,40,12,-40,40)};
+    const rule=(id,mode)=>({id,m1:()=>true,gap:.25,vertical:.25,mode,board:true}),two=[rule("one","boxes"),rule("two","bodies")];
+    const got=(doc,defs,rules,o)=>C.check(doc,defs,{rules,...o}).findings.map(f=>f.rule?.id+" "+f.kind+" "+f.a.ref).sort();
+    for(const o of [{t:1},{t:0,enclosure:wall},{t:1,enclosure:wall}]){
+      const both=got(doc,defs,two,o);
+      assert.ok(both.length&&!both.some(k=>k.startsWith("two ")),both.join(", "));
+      assert.deepEqual(both,got(doc,defs,two.slice(0,1),o),"the second rule adds nothing");
+    }
+    assert.equal(got(tail,new Map(),two,{t:1}).filter(k=>k.includes(" self ")).length,1);
+  }
   // Folded in half at an inside radius of 1 mm, the faces are 2 mm apart: two stiffeners of 0.9 mm fit between them, of 1.1 mm not.
   for(const [thick,hits] of [[.9,0],[1.1,1]])assert.equal(self(strip([[50,180,1]],[["Top",thick,10,40],["Top",thick,60,90]])).length,hits,thick+" mm stiffeners");
   // Two ends folded in over the middle meet unless the middle is as long as both.

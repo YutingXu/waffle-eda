@@ -152,6 +152,35 @@ assert.equal(BS.holes(board([], withCutout(.6))).length, 1, "the cutout is read"
 {
   const p = D.run(board([], withCutout(.6)), new Map(), L, {checks: ["slot"]}).issues, n = D.run(board([], withCutout(3)), new Map(), L, {checks: ["slot"]}).issues;
   assert.equal(p.length, 1); assert.equal(n.length, 0); assert.match(p[0].text, /0\.6 mm wide/);
+  //    the width is from wall to wall: a curve, a corner and the material beside a cutout are no slot; an island makes one.
+  const width = (...rings) => {
+    const all = [rings, rings.map(r => Array.isArray(r[0]) ? r.toReversed() : BS.orient(r, true)), rings.map(r => Array.isArray(r[0]) ? r : BS.orient(r, false))].map(measured);
+    assert.ok(all.every(w => w === all[0]), "the same drawn either way round: " + all);
+    return all[0];
+  };
+  const measured = rings => {
+    const o = rect(0, 0, 50, 40), s = BS.fromPolygon(o), [contour, ...cutouts] = rings.map(r => Array.isArray(r[0]) ? BS.fromPolygon(r).contour : r);
+    s.cutouts = [contour]; s.cutoutRegions = {0: {version: 1, contour, cutouts, sig: BS.signature(BS.flattenContour(contour))}};
+    const found = D.run(board([], {outline: o, boardShape: s}), new Map(), L, {checks: ["slot"]}).issues;
+    return found.length ? +/cutout ([\d.]+) mm/.exec(found[0].text)[1] : null;
+  };
+  const arc = (c, r, start, end) => ({kind: "arc", c, r, start, end, ccw: true});
+  const circle = d => [arc([25, 20], d / 2, 0, 180), arc([25, 20], d / 2, 180, 360)], near = (got, want) => assert.ok(Math.abs(got - want) < .02, got + " is not " + want);
+  for (const d of [1, 10, 38]) assert.equal(width(circle(d)), null, "a round cutout " + d + " mm across");
+  near(width(circle(.6)), .6);
+  const chamfered = [[10.3, 10], [29.7, 10], [30, 10.3], [30, 29.7], [29.7, 30], [10.3, 30], [10, 29.7], [10, 10.3]];
+  assert.equal(width(chamfered), null, "small corners");
+  assert.equal(width([[10, 10], [30, 10], [30, 30], [10, 30], [10, 20.5], [20, 20.5], [20, 20], [10, 20]]), null, "0.5 mm of material between two arms");
+  assert.equal(width(rect(10, 10, 30, 30), rect(20, 20, 20.3, 20.3)), null, "a small island");
+  near(width(rect(10, 10, 30, 30), rect(10.6, 15, 25, 25)), .6);
+  near(width(circle(20), circle(19)), .5);
+  near(width([[10, 10], [30, 11.25], [30, 11.75], [10, 13]]), .5);
+  near(width([[10, 10], [30, 10], [30, 20], [20.4, 20], [20, 28], [19.6, 20], [10, 20]]), .8);
+  assert.equal(width([[10, 10], [10.3, 10], [30, 10], [30, 21.5]]), null, "a sharp corner, with a point more on its side");
+  assert.equal(width([[14.768, 16.098], [14.452, 16.094], [13.582, 11.451], [10.872, 15.004], [10.177, 16.696], [14.257, 17.057]]), null, "a corner beside a small end wall");
+  near(width([[11.1, 13.1], [15.5, 10.6], [10.2, 12.2], [11.8, 14.5], [13.2, 13.8], [15, 13.5], [13.2, 12.5]]), .22);
+  near(width([[10, 10], [20, 14.8], [30, 10], [30, 20], [20, 15.2], [10, 20]]), .4);
+  near(width([[10, 10], [30, 10], [30, 20], [22, 20], [20, 10.4], [18, 20], [10, 20]]), .4);
 }
 // 9. starved thermals: other-net tracks cut three of four spokes (as tests/pcb/polygon-connect.cjs).
 {
@@ -342,3 +371,82 @@ assert.deepEqual(D.CHECKS.map(c => c.id).sort(), [...covered].sort());
   console.log("dfm: 20000 objects, " + issues.length + " issues, " + took.toFixed(1) + " ms");
 }
 console.log("dfm: ok");
+// ---- P0-8: poured copper in drillCopper & maskTrace, pour slivers in [min/2, min), and headless 4-layer preset
+{
+  const reg = (net, box, layer = "Top", polygon = null) => WafflePCBPours.region([rect(...box)], layer, net, polygon ? {polygon} : {});
+  // 1. Pour sliver with mean width in [min/2, min): 0.075 mm × 20 mm strip has 2*A/P ≈ 0.0747 mm (L.track = 0.1 mm).
+  assert.equal(run([], "sliver", {pcbDrawing: {pours: [reg("GND", [5, 5, 25, 5.075])]}}).length, 1, "sliver in [min/2, min) is flagged");
+  assert.equal(run([], "sliver", {pcbDrawing: {pours: [reg("GND", [5, 5, 25, 5.25])]}}).length, 0, "wide pour is not a sliver");
+  // 2. drillCopper includes poured copper (outer, inner, plated same-net skip, NPTH all-nets check).
+  // Via at (10, 10) drill 0.3 (radius 0.15), L.viaToTrack = 0.2 -> pour edge at x=10.25 is 0.1 mm from hole wall (< 0.2).
+  assert.equal(run([via("v", 10, 10, .6, .3, "A")], "drillCopper", {pcbDrawing: {pours: [reg("B", [10.25, 8, 15, 12])]}}).length, 1, "via hole too close to other-net pour");
+  assert.equal(run([via("v", 10, 10, .6, .3, "A")], "drillCopper", {pcbDrawing: {pours: [reg("B", [10.6, 8, 15, 12])]}}).length, 0, "via hole clear of other-net pour");
+  assert.equal(run([via("v", 10, 10, .6, .3, "A")], "drillCopper", {pcbDrawing: {pours: [reg("A", [10.25, 8, 15, 12])]}}).length, 0, "plated via ignores same-net pour");
+  assert.equal(run([tht("np", 10, 10, 1, 1, "A", false)], "drillCopper", {pcbDrawing: {pours: [reg("A", [10.55, 8, 15, 12])]}}).length, 1, "NPTH hole checks same-net pour too");
+  // Antipad hole inside a large pour (>32 segments): via centered in a clearing stays clear if gap >= limit, flagged if too tight.
+  const circle = (cx, cy, r, n = 40) => Array.from({length: n}, (_, i) => [cx + r * Math.cos(2 * Math.PI * i / n), cy + r * Math.sin(2 * Math.PI * i / n)]);
+  const bigPour = r => WafflePCBPours.region([rect(2, 2, 48, 38), circle(10, 10, r, 40)], "Inner 1", "B", {});
+  const fourL = {stackup: {version: 1, layers: WaffleStackup.preset("4").layers}};
+  assert.equal(run([via("v", 10, 10, .6, .3, "A")], "drillCopper", {...fourL, pcbDrawing: {pours: [bigPour(.25)]}}).length, 1, "inner pour antipad too tight around via");
+  assert.equal(run([via("v", 10, 10, .6, .3, "A")], "drillCopper", {...fourL, pcbDrawing: {pours: [bigPour(.6)]}}).length, 0, "inner pour antipad with sufficient clearance");
+  // 3. maskTrace includes poured copper on the opening's face (L.maskToTrace = 0.09, pad at (10,10) 1×1 -> opening edge at 10.5).
+  assert.equal(run([smd("p", 10, 10, 1, 1, "A")], "maskTrace", {pcbDrawing: {pours: [reg("B", [10.55, 8, 15, 12])]}}).length, 1, "other-net pour too close to mask opening");
+  assert.equal(run([smd("p", 10, 10, 1, 1, "A")], "maskTrace", {pcbDrawing: {pours: [reg("B", [10.8, 8, 15, 12])]}}).length, 0, "other-net pour clear of mask opening");
+  assert.equal(run([smd("p", 10, 10, 1, 1, "A")], "maskTrace", {pcbDrawing: {pours: [reg("A", [10.55, 8, 15, 12])]}}).length, 0, "same-net pour ignored by maskTrace");
+  // 4. MCP headless() uses actual copper layer count (4-layer board -> 4-layer preset).
+  const b4 = board([], {id: "b4", stackup: {version: 1, layers: WaffleStackup.preset("4").layers}});
+  const h4 = D.headless({document_id: "b4", checks: ["minHole"]}, {project: () => ({documents: [b4], library: []})});
+  assert.equal(h4.preset, "jlcpcb-4l", "headless() selects 4-layer preset for 4-layer board");
+  // 5. Review 3 #4: large pours (>32 vertices) use edgeBands.inside() instead of linear inFlatRing scan,
+  // and inner-layer pours work alongside outer-layer pours across drills() -> mask().
+  {
+    const origEB = WafflePCBPours.edgeBands, origInFlat = WaffleGeometry.inFlatRing;
+    let ebCalls = 0, flatCalls = 0;
+    WafflePCBPours.edgeBands = (...a) => { ebCalls++; return origEB(...a); };
+    WaffleGeometry.inFlatRing = (...a) => { flatCalls++; return origInFlat(...a); };
+    try {
+      const topBig = WafflePCBPours.region([rect(2, 2, 48, 38), circle(20, 20, .8, 40)], "Top", "B", {});
+      const innerBig = bigPour(.25);
+      const bBoth = board([via("v1", 10, 10, .6, .3, "A"), via("v2", 30, 30, .6, .3, "A"), smd("p1", 20, 20, 1, 1, "A")],
+        {...fourL, pcbDrawing: {pours: [innerBig, topBig]}});
+      const res = D.run(bBoth, new Map(), L, {checks: ["drillCopper", "maskTrace"]});
+      assert.ok(ebCalls >= 2, "edgeBands is built for large inner and outer pours (>32 vertices)");
+      assert.equal(flatCalls, 0, "large pours use edgeBands.inside() rather than linear inFlatRing");
+      assert.equal(res.issues.filter(i => i.check === "drillCopper").length, 2, "both antipad-tight via and inside-pour via are flagged");
+    } finally {
+      WafflePCBPours.edgeBands = origEB;
+      WaffleGeometry.inFlatRing = origInFlat;
+    }
+  }
+  console.log("dfm P0-8: ok");
+}
+// ---- Auditor 4 #8: slivers() and panels() surface contour decode errors and missing WafflePCBPours.contours
+{
+  const reg = WafflePCBPours.region([rect(.1, 1, 10, 10)], "Top", "GND", {});
+  const panelDoc = {id: "pan1", kind: "panel", name: "Arr", panel: {board: "b-err", rows: 2, cols: 1, separation: "vscore"}};
+  const docErr = board([], {id: "b-err", pcbDrawing: {pours: [reg]}});
+  const projErr = {documents: [docErr, panelDoc], library: []};
+  const origContours = WafflePCBPours.contours;
+  try {
+    // 1. Contour decode error in slivers() and panels() surfaces in notes & errors, and fails headless().
+    WafflePCBPours.contours = () => { throw Error("corrupt contour"); };
+    const rSliv = D.run(docErr, new Map(), L, {checks: ["sliver"]});
+    assert.ok(rSliv.errors.some(e => e.includes("corrupt contour")), "slivers() surfaces contour decode error in errors: " + JSON.stringify(rSliv.errors));
+    assert.ok(rSliv.notes.some(n => n.includes("corrupt contour")), "slivers() surfaces contour decode error in notes");
+
+    const rPan = D.run(docErr, new Map(), L, {project: projErr, checks: ["panel"]});
+    assert.ok(rPan.errors.some(e => e.includes("corrupt contour")), "panels() surfaces contour decode error in errors: " + JSON.stringify(rPan.errors));
+    assert.ok(rPan.notes.some(n => n.includes("corrupt contour")), "panels() surfaces contour decode error in notes");
+
+    const hSliv = D.headless({document_id: "b-err", checks: ["sliver"]}, {project: () => projErr});
+    assert.equal(hSliv.passed, false, "headless() fails when slivers() hits contour decode error");
+
+    // 2. Missing WafflePCBPours.contours in panels() surfaces cleanly in notes.
+    WafflePCBPours.contours = undefined;
+    const rPanNoPours = D.run(docErr, new Map(), L, {project: projErr, checks: ["panel"]});
+    assert.ok(rPanNoPours.notes.some(n => /pour module is not loaded/i.test(n)), "panels() notes missing WafflePCBPours.contours: " + JSON.stringify(rPanNoPours.notes));
+  } finally {
+    WafflePCBPours.contours = origContours;
+  }
+  console.log("dfm contour errors: ok");
+}

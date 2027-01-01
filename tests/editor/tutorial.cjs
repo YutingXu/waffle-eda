@@ -81,9 +81,9 @@ const run = async () => {
   assert.equal(c.state().status, "intro");
   assert.equal(await c.begin({track: "kicad"}), true);
   assert.equal(c.state().status, "running");
-  assert.equal(host.project().name, "My First Board (tutorial)", "works in a practice project");
+  assert.equal(host.project().name, "My first board (tutorial)", "works in a practice project");
   assert.deepEqual(c.returnTo, {id: "own", name: "My own project"}, "keeps the user's project to go back to");
-  assert.deepEqual(host.projects().map(e => [e.name, e.active]), [["My own project", false], ["My First Board (tutorial)", true]],
+  assert.deepEqual(host.projects().map(e => [e.name, e.active]), [["My own project", false], ["My first board (tutorial)", true]],
     "the practice project opens beside the user's project, which stays open");
   assert.equal(c.state().step, "led");
   const order = [];
@@ -200,7 +200,7 @@ const run = async () => {
   assert.equal(c2.state().status, "paused", "edits in another project change nothing");
   assert.equal(await c2.returnToSandbox(), true);
   assert.equal(c2.state().status, "running"); assert.equal(c2.state().step, "erc");
-  assert.deepEqual(h2.projects().map(e => e.name), ["My own project", "Edited elsewhere", "My First Board (tutorial)"], "a replaced practice project reopens beside the others");
+  assert.deepEqual(h2.projects().map(e => e.name), ["My own project", "Edited elsewhere", "My first board (tutorial)"], "a replaced practice project reopens beside the others");
   c2.dispose();
 
   // ---- resume: saved progress rebuilds the practice board up to the saved step

@@ -126,7 +126,7 @@ module.exports = async function paletteLifecycle(browser) {
     await showManager();
     await fableCard.click();
     await button(manager, "Uninstall").click();
-    await button(page.getByRole("dialog", {name: "Uninstall Fable Parts"}), "Uninstall").click();
+    await button(page.getByRole("dialog", {name: "Uninstall Fable Parts?"}), "Uninstall").click();
     await fableCard.waitFor({state: "detached"});
     await button(manager, "Close").click();
   }

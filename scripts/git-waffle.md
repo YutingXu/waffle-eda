@@ -41,4 +41,4 @@ All of these read Git through the desktop host, read-only.
 - **Project › Git › File history…** (also the History panel's Git tab) lists every commit that changed the project. Each commit offers Compare with Previous, Compare with Working, and Restore as Copy.
 - The Properties panel shows who last changed the selected object. Right-click › **Show history of this object** lists every change, field by field. On a net, use **Show history of net …**.
 - **Compare branches…** compares any two revisions with a commit graph. It can also show only what a branch changed since it branched off (the merge base, like `git diff A...B`).
-- **What changed since last opened** compares the working design with the commit you had when you last opened the project.
+- **What changed since I last opened** compares the working design with the commit you had when you last opened the project.

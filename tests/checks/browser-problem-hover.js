@@ -137,7 +137,7 @@ async function desktop(browser, {theme, shots}) {
     assert.match(c.meta, /Warning/);
     assert.ok(c.text.includes(m.text), "the card says what is wrong: " + m.text);
     for (const name of m.objects) assert.ok(c.text.includes(name), "the card names " + name);
-    assert.ok(c.actions.includes("Show in Messages"));
+    assert.ok(c.actions.includes("Show in messages"));
     assert.equal(c.tooltip, false, "no object hover card on top of it");
     assert.equal(c.preview, false, "no connection preview card on top of it");
     assert.equal(c.active, c.before, "the card takes no focus");
@@ -243,32 +243,44 @@ async function desktop(browser, {theme, shots}) {
     c = await hover(page, ins[0]);
     assert.equal(c.title, ins[0].titles[0]);
     assert.equal(c.dot, "insight");
-    assert.match(c.meta, /Tip|Advice/);
+    assert.match(c.meta, /^Hint$/);
     placed(c, ins[0], "Insight");
     await screenshot(page, shots, "insight-" + theme);
     const away2 = await empty(page);
     await page.mouse.move(away2.x, away2.y, {steps: 3});
     await hidden(page, "leaving the Insight");
 
-    // A projected ERC badge owns the press even though the local DRC overlay is hidden.
+    // One setting takes the problems off sheets and boards, and brings them back.
+    const shown = async () => [(await markers(page, "erc")).length, (await markers(page, "drc")).length].map(Boolean), drawn = () => page.evaluate(() => WaffleNavHost.project().documents
+      .some(d => WaffleSchMarkers.render(d)));
+    await page.evaluate(() => WaffleNavHost.act("drc-markers"));
+    assert.deepEqual([await shown(), await drawn()], [[false, false], false]);
+    await page.evaluate(() => WaffleNavHost.act("drc-markers"));
+    assert.deepEqual([await shown(), await drawn()], [[true, true], true]);
+
+    // A projected ERC badge owns the press where no DRC marker is.
     const cross = await page.evaluate(async () => {
       const h = WaffleNavHost, d = h.doc(), pane = h.panes().find(p => p.active);
       // A previously used inspector opens in the pointerdown turn.
       await WaffleLazy.need("WaffleDRCInspector");
       WaffleMessages.close();
-      WaffleDRCMarkers.setVisible(false, h);
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       const rect = pane.canvas.getBoundingClientRect(), P = WaffleProblemMarks;
       for (const b of WaffleChecksCross.projected(h, d)) {
         const {at} = P.badgeDetail(b.at, P.scaleOf(pane.view), "pcb");
         const [sx, sy] = pane.view.worldToScreen(at), x = sx + rect.left, y = sy + rect.top;
-        if (document.elementFromPoint(x, y) !== pane.canvas) continue;
+        if (document.elementFromPoint(x, y) !== pane.canvas || WaffleDRCView.markerAt(pane, x, y)) continue;
         const v = WaffleChecksCross.badgeAt(h, pane, x, y)?.problems[0];
         const id = v?.objects[0]?.id;
         if (id && v.source === "erc" && h.docById(v.doc)?.kind === "schematic") return {x, y, id, doc:v.doc, key:v.key};
       }
     });
     assert.ok(cross, "a compiled schematic issue is pickable from the board");
+    assert.equal(await page.evaluate(({x, y}) => {
+      const h = WaffleNavHost, toggle = () => h.act("drc-markers");
+      toggle();
+      try { return WaffleChecksCross.badgeAt(h, h.panes().find(p => p.active), x, y); } finally { toggle(); }
+    }, cross), null, "nor is it while the markers are hidden");
     await page.mouse.click(cross.x, cross.y);
     await page.waitForFunction(doc => WaffleNavHost.currentId() === doc, cross.doc);
     assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()), [cross.id]);
@@ -301,7 +313,7 @@ async function heldDrop(browser) {
       });
     });
     const HITS = {
-      "a DRC marker": ["pcb", "WaffleDRCView.markerAt(pane, x, y)"], "an insight": ["pcb", "WaffleInsightsUI.markerAt(pane, x, y)"], "a projected badge": ["pcb", "WaffleChecksCross.badgeAt(h, pane, x, y)"],
+      "a DRC marker": ["pcb", "WaffleDRCView.markerAt(pane, x, y)"], "an insight": ["pcb", "WaffleInsightsUI.markerAt(pane, x, y)"], "a projected badge": ["pcb", "!WaffleDRCView.markerAt(pane, x, y) && WaffleChecksCross.badgeAt(h, pane, x, y)"],
       "a comment pin": ["pcb", "WaffleReviewCommentsUI.pinAt(pane, x, y)"], "a room's tab": ["pcb", ""], "a corner of what is held": ["pcb", ""], "an ERC marker": ["schematic", "WaffleSchMarkers.markerAt(pane, x, y)"]
     };
     const stuck = [], lost = [];
@@ -311,7 +323,7 @@ async function heldDrop(browser) {
       await markers(page, kind === "pcb" ? "drc" : "erc");
       const spot = await page.evaluate(async ({name, kind, hit, carried}) => {
         const h = WaffleNavHost, d = h.doc(), pane = h.panes().find(p => p.active), box = pane.canvas.getBoundingClientRect(), id = kind === "pcb" ? "held" : "held-label", item = d.items.find(i => i.id === id);
-        WaffleDRCMarkers.setVisible(!/badge/.test(name), h); h.select([id], id);
+        h.select([id], id);
         if (carried) h.beginStickyMove(item, item.points?.[0] || [item.x, item.y], {detach: true});
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
         const at = p => { const s = pane.view.worldToScreen(p); return [box.left + s[0], box.top + s[1]]; };
@@ -362,7 +374,7 @@ async function underMarker(browser) {
     const wrong = [], seen = [];
     const reset = () => page.evaluate(async () => {
       WaffleNavHost.select([]); WaffleDRCView.focus(null); WaffleSchMarkers.focus(null); globalThis.WaffleDRCInspector?.close?.();
-      if (WaffleInsightsUI.cardFor()) document.querySelector(".insight-card .insight-close").click();
+      if (WaffleInsightsUI.cardFor()) document.querySelector(".insight-card .ui-close").click();
       await new Promise(r => setTimeout(r, 550));
     });
     const now = open => page.evaluate(open => ({ids: WaffleNavHost.selection(), open: !!Function("return " + open)()}), open);

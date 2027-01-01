@@ -69,7 +69,7 @@ async function dockBeta(browser) {
         headOverflow: head.scrollWidth - head.clientWidth, gridOverflow: panel.querySelector(".msg-grid").scrollWidth - panel.querySelector(".msg-grid").clientWidth,
         outside: [], clipped: [], narrowText: [], actionsShown: [], more: visible(panel.querySelector(".msg-more"))};
       // Every visible control and cell sits inside the panel.
-      for (const n of panel.querySelectorAll(".msg-head > *, .msg-head :is(.msg-filter,.msg-counter), tbody tr[data-no] td > *, tbody tr[data-no] td, .msg-foot > *")) {
+      for (const n of panel.querySelectorAll(".msg-head > *, .msg-head :is(.msg-tab,.msg-counter), tbody tr[data-no] td > *, tbody tr[data-no] td, .msg-foot > *")) {
         if (!visible(n)) continue;
         const r = n.getBoundingClientRect(); if (!r.width) continue;
         if (r.left < box.left - .5 || r.right > box.right + .5) out.outside.push((n.className.baseVal ?? n.className) + " " + Math.round(r.left) + "–" + Math.round(r.right));
@@ -80,10 +80,10 @@ async function dockBeta(browser) {
         if (n.scrollWidth > n.clientWidth + 1 && getComputedStyle(n).textOverflow !== "ellipsis") out.clipped.push(n.className + ": " + n.textContent.slice(0, 30));
       }
       for (const td of panel.querySelectorAll("tbody tr[data-no] td.msg-col-text")) if (td.getBoundingClientRect().width < 200) out.narrowText.push(Math.round(td.getBoundingClientRect().width));
-      for (const b of panel.querySelectorAll(".msg-head > button:not(.msg-more,.msg-close,.msg-filter), .msg-extra > button, .msg-export")) if (visible(b)) out.actionsShown.push(b.textContent);
+      for (const b of panel.querySelectorAll(".msg-head > button:not(.msg-more,.msg-close), .msg-extra > button, .msg-export")) if (visible(b)) out.actionsShown.push(b.textContent);
       const row = panel.querySelector("tbody tr[data-no]"), meta = row && [...row.querySelectorAll(".msg-col-class > span, .msg-col-document, .msg-col-source")].map(n => n.getBoundingClientRect().top);
       out.twoLines = !!meta && meta.every(t => t > row.querySelector(".msg-col-text").getBoundingClientRect().bottom - 1);
-      out.counters = [...panel.querySelectorAll(".msg-filters:not(.msg-tabs,.msg-chips) .msg-counter")].map(b => visible(b) && b.getBoundingClientRect().right <= box.right);
+      out.counters = [...panel.querySelectorAll(".msg-filters:not(.msg-tabs,.msg-chips) .msg-counter:not([hidden])")].map(b => visible(b) && b.getBoundingClientRect().right <= box.right);
       return out;
     });
     assert.ok(narrow.width < 400, "Messages sits in the right side dock: " + narrow.width);
@@ -93,7 +93,7 @@ async function dockBeta(browser) {
     assert.deepEqual(narrow.clipped, [], "nothing is clipped without an ellipsis");
     assert.deepEqual(narrow.narrowText, [], "the message line keeps the panel's width");
     assert.ok(narrow.twoLines, "class, document and source sit on the second line");
-    assert.deepEqual(narrow.counters, [true, true, true, true], "the four severity counters are visible");
+    assert.deepEqual(narrow.counters, [true, true, true, true], "the log's four counters are visible");
     assert.deepEqual(narrow.actionsShown, [], "the toolbar actions moved into ⋯");
     assert.ok(narrow.more, "the ⋯ menu button is visible");
     await page.locator(".msg-panel .msg-more").click();
@@ -236,6 +236,63 @@ async function dockBeta(browser) {
     const resize = await page.evaluate(() => ({faults: resizeFaults, checks: resizeChecks}));
     assert.deepEqual(resize.faults, [], "every pane redraws in the frame its size changes, inside its own bounds");
     assert.ok(resize.checks >= 40, "the resize sequence resized the canvases: " + resize.checks);
+    // Multiple pointermove events before one animation frame write the dock edge at most once in that frame,
+    // leave untouched areas alone (no removeProperty / opposite-side writes), and isolate/restore containment.
+    const frameWrites = await page.evaluate(async () => {
+      const sash = document.querySelector(".dock-sash-right"), box = sash.getBoundingClientRect();
+      const x = box.left + box.width / 2, y = box.top + box.height / 2;
+      const writes = [], otherWrites = [], removes = [];
+      const setProp = CSSStyleDeclaration.prototype.setProperty, remProp = CSSStyleDeclaration.prototype.removeProperty;
+      CSSStyleDeclaration.prototype.setProperty = function (name, value, ...rest) {
+        if (name === "--dock-right") writes.push(value);
+        else if (name === "--dock-left" || name === "--dock-bottom-h") otherWrites.push(name);
+        return setProp.call(this, name, value, ...rest);
+      };
+      CSSStyleDeclaration.prototype.removeProperty = function (name, ...rest) {
+        if (name === "--dock-left" || name === "--dock-right" || name === "--dock-bottom-h") removes.push(name);
+        return remProp.call(this, name, ...rest);
+      };
+      try {
+        sash.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, button: 0, pointerId: 91, clientX: x, clientY: y}));
+        const containDuring = document.getElementById("editor-area").style.contain;
+        for (const dx of [-10, -20, -30]) sash.dispatchEvent(new PointerEvent("pointermove", {bubbles: true, pointerId: 91, clientX: x + dx, clientY: y}));
+        const beforeRaf = writes.length;
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const afterRaf = writes.length;
+        // A duplicate pointermove at the exact same rounded pixel writes nothing.
+        sash.dispatchEvent(new PointerEvent("pointermove", {bubbles: true, pointerId: 91, clientX: x - 30.1, clientY: y}));
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const afterDup = writes.length;
+        sash.dispatchEvent(new PointerEvent("pointerup", {bubbles: true, button: 0, pointerId: 91, clientX: x - 30, clientY: y}));
+        const containAfter = document.getElementById("editor-area").style.contain;
+        return {beforeRaf, afterRaf, afterDup, otherWrites: otherWrites.length, removes: removes.length, containDuring, containAfter};
+      } finally {
+        CSSStyleDeclaration.prototype.setProperty = setProp;
+        CSSStyleDeclaration.prototype.removeProperty = remProp;
+      }
+    });
+    assert.equal(frameWrites.beforeRaf, 0, "multi-move sash drag defers layout mutation to rAF");
+    assert.equal(frameWrites.afterRaf, 1, "multi-move sash drag coalesces to one layout mutation per frame");
+    assert.equal(frameWrites.afterDup, 1, "unchanged rounded sash size skips redundant CSS writes");
+    assert.equal(frameWrites.otherWrites, 0, "dragging one sash does not rewrite untouched dock sizes");
+    assert.equal(frameWrites.removes, 0, "dragging one sash does not call removeProperty on other areas");
+    assert.equal(frameWrites.containDuring, "layout style paint", "active sash drag isolates editor-area containment");
+    assert.equal(frameWrites.containAfter, "", "releasing sash restores editor-area containment");
+    // Overlapping sash pointerdowns must not leak containment styles after both pointers release.
+    const concurrentContain = await page.evaluate(() => {
+      const right = document.querySelector(".dock-sash-right"), left = document.querySelector(".dock-sash-left");
+      const rb = right.getBoundingClientRect(), lb = left.getBoundingClientRect();
+      right.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, button: 0, pointerId: 93, clientX: rb.left + rb.width / 2, clientY: rb.top + rb.height / 2}));
+      left.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, button: 0, pointerId: 94, clientX: lb.left + lb.width / 2, clientY: lb.top + lb.height / 2}));
+      right.dispatchEvent(new PointerEvent("pointerup", {bubbles: true, button: 0, pointerId: 93, clientX: rb.left + rb.width / 2, clientY: rb.top + rb.height / 2}));
+      left.dispatchEvent(new PointerEvent("pointerup", {bubbles: true, button: 0, pointerId: 94, clientX: lb.left + lb.width / 2, clientY: lb.top + lb.height / 2}));
+      return {
+        editor: document.getElementById("editor-area").style.contain,
+        groups: [...document.querySelectorAll(".dock-area > .dock-group")].map(g => g.style.contain)
+      };
+    });
+    assert.equal(concurrentContain.editor, "", "overlapping sash pointerdowns do not leak editor-area containment");
+    assert.ok(concurrentContain.groups.every(c => c === ""), "overlapping sash pointerdowns do not leak dock-group containment");
     await page.evaluate(() => WaffleNavHost.act("split-close"));
     await frames(3);
     const original = await page.evaluate(() => {
@@ -266,9 +323,17 @@ async function dockBeta(browser) {
       const renderer = WafflePrefs.get("display.renderer");
       WafflePrefs.set("display.renderer","2d");
       window.sashPaints = [];
+      // drawn: how many shapes a frame fills and strokes, on the screen and on a retained layer. A slow runner adds none.
+      let drawn = 0;
+      const brushes = [CanvasRenderingContext2D,OffscreenCanvasRenderingContext2D].flatMap(({prototype}) => ["fill","stroke"].map(name => {
+        const draw = prototype[name];
+        prototype[name] = function(...args) {drawn++; return draw.apply(this,args);};
+        return () => {prototype[name] = draw;};
+      }));
       view.render = function(...args) {
-        const started = performance.now(), reused = render.apply(this,args);
-        sashPaints.push({reused,ms:performance.now() - started,id:args[0].id,width:host.canvas().width});
+        const started = performance.now(); drawn = 0;
+        const reused = render.apply(this,args);
+        sashPaints.push({reused,drawn,ms:performance.now() - started,id:args[0].id,width:host.canvas().width});
         return reused;
       };
       window.slowPaint = () => {
@@ -281,12 +346,13 @@ async function dockBeta(browser) {
         };
       };
       slowPaint();
-      window.restoreSashPaint = () => {view.render = render; ctx.fillRect = fill; WafflePrefs.set("display.renderer",renderer || "auto");};
+      window.restoreSashPaint = () => {view.render = render; ctx.fillRect = fill; brushes.forEach(restore => restore()); WafflePrefs.set("display.renderer",renderer || "auto");};
       view.pan(1,0); host.redraw();
       return {board:host.doc().id,sheet:host.project().documents.find(d => d.kind === "schematic").id};
     });
     await frames(3);
-    assert.ok(await page.evaluate(id => sashPaints.some(p => p.id === id && !p.reused && p.ms >= 18),tabs.board),"the board had a costly full paint");
+    const full = await page.evaluate(id => sashPaints.find(p => p.id === id && !p.reused && p.ms >= 18)?.drawn,tabs.board);
+    assert.ok(full,"the board had a costly full paint");
     await page.evaluate(id => WaffleNavHost.selectDocument(id),tabs.sheet);
     await frames(2);
     await page.evaluate(id => WaffleNavHost.selectDocument(id),tabs.board);
@@ -294,7 +360,7 @@ async function dockBeta(browser) {
     const paints = await page.evaluate(() => sashPaints);
     const cached = paints.at(-1);
     assert.equal(cached.id,tabs.board);
-    assert.ok(cached.reused && cached.ms < 12,"returning to the board painted its cached base cheaply: " + JSON.stringify(paints));
+    assert.ok(cached.reused && cached.drawn < full / 4,"returning to the board painted its cached base cheaply: " + JSON.stringify(paints));
 
     const savedWidth = w => page.waitForFunction(w =>
       JSON.parse(localStorage.getItem("atrium.prefs"))?.values?.["workbench.layout"]?.sizes?.left === w,w);
@@ -304,7 +370,7 @@ async function dockBeta(browser) {
       assert.ok(state.leftGap <= .5 && state.rightGap <= .5 && state.bottomGap <= .5 && Math.abs(state.width - state.paneWidth) <= .5,what + ": the canvas fills its pane " + JSON.stringify(state));
       assert.equal(state.backingWidth,Math.round(state.width * state.dpr),what + ": the bitmap has the canvas's width");
       assert.equal(state.backingHeight,Math.round(state.height * state.dpr),what + ": the bitmap has the canvas's height");
-      assert.ok(state.last.reused && state.last.ms < 12,what + ": the resized frame reused the board layer " + JSON.stringify(state.last));
+      assert.ok(state.last.reused && state.last.drawn < full / 4,what + ": the resized frame reused the board layer " + JSON.stringify(state.last));
     };
     const beforeDrag = await paneState(), dragWidths = [];
     const leftSash = page.locator(".dock-sash-left");

@@ -83,7 +83,7 @@ exports.activate = function (api) {
     const given = values || {};
     const unknown = Object.keys(given).filter(k => !Object.hasOwn(inputs[kind], k));
     if (unknown.length)
-      throw Error("Unknown input key(s) for calculator " + kind + ": " + unknown.join(", ") + ". Valid keys: " + allowed.join(", ") + ".");
+      throw Error("Unknown input " + (unknown.length === 1 ? "key" : "keys") + " for calculator " + kind + ": " + unknown.join(", ") + ". Valid keys: " + allowed.join(", ") + ".");
     const v = inputs[kind] = {...inputs[kind], ...given};
     if (kind === "track") return trackWidth(v);
     if (kind === "via") return viaCurrent(v);

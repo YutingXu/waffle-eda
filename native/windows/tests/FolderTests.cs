@@ -251,6 +251,7 @@ namespace Waffle.Windows.Tests
             FolderFirstSaveRecovery(fs, scratch);
             FolderReadSetTests(fs, scratch);
             FolderAdditiveTests(fs, scratch);
+            FolderStreamingAndSharedBufferTests(fs, scratch);
         }
         static void FolderBootstrapBarriers(string scratch)
         {
@@ -361,6 +362,121 @@ namespace Waffle.Windows.Tests
                 Check(name == ManifestName && p.Detect() && File.Exists(Path.Combine(root, SheetName)), "choosing a first-save folder can recover before a manifest is installed");
             }
             FolderMcpTests(fs, scratch);
+            FolderOpenChildTests(fs, scratch);
+        }
+        static void FolderOpenChildTests(PortableFs fs, string scratch)
+        {
+            group = "folderOpenChild";
+            var root = Path.Combine(scratch, "open-child-parent");
+            var cardDir = Path.Combine(root, "Card");
+            var copyDir = Path.Combine(root, "Copy");
+            var outsideDir = Path.Combine(scratch, "open-child-outside");
+            Directory.CreateDirectory(cardDir); Directory.CreateDirectory(copyDir); Directory.CreateDirectory(outsideDir);
+            var parentManifest = Path.Combine(root, "Product.waffle");
+            var cardManifest = Path.Combine(cardDir, "Card.waffle");
+            var cardSheet = Path.Combine(cardDir, "Main.wsch");
+            var cardManifestText = Head("project", "c1") + Line(new Map { ["kind"] = "document", ["docKind"] = "schematic", ["id"] = "s1", ["name"] = "Main", ["path"] = "Main.wsch" });
+            var cardSheetText = Head("schematic", "s1");
+            File.WriteAllText(parentManifest, Head("project", "p1"));
+            File.WriteAllText(cardManifest, cardManifestText);
+            File.WriteAllText(cardSheet, cardSheetText);
+            File.WriteAllText(Path.Combine(copyDir, "Copy.waffle"), Head("project", "p1"));
+            File.WriteAllText(Path.Combine(outsideDir, "Outside.waffle"), Head("project", "out1"));
+
+            var ui = new FakeUi(); var git = new FakePickerGit(); var host = new Host(fs, ui, git, scratch, testTranslators);
+            int id = 800;
+            Map SendRaw(string action, Map fields = null)
+            {
+                var r = fields ?? new Map(); r["action"] = action; r["id"] = ++id;
+                host.Receive(Policy.PageUri, Json.Write(r));
+                lock (ui.Posts) return ui.Posts.Last(p => Equals(FolderFormat.Get(p, "id"), (double)id));
+            }
+            string ErrorCode(Map reply) => reply["result"] is Map m && m.TryGetValue("code", out var c) ? c as string : null;
+            host.OpenAtStartup(parentManifest);
+            var opened = (Map)((List<object>)SendRaw("open")["result"])[0];
+            var parentGrant = (string)((Map)opened["folderProject"])["grant"];
+            Check(Equals(SendRaw("folderAdopt", new Map { ["grant"] = parentGrant })["result"], true), "parent folder adopted");
+
+            // Happy path: open child, read manifest + sheet, verify child untouched and parent still adopted.
+            var childReply = SendRaw("folderOpenChild", new Map { ["grant"] = parentGrant, ["path"] = "Card/Card.waffle", ["projectId"] = "c1" });
+            Check(childReply["error"] == null && childReply["result"] is Map, "folderOpenChild opens a direct child");
+            var childInfo = (Map)childReply["result"];
+            var childGrant = (string)childInfo["grant"];
+            Check(Equals(childInfo["manifest"], "Card.waffle") && Equals(childInfo["name"], "Card") && childInfo["draftScope"] is string,
+                "folderOpenChild returns chooseProjectFolder selection shape");
+            var lease = (string)((Map)SendRaw("folderReadLease", new Map { ["grant"] = childGrant })["result"])["lease"];
+            var read = (Map)SendRaw("folderRead", new Map { ["grant"] = childGrant, ["lease"] = lease, ["paths"] = new[] { "Card.waffle", "Main.wsch" } })["result"];
+            Check(((List<object>)read["files"]).Count == 2, "child grant reads manifest and sheet");
+            Check(Equals(SendRaw("folderRelease", new Map { ["grant"] = childGrant, ["lease"] = lease })["result"], true), "child grant releases lease");
+            Check(!Directory.Exists(Path.Combine(cardDir, ".waffle")), "reading a child leaves no .waffle directory");
+
+            // Strict read-only enforcement on child grant.
+            foreach (var forbidden in new[] {
+                new Map { ["action"] = "folderAdopt", ["grant"] = childGrant },
+                new Map { ["action"] = "folderCommit", ["grant"] = childGrant, ["manifest"] = "Card.waffle", ["projectId"] = "c1", ["plan"] = new List<object>() },
+                new Map { ["action"] = "folderResolve", ["grant"] = childGrant },
+                new Map { ["action"] = "folderLocalState", ["grant"] = childGrant },
+                new Map { ["action"] = "folderLocalState", ["grant"] = childGrant, ["localState"] = new Map { ["a"] = 1 } },
+                new Map { ["action"] = "folderStatus", ["grant"] = childGrant },
+                new Map { ["action"] = "folderConflict", ["grant"] = childGrant },
+                new Map { ["action"] = "folderConflictRead", ["grant"] = childGrant },
+                new Map { ["action"] = "folderPickAsset", ["grant"] = childGrant, ["ownerId"] = "s1" },
+                new Map { ["action"] = "folderStageAsset", ["grant"] = childGrant },
+                new Map { ["action"] = "folderDropAsset", ["grant"] = childGrant },
+                new Map { ["action"] = "folderReadAsset", ["grant"] = childGrant },
+                new Map { ["action"] = "folderDraftAssetProof", ["grant"] = childGrant },
+                new Map { ["action"] = "folderRestoreDraftAsset", ["grant"] = childGrant },
+                new Map { ["action"] = "notebookTransfer", ["grant"] = childGrant },
+                new Map { ["action"] = "folderOpenChild", ["grant"] = childGrant, ["path"] = "Sub/Sub.waffle", ["projectId"] = "sub1" },
+                new Map { ["action"] = "gitQuery", ["token"] = childGrant, ["op"] = "refs", ["args"] = new Map() },
+                new Map { ["action"] = "collabLocks", ["grant"] = childGrant }
+            })
+            {
+                string act = (string)forbidden["action"];
+                forbidden.Remove("action");
+                var reply = SendRaw(act, forbidden);
+                Check(reply["error"] != null, "child grant refuses " + act);
+            }
+            Check(host.DesignPath == parentManifest, "parent grant remains adopted after child refusals");
+            Check(Equals(SendRaw("folderClose", new Map { ["grant"] = childGrant })["result"], true), "child grant closes cleanly");
+            Check(host.DesignPath == parentManifest, "closing a child leaves parent adopted");
+
+            // Structured error codes.
+            var wrong = SendRaw("folderOpenChild", new Map { ["grant"] = parentGrant, ["path"] = "Card/Card.waffle", ["projectId"] = "other" });
+            Check(wrong["error"] != null && ErrorCode(wrong) == "wrong-project", "mismatched projectId returns wrong-project");
+            var own = SendRaw("folderOpenChild", new Map { ["grant"] = parentGrant, ["path"] = "Copy/Copy.waffle", ["projectId"] = "p1" });
+            Check(own["error"] != null && ErrorCode(own) == "own-project", "Save-As copy of parent returns own-project");
+            var missing = SendRaw("folderOpenChild", new Map { ["grant"] = parentGrant, ["path"] = "Missing/Card.waffle", ["projectId"] = "c1" });
+            Check(missing["error"] != null && ErrorCode(missing) == "not-found", "missing child returns not-found");
+            var escape = SendRaw("folderOpenChild", new Map { ["grant"] = parentGrant, ["path"] = "../open-child-outside/Outside.waffle", ["projectId"] = "out1" });
+            Check(escape["error"] != null && ErrorCode(escape) == "no-access", "parent traversal returns no-access");
+
+            // Open-grant cap (1 parent + 7 children = 8; 8th child refused; closing one frees slot).
+            var held = new List<string>();
+            for (int i = 0; i < 7; i++)
+            {
+                var r = SendRaw("folderOpenChild", new Map { ["grant"] = parentGrant, ["path"] = "Card/Card.waffle", ["projectId"] = "c1" });
+                Check(r["error"] == null, "child grant " + (i + 1) + " opens within cap");
+                held.Add((string)((Map)r["result"])["grant"]);
+            }
+            var capped = SendRaw("folderOpenChild", new Map { ["grant"] = parentGrant, ["path"] = "Card/Card.waffle", ["projectId"] = "c1" });
+            Check(capped["error"] != null && ErrorCode(capped) == "no-access", "8th child grant hits open-grant cap");
+            SendRaw("folderClose", new Map { ["grant"] = held[0] }); held.RemoveAt(0);
+            var reopened = SendRaw("folderOpenChild", new Map { ["grant"] = parentGrant, ["path"] = "Card/Card.waffle", ["projectId"] = "c1" });
+            Check(reopened["error"] == null, "closing a child frees a grant slot");
+            held.Add((string)((Map)reopened["result"])["grant"]);
+            // A child goes with its parent: the ones that are open, and one that is still opening, which is answered.
+            foreach (var g in held.Skip(1)) SendRaw("folderClose", new Map { ["grant"] = g });
+            var opening = new Queue<Action>();
+            ui.ScheduleBackground = opening.Enqueue;
+            host.Receive(Policy.PageUri, Msg("id", ++id, "action", "folderOpenChild", "grant", parentGrant, "path", "Card/Card.waffle", "projectId", "c1"));
+            host.Receive(Policy.PageUri, Msg("action", "clearGitProject"));
+            while (opening.Count > 0) opening.Dequeue()();
+            ui.ScheduleBackground = null;
+            var late = ui.Posts.SingleOrDefault(p => Equals(FolderFormat.Get(p, "id"), (double)id));
+            Check(late?["error"] != null && ErrorCode(late) == "no-access", "a child whose parent closed while it was opening is refused");
+            Check(SendRaw("folderReadLease", new Map { ["grant"] = held[0] })["error"] != null, "leaving the project closes its children");
+            host.Closing();
         }
         sealed class BrokenWriter : TextWriter
         {
@@ -407,6 +523,255 @@ namespace Waffle.Windows.Tests
             using (var input = new StringReader(""))
             using (var broken = new BrokenWriter())
                 Check(FolderMcp.Run(fs, Path.Combine(uniRoot, uniName), input, broken) == 0, "FolderMcp exits cleanly when stdout breaks");
+        }
+
+        sealed class FakeSharedBuffer : ISharedBuffer
+        {
+            public readonly byte[] Bytes;
+            public int Position;
+            public bool Disposed;
+            public long Size => Bytes.Length;
+            public FakeSharedBuffer(long size) { Bytes = new byte[(int)size]; }
+            public void Write(byte[] buffer, int offset, int count)
+            {
+                Buffer.BlockCopy(buffer, offset, Bytes, Position, count);
+                Position += count;
+            }
+            public void Dispose() { Disposed = true; }
+        }
+
+        sealed class FakeSharedUi : FakeUi, ISharedBufferUi
+        {
+            public bool AllowShared = true;
+            public readonly List<FakeSharedBuffer> Created = new List<FakeSharedBuffer>();
+            public readonly List<(byte[] Bytes, Map Meta)> Posted = new List<(byte[] Bytes, Map Meta)>();
+            public ISharedBuffer CreateSharedBuffer(long size, CancellationToken cancel)
+            {
+                if (!AllowShared || cancel.IsCancellationRequested) return null;
+                var buf = new FakeSharedBuffer(size);
+                Created.Add(buf);
+                return buf;
+            }
+            public bool PostSharedBuffer(ISharedBuffer buffer, string additionalDataAsJson)
+            {
+                var fake = (FakeSharedBuffer)buffer;
+                Posted.Add((fake.Bytes.ToArray(), (Map)Json.Parse(additionalDataAsJson)));
+                fake.Dispose();
+                return true;
+            }
+        }
+
+        static void FolderStreamingAndSharedBufferTests(PortableFs fs, string scratch)
+        {
+            group = "streaming splice and shared buffer";
+            var root = Path.Combine(scratch, "streaming-folder");
+            Directory.CreateDirectory(root);
+            const string boardName = "Large.wpcb", boardId = "b-large";
+            string manifestText = Head("project", "p-stream") +
+                Line(new Map { ["kind"] = "document", ["docKind"] = "pcb", ["id"] = boardId, ["name"] = "Large", ["path"] = boardName });
+            var sb = new StringBuilder(3 * 1024 * 1024);
+            string headerLine = Head("pcb", boardId);
+            sb.Append(headerLine);
+            for (int i = 0; i < 30000; i++)
+                sb.Append("{\"kind\":\"via\",\"id\":\"v").Append(i.ToString("D5")).Append("\",\"x\":").Append(i).Append(",\"y\":123456,\"net\":\"GND\",\"pad\":\"0123456789abcdef\"}\n");
+            string initialBoard = sb.ToString();
+            byte[] initialBytes = FolderFormat.Utf8.GetBytes(initialBoard);
+            string initialHash = FolderFormat.Sha(initialBytes);
+            File.WriteAllText(Path.Combine(root, ManifestName), manifestText, new UTF8Encoding(false));
+            File.WriteAllBytes(Path.Combine(root, boardName), initialBytes);
+
+            // 1. Streaming splice across chunk boundaries with multi-byte UTF-8 and surrogate pairs.
+            using (var p = new FolderProject(fs, root, ManifestName))
+            {
+                p.Detect();
+                int offset1 = FolderFormat.Utf8.GetByteCount(headerLine);
+                string firstRec = "{\"kind\":\"via\",\"id\":\"v00000\",\"x\":0,\"y\":123456,\"net\":\"GND\",\"pad\":\"0123456789abcdef\"}\n";
+                int remove1 = FolderFormat.Utf8.GetByteCount(firstRec);
+                // Insert > 40 KiB with a surrogate pair straddling the 16,384-char encoder chunk boundary (16383 / 16384).
+                const string insertPrefix = "{\"kind\":\"label\",\"id\":\"l1\",\"text\":\"";
+                string bigInsert = insertPrefix + new string('a', 16383 - insertPrefix.Length) + "\uD83D\uDE80\u00E9\u03A9" + new string('b', 20000) + "\"}\n";
+                Check(bigInsert[16383] == '\uD83D' && bigInsert[16384] == '\uDE80', "surrogate pair straddles 16K encoder chunk boundary");
+                int offset2 = initialBytes.Length - 200;
+                string insert2 = "{\"kind\":\"via\",\"id\":\"v-end\",\"x\":999}\n";
+                var edits = new List<object>
+                {
+                    new Map { ["offset"] = (double)offset1, ["remove"] = (double)remove1, ["insert"] = bigInsert },
+                    new Map { ["offset"] = (double)offset2, ["remove"] = 0d, ["insert"] = insert2 }
+                };
+                // Independent reference bytes & SHA-256.
+                byte[] ins1Bytes = FolderFormat.Utf8.GetBytes(bigInsert);
+                byte[] ins2Bytes = FolderFormat.Utf8.GetBytes(insert2);
+                byte[] expectedBytes;
+                using (var refMem = new MemoryStream())
+                {
+                    refMem.Write(initialBytes, 0, offset1);
+                    refMem.Write(ins1Bytes, 0, ins1Bytes.Length);
+                    refMem.Write(initialBytes, offset1 + remove1, offset2 - (offset1 + remove1));
+                    refMem.Write(ins2Bytes, 0, ins2Bytes.Length);
+                    refMem.Write(initialBytes, offset2, initialBytes.Length - offset2);
+                    expectedBytes = refMem.ToArray();
+                }
+                string expectedHash = FolderFormat.Sha(expectedBytes);
+
+                var commitReq = new Map
+                {
+                    ["manifest"] = ManifestName,
+                    ["projectId"] = "p-stream",
+                    ["plan"] = new List<object>
+                    {
+                        new Map
+                        {
+                            ["path"] = boardName,
+                            ["expected"] = initialHash,
+                            ["splice"] = new Map { ["base"] = initialHash, ["edits"] = edits }
+                        }
+                    }
+                };
+                var committed = (Map)p.Commit(commitReq, out var apply);
+                Check((bool)committed["saved"] && (string)((Map)committed["hashes"])[boardName] == expectedHash,
+                    "streaming splice computes exact SHA-256 for multi-MiB file with surrogate-boundary UTF-8");
+                apply();
+                byte[] onDisk = File.ReadAllBytes(Path.Combine(root, boardName));
+                Check(onDisk.SequenceEqual(expectedBytes), "streaming splice installs exact bytes on disk");
+
+                // Stale base hash is rejected as conflict.
+                Throws(() => p.Commit(commitReq, out _), "changed on disk", "streaming splice rejects stale base digest");
+
+                // Out-of-range splice offset against a matching base hash is rejected as invalid (HostError),
+                // whereas an externally truncated file on disk must surface as FolderConflict.
+                var outOfRangeReq = new Map
+                {
+                    ["manifest"] = ManifestName,
+                    ["projectId"] = "p-stream",
+                    ["plan"] = new List<object>
+                    {
+                        new Map
+                        {
+                            ["path"] = boardName,
+                            ["expected"] = expectedHash,
+                            ["splice"] = new Map
+                            {
+                                ["base"] = expectedHash,
+                                ["edits"] = new List<object> { new Map { ["offset"] = (double)(expectedBytes.Length + 10), ["remove"] = 0d, ["insert"] = "" } }
+                            }
+                        }
+                    }
+                };
+                Throws(() => p.Commit(outOfRangeReq, out _), "length or offset", "out-of-range offset against matching base throws invalid");
+
+                string shrunkBoard = headerLine + "{\"kind\":\"via\",\"id\":\"v0\"}\n";
+                File.WriteAllText(Path.Combine(root, boardName), shrunkBoard, new UTF8Encoding(false));
+                bool caughtConflict = false;
+                try
+                {
+                    p.Commit(new Map
+                    {
+                        ["manifest"] = ManifestName,
+                        ["projectId"] = "p-stream",
+                        ["plan"] = new List<object>
+                        {
+                            new Map
+                            {
+                                ["path"] = boardName,
+                                ["expected"] = expectedHash,
+                                ["splice"] = new Map
+                                {
+                                    ["base"] = expectedHash,
+                                    ["edits"] = new List<object> { new Map { ["offset"] = (double)(expectedBytes.Length - 10), ["remove"] = 5d, ["insert"] = "" } }
+                                }
+                            }
+                        }
+                    }, out _);
+                }
+                catch (FolderConflict fc) { caughtConflict = fc.Target == boardName; }
+                Check(caughtConflict, "externally shrunk file reports FolderConflict instead of invalid offset");
+                File.WriteAllBytes(Path.Combine(root, boardName), expectedBytes);
+
+                // 2. Large streamed text + asset owner validation on a large (> 100 KiB) owner file.
+                var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZFcAAAAASUVORK5CYII=");
+                Map stagedAsset;
+                using (var ms = new MemoryStream(png, false)) stagedAsset = (Map)p.StageAsset(boardId, "image/png", ms);
+                var assetRef = (Map)stagedAsset["assetRef"];
+                string assetPath = "assets/" + assetRef["sha256"];
+                string largeTextWithAsset = headerLine + new string(' ', 0) +
+                    string.Concat(Enumerable.Range(0, 1500).Select(k => "{\"kind\":\"via\",\"id\":\"t" + k + "\",\"x\":" + k + ",\"pad\":\"0123456789abcdef0123456789abcdef\"}\n")) +
+                    Line(new Map { ["kind"] = "image", ["id"] = "img1", ["asset"] = assetRef });
+                Check(largeTextWithAsset.Length > 100000, "test text payload exceeds streaming threshold");
+                var textCommit = (Map)p.Commit(new Map
+                {
+                    ["manifest"] = ManifestName,
+                    ["projectId"] = "p-stream",
+                    ["plan"] = new List<object>
+                    {
+                        new Map { ["path"] = assetPath, ["expected"] = null, ["assetToken"] = stagedAsset["assetToken"] },
+                        new Map { ["path"] = boardName, ["expected"] = expectedHash, ["text"] = largeTextWithAsset }
+                    }
+                }, out apply);
+                string textHash = FolderFormat.Sha(FolderFormat.Utf8.GetBytes(largeTextWithAsset));
+                Check((string)((Map)textCommit["hashes"])[boardName] == textHash, "large streamed text + asset owner check commits cleanly");
+                apply();
+                Check(File.ReadAllText(Path.Combine(root, boardName), new UTF8Encoding(false)) == largeTextWithAsset, "large streamed text matches on disk");
+
+                // 3. Large streamed base64 data payload commits cleanly without full-file byte[] allocation.
+                string b64Raw = Convert.ToBase64String(expectedBytes);
+                var dataCommit = (Map)p.Commit(new Map
+                {
+                    ["manifest"] = ManifestName,
+                    ["projectId"] = "p-stream",
+                    ["plan"] = new List<object>
+                    {
+                        new Map { ["path"] = boardName, ["expected"] = textHash, ["data"] = b64Raw }
+                    }
+                }, out apply);
+                Check((string)((Map)dataCommit["hashes"])[boardName] == expectedHash, "large streamed base64 data computes exact digest");
+                apply();
+                Check(File.ReadAllBytes(Path.Combine(root, boardName)).SequenceEqual(expectedBytes), "large streamed base64 data installs exact bytes");
+            }
+
+            // 4. SharedBuffer transport through Host.Receive("folderRead") for mixed small + large files.
+            var ui = new FakeSharedUi();
+            var host = new Host(fs, ui, new FakeGit(), Path.Combine(scratch, "shared-support"), testTranslators);
+            int id = 900;
+            Map Call(string action, Map fields = null)
+            {
+                var r = fields ?? new Map(); r["action"] = action; r["id"] = ++id;
+                host.Receive(Policy.PageUri, Json.Write(r));
+                lock (ui.Posts) return ui.Posts.Last(p => Equals(FolderFormat.Get(p, "id"), (double)id));
+            }
+            host.OpenAtStartup(Path.Combine(root, ManifestName));
+            var openReply = Call("open");
+            var opened = (Map)((List<object>)openReply["result"])[0];
+            string grant = (string)((Map)opened["folderProject"])["grant"];
+            string lease = (string)((Map)Call("folderReadLease", new Map { ["grant"] = grant })["result"])["lease"];
+            var readReply = Call("folderRead", new Map { ["grant"] = grant, ["lease"] = lease, ["paths"] = new[] { ManifestName, boardName } });
+            var files = (List<object>)((Map)readReply["result"])["files"];
+            var manifestRow = (Map)files[0];
+            var boardRow = (Map)files[1];
+            byte[] boardDisk = File.ReadAllBytes(Path.Combine(root, boardName));
+            Check(manifestRow.ContainsKey("data") && !manifestRow.ContainsKey("__sharedBuffer"), "small manifest stays inline base64");
+            Check(!boardRow.ContainsKey("data") && Equals(boardRow["__sharedBuffer"], 0d) && Equals(boardRow["sha256"], FolderFormat.Sha(boardDisk)),
+                "large board uses shared buffer reference without base64 JSON payload");
+            Check(ui.Posted.Count == 1 && ui.Posted[0].Bytes.SequenceEqual(boardDisk) &&
+                Equals(ui.Posted[0].Meta["type"], "folderReadBuffer") && Equals(ui.Posted[0].Meta["id"], (double)id) && Equals(ui.Posted[0].Meta["index"], 0d),
+                "shared buffer carries exact file bytes and matching request metadata");
+            Check(ui.Created.All(b => b.Disposed), "host disposes shared buffer immediately after posting");
+
+            // Fallback to Base64 JSON when CreateSharedBuffer returns null.
+            ui.AllowShared = false;
+            var fallbackReply = Call("folderRead", new Map { ["grant"] = grant, ["lease"] = lease, ["paths"] = new[] { boardName } });
+            var fallbackRow = (Map)((List<object>)((Map)fallbackReply["result"])["files"])[0];
+            Check(!fallbackRow.ContainsKey("__sharedBuffer") && Convert.FromBase64String((string)fallbackRow["data"]).SequenceEqual(boardDisk),
+                "folderRead falls back to Base64 JSON when shared buffers are unavailable");
+
+            // Error midway through batch disposes already-allocated shared buffers without posting them.
+            ui.AllowShared = true;
+            int postedBefore = ui.Posted.Count;
+            var errorReply = Call("folderRead", new Map { ["grant"] = grant, ["lease"] = lease, ["paths"] = new[] { boardName, "Missing.wsch" } });
+            Check(errorReply["error"] != null && ui.Posted.Count == postedBefore && ui.Created.All(b => b.Disposed),
+                "failed batch read disposes allocated shared buffers without posting");
+
+            Call("folderRelease", new Map { ["grant"] = grant, ["lease"] = lease });
+            host.Closing();
         }
     }
 }

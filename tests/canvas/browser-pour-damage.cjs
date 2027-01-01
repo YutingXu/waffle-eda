@@ -5,8 +5,9 @@
 // paste, undo, redo, a pour outline and a clearance edit) runs in the editor with live pours. After
 // every editor frame the canvas is compared pixel for pixel with a fresh full paint of the same state
 // in an independent view: the retained board layer, patched where the pour engine says the copper
-// changed (WafflePCBPours.viewDamage: a refill's changed rings, a live tile patch shown, faded or
-// cleared), must equal it. Frames that patched copper are counted, so the partial path is exercised.
+// changed (WafflePourPaint.viewDamage: a refill's changed rings, a live tile patch shown, faded or
+// cleared), must equal it. Frames that patched copper are counted, so the partial path is exercised, and
+// the engine must never answer that the damage is unknown, which paints the whole board.
 // A control run shrinks the damage the engine reports and must be caught.
 // Usage: node tests/canvas/browser-pour-damage.cjs [--efficiency off|always] [--gpu] [--quick]
 const assert = require("node:assert/strict");
@@ -37,7 +38,7 @@ async function pourDamage({efficiency, gpu, quick, debug}) {
   for (const g of document.querySelectorAll("dialog[open]")) try { g.close(); } catch { /* closed */ }
   WafflePower.setMode(efficiency);
   try { WafflePrefs?.set?.("display.renderer", gpu ? "gpu" : "2d"); } catch { /* no preference */ }
-  globalThis.WaffleDRCMarkers?.setVisible?.(false, H);
+  globalThis.WaffleProblemMarks?.setVisible(false);
   // Overlay animations (marker fades, undo pulses) run on the clock, which the reference paint a moment
   // later would not match: animations off, so every picture is a function of the state alone.
   document.documentElement.setAttribute("data-motion", "off");
@@ -72,7 +73,7 @@ async function pourDamage({efficiency, gpu, quick, debug}) {
   let label = "open", checking = false, pending = false, inexact = false;
   const shots = [], damageLog = [], NOISE = 3;
   const F = WaffleCanvasFast, P = WafflePCBPours;
-  let copperPatches = 0;
+  let copperPatches = 0, unknownDamage = 0;
   // The reference: the same view's paint of the whole frame, onto a fresh surface, without the
   // retained board layer (the view's own connectivity, pour state and batching decide it, as for any
   // full repaint).
@@ -122,6 +123,7 @@ async function pourDamage({efficiency, gpu, quick, debug}) {
     const boxes = viewDamage(a, b, ...rest);
     if (debug) damageLog.push({label, hook: [a?.hook, b?.hook], boxes: boxes && boxes.map(q => q.map(v => +v.toFixed(2)))});
     if (boxes?.length) copperPatches++;
+    if (!boxes) unknownDamage++;
     return shrink && boxes ? Object.assign([], {layers: boxes.layers}) : boxes;
   };
 
@@ -146,11 +148,11 @@ async function pourDamage({efficiency, gpu, quick, debug}) {
   ];
   const rows = [];
   for (const [name, run] of quick ? series.slice(0, 3) : series) {
-    label = name; const f0 = frames.length, c0 = copperPatches;
+    label = name; const f0 = frames.length, c0 = copperPatches, u0 = unknownDamage;
     run();
     await quiet();
     const mine = frames.slice(f0);
-    rows.push({name, frames: mine.length, copper: copperPatches - c0, reused: mine.filter(f => f.reused).length,
+    rows.push({name, frames: mine.length, copper: copperPatches - c0, unknown: unknownDamage - u0, reused: mine.filter(f => f.reused).length,
       // Antialiasing noise of at most NOISE levels is allowed: a batched item patch is inexact by design
       // until the exact idle frame (canvas-fast.js), and a big region filled in part (canvas-fast.js
       // pourRings, as gesture frames and item patches have always done) can round an edge pixel
@@ -167,7 +169,7 @@ async function pourDamage({efficiency, gpu, quick, debug}) {
   const control = frames.slice(c0);
   globalThis.WaffleCanvasFast = F; PP.viewDamage = viewDamage;
   I.armIdle = arm;
-  return {frames: debug ? frames.map(({shots: s, ...f}) => f) : null, shots: shots.map(({shots: s, ...row}) => ({...row, retained: s[0], full: s[1]})), rows, control: {frames: control.length, caught: control.some(f => f.max > NOISE), pixels: Math.max(0, ...control.map(f => f.pixels || 0)), max: Math.max(0, ...control.map(f => f.max || 0))},
+  return {unknown: unknownDamage, frames: debug ? frames.map(({shots: s, ...f}) => f) : null, shots: shots.map(({shots: s, ...row}) => ({...row, retained: s[0], full: s[1]})), rows, control: {frames: control.length, caught: control.some(f => f.max > NOISE), pixels: Math.max(0, ...control.map(f => f.pixels || 0)), max: Math.max(0, ...control.map(f => f.max || 0))},
     gpu: !!I.gpu, efficiency: WafflePower.mode(), tiles: WafflePolygonPour.tiles.history?.length || 0};
 }
 
@@ -182,6 +184,7 @@ if (require.main === module) {
     console.log("control " + JSON.stringify(r.control));
     const bad = r.rows.filter(row => row.bad.length);
     assert.equal(bad.length, 0, "frames differ from a full paint: " + JSON.stringify(bad));
+    assert.equal(r.unknown, 0, "frames where the engine could not say which copper changed, so the whole board was painted");
     assert.ok(r.control.caught, "a frame with the copper damage dropped must differ from a full paint");
     const patched = r.rows.reduce((n, row) => n + row.copper, 0);
     assert.ok(patched > 0, "no frame repainted changed copper in part");

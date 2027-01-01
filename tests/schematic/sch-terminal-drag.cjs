@@ -7,7 +7,7 @@ const A = Waffle, name = "Terminal drag.SchDoc";
 const bytes = fs.readFileSync(path.join(__dirname, "../fixtures/altium/terminal-drag", name));
 const position = i => [i.x, i.y];
 function fixture() {
-  const {documents: [doc], library} = WaffleIO.read(name, bytes);
+  const {documents: [doc], library} = WaffleAltiumIO.read(name, bytes);
   const defs = new Map(library.map(d => [d.id, d])), part = doc.items.find(i => i.ref === "R1");
   const def = defs.get(part.def), [leaf, branch] = doc.items.filter(i => i.kind === "wire");
   const [leafDot, branchDot] = doc.items.filter(i => i.kind === "junction");

@@ -7,7 +7,7 @@ using System.Text;
 
 namespace Waffle.Windows.Tests
 {
-    sealed class FakeUi : IHostUi, INotebookClipboard, IImportSaveUi, IFolderUi
+    class FakeUi : IHostUi, INotebookClipboard, IImportSaveUi, IFolderUi, IFolderStartUi
     {
         public readonly List<Dictionary<string, object>> Posts = new List<Dictionary<string, object>>();
         internal Func<NotebookClipboardItem> NotebookClipboard;
@@ -24,6 +24,8 @@ namespace Waffle.Windows.Tests
         public void PickImportDestination(string name,bool single,string title,Func<bool> current,Action<string> done)
         {if(!current())done(null);else if(single)PickSave(new SaveRequest{FileName=name,Title=title},done);else PickFolder(true,done);}
         public void PickFolder(bool create,Action<string> done)=>done(Saves.Count>0?Saves.Dequeue():null);
+        internal string FolderTitle;
+        public void PickFolderFrom(string start,string title,Action<string> done){FolderTitle=title;PickFolder(true,done);}
         public OpenRequest LastOpen;
         public SaveRequest LastSave;
         public string ClipCustom, ClipText;
@@ -138,6 +140,7 @@ namespace Waffle.Windows.Tests
                 NotebookClipboardTests(scratch);
                 GitQueryParityTests();
                 HostStateTests(scratch);
+                LibraryFolderTests(scratch);
                 CopySourceTests(scratch);
                 BridgeTests(scratch);
                 RendererFailureTests(scratch);
@@ -306,6 +309,19 @@ namespace Waffle.Windows.Tests
             Throws(() => Json.Parse(new string('[', 70) + new string(']', 70)), "deeply", "depth limit");
             var big = new string('x', 2_000_000);
             Check((string)Json.Parse(Json.Write(big)) == big, "large string");
+            var escapedSb = new StringBuilder(300_000);
+            for (int i = 0; i < 4000; i++) escapedSb.Append("{\"id\":\"n").Append(i).Append("\",\"text\":\"line\\n\\t\\\"q\\\"\\\\\\u00e9\\u2028\"}\n");
+            var bigEscaped = escapedSb.ToString();
+            Check((string)Json.Parse(Json.Write(bigEscaped)) == bigEscaped, "large escaped string round trip");
+            Check((string)Json.Parse(Json.Canonical(bigEscaped)) == bigEscaped, "large canonical escaped string round trip");
+            foreach (var badEsc in new[] { "\"\\u12\"", "\"\\u123g\"", "\"a\nb\"", "\"unterminated\\\"" })
+                Throws(() => Json.Parse(badEsc), "", "rejects malformed escape " + badEsc);
+            int enumCount = 0;
+            IEnumerable<object> Once() { enumCount++; yield return 1; yield return "a"; }
+            Check(Json.Write(Once()) == "[1,\"a\"]" && enumCount == 1, "Json.Write enumerates lazy IEnumerable only once");
+            object deep = "leaf";
+            for (int i = 0; i < 70; i++) deep = new List<object> { deep };
+            Throws(() => Json.Write(deep), "deeply", "Json.Write enforces depth limit");
         }
 
         // ------------------------------------------------------------------ navigation and types
@@ -435,6 +451,136 @@ namespace Waffle.Windows.Tests
                 _ = linked;
             }
 
+        }
+
+        // The host calls of the Library panel, through the messages the page sends (native/tests/host_state.py has the other hosts).
+        static void LibraryFolderTests(string scratch)
+        {
+            group = "library folders";
+            var fs = new PortableFs();
+            string Folder(params string[] names) => Directory.CreateDirectory(Path.Combine(new[] { scratch }.Concat(names).ToArray())).FullName;
+            string work = Folder("folders"), outside = Folder("folders-outside"), support = Path.Combine(scratch, "folders-support"), documents = Path.Combine(scratch, "Documents");
+            var ui = new FakeUi();
+            var host = new Host(fs, ui, new FakeGit(), support, testTranslators, documentsFolder: documents);
+            int id = 0;
+            Dictionary<string, object> Ask(string action, params object[] fields)
+            {
+                host.Receive(Policy.PageUri, Msg(new object[] { "id", ++id, "action", action }.Concat(fields).ToArray()));
+                LibraryFolders.Queue.Wait();
+                Check((double)ui.Last["id"] == id, action + " is answered");
+                return ui.Last;
+            }
+            object Result(string action, params object[] fields) { var reply = Ask(action, fields); Check(reply["error"] == null, action + ": " + reply["error"]); return reply["result"]; }
+            string Error(string action, params object[] fields) => Ask(action, fields)["error"] as string ?? "(no error)";
+            string Grant(string folder, string purpose)
+            {
+                ui.Saves.Enqueue(folder);
+                var picked = (Dictionary<string, object>)Result("chooseLibraryFolder", "purpose", purpose);
+                Check((string)picked["name"] == Path.GetFileName(folder) && picked.Count == 2, "a chosen folder answers its grant and name");
+                return (string)picked["grant"];
+            }
+            Dictionary<string, object> ReadOne(string grant, string path) =>
+                (Dictionary<string, object>)((List<object>)Result("libraryFolderRead", "grant", grant, "paths", new List<object> { path })).Single();
+
+            File.WriteAllText(Path.Combine(work, "Part.kicad_sym"), "symbol");
+            File.WriteAllText(Path.Combine(work, "notes.txt"), "not a library file");
+            File.WriteAllText(Path.Combine(work, "library.json"), "{}");
+            File.WriteAllText(Path.Combine(outside, "Secret.kicad_sym"), "outside");
+            File.WriteAllText(Path.Combine(Folder("folders", "models", "Part.3dshapes"), "Test.step"), "ISO-10303-21;");
+            File.WriteAllText(Path.Combine(Folder("folders", ".git"), "Hidden.kicad_sym"), "hidden");
+            File.WriteAllText(Path.Combine(Folder("folders", "Power.pretty"), "SOT23.kicad_mod"), "land");
+            bool links = !OperatingSystem.IsWindows();
+            if (links)
+            {
+                Directory.CreateSymbolicLink(Path.Combine(work, "linked"), outside);
+                File.CreateSymbolicLink(Path.Combine(work, "Linked.kicad_sym"), Path.Combine(outside, "Secret.kicad_sym"));
+            }
+
+            Check(Ask("chooseLibraryFolder", "purpose", "read")["result"] == null && ui.Last["error"] == null, "a cancelled chooser answers null");
+            Check(Error("chooseLibraryFolder", "purpose", "everything") == "Invalid library folder request.", "an unknown purpose is refused");
+            var read = Grant(work, "read");
+            Check(ui.FolderTitle == "Choose a library folder" && Grant(work, "read") == read, "the same folder and purpose keep their grant");
+            Check(Error("libraryFolderList", "grant", "unchecked").Contains("Choose this library folder again"), "an unknown grant is refused");
+            var listing = (Dictionary<string, object>)Result("libraryFolderList", "grant", read);
+            var rows = ((List<object>)listing["entries"]).Cast<Dictionary<string, object>>().ToDictionary(r => (string)r["path"]);
+            Check((string)listing["root"] == fs.Canonical(work) && rows.Keys.OrderBy(k => k, StringComparer.Ordinal).SequenceEqual(new[] { "Part.kicad_sym", "Power.pretty/SOT23.kicad_mod", "library.json" }),
+                "only library files inside the folder are listed: " + string.Join(", ", rows.Keys));
+            Check((double)rows["Part.kicad_sym"]["size"] == 6 && Math.Abs((double)rows["Part.kicad_sym"]["mtime"] -
+                (File.GetLastWriteTimeUtc(Path.Combine(work, "Part.kicad_sym")) - DateTime.UnixEpoch).TotalMilliseconds) < 1, "a listed file has its size and time in milliseconds");
+            Check((string)ReadOne(read, "Part.kicad_sym")["data"] == "c3ltYm9s" && (string)ReadOne(read, "Power.pretty/SOT23.kicad_mod")["data"] == "bGFuZA==", "listed files are read");
+            foreach (var bad in new[] { "../folders-outside/Secret.kicad_sym", "/Part.kicad_sym", "Power.pretty\\SOT23.kicad_mod", ".git/Hidden.kicad_sym", "notes.txt", "models/Part.3dshapes/Test.step",
+                                        "C:/Part.kicad_sym", "Part.kicad_sym:x.kicad_sym", "NUL.kicad_sym", "Power.pretty./SOT23.kicad_mod", "Part.kicad_sym ", "Power.pretty//SOT23.kicad_mod", "" })
+                Check((string)ReadOne(read, bad).GetValueOrDefault("error") == "Invalid library file path.", "refused path " + bad);
+            Check((string)ReadOne(read, "Gone.kicad_sym")["error"] == "The library file could not be opened.", "a missing file says so");
+            Check((string)ReadOne(read, "Gone/Part.kicad_sym")["error"] == "The library file's folder could not be opened.", "a missing folder says so");
+            if (links)
+                foreach (var bad in new[] { "linked/Secret.kicad_sym", "Linked.kicad_sym" }) Check(ReadOne(read, bad).ContainsKey("error"), "a link is not followed: " + bad);
+            Check(Error("libraryFolderRead", "grant", read, "paths", Enumerable.Repeat((object)"Part.kicad_sym", 65).ToList()) == "Invalid library file request.", "at most 64 files at a time");
+            using (var large = File.Create(Path.Combine(work, "library.json"))) large.SetLength((4 << 20) + 1);
+            Check(ReadOne(read, "library.json").ContainsKey("error"), "library.json stays at 4 MB");
+
+            Check(Error("libraryFolderWrite", "grant", read, "path", "components/part.json", "text", "{}") == "Choose a library folder to save to.", "a read grant does not save");
+            var write = Grant(work, "write");
+            Check(write != read && ui.FolderTitle == "Choose a library folder to save to", "saving has its own grant");
+            Check(Equals(Result("libraryFolderWrite", "grant", write, "path", "components/part.json", "text", "{\"id\":\"test\"}"), true) &&
+                File.ReadAllText(Path.Combine(work, "components", "part.json")) == "{\"id\":\"test\"}", "a component is saved");
+            foreach (var bad in new[] { "library.json", "components/a/b.json", "components/part.txt", "components/NUL.json", "components/a:b.json", "components/../library.json", "other/part.json" })
+                Check(Error("libraryFolderWrite", "grant", write, "path", bad, "text", "{}").Contains("inside the components folder"), "not saved: " + bad);
+            foreach (var bad in new object[] { "[]", "{", "\"text\"", 5, null })
+                Check(Error("libraryFolderWrite", "grant", write, "path", "components/part.json", "text", bad).Contains("inside the components folder"), "not a component: " + bad);
+            string Component(int size) => "{\"d\":\"" + new string('x', size - 8) + "\"}";
+            Check(Equals(Result("libraryFolderWrite", "grant", write, "path", "components/large.json", "text", Component(16 << 20)), true) &&
+                Convert.FromBase64String((string)ReadOne(write, "components/large.json")["data"]).Length == 16 << 20, "a component of 16 MB is saved and read");
+            Check(Error("libraryFolderWrite", "grant", write, "path", "components/large.json", "text", Component((16 << 20) + 1)).Contains("inside the components folder") &&
+                new FileInfo(Path.Combine(work, "components", "large.json")).Length == 16 << 20, "a larger one is refused and the saved one stays");
+            Check(Directory.GetFileSystemEntries(Path.Combine(work, "components")).Length == 2, "no temporary file is left");
+            if (links)
+            {
+                File.CreateSymbolicLink(Path.Combine(work, "components", "link.json"), Path.Combine(outside, "Secret.kicad_sym"));
+                Result("libraryFolderWrite", "grant", write, "path", "components/link.json", "text", "{}");
+                Check(File.ReadAllText(Path.Combine(outside, "Secret.kicad_sym")) == "outside", "a link is replaced, not written through");
+                var trap = Folder("folders-trap");
+                Directory.CreateSymbolicLink(Path.Combine(trap, "components"), outside);
+                Check(Error("libraryFolderWrite", "grant", Grant(trap, "write"), "path", "components/part.json", "text", "{}").Contains("could not be opened") &&
+                    !File.Exists(Path.Combine(outside, "part.json")), "a linked components folder is refused");
+            }
+
+            var models = Grant(Path.Combine(work, "models"), "models");
+            Check(ui.FolderTitle == "Choose the KiCad 3D model folder" && ReadOne(models, "Part.3dshapes/Test.step").ContainsKey("data"), "STEP files are read from a model folder");
+            Check(Error("libraryFolderList", "grant", models) == "This is a 3D model folder.", "a model folder has no library list");
+
+            // A new window has the same grants, until the folder at the path is another one.
+            host = new Host(fs, ui, new FakeGit(), support, testTranslators, documentsFolder: documents);
+            Check(ReadOne(read, "Part.kicad_sym").ContainsKey("data"), "grants are remembered");
+            Directory.Move(work, work + "-moved");
+            Check(Error("libraryFolderList", "grant", read) == "The library folder could not be opened.", "a folder that moved is not found");
+            Directory.CreateDirectory(work);
+            Check(Error("libraryFolderList", "grant", read).Contains("The library folder changed"), "another folder at the same path is refused");
+            Result("forgetLibraryFolder", "grant", read);
+            Check(Error("libraryFolderList", "grant", read).Contains("Choose this library folder again"), "a forgotten grant is refused");
+
+            var personal = Path.Combine(documents, "Waffle", "Libraries", "My library");
+            Check(Result("personalLibraryFolder", "create", false) == null && !Directory.Exists(documents), "asking for the personal library creates nothing");
+            var mine = (Dictionary<string, object>)Result("personalLibraryFolder", "create", true);
+            Check(mine.Count == 3 && (string)mine["name"] == "My library" && (string)mine["root"] == fs.Canonical(personal) && Directory.Exists(personal), "the personal library is made in Documents");
+            Check(((Dictionary<string, object>)Result("personalLibraryFolder"))["grant"].Equals(mine["grant"]), "it keeps its grant");
+            Result("libraryFolderWrite", "grant", mine["grant"], "path", "components/part.json", "text", "{}");
+            Check(((List<object>)((Dictionary<string, object>)Result("libraryFolderList", "grant", mine["grant"]))["entries"]).Count == 1, "its grant saves and lists");
+            Directory.Delete(Path.Combine(documents, "Waffle", "Libraries"), true);
+            File.WriteAllText(Path.Combine(documents, "Waffle", "Libraries"), "in the way");
+            Check(Error("personalLibraryFolder", "create", true).StartsWith(Path.Combine(documents, "Waffle", "Libraries") + " is not a folder"), "a file in the way is named");
+
+            // The answer to a page that has gone is dropped.
+            using (var gone = new System.Threading.ManualResetEventSlim())
+            {
+                LibraryFolders.Queue.Post(() => gone.Wait());
+                int posts = ui.Posts.Count;
+                host.Receive(Policy.PageUri, Msg("id", ++id, "action", "libraryFolderList", "grant", write));
+                host.PageGone();
+                gone.Set();
+                LibraryFolders.Queue.Wait();
+                Check(ui.Posts.Count == posts, "no answer to a page that has gone");
+            }
         }
 
         static void CopySourceTests(string scratch)
@@ -614,6 +760,13 @@ namespace Waffle.Windows.Tests
             ui.Opens.Enqueue(new[] { project });
             host.Receive(page, Msg("id", 21, "action", "pick", "extensions", new List<object> { ".csv" }));
             Check(((string)ui.Last["error"]).Contains("requested document types"), "a mismatched pick is refused");
+
+            // MCAD files: a board and its library are chosen together.
+            string emn = Path.Combine(work, "b.emn"), emp = Path.Combine(work, "b.emp");
+            File.WriteAllText(emn, "board"); File.WriteAllText(emp, "library");
+            ui.Opens.Enqueue(new[] { emn, emp });
+            host.Receive(page, Msg("id", 60, "action", "pick", "multiple", true, "extensions", new List<object> { ".idx", ".xml", ".emn", ".idf", ".brd", ".emp" }));
+            Check(ui.LastOpen.Multiple && ((List<object>)ui.Last["result"]).Count == 2, "several MCAD files are picked together");
 
             // Altium copy export: only to the picked source's extension, never over the source.
             var sch = Path.Combine(work, "design.SchDoc");

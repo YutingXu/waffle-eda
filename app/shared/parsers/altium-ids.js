@@ -85,7 +85,7 @@ globalThis.WaffleAltiumIds = (() => {
     return out;
   }
   const isDurable = id => typeof id === "string" && /^au-[0-9a-z]{11}$/.test(id);
-  // Results of WaffleIO.read in file order: a document whose ids collide with an earlier result's
+  // Results of WaffleAltiumIO.read in file order: a document whose ids collide with an earlier result's
   // (same file name) gets every id of its result re-derived, "#2", "#3"…, wherever it is referenced.
   function distinct(results) {
     const seen = new Set();

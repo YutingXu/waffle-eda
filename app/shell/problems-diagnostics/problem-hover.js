@@ -5,7 +5,7 @@
 // Insights: insights-ui.js; the badge for problems kept on the other document: checks-cross.js) and,
 // after a short pause, a small WaffleTooltip-style card (docs/ui-library.md › Hover cards) shows the
 // severity, the check's title, one line on what is wrong and the objects involved. A marker that stands
-// for several problems (the count beside it) lists them all. Two small actions: Show in Messages
+// for several problems (the count beside it) lists them all. Two small actions: Show in messages
 // (Problems) and, for a DRC violation with an automatic fix, Fix… (the DRC fix popover).
 //   - The card never covers the marker or the objects it is about; it closes when the pointer leaves
 //     the marker (a short grace lets it move into the card), on any camera change, on Escape, on a press
@@ -18,28 +18,20 @@ globalThis.WaffleProblemHover = (() => {
   const G = globalThis, doc = G.document;
   if (!doc?.body) return Object.freeze({over: () => false});
   const hover = G.WaffleCanvasHover;
-  const WaffleI18n = G.WaffleI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
   // ")" is ")" after a placeholder (scripts/i18n-extract.py ends a define() table at the first "})").
   const t = WaffleI18n.define({
-    "problems.hover.fatal": "Fatal",
-    "problems.hover.error": "Error",
-    "problems.hover.warning": "Warning",
-    "problems.hover.hint": "Hint",
     "problems.hover.waived": "Waived",
-    "problems.hover.tip": "Tip",
-    "problems.hover.advice": "Advice",
     "problems.hover.after_compile": "{severity} after Compile",
     "problems.hover.many": "{count} problems here",
     "problems.hover.more": "{count} more",
     "problems.hover.board": "On the board",
     "problems.hover.sheet": "On the schematic",
-    "problems.hover.messages": "Show in Messages",
+    "problems.hover.messages": "Show in messages",
     "problems.hover.fix": "Fix…",
-    "problems.hover.ask_agent": "Ask Agent",
+    "problems.hover.ask_agent": "Ask agent",
     "problems.hover.rule": "rule {name}"
   });
   const DWELL = 350, LEAVE = 220, SLOP = 4, GAP = 8, LIST = 6;
-  const TONE = {fatal: "danger", error: "danger", warning: "warning", hint: "insight", waived: ""};
   let host = null, card = null, shown = null, frame = 0, last = null, tap = null, unsubChecks = null;
   const motion = () => G.WaffleMotion?.ui || G.WaffleMotionUI;
   const caption = () => parseFloat(getComputedStyle(doc.documentElement).getPropertyValue("--window-caption-height")) || 0;
@@ -91,8 +83,7 @@ globalThis.WaffleProblemHover = (() => {
     return out.at && out.entries.length ? out : null;
   }
   function safe(fn) { try { return fn(); } catch { return null; } }
-  const word = s => ({fatal: t("problems.hover.fatal"), error: t("problems.hover.error"), warning: t("problems.hover.warning"),
-    hint: t("problems.hover.hint"), waived: t("problems.hover.waived")})[s] || s;
+  const SEVERITY = G.WaffleFindings.SEVERITY, word = s => s === "waived" ? t("problems.hover.waived") : G.WaffleI18n.text(SEVERITY[s].word, "messages");
   const words = v => v.hint ? t("problems.hover.after_compile", {severity: word(v.hint)}) : word(v.severity);
   function describeCheck(v) {
     const title = G.WaffleFindings.title(v.check);
@@ -138,7 +129,7 @@ globalThis.WaffleProblemHover = (() => {
     const severity = M.severity(v);
     return {severity, word: word(severity), title, text, value, note: value ? text.slice(info.measured.length).replace(/^ · /, "") : text, objects: info.objects.map(M.shortObject), raw: v, kind: "drc"};
   }
-  const insightEntry = x => ({severity: "hint", word: t(x.severity === "advice" ? "problems.hover.advice" : "problems.hover.tip"),
+  const insightEntry = x => ({severity: "hint", word: word("hint"),
     title: x.title || x.check, text: G.Waffle.units.told(x, "message", unit()), raw: x, kind: "insight"});
   function insightObjects(d, defs, x, boxes, items) {
     const objects = names(d, defs, x.objects || [], boxes, items);
@@ -164,10 +155,7 @@ globalThis.WaffleProblemHover = (() => {
       }
       return objects;
     }
-    const entries = members.map((x, i) => {
-      const row = insightEntry(x);
-      return {...row, value:row.word, note:row.text, get objects() { return resolve()[i]; }};
-    });
+    const entries = members.map((x, i) => ({...insightEntry(x), get objects() { return resolve()[i]; }}));
     return {...out, at:group.at, radius:group.reach, entries, get boxes() { resolve(); return boxes; }};
   }
   // A check pass that finishes during the hover pause replaces its finding objects: an insight or a
@@ -181,7 +169,7 @@ globalThis.WaffleProblemHover = (() => {
 
   // ---------------------------------------------------------------- the card
   const el = (tag, cls, text) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-  function dot(severity) { const s = el("span", "ui-dot"); const tone = TONE[severity]; if (tone) s.dataset.tone = tone; s.setAttribute("aria-hidden", "true"); return s; }
+  function dot(severity) { const s = el("span", "ui-dot"); const tone = SEVERITY[severity]?.tone; if (tone) s.dataset.tone = tone; s.setAttribute("aria-hidden", "true"); return s; }
   function ensureCard() {
     if (card) return card;
     card = el("div", "ui-tooltip is-card problem-hover");
@@ -246,30 +234,19 @@ globalThis.WaffleProblemHover = (() => {
       }, e => host.info?.(e.message));
     }));
     actions.append(action(t("problems.hover.ask_agent"), () => {
-      const owner = G.WaffleProjectSession.capture(host, {document: true});
       const finding = {
-        key: first.raw?.key || first.raw?.id || first.title,
-        kind: first.kind,
-        severity: first.severity,
-        title: first.title,
-        text: first.text,
-        objects: first.objects,
-        documentId: hit.d?.id,
-        documentName: hit.d?.name,
-        at: hit.at
+        ...G.WaffleChecks.brief(first.raw, {source: {drc: "drc", insight: "insights"}[first.kind], doc: hit.d.id, unit: unit()}),
+        objects: first.objects, documentName: hit.d.name, at: hit.at
       };
       hide(true);
-      G.WaffleLazy.need("WaffleAskUI").then(ui => {
-        if (!owner()) return;
-        ui?.open?.({finding});
-      }, e => host.info?.(e.message));
+      void G.WaffleNavCommon.askAgent(host, {finding}, G.WaffleProjectSession.capture(host, {document: true}));
     }));
     parts.push(actions);
     card.replaceChildren(...parts);
     card.dataset.severity = worst.severity;
     card.toggleAttribute("data-wide", many);
   }
-  const RANK = {fatal: 0, error: 1, warning: 2, hint: 3, waived: 4}, rank = e => RANK[e.severity] ?? 5;
+  const rank = e => G.WaffleFindings.RANK[e.severity] ?? 4; // a waived one last
 
   // Screen rectangles (client px): the marker, and the objects it is about.
   function screenBox(pane, world) {

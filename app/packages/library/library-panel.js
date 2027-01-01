@@ -13,7 +13,7 @@ if (!globalThis.WaffleLibraryPairing && typeof require === "function") require("
 //   symbolForFootprint(fp)      -> {symbol, schDrawing?}  a default symbol for a footprint
 //   usage(project, id), duplicate(project, def), remove(project, id)
 //   replaceDef(project, def)    -> report; stores an edited def and runs updateParts
-//   updateParts(project, def, {oldDef, sources}) -> {parts, rewired, retargeted, dropped}
+//   updateParts(project, def, {oldDef, sources}) -> {parts, rewired, retargeted, dropped, bodies: the parts that lost a 3D body or height of their own}
 //   search(library, query)      -> defs; "prefix:U pins>8 has:footprint pkg:SOIC value:10k"
 //
 // Symbol model extensions (all optional, ignored by older readers):
@@ -478,11 +478,13 @@ globalThis.WaffleLibrary = (() => {
       }
       return Math.min(...axis.map(q => Math.min(p.w / 2 - Math.abs(q[0]), p.h / 2 - Math.abs(q[1])))) - p.drill / 2;
     };
+    const numbered = p => String(p.number ?? "") !== "", padName = p => numbered(p) ? "Pad " + p.number : "An unnumbered pad";
+    const pair = (a, b) => numbered(a) && numbered(b) ? "pads " + a.number + " and " + b.number : "pad " + (numbered(a) ? a : b).number + " and an unnumbered pad";
     pads.forEach((p, i) => {
-      const at = [p.x, p.y], label = "Pad " + (p.number ?? i + 1);
+      const at = [p.x, p.y], label = padName(p);
       if (!(p.w > 0 && p.h > 0)) out.push({level: "error", code: "size", message: label + " has no size.", pads: [i], at});
       const ring = p.drill > 0 && p.w > 0 && p.h > 0 && p.plated !== false ? padRing(p) : null;
-      if (ring != null && ring <= 1e-9) out.push({level: "error", code: "annular", message: label + ": the hole is as large as the copper (no annular ring).", pads: [i], at});
+      if (ring != null && ring <= 1e-9) out.push({level: "error", code: "annular", message: label + " has no annular ring.", pads: [i], at});
       else if (ring != null && ring < .1 - 1e-9 && !p.thermalVia) out.push({level: "warning", code: "annular", message: label + ": annular ring under 0.10 mm.", pads: [i], at});
       // noPaste: fiducials, test pads and net ties shrink the paste to nothing on purpose.
       if (Number.isFinite(p.pasteExpansion) && p.pasteExpansion * 2 <= -Math.min(p.w, p.h) && !p.noPaste) out.push({level: "error", code: "paste", message: label + ": the paste expansion removes the whole opening.", pads: [i], at});
@@ -502,7 +504,7 @@ globalThis.WaffleLibrary = (() => {
       for (const j of grid.query([ra[0] - reach, ra[1] - reach, ra[2] + reach, ra[3] + reach])) {
         if (j <= i) continue;
         const b = pads[j];
-        if (b.thermalVia || String(a.number) === String(b.number)) continue;
+        if (b.thermalVia || String(a.number ?? "") === String(b.number ?? "")) continue;
         // SMD pads on opposite copper layers (card-edge fingers) cannot short.
         if (!(a.drill > 0) && !(b.drill > 0) && (a.layer || "Top") !== (b.layer || "Top") && /^(Top|Bottom)$/.test(a.layer || "Top") && /^(Top|Bottom)$/.test(b.layer || "Top")) continue;
         const gap = padGap(a, b, ra, rects[j]);
@@ -515,11 +517,11 @@ globalThis.WaffleLibrary = (() => {
       }
     });
     const mid = (i, j) => [(pads[i].x + pads[j].x) / 2, (pads[i].y + pads[j].y) / 2];
-    for (const [i, j, gap] of shorts.slice(0, 6)) out.push({level: "error", code: "short", message: "Pads " + pads[i].number + " and " + pads[j].number + (gap < -1e-9 ? " overlap." : " touch (no copper gap)."), pads: [i, j], at: mid(i, j)});
+    for (const [i, j, gap] of shorts.slice(0, 6)) out.push({level: "error", code: "short", message: (numbered(pads[i]) !== numbered(pads[j]) ? pair(pads[i], pads[j]).replace(" and", gap < -1e-9 ? " overlaps" : " touches") + "." : pair(pads[i], pads[j]) + (gap < -1e-9 ? " overlap." : " touch.")).replace("p", "P"), pads: [i, j], at: mid(i, j)});
     if (shorts.length > 6) out.push({level: "error", code: "short", message: (shorts.length - 6) + (shorts.length - 6 === 1 ? " more pad pair overlaps or touches." : " more pad pairs overlap or touch.")});
-    for (const [i, j, gap] of close.slice(0, 6)) out.push({level: "warning", code: "clearance", message: "Copper gap between pads " + pads[i].number + " and " + pads[j].number + " is " + (Math.round(gap * 1000) / 1000) + " mm, under " + minGap + " mm.", pads: [i, j], at: mid(i, j)});
+    for (const [i, j, gap] of close.slice(0, 6)) out.push({level: "warning", code: "clearance", message: "Copper gap between " + pair(pads[i], pads[j]) + " is " + (Math.round(gap * 1000) / 1000) + " mm, under " + minGap + " mm.", pads: [i, j], at: mid(i, j)});
     if (close.length > 6) out.push({level: "warning", code: "clearance", message: (close.length - 6) + (close.length - 6 === 1 ? " more pad pair is" : " more pad pairs are") + " closer than " + minGap + " mm."});
-    if (sliver) out.push({level: "info", code: "mask-web", message: "Solder mask web between pads " + pads[sliver[0]].number + " and " + pads[sliver[1]].number + " is under " + web + " mm (gang relief).", pads: sliver});
+    if (sliver) out.push({level: "info", code: "mask-web", message: "Solder mask web between " + pair(pads[sliver[0]], pads[sliver[1]]) + " is under " + web + " mm (gang relief).", pads: sliver});
     // Silkscreen over copper: only pads near each silk shape are measured.
     let silkHits = 0;
     for (const s of shapes) {
@@ -555,10 +557,14 @@ globalThis.WaffleLibrary = (() => {
   const validated = new WeakMap();
   // Panel rows re-render often; defs are replaced, not mutated, when edited, so cache per object.
   function cachedValidate(def) {
-    let v = validated.get(def);
     const version = globalThis.WaffleJournal?.definitionVersion?.(def);
-    if (!v || v.version !== version || v.state !== def?.state) { v = {version, state: def?.state, result: validateDef(def)}; validated.set(def, v); }
-    return v.result;
+    if (version != null) {
+      const v = validated.get(def);
+      if (v && v.version === version && v.state === def?.state) return v.result;
+    }
+    const result = validateDef(def);
+    if (version != null) validated.set(def, {version, state: def?.state, result});
+    return result;
   }
   const LIFECYCLE_STATES = ["draft", "review", "released", "deprecated", "obsolete"];
   function validateDef(def, o = {}) {
@@ -597,7 +603,8 @@ globalThis.WaffleLibrary = (() => {
         if (tips.has(k) && !p.hidden && !tips.get(k).hidden) warnings.push("Pins " + tips.get(k).number + " and " + p.number + " share a connection point.");
         tips.set(k, p);
       }
-      if ((sym.parts || 1) > 1) for (let g = 1; g <= sym.parts; g++) if (!(sym.pins || []).some(p => p.part === g)) warnings.push("Gate " + String.fromCharCode(64 + g) + " has no pins.");
+      if (!sym.pins?.length) { if (!globalThis.WaffleSchObjects?.notElectrical(null, def)) warnings.push("This symbol has no pins."); }
+      else if ((sym.parts || 1) > 1) for (let g = 1; g <= sym.parts; g++) if (!(sym.pins || []).some(p => p.part === g)) warnings.push("Gate " + String.fromCharCode(64 + g) + " has no pins.");
     }
     if (fp) for (const x of checkFootprint(fp, o)) if (x.level === "error") errors.push(x.message); else if (x.level === "warning" && o.footprintWarnings !== false) warnings.push(x.message);
     if (Array.isArray(def.footprints) && def.footprints.length) {
@@ -741,7 +748,7 @@ globalThis.WaffleLibrary = (() => {
   // document the parts it rewrote and the wires that followed them, the library when a mirrored copy
   // or an older copy changed, and the component families when a removed copy leaves one.
   function updateParts(project, def, o = {}) {
-    const report = {parts: 0, rewired: 0, stubs: 0, retargeted: 0, dropped: 0, values: 0, disconnected: [], lostNets: [], joinedNets: []};
+    const report = {parts: 0, rewired: 0, stubs: 0, retargeted: 0, dropped: 0, values: 0, disconnected: [], lostNets: [], joinedNets: [], bodies: []};
     // The definitions by id, made when a document's connections or an older copy are read.
     let indexed = null;
     const defsById = () => indexed ??= new Map(project.library.map(d => [d.id, d]));
@@ -769,6 +776,7 @@ globalThis.WaffleLibrary = (() => {
         if (item.kind !== "part" || (!mirrored && item.def !== def.id && !sources.has(item.def))) continue;
         const before = mirrored || item.def === def.id ? oldDef : defsById().get(item.def);
         if (!mirrored && item.def !== def.id) { item.def = def.id; report.retargeted++; }
+        if (d.kind === "pcb" && WaffleBoardEdit.leaveBody(item, {def: before, footprintName: item.footprintName}, def, true)) report.bodies.push(item.ref);
         report.parts++; touched.add(item.id); changed.push(item);
         if (d.kind === "schematic" && before?.symbol && def.symbol) {
           const pins = A.pins(item, def, "schematic");
@@ -841,9 +849,30 @@ globalThis.WaffleLibrary = (() => {
       if (changed.length) o.touched?.push({doc: d, items: changed});
       if (before) {
         const after = A.connectivity(d, defsById());
-        for (const item of d.items) if (touched.has(item.id)) {
-          for (const [key, net] of before.byPin) if (key.startsWith(item.id + "/") && !after.byPin.has(key)) {
-            const pin = key.slice(item.id.length + 1);
+        const touchedIds = new Set();
+        let hasSlashId = false;
+        for (const id of touched) {
+          const sid = String(id);
+          touchedIds.add(sid);
+          if (sid.includes("/")) hasSlashId = true;
+        }
+        const lostByPart = new Map();
+        for (const [key, net] of before.byPin) {
+          if (after.byPin.has(key)) continue;
+          for (let pos = key.indexOf("/"); pos !== -1; pos = key.indexOf("/", pos + 1)) {
+            const id = key.slice(0, pos);
+            if (touchedIds.has(id)) {
+              let list = lostByPart.get(id);
+              if (!list) lostByPart.set(id, list = []);
+              list.push([key.slice(pos + 1), net]);
+            }
+            if (!hasSlashId) break;
+          }
+        }
+        for (const item of d.items) {
+          const lost = lostByPart.get(String(item.id));
+          if (!lost) continue;
+          for (const [pin, net] of lost) {
             report.disconnected.push(item.ref + "." + pin);
             report.lostNets.push({ref: item.ref, pin, net, doc: d.name});
           }
@@ -852,7 +881,7 @@ globalThis.WaffleLibrary = (() => {
       }
     }
     // Mirrored bottom-side copies regenerate from the edited footprint.
-    if (!o.schematicPreview && globalThis.WaffleBoardEdit && mirror) {
+    if (!o.schematicPreview && mirror) {
       const library = [];
       WaffleBoardEdit.counterpart(project, def, null, {library});
       o.touched?.push({library});
@@ -875,9 +904,12 @@ globalThis.WaffleLibrary = (() => {
     const oldDef = k >= 0 ? project.library[k] : null;
     if (k >= 0) project.library[k] = def; else project.library.push(def);
     const hoisted = globalThis.WaffleLibraryStore?.hoist(project, def); // an embedded STEP model is stored once (project.blobs)
+    // The old definition may still embed it: compared in the same form, the same model is no change.
+    const was = hoisted && oldDef ? JSON.parse(JSON.stringify(oldDef)) : oldDef;
+    if (was !== oldDef) WaffleLibraryStore.hoist(project, was);
     o.touched?.push({library: oldDef ? [oldDef, def] : [def]});
     if (hoisted) o.touched?.push({fields: ["blobs"]});
-    const report = oldDef ? updateParts(project, def, {oldDef, sources: o.sources, touched: o.touched}) : {parts: 0, rewired: 0, stubs: 0, retargeted: 0, dropped: 0, values: 0, disconnected: []};
+    const report = oldDef ? updateParts(project, def, {oldDef: was, sources: o.sources, touched: o.touched}) : {parts: 0, rewired: 0, stubs: 0, retargeted: 0, dropped: 0, values: 0, disconnected: [], bodies: []};
     return {...report, added: !oldDef, warnings: check.warnings};
   }
   // Older copies of a def, linked by provenance only: the same library entry (libraryRef) or the
@@ -1055,10 +1087,15 @@ globalThis.WaffleLibrary = (() => {
     if (a.replace_def_id) {
       const old = project.library.find(d => d.id === a.replace_def_id) || (() => { throw Error("The library has no definition " + a.replace_def_id + "."); })();
       def.id = old.id;
-      if (old.symbol && !a.add_symbol) { def.symbol = old.symbol; if (old.schDrawing) def.schDrawing = old.schDrawing; else delete def.schDrawing; }
+      if (old.symbol && !a.add_symbol) {
+        def.symbol = old.symbol;
+        if (old.schDrawing) def.schDrawing = old.schDrawing; else delete def.schDrawing;
+        if (old.sourceSymbolShapes) def.sourceSymbolShapes = JSON.parse(JSON.stringify(old.sourceSymbolShapes)); else delete def.sourceSymbolShapes;
+      }
       if (!a.name) def.name = old.name;
-      const keep = ["prefix", "value", "category", "parameters", "description", "model3d", "libraryRef", "footprints", "activeFootprint", "pinMap", "spiceModel", "ibisModel", "models", "partChoices", ...(isMcp ? [] : ["state", "verified", "releaseNote"])];
-      for (const k of keep) if (a[k] == null && old[k] != null) def[k] = typeof old[k] === "object" ? JSON.parse(JSON.stringify(old[k])) : old[k];
+      const keep = isMcp ? PRESERVED_DEF_FIELDS : [...PRESERVED_DEF_FIELDS, "state", "verified", "releaseNote"];
+      for (const k of keep) if (a[k] == null && old[k] != null && !((k === "package" || k === "height") && def[k] != null)) def[k] = typeof old[k] === "object" ? JSON.parse(JSON.stringify(old[k])) : old[k];
+      globalThis.WafflePartBody?.cloneModels?.(old, def);
       if (Array.isArray(def.footprints) && old.footprint?.name && !def.activeFootprint) def.activeFootprint = old.footprint.name;
       globalThis.WaffleLibraryStore?.syncActiveFootprint?.(def);
       if (isMcp) {
@@ -1189,18 +1226,19 @@ globalThis.WaffleLibrary = (() => {
     const primary = credited(src), footprint = credited(src?.footprint);
     return footprint && footprint !== src.footprint ? {...primary, footprint} : primary;
   }
-  function portableDefinition(project, def, removed) {
+  // def as a library file holds it: drawn as seen from the top, whichever side of an imported board its part lies on.
+  function portableDefinition(project, def, removed, drawn = A.pcbMirror.libraryDrawings(project)) {
     const S = globalThis.WaffleLibraryStore;
-    const {libraryRef, mirrorSig, ...rest} = WaffleLayers.definitionAsWritten(def);
+    const {libraryRef, mirrorSig, ...rest} = WaffleLayers.definitionAsWritten(drawn(def));
     void libraryRef; void mirrorSig;
     if (def.source || def.libraryRef?.library === "kicad-official") rest.source = portableSource(def);
     const entry = scrub(rest, removed);
     return S ? S.portableModels(project, entry) : entry;
   }
   function libraryFile(lib, project) {
-    const removed = [];
+    const removed = [], drawn = A.pcbMirror.libraryDrawings(project);
     const defs = (lib.defs || []).filter(d => !d.mirrorOf).map(d => {
-      const entry = portableDefinition(project, d, removed);
+      const entry = portableDefinition(project, d, removed, drawn);
       if (d.stub || globalThis.WaffleLibraryStore?.hoisted(entry)) throw Error("Load the library geometry and its referenced STEP data before exporting " + (d.name || d.id) + ".");
       return entry;
     });
@@ -1217,8 +1255,8 @@ globalThis.WaffleLibrary = (() => {
   }
   function readLibraryFile(text, fileName = "", onEntry) {
     let data;
-    try { data = JSON.parse(String(text).replace(/^﻿/, "")); } catch { throw Error("This is not a Waffle library file (.atrlib JSON)."); }
-    if (!isObj(data) || data.format !== "atrium-library" || data.version !== 1 || !Array.isArray(data.defs)) throw Error("This is not a Waffle library file (format atrium-library, version 1).");
+    try { data = JSON.parse(String(text).replace(/^﻿/, "")); } catch { throw Error("This is not a Waffle library file. Choose an .atrlib file."); }
+    if (!isObj(data) || data.format !== "atrium-library" || data.version !== 1 || !Array.isArray(data.defs)) throw Error("This is not a Waffle library file, or it comes from a newer Waffle.");
     const warnings = [], defs = [], ids = new Set(), removed = [];
     for (const [index,raw] of data.defs.entries()) {
       const def = scrub(raw, removed);
@@ -1280,15 +1318,17 @@ globalThis.WaffleLibrary = (() => {
     }
     return {added, removed, moved, resized};
   }
-  function landChanges(change) {
-    const {before, pad, fields} = change, text = [];
-    if (fields.includes("w") || fields.includes("h")) text.push("size " + before.w + "×" + before.h + " → " + pad.w + "×" + pad.h);
-    for (const k of fields) if (k !== "w" && k !== "h") {
-      const label = k.replace(/[A-Z]/g, s => " " + s.toLowerCase());
-      const pretty = v => v == null ? "default" : typeof v === "object" ? stable(v) : String(v);
-      text.push(label + " " + pretty(padValue(before, k)) + " → " + pretty(padValue(pad, k)));
-    }
-    return text;
+  // A land field's value as a person reads it.
+  function landValue(p, k) {
+    const v = padValue(p, k);
+    return v == null ? "default" : typeof v === "object" ? stable(v) : typeof v === "boolean" ? v ? "yes" : "no"
+      : typeof v !== "number" ? String(v) : /angle$/i.test(k) ? v + "°" : k === "roundRectRatio" ? +(v * 100).toFixed(2) + "%" : v + " mm";
+  }
+  // What changed on a land, as [what, before, after]: its size as one pair, then each other field.
+  function landChanges({before, pad, fields}) {
+    const size = p => p.w + " × " + p.h + " mm", others = fields.filter(k => k !== "w" && k !== "h");
+    return [...(others.length < fields.length ? [["size", size(before), size(pad)]] : []),
+      ...others.map(k => [k.replace(/[A-Z]/g, s => " " + s.toLowerCase()), landValue(before, k), landValue(pad, k)])];
   }
   function modelChange(a, b) {
     const sig = d => {
@@ -1349,7 +1389,7 @@ globalThis.WaffleLibrary = (() => {
       for (const p of changes.added) out.push(label(p) + " added");
       for (const p of changes.removed) out.push(label(p) + " removed");
       for (const {before, pad} of changes.moved) out.push(label(pad) + " moved " + before.x + "," + before.y + " → " + pad.x + "," + pad.y);
-      for (const changed of changes.resized) for (const field of landChanges(changed)) out.push(label(changed.pad) + " " + field);
+      for (const changed of changes.resized) for (const [what, was, now] of landChanges(changed)) out.push(label(changed.pad) + " " + what + " " + was + " → " + now);
       if (stable(fa.shapes || []) !== stable(fb.shapes || [])) out.push("footprint graphics changed (" + (fa.shapes || []).length + " → " + (fb.shapes || []).length + ((fb.shapes || []).length === 1 ? " shape)" : " shapes)"));
       if ((fa.height ?? null) !== (fb.height ?? null)) out.push("height " + fmt(fa.height) + " → " + fmt(fb.height));
     }
@@ -1477,15 +1517,18 @@ globalThis.WaffleLibrary = (() => {
   }
   function updateFromLibrary(project, def, lib, src, o = {}) {
     checkUpdate(project, def, src);
-    const next = JSON.parse(JSON.stringify(src));
+    // The bottom footprint of an imported board stays drawn as its parts lie, which no longer makes it a copy of the entry.
+    const M = A.pcbMirror, defs = new Map(project.library.map(d => [d.id, d])), below = def.footprint && M.lying(project)(def) === "Bottom";
+    const entry = {...src, id: "library:" + src.id}, placed = below ? M.inPlaceOf(entry, def, defs, true) : entry;
+    const next = JSON.parse(JSON.stringify(placed === entry ? src : M.standalone(placed, defs)));
     next.id = def.id; delete next.rev;
-    next.libraryRef = libraryRefFor(lib, src);
+    if (placed === entry) next.libraryRef = libraryRefFor(lib, src); else delete next.libraryRef;
     return replaceDef(project, next, {touched: o.touched});
   }
   // Store a project def in a library (by its library id, else a new id). Returns the library entry.
   function saveToLibrary(lib, def, project, portable = def) {
     const ref = sameLibrary(lib, def.libraryRef) ? def.libraryRef.id : null;
-    const entry = portableDefinition(project, portable);
+    const drawn = A.pcbMirror.libraryDrawings(project), entry = portableDefinition(project, portable, undefined, drawn);
     entry.id = ref || def.id;
     const F = globalThis.WaffleComponentFamilies;
     const groups = project && (project.componentFamilies !== undefined || lib.componentFamilies !== undefined)
@@ -1497,7 +1540,8 @@ globalThis.WaffleLibrary = (() => {
     if (k >= 0) lib.defs[k] = entry; else lib.defs.push(entry);
     if (Array.isArray(lib.tombstones)) lib.tombstones = lib.tombstones.filter(t => t?.id !== entry.id);
     if (groups) F.store(lib, groups);
-    def.libraryRef = libraryRefFor(lib, entry);
+    // A bottom footprint of an imported board is no copy of its entry, which is drawn for the top.
+    if (drawn(def) === def) def.libraryRef = libraryRefFor(lib, entry); else delete def.libraryRef;
     return entry;
   }
   // Library sources (Settings → Library sources): kept per browser. Each holds the file
@@ -1540,9 +1584,11 @@ globalThis.WaffleLibrary = (() => {
   }
   const changedSource = () => Error("This library changed in another window. Review its current contents before saving.");
 
+  const PRESERVED_DEF_FIELDS = Object.freeze(["prefix", "value", "category", "parameters", "description", "model3d", "libraryRef", "footprints", "activeFootprint", "pinMap", "spiceModel", "ibisModel", "models", "partChoices", "related", "source", "rev", "generic", "package", "height", "sourceName", "footprintModels", "datasheet", "mpn", "manufacturer", "keywords", "componentKind", "excludeFromBOM", "inBOM", "catalogueId", "builtin", "libRef", "footprintName", "symbolSource", "footprintSource", "library", "libraryName"]);
+
   return Object.freeze({ELECTRICAL, electricalCode, setPinElectrical, inferElectrical, parseTable, pinsFromTable, tableFromPins, symbolFromPins, symbolFromGates, buildSymbol, symbolModel, symbolForFootprint,
     createFootprint, createSymbol, gateLetter, scrub, defHash, kiCadCredit, portableSource, portableDefinition, libraryFile, readLibraryFile, compareLands, landChanges, sourceChanges, modelChange, diffDefs, libraryRefFor, fromLibrary, sameLibrary, addFromLibrary, addComponent, libraryStatus, checkUpdate, updateFromLibrary, saveToLibrary, sourceStore,
-    pinGeometry, checkFootprint, validateDef, usage, duplicate, remove, rewire, updateParts, replaceDef, similar, search, facts, uniqueName,
+    pinGeometry, checkFootprint, validateDef, usage, duplicate, remove, rewire, updateParts, leaveBody: (...change) => WaffleBoardEdit.leaveBody(...change), replaceDef, similar, search, facts, uniqueName,
     // The Library panel's dialogs (library-panel-ui.js) read these too.
-    r6, SOURCES, writeSources, sameSource, changedSource, storeSources, sourceEntry, linksEntry, cachedValidate});
+    r6, SOURCES, PRESERVED_DEF_FIELDS, writeSources, sameSource, changedSource, storeSources, sourceEntry, linksEntry, cachedValidate});
 })();

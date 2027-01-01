@@ -25,46 +25,71 @@ globalThis.WaffleLinks = (() => {
   const locationsOf = (targets, objectId) => [...targets.get(objectId)?.values() ?? []];
 
   const MENTION_RX = /(^|[^\w@])@([\p{L}\p{N}][\p{L}\p{N}._-]{0,39})/gu;
+  let activeMentionResolver = null;
+  function indexByName(rows) {
+    const m = new Map();
+    for (const x of list(rows)) if (typeof x?.name === "string" && x.id) {
+      const k = x.name.toLowerCase();
+      if (!m.has(k)) m.set(k, x.id);
+    }
+    return m;
+  }
+  function createMentionResolver(project, M) {
+    let resolveFn = null, parts = null, signals = null, docs = null, views = null, slides = null;
+    return function targetId(token) {
+      if (M?.createResolver) {
+        resolveFn ??= M.createResolver(project, null);
+        const t = resolveFn(token);
+        return (t?.kind === "net" ? t?.signalId : null) ?? t?.itemId ?? t?.objectId ?? t?.signalId ?? t?.docId ?? null;
+      }
+      if (M?.resolveTarget) {
+        const t = M.resolveTarget(project, null, token);
+        return (t?.kind === "net" ? t?.signalId : null) ?? t?.itemId ?? t?.objectId ?? t?.signalId ?? t?.docId ?? null;
+      }
+      const key = token.toLowerCase();
+      if (!key) return null;
+      const dot = key.lastIndexOf(".");
+      const partKey = dot > 0 ? key.slice(0, dot) : key;
+      if (!parts) {
+        parts = new Map();
+        for (const d of list(project.documents)) for (const it of list(d.items)) {
+          if (it.kind === "part" && typeof it.ref === "string") {
+            const k = it.ref.toLowerCase();
+            if (!parts.has(k)) parts.set(k, it.id);
+          }
+        }
+      }
+      const pHit = parts.get(partKey);
+      if (pHit) return pHit;
+      if (dot >= 0) return null;
+      return (signals ??= indexByName(project.signals?.signals ?? project.signals)).get(key)
+        ?? (docs ??= indexByName(project.documents)).get(key)
+        ?? (views ??= indexByName(project.savedViews)).get(key)
+        ?? (slides ??= indexByName(project.slides)).get(key)
+        ?? null;
+    };
+  }
   function mentionTargetIds(project, text) {
     if (!project || typeof text !== "string" || !text.includes("@")) return [];
     const ids = new Set();
-    if (G.WaffleMentions?.mentions && G.WaffleMentions?.resolveTarget) {
+    if (G.WaffleMentions?.mentions) {
+      const resolve = activeMentionResolver?.project === project
+        ? (activeMentionResolver.resolve ??= createMentionResolver(project, G.WaffleMentions))
+        : createMentionResolver(project, G.WaffleMentions);
       for (const m of G.WaffleMentions.mentions(text)) {
-        const t = G.WaffleMentions.resolveTarget(project, null, m);
-        const id = (t?.kind === "net" ? t?.signalId : null) ?? t?.itemId ?? t?.objectId ?? t?.signalId ?? t?.docId;
+        const id = resolve(m);
         if (id) ids.add(id);
       }
       return [...ids];
     }
+    const resolve = activeMentionResolver?.project === project
+      ? (activeMentionResolver.resolve ??= createMentionResolver(project, null))
+      : createMentionResolver(project, null);
     for (const match of text.matchAll(MENTION_RX)) {
-      const token = match[2].replace(/[._-]+$/, "").toLowerCase();
+      const token = match[2].replace(/[._-]+$/, "");
       if (!token) continue;
-      const dot = token.lastIndexOf(".");
-      const partKey = dot > 0 ? token.slice(0, dot) : token;
-      let hit = null;
-      for (const d of list(project.documents)) {
-        for (const it of list(d.items)) {
-          if (it.kind === "part" && typeof it.ref === "string" && it.ref.toLowerCase() === partKey) { hit = it.id; break; }
-        }
-        if (hit) break;
-      }
-      if (!hit && dot < 0) {
-        const sig = list(project.signals?.signals ?? project.signals).find(s => typeof s?.name === "string" && s.name.toLowerCase() === token);
-        if (sig?.id) hit = sig.id;
-      }
-      if (!hit && dot < 0) {
-        const d = list(project.documents).find(doc => typeof doc?.name === "string" && doc.name.toLowerCase() === token);
-        if (d?.id) hit = d.id;
-      }
-      if (!hit && dot < 0) {
-        const v = list(project.savedViews).find(x => typeof x?.name === "string" && x.name.toLowerCase() === token);
-        if (v?.id) hit = v.id;
-      }
-      if (!hit && dot < 0) {
-        const s = list(project.slides).find(x => typeof x?.name === "string" && x.name.toLowerCase() === token);
-        if (s?.id) hit = s.id;
-      }
-      if (hit) ids.add(hit);
+      const id = resolve(token);
+      if (id) ids.add(id);
     }
     return [...ids];
   }
@@ -278,7 +303,9 @@ globalThis.WaffleLinks = (() => {
   }
   function fromProject(project, previous) {
     const index = createIndex(project.id, project);
-    addTargets(index, project);
+    const prevResolver = activeMentionResolver;
+    activeMentionResolver = {project, resolve: null};
+    try { addTargets(index, project); } finally { activeMentionResolver = prevResolver; }
     for (const record of entries(project.links)) index.relation(record);
     for (const value of entries(project.linkAnchors)) index.anchor(value);
     if (previous?.projectId === project.id) for (const [owner, {source, references}] of previous.externalRows()) {
@@ -318,8 +345,12 @@ globalThis.WaffleLinks = (() => {
         if (backlinkOf(target, edge, excludeCommits)) rows.push(edge);
       }
     }
-    for (const doc of list(project.documents)) { const items = list(doc.items); for (let k = 0; k < items.length; k++) visit(items[k], doc); }
-    for (const [key, kind, values] of projectCollections) for (const record of values(project)) visit(record, null, key, kind);
+    const prevResolver = activeMentionResolver;
+    activeMentionResolver = {project, resolve: null};
+    try {
+      for (const doc of list(project.documents)) { const items = list(doc.items); for (let k = 0; k < items.length; k++) visit(items[k], doc); }
+      for (const [key, kind, values] of projectCollections) for (const record of values(project)) visit(record, null, key, kind);
+    } finally { activeMentionResolver = prevResolver; }
     for (const record of entries(project.links)) {
       if (!validRecord(record) || bucket(record.target) !== want) continue;
       const edge = {key:"link/" + record.id, source:{...record.source}, target:{...record.target}, label:record.label, recordId:record.id};
@@ -521,7 +552,7 @@ globalThis.WaffleLinks = (() => {
   }
   // The name a link target's kind goes by in Properties and in messages.
   const kindName = kind => ({part:"Component", schematic:"Sheet", pcb:"Board", savedQuery:"Saved query", savedView:"Saved view",
-    datasheet:"Datasheet", calculation:"Calculation", note:"Note", comment:"Comment", commit:"Git commit", rule:"Rule", net:"Net", pin:"Pin"}[kind] ??
+    datasheet:"Datasheet", calculation:"Calculation", note:"Note", comment:"Comment", commit:"Git commit", rule:"Rule", net:"Net", pin:"Pin", netlabel:"Net label", label:"Text"}[kind] ?? globalThis.WaffleSchObjects?.LABELS?.[kind] ??
     (kind ? kind[0].toUpperCase() + kind.slice(1) : "Object"));
   return Object.freeze({parse, format, extract, address, validSource, validRecord, validAnchor, authoredRecord, createIndex, kindName,
     fromProject, addDocument, addItem, addMetadata, update, resolve, backlinkPage, resolveTargets, resolveFromOwner, gitReferences, anchorPlan});

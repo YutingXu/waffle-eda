@@ -7,7 +7,7 @@ globalThis.WaffleTranslatorRegistry = (() => {
   const directions = ["import", "export"];
   const rows = globalThis.WaffleTranslatorTable;
   const suffix = name => /\.[^./\\]+$/.exec(String(name || "").toLowerCase())?.[0] || "";
-  const byId = new Map(), byExtension = new Map(), libraries = new Set(), projects = new Set([".waffle",".zip"]);
+  const byId = new Map(), byExtension = new Map(), libraries = new Set(), projects = new Set([".waffle",".zip"]), unread = new Set();
   for (const row of rows) {
     for (const value of Object.values(row.modules)) Object.freeze(value);
     for (const value of Object.values(row)) if (value && typeof value === "object") Object.freeze(value);
@@ -20,6 +20,7 @@ globalThis.WaffleTranslatorRegistry = (() => {
     if (row.import) {
       for (const ext of row.libraryExtensions || []) libraries.add(ext);
       for (const ext of row.projectExtensions || []) projects.add(ext);
+      for (const ext of row.unreadExtensions || []) unread.add(ext);
     }
   }
   Object.freeze(rows);
@@ -139,5 +140,8 @@ globalThis.WaffleTranslatorRegistry = (() => {
   }
 
   return Object.freeze({limits, references, referencePage, get, list, forName, detect, extensions, accept,
-    isLibrary: name => libraries.has(suffix(name)), isProject: name => projects.has(suffix(name))});
+    isLibrary: name => libraries.has(suffix(name)), isProject: name => projects.has(suffix(name)),
+    // A file that a design tool keeps beside its documents and Waffle does not read. Opened with them, it is left out and reported.
+    isUnread: name => unread.has(suffix(name)), unrecognised: name =>
+      Error("Choose a Waffle project or a supported design, library, netlist or mechanical file. Unrecognised input: " + name)});
 })();

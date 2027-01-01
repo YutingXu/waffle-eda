@@ -76,7 +76,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.match(await d.textContent(), /Nothing to recover/, "with a folder open, the list does not say that nothing is kept");
     await d.getByRole("button", {name: "Close", exact: true}).last().click();
     await open(second);
-    assert.match(await answer(second, "Keep for later"), /unsaved changes from another window\. .*Draft recorded today at/);
+    assert.match(await answer(second, "Keep for later"), /unsaved changes from another window\. .*Draft recorded \d+:\d\d [AP]M\./);
     await second.close();
     await crash(first);
 
@@ -109,11 +109,16 @@ require("../support/async-suite.cjs")(async () => {
     await d.getByText(/does not know where the folder/).waitFor();
     assert.equal(host.opened.size, grants, "a folder looked at and not opened is let go");
     assert.equal(await third.evaluate(() => !!WaffleNavHost.folderProject()), false, "a copy of the folder is not opened in its place");
+    // (Nor does a recent project that does not open keep the draft's folder from being found.)
+    await third.evaluate(() => {
+      const {openRecent} = WaffleHost;
+      WaffleHost.openRecent = async (entry, options) => { if (entry.path.includes("/Copy/")) throw Error("The disk is gone."); return openRecent(entry, options); };
+    });
     host.recents.push(manifest);
     await press("Open project");
     await presented(third);
     const text = await answer(third, "Keep for later");
-    assert.match(text, /unsaved changes from when the project was last open\. .*Draft recorded today at/);
+    assert.match(text, /unsaved changes from when the project was last open\. .*Draft recorded \d+:\d\d [AP]M\./);
     assert.doesNotMatch(text, /another window/);
 
     // Open in one window with a crashed window's draft: another window says where to go.
@@ -125,8 +130,8 @@ require("../support/async-suite.cjs")(async () => {
     await d.getByText(/Close “Sensor interface” in its other window, then open it here\. The draft is kept\./).waitFor();
 
     // Discard asks first.
-    await say("Discard draft");
-    await dialog(fourth, "Discard draft").getByRole("button", {name: "Cancel", exact: true}).click();
+    await say("Discard draft…");
+    await dialog(fourth, "Discard the draft of “Sensor interface”?").getByRole("button", {name: "Cancel", exact: true}).click();
     assert.equal(await listed.count(), 1);
     await fourth.close();
 
@@ -205,8 +210,8 @@ require("../support/async-suite.cjs")(async () => {
     d = await recover(sixth);
     for (let left = 1; left >= 0; left--) {
       await rows.first().hover();
-      await rows.first().getByRole("button", {name: "Discard draft", exact: true}).click();
-      await dialog(sixth, "Discard draft").getByRole("button", {name: "Discard draft", exact: true}).click();
+      await rows.first().getByRole("button", {name: "Discard draft…", exact: true}).click();
+      await dialog(sixth, "Discard the draft of “Sensor interface”?").getByRole("button", {name: "Discard draft", exact: true}).click();
       await rows.nth(left).waitFor({state: "detached"});
       assert.equal(await drafts(sixth), left);
     }
@@ -252,8 +257,9 @@ require("../support/async-suite.cjs")(async () => {
     await many.hover();
     await many.getByRole("button", {name: "Open project", exact: true}).click();
     await d.locator(".ui-notice").waitFor();
+    // (all of it but the part of a pixel that a scroll position, a whole number, cannot give)
     assert.equal(await d.locator(".ui-notice").evaluate(n => new Promise(resolve =>
-      new IntersectionObserver(([seen]) => resolve(seen.intersectionRatio === 1)).observe(n))), true);
+      new IntersectionObserver(([seen]) => resolve(seen.boundingClientRect.height - seen.intersectionRect.height < 1)).observe(n))), true);
 
     // A failure on the way is said: the recent projects cannot be read, and which drafts other windows write is not known.
     await plain.evaluate(() => { WaffleHost.linkRecentProjects = async () => { throw Error("The recent projects cannot be read."); }; });
@@ -266,6 +272,11 @@ require("../support/async-suite.cjs")(async () => {
     await d.getByText(/The drafts of project folders could not be listed\. .*No answer\./).waitFor();
     assert.equal(await d.getByText("Project 0").count(), 0, "a draft that another window may be writing is not offered");
     assert.equal(await d.getByRole("button", {name: "Restore", exact: true}).count() > 0, true, "the snapshots are listed all the same");
+    await d.getByRole("button", {name: "Close", exact: true}).last().click();
+    await plain.evaluate(() => { WaffleFolderDrafts.storage.list = async () => { throw Error("The store is damaged."); }; });
+    d = await recover(plain);
+    await d.getByText(/could not be listed\. .*The store is damaged\./).waitFor();
+    assert.equal(await d.getByRole("button", {name: "Restore", exact: true}).count() > 0, true, "and when the drafts of imports cannot be listed either");
 
     // A document given up while its draft was made: the store keeps no row and no part that the header does not list.
     assert.deepEqual(await plain.evaluate(async () => {

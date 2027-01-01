@@ -77,18 +77,34 @@ globalThis.WaffleCollabLock = (() => {
       // pours recomputed in a read-only window, never makes a conflict).
       const own = owners?.(id);
       const r = own === "mine" ? {v: M.get(id)} : own === "theirs" ? {v: T.get(id), theirs: canon(T.get(id)) !== canon(M.get(id))} : pick(B.get(id), M.get(id), T.get(id));
-      if (r.conflict) { conflicts.push({region, id, name: label(M.get(id) || T.get(id) || B.get(id))}); result.set(id, M.get(id)); continue; }
+      if (r.conflict) { conflicts.push({region, id, name: label(M.get(id) || T.get(id) || B.get(id))}); if (M.has(id)) result.set(id, M.get(id)); continue; }
       if (r.theirs) taken.push({region, id, name: label(T.get(id) || B.get(id))});
       if (r.v !== undefined) result.set(id, r.v);
     }
     // Their order, then this side's new objects after their predecessor in this side's order.
-    const out = theirs.filter(o => result.has(o.id)).map(o => result.get(o.id)), placed = new Set(out.map(o => o.id));
-    mine.forEach((o, i) => {
-      if (placed.has(o.id) || !result.has(o.id)) return;
-      let at = 0;
-      for (let k = i - 1; k >= 0; k--) { const j = out.findIndex(x => x.id === mine[k].id); if (j >= 0) { at = j + 1; break; } }
-      out.splice(at, 0, result.get(o.id)); placed.add(o.id);
-    });
+    // An intrusive linked list keyed by id inserts each new item in O(1) after its nearest placed predecessor.
+    let head = null, tail = null;
+    const nodeById = new Map();
+    for (const o of theirs) {
+      if (!result.has(o.id)) continue;
+      const node = {v: result.get(o.id), next: null};
+      if (tail) tail.next = node; else head = node;
+      tail = node;
+      if (!nodeById.has(o.id)) nodeById.set(o.id, node);
+    }
+    let lastPlaced = null;
+    for (const o of mine) {
+      const existing = nodeById.get(o.id);
+      if (existing) { lastPlaced = existing; continue; }
+      if (!result.has(o.id)) continue;
+      const node = {v: result.get(o.id), next: null};
+      if (lastPlaced) { node.next = lastPlaced.next; lastPlaced.next = node; }
+      else { node.next = head; head = node; }
+      nodeById.set(o.id, node);
+      lastPlaced = node;
+    }
+    const out = [];
+    for (let cur = head; cur; cur = cur.next) out.push(cur.v);
     return out;
   }
   // o.owner(docId) -> "mine" (this window holds its lock), "theirs" (someone else does) or null.
@@ -651,7 +667,7 @@ globalThis.WaffleCollabLock = (() => {
     if (!mods?.includes("WaffleCollabPresence")) {
       if (!mods?.includes("WaffleOrderKeys")) G.WaffleLazy.register("WaffleOrderKeys", {scripts: ["shared/encoding-crypto/order-keys.js"]});
       G.WaffleLazy.register("WaffleCollabPresence", {scripts: ["packages/collab-ui/collab-presence.js"], css: ["packages/collab-ui/collab.css"], deps: ["WaffleCollabLock"]});
-      G.WaffleLazy.register("WaffleCollabCRDT", {scripts: ["kernel/collab/collab-crdt.js"], deps: ["WaffleOrderKeys"]});
+      G.WaffleLazy.register("WaffleCollabCRDT", {scripts: ["packages/collab-ui/collab-crdt.js"], deps: ["WaffleOrderKeys"]});
       G.WaffleLazy.register("WaffleCollabTransport", {scripts: ["packages/collab-ui/collab-transport.js"]});
       G.WaffleLazy.register("WaffleCollabCursors", {scripts: ["packages/collab-ui/collab-cursors.js"]});
       G.WaffleLazy.register("WaffleCollabObjectMotion", {scripts: ["packages/collab-ui/collab-object-motion.js"]});

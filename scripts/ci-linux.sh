@@ -19,7 +19,7 @@ command -v docker >/dev/null || { echo "docker not found" >&2; exit 2; }
 [ $# -gt 0 ] || set -- images rust node mcp static native webkitgtk deb browser
 
 # Image tags follow the content of scripts/ci, so a changed Dockerfile, lockfile or Node pin rebuilds.
-hash=$(cd "$ci" && cat linux.Dockerfile install-node.sh package.json package-lock.json | sha256sum | cut -c1-12)
+hash=$(cd "$ci" && cat linux.Dockerfile interface-fonts.conf install-node.sh package.json package-lock.json | sha256sum | cut -c1-12)
 ubuntu=$prefix-ubuntu:$hash
 browser=$prefix-browser:$hash
 rust=$prefix-rust:$hash

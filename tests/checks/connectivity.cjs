@@ -171,13 +171,26 @@ function compoundCopperRegions() {
     assert.deepEqual(inspect([fill,pad("in-copper","B",1,5)]).shorts.map(s=>s.nets),[["A","B"]]);
     assert.equal(inspect([fill,track("in-void","B",[[3,3],[7,7]])]).shorts.length,0);
   }
+  const box=(x,y,X,Y)=>[[x,y],[X,y],[X,Y],[x,Y]];
+  const cut=(...holes)=>({id:"cut",kind:"graphic",net:"A",layer:"Top",fill:true,points:outer,
+    regionShape:{version:1,sig:WaffleBoardShape.signature(outer),contour:contour(outer),cutouts:holes.map(contour)}});
+  const layered=cut(hole,box(4,4,6,6),box(7,3,9,5),box(-2,4,1,6));
+  for(const [x,y,where] of [[5,5,"a cutout inside another"],[7.5,4,"two cutouts that overlap"],[-1.5,5,"a cutout past the edge"]])
+    assert.equal(inspect([layered,pad("p","B",x,y)]).shorts.length,0,where+" holds no copper");
+  assert.equal(inspect([layered,pad("p","B",1.5,2)]).shorts.length,1);
+  const halves=cut(box(4,-1,6,11)),ends=[pad("left","A",2,5),pad("right","A",8,5)];
+  assert.equal(once(inspect([halves,...ends]),"A").missing,1,"a cutout across the region leaves two pieces");
+  assert.equal(once(inspect([cut(box(4,1,6,9)),...ends]),"A").missing,0);
+  const erased=inspect([cut(box(-1,-1,11,11)),pad("p","B",5,5)]);
+  assert.equal(erased.shorts.length,0,"a cutout over the whole region leaves nothing");
+  assert.equal(erased.excluded,0,"a cutout over the whole region is not reported as excluded copper");
 }
 separatedLayers();copperContacts();unassignedAndGeometry();ratTree();independentFootprintFeatures();compoundCopperRegions();defaultBoard();
 console.log("PCB connectivity tests passed: geometry, layer spans, drill holes, physical shorts, pad nets and stable ratsnest.");
 const root=process.argv[process.argv.indexOf("--fixtures")+1];
 if(process.argv.includes("--fixtures")){
   global.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");require("../../app/packages/import-export-altium/pcb-import.js");require("../../app/packages/import-export-altium/io.js");
-  const result=WaffleIO.read("PDP_V3.PcbDoc",fs.readFileSync(path.join(root,"qfsae-0.PcbDoc")));
+  const result=WaffleAltiumIO.read("PDP_V3.PcbDoc",fs.readFileSync(path.join(root,"qfsae-0.PcbDoc")));
   const start=performance.now(),r=C.inspect(result.documents[0],new Map(result.library.map(d=>[d.id,d]))),ms=performance.now()-start;
   assert.equal(r.nets.length,42);assert.equal(r.nets.reduce((s,n)=>s+n.vias,0),53);assert.equal(r.nets.reduce((s,n)=>s+n.missing,0),r.airwires.length);
   assert.ok(r.stats.candidates<r.stats.features*r.stats.features/20);
@@ -315,4 +328,15 @@ if(process.argv.includes("--fixtures")){
     assert.deepEqual(got,want,"trial "+trial);joins+=got.length;
   }
   console.log("ok - pour links join the islands a map of every entity by key joins ("+joins+" joins)");
+}
+{
+  // The strokes of an imported hatched pour join the pads they reach and short like any copper. A stranded one is
+  // no open connection: Altium lists none for it, and a solid pour's stranded island is none either.
+  const stroke=(id,net,points)=>({...track(id,net,points),sourcePour:"hatch"});
+  const pads=[pad("a","N",0,0),pad("b","N",10,0)],stray=stroke("h2","N",[[0,8],[4,8]]);
+  assert.equal(inspect([...pads,stroke("h1","N",[[0,0],[10,0]]),stray]).airwires.length,0,"a stranded stroke asks for no wire");
+  assert.equal(inspect([...pads,stray]).airwires.length,1,"the pads no stroke joins still do");
+  assert.deepEqual(inspect([...pads,stroke("h1","M",[[0,0],[4,0]])]).shorts.map(s=>s.nets.join()),["M,N"],"a stroke on another net's pad is a short");
+  assert.deepEqual(C.islands(board([...pads,stray]),defs).map(g=>g.map(e=>e.id).join()),["a","b","h2"],"the strokes are copper of the islands a room copies");
+  console.log("ok - a hatched pour's strokes join and short, and make no island of their own");
 }

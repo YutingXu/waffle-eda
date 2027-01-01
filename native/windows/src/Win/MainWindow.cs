@@ -14,7 +14,7 @@ using Com = System.Runtime.InteropServices.ComTypes;
 
 namespace Waffle.Windows
 {
-    sealed class MainWindow : Form, IHostUi, IExternalUi, IFolderUi, IFolderStartUi, INotebookClipboard, IImportSaveUi, INativeDocumentClipboard, IAICredentialUi
+    sealed class MainWindow : Form, IHostUi, IExternalUi, IFolderUi, IFolderStartUi, INotebookClipboard, IImportSaveUi, INativeDocumentClipboard, IAICredentialUi, ISharedBufferUi
     {
         const int MenuOpenRecent = 0x1A10, MenuPause = 0x1A20, MenuFullScreen = 0x1A30;
         const int VK_CANCEL = 0x03, VK_PAUSE = 0x13, VK_F11 = 0x7A, VK_F12 = 0x7B, VK_O = 0x4F;
@@ -38,7 +38,7 @@ namespace Waffle.Windows
         bool launchFailed;
         bool fullScreen;
         bool active = true;
-        // Efficiency mode's Automatic follows energy saver / battery saver (PowerSaving.cs, app/kernel/runtime/power.js).
+        // Efficiency mode's Automatic follows energy saver / battery saver (PowerSaving.cs, app/shell/loader-workers/power.js).
         readonly PowerSaving power = new PowerSaving();
         readonly List<IntPtr> powerNotifications = new List<IntPtr>();
         // Waffle draws its own title bar (window-caption.js): the system caption is removed and the page's
@@ -312,7 +312,7 @@ namespace Waffle.Windows
             foreach (var form in forms) form.CloseProgrammatically();
         }
 
-        public MainWindow(string root, string support, IList<string> startup, Action<IList<string>> openProjectWindow, TranslatorFiles translators, RecentProjects recent, string startupLink = null, bool qualification = false)
+        public MainWindow(string root, string support, IList<string> startup, Action<IList<string>> openProjectWindow, TranslatorFiles translators, RecentProjects recent, string startupLink = null, bool qualification = false, LocatedProjects located = null)
         {
             this.root = root;
             this.support = support;
@@ -320,7 +320,8 @@ namespace Waffle.Windows
             this.translators = translators;
             this.startupLink = startupLink;
             this.qualification = qualification;
-            host = new Host(fs, this, new GitRunner(root), support, translators, recent, supportArchitecture: Native.SupportArchitecture);
+            host = new Host(fs, this, new GitRunner(root), support, translators, recent, supportArchitecture: Native.SupportArchitecture, located: located,
+                documentsFolder: qualification ? Path.Combine(support, "Documents") : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
             host.ExternalUi = this;
             host.Lan = new LanRelay(new DnsSdDiscovery(), () => LanNetworks.Inventory(Native.HardwareInterface));
             host.ToolWindowMessage = HandleToolWindowMessage;
@@ -1052,6 +1053,7 @@ namespace Waffle.Windows
             powerNotifications.Clear();
             CloseAllToolWindows();
             workspace?.Close(this);
+            DisposeAllSharedBuffers();
             try { controller?.Close(); } catch (Exception) { }
             base.OnFormClosed(e);
         }
@@ -1401,6 +1403,149 @@ namespace Waffle.Windows
                                                         Filter = Filter(new[] { request.Extension }, request.Extension.ToUpperInvariant() + " file") })
                     done(panel.ShowDialog(this) == DialogResult.OK ? panel.FileName : null);
             }));
+        }
+
+        readonly object sharedBuffersGate = new object();
+        readonly HashSet<WinSharedBuffer> liveSharedBuffers = new HashSet<WinSharedBuffer>();
+
+        sealed class WinSharedBuffer : ISharedBuffer
+        {
+            readonly MainWindow owner;
+            internal CoreWebView2SharedBuffer Raw;
+            readonly IntPtr basePtr;
+            // Closing the window unmaps the memory while a background thread may be copying into it.
+            readonly object gate = new object();
+            long position;
+            bool disposed;
+            public long Size { get; }
+
+            internal WinSharedBuffer(MainWindow owner, CoreWebView2SharedBuffer raw, IntPtr basePtr, long size)
+            {
+                this.owner = owner;
+                Raw = raw;
+                this.basePtr = basePtr;
+                Size = size;
+            }
+
+            public void Write(byte[] buffer, int offset, int count)
+            {
+                if (count == 0) return;
+                lock (gate)
+                {
+                    if (disposed) throw new ObjectDisposedException(nameof(WinSharedBuffer));
+                    if (position + count > Size) throw new InvalidOperationException("Shared buffer write exceeded capacity.");
+                    Marshal.Copy(buffer, offset, new IntPtr(basePtr.ToInt64() + position), count);
+                    position += count;
+                }
+            }
+
+            static void CloseRaw(CoreWebView2SharedBuffer raw)
+            {
+                try { raw.Close(); } catch (Exception) { }
+                try { raw.Dispose(); } catch (Exception) { }
+            }
+
+            public void Dispose()
+            {
+                lock (gate)
+                {
+                    if (disposed) return;
+                    disposed = true;
+                }
+                lock (owner.sharedBuffersGate) owner.liveSharedBuffers.Remove(this);
+                var raw = Raw;
+                Raw = null;
+                if (raw == null) return;
+                // CoreWebView2SharedBuffer is an STA COM object created on the UI thread; marshal Close/Dispose there.
+                if (!owner.IsDisposed && owner.IsHandleCreated && owner.InvokeRequired)
+                {
+                    try { owner.BeginInvoke((Action)(() => CloseRaw(raw))); return; }
+                    catch (InvalidOperationException) { }
+                }
+                CloseRaw(raw);
+            }
+        }
+
+        void DisposeAllSharedBuffers()
+        {
+            WinSharedBuffer[] remaining;
+            lock (sharedBuffersGate)
+            {
+                if (liveSharedBuffers.Count == 0) return;
+                remaining = new WinSharedBuffer[liveSharedBuffers.Count];
+                liveSharedBuffers.CopyTo(remaining);
+                liveSharedBuffers.Clear();
+            }
+            foreach (var buf in remaining) buf.Dispose();
+        }
+
+        WinSharedBuffer CreateSharedBufferOnUi(long size)
+        {
+            if (IsDisposed || webViewEnvironment == null || core == null || !Policy.AllowMainFrame(core.Source)) return null;
+            CoreWebView2SharedBuffer raw = null;
+            try
+            {
+                raw = webViewEnvironment.CreateSharedBuffer((ulong)size);
+                IntPtr ptr = raw.Buffer;
+                if (ptr == IntPtr.Zero) { raw.Close(); raw.Dispose(); return null; }
+                var buf = new WinSharedBuffer(this, raw, ptr, size);
+                lock (sharedBuffersGate) liveSharedBuffers.Add(buf);
+                return buf;
+            }
+            catch (Exception)
+            {
+                if (raw != null)
+                {
+                    try { raw.Close(); } catch (Exception) { }
+                    try { raw.Dispose(); } catch (Exception) { }
+                }
+                return null;
+            }
+        }
+
+        public ISharedBuffer CreateSharedBuffer(long size, System.Threading.CancellationToken cancel)
+        {
+            if (size <= 0 || size > int.MaxValue || cancel.IsCancellationRequested || IsDisposed || !IsHandleCreated) return null;
+            if (!InvokeRequired) return CreateSharedBufferOnUi(size);
+            var tcs = new TaskCompletionSource<WinSharedBuffer>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int claimed = 0;
+            try
+            {
+                BeginInvoke((Action)(() =>
+                {
+                    WinSharedBuffer buf = null;
+                    try
+                    {
+                        if (System.Threading.Volatile.Read(ref claimed) == 0 && !cancel.IsCancellationRequested && !IsDisposed)
+                            buf = CreateSharedBufferOnUi(size);
+                    }
+                    catch (Exception) { buf?.Dispose(); buf = null; }
+                    if (System.Threading.Interlocked.Exchange(ref claimed, 1) == 0) tcs.TrySetResult(buf);
+                    else buf?.Dispose();
+                }));
+            }
+            catch (InvalidOperationException) { return null; }
+            try
+            {
+                if (tcs.Task.Wait(5000, cancel)) return tcs.Task.Result;
+            }
+            catch (OperationCanceledException) { }
+            if (System.Threading.Interlocked.Exchange(ref claimed, 1) != 0)
+                tcs.Task.ContinueWith(t => { if (t.Status == TaskStatus.RanToCompletion) t.Result?.Dispose(); }, TaskContinuationOptions.ExecuteSynchronously);
+            return null;
+        }
+
+        public bool PostSharedBuffer(ISharedBuffer buffer, string additionalDataAsJson)
+        {
+            if (!(buffer is WinSharedBuffer win)) return false;
+            try
+            {
+                if (IsDisposed || core == null || win.Raw == null || !Policy.AllowMainFrame(core.Source)) return false;
+                core.PostSharedBufferToScript(win.Raw, CoreWebView2SharedBufferAccess.ReadOnly, additionalDataAsJson);
+                return true;
+            }
+            catch (Exception) { return false; }
+            finally { win.Dispose(); }
         }
 
         public void Post(string json)

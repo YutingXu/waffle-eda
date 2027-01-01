@@ -127,9 +127,9 @@ module.exports = async function gerberViewerMode(browser) {
       propsHidden: getComputedStyle(document.getElementById("properties")).display === "none",
       coordsHidden: getComputedStyle(document.getElementById("coords")).display === "none",
       problemsHidden: getComputedStyle(document.getElementById("status-problems")).display === "none",
-      loadPcbHidden: [...document.querySelectorAll(".gv-head button")].find(b => b.textContent === "Load Open PCB")?.hidden,
+      loadPcbHidden: [...document.querySelectorAll(".gv-head button")].find(b => b.textContent === "Load open PCB")?.hidden,
       overlayHidden: [...document.querySelectorAll(".gv-head button")].find(b => b.textContent === "Overlay on PCB")?.hidden,
-      exitVisible: [...document.querySelectorAll(".gv-head button")].find(b => b.textContent === "Close Viewer")?.hidden === false
+      exitVisible: [...document.querySelectorAll(".gv-head button")].find(b => b.textContent === "Close viewer")?.hidden === false
     }));
     assert.deepEqual(standaloneState, {
       bodyMode: true,
@@ -153,7 +153,7 @@ module.exports = async function gerberViewerMode(browser) {
     assert.equal(await page.evaluate(() => document.body.classList.contains("gerber-viewer-mode")), true, "re-showing standalone viewer restores gerber-viewer-mode");
 
     // Closing standalone viewer returns cleanly to Start page
-    await page.locator(".gv-head").getByRole("button", {name: "Close Viewer"}).click();
+    await page.locator(".gv-head").getByRole("button", {name: "Close viewer"}).click();
     await page.locator("dialog.sp-dialog[open]").waitFor();
     assert.equal(await page.evaluate(() => document.body.classList.contains("gerber-viewer-mode")), false, "closing viewer removes gerber-viewer-mode");
 
@@ -186,13 +186,13 @@ module.exports = async function gerberViewerMode(browser) {
     assert.equal(loadedSummary.isStarter, true, "dropping Gerbers on Start page does not create a project");
     assert.equal(loadedSummary.bodyMode, true, "dropping Gerbers enters gerber-viewer-mode");
     const byName = new Map(loadedSummary.layers.map(l => [l.name, l]));
-    assert.equal(byName.get("Board.GTL").role, "Top Copper");
-    assert.equal(byName.get("Board.GTS").role, "Top Solder Mask");
+    assert.equal(byName.get("Board.GTL").role, "Top copper");
+    assert.equal(byName.get("Board.GTS").role, "Top solder mask");
     assert.equal(byName.get("Board.GTS").negative, true, "solder mask defaults to Negative polarity");
-    assert.equal(byName.get("Board.GBL").role, "Bottom Copper");
-    assert.equal(byName.get("Board.G1").role, "Inner Copper 1");
-    assert.equal(byName.get("Board.GM1").role, "Board Outline");
-    assert.equal(byName.get("custom_holes.txt").role, "Plated Drill");
+    assert.equal(byName.get("Board.GBL").role, "Bottom copper");
+    assert.equal(byName.get("Board.G1").role, "Inner copper 1");
+    assert.equal(byName.get("Board.GM1").role, "Board outline");
+    assert.equal(byName.get("custom_holes.txt").role, "Plated drill");
 
     // 4. Negative polarity rendering check (isolate Board.GTS and verify opening vs mask film in both current renderer and 2D)
     const sampleMask = () => page.evaluate(() => {
@@ -417,7 +417,7 @@ module.exports = async function gerberViewerMode(browser) {
     }
 
     // 9. Gerber-vs-Gerber diff WITHOUT an open project
-    await page.locator(".gv-head").getByRole("button", {name: "Visual Diff…"}).click();
+    await page.locator(".gv-head").getByRole("button", {name: "Visual diff…"}).click();
     await page.locator(".gd-root").waitFor();
     const diffStandalone = await page.evaluate(() => ({
       standalone: WaffleGerberDiff.current()?.state()?.standalone,
@@ -477,9 +477,9 @@ module.exports = async function gerberViewerMode(browser) {
     assert.match(errState.metricsText, /Error.*Simulated diff worker failure/, "sidebar renders Error propRow with message");
     assert.doesNotMatch(errState.clustersText, /No geometric discrepancies detected/, "failed pair does not falsely claim zero discrepancies");
 
-    // Close Viewer while Diff is open -> symmetrically shows Diff and keeps gerber-viewer-mode
+    // Close viewer while Diff is open -> symmetrically shows Diff and keeps gerber-viewer-mode
     await page.evaluate(() => WaffleDocViews.show("gerber-viewer"));
-    await page.locator(".gv-head").getByRole("button", {name: "Close Viewer"}).click();
+    await page.locator(".gv-head").getByRole("button", {name: "Close viewer"}).click();
     await page.waitForFunction(() => WaffleDocViews.isShown("gerber-diff"));
     assert.equal(await page.evaluate(() => document.body.classList.contains("gerber-viewer-mode")), true, "closing viewer while standalone diff is open shows diff and preserves gerber-viewer-mode");
 
@@ -514,7 +514,7 @@ module.exports = async function gerberViewerMode(browser) {
     // 11. Light theme smoke check & clean exit
     await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
     await page.waitForTimeout(80);
-    await page.locator(".gv-head").getByRole("button", {name: "Close Viewer"}).click();
+    await page.locator(".gv-head").getByRole("button", {name: "Close viewer"}).click();
     await page.locator("dialog.sp-dialog[open]").waitFor();
 
     // 12. What takes a load's place, or closes its view, ends the reads and comparisons of that load and no others.

@@ -26,7 +26,7 @@ needs no account and sends nothing anywhere unless you turn a feature on.
 - **Notes directly on schematics.** Write rich formatted notes, live `{field}` values, LaTeX
   equations, unit-aware calculations, `@mentions`, images, markup and interactive widgets right
   alongside your circuits.
-- **Bring your designs.** Open Altium, KiCad 6–9, EAGLE and EasyEDA projects. An import report
+- **Bring your designs.** Open Altium, KiCad 6–9, EAGLE and EasyEDA projects and OrCAD schematics. An import report
   lists what was converted and what was left out.
 - **History you can see.** Visual undo history, object and file history, and side-by-side visual
   comparison of revisions, including Git. The `.waffle` format is readable, line-oriented JSON
@@ -39,7 +39,7 @@ needs no account and sends nothing anywhere unless you turn a feature on.
 | | |
 | --- | --- |
 | ![Schematic sheet](docs/images/schematic.png) | ![3D view of the sample board](docs/images/3d-view.png) |
-| ![Schematic and board side by side](docs/images/split-light.png) | ![Quick Search](docs/images/quick-search.png) |
+| ![Schematic and board side by side](docs/images/split-light.png) | ![Quick search](docs/images/quick-search.png) |
 
 ## Notes directly on schematics
 
@@ -98,7 +98,7 @@ See [MCP and CLI](docs/mcp-and-cli.md).
 ## Privacy
 
 - No telemetry, no account, no background network traffic.
-- Network features are opt-in: supplier pricing, the AI Assistant, and extensions you allow to
+- Network features are opt-in: supplier pricing, the AI assistant, and extensions you allow to
   reach a named host.
 - API keys never go into project files.
 - Projects that carry an extension keep it blocked until you trust that exact package.
@@ -130,11 +130,11 @@ design real boards is the most useful contribution of all.
 ## License and disclaimer
 
 Waffle EDA is released under the [MIT License](LICENSE). Bundled third-party components keep their
-own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) or **Help → Licenses**.
+own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) or **Help → Licences and notices…**.
 
 Waffle is provided as is, without warranty of any kind. You are responsible for verifying any
 design, check result or fabrication output before you build hardware with it.
 
 Waffle EDA is an independent project, not affiliated with or endorsed by Altium LLC or any other
-vendor. Altium® and Altium Designer® are trademarks of Altium LLC. KiCad, EAGLE, EasyEDA, VS Code,
+vendor. Altium® and Altium Designer® are trademarks of Altium LLC. KiCad, EAGLE, EasyEDA, OrCAD, VS Code,
 Gerber and other names belong to their owners and are used only to describe compatibility.

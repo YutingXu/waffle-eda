@@ -122,17 +122,29 @@ globalThis.WaffleImport = (() => {
     }
     return options;
   }
+  const hasModels = m => (m?.documents || []).some(d => d.model3d || d.bodyModels?.length || (d.items || []).some(i => i.model3d)) ||
+    (m?.library || []).some(def => def.model3d || def.bodyModels?.length || def.footprint?.model3d || def.footprint?.bodyModels?.length || def.footprints?.some(f => f?.model3d || f?.bodyModels?.length));
+  /** The STEP files of the parts that a writer needs. The open project only refers to them (part-models.js).
+   *  @param {Record<string, any>} options */
+  async function partModels(id, model, options) {
+    const {documentId, panelId, scope, models, signal} = options, folder = editorOf(model)?.folderProject?.();
+    if (models === false || manufacturing.has(id) || !hasModels(model)) return [];
+    const M = globalThis.WafflePartModels || await globalThis.WaffleLazy.need("WafflePartModels"), doc = !panelId && scope !== "project" && model.documents.find(d => d.id === documentId);
+    // KiCad finds the models of its own folders itself; those of the KiCad project the design came from go with the files.
+    return M.writers.has(id) ? M.read(model, doc ? [doc] : null, folder, {signal, ...(id === "kicad" && {links: link => M.isProjectLink(link)})}) : [];
+  }
   // What this browser keeps for its user and an output reads: how names and special strings are written, and the user's own
   // fab profiles. A worker has no storage, so they go with every export and with a release's design.
   const TEXT = ["singleNegation", "convertSpecialStrings"];
   const userSettings = () => ({text: Object.fromEntries(TEXT.map(name => [name, WaffleSchAppearance[name]()])), profiles: globalThis.WaffleFabProfiles?.storedText()});
   async function translateExport(id, model, options = {}) {
     options = await exportOptions(id, model, options);
+    const models = await partModels(id, model, options);
     if (manufacturing.has(id)) await globalThis.WaffleLazy?.need("WaffleFabProfiles");   // no other output reads them
     editorOf(model)?.putMoveBack?.();   // here, not when it is copied: that waits for a move, and this one is still in the hand
     // The model is copied when a worker takes it, which can be a while. An edit meanwhile is a new revision, and the
     // callers compare that.
-    return run("export", {operation: "translate-export", translator: id, options: workerOptions(options), settings: userSettings()}, options,
+    return run("export", {operation: "translate-export", translator: id, options: workerOptions(options), settings: userSettings(), ...(models.length && {models})}, options,
       job => () => ({job: {...job, model: manufacturing.has(id) ? WaffleRevisionRecord.withoutSnapshotData(model) : model}}));
   }
 
@@ -157,7 +169,7 @@ globalThis.WaffleImport = (() => {
     if (!globalThis.WaffleSourceFile) await globalThis.WaffleLazy.need("WaffleSourceFile");
     const loaded = new Map(), changed = new Map();
     let total = 0;
-    for (const {f, asset, parsed} of WaffleIO.modelLinks(all, designs, companions, pathOf)) {
+    for (const {f, asset, parsed} of WaffleAltiumIO.modelLinks(all, designs, companions, pathOf)) {
       if (!loaded.has(f)) {
         work.check();
         let payload = null;
@@ -173,7 +185,7 @@ globalThis.WaffleImport = (() => {
       // The file's exact bytes: its text, or its bytes when they are not UTF-8 (io.js read).
       if (loaded.get(f)) { delete asset.stepText; delete asset.zlib; Object.assign(asset, loaded.get(f)); changed.set(parsed, (changed.get(parsed) || 0) + 1); }
     }
-    for (const [parsed, count] of changed) WaffleIO.modelNotes(parsed, count);
+    for (const [parsed, count] of changed) WaffleAltiumIO.modelNotes(parsed, count);
   }
   const pathKey = path => {
     const parts = [];

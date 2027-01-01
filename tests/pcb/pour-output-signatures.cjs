@@ -1,7 +1,7 @@
 "use strict";
 // Detached output may need another refill after an upstream zone changes its stored copper.
 const assert = require("node:assert/strict");
-for (const name of ["model", "spatial", "pcb-appearance", "pcb-pours", "rules", "board-shape", "polygon-pour"]) {
+for (const name of ["model", "spatial", "pcb-appearance", "pcb-pours", "rules", "project-rules", "board-shape", "polygon-pour"]) {
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 }
 const P = WafflePolygonPour;
@@ -36,8 +36,8 @@ track.points[1][1] = 6;
 const exchange = {evaluatedOnly: true};
 assert.deepEqual(P.outputCopper(doc, null, {...exchange, solve: false}).pending, ["upstream"]);
 const first = clone(doc);
-fill(first, {only: ["upstream"], detached: true});
-assert.deepEqual(P.stale(first, null), ["downstream", "unpoured"]);
+assert.deepEqual(fill(first, {only: ["upstream"], detached: true}).only, ["upstream", "downstream"], "the run takes in the zone its copper would leave stale");
+assert.deepEqual(P.stale(first, null), ["unpoured"]);
 const saved = JSON.stringify(doc);
 const ref = clone(doc);
 fill(ref);
@@ -66,6 +66,26 @@ const replacement = P.encode([box(11, 25, 19, 33).flat()], stored.layer, stored.
 stored.data = replacement.data;
 assert.deepEqual(P.outputCopper(restored, null, {solve: false}).pending, ["untouched"]);
 assert.deepEqual(P.outputCopper(restored, null).regions, initial.pcbDrawing.pours);
+// A board with rules of its own: the drawing copy is filled and signed by them, when it was edited and when it came with
+// its copper and one pour is not verified.
+for (const came of [false, true]) {
+  const project = {...Waffle.project("Own rules"), documents: []}, b = clone(initial), rules = WaffleRules.migrate(WaffleRules.defaults());
+  rules.list.find(r => r.type === "clearance").gap = .4;
+  b.rules = rules; project.documents.push(b);
+  fill(b, {project});
+  if (came) {
+    for (const k of ["pourSignatures", "pourSignatureVersion"]) delete b.pcbDrawing[k];
+    for (const i of b.items) delete i.copperBasis;
+    b.pcbDrawing.sourceFill = true; b.sourcePourSignature = WafflePCBPours.signature(b, null, project);
+    WaffleCopper.setUnverified(b.pcbDrawing, ["untouched"]);
+  } else {
+    b.items.find(i => i.id === "track").points[2][1] += 1;
+    assert.deepEqual(P.stale(b, null, {project}), ["upstream"]);
+  }
+  const out = P.outputCopper(b, null, {project});
+  delete b.pcbDrawing.sourceFill; fill(b, {project});
+  assert.deepEqual(out.regions.map(r => [r.polygon, r.data]), b.pcbDrawing.pours.map(r => [r.polygon, r.data]));
+}
 // A board that came with its copper: the output takes the stamp the state just checked. It still fills what an edit
 // changed and a pour whose last refill failed.
 {
@@ -147,5 +167,61 @@ assert.deepEqual(P.outputCopper(restored, null).regions, initial.pcbDrawing.pour
     assert.equal(S.textDigest(copper), reference(made.data));
   }
   assert.equal(remainders.size, 3, "every Base64 tail is covered");
+}
+// copperBases digest parity: run-backed arcs (direct runArcs without materialising r.arcs) and
+// string-backed regions produce the exact FNV-1a/DJB2 contours digest of a cold uncached rebuild,
+// and warm basisMemo hits without invoking the run-backed arcs getter.
+{
+  const S = WafflePCBPours, defs = new Map(), rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
+  const refHasher = () => {
+    let h1 = 2166136261, h2 = 5381;
+    const text = s => { for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2, 33) ^ c; } };
+    const value = v => {
+      if (Array.isArray(v)) { text("["); for (const x of v) value(x); text("]"); }
+      else if (v !== null && typeof v === "object") { text("{"); for (const k of Object.keys(v).sort()) { value(k); value(v[k]); } text("}"); }
+      else if (typeof v === "string") { text("s" + v.length + ":"); text(v); }
+      else text(String(v) + ",");
+    };
+    return {value, hex: () => (h1 >>> 0).toString(16).padStart(8, "0") + (h2 >>> 0).toString(16).padStart(8, "0")};
+  };
+  const refContours = (doc, id) => {
+    const h = refHasher();
+    h.value([doc.id, id]);
+    for (const r of doc.pcbDrawing.pours) {
+      if (r.polygon !== id) continue;
+      const dh = refHasher(); dh.value(r.data);
+      h.value([r.layer, r.net, r.count, dh.hex(), r.arcs || null]);
+    }
+    return h.hex();
+  };
+  const p = Waffle.project("Arc basis parity"), d = p.documents.find(x => x.kind === "pcb");
+  d.outline = rect(0, 0, 40, 40);
+  d.items = [
+    {id: "v1", kind: "via", net: "GND", layer: "Multi", x: 10.125, y: 12.375, diameter: 1.4, drill: 0.7},
+    {id: "v2", kind: "via", net: "SIG", layer: "Multi", x: 22.5, y: 18.25, diameter: 1.8, drill: 0.9},
+    {id: "v3", kind: "via", net: "SIG", layer: "Multi", x: 28.75, y: 26.5, diameter: 1.2, drill: 0.6},
+    P.make(rect(2, 2, 38, 38), {id: "p-arcs", net: "GND", layer: "Top", pourIndex: 0, removeDeadCopper: false, connectStyle: "relief"})
+  ];
+  P.apply(d, defs, {project: p, reuse: false});
+  const sigs = d.pcbDrawing.pourSignatures;
+  assert.ok(d.pcbDrawing.pours.some(r => S.heldField?.(r, "arcs") && r.arcs?.length >= 5), "pour has run-backed true arcs");
+  const want = refContours(d, "p-arcs");
+  const runBases = P.copperBases(d, sigs, ["p-arcs"]);
+  assert.equal(runBases.get("p-arcs").contours, want, "run-backed copperBases matches uncached reference");
+  const strDoc = {...d, pcbDrawing: {...d.pcbDrawing, pours: d.pcbDrawing.pours.map(r => ({...r, data: String(r.data), arcs: r.arcs ? r.arcs.slice() : undefined}))}};
+  const strBases = P.copperBases(strDoc, sigs, ["p-arcs"]);
+  assert.equal(strBases.get("p-arcs").contours, want, "string-backed copperBases matches uncached reference");
+  // Warm basisMemo hit on run-backed doc must not touch the arcs getter or allocate a new digest.
+  let arcsReads = 0;
+  for (const r of d.pcbDrawing.pours) {
+    const desc = Object.getOwnPropertyDescriptor(r, "arcs");
+    if (desc?.get) Object.defineProperty(r, "arcs", {enumerable: true, configurable: true, get() { arcsReads++; return desc.get.call(this); }, set: desc.set});
+  }
+  assert.equal(P.copperBases(d, sigs, ["p-arcs"]).get("p-arcs").contours, want, "warm run-backed copperBases matches");
+  assert.equal(arcsReads, 0, "warm copperBases does not invoke the run-backed arcs getter");
+  // Mutation invalidation: changing a single arc coordinate or region net must produce the new reference digest.
+  const mutated = {...strDoc, pcbDrawing: {...strDoc.pcbDrawing, pours: strDoc.pcbDrawing.pours.map((r, i) => i ? r : {...r, arcs: r.arcs.map((v, j) => j === 3 ? v + 0.01 : v)})}};
+  assert.equal(P.copperBases(mutated, sigs, ["p-arcs"]).get("p-arcs").contours, refContours(mutated, "p-arcs"), "arc edit invalidates contours digest");
+  assert.notEqual(P.copperBases(mutated, sigs, ["p-arcs"]).get("p-arcs").contours, want);
 }
 console.log("pour-output-signatures: chained fills and detached output match a full repour");

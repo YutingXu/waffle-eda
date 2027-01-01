@@ -14,7 +14,7 @@ const fileText = name => fs.readFileSync(appFile(name), "utf8");
 
 if (!isMainThread) {
   // Run the browser worker entry on a real OS worker without exposing CommonJS globals.
-  const w = vm.createContext({TextDecoder, TextEncoder, atob, btoa, URL, crypto:require("node:crypto").webcrypto});
+  const w = vm.createContext({TextDecoder, TextEncoder, atob, btoa, URL, setTimeout, crypto:require("node:crypto").webcrypto});
   // A browser deserializes each message in the receiving worker, including plain records and binary transfers.
   const port = moveMessagePortToContext(parentPort, w);
   w.self = w;
@@ -88,12 +88,12 @@ if (!isMainThread) {
     const page = vm.createContext({WaffleNavHost:{afterWorkspaceGesture:copy=>copy()}, Worker:noWorker?undefined:BrowserWorker, Blob, URL, Uint8Array, ArrayBuffer, setTimeout, clearTimeout, Waffle, WaffleRevisionRecord, WaffleImportSidecars, WaffleSchAppearance,
       WafflePrefs:{get:key=>key === "butter.odb" && odbEnabled},
       WaffleSourceCopy:{usedLibrary:WaffleSourceCopy.usedLibrary, prepare(...args){stats.sourceFallback++;return WaffleSourceCopy.prepare(...args);}},
-      TextDecoder, location:{href:pathToFileURL(path.join(__dirname,"../../app/index.html")).href}, WaffleLazy:{need:async()=>{}}, performance, AbortController, WaffleDiagnostics:{performance:null}, WaffleIO:{read(name,bytes){stats.fallback++;return WaffleIO.read(name,bytes);}}});
+      TextDecoder, location:{href:pathToFileURL(path.join(__dirname,"../../app/index.html")).href}, WaffleLazy:{need:async()=>{}}, performance, AbortController, WaffleDiagnostics:{performance:null}, WaffleAltiumIO:{read(name,bytes){stats.fallback++;return WaffleAltiumIO.read(name,bytes);}}});
     if(bundle)vm.runInContext(fileText("worker-source.js"),page);
     vm.runInContext(fileText("translator-table.js"),page);
     vm.runInContext(fileText("translator-registry.js"),page);
-    for (const file of ["kernel-host.js", "layers.js", "trace.js", ...(recording ? ["performance-diagnostics.js", "diagnostics.js"] : []), "worker-pool.js", "jobs.js", "job-host.js",
-      "import-worker-client.js", "translator-jobs.js"]) vm.runInContext(fileText(file),page);
+    for (const file of ["kernel-host.js", "layers.js", "trace.js", "faults.js", "holdings.js", "holdings-host.js", ...(recording ? ["performance-diagnostics.js", "diagnostics.js"] : []), "worker-pool.js", "jobs.js", "job-host.js",
+      "import-worker-client.js", "translator-jobs.js", "part-body.js", "part-models.js", "part-files.js"]) vm.runInContext(fileText(file),page);
     return {api:page.WaffleImport,page,stats,diagnostics:page.WaffleDiagnostics,enableOdb() {odbEnabled = true;},disableOdb() {odbEnabled = false;}};
   }
   function sourceBoard() {
@@ -110,7 +110,7 @@ if (!isMainThread) {
   async function verifySourceRecovery(){
     const input=sourceBoard(),backing=Buffer.alloc(input.length+4,0xff);
     input.copy(backing,2);const bytes=backing.subarray(2,-2);
-    const imported=WaffleIO.read("sample.PcbDoc",bytes),doc=imported.documents[0];
+    const imported=WaffleAltiumIO.read("sample.PcbDoc",bytes),doc=imported.documents[0];
     const track=doc.items.find(i=>i.kind==="track");
     assert.ok(track);track.width+=.1;const before=JSON.stringify(imported);
     const expected=WaffleSourceCopy.prepare(doc,imported.library,bytes);
@@ -164,7 +164,7 @@ if (!isMainThread) {
       const enc = Buffer.alloc(4 + rec.length + 1);
       enc.writeUInt32LE(rec.length + 1, 0); enc.write(rec, 4, "latin1"); enc[4 + rec.length] = 0;
       const withClass = cf.write(new Map([["classes6/data", Buffer.concat([Buffer.from(clsRaw), enc])]]));
-      const prj = WaffleIO.read(path.basename(fixture), withClass);
+      const prj = WaffleAltiumIO.read(path.basename(fixture), withClass);
       const d = prj.documents[0], pItem = d.items.find(i => i.kind === "part" && i.ref === part.ref);
       pItem.link = "link-1";
       prj.documents.push({id: "sch-1", kind: "schematic", name: "SheetOne", items: [{id: "sp-1", kind: "part", ref: part.ref, def: pItem.def, link: "link-1"}]});
@@ -176,11 +176,11 @@ if (!isMainThread) {
     }
     {
       // The text of an added footprint is written from where its justification puts it, which takes the lettering.
-      const board = WaffleIO.read(path.basename(fixture), original);
+      const board = WaffleAltiumIO.read(path.basename(fixture), original);
       board.library.push({id: "just", name: "JUST", prefix: "U", footprint: {name: "JUST", pads: [{kind: "pad", number: "1", angle: 0, plated: false, layer: "Top", x: 0, y: 0, w: 1, h: 1, shape: "rect"}],
         shapes: [{kind: "text", x: 0, y: 3, text: "ABCD", size: 1, width: .12, angle: 0, layer: "Silk", style: "silk", justify: "bottom-right"}]}});
       board.documents[0].items.push({id: Waffle.id(), kind: "part", def: "just", ref: "U950", value: "", x: 45, y: -25, angle: 0, layer: "Top", pinNets: {}});
-      const added = await host({bundle: true}).api.prepareSource(board.documents[0], board.library, original), reread = WaffleIO.read(added.name, added.bytes);
+      const added = await host({bundle: true}).api.prepareSource(board.documents[0], board.library, original), reread = WaffleAltiumIO.read(added.name, added.bytes);
       const text = reread.library.find(x => x.id === reread.documents[0].items.find(i => i.ref === "U950").def).footprint.shapes.find(s => s.kind === "text" && s.text === "ABCD");
       assert.equal(text.justify, "bottom-right"); assert.ok(text.sourceTextBox.writingOffset[0] < -1, "the text starts to the left of its anchor");
     }
@@ -214,6 +214,26 @@ if (!isMainThread) {
       if (format === "kicad") assert.match(expected,/open_collector/);
       const actual = await host({bundle:false}).api.export("netlist-"+format,project,{source:"schematic"});
       assert.equal(actual.files[0].text,expected,format+" netlist preserves channel designators and pin metadata");
+    }
+    // Cold bundled (WaffleImportWorkerSource) KiCad board export with a net-scoped design rule must work without WaffleImportFormats.
+    {
+      const kProj = Waffle.project("WorkerKiCadRules", []);
+      const kBoard = kProj.documents.find(d => d.kind === "pcb");
+      kBoard.outline = [[0, 0], [20, 0], [20, 20], [0, 20]];
+      kBoard.items = [
+        {id: "kt1", kind: "track", layer: "Top", width: 0.2, net: "NET_ALPHA_1", points: [[1, 1], [5, 1]]},
+        {id: "kt2", kind: "track", layer: "Top", width: 0.2, net: "net*1", points: [[1, 3], [5, 3]]}
+      ];
+      kProj.rules = {format: "atrium-rules", version: 3, units: "mm", list: [
+        {id: "kr1", type: "clearance", name: "WildNet", enabled: true, severity: "error", priority: 1, gap: 0.25,
+          scope: WaffleDesignQueryRecord.selector("net", "net*1"), scope2: WaffleDesignQueryRecord.selector("all")}
+      ]};
+      const kWorker = host({bundle: true});
+      const kOut = await kWorker.api.export("kicad", kProj, {documentId: kBoard.id});
+      assert.deepEqual(kWorker.stats.opened, ["embedded"]);
+      const druFile = kOut.files.find(f => f.name.endsWith(".kicad_dru"));
+      assert.ok(druFile && druFile.text.includes("WildNet"), "embedded worker KiCad export emits .kicad_dru for net-scoped rule");
+      assert.ok((kOut.report?.notes || []).some(n => n.includes("nets net*1 and NET_ALPHA_1")), "embedded worker KiCad export notes wildcard net ambiguity");
     }
   }
   async function verifyFrameExports(api) {
@@ -317,7 +337,7 @@ if (!isMainThread) {
       assert.equal(stats.fallback,0,"parse errors do not retry on the UI thread");
       const progress = [], [, imported] = await api.readSet(kiCadFiles, {onProgress: p => progress.push(p.done)});
       assert.deepEqual(progress, [0, 1, 2], "progress after each file");
-      await assert.rejects(api.readSet([{name:"bad.kicad_pcb",bytes:Buffer.from("(kicad_pcb")}]), /bad\.kicad_pcb.*truncated/);
+      await assert.rejects(api.readSet([{name:"bad.kicad_pcb",bytes:Buffer.from("(kicad_pcb")}]), /bad\.kicad_pcb.*ends too early/);
       require(appFile("import-link.js"));
       // The project the read joins signs the source's fill, over its own rules.
       const joined = ({documents, library}) => {
@@ -489,7 +509,7 @@ if (!isMainThread) {
     assert.ok(ticks>0);assert.equal(stats.fallback,0);
     console.log("Real-worker dense-board median "+times.sort((a,b)=>a-b)[1].toFixed(1)+" ms over three opens; "+ticks+" main-thread timer callbacks during those opens. All four Altium file types validated.");
     const imported=await api.read("PDP_V3.PcbDoc",bytes),board=imported.documents[0];
-    const foreground=WaffleIO.read("PDP_V3.PcbDoc",bytes).documents[0];
+    const foreground=WaffleAltiumIO.read("PDP_V3.PcbDoc",bytes).documents[0];
     assert.equal(board.pcbDrawing.pours.length,8,"PDP_V3 has eight stored copper fill regions");
     assert.deepEqual(board.pcbDrawing,foreground.pcbDrawing,"foreground and worker preserve the same source drawing");
     assert.equal(board.sourcePourSignature,foreground.sourcePourSignature);

@@ -1,11 +1,11 @@
 "use strict";
-// File › Import › Altium project / document… (action "import-altium"). Lazy: app/lazy.js loads
+// File › Import › Altium project or document… (action "import-altium"). Lazy: app/lazy.js loads
 // this file on the first use of the action, and the editor's lazy gate runs the action once it
 // has registered.
 //
 // It opens a file chooser limited to Altium Designer® files (.PrjPcb, .SchDoc, .PcbDoc, .SchLib,
 // .PcbLib; binary or ASCII) and hands the chosen files to the same import path as File › Open
-// (editor importFiles → WaffleIO / the import worker → import report). Native open resolves a
+// (editor importFiles → WaffleAltiumIO / the import worker → import report). Native open resolves a
 // project's referenced documents. Browsers can request the containing folder.
 //
 // In the native hosts the system open panel already lists every supported format (WaffleHost.open),

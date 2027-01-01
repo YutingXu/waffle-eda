@@ -487,12 +487,14 @@ function fieldTextResults(items) {
       captionOffset, valueBaseline, captionSource});
     if (item.disposition === "missing painted text") return [metric("field displayed text measurable", 0, 1)];
     if (item.disposition === "empty value") return [];
-    // A single-line select centres its value in its own box (#387), as a text field does.
-    const select = item.family === "native-select" && !item.multilineField && item.valueText ?
-      [metric("select value centred in its box", item.valueText.baseline - item.valueText.capHeight / 2 - (item.outer.top + item.outer.bottom) / 2, 0)] : [];
+    // A single-line field centres its value in its own box (#387). --field-text-lift is the interface font's, so a field
+    // in the fixed-width font is not held to it.
+    const {valueText} = item, family = item.family === "native-select" ? "select" : item.family;
+    const centred = valueText && !item.multilineField && family !== "output" && (family === "select" || /system-ui/.test(valueText.fontFamily)) ?
+      [metric(`${family} value centred in its box`, valueText.baseline - valueText.capHeight / 2 - (item.outer.top + item.outer.bottom) / 2, 0)] : [];
     if (mode === "standalone") {
-      const {top,bottom} = item.valueText, box = item.outer;
-      return [metric("standalone field text contained", Math.max(0, box.top - top, bottom - box.bottom), 0), ...select];
+      const {top,bottom} = valueText, box = item.outer;
+      return [metric("standalone field text contained", Math.max(0, box.top - top, bottom - box.bottom), 0), ...centred];
     }
     const stacked = item.stacked || {};
     const results = mode === "centred" ? [metric("field centred on its row", item.centreOffset, 0)] : mode === "stacked" ? [
@@ -503,7 +505,7 @@ function fieldTextResults(items) {
     ] : [metric(item.family === "output" ? "caption shares the value's baseline" :
       item.multilineField ? "caption centred on first field line" : "caption centred on field", captionOffset, 0)];
     if (item.unit) results.push(metric("field unit text baseline", valueBaseline - item.unit.baseline, 0));
-    return [...results, ...select];
+    return [...results, ...centred];
   });
 }
 

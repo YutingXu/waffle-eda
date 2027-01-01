@@ -100,14 +100,6 @@ namespace Waffle.Windows
             }
         }
 
-        static bool IsLinkTag(SafeFileHandle h)
-        {
-            Native.FILE_ATTRIBUTE_TAG_INFO tag;
-            if (!Native.GetFileInformationByHandleEx(h, Native.FileAttributeTagInfo, out tag, (uint)Marshal.SizeOf(typeof(Native.FILE_ATTRIBUTE_TAG_INFO))))
-                return true; // unknown: treat as a link
-            return (tag.Attributes & Native.FILE_ATTRIBUTE_REPARSE_POINT) != 0 && (tag.ReparseTag & Native.IO_REPARSE_TAG_NAME_SURROGATE) != 0;
-        }
-
         public RegularRead ReadRegular(string path, long cap, bool singleLink = false)
         {
             string firstId;

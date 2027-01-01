@@ -126,7 +126,7 @@ def platform_of(name):
 def versions():
     codec = (ROOT / "app" / "kernel/format2/format-2-codec.js").read_text(encoding="utf-8")
     fmt = re.search(r'^  const FORMAT = "(\d+\.\d+)";$', codec, re.M).group(1)
-    api = int(re.search(r"VERSION\s*[:=]\s*(\d+)", (ROOT / "app" / "kernel/runtime/atrium-api.js").read_text()).group(1))
+    api = int(re.search(r"VERSION\s*[:=]\s*(\d+)", (ROOT / "app" / "kernel/runtime/atrium-api.js").read_text(encoding="utf-8")).group(1))
     return fmt, api
 
 
@@ -179,6 +179,8 @@ def keygen(args):
         sys.exit("Create the update key outside this checkout.")
     if os.path.lexists(args.out):
         sys.exit(args.out + " exists; not replaced.")
+    if not Path(args.out).resolve().parent.is_dir():
+        sys.exit("Create the key's private folder first: mkdir -m 700 " + str(Path(args.out).parent))
     password = passphrase(new=True)
     # Match the PKCS#8 migration in docs/ci.md. OpenSSL reads the passphrase line first,
     # then the generated PEM from the same pipe. Only the encrypted result goes to disk.
@@ -190,6 +192,12 @@ def keygen(args):
     with os.fdopen(os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
         out.write(key)
     print("public key (app/shell/workbench/update-check.js PUBLIC_KEY):", public_hex(args.out, password))
+
+
+def checkout_pin():
+    """The PUBLIC_KEY this checkout commits, or None."""
+    line = re.search(r'^  const PUBLIC_KEY = "([0-9a-f]{64})";$', (ROOT / "app/shell/workbench/update-check.js").read_text(encoding="utf-8"), re.M)
+    return line and line[1]
 
 
 def sign(args):
@@ -217,17 +225,21 @@ def sign(args):
     signature = openssl("pkeyutl", "-sign", "-inkey", key, "-passin", "stdin", "-rawin", "-in", str(manifest), data=password)
     target.write_text(base64.b64encode(signature).decode() + "\n")
     print("wrote", target, "(public key %s)" % public)
+    # A damaged key file can open with the right passphrase and hold another key: PKCS#8 encryption has no checksum.
+    pin = checkout_pin()
+    if public != pin:
+        print(f"Note: this checkout pins another public key ({pin or 'none'}). Expect that only for a handover release "
+              "or a test. Otherwise the key file is wrong or damaged.", file=sys.stderr)
 
 
 def verify(args):
     manifest = Path(args.manifest)
     public = args.public
     if public is None:
-        line = re.search(r'^  const PUBLIC_KEY = "([0-9a-f]{64})";$', (ROOT / "app/shell/workbench/update-check.js").read_text(), re.M)
-        if not line:
+        public = checkout_pin()
+        if not public:
             sys.exit("No --public, and app/shell/workbench/update-check.js has no PUBLIC_KEY.")
-        public = line[1]
-    host, data, text = linux_host(), manifest.read_bytes(), Path(str(manifest) + ".sig").read_text()
+    host, data, text = linux_host(), manifest.read_bytes(), Path(str(manifest) + ".sig").read_text(encoding="ascii", errors="replace")
     signature = host.signature_bytes(text)
     ok = signature is not None and host.verify(data, signature, bytes.fromhex(public))
     if ok:
@@ -273,10 +285,10 @@ def main(argv):
         asset = ROOT / "app" / "shell/workbench/update-check.js"
         source, count = re.subn(r'^  const RELEASE_REPOSITORY = "[^"]*";$',
                                 "  const RELEASE_REPOSITORY = " + json.dumps(args.repository) + ";",
-                                asset.read_text(), flags=re.M)
+                                asset.read_text(encoding="utf-8"), flags=re.M)
         if count != 1:
             parser.error("release repository setting missing from update-check.js")
-        asset.write_text(source)
+        asset.write_text(source, encoding="utf-8")
         return 0
     if args.cmd in ("keygen", "sign") and (os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS")):
         sys.exit("Update keys must stay off CI. Use an isolated signing machine.")
@@ -284,6 +296,10 @@ def main(argv):
         return {"keygen": keygen, "sign": sign, "build": build, "verify": verify}[args.cmd](args) or 0
     except subprocess.CalledProcessError:
         sys.exit("OpenSSL failed. Check the update key, passphrase and input file.")
+    except OSError as error:
+        if not error.filename:
+            raise
+        sys.exit(f"Cannot use {error.filename}: {error.strerror}.")
 
 
 if __name__ == "__main__":

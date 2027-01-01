@@ -6,7 +6,7 @@
 // command(), click(), preview(), finish(), rotate() and cancel() here once it has loaded.
 globalThis.WaffleSchObjectTools = (() => {
   const A = Waffle, S = WaffleSchObjects;
-  const {POWER, COMMANDS, make, layoutEntries, portsOf, fitSymbol, busEntryEnd, syncEntries} = S;
+  const {POWER, make, layoutEntries, portsOf, fitSymbol, busEntryEnd, syncEntries} = S;
   const {el, button} = S.toolHost;
   let state = null, ctx = null;
   let formRequest = 0;
@@ -20,12 +20,15 @@ globalThis.WaffleSchObjectTools = (() => {
     });
   }
   const ask = (title, fields, options = {}) => withForms((forms, host) => forms.ask(host, title, fields, options));
-  function begin(mode, opts = {}, prompt) {
+  function begin(mode, opts, prompt) {
     if (ctx.setTool("sch-place") === false) return;
-    state = {mode, opts, points:[], angle:opts.angle || 0, direction:opts.direction};
+    const tool = {sheetsymbol:"sheet-symbol", busentry:"bus-entry", entry:"sheet-entry", harnessconnector:"harness-connector", harnessentry:"harness-entry",
+      signalharness:"signal-harness", compilemask:"compile-mask", directive:"directive-" + opts.directiveKind?.toLowerCase()}[mode] || mode;
+    state = {mode, opts, points:[], angle:opts.angle || 0, direction:opts.direction, action:"sch-" + tool};
     // The status bar's tool name (editor toolName) was set before this state existed: name it now.
-    {const tv = typeof document !== "undefined" && document.getElementById("tool-value"); if (tv) tv.textContent = "Place " + (COMMANDS["sch-" + mode] || {sheetsymbol:"sheet symbol", busentry:"bus entry", entry:"sheet entry", textframe:"text frame", harnessconnector:"harness connector", harnessentry:"harness entry", signalharness:"signal harness", compilemask:"compile mask", directive:"directive"}[mode] || mode).toLowerCase();}
-    ctx.info((prompt || "Click to place " + (COMMANDS["sch-" + mode] || mode).toLowerCase() + ".") + (mode === "frame" ? " Escape cancels." : (globalThis.WaffleSchObjects.floatingTurns() ? "[ {rotate-ccw} rotates.]" : "") + " Escape or right-click ends."));
+    const shown = typeof document !== "undefined" && document.getElementById("tool-value");
+    if (shown) shown.textContent = WaffleNavCommon.commandName(state.action, "schematic", true).replace(/…$/, "");
+    ctx.info(prompt + (mode === "frame" ? " Escape cancels." : (globalThis.WaffleSchObjects.floatingTurns() ? "[ {rotate-ccw} rotates.]" : "") + " Escape or right-click ends."));
     ctx.draw();
   }
   async function editNotebookObject(owner, item) {
@@ -74,10 +77,10 @@ globalThis.WaffleSchObjectTools = (() => {
       case "sch-signal-harness": begin("signalharness", {}, "Click to start the signal harness. Click adds a corner; double-click, Escape or right-click finishes."); return;
       case "sch-noerc": begin("noerc", {}, "Click a pin or wire end to place a No ERC marker."); return;
       case "sch-directive-netclass":
-        begin("directive", {directiveKind:"netClass", netClass:"Power"}, "Click a wire, pin, bus or blanket to place a Net Class directive.[ {tool-properties} edits it.]");
+        begin("directive", {directiveKind:"netClass", netClass:"Power"}, "Click a wire, pin, bus or blanket to place a net class directive.[ {tool-properties} edits it.]");
         return;
       case "sch-directive-diffpair":
-        begin("directive", {directiveKind:"diffPair", diffPair:""}, "Click a wire, pin or blanket to place a Differential Pair directive.[ {tool-properties} edits it.]");
+        begin("directive", {directiveKind:"diffPair", diffPair:""}, "Click a wire, pin or blanket to place a differential pair directive.[ {tool-properties} edits it.]");
         return;
       case "sch-directive-rule":
         begin("directive", {directiveKind:"rule", rules:[{type:"width", min:0.25, preferred:0.5, max:1}]}, "Click a wire, pin, bus or blanket to place a PCB Rule directive.[ {tool-properties} edits it.]");
@@ -86,7 +89,7 @@ globalThis.WaffleSchObjectTools = (() => {
       case "sch-blanket": begin("blanket", {}, "Click the first corner, then the opposite corner of the blanket."); return;
       case "sch-text": {
         const r = await ask("Place text", [{key:"text", label:"Text", value:"Text"}]);
-        if (r?.text) begin("text", {text:r.text}); return;
+        if (r?.text) begin("text", {text:r.text}, "Click to place the text."); return;
       }
       case "sch-frame": begin("frame", {}, "Click the first corner, then the opposite corner."); return;
       case "sch-textframe": case "sch-note": begin(a === "sch-note" ? "note" : "textframe", {}, "Click the first corner, then the opposite corner."); return;

@@ -312,6 +312,21 @@ const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));
   assert.ok(ms<2000,"chain 20k in "+ms+"ms");
 }
 
+// Strokes that do not meet: each loose end pairs with its closest other one, and only the ends near it are looked at.
+{
+  const N=1500,input=Array.from({length:N},(_,i)=>({seg:S.line([rnd()*100,rnd()*100],[rnd()*100,rnd()*100]),id:"s"+i}));
+  const create=WaffleSpatial.create;let looked=0,r;
+  WaffleSpatial={...WaffleSpatial,create:(...o)=>{const index=create(...o);return {...index,query:(...q)=>{const hits=index.query(...q);looked+=hits.length;return hits;}};}};
+  try{r=S.chain(input);}finally{WaffleSpatial={...WaffleSpatial,create};}
+  // The same pairing by looking at every end.
+  const ends=r.open.flatMap(o=>o.ends),taken=new Set(),far=(i,j)=>Math.hypot(ends[i][0]-ends[j][0],ends[i][1]-ends[j][1]),closest=i=>{let best=-1;for(let j=0;j<ends.length;j++)if(j!==i&&!taken.has(j)&&(best<0||far(i,j)<far(i,best)))best=j;return best;},want=[];
+  for(let i=0;i<ends.length;i++){if(taken.has(i))continue;const j=closest(i);if(j<0||closest(j)!==i)continue;taken.add(i);taken.add(j);want.push(far(i,j));}
+  assert.ok(r.open.length>N-9);
+  const got=r.gaps.filter(g=>g.to).map(g=>g.distance);want.sort((a,b)=>a-b);
+  assert.equal(got.length,want.length);got.forEach((d,k)=>close(d,want[k],1e-4,"gap "+k));
+  assert.ok(looked>0&&looked<200*N,"looked at "+looked+" ends of "+4*N*N);
+}
+
 // Validation rejects malformed shapes.
 assert.throws(()=>S.validate({version:1,contour:[{kind:"arc",c:[0,0],r:-1,start:0,end:1,ccw:true}]}),/Invalid board shape/);
 assert.throws(()=>S.validate({version:2,contour:[]}),/Invalid board shape/);
@@ -387,6 +402,25 @@ assert.throws(()=>S.validate({version:2,contour:[]}),/Invalid board shape/);
   const rmLast=S.removeCutout(rm0,0);
   assert.equal(rmLast.cutouts.length,0);
   assert.equal(rmLast.cutoutRegions,undefined,"empty cutoutRegions deleted");
+  // A cutout with an island keeps it: its corners are left as they are, and an edit of it is refused with the reason.
+  const region={version:1,contour:r1,cutouts:[S.rect({x:33,y:27,width:3,height:2}).contour]},joined=S.addCutout(board,S.cutInContours(r1,region.cutouts));
+  for(const shape of [joined,S.addCutout(board,r1)]){ // cut in to the island, and the void alone as older projects have it
+    const held={...shape,cutoutRegions:{0:{...region,sig:S.signature(S.flattenContour(shape.cutouts[0]))}}},rounded=S.roundCorners(held,"all",{style:"radius",size:1});
+    assert.equal(rounded.applied.length,4,"the corners of the board");
+    assert.ok(rounded.skipped.length&&rounded.skipped.every(x=>/island/.test(x.reason)));
+    assert.equal([...S.profileCutouts(rounded.shape)][0].cutouts.length,1,"the island is kept");
+    assert.match(S.cutoutProblem(held,S.moveVertex(held,{contour:0,index:0},[29,31]).cutouts[0],0),/island/);
+  }
+  // Rounding a corner of an imported board over MCP keeps the islands too: welding moves an arc's end by up to 1e-6.
+  require(require("../support/app-source-paths.cjs").appFile("sch-author.js"));
+  for(let n=0,seed=7;n<400;n++){
+    const next=()=>(seed=seed*16807%2147483647)/2147483647,x=30+next()*.01,y=25+next()*.01,c={style:"radius",size:1.27+next()};
+    const outer=S.rect({x:x-10,y:y+10,width:20.123456,height:20.7,corners:{bl:c,br:c,tl:c,tr:c}}).contour,shape=S.addCutout(board,outer);
+    shape.cutoutRegions={0:{version:1,contour:outer,cutouts:[S.circle(6,[x,y]).contour],sig:S.signature(S.flattenContour(shape.cutouts[0]))}};
+    const outline=S.flattenContour(shape.contour),doc={id:"b",kind:"pcb",name:"b",items:[],outline,boardShape:{...shape,sig:S.signature(outline)}};
+    WaffleSchAuthor.setBoardOutline({name:"p",documents:[doc],library:[],nets:[]},{board:"b",corners:[{style:"radius",size:1,at:[0,40]}]});
+    assert.equal([...S.profileCutouts(S.fresh(doc))][0].cutouts.length,1,"board "+n+" keeps its island");
+  }
   // cutoutProblem edge cases.
   assert.equal(S.cutoutProblem(board,r1),null,"valid cutout inside board");
   assert.match(S.cutoutProblem(board,[]),/no area/);
@@ -404,5 +438,34 @@ assert.throws(()=>S.validate({version:2,contour:[]}),/Invalid board shape/);
   // Pre-existing misplaced cutout elsewhere is tolerated when adding a valid cutout.
   const preBad={...board,cutouts:[S.orient(S.rect({x:80,y:20,width:5,height:5}).contour,false)]};
   assert.equal(S.cutoutProblem(preBad,r1),null,"tolerates pre-existing misplaced cutout elsewhere");
+}
+// A point level with an arc's centre, where two pieces of the contour meet: circles in one, two and quarter pieces,
+// and rounded rectangles, wherever they stand.
+{
+  const arc=(c,r,a,b)=>({kind:"arc",c,r,start:a,end:b,ccw:true});
+  const at=[[0,0],[1e-3,0],[20,-20],[25.4,-12.7],[33.333333,41.123457]];
+  for(const c of at)for(const r of [.5,5,15.123]){
+    for(const contour of [[arc(c,r,0,360)],[arc(c,r,0,0)],[arc(c,r,90,90)],[arc(c,r,0,180),arc(c,r,180,360)],[arc(c,r,0,180),arc(c,r,180,0)],
+      [arc(c,r,-90,90),arc(c,r,90,270)],[0,90,180,270].map(a=>arc(c,r,a,a+90))])for(const ring of [contour,S.orient(contour,false)]){
+      assert.deepEqual([-2,-.5,0,.5,2].map(k=>S.crossings(ring,[c[0]+k*r,c[1]])),[false,true,true,true,false],"circle at "+c+" of "+contour.length);
+      assert.deepEqual([-2,-.5,.5,2].map(k=>S.crossings(ring,[c[0],c[1]+k*r])),[false,true,true,false]);
+    }
+    const disc={version:1,contour:[arc(c,2*r,0,360)],cutouts:[]},hole=[arc(c,r,0,0)];
+    assert.equal(S.cutoutProblem(disc,hole),null,"a concentric hole in a disc");
+    assert.deepEqual(S.misplacedCutouts(S.addCutout(disc,hole)),[]);
+  }
+  for(const [x,y] of at){
+    const k={style:"radius",size:3},board=S.rect({x,y,width:50,height:30,corners:{tl:k,tr:k,bl:k,br:k}});
+    for(const g of board.contour)if(g.kind==="arc"){
+      assert.deepEqual([-5,1,25,49,55].map(d=>S.contains(board,[x+d,g.c[1]])),[false,true,true,true,false],"level with a corner's centre at "+[x,y]);
+      assert.equal(S.cutoutProblem(board,[arc(g.c,.6,0,360)]),null,"a hole concentric with a corner");
+    }
+  }
+}
+// Two pieces whose ends are a few micrometres apart meet all the same: a ray between or on both ends crosses the side once.
+for(const gap of [4e-3,-4e-3]){
+  const P=[[0,0],[10,0],[10,5-gap/2],[10,5+gap/2],[10,10],[0,10]],line=(a,b)=>({kind:"line",a,b});
+  const ring=[line(P[0],P[1]),line(P[1],P[2]),line(P[3],P[4]),line(P[4],P[5]),line(P[5],P[0])];
+  assert.deepEqual([-1,5,11].map(x=>S.crossings(ring,[x,5])),[false,true,false],"ends "+gap+" apart");
 }
 console.log("board-shape tests passed");

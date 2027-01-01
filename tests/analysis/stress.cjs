@@ -88,6 +88,21 @@ const lite = T.check(project, {variant: "Lite"});
 assert.ok(!lite.rows.some(r => r.ref === "C1")); assert.equal(lite.rows.find(r => r.ref === "C2").status, "warn"); assert.equal(lite.variant.name, "Lite");
 assert.ok(lite.notes.some(n => /not fitted/.test(n)));
 
+// ---- the ratings are those of the part that is fitted, and an unknown voltage is never fine ----------------------
+{
+  const alu = {MPN: "EEH-50", Description: "CAP ALUM POLY HYB 120UF 50V SMD", Link: "https://example.com/www-data/x7r.pdf"};
+  const cap = {id: "cp", name: "EEE-25", value: "470uF", description: "CAP ALUM 470UF 25V", parameters: {MPN: "EEE-25", "Voltage - Rated": "25V"}, footprint: fp("CAP")};
+  const at = (id, net, extra) => ({...part(id, "C" + id, "c16", net, "GND"), def: "cp", value: "470uF", ...extra});
+  const p = {name: "Fitted", library: [...lib, cap], documents: [{...board, items: [at("1", "+12V"), at("2", "+12V", {parameters: {MPN: "OTHER"}}), at("3", "DCBUS")]}], variants: [{id: "v", name: "48V", parts: {"L-C1": {alternate: {value: "120uF", params: alu}}}}]};
+  const of = (ref, options) => { const r = T.check(p, options).rows.find(x => x.ref === ref); return [r.rating, r.class, r.status, r.mpn]; };
+  assert.deepEqual(of("C1", {}), [25, "electrolytic", "ok", "EEE-25"]);
+  assert.deepEqual(of("C1", {variant: "48V"}), [50, "electrolytic", "ok", "EEH-50"], "the part of the variant, and not what its address or the base part says");
+  assert.deepEqual(of("C2", {}), [null, "other", "missing", "OTHER"], "a placed part with another number has not the rating of the library part");
+  const open = T.check(p, {}).rows.find(r => r.ref === "C3");
+  assert.deepEqual([open.status, open.applied, T.check(p, {voltages: {DCBUS: 48}}).rows.find(r => r.ref === "C3").status], ["unknown", null, "fail"]);
+  assert.match(open.detail, /No voltage is known for DCBUS\. The part is within its limit up to 20 V/);
+}
+
 // ---- schematic design (project-wide nets, power ports) -------------------------------------------
 {
   const ex = WaffleParts.example(), sch = ex.documents.find(d => d.kind === "schematic");
@@ -105,8 +120,70 @@ assert.ok(lite.notes.some(n => /not fitted/.test(n)));
   assert.ok(out.items.every(i => ["fail", "warn", "missing"].includes(i.status)));
   assert.ok(out.items.some(i => i.ref === "R1" && i.status === "fail"));
   assert.equal(out.net_voltages["+12V"].v, 12);
-  const one = T.headless({refs: ["c1"], voltages: {"+12V": 5}}, {project: () => project});
+  const ask = a => T.headless({refs: ["c1"], voltages: {"+12V": 5}, ...a}, {project: () => project}), one = ask();
   assert.equal(one.items.length, 1); assert.equal(one.items[0].status, "ok");
+  assert.deepEqual(one.counts, {fail: 0, warn: 0, missing: 0, unknown: 0, ok: 1}, "the counts are of what was asked for");
+  const failing = ask({failing_only: true});
+  assert.deepEqual([failing.items.length, failing.counts], [0, one.counts], "failing_only leaves out rows, not counts");
+  assert.ok(!out.items.some(i => /rating .* W rating/.test(i.detail)));
   JSON.stringify(out);
+}
+
+// ---- indexed lookup parity: shared-GND schematic pin names, SPICE case-folding, headless refs ---
+{
+  const schLib = [
+    {id: "led_sym", name: "LED red", value: "LED red", parameters: {If: "20mA"}, symbol: {pins: [{number: "1", name: "A", x: -5, y: 0}, {number: "2", name: "K", x: 5, y: 0}]}},
+    {id: "cap_sym", name: "Cap", value: "100nF", parameters: {Voltage: "16V", Dielectric: "X7R"}, symbol: {pins: [{number: "1", name: "1", x: -5, y: 0}, {number: "2", name: "2", x: 5, y: 0}]}}
+  ];
+  const schItems = [];
+  const spiceNodes = {gnd: 0, GND: 99, v_rail: 10, V_RAIL: 99}; // first-key-wins case collision parity
+  for (let i = 0; i < 60; i++) {
+    const x = (i % 10) * 30, y = Math.floor(i / 10) * 30;
+    const isLed = i < 5;
+    schItems.push({id: "sp_" + i, kind: "part", ref: (isLed ? "D" : "C") + (i + 1), def: isLed ? "led_sym" : "cap_sym", value: isLed ? "LED red" : "100nF", x, y, angle: 0});
+    // Pin 1 on GND (anode for LED -> reverse biased by V_RAIL on pin 2 cathode!)
+    schItems.push({id: "sg_" + i, kind: "power", text: "GND", x: x - 5, y});
+    schItems.push({id: "sn_" + i, kind: "netlabel", text: "V_RAIL", x: x + 5, y});
+  }
+  const schProj = {name: "StressIdx", library: schLib, documents: [{id: "sch1", kind: "schematic", name: "Sheet1", items: schItems}]};
+  const rIdx = T.check(schProj, {spice: {nodes: spiceNodes}});
+  assert.equal(rIdx.nets.GND.v, 0, "first-key-wins case-insensitive SPICE lookup must pick gnd=0 over GND=99");
+  assert.equal(rIdx.nets.V_RAIL.v, 10, "first-key-wins case-insensitive SPICE lookup must pick v_rail=10 over V_RAIL=99");
+  // LEDs have symbol pin 1=A (GND=0V), pin 2=K (V_RAIL=10V) -> reverse bias = 10V (fails 5V LED reverse limit).
+  const d1Rev = rIdx.rows.find(r => r.ref === "D1" && r.check === "reverse");
+  assert.ok(d1Rev && d1Rev.applied === 10 && d1Rev.status === "fail", "per-part pinEntries index must resolve symbol pin names A/K accurately");
+  // Headless refs by mixed ID and case-insensitive designator, plus unknown ref refusal.
+  const hMix = T.headless({refs: ["sp_0", "c6", "D2"], node_voltages: spiceNodes}, {project: () => schProj});
+  assert.ok(hMix.items.some(i => i.ref === "D1") && hMix.items.some(i => i.ref === "C6") && hMix.items.some(i => i.ref === "D2"));
+  assert.throws(() => T.headless({refs: ["C6", "NO_SUCH_REF"]}, {project: () => schProj}), /NO_SUCH_REF/);
+}
+
+// ---- diode series() O(1) early-exit parity on shared large unknown bus net -------------------
+{
+  const items = [];
+  // 1 diode with a single series resistor (computable current), plus 150 diodes & 300 resistors sharing an unknown bus (not computable).
+  items.push(part("p_r_solo", "R1", "r330", "+5V", "SOLO_N"), part("p_d_solo", "D1", "led", "GND", "SOLO_N"));
+  for (let i = 0; i < 150; i++) items.push(part("p_db_" + i, "D" + (i + 2), "led", "GND", "SHARED_UNK"));
+  for (let i = 0; i < 300; i++) items.push(part("p_rb_" + i, "R" + (i + 2), "r330", "+5V", "SHARED_UNK"));
+  const busProj = {name: "StressBus", library: lib, documents: [{id: "b_bus", kind: "pcb", name: "Bus", outline: [[0, 0], [50, 0], [50, 50], [0, 50]], items}]};
+  const rBus = T.check(busProj, {});
+  const solo = rBus.rows.find(r => r.ref === "D1" && r.check === "current");
+  close(solo.applied, 3 / 330, 1e-6, "single series resistor diode current remains exact");
+  assert.equal(solo.status, "ok");
+  const busD = rBus.rows.find(r => r.ref === "D2" && r.check === "current");
+  assert.equal(busD.applied, null, "diode on multi-part shared unknown bus has non-computable current");
+  assert.equal(busD.status, "unknown");
+}
+
+// ---- S3 #3: stress.js never silently swallows WaffleHierarchy.compile errors -----------------
+{
+  const schProj = WaffleParts.example();
+  const prevCompile = WaffleHierarchy.compile;
+  WaffleHierarchy.compile = () => { throw Error("boom-stress-hierarchy"); };
+  try {
+    assert.throws(() => T.check(schProj, {}), /boom-stress-hierarchy/, "stress check propagates hierarchy compile error");
+  } finally {
+    WaffleHierarchy.compile = prevCompile;
+  }
 }
 console.log("stress ok");

@@ -244,7 +244,7 @@ assert.equal(readFilm(stale.files.find(f=>f.name.endsWith(".GTL")).content).regi
 assert.ok(stale.warnings.some(w=>/2 imported copper regions without an editable pour are plotted as stored.*changed since import/.test(w)),stale.warnings.join("\n"));
 assert.match(stale.files.find(f=>f.name.endsWith("Readme.txt")).content,/plotted as stored in the imported design \(the board has changed since import\)/);
 // Expansion keeps rounded and octagonal geometry offset by the same distance.
-const g=F.expandPad(F.padGeom("octagon",2,1,0),.1);assert.ok(Math.abs(g.t-(.25+.1*(2-Math.SQRT2)))<1e-12&&Math.abs(g.w-2.2)<1e-12);
+const g=F.expandPad(F.padGeom("octagon",2,1,0),.1);assert.ok(Math.abs(g.t-((1-Math.SQRT1_2)+.1*(2-Math.SQRT2)))<1e-12&&Math.abs(g.w-2.2)<1e-12);
 assert.equal(F.expandPad(F.padGeom("rect",.1,.1,0),-.1),null);
 // File names (newcomer review F16): the dialog names files after the project, not "Board layout".
 {
