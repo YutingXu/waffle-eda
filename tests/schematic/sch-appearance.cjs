@@ -237,6 +237,11 @@ if(f>=0){
     const out=[],ctx=new Proxy({measureText:s=>({width:s.length}),fillText(){out.push(this.fillStyle);},stroke(){out.push(this.strokeStyle);}},{get:(t,k)=>k in t?t[k]:()=>{}});
     WaffleSchObjects.draw(ctx,{...frame,...(paint?{schPaint:paint}:{})},{scale:10});return out;};
   assert.deepEqual([inks({ink:"#ff0000",textInk:"#ffffff"}),inks()],[["#ff0000","#ffffff"],["#000000","#000080"]]);
+  // So is the line of one with a live string. The ink of a text that became a frame is that of its words.
+  load(["note-fields","notebook","packages/notebook-authoring/notebook-fonts/faces","notebook-fonts","rich-text-view"]);
+  const line=(paint,scale)=>{const out=[],ctx=new Proxy({measureText:s=>({width:s.length}),stroke(){out.push(this.strokeStyle);},strokeRect(){out.push(this.strokeStyle);}},{get:(t,k)=>k in t?t[k]:()=>{}});
+    WaffleRichTextView.draw(ctx,{...frame,border:true,schPaint:paint,richText:{blocks:[{runs:[{text:"W"}]}]}},{scale,print:scale===10,colours:{ink:"#111111",faint:"#222222"}});return out[0];};
+  for(const scale of [.5,10])assert.deepEqual([line({ink:"#ff0000",textInk:"#ffffff"},scale),line({ink:"#ff0000"},scale)],["#ff0000","#222222"]);
 }
 console.log("PASS schematic sheet fit, custom portrait page, port bounds/picking, grid, pin labels, plain net labels, the native Altium-style sheet, sheet templates and special strings");
 {

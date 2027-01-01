@@ -466,7 +466,7 @@ globalThis.WaffleAltiumExport = (() => {
         const rich=i.richText || i.math || i.widget || i.calculation || i.sticky || i.callout;
         const note=rich && globalThis.WaffleNotebook?.describe(project,doc,i);
         const value=note?.text ?? i.text ?? "",x0=Math.min(i.x,i.x+i.w),x1=Math.max(i.x,i.x+i.w),y0=Math.min(i.y,i.y+i.h),y1=Math.max(i.y,i.y+i.h);
-        push([["RECORD",i.note?209:28],...at("LOCATION",[x0,y1]),...at("CORNER",[x1,y0]),["FONTID",i.size>0?fonts.id({family:"Arial",size:i.size}):1],...(i.fill?[["AREACOLOR",AR.colorRef(i.fill,16777215)],["ISSOLID","T"]]:[]),["COLOR",AR.colorRef(i.schPaint?.ink,i.note?40371:0)],["TEXTCOLOR",AR.colorRef(i.schPaint?.textInk,8388608)],["WORDWRAP","T"],["CLIPTORECT","T"],
+        push([["RECORD",i.note?209:28],...at("LOCATION",[x0,y1]),...at("CORNER",[x1,y0]),["FONTID",i.size>0?fonts.id({family:"Times New Roman",size:i.size}):1],...(i.fill?[["AREACOLOR",AR.colorRef(i.fill,16777215)],["ISSOLID","T"]]:[]),["COLOR",AR.colorRef(i.schPaint?.ink,i.note?40371:0)],["TEXTCOLOR",AR.colorRef(i.schPaint?.textInk,8388608)],["WORDWRAP","T"],["CLIPTORECT","T"],
           ["SHOWBORDER",T(i.border!==false)],["ALIGNMENT",1],["TEXT",text(value.replace(/\r?\n/g,"~1"))]]);counts.graphics++;
         if(rich) report(note?"Notebook content was exported as a static text frame with its current field values.":"Notebook content used its plain-text projection because its field reader was unavailable.");
       } else if (i.kind === "compilemask") {
@@ -757,6 +757,19 @@ globalThis.WaffleAltiumExport = (() => {
       out.push(["PINPAIRGUID" + i, src.ids["xsignal:" + x.name] || "{" + uniqueId(docKey + "/xsignal/" + x.name) + "}"]);
     });
     return out;
+  }
+  // The mask and overlay colours of the stack, as the 3D view that Altium saves with a board. The view replaces all of
+  // Altium's own 3D settings, so the rest of it is what Altium itself writes: without it a layer could be black or hidden.
+  const VIEW_3D = "`RECORD=Board`CFGALL.CONFIGURATIONKIND=3`CFG3D.POSITIVETOPSOLDERMASK=TRUE`CFG3D.POSITIVEBOTTOMSOLDERMASK=TRUE`CFG3D.SHOWCOMPONENTBODIES=TRUE`CFG3D.SHOWCOMPONENTSTEPMODELS=TRUE" +
+    "`CFG3D.SHOWBOARDCORE=TRUE`CFG3D.SHOWBOARDPREPREG=TRUE`CFG3D.SHOWTOPSILKSCREEN=TRUE`CFG3D.SHOWBOTSILKSCREEN=TRUE`CFG3D.SHOWCUTOUTS=TRUE`CFG3D.USESYSCOLORSFOR3D=FALSE" +
+    "`CFG3D.WORKSPACECOLOR=16777215`CFG3D.BOARDCORECOLOR=13491161`CFG3D.BOARDPREPREGCOLOR=0`CFG3D.COPPERCOLOR=2402753`CFG3D.WORKSPACECOLOROPACITY=1.000000`CFG3D.BOARDCORECOLOROPACITY=0.500000" +
+    "`CFG3D.BOARDPREPREGCOLOROPACITY=0.500000`CFG3D.TOPSOLDERMASKCOLOROPACITY=0.900000`CFG3D.BOTSOLDERMASKCOLOROPACITY=0.900000`CFG3D.COPPERCOLOROPACITY=1.000000" +
+    "`CFG3D.TOPSILKSCREENCOLOROPACITY=1.000000`CFG3D.BOTSILKSCREENCOLOROPACITY=1.000000`CFG3D.BOARDTHICKNESSSCALING=1.000000`CFG3D.EYEDIST=2000";
+  function viewFields(doc, {mask, silk}) {
+    if (!(mask.Top || mask.Bottom || silk.Top || silk.Bottom)) return [];
+    const drawn = WaffleStackup.boardColors(doc), color = side => "`CFG3D." + side.toUpperCase().slice(0, 3);
+    return [["3DCONFIGTYPE", ".config_3d"], ["3DCONFIGURATION", VIEW_3D + ["Top", "Bottom"].map(side =>
+      color(side) + "SOLDERMASKCOLOR=" + AR.colorRef(mask[side] || drawn.mask, 0x26540d) + color(side) + "SILKSCREENCOLOR=" + AR.colorRef(silk[side] || drawn.silk[side], 0xf0f0f0)).join("")]];
   }
   function exportBoard(project, requested, modelFiles = new Map(), observer, names, nets) {
     const Atr = A(), doc = typeof requested === "string" ? project.documents.find(d => d.id === requested) : requested;
@@ -1068,6 +1081,8 @@ globalThis.WaffleAltiumExport = (() => {
       board.push([side + "HEIGHT", mil(mask ? mask.thickness ?? .01016 : 0)], [side + "MATERIAL", text(mask?.material || "Solder Resist")], [side + "CONST", n4(mask?.dk || 3.5)]);
     }
     for (let k = 1; k <= 16; k++) { const name = doc.layerNames?.[AR.pcbLayerFromAltium(56 + k)]; if (name) board.push(["LAYER" + (56 + k) + "NAME", text(name)]); }
+    const colors = stack ? WaffleStackup.painted(stack) : null;
+    if (colors) board.push(...viewFields(doc, colors));
     push(board);
     const boardLine = lines.length - 1;
     netList.forEach((name, k) => { push([["RECORD", "Net"], ["ID", k], ["NAME", netText.get(name)], ...(AR.colorRef(doc.netColors?.[name]) != null ? [["COLOR", AR.colorRef(doc.netColors[name])], ["OVERRIDECOLORFORDRAW", "TRUE"]] : [])]); counts.nets++; });
@@ -1627,7 +1642,7 @@ globalThis.WaffleAltiumExport = (() => {
       report(msg);
       observer?.observed(doc, {id: "impedance-profiles"}, "Impedance profile", "dropped", msg);
     }
-    const unwritten = WaffleStackupMaterials.unwritten(doc.stackup, ["dk", "material"]);
+    const unwritten = WaffleStackupMaterials.unwritten(doc.stackup, ["dk", "material", ...(colors && !colors.rest ? ["color"] : [])]);
     if (unwritten) { report(unwritten); observer?.observed(doc, {id: "stack-fields"}, "Layer stack", "approximated", unwritten); }
     if (doc.lengthTuning?.meanders?.length) {
       const n = doc.lengthTuning.meanders.length, msg = n + (n === 1 ? " parametric length-tuning meander was" : " parametric length-tuning meanders were") + " written as static copper tracks without SmartUnion accordion metadata.";

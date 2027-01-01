@@ -450,6 +450,9 @@ globalThis.WaffleKiCadSchematic = (() => {
         const rich=i.richText || i.math || i.widget || i.sticky || i.callout;
         const note=rich && !i.calculation && globalThis.WaffleNotebook?.describe(project,doc,i);
         if(rich)report(note?"Notebook content was exported as a static text box with its current field values.":"Notebook content used its plain-text projection because its field reader was unavailable.");
+        // import-kicad.js reads neither the line nor the colours of a text_box, so a round trip could not show that they are kept.
+        const unwritten=[i.fill&&"fill colour",i.schPaint?.textInk&&"line and text colour",(i.richText?!i.border:i.border===false&&!i.note)&&"that it has no border"].filter(Boolean);
+        if(unwritten.length)report("Not written of a text frame: "+unwritten.join(", ")+".");
         objects.push("(text_box "+q(note?.text ?? frameText)+" (at "+point(page([i.x,i.y]))+" 0) (size "+rounded(i.w)+" "+rounded(i.h)+") "+stroke(0)+
           " (fill (type "+(i.note?"background":"none")+")) "+effects(i.size||1.27,"left top")+" "+stamp(i.id)+")");counts.graphics++;
       }else if(i.kind==="image"){

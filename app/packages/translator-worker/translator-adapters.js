@@ -252,12 +252,13 @@ globalThis.WaffleTranslatorAdapters = (() => {
     const onlyAltium = designs.every(f => formats.get(f) === "altium" || !formats.get(f) && /\.(schdoc|pcbdoc|schlib|pcblib|intlib|prjpcb)$/i.test(f.name));
     // Altium reads file by file here. KiCad and the others report from readSet.
     // options.readings: for the digest of a file, how the design that it is compared with was read (readOptions).
+    const readingOf = f => options.readings?.[entry.get(f).sha256];
     const altiumRead = (f,i) => {
       options.progress?.({done:i,total:designs.length,name:fileName(f)});
-      return WaffleIO.read(f.name,f.bytes,{...options.readings?.[entry.get(f).sha256],fidelity:source(f),selectedImage:graphic,existing:options.existing});
+      return WaffleIO.read(f.name,f.bytes,{...readingOf(f),fidelity:source(f),selectedImage:graphic,existing:options.existing});
     };
     const results = onlyAltium ? designs.map(altiumRead) :
-      WaffleImportFormats.readSet(designs,{formatFor:f=>formats.get(f),fidelityFor:source,existing:options.existing,libraryOrigins,progress:options.progress});
+      WaffleImportFormats.readSet(designs,{formatFor:f=>formats.get(f),fidelityFor:source,readingFor:readingOf,existing:options.existing,libraryOrigins,progress:options.progress});
     if (onlyAltium) options.progress?.({done:designs.length,total:designs.length,name:""});
     let all = results;
     if (onlyAltium && designs.every(f=>/\.(schlib|pcblib|intlib)$/i.test(f.name))) {

@@ -4,6 +4,7 @@
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
 if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/altium-records.js"); else if (typeof require === "function") require("../../shared/parsers/altium-records.js"); }
 if (!globalThis.WaffleAltiumStackup && typeof require === "function") require("./altium-stackup.js");
+if (!globalThis.WaffleStackup && typeof require === "function") require("../pcb-stackup/stackup.js");
 globalThis.WafflePCB = (() => {
   const A = Waffle, R = WaffleAltiumRecords;
   const unit = R.TICK;
@@ -2207,6 +2208,8 @@ globalThis.WafflePCB = (() => {
   }
   function read(name,streams,ascii,{appearance=true,drillDrawing=true,textPlacement=2,bodyGeometry=true,legacyArcPaths=false,nativeText=true,locks=true,unions=true,smartUnions=unions,rigidFlex=true,detail=true,highLayers=true,fullRecords=recordVersion,fidelity=null}={}) {
     if(textPlacement && textPlacement!==1)textPlacement=2;
+    // An ASCII file has no stamp for these (readOptions), as it was always read with them.
+    if(!streams){appearance=nativeText=true;textPlacement=2;}
     const isLib=/\.pcblib$/i.test(name),doc=A.sheet("pcb",name.replace(/\.[^.]+$/,""));
     // Stable ids (altium-ids.js): UNIQUEIDs and primitive GUIDs, else content; libraries keep fresh ids.
     const I=!isLib&&globalThis.WaffleAltiumIds,ids=I?I.scope(name):null,guids=I&&streams?I.primitiveGuids(streams.get("primitiveguids/data")):null,padIds=I&&streams?I.padIds(streams.get("uniqueidprimitiveinformation/data")):new Map();
@@ -3177,5 +3180,5 @@ globalThis.WafflePCB = (() => {
     if(flats.damaged||shapes.damaged)return null;
     return pairedRegions(flats.rows,shapes.rows,!!fullRecords,()=>{}).map(({flat,shape})=>({flat:flat?.index,shape:shape?.index}));
   }
-  return {read,recordVersion,asciiRuleRecords,netNames,primitiveLocked,regionTwins,polygon,outline,regionGeometry,drillPlots,gerberPlots,addProfileJobs};
+  return {read:(...args)=>{try{return read(...args);}finally{detailed=true;}},recordVersion,asciiRuleRecords,netNames,primitiveLocked,regionTwins,polygon,outline,regionGeometry,drillPlots,gerberPlots,addProfileJobs};
 })();

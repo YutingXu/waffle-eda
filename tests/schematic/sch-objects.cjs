@@ -280,6 +280,14 @@ function inspectSheet(proj, sch, defs, sym, hostOverrides = {}) {
   const walk = (n => { const out = []; const go = x => { out.push(x); (x.children || []).forEach(go); }; go(n); return out; })(panel);
   return {panel, walk, fields, buttons: walk.filter(n => n.tag === "button" && n.text !== "×")};
 }
+// A text frame's line and text colour are set beside its fill. One with rich text has the colours of its words in the text.
+{
+  const {p, sch} = blank("Frame colours"), frame = add(sch, S.make("textframe", [0, 0], {w:20, h:10, text:"Words"})), fields = () => inspectSheet(p, sch, defsFor(p), frame).fields;
+  fields().get("Text colour")("#ffffff"); assert.deepEqual(frame.schPaint, {ink:S.INK.frame, textInk:"#ffffff"});
+  fields().get("Line colour")("#ff0000"); assert.deepEqual(frame.schPaint, {ink:"#ff0000", textInk:"#ffffff"});
+  frame.richText = {blocks:[]}; frame.schPaint = {ink:"#00ff00", size:2}; assert.equal(fields().has("Text colour"), false);
+  fields().get("Line colour")("#0000ff"); assert.deepEqual(frame.schPaint, {ink:"#0000ff", textInk:S.INK.text, size:2});
+}
 // Sheet symbol inspector: "Create child sheet" depends on child existence, not entries.
 {
   const {p, sch} = blank("Inspector child actions");

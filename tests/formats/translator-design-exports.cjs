@@ -26,6 +26,15 @@ function run(id, direction, value, options = {}) {
 }
 const fixture = path.join(__dirname,"../fixtures/altium/pidp11-io-expander");
 {
+  // KiCad gets the words and the size of a text frame. What else it has is named, and the frame is not called kept.
+  const source=A.project("Frames"),doc=source.documents[0],frame={kind:"textframe",x:0,y:0,w:20,h:10,text:"Words"}; source.documents=[doc];
+  const looks=[{},{fill:"#000080"},{schPaint:{ink:"#ff0000",textInk:"#ffffff"}},{border:false},{fill:"#000080",schPaint:{ink:"#ff0000",textInk:"#ffffff"},border:false}];
+  doc.items.push(...looks.map((look,n)=>({id:"frame-"+n,...frame,...look})));
+  const says=list=>"Not written of a text frame: "+list+".";
+  assert.deepEqual(run("kicad","export",source,{scope:"document",documentId:doc.id}).rows.filter(r=>r.kind==="textframe").map(r=>[r.status,r.reason||""]),[["kept",""],
+    ...["fill colour","line and text colour","that it has no border","fill colour, line and text colour, that it has no border"].map(s=>["approximated",says(s)])]);
+}
+{
   const source=A.project("Connector shapes"),doc=source.documents[0];
   source.documents=[doc];
   for (const [n,io] of [undefined,"unspecified","input","output","bidirectional"].entries()) {

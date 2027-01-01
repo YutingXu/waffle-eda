@@ -1115,6 +1115,8 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   const look = i => [i.kind, i.angle, i.fill, i.size, i.color, i.schPaint], items = styled.documents[0].items;
   assert.deepEqual([...items.slice(4, 9).map(i => i.schPaint.ink), items[8].schPaint.fill, items[9].color, items[10].fill], [...Array(7).fill("#000000"), "#00ff00"], "a colour that a record leaves out is black");
   assert.deepEqual(read(write(sheet(items))).map(look), items.map(look), "colours, line widths, fonts, turns and alignment are written back");
+  const words = write(sheet([{id:"t", kind:"textframe", x:0, y:0, w:20, h:5, text:"Words", border:false}, {id:"b", kind:"textframe", x:0, y:9, w:20, h:5, text:"Words", size:3.048}]));
+  assert.equal(write(sheet(read(words))).content, words.content, "a text frame has one font, with or without a size of its own");
 
   const points = Array.from({length:60}, (_, k) => [2.54 * k, (k & 1) * 2.54]), long = write(sheet([{id:"w", kind:"wire", points}]));
   assert.match(lines(long, 27)[0], /\|LOCATIONCOUNT=50\|.*\|EXTRALOCATIONCOUNT=10\|EX51=\d+\|/);

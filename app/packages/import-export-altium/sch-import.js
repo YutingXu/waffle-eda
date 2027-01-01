@@ -235,6 +235,7 @@ globalThis.WaffleSCH = (() => {
   // kind, no designator and parameters that stand in the record of another part, and the last visible value's place.
   function read(name,streams,ascii,{appearance=true,textPlacement=2,fidelity=null,selectedImage=null,legacySheet=false,detail=!legacySheet}={}) {
     if(textPlacement && textPlacement!==1)textPlacement=2;
+    if(!streams){appearance=true;textPlacement=2;} // as in pcb-import.js
     const library=[],documents=[],notes=[], placedFrom=new Set(), skipped=new Map(), simplified=new Set();
     const count=key=>skipped.set(key,(skipped.get(key)||0)+1);
     const lib=/\.schlib$/i.test(name);

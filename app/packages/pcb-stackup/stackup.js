@@ -127,10 +127,20 @@ globalThis.WaffleStackup = (() => {
 
   // Colours and a finish that a file gives beside its layers: mask and silk {Top, Bottom} as "#rrggbb", plating by name.
   // A layer's own colour stays. The plating has no thickness, as the file gives none.
+  const outer = (layers, side, type) => {
+    const top = side === "Top", cu = copperOf({layers}), edge = layers.indexOf(top ? cu[0] : cu.at(-1));
+    return layers.find((l, i) => l.type === type && (top ? i < edge : i > edge));
+  };
+  // The colours that paint() sets, as a stack has them. rest: another layer of it has a colour too.
+  function painted({layers}) {
+    const held = new Set(), of = type => Object.fromEntries(["Top", "Bottom"].map(side => { const l = outer(layers, side, type); held.add(l); return [side, l?.color || null]; }));
+    const mask = of("Solder Mask"), silk = of("Overlay");
+    return {mask, silk, rest:layers.some(l => l.color && !held.has(l))};
+  }
   function paint(stack, {mask:masks = {}, silk = {}, plating = ""}) {
     for (const {layers} of [stack, ...(stack.substacks || [])]) for (const side of ["Top", "Bottom"]) {
       const top = side === "Top", cu = copperOf({layers}), edge = layers.indexOf(top ? cu[0] : cu.at(-1));
-      const of = type => layers.find((l, i) => l.type === type && (top ? i < edge : i > edge)), film = of("Solder Mask");
+      const of = type => outer(layers, side, type), film = of("Solder Mask");
       if (film && masks[side]) film.color ??= masks[side];
       if (plating && !of("Surface Finish") && (cu.length > 1 || (cu[0].key || "Top") === side)) layers.splice(top ? edge : edge + 1, 0, {...finish(side), material:plating, thickness:0});
       if (silk[side] && !of("Overlay") && film) layers.splice(top ? 0 : layers.length, 0, overlay(side));
@@ -1479,7 +1489,7 @@ globalThis.WaffleStackup = (() => {
     });
   }, "stackup-touch");
 
-  return Object.freeze({VERSION, OZ, TYPES, LAYER_KEYS, PRESETS, UNASSIGNED_PLANE, unreadable, guard, copperIndex, keyAt, weight, isCopper, isReferenceNet, copperFill, referenceCopper, references, boardNets, planeNet, build, paint, preset, blank, normalize, problems,
+  return Object.freeze({VERSION, OZ, TYPES, LAYER_KEYS, PRESETS, UNASSIGNED_PLANE, unreadable, guard, copperIndex, keyAt, weight, isCopper, isReferenceNet, copperFill, referenceCopper, references, boardNets, planeNet, build, paint, painted, preset, blank, normalize, problems,
     stored, derive, get, flexMaterials, copperLayers, copperStack, layerNames, thickness, maskColor, boardColors, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, turnedOver, plan, apply, kicad,
     substacks, flexCopper, flexLayers, flexRows, keepUnread, keepSaved, cleanFlex, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, fieldSignature, packFieldResult, delay, pairDelay,
     fabLimits, SOLVER_POLICY, LEGACY_POLICY, DEFAULT_FAB,
