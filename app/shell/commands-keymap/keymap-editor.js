@@ -34,7 +34,7 @@ globalThis.WaffleKeymapEditor = (() => {
     const known=(cmd,rule)=>acts(api.contextOf(cmd.when,rule.join(" && ")))?rule.join(" && "):"";
     const choices=(cmd,rule)=>PLACES.filter(p=>{const when=api.contextOf(api.contextOf(cmd.when,p.when),known(cmd,rule));return acts(when)&&smallest(when)===p;});
     // Waffle's own rules for a command, in every key set, now and in 0.8.7.
-    const rules=cmd=>api.presets().flatMap(set=>api.setRows(cmd.id,set.id)).flatMap(x=>[x.when,x.wasWhen??x.when]).map(when=>ruleOf(cmd,when));
+    const everySet=cmd=>api.presets().flatMap(set=>api.setRows(cmd.id,set.id)),rules=cmd=>everySet(cmd).flatMap(x=>[x.when,x.wasWhen??x.when]).map(when=>ruleOf(cmd,when));
     // A rule in few words: without what changes nothing while the canvas has the keyboard, and without the place.
     function short(expr){
       if(!shorter.has(expr)){
@@ -56,7 +56,7 @@ globalThis.WaffleKeymapEditor = (() => {
       if(cmd.focus)return {label:LISTS[cmd.focus]||cmd.focus,when,expr,words:"",choices:[],tip:api.describeWhen(expr)};
       const rule=ruleOf(cmd,when),at=clauses(expr).filter(x=>PLACE.has(x)),place=smallest(api.contextOf(at.join(" && "),known(cmd,rule)));
       const custom=at.includes("schematic")&&at.length>1||rule.length>0&&!rules(cmd).some(x=>alike(x,rule)),mine=custom?[]:rule,list=choices(cmd,mine);
-      const only=list.length<2&&!custom&&place.when?"This command only works "+place.says+".":"",plain=at.length===clauses(expr).length;
+      const only=list.length>1||custom?"":place.when?"This command only works "+place.says+".":"This shortcut has no other place.",plain=at.length===clauses(expr).length;
       return {label:custom?"Custom":place.label,place,custom,rule:mine,when,expr,words:custom?"":short(expr),choices:custom||list.length>1?list:[],
         tip:custom?api.describeWhen(expr)+"\n"+when:plain?only||place.tip:full(expr)+(only&&"\n"+only)};
     }
@@ -66,9 +66,10 @@ globalThis.WaffleKeymapEditor = (() => {
       const text=api.contextOf(smallest(api.contextOf(cmd.when,known(cmd,rule)))===place?"":place.when,rule.join(" && ")),whole=x=>clauses(api.contextOf(cmd.when,x));
       return api.setRows(cmd.id).find(x=>x.key&&api.normalize(x.key)===key&&alike(whole(x.when),whole(text)))?.when??text;
     }
-    // Where a new key starts: everywhere, or the command's only place, with the finer rule that all of the set's own keys for it share.
+    // Where a new key starts: everywhere, or the command's only place, with the finer rule that all of the set's own keys for
+    // it share, or those of every set where this one has none.
     function fresh(cmd){
-      const [rule=[],...others]=api.setRows(cmd.id).filter(x=>x.key).map(x=>ruleOf(cmd,x.when)),shared=others.every(x=>alike(x,rule))?rule:[],[place]=cmd.focus?[]:choices(cmd,shared);
+      const keyed=list=>list.filter(x=>x.key),own=keyed(api.setRows(cmd.id)),[rule=[],...others]=(own.length?own:keyed(everySet(cmd))).map(x=>ruleOf(cmd,x.when)),shared=others.every(x=>alike(x,rule))?rule:[],[place]=cmd.focus?[]:choices(cmd,shared);
       return of(cmd,place?when(cmd,shared,place,""):shared.join(" && "));
     }
     return {of,when,fresh,short,full,
@@ -99,11 +100,14 @@ globalThis.WaffleKeymapEditor = (() => {
     const at=r=>{
       if(!seen.has(r)){
         const here=where.of(r.command,r.row.when||""),expr=api.contextOf(r.command.when,r.when);
-        // (A key that stands in for another while a board is routed, routing.spaceCyclesCorner, says when it does.)
-        seen.set(r,expr===here.expr?here:{...here,words:where.short(expr),tip:where.full(expr)});
+        // (While a board is routed a key may stand in for another, routing.spaceCyclesCorner: it says when, and has its place from there.)
+        if(expr!==here.expr)Object.assign(here,{words:where.short(expr),tip:where.full(expr)});
+        if(r.key!==api.normalize(r.row.key)){const {place}=where.of(r.command,r.when);Object.assign(here,{place,label:place.label,choices:[],tip:here.tip+"\nThis key stands in for "+api.display(r.row.key)+"."});}
+        seen.set(r,here);
       }
       return seen.get(r);
     };
+    const rule=r=>api.describeWhen(api.contextOf(r.command.when,r.when)); // in words
     // What was changed or added here stays in view, whatever the filters say, until one of them changes: a command's ID, and
     // for each shortcut its identity.
     const touched=new Set(),identity=(cmd,key,when)=>[cmd.id,key,when].join("\n");
@@ -209,8 +213,10 @@ globalThis.WaffleKeymapEditor = (() => {
       let boundTotal=0,allTotal=0,modTotal=0;
       for(const cmd of api.commands()){
         const all=t.byCommand.get(cmd.id)||[],modified=api.isModified(cmd.id);
-        const recs=place==="all"?all:all.filter(r=>api.kinds(r)[place]||touched.has(identity(cmd,r.key,r.row.when||"")));
-        if(place!=="all"&&!recs.length&&!touched.has(cmd.id)&&(all.length||!where.acts(cmd,place)))continue;
+        let recs=place==="all"?all:all.filter(r=>api.kinds(r)[place]||touched.has(identity(cmd,r.key,r.row.when||"")));
+        // (A command that stays in view without a shortcut here shows those it has elsewhere.)
+        if(!recs.length&&touched.has(cmd.id))recs=all;
+        else if(place!=="all"&&!recs.length&&(all.length||!where.acts(cmd,place)))continue;
         const flagged=recs.map(r=>problems.get(cmd.id+"\u0000"+r.key+"\u0000"+r.when)||null);
         const hasConflict=flagged.some(Boolean);
         const titleText=api.nameOf(cmd,kind,true);
@@ -230,7 +236,7 @@ globalThis.WaffleKeymapEditor = (() => {
       const queryMatches=e=>{
         if(!q)return true;
         const hay=[e.title,e.cmd.title,e.cmd.id,e.cmd.category,api.describeWhen(e.cmd.when),
-          ...e.recs.flatMap(r=>[r.key,api.display(r.key),api.display(r.key,true),at(r).label,at(r).words,at(r).tip])].filter(Boolean).join("  ").toLowerCase();
+          ...e.recs.flatMap(r=>[r.key,api.display(r.key),api.display(r.key,true),at(r).label,at(r).words,rule(r)])].filter(Boolean).join("  ").toLowerCase();
         return hay.includes(q)||hay.includes(spokenQuery)||!!(keyQ&&e.recs.some(r=>r.key.toLowerCase()===keyQ));
       };
 
@@ -298,22 +304,30 @@ globalThis.WaffleKeymapEditor = (() => {
           keyCell.append(el("span","Not set","ui-shortcut-none"));whereCell.append(own.place?.when?el("span",own.label,"km-ctx-static"):el("span","—","km-dash"));
           return tr;
         }
-        const row={key:rec.row.key,when:rec.row.when||""},here=at(rec),spoken=api.display(rec.key,true),words=api.describeWhen(api.contextOf(cmd.when,rec.when));
+        const row={key:rec.row.key,when:rec.row.when||""},here=at(rec),spoken=api.display(rec.key,true),words=rule(rec);
         tr.dataset.shortcut=identity(cmd,rec.key,row.when);
         const chip=el("span",null,"ui-chip ui-shortcut-chip"),keys=el("button",null,"ui-shortcut-edit");keys.type="button";
         keys.append(WaffleShortcut.render(rec.key,{variant:"inline"}));
         keys.setAttribute("aria-label","Change "+spoken+" for "+title+(words?", "+words:""));
-        keys.title="Click to record a new key.";
+        keys.title=spoken+"\nClick to record a new key.";
         keys.onclick=()=>record(tr,cmd,{key:rec.key,row},keys);
-        chip.append(keys,button("×",()=>{touched.add(cmd.id);status(api.removeBinding(cmd.id,row)?"Removed "+spoken+" from "+title+".":GONE);},"ui-chip-remove","Remove "+spoken+" for "+title));
+        chip.append(keys,button("×",()=>{
+          // The last row goes: the keyboard moves up to the one before it.
+          if(n&&n===shown.length-1)tr.previousElementSibling.querySelector(".ui-chip-remove").focus();
+          touched.add(cmd.id);status(api.removeBinding(cmd.id,row)?"Removed "+spoken+" from "+title+".":GONE);},"ui-chip-remove","Remove "+spoken+" for "+title));
         if(flagged[n]){const why=api.checkKey(rec.key,rec.when,cmd.id).problems.join(" ");chip.dataset.invalid="true";keys.title=why+"\n"+keys.title;keys.setAttribute("aria-description",why);tr.dataset.state="conflict";}
         keyCell.append(chip);
         whereCell.append(placeControl(title,spoken,here,rec.source==="user"||shares(rec),place=>{
+          if(place===here.place&&!here.custom)return;
           const when=where.when(cmd,here.rule,place,api.normalize(row.key));
-          if(when!==row.when)change(cmd,rec.key,when,title+": "+api.display(rec.key)+" now works "+place.says+".",()=>api.setWhen(cmd.id,row,when));
+          if(change(cmd,rec.key,when,title+": "+api.display(rec.key)+" now works "+place.says+".",()=>api.setWhen(cmd.id,row,when)))focusRow(cmd,rec.key,when);
         }));
         return tr;
       });
+    }
+    function focusRow(cmd,key,when){
+      const tr=[...body.rows].find(r=>r.dataset.shortcut===identity(cmd,key,when));
+      (tr?.querySelector("[data-key=where]")||tr?.querySelector(".ui-shortcut-edit"))?.focus();
     }
     const joined=words=>words&&", "+words.charAt(0).toLowerCase()+words.slice(1);
     // Where a shortcut works: the place as a menu button, or as text when there is nothing to choose, then the finer rule in
@@ -349,9 +363,9 @@ globalThis.WaffleKeymapEditor = (() => {
         const name=el("td",null,"km-name");name.append(el("span",title,"visually-hidden"));
         tr.append(name,el("td",null,"km-key"),el("td",null,"km-where"),el("td",null,"km-actions"));last.after(tr);
       }
-      const chords=[],presses=[],box=el("span",null,"ui-shortcut-recorder"),keysOut=el("span"),help=el("small"),ask=el("span","Press keys ·");
+      const chords=[],presses=[],box=el("span",null,"ui-shortcut-recorder"),keysOut=el("span"),help=el("small"),ask=el("span","Press keys");
       const cell=tr.querySelector(".km-key"),whereCell=tr.querySelector(".km-where"),prevState=tr.dataset.state||"";
-      help.append(ask," ",WaffleShortcut.render("Enter",{variant:"inline"})," · ",WaffleShortcut.render("Escape",{variant:"inline"}));
+      help.append(ask," · ",WaffleShortcut.render("Enter",{variant:"inline"})," · ",WaffleShortcut.render("Escape",{variant:"inline"}));
       help.id="km-recording-help";
       box.setAttribute("role","group");box.setAttribute("aria-label","Recording a shortcut for "+title);box.setAttribute("aria-describedby",help.id);
       box.title="Press keys, Enter to finish, Escape to cancel";
@@ -361,6 +375,8 @@ globalThis.WaffleKeymapEditor = (() => {
       // `place`: the one chosen here. Without it a recorded key keeps its condition, and a new one starts as `fresh` says.
       let timer=0,here=rec?where.of(cmd,rec.row.when):where.fresh(cmd),place=rec?null:here.place;
       const finish=()=>{
+        // The menu of places, or a press on its button, stops the clock.
+        if(chords.length&&(whereCell.matches(":active")||whereCell.querySelector("[aria-expanded=true]"))){timer=setTimeout(finish,60);return;}
         // (The keyboard stays where the user has taken it meanwhile.)
         const mine=doc.activeElement===doc.body||tr.contains(doc.activeElement);
         stopEditing();if(mine)opener.focus();
@@ -369,19 +385,18 @@ globalThis.WaffleKeymapEditor = (() => {
         const when=place?where.when(cmd,here.rule,place,key):here.when,words=api.describeWhen(api.contextOf(cmd.when,when));
         const done=change(cmd,key,when,title+": "+api.display(key)+joined(words)+".",
           ()=>rec?api.replaceBinding(cmd.id,rec.row,key,when,press):api.addBinding(cmd.id,key,when,press));
-        if(!rec&&done&&mine){const now=[...body.rows].find(r=>r.dataset.shortcut===identity(cmd,key,when));(now?.querySelector("[data-key=where]")||now?.querySelector(".ui-shortcut-edit"))?.focus();}
+        if(!rec&&done&&mine)focusRow(cmd,key,when);
       };
-      // The place can be chosen meanwhile. Its menu stops the clock, and once it is closed the key and the place are saved
-      // as one change, or without a key yet the recorder goes on.
+      // The place can be chosen meanwhile. Once its menu is closed the key and the place are saved as one change, or without a
+      // key yet the recorder goes on.
       const drawPlace=()=>{
         const control=placeControl(title,rec?api.display(rec.key,true):"the new shortcut",here,true,p=>{place=p;here=where.of(cmd,where.when(cmd,here.rule,p,""));drawPlace();}),b=control.querySelector("button");
         whereCell.replaceChildren(control);
         if(!b)return;
         b.onmousedown=e=>e.preventDefault(); // the keyboard stays in the recorder until the menu takes it
-        for(const type of ["pointerdown","click"])b.addEventListener(type,()=>clearTimeout(timer));
         new MutationObserver(()=>{
           if(editing!==own||b.getAttribute("aria-expanded")==="true")return;
-          if(chords.length)timer=setTimeout(finish);else box.focus();
+          clearTimeout(timer);if(chords.length)timer=setTimeout(finish);else box.focus();
         }).observe(b,{attributeFilter:["aria-expanded"]});
       };
       const onKey=e=>{
@@ -390,7 +405,7 @@ globalThis.WaffleKeymapEditor = (() => {
         if(e.key==="Enter"&&chords.length&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey){finish();return;}
         if(e.repeat)return;
         const c=api.chordFromEvent(e);if(!c)return;
-        chords.push(c);presses.push(api.chordFromEvent(e,true));keysOut.replaceChildren(WaffleShortcut.render(chords.join(" ")));ask.remove();
+        chords.push(c);presses.push(api.chordFromEvent(e,true));keysOut.replaceChildren(WaffleShortcut.render(chords.join(" "),{variant:"inline"}));ask.remove();
         clearTimeout(timer);
         // A chord with Ctrl/Cmd/Alt usually stands alone; plain keys wait for more of a sequence.
         timer=setTimeout(finish,chords.length>=4?0:/^(Mod|Ctrl|Alt|Meta)\+/.test(c)&&chords.length===1?900:1300);

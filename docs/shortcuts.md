@@ -189,7 +189,7 @@ These keys of Altium Designer's schematic editor are left off, because Waffle ha
 |  | `E` `G` `G` | Always |
 | Lasso select | `S` `L` | No tool active |
 |  | `E` `S` `L` | No tool active |
-| Flip to other side | `L` | On boards, either while moving or placing objects or in 3D view and something selected |
+| Flip to other side | `L` | On boards, either while moving or placing objects or in the 3D view and something selected |
 | Find similar objects… | `Shift+F` | Either on boards or on schematics, something selected, no tool active |
 | Cancel / end current stage | `Escape` | Always |
 | Swap selected components | `T` `W` `S` | Always |
@@ -198,14 +198,14 @@ These keys of Altium Designer's schematic editor are left off, because Waffle ha
 | Change footprint… | `T` `W` `F` | Always |
 |  | `Alt+Shift+F` | Always |
 | Replace with library part… | `T` `W` `L` | Always |
-| Nudge selection left | `Mod+Left` | Either canvas focused or in 3D view, something selected |
-| Nudge selection right | `Mod+Right` | Either canvas focused or in 3D view, something selected |
-| Nudge selection up | `Mod+Up` | Either canvas focused or in 3D view, something selected |
-| Nudge selection down | `Mod+Down` | Either canvas focused or in 3D view, something selected |
-| Nudge selection left ×10 | `Mod+Shift+Left` | Either canvas focused or in 3D view, something selected |
-| Nudge selection right ×10 | `Mod+Shift+Right` | Either canvas focused or in 3D view, something selected |
-| Nudge selection up ×10 | `Mod+Shift+Up` | Either canvas focused or in 3D view, something selected |
-| Nudge selection down ×10 | `Mod+Shift+Down` | Either canvas focused or in 3D view, something selected |
+| Nudge selection left | `Mod+Left` | Either canvas focused or in the 3D view, something selected |
+| Nudge selection right | `Mod+Right` | Either canvas focused or in the 3D view, something selected |
+| Nudge selection up | `Mod+Up` | Either canvas focused or in the 3D view, something selected |
+| Nudge selection down | `Mod+Down` | Either canvas focused or in the 3D view, something selected |
+| Nudge selection left ×10 | `Mod+Shift+Left` | Either canvas focused or in the 3D view, something selected |
+| Nudge selection right ×10 | `Mod+Shift+Right` | Either canvas focused or in the 3D view, something selected |
+| Nudge selection up ×10 | `Mod+Shift+Up` | Either canvas focused or in the 3D view, something selected |
+| Nudge selection down ×10 | `Mod+Shift+Down` | Either canvas focused or in the 3D view, something selected |
 | Object context menu | `Shift+F10` | Canvas focused |
 |  | `ContextMenu` | Canvas focused |
 | Select net | `Ctrl+H` | On boards |
@@ -410,7 +410,7 @@ These keys of Altium Designer's schematic editor are left off, because Waffle ha
 | Toggle heads-up display | `Shift+H` | On boards |
 | Toggle object snap | `Shift+E` | On boards |
 | Snap options… | `Mod+E` | On boards |
-| Fit design | `F` | Outside 3D view |
+| Fit design | `F` | Outside the 3D view |
 | Fit objects | `V` `F` | Always |
 |  | `Mod+PageDown` | On schematics |
 | Fit document | `V` `D` | Always |
@@ -439,13 +439,13 @@ These keys of Altium Designer's schematic editor are left off, because Waffle ha
 | Measure distance | `Ctrl+M` | Always |
 |  | `R` `M` | Always |
 | View configuration… | `Mod+L` | On boards |
-|  | `L` | On boards, no tool active, not moving or placing objects, unless in 3D view and something selected |
+|  | `L` | On boards, no tool active, not moving or placing objects, unless in the 3D view and something selected |
 | Board planning mode | `1` | On boards, not routing, not tuning, no tool active |
 | 2D layout mode | `2` | On boards, not routing, not tuning, no tool active |
 | 3D layout mode | `3` | On boards, not routing, not tuning, no tool active |
-| 3D: view from top | `0` | On boards, in 3D view |
-| 3D: view from bottom | `9` | On boards, in 3D view |
-| 3D: flip board | `F` | On boards, in 3D view |
+| 3D: view from top | `0` | On boards, in the 3D view |
+| 3D: view from bottom | `9` | On boards, in the 3D view |
+| 3D: flip board | `F` | On boards, in the 3D view |
 | Cycle single-layer view | `Shift+S` | On boards |
 | Show unrouted connections | `N` | On boards, no tool active |
 | Show all commands | `Mod+Shift+P` | Always |
@@ -466,8 +466,8 @@ These keys of Altium Designer's schematic editor are left off, because Waffle ha
 | Pan view up (fast) | `Shift+Up` | Canvas focused, nothing selected, no tool active |
 | Pan view down | `Down` | Canvas focused, nothing selected, no tool active |
 | Pan view down (fast) | `Shift+Down` | Canvas focused, nothing selected, no tool active |
-| Previous view | `Alt+Left` | Outside 3D view |
-| Next view | `Alt+Right` | Outside 3D view |
+| Previous view | `Alt+Left` | Outside the 3D view |
+| Next view | `Alt+Right` | Outside the 3D view |
 | Jump to last alert | `J` `E` | Always |
 | Save view 1 | `J` `M` `1` | Always |
 | Go to saved view 1 | `J` `1` | Always |
@@ -902,20 +902,20 @@ Only the commands this preset changes are listed (261). Everything else is as in
 | Distribute vertically | — | |
 | Align to grid | `Ctrl+Shift+D` | Something selected |
 | Lasso select | `S` `L` | Not on schematics, no tool active |
-| Flip to other side | `F` | On boards, outside 3D view, either something selected or while moving or placing objects |
-|  | `L` | On boards, either while moving or placing objects or in 3D view and something selected |
-| Lock selection | `L` | On boards, no tool active, not moving or placing objects, not dragging, outside 3D view, selection not locked |
-| Unlock selection | `L` | On boards, no tool active, not moving or placing objects, not dragging, outside 3D view, selection locked |
+| Flip to other side | `F` | On boards, outside the 3D view, either something selected or while moving or placing objects |
+|  | `L` | On boards, either while moving or placing objects or in the 3D view and something selected |
+| Lock selection | `L` | On boards, no tool active, not moving or placing objects, not dragging, outside the 3D view, selection not locked |
+| Unlock selection | `L` | On boards, no tool active, not moving or placing objects, not dragging, outside the 3D view, selection locked |
 | Swap selected components | `Alt+S` | Always |
 |  | `Mod+Alt+S` | Always |
 | Change footprint… | `F` | On schematics, no tool active, not moving or placing objects, not dragging |
 |  | `T` `W` `F` | Not on schematics |
 |  | `Alt+Shift+F` | Always |
 | Replace with library part… | `T` `W` `L` | Not on schematics |
-| Nudge selection left | `Mod+Left` | Either canvas focused or in 3D view, something selected, unless canvas focused and either nothing selected or while moving or placing objects |
-| Nudge selection right | `Mod+Right` | Either canvas focused or in 3D view, something selected, unless canvas focused and either nothing selected or while moving or placing objects |
-| Nudge selection up | `Mod+Up` | Either canvas focused or in 3D view, something selected, unless canvas focused and either nothing selected or while moving or placing objects |
-| Nudge selection down | `Mod+Down` | Either canvas focused or in 3D view, something selected, unless canvas focused and either nothing selected or while moving or placing objects |
+| Nudge selection left | `Mod+Left` | Either canvas focused or in the 3D view, something selected, unless canvas focused and either nothing selected or while moving or placing objects |
+| Nudge selection right | `Mod+Right` | Either canvas focused or in the 3D view, something selected, unless canvas focused and either nothing selected or while moving or placing objects |
+| Nudge selection up | `Mod+Up` | Either canvas focused or in the 3D view, something selected, unless canvas focused and either nothing selected or while moving or placing objects |
+| Nudge selection down | `Mod+Down` | Either canvas focused or in the 3D view, something selected, unless canvas focused and either nothing selected or while moving or placing objects |
 | Select net | — | |
 | Delete objects by clicking | — | |
 | Select inside area | — | |
@@ -1030,7 +1030,7 @@ Only the commands this preset changes are listed (261). Everything else is as in
 |  | `T` `R` | On boards |
 | Interactive diff pair length tuning | `8` | On boards, not routing |
 |  | `T` `I` | On boards |
-| Diff pair skew tuning | `9` | On boards, not routing, outside 3D view |
+| Diff pair skew tuning | `9` | On boards, not routing, outside the 3D view |
 | Length tuning: amplitude − | `4` | While length tuning |
 | Length tuning: amplitude + | `3` | While length tuning |
 | Length tuning: gap − | `2` | While length tuning |
@@ -1080,10 +1080,10 @@ Only the commands this preset changes are listed (261). Everything else is as in
 | Fit document | `V` `D` | Unless on boards and while routing |
 |  | `Mod+PageDown` | On boards |
 |  | `Mod+0` | Always |
-| Zoom in | `+` | Unless on boards and outside 3D view |
+| Zoom in | `+` | Unless on boards and outside the 3D view |
 |  | `Mod++` | Always |
 | Zoom out | `Mod+-` | Always |
-|  | `-` | Unless on boards and outside 3D view |
+|  | `-` | Unless on boards and outside the 3D view |
 | Zoom in at cursor | `F1` | Always |
 |  | `PageUp` | Always |
 |  | `Shift+PageUp` | Not on boards |
@@ -1101,10 +1101,10 @@ Only the commands this preset changes are listed (261). Everything else is as in
 | View configuration… | `Mod+L` | On boards, not tuning |
 | 3D layout mode | `Alt+3` | On boards |
 |  | `3` | On boards, not routing, not tuning, no tool active |
-| 3D: view from top | `Z` | On boards, in 3D view |
-|  | `0` | On boards, in 3D view |
-| 3D: view from bottom | `Shift+Z` | On boards, in 3D view |
-|  | `9` | On boards, in 3D view |
+| 3D: view from top | `Z` | On boards, in the 3D view |
+|  | `0` | On boards, in the 3D view |
+| 3D: view from bottom | `Shift+Z` | On boards, in the 3D view |
+|  | `9` | On boards, in the 3D view |
 | Cycle single-layer view | `H` | On boards |
 |  | `Shift+S` | On boards |
 | Show unrouted connections | — | |
@@ -1112,8 +1112,8 @@ Only the commands this preset changes are listed (261). Everything else is as in
 | Jump to object… | — | |
 | Jump to location… | — | |
 | Highlight net | `` ` `` | Always |
-| Next layer | `+` | On boards, outside 3D view |
-| Previous layer | `-` | On boards, outside 3D view |
+| Next layer | `+` | On boards, outside the 3D view |
+| Previous layer | `-` | On boards, outside the 3D view |
 | Next signal layer | — | |
 | Clear filter and net highlight | `~` | Always |
 |  | `Shift+C` | Not on boards |
@@ -1356,7 +1356,7 @@ Only the commands this preset changes are listed (21). Everything else is as in 
 | Command | Keys | Context |
 | --- | --- | --- |
 | Fit design | `F2` | Always |
-|  | `F` | Outside 3D view |
+|  | `F` | Outside the 3D view |
 | Zoom in | `F11` | Always |
 |  | `+` | Not on boards |
 |  | `Mod+=` | Always |
@@ -1428,8 +1428,8 @@ Only the commands this preset changes are listed (272). Everything else is as in
 | Distribute vertically | `Alt+Shift+V` | Something selected |
 | Align to grid | `Alt+G` | Something selected |
 | Lasso select | `Shift+L` | No tool active |
-| Flip to other side | `F` | On boards, outside 3D view, either something selected or while moving or placing objects |
-|  | `L` | On boards, in 3D view, either something selected or while moving or placing objects |
+| Flip to other side | `F` | On boards, outside the 3D view, either something selected or while moving or placing objects |
+|  | `L` | On boards, in the 3D view, either something selected or while moving or placing objects |
 | Find similar objects… | `Mod+E` | Either on boards or on schematics, something selected, no tool active |
 | Lock selection | `Mod+Shift+L` | On boards, something selected |
 | Unlock selection | `Mod+Alt+Shift+L` | On boards, something selected |
@@ -1609,7 +1609,7 @@ Only the commands this preset changes are listed (272). Everything else is as in
 | Set custom snap spacing… | — | |
 | Toggle units (mil / mm) | `Mod+K` `Mod+U` | Always |
 | Measure distance | `M` | No tool active |
-| View configuration… | `L` | On boards, no tool active, unless in 3D view and either something selected or while moving or placing objects |
+| View configuration… | `L` | On boards, no tool active, unless in the 3D view and either something selected or while moving or placing objects |
 | Cycle single-layer view | — | |
 | Show all commands | `Mod+K` | Always |
 |  | `Mod+Shift+P` | Always |
@@ -1620,9 +1620,9 @@ Only the commands this preset changes are listed (272). Everything else is as in
 | Next layer | `]` | On boards, not tuning |
 | Previous layer | `[` | On boards, not tuning |
 | Previous view | `Mod+[` | Always |
-|  | `Alt+Left` | Outside 3D view |
+|  | `Alt+Left` | Outside the 3D view |
 | Next view | `Mod+]` | Always |
-|  | `Alt+Right` | Outside 3D view |
+|  | `Alt+Right` | Outside the 3D view |
 | Jump to last alert | — | |
 | Save view 1 | — | |
 | Go to saved view 1 | — | |

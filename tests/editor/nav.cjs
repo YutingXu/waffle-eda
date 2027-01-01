@@ -187,7 +187,7 @@ if(KM.describeWhen){
   assert.equal(KM.describeWhen(""),"");
   assert.equal(KM.describeWhen("(placing || dragging) && schematic"),"On schematics, either while a tool is active or while dragging");
   assert.equal(KM.describeWhen("placing || dragging"),"While a tool is active or while dragging");
-  assert.equal(KM.describeWhen("pcb && !(view3d && selection) && !sticky"),"On boards, unless in 3D view and something selected, no objects following the pointer");
+  assert.equal(KM.describeWhen("pcb && !(view3d && selection) && !sticky"),"On boards, unless in the 3D view and something selected, no objects following the pointer");
   assert.equal(KM.contextOf("pcb","pcb && !placing"),"pcb && !placing","the command's scope is named once");
   assert.equal(KM.contextOf("pcb || schematic","selection"),"(pcb || schematic) && selection","an alternative scope keeps its brackets");
   const pcbState={kind:"pcb",tool:"select",canvas:true},schState={kind:"schematic",tool:"select",canvas:true};

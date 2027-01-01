@@ -127,6 +127,32 @@ const {pathToFileURL} = require("node:url");
       await select.selectOption("pcb"); assert.equal(await row("undo").count(), 1, "what works everywhere is listed"); assert.equal(await row("start-wire").count(), 0); assert.match(await status(), /on boards, including/); const n = await count();
       await choose(shortcut("route", 0), "Schematics"); assert.equal(await count(), n); await choose(shortcut("route", 0), "Boards"); await choose(shortcut("route", 0), "Schematics");
       await select.selectOption("view3d"); await select.selectOption("pcb"); assert.equal(await count(), n - 1);
+      await choose(shortcut("route", 0), "Schematics"); assert.equal(await count(), n - 1); await search.fill("route"); await page.waitForTimeout(150); assert.equal(await count(), n - 2, "a search is another filter");
+    });
+    await test("a command that stays in view shows the shortcuts it has elsewhere", async () => {
+      await page.evaluate(() => WaffleKeymap.setBindings("toggle-units", [{key: "Q", when: "schematic"}, {key: "F9", when: "pcb"}])); await page.locator(".keymap-dialog .ui-sheet-toolbar select").selectOption("pcb");
+      await row("toggle-units").locator(".ui-chip-remove").click(); assert.match(await row("toggle-units").textContent(), /Q.*Schematics/);
+    });
+    await test("the place that is ticked changes nothing, and two rows that become one keep the keyboard", async () => {
+      await page.evaluate(() => { WaffleKeymap.addBinding("undo", "F8", "view3d"); WaffleKeymap.setBindings("toggle-units", [{key: "F9", when: "pcb"}, {key: "F9", when: "schematic"}]); });
+      const before = await stored(); await choose(shortcut("undo", 1), "3D view"); assert.equal(await stored(), before); assert.doesNotMatch(await status(), /now works/);
+      await choose(shortcut("toggle-units", 1), "Boards"); assert.deepEqual(await keys("toggle-units"), ["F9 [pcb]"]); assert.ok(await place(row("toggle-units")).evaluate(n => n === document.activeElement));
+    });
+    await test("a key that stands in for another has its place from there", async () => {
+      await page.evaluate(async () => { await WaffleLazy.need("WafflePrefs"); WafflePrefs.set("routing.spaceCyclesCorner", true); });
+      const r = shortcut("route-bend", 1); assert.equal(await r.locator(".km-where").textContent(), "BoardsWhile routing"); assert.equal(await place(r).count(), 0); assert.match(await r.locator(".km-place").getAttribute("data-tooltip"), /stands in for Space\.$/); assert.equal(await place(shortcut("route-bend", 0)).count(), 1);
+      await page.evaluate(() => WafflePrefs.reset(["routing.spaceCyclesCorner"]));
+    });
+    await test("the × of a long shortcut and the end of a long recording are in view in a narrow window", async () => {
+      await page.setViewportSize({width: 850, height: 700});
+      try {
+        await page.evaluate(() => { WaffleKeymap.setPreset("modern"); WaffleKeymap.addBinding("save", "Ctrl+Alt+Shift+K Ctrl+Alt+Shift+S"); });
+        for (const r of [row("grid"), shortcut("save", 1)]) await r.locator(".ui-chip-remove").click({trial: true});
+        assert.match(await shortcut("save", 1).locator(".ui-shortcut-edit").getAttribute("data-tooltip"), /^Control\+Alt\+Shift\+K, then Control\+Alt\+Shift\+S\n/);
+        await record("undo"); for (const k of ["Control+k", "Control+Alt+Shift+U"]) await page.keyboard.press(k);
+        const [box, last] = await recorder.evaluate(n => [n, [...n.querySelectorAll(":scope > span .ui-shortcut-cap")].at(-1)].map(x => { const r = x.getBoundingClientRect(); return [r.left, r.right]; })); assert.ok(last[0] > box[0] && last[1] < box[1], "the last key shows");
+        assert.equal(await page.locator('.keymap-dialog tr[data-state="recording"]').evaluate(n => n.getBoundingClientRect().height), 36);
+      } finally { await page.setViewportSize({width: 1440, height: 900}); }
     });
     await test("a place chosen while a key is recorded is saved with it, as one change", async () => {
       await record("route"); const r = page.locator('.keymap-dialog tr[data-state="recording"]'), height = () => r.evaluate(n => n.getBoundingClientRect().height); assert.equal(await r.getAttribute("data-more"), "route"); assert.equal(await height(), 36);
@@ -136,6 +162,8 @@ const {pathToFileURL} = require("node:url");
       const revision = await page.evaluate(() => WaffleKeymap.revision); await menu.getByRole("menuitemradio", {name: "Boards"}).click(); await recorder.waitFor({state: "detached"});
       assert.ok((await keys("route")).includes("Mod+J [pcb]")); assert.equal(await page.evaluate(() => WaffleKeymap.revision), revision + 1); assert.match(await status(), /Route: Ctrl\+J, on boards\./); assert.match((await focused()).join(), /J.*,where$/);
       await record("save"); await page.keyboard.press("Control+Alt+9"); await place(r).click(); await menu.waitFor(); await page.keyboard.press("Escape"); await recorder.waitFor({state: "detached"}); assert.ok((await keys("save")).includes("Mod+Alt+9"), "closing the menu saves too");
+      await record("save"); await page.keyboard.press("F9"); await place(r).click(); await menu.waitFor(); await place(r).click(); await recorder.waitFor({state: "detached"}); assert.ok((await keys("save")).includes("F9"), "so does its own button");
+      await record("save"); await page.keyboard.press("F8"); await place(r).hover(); await page.mouse.down(); await page.waitForTimeout(1500); assert.equal(await recorder.count(), 1, "a press on it stops the clock"); await page.mouse.move(5, 5); await page.mouse.up(); await recorder.waitFor({state: "detached"}); assert.ok((await keys("save")).includes("F8"), "released elsewhere, the clock goes on");
     });
     await test("a press elsewhere ends a recording whose menu is open, and does what it says", async () => {
       await record("route"); await place(page.locator('.keymap-dialog tr[data-state="recording"]')).click(); await menu.waitFor();
@@ -145,6 +173,7 @@ const {pathToFileURL} = require("node:url");
     await test("a new key takes the finer rule that Waffle's own keys of the command share, and says so", async () => {
       await record("route-via"); await page.keyboard.press("Control+j"); await page.keyboard.press("Enter"); await page.waitForTimeout(100);
       assert.ok((await keys("route-via")).includes("Mod+J [routing]")); assert.match(await status(), /Add via while routing: Ctrl\+J, on boards, while routing\./); assert.match(await shortcut("route-via", 1).locator(".km-where").textContent(), /^BoardsWhile routing$/);
+      await page.locator(".keymap-dialog .ui-segmented > *", {hasText: /^All \(/}).click(); await record("route-width-prev"); await page.keyboard.press("Shift+Q"); await page.keyboard.press("Enter"); assert.deepEqual(await keys("route-width-prev"), ["Shift+Q [routing]"], "another set's rule, where this one has no key");
     });
     await test("an imported condition works, reads Custom and is exported unchanged, and a place replaces it", async () => {
       const typed = "pcb && tool == via"; await page.evaluate(() => WaffleKeymap.resetAll()); await load(JSON.stringify({format: "atrium-keys", version: 1, preset: "altium", bindings: {save: [{key: "F9", when: typed}], undo: [{key: "F8", when: "pcb"}]}}));
@@ -155,6 +184,7 @@ const {pathToFileURL} = require("node:url");
     });
     await test("the words of places and finer rules are found", async () => {
       await search.fill("while length tuning"); await page.waitForTimeout(150); assert.equal(await row("length-gap-up").count(), 1); await search.fill("saved views"); await page.waitForTimeout(150); assert.equal(await row("views-rename").locator(".km-where").textContent(), "Saved views"); assert.equal(await place(row("views-rename")).count(), 0);
+      await search.fill("editor"); await page.waitForTimeout(150); assert.equal(await row("undo").count(), 0, "a tooltip's sentences are not searched"); await search.fill("saved views"); await page.waitForTimeout(150);
       await record("views-rename"); await page.keyboard.press("F9"); await page.keyboard.press("Enter"); assert.deepEqual(await keys("views-rename"), ["F2", "F9"], "a list's command takes a key too");
     });
     await test("a key that another window took away meanwhile is not changed, and the dialog says so", async () => {

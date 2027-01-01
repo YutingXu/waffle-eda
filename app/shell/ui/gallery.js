@@ -40,7 +40,7 @@ globalThis.WaffleUIGallery = (() => {
     };
     const recorder = () => {
       const r = k.el("span", "ui-shortcut-recorder"), help = k.el("small");
-      help.append(keycap("Enter", "inline"), " · ", keycap("Escape", "inline"));
+      help.append("· ", keycap("Enter", "inline"), " · ", keycap("Escape", "inline"));
       r.append(keycap("Mod+K", "inline"), help); return r;
     };
     const menu = () => {

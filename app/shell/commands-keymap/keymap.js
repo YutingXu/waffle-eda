@@ -279,7 +279,7 @@ globalThis.WaffleKeymap = (() => {
     moving:"while moving","!moving":"not moving",selection:"something selected","!selection":"nothing selected",canvas:"canvas focused","!canvas":"outside the canvas",
     rotatable:"selection can rotate","!rotatable":"nothing to rotate",corners:"while drawing corners","!corners":"not drawing corners",takesBack:"with a point to take back","!takesBack":"no point to take back",allLocked:"selection locked","!allLocked":"selection not locked",tuning:"while length tuning","!tuning":"not tuning",canProperties:"tool has properties","!canProperties":"tool has no properties",
     suggestion:"route ghost shown",suggestTab:"route ghost takes the Properties key",busRouting:"while routing a bus",cursorAt:"keyboard cursor shown","!cursorAt":"no keyboard cursor",dragging:"while dragging","!dragging":"not dragging",carrying:"while moving or placing objects","!carrying":"not moving or placing objects",busy:"while a tool or a drag is under way","!busy":"no tool or drag under way",
-    view3d:"in 3D view","!view3d":"outside 3D view",sticky:"while objects follow the pointer","!sticky":"no objects following the pointer",true:"always",false:"never"};
+    view3d:"in the 3D view","!view3d":"outside the 3D view",sticky:"while objects follow the pointer","!sticky":"no objects following the pointer",true:"always",false:"never"};
   const TOOL_WORDS={select:"Select",route:"Route",via:"Via",place:"Place",pan:"Pan",label:"Label",measure:"Measure","move-object":"Move"};
   // Lists that run their own keymap commands (registerCommand `focus`).
   const FOCUS_WORDS={library:"in the Library list",views:"in the Saved views list",slides:"in the Slides strip"};
@@ -462,7 +462,7 @@ globalThis.WaffleKeymap = (() => {
   // What the user changed, by command: {add, remove} rows, which hold in every set (with `clear`, none of a set's own
   // keys count), or the whole `list` as an older file has it, made in `set`. In that set the command goes on without the
   // keys that the set gained since 0.8.7, and until it is `edited` here all its keys there rank as the user's, as they did.
-  // A removed row has `at` when it was removed here, where the gained keys show too; builds from before them keep `at`.
+  // A removed row has `at` (0, or 1: see setKeys) when it was removed here, where the gained keys show too; builds from before them keep `at`.
   // With `current`, the contexts of the added rows are as the user has them here; without, see renewed().
   let presetName="altium",user=new Map(),newer=false,compiled=null,bindingRevision=0;
   const listeners=new Set();
@@ -1022,7 +1022,8 @@ globalThis.WaffleKeymap = (() => {
     return effective(id).map(x=>({key:normalize(x.key),when:x.when||"",source:x.source}));
   }
   // Only what differs from the keys shown is a change. A key that is added again after it was removed leaves no trace, unless
-  // this set does not have it: then it is in both lists, as another set that has it goes on without it.
+  // this set does not have it: then it is in both lists, as another set that has it goes on without it. One that the user had
+  // added before stays added, for the sets without it.
   function setBindings(id,list){commit(()=>setKeys(id,list));}
   function setKeys(id,list){
     if(list==null)user.delete(id);
@@ -1037,11 +1038,14 @@ globalThis.WaffleKeymap = (() => {
         user.set(id,change);
         // What the set would still give the command is removed: first a row's key, and then the one it had in 0.8.7.
         for(let more;(more=without(effective(id),next)).length;)change.remove=[...change.remove,...more.map(x=>({key:keyText(x.key),when:x.when||"",at:0}))];
+        // (`at` 1: the user had given the command this key of the set too, in another set.)
+        change.remove=change.remove.map(x=>has(own.add,x)&&has(remove,x)?{...x,at:1}:x);
         for(const x of change.add.filter(x=>has(change.remove,x))){
           const {add,remove}=change,both=[x,...base(id).filter(y=>y.was&&sameKey(x,y)).map(y=>({key:y.was,when:y.when}))]; // (its key in 0.8.7 went with it)
           Object.assign(change,{add:without(add,[x]),remove:without(remove,both)});
           const shown=effective(id);
           if(without(next,shown).length||without(shown,next).length)Object.assign(change,{add,remove});
+          else if(remove.find(y=>sameKey(x,y)).at)change.add=add;
         }
         if(!change.add.length&&!change.remove.length&&!change.clear&&!older)user.delete(id);
       }else user.set(id,{list:next,set:presetName});

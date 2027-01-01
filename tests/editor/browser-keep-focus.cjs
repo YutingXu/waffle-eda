@@ -147,6 +147,7 @@ const show = process.argv.includes("--show");
       await save.locator(".ui-shortcut-edit").first().focus(); await page.keyboard.press("Enter"); await page.keyboard.press("F6"); await page.keyboard.press("Enter"); assert.match(await at(), /^save:Change .*F6/);
       await page.keyboard.press("Enter"); await page.keyboard.press("Escape"); assert.match(await at(), /^save:Change .*F6/);
       await save.locator(".ui-chip-remove").first().focus(); await page.keyboard.press("Enter"); assert.match(await at(), /^save:Remove F8/);
+      await page.evaluate(() => WaffleKeymap.addBinding("save", "F5")); await page.locator('.keymap-dialog [data-more="save"] .ui-chip-remove').last().focus(); await page.keyboard.press("Enter"); assert.match(await at(), /^save:Remove F/, "the last shortcut gone, the keyboard stays with the command");
       await save.locator("[data-key=where]").focus(); await page.keyboard.press("Enter"); await page.locator(".nav-menu.action-menu").waitFor(); await page.evaluate(() => WaffleKeymap.addBinding("undo", "Ctrl+Alt+7")); await page.waitForTimeout(150);
       assert.equal(await page.locator(".nav-menu.action-menu").count(), 1, "a change of the key map leaves an open menu");
       await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter"); await page.waitForTimeout(150); assert.match(await at(), /^save:Where .* Schematics$/);

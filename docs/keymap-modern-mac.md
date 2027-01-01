@@ -70,8 +70,8 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Shift+R` | Rotate clockwise | Selection can rotate, not routing, either while moving or placing objects or while a tool is active | Rotate the other way while placing; routing conflict mode while routing. |
 | `Mod+R` | Rotate anticlockwise | Selection can rotate, not routing | Rotate the selection without picking it up. |
 | `Mod+Shift+R` | Rotate clockwise | Selection can rotate, not routing | Rotate the selection clockwise. |
-| `F` | Flip to other side | On boards, outside 3D view, either something selected or while moving or placing objects | KiCad: F flips a part to the other side. In 3D, flip the view (L flips the part). |
-| `L` | Flip to other side | On boards, in 3D view, either something selected or while moving or placing objects | Layers (View configuration). In 3D with something selected, L flips it to the other side, as in the Altium-style set, because F flips the view there. |
+| `F` | Flip to other side | On boards, outside the 3D view, either something selected or while moving or placing objects | KiCad: F flips a part to the other side. In 3D, flip the view (L flips the part). |
+| `L` | Flip to other side | On boards, in the 3D view, either something selected or while moving or placing objects | Layers (View configuration). In 3D with something selected, L flips it to the other side, as in the Altium-style set, because F flips the view there. |
 | `Shift+H` | Mirror horizontally | On schematics, either something selected or while a tool is active or while moving or placing objects | Figma: flip horizontal (schematic mirror X). |
 | `Shift+V` | Mirror vertically | On schematics, either something selected or while a tool is active or while moving or placing objects | Figma: flip vertical (schematic mirror Y); on boards, the via tool; while routing, the via size chooser. |
 | `V` | Select tool | Not routing | Figma: V is the move/select tool. While routing, V adds a via (KiCad). |
@@ -93,7 +93,7 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Shift+U` | Interactive diff pair length tuning | On boards, no tool active | Differential pair length tuning. |
 | `M` | Measure distance | No tool active | Measure. While routing, M cycles the corner mode (90°, 45°, free). |
 | `Shift+M` | Measure primitives | On boards, no tool active | Measure clearance between primitives. |
-| `L` | View configuration… | On boards, no tool active, unless in 3D view and either something selected or while moving or placing objects | Layers (View configuration). In 3D with something selected, L flips it to the other side, as in the Altium-style set, because F flips the view there. |
+| `L` | View configuration… | On boards, no tool active, unless in the 3D view and either something selected or while moving or placing objects | Layers (View configuration). In 3D with something selected, L flips it to the other side, as in the Altium-style set, because F flips the view there. |
 | `C` | Annotate mode | No tool active | Figma: C is comments (annotate mode). |
 | `Shift+L` | Lasso select | No tool active | Lasso select. |
 | `G` | Next snap spacing | Always | Next snap grid. |
@@ -109,17 +109,17 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `PageDown` | Zoom out at cursor | Always | Zoom out at the cursor. |
 | `Mod+[` | Previous view | Always | Safari, Finder, Xcode: Back (view history). |
 | `Mod+]` | Next view | Always | Forward (view history). |
-| `Alt+Left` | Previous view | Outside 3D view | Previous view, where the layout has no [ key (German, French). |
-| `Alt+Right` | Next view | Outside 3D view | Next view, as ⌥←. |
+| `Alt+Left` | Previous view | Outside the 3D view | Previous view, where the layout has no [ key (German, French). |
+| `Alt+Right` | Next view | Outside the 3D view | Next view, as ⌥←. |
 | `]` | Next layer | On boards, not tuning | Figma: ] and [ move through layers. Next copper layer (also while routing). |
 | `[` | Previous layer | On boards, not tuning | Previous copper layer. |
 | `*` | Next signal layer | On boards | Next signal layer (Altium's numpad *). |
 | `1` | Board planning mode | On boards, not routing, not tuning, no tool active | Board planning mode. |
 | `2` | 2D layout mode | On boards, not routing, not tuning, no tool active | 2D layout. While routing, add a via (Altium 2). |
 | `3` | 3D layout mode | On boards, not routing, not tuning, no tool active | 3D view. While routing, next track width. |
-| `0` | 3D: view from top | On boards, in 3D view | 3D: view from the top. |
-| `9` | 3D: view from bottom | On boards, in 3D view | 3D: view from the bottom. |
-| `F` | 3D: flip board | On boards, in 3D view | KiCad: F flips a part to the other side. In 3D, flip the view (L flips the part). |
+| `0` | 3D: view from top | On boards, in the 3D view | 3D: view from the top. |
+| `9` | 3D: view from bottom | On boards, in the 3D view | 3D: view from the bottom. |
+| `F` | 3D: flip board | On boards, in the 3D view | KiCad: F flips a part to the other side. In 3D, flip the view (L flips the part). |
 | `Mod+B` | Projects panel | Always | VS Code, Xcode: toggle the left side bar (Projects). |
 | `Mod+Alt+I` | Properties panel | Always | Safari, Chrome: ⌥⌘I is the inspector. Properties panel. |
 | `Mod+I` | Properties panel | Always | Finder: Get Info. Properties panel. |

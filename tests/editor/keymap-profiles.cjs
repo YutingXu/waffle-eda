@@ -291,7 +291,11 @@ let moves = 0;
 for (const preset of presets) {
   keymap.setPreset(preset.id);
   const stored = keymap.exportJSON();
-  for (const command of keymap.commands()) if (!where.fresh(command).label || where.fresh(command).custom) placeProblems.push(`${preset.id} ${command.id}: no place for a new key`);
+  for (const command of keymap.commands()) {
+    if (!where.fresh(command).label || where.fresh(command).custom) placeProblems.push(`${preset.id} ${command.id}: no place for a new key`);
+    // (A key recorded in one set keeps its rule in the others.)
+    for (const set of presets) for (const {when} of keymap.setRows(command.id, set.id)) if (where.of(command, when || "").custom) placeProblems.push(`${preset.id} ${command.id} (${when}, from ${set.id}): no place`);
+  }
   for (const command of keymap.commands()) for (const {key, row} of keymap.table().byCommand.get(command.id) || []) {
     const at = where.of(command, row.when || ""), name = `${preset.id} ${command.id} ${key} (${at.expr})`;
     if (!at.label || at.custom) placeProblems.push(`${name}: no place`);
@@ -317,6 +321,20 @@ assert.equal(placeProblems.length, 0, `${placeProblems.length} places are wrong\
   keymap.setPreset("altium"); assert.ok(has()); keymap.removeBinding("route", row); keymap.setPreset("kicad"); assert.ok(!has());
   keymap.addBinding("route", row.key, row.when); assert.ok(has()); keymap.resetAll();
 }
+// A key that the user gave a command in a set without it stays there after it is moved and put back in a set that has it.
+{
+  const lost = [], own = presets.map(set => [set.id, new Map(keymap.commands().map(c => [c.id, keymap.setRows(c.id, set.id).filter(x => x.key).map(x => ({key: keymap.normalize(x.key), when: x.when || ""}))]))]);
+  const same = (a, b) => a.key === b.key && a.when === b.when, [altium] = own, kicad = own.find(([id]) => id === "kicad");
+  for (const [id, rows] of altium[1]) for (const row of rows) if (!kicad[1].get(id).some(x => same(x, row))) {
+    const has = () => keymap.bindingsFor(id).some(x => same(x, row)), away = row.when === "schematic" ? "pcb" : "schematic";
+    keymap.setPreset("kicad"); keymap.addBinding(id, row.key, row.when); if (!has()) continue;
+    keymap.setPreset("altium"); keymap.setWhen(id, row, away); keymap.setWhen(id, {key: row.key, when: away}, row.when);
+    keymap.setPreset("kicad"); if (!has()) lost.push(`${id} ${row.key}`); keymap.resetAll();
+  }
+  assert.deepEqual(lost, []);
+}
+// Where the set has no key for a command, a new one takes the rule that the command's keys in the other sets share.
+keymap.setPreset("altium"); assert.deepEqual(keymap.bindingsFor("route-width-prev"), []); assert.deepEqual(where.fresh(keymap.command("route-width-prev")).rule, ["routing"]);
 console.log(`PASS every shortcut has a place; ${moves} moves to another place and back leave nothing behind.`);
 
 // No preset uses every comparison, so each operator is checked directly: how it runs, its words, and its source.
