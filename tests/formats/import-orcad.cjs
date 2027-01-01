@@ -602,6 +602,8 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     assert.equal(doc.items[1].schPaint.parameters.badSize.size, undefined);
     assert.equal(lib[0].symbol.shapes[0].schPaint.size, undefined);
     Waffle.validate(Object.assign(Waffle.project("Scrubbed", []), {documents: scrubbed.documents, library: scrubbed.library}));
+  }
+}
 // PR-A F3: geometry budget, BMP/picture safety, prototype guards, title block modes, bus entries, sheet bounds and sheetsymbol rounding.
 {
   const R = WaffleOrcadRecords;
@@ -760,6 +762,8 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     const [sym] = runF3([{parts: [blk]}]).items.filter(i => i.kind === "sheetsymbol");
     assert.strictEqual(sym.w, 25.4, "sheetsymbol w has no IEEE-754 noise");
     assert.strictEqual(sym.h, 25.4, "sheetsymbol h has no IEEE-754 noise");
+  }
+}
 // PR-A F4:
 {
   const R = WaffleOrcadRecords, placed = {displays: [], pairs: [], turns: 0, mirror: false, name: "", library: "", box: []};
@@ -1025,6 +1029,8 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     const mChild = imported([top], syms, pkgs, {below: {SUB: [sub0, sub1]}, tree});
     assert.equal(mChild.nets.A, "R1.1 R2.1", "child schematic port joins same-folder off-page connector in placement 1");
     assert.equal(mChild.nets.B, "R11.1 R12.1", "child schematic port joins same-folder off-page connector in placement 2 without cross-talk");
+  }
+}
 // PR-A F5: Multi-file linking, hierarchy, settle(), unloop(), cover(), annotate(), link() & path normalization.
 {
   const R = WaffleOrcadRecords, placed = {displays: [], pairs: [], turns: 0, mirror: false, name: "", library: "", box: []};
