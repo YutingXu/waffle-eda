@@ -283,10 +283,17 @@ assert.equal(contextProblems.length, 0, `${contextProblems.length} shortcut cont
 console.log(`PASS ${contexts} shortcut contexts in ${presets.length} profiles name each clause once, in words, as the key runs.`);
 
 // The Keyboard shortcuts dialog gives every shortcut of every set a place, offers only places where it can act, and a place
-// that is chosen and put back leaves the stored key map as it was. An extension's own condition is a finer rule.
+// that is chosen and put back leaves the stored key map as it was. What it says of a place is true in every kind of
+// document, also for an extension's command with a scope or a tool of its own.
 require(appFile("keymap-editor.js"));
-const where = globalThis.WaffleKeymapEditor.places(keymap), placeProblems = [], odd = keymap.registerCommand({id: "test.odd", title: "Odd", when: "tool == odd",
-  defaultKeys: [{key: "Alt+F9", when: "pcb && tool == odd"}, "Alt+F8"]});
+const where = globalThis.WaffleKeymapEditor.places(keymap), placeProblems = [], odd = [["tool == odd", "pcb && tool == odd", "!pcb"], ["!pcb", "!schematic", "routing"], ["!schematic", "!pcb", "routing"]].map(([when, ...rules], n) =>
+  keymap.registerCommand({id: "test.odd-" + n, title: "Odd", when, defaultKeys: ["Alt+F8", ...rules.map((when, i) => ({key: "Alt+F" + (9 + i), when}))]}));
+const KINDS = {all: ["pcb", "schematic", "drawing", "panel"], schematic: ["schematic"], pcb: ["pcb"], view3d: ["pcb"], other: ["drawing", "panel"]}, design = list => list.filter(kind => /^(pcb|schematic)$/.test(kind)).join(), worksIn = new Map();
+const kindsOf = expr => {
+  const runs = keymap.compileWhen(expr) || (() => true);
+  if (!worksIn.has(expr)) worksIn.set(expr, KINDS.all.filter(kind => keymap.contexts().some(s => s.kind === kind && (runs(s, s.canvas) || runs({...s, tool: "odd"}, s.canvas)))));
+  return worksIn.get(expr);
+};
 let moves = 0;
 for (const preset of presets) {
   keymap.setPreset(preset.id);
@@ -300,8 +307,9 @@ for (const preset of presets) {
     const at = where.of(command, row.when || ""), name = `${preset.id} ${command.id} ${key} (${at.expr})`;
     if (!at.label || at.custom) placeProblems.push(`${name}: no place`);
     if (at.choices.length && !at.choices.includes(at.place)) placeProblems.push(`${name}: its own place is not offered`);
-    const acts = kind => keymap.statesOf(at.expr).some((on, i) => on && keymap.contexts()[i].kind === kind);
-    if (at.place?.id === "all" && acts("pcb") !== acts("schematic")) placeProblems.push(`${name}: reads Everywhere and never works ${acts("pcb") ? "on schematics" : "on boards"}`);
+    const works = kindsOf(at.expr), reads = KINDS[at.place?.id];
+    if (at.place && design(works) !== design(reads || [])) placeProblems.push(`${name}: reads ${at.label} and works in: ${works}`);
+    if (at.place && /works/i.test(at.tip) && String(works) !== String(reads)) placeProblems.push(`${name}: says "${at.tip}" and works in: ${works}`);
     for (const place of at.choices) {
       const when = where.when(command, at.rule, place, key), there = where.of(command, when);
       if (there.place !== place || there.custom) placeProblems.push(`${name}: ${place.label} reads ${there.label}`);
@@ -315,7 +323,7 @@ for (const preset of presets) {
     }
   }
 }
-odd.dispose();
+odd.forEach(command => command.dispose());
 assert.equal(placeProblems.length, 0, `${placeProblems.length} places are wrong\n${placeProblems.slice(0, 30).join("\n")}`);
 // A key that was removed in one set and is given again in a set without it is kept there: only what the set has leaves no trace.
 {
