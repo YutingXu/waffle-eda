@@ -28,13 +28,18 @@ globalThis.WaffleKeymapEditor = (() => {
   function places(api){
     const PLACE=new Set(["pcb","schematic","view3d","!pcb","!schematic"]),cut=new Map(),shorter=new Map(),design=api.contexts().map(s=>s.kind==="pcb"||s.kind==="schematic");
     const clauses=when=>{if(!cut.has(when)){const e=api.parseWhen(api.contextOf("",when));cut.set(when,e?(e.and||[e]).map(x=>api.whenText(x,1)):[]);}return cut.get(when);};
-    const alike=(a,b)=>a.length===b.length&&a.every(x=>b.includes(x)),acts=when=>api.statesOf(when).includes(true);
+    // The states in which a condition holds. One that names an extension's own tool has them a second time, with that tool active.
+    const tools=new Set(api.contexts().map(s=>s.tool)),states=when=>{
+      const active=when.replace(/\btool == ([\w.-]+)/g,(text,tool)=>tools.has(tool)?text:"true");
+      return active===when?api.statesOf(when):[...api.statesOf(when),...api.statesOf(active)];
+    };
+    const alike=(a,b)=>a.length===b.length&&a.every(x=>b.includes(x)),acts=when=>states(when).includes(true);
     const ruleOf=(cmd,when)=>clauses(when).filter(x=>!PLACE.has(x)&&!clauses(cmd.when).includes(x));
     // The place of a condition is the smallest that holds it on schematics and boards: what is only kept off boards reads
     // Schematics, though it works in drawings and panels too. `strict` counts those.
-    const within=(when,p,strict)=>{const at=api.statesOf(p.when);return api.statesOf(when).every((v,i)=>!v||at[i]||!strict&&!design[i]);};
+    const within=(when,p,strict)=>{const at=api.statesOf(p.when),n=at.length;return states(when).every((v,i)=>!v||at[i%n]||!strict&&!design[i%n]);};
     const smallest=when=>[...PLACES,ELSEWHERE].findLast(p=>within(when,p));
-    // A rule that holds in no state the key map knows, such as an extension's own tool, says nothing about the place.
+    // A rule that holds in no state the key map knows says nothing about the place.
     const known=(cmd,rule)=>acts(api.contextOf(cmd.when,rule.join(" && ")))?rule.join(" && "):"";
     const choices=(cmd,rule)=>PLACES.filter(p=>{const when=api.contextOf(api.contextOf(cmd.when,p.when),known(cmd,rule));return acts(when)&&smallest(when)===p;});
     // Waffle's own rules for a command, in every key set, now and in 0.8.7.
@@ -42,7 +47,7 @@ globalThis.WaffleKeymapEditor = (() => {
     // A rule in few words: without what changes nothing while the canvas has the keyboard, and without the place.
     function short(expr){
       if(!shorter.has(expr)){
-        const e=api.parseWhen(expr),top={and:e?e.and||[e]:[]},canvas=api.contexts().map(s=>s.canvas),held=()=>api.statesOf(api.whenText(top)).filter((v,i)=>canvas[i]).join(),all=held();
+        const e=api.parseWhen(expr),top={and:e?e.and||[e]:[]},canvas=api.contexts().map(s=>s.canvas),held=()=>states(api.whenText(top)).filter((v,i)=>canvas[i%canvas.length]).join(),all=held();
         (function trim(e){
           const list=e.and||e.or||(e.not?[e.not]:[]);
           list.forEach(trim);
@@ -59,7 +64,8 @@ globalThis.WaffleKeymapEditor = (() => {
       const expr=api.contextOf(cmd.when,when);
       if(cmd.focus)return {label:LISTS[cmd.focus]||cmd.focus,when,expr,words:"",choices:[],tip:api.describeWhen(expr)};
       // (A condition that holds in no state the key map knows has its place from its clauses of a place.)
-      const rule=ruleOf(cmd,when),placing=clauses(expr).filter(x=>PLACE.has(x)).join(" && "),at=acts(expr)?expr:placing,place=smallest(at),sure=within(at,place,true);
+      const rule=ruleOf(cmd,when),placing=clauses(expr).filter(x=>PLACE.has(x)).join(" && "),at=acts(expr)?expr:placing,place=smallest(at),
+        sure=within(at,place,true)&&(place!==ELSEWHERE||["drawing","panel"].every(kind=>acts(api.contextOf(at,"kind == "+kind))));
       const custom=!acts(placing)||rule.length>0&&!rules(cmd).some(x=>alike(x,rule)),mine=custom?[]:rule,list=choices(cmd,mine),open=custom||list.length>1&&list.includes(place);
       const only=!open&&sure&&place.when?"This shortcut only works "+place.says+".":"",plain=sure&&clauses(expr).every(x=>PLACE.has(x));
       return {label:custom?"Custom":place.label,place,custom,rule:mine,when,expr,words:custom?"":short(expr),choices:open?list:[],
@@ -344,8 +350,12 @@ globalThis.WaffleKeymapEditor = (() => {
         const b=K.menuButton(at.label,()=>at.choices.map(p=>({label:p.label,radio:true,checked:!at.custom&&p===at.place,run:()=>choose(p)})));
         b.dataset.key="where";b.setAttribute("aria-label","Where "+spoken+" works for "+title+": "+says);b.setAttribute("aria-description",at.tip);box.append(b);
       }else box.append(el("span",at.label));
-      // (A rule of several parts shows its first; the tooltip has them all, and a screen reader reads them.)
-      if(explain&&at.words){const [first,...more]=at.words.split(", "),n=el("span",first,"km-rule");if(more.length){n.dataset.more="";n.append(el("span",", "+more.join(", "),"visually-hidden"));}box.append(n);}
+      // (A rule of several parts shows its first; the tooltip has them all. A screen reader has them from the button's name, or else reads them here.)
+      if(explain&&at.words){
+        const [first,...more]=at.words.split(", "),n=el("span",first,"km-rule");if(more.length)n.dataset.more="";
+        if(at.choices.length)n.setAttribute("aria-hidden","true");else if(more.length)n.append(el("span",", "+more.join(", "),"visually-hidden"));
+        box.append(n);
+      }
       return box;
     }
     // Gives a command a key or a place, and says so with what is wrong with the key. The row stays in view. False when it

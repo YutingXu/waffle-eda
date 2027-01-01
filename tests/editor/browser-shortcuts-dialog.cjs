@@ -196,9 +196,16 @@ const {pathToFileURL} = require("node:url");
     });
     await test("a place without a menu is plain text, and a screen reader gets all of a rule that is shortened", async () => {
       await page.evaluate(() => WaffleKeymap.setPreset("kicad"));
-      const rules = await page.locator(".km-rule[data-more]").evaluateAll(all => all.map(n => ({menu: !!n.parentElement.querySelector("button"), seen: n.firstChild.data, read: n.textContent, tip: n.parentElement.dataset.tooltip || n.parentElement.title})));
-      assert.ok(rules.some(x => !x.menu) && rules.some(x => x.menu)); assert.deepEqual(rules.filter(x => x.seen.includes(", ") || !x.read.startsWith(x.seen + ", ") || !x.tip.toLowerCase().includes(x.read.toLowerCase())), []);
+      const rules = await page.locator(".km-rule[data-more]").evaluateAll(all => all.map(n => { const b = n.parentElement.querySelector("button"); return {menu: !!b, hidden: n.ariaHidden === "true", seen: n.firstChild.data, read: b ? b.ariaLabel : n.textContent, tip: n.parentElement.dataset.tooltip || n.parentElement.title}; }));
+      assert.ok(rules.some(x => !x.menu) && rules.some(x => x.menu)); const low = x => x.toLowerCase();
+      assert.deepEqual(rules.filter(x => x.hidden !== x.menu || x.seen.includes(", ") || !low(x.read).includes(low(x.seen) + ", ") || !x.menu && !low(x.tip).includes(low(x.read))), [], "once: in the button's name, or else in the row");
       const r = shortcut("pan", (await keys("pan")).indexOf("H [!pcb && !schematic]")); assert.equal(await r.locator(".km-where").textContent(), "Drawings and panels"); assert.equal(await place(r).count(), 0);
+      // In a narrow window its words end in an ellipsis, within the cell, and words that do not show never scroll the dialog.
+      await page.setViewportSize({width: 700, height: 700});
+      try {
+        const cell = await r.locator(".km-place").evaluate(n => { const own = n.firstChild; return [n.scrollWidth <= n.clientWidth, own.scrollWidth > own.clientWidth, getComputedStyle(own).textOverflow]; }); assert.deepEqual(cell, [true, true, "ellipsis"]);
+        const moved = await page.locator(".keymap-dialog").evaluate(d => { d.querySelectorAll(".visually-hidden").forEach(n => n.scrollIntoView()); return [d.scrollWidth - d.clientWidth, d.scrollHeight - d.clientHeight, d.scrollLeft, d.scrollTop]; }); assert.deepEqual(moved, [0, 0, 0, 0]);
+      } finally { await page.setViewportSize({width: 1440, height: 900}); }
     });
     await test("a key that another window took away meanwhile is not changed, and the dialog says so", async () => {
       await page.evaluate(() => WaffleKeymap.setBindings("save", ["F9"])); await row("save").locator(".ui-shortcut-edit").click(); await page.evaluate(() => WaffleKeymap.setBindings("save", ["F7"]));

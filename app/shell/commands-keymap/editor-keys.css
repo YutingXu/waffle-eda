@@ -26,12 +26,16 @@
 /* A place as a button stands on its column's text line, and the finer rule after it. Long words end in an ellipsis; the tooltip has them all. */
 .km-place {display:flex;align-items:center;gap:var(--s-4);min-inline-size:0}
 .km-place > .ui-button {flex:none;margin-inline-start:calc(-1 * (var(--ctl-px) + 1px))}
-.km-place > span:first-child {flex:none;padding-inline-end:var(--s-6);font-weight:var(--fw-medium)}
-.km-rule {overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
+.km-place > span:first-child {overflow:hidden;text-overflow:ellipsis;padding-inline-end:var(--s-6);font-weight:var(--fw-medium)}
+/* The rule gives way first: it has the room that the place leaves. */
+.km-rule {flex:1 1 0;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
 .km-rule[data-more]::after {content:"…"}
 @supports (text-box:trim-both cap alphabetic) {
   .km-place > span {text-box:trim-both cap alphabetic;padding-block:round(up,calc((1lh - 1cap) / 2),1px / 64) round(down,calc((1lh - 1cap) / 2),1px / 64)}
 }
+/* Words for a screen reader alone stay in their row: outside it they would give the dialog itself a place to scroll to. */
+.km-name,.km-place {position:relative}
+.km-rule > .visually-hidden {inset-inline-start:0}
 .km-table td.km-actions {text-align:end;width:1%}
 @media (max-width:680px) {
   .km-body {grid-template-columns:minmax(0,1fr)}

@@ -286,7 +286,7 @@ console.log(`PASS ${contexts} shortcut contexts in ${presets.length} profiles na
 // that is chosen and put back leaves the stored key map as it was. What it says of a place is true in every kind of
 // document, also for an extension's command with a scope or a tool of its own.
 require(appFile("keymap-editor.js"));
-const where = globalThis.WaffleKeymapEditor.places(keymap), placeProblems = [], odd = [["tool == odd", "pcb && tool == odd", "!pcb"], ["!pcb", "!schematic", "routing"], ["!schematic", "!pcb", "routing"]].map(([when, ...rules], n) =>
+const where = globalThis.WaffleKeymapEditor.places(keymap), placeProblems = [], odd = [["tool == odd", "pcb && tool == odd", "!pcb"], ["!pcb", "!schematic", "routing"], ["!schematic", "!pcb", "routing"], ["", "tool == odd || tuning", "kind == drawing", "kind == panel"]].map(([when, ...rules], n) =>
   keymap.registerCommand({id: "test.odd-" + n, title: "Odd", when, defaultKeys: ["Alt+F8", ...rules.map((when, i) => ({key: "Alt+F" + (9 + i), when}))]}));
 const KINDS = {all: ["pcb", "schematic", "drawing", "panel"], schematic: ["schematic"], pcb: ["pcb"], view3d: ["pcb"], other: ["drawing", "panel"]}, design = list => list.filter(kind => /^(pcb|schematic)$/.test(kind)).join(), worksIn = new Map();
 const kindsOf = expr => {
@@ -313,7 +313,7 @@ for (const preset of presets) {
     for (const place of at.choices) {
       const when = where.when(command, at.rule, place, key), there = where.of(command, when);
       if (there.place !== place || there.custom) placeProblems.push(`${name}: ${place.label} reads ${there.label}`);
-      if (!keymap.statesOf(there.expr).includes(true)) placeProblems.push(`${name}: never works at ${place.label}`);
+      if (!kindsOf(there.expr).length) placeProblems.push(`${name}: never works at ${place.label}`);
       if (place === at.place) continue;
       keymap.setWhen(command.id, {key: row.key, when: row.when || ""}, when);
       assert.ok(keymap.isModified(command.id), `${name}: moved to ${place.label}`);
