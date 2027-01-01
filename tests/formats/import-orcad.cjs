@@ -388,4 +388,164 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
   assert.throws(() => read(library(b => { b.write("FILE_FMT_SYENCRYPT", 0, "latin1"); return b; })), /protected by a password/);
   assert.throws(() => read(library(b => b.subarray(0, 60))), /damaged/);
 }
+// PR-A F3: geometry budget, BMP/picture safety, prototype guards, title block modes, bus entries, sheet bounds and sheetsymbol rounding.
+{
+  const R = WaffleOrcadRecords;
+  const placed = {displays: [], pairs: [], turns: 0, mirror: false, name: "", library: "", box: []};
+  const emptyPage = {width: 100, height: 100, nets: new Map(), ports: [], offPage: [], titleBlocks: [], wires: [], globals: [], parts: [], busEntries: [], graphics: [], checkMarks: [], titled: true, plain: true};
+  function runF3(pages, symbols = {}, packages = {}) {
+    const records = [], fidelity = {
+      add(kind, status, ref, reason) { records.push({kind, status, ref, reason}); },
+      track(kind, status, ref, items, reason) { records.push({kind, status, ref, reason}); }
+    };
+    const list = pages.map((page, n) => ({name: "Page" + n, ...emptyPage, ...page, parts: (page.parts || []).map(p => ({...p}))}));
+    const folder = {name: "S", pages: list.map(p => p.name), list};
+    const stub = {version: [R.NEWEST, 0], created: 1, fonts: [], slots: [], text: s => s, root: folder, folders: new Map([["S", folder]]),
+      page: (f, n) => f.list.find(p => p.name === n), occurrences: () => ({named: [], objects: new Map(), children: []}),
+      symbol: (_, n) => symbols[n] || null, package: (_, n) => packages[n] || null};
+    globalThis.WaffleOrcadRecords = {...R, open: () => stub};
+    try {
+      const [res] = Waffle.withRevisionIds("a".repeat(64), () => WaffleImportFormats.readSet([{name: "F3.dsn", bytes: Uint8Array.of(0)}], {fidelity}));
+      const project = Object.assign(Waffle.project("F3", []), {documents: res.documents, library: res.library});
+      Waffle.validate(project);
+      return {...res, records, items: res.documents.flatMap(d => d.items)};
+    } finally { globalThis.WaffleOrcadRecords = R; }
+  }
+  const bmpHeader = (w, h, bits, {planes = 1, colours = 0, extra = 0} = {}) => {
+    const pal = bits > 8 ? 0 : (colours || (1 << bits)) * 4;
+    const stride = Math.ceil((w * bits) / 32) * 4;
+    const b = Buffer.alloc(40 + pal + stride * Math.abs(h) + extra);
+    b.writeUInt32LE(40, 0); b.writeInt32LE(w, 4); b.writeInt32LE(h, 8);
+    b.writeUInt16LE(planes, 12); b.writeUInt16LE(bits, 14); b.writeUInt32LE(colours, 32);
+    return {b, start: 40 + pal, stride};
+  };
+  // 1. BMP stride overflow, biPlanes, vertical step, output-size pre-check, degenerate box, picture >6e6 cap, palette OOB & scalar RGB averaging.
+  {
+    const overflow = Buffer.alloc(64);
+    overflow.writeUInt32LE(40, 0); overflow.writeInt32LE(0x04000001, 4); overflow.writeInt32LE(1, 8);
+    overflow.writeUInt16LE(1, 12); overflow.writeUInt16LE(32, 14);
+    assert.equal(runF3([{graphics: [{kind: "bitmap", a: [0, 0], b: [100, 100], data: overflow}]}]).items.length, 0, "32-bit stride shift overflow is rejected");
+
+    const badPlanes = bmpHeader(2, 1, 24, {planes: 2});
+    assert.equal(runF3([{graphics: [{kind: "bitmap", a: [0, 0], b: [100, 100], data: badPlanes.b}]}]).items.length, 0, "biPlanes !== 1 is rejected");
+
+    // Tall 1-bpp BMP: step must consider vertical box inches (1 inch -> 300 px -> step 4 -> H=300, W=2).
+    const tall = bmpHeader(8, 1200, 1);
+    tall.b.set([0, 0, 0, 0, 255, 255, 255, 0], 40);
+    const tallItems = runF3([{graphics: [{kind: "bitmap", a: [0, 0], b: [100, 100], data: tall.b}]}]).items;
+    assert.equal(tallItems.length, 1);
+    const tallPng = Buffer.from(tallItems[0].src.split(",")[1], "base64"), tallView = new DataView(tallPng.buffer, tallPng.byteOffset, tallPng.byteLength);
+    assert.deepEqual([tallView.getUint32(16), tallView.getUint32(20)], [2, 300], "step downsamples using vertical inches too");
+
+    // 1-bpp BMP whose output exceeds 5.8e6 raw bytes (1600x1600x3 = 7.68 MB) is rejected before decoding/encoding.
+    const huge1bpp = bmpHeader(1600, 1600, 1);
+    // Degenerate box & oversized CI_IMAGE must also skip WaffleBase64.encode.
+    const tiny = bmpHeader(2, 1, 24);
+    const hugeCi = Buffer.alloc(14 + 7 + 6000001);
+    hugeCi.write("~~CI_IMAGE~~", 0, "latin1"); hugeCi[13] = 7; hugeCi.write("6000001", 14, "latin1"); hugeCi[21] = 0x89;
+    let encodedCalls = 0;
+    const origEncode = WaffleBase64.encode;
+    const origB64 = globalThis.WaffleBase64;
+    globalThis.WaffleBase64 = {...origB64, encode(x) { encodedCalls++; return origEncode(x); }};
+    try {
+      assert.equal(runF3([{graphics: [
+        {kind: "bitmap", a: [0, 0], b: [1000, 1000], data: huge1bpp.b},
+        {kind: "bitmap", a: [10, 10], b: [10, 50], data: tiny.b},
+        {kind: "bitmap", a: [0, 0], b: [100, 100], data: hugeCi}
+      ]}]).items.length, 0, "oversized 1-bpp BMP, zero-area box and >6 MB CI_IMAGE are rejected");
+      assert.equal(encodedCalls, 0, "WaffleBase64.encode is not called for rejected pictures");
+    } finally { globalThis.WaffleBase64 = origB64; }
+
+    // 8-bpp BMP with biClrUsed = 1 and out-of-range palette index 255 does not read out of bounds.
+    const palOob = bmpHeader(1, 1, 8, {colours: 1});
+    palOob.b.set([10, 20, 30, 0], 40); palOob.b[palOob.start] = 255;
+    const palItems = runF3([{graphics: [{kind: "bitmap", a: [0, 0], b: [100, 100], data: palOob.b}]}]).items;
+    assert.equal(palItems.length, 1);
+    const palPng = Buffer.from(palItems[0].src.split(",")[1], "base64"), palView = new DataView(palPng.buffer, palPng.byteOffset, palPng.byteLength);
+    assert.deepEqual([...WaffleZip.inflateZlib(palPng.subarray(41, 41 + palView.getUint32(33)))], [0, 30, 20, 10], "palette OOB index safely clamps to entry 0");
+  }
+  // 2. Geometry budget (F().spend) in shapes() and bitmap().
+  {
+    const origSpend = WaffleImportFormats.spend;
+    const counts = [];
+    WaffleImportFormats.spend = n => { counts.push(n); return origSpend(n); };
+    try {
+      const tinyBmp = bmpHeader(16, 8, 24);
+      runF3([{graphics: [
+        {kind: "line", a: [0, 0], b: [10, 10]},
+        {kind: "rect", a: [0, 0], b: [10, 10]},
+        {kind: "polyline", points: [[0, 0], [10, 0], [10, 10]]},
+        {kind: "polygon", points: [[0, 0], [10, 0], [10, 10]]},
+        {kind: "bezier", points: [[0, 0], [10, 0], [10, 10], [20, 10]]},
+        {kind: "text", at: [0, 0], a: [0, 0], b: [50, 30], font: 0, text: "a\nb\nc"},
+        {kind: "bitmap", a: [0, 0], b: [100, 100], data: tinyBmp.b}
+      ]}]);
+    } finally { WaffleImportFormats.spend = origSpend; }
+    assert.deepEqual(counts, [2, 5, 3, 4, 17, 3, 2], "shapes() and bitmap() spend geometry budget for every primitive kind");
+
+    // Hostile bezier exceeds budget BEFORE bezierPoints() allocates millions of points.
+    const bigBezier = Array.from({length: 125001 * 3 + 1}, (_, i) => [i, 0]);
+    assert.throws(() => runF3([{graphics: [{kind: "bezier", points: bigBezier}]}]), /more geometry than Waffle imports at once/);
+    assert.throws(() => runF3([{graphics: [{kind: "text", at: [0, 0], a: [0, 0], b: [10, 10], font: 0, text: "\n".repeat(2000000)}]}]), /more geometry than Waffle imports at once/);
+  }
+  // 3. Prototype lookup on def.parameters[key] and key guard before out.paramShow ||= {}.
+  {
+    const pin = (name, hot) => ({name, start: [hot[0] - 20, hot[1]], hot, shape: 0x20, type: 4, displays: []});
+    const sym = {box: [0, 0, 40, 20], pins: [pin("A", [60, 10])], primitives: [], flags: 1, prefix: "U", pairs: []};
+    const pack = {prefix: "U", footprint: "", devices: [{cell: "P", pins: [{number: "1", ignored: false}]}]};
+    const disp = name => ({name, at: [0, 0], font: 0, turn: 0, colour: 48, mode: 1, hold: 1});
+    const p1 = {...placed, id: 1, ref: "U1", value: "V", block: null, package: "P", device: 0, symbol: "P.Normal", at: [0, 0], box: [0, 0, 40, 20],
+      pins: [{index: 1, flagged: false, at: [60, 10], wire: 0, net: 0, displays: []}],
+      pairs: [["__proto__", "bad"], ["constructor", "bad"], ["prototype", "bad"]],
+      displays: ["toString", "valueOf", "__proto__", "constructor", "prototype"].map(disp)};
+    const res = runF3([{parts: [p1]}], {"P.Normal": sym}, {P: pack});
+    const [partItem] = res.items.filter(i => i.kind === "part");
+    assert.equal(partItem.paramShow, undefined, "invalid or prototype keys do not create an empty paramShow");
+    assert.equal(partItem.schPaint?.parameters, undefined, "prototype methods are not read from def.parameters");
+
+    // Own property named "toString" on def.parameters is still respected.
+    const symOwn = {...sym, pairs: [["toString", "custom"]]};
+    const p2 = {...p1, id: 2, pairs: [], displays: [disp("toString")]};
+    const resOwn = runF3([{parts: [p2]}], {"P.Normal": symOwn}, {P: pack});
+    assert.equal(resOwn.items.find(i => i.kind === "part").schPaint.parameters.toString.text, "custom");
+  }
+  // 4. Title block display d.mode >= 5 does not throw TypeError and records a reason.
+  {
+    const tb = {...placed, id: 9, symbol: "T", at: [0, 0], pairs: [["Title", "Board"]],
+      displays: [{name: "Title", at: [0, 0], font: 0, turn: 0, colour: 48, mode: 1, hold: 1},
+        {name: "Title", at: [0, 10], font: 0, turn: 0, colour: 48, mode: 5, hold: 1},
+        {name: "Title", at: [0, 20], font: 0, turn: 0, colour: 48, mode: 255, hold: 1}]};
+    const res = runF3([{titleBlocks: [tb]}], {T: {box: [0, 0, 100, 50], pins: [], primitives: [], flags: 1, prefix: "", pairs: []}});
+    assert.deepEqual(res.items.filter(i => i.kind === "label").map(i => i.text), ["Board"]);
+    const tbRec = res.records.find(r => r.kind === "Title block");
+    assert.equal(tbRec.status, "approximated");
+    assert.match(tbRec.reason, /unknown display mode/);
+  }
+  // 5. Zero-length busentry skipped with reason & duplicate e.a source IDs stay unique.
+  {
+    const res = runF3([{busEntries: [{a: [300, 400], b: [300, 400]}, {a: [300, 400], b: [310, 410]}, {a: [300, 400], b: [290, 410]}]}]);
+    const entries = res.items.filter(i => i.kind === "busentry");
+    assert.equal(entries.length, 2, "zero-length bus entry is omitted");
+    assert.ok(entries.every(e => e.size > 0));
+    const busRecs = res.records.filter(r => r.kind === "Bus entry");
+    assert.equal(busRecs.length, 3);
+    assert.equal(new Set(busRecs.map(r => r.ref.object)).size, 3, "bus entries sharing e.a have distinct source IDs");
+    assert.equal(busRecs[0].status, "dropped");
+    assert.equal(busRecs[0].reason, "The bus entry has zero length.");
+  }
+  // 6. blank() clamps/falls back corrupt pageSettings dimensions so Waffle.validate() passes.
+  {
+    const res = runF3([{width: 0, height: -50}, {width: NaN, height: Infinity}, {width: 1e9, height: 1e-9}, {width: 200, height: 150}]);
+    assert.deepEqual(res.documents.map(d => [d.schDrawing.width, d.schDrawing.height]),
+      [[279.4, 215.9], [279.4, 215.9], [279.4, 215.9], [200, 150]], "corrupt page dimensions fall back to default A-size");
+  }
+  // 7. sheetsymbol w/h are rounded via r6() so IEEE-754 subtraction noise is eliminated.
+  {
+    const blk = {...placed, id: 60, ref: "B1", value: "", package: "", device: 0, symbol: "", at: [200, 200], box: [200, 200, 300, 300],
+      file: "", schematic: "", block: {box: [0, 0, 100, 100], pins: [], primitives: [], flags: 1, prefix: "", pairs: []}, pins: []};
+    const [sym] = runF3([{parts: [blk]}]).items.filter(i => i.kind === "sheetsymbol");
+    assert.strictEqual(sym.w, 25.4, "sheetsymbol w has no IEEE-754 noise");
+    assert.strictEqual(sym.h, 25.4, "sheetsymbol h has no IEEE-754 noise");
+  }
+}
 console.log("OrCAD import: nets match Capture's own netlist");

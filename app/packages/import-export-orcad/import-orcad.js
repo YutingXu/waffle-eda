@@ -53,14 +53,22 @@ globalThis.WaffleOrcadImport = (() => {
   // One drawing as native shapes, in millimetres. `place` moves a drawing's point to where it is wanted.
   function shapes(p, font, place = q => q) {
     const at = q => mm(place(q)), width = WIDTHS[p.width] ?? WIDTHS[0], fill = p.fill === 0, ink = R().colour(p.colour);
-    const path = (points, closed) => [{kind: "path", points: points.map(at), closed, fill: closed && fill, width, ...(ink && {schPaint: {ink, width, ...(closed && fill && {fill: ink})}})}];
+    const path = (points, closed) => {
+      if (points.length) F().spend(points.length);
+      return [{kind: "path", points: points.map(at), closed, fill: closed && fill, width, ...(ink && {schPaint: {ink, width, ...(closed && fill && {fill: ink})}})}];
+    };
     switch (p.kind) {
       case "line": return path([p.a, p.b], false);
       case "rect": return path([p.a, [p.b[0], p.a[1]], p.b, [p.a[0], p.b[1]], p.a], true);
       case "polyline": return p.points.length > 1 ? path(p.points, false) : [];
-      case "polygon": return p.points.length > 2 ? path([...p.points, p.points[0]], true) : [];
+      case "polygon": {
+        if (p.points.length < 3) return [];
+        F().spend(p.points.length + 1);
+        return [{...path([], true)[0], points: [...p.points, p.points[0]].map(at)}];
+      }
       case "bezier": {
         if (p.points.length < 4 || (p.points.length - 1) % 3) return [];
+        F().spend(Math.floor((p.points.length - 1) / 3) * 16 + 1);
         const c = p.points.map(at), points = WaffleSchCurves.bezierPoints(c, 16);
         return [{...path([], false)[0], points, bezier: {controlPoints: c.map(q => [q[0] - c[0][0], q[1] - c[0][1]])}}];
       }
@@ -72,48 +80,76 @@ globalThis.WaffleOrcadImport = (() => {
         const sweep = whole ? 360 : -(((from - phase(p.stop)) * 180 / Math.PI % 360 + 360) % 360 || 360), centre = at(c);
         const axis = angle => { const q = at([c[0] + rx * Math.cos(angle), c[1] + ry * Math.sin(angle)]); return [q[0] - centre[0], q[1] - centre[1]]; };
         const e = {c: centre, a: axis(from), b: axis(from + Math.PI / 2), sweep}, n = Math.ceil(Math.abs(sweep) / 7.5);
-        F().spend(n);
+        F().spend(n + 1);
         return [{...path([], whole)[0], points: Array.from({length: n + 1}, (_, k) => WaffleSchCurves.ellipsePoint(e, sweep * k / n)), ellipse: {a: e.a, b: e.b, sweep}}];
       }
       case "text": {
-        const paint = {...font(p.font, p.slot ?? SLOT.comment, p.colour), ...CORNER[p.turns || 0]}, q = at(p.at), step = A.rotate([0, paint.size], paint.angle);
-        return lines(p.text).map((text, n) => ({kind: "text", x: q[0] + step[0] * n, y: q[1] + step[1] * n, text, size: paint.size, schPaint: paint})).filter(s => s.text.trim());
+        const paint = {...font(p.font, p.slot ?? SLOT.comment, p.colour), ...CORNER[p.turns || 0]}, q = at(p.at), step = A.rotate([0, paint.size], paint.angle), parts = lines(p.text);
+        F().spend(parts.length);
+        return parts.map((text, n) => ({kind: "text", x: q[0] + step[0] * n, y: q[1] + step[1] * n, text, size: paint.size, schPaint: paint})).filter(s => s.text.trim());
       }
     }
     return [];
   }
   // ------------------------------------------------------------ pictures
   function png(w, h, rows) {
-    const tag = s => Uint8Array.from(s, c => c.charCodeAt(0)), word = n => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n); return b; };
-    const join = parts => { const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of parts) { out.set(p, at); at += p.length; } return out; };
-    const chunk = (name, data) => { const body = join([tag(name), data]); return join([word(data.length), body, word(WaffleZip.crc32(body))]); };
-    return join([Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10), chunk("IHDR", join([word(w), word(h), Uint8Array.of(8, 2, 0, 0, 0)])), chunk("IDAT", WaffleZip.storedZlib(rows)), chunk("IEND", new Uint8Array(0))]);
+    const idat = WaffleZip.storedZlib(rows), out = new Uint8Array(57 + idat.length), v = new DataView(out.buffer);
+    out.set([137, 80, 78, 71, 13, 10, 26, 10], 0);
+    let at = 8;
+    const put = (name, len, fill) => {
+      v.setUint32(at, len);
+      for (let i = 0; i < 4; i++) out[at + 4 + i] = name.charCodeAt(i);
+      fill(at + 8);
+      v.setUint32(at + 8 + len, WaffleZip.crc32(out.subarray(at + 4, at + 8 + len)));
+      at += 12 + len;
+    };
+    put("IHDR", 13, p => { v.setUint32(p, w); v.setUint32(p + 4, h); out.set([8, 2, 0, 0, 0], p + 8); });
+    put("IDAT", idat.length, p => out.set(idat, p));
+    put("IEND", 0, () => {});
+    return out;
   }
   // A Windows bitmap without compression as a PNG. Each `step` x `step` pixels become one.
-  function bitmap(data, inches) {
-    const v = new DataView(data.buffer, data.byteOffset, data.byteLength), head = v.getUint32(0, true), w = v.getInt32(4, true), tall = v.getInt32(8, true), h = Math.abs(tall), bits = v.getUint16(14, true);
-    const colours = bits > 8 ? 0 : v.getUint32(32, true) || 1 << bits, start = head + colours * 4, stride = (w * bits + 31 >> 5) * 4;
-    if (head < 40 || w < 1 || h < 1 || v.getUint32(16, true) || ![1, 4, 8, 24, 32].includes(bits) || start + stride * h > data.length) return null;
-    const step = Math.max(1, Math.floor(w / Math.max(1, inches * 300))), W = Math.ceil(w / step), H = Math.ceil(h / step), rows = new Uint8Array(H * (W * 3 + 1));
-    const pixel = (x, y) => { const row = start + (tall < 0 ? y : h - 1 - y) * stride, bit = x * bits;
-      return bits > 8 ? row + bit / 8 : head + 4 * (data[row + (bit >> 3)] >> 8 - bits - (bit & 7) & (1 << bits) - 1); };
+  function bitmap(data, inchesW, inchesH) {
+    if (data.length < 40) return null;
+    const v = new DataView(data.buffer, data.byteOffset, data.byteLength), head = v.getUint32(0, true), w = v.getInt32(4, true), tall = v.getInt32(8, true), h = Math.abs(tall), planes = v.getUint16(12, true), bits = v.getUint16(14, true);
+    const colours = bits > 8 ? 0 : v.getUint32(32, true) || 1 << bits, start = head + colours * 4, stride = Math.ceil((w * bits) / 32) * 4;
+    if (head < 40 || planes !== 1 || w < 1 || h < 1 || v.getUint32(16, true) || ![1, 4, 8, 24, 32].includes(bits) || stride < 1 || start < head || start + stride * h > data.length) return null;
+    const step = Math.max(1, Math.floor(w / Math.max(1, inchesW * 300)), Math.floor(h / Math.max(1, inchesH * 300))), W = Math.ceil(w / step), H = Math.ceil(h / step);
+    if (H * (W * 3 + 1) > 5.8e6) return null;
+    F().spend(Math.ceil((w * h) / 64));
+    const rows = new Uint8Array(H * (W * 3 + 1)), mask = (1 << bits) - 1, bpp = bits / 8;
+    const pixel = (x, y) => {
+      const row = start + (tall < 0 ? y : h - 1 - y) * stride;
+      if (bits > 8) return row + x * bpp;
+      const bit = x * bits, idx = data[row + Math.floor(bit / 8)] >> 8 - bits - (bit & 7) & mask;
+      return head + 4 * (idx < colours ? idx : 0);
+    };
     for (let Y = 0; Y < H; Y++) for (let X = 0; X < W; X++) {
-      const sum = [0, 0, 0]; let n = 0;
-      for (let y = Y * step; y < Math.min(h, (Y + 1) * step); y++) for (let x = X * step; x < Math.min(w, (X + 1) * step); x++, n++) { const at = pixel(x, y); for (let k = 0; k < 3; k++) sum[k] += data[at + 2 - k]; }
-      for (let k = 0; k < 3; k++) rows[Y * (W * 3 + 1) + 1 + X * 3 + k] = sum[k] / n;
+      let r = 0, g = 0, b = 0, n = 0;
+      for (let y = Y * step, y1 = Math.min(h, (Y + 1) * step); y < y1; y++) for (let x = X * step, x1 = Math.min(w, (X + 1) * step); x < x1; x++, n++) {
+        const at = pixel(x, y); r += data[at + 2]; g += data[at + 1]; b += data[at];
+      }
+      const o = Y * (W * 3 + 1) + 1 + X * 3;
+      rows[o] = r / n; rows[o + 1] = g / n; rows[o + 2] = b / n;
     }
     return png(W, H, rows);
   }
   // Newer files keep the picture's own file behind a mark, with its length in text.
   const MARK = "~~CI_IMAGE~~";
   function picture(p, place = q => q) {
+    const b = A.bounds([mm(place(p.a)), mm(place(p.b))]);
+    if (!(b.every(Number.isFinite) && b[2] > b[0] && b[3] > b[1])) return null;
     let data = p.data, type = "png";
-    if (new TextDecoder("latin1").decode(data.subarray(0, MARK.length)) === MARK) {
-      data = data.subarray(MARK.length + 2 + data[MARK.length + 1]);
+    if (!data?.length) return null;
+    if (data.length >= MARK.length + 2 && new TextDecoder("latin1").decode(data.subarray(0, MARK.length)) === MARK) {
+      const off = MARK.length + 2 + data[MARK.length + 1];
+      if (off >= data.length) return null;
+      data = data.subarray(off);
       if (data[0] === 0xff && data[1] === 0xd8) type = "jpeg"; else if (data[0] !== 0x89) return null;
-    } else data = data.length > 40 ? bitmap(data, Math.abs(p.b[0] - p.a[0]) / 100) : null;
-    const b = A.bounds([mm(place(p.a)), mm(place(p.b))]), src = data && "data:image/" + type + ";base64," + WaffleBase64.encode(data);
-    return src && src.length <= 8e6 && b[2] > b[0] && b[3] > b[1] ? {id: A.id(), kind: "image", x: b[0], y: b[1], w: r6(b[2] - b[0]), h: r6(b[3] - b[1]), src, name: "Picture"} : null;
+    } else data = data.length >= 40 ? bitmap(data, Math.abs(p.b[0] - p.a[0]) / 100, Math.abs(p.b[1] - p.a[1]) / 100) : null;
+    if (!data || data.length > 6e6) return null;
+    const src = "data:image/" + type + ";base64," + WaffleBase64.encode(data);
+    return src.length <= 8e6 ? {id: A.id(), kind: "image", x: b[0], y: b[1], w: r6(b[2] - b[0]), h: r6(b[3] - b[1]), src, name: "Picture"} : null;
   }
   const UNDRAWN = {bitmap: "Pictures", ole: "Embedded objects of other programs", unknown: "Unknown drawings"};
   const asItem = s => s.kind === "text" ? {...s, id: A.id(), kind: "label", angle: 0} : {...s, id: A.id(), kind: "graphic"};
@@ -295,8 +331,10 @@ globalThis.WaffleOrcadImport = (() => {
         if (key === "Part Reference" || key === "Reference") { out.refAt = at; out.showRef = true; (out.schPaint ||= {}).ref = paint; }
         else if (key === "Value") { out.valueAt = at; out.showValue = true; (out.schPaint ||= {}).value = paint; }
         else {
-          const value = key === FOOTPRINT ? def.footprintName : placed.get(key) ?? def.parameters[key];
-          if (!value || !F().put(out.paramShow ||= {}, key, true)) { reasons.push("Its text " + key + " has no value and is not shown."); continue; }
+          const badKey = key === "__proto__" || key === "constructor" || key === "prototype";
+          const value = badKey ? undefined : key === FOOTPRINT ? def.footprintName : placed.get(key) ?? (def.parameters && Object.hasOwn(def.parameters, key) ? def.parameters[key] : undefined);
+          if (typeof value !== "string" || !value) { reasons.push("Its text " + key + " has no value and is not shown."); continue; }
+          F().put(out.paramShow ||= {}, key, true);
           F().put((out.schPaint ||= {}).parameters ||= {}, key, {...paint, at, text: value});
         }
       }
@@ -305,7 +343,7 @@ globalThis.WaffleOrcadImport = (() => {
     // A block of a hierarchical design. `link` gives it its sheet.
     function block(q) {
       const at = origin(q, q.block), [x1, y1, x2, y2] = q.block.box, b = A.bounds([[x1, y1], [x2, y2]].map(p => mm(onPage(p, q, at)))), entries = [];
-      const out = {id: A.id(), kind: "sheetsymbol", x: b[0], y: b[1], w: Math.max(b[2] - b[0], 1), h: Math.max(b[3] - b[1], 1), name: q.ref, sheet: "", entries};
+      const out = {id: A.id(), kind: "sheetsymbol", x: b[0], y: b[1], w: r6(Math.max(b[2] - b[0], 1)), h: r6(Math.max(b[3] - b[1], 1)), name: q.ref, sheet: "", entries};
       for (const p of q.pins) {
         const pin = q.block.pins[p.index - 1], [x, y] = mm(p.at); if (!pin) continue;
         const {side} = WaffleSchObjects.edgeAt(out, [x, y]);
@@ -317,8 +355,9 @@ globalThis.WaffleOrcadImport = (() => {
   }
 
   // ------------------------------------------------------------ pages
+  const sheetDim = (v, fallback) => { const n = r6(v); return Number.isFinite(n) && n > 0 && n < 1e6 ? n : fallback; };
   const blank = (sourceName, title, width, height) => Object.assign(A.sheet("schematic", title), {sourceName, grid: 2.54, sheetOrigin: "top-left", netScope: "hierarchical",
-    schDrawing: {width: r6(width), height: r6(height), grid: 2.54, border: true, zones: false, frame: []}});
+    schDrawing: {width: sheetDim(width, 279.4), height: sheetDim(height, 215.9), grid: 2.54, border: true, zones: false, frame: []}});
   // Makes a sheet from a page, and tells the import report what each record became.
   function sheetsOf({name, design, text, font, net, notes, omit, propertiesOf, unkept, replaced, drawn}, {part, block}, sink) {
     // A symbol on the page that names its net: where it connects, and the way it points from there. Its record names
@@ -393,10 +432,15 @@ globalThis.WaffleOrcadImport = (() => {
         }
         put(w.bus ? "Bus" : "Wire", w.id, items, reasonOf([unkept(w), w.displays.some(d => d.mode) && "The texts of its properties are not shown.", ...looks(w, font), w.aliases.some(n => font.struck(n.font, SLOT.label)) && STRUCK]));
       }
+      const seenBus = new Map();
       for (const e of page.busEntries) {
-        const [x, y] = mm(e.a), [dx, dy] = mm([e.b[0] - e.a[0], e.b[1] - e.a[1]]);
+        const base = e.a.join(), count = (seenBus.get(base) || 0) + 1;
+        seenBus.set(base, count);
+        const id = count > 1 ? base + "-" + count : base;
+        const [x, y] = mm(e.a), [dx, dy] = mm([e.b[0] - e.a[0], e.b[1] - e.a[1]]), size = r6(Math.hypot(dx, dy) / Math.SQRT2);
+        if (e.a[0] === e.b[0] && e.a[1] === e.b[1] || !(size > 0)) { put("Bus entry", id, [], "The bus entry has zero length."); continue; }
         // Waffle's entry runs up to the right at angle 0, and `size` along each axis.
-        put("Bus entry", e.a.join(), [{id: A.id(), kind: "busentry", x, y, size: r6(Math.hypot(dx, dy) / Math.SQRT2), angle: r6((Math.atan2(dy, dx) * 180 / Math.PI + 405) % 360)}], reasonOf([R().colour(e.colour) && "Its colour is not kept."]));
+        put("Bus entry", id, [{id: A.id(), kind: "busentry", x, y, size, angle: r6((Math.atan2(dy, dx) * 180 / Math.PI + 405) % 360)}], reasonOf([R().colour(e.colour) && "Its colour is not kept."]));
       }
       for (const q of page.parts) {
         const {item, reason} = q.block ? block(q) : part(q), items = [item], damaged = q.pins.some(p => p.unnumbered);
@@ -439,8 +483,12 @@ globalThis.WaffleOrcadImport = (() => {
         ...own]);
       for (const d of q.displays) {
         const key = text(d.name), value = values.get(key);
-        if (!d.mode || !value && d.mode !== 2 && d.mode !== 3) continue;
-        items.push(...shapes({kind: "text", at: [q.at[0] + d.at[0], q.at[1] + d.at[1]], font: d.font, slot: SLOT.display, colour: d.colour, turns: d.turn, text: [value, value, key + " = " + (value || ""), key, key + " = " + value][d.mode]}, font).map(asItem));
+        if (!d.mode) continue;
+        if (!Number.isInteger(d.mode) || d.mode < 1 || d.mode > 4) { reasons.push("Its text " + key + " uses an unknown display mode and is not shown."); continue; }
+        if (!value && d.mode !== 2 && d.mode !== 3) continue;
+        const textValue = [value, value, key + " = " + (value || ""), key, key + " = " + value][d.mode];
+        if (typeof textValue !== "string") continue;
+        items.push(...shapes({kind: "text", at: [q.at[0] + d.at[0], q.at[1] + d.at[1]], font: d.font, slot: SLOT.display, colour: d.colour, turns: d.turn, text: textValue}, font).map(asItem));
         reasons.push(d.hold > 1 && HELD, font.struck(d.font, SLOT.display) && STRUCK);
       }
       put("Title block", q.id, items, reasonOf(reasons));
