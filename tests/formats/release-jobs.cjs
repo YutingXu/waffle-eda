@@ -173,11 +173,11 @@ require("../support/async-suite.cjs")(async () => {
     // Keys held in a variable: the checks that a preference turns on, none of them asked for by a release, and a panel's columns.
     assert.ok(keys.length > 10); assert.deepEqual([...others], ["packages/drc/rules.js key", "shell/problems-diagnostics/messages.js COLUMN_PREF"]);
     assert.deepEqual(Object.keys(R.OPT_IN), ["courtyard"]);
-    // Any other way to a preference, and the browser's store itself: a developer's mode, panels and dialogs, and the fab profiles, which are sent.
+    // Any other way to a preference, and the browser's store itself: a developer's mode, panels (F5 of the net colours, which print.js never reads) and dialogs, and the fab profiles, which are sent.
     const rest = texts.filter(([, text]) => /WafflePrefs?\b(?!\)?\??\.(?:get|set|on)\b|\s*(?:\|\||\?\?)\s*globalThis\.WafflePrefs?\)\??\.get)/.test(text)).map(([name]) => name);
     assert.deepEqual(rest, ["packages/pcb-pours/polygon-pour.js", "packages/si/return-path.js"], "the editor's live pours follow the preferences; the other only asks whether there are any");
     assert.deepEqual(texts.filter(([, text]) => /localStorage/.test(text)).map(([name]) => name).sort(), ["packages/annotate/annotate.js", "packages/drawings/drawing-templates.js", "packages/drc/rules.js",
-      "packages/fab-outputs/fab-profiles.js", "packages/pcb-autorouter/autorouter.js", "packages/si/si.js", "shell/prefs-theme-i18n/i18n-core.js"]);
+      "packages/fab-outputs/fab-profiles.js", "packages/pcb-autorouter/autorouter.js", "packages/si/si.js", "shell/navigation/nets-panel.js", "shell/prefs-theme-i18n/i18n-core.js"]);
   }
 
   // One worker for two checks, the design sent once. A design that changed while it was sent fails with its own words.

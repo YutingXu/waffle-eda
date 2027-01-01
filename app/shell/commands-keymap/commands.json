@@ -209,7 +209,7 @@
     {"command": "goto-object", "key": "J C", "shared": "jump"},
     {"command": "goto-location", "key": "J L", "shared": "jump"},
     {"command": "unrouted", "key": "N", "when": "pcb && !placing", "shared": "jump"},
-    {"command": "net-colours", "key": "F5", "when": "pcb || schematic", "shared": "jump"},
+    {"command": "net-colours", "key": "F5", "when": "pcb || schematic", "wasWhen": "pcb", "shared": "jump"},
     {"command": "escape", "key": "Escape", "anyShift": true, "shared": "turn", "order": 1300},
     {"command": "rotate-ccw", "key": "Space", "when": "rotatable && !routing", "shared": "turn", "order": 1330},
     {"command": "rotate-cw", "key": "Shift+Space", "when": "rotatable && !routing", "shared": "turn"},

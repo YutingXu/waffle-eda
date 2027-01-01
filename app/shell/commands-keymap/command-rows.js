@@ -622,7 +622,7 @@ keys:[
 ["J C","goto-object"],
 ["J L","goto-location"],
 ["N","unrouted","pcb && !placing"],
-["F5","net-colours","pcb || schematic"],
+["F5","net-colours","pcb || schematic",{"wasWhen":"pcb"}],
 ["F8","drc-next"],
 ["Shift+F8","drc-prev"],
 ["Alt+F8","insights-next"],
