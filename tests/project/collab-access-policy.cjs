@@ -219,6 +219,17 @@ assert.equal(P.evaluateTarget(sshPolicy, "ssh://bob@dgx:2222/49999").allowed, fa
 assert.equal(P.evaluateTarget(sshPolicy, "ssh://charlie@10.0.0.5").allowed, true, "rule without user matches any user");
 assert.equal(P.evaluateTarget(sshPolicy, {scheme: "ssh", user: "alice", host: "lab.ts.net", sshPort: 22, remotePort: 48765}).allowed, true, "object target form");
 
+// SSH blocklist rule.user fails closed when target omits user (unknown ~/.ssh/config User might match).
+const sshUserBlock = {version: 1, includeTailscale: true, allowlist: [], blocklist: ["ssh://root@host"]};
+assert.equal(P.evaluateTarget(sshUserBlock, "ssh://root@host").allowed, false, "explicit root@host blocked");
+assert.equal(P.evaluateTarget(sshUserBlock, "ssh://host").allowed, false, "bare ssh://host fails closed against ssh://root@host blocklist");
+assert.equal(P.evaluateTarget(sshUserBlock, "ssh://alice@host").allowed, true, "explicit different user alice@host allowed");
+assert.equal(P.evaluateTarget(sshUserBlock, "ssh://other").allowed, true, "bare ssh://other on different host allowed");
+// Allowlist rule.user also fails closed when target omits user.
+const sshUserAllow = {version: 1, includeTailscale: true, allowlist: ["ssh://alice@host"], blocklist: []};
+assert.equal(P.evaluateTarget(sshUserAllow, "ssh://alice@host").allowed, true, "explicit alice@host allowed");
+assert.equal(P.evaluateTarget(sshUserAllow, "ssh://host").allowed, false, "bare ssh://host fails closed against ssh://alice@host allowlist");
+
 // ---- Peer-ID allow / block & scope independence ------------------------------------------------
 const peerPolicy = {
   includeTailscale: true,

@@ -192,7 +192,7 @@ class SshTunnels:
     def __init__(self, on_event, ssh_bin=None):
         self.on_event, self._ssh_bin = on_event, ssh_bin
         self._lock = threading.Lock()
-        self._open, self._connect_tasks, self._reap_tasks, self._live_procs = {}, set(), set(), set()
+        self._open, self._connect_tasks, self._reap_tasks, self._live_procs = {}, set(), set(), {}
         self._pending = self._next_id = self._generation = 0
         self._loop = self._thread = None
         self._closed = False
@@ -328,7 +328,7 @@ class SshTunnels:
         finally:
             if proc is not None and proc.returncode is not None:
                 with self._lock:
-                    self._live_procs.discard(proc)
+                    self._live_procs.pop(proc, None)
 
     async def _connect_async(self, gen, ssh_bin, ssh_dest, ssh_port, remote_port, timeout):
         task = asyncio.current_task()
@@ -348,7 +348,7 @@ class SshTunnels:
                 except OSError as e:
                     raise ValueError("Could not start ssh: %s" % e) from None
                 with self._lock:
-                    self._live_procs.add(proc)
+                    self._live_procs[proc] = gen
 
                 stderr_buf = bytearray()
                 stderr_task = asyncio.create_task(_drain_stderr(proc.stderr, stderr_buf))
@@ -579,7 +579,7 @@ class SshTunnels:
         finally:
             if conn.proc is not None and conn.proc.returncode is not None:
                 with self._lock:
-                    self._live_procs.discard(conn.proc)
+                    self._live_procs.pop(conn.proc, None)
 
     def _schedule_reap(self, loop, conn):
         task = loop.create_task(self._close_conn_async(conn))
@@ -620,6 +620,7 @@ class SshTunnels:
             sync = permanent
         with self._lock:
             self._generation += 1
+            closing_gen = self._generation - 1
             if permanent:
                 self._closed = True
             conns = list(self._open.values())
@@ -632,7 +633,10 @@ class SshTunnels:
 
         def kill_remaining():
             with self._lock:
-                procs = list(self._live_procs)
+                procs = [
+                    p for p, proc_gen in self._live_procs.items()
+                    if permanent or proc_gen <= closing_gen
+                ]
             for p in procs:
                 if p.returncode is None:
                     _signal_process(p, signal.SIGKILL)

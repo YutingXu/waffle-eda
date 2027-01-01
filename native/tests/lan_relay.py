@@ -10,7 +10,7 @@ its limits. The suite checks, against each target:
   * info: only the session's public facts, once, before the join;
   * joining: only the shared room, only with its token, nothing else first; the joined shape;
   * peer notices, `m` to everyone or to named peers and `sig` to one peer, never echoed;
-  * oversize, unmasked and binary frames close the connection; fragments, ping;
+  * oversize, unmasked and malformed or unknown-magic binary frames close the connection; routed 0x51 binary frames, fragments, ping;
   * capacity (16) with the owner allowed past it; the owner may rejoin and stays the owner;
   * limits: join timeout, idle timeout, joins per address and per room, connections per address and
     overall, the rate limit that slows a sender (never cuts it off), a stalled reader is cut off,
@@ -394,7 +394,7 @@ async def check_http(t):
 
 
 async def check_frames(t):
-    """Unmasked, oversized and binary frames close the connection, before and after joining."""
+    """Unmasked, oversized and unknown-magic binary frames close the connection, before and after joining."""
     d = await t.launch()
     try:
         host = await Client.open(d.port)
@@ -786,12 +786,15 @@ async def check_binary_frames(t):
             op, data = await c.frames(5)
             assert op == 0x2 and CR.decode_bin(data) == {"lane": 2, "flags": R.BIN_FLAG_HAS_SENDER, "from": hj["id"], "payload": b"cursor-lan"}
 
-        # Malformed 0x51 headers close with 1002; unknown magic closes with 1003.
+        # Malformed 0x51 headers (including empty payload even with no targets and truncated CID) close with 1002; unknown magic closes with 1003.
         for label, bad_raw, codes in (
             ("short-0x51", bytes([R.BIN_MAGIC_VER, 1, 1]), (1002, "eof")),
+            ("empty-broadcast", bytes([R.BIN_MAGIC_VER, 1, R.BIN_FLAG_BROADCAST, 0]), (1002, "eof")),
+            ("empty-unicast-no-target", bytes([R.BIN_MAGIC_VER, 1, R.BIN_FLAG_UNICAST, 1, 1]) + b"x", (1002, "eof")),
             ("bad-lane", bytes([R.BIN_MAGIC_VER, 4, 1, 0]) + b"x", (1002, "eof")),
             ("client-has-sender", bytes([R.BIN_MAGIC_VER, 1, R.BIN_FLAG_HAS_SENDER | 1, 0]), (1002, "eof")),
             ("broadcast-nonzero-addr", bytes([R.BIN_MAGIC_VER, 1, R.BIN_FLAG_BROADCAST, 1]) + b"x", (1002, "eof")),
+            ("truncated-unicast-cid", bytes([R.BIN_MAGIC_VER, 1, R.BIN_FLAG_UNICAST, 1, 10]) + b"abc", (1002, "eof")),
             ("unknown-magic", b"\x99\x01\x01\x00", (1003, "eof")),
         ):
             bad = await Client.open(d.port)
@@ -803,11 +806,15 @@ async def check_binary_frames(t):
                 pass
             assert closed_code(await bad.expect("closed", 5)) in codes, label
 
-        # RFC 6455 control-frame validation: fragmented ping and >125-byte ping close with 1002.
-        for label, payload, fin in (("frag-ping", b"hi", False), ("big-ping", b"p" * 126, True)):
+        # RFC 6455 control-frame validation: fragmented ping/close and >125-byte ping close with 1002.
+        for label, payload, op, fin in (
+            ("frag-ping", b"hi", 0x9, False),
+            ("big-ping", b"p" * 126, 0x9, True),
+            ("frag-close", b"\x03\xe8", 0x8, False),
+        ):
             bad = await Client.open(d.port)
             await bad.join(t.room, t.auth)
-            bad.frame(payload, op=0x9, fin=fin)
+            bad.frame(payload, op=op, fin=fin)
             try:
                 await bad.writer.drain()
             except ConnectionError:
@@ -1121,6 +1128,62 @@ def linux_unit():
                 os.kill(child_pid, signal.SIGKILL)
             except OSError:
                 pass
+
+    # Reload race regression: close_all(permanent=False) must only SIGKILL processes from
+    # closing_gen or earlier, never a newer-generation process added while old tasks are reaping.
+    mgr2 = S.SshTunnels(on_event=None)
+    old_proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+    new_proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+    try:
+        loop = mgr2._ensure_loop()
+        gate_entered = threading.Event()
+        gate_release = []
+
+        async def hold_reap():
+            ev = asyncio.Event()
+            gate_release.append(ev)
+            gate_entered.set()
+            await ev.wait()
+
+        def install_gate():
+            task = loop.create_task(hold_reap())
+            mgr2._reap_tasks.add(task)
+            task.add_done_callback(mgr2._reap_tasks.discard)
+
+        with mgr2._lock:
+            mgr2._live_procs[old_proc] = mgr2._generation
+        loop.call_soon_threadsafe(install_gate)
+        assert gate_entered.wait(timeout=3.0), "reap gate did not start"
+
+        mgr2.close_all(permanent=False, sync=False)
+        with mgr2._lock:
+            assert mgr2._generation == 1
+            mgr2._live_procs[new_proc] = mgr2._generation
+
+        loop.call_soon_threadsafe(gate_release[0].set)
+        assert old_proc.wait(timeout=5.0) is not None, "old-generation process must be SIGKILLed"
+
+        async def _sync_loop():
+            return None
+
+        asyncio.run_coroutine_threadsafe(_sync_loop(), loop).result(timeout=3.0)
+        try:
+            new_proc.wait(timeout=0.1)
+            raise AssertionError("close_all(permanent=False) killed a newer-generation process")
+        except subprocess.TimeoutExpired:
+            pass
+
+        mgr2.close_all(permanent=True, sync=True)
+        assert new_proc.wait(timeout=5.0) is not None, "close_all(permanent=True) must SIGKILL remaining processes"
+    finally:
+        for proc in (old_proc, new_proc):
+            if proc.poll() is None:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    proc.kill()
+                proc.wait(timeout=5.0)
+        mgr2.close_all(permanent=True, sync=True)
     return "addresses, tailscale vs CGNAT, CIDR, SSH validation & teardown, avahi parsing, loopback binding"
 
 
@@ -1145,7 +1208,8 @@ precondition(invOn.tailscale == ["100.101.102.103", "fd7a:115c:a1e0::42"], "dual
 let invOff = LanRelay.classifyInterfaces(samples, includeTailscale: false)
 precondition(invOff.lan == ["192.168.1.20"] && invOff.tailscale.isEmpty, "Tailscale disabled: \(invOff)")
 precondition(!LanIP.parse("fd7a:115c:a1e0::42")!.isPrivateLan && LanIP.parse("fd7a:115c:a1e0::42")!.isTailscaleV6)
-precondition(LanCIDR.parse("10.1/16") == nil && LanCIDR.parse("10.0.0.1/99") == nil)
+precondition(LanCIDR.parse("10.1/16") == nil && LanCIDR.parse("10.0.0.1/99") == nil && LanCIDR.parse("10.0.0.0/+24") == nil && LanCIDR.parse("10.0.0.0/-1") == nil && LanCIDR.parse("10.0.0.0/") == nil)
+precondition(LanRelay.cleanServiceName("Board\0\u{07}review\u{7F}") == "Board review", "cleanServiceName strips ASCII control chars")
 let macAllow = [LanCIDR.parse("203.0.113.0/24")!, LanCIDR.parse("10.0.0.0/8")!, LanCIDR.parse("::ffff:192.168.2.0/120")!]
 let macBlock = [LanCIDR.parse("10.1.2.0/24")!, LanCIDR.parse("127.0.0.0/8")!]
 precondition(LanRelay.isRemoteAllowed(LanIP.parse("203.0.113.5")!, loopbackOnly: false, includeTailscale: false, allowCidrs: macAllow, blockCidrs: macBlock), "explicitly allowlisted routed subnet permitted")

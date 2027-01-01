@@ -551,6 +551,15 @@ globalThis.WaffleCollabTransport = (() => {
       if (q.length < 256 && q.bytes <= PENDING_BYTES) { q.push([wire, via, meta]); pending.set(from, q); }
       else stats.dropped++;
     }
+    async function drainPending(who, c) {
+      const early = pending.get(c);
+      if (!early?.length) return;
+      pending.delete(c);
+      for (const [rawWire, rawVia, rawMeta] of early) {
+        if (closed || peerOfCid.get(c) !== who) return;
+        await up(rawWire, c, rawVia, rawMeta);
+      }
+    }
     async function flushSuiteReady(who) {
       if (closed || !who || !isPeerReady(who)) return;
       const c = cidOfPeer.get(who);
@@ -559,14 +568,7 @@ globalThis.WaffleCollabTransport = (() => {
         readyPeers.add(who);
         onState("peers", {peers: readyPeers.size});
       }
-      const early = pending.get(c);
-      if (!early?.length) return;
-      pending.delete(c);
-      for (const [rawWire, rawVia, rawMeta] of early) {
-        if (closed || peerOfCid.get(c) !== who) return;
-        if (!isPeerReady(who)) { queuePending(c, rawWire, rawVia, rawMeta, wireSize(rawWire)); continue; }
-        await up(rawWire, c, rawVia, rawMeta);
-      }
+      await drainPending(who, c);
     }
     async function up(wire, from, via, meta = null) {
       // A data channel's messages wait for the "path" marker its sender put on the relay.
@@ -695,7 +697,10 @@ globalThis.WaffleCollabTransport = (() => {
         if (epoch < prevEpoch) { stats.bad++; return; }
         if (epoch > prevEpoch) {
           peerEpoch.set(who, {epoch, cid: from});
-          if (await notifyBound(who, from, rec)) await flushSuiteReady(who);
+          if (await notifyBound(who, from, rec)) {
+            if (isPeerReady(who)) await flushSuiteReady(who);
+            else await drainPending(who, from);
+          }
         }
         return;
       }
@@ -732,7 +737,8 @@ globalThis.WaffleCollabTransport = (() => {
       if (t.owner && joined && !local) raw({t: "attest", id: from});
       const earlySig = pendingSig.get(from) || [];
       pendingSig.delete(from);
-      await flushSuiteReady(who);
+      if (isPeerReady(who)) await flushSuiteReady(who);
+      else await drainPending(who, from);
       if (closed || peerOfCid.get(from) !== who) return;
       for (const [sigWire, sigSize] of earlySig) {
         if (closed || peerOfCid.get(from) !== who) return;
@@ -839,7 +845,7 @@ globalThis.WaffleCollabTransport = (() => {
     const control = (kind, body, to) => post(kind, body, to);
 
     // ---- the relay socket -------------------------------------------------------------------------
-    let ws = null, joined = false, proofReady = false, attempts = 0, retryTimer = 0, keepTimer = 0, pumpTimer = 0, refused = "";
+    let ws = null, joined = false, everJoined = false, proofReady = false, attempts = 0, retryTimer = 0, keepTimer = 0, pumpTimer = 0, refused = "";
     const relayQueues = [[], [], [], []];
     let queued = 0, sentBytes = 0;
     let dialAt = 0, lastIn = 0, pingAt = 0, echo = null, silent = 0, outBytes = 0, outAtIn = 0, owed = 0;
@@ -877,6 +883,10 @@ globalThis.WaffleCollabTransport = (() => {
     function relaySend(wire, to, transient, lane = LANE_INTERACTIVE, flags = 0) {
       if (local) return;
       if (transient && (!joined || !proofReady || ws?.bufferedAmount >= CHUNK || totalQueued(relayQueues) > 0)) return;
+      if (Array.isArray(to)) {
+        to = to.filter(c => typeof c === "string" && CID_ASCII.test(c));
+        if (!to.length) return;
+      }
       const size = wireSize(wire);
       if (Array.isArray(to) && to.length > 64) {
         for (let i = 0; i < to.length; i += 64) enqueue({wire, to: to.slice(i, i + 64), all: false, lane, flags, size});
@@ -945,7 +955,7 @@ globalThis.WaffleCollabTransport = (() => {
     async function joinedRelay(m, sock) {
       cid = String(m.id); t.owner = m.owner === true; relayBin = Number(m.bin) >= 1;
       ice = Array.isArray(m.ice) ? m.ice : []; iceAt = Date.now(); iceTtl = (+m.ttl || 3600) * 1000; iceRequestedAt = 0;
-      joined = true; proofReady = false; t.proof = null; attempts = 0; sent.length = 0; sentBytes = 0;
+      joined = true; everJoined = true; refused = ""; proofReady = false; t.proof = null; attempts = 0; sent.length = 0; sentBytes = 0;
       try { sock.send('{"t":"p"}'); pingAt = pingedAt = now(); owed = 0; } catch { /* closing */ }
       clearTimeout(keepTimer); keepTimer = setTimeout(beat, beatMs);
       const epoch = nextProofEpoch();
@@ -966,10 +976,11 @@ globalThis.WaffleCollabTransport = (() => {
       t.proof = proof; proofReady = true;
       stats.sent++;
       enqueue({wire: proofWire, to: null, all: false, lane: LANE_CONTROL, flags: proofFlags, size: wireSize(proofWire)}, true);
-      onState("open", {peers: (m.peers || []).length, rtc: typeof RTC === "function"});
+      const peers = (m.peers || []).filter(other => typeof other === "string" && CID_ASCII.test(other));
+      onState("open", {peers: peers.length, rtc: typeof RTC === "function"});
       if (typeof RTC !== "function" && !local) onState("rtc", false);
       const waitForProof = kept();
-      for (const other of m.peers || []) if (typeof other === "string") addLink(other, true, waitForProof);
+      for (const other of peers) addLink(other, true, waitForProof);
       pump();
     }
     function dial() {
@@ -998,11 +1009,11 @@ globalThis.WaffleCollabTransport = (() => {
         if (!m || typeof m !== "object") return;
         if (m.t === "p") { echo = true; return; }   // the keepalive's answer
         if (m.t === "joined" && !joined) {
-          if (typeof m.id !== "string" || !Array.isArray(m.peers)) { closed = true; onState("error", "This relay is too old for this Waffle. Update the relay on the server."); sock.close(); return; }
+          if (typeof m.id !== "string" || !CID_ASCII.test(m.id) || !Array.isArray(m.peers)) { closed = true; onState("error", "This relay is too old for this Waffle. Update the relay on the server."); sock.close(); return; }
           joinedRelay(m, sock).catch(e => onState("error", e.message));
         } else if (!joined) {
           if (m.t === "error") { refused = String(m.e || "The relay refused the connection.").slice(0, 200); onState("error", refused); }
-        } else if (m.t === "m" && typeof m.d === "string" && typeof m.from === "string") {
+        } else if (m.t === "m" && typeof m.d === "string" && typeof m.from === "string" && CID_ASCII.test(m.from)) {
           const fb = BIN_FALLBACK_RE.exec(m.d);
           if (fb) {
             const lane = Number(fb[1]), flags = Number(fb[2]);
@@ -1019,8 +1030,8 @@ globalThis.WaffleCollabTransport = (() => {
           } else {
             receive(m.d, m.from, "relay");
           }
-        } else if (m.t === "sig" && typeof m.d === "string" && typeof m.from === "string") receive(m.d, m.from, "sig");
-        else if (m.t === "peer" && typeof m.id === "string") {
+        } else if (m.t === "sig" && typeof m.d === "string" && typeof m.from === "string" && CID_ASCII.test(m.from)) receive(m.d, m.from, "sig");
+        else if (m.t === "peer" && typeof m.id === "string" && CID_ASCII.test(m.id)) {
           if (m.joined) {
             if (proofReady && t.proof) control("id", t.proof, [m.id]);
             addLink(m.id, false);
@@ -1040,7 +1051,7 @@ globalThis.WaffleCollabTransport = (() => {
       };
       sock.onclose = ev => {
         if (ws !== sock) return;
-        if (!joined && ev?.code === 1008 && ev?.reason) refused = String(ev.reason).slice(0, 200);
+        if (!joined && !everJoined && ev?.code === 1008 && ev?.reason) refused = String(ev.reason).slice(0, 200);
         lost();
       };
       sock.onerror = () => { /* onclose follows */ };
@@ -1463,10 +1474,11 @@ globalThis.WaffleCollabTransport = (() => {
       carrier = localCarrier();
       const epoch = nextProofEpoch();
       t.proof = await suite.signProof(cid, epoch);
+      if (closed || o.cancelled?.()) { t.close(); return t; }
       proofReady = true;
       control("id", t.proof);
       carrier.hello();
-      setTimeout(() => onState("open", {peers: 0, rtc: false}), 0);
+      setTimeout(() => { if (!closed) onState("open", {peers: 0, rtc: false}); }, 0);
       if (heartbeatMs < Infinity) keepTimer = setTimeout(beat, heartbeatMs);
     } else dial();
     return t;

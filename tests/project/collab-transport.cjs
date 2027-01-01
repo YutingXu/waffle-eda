@@ -20,8 +20,13 @@ function fakeRelay({ice = [], echo = true, bin = false} = {}) {
   });
   const postBin = (ws, bytes) => setImmediate(() => {
     if (ws.readyState !== 1 || relay.stalled.has(ws)) return;
-    const data = ws.binaryType === "arraybuffer" ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) : bytes;
-    ws.onmessage?.({data});
+    const send = () => {
+      if (ws.readyState !== 1 || relay.stalled.has(ws)) return;
+      const data = ws.binaryType === "arraybuffer" ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) : bytes;
+      ws.onmessage?.({data});
+    };
+    if (relay.delayBin && relay.delayBin(ws, bytes, send)) return;
+    send();
   });
   relay.cut = id => sockets.get(id)?.close();
   relay.WebSocket = class {
@@ -845,10 +850,12 @@ async function testBinaryPqAndAccessPolicy() {
     e3.close();
   }
 
-  // 2d. RB02/RB03: per-lane seq independence, synchronous sendControl() in onPeerBound, and notifyBound abort cleanup.
+  // 2d. RB02/RB03: per-lane seq independence, synchronous sendControl() in onPeerBound, real isReady(who) gating,
+  //     early pq frame before id binds (R1-M2), and notifyBound abort cleanup.
   {
     const hooks = {bound: [], left: [], control: [], readyGated: 0, peersDuringBound: []};
     const sealedLanes = [];
+    let holdReadyForPeer = null, releaseP2Ready = null, p2HeldReadyAck = false;
     T.registerSuite("v6-lifecycle-lanes", async ({roomKey: rk, salt: st, persist}) => {
       const base = await T.createSuite({roomKey: rk, salt: st, suite: "v5-aes256-ecdsa", persist});
       const readySet = new Set();
@@ -866,7 +873,14 @@ async function testBinaryPqAndAccessPolicy() {
         },
         async onControl(who, body) {
           hooks.control.push([base.peer, who, body.kind]);
-          if (body?.kind === "ready-ack") { readySet.add(who); await ctx.onPeerReady(who); }
+          if (body?.kind === "ready-ack") {
+            if (holdReadyForPeer && base.peer === holdReadyForPeer) {
+              p2HeldReadyAck = true;
+              releaseP2Ready = async () => { readySet.add(who); await ctx.onPeerReady(who); };
+              return;
+            }
+            readySet.add(who); await ctx.onPeerReady(who);
+          }
         },
         onPeerLeft(who) { readySet.delete(who); hooks.left.push([base.peer, who]); },
         async seal(env, opts = {}) {
@@ -882,20 +896,82 @@ async function testBinaryPqAndAccessPolicy() {
     const rPq = fakeRelay({bin: true});
     const P1 = editor("P1", rPq, null, {salt, suite: "v6-lifecycle-lanes", RTCPeerConnection: null, path: "relay"});
     const P2 = editor("P2", rPq, null, {salt, suite: "v6-lifecycle-lanes", RTCPeerConnection: null, path: "relay"});
-    const p1 = await P1.connect(roomKey), p2 = await P2.connect(roomKey);
-    await until(() => hooks.control.length >= 2 && p1.paths().has(p2.peer) && p2.paths().has(p1.peer), "PQ attach/onPeerBound/onControl/isReady completed with sync sendControl");
+    const p1 = await P1.connect(roomKey);
+    await until(() => p1.state === "open", "P1 open");
+    // Hold ready-ack on P2 so we can send an ops frame from P1 while !isReady(p1.peer) on P2.
+    const origCreate = T.createSuite;
+    const p2Suite = await origCreate({roomKey, salt, suite: "v6-lifecycle-lanes"});
+    holdReadyForPeer = p2Suite.peer;
+    const p2 = await T.connect({url: "wss://relay.test", roomKey, salt, cryptoSuite: p2Suite, WebSocket: rPq.WebSocket,
+      RTCPeerConnection: null, path: "relay",
+      onMessage: (kind, body, from, info) => P2.got.push({kind, body, from, host: info.host}),
+      onState: (s, d) => P2.states.push([s, d])});
+    await until(() => p2HeldReadyAck && p1.paths().has(p2.peer) && p2.paths().has(p1.peer), "P2 bound P1 with ready-ack held");
     assert.ok(hooks.peersDuringBound.length >= 2 && hooks.peersDuringBound.every(Boolean), "ctx.peers() includes peer during onPeerBound");
+    // Send ops while !isReady(p1.peer) on P2: P2 must neither decrypt nor deliver it yet.
+    p1.send("ops", {gatedBeforeReady: true});
+    await tick(40);
+    assert.equal(hooks.readyGated, 0, "non-control ops frame is not decrypted while !isReady(who)");
+    assert.ok(!P2.got.some(g => g.body?.gatedBeforeReady), "non-control ops frame is not delivered before onPeerReady");
+    // Complete readiness on P2: queued ops frame must flush and deliver cleanly.
+    await releaseP2Ready();
+    await until(() => P2.got.some(g => g.body?.gatedBeforeReady), "queued ops frame flushes and delivers on onPeerReady");
     assert.equal(hooks.readyGated, 0, "non-control frames are never decrypted before isReady(who)");
     // Send several interactive edits (lane 1, seq 1..3) then a bulk snapshot (lane 3, seq 1): per-lane seq must not drop lane 3 seq=1!
     sealedLanes.length = 0;
     p1.send("ops", {n: 1}); p1.send("ops", {n: 2}); p1.send("ops", {n: 3});
     p1.send("snapshot", {bulkAfterInteractive: true});
-    await until(() => P2.got.filter(g => g.kind === "ops").length === 3 && P2.got.some(g => g.body?.bulkAfterInteractive), "per-lane seq delivers lane 3 s=1 after lane 1 s=1..3");
-    assert.ok(sealedLanes.some(x => x.t === "ops" && x.l === 1 && x.s === 3), "interactive lane increments independently");
+    await until(() => P2.got.filter(g => g.kind === "ops" && g.body?.n != null).length === 3 && P2.got.some(g => g.body?.bulkAfterInteractive), "per-lane seq delivers lane 3 s=1 after lane 1 s=1..3");
+    assert.ok(sealedLanes.some(x => x.t === "ops" && x.l === 1 && x.s === 4), "interactive lane increments independently");
     assert.ok(sealedLanes.some(x => x.t === "snapshot" && x.l === 3 && x.s === 1), "bulk lane starts at seq 1 independently");
     p2.close();
     await until(() => hooks.left.some(([me, who]) => me === p1.peer && who === p2.peer), "onPeerLeft fires when peer disconnects");
     p1.close();
+
+    // R1-M2 regression: pq control frame arriving BEFORE id binds must not deadlock pairwise handshake.
+    const earlyReady = new Set();
+    T.registerSuite("v6-early-pq", async ({roomKey: rk, salt: st, persist}) => {
+      const base = await T.createSuite({roomKey: rk, salt: st, suite: "v5-aes256-ecdsa", persist});
+      const readySet = new Set();
+      let ctx = null;
+      return {
+        ...base, id: "v6-early-pq", binary: true, priorityLanes: true,
+        get seq() { return base.seq; }, set seq(v) { base.seq = v; },
+        attach(c) { ctx = c; },
+        isReady(who) { return readySet.has(who); },
+        async onPeerBound(who) { ctx.sendControl({kind: "pq-handshake"}, who); },
+        async onControl(who, body) {
+          if (body?.kind === "pq-handshake") { readySet.add(who); earlyReady.add(base.peer + "<-" + who); }
+        },
+        onPeerLeft(who) { readySet.delete(who); },
+        async seal(env, opts = {}) { return new TextEncoder().encode(await base.seal(env, opts)); },
+        async open(wire, opts = {}) { return base.open(wire instanceof Uint8Array ? new TextDecoder().decode(wire) : wire, opts); }
+      };
+    });
+    const rEarly = fakeRelay({bin: true});
+    const Q1 = editor("Q1", rEarly, null, {salt, suite: "v6-early-pq", RTCPeerConnection: null, path: "relay"});
+    const Q2 = editor("Q2", rEarly, null, {salt, suite: "v6-early-pq", RTCPeerConnection: null, path: "relay"});
+    const q1 = await Q1.connect(roomKey);
+    await until(() => q1.state === "open", "Q1 open");
+    let heldQ1Id = null, q2EarlyControlSeen = false;
+    rEarly.delayBin = (ws, bytes, deliver) => {
+      if (ws.id === q1.connectionId()) return false;
+      // Hold Q1's first binary frame (id proof) to Q2; let subsequent pq control & data frames arrive first!
+      if (!heldQ1Id && bytes[1] === T.constants.LANES.CONTROL) { heldQ1Id = deliver; return true; }
+      if (heldQ1Id && bytes[1] === T.constants.LANES.CONTROL) q2EarlyControlSeen = true;
+      return false;
+    };
+    const q2 = await Q2.connect(roomKey);
+    await until(() => heldQ1Id !== null && q2EarlyControlSeen && q1.paths().has(q2.peer), "Q2 received pq control frame before Q1 id bound");
+    q1.send("ops", {deliveredAfterEarlyPq: true});
+    await tick(30);
+    assert.ok(!q2.paths().has(q1.peer), "Q1 not yet bound on Q2 while id is held");
+    assert.equal(Q2.got.length, 0, "data held until id + pq complete");
+    // Release Q1's id frame: bind() must drain queued pq control frame without deadlock and flush data.
+    heldQ1Id();
+    await until(() => earlyReady.has(q2.peer + "<-" + q1.peer) && Q2.got.some(g => g.body?.deliveredAfterEarlyPq), "early pq before id completes without deadlock and delivers ops");
+    assert.ok(Q2.states.some(([s, d]) => s === "peers" && d?.peers >= 1), "Q2 emits peers once early pq completes");
+    q1.close(); q2.close();
 
     // notifyBound abort cleanup: if a peer disconnects while onPeerBound is awaiting, peerPubKey is cleaned up and onPeerLeft fires.
     let resumeBound = null, boundTarget = null, abortCtx = null;
@@ -948,6 +1024,92 @@ async function testBinaryPqAndAccessPolicy() {
   assert.equal(Host.got.length, 0, "denied peer's messages are dropped");
   assert.ok(!relayP.log.some(l => l.m?.t === "attest"), "denied peer is never attested for TURN");
   h.close(); g.close();
+
+  // 4. R1-M1 regression: transient 1008 dial failure on reconnect must NOT kill an established session,
+  //    while initial (!everJoined) 1008 dial failures and explicit relay {t:"error"} refusals remain permanent.
+  {
+    const rRec = fakeRelay({bin: true});
+    let mode = "fail1008", failed1008Count = 0;
+    class FlakyCarrier {
+      constructor(url) {
+        this.url = url; this.readyState = 0; this.bufferedAmount = 0; this.binaryType = "blob";
+        this.onopen = null; this.onmessage = null; this.onclose = null; this.onerror = null;
+        this.inner = null;
+        if (mode === "fail1008") {
+          setImmediate(() => {
+            if (this.readyState === 3) return;
+            failed1008Count++;
+            this.readyState = 3;
+            this.onerror?.({message: "transient ssh dial error"});
+            this.onclose?.({code: 1008, reason: "transient ssh dial error"});
+          });
+        } else if (mode === "refuseRelay") {
+          setImmediate(() => {
+            if (this.readyState === 3) return;
+            this.readyState = 1;
+            this.onopen?.();
+          });
+        } else {
+          const inner = this.inner = new rRec.WebSocket(url);
+          inner.onopen = () => { this.readyState = 1; this.onopen?.(); };
+          inner.onmessage = ev => this.onmessage?.(ev);
+          inner.onclose = ev => { this.readyState = 3; this.onclose?.(ev); };
+          inner.onerror = ev => this.onerror?.(ev);
+        }
+      }
+      send(data) {
+        if (this.readyState !== 1) return;
+        if (this.inner) { this.inner.binaryType = this.binaryType; this.inner.send(data); return; }
+        if (mode === "refuseRelay") {
+          setImmediate(() => {
+            if (this.readyState !== 1) return;
+            this.onmessage?.({data: JSON.stringify({t: "error", e: "Room was closed by host."})});
+            this.readyState = 3;
+            this.onclose?.({code: 1000});
+          });
+        }
+      }
+      close() {
+        if (this.readyState === 3) return;
+        this.readyState = 3;
+        if (this.inner) this.inner.close();
+        else setImmediate(() => this.onclose?.({}));
+      }
+    }
+
+    // Initial dial (!everJoined) closing with 1008 still fails permanently.
+    const initStates = [];
+    const initT = await T.connect({url: "wss://relay.test", roomKey, salt, WebSocket: FlakyCarrier,
+      RTCPeerConnection: null, path: "relay", beat: 60, onMessage() {}, onState: (s, d) => initStates.push([s, d])});
+    await until(() => initStates.some(([s, d]) => s === "error" && /transient ssh/.test(d)), "initial 1008 dial failure surfaces permanent error");
+    assert.equal(initT.state, "error");
+    initT.close();
+
+    // Established session (everJoined === true) stays offline across transient 1008 reconnect failure and recovers.
+    mode = "ok"; failed1008Count = 0;
+    const R1 = editor("R1", {WebSocket: FlakyCarrier}, null, {salt, RTCPeerConnection: null, path: "relay", beat: 60});
+    const R2 = editor("R2", rRec, null, {salt, RTCPeerConnection: null, path: "relay", beat: 60});
+    const r1 = await R1.connect(roomKey), r2 = await R2.connect(roomKey);
+    await until(() => r1.joined() && r1.paths().has(r2.peer) && r2.paths().has(r1.peer), "established session bound");
+    mode = "fail1008";
+    rRec.cut(r1.connectionId());
+    await until(() => r1.state === "offline" && failed1008Count >= 1, "reconnect hit transient 1008 while offline");
+    await tick(30);
+    assert.equal(r1.state, "offline", "established session stays offline after transient 1008 dial failure");
+    assert.ok(!R1.states.some(([s]) => s === "error"), "no permanent error emitted on transient reconnect 1008");
+    mode = "ok";
+    r1.wake();
+    await until(() => r1.joined() && r1.state === "open", "established session reconnected cleanly");
+    r1.send("ops", {survivedTransient1008: true});
+    await until(() => R2.got.some(g => g.body?.survivedTransient1008), "messages deliver after recovering from transient 1008");
+
+    // Explicit relay {t: "error"} during reconnect still terminates permanently.
+    mode = "refuseRelay";
+    rRec.cut(r1.connectionId());
+    await until(() => R1.states.some(([s, d]) => s === "error" && /Room was closed/.test(d)), "explicit relay error on reconnect remains permanent");
+    assert.equal(r1.state, "error");
+    r1.close(); r2.close();
+  }
 }
 
 const sections = [["group library", testGroupLibrary], ["invitations", testInvitations], ["keys", testKeys], ["budgets", testBudgets],

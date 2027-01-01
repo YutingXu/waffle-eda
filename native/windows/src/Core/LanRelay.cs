@@ -1312,22 +1312,17 @@ namespace Waffle.Windows
                 int mode = flags & 0x03;
                 if (lane > 3 || (flags & 0x04) != 0 || (mode != 0x01 && mode != 0x02)) { Close(p, 1002, false); return; }
                 int payloadOffset;
-                List<Peer> targets;
+                List<string> ids = null;
                 if (mode == 0x01)
                 {
                     if (addrField != 0) { Close(p, 1002, false); return; }
                     payloadOffset = 4;
-                    lock (gate)
-                    {
-                        targets = members.Values.Where(o => o != p).ToList();
-                        if (targets.Count > 0) active = Now;
-                    }
                 }
                 else
                 {
                     if (addrField < 1 || addrField > 64) { Close(p, 1002, false); return; }
                     int offset = 4;
-                    var ids = new List<string>(addrField);
+                    ids = new List<string>(addrField);
                     var seen = new HashSet<string>(StringComparer.Ordinal);
                     for (int i = 0; i < addrField; i++)
                     {
@@ -1344,12 +1339,18 @@ namespace Waffle.Windows
                         if (cid != p.Id && seen.Add(cid)) ids.Add(cid);
                     }
                     payloadOffset = offset;
-                    lock (gate)
+                }
+                if (payloadOffset >= raw.Length) { Close(p, 1002, false); return; }
+                List<Peer> targets;
+                lock (gate)
+                {
+                    if (ids == null) targets = members.Values.Where(o => o != p).ToList();
+                    else
                     {
                         targets = new List<Peer>(ids.Count);
                         foreach (var cid in ids) if (members.TryGetValue(cid, out var target) && target != p) targets.Add(target);
-                        if (targets.Count > 0) active = Now;
                     }
+                    if (targets.Count > 0) active = Now;
                 }
                 if (targets.Count == 0) return;
                 var senderBytes = Encoding.ASCII.GetBytes(p.Id);

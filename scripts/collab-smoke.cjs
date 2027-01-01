@@ -20,7 +20,8 @@ if (!relay) { console.error(USAGE); process.exit(2); }
 const hostToken = opt(args, "host-token", process.env.WAFFLE_HOST_TOKEN || process.env.ATRIUM_HOST_TOKEN || "") || undefined;
 const modes = String(opt(args, "modes", "auto,turn,relay")).split(",").filter(Boolean);
 const rounds = Math.max(1, Number(opt(args, "rounds", "20")) || 20);
-const payloadBytes = Math.max(0, Number(opt(args, "payload-bytes", "0")) || 0);
+const payloadBytesRaw = opt(args, "payload-bytes", "0");
+const payloadBytes = /^\d+$/.test(String(payloadBytesRaw).trim()) ? Number(payloadBytesRaw) : NaN;
 const iceFilter = opt(args, "ice-filter", "") || null;
 const suite = opt(args, "suite", "") || null;
 const browserKind = opt(args, "browser", "chromium");
@@ -31,7 +32,7 @@ const asJSON = args.includes("--json");
 if (!modes.length || modes.some(m => !["auto", "turn", "relay"].includes(m))) { console.error("collab-smoke: --modes must be a comma list of auto, turn, relay"); process.exit(2); }
 if (iceFilter && !["udp", "tcp", "tls"].includes(iceFilter)) { console.error("collab-smoke: --ice-filter must be udp, tcp, or tls"); process.exit(2); }
 if (!["chromium", "webkit"].includes(browserKind)) { console.error("collab-smoke: --browser must be chromium or webkit"); process.exit(2); }
-if (!Number.isFinite(payloadBytes) || payloadBytes > 7 * 1024 * 1024) { console.error("collab-smoke: --payload-bytes must be between 0 and 7340032"); process.exit(2); }
+if (!Number.isSafeInteger(payloadBytes) || payloadBytes < 0 || payloadBytes > 7 * 1024 * 1024) { console.error("collab-smoke: --payload-bytes must be between 0 and 7340032"); process.exit(2); }
 if (mdnsError) { console.error("collab-smoke: " + mdnsError); process.exit(2); }
 
 (async () => {

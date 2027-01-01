@@ -58,7 +58,8 @@ const saltArg = noSalt ? "" : opt(args, "salt", null);
 const hostPeerArg = opt(args, "host-peer", "") || null;
 const hostToken = opt(args, "host-token", process.env.WAFFLE_HOST_TOKEN || process.env.ATRIUM_HOST_TOKEN || "") || undefined;
 const rounds = Math.max(1, Number(opt(args, "rounds", "20")) || 20);
-const payloadBytes = opt(args, "payload-bytes", null) === null ? 1048576 : Math.max(0, Number(opt(args, "payload-bytes", "0")));
+const payloadBytesArg = opt(args, "payload-bytes", null);
+const payloadBytes = payloadBytesArg === null ? 1048576 : (/^\d+$/.test(String(payloadBytesArg).trim()) ? Number(payloadBytesArg) : NaN);
 const expectPath = opt(args, "expect-path", mode === "relay" ? "relay" : mode === "turn" ? "turn" : "webrtc");
 const browserKind = opt(args, "browser", "chromium");
 const {mdns, error: mdnsError} = parseMdns(args, "off");
@@ -76,7 +77,7 @@ if (!["auto", "turn", "relay"].includes(mode)) failUsage("--mode must be auto, t
 if (iceFilter && !["udp", "tcp", "tls"].includes(iceFilter)) failUsage("--ice-filter must be udp, tcp, or tls");
 if (!["direct", "turn", "relay", "webrtc"].includes(expectPath)) failUsage("--expect-path must be direct, turn, relay, or webrtc");
 if (!["chromium", "webkit"].includes(browserKind)) failUsage("--browser must be chromium or webkit");
-if (!Number.isFinite(payloadBytes) || payloadBytes > 7 * 1024 * 1024) failUsage("--payload-bytes must be between 0 and 7340032");
+if (!Number.isSafeInteger(payloadBytes) || payloadBytes < 0 || payloadBytes > 7 * 1024 * 1024) failUsage("--payload-bytes must be between 0 and 7340032");
 if (mdnsError) failUsage(mdnsError);
 if (role === "guest" && !roomKeyArg) failUsage("--room-key is required for --role guest");
 

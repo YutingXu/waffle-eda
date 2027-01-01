@@ -199,13 +199,15 @@ def unit_checks():
     with tempfile.TemporaryDirectory() as tmp:
         hosts_path = os.path.join(tmp, "hosts")
         alice_digest = hashlib.sha256(b"alice-host-token").hexdigest()
-        open(hosts_path, "w").write(alice_digest + " Alice\n")
+        with open(hosts_path, "w") as fh:
+            fh.write(alice_digest + " Alice\n")
         rel = R.Relay(quiet=True, hosts_file=hosts_path)
         assert rel.hosts == {alice_digest: "Alice"}, rel.hosts
         os.unlink(hosts_path)
         rel.reload()
         assert rel.hosts == {alice_digest: "Alice"}, "OSError during reload() keeps previous hosts intact"
-        open(hosts_path, "wb").write(b"\xff\xfeinvalid-utf8")
+        with open(hosts_path, "wb") as fh:
+            fh.write(b"\xff\xfeinvalid-utf8")
         rel.reload()
         assert rel.hosts == {alice_digest: "Alice"}, "UnicodeDecodeError during reload() keeps previous hosts intact"
 
@@ -639,14 +641,16 @@ async def main():
     pl2_peer = reg.rooms[pr_r]["peers"][jpl2["id"]]
     while await pl2.nothing(.05, ignore=()) is not None:
         pass
+    gate_entered = asyncio.Event()
     gate_drain = asyncio.Event()
     orig_drain = pl2_peer.writer.drain
     async def gated_drain():
+        gate_entered.set()
         await gate_drain.wait()
         await orig_drain()
     pl2_peer.writer.drain = gated_drain
     await pl1.send({"t": "m", "d": "prime"})
-    await asyncio.sleep(0.05)   # writer_loop is now blocked in gated_drain()
+    await asyncio.wait_for(gate_entered.wait(), 2.0)   # writer_loop is now blocked in gated_drain()
     for lane, payload in ((3, b"bulk-1"), (3, b"bulk-2"), (2, b"cursor-1"), (1, b"edit-1"), (1, b"edit-2"), (0, b"ctrl-1")):
         pl1.frame(encode_bin(lane, 0, payload), op=0x2)
     await pl1.writer.drain()
@@ -743,22 +747,71 @@ async def main():
         await cc.writer.drain()
         assert await cc.closed() in (1002, "eof"), desc
 
+    # Fragmentation limits: 0-byte non-final fragments and > Limits.max_fragments close with 1002.
+    empty_first = await Client.open(rport)
+    await empty_first.join(br2, ba2)
+    empty_first.frame(b"", op=0x1, fin=False)
+    await empty_first.writer.drain()
+    assert await empty_first.closed() in (1002, "eof"), "0-byte non-final initial fragment refused"
+
+    empty_cont = await Client.open(rport)
+    await empty_cont.join(br2, ba2)
+    empty_cont.frame(b"{", op=0x1, fin=False)
+    empty_cont.frame(b"", op=0x0, fin=False)
+    await empty_cont.writer.drain()
+    assert await empty_cont.closed() in (1002, "eof"), "0-byte non-final continuation fragment refused"
+
+    old_max_frags = R.Limits.max_fragments
+    R.Limits.max_fragments = 4
+    mf_ok = mf_bad = None
+    try:
+        mf_ok = await Client.open(rport)
+        await mf_ok.join(br2, ba2)
+        mf_ok.frame(b'{"t":', op=0x1, fin=False)
+        mf_ok.frame(b'"p', op=0x0, fin=False)
+        mf_ok.frame(b'"', op=0x0, fin=False)
+        mf_ok.frame(b'}', op=0x0, fin=True)
+        await mf_ok.writer.drain()
+        assert await mf_ok.next("p") == {"t": "p"}, "message at exact max_fragments succeeds"
+
+        mf_bad = await Client.open(rport)
+        await mf_bad.join(br2, ba2)
+        mf_bad.frame(b'{"t":', op=0x1, fin=False)
+        mf_bad.frame(b'"', op=0x0, fin=False)
+        mf_bad.frame(b'p', op=0x0, fin=False)
+        mf_bad.frame(b'"', op=0x0, fin=False)
+        mf_bad.frame(b'}', op=0x0, fin=True)
+        try:
+            await mf_bad.writer.drain()
+        except ConnectionError:
+            pass
+        assert await mf_bad.closed() in (1002, "eof"), "message exceeding max_fragments closed with 1002"
+    finally:
+        for c_ in (mf_ok, mf_bad):
+            if c_ is not None:
+                c_.writer.close()
+        R.Limits.max_fragments = old_max_frags
+
     old_rate = R.Limits.rate_messages, R.Limits.rate_window
     R.Limits.rate_messages, R.Limits.rate_window = 10, 0.35
-    pf = await Client.open(rport)
-    await pf.join(br2, ba2)
-    t0 = time.monotonic()
-    for i in range(25):
-        pf.frame(b"p%d" % i, op=0x9)
-    await pf.writer.drain()
-    pongs = 0
-    while pongs < 25:
-        op, data = await pf.recv_frame(5.0)
-        if op == 0xA:
-            pongs += 1
-    assert time.monotonic() - t0 >= 2 * 0.35 * 0.85, "RFC 6455 ping flood is throttled"
-    pf.writer.close()
-    R.Limits.rate_messages, R.Limits.rate_window = old_rate
+    pf = None
+    try:
+        pf = await Client.open(rport)
+        await pf.join(br2, ba2)
+        t0 = time.monotonic()
+        for i in range(25):
+            pf.frame(b"p%d" % i, op=0x9)
+        await pf.writer.drain()
+        pongs = 0
+        while pongs < 25:
+            op, data = await pf.recv_frame(5.0)
+            if op == 0xA:
+                pongs += 1
+        assert time.monotonic() - t0 >= 2 * 0.35 * 0.85, "RFC 6455 ping flood is throttled"
+    finally:
+        if pf is not None:
+            pf.writer.close()
+        R.Limits.rate_messages, R.Limits.rate_window = old_rate
 
     # Peer.total == 0 after aborting a stalled peer with queued bytes and closing all peers.
     for c_ in (ba1, ba2c, ba3, bx):
@@ -831,6 +884,30 @@ async def main():
     ok_proxy = await Client.open(port_box[0], headers="X-Forwarded-For: 10.9.9.9\r\n")
     ok_proxy.writer.close()
     xtask.cancel()
+
+    # trust_proxy=False ignores spoofed X-Forwarded-For (cannot bypass allowlist or spoof a blocked IP).
+    noproxy_allow = R.Relay(quiet=True, trust_proxy=False, allow_cidrs=["10.0.0.0/8"])
+    assert noproxy_allow.address(W("127.0.0.1"), {"x-forwarded-for": "10.9.9.9"}) == "127.0.0.1"
+    port_box, started = [], asyncio.Event()
+    nptask1 = asyncio.create_task(R.run("127.0.0.1", 0, quiet=True, relay=noproxy_allow, ready=lambda p: (port_box.append(p), started.set())))
+    await started.wait()
+    spoof_raw = await Client.open(port_box[0], handshake=False)
+    spoof_raw.writer.write(b"GET /healthz HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: 10.9.9.9\r\n\r\n")
+    try:
+        await spoof_raw.writer.drain()
+        assert await asyncio.wait_for(spoof_raw.reader.read(64), 1.0) == b"", "trust_proxy=False rejects non-allowlisted peer despite spoofed XFF"
+    except ConnectionError:
+        pass
+    spoof_raw.writer.close()
+    nptask1.cancel()
+
+    noproxy_block = R.Relay(quiet=True, trust_proxy=False, allow_cidrs=["127.0.0.1/32"], block_cidrs=["10.1.2.0/24"])
+    port_box, started = [], asyncio.Event()
+    nptask2 = asyncio.create_task(R.run("127.0.0.1", 0, quiet=True, relay=noproxy_block, ready=lambda p: (port_box.append(p), started.set())))
+    await started.wait()
+    head, _ = await http(port_box[0], "/healthz", "X-Forwarded-For: 10.1.2.9\r\n")
+    assert head.startswith("HTTP/1.1 200"), ("trust_proxy=False ignores spoofed blocklisted XFF", head)
+    nptask2.cancel()
 
     print("collab-relay: ok (join token, room isolation, addressed messages, signalling, no echo, framing, binary 0x51 frames, RFC 6455 control-frame DoS, "
           "rate slowing, per-peer queues, Peer.total == 0, pre-handshake per_address, CIDR allow/block, memory and read budgets, joins per room, room, owner and address limits, IPv6 /64, vouched TURN, TURN quotas and off switch, private hosts, reload OSError, /healthz, /join, --dev)")

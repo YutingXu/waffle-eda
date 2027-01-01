@@ -500,7 +500,10 @@ globalThis.WaffleCollabAccessPolicy = (() => {
     if (entry.kind === "ssh") {
       if (parsed.scheme !== "ssh") return false;
       const rule = entry.ssh;
-      if (rule.user && parsed.user !== rule.user) return false;
+      if (rule.user) {
+        if (parsed.user !== null) { if (parsed.user !== rule.user) return false; }
+        else if (!isBlock) return false; // Unknown ~/.ssh/config User fails closed on both allowlists and blocklists.
+      }
       if (rule.sshPort) {
         if (parsed.sshPort !== null) { if (parsed.sshPort !== rule.sshPort) return false; }
         else if (!isBlock) return false; // Unknown ~/.ssh/config port fails closed on both allowlists and blocklists.

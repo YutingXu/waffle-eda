@@ -105,7 +105,8 @@ struct LanCIDR: Equatable {
         else { return nil }
         let prefix: Int
         if parts.count == 2 {
-            guard parts[1].allSatisfy(\.isASCII), let p = Int(parts[1]), (0...maxBits).contains(p) else { return nil }
+            guard !parts[1].isEmpty, parts[1].allSatisfy({ $0.isASCII && $0.isNumber }),
+                  let p = Int(parts[1]), (0...maxBits).contains(p) else { return nil }
             prefix = p
         } else { prefix = maxBits }
         if maxBits == 128, prefix >= 96, let mapped = IPv6Address(Data(rawBytes))?.asIPv4 {
@@ -257,8 +258,11 @@ final class LanRelay {
         return out
     }
 
-    private static func cleanServiceName(_ raw: String) -> String {
-        let collapsed = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    static func cleanServiceName(_ raw: String) -> String {
+        let sanitized = String(String.UnicodeScalarView(raw.unicodeScalars.map {
+            ($0.value < 0x20 || $0.value == 0x7F) ? UnicodeScalar(UInt8(0x20)) : $0
+        }))
+        let collapsed = sanitized.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         var out = "", byteCount = 0
         for ch in collapsed {
             let n = String(ch).utf8.count
@@ -829,13 +833,14 @@ final class LanRelay {
             }
             payloadStart = offset; targets = others.filter { wanted.contains($0.id ?? "") }
         }
+        guard payloadStart < end else { close(p, 1002); return }
         guard !targets.isEmpty else { next(); return }
         let senderBytes = Array(id.utf8)
         guard (1...32).contains(senderBytes.count) else { next(); return }
         var out = Data(capacity: 4 + senderBytes.count + (end - payloadStart))
         out.append(contentsOf: [Self.binaryMagicVer, lane, (flags & ~0x03) | 0x04, UInt8(senderBytes.count)])
         out.append(contentsOf: senderBytes)
-        if payloadStart < end { out.append(body[payloadStart..<end]) }
+        out.append(body[payloadStart..<end])
         forward(p, targets, out, opcode: .binary, lane: lane, next: next)
     }
 

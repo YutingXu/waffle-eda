@@ -76,8 +76,9 @@ interface WaffleHostAPI {
   collabLockRemove?(grant: string, key: string): Promise<{removed: boolean; owner?: boolean}>;
   // Same-network sessions (native/macos/LanRelay.swift, native/linux/lan_relay.py); false in the Windows app.
   lanAvailable?: boolean;
-  lanStart?(room: string, salt: string, name: string, options?: {includeTailscale?: boolean; allowCidrs?: string[]; blockCidrs?: string[]}): Promise<{port: number; addresses: string[]; advertised: boolean; name: string}>;
+  lanStart?(room: string, salt: string, name: string, options?: {includeTailscale?: boolean; allowCidrs?: string[]; blockCidrs?: string[]; host?: string}): Promise<{port: number; addresses: string[]; primary?: string | null; tailscale?: string[]; networks?: {address: string; kind?: string; iface?: string}[]; advertised: boolean; name: string}>;
   lanSocket?(options?: {includeTailscale?: boolean; allowCidrs?: string[]; blockCidrs?: string[]}): Promise<typeof WebSocket>;
+  sshAvailable?: boolean;
   sshSocket?(): Promise<typeof WebSocket>;
   lanHost?(host: string): Promise<{ok: boolean}>;
   lanStop?(): Promise<{stopped: boolean}>;

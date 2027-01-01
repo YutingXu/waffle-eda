@@ -73,16 +73,23 @@ globalThis.WaffleCollabPresence = (() => {
     const P = AP();
     return P ? P.normalizePolicy(pref(PREF_POLICY, null)) : {version: 1, includeTailscale: true, allowlist: [], blocklist: []};
   };
+  const POLICY_MISSING = "Network & Access Policy is unavailable.";
   const saveAccessPolicy = policy => {
     const P = AP();
-    if (!P) { setPref(PREF_POLICY, policy); return {ok: true, policy}; }
+    if (!P) return {ok: false, error: POLICY_MISSING};
     const res = P.normalize(policy);
     if (res.corrupt) return {ok: false, error: res.errors[0] || "Cannot save an invalid network & access policy."};
     setPref(PREF_POLICY, res.policy);
     return {ok: true, policy: res.policy};
   };
-  const checkTarget = target => AP()?.checkDial?.(accessPolicy(), target) || {allowed: true};
-  const checkPeer = peerId => AP()?.checkPeer?.(accessPolicy(), peerId) || {allowed: true};
+  const checkTarget = target => {
+    const P = AP();
+    return P ? P.checkDial(accessPolicy(), target) : {allowed: false, reason: POLICY_MISSING};
+  };
+  const checkPeer = peerId => {
+    const P = AP();
+    return P ? P.checkPeer(accessPolicy(), peerId) : {allowed: false, reason: POLICY_MISSING};
+  };
   function assertTargetAllowed(target) {
     const verdict = checkTarget(target);
     if (!verdict.allowed) throw Error(verdict.reason || "Blocked by Network & Access Policy.");
@@ -2526,7 +2533,7 @@ globalThis.WaffleCollabPresence = (() => {
         const saved = {mode: session.mode, url: session.url, roomKey: session.roomKey, host: session.host, salt: session.salt, manual: !!session.manual};
         closeDialog();
         leave(true);
-        if (canRetry) begin(saved.mode, saved.url, saved.roomKey, {host: saved.host, salt: saved.salt, manual: saved.manual}).then(() => dialogLive(), e => { host?.info?.(e.message); notify(e.message, "error"); });
+        if (canRetry) begin(saved.mode, saved.url, saved.roomKey, {host: saved.host, salt: saved.salt, manual: saved.manual}).then(ok => { if (ok) dialogLive(); }, e => { host?.info?.(e.message); notify(e.message, "error"); });
         else dialogLive();
       }, {variant: "secondary", size: "sm"});
       const prefsBtn = quiet("Preferences…", () => { closeDialog(); openCollabPrefs(); });
