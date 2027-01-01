@@ -29,7 +29,7 @@ const uri = s => 'data:image/svg+xml;base64,' + Buffer.from(s).toString('base64'
 const FLAVOURS = [
   { key: 'apricot', name: 'Apricot', order: 1, pool: ['#E2632A', '#FFB27E'], wall: ['#93300D', '#C04A18'], via: ['#FFEBDD', '#F39058'] },
   { key: 'butter', name: 'Butter', order: 2, pool: ['#E9B93A', '#FFE9A0'], wall: ['#A8770E', '#CF9E2C'], via: ['#FFFCEB', '#F2D27A'] },
-  { key: 'cinnamon', name: 'Cinnamon', order: 3, pool: ['#8E3416', '#C8643A'], wall: ['#4E1806', '#74290E'], via: ['#FFE6D6', '#C0582C'] },
+  { key: 'coconut', name: 'Coconut', order: 3, pool: ['#EFE6D8', '#FFFFFF'], wall: ['#3E2212', '#6E4427'], via: ['#FFFFFF', '#D9C3AC'] },
   { key: 'dark-chocolate', name: 'Dark Chocolate', order: 4, pool: ['#24120A', '#5A3424'], wall: ['#120803', '#24120A'], via: ['#EADBD0', '#6B4030'] },
 ];
 
