@@ -483,19 +483,13 @@ globalThis.WaffleBoardShapeSources = (() => {
     // An island runs the other way round than the cutout; a second cutout joined by a line runs the same way.
     return cutouts.length && cutouts.every(c => area.get(c) * area.get(contour) < 0) ? {contour, cutouts} : null;
   }
-  // How many islands the changed cutouts of a file lose, as polygons. Each is the nearest own cutout that it overlaps; one that is
-  // filled in, or new, loses none.
+  // How many islands a file's changed cutouts lose against the own ones they replace, as polygons. A cutout that is filled in loses
+  // none: the file has fewer cutouts, and none where it was.
   function islandsLost(own, changed) {
-    const islands = points => cutApart(polySegments(points, true))?.cutouts.length || 0;
-    const left = new Set(own.map(c => ({n: islands(c), box: contourBounds(polySegments(c, true))})));
-    if (![...left].some(c => c.n)) return 0;
-    return changed.reduce((lost, points) => {
-      const box = contourBounds(polySegments(points, true)), off = c => c.box.reduce((d, v, k) => d + Math.abs(v - box[k]), 0);
-      let near = null, best = Infinity;
-      for (const c of left) if (c.box[0] < box[2] && c.box[2] > box[0] && c.box[1] < box[3] && c.box[3] > box[1] && off(c) < best) { near = c; best = off(c); }
-      left.delete(near);
-      return lost + (near?.n ? Math.max(0, near.n - islands(points)) : 0);
-    }, 0);
+    const islands = points => cutApart(polySegments(points, true))?.cutouts.length || 0, box = points => contourBounds(polySegments(points, true));
+    const places = changed.map(box), over = ([x0, y0, x1, y1]) => places.some(b => b[0] < x1 && b[2] > x0 && b[1] < y1 && b[3] > y0);
+    const count = list => list.reduce((n, c) => n + islands(c), 0), had = count(own);
+    return had && Math.max(0, (changed.length < own.length ? count(own.filter(c => over(box(c)))) : had) - count(changed));
   }
   // Many tools write a curve as short lines: runs of lines are fitted with arcs, the arcs the file states stay as they are.
   // An arc further from its lines than two outlines may be apart would change the shape, and the file would propose it again.
