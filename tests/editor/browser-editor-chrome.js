@@ -51,7 +51,7 @@ async function measure(page,{peers = 0} = {}) {
       ".dock-tab-more", ".editor-tabbar .split-button", ".editor-tabbar [data-close-tab]",
       "#navigator .pane-heading button", "#properties .pane-heading button", ".view-palette button"];
     const labeledIconHosts = [".appbar .brand", "#collab-share", ".status-grid",
-      ".document-tab", ".project-tree > summary", ".tree-folder > summary", "#documents .doc-row"];
+      ".document-tab", ".project-tree > summary", "#documents .doc-row"];
     const icons = [...iconHosts.flatMap(selector=>all(selector,node=>icon(node,true))),
       ...labeledIconHosts.flatMap(selector=>all(selector,node=>icon(node,false)))].filter(Boolean);
     const triangle = one("#tools .has-flyout");
@@ -65,9 +65,8 @@ async function measure(page,{peers = 0} = {}) {
     const projectTitle = box(projectTab) ? projectTab : projectHeading?.querySelector("h2");
     const tabRow = one(".editor-tabbar");
     const strip = one(".layer-bar"), activeLayer = one('.layer-tab.copper[aria-pressed="true"]');
-    const tree = all(".project-tree > summary,.tree-folder > summary,#documents .doc-row",node => {
-      const depth = node.matches(".doc-row") ? 2 + Number(node.dataset.depth || 0) :
-        node.parentElement.classList.contains("project-tree") ? 0 : 1;
+    const tree = all(".project-tree > summary,#documents .doc-row",node => {
+      const depth = node.matches(".doc-row") ? 1 + Number(node.dataset.depth || 0) : 0;
       const label = node.querySelector(".tree-label");
       const glyph = [...node.querySelectorAll(".tree-icon,svg.icon")].find(item=>!item.classList.contains("tree-chevron") && box(item));
       const row = box(node), parent = box(one(".panel-projects .panel-body"));
@@ -329,12 +328,12 @@ function geometryProblems(m) {
   check(equalPaletteColor(m.indicators.tool,m.indicators.strong),"active tool uses the filled accent",m.indicators.tool);
   check(m.activeToolInk==="rgb(255, 255, 255)","active tool foreground is white",m.activeToolInk);
 
-  check(m.tree.length>=4,"real tree rows are present",m.tree.length);
+  check(m.tree.length>=3,"real tree rows are present",m.tree.length);
   const depthX = new Map();
   for (const row of m.tree) {
     rect(row.row,null,m.coarse ? 36 : 24,"tree depth "+row.depth+" row");
     rect(row.glyph,16,16,"tree depth "+row.depth+" icon");
-    if (row.depth<2) rect(row.chevron,12,12,"tree depth "+row.depth+" chevron");
+    if (!row.document) rect(row.chevron,12,12,"tree depth "+row.depth+" chevron");
     check(!!row.label,"tree depth "+row.depth+" has a label");
     if (row.label) {
       if (depthX.has(row.depth)) dimension(row.label.x,depthX.get(row.depth),"tree level "+row.depth+" x alignment");
@@ -346,8 +345,10 @@ function geometryProblems(m) {
     }
   }
   const depths = [...depthX].sort((a,b)=>a[0]-b[0]);
-  check(depths.length>=3,"the tree exercises three rendered depths",depths);
-  for (let i=1;i<depths.length;i++) dimension(depths[i][1]-depths[i-1][1],14*(depths[i][0]-depths[i-1][0]),"tree depth step");
+  check(depths.length>=2,"the tree exercises the project and its documents",depths);
+  // A level is 12px in from the arrow of the one above, to the middle of its own arrow or icon; its name is 12px on.
+  const arrow = m.tree.find(row=>!row.document)?.chevron;
+  for (const [depth,x] of depths) if (depth) dimension(x-arrow?.x-arrow?.w/2,12*depth+12,"tree depth step");
   const documents = m.tree.filter(row=>row.document);
   check(documents.some(row=>row.selected) && documents.some(row=>!row.selected) &&
     new Set(documents.map(row=>row.weight)).size===1,"selected and inactive tree rows share a weight",documents.map(row=>row.weight));

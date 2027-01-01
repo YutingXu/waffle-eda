@@ -16,12 +16,18 @@ P.setNetScope(project, "automatic");
 assert.deepEqual([H.scopeSetting(project), WaffleERC.settings(project).scope, H.effectiveScope(project, "automatic")], ["automatic", "automatic", "flat"]);
 repeat.entries.push({id: "entry", name: "SIG", side: "left", offset: 2.54, io: "input"}); assert.equal(H.effectiveScope(project, "automatic"), "hierarchical");
 const expanded = new Map(), roots = T.model(project); let rows = T.visible(roots, expanded); const group = rows.find(r => r.channels);
-assert.deepEqual([group.channels, group.depth, rows.filter(r => r.doc === child && !r.item).length], [3, 1, 2]); expanded.set(group.key, true); rows = T.visible(roots, expanded);
-const channels = rows.filter(r => r.depth === 2 && r.doc === child && !r.item);
+assert.deepEqual([group.channels, group.depth, rows.filter(r => r.doc === child).length], [3, 1, 2]); expanded.set(group.key, true); rows = T.visible(roots, expanded);
+const channels = rows.filter(r => r.depth === 2 && r.doc === child);
 assert.deepEqual([channels.map(r => r.label), channels.map(r => [r.pos, r.size])], [["Left2", "Left1", "Right"], [[1, 3], [2, 3], [3, 3]]]);
 expanded.set(channels[1].key, true); rows = T.visible(roots, expanded);
-assert.deepEqual(rows.filter(r => r.item && r.inst === channels[1].inst).map(r => [r.label, r.io, r.depth]), [["SIG", "input", 3], ["SIG", "output", 3], ["IMPORTED", "unspecified", 3]]);
-assert.ok(rows.at(-1).doc === board && new Set(rows.map(r => r.key)).size === rows.length);
+assert.deepEqual(rows.filter(r => r.inst?.parent === channels[1].inst).map(r => [r.label, r.depth]), [["Input", 3]]);
+// The row of what is on view: the board, the sheet the copies share, a copy, and the first place of a sheet in a copy.
+const shown = (...at) => { const {key, branches} = T.place(roots, ...at), all = new Map(branches.map(k => [k, true])), row = T.visible(roots, all).find(r => r.key === key); return [row.label, row.depth, row.channels]; };
+assert.deepEqual([shown(board.id), shown(child.id), shown(child.id, channels[1].inst.id), shown(leaf.id), shown(leaf.id, channels[2].inst.children[0].id)],
+  [["Board layout", 0, undefined], ["Filter", 1, 3], ["Left1", 2, undefined], ["Input", 3, undefined], ["Input", 3, undefined]]);
+assert.equal(T.place(roots, leaf.id, channels[2].inst.children[0].id).branches.at(-1), channels[2].key);
+assert.equal(T.place(roots, "gone"), null);
+assert.ok(rows.every(r => !r.item) && rows.at(-1).doc === board && new Set(rows.map(r => r.key)).size === rows.length);
 
 // Incremental hierarchy cache, undo/redo, rollback
 U.reset(); U.mark(project); J.sync(project); const history = [], future = [];

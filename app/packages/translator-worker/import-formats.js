@@ -391,7 +391,7 @@ globalThis.WaffleImportFormats = (() => {
       }
       const importer = importerFor(f.name, bytes, format);
       try {
-        const r = importer.read(baseName(f.name), bytes, {utf8, unzip, base64, fidelity});
+        const r = importer.read(baseName(f.name), bytes, {utf8, unzip, base64, fidelity, files});
         results.push(scrub(r, fidelity));
         if ("link" in importer && !hooks.includes(importer)) hooks.push(importer);
       } catch (error) {

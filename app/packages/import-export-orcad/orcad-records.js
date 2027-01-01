@@ -168,7 +168,9 @@ globalThis.WaffleOrcadRecords = (() => {
     const out = /** @type {any} */ ({...base(c), pairs, block: null, pins: [], package: "", device: 0});
     c.skip(1);
     if (type === BLOCK) out.block = record(c, symbol);
-    out.ref = c.text(); out.value = c.u32(); c.skip(10);
+    out.ref = c.text(); out.value = c.u32();
+    // A block names its schematic, and the design file that holds it when that is another one.
+    out.file = c.u32(); out.schematic = c.u32(); c.skip(2);
     out.pins = c.times(c.u16(), q => record(q, pin));
     if (type !== BLOCK) { out.package = c.text(); out.device = c.u16(); }
     return out;
@@ -187,9 +189,9 @@ globalThis.WaffleOrcadRecords = (() => {
     const at = c.take(156), word = n => c.view.getUint32(at + n, true), perInch = word(0x7c) ? 25400 : 1000;
     return {created: word(0), modified: word(4), width: word(0x18) / perInch * 25.4, height: word(0x1c) / perInch * 25.4};
   }
-  function page(bytes, lostOn) {
+  function page(bytes, lost) {
     return record(new Cursor(bytes), c => {
-      const out = /** @type {any} */ ({name: c.text(), sizeName: c.text(), ...pageSettings(c), nets: new Map()}), lost = () => lostOn(out.name);
+      const out = /** @type {any} */ ({name: c.text(), sizeName: c.text(), ...pageSettings(c), nets: new Map()});
       out.titleBlocks = records(c, lost, titleBlock);
       records(c, lost, () => null);
       records(c, lost, () => null, q => { q.skip(q.u16() * 4); });
@@ -206,6 +208,24 @@ globalThis.WaffleOrcadRecords = (() => {
       if (c.end - c.at !== 4 || c.u32()) lost();
       return out;
     });
+  }
+
+  // ------------------------------------------------------------ occurrences
+  // The root schematic's Hierarchy stream has one occurrence per placed part and per placement of a block, with the
+  // designator it has there; `of` is the id of its record on the page. A block's holds the ones inside it.
+  // `values` are the properties it has of its own, without the results that PSpice writes there, and `numbered` ones
+  // have pin numbers of their own.
+  const properties = c => record(c, (_, type, pairs) => pairs);
+  const pastLists = c => { const at = c.at; c.skip(1); const end = at + 9 + c.u32(); c.skip(4); return end; };
+  function occurrences(bytes, text) {
+    const read = c => {
+      const values = properties(c).map(pair => pair.map(text)).filter(([k, v]) => v.trim() && !k.startsWith("BiasValue "));
+      const of = c.skip(4).u32(), end = pastLists(c); c.text();
+      const own = c.text(), changed = c.u32(), numbered = c.times(c.u16(), q => { const pairs = properties(q); q.skip(6); return pairs.some(([k]) => text(k) === "Number"); }).includes(true);
+      c.at = end;
+      return {of, ref: changed ? text(changed) : own, values, numbered, children: c.times(c.u16(), read)};
+    };
+    const c = new Cursor(bytes); c.at = pastLists(c); return c.times(c.u16(), read);
   }
 
   // ------------------------------------------------------------ the design
@@ -239,8 +259,7 @@ globalThis.WaffleOrcadRecords = (() => {
   // Stream names hold "/" and ":" as control characters.
   const streamName = s => s.replaceAll("/", "\x02").replaceAll(":", "\x03");
 
-  // Opens a design. Pages are read when asked for.
-  // `lost(page)` is called for each record that cannot be read, without a page for one of the symbols.
+  // Opens a design. Pages and occurrences are read when asked for. `lost` is called for each record that cannot be read.
   function open(bytes, lost) {
     if (bytes[0] !== 0xd0 || bytes[1] !== 0xcf) throw Error("This is not an OrCAD Capture design. Other programs, such as Specctra autorouters, also write files named .dsn.");
     const file = globalThis.WaffleSourceFile.open(bytes);
@@ -250,12 +269,13 @@ globalThis.WaffleOrcadRecords = (() => {
     const text = index => head.strings[index] ?? "", folders = new Map();
     for (const path of file.paths()) {
       const m = /^Views\/([^/]+)\/Schematic$/i.exec(path);
-      if (m) { const f = folder(file.read(path)); folders.set(f.name.toUpperCase(), {...f, path: "Views/" + m[1] + "/Pages/"}); }
+      if (m) { const f = folder(file.read(path)); folders.set(f.name.toUpperCase(), {...f, path: "Views/" + m[1] + "/"}); }
     }
     const root = folders.get(head.root.toUpperCase()) || [...folders.values()][0];
     if (!root) throw damaged("it has no schematic");
     const defs = file.has("Cache") ? cache(file.read("Cache"), lost) : {symbols: new Map(), packages: new Map()};
-    return {version: head.version, created: head.created, fonts: head.fonts, text, root, folders: [...folders.values()], page: (f, name) => page(file.read(f.path + streamName(name)), lost),
+    return {version: head.version, created: head.created, fonts: head.fonts, text, root, folders, page: (f, name, lost) => page(file.read(f.path + "Pages/" + streamName(name)), lost),
+      occurrences: () => occurrences(file.read(root.path + "Hierarchy/Hierarchy"), text),
       symbol: (index, name) => defs.symbols.get(definitionKey(text(index), name)) || null,
       package: (index, name) => defs.packages.get(definitionKey(text(index), name)) || null};
   }
