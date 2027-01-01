@@ -486,7 +486,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       // An import shows only its report, which may cover the board already selected. Choose the board in Projects.
       // The explorer follows the import in the animation frame (#295); bring that frame's views before reading it.
       H().flushChrome?.();
-      if (cv().inert) document.querySelector('#documents [data-doc="' + CSS.escape(H().currentId()) + '"]:not([data-port])')?.click();
+      if (cv().inert) document.querySelector('#documents [data-doc="' + CSS.escape(H().currentId()) + '"]')?.click();
       await wait(500);
       const c = cv(), r = c.getBoundingClientRect();
       return H().doc()?.kind === "pcb" && !c.inert && document.elementFromPoint(r.x+r.width/2,r.y+r.height/2) === c ? {} : null;

@@ -12,7 +12,7 @@ async function openDocument(page, which) {
   if (!id) throw Error("No document matches " + JSON.stringify(which) + ".");
   const tab = page.locator('#document-tabs > [data-tab="' + id + '"]');
   if (await tab.isVisible()) await tab.click();
-  else await page.locator('#documents [data-doc="' + id + '"]:not([data-port])').first().click();
+  else await page.locator('#documents [data-doc="' + id + '"]').first().click();
   await page.waitForFunction(id => WaffleNavHost.currentId() === id && !document.body.classList.contains("document-view-active"), id);
   return id;
 }

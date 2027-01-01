@@ -20,7 +20,7 @@ async function shellInputs(page, measure) {
   await page.keyboard.press("Escape");
   const sheets = await page.evaluate(() => WaffleNavHost.project().documents.filter(d => d.kind === "schematic").slice(0, 4).map(d => d.id));
   for (const id of sheets.slice(1)) {
-    await measure("project-tree-switch", () => page.locator('#documents [data-doc="' + id + '"]:not([data-port])').click());
+    await measure("project-tree-switch", () => page.locator('#documents [data-doc="' + id + '"]').click());
     assert.equal(await page.evaluate(() => WaffleNavHost.currentId()), id);
   }
   for (const id of [sheets[1], sheets[2], sheets[0], sheets[3]]) {
