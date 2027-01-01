@@ -10,8 +10,8 @@
    "why": "Segments of a contour, the region they bound and the board's outline shape, not rows."
   },
   "kernel/geometry/copper.js": {
-   "count": 2,
-   "why": "A polygon of a board that a host writes whole (asSaved), and the annotations of a board's drawing, not a row (isEmptyAnnotations)."
+   "count": 1,
+   "why": "A polygon of a board that a host writes whole (asSaved)."
   },
   "kernel/geometry/land-contours.js": {
    "count": 3,
