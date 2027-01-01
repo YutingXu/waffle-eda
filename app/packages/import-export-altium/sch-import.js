@@ -181,7 +181,9 @@ globalThis.WaffleSCH = (() => {
     9:"Pie chart", 10:"Rounded rectangle", 11:"Elliptical arc", 12:"Arc", 13:"Line", 14:"Rectangle", 15:"Sheet symbol", 16:"Sheet entry",
     17:"Power port", 18:"Port", 22:"No ERC marker", 25:"Net label", 26:"Bus", 27:"Wire", 28:"Text frame", 29:"Junction",
     30:"Image", 31:"Sheet settings", 32:"Sheet name", 33:"Sheet filename", 34:"Designator", 37:"Bus entry", 39:"Sheet template", 41:"Parameter",
-    43:"Parameter set", 44:"Implementation list", 45:"Implementation", 46:"Implementation map", 47:"Map definition", 48:"Parameter map", 226:"Hyperlink"};
+    43:"Parameter set", 44:"Implementation list", 45:"Implementation", 46:"Implementation map", 47:"Map definition", 48:"Parameter map",
+    209:"Note", 211:"Compile mask", 215:"Harness connector", 216:"Harness entry", 217:"Harness type", 218:"Signal harness", 225:"Blanket", 226:"Hyperlink"};
+  const SOLID_FILL="Its transparent fill is drawn solid.";
   // Tells whether a point is on a segment of the drawn lines, of the given kinds when named.
   function lineIndex(items) {
     const segments=items.flatMap(({kind,points})=>points.slice(1).map((q,k)=>({kind,a:points[k],b:q})));
@@ -453,7 +455,16 @@ globalThis.WaffleSCH = (() => {
         }
         if((gates && ownerPart>0) || c?.symbol.alternate)
           tagging={c,part:gates&&ownerPart>0?ownerPart:0,alt:c.symbol.alternate?(recMode<=1?recMode>0:undefined):undefined,displayMode:c.symbol.displayModes?recMode:undefined,s:c.symbol.shapes.length,p:c.symbol.pins.length,x:c.pinText.length};
-        if(t===31){if(doc&&settings)kept(settings);recognized++;continue;}
+        if(t===31){
+          if(doc&&settings){
+            kept(settings);
+            // Waffle's zones are 5.08 mm wide, Altium's default.
+            const lost=[isTrue(r.TITLEBLOCKON)&&"Altium's standard title block is not drawn.",
+              isTrue(r.USECUSTOMSHEET)&&r.CUSTOMMARGINWIDTH!==undefined&&Math.abs(mm(r,"CUSTOMMARGINWIDTH")-5.08)>1e-3&&"The margin width of the sheet is not kept."].filter(Boolean);
+            if(lost.length)approximated(lost.join(" "));
+          }
+          recognized++;continue;
+        }
         if([44,46,47,48].includes(t)){
           const impl=t===44?null:(t===47?(modelListsByRecord.get(owner)||modelsByRecord.get(owner)):modelsByRecord.get(owner))||(libraryStream&&c?.lastImpl)||null;
           if((t===46||t===48)&&impl)modelListsByRecord.set(idx,impl);
@@ -524,7 +535,8 @@ globalThis.WaffleSCH = (() => {
           if(t===41 && ownerRecord===48 && /^Available Preview Images$/i.test(r.NAME||"")){inapplicable("Altium's list of preview images for this model.");continue;}
           const implModel=t===41 && ownerRecord===48 ? modelListsByRecord.get(owner) : null;
           if(implModel){
-            if(r.NAME){implModel.params[r.NAME]=R.decodeParamText?R.decodeParamText(r.TEXT??""):(r.TEXT??"");kept(implModel.params);}
+            if(r.NAME&&implModel.type==="PCBLIB")dropped("Parameters of a footprint model are not kept.");
+            else if(r.NAME){implModel.params[r.NAME]=R.decodeParamText?R.decodeParamText(r.TEXT??""):(r.TEXT??"");kept(implModel.params);}
             else inapplicable("Unnamed model parameter.");
             continue;
           }
@@ -586,7 +598,10 @@ globalThis.WaffleSCH = (() => {
           const symbols=["INNER","INNEREDGE","OUTER","OUTEREDGE"].some(k=>numeric(r["SYMBOL_"+k])>0),described=!!String(r.DESCRIPTION??"").trim();
           if(symbols)pinSymbols++;
           if(described)pinDescriptions++;
-          if(symbols||described)approximated(symbols?"The pin's symbol (a dot, a clock) is not drawn.":"The pin's description is not kept.");
+          const lost=[symbols&&"The pin's symbol (a dot, a clock) is not drawn.",described&&"The pin's description is not kept.",
+            !hidden&&(flags&8&&r.NAME_CUSTOMCOLOR!=null||flags&16&&r.DESIGNATOR_CUSTOMCOLOR!=null)&&"The colour of the pin's own text is not kept.",
+            Object.keys(r).some(k=>/^PINDEFINEDFUNCTION\d+$/.test(k)&&!pinName.split("/").includes(r[k]))&&"The pin's functions that its name leaves out are not kept."].filter(Boolean);
+          if(lost.length)approximated(lost.join(" "));
           if(!hidden){
             // A pin record has no width. Altium draws the pin line with the Small pen, the same as a Small wire.
             if(len>0)c.symbol.shapes.push({...path([start,end]),...(appearance?{schPaint:{...stroke(r,"#000000"),width:smallPen}}:{})});
@@ -615,9 +630,11 @@ globalThis.WaffleSCH = (() => {
           if(c.symbol.alternate)c.pinRanges.push({pinIdx:c.symbol.pins.length-1,s0,s1:c.symbol.shapes.length,x0,x1:c.pinText.length,alt:recMode>0,start,end});
           recognized++;continue;
         }
+        const clear=[7,8,10,14].includes(t)&&isTrue(r.ISSOLID)&&isTrue(r.TRANSPARENT);
+        if(clear)approximated(SOLID_FILL);
         if(t===6||t===7){graphic(vertices(r),t===7,isTrue(r.ISSOLID));continue;}
         if(t===13){graphic([position,at(r,"CORNER")]);continue;}
-        if(t===10||t===14){graphic(rectangle(r),true,isTrue(r.ISSOLID));if(c)rects.add(c.symbol.shapes.at(-1));if(t===10){simplified.add("Rounded rectangles use square corners.");approximated("Rounded rectangles use square corners.");}continue;}
+        if(t===10||t===14){graphic(rectangle(r),true,isTrue(r.ISSOLID));if(c)rects.add(c.symbol.shapes.at(-1));if(t===10){simplified.add("Rounded rectangles use square corners.");approximated("Rounded rectangles use square corners."+(clear?" "+SOLID_FILL:""));}continue;}
         if([8,11,12].includes(t)){
           const g=curve(r,t),closed=t===8,fill=isTrue(r.ISSOLID),paint=appearance?{schPaint:stroke(r)}:{};
           if(!g)continue;
@@ -649,7 +666,7 @@ globalThis.WaffleSCH = (() => {
         if(t===18 && doc && !c){
           const text=[r.NAME,r.TEXT].find(value=>value?.trim());
           const harnessType=r.HARNESSTYPE?String(r.HARNESSTYPE).trim():"";
-          if(text){ports.push({record:r,index:idx,text,harnessType});approximated("Port represented by a net label.");}else count("unnamed ports");
+          if(text){ports.push({record:r,index:idx,text,harnessType});approximated("Port represented by a net label."+(numeric(r.BORDERWIDTH)?" Its border width is not kept.":""));}else count("unnamed ports");
           recognized++;continue;
         }
         if(t===30 && doc && !c && selectedImage && /^notebook-[0-9a-f]{64}\.png$/.test(r.FILENAME||"")){

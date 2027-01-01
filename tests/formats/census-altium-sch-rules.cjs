@@ -190,14 +190,14 @@ for (const [id, edit] of CASES) rejects(pidp, id, edit);
   assert.ok(altiumPcb.every(f => f.absFiles.some(p => /\.pcbdoc$/i.test(p))), "altium PCB format still includes .PcbDoc files");
 }
 
+const packSch = recs => {
+  const R = WaffleAltiumRecords, cfb = CFB.utils.cfb_new();
+  CFB.utils.cfb_add(cfb, "/FileHeader", R.concatBytes(recs.map(s => R.textBlock(s))));
+  return new Uint8Array(CFB.write(cfb, {type:"array"}));
+};
+
 // ---------------------------------------------------------------- 6. B5: 3-mode DISPLAYMODECOUNT/DISPLAYMODE and component-owned RECORD=4 text
 {
-  const R = WaffleAltiumRecords;
-  const packSch = recs => {
-    const cfb = CFB.utils.cfb_new();
-    CFB.utils.cfb_add(cfb, "/FileHeader", R.concatBytes(recs.map(s => R.textBlock(s))));
-    return new Uint8Array(CFB.write(cfb, {type:"array"}));
-  };
   const schBytes = packSch([
     "HEADER=Protel for Windows - Schematic Capture Binary File Version 5.0|WEIGHT=9|MINORVERSION=2|UNIQUEID=B5HDRAAA",
     "RECORD=31|FONTIDCOUNT=1|SIZE1=10|FONTNAME1=Times New Roman",
@@ -230,5 +230,84 @@ for (const [id, edit] of CASES) rejects(pidp, id, edit);
   rejects(b5Board, "Component (RECORD=1).DISPLAYMODE", m => { const p = parts(m)[0]; delete p.displayMode; p.alt = true; });
   rejects(b5Board, "Text (RECORD=4)", m => { const s = m.library[0].symbol.shapes.find(x => x.kind === "text"); s.text = "WRONG"; });
   rejects(b5Board, "Text (RECORD=4)", m => { const s = m.library[0].symbol.shapes.find(x => x.kind === "text"); s.x += 2.54; });
+}
+
+// ---------------------------------------------------------------- 7. settings that no vendored sheet has
+{
+  const sheet = [
+    "HEADER=Protel for Windows - Schematic Capture Binary File Version 5.0|WEIGHT=30|MINORVERSION=2",
+    "RECORD=31|FONTIDCOUNT=2|SIZE1=10|FONTNAME1=Times New Roman|SIZE2=8|FONTNAME2=Arial|BOLD2=T|ROTATION2=90|SYSTEMFONT=1|TITLEBLOCKON=T|USECUSTOMSHEET=T|CUSTOMX=1200|CUSTOMX_FRAC=50000|CUSTOMY=800|CUSTOMMARGINWIDTH=25|FILEVERSIONINFO=H4s|TEMPLATEVAULTGUID=A1",
+    /* 1*/ "RECORD=1|LIBREFERENCE=AMP|PARTCOUNT=2|DISPLAYMODECOUNT=1|CURRENTPARTID=1|LOCATION.X=100|LOCATION.Y=100|ISMIRRORED=T|UNIQUEID=MADECOMP|VAULTGUID=A1|SYMBOLITEMGUID=B2",
+    "RECORD=34|OWNERINDEX=1|OWNERPARTID=-1|NAME=Designator|TEXT=U1|LOCATION.X=100|LOCATION.Y=120|FONTID=2|ORIENTATION=1|JUSTIFICATION=4",
+    "RECORD=41|OWNERINDEX=1|OWNERPARTID=-1|NAME=Grade|TEXT=A|LOCATION.X=100|LOCATION.Y=80|FONTID=2|ORIENTATION=1|SHOWNAME=T",
+    // The pin ends at (120, 100), as its component is mirrored. Its texts have a font and place of their own, it has a clock symbol and a function its name leaves out.
+    "RECORD=2|OWNERINDEX=1|OWNERPARTID=1|DESIGNATOR=1|NAME=CLK|ELECTRICAL=0|PINCONGLOMERATE=24|PINLENGTH=10|LOCATION.X=110|LOCATION.Y=100|PINNAME_POSITIONCONGLOMERATE=17|NAME_CUSTOMPOSITION_MARGIN=3|NAME_CUSTOMFONTID=2|NAME_CUSTOMCOLOR=255|PINDESIGNATOR_POSITIONCONGLOMERATE=17|DESIGNATOR_CUSTOMPOSITION_MARGIN=5|DESIGNATOR_CUSTOMFONTID=2|SYMBOL_INNEREDGE=3|SYMBOL_LINEWIDTH=1|PINDEFINEDFUNCTIONSCOUNT=2|PINDEFINEDFUNCTION1=CLK|PINDEFINEDFUNCTION2=IO4",
+    "RECORD=14|OWNERINDEX=1|OWNERPARTID=1|LOCATION.X=90|LOCATION.Y=90|CORNER.X=110|CORNER.Y=110|ISSOLID=T|TRANSPARENT=T",
+    "RECORD=4|OWNERINDEX=1|OWNERPARTID=1|LOCATION.X=95|LOCATION.Y=95|TEXT=NOTE|FONTID=1|ISMIRRORED=T|JUSTIFICATION=6",
+    /* 7*/ "RECORD=44|OWNERINDEX=1",
+    "RECORD=45|OWNERINDEX=7|MODELNAME=SOT23|MODELTYPE=PCBLIB|ISCURRENT=T",
+    "RECORD=48|OWNERINDEX=8",
+    "RECORD=41|OWNERINDEX=9|NAME=altium.hash|TEXT=F00|ISHIDDEN=T",
+    "RECORD=45|OWNERINDEX=7|MODELNAME=AMP_SI|MODELTYPE=SI",
+    "RECORD=48|OWNERINDEX=11",
+    "RECORD=41|OWNERINDEX=12|NAME=Type|TEXT=IC",
+    // The wire stops 0.5 mil short of the pin.
+    "RECORD=27|LOCATIONCOUNT=2|X1=120|X1_FRAC=5000|Y1=100|X2=200|Y2=100",
+    "RECORD=25|LOCATION.X=200|LOCATION.Y=100|TEXT=Clk|FONTID=1",
+    "RECORD=27|LOCATIONCOUNT=2|X1=200|Y1=200|X2=300|Y2=200",
+    "RECORD=18|LOCATION.X=300|LOCATION.Y=200|WIDTH=40|WIDTH_FRAC=50000|HEIGHT=10|HEIGHT_FRAC=50000|STYLE=3|NAME=CLK|BORDERWIDTH=1",
+    "RECORD=17|STYLE=1|LOCATION.X=200|LOCATION.Y=200|TEXT=OUT|ISCROSSSHEETCONNECTOR=T|FONTID=1",
+    "RECORD=211|LOCATION.X=400|LOCATION.Y=100|CORNER.X=450|CORNER.Y=150|COLLAPSED=T",
+    /*20*/ "RECORD=43|LOCATION.X=250|LOCATION.Y=200|NAME=Directive|ORIENTATION=2",
+    "RECORD=41|OWNERINDEX=20|NAME=ClassName|TEXT=FAST|ISHIDDEN=T|JUSTIFICATION=2|ISMIRRORED=T",
+  ];
+  const files = [{name:"Made.SchDoc", bytes:packSch(sheet)}];
+  const made = {files, entries:C.census(files), imported:WaffleTranslators.import(files, {name:"made", source_rules:"use"})};
+  const rows = census(made), bad = rows.filter(r => !r.pass);
+  assert.deepEqual(bad.map(r => r.id + " " + (r.detail || [])[0]), [], "every row of the made sheet is accounted for");
+  const doc = m => m.documents.find(d => d.kind === "schematic"), def = m => m.library[0], pin = m => def(m).schDrawing.pins[0];
+  const of = (e, recordNo) => e.find(x => x.extra.recordNo === recordNo).fields, kind = (m, k) => items(m).find(i => i.kind === k), port = m => items(m).find(i => i.schPaint?.type === "port");
+  const sheetRow = f => "SheetSettings (RECORD=31)." + f, pinRow = f => "Pin (RECORD=2)." + f;
+  // The Import Report no longer gives the reason for this record.
+  const silent = (recordNo, name) => (m, imp, e) => { const x = e.find(y => y.extra.recordNo === recordNo && (!name || y.fields.NAME === name)).extra; approximate(imp, x.section + "#" + x.index, "Another reason."); };
+  const LOSSES = [
+    // A wire end is joined to a pin only as far as the importer reaches, to a pin that is there, and with the note that counts it.
+    ["Wire (RECORD=27).X<n>", m => { kind(m, "wire").points[0][0] -= 1.27; }],
+    ["Wire (RECORD=27).X<n>", m => { def(m).symbol.pins[0].x = 0; }],
+    ["Wire (RECORD=27).X<n>", m => { doc(m).notes = doc(m).notes.filter(n => !/extended to it/.test(n)); }],
+    ["Wire (RECORD=27).X<n>", m => { doc(m).notes = doc(m).notes.map(n => n.replace(/^1 wire end /, "2 wire ends ").replace(/ was extended/, " were extended")); }],
+    // A net name of another letter case needs its source spelling and the note that lists it.
+    ["Port (RECORD=18).NAME", (m, imp) => { m.importNotes = m.importNotes.filter(n => !/letter case/.test(n)); imp.report.notes = (imp.report.notes || []).filter(n => !/letter case/.test(n)); }],
+    ["Port (RECORD=18).NAME", (m, imp, e) => { of(e, 18).NAME = "CLk"; }],
+    ["Port (RECORD=18).WIDTH_FRAC", m => { port(m).schPaint.width = 10.16; }],
+    ["Port (RECORD=18).HEIGHT_FRAC", m => { port(m).schPaint.height = 2.54; }],
+    ["Port (RECORD=18).BORDERWIDTH", silent(18)],
+    ["PowerPort (RECORD=17).ISCROSSSHEETCONNECTOR", m => { for (const i of items(m)) if (i.schPaint) delete i.schPaint.offSheet; }],
+    ["CompileMask (RECORD=211)", m => { doc(m).items = items(m).filter(i => i.kind !== "compilemask"); }],
+    ["CompileMask (RECORD=211).CORNER.X", m => { kind(m, "compilemask").w += 2.54; }],
+    ["CompileMask (RECORD=211).COLLAPSED", m => { kind(m, "compilemask").enabled = true; }],
+    // The parameters of a footprint model are reported, and those of a simulation model are kept with it.
+    ["Parameter (RECORD=41)", silent(41, "altium.hash")],
+    ["Parameter (RECORD=41).NAME", m => { def(m).models[0].parameters = {}; }],
+    ["Parameter (RECORD=41).TEXT", m => { def(m).models[0].parameters.Type = "RES"; }],
+    ["Parameter (RECORD=41).SHOWNAME", m => { delete kind(m, "part").schPaint.parameters.Grade.caption; }],
+    ["Parameter (RECORD=41).ORIENTATION", m => { kind(m, "part").schPaint.parameters.Grade.angle = 0; }],
+    ["Designator (RECORD=34).ORIENTATION", m => { kind(m, "part").schPaint.ref.angle = 0; }],
+    ["Designator (RECORD=34).JUSTIFICATION", m => { kind(m, "part").schPaint.ref.align = "left"; }],
+    ["Text (RECORD=4).ISMIRRORED", (m, imp, e) => { of(e, 4).ISMIRRORED = "F"; }],
+    ...["CUSTOMX", "CUSTOMX_FRAC", "USECUSTOMSHEET"].map(f => [sheetRow(f), m => { doc(m).schDrawing.width = 292.1; }]),
+    [sheetRow("CUSTOMY"), m => { doc(m).schDrawing.height = 193; }],
+    [sheetRow("TITLEBLOCKON"), silent(31)], [sheetRow("CUSTOMMARGINWIDTH"), silent(31)],
+    [sheetRow("ROTATION<n>"), (m, imp, e) => { of(e, 34).ORIENTATION = "0"; }],
+    [pinRow("NAME_CUSTOMFONTID"), m => { pin(m).nameFont.bold = false; }],
+    [pinRow("DESIGNATOR_CUSTOMFONTID"), m => { pin(m).numberFont.size = 2.032; }],
+    [pinRow("NAME_CUSTOMPOSITION_MARGIN"), m => { pin(m).nameMargin = .762; }],
+    [pinRow("PINDESIGNATOR_POSITIONCONGLOMERATE"), m => { delete pin(m).numberMargin; }],
+    [pinRow("PINNAME_POSITIONCONGLOMERATE"), (m, imp, e) => { of(e, 2).PINNAME_POSITIONCONGLOMERATE = "19"; }],   // turned, which the importer does not read
+    ...["NAME_CUSTOMCOLOR", "SYMBOL_INNEREDGE", "SYMBOL_LINEWIDTH", "PINDEFINEDFUNCTION<n>", "PINDEFINEDFUNCTIONSCOUNT"].map(f => [pinRow(f), silent(2)]),
+    ["Rectangle (RECORD=14).TRANSPARENT", silent(14)],
+  ];
+  for (const [id, edit] of LOSSES) rejects(made, id, edit);
+  CASES.push(...LOSSES);
 }
 console.log("PASS Altium schematic census rules: every row accounted for; " + (CASES.length + 13) + " checks verified");

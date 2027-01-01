@@ -2284,6 +2284,8 @@ globalThis.WafflePCB = (() => {
         if(LIBRARY_LINK.some(k=>p[k]))report("Components with Altium library links (source libraries, library reference, descriptions), which Waffle does not keep");
         if(unionIndex(p))part.item.unionId=unionOf(unionIndex(p));
         if(p.NAMEAUTOPOSITION!=null||p.COMMENTAUTOPOSITION!=null)report("Components with an Altium designator or comment autoposition, which Waffle does not keep");
+        if(truth(p.FLIPPED))report("Components marked as flipped in Altium, a mark Waffle does not keep");
+        part.schematicRef=p.SOURCEDESIGNATOR;
       }
       if(drawing && sourceRecord || preserveText && ascii!=null && !isLib){
         part.showDesignator=!/^(false|0)$/i.test(p.NAMEON||"");
@@ -2350,7 +2352,9 @@ globalThis.WafflePCB = (() => {
               size:obj.size,layer:obj.layer,...styleOf(obj),mirrored:!!row.mirrored});
           }
         }
-        return trackTarget(addToFootprint(part,obj));
+        const target=trackTarget(addToFootprint(part,obj));
+        if(obj.role==="designator"&&part.schematicRef&&part.item.ref!==part.schematicRef)report("Components with another designator on the board than in the schematic, where the board's is kept");
+        return target;
       }
       if(!isLib){
         const item={id:ids?stableId(obj,sourceRecord,row.uid):A.id(),...obj,...(sourceRecord?{sourceRecord}:{}),...(row.locked?{locked:true}:{}),...(row.union?{unionId:unionOf(row.union)}:{})};
@@ -2662,7 +2666,7 @@ globalThis.WafflePCB = (() => {
         if(/^\s*2\s*$/.test(p.POUROVERSTYLE||""))report("Pours set to pour over same-net polygons only (Altium's pour-over style 2), which Waffle does not keep");
         if(truth(p.OPTIMALVOIDROTATION))report("Pours with Altium's Optimal Void Rotation setting, which Waffle does not keep");
         if(item.fillMode==="hatched")hatched++;
-        if(/^(true|1)$/i.test(p.REMOVENECKS||""))necks++;
+        if(/^(true|1)$/i.test(p.REMOVENECKS||"")){necks++;if(truth(p.NECKWIDTHFROMRULE))report("Pours that take their neck width from a design rule in Altium, kept as a fixed width");}
       });
       if(converted){
         notes.push(converted+" polygon pour"+(converted===1?"":"s")+" imported as editable Waffle pours (outline, net, pour order, island removal"+(hatched?", hatch":"")+"). Clearance and connect style come from the design rules.");
@@ -2680,15 +2684,16 @@ globalThis.WafflePCB = (() => {
       // Zero opens the exact copper. None leaves it covered.
       const traceMasks={tracks:new Map(),arcs:new Map(),...(fullRecords?{fills:new Map(),regions:new Map()}:{})};
       const traceRuleMasks={tracks:new Map(),arcs:new Map(),...(fullRecords?{fills:new Map(),regions:new Map()}:{})};
+      let unread=0;
       try{
         for(const p of eachRecord(get("extendedprimitiveinformation"))){
           const key=String(p.PRIMITIVEOBJECTID).toLowerCase()+"s";
-          if(!Object.hasOwn(traceMasks,key) || !/^mask$/i.test(p.TYPE) || !/^\d+$/.test(p.PRIMITIVEINDEX))continue;
+          if(!Object.hasOwn(traceMasks,key) || !/^mask$/i.test(p.TYPE) || !/^\d+$/.test(p.PRIMITIVEINDEX)){unread++;continue;}
           const pending={},fields=manualMaskFields(p,report,key.slice(0,-1),pending);
           if(Object.keys(fields).length)traceMasks[key].set(+p.PRIMITIVEINDEX,fields);
           if(pending.maskExpansion||pending.pasteExpansion)traceRuleMasks[key].set(+p.PRIMITIVEINDEX,pending);
         }
-      }catch(error){notes.push("Extended track mask settings unavailable. "+error.message);}
+      }catch(error){unread++;notes.push("Extended track mask settings unavailable. "+error.message);}
       const wideStrings=fullRecords?WaffleAltiumRecords.wideStrings(streams.get("widestrings6/data")):null;
       const binaryTypes={tracks:4,arcs:1,pads:2,vias:3,fills:6,texts:5};
       for(const [key,type] of Object.entries(binaryTypes)){
@@ -2727,6 +2732,7 @@ globalThis.WafflePCB = (() => {
       if(missingFontOutlines)notes.push(missingFontOutlines+(missingFontOutlines===1?" older TrueType string has no usable embedded outlines; it uses":" older TrueType strings have no usable embedded outlines; these use")+" the available system font.");
       const mapped=new Set(["board","nets","components",...Object.keys(binaryTypes)]);
       if(wideStrings)mapped.add("widestrings");
+      if(!unread)mapped.add("extendedprimitiveinformation");
       if(flexRead)mapped.add("boardregions");
       if(placed.some(part=>part.def.parameters))mapped.add("primitiveparameters");
       if(bodyGeometry && (streams.get("componentbodies6/data")?.length || streams.get("shapebasedcomponentbodies6/data")?.length)){
@@ -2946,7 +2952,12 @@ globalThis.WafflePCB = (() => {
           notes.push(prefix+" "+line);
           evidence?.("Design rule",ruleRefs?.[i],"dropped",null,"A standalone footprint library has no board scope. The selected source retains the rule.");
         }
-      }else edgeClearance(doc,doc.sourceRules);
+      }else{
+        edgeClearance(doc,doc.sourceRules);
+        // Altium makes these from the schematic (a power net, a directive) and updates them with it.
+        const own=doc.sourceRules.filter(line=>/(?:^|\|)DEFINEDBYLOGICALDOCUMENT=TRUE(?:\||$)/i.test(line)).length;
+        if(own)report("Design rules that Altium takes from the schematic, kept as rules of the board alone",own);
+      }
     }
     applyRuleMasks(ruleMaskQueue,doc.sourceRules);
     if(!isLib)planeSettings(doc,notes,stack?.pullback);

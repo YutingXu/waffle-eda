@@ -165,6 +165,7 @@ function census(files) {
               extra.box = box; extra.vertices = k; extra.holes = v.getUint16(14, true);
             }
           }
+          if (type === 5 && g.length >= 119) extra.wide = v.getUint32(115, true);
           push(kindBase, id(i), f, extra);
         });
         continue;
@@ -431,6 +432,10 @@ const NOTE = {
   bodyUnion:/^3D bodies in Altium unions, which Waffle does not keep as unions \(\d+\)\./,
   footprintParams:/^Footprint parameters of components not kept \(\d+\)\.$/,
   pourOver:/^Pours set to pour over same-net polygons only \(Altium's pour-over style 2\), which Waffle does not keep \(\d+\)\.$/,
+  directiveRules:/^Design rules that Altium takes from the schematic, kept as rules of the board alone \((\d+)\)\.$/,
+  neckRule:/^Pours that take their neck width from a design rule in Altium, kept as a fixed width \((\d+)\)\.$/,
+  flipped:/^Components marked as flipped in Altium, a mark Waffle does not keep \((\d+)\)\.$/,
+  designators:/^Components with another designator on the board than in the schematic, where the board's is kept \((\d+)\)\.$/,
   voidRotation:/^Pours with Altium's Optimal Void Rotation setting, which Waffle does not keep \(\d+\)\.$/,
 };
 WHY.vault = "Altium vault identity of the component (Component.VaultGUID, ItemGUID, RevisionGUID): where its library item lives, not what it is.";
@@ -442,6 +447,8 @@ function appurtenanceRow(e, appurtenance, M) {
 }
 const noted = (M, key, test = () => true) => M.notes.some(n => { const m = NOTE[key].exec(n); return m && test(m[1] || ""); });
 const reportedBy = (key, why, test) => (v, e, o, M) => (noted(M, key, test && (s => test(s, v, e, M))) ? {reported:true} : why + ", and no import note says so");
+// A note that counts its records: the count is that of the source records that pass this test.
+const countedBy = (key, why, test) => reportedBy(key, why, (n, v, e, M) => Number(n) === M.entries.filter(x => test(x, M)).length);
 const BASE = {SELECTION:"FALSE", SELECTED:"FALSE", LOCKED:"FALSE", POLYGONOUTLINE:"FALSE", USERROUTED:"TRUE", KEEPOUT:"FALSE", UNIONINDEX:"0"};
 const baseDefault = (f, v) => BASE[f] != null && String(v).toUpperCase() === BASE[f];
 
@@ -496,10 +503,13 @@ const PRIM = {
   KEEPOUT:H((v, e, o) => !o || (waffleLayer(e.fields.LAYER) === "Keepout" ? o.layer === "Keepout" : !!v === !!o.obj?.keepout) ||
     !v && o.obj?.planeVoid === true && /^Inner \d+$/.test(o.layer || "") || "keep-out flag differs"),
   POLYGONOUTLINE:H((v, e, o) => (/^(Tracks6|Arcs6)$/.test(e.kind) ? (v ? !!o?.obj?.sourcePour : e.fields.POLYGON != null && e.fields.POLYGON < 0xfffe ? !!o?.obj?.sourcePour : !o?.obj?.sourcePour) : v === false) || "polygon outline primitive"),
-  POLYGON:H((v, e, o) => (v == null ? !o?.obj?.sourcePour && o?.kind !== "pour" || "pour-owned in Waffle" : o?.kind === "pour" || !!o?.obj?.sourcePour || "not tied to its pour")),
+  // Tracks with 65534 for a pour outline an internal plane as wide as its pullback, on both sides of the board edge.
+  POLYGON:H((v, e, o, M) => (v === 0xfffe ? pullbackTrack(o, M) : v == null ? !o?.obj?.sourcePour && o?.kind !== "pour" || "pour-owned in Waffle" : o?.kind === "pour" || !!o?.obj?.sourcePour || "not tied to its pour")),
   TESTPOINTTOP:H((v, e, o) => !!v === /^(Top|Both)$/.test(o?.obj?.fabTestpoint || "") || "test point (top) differs"),
   TESTPOINTBOTTOM:H((v, e, o) => !!v === /^(Bottom|Both)$/.test(o?.obj?.fabTestpoint || "") || "test point (bottom) differs"),
 };
+const pullbackTrack = (o, M) => { const plane = stackLayers(M).find(l => l.key === o?.layer);
+  return plane?.type === "Plane" && o.obj.planeVoid === true && near(o.obj.width, 2 * plane.pullback) || "not the pullback of a plane"; };
 const xy = (fx, fy) => H((v, e, o) => !o || (o.pts || o.origins || [[o.x, o.y]]).some(p => near(p[0], e.fields[fx], 2e-3) && near(p[1], -e.fields[fy], 2e-3)) || "position differs");
 
 const PRIMITIVE_FIELDS = {
@@ -656,7 +666,8 @@ const layerWidth = (key, short) => H((v, e, o, M, nf, f) => {
 });
 const RULE_FIELDS = {
   ...COMMON, RULEKIND:H(() => true), NAME:H((v, e, o) => o.obj.name === v || "name"), ENABLED:H((v, e, o) => truthy(v) === (o.obj.enabled !== false) || "enabled"),
-  PRIORITY:H((v, e, o) => Number(v) === o.obj.priority || "priority " + o.obj.priority), COMMENT:H((v, e, o) => (o.obj.comment || "") === v || "comment"),
+  // Waffle numbers the rules of a type without gaps. A rule that is not imported, which its own row accounts for, leaves none.
+  PRIORITY:H((v, e, o, M) => 1 + M.entries.filter(x => x.kind === e.kind && M.located.get(x) && Number(x.fields.PRIORITY) < Number(v)).length === o.obj.priority || "priority " + o.obj.priority), COMMENT:H((v, e, o) => (o.obj.comment || "") === v || "comment"),
   "SCOPE<n>EXPRESSION":H((v, e, o, M, nf, f) => {
     // A Waffle rule with one scope holds a pair's only restriction in it, whichever side Altium wrote it on.
     const all = x => /^\s*All\s*$/i.test(x ?? "All"), first = f === "SCOPE1EXPRESSION", other = e.fields[first ? "SCOPE2EXPRESSION" : "SCOPE1EXPRESSION"];
@@ -664,7 +675,7 @@ const RULE_FIELDS = {
     return ruleScope(v, first ? o.obj.scope : o.obj.scope2 ?? (all(v) ? {source:"object"} : null), M);
   }),
   NETSCOPE:H(v => /^(AnyNet|DifferentNets)$/i.test(v) || "net scope " + v), LAYERKIND:H(v => /^SameLayer$/i.test(v) || "layer kind " + v),
-  DEFINEDBYLOGICALDOCUMENT:H(v => falsy(v) || "defined by a schematic directive"),
+  DEFINEDBYLOGICALDOCUMENT:H((v, e, o, M) => falsy(v) || countedBy("directiveRules", "taken from the schematic", x => /^Rules6\//.test(x.kind) && truthy(x.fields.DEFINEDBYLOGICALDOCUMENT))(v, e, o, M)),
   // Clearance matrix: ClearanceObj_<a>-ClearanceObj_<b>:<internal units>; the rule keeps a cell in objects[<a>-<b>] where it differs from gap.
   OBJECTCLEARANCES:H((v, e, o) => {
     const kinds = {track:"track", arc:"arc", smdpad:"smd", thpad:"th", via:"via", fill:"fill", poly:"poly", polygon:"poly", region:"region", text:"text", hole:"hole"};
@@ -721,6 +732,8 @@ const inStack = (M, v) => {
 };
 const FIXED_LAYER_NAMES = new Set(["Top Layer", "Bottom Layer", "Top Overlay", "Bottom Overlay", "Top Paste", "Bottom Paste", "Top Solder", "Bottom Solder",
   "Multi-Layer", "Keep-Out Layer", "Drill Guide", "Drill Drawing"]);
+const planePullback = (M, n, v) => { if (!M.hasLayer("PLANE" + n)) return {outside:WHY.unused};
+  const plane = stackLayers(M).find(l => l.key === M.layerKey("PLANE" + n)); return plane?.type === "Plane" && near(plane.pullback, dim(v), 1e-4) || "plane pullback " + plane?.pullback; };
 const mechUsed = (M, k) => M.usedLayers.has(mechKey(k));
 const BOARD_RULES = [
   [/^(SELECTION)$/, OUT(WHY.selection)], [/^UNIQUEID$/, OUT(WHY.identity)],
@@ -784,6 +797,10 @@ const BOARD_RULES = [
   [/^LAYERPAIR<n>(DRILLGUIDE|DRILLDRAWING)$/, H(v => falsy(v) || "drill guide or drill drawing output for the pair")],
   [/^LAYERPAIR<n>SUBSTACK_<n>$/, OUT(WHY.identity)],
   [/^PLANE<n>NETNAME$/, H((v, e, o, M, nf, f) => !M.hasLayer("PLANE" + /\d+/.exec(f)[0]) ? {outside:WHY.unused} : v === "(No Net)" || M.items.some(i => i.powerPlane && i.net === v) || "plane net")],
+  // A plane's pullback, in the legacy table by plane number and in the V8 and V9 tables by layer id (0x1010000 + plane number).
+  [/^PLANE<n>PULLBACK$/, H((v, e, o, M, nf, f) => planePullback(M, /\d+/.exec(f)[0], v))],
+  [/^(V9_STACK_LAYER<n>_|LAYER_V8_<n>)PULLBACKDISTANCE$/, H((v, e, o, M, nf, f) => planePullback(M, Number(e.fields[f.replace(/PULLBACKDISTANCE$/, "LAYERID")]) - 0x1010000, v))],
+  [/^PLANE<n>PULLBACK\.LAYER$/, H((v, e, o, M, nf, f) => v === f.split("PULLBACK")[0] || "pullback of " + v)],
   [/^V9_CACHE_.*$/, OUT(WHY.cache)],
   [/^(V9_STACK_LAYER<n>_|LAYER_V8_<n>|LAYERV7_<n>_?)(ID|LAYERID)$/, OUT(WHY.identity)],
   [/^(V9_STACK_LAYER<n>_|LAYER_V8_<n>|LAYERV7_<n>_?)(USEDBYPRIMS)$|USEDBYPRIMS$/, OUT(WHY.cache)],
@@ -860,6 +877,14 @@ const mechEnabled = (M, k, v) => !truthy(v) || mechUsed(M, k) || (!M.sourceLayer
 const mechKind = (M, k, v, enabled) => (!(k >= 1 && k <= 32) || !truthy(enabled) ? {outside:WHY.unused}
   : noted(M, "mechKind", s => s.split(", ").includes("Mechanical " + k + " " + v)) ? {reported:true} : "mechanical layer kind " + v + " not kept, and no import note says so");
 
+// The newest of the component kind fields holds the kind.
+const COMP_KINDS = [undefined, "mechanical", "graphical", "netTie", "netTieNoBom", "standardNoBom", "jumper"];
+const COMPONENT_KIND = H((v, e, o) => { const f = e.fields, kind = Number(f.COMPONENTKINDVERSION3 ?? f.COMPONENTKINDVERSION2 ?? f.COMPONENTKIND);
+  return kind < COMP_KINDS.length && o.obj.componentKind === COMP_KINDS[kind] || "component kind " + o.obj.componentKind; });
+// The name a component has on the board: its designator text.
+const boardRef = (e, M) => M.entries.find(x => x.kind === "Texts6" && x.fields.DESIGNATOR && x.extra.comp === e.extra.index)?.fields.TEXT;
+const otherRef = (e, M) => { const text = boardRef(e, M); return !!e.fields.SOURCEDESIGNATOR && !!text && !text.startsWith(".") && text !== e.fields.SOURCEDESIGNATOR; };
+
 // ------------------------------------------------------------------ per-kind specs
 // locate(e, M) -> located model object or null; fields: rule table; recordReport: whether a
 // record-level "approximated" status covers its fields (false by default; opt in with true).
@@ -891,12 +916,18 @@ const KIND_SPECS = [
       LAYER:H((v, e, o) => waffleLayer(v) === o.obj.layer || "side"), LOCKED:H((v, e, o) => truthy(v) === (o.obj.locked === true) || (truthy(v) ? "locked in the source, unlocked in Waffle" : "unlocked")),
       PRIMITIVELOCK:H(v => truthy(v) || "primitives editable apart from the component"),
       X:H((v, e, o) => near(o.obj.x, dim(v), 1e-4) || "x"), Y:H((v, e, o) => near(o.obj.y, -dim(v), 1e-4) || "y"),
-      ROTATION:H((v, e, o) => sameAngle(-Number(v), o.obj.angle || 0) || "rotation"), PATTERN:H((v, e, o, M) => M.defs.get(o.obj.def)?.footprint?.name === v || "footprint name"),
+      ROTATION:H((v, e, o) => sameAngle(-Number(v), o.obj.angle || 0) || "rotation"),
+      // A footprint without a name takes the component's designator.
+      PATTERN:H((v, e, o, M) => M.defs.get(o.obj.def)?.footprint?.name === (v || e.fields.SOURCEDESIGNATOR) || "footprint name"),
+      "COMPONENTKINDVERSION<n>":COMPONENT_KIND, COMPONENTKIND:COMPONENT_KIND,
+      FLIPPED:H((v, e, o, M) => falsy(v) || countedBy("flipped", "flipped mark not kept", x => x.kind === "Components6" && truthy(x.fields.FLIPPED))(v, e, o, M)),
+      FLIPPINGCHANGED:OUT("Says that FLIPPED was set or cleared; FLIPPED holds the value.", (v, e) => e.fields.FLIPPED != null),
       HEIGHT:H((v, e, o) => near(o.obj.height, dim(v), 1e-4) || "height"),
       NAMEON:H((v, e, o) => truthy(v) === (o.obj.boardLabels || []).some(l => l.field === "ref") || "designator visibility"),
       COMMENTON:H((v, e, o) => truthy(v) === (o.obj.boardLabels || []).some(l => l.field === "value") || "comment visibility"),
       GROUPNUM:H(v => Number(v) === 0 || "component group " + v), UNIONINDEX:noGroup, COUNT:H(v => Number(v) === 0 || "COUNT " + v),
-      SOURCEDESIGNATOR:H((v, e, o) => o.obj.ref === v || "designator " + o.obj.ref),
+      // The component's text on the board names it, which can differ from its name in the schematic.
+      SOURCEDESIGNATOR:H((v, e, o, M) => o.obj.ref === v || (boardRef(e, M) === o.obj.ref ? countedBy("designators", "schematic designator not kept", x => x.kind === "Components6" && otherRef(x, M))(v, e, o, M) : "designator " + o.obj.ref)),
       // The importer derives the part link from SOURCEUNIQUEID (altium-ids.js sourceLink); the census can only see that a link is there.
       SOURCEUNIQUEID:H((v, e, o) => !!(o.obj.altiumSourceId || o.obj.link) || "no schematic link"),
       JUMPERSVISIBLE:OUT(WHY.view),
@@ -961,6 +992,8 @@ const KIND_SPECS = [
       REMOVEISLANDSBYAREA:H((v, e, o) => truthy(v) === (o.obj.islandAreaThreshold != null) || "island removal"),
       AREATHRESHOLD:H((v, e, o) => !truthy(e.fields.REMOVEISLANDSBYAREA) || near(o.obj.islandAreaThreshold, Number(v) * TICK * TICK, 1e-6) || "island area"),
       REMOVENECKS:H((v, e, o) => truthy(v) === (o.obj.neckWidth != null) || "neck removal"),
+      NECKWIDTHFROMRULE:H((v, e, o, M) => falsy(v) || (!truthy(e.fields.REMOVENECKS) ? {outside:"Only read when REMOVENECKS is TRUE."}
+        : countedBy("neckRule", "neck width taken from a rule", x => x.kind === "Polygons6" && truthy(x.fields.REMOVENECKS) && truthy(x.fields.NECKWIDTHFROMRULE))(v, e, o, M))),
       NECKWIDTHTHRESHOLD:H((v, e, o) => !truthy(e.fields.REMOVENECKS) || near(o.obj.neckWidth, dim(v), 1e-4) || "neck width"),
       SHELVED:H((v, e, o) => truthy(v) === !!o.obj.shelved || "shelved"),
       "VX<n>":H((v, e, o, M, f, raw) => o.obj.points.some(p => near(p[0], dim(v), 1e-4)) || "outline"), "VY<n>":H((v, e, o, M, f, raw) => o.obj.points.some(p => near(p[1], -dim(v), 1e-4)) || "outline"),
@@ -990,7 +1023,15 @@ const KIND_SPECS = [
     fields:{PRIMITIVEID:H(() => true), ID:H(() => true), COUNT:H(() => true),
       VARIANTGUID:H((v, e) => !v || String(v).toLowerCase() === String(e.fields.APPURTENANCE ?? "").toLowerCase() || "variant " + v),
       APPURTENANCE:H((v, e, o, M) => Number(e.fields.COUNT) === 0 || (/^System$/i.test(v) ? {outside:WHY.vault} : /^Footprint$/i.test(v) ? reportedBy("footprintParams", "footprint parameters not kept")(v, e, o, M) : "parameter rows of " + v))}})],
-  [/^WideStrings6$/, () => ({locate:(e, M) => (M.texts.has(e.fields.TEXT) ? {obj:{}} : null), fields:{INDEX:H(() => true), TEXT:H(() => true)}})],
+  // A string that no text of the board uses belongs to a dimension, whose record is reported.
+  [/^WideStrings6$/, () => ({report:(e, M) => (M.looseStrings().includes(e) && M.looseStrings().length <= M.entries.filter(x => x.kind === "Dimensions6").length ? M.status.get("dimensions6/data") : null), locate:(e, M) => (M.texts.has(e.fields.TEXT) ? {obj:{}} : null), fields:{INDEX:H(() => true), TEXT:H(() => true)}})],
+  // The mask openings of one track, arc, fill or region.
+  [/^ExtendedPrimitiveInformation$/, () => ({
+    locate:(e, M) => M.located.get(M.entryById.get((e.fields.PRIMITIVEOBJECTID + "s6/data#" + e.fields.PRIMITIVEINDEX).toLowerCase())) || null,
+    fields:{PRIMITIVEINDEX:H(() => true), PRIMITIVEOBJECTID:H(() => true), TYPE:H(v => /^Mask$/i.test(v) || "settings of kind " + v),
+      ...Object.fromEntries([["SOLDERMASK", "maskExpansion"], ["PASTEMASK", "pasteExpansion"]].flatMap(([key, at]) => [
+        [key + "EXPANSIONMODE", H((v, e, o) => (/^None$/i.test(v) ? o.obj[at] === undefined : /^(Manual|Rule)$/i.test(v) && Number.isFinite(o.obj[at])) || at + " " + o.obj[at] + " for " + v)],
+        [key + "EXPANSION_MANUAL", H((v, e, o) => (!/^Manual$/i.test(e.fields[key + "EXPANSIONMODE"]) ? {outside:"Only read for a manual expansion."} : near(o.obj[at], dim(v)) || at + " " + o.obj[at]))]]))}})],
   [/^Models$/, () => ({
     locate:(e, M) => { const m = (M.doc.bodyModels || []).find(b => b.id === e.fields.ID); return m ? {obj:m} : null; },
     fields:{ID:H(() => true), NAME:H((v, e, o) => o.obj.file === v || "file"), CHECKSUM:H((v, e, o) => o.obj.checksum === (Number(v) >>> 0) || "checksum"),
@@ -1013,6 +1054,8 @@ const norm = f => f.replace(/([23])D(?=\.|CONFIG|VIEW|3D|$)/g, (_, d) => (d === 
 // ------------------------------------------------------------------ account
 function account(entries, imported, files) {
   const M = modelIndex(imported, files);
+  M.entries = entries; M.located = new Map(); M.entryById = new Map(entries.map(e => [e.id.toLowerCase(), e]));
+  M.looseStrings = () => M.loose ||= (used => entries.filter(e => e.kind === "WideStrings6" && !used.has(e.fields.INDEX)))(new Set(entries.filter(e => e.kind === "Texts6").map(e => e.extra.wide)));
   // Context the rules need: the source's own tables.
   const boardE = entries.find(e => e.kind === "Board6") || {fields:{}};
   M.chain = stackNames(boardE.fields).chain;
@@ -1055,17 +1098,18 @@ function account(entries, imported, files) {
   const kinds = new Map();
   for (const e of entries) { if (!kinds.has(e.kind)) kinds.set(e.kind, []); kinds.get(e.kind).push(e); }
   const rows = [];
-  for (const [kind, list] of kinds) {
+  // The mask openings last: each is found by the object it belongs to.
+  for (const [kind, list] of [...kinds].sort(([a], [b]) => (a === "ExtendedPrimitiveInformation") - (b === "ExtendedPrimitiveInformation"))) {
     const spec = specFor(kind);
     const objMetric = {source:0, held:0, reported:0, outside:0, lost:0, unmapped:0}, objDetail = [];
     const fieldRows = new Map();  // normalized field -> {metric, detail}
-    const located = new Map();
+    const located = M.located;
     if (spec.locate) for (const strict of [true, false]) for (const e of list) {
       if (located.get(e)) continue;
       try { located.set(e, spec.locate(e, M, strict) || null); } catch (error) { located.set(e, null); if (!strict) objDetail.push(e.id + ": locate failed " + error.message); }
     }
     for (const e of list) {
-      const rep = reportOf(M, e), o = located.get(e) || null;
+      const rep = reportOf(M, e) || spec.report?.(e, M), o = located.get(e) || null;
       objMetric.source++;
       if (o) objMetric.held++;
       else if (told(rep)) objMetric.reported++;
