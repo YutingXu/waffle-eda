@@ -34,7 +34,7 @@ globalThis.WaffleSCH = (() => {
     return records;
   }
   // The streams beside a library symbol's records hold what its binary pins have no room for, by the number of the pin.
-  // Each becomes the fields that a text record has for it. Returns the names of the streams with something unread.
+  // Each becomes the fields that a text record has for it. report(name) is told of each stream with something unread.
   const PIN_STREAMS={
     pinfrac(d){return {"LOCATION.X_FRAC":d.getInt32(0,true),"LOCATION.Y_FRAC":d.getInt32(4,true),PINLENGTH_FRAC:d.getInt32(8,true)};},
     // The name's look, then the number's: 1 for a place and 16 for a font of its own, each followed by its values.
@@ -55,8 +55,8 @@ globalThis.WaffleSCH = (() => {
     const text=new TextDecoder("utf-16le").decode(new Uint8Array(d.buffer,d.byteOffset+4,Math.min(d.getUint32(0,true),d.byteLength-4)));
     return R.asciiPropertyRecord(text,true,false);
   }
-  function addPinData(streams,folder,records){
-    const pins=records.filter(r=>Number(r.RECORD)===2),unread=[];
+  function addPinData(streams,folder,records,report){
+    const pins=records.filter(r=>Number(r.RECORD)===2);
     for(const [key,bytes] of streams){
       const leaf=key.startsWith(folder+"/")?key.slice(folder.length+1):"";
       if(!/^pin/.test(leaf))continue;
@@ -69,9 +69,8 @@ globalThis.WaffleSCH = (() => {
           const data=WaffleZip.inflateZlib(payload.subarray(from+4),1048576,false,"Pin data");
           if(pin)Object.assign(pin,PIN_STREAMS[leaf](new DataView(data.buffer,data.byteOffset,data.byteLength)));
         }
-      }catch{unread.push(leaf);/* silent: reported (the library's notes) */}
+      }catch{report(leaf);}
     }
-    return unread;
   }
   function decodeAscii(text) {
     const records=[];
@@ -1140,7 +1139,7 @@ globalThis.WaffleSCH = (() => {
       for(const key of ordered){
         const records=decodeBinary(streams.get(key));
         if(!records.some(r=>Number(r.RECORD)===1))continue;
-        for(const leaf of addPinData(streams,key.slice(0,-5),records))unreadPins.add(leaf);
+        addPinData(streams,key.slice(0,-5),records,leaf=>unreadPins.add(leaf));
         parse(records,true,key);
       }
       if(!library.length)throw Error("No supported library symbols were found.");

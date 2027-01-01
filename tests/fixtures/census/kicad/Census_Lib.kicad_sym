@@ -37,6 +37,8 @@
 			(circle (center 0 -2.54) (radius 0.635) (stroke (width 0) (type default)) (fill (type outline)))
 			(text_box "framed" (at -5.08 -6.35 0) (size 5.08 -2.54) (margins 0.5 0.5 0.5 0.5) (stroke (width 0) (type default)) (fill (type none)) (effects (font (size 1 1)) (justify left top)))
 			(text_box "bare" (at 0 -6.35 0) (size 5.08 -2.54) (margins 0.5 0.5 0.5 0.5) (stroke (width -0.0001) (type default)) (fill (type none)) (effects (font (size 1 1)) (justify left top)))
+			(text_box "" (at 6 -6.35 0) (size 2 -2) (margins 0.5 0.5 0.5 0.5) (stroke (width -0.0001) (type default)) (fill (type none)) (effects (font (size 1 1)) (justify left top)))
+			(rectangle (start -4 -3) (end -3 -4) (stroke (width -0.0001) (type default)) (fill (type background)))
 			(polyline (pts (xy -4 4) (xy 4 4)) (stroke (width 0.2) (type dash) (color 255 0 0 1)) (fill (type none)))
 			(rectangle (start 3 -3) (end 4 -4) (stroke (width 0.2) (type default)) (fill (type color) (color 0 0 255 1)))
 			(bezier (pts (xy -2.54 0) (xy -1.27 2.54) (xy 1.27 -2.54) (xy 2.54 0)) (stroke (width 0) (type default)) (fill (type none)))

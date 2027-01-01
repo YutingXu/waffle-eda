@@ -5810,6 +5810,7 @@
    "lib_symbols/symbol/symbol/rectangle.fill.color": 1,
    "lib_symbols/symbol/symbol/rectangle.fill.type": 1,
    "lib_symbols/symbol/symbol/rectangle.radius": 1,
+   "lib_symbols/symbol/symbol/rectangle.stroke.width": 1,
    "lib_symbols/symbol/symbol/text": 1,
    "lib_symbols/symbol/symbol/text.at": 1,
    "lib_symbols/symbol/symbol/text.private": 1,

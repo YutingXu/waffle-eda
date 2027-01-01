@@ -401,6 +401,9 @@ const packSch = recs => {
   const binary = {files, entries: C.census(files).filter(e => !/sh33tj5/i.test(e.id)) /* the mark of the file writer */, imported: WaffleTranslators.import(files, {name: "binary library", source_rules: "use"})};
   const symbols = load("altium-lib-symbols"), pair = load("altium-lib-pair"), lib = load("altium-lib-census");
   for (const board of [symbols, pair, lib, binary]) assert.deepEqual(census(board).filter(r => r.gating && !r.pass).map(r => r.id + " " + (r.detail || [])[0]), [], "every row of " + board.files[0].name + " is accounted for");
+  put("BIN/PinFuture", R.textBlock("|HEADER=PinFuture|WEIGHT=1"));
+  const later = WaffleTranslators.import([{name: "Binary.SchLib", bytes: new Uint8Array(CFB.write(cfb, {type: "array"}))}], {name: "later", source_rules: "use"});
+  assert.ok(later.model.importNotes.some(n => /pin data was not read \(pinfuture\)/.test(n)), "a pin stream that is not read is said");
   const own = (m, name) => m.library.find(d => d.name === name), sym = (m, name) => own(m, name).symbol;
   const unsaid = pattern => (m, imported) => { for (const k of imported.report.kinds) if (k.references) k.references = references(k).map(({file, object, ...rest}) => ({...rest, source: {file, object}, ...(pattern.test(rest.reason || "") ? {status: "kept", reason: ""} : {})})); };
   const at = (k, name) => k + " (RECORD=" + {Component: 1, Pin: 2, Text: 4, Bezier: 5, Arc: 12, EllipticalArc: 11, Line: 13, Rectangle: 14, Designator: 34, Parameter: 41, Implementation: 45, MapDefinition: 47}[k] + ")" + (name ? "." + name : "");
@@ -437,12 +440,19 @@ const packSch = recs => {
   ];
   for (const [board, id, edit] of LIBRARY) rejects(board, id, edit);
   // Written again, the library keeps its pin functions and its font for pins. Both writers report a pin text's own font and place.
-  const write = format => WaffleTranslators.export(format, binary.imported.model, {scope: "libraries", name: "Again"});
+  const write = (format, model = binary.imported.model) => WaffleTranslators.export(format, model, {scope: "libraries", name: "Again"});
   const again = write("altium"), read = WaffleTranslators.import(again.files, {name: "again", source_rules: "use"}).model, pins = m => sym(m, "BIN").pins.map(p => [p.number, p.name, p.alternates]);
   assert.deepEqual(pins(read), pins(binary.imported.model)); assert.ok(pins(read).some(p => p[2]?.includes("SDA")));
   assert.deepEqual(own(read, "BIN").schDrawing.pinFont, own(binary.imported.model, "BIN").schDrawing.pinFont);
   const said = result => result.report.notes.filter(n => /pin names and numbers/i.test(n)).length;
   assert.deepEqual([said(again), said(write("kicad"))], [1, 1]);
+  // An Altium library has one font for pins: what has that font is not said, and a symbol with another or none is.
+  const plain = structuredClone(binary.imported.model), texts = own(plain, "BIN").schDrawing.pins;
+  for (const p of texts) delete p.nameMargin;
+  assert.ok(texts.some(p => p.nameFont)); assert.equal(said(write("altium", plain)), 0);
+  const other = structuredClone(plain); own(other, "BIN").schDrawing.pins.find(p => p.nameFont).nameFont.size *= 2;
+  const mixed = structuredClone(plain); mixed.library.push(...symbols.imported.model.library.filter(d => d.name === "OPA2333").map(({schDrawing, ...d}) => d));
+  assert.deepEqual([other, mixed].map(m => said(write("altium", m))), [1, 1]);
   CASES.push(...LIBRARY);
 }
 console.log("PASS Altium schematic census rules: every row accounted for; " + (CASES.length + 13) + " checks verified");

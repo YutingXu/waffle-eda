@@ -63,6 +63,7 @@ globalThis.WaffleKiCadImport = (() => {
   const styleLoss = n => reasons(dashed(n) ? "The dash style is drawn as a solid line." : "", /hatch/.test(val(n, "fill")) ? "The hatched fill is left out: only the outline is drawn." : "");
   // A symbol's graphics have a width, and a fill in the colour of the symbol's body.
   const inkLoss = n => reasons(styleLoss(n), num(one(one(n, "stroke"), "color")?.[4]) > 0 && "The line's own colour is not kept.",
+    strokeWidth(n) < 0 && fillOn(n) && "KiCad draws the fill without a line. A line of the default width is drawn.",
     ["outline", "color"].includes(KR.fillType(n)) && "The fill is drawn in the colour of the symbol's body, not in the line's or its own.");
   // A note's list of names, each once.
   const named = (names, most = 20) => { const list = [...new Set(names)]; return list.slice(0, most).join(", ") + (list.length > most ? " and " + (list.length - most) + " more" : ""); };
@@ -1685,8 +1686,8 @@ globalThis.WaffleKiCadImport = (() => {
       if (!isL(k)) continue;
       const shapeIndex = audit && shapes.length;
       const tag = {...(parts > 1 && unit > 0 ? {part: unit} : {}), ...(styles > 1 && style > 0 ? {...(style <= 2 ? {alt: style === 2} : {}), ...(styles > 2 ? {displayMode: style - 1} : {})} : {})};
-      const head = k[0], fill = fillOn(k), width = Math.max(0, strokeWidth(k)); // below 0 KiCad draws the fill alone
-      if (strokeWidth(k) < 0 && !fill && head !== "text_box") { audit?.record("graphic", "dropped", k, null, "KiCad does not draw a shape without a line and a fill."); continue; }
+      const head = k[0], fill = fillOn(k), width = Math.max(0, strokeWidth(k)), boxText = head === "text_box" && plain(k[1]); // below 0 KiCad draws the fill alone
+      if (strokeWidth(k) < 0 && !fill && !boxText) { audit?.record(head === "text_box" ? "label" : "graphic", "dropped", k, null, "KiCad draws nothing for a shape without a line, a fill and a text."); continue; }
       if (isPrivate(k)) { audit?.record(head === "text" ? "label" : "graphic", "dropped", k, null, "KiCad shows private artwork only in its symbol editor."); continue; }
       if (head === "polyline" || head === "bezier") {
         const p = head === "bezier" ? bezierPath(pts(k).map(map)) : {points: pts(k).map(map)};
@@ -1724,8 +1725,7 @@ globalThis.WaffleKiCadImport = (() => {
         if (!at || !sz || hidden(k)) { audit?.record("label", "dropped", k, null, "Hidden or unpositioned symbol text box is omitted."); continue; }
         const p0 = [num(at[1]), num(at[2])], p1 = [p0[0] + sz[0], p0[1] + sz[1]], a = num(at[3]); // in degrees, unlike a symbol text
         if (strokeWidth(k) >= 0 || fill) shapes.push({kind: "path", style: "body", points: [p0, [p1[0], p0[1]], p1, [p0[0], p1[1]], p0].map(map), closed: true, fill, width, ...tag});
-        const txt = plain(k[1]);
-        if (txt) {
+        if (boxText) {
           const size = textSize(k), justify = one(one(k, "effects"), "justify") || [];
           const align = justify.includes("left") ? "left" : justify.includes("right") ? "right" : "center";
           // (margins left top right bottom), inside the box; Y is up here.
@@ -1735,7 +1735,7 @@ globalThis.WaffleKiCadImport = (() => {
           // Text turned a quarter counter-clockwise starts at the bottom of the box, with its top at the left side.
           const [cx, cy] = a % 180 ? [sides[{top: "left", bottom: "right"}[stands]] ?? middle.x, sides[{left: "bottom", right: "top"}[align]] ?? middle.y] : [sides[align] ?? middle.x, sides[stands] ?? middle.y];
           const [dx, dy] = A.rotate([0, size * KR.textBaseline(justify)], -a), p = map([cx, cy]);
-          shapes.push({kind: "text", x: r4(p[0] + dx), y: r4(p[1] + dy), text: txt, size, style: "body", align, ...(a ? {angle: r4(-a)} : {}), ...tag});
+          shapes.push({kind: "text", x: r4(p[0] + dx), y: r4(p[1] + dy), text: boxText, size, style: "body", align, ...(a ? {angle: r4(-a)} : {}), ...tag});
         }
       } else if (head === "pin") {
         const at = one(k, "at"), len = num(val(k, "length"), 2.54), ang = num(at?.[3]) * Math.PI / 180;

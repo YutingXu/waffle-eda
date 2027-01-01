@@ -842,8 +842,6 @@ globalThis.WaffleAltiumRecords = (() => {
     setV7(dv, 226, layerByte);
     return typedRecord(5, geom, shortStringBytes(o.text ?? ""));
   }
-  // A region (11) or 3D body (12): the header, its properties, then the rings as pairs of doubles. An
-  // extended (shape-based) record stores the outer contour as 37-byte edges that may be arcs.
   // An arc's first vertex. An adjacent line retains the shared source vertex. Rounding the center
   // and radius separately can put its computed location one native tick away.
   function arcStart(edges, k) {
@@ -860,6 +858,8 @@ globalThis.WaffleAltiumRecords = (() => {
         ["SA" + k, arc ? g.ccw ? g.start : g.end : 0], ["EA" + k, arc ? g.ccw ? g.end : g.start : 0], ["R" + k, arc ? mil(g.r) : "0mil"]];
     });
   }
+  // A region (11) or 3D body (12): the header, its properties, then the rings as pairs of doubles. An
+  // extended (shape-based) record stores the outer contour as 37-byte edges that may be arcs.
   function contourRecord(type, layerByte, rings, contourSegs, propsStr, extended, head = {}, u = ticks) {
     const clean = rings.map(r => r.length > 3 && Math.hypot(r[0][0] - r.at(-1)[0], r[0][1] - r.at(-1)[1]) < 1e-8 ? r.slice(0, -1) : r).filter(r => r.length >= 3);
     if (!clean.length) return null;

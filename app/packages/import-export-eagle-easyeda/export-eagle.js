@@ -47,8 +47,15 @@ globalThis.WaffleEagleExport = (() => {
   const src = (doc,item) => ({file:doc.sourceName || doc.name || "Untitled",object:item?.id || doc.id});
   const say = (sink,doc,item,status,reason,kind = item?.kind || (doc.kind === "pcb" ? "PCB document" : "Schematic document")) =>
     sink.add(kind,status,src(doc,item),reason);
-  const sayOpening = (sink,doc,id,o) => {
-    if (sink && (Number.isFinite(o.maskExpansion) || Number.isFinite(o.pasteExpansion)))
+  // EAGLE's stop="no": a through pad has one for both sides, an SMD's opening is on its own side (the footprint frame; a mirrored part flips both).
+  const tented = pad => pad.mask === false || (pad.drill > 0 ? pad.tent?.top === true && pad.tent?.bottom === true : pad.tent?.[pad.layer === "Bottom" ? "bottom" : "top"] === true);
+  // EAGLE's design rules open the mask and the paste of pads and vias by one frame each, {mask, paste} in mm, and open no other copper.
+  const sayOpening = (sink,doc,id,o,frames = null) => {
+    const differs = (own,frame) => Number.isFinite(own) && Math.abs(own-frame) > 1e-4, via = o.kind === "via";
+    const lost = !frames ? globalThis.WafflePCBAppearance.traceOpenings(o,o.layer).length > 0 :
+      differs(o.maskExpansion,frames.mask) && !(via ? o.tent?.top === true && o.tent?.bottom === true : tented(o)) ||
+      differs(o.pasteExpansion,frames.paste) && !(via || o.drill > 0 || o.paste === false || o.noPaste === true);
+    if (sink && lost)
       say(sink,doc,{id},"dropped","EAGLE makes the mask and paste openings of copper with its design rules. The opening that an object sets for itself is not written.","Mask or paste opening");
   };
   const described = text => text ? [el("description",{},[String(text)])] : [];
@@ -249,8 +256,8 @@ globalThis.WaffleEagleExport = (() => {
     const padNames = new Map(), reservePad = names();
     const transform = p => [xy(p)[0]*signX,xy(p)[1]], children = [];
     for (const [index,pad] of (footprint.pads || []).entries()) {
+      sayOpening(sink,doc,def.id+"/pad/"+(index+1),pad,lands?.frames || EAGLE_FRAMES);
       if (pad.kind === "via") continue;
-      sayOpening(sink,doc,def.id+"/pad/"+(index+1),pad);
       const attrs = pt(transform([pad.x,pad.y])), drill = positive(pad.drill,0), rawName = String(pad.number ?? "");
       const quality = (status,reason) => {
         if (sink) say(sink,doc,{id:def.id+"/pad/"+(index+1)},status,reason,"Footprint pad");
@@ -285,10 +292,9 @@ globalThis.WaffleEagleExport = (() => {
         const long = !offInfo && pad.shape === "oval" && Math.abs(ratio-longRatio) < 1e-4;
         const square = Math.abs(w-h) < 1e-6, shape = isOffset ? "offset" : long ? "long" : pad.shape === "octagon" ? "octagon" :
           pad.shape === "rect" && square ? "square" : "round";
-        const tented = pad.mask === false || pad.tent?.top === true && pad.tent?.bottom === true;
         const rawDiameter = lands?.diameter.get(pad) ?? Math.min(w,h), clamped = rawDiameter <= drill;
         children.push(el("pad",{...common,drill:n(drill),diameter:n(clamped ? drill + .001 : rawDiameter),shape,
-          stop:tented ? "no" : undefined,thermals:pad.thermals === false ? "no" : undefined}));
+          stop:tented(pad) ? "no" : undefined,thermals:pad.thermals === false ? "no" : undefined}));
         // landRules keeps a Top-Middle-Bottom stack; a full stack's per-layer rows are not written.
         const stacked = !!pad.padStack && pad.stackMode && pad.stackMode !== "simple" && (!lands?.pads || pad.stackMode !== "tmb");
         const exact = !offset && !clamped && !stacked && rawName === padName && (isOffset || long || square && ["round","rect","octagon"].includes(pad.shape));
@@ -298,10 +304,8 @@ globalThis.WaffleEagleExport = (() => {
       } else {
         // Roundness is the corner radius as a percentage of half the shorter side; the corner is the model's (Waffle.padCornerRatio).
         const roundness = ["round","oval"].includes(pad.shape) ? 100 : pad.shape === "roundrect" ? Math.round(Math.min(100,Math.max(0,A.padCornerRatio(pad)*200))) : 0;
-        // An SMD's opening is on its own side (the footprint frame; a mirrored part flips both).
-        const tented = pad.mask === false || pad.tent?.[pad.layer === "Bottom" ? "bottom" : "top"] === true;
         children.push(el("smd",{...common,dx:n(w),dy:n(h),layer:padLayer(pad,bottom,mapCopper),
-          roundness:n(roundness),stop:tented ? "no" : undefined,cream:pad.paste === false || pad.noPaste === true ? "no" : undefined,
+          roundness:n(roundness),stop:tented(pad) ? "no" : undefined,cream:pad.paste === false || pad.noPaste === true ? "no" : undefined,
           thermals:pad.thermals === false ? "no" : undefined}));
         const exact = !offset && rawName === padName && ["rect","round","oval","roundrect"].includes(pad.shape) && !!mapCopper(pad.layer);
         quality(exact ? "kept" : "approximated",exact ? undefined : "EAGLE surface pads use a single copper layer and rectangular or rounded profiles.");
@@ -557,10 +561,25 @@ globalThis.WaffleEagleExport = (() => {
     }
     return max;
   }
-  function rules(doc,project,signalNames,layers,sink,restring = {},source = null,tentedViaMax = 0,viaSpans = []) {
+  // The board's rules in force, and the first of a type that is for every object.
+  function rulesInForce(doc,project) {
     const R = globalThis.WaffleRules, active = R?.stored(doc,project) || doc.rules;
     const author = active?.list && active.ruleSets?.some(set=>set.enabled === false) && R?.ruleActive ?
       R.normalize({...active,list:active.list.filter(rule=>R.ruleActive(active,rule))}) : active;
+    return {author,allRule:type=>(author?.list || []).find(r=>r.enabled !== false && r.type === type && (!R?.kit?.allScope || R.kit.allScope(r.scope)))};
+  }
+  // The frames a file without them gets from EAGLE, and those of a board: written holds the ones its design rules state.
+  const EAGLE_FRAMES = {mask:.1016,paste:0};
+  function openingFrames(doc,project) {
+    const {allRule} = rulesInForce(doc,project), written = {};
+    for (const [key,type,sign] of [["mask","solderMask",1],["paste","pasteMask",-1]]) {
+      const rule = allRule(type), usual = EAGLE_FRAMES[key];
+      if (rule && (rule.origin?.kind !== "default" || Math.abs((rule.expansion ?? usual)-usual) > 1e-6) && rule.expansion*sign >= 0) written[key] = rule.expansion;
+    }
+    return {...EAGLE_FRAMES,...written,written};
+  }
+  function rules(doc,project,signalNames,layers,sink,restring = {},source = null,tentedViaMax = 0,viaSpans = []) {
+    const {author,allRule} = rulesInForce(doc,project);
     const defaults = author?.defaults || {}, classes = [el("class",{number:0,name:"default",width:n(defaults.trackWidth),drill:n(defaults.viaDrill)})];
     const assigned = new Map(), sets = new Map();
     for (const net of signalNames) {
@@ -603,16 +622,12 @@ globalThis.WaffleEagleExport = (() => {
     if (mtCopper && mtIsolate) { properties.mtCopper = mtCopper; properties.mtIsolate = mtIsolate; }
     for (const key of clearanceKeys) properties["md"+key] = n(positive(defaults.clearance,.2))+"mm";
     // Board-edge clearance (mdCopperDimension), solder/paste mask expansion, and via stop limit.
-    const allRule = type => (author?.list || []).find(r=>r.enabled !== false && r.type === type && (!R?.kit?.allScope || R.kit.allScope(r.scope)));
-    const edgeRule = allRule("boardOutlineClearance"), maskRule = allRule("solderMask"), pasteRule = allRule("pasteMask");
+    const edgeRule = allRule("boardOutlineClearance");
     const polyEdge = Math.max(0, ...doc.items.filter(i=>i.kind === "polygon" && !i.cutout && i.boardClearance > 0).map(i=>i.boardClearance));
     const edgeGap = edgeRule && edgeRule.origin?.kind !== "default" && edgeRule.gap > 0 ? edgeRule.gap : polyEdge;
     if (edgeGap > 0) properties.mdCopperDimension = n(edgeGap) + "mm";
-    if (maskRule && (maskRule.origin?.kind !== "default" || Math.abs((maskRule.expansion ?? .1016) - .1016) > 1e-6) && maskRule.expansion >= 0) {
-      properties.mvStopFrame = "0"; properties.mlMinStopFrame = n(maskRule.expansion) + "mm"; properties.mlMaxStopFrame = n(maskRule.expansion) + "mm";
-    }
-    if (pasteRule && (pasteRule.origin?.kind !== "default" || Math.abs(pasteRule.expansion ?? 0) > 1e-6) && pasteRule.expansion <= 0) {
-      properties.mvCreamFrame = "0"; properties.mlMinCreamFrame = n(-pasteRule.expansion) + "mm"; properties.mlMaxCreamFrame = n(-pasteRule.expansion) + "mm";
+    for (const [key,name] of [["mask","StopFrame"],["paste","CreamFrame"]]) if (restring.frames?.written[key] != null) {
+      properties["mv"+name] = "0"; properties["mlMax"+name] = properties["mlMin"+name] = n(Math.abs(restring.frames.written[key])) + "mm";
     }
     const srcStopLimit = list(get(get(source?.drawing,"board"),"designrules"),"param").find(r=>r.attrs.name === "mlViaStopLimit")?.attrs.value;
     if (tentedViaMax > 0) {
@@ -646,7 +661,7 @@ globalThis.WaffleEagleExport = (() => {
       return idx >= 1 && idx <= 14 ? (useSrcInner && srcInner[idx - 1] ? srcInner[idx - 1] : idx + 1) : null;
     };
     const boardLayerNumber = (layer,sp = spare) => boardCopper(layer) || tables().tech[layer] || sp?.number(layer) || null;
-    const elongation = longPadRatios(doc,defs,source), innerCopper = maxItemInner > 0 || stackInnerCount > 0, restring = landRules(doc,defs,source);
+    const elongation = longPadRatios(doc,defs,source), innerCopper = maxItemInner > 0 || stackInnerCount > 0, restring = {...landRules(doc,defs,source),frames:openingFrames(doc,project)};
     const catalogue = boardLibraries(doc,defs,sink,elongation,restring,spare,boardCopper,boardLayerNumber), plain = outline(doc,sink), signals = new Map(), layers = new Set([1,16]);
     if (doc.stackup?.layers) for (const l of doc.stackup.layers.filter(WaffleStackup.isCopper)) { const num = boardCopper(l.key); if (num) layers.add(num); }
     const signal = name => signals.get(name) || signals.set(name,{contacts:[],wires:[],vias:[],polygons:[]}).get(name);
@@ -691,7 +706,7 @@ globalThis.WaffleEagleExport = (() => {
       }
     }
     for (const item of doc.items) {
-      sayOpening(sink,doc,item.id,item);
+      sayOpening(sink,doc,item.id,item,item.kind === "pad" || item.kind === "via" ? restring.frames : null);
       if (item.kind === "part" || item.kind === "pad" && item.plated !== false && item.holeOnly !== true) continue;
       if (item.sourcePour != null) continue;
       const layer = boardLayerNumber(item.layer), net = item.net;

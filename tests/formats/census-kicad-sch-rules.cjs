@@ -110,6 +110,7 @@ const CASES = [
     [L, "lib_symbols/symbol/symbol/" + kind + ".stroke.width", m => { lib(m, "REG").shapes.find(is).width = .5; }],
     ...(kind === "circle" ? [] : [[L, "lib_symbols/symbol/symbol/" + kind + ".fill.type", m => { const s = lib(m, "REG").shapes.find(is); s.fill = !s.fill; }]])]),
   ...[["polyline.stroke.type", "polyline.stroke.color"], ["rectangle.fill.type", "rectangle.fill.color"]].flat().map(field => [L, "lib_symbols/symbol/symbol/" + field, (m, r) => unreport(r, /dash style|line's own colour|colour of the symbol's body/)]),
+  [L, "lib_symbols/symbol/symbol/rectangle.stroke.width", (m, r) => unreport(r, /fill without a line/)],
   [L, "lib_symbols/symbol/symbol/text_box.size", m => { const s = lib(m, "REG"); s.shapes = s.shapes.filter(x => x.kind !== "path" || x.points.length !== 5 || x.points[0][0] !== -2.54); }],
   [L, "lib_symbols/symbol/property.at", (m, r) => unreport(r, /value, not its position, font or visibility/i)],
   [L, "lib_symbols/symbol/symbol/rectangle.radius", (m, r) => unreport(r, /rounded corners/i)],
@@ -139,6 +140,7 @@ const baseline = Object.fromEntries(Object.keys(FIXTURES).map(id => [id, rowsOf(
 for (const [id, rows] of Object.entries(baseline)) {
   const failing = [...rows.values()].filter(r => r.gating && !r.pass).map(r => r.id + " " + (r.detail || [])[0]);
   assert.deepEqual(failing, [], id + ": every KiCad schematic census row is accounted for");
+  assert.ok(!imported[id].report.kinds.some(k => references(k).some(r => /invalid geometry/.test(r.reason || ""))), id + ": no record is reported as damaged");
 }
 for (const [id, row, breakIt, before] of CASES) {
   assert.ok(baseline[id].get(row)?.pass, id + " " + row + " passes before the change");

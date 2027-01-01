@@ -164,10 +164,12 @@ const make = (maskRule, more = {}) => {
     Tracks6:R.concatBytes([R.trackRecord(mil([100, 500]), mil([300, 500]), TOP, .25, {net:0}), ...edge.map((a, i) => R.trackRecord(mil(a), mil(edge[(i + 1) % 4]), PLANE, 1.524, {poly:0xfffe})), R.trackRecord(mil([100, 600]), mil([300, 600]), TOP, .25, {net:0})]),
     Texts6:R.concatBytes(["j1", "R1A", "R1_CH2"].map((text, n) => R.textRecord({text, x:12, y:-12 - 2 * n, size:1, width:.1}, 33, n, "designator", {owner:n}))),
     Pads6:pad,
+    Regions6:R.contourRecord(11, TOP, [[[700, 100], [800, 100], [800, 200]].map(mil)], null, "V7_LAYER=TOP|NAME= |KIND=0|SUBPOLYINDEX=-1|UNIONINDEX=0|ARCRESOLUTION=0.5mil|ISSHAPEBASED=FALSE|CAVITYHEIGHT=0mil", false, {net:0}),
     WideStrings6:Buffer.concat(["j1", "R1A", "R1_CH2", "5.38 (cm)"].map((s, n) => wide(n, s))),
     Dimensions6:text(["OBJECTID=13|DIMENSIONKIND=6"]),
     ExtendedPrimitiveInformation:text(["PRIMITIVEINDEX=0|PRIMITIVEOBJECTID=Track|TYPE=Mask|SOLDERMASKEXPANSIONMODE=Manual|SOLDERMASKEXPANSION_MANUAL=4mil|PASTEMASKEXPANSIONMODE=None",
-      "PRIMITIVEINDEX=5|PRIMITIVEOBJECTID=Track|TYPE=Mask|SOLDERMASKEXPANSIONMODE=Rule|PASTEMASKEXPANSIONMODE=Rule"]),
+      "PRIMITIVEINDEX=5|PRIMITIVEOBJECTID=Track|TYPE=Mask|SOLDERMASKEXPANSIONMODE=Rule|PASTEMASKEXPANSIONMODE=Rule",
+      "PRIMITIVEINDEX=0|PRIMITIVEOBJECTID=Region|TYPE=Mask|SOLDERMASKEXPANSIONMODE=Manual|SOLDERMASKEXPANSION_MANUAL=5mil|PASTEMASKEXPANSIONMODE=None"]),
     ...more,
   };
   const cfb = CFB.utils.cfb_new();
@@ -213,6 +215,7 @@ const made = make(true);
   reject("WideStrings6", e => { e.push({kind:"WideStrings6", id:"WideStrings6/Data#2", fields:{INDEX:2, TEXT:"a second"}, extra:{}}); });
   reject("ExtendedPrimitiveInformation.SOLDERMASKEXPANSION_MANUAL", (e, i) => { opened(i).maskExpansion = .2; });
   reject("ExtendedPrimitiveInformation.SOLDERMASKEXPANSIONMODE", (e, i) => { delete opened(i).maskExpansion; });
+  reject("ExtendedPrimitiveInformation.SOLDERMASKEXPANSION_MANUAL", (e, i) => { delete item(i, x => x.maskExpansion === .127).maskExpansion; });  // of the region
   reject("ExtendedPrimitiveInformation.PASTEMASKEXPANSIONMODE", (e, i) => { opened(i).pasteExpansion = 0; });
   // An opening that follows the rules has the value of the board's rule for all objects, or Altium's default without one.
   const plain = make(false), byRule = (i, mm) => item(i, x => x.kind === "track" && x.maskExpansion === mm && x.pasteExpansion === 0);
@@ -357,7 +360,7 @@ function binaryLibrary() {
   const name = "BIN", layer = n => "LAYER" + (56 + n), settings = {KIND: "Protel_Advanced_PCB_Library", VERSION: "3.00", [layer(15) + "NAME"]: "Assembly top", [layer(15) + "MECHENABLED"]: "TRUE", [layer(15) + "MECHKIND"]: "AssemblyTop",
     [layer(14) + "NAME"]: "Nothing here", [layer(14) + "MECHENABLED"]: "TRUE", LAYER_V8_0NAME: "Glue", LAYER_V8_0LAYERID: 0x1020000 + 23, LAYER_V8_0MECHENABLED: "TRUE"};
   const masks = [{PRIMITIVEINDEX: 2, PRIMITIVEOBJECTID: "Track", TYPE: "Mask", SOLDERMASKEXPANSIONMODE: "Manual", SOLDERMASKEXPANSION_MANUAL: "4mil", PASTEMASKEXPANSIONMODE: "None"},
-    ...[[8, "Arc"], [9, "Fill"], [10, "Track"], [11, "Track"]].map(([index, kind]) => ({PRIMITIVEINDEX: index, PRIMITIVEOBJECTID: kind, TYPE: "Mask", SOLDERMASKEXPANSIONMODE: "None", PASTEMASKEXPANSIONMODE: "Manual", PASTEMASKEXPANSION_MANUAL: "-2mil"}))];
+    ...[[5, "Region"], [8, "Arc"], [9, "Fill"], [10, "Track"], [11, "Track"]].map(([index, kind]) => ({PRIMITIVEINDEX: index, PRIMITIVEOBJECTID: kind, TYPE: "Mask", SOLDERMASKEXPANSIONMODE: "None", PASTEMASKEXPANSIONMODE: "Manual", PASTEMASKEXPANSION_MANUAL: "-2mil"}))];
   const cfb = CFB.utils.cfb_new(), put = (at, bytes) => CFB.utils.cfb_add(cfb, "/" + at, bytes);
   put("FileHeader", R.textBlock("PCB 6.0 Binary Library File"));
   put("Library/Header", R.u32Bytes(1));
@@ -407,7 +410,7 @@ function binaryLibrary() {
     [binary, "Library/Layer.NAME", i => dropNote(i, /Names of the library's mechanical layers/)],
     [binary, "Library/Layer.MECHKIND", i => dropNote(i, /Mechanical layer kinds are not kept/)],
     [binary, "ExtendedPrimitiveInformation.SOLDERMASKEXPANSION_MANUAL", i => { delete shape(i, s => s.maskExpansion).maskExpansion; }],
-    ...[s => s.arc, s => s.fill && s.pasteExpansion, s => !s.arc && !s.fill && s.pasteExpansion].flatMap(test => [[binary, "ExtendedPrimitiveInformation.PASTEMASKEXPANSION_MANUAL", i => { shape(i, test).pasteExpansion = 0; }],
+    ...[s => s.arc, s => s.regionShape && s.pasteExpansion, s => s.fill && !s.regionShape && s.pasteExpansion, s => !s.arc && !s.fill && s.pasteExpansion].flatMap(test => [[binary, "ExtendedPrimitiveInformation.PASTEMASKEXPANSION_MANUAL", i => { shape(i, test).pasteExpansion = 0; }],
       [binary, "ExtendedPrimitiveInformation.PASTEMASKEXPANSIONMODE", i => { delete shape(i, test).pasteExpansion; }]]),
     [binary, "Regions6.MAINCONTOURVERTEXCOUNT", i => { shape(i, s => s.regionShape).regionShape.contour.pop(); }],
     [binary, "Regions6.R<n>", i => { const c = shape(i, s => s.regionShape).regionShape.contour; c.splice(c.findIndex(g => g.kind === "arc"), 1, {kind: "line", a: [1, 1], b: [1, -1]}); }],

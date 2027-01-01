@@ -375,9 +375,9 @@ function rectMatch(sh, a, b) {
   return corners.every((c, i) => near(sh.points[i][0], c[0]) && near(sh.points[i][1], c[1]));
 }
 
-// The line and the fill of a symbol's graphic. A width below 0 is no line, and a colour without opacity is none of its own.
+// The line and the fill of a symbol's graphic. A width below 0 is no line, which only a box without a frame has, and a colour without opacity is none of its own.
 const INK = {
-  "stroke.width":{held:(v, sh) => near(sh.width ?? 0, Math.max(0, +v))},
+  "stroke.width":{held:(v, sh) => +v < 0 ? sh.width === undefined : near(sh.width ?? 0, v), reason:/fill without a line/i},
   "stroke.type":{held:v => v === "default" || v === "solid", reason:/dash style is drawn as a solid line/i},
   "stroke.color":{held:v => +v[3] === 0, reason:/line's own colour is not kept/i},
   "fill.type":{held:(v, sh) => v === "none" ? !sh.fill : v === "background" && !!sh.fill, reason:/fill is drawn in the colour of the symbol's body/i},
