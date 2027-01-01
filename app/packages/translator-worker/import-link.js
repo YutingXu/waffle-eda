@@ -95,6 +95,18 @@ globalThis.WaffleImportLink=(()=>{
       ...say("Sheets already in the project keep their spelling of these net names, which is not the board's",against.map(([k,n])=>n+" (board: "+[...board.get(k)][0]+")")),
       ...say("Net names that differ only in letter case stay apart, as the board or a sheet already in the project has them as separate nets",apart)];
   }
+  // The colours of nets that the Altium project gives (netColors) join the project's own, which stay. Altium's names may
+  // differ in letter case from those of the nets here; one that has no net yet waits for its sheet.
+  function colourNets(project,netColors){
+    const own=project.netColors||{};
+    if(!Object.keys({...netColors,...own}).length)return;
+    const names=new Map();
+    if(project.documents.some(d=>d.kind==="schematic"&&/\.schdoc$/i.test(d.sourceName||"")))
+      for(const {name} of globalThis.WaffleHierarchy.compile(project).nets){const k=name.toUpperCase();names.set(k,[...names.get(k)||[],name]);}
+    const named=map=>Object.entries(map).flatMap(([n,c])=>(names.get(n.toUpperCase())||[n]).map(name=>[name,c]));
+    const waiting=Object.fromEntries(Object.entries(own).filter(([n])=>!names.get(n.toUpperCase())?.includes(n)));
+    project.netColors=Object.fromEntries([...named(netColors),...named(waiting),...Object.entries(own).filter(([n])=>!Object.hasOwn(waiting,n))]);
+  }
   const base=n=>String(n||"").split(/[\\/]/).pop().trim().toUpperCase();
   // The sheet files that an Altium sheet symbol opens: it may name the file without its extension.
   const childFiles=file=>{const name=base(file);return name?[name,name+".SCHDOC"]:[];};
@@ -161,7 +173,7 @@ globalThis.WaffleImportLink=(()=>{
       return at?at.link!==i.link||(at.inst.channelScope||"")!==(i.channel||""):!places.get(i.altiumSourceId).some(p=>p.link===i.link);
     }).map(i=>i.ref);
   }
-  function reconcile(project,importedDocs,netScope = ""){
+  function reconcile(project,importedDocs,netScope = "",netColors = {}){
     const incoming=new Set(importedDocs.map(d=>typeof d==="string"?d:d.id));
     if(!incoming.size)return {linked:0,removed:[],notes:[]};
     const arrivedKinds=new Set(project.documents.filter(d=>incoming.has(d.id)&&!A.pristineImportPlaceholder(d)).map(d=>d.kind));
@@ -205,6 +217,7 @@ globalThis.WaffleImportLink=(()=>{
         if(found.length>1)twice.add(found[0].sourceName);
       }
     const spellings=joinSpellings(project,incoming);
+    colourNets(project,netColors);
     const defs=new Map(project.library.map(d=>[d.id,d])),groups=new Map(),used=new Map(),messages=new Map();
     const warn=(why,ref)=>{if(!messages.has(why))messages.set(why,new Set());messages.get(why).add(ref);};
     separateParts(project,incoming);

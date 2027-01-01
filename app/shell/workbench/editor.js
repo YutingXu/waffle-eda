@@ -2820,7 +2820,8 @@
   // The main window runs a command about the whole project, after what is typed here, for this document and selection.
   // param: what else was chosen here, as the command's own run takes it ({row:true}: a menu row with a function of its own).
   function inMainWindow(action,param){
-    const asked={action,...(param!==undefined&&{param}),document:current,selection:[...selectedIds]};
+    const instance=doc()?.kind==="schematic"?WaffleNavCommon.paletteInstance(navHost,current)||null:undefined;
+    const asked={action,...(param!==undefined&&{param}),document:current,...(instance!==undefined&&{instance}),selection:[...selectedIds]};
     return Promise.resolve(commitFields()||true).then(ok=>ok&&afterWorkspaceGesture(()=>forwardMirror("tool-action",asked)),e=>info(e.message));
   }
   // Whether this command starts elsewhere or later: from a detached window in the main window, which is asked to run it,

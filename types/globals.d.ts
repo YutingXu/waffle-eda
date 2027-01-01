@@ -1410,6 +1410,7 @@ declare var WaffleSearchIndex: WaffleGen<"WaffleSearchIndex">; // app/search-ind
 declare var WaffleSelectionClipboard: WaffleGen<"WaffleSelectionClipboard">; // app/selection-clipboard.js
 declare var WaffleSelectionMemory: WaffleGen<"WaffleSelectionMemory">; // app/selection-memory.js
 declare var WaffleSexpr: WaffleGen<"WaffleSexpr">; // app/sexpr.js
+declare var WaffleSheetColours: WaffleGen<"WaffleSheetColours">; // app/shell/navigation/sheet-colours.js
 declare var WaffleSheetConnections: WaffleGen<"WaffleSheetConnections">; // app/sheet-connections.js
 declare var WaffleSheetInspector: WaffleGen<"WaffleSheetInspector">; // app/sheet-inspector.js
 declare var WaffleSheetOverview: WaffleGen<"WaffleSheetOverview">; // app/sheet-overview.js

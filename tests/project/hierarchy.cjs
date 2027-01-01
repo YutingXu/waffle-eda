@@ -46,6 +46,22 @@ function design() {
   assert.deepEqual([h.instances.filter(i => i.channel).map(i => i.channel.label), net("SIG1").pins.map(x => x.ref).sort(), net("SIG2").pins.map(x => x.ref).sort(),
     H.tree(p).map(x => [x.doc.name, x.channels])], [["CH1", "CH2"], ["R1", "R5_CH1"], ["R2", "R5_CH2"], [[top.name, 0], ["Channel", 2]]]);
   assert.ok(net("LOCAL_CH1") && net("LOCAL_CH2"));
+  const ch2 = h.instances.find(i => i.channel?.label === "CH2"), chUp = H.parentOf(p, child.id, ch2.id);
+  assert.deepEqual([chUp.doc, chUp.symbol.name, chUp.instance.doc], [top, "Repeat(CH,1,2)", top]);
+}
+{
+  // parentOf with an instance id returns the parent symbol and copy above that copy, or falls back on unknown/mismatched ids.
+  const p = A.project("UpCopies", WaffleParts.catalogue), top = p.documents[0], [other, mid, leaf] = ["Other", "Mid", "Leaf"].map(n => A.sheet("schematic", n));
+  p.documents.push(other, mid, leaf);
+  const sym = (on, name, sheet, y) => add(on, S.make("sheetsymbol", [10, y], {name, sheet: sheet.id, entries: []}));
+  const sO = sym(top, "O", other, 0), sA = sym(top, "A", mid, 20), sB = sym(top, "B", mid, 40), sLO = sym(other, "LO", leaf, 0), sLM = sym(mid, "LM", leaf, 0);
+  const insts = H.instances(p).instances, leafB = insts.find(i => i.doc === leaf && i.parent.symbol === sB), midB = insts.find(i => i.doc === mid && i.symbol === sB);
+  const up1 = H.parentOf(p, leaf.id, leafB.id), up2 = H.parentOf(p, mid.id, up1.instance.id);
+  assert.deepEqual([up1.doc, up1.symbol, up1.instance.id], [mid, sLM, midB.id]);
+  assert.deepEqual([up2.doc, up2.symbol, up2.instance.doc], [top, sB, top]);
+  assert.deepEqual(H.parentOf(p, leaf.id, "stale-id"), {doc: other, symbol: sLO});
+  assert.deepEqual(H.parentOf(p, leaf.id, midB.id), {doc: other, symbol: sLO});
+  assert.equal(H.parentOf(p, top.id, insts[0].id), null);
 }
 {
   const p = A.project("Bus", WaffleParts.catalogue), top = p.documents[0], child = A.sheet("schematic", "Mem"); p.documents.push(child);

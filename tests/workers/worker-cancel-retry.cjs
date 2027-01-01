@@ -49,6 +49,7 @@ globalThis.WaffleNetsPanel = {
   filterRows: rows => rows,
   classColours: (...a) => classColoursFn(...a),
   colors: (...a) => colorsFn(...a),
+  owner: d => d,
   override: () => false,
   setOverride() {},
   ensureSchematicProject: () => null
