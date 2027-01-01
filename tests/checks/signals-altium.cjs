@@ -118,8 +118,8 @@ const boardOf = p => p.documents.find(d => d.kind === "pcb");
   assert.ok(R.kit.allScope(mask.scope));
   inputs[1] = file("demo.kicad_pcb", text("demo.kicad_pcb").replace("(pad_to_mask_clearance 0)", ""));
   const withoutExpansion = importedBoard(inputs);
-  assert.equal(withoutExpansion.rules.list.find(rule => rule.type === "solderMask").expansion, .1016,
-    "an absent expansion uses the native mask default");
+  assert.equal(withoutExpansion.rules.list.find(rule => rule.type === "solderMask").expansion, 0,
+    "a board without pad_to_mask_clearance has KiCad's own default of 0 (kicad-cli plots both the same)");
   assert.deepEqual(R.netClasses(withoutExpansion), R.netClasses(board));
   const routing = rules => R.migrate(rules).list.filter(rule => ["clearance","width","viaStyle"].includes(rule.type));
   assert.deepEqual(routing(board.rules), routing(withoutExpansion.rules));

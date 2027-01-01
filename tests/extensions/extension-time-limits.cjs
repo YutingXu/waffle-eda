@@ -21,7 +21,8 @@ const enabled=id=>X.list().find(e=>e.id===id).enabled,settle=run=>run.then(value
 const EDIT=`api.transaction("Name",tx=>tx.setDocument(${JSON.stringify(current)},{name:"n"+Date.now()}))`,READ="api.project.info()";
 
 const done=(async()=>{
-  X.attach(host,{createWorker:realmWorker,consent,heartbeatMs:100,cpu:{window:10,budgetMs:900,silenceMs:4000}});
+  let silent=null;
+  X.attach(host,{createWorker:(...of)=>silent||realmWorker(...of),consent,heartbeatMs:100,cpu:{window:10,budgetMs:900,silenceMs:4000}});
   for(const [kind,call] of [["read",READ],["edit",EDIT]]){
     // Held for longer than the whole limit.
     let id="held."+kind;await install(id,`await ${call};return 1`);
@@ -87,6 +88,14 @@ const done=(async()=>{
   docId=project.documents.find(d=>d.id!==current).id;
   hold();const r2=settle(reused.call("documents.active"));drop();
   assert.equal((await r2).value.id,docId);
+  // A worker that never says a word: a process that reports its own end may start slowly, and has longer than a browser's.
+  for(const reportsEnd of [false,true]){
+    const real=globalThis.setTimeout,limits=[];silent={reportsEnd,postMessage(){},terminate(){}};
+    globalThis.setTimeout=(f,ms,...of)=>ms===5000||ms===30000?(limits.push(ms),real(f,0,...of)):real(f,ms,...of);
+    try{assert.match((await X.runScript("return 1")).error?.message??"",/did not start/);}
+    finally{globalThis.setTimeout=real;silent=null;}
+    assert.deepEqual(limits,[reportsEnd?30000:5000]);
+  }
   X.shutdown?.();
   console.log("PASS an extension's time limits stop while its calls wait for a held move");
 })();

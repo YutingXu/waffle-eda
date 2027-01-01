@@ -4,6 +4,7 @@
 // stored-region compatibility and performance. Run with Node 18+.
 const assert=require("node:assert/strict");
 const {segSeg} = require("../support/segment-distance.cjs");
+const {checkThroughput} = require("../analysis/timing-check.js");
 for(const m of ["model","spatial","pcb-appearance","pcb-pours","pcb-import","polygon-pour"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 if(!globalThis.performance)globalThis.performance=require("node:perf_hooks").performance;
 const PP=WafflePolygonPour;
@@ -412,37 +413,40 @@ for(const [label,grid] of [["random",false],["grid-aligned",true]]){
 
 // ---- dense board performance and clearance
 let seed=12345;const rnd=()=>((seed=Math.imul(seed,1103515245)+12345>>>0)/4294967296);
-function dense(){
+// The board of 100 by 80 mm, or a part of it as dense: k times fewer objects on k times less area.
+function dense(k=1){
+  const W=100/Math.sqrt(k),H=80/Math.sqrt(k);
   const items=[];nid=0;
   const fp={pads:[{number:"1",x:-.8,y:0,w:.9,h:1,shape:"roundrect"},{number:"2",x:.8,y:0,w:.9,h:1,shape:"roundrect"}],shapes:[]};
   const th={pads:[{number:"1",x:0,y:0,w:1.6,h:1.6,drill:.9,shape:"rect"},{number:"2",x:2.54,y:0,w:1.6,h:1.6,drill:.9,shape:"round"},{number:"3",x:5.08,y:0,w:1.6,h:1.6,drill:.9,shape:"round"}],shapes:[]};
   const defs=new Map([["r",{id:"r",footprint:fp}],["h",{id:"h",footprint:th}]]);
   const nets=["GND","SIG1","SIG2","SIG3","VCC","SIG4"];
   let count=0;
-  for(let i=0;i<220;i++){ // 440 pads
+  for(let i=0;i<220/k;i++){ // 440 pads
     const net=()=>nets[Math.floor(rnd()*nets.length)];
-    items.push({id:id(),kind:"part",def:"r",x:4+rnd()*92,y:4+rnd()*72,angle:Math.floor(rnd()*4)*90+ (rnd()<.2?30:0),layer:"Top",pinNets:{"1":net(),"2":net()}});count+=2;
+    items.push({id:id(),kind:"part",def:"r",x:4+rnd()*(W-8),y:4+rnd()*(H-8),angle:Math.floor(rnd()*4)*90+ (rnd()<.2?30:0),layer:"Top",pinNets:{"1":net(),"2":net()}});count+=2;
   }
-  for(let i=0;i<30;i++){items.push({id:id(),kind:"part",def:"h",x:4+rnd()*88,y:4+rnd()*72,angle:0,pinNets:{"1":"GND","2":"SIG1","3":"VCC"}});count+=3;}
-  for(let i=0;i<250;i++){items.push(via(2+rnd()*96,2+rnd()*76,nets[Math.floor(rnd()*nets.length)]));count++;}
-  for(let i=0;i<120;i++){ // tracks with 3 segments
-    let x=2+rnd()*96,y=2+rnd()*76;const pts=[[x,y]];
-    for(let k=0;k<3;k++){const a=Math.floor(rnd()*8)*Math.PI/4,l=3+rnd()*10;x=Math.max(1,Math.min(99,x+l*Math.cos(a)));y=Math.max(1,Math.min(79,y+l*Math.sin(a)));pts.push([x,y]);}
+  for(let i=0;i<30/k;i++){items.push({id:id(),kind:"part",def:"h",x:4+rnd()*(W-12),y:4+rnd()*(H-8),angle:0,pinNets:{"1":"GND","2":"SIG1","3":"VCC"}});count+=3;}
+  for(let i=0;i<250/k;i++){items.push(via(2+rnd()*(W-4),2+rnd()*(H-4),nets[Math.floor(rnd()*nets.length)]));count++;}
+  for(let i=0;i<120/k;i++){ // tracks with 3 segments
+    let x=2+rnd()*(W-4),y=2+rnd()*(H-4);const pts=[[x,y]];
+    for(let k=0;k<3;k++){const a=Math.floor(rnd()*8)*Math.PI/4,l=3+rnd()*10;x=Math.max(1,Math.min(W-1,x+l*Math.cos(a)));y=Math.max(1,Math.min(H-1,y+l*Math.sin(a)));pts.push([x,y]);}
     items.push(track(pts,nets[Math.floor(rnd()*nets.length)],.2+rnd()*.3));count+=3;
   }
-  const p=PP.make(rect(0,0,100,80),{net:"GND"});items.push(p);
-  return {doc:board(items,rect(0,0,100,80)),defs,p,count};
+  const p=PP.make(rect(0,0,W,H),{net:"GND"});items.push(p);
+  return {doc:board(items,rect(0,0,W,H)),defs,p,count};
 }
 const {doc,defs,p,count}=dense();
-let regs,st;
-for(let k=0;k<3;k++){st={};const t=performance.now();regs=PP.pour(doc,defs,p,{stats:st});st.wall=performance.now()-t;}
+const poured=(b,clock)=>{const st={},t=clock(),regs=PP.pour(b.doc,b.defs,b.p,{stats:st});return {regs,st,ms:clock()-t};};
+const few=dense(8);
+for(let k=0;k<2;k++)poured({doc,defs,p},()=>0); // warm the JIT
+const {regs,st}=checkThroughput(clock=>poured({doc,defs,p},clock),"dense: "+count+" obstacles poured in",300,clock=>poured(few,clock),count/few.count);
 // verify clearance numerically against every other-net track segment and via
 const segs=[];for(const i of doc.items){if(i.kind==="track"&&i.net!=="GND")for(let k=1;k<i.points.length;k++)segs.push([i.points[k-1],i.points[k],i.width/2]);}
 let worst=Infinity;
 for(const [a,b,h] of segs){const d=minDist(regs,[[a,b]])-h;worst=Math.min(worst,d);}
 for(const i of doc.items)if(i.kind==="via"&&i.net!=="GND"){const d=minDist(regs,[[[i.x,i.y],[i.x,i.y]]])-i.diameter/2;worst=Math.min(worst,d);}
 ok(worst>=.2-1e-5,"dense: min clearance to other-net tracks/vias "+worst.toFixed(6));
-ok(st.wall<300||process.env.SLOW,"dense: "+count+" obstacles poured in "+st.wall.toFixed(1)+" ms (target 300)");
 ok(!st.brokenRings&&!st.unresolved,"dense: clean arrangement");
 
 // Hatched fill: openings at the pitch, copper fraction 1 - ((p - w) / p)^2.

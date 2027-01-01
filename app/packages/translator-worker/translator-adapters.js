@@ -205,7 +205,7 @@ globalThis.WaffleTranslatorAdapters = (() => {
     for (const [i,result] of results.entries()) for (const doc of result.documents || []) {
       if (!doc.sourceRules?.length) continue;
       const base = {document_id:doc.id, tool:"Altium", count:doc.sourceRules.length};
-      const converted = use === "use" && WaffleImportRules.apply(doc,model,defs,undefined,{deferRepour:true});
+      const converted = use === "use" && WaffleImportRules.apply(doc,model,defs);
       const rows = converted ? converted.report : WaffleAltiumRuleConversion.sourceReport(doc.sourceRules, doc);
       for (const row of rows) {
         const status = !told || row.status === "source-only" ? "dropped" : row.status === "partial" ? "approximated" : "kept";

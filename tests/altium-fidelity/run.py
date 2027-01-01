@@ -136,6 +136,8 @@ def regressions(previous, measured, publication_baselines=None):
         # Source objects have three ordered outcomes. Keeping an approximated record, or
         # representing one that used to drop, improves fidelity. An exporter may emit
         # additional features, and a reader may identify additional source records.
+        # A record that holds no design data (notApplicable, reported since #84) is accounted for,
+        # and never counts as kept or approximated.
         if not isinstance(new, dict):
             fail(p, "is missing a translator report")
             return
@@ -149,8 +151,10 @@ def regressions(previous, measured, publication_baselines=None):
             for kind, counts in current.items():
                 here = p + [phase,kind]
                 statuses = ("kept", "approximated", "dropped")
-                if not isinstance(counts, dict) or any(type(counts.get(k)) is not int or counts[k] < 0 for k in statuses):
-                    fail(here, "needs three nonnegative integer source counts")
+                outcomes = (*statuses, "notApplicable")
+                if not isinstance(counts, dict) or any(type(counts.get(k, 0 if k == "notApplicable" else None)) is not int
+                                                       or counts.get(k, 0) < 0 for k in outcomes):
+                    fail(here, "needs three nonnegative integer source counts, and notApplicable likewise if given")
                     continue
                 if kind not in earlier:
                     continue
@@ -158,6 +162,9 @@ def regressions(previous, measured, publication_baselines=None):
                 for status, metric in zip(statuses, ("kept", "kept or approximated", "accounted source objects")):
                     prior += earlier[kind][status]
                     actual += counts[status]
+                    if status == "dropped":
+                        prior += earlier[kind].get("notApplicable", 0)
+                        actual += counts.get("notApplicable", 0)
                     if actual < prior:
                         fail(here, f"{metric} {prior} -> {actual}")
 

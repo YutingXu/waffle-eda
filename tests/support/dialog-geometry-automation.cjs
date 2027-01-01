@@ -145,6 +145,11 @@ function cases(page) {
       await page.getByRole("menuitem", {name:"Delete thread…", exact:true}).click();
       await button(modal("Delete this thread?"), "Delete").waitFor();
     }},
+    {name:"Open a figure of the agent in a pane", async open() {
+      await openAsk("ask");
+      await page.evaluate(() => WaffleAgentArtifact.openPane({title:"Loop area", html:"<p>12 mm²</p>"}));
+      await button(page.locator(".dock-float", {has:page.locator(".agent-artifact-surface")}), "Export HTML…").waitFor();
+    }},
     {name:"Import a portable macro record", async open() {
       await openMacros();
       await button(macros, "Import…").first().click();

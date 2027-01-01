@@ -17,7 +17,10 @@
 //    whole-row expression on a row. Workers served as files get the same from browser-app-server.cjs.
 //  - a script run in a page ends within EVALUATE_LIMIT seconds. Playwright limits every other wait, but not this one: a
 //    promise of the page that never settles left a suite with no word until its runner's own limit.
+//  - a reload stays in its process. Chrome otherwise loads the page again in a new one, at times before what the old one
+//    stored has arrived there: the page then found localStorage empty or as it was (one reload of the app in twenty).
 const playwright = require("playwright-core");
+const fs = require("node:fs"), path = require("node:path");
 const {prelude} = require("./packed-mirror.cjs");
 
 const DEFAULTS = Object.freeze({locale: "en-US", timezoneId: "UTC"});
@@ -83,13 +86,26 @@ function pin(browser) {
   return browser;
 }
 
+// Chrome reads only the last --disable-features, so this one repeats Playwright's own.
+const RELOAD_FEATURES = ["ProactivelySwapBrowsingInstance", "RenderDocument"];
+let playwrightFeatures = null;
+function sameProcess(options = {}) {
+  if (!playwrightFeatures) {
+    const bundle = fs.readFileSync(path.join(path.dirname(require.resolve("playwright-core/package.json")), "lib/coreBundle.js"), "utf8");
+    playwrightFeatures = [...(/\bdisabledFeatures = \[([^\]]*)\]/.exec(bundle)?.[1] || "").matchAll(/^\s*"(\w+)"/gm)].map(m => m[1]);
+    if (!playwrightFeatures.includes("ThirdPartyStoragePartitioning")) throw Error("tests/support/playwright.cjs no longer finds the features that Playwright switches off.");
+  }
+  const flag = "--disable-features=", args = options.args || [], own = args.filter(a => a.startsWith(flag)).flatMap(a => a.slice(flag.length).split(","));
+  return {...options, args: [...args.filter(a => !a.startsWith(flag)), flag + [...new Set([...playwrightFeatures, ...own, ...RELOAD_FEATURES])]]};
+}
+
 function pinType(type) {
   if (!type || type[PINNED]) return type;
   type[PINNED] = true;
   const launch = type.launch.bind(type), persistent = type.launchPersistentContext?.bind(type);
-  type.launch = async (...args) => pin(await launch(...args));
+  type.launch = async (options, ...rest) => pin(await launch(sameProcess(options), ...rest));
   if (persistent) type.launchPersistentContext = async (dir, options, ...rest) =>
-    pinnedContext(await persistent(dir, contextOptions(options), ...rest));
+    pinnedContext(await persistent(dir, contextOptions(sameProcess(options)), ...rest));
   return type;
 }
 

@@ -262,12 +262,21 @@ globalThis.__uiProbes = (() => {
   async function exercise(scene) {
     const K = await WaffleLazy.need("WaffleUIKit"), part = host().doc().items.find(item => item.kind === "part");
     host().select([part.id]);
-    // Properties rebuilds for the selection: measure the settled rows.
+    // Properties rebuilds for the selection, on a slow machine more than once: measure the row that is there now.
     await wait(1200);
-    const lifecycle = await live('#inspector select[aria-label="Lifecycle state"]');
-    const read = () => compare(lifecycle, lifecycle.closest(".ui-prop-row").firstElementChild);
-    await check(scene, "Inspector Lifecycle select", read);
-    for (const offset of [-1, 1]) await check(scene, "Inspector text-only " + offset, () => shifted(lifecycle, read, offset), offset);
+    // Where it was built again during a measurement, the row that has gone has no text: the new one is measured.
+    const measureLifecycle = async offset => {
+      for (let again = 0; ; again++) {
+        const field = await live('#inspector select[aria-label="Lifecycle state"]');
+        const read = () => compare(field, field.closest(".ui-prop-row").firstElementChild);
+        const done = await (offset ? shifted(field, read, offset) : read()).then(result => ({result}), error => ({error}));
+        if (!field.isConnected && again < 4) continue;
+        if (done.error) throw done.error;
+        return again ? {...done.result, again} : done.result;
+      }
+    };
+    await check(scene, "Inspector Lifecycle select", () => measureLifecycle(0));
+    for (const offset of [-1, 1]) await check(scene, "Inspector text-only " + offset, () => measureLifecycle(offset), offset);
 
     for (const [context, build] of Object.entries(contexts)) {
       let built;

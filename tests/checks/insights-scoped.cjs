@@ -498,6 +498,8 @@ async function fixesKeepNoPass() {
     assert.ok(new Set(kept.map(x => x.check)).size >= 2, "findings with fixes of several checks are kept");
     await new Promise(r => setTimeout(r, 0));
     for (let k = 0; k < 4; k++) gc();
+    // JavaScriptCore may hold it some turns longer on a busy machine. What a fix keeps stays however long this looks.
+    for (let k = 0; k < 200 && ref.deref(); k++) { await new Promise(r => setTimeout(r, 10)); gc(); }
     assert.equal(ref.deref() === undefined, true, "the pass's context is collected while its findings' fixes are held");
     assert.ok(kept.every(x => typeof x.fix.apply === "function"));
   } finally { I.register({id: "testContextProbe", kind: "pcb", severity: "tip", title: "probe", scope: "doc", on: false, run: () => []}); }

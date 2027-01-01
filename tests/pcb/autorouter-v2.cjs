@@ -69,7 +69,8 @@ test("rank complete two-terminal alternatives around fixed copper before present
   const walls = [[[10,3.5],[9,13]],[[9,5.5],[11,15.5]],[[11.5,8],[7.5,13]],[[8.5,3],[8,12.5]],[[8,6],[10.5,10]],[[9,6.5],[8.5,13]]];
   for (const [i, points] of walls.entries()) d.items.push({id: "wall" + i, kind: "track", net: "BLOCK", width: .4, layer: i % 3 ? "Top" : "Bottom", locked: true, points});
   const before = JSON.stringify(d.items);
-  const plan = V2.routeBoard(d, defs, {layers: ["Top", "Bottom"], router: {viaCost: 4}, fanout: false, tune: false});
+  // (Via minimisation may take a share of the time routing took: a pause of the machine must not end it here.)
+  const plan = V2.routeBoard(d, defs, {layers: ["Top", "Bottom"], router: {viaCost: 4, viaMinimizeBudget: Infinity}, fanout: false, tune: false});
   assert.equal(before, JSON.stringify(d.items), "preview preserves original copper");
   assert.equal(plan.report.routed, 7);
   assert.equal(plan.report.vias, 2);

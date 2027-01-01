@@ -13,9 +13,11 @@ const via = [10.14, 10.14], pad = [15.14, 15.14];
 
 async function openBoard(page) {
   await page.goto(editor);
-  await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-  await page.waitForFunction(() => globalThis.WaffleNavHost?.doc()?.kind === "pcb");
+  await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
   await page.evaluate(async ({via, pad}) => {
+    // The second visit opens the last project again, or the Start page when that was not kept for recovery yet.
+    await WaffleAutosave.boot();
+    await WaffleLazy.need("WafflePCBEdit");
     const host = WaffleNavHost, project = Waffle.project("Object snap test"), board = project.documents.find(d => d.kind === "pcb");
     board.outline = [[0, 0], [25, 0], [25, 25], [0, 25]];
     board.items = [
@@ -23,6 +25,7 @@ async function openBoard(page) {
       {id:Waffle.id(), kind:"pad", x:pad[0], y:pad[1], w:1, h:1, shape:"round", layer:"Top", number:"1"}
     ];
     await host.replaceProject(project, {force:true, dirty:false});
+    globalThis.WaffleStartPage?.close();
     host.view().restoreCamera({...host.view().camera(), scale:20});
   }, {via, pad});
 }

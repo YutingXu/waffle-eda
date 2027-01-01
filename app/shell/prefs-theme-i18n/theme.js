@@ -569,9 +569,26 @@ globalThis.WaffleTheme = (() => {
 
   // ------------------------------------------------------------------ apply
   const appliedInline = new Set();
+  let fieldTextFits;
   function applyMotion() {
     if (settings.motion === "system") root?.removeAttribute("data-motion");
     else root?.setAttribute("data-motion", settings.motion);
+  }
+  // How far a field's text is lifted (controls.css, --field-text-lift): the middle of the UI font's capitals on the middle
+  // of the field. The stylesheet has it for a Mac's system font; for any other a line of each size a field has is read.
+  function fitFieldText() {
+    const fits = settings.fontSize + "/" + globalThis.devicePixelRatio;
+    if (fits === fieldTextFits || /Mac|iP/.test(globalThis.navigator?.platform || "") || !globalThis.CSS?.supports?.("text-box", "trim-both cap alphabetic")) return;
+    fieldTextFits = fits;
+    const line = doc.createElement("div"), mark = doc.createElement("span");
+    line.append("H", mark); root.append(line);
+    mark.style.display = "inline-block"; // empty: it stands on the baseline
+    for (const [name, size] of [["-sm", 11], ["", 12], ["-lg", 13], ["-xl", 14], ["-2xl", 16]]) {
+      line.style.cssText = `position:absolute;visibility:hidden;font:var(--fs-${size})/normal var(--font-ui)`;
+      const {top, bottom} = line.getBoundingClientRect();
+      root.style.setProperty("--field-text-lift" + name, `calc((${2 * mark.getBoundingClientRect().bottom - top - bottom}px - 1cap) / 2)`);
+    }
+    line.remove();
   }
   const isHighContrast = id => id === "hc" || id === "hc-light" || !!entryOf(id)?.hc;
   function applyRoot() {
@@ -599,6 +616,7 @@ globalThis.WaffleTheme = (() => {
       for (const [k, v] of Object.entries(inline)) { root.style?.setProperty("--" + k, v); appliedInline.add(k); }
       const meta = doc.querySelector?.('meta[name="color-scheme"]');
       if (meta) meta.setAttribute("content", schemeOf(id));
+      fitFieldText();
     } catch {}
   }
   function applyCanvas() {
@@ -746,6 +764,7 @@ globalThis.WaffleTheme = (() => {
   load();
   if (dom) {
     applyRoot();
+    globalThis.addEventListener?.("resize", fitFieldText); // a window zoomed, or moved to a screen of another scale
     media?.addEventListener?.("change", () => { if (settings.followSystem) apply("system"); });
     const ready = () => {
       try {

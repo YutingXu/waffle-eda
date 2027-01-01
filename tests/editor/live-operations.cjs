@@ -15,9 +15,10 @@
 //  - on every board of a draft that is open, a dimension another program left behind is where its vias are;
 //  - Undo takes back each step (strict: an undeclared write throws).
 //  - what is only read late from its folder does not put a drag back;
-// ONLY=<text> runs the pairs whose "kind / way" contains it, and prints them. PART=2/4 runs the second quarter
-// of what can happen.
-// Run: node tests/editor/live-operations.cjs
+// It is longer than the time a suite has: this file runs every other way (PART=1/2), live-operations-more.cjs the rest.
+// PART=2/4 runs the second quarter of the ways. ONLY=<text> runs the pairs whose "kind / way" contains it, of all
+// ways, and prints what each did.
+// Run: node tests/editor/live-operations.cjs; node tests/editor/live-operations-more.cjs
 const assert = require("node:assert/strict");
 const {setup} = require("../integration/integration.cjs");
 
@@ -293,6 +294,8 @@ require("../support/async-suite.cjs")(async () => {
   async function run(kind, way, begin) {
     releaseRouter(); globalThis.WaffleIdle = idle;
     await H.replaceProject(Waffle.clone(fixture), {force: true, dirty: false});
+    // (A folder opens beside the open project. Left open, more than a hundred were in the Projects panel at the end.)
+    for (const {id} of H.sessions()) if (id !== H.activeProjectId()) H.closeProjectEntry(id);
     if (way.folder) {
       await folders.openModel(Waffle.clone(fixture), manifest);
       if (way.unread) { globalThis.WaffleIdle = {...idle, idle() {}}; for (const id of ["board", kind.on]) await H.folderProject().ensureDocument(id); } else await requireClosure({purpose: "release"});
@@ -333,8 +336,8 @@ require("../support/async-suite.cjs")(async () => {
     }
     return out;
   }
-  const only = process.env.ONLY, [nth, parts] = (process.env.PART || "1/1").split("/").map(Number), failures = [];
-  const undisturbed = new Map();
+  const only = process.env.ONLY, [nth, parts] = (process.env.PART || (only ? "1/1" : "1/2")).split("/").map(Number), failures = [];
+  const undisturbed = new Map(), PAIR_LIMIT = 90000; // (a pair takes 1 to 5 s; one that waits for ever says what for)
   let pairs = 0;
   for (const [wayName, way] of Object.entries(WAYS).filter((_, k) => k % parts === nth - 1)) {
     const controls = new Map();
@@ -342,6 +345,12 @@ require("../support/async-suite.cjs")(async () => {
       const name = kindName + " / " + wayName;
       if (only && !name.includes(only) || way.needs && !kind[way.needs]) continue;
       pairs++;
+      console.log(Math.round(performance.now() / 1000) + " s: " + name); // (what a run that is stopped was in: node-suites.sh)
+      const late = setTimeout(() => {
+        const owed = require("../support/folder-worker.cjs").unanswered();
+        console.log("FAIL " + name + " did not end in " + PAIR_LIMIT / 1000 + " s; " + (owed.length ? "the project worker has not answered: " + owed.join(", ") : "the project worker owes no answer"));
+        process.exit(1);
+      }, PAIR_LIMIT);
       try {
         const same = /held|place/.test(way.needs) ? kindName : kind.on;
         if (!controls.has(same)) controls.set(same, await run(kind, way, false));
@@ -372,6 +381,7 @@ require("../support/async-suite.cjs")(async () => {
         if (way.copper) assert.ok(!got.again, "copper alone has no route laid again");
         if (way.steps) assert.deepEqual(differs(way.folder ? control.now.get(control.begunIn) : got.before, got.undone).filter(k => !way.outside?.includes(k)), [], "Undo takes back every step");
       } catch (e) { failures.push(name + ": " + e.message.split("\n").slice(0, 12).join(" ")); if (only) console.log(e.stack); }
+      finally { clearTimeout(late); }
     }
   }
   assert.deepEqual(failures, [], failures.length + " of " + pairs + " pairs");

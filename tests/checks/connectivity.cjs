@@ -329,3 +329,14 @@ if(process.argv.includes("--fixtures")){
   }
   console.log("ok - pour links join the islands a map of every entity by key joins ("+joins+" joins)");
 }
+{
+  // The strokes of an imported hatched pour join the pads they reach and short like any copper. A stranded one is
+  // no open connection: Altium lists none for it, and a solid pour's stranded island is none either.
+  const stroke=(id,net,points)=>({...track(id,net,points),sourcePour:"hatch"});
+  const pads=[pad("a","N",0,0),pad("b","N",10,0)],stray=stroke("h2","N",[[0,8],[4,8]]);
+  assert.equal(inspect([...pads,stroke("h1","N",[[0,0],[10,0]]),stray]).airwires.length,0,"a stranded stroke asks for no wire");
+  assert.equal(inspect([...pads,stray]).airwires.length,1,"the pads no stroke joins still do");
+  assert.deepEqual(inspect([...pads,stroke("h1","M",[[0,0],[4,0]])]).shorts.map(s=>s.nets.join()),["M,N"],"a stroke on another net's pad is a short");
+  assert.deepEqual(C.islands(board([...pads,stray]),defs).map(g=>g.map(e=>e.id).join()),["a","b","h2"],"the strokes are copper of the islands a room copies");
+  console.log("ok - a hatched pour's strokes join and short, and make no island of their own");
+}

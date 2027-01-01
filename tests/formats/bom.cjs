@@ -1,5 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict");
+const {checkThroughput}=require("../analysis/timing-check.js");
 require("../../app/kernel/runtime/project-session.js");
 require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/packages/bom/bom.js");require("../../app/packages/bom/bom-ui.js");
 const A=Waffle,B=WaffleBOM;
@@ -379,18 +380,22 @@ for(const f of B.xlsxFiles(B.report(A.project("Empty",[]))))assert.ok(wellFormed
   // Clipboard text.
   assert.equal(B.tsv([["a","b\tc"],[1,'q"x']]),'a\t"b\tc"\n1\t"q""x"');
   // 2,000-line grid data: build + filter + sort stay interactive.
-  const big=WaffleParts.example(),[gs,gb]=big.documents;
-  for(let i=0;i<4000;i++){const k=i>>1,ref="R"+(100+i);
-    const s={...A.clone(gs.items.find(x=>x.ref==="R1")),id:"s"+i,ref,value:(k%997+1)+"."+(k%10)+"k",link:"L"+i,parameters:{"Manufacturer Part Number":"MPN"+k}};
-    gs.items.push(s);gb.items.push({...A.clone(gb.items.find(x=>x.ref==="R1")),id:"b"+i,ref,value:s.value,link:"L"+i});}
-  let t=performance.now();const gc=B.collect(big);const tc=performance.now()-t;
-  t=performance.now();const grows=B.build(gc,{sort:[{key:"comment",dir:-1},{key:"quantity",dir:1}]});const tb=performance.now()-t;
-  t=performance.now();const gf=B.filterRows(grows,{filters:{comment:"5."}});const tf=performance.now()-t;
-  assert.ok(grows.length>=2000&&gf.length>0);
-  console.log("bench: "+grows.length+" lines · collect "+tc.toFixed(1)+" ms · build+sort "+tb.toFixed(1)+" ms · filter "+tf.toFixed(1)+" ms");
-  // A cell edit in the grid re-collects and regroups the whole BOM (one undo step, then this): about
-  // 20 ms here for 4,000 parts; the bound only catches an order-of-magnitude regression.
-  assert.ok(tc+tb<150,"collect + build of 4,000 parts took "+(tc+tb).toFixed(0)+" ms");
+  const big=parts=>{
+    const p=WaffleParts.example(),[gs,gb]=p.documents;
+    for(let i=0;i<parts;i++){const k=i>>1,ref="R"+(100+i);
+      const s={...A.clone(gs.items.find(x=>x.ref==="R1")),id:"s"+i,ref,value:(k%997+1)+"."+(k%10)+"k",link:"L"+i,parameters:{"Manufacturer Part Number":"MPN"+k}};
+      gs.items.push(s);gb.items.push({...A.clone(gb.items.find(x=>x.ref==="R1")),id:"b"+i,ref,value:s.value,link:"L"+i});}
+    return clock=>{
+      let t=clock();const gc=B.collect(p),tc=clock()-t;
+      t=clock();const grows=B.build(gc,{sort:[{key:"comment",dir:-1},{key:"quantity",dir:1}]}),tb=clock()-t;
+      t=clock();const gf=B.filterRows(grows,{filters:{comment:"5."}}),tf=clock()-t;
+      assert.ok(grows.length>=parts/2&&gf.length>0);
+      return {lines:grows.length,tc,tb,tf,ms:tc+tb};
+    };
+  };
+  // A cell edit in the grid re-collects and regroups the whole BOM (one undo step, then this): about 20 ms here for 4,000 parts.
+  const {lines,tc,tb,tf}=checkThroughput(big(4000),"collect + build of 4,000 parts took",150,big(500));
+  console.log("bench: "+lines+" lines · collect "+tc.toFixed(1)+" ms · build+sort "+tb.toFixed(1)+" ms · filter "+tf.toFixed(1)+" ms");
 }
 // What the BOM's edits declare to the undo journal: a cell edit names the parts it wrote (the list
 // applyChanges fills), a saved or deleted view names project.bomViews. Each runs as the editor records it,

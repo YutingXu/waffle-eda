@@ -1023,6 +1023,9 @@
     cancel(){const moving=drag;if(moving)dropDrag();if(!moving||tool==="move-object")setTool("select");return moving?info("Move cancelled."):info("Placement cancelled.");}
   };
   const pressMode=()=>liveTools.find(t=>t.mode&&t.press&&t.live());
+  // Whether a mode took the last press. It may have ended with it: the double click and the Mac's Ctrl+click menu that
+  // the browser makes of that press are still not the canvas's.
+  let modePressed=false,modeBefore=false; // (Before: the press before, for a double click whose first press ended it.)
   // A right click, or a finger's long press, in such a mode: true when it took it, and no menu opens.
   function modeBack(){const mode=pressMode();mode?.cancel();return !!mode;}
   const laid=()=>liveTools.find(t=>!t.mode&&t.live()),showing=()=>liveTools.some(t=>t.viewOnly&&t.live());
@@ -3022,6 +3025,7 @@
   }
   // own: its pane was the active one already. What a module draws to take hold of shows only there.
   function pointerDown(e,own){
+    modeBefore=modePressed;modePressed=false;
     if(folderAdoption||drag?.finishing||pressHeld())return;
     if(e.button===2){rightDown(e);return;}
     if(e.button!==0&&e.button!==1)return;e.preventDefault();
@@ -3031,7 +3035,7 @@
     // Which module loaded first decides what is drawn last, so a grip is asked for before the presses.
     const mode=pressMode(),asked=own&&e.button===0&&!drag&&!held.live()&&!panHeld()?mode?[mode]:liveTools.filter(t=>t.press&&!t.mode&&(tool==="select"||t.tool===tool)):[];
     const taker=asked.find(t=>t.at?.(p,view.scale(),e)?.grip&&t.press(p,e))||asked.find(t=>t.press(p,e));
-    if(taker){e.stopPropagation();if(taker.live()&&taker.drag)holdPress(taker,e);return;}
+    if(taker){modePressed=taker===mode;e.stopPropagation();if(taker.live()&&taker.drag)holdPress(taker,e);return;}
     if(tool==="pan"||e.button===1||e.altKey&&e.pointerType!=="touch"||panHeld()){beginPan(e,false);return;}
     // Move Selection / Drag (M S, M D): the objects follow the pointer and this click places them.
     if(drag?.sticky){dropSticky(p,s,e);return;}
@@ -3565,7 +3569,7 @@
       if(drag?.sticky){held.cancel();return;}
       if(routeSession&&e.ctrlKey&&!e.metaKey&&e.button===0)return;
       // (On a Mac Ctrl+click asks for the menu too: the mode has had it as a press.)
-      if(e.ctrlKey&&e.button===0?pressMode():modeBack()){e.stopPropagation();return;}
+      if(e.ctrlKey&&e.button===0?modePressed||pressMode():modeBack()){e.stopPropagation();return;}
       // (A shape that this finishes may leave Select in hand: the menu is not for this click.)
       const place=toolCommand("place-at-pointer");if(place){e.stopPropagation();place();return;}
       if(finishStage())return;
@@ -3580,7 +3584,7 @@
     });
     c.addEventListener("dblclick",e=>{if(!mine())return;const p=view.screenToWorld(screen(e));
       const mode=pressMode();
-      if(mode?(mode.double?.(p,e),true):liveTools.some(t=>!t.mode&&t.double?.(p,e))){e.preventDefault();e.stopPropagation();return;}
+      if(mode?(mode.double?.(p,e),true):modePressed||modeBefore||liveTools.some(t=>!t.mode&&t.double?.(p,e))){e.preventDefault();e.stopPropagation();return;}
       if(tool!=="select")return;
       // Altium: double-click a board object to edit it in Properties (Ctrl/⌘+double-click cross-probes).
       if(e.ctrlKey||e.metaKey)return;
@@ -4082,7 +4086,7 @@
       liveTools.unshift(t);takeUp(t);
       if(t.mode){toolNewest=false;focusCanvas();}
     },
-    toolAt(p,scale,e){const mode=e&&pressMode();if(mode)return mode.at?mode.at(p,scale,e):{grip:true};for(const t of liveTools){const hit=!t.mode&&t.at?.(p,scale,e);if(hit)return hit;}return null;},
+    toolAt(p,scale,e){if(modePressed&&e?.type==="contextmenu"&&e.button===0)return {grip:true};const mode=e&&pressMode();if(mode)return mode.at?mode.at(p,scale,e):{grip:true};for(const t of liveTools){const hit=!t.mode&&t.at?.(p,scale,e);if(hit)return hit;}return null;},
     // (In a second window, what it laid shows once the promise it gives settles.)
     liveTool,settle(){submitted=null;settle();return submitted;},
     // For what reads the design whole, for an analysis or a file: a move in the hand has changed it and is no revision,

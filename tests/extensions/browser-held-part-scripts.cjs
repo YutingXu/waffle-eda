@@ -167,11 +167,19 @@ module.exports = async function heldPartScripts(browser) {
       await waits(asked); await ENDS.drop(); await asked.answer();
       assert.deepEqual(await page.evaluate(() => [...WaffleNavHost.selection()]), ["r2"]);
     });
-    await check("the same command from the person ends the move at once", async () => {
+    await check("the same command from the person ends the move at once, by the app's own command and by the extension's button; without the right the button does nothing", async () => {
+      const tool = () => page.evaluate(() => WaffleNavHost.tool());
       await setup(); await hold();
-      const asked = await ask("waffle.measure");
-      assert.deepEqual(asked.early, {value: true}); assert.ok(!await holding());
-      await page.evaluate(() => WaffleNavHost.setTool("select"));
+      await page.evaluate(() => WaffleNavHost.act("measure"));
+      assert.ok(!await holding()); assert.equal(await tool(), "measure");
+      await setup(); assert.equal((await now("h.call", "ui.setStatus", "m", {text: "Measure it", command: "waffle.measure"})).error, undefined);
+      await hold();
+      const press = async () => { await page.getByRole("button", {name: "Measure it"}).click(); await page.waitForTimeout(400); };
+      await page.evaluate(() => WaffleExtensions.grant("test.held", "ui:command", false)); await press();
+      assert.ok(await holding(), "refused: the part is still in the hand");
+      await page.evaluate(() => WaffleExtensions.grant("test.held", "ui:command", true)); await press();
+      assert.ok(!await holding()); assert.equal(await tool(), "measure");
+      await page.evaluate(() => WaffleNavHost.setTool("select")); await now("h.call", "ui.clearStatus", "m");
     });
     await check("what is the extension's own does not wait", async () => {
       await setup(); await hold();

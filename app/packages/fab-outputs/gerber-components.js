@@ -85,20 +85,14 @@ globalThis.WaffleGerberComponents = (() => {
     if (!WaffleStackup.stored?.(board)) return null;
     const layers = model.physicalStack?.layers || WaffleStackup.get(board, model.defs)?.layers || [];
     if (!layers.length) return null;
-    let seenCu = 0;
     return layers.map(l => {
-      const topSide = seenCu === 0;
-      if (WaffleStackup.isCopper(l)) seenCu++;
       const Type = l.type === "Overlay" ? "Legend"
         : l.type === "Solder Mask" ? "SolderMask"
         : l.type === "Coverlay" ? "CoverLay"
         : WaffleStackup.isCopper(l) ? "Copper"
         : l.type === "Dielectric" ? "Dielectric"
         : "Other";
-      const fallbackName = l.type === "Overlay" ? (topSide ? "Top Silk Screen" : "Bottom Silk Screen")
-        : l.type === "Solder Mask" ? (topSide ? "Top Solder Mask" : "Bottom Solder Mask") : "";
-      const entry = {Type};
-      if (l.name || fallbackName) entry.Name = l.name || fallbackName;
+      const entry = {Type, Name: l.name};
       if (l.material) entry.Material = l.material;
       if (Number.isFinite(l.thickness) && l.thickness > 0) entry.Thickness = round(l.thickness);
       if (Number.isFinite(l.dk) && l.dk > 0) entry.DielectricConstant = round(l.dk);
