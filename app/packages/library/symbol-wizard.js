@@ -604,8 +604,8 @@ globalThis.WaffleSymbolWizard = (() => {
       return {kind: "library", symbols: kicadSymbols(await text())};
     }
     if (lower.endsWith(".schlib") || lower.endsWith(".schdoc")) {
-      if (globalThis.WaffleLazy && (!globalThis.WaffleSCH || !globalThis.WaffleIO?.read)) await WaffleLazy.need("WaffleImport");
-      const r = WaffleIO.read(name, await bytes());
+      if (globalThis.WaffleLazy && (!globalThis.WaffleSCH || !globalThis.WaffleAltiumIO?.read)) await WaffleLazy.need("WaffleImport");
+      const r = WaffleAltiumIO.read(name, await bytes());
       return {kind: "library", symbols: (r.library || []).filter(d => d.symbol?.pins?.length).map(d => ({name: d.name, text: tableFromDef(d), pins: d.symbol.pins.length}))};
     }
     if (/\.(xlsx?|ods|numbers)$/.test(lower)) throw Error("Save the sheet as CSV (File › Export or Save As › CSV) and import the .csv.");

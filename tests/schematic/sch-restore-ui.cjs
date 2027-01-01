@@ -7,7 +7,7 @@ async function run(){
   if(!fixture)throw Error("Pass --fixtures DIRECTORY containing Level.Shifter.SchDoc");
   const {document,folders,ruleFiles}=await setup({demo:false});
   const sourceName="Level.Shifter.SchDoc",bytes=fs.readFileSync(path.join(fixture,sourceName));
-  const parsed=WaffleSCH.read(sourceName,WaffleIO.streams(bytes),null,{appearance:false});
+  const parsed=WaffleSCH.read(sourceName,WaffleAltiumIO.streams(bytes),null,{appearance:false});
   const old=parsed.documents[0],project=Waffle.project("Previous release",parsed.library);
   old.sourceSha256=WaffleSourceFile.sha256(bytes);project.documents=[old];
   old.items.find(i=>i.ref==="IC5").value="Custom value";
@@ -55,7 +55,7 @@ async function run(){
   assert.deepEqual(currentSheet(),opened,"The rejected source keeps the sheet unchanged");
   await chooseSource(new File([bytes],sourceName));assert.match(status(),/Restored sheet appearance/);
   const saved=await save(),state=saved.documents[0];
-  const source=JSON.parse(WaffleSaveCache.serialize(WaffleIO.read(sourceName,bytes))).documents[0];
+  const source=JSON.parse(WaffleSaveCache.serialize(WaffleAltiumIO.read(sourceName,bytes))).documents[0];
   assert.deepEqual(state.schRestored.sheet,source.schDrawing);
   const wire=state.items.find(i=>i.kind==="wire");
   const record=provenance.fields.find(f=>f.type==="item"&&f.id===wire.id).values.schSource.record;

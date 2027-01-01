@@ -291,7 +291,7 @@ function realSet(name) {
   if (other.length) for (const r of WaffleImportFormats.readSet(other.map(f => ({name:path.basename(f), bytes:new Uint8Array(fs.readFileSync(f))})))) {
     p.documents.push(...r.documents); p.library.push(...r.library); p.importNotes.push(...(r.notes || []));
   }
-  for (const f of alt) {const r = WaffleIO.read(path.basename(f), new Uint8Array(fs.readFileSync(f))); p.documents.push(...(r.documents || [])); p.library.push(...(r.library || [])); p.importNotes.push(...(r.notes || []));}
+  for (const f of alt) {const r = WaffleAltiumIO.read(path.basename(f), new Uint8Array(fs.readFileSync(f))); p.documents.push(...(r.documents || [])); p.library.push(...(r.library || [])); p.importNotes.push(...(r.notes || []));}
   WaffleImportLink.reconcile(p, p.documents); A.validate(p);
   const defs = new Map(p.library.map(d => [d.id, d])), c = H.compile(p, {defs}), sch = new Map();
   for (const n of c.nets) for (const q of n.pins) sch.set(q.ref + "." + q.pin.number, n.name);

@@ -448,7 +448,7 @@ module.exports = async browser => {
   await fresh(browser, async page => {
     const open = page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Open…", exact:true});
     await open.waitFor();
-    assert.deepEqual(await page.evaluate(() => [typeof WaffleIO.pickFile, typeof WaffleIO.read]), ["function", "undefined"]);
+    assert.deepEqual(await page.evaluate(() => [typeof WaffleIO.pickFile, typeof globalThis.WaffleAltiumIO?.read]), ["function", "undefined"]);
     const picker = page.waitForEvent("filechooser");
     await open.click();
     await (await picker).setFiles(path.join(__dirname, "../fixtures/altium/pidp11-io-expander/PiDP11IOExpander.SchDoc"));
@@ -456,7 +456,7 @@ module.exports = async browser => {
       const project = WaffleNavHost.project();
       return project.name === "PiDP11IOExpander" && project.documents.some(d => d.kind === "schematic" && d.items.length > 10);
     });
-    assert.deepEqual(await page.evaluate(() => [typeof WaffleIO.pickFile, typeof WaffleIO.read]), ["function", "function"]);
+    assert.deepEqual(await page.evaluate(() => [typeof WaffleIO.pickFile, typeof globalThis.WaffleAltiumIO?.read]), ["function", "function"]);
   });
   for (const enabled of [false, true]) {
     await fresh(browser, async page => {

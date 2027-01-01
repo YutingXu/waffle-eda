@@ -47,7 +47,7 @@ const crit = (o = {}) => ({sheet: "same", ...o});
 // ---------------------------------------------------------------- real Altium schematic
 {
   const DIR = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
-  const r1 = WaffleIO.read("PiDP11IOExpander.SchDoc", new Uint8Array(fs.readFileSync(path.join(DIR, "PiDP11IOExpander.SchDoc"))));
+  const r1 = WaffleAltiumIO.read("PiDP11IOExpander.SchDoc", new Uint8Array(fs.readFileSync(path.join(DIR, "PiDP11IOExpander.SchDoc"))));
   const p = A.project("PiDP"); p.documents = r1.documents; p.library = r1.library; A.validate(p);
   const defs = defsOf(p), sch = p.documents[0], cn = A.connectivity(sch, defs);
   const parts = sch.items.filter(i => i.kind === "part");

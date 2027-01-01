@@ -169,7 +169,7 @@ globalThis.WaffleImport = (() => {
     if (!globalThis.WaffleSourceFile) await globalThis.WaffleLazy.need("WaffleSourceFile");
     const loaded = new Map(), changed = new Map();
     let total = 0;
-    for (const {f, asset, parsed} of WaffleIO.modelLinks(all, designs, companions, pathOf)) {
+    for (const {f, asset, parsed} of WaffleAltiumIO.modelLinks(all, designs, companions, pathOf)) {
       if (!loaded.has(f)) {
         work.check();
         let payload = null;
@@ -185,7 +185,7 @@ globalThis.WaffleImport = (() => {
       // The file's exact bytes: its text, or its bytes when they are not UTF-8 (io.js read).
       if (loaded.get(f)) { delete asset.stepText; delete asset.zlib; Object.assign(asset, loaded.get(f)); changed.set(parsed, (changed.get(parsed) || 0) + 1); }
     }
-    for (const [parsed, count] of changed) WaffleIO.modelNotes(parsed, count);
+    for (const [parsed, count] of changed) WaffleAltiumIO.modelNotes(parsed, count);
   }
   const pathKey = path => {
     const parts = [];

@@ -28,7 +28,7 @@ assert.equal(result.sourceSha256,sheet.sourceSha256);
 assert.deepEqual(result.records,[2,3]);
 const reopened=imported(result.name,result.bytes);
 assert.equal(reopened.documents[0].items.find(i=>i.ref==="R101").value,"4.7 kΩ");
-assert.deepEqual(WaffleIO.streams(result.bytes).get("unmapped/data"),WaffleIO.streams(original).get("unmapped/data"));
+assert.deepEqual(WaffleAltiumIO.streams(result.bytes).get("unmapped/data"),WaffleAltiumIO.streams(original).get("unmapped/data"));
 assert.equal(reopened.documents[0].sourceSha256,digest(result.bytes));
 assertNoop(reopened,Buffer.from(result.bytes));
 assert.deepEqual(before,original);
@@ -155,8 +155,8 @@ assert.throws(()=>WaffleSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
   assert.ok(pads.length);
   for(const pad of pads){delete pad.stackMode;delete pad.padStack;}
   assert.deepEqual(prepare(persisted(proof),bytes).bytes,current.bytes);
-  const streams=WaffleIO.streams(current.bytes);
-  for(const [key,value] of WaffleIO.streams(bytes))if(key!=="tracks6/data"&&!fillStream.test(key))assert.deepEqual(streams.get(key),value,key);
+  const streams=WaffleAltiumIO.streams(current.bytes);
+  for(const [key,value] of WaffleAltiumIO.streams(bytes))if(key!=="tracks6/data"&&!fillStream.test(key))assert.deepEqual(streams.get(key),value,key);
 }
 
 let external=0,linkedBoards=0;
@@ -276,7 +276,7 @@ if(process.argv.includes("--fixtures")){
   const bytes=board(),name="Fields.PcbDoc",now=imported(name,bytes);
   assert.equal(now.documents[0].sourceRecordVersion,WafflePCB.recordVersion);
   // The same file as each reading has it (pcb-import.js recordVersion): 0 is what an earlier Waffle kept.
-  const reading=(fullRecords,source=bytes,project=now)=>{const p=clone(project),r=WafflePCB.read(name,WaffleIO.streams(source),null,{fullRecords});
+  const reading=(fullRecords,source=bytes,project=now)=>{const p=clone(project),r=WafflePCB.read(name,WaffleAltiumIO.streams(source),null,{fullRecords});
     p.library=r.library;p.documents=r.documents.map(d=>({...d,id:project.documents[0].id,sourceSha256:digest(source)}));return Waffle.validate(p);};
   const fresh=reading(1);
   const of=(p,kind)=>p.documents[0].items.filter(i=>i.kind===kind),r4=v=>Math.round(v*1e4)/1e4;
@@ -333,7 +333,7 @@ if(process.argv.includes("--fixtures")){
     // The moved via's record still says that its middle layers have no land, or one smaller than the hole.
     for(const [index,mid] of [[1,0],[3,.2]]){
       const p=clone(project);moved(of(p,"via")[index]);
-      const row=copy=>{const d=WaffleIO.streams(copy).get("vias6/data"),n=d.length/4,v=new DataView(d.buffer,d.byteOffset+index*n+5,n-5);return [v.getUint8(74),...[0,1,30,31].map(k=>r4(v.getInt32(75+4*k,true)*2.54e-6))];};
+      const row=copy=>{const d=WaffleAltiumIO.streams(copy).get("vias6/data"),n=d.length/4,v=new DataView(d.buffer,d.byteOffset+index*n+5,n-5);return [v.getUint8(74),...[0,1,30,31].map(k=>r4(v.getInt32(75+4*k,true)*2.54e-6))];};
       assert.deepEqual(row(prepare(p,bytes).bytes),[2,.6,mid,mid,.6]);
     }
     const pad=edit("pad",0,moved,["pads6/data#1"]);
@@ -342,7 +342,7 @@ if(process.argv.includes("--fixtures")){
   // A lock on the region is written to both of its records.
   {
     const p=clone(fresh);of(p,"graphic").find(i=>i.sourceRecord==="regions6/data#0").locked=true;
-    const before=WaffleIO.streams(bytes),after=WaffleIO.streams(prepare(p,bytes).bytes);
+    const before=WaffleAltiumIO.streams(bytes),after=WaffleAltiumIO.streams(prepare(p,bytes).bytes);
     for(const key of ["regions6/data","shapebasedregions6/data"])assert.equal([...after.get(key)].filter((v,i)=>v!==before.get(key)[i]).length,1,key);
   }
   // An edit the record cannot say is refused, by name.

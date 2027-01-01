@@ -229,7 +229,7 @@ globalThis.WaffleImportExport = (() => {
     }
     return null;
   }
-  async function resolveBinaryOriginal(session, doc, groups, signal) {
+  async function resolveBinaryOriginal(session, doc, groups, signal, pickFile) {
     let cache = sessionOriginals.get(session);
     if (!cache) sessionOriginals.set(session, cache = new Map());
     if (cache.has(doc.id)) return cache.get(doc.id);
@@ -260,7 +260,7 @@ globalThis.WaffleImportExport = (() => {
       }
     }
     signal?.throwIfAborted();
-    const picked = await G.WaffleIO?.pickFile?.([doc.kind === "pcb" ? ".PcbDoc" : ".SchDoc"]);
+    const picked = await pickFile?.([doc.kind === "pcb" ? ".PcbDoc" : ".SchDoc"]);
     if (!picked) return null;
     const raw = await readOriginalBytes(picked);
     if (!raw) throw Error("Could not read the selected binary original file.");
@@ -367,7 +367,7 @@ globalThis.WaffleImportExport = (() => {
     return !!await service?.forgetImportExport?.(targetRequest(session));
   }
   const bytes = f => f.bytes || new TextEncoder().encode(f.text);
-  async function run({session,project,getProject,choice,signal,isCurrent,anchor,onStatus}) {
+  async function run({session,project,getProject,choice,signal,isCurrent,anchor,onStatus,pickFile}) {
     const imported = source(session);
     if (!imported) return {status:"unavailable",reason:t("import_export.sourceMissing")};
     if (!descriptor(imported.id)) return {status:"unavailable",reason:t("import_export.noWriter")};
@@ -395,7 +395,7 @@ globalThis.WaffleImportExport = (() => {
     const singleBoard = !binaryDoc ? singleKicadBoard(session, activeProject) : null;
     let plan;
     if (binaryDoc) {
-      const original = await resolveBinaryOriginal(session, binaryDoc, groups, signal);
+      const original = await resolveBinaryOriginal(session, binaryDoc, groups, signal, pickFile);
       if (!original) return {status:"cancelled"};
       if (!reviewed()) return stale();
       plan = await prepare({project:activeProject,format:"altium-source-copy",scope:"document",documentId:binaryDoc.id,original,provenance:groups,signal});

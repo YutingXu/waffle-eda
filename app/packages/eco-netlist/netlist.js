@@ -679,7 +679,7 @@ globalThis.WaffleNetlist = (() => {
     if (!host) return;
     try {
       const current = captureTarget();
-      const f = await WaffleIO.pickFile([".net",".NET",".csv",".txt",".frp"]);
+      const f = await host.pickFile([".net",".NET",".csv",".txt",".frp"]);
       if (!f) return;
       const file = await (await client()).open(f);
       checkImportTarget(current);

@@ -311,7 +311,7 @@ globalThis.WaffleEditorFiles = (() => {
         }
         const revision = host.revision();
         state.name = host.project().name;
-        const result = await exporter.exportImported({session:state,project:host.project(),getProject:()=>host.project(),choice,signal,anchor:options.anchor,isCurrent:state.current,onStatus:text=>host.info(text)});
+        const result = await exporter.exportImported({session:state,project:host.project(),getProject:()=>host.project(),choice,signal,anchor:options.anchor,isCurrent:state.current,onStatus:text=>host.info(text),pickFile:host.pickFile});
         check();
         if (result.status !== "exported") {
           if (result.status === "downloaded") host.info(t("import_save.editor.downloaded",{name:result.name}));

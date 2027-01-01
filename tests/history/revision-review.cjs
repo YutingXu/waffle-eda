@@ -75,7 +75,7 @@ async function gitFixture() {
   const {projectFromRecords} = require("../support/native-cad.cjs"); globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
   load("source-file", "board-shape", "altium-ids", "pcb-import", "io", "zip", "shared/encoding-crypto/vendor/zipjs-deflate", "format-2-models", "import-sidecars", "format-2-closure");
   const source = arg >= 0 ? path.join(process.argv[arg + 1], "qfsae-0.PcbDoc") : path.join(__dirname, "../fixtures/altium/pidp11-io-expander/PiDP11IOExpander.PcbDoc");
-  const parsed = WaffleIO.read(path.basename(source), new Uint8Array(fs.readFileSync(source)));
+  const parsed = WaffleAltiumIO.read(path.basename(source), new Uint8Array(fs.readFileSync(source)));
   const before = A.project("Review board", parsed.library); before.documents = parsed.documents; const after = A.clone(before);
   const brd = after.documents[0], tr = brd.items.find(i => i.kind === "track"), pt = brd.items.find(i => i.kind === "part");
   tr.width += .2; pt.x += 1.5; pt.pinNets["1"] = "TEST_SUPPLY"; after.rules = A.clone(WaffleProjectRules.book(after));

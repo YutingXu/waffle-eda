@@ -96,7 +96,7 @@ globalThis.WaffleSignalsPanelUI = (() => {
     ui = {count, find, search, filter, list, body, input, second: null, tabs, tools, actionsBar, flipBtn, naming, create};
     list.addEventListener("keydown", keys);
     const spec = {id: "signals", title: "Signals", element: panel, area: "right", action: "signals-panel"};
-    if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
+    WaffleKernelHost.when("dock", d => d.register(spec), "dock:signals");
     return true;
   }
   // An inline field (no pop-up): Enter applies, Escape cancels.

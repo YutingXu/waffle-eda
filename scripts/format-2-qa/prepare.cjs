@@ -24,7 +24,7 @@ try {
     for (const mod of ["shared/encoding-crypto/zip", "shared/encoding-crypto/vendor/zipjs-deflate", "kernel/format2/format-2-models"]) require(path.resolve(product, "app", mod + ".js"));
   }
   const frozen = fs.readFileSync(snapshot);
-  const input = WaffleIO.read("project.waffle", frozen).project;
+  const input = WaffleAltiumIO.read("project.waffle", frozen).project;
   const originalId = input.documents[0].id;
   const formatted = WaffleFormat2Model.fromLegacy(input, {entryDocument:originalId, manifestPath:"project.waffle"});
   fs.mkdirSync(target, {mode:0o700});
