@@ -116,6 +116,44 @@ function counters() {
       return v.stage(rank, key, (...x) => { if (wake.counting) wake.sources.set(name, (wake.sources.get(name) || 0) + 1); return callback(...x); }, o);
     }};
   }});
+  // Count worker-hosted online DRC passes (WaffleLivePourClient.check with operation: "online").
+  const drc = window.pcDrc = {calls: 0, items: 0, wrapped: false, pending: 0, settled: []};
+  function wrapLivePourClient(v) {
+    if (!v || typeof v.check !== "function") return v;
+    if (v.pcWrapped) { drc.wrapped = true; return v; }
+    const orig = v.check;
+    drc.wrapped = true;
+    return Object.freeze({...v, pcWrapped: true, check(doc, defs, project, still, options, session) {
+      const p = orig.call(this, doc, defs, project, still, options, session);
+      if (options?.operation === "online") {
+        drc.pending++;
+        const done = Promise.resolve(p).then(res => {
+          if (res && res.mode !== "none") {
+            drc.calls++;
+            const n = typeof res.checked === "number" ? res.checked
+              : res.mode === "full" ? (res.dirty || doc?.items?.length || 0)
+              : (res.dirty || 0);
+            drc.items += n;
+          }
+          return res;
+        });
+        const tracked = done.then(() => {}, () => {}).finally(() => {
+          drc.pending = Math.max(0, drc.pending - 1);
+          const idx = drc.settled.indexOf(tracked);
+          if (idx >= 0) drc.settled.splice(idx, 1);
+        });
+        drc.settled.push(tracked);
+        return done;
+      }
+      return p;
+    }});
+  }
+  window.pcWrapDrc = wrapLivePourClient;
+  let livePourClient;
+  Object.defineProperty(window, "WaffleLivePourClient", {configurable: true, get: () => livePourClient, set(v) {
+    if (v?.pcWrapped) { livePourClient = v; drc.wrapped = true; return; }
+    livePourClient = wrapLivePourClient(v);
+  }});
 }
 // In-page instrumentation of the live session (installed after start or join; again after a replica swap).
 function instrument() {
@@ -147,13 +185,19 @@ function instrument() {
   r.snapshot = function () { const t = performance.now(), s = snapshot.call(this); pc.snapshots.push({ms: performance.now() - t}); return s; };
   r.pcDiff = diff;
   if (!pc.frameHook) { pc.frameHook = true; H.on("frame", () => pc.frames.push(now())); }
-  pc.drc ||= {calls: 0, items: 0};
+  pc.drc = window.pcDrc ||= {calls: 0, items: 0, wrapped: false, pending: 0, settled: []};
   return Object.isFrozen(H);
 }
 // The guest's change-set reading after an edit: journal syncs (a full one compares every object),
 // the board's journal range (what online DRC, redraw, minimap, pours and Design Insights read), and
-// the items online DRC hands to WaffleRules.drc (wrapped once the rules module has loaded).
+// the items online DRC checks (worker-hosted via WaffleLivePourClient.check, or main-thread
+// WaffleRules.drc when running without a worker).
 function scopeMark() {
+  pc.drc = window.pcDrc ||= pc.drc || {calls: 0, items: 0, wrapped: false, pending: 0, settled: []};
+  const LPC = globalThis.WaffleLivePourClient;
+  if (LPC && !LPC.pcWrapped && typeof LPC.check === "function" && typeof window.pcWrapDrc === "function") {
+    globalThis.WaffleLivePourClient = window.pcWrapDrc(LPC);
+  }
   const R = globalThis.WaffleRules;
   if (R && !R.pcWrapped && !Object.isFrozen(R)) {
     const drc = R.drc;
@@ -162,13 +206,34 @@ function scopeMark() {
   }
   const U = WaffleJournal, board = WaffleNavHost.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000);
   const seq = U.changed(board, null).seq, st = U.stats();
-  return {full: st.full, scoped: st.scoped, seq, drcCalls: pc.drc.calls, drcItems: pc.drc.items, drcWrapped: !!globalThis.WaffleRules?.pcWrapped};
+  const drcWrapped = !!(pc.drc.wrapped || globalThis.WaffleLivePourClient?.pcWrapped || globalThis.WaffleRules?.pcWrapped);
+  return {full: st.full, scoped: st.scoped, seq, drcCalls: pc.drc.calls, drcItems: pc.drc.items, drcWrapped};
 }
-function scopeSince(m) {
+async function scopeSince(arg) {
+  const m = arg?.mark || arg;
+  const expectDrc = !!arg?.expectDrc;
+  const timeout = arg?.timeout ?? 10000;
+  const drc = pc.drc = window.pcDrc ||= pc.drc || {calls: 0, items: 0, wrapped: false, pending: 0, settled: []};
+  const deadline = performance.now() + timeout;
+  const pause = ms => new Promise(r => setTimeout(r, ms));
+  if (expectDrc) {
+    while (drc.calls === m.drcCalls && drc.pending === 0 && performance.now() < deadline) await pause(20);
+  } else {
+    // Allow any immediately-scheduled online check to register before draining in-flight promises.
+    await pause(50);
+  }
+  while ((drc.pending > 0 || drc.settled.length > 0) && performance.now() < deadline) {
+    const batch = [...drc.settled];
+    if (batch.length) await Promise.race([Promise.all(batch), pause(Math.max(10, deadline - performance.now()))]);
+    else await pause(20);
+    if (drc.pending === 0 && drc.settled.length === 0) await pause(20);
+  }
   const U = WaffleJournal, board = WaffleNavHost.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000);
   const range = U.changed(board, m.seq), st = U.stats();
+  const drcWrapped = !!(m.drcWrapped || drc.wrapped || globalThis.WaffleLivePourClient?.pcWrapped || globalThis.WaffleRules?.pcWrapped);
+  const drcCalls = drc.calls - m.drcCalls;
   return {fullSyncs: st.full - m.full, scopedSyncs: st.scoped - m.scoped, journalIds: range.ids ? range.ids.size : "unknown",
-    drcCalls: pc.drc.calls - m.drcCalls, drcItems: pc.drc.items - m.drcItems, drcWrapped: m.drcWrapped};
+    drcCalls, drcRan: drcCalls > 0, drcItems: drc.items - m.drcItems, drcPending: drc.pending, drcWrapped};
 }
 function stat(xs) {
   xs = xs.filter(x => Number.isFinite(x)).sort((a, b) => a - b);
@@ -327,7 +392,8 @@ async function costPass(s) {
   const rows = Object.fromEntries(KINDS.map(k => [k, []]));
   // The guest looks at the board, so its online DRC and redraw follow the remote edits.
   await s.guest.evaluate(() => { const H = WaffleNavHost, b = H.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000); H.selectDocument(b.id); });
-  await sleep(2000);
+  await s.guest.evaluate(scopeMark);
+  await s.guest.evaluate(scopeSince, {mark: {full: 0, scoped: 0, seq: 0, drcCalls: 0, drcItems: 0, drcWrapped: false}, expectDrc: true, timeout: 15000});
   // Order: two warm-ups (a structural edit sets verifyNextDiff, so the following scoped edit runs
   // the full diff too: recorded as "afterStructural"), then reps per kind.
   for (let i = 0; i < reps; i++) {
@@ -338,9 +404,9 @@ async function costPass(s) {
       const r = await s.host.evaluate(runKind, {kind, i, flush: true});
       let g = null;
       try { g = await guestSaw(s.guest, r.start); } catch (e) { g = {error: e.message.split("\n")[0]}; }
-      // Online DRC on the guest runs right after the patch's frame (or when idle).
-      await sleep(700);
-      const c1 = [await s.cpu(0), await s.cpu(1)], scope = await s.guest.evaluate(scopeSince, mark), wire1 = await s.host.evaluate(wireNow);
+      // Await online DRC settlement on the guest instead of a blind sleep so slow async checks are never misattributed.
+      const scope = await s.guest.evaluate(scopeSince, {mark, expectDrc: kind !== "table" && !g?.error, timeout: 10000});
+      const c1 = [await s.cpu(0), await s.cpu(1)], wire1 = await s.host.evaluate(wireNow);
       rows[kind].push({...r, guest: g, scope, wire: {messages: wire1.messages - wire0.messages, bytes: wire1.bytes - wire0.bytes}, hostCpuMs: c1[0] - c0[0], guestCpuMs: c1[1] - c0[1]});
     }
   }
@@ -357,7 +423,8 @@ async function costPass(s) {
       // The change set a remote edit gives the guest's checks and redraw (see scope above).
       guestFullSyncs: list.reduce((n, x) => n + (x.scope?.fullSyncs || 0), 0),
       guestJournalIds: stat(list.map(x => typeof x.scope?.journalIds === "number" ? x.scope.journalIds : 1e9)),
-      guestDrcItems: stat(list.map(x => x.scope?.drcItems ?? 0)), guestDrcCalls: stat(list.map(x => x.scope?.drcCalls ?? 0)), guestDrcWatched: list.some(x => x.scope?.drcWrapped),
+      guestDrcItems: stat(list.map(x => x.scope?.drcItems ?? 0)), guestDrcCalls: stat(list.map(x => x.scope?.drcCalls ?? 0)),
+      guestDrcRan: list.every(x => (x.scope?.drcCalls ?? 0) >= 1), guestDrcWatched: list.some(x => x.scope?.drcWrapped),
       structure: list.map(x => x.commit?.structure ?? 0).join(","),
       wireMessages: stat(list.map(x => x.wire.messages)), wireBytes: stat(list.map(x => x.wire.bytes)),
       opKeys: Object.fromEntries(Object.entries(list.reduce((acc, x) => { for (const [k, n] of Object.entries(x.commit?.keys || {})) acc[k] = (acc[k] || 0) + n; return acc; }, {}))
@@ -692,8 +759,8 @@ function budgets(result) {
       if (BUDGETS.inPlace.includes(kind) && row.publishMs.p95 > BUDGETS.publishInPlaceMs) failed.push(mode + " " + kind + " publish p95 " + row.publishMs.p95 + " ms > " + BUDGETS.publishInPlaceMs);
       if (kind === "undo" && row.editMs.p95 > BUDGETS.undoEditMs) failed.push(mode + " undo p95 " + row.editMs.p95 + " ms > " + BUDGETS.undoEditMs);
       if (kind === "replicaStats") continue;
-      if (BUDGETS.scoped.includes(kind) && (row.guestFullSyncs || row.guestDrcItems?.max > BUDGETS.drcItems || row.guestJournalIds?.max >= 1e9))
-        failed.push(mode + " " + kind + " re-checked more than the edit: " + JSON.stringify({fullSyncs: row.guestFullSyncs, drcItems: row.guestDrcItems, journalIds: row.guestJournalIds}));
+      if (BUDGETS.scoped.includes(kind) && (row.guestFullSyncs || !row.guestDrcWatched || row.guestDrcRan === false || !(row.guestDrcCalls?.max >= 1) || row.guestDrcItems?.max > BUDGETS.drcItems || row.guestJournalIds?.max >= 1e9))
+        failed.push(mode + " " + kind + " re-checked more than the edit or missed online DRC: " + JSON.stringify({fullSyncs: row.guestFullSyncs, drcWatched: row.guestDrcWatched, drcRan: row.guestDrcRan, drcCalls: row.guestDrcCalls, drcItems: row.guestDrcItems, journalIds: row.guestJournalIds}));
     }
   }
   return failed;

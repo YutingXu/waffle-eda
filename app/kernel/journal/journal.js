@@ -1,6 +1,7 @@
 "use strict";
 if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 if (!globalThis.WaffleFixedJournal && typeof require === "function") require("./fixed-journal.js");
+if (!globalThis.WaffleJournalDiff && typeof require === "function") require("./journal-diff.js");
 // WaffleJournal: per-project change shadow, delta log, content hashes and incremental readers.
 // Records: e (in-place element edit), s (array identity splice), k (container key/order edit), r (project replace).
 globalThis.WaffleJournal = (() => {
@@ -589,8 +590,8 @@ globalThis.WaffleJournal = (() => {
       }
       if (!said) sc.rest = true;
     }
-    hinted(hint) { if (hint && !this.dirty) { this.addScope(hint); if (this.told.length) this.addScope(this.told); } else this.dirty = true;
-      this.told = []; this.open = false; this.uncompared = true; }
+    hinted(hint, exact = false) { if (hint && !this.dirty) { this.addScope(hint); if (this.told.length) this.addScope(this.told); } else this.dirty = true;
+      this.told = []; this.open = false; if (!(exact && hint && !this.dirty && !this.scope?.rest)) this.uncompared = true; }
     /** @param {any} hint @param {Project} [project] */
     wrote(hint, project) { const live = this.root?.ref, named = h => h.items?.length || h.fields || h.library === true || h.library?.length, mine = live ? [hint].flat().filter(h => named(h) && (h.doc ? live.documents?.includes(h.doc) : project === live)) : [];
       if (mine.length) { if (this.open || !this.uncompared) { for (const h of mine) this.told.push(h); } else this.record(live, mine); } }
@@ -911,10 +912,10 @@ globalThis.WaffleJournal = (() => {
     touch(project, hint, restored = false) { if (project) this.pending = project; if (this.settled && restored) { if (hint) { this.hinted(hint);
         this.uncompared = false; } if (this.strict()) this.owed = true; } else this.hinted(hint);
       this.settled = false; if (this.dirty || this.scope || this.owed) this.host.waiting?.(); }
-    record(project, hint, held) { this.settled = false; this.hinted(hint); this.sync(project, held); }
-    recordLater(project, hint, held) { if (this.later) this.settleLater();
-      if (!this.root || this.root.ref !== project || this.dirty || this.strict()) { this.record(project, hint, held);
-        return; } this.settled = false; this.pending = project; this.hinted(hint);
+    record(project, hint, held, exact = held === true) { this.settled = false; this.hinted(hint, exact); this.sync(project, held === true ? undefined : held); }
+    recordLater(project, hint, held, exact = held === true) { if (this.later) this.settleLater();
+      if (!this.root || this.root.ref !== project || this.dirty || this.strict()) { this.record(project, hint, held, exact);
+        return; } this.settled = false; this.pending = project; this.hinted(hint, exact);
       if (this.dirty || !this.scope || this.scope.rest || this.scope.library || this.scope.fields.size || cellProofs(this.scope)) { this.sync();
         return; } this.later = true; }
 
@@ -1444,11 +1445,12 @@ globalThis.WaffleJournal = (() => {
       this.log = []; this.base = 0; this.dirty = this.settled = this.owed = this.later = this.open = this.uncompared = false;
       this.told = []; this.cleanFolder = verifiedProject; }
     reset(verifiedProject) { for (const k in this.vs) this.vs[k] = 0; this.clear(verifiedProject); this.gap(); }
+    changedIds(sincePos, onlyIdsOrOpts) { snapCleanProto = checkCleanProto(); return WaffleJournalDiff.changedIds(this, sincePos, onlyIdsOrOpts, {isSnap, snapField, sameSnap, sameTable: sameLockedTable, valuesOf, opsOf, place, plain, skip, js, UNTRACKED}); }
     dispose() { this.clear(); this.jlog = []; this.libLog = []; this.sheetCaches = new WeakMap(); }
   }
 
-  const SETTLES = new Set("wrote dragging unrecorded root outer outerOf libraryVersion isCleanFolder".split(" "));
-  const API_METHODS = "touch record wrote tableItemSnapshot changed recordedChanges recordedSides placedItems declaredItems lockedChanges documentKeyVersions itemEdits onlyRecordedItemUpdates orderedItemChanges documentItems recordedItems placeOf partsOf trackOverview documentVersions projectDocumentVersions verifiedDocumentVersion verifiedDocumentVersions sheetEntry duringEdit hierarchyVersion definitionVersion definitionsChanged elementText peerPatch find boardHash libraryChanges".split(" ");
+  const SETTLES = new Set("wrote dragging unrecorded uncompared root outer outerOf libraryVersion isCleanFolder".split(" "));
+  const API_METHODS = "touch record wrote tableItemSnapshot changed recordedChanges recordedSides placedItems declaredItems lockedChanges changedIds documentKeyVersions itemEdits onlyRecordedItemUpdates orderedItemChanges documentItems recordedItems placeOf partsOf trackOverview documentVersions projectDocumentVersions verifiedDocumentVersion verifiedDocumentVersions sheetEntry duringEdit hierarchyVersion definitionVersion definitionsChanged elementText peerPatch find boardHash libraryChanges".split(" ");
   const OWNER_METHODS = "run invert weigh coppersOf pourSizes describe read changedDocuments cursorAt shadowSerial rootHash prime sync syncTold settleLater hinted addScope compareAll reconcile pause activate reset dispose".split(" ");
   function create(host = {}) {
     const j = new Journal(host);
@@ -1456,7 +1458,7 @@ globalThis.WaffleJournal = (() => {
       stats: () => ({...j.vs}), sync: p => j.sync(p), tableCellEdit, dragging, outerOf: WaffleFixedJournal.outerOf,
       isCleanFolder: p => !j.root && !j.pending && j.cleanFolder === p, root: () => j.root?.ref ?? j.pending,
       familyVersion: () => j.familyVersion, outer: () => j.outer, libraryVersion: () => j.libraryVersion,
-      reconciledVersion: () => j.diskEpoch, unrecorded: () => j.dirty || !!j.scope && !j.later,
+      reconciledVersion: () => j.diskEpoch, unrecorded: () => j.dirty || !!j.scope && !j.later, uncompared: () => j.uncompared,
       recordedVersion: () => j.recordedVersion(), settledVersion: p => j.canReadVersions(p) ? j.recordedVersion() : null,
       hash: fresh => { j.sync(); if (fresh && j.root) j.forget(j.root); return j.root ? nodeHash(j.root) : null; }
     };
@@ -1473,7 +1475,7 @@ globalThis.WaffleJournal = (() => {
       markLibraryShared() { const l = j.root?.kids.get("library"); if (l) l.shared = true; },
       capture: (p, like) => j.build(p, "o", 0, "", null, like), shadowBytes: () => j.root ? contents(j.root) : 0,
       shadowGen: () => j.shadowGen, syncWaiting() { if (j.dirty || j.scope || j.owed) j.sync(); },
-      noted: () => j.dirty || !!j.scope, opened() { j.open = true; }, restored() { j.settled = true; j.open = false; },
+      noted: () => j.dirty || !!j.scope, uncompared: () => j.uncompared, markCompared() { j.uncompared = false; }, opened() { j.open = true; }, restored() { j.settled = true; j.open = false; },
       diskEpoch: () => j.diskEpoch, libraryVersion: () => j.libraryVersion
     };
     for (const k of OWNER_METHODS) owner[k] = j[k].bind(j);

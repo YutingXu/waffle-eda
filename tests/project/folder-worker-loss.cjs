@@ -86,14 +86,16 @@ alike("lost during write", async (s, l, f) => {
 }, ["designFiles"]);
 for (const waitForNew of [true, false])
   alike(waitForNew ? "lost before write waits for new worker" : "lost between plan and write", async (s, l, f) => {
-    await readSheet(s); draw(s, track("one", 1)); answered.length = 0; const {folderRead} = f.host; let asked, reading;
-    await withGlobals({WaffleCollabLock: {active: () => true, async beforeSave() {
-      globalThis.WaffleCollabLock = undefined; while (!answered.includes("plan")) await H.tick(1); l();
+    await readSheet(s); draw(s, track("one", 1)); answered.length = 0; const {folderRead} = f.host; let asked, reading, hookRan = false;
+    const priorCollab = globalThis.WaffleKernelHost.provide("collab", {lockingActive: () => true, async beforeSave() {
+      hookRan = true; globalThis.WaffleKernelHost.provide("collab", priorCollab);
+      while (!answered.includes("plan")) await H.tick(1); l();
       if (waitForNew) {
         const openP = losses.length && new Promise(r => { reading = r; }); if (openP) f.host.folderRead = async q => { reading(); await H.tick(20); return folderRead(q); };
         asked = s.designFiles(); await (openP || asked);
       } else await s.designFiles();
-    }}}, async () => { try { await saved(s); await asked; } finally { f.host.folderRead = folderRead; } });
+    }});
+    try { await saved(s); await asked; assert.ok(hookRan, "beforeSave hook ran"); } finally { globalThis.WaffleKernelHost.provide("collab", priorCollab); f.host.folderRead = folderRead; }
   }, ["designFiles"]);
 checks["private draft written"] = withOpen(async (f, start) => {
   const {session} = f; draw(session, track("kept", 1));

@@ -243,6 +243,179 @@ async function test() {
   assert.deepEqual(b.events.get(portable.key).conventions, portable.conventions);
   assert.equal(b.library().naming, undefined, "live receipt and remote approval leave naming pending locally");
   await namingConventions(blue, gold);
+  await roomAndUiRegressions();
   console.log("PASS group proposals, approval, divergent offline edits, concurrent drafts, stale review, replay, rejoin, removal, visual project update and attributed bundles");
+}
+async function roomAndUiRegressions() {
+  const saved = {T: globalThis.WaffleCollabTransport, L: globalThis.WaffleGroupLocal, K: globalThis.WaffleUIKit,
+    S: globalThis.WaffleShell, Live: globalThis.WaffleCollabLive, Lazy: globalThis.WaffleLazy,
+    doc: globalThis.document, addEL: globalThis.addEventListener};
+  let patchedCrypto = false;
+  if (!globalThis.crypto?.getRandomValues) {
+    globalThis.crypto.getRandomValues = a => a.fill(7);
+    patchedCrypto = true;
+  }
+  try {
+    // M3 + R11 [MEDIUM]: early onState + onMessage preserve arrival order; post-connect room ignores options.cancelled()
+    {
+      let hooks = null, closedCount = 0, isCancelled = false;
+      const events = [];
+      globalThis.WaffleCollabTransport = {
+        newSalt: () => "salt-1", newRoomKey: () => "key-1",
+        async connect(opts) {
+          hooks = opts;
+          opts.onState("open", {});
+          opts.onMessage("group-library", {op: "find"}, "p2");
+          opts.onState("left", {peer: "p2"});
+          return {peer: "p1", state: "open", send() {}, close() { closedCount++; }};
+        }
+      };
+      const transport = await WaffleGroupSync.room(info, null, {
+        opened: () => events.push("opened"),
+        left: peer => events.push("left:" + peer),
+        offline: () => events.push("offline"),
+        receive: (body, from) => events.push("msg:" + body.op + ":" + from),
+        state: s => events.push("state:" + s)
+      }, {cancelled: () => isCancelled});
+      assert.deepEqual(events, [], "early state and message events wait until drain()");
+      isCancelled = true; // e.g. dialog closed after connect succeeded
+      transport.drain();
+      assert.deepEqual(events, ["opened", "state:open", "msg:find:p2", "left:p2", "state:left"]);
+      hooks.onMessage("group-library", {op: "offer"}, "p3");
+      hooks.onState("open", {});
+      assert.deepEqual(events.slice(5), ["msg:offer:p3", "opened", "state:open"], "post-connect room is not deafened when options.cancelled() flips");
+      transport.close();
+      hooks.onMessage("group-library", {op: "find"}, "p4");
+      hooks.onState("open", {});
+      assert.equal(events.length, 8, "closed room stops delivering");
+      assert.equal(closedCount, 1);
+    }
+    // M3: cancel during connect and close before drain both close underlying transport without delivering
+    {
+      let closedCount = 0;
+      globalThis.WaffleCollabTransport = {
+        newSalt: () => "salt-2", newRoomKey: () => "key-2",
+        async connect(opts) {
+          opts.onMessage("group-library", {op: "find"}, "p2");
+          return {peer: "p1", state: "open", send() {}, close() { closedCount++; }};
+        }
+      };
+      const received = [];
+      const cancelledRoom = await WaffleGroupSync.room(info, null, {opened() {}, left() {}, offline() {}, receive: m => received.push(m)}, {cancelled: () => true});
+      assert.equal(cancelledRoom, null);
+      assert.equal(closedCount, 1);
+      closedCount = 0;
+      const room2 = await WaffleGroupSync.room(info, null, {opened() {}, left() {}, offline() {}, receive: m => received.push(m)});
+      room2.close();
+      room2.drain();
+      assert.deepEqual(received, []);
+      assert.ok(closedCount >= 1);
+    }
+    // R17: post-close errors in receive() queue are ignored cleanly
+    {
+      const g = Core.create(info), errs = [];
+      let rejectAccept, onEnter;
+      const entered = new Promise(r => { onEnter = r; });
+      const sync = WaffleGroupSync.create({
+        current: () => g, send() {}, error: m => errs.push(m),
+        accept: () => new Promise((_, rej) => { rejectAccept = rej; onEnter(); })
+      });
+      sync.select(info.id);
+      const fakeKey = "a".repeat(64);
+      await sync.receive({op: "offer", library: info}, "p2");
+      await sync.receive({op: "inventory", group: info.id, at: 0, ids: [fakeKey], next: null}, "p2");
+      const pending = sync.receive({op: "records", group: info.id, at: 0, items: [{key: fakeKey}]}, "p2");
+      await entered;
+      sync.close();
+      rejectAccept(Error("late write error"));
+      await pending;
+      assert.deepEqual(errs, [], "post-close receive() errors are suppressed");
+    }
+    // M3 + R11 [HIGH]: UI dialog close does not deafen library-only session, and concurrent session() is refused during pendingConnect
+    {
+      const g = Core.create(info), sent = [], statuses = [];
+      let connectResolve, transportHooks = null, transportClosed = 0, dialogSpec = null, dialogObj = null;
+      const makeNode = (tag = "div") => {
+        const n = {tagName: tag.toUpperCase(), children: [], dataset: {}, style: {}, attrs: {}, classList: {add() {}},
+          append(...kids) { this.children.push(...kids.filter(Boolean)); },
+          replaceChildren(...kids) { this.children = kids.filter(Boolean); },
+          setAttribute(k, v) { this.attrs[k] = String(v); },
+          addEventListener() {}, removeEventListener() {}, focus() {}, select() {}, remove() {},
+          querySelector(sel) {
+            if (sel === ".ui-section-actions") return this._actions || (this._actions = makeNode("div"));
+            return null;
+          },
+          get childElementCount() { return this.children.length; }
+        };
+        return n;
+      };
+      const buttons = new Map();
+      globalThis.document = {visibilityState: "visible", addEventListener() {}, removeEventListener() {}};
+      globalThis.addEventListener = () => {};
+      globalThis.WaffleGroupLocal = {
+        async restore() {}, libraries: () => [info], current: () => g, async open() { return g; },
+        async edit(_info, fn) { await fn(g); }, onChange: () => () => {}
+      };
+      globalThis.WaffleUIKit = {
+        el: (tag, _cls, text) => Object.assign(makeNode(tag), {textContent: text || ""}),
+        field: () => Object.assign(makeNode("input"), {value: ""}),
+        list: items => Object.assign(makeNode("div"), {children: items}),
+        empty: () => makeNode("div"),
+        row: opts => Object.assign(makeNode("div"), opts),
+        iconButton: (_icon, label, opts) => { const b = Object.assign(makeNode("button"), {label, run: opts?.run}); buttons.set(label, b); return b; },
+        button: (label, opts) => { const b = Object.assign(makeNode("button"), {label, run: opts?.run}); buttons.set(label, b); return b; },
+        menuButton: label => Object.assign(makeNode("button"), {label}),
+        toolbar: items => Object.assign(makeNode("div"), {children: items}),
+        section: (_t, _o, ...kids) => Object.assign(makeNode("section"), {children: kids}),
+        propRow: (_l, ctrl) => Object.assign(makeNode("div"), {children: [ctrl]}),
+        statusLine: (msg, opts) => ({msg, tone: opts?.tone})
+      };
+      globalThis.WaffleShell = {
+        dialog(spec) {
+          dialogSpec = spec;
+          dialogObj = Object.assign(makeNode("dialog"), {open: true, update(u) { if (u.status) statuses.push(u.status); }});
+          return dialogObj;
+        }
+      };
+      globalThis.WaffleCollabTransport = {
+        newSalt: () => "salt-ui", newRoomKey: () => "key-ui",
+        connect(opts) {
+          transportHooks = opts;
+          return new Promise(resolve => {
+            connectResolve = () => resolve({peer: "ui-peer", state: "open", send: (_k, b) => sent.push(b), close() { transportClosed++; }});
+          });
+        }
+      };
+      let liveBound = 0;
+      globalThis.WaffleCollabLive = {session: () => ({t: {}}), bindGroupLibrary: () => { liveBound++; return {send() {}, close() {}}; }};
+      delete globalThis.WaffleGroupLibraryUI;
+      require(require("../support/app-source-paths.cjs").appFile("group-library-ui.js"));
+      await WaffleGroupLibraryUI.dialog({}, info.id);
+      const startPromise = buttons.get("Start library session").run();
+      await Promise.resolve();
+      // While pendingConnect is active, clicking "Find groups in session" (which calls session()) must refuse.
+      await buttons.get("Find groups in session").run();
+      assert.equal(liveBound, 0, "concurrent session() must not bind while libraryRoom() is connecting");
+      assert.ok(statuses.some(s => /Stop the current library connection first/.test(s.msg)), "refusal is reported to user");
+      connectResolve();
+      await startPromise;
+      // Now close the dialog; the background library-only session must stay alive and keep receiving messages.
+      dialogObj.open = false;
+      dialogSpec.onClose();
+      assert.equal(transportClosed, 0, "closing dialog keeps active library-only session alive");
+      const beforeSent = sent.length;
+      transportHooks.onMessage("group-library", {op: "find"}, "remote-peer");
+      await new Promise(r => setTimeout(r, 10));
+      assert.ok(sent.slice(beforeSent).some(m => m.op === "offer" && m.to === "remote-peer"), "background library-only session still responds after dialog close");
+      transportHooks.onState("ended", {});
+    }
+  } finally {
+    for (const [k, v] of [["WaffleCollabTransport", saved.T], ["WaffleGroupLocal", saved.L], ["WaffleUIKit", saved.K],
+      ["WaffleShell", saved.S], ["WaffleCollabLive", saved.Live], ["WaffleLazy", saved.Lazy],
+      ["document", saved.doc], ["addEventListener", saved.addEL]]) {
+      if (v === undefined) delete globalThis[k]; else globalThis[k] = v;
+    }
+    if (patchedCrypto) delete globalThis.crypto.getRandomValues;
+  }
 }
 require("../support/async-suite.cjs")(test);

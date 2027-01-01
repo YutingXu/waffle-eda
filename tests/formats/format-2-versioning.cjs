@@ -120,11 +120,12 @@ async function successiveUpgrade() {
         ["Rail one two", orig, true, true, []]);
       if (rv === "2.0") { await assert.rejects(session.save(), errCode("invalid-member")); deq(disk, orig); continue; }
       let finish, resolvePlan, stop; const own = new Promise((_, rej) => { finish = rej; }), planned = new Promise(res => { resolvePlan = res; }); planObserved = resolvePlan;
-      await withGlobals({WaffleCollabLock: {active: () => true, beforeSave: () => own}}, async () => {
+      const priorCollab = globalThis.WaffleKernelHost.provide("collab", {lockingActive: () => true, beforeSave: () => own});
+      try {
         const denied = assert.rejects(session.save(), /Someone else holds the editing lock/);
         try { eq(await Promise.race([planned.then(() => "plan"), new Promise(r => { stop = setTimeout(r, 1000, "timeout"); })]), "plan"); deq(commits, []); }
         finally { clearTimeout(stop); finish(Error("Someone else holds the editing lock")); await denied; planObserved = null; }
-      });
+      } finally { globalThis.WaffleKernelHost.provide("collab", priorCollab); }
       deq(disk, orig); deq([(await session.save()).saved, (await session.save()).clean, commits], [true, true, [["Active.wsch"]]]);
       const pub = M.parse(disk.get("Active.wsch"));
       deq([pub.header.formatVersion, pub.get(next.records[0].id).text, disk.get(manifest), disk.get("Other.wsch")], ["2.2", "Rail one two", orig.get(manifest), orig.get("Other.wsch")]);

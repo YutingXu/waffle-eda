@@ -13,6 +13,15 @@ const t1 = C.add(p, {doc: "board-1", anchor: partAnchor, text: "Check R1 value w
 C.add(p, {doc: "board-1", anchor: opts[1], text: "GND stitching looks thin", author: "Dan", now: "2026-11-01T11:00:00Z", id: "c-two"});
 C.add(p, {doc: "sheet-1", anchor: {kind: "point", at: [3, 4]}, text: "Pull-up missing?", author: "Eve", now: "2026-11-01T09:00:00Z", id: "c-three"});
 deq([C.mentions(t1.text), C.segments("hi @alice!").map(s => [s.text, !!s.mention]), C.mentions("mail a@b.com")], [["alice", "bob"], [["hi ", false], ["@alice", true], ["!", false]], []]);
+{
+  const prevPrefs = WaffleKernelHost.get("prefs"), map = new Map();
+  WaffleKernelHost.provide("prefs", {get: (k, d) => map.has(k) ? map.get(k) : d});
+  try {
+    eq(C.defaultAuthor(), "Reviewer");
+    map.set("review.author", "Legacy Name"); eq(C.defaultAuthor(), "Legacy Name");
+    map.set("collab.displayName", "Display Name"); eq(C.defaultAuthor(), "Display Name");
+  } finally { WaffleKernelHost.provide("prefs", prevPrefs); }
+}
 C.reply(p, "c-one", {text: "Changed to 4.7k", author: "Alice", now: "2026-11-01T12:00:00Z", id: "r-one"});
 deq(C.threads(p, {doc: "board-1"}).map(t => [t.id, t.number, t.replies.length]), [["c-one", 1, 1], ["c-two", 2, 0]]);
 C.setStatus(p, "c-one", "resolved", {author: "Carol", now: "2026-11-02T00:00:00Z"});

@@ -3,6 +3,7 @@
 
 The helpers are the files the macOS app stage copies into Resources/native.
 source_manifests.py is imported by git_head.py and mcp/foreign_design.py.
+collab_lock_common.py is imported by mcp/folder_files.py and native/linux/{waffle,folder_project}.py.
 Flat MCP siblings are the top-level mcp/*.py and mcp/*.js modules. server.py
 imports siblings such as commands.py and review.py lazily, so each sibling ships.
 
@@ -24,6 +25,7 @@ PYTHON_HELPERS = (
     "import_sources.py",
     "import_export.py",
     "source_manifests.py",
+    "collab_lock_common.py",
 )
 
 MAC_RESOURCES = "Waffle/Waffle.app/Contents/Resources"
