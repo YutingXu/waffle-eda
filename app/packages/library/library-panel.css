@@ -2,6 +2,7 @@
 .lib-editor-surface {position:static;inline-size:100%;block-size:100%;max-inline-size:none;max-block-size:none;margin:0;padding:0;border:0;overflow:hidden}
 .lib-editor-surface :is(input,select,textarea) {min-width:0}
 .lib-components td.lib-status {inline-size:100%;min-inline-size:160px;max-inline-size:0}
+.lib-components th:first-child {min-inline-size:32px}
 .lib-harvest {table-layout:fixed;min-inline-size:680px}
 .lib-harvest th:nth-child(1) {inline-size:32px}
 .lib-harvest th:nth-child(2) {inline-size:164px}

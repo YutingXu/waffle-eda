@@ -330,10 +330,11 @@ globalThis.WaffleLibrarySourcesUI = (() => {
       text: unmatched.slice(0, 8).map(u => u.symbol + " → " + u.footprint).join("; ") + (unmatched.length > 8 ? "…" : "") + "."})] : [];
     const notes = report.notes.filter(t => !/^Paired \d|^Footprints not in the selected |^Pins and pads that do not match: /.test(t)).map(t => el("p", t));
     const mismatch = new Map(report.mismatches.map(m => [m.name, m]));
+    const lacks = def => [...(def.symbol ? [] : ["No symbol"]), ...(def.footprint ? [] : [def.footprintName ? "Footprint not found" : "No footprint"]), ...(mismatch.has(def.name) ? WaffleLibraryPairing.mismatches(mismatch.get(def.name)) : [])];
+    const incomplete = library.filter(def => lacks(def).length).length, complete = library.length - incomplete;
     const {table, chosen: ticked} = componentTable(["Component", "Symbol", "Footprint", "Pins / pads", "Status"], library.slice(0, 2000).map(def => ({def, checked: true})), ({def}) => {
-      const m = mismatch.get(def.name), pins = def.symbol?.pins?.length || 0, pads = def.footprint?.pads?.length || 0;
+      const why = lacks(def), pins = def.symbol?.pins?.length || 0, pads = def.footprint?.pads?.length || 0;
       const fit = el("td", (pins || "–") + " / " + (pads || "–"), "is-number");
-      const why = [...(def.symbol ? [] : ["No symbol"]), ...(def.footprint ? [] : [def.footprintName ? "Footprint not found" : "No footprint"]), ...(m ? WaffleLibraryPairing.mismatches(m) : [])];
       return [el("td", def.name), el("td", def.symbol ? "Yes" : "—"), el("td", def.footprint?.name || def.footprintName || "—"), fit, statusCell(why.length ? ["Incomplete", "warning"] : ["Complete", "success"], why)];
     }, () => { add.button.textContent = "Add " + n(chosen().length, "component"); add.button.disabled = !chosen().length; });
     table.querySelector("th:nth-child(5)").classList.add("is-number");
@@ -370,7 +371,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
     }};
     const d = WaffleShell.dialog({title: "Import library components", size: "large",
       body: [el("p", "Every component starts as a draft."), ...missing, ...notes, table, ...more],
-      status: n(library.length, "component") + " · " + report.paired + " paired · " + report.symbolOnly + " symbol only · " + report.footprintOnly + " footprint only",
+      status: [n(library.length, "component"), ...(incomplete ? [incomplete.toLocaleString("en") + " incomplete"] : []), ...(complete ? [complete.toLocaleString("en") + " complete"] : [])].join(" · "),
       actions: [{label: "Cancel", role: "dismiss"}, add]});
     return d;
   }
