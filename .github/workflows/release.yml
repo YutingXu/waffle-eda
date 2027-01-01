@@ -138,7 +138,7 @@ jobs:
   macos:
     needs: privacy
     name: macOS app (universal, ad hoc signed)
-    runs-on: macos-15
+    runs-on: xcode-27   # native/macos uses the macOS 27 SDK, which no macos-* image has
     timeout-minutes: 40
     concurrency:
       group: release-macos-${{ github.ref }}

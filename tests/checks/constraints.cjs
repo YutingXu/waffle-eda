@@ -2,6 +2,7 @@
 // Constraint Manager: rows and live pass/fail per tab, cell edits writing scoped rules,
 // ECSet templates, the spacing matrix, CSV, the MCP op and speed on a 25k-object board.
 const assert = require("node:assert/strict");
+const {checkThroughput} = require("../analysis/timing-check.js");
 for (const m of ["model", "parts", "sch-objects", "hierarchy", "stackup", "impedance", "altium-rules", "net-intent", "signals", "rules", "length-tuning", "dfa", "constraints"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const R = WaffleRules, K = WaffleConstraints, S = WaffleStackup;
 const close = (a, b, m) => assert.ok(Math.abs(a - b) < 1e-4, (m || "") + " " + a + " differs from " + b);
@@ -299,19 +300,21 @@ assert.throws(() => K.headless({action: "set", tab: "nets", name: "NOPE", key: "
 
 // ---- speed: 25 600 objects, 3 000 nets ------------------------------------------------------------
 require("../pcb/dense-board.js");
-const bench = makeWaffleBenchmarkBoard(160);
-let n = 0;
-for (const i of bench.d.items) if (i.kind === "track" || i.kind === "via") i.net = "SIG" + (n++ % 3000);
-const bp = {name: "Bench", library: WaffleParts.catalogue, documents: [bench.d]};
-const t0 = Date.now(), BM = K.model(bp, bench.d, bench.defs), rows = BM.rows("nets");
-const tRows = Date.now() - t0;
-const t1 = Date.now(); for (const r of rows.slice(0, 40)) { const m = BM.metrics("nets", r); m.heavy?.(); }
-const tVisible = Date.now() - t1;
+// The rows of a board of its own, which keeps nothing of an earlier look, and the time of the 40 in view.
+function firstLook(side, nets, clock) {
+  const bench = makeWaffleBenchmarkBoard(side), bp = {name: "Bench", library: WaffleParts.catalogue, documents: [bench.d]};
+  let n = 0;
+  for (const i of bench.d.items) if (i.kind === "track" || i.kind === "via") i.net = "SIG" + (n++ % nets);
+  const t0 = Date.now(), BM = K.model(bp, bench.d, bench.defs), rows = BM.rows("nets"), tRows = Date.now() - t0;
+  const t1 = clock(); for (const r of rows.slice(0, 40)) { const m = BM.metrics("nets", r); m.heavy?.(); }
+  return {bench, bp, BM, rows, tRows, ms: clock() - t1};
+}
+// (160 x 160 objects, and an eighth of them.)
+const {bench, bp, BM, rows, tRows, ms: tVisible} = checkThroughput(clock => firstLook(160, 3000, clock), "40 visible rows took", 300, clock => firstLook(57, 375, clock));
 const t2 = Date.now(); for (const r of rows) BM.metrics("nets", r);
 const tAll = Date.now() - t2;
 assert.equal(rows.length, 3000);
 assert.ok(tRows < 800, "rows " + tRows + " ms");
-assert.ok(tVisible < 300, "40 visible rows " + tVisible + " ms");
 assert.ok(tAll < 3000, "all 3000 rows " + tAll + " ms");
 const tp = Date.now(), ph = BM.rows("physical"); for (const r of ph) BM.metrics("physical", r).heavy(); const tPhys = Date.now() - tp;
 assert.ok(tPhys < 2000, "physical " + tPhys + " ms");
@@ -339,4 +342,4 @@ assert.ok(tPhys < 2000, "physical " + tPhys + " ms");
     assert.deepEqual(counts, {"All Power": "1", "Fast Power": "1"});
   } finally { Object.assign(globalThis, before); }
 }
-console.log("constraints: nets, classes, pairs, groups, physical, spacing, templates, CSV, MCP OK; 25.6k objects: index+rows " + tRows + " ms, 40 rows " + tVisible + " ms, all 3000 " + tAll + " ms, physical " + tPhys + " ms");
+console.log("constraints: nets, classes, pairs, groups, physical, spacing, templates, CSV, MCP OK; 25.6k objects: index+rows " + tRows + " ms, 40 rows " + tVisible.toFixed(0) + " ms, all 3000 " + tAll + " ms, physical " + tPhys + " ms");

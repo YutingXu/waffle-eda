@@ -360,7 +360,7 @@ globalThis.WaffleConnectivityLive = (() => {
       if(old.ents.length!==next.ents.length||old.feats.length!==next.feats.length)return null;
       for(let j=0;j<old.ents.length;j++){
         const a=old.ents[j],b=next.ents[j];
-        if(a.key!==b.key||a.kind!==b.kind||a.net!==b.net||a.pin!==b.pin||!a.twin!==!b.twin||a.tie?.tie!==b.tie?.tie||!a.tie?.bridge!==!b.tie?.bridge)return null;
+        if(a.key!==b.key||a.kind!==b.kind||a.stroke!==b.stroke||a.net!==b.net||a.pin!==b.pin||!a.twin!==!b.twin||a.tie?.tie!==b.tie?.tie||!a.tie?.bridge!==!b.tie?.bridge)return null;
         prior.set(b,a);
       }
       if(!neighbours(old,before))return null;
@@ -999,18 +999,20 @@ globalThis.WaffleConnectivityLive = (() => {
   // reads it off the contacts the walk passes anyway, so a short costs what its island costs and keeps
   // two entities however many of its contacts are of two nets. An edit answers again the components of
   // the ties that read what it changed, at the cost of their contacts.
-  const tally=(N,e,d)=>{if(e.kind==="pad"){if(!e.twin)N.pads+=d;}else if(e.kind==="track")N.tracks+=d;else if(e.kind==="via")N.vias+=d;if(e.pin)N.pins+=d;};
-  const netOf=(kept,name)=>{let N=kept.nets.get(name);if(!N)kept.nets.set(name,N={name,groups:new Map(),pads:0,tracks:0,vias:0,pins:0,shorted:0,tieShorts:0,links:null,islands:0,row:null});return N;};
+  // The strokes of an imported hatched pour (stroke) join and short their island as any entity does, and are in no group:
+  // a net with nothing but strokes has a record (strokes: how many) and no place in the result.
+  const tally=(N,e,d)=>{if(e.stroke){N.strokes+=d;return;}if(e.kind==="pad"){if(!e.twin)N.pads+=d;}else if(e.kind==="track")N.tracks+=d;else if(e.kind==="via")N.vias+=d;if(e.pin)N.pins+=d;};
+  const netOf=(kept,name)=>{let N=kept.nets.get(name);if(!N)kept.nets.set(name,N={name,groups:new Map(),pads:0,tracks:0,vias:0,pins:0,strokes:0,shorted:0,tieShorts:0,links:null,islands:0,row:null});return N;};
   const namesOf=g=>g.short?g.short.names:g.net?[g.net]:[];
   const groupOf=g=>g.top||g;
   function group(N,key){
     const ents=new Set();let pads=0;
     if(key.isl){
-      for(let i=0;i<key.isl.length;i++)for(const e of key.isl[i].ents)if(e.net===N.name){ents.add(e);if(e.kind==="pad")pads++;}
+      for(let i=0;i<key.isl.length;i++)for(const e of key.isl[i].ents)if(e.net===N.name&&!e.stroke){ents.add(e);if(e.kind==="pad")pads++;}
     }else{
-      for(const e of key.ents)if(e.net===N.name){ents.add(e);if(e.kind==="pad")pads++;}
+      for(const e of key.ents)if(e.net===N.name&&!e.stroke){ents.add(e);if(e.kind==="pad")pads++;}
     }
-    N.groups.set(key,{ents,pads});
+    if(ents.size)N.groups.set(key,{ents,pads});
   }
   // A contact runs through a net tie's copper (net-ties.js skips): one end is a tie's bridge, or both
   // ends are of one tie. Such a contact joins no islands; the ties answer it.
@@ -1182,7 +1184,7 @@ globalThis.WaffleConnectivityLive = (() => {
       N.islands=groups[k].length;
       air.set(N.name,{islands:groups[k],links:N.links});
     });
-    for(const N of gone){kept.nets.delete(N.name);air.delete(N.name);if(N.links?.length)wires=true;}
+    for(const N of gone){if(!N.strokes)kept.nets.delete(N.name);air.delete(N.name);if(N.links?.length)wires=true;N.links=N.wires=N.touched=null;}
     return wires;
   }
   // The result of a pass from what is kept. last: the result before it, whose rows and lists stand
@@ -1190,14 +1192,15 @@ globalThis.WaffleConnectivityLive = (() => {
   const rowOf=N=>({name:N.name,pads:N.pads,tracks:N.tracks,vias:N.vias,islands:N.islands,missing:N.links.length,shorted:N.shorted>0||N.tieShorts>0});
   function resultOf(kept,last,dirty,wires,stats){
     let nets=last.nets,airwires=last.airwires,named=false;
-    for(const N of dirty)if(!N.row||kept.nets.get(N.name)!==N)named=true;
+    for(const N of dirty)if(!N.row!==!N.groups.size)named=true;
     if(named){
       // A net came or went: the names in order again.
-      kept.names=[...kept.nets.keys()].sort(cmp);
-      for(const N of dirty)if(kept.nets.get(N.name)===N)N.row=rowOf(N);
+      kept.names=[...kept.nets.values()].filter(N=>N.groups.size).map(N=>N.name).sort(cmp);
+      for(const N of dirty)N.row=N.groups.size?rowOf(N):null;
       nets=kept.names.map(name=>kept.nets.get(name).row);
     }else for(const N of dirty){
       const was=N.row;
+      if(!was)continue;
       if(was.pads===N.pads&&was.tracks===N.tracks&&was.vias===N.vias&&was.islands===N.islands&&was.missing===N.links.length&&was.shorted===(N.shorted>0||N.tieShorts>0))continue;
       if(nets===last.nets)nets=nets.slice();
       // (names are in the order of cmp: the row's place by halving)
@@ -1380,7 +1383,7 @@ globalThis.WaffleConnectivityLive = (() => {
         // (a contact through a tie's copper: the tie names the entity in its answer)
         for(const f of b.fs||[])if(f.links)for(const h of f.links)if(h.e.tie&&throughTie(b,h.e))seeds.add(h.e.tie.tie);
         if(g.short){let m=named.get(g);if(!m)named.set(g,m=new Map());m.set(a,b);}
-        if(!b.net)continue;
+        if(!b.net||b.stroke)continue;
         const N=kept.nets.get(b.net),G=N.groups.get(groupOf(g));
         G.ents.delete(a);G.ents.add(b);
         // Its anchors place airwires when it is a pad, when its island has no pad of the net, and
@@ -1510,33 +1513,29 @@ globalThis.WaffleConnectivityLive = (() => {
     const rootOf=g=>up.has(g)&&members.has(find(g))?find(g):g;
     // Each joined island's state: its nets, and their short when it has two or more (the least contact of each
     // pair of its nets from its islands', runs of copper of no net, the island's entities of a net).
-    const joined=new Map(),shorts=[],gone=new Set();
-    for(const [r,l] of members){
+    const shorted=new Set(),shorts=[],gone=new Set();
+    for(const [,l] of members){
       const nets=new Set();for(const g of l)for(const n of namesOf(g))nets.add(n);
-      const J={nets,short:null};joined.set(r,J);
       if(nets.size<2)continue;
+      for(const n of nets)shorted.add(n);
       const pairs=new Map(),ents=[];
       for(const g of l){
         if(g.short){gone.add(g);for(const [k,{pair}] of g.short.pairs){const q=pairs.get(k);if(!q||lessPair(pair,q))pairs.set(k,pair);}}
         for(const e of g.ents)ents.push(e);
       }
-      J.short=shortState([...nets].sort(cmp),pairs,()=>netlessRuns(ents),()=>ents.filter(e=>e.net),featuresOf);
-      for(const row of J.short.rows)shorts.push(row);
+      for(const row of shortState([...nets].sort(cmp),pairs,()=>netlessRuns(ents),()=>ents.filter(e=>e.net),featuresOf).rows)shorts.push(row);
     }
     // The nets on joined islands: their islands, airwires (kept for the next pass while the net and its islands
     // stand: c.over) and row.
     const over=c.over?.kept===kept?c.over.nets:new Map(),rows=new Map(),todo=[];
     for(const name of names){
       const N=kept.nets.get(name),by=new Map();
-      let shorted=false;
       for(const [g,G] of N.groups){
-        const r=rootOf(g),J=joined.get(r);
-        if(J?J.nets.size>1:!!g.short)shorted=true;
-        let l=by.get(r);if(!l)by.set(r,l=[]);l.push(G);
+        const r=rootOf(g);let l=by.get(r);if(!l)by.set(r,l=[]);l.push(G);
       }
       const islands=[...by.values()],was=over.get(name);
       const same=!!was&&was.N===N&&was.ver===N.ver&&sameParts(was.islands,islands);
-      const entry={N,ver:N.ver,islands,links:same?was.links:null,count:same?was.count:0,shorted};
+      const entry={N,ver:N.ver,islands,links:same?was.links:islands.length?null:[],count:same?was.count:0,shorted:N.shorted>0||shorted.has(name)};
       over.set(name,entry);
       if(!entry.links)todo.push(entry);
     }
@@ -1888,7 +1887,7 @@ globalThis.WaffleConnectivityLive = (() => {
     for(let n=0;n<entities.length;n++){
       if(n&&(n&2047)===0){yield;if(!current())return;}
       const e=entities[n];
-      if(!e.net||e.pour)continue;
+      if(!e.net||e.pour||e.stroke)continue;
       if(e.pin)pinned.add(e.net);
       const r=union.root(n),key=top?.get(r)??r;
       let groups=byNet.get(e.net);if(!groups)byNet.set(e.net,groups=new Map());

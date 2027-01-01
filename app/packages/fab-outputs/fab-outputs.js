@@ -2050,7 +2050,7 @@ globalThis.WaffleFabOutputs = (() => {
     for (const h of group.hits) {
       if (!Number.isFinite(h.d) || !(h.d > 0)) throw Error("A drill diameter is not a finite positive number.");
       const label = fixed(h.d * scale, places), via = tagged && !!h.via;
-      if (label.includes("e") || label.includes("E") || !(Number(label) > 0)) throw Error("A drill diameter (" + trim(h.d, 6) + " mm) cannot be written as a drill size in " + o.drillUnits + ".");
+      if (label.includes("e") || label.includes("E") || !(Number(label) > 0)) throw Error("A drill diameter (" + trim(h.d, 6) + " mm) cannot be written in " + (metric ? "millimetres." : "inches."));
       let tool = tools.find(t => t.label === label && t.ipc === h.ipc && t.via === via);
       if (!tool) { tool = {size: +label, label, hits: [], ipc: h.ipc, via}; tools.push(tool); }
       tool.hits.push(h);

@@ -41,6 +41,8 @@ const ENDS = new Set([
 const READS = ["gerber-viewer", "gerber-overlay", "gerber-diff", "drc-check-net"], PUT_BACK = {move:READS, object:READS};
 // Commands that ask for a point and change nothing: a released design takes them.
 const PICKS = ["select-inside", "select-outside", "select-touching", "select-connection", "select-physical", "select-net", "route-corridor"];
+// Modes that only look at the design: a released one takes them too.
+const LOOKS = ["lasso", "region snip"];
 
 // In the page: the commands of one editor, a fresh design, each state, and what is live.
 const PAGE = async ({DEF, ITEMS, leaves}) => {
@@ -158,7 +160,7 @@ module.exports = async function liveCommands(browser) {
     assert.ok(ran > 200, "control: " + ran + " commands ran"); assert.deepEqual(bad, []);
   });
   for (const kind of ["pcb", "schematic"]) for (const some of [true, false]) await table(kind + ": a released board refuses, and says so last" + (some ? "" : ", with nothing selected"), async () => {
-    const {refused, bad} = await inPage(async ({kind, some, picks}) => {
+    const {refused, bad} = await inPage(async ({kind, some, picks, looks}) => {
       const H = WaffleNavHost, bad = [], rest = [], refused = [], opened = new Set(), ids = !some ? [] : kind === "pcb" ? ["r1", "r2", "t", "v", "p"] : ["r1", "r2", "w"];
       await T.setup(kind); const rows = (await T.commands(kind)).filter(c => !/^(?:undo|redo)$/.test(c.action));
       const each = async (rows, released, seen) => {
@@ -166,7 +168,7 @@ module.exports = async function liveCommands(browser) {
         for (const c of rows) {
           if (!was) { await T.setup(kind, {ids, released}); was = T.design(); }
           H.info("-"); H.executeKey(c.action, c.param); await T.wait(8);
-          const changed = T.design() !== was, begun = H.liveTool()?.name || T.modes().find(m => m !== "lasso");
+          const changed = T.design() !== was, begun = [H.liveTool()?.name, ...T.modes()].find(m => m && !looks.includes(m));
           seen(c, changed, begun);
           if (changed || begun || T.modes().length || T.dialog() || H.tool() !== "select" || String(H.selection()) !== String(ids) || H.doc().kind !== kind || H.in3D()) was = null;
         }
@@ -193,7 +195,7 @@ module.exports = async function liveCommands(browser) {
       for (const c of opened) { await ask(c, true); await T.wait(300); if (T.dialog() && refused.includes(c.action) && c.action !== "revision-release") bad.push(c.action + " was refused and opened a dialog"); }
       await T.setup(kind);
       return {refused, bad};
-    }, {kind, some, picks:PICKS});
+    }, {kind, some, picks:PICKS, looks:LOOKS});
     assert.ok(refused.length > (some ? 40 : 20), "control: refused: " + refused); assert.deepEqual(bad, []);
   });
 

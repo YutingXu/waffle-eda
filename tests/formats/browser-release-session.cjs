@@ -267,7 +267,10 @@ require("../support/async-suite.cjs")(async () => {
     // problems than those the user gave a reason for; with the reason given again (again), it releases. Last, a release
     // soon after an edit.
     for (const [which, again] of [["File > Release"], ["Board revisions"], ["File > Release", true], ["Board revisions", true]]) {
-      const due = path.join(tmp, which.replace(/\W/g, "") + !!again); fs.cpSync(path.join(repo, "mcp/examples/sensor-interface"), due, {recursive: true}); host.pick(path.join(due, "Board.waffle"));
+      const due = path.join(tmp, which.replace(/\W/g, "") + !!again); fs.cpSync(path.join(repo, "mcp/examples/sensor-interface"), due, {recursive: true});
+      { // Its mounting holes are on Mechanical, where a pour runs over them: a DFM error that comes with the copper. On Multi it keeps clear.
+        const board = path.join(due, "Sensor board.wpcb"); fs.writeFileSync(board, fs.readFileSync(board, "utf8").replaceAll('"layer":"Mechanical"', '"layer":"Multi"')); }
+      host.pick(path.join(due, "Board.waffle"));
       const {page, errors} = await host.session(); await page.evaluate(() => { WafflePower.setMode("always"); WaffleNavHost.act("open"); });
       await page.waitForFunction(() => { const f = WaffleNavHost.folderProject?.(); return f && f.hasPresented(f.activeId); }, null, {timeout: 30000});
       await page.evaluate(async () => { const H = WaffleNavHost; await H.requireProjectClosure({purpose: "release"}); H.selectDocument(H.project().documents.find(d => d.kind === "pcb").id);

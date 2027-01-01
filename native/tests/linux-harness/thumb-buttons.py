@@ -106,6 +106,14 @@ class ThumbButtons(Probe):
         xdo("click", 1)
         wait_for("a via under a left click", lambda: self.state(window)[1] == items + 1)
         print("PASS only the left button places a via", flush=True)
+
+        # Not a mouse matter, but this is the suite that drives the real host: without a compositor WebKitGTK ends
+        # the app at a view transition.
+        self.js(window, 'WaffleTheme.set({preset: "light", motion: "full"}); return true;')
+        wait_for("the light theme", lambda: self.js(window, """
+          const root = document.documentElement;
+          return root.dataset.theme === "light" && !root.hasAttribute("data-theme-fading");"""))
+        print("PASS the host outlives a theme change", flush=True)
         self.tool_window(window)
 
     def run(self):
