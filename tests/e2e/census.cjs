@@ -42,7 +42,7 @@
 const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
 const root = path.join(__dirname, "../..");
 
-const FORMATS = ["kicad", "altium", "eagle", "kicad-sch", "altium-sch"];
+const FORMATS = ["kicad", "altium", "eagle", "easyeda", "kicad-sch", "altium-sch"];
 const defaultCacheDir = () => path.join(typeof os.homedir === "function" ? os.homedir() : os.tmpdir(), ".cache/waffle/altium-fidelity");
 const CORPUS_FORMAT = {
   kicad: {translator: "kicad"},

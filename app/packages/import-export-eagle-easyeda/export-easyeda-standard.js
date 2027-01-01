@@ -67,7 +67,10 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       if(l)usedLayers.add(l);
       return l;
     }
-    const sheetText=(role,at,angle,value,size=1.27,show=true)=>row("T",role,...pt(at),angle,"#000080","Arial",c.round(size/.35)+"pt","","","","comment",clean(value),show?1:0,"start",id(),0);
+    // paint: a text's own style (schPaint), which is drawn instead of the plain one.
+    const ANCHOR={center:"middle",right:"end"}, BASELINE={middle:"middle",top:"hanging"}, sheetFont=(paint,size)=>[clean(paint?.family || "Arial"),c.round((paint?.size || size)/.35)+"pt"];
+    const sheetText=(role,at,angle,value,size=1.27,show=true,paint)=>row("T",role,...pt(at),angle,"#000080",...sheetFont(paint,size),paint?.bold?"bold":"",paint?.italic?"italic":"",BASELINE[paint?.baseline] || "","comment",clean(value),show?1:0,ANCHOR[paint?.align] || "start",id(),0);
+    const fieldText=(role,item,at,value,show,paint)=>sheetText(role,at,(item.angle || 0)+(paint?.angle || 0),value,1.27,show,paint);
     // strokeStyle 1 is dashed (EasyEDA Standard schematic file format).
     const poly=(ps,closed,fill,width,dash=false)=>row(closed?"PG":"PL",points(ps),"#880000",n(width ?? .254),+dash,fill?"#FFFFFF":"none",id(),0);
     function symbol(item,def) {
@@ -77,14 +80,14 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       const params=["package",def.footprint?.name || def.footprintName || "","pre",prefix,"spiceSymbolName",def.name,"value",item.value ?? def.value ?? ""];
       for(const [k,v] of Object.entries({...def.parameters,...item.parameters}))if(typeof v==="string" || typeof v==="number")params.push(k,v);
       const sub=[row("LIB",...pt(loc(item)),params.map(clean).join("`")+"`",item.angle || 0,0,id(),0),
-        sheetText("P",abs(item.refAt || [-2.54,-2.54]),item.angle || 0,refs,1.27,item.showRef!==false),
-        sheetText("N",abs(item.valueAt || [-2.54,2.54]),item.angle || 0,item.value ?? def.value ?? "",1.27,item.showValue!==false)];
+        fieldText("P",item,abs(item.refAt || [-2.54,-2.54]),refs,item.showRef!==false,item.schPaint?.ref),
+        fieldText("N",item,abs(item.valueAt || [-2.54,2.54]),item.value ?? def.value ?? "",item.showValue!==false,item.schPaint?.value)];
       const drawing=c.pinDrawing(geo,def);
       for(const sh of geo.shapes || []) {
         if(drawing.lines.has(sh))continue;
         if(sh.kind==="path" && sh.points?.length>1)sub.push(poly(sh.points.map(abs),sh.closed,sh.fill,sh.width));
         else if(sh.kind==="circle")sub.push(row("E",...pt(abs(loc(sh))),n(sh.r),n(sh.r),"#880000",n(sh.width || .254),0,sh.fill?"#FFFFFF":"none",id(),0));
-        else if(sh.kind==="text")sub.push(sheetText("L",abs(loc(sh)),(sh.angle||0)+(item.angle||0),sh.text,sh.size));
+        else if(sh.kind==="text")sub.push(sheetText("L",abs(loc(sh)),(sh.angle||0)+(item.angle||0),sh.text,sh.size,true,sh.schPaint));
         else {add("Symbol "+sh.kind,"dropped","Unsupported symbol artwork.");continue;}
         add("Symbol artwork","approximated","Geometry retained with EasyEDA schematic artwork styling.");
       }
@@ -103,7 +106,7 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
           numberText=row(+!!text.number,...pt([(start[0]+end[0])/2,(start[1]+end[1])/2]),turn,number,"middle","","7pt");
         }
         sub.push([row("P",pin.hidden?"0":"show",type,number,...hot,angle,id(),0),row(...hot),row(lead,"#880000"),
-          nameText,numberText,row(0,...hot),row(0,"")].join("^^"));
+          nameText,numberText,row(+!!pin.inverted,...hot),row(+!!pin.clock,"")].join("^^"));
         add("Symbol pin",pin.electrical!=null && electric[pin.electrical]==null?"approximated":"kept",pin.electrical!=null && electric[pin.electrical]==null?"Electrical type mapped to unspecified.":undefined);
       }
       if(item.mirror)add("Symbol mirror","approximated","The displayed mirror is baked into the editable symbol geometry.");
@@ -111,27 +114,27 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
     }
     function sheetItem(i,def) {
       if(i.kind==="part")return symbol(i,def);
-      if(i.kind==="wire" || i.kind==="bus")return row(i.kind==="wire"?"W":"B",points(i.points),i.kind==="wire"?"#008800":"#000080",i.kind==="wire"?1:2,0,"none",id(),0);
+      if(i.kind==="wire" || i.kind==="bus")return row(i.kind==="wire"?"W":"B",points(i.points),i.kind==="wire"?"#008800":"#000080",i.width?n(i.width):i.kind==="wire"?1:2,0,"none",id(),0);
       if(i.kind==="junction")return row("J",...pt(loc(i)),2.5,"#CC0000",id(),0);
       if(i.kind==="noerc")return row("O",...pt(loc(i)),id(),"","#33CC33",0);
-      if(i.kind==="netlabel")return row("N",...pt(loc(i)),i.angle || 0,"#0000FF",cleanNet(i.text),id(),"start",...pt(loc(i)),"Arial","7pt",0);
+      if(i.kind==="netlabel")return row("N",...pt(loc(i)),i.angle || 0,"#0000FF",cleanNet(i.text),id(),ANCHOR[i.schPaint?.align] || "start",...pt(loc(i)),...sheetFont(i.schPaint,i.size || 2.45),0);
       if(i.kind==="busentry") {
         const v=Waffle.rotate([i.size || 2.54,-(i.size || 2.54)],i.angle || 0);
         return row("BE",0,...pt(loc(i)),...pt([i.x+v[0],i.y+v[1]]),id(),0);
       }
-      if(i.kind==="label" || i.kind==="text")return sheetText("L",loc(i),i.angle || 0,i.text,i.size);
+      if(i.kind==="label" || i.kind==="text")return sheetText("L",loc(i),(i.angle || 0)+(i.schPaint?.angle || 0),i.text,i.size,true,i.schPaint);
       if(i.kind==="graphic" && i.points?.length>1)return poly(i.points,i.closed,i.fill,i.width,!!i.dash);
       if(["power","offsheet","offsheetconnector","port"].includes(i.kind)) {
         const isPower=i.kind==="power", gnd=/gnd|earth/.test(i.style || ""), kind=isPower?(gnd?"part_netLabel_gnD":"part_netLabel_vcc"):"part_netLabel_netPort";
         const angle=isPower?((gnd?3:1)-(i.direction ?? (gnd?3:1)))*90:i.angle || 0;
         const hot=pt(loc(i)),base=Waffle.world([0,-2.54],{...i,angle});
-        return [row("F",kind,...hot,angle,id(),0),row(...hot),row(cleanNet(i.text),"#000080",...pt(base),0,"start","Arial","7pt","flag",id()),
+        return [row("F",kind,...hot,angle,id(),0),row(...hot),row(cleanNet(i.text),"#000080",...pt(base),0,"start",i.showName===false?0:1,"Arial","7pt","flag",id()),
           poly([loc(i),base],false,false,.254)].join("^^");
       }
       return null;
     }
-    function boardText(role,at,v,angle,l,size,visible=true) {
-      return row("TEXT",role,...pt(at),n(Math.max(.1,(size || 1)*.14)),angle || 0,l===4?1:0,l,"",n(size || 1),clean(v),"",visible?"":"none",id(),0);
+    function boardText(role,at,v,angle,l,{size,width,...style}={},visible=true) {
+      return row("TEXT",role,...pt(at),n(width || Math.max(.1,(size || 1)*.14)),angle || 0,+Waffle.pcbMirror.lettering(style,[2,4,6,8].includes(l)?"Bottom":"Top"),l,"",n(size || 1),clean(v),"",visible?"":"none",id(),0);
     }
     function pad(p,at,angle,l,net) {
       const r=p.drill || 0;
@@ -160,7 +163,7 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       }
       const l=layer(i.layer || (i.style==="package"?"Mechanical 13":"Silk"));if(!l)return null;
       if(i.kind==="circle")return row("CIRCLE",...pt(abs(loc(i))),n(i.r),n(i.width || .15),l,id(),0);
-      if(i.kind==="label" || i.kind==="text")return boardText("L",abs(loc(i)),i.text,(i.angle||0)+(inside?.angle||0),l,i.size);
+      if(i.kind==="label" || i.kind==="text")return boardText("L",abs(loc(i)),i.text,(i.angle||0)+(inside?.angle||0),l,i);
       if(!i.points?.length)return null;
       if(!i.closed && !i.fill){
         const arc=Waffle.pathArc(i), sweep=arc && Waffle.arcSweep(arc);
@@ -184,7 +187,10 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       const {item:frame,footprint:fp}=Waffle.pcbMirror.placed(i,chosen);
       const textItem=stands.item, abs=p=>Waffle.world(p,textItem), local=p=>Waffle.world(p,frame), angle=i.angle || 0, silk=layer(i.layer==="Bottom"?"Bottom silk":"Silk");
       const sub=[row("LIB",...pt(loc(i)),["package",fp.name || def.name,"pre",(def.prefix || "U")+"?","value",i.value || ""].map(clean).join("`")+"`",-(stands.item.angle || 0),"",id(),0,"",0),
-        boardText("P",abs(textItem.refAt || [-2,-2]),i.ref,textItem.angle || 0,silk,1,i.showRef!==false),boardText("N",abs(textItem.valueAt || [-2,2]),i.value ?? def.value ?? "",textItem.angle || 0,silk,1,i.showValue!==false)];
+        ...[["P","ref",textItem.refAt || [-2,-2],i.ref,i.showRef],["N","value",textItem.valueAt || [-2,2],i.value ?? def.value ?? "",i.showValue]].map(([role,field,at,text,show])=>{
+          const style=c.boardLabel(textItem,field);
+          return boardText(role,abs(style?.at || at),text,(textItem.angle || 0)+(style?.angle || 0),layer(style?.layer) || silk,style,show!==false);
+        })];
       for(const p of fp.pads || []) {
         if(p.kind==="via"){
           const at=local(loc(p)), diam=p.diameter ?? Math.max(p.w || 0,p.h || 0), drill=p.drill || .3;

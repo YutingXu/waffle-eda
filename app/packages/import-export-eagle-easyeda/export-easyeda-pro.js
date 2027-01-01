@@ -8,13 +8,16 @@ globalThis.WaffleEasyEDAProWriter = (() => {
   const CUSTOM=Array.from({length:30},(_,i)=>71+i);
   const palette={1:"#ff0000",2:"#0000ff",3:"#ffcc00",4:"#33cc66",11:"#cc00cc"};
   const types={0:1,1:3,2:2,4:0,7:4}, loc=i=>[i.x,i.y];
+  // The text columns of a STRING and of a board ATTR: font, size, stroke, bold, italic, anchor, angle, reverse, its margin and mirror.
+  const ANCHORS=["top-left","middle-left","bottom-left","top-center","center","bottom-center","top-right","middle-right","bottom-right"];
+  const letters=(c,t,layer,angle,size,width)=>["default",c.round((t?.size || size)/tables().MIL),c.round((t?.width || width)/tables().MIL),0,+!!t?.italic,ANCHORS.indexOf(t?.justify)+1 || 3,c.round(angle),+!!t?.inverted,t?.inverted?c.round((t.margin || 0)/tables().MIL):0,+Waffle.pcbMirror.lettering(t || {},[2,4,6,8,10].includes(layer)?"Bottom":"Top")];
   const encode=rows=>rows.map(r=>JSON.stringify(r)).join("\n")+"\n";
   const uuid=key=>WaffleSourceFile.sha256(WaffleZip.utf8(key)).slice(0,32);
   // Library files are named by what they hold, so a reopened, unchanged project saves to the same bytes:
   // pins and pads by their geometry, without their record IDs (model.js terminalGeometry).
   const content=v=>JSON.stringify(v,(k,x)=>k==="id"?undefined:x);
   const terminals=(owner,key)=>owner && {...owner,[key]:owner[key]?.map(Waffle.terminalGeometry)};
-  const font=["FONTSTYLE","st2",null,null,null,7,null,null,null,null,0,0];
+  const font=["FONTSTYLE","st2",null,null,null,7,null,null,null,null,2,0];
   const lineStyle=["LINESTYLE","st1",null,0,"",1];
   // Line type 1 is dashed (ESCH_PrimitiveLineType).
   const dashStyle=["LINESTYLE","st3",null,1,"",1];
@@ -155,7 +158,7 @@ globalThis.WaffleEasyEDAProWriter = (() => {
       }
       if(!layer)return false;
       if(sh.kind==="text" || sh.kind==="label"){
-        rows.push(["STRING",id(),0,layer,...bp(point(loc(sh))),String(sh.text || ""),"default",mil(sh.size || 1),mil(sh.width || .13),0,0,3,c.round(-angle-(sh.angle || 0)),0,0,0,0]);return true;
+        rows.push(["STRING",id(),0,layer,...bp(point(loc(sh))),String(sh.text || ""),...letters(c,sh,layer,-angle-(sh.angle || 0),1,.13),0]);return true;
       }
       if(sh.kind==="circle") {
         const p=bp(point(loc(sh)));rows.push(["POLY",id(),0,"",layer,mil(sh.width || .15),["CIRCLE",...p,mil(sh.r)],0]);return true;
@@ -302,7 +305,8 @@ globalThis.WaffleEasyEDAProWriter = (() => {
       const out=[],nets=new Set(), usedLayers=new Set([1,2,3,4,11,12]), held=heldIds(d);
       const layer=name=>{const l=layerNumber(name);if(l)usedLayers.add(l);return l;};
       if(globalThis.WaffleStackup?.copperLayers)for(const cu of WaffleStackup.copperLayers(d,c.defs))layer(cu);
-      const pcbAttr=(parent,key,val,l=3,x=null,y=null,show=false)=>["ATTR",id(),0,parent,l,x,y,key,String(val??""),0,+show,"default",45,6,0,0,3,0,0,0,0,0];
+      const pcbAttr=(parent,key,val,l=3,x=null,y=null,show=false,text=null,angle=0)=>["ATTR",id(),0,parent,l,x,y,key,String(val??""),0,+show,...letters(c,text,l,angle,1.143,.1524),0];
+      const partText=(k,i,field,key,val,silk,at,show)=>{const t=c.boardLabel(i,field);return pcbAttr(k,key,val,layer(t?.layer) || silk,...bp(Waffle.world(t?.at || at,i)),show!==false,t,t?-t.angle-(i.angle || 0):0);};
       for(const i of d.items){
         c.check();owner=i;let ok=true,why;
         if(i.sourcePour!=null)continue;
@@ -325,7 +329,7 @@ globalThis.WaffleEasyEDAProWriter = (() => {
           else{
             const placed=placement(i,def,i.layer,i.mirror===true,d,held),fp=placed.fp,k=id(),silk=i.layer==="Bottom"?4:3;
             out.push(["COMPONENT",k,0,l,...bp(loc(i)),Waffle.pcbMirror.rotation(i,c.defs),{"Unique ID":placed.key},0,null],pcbAttr(k,"Device",placed.did),pcbAttr(k,"Footprint",fp.fid),
-              pcbAttr(k,"Designator",i.ref,silk,...bp(Waffle.world(i.refAt || [-2,-2],i)),i.showRef!==false),pcbAttr(k,"Value",i.value ?? def.value ?? "",silk,...bp(Waffle.world(i.valueAt || [-2,2],i)),i.showValue!==false));
+              partText(k,i,"ref","Designator",i.ref,silk,i.refAt || [-2,-2],i.showRef),partText(k,i,"value","Value",i.value ?? def.value ?? "",silk,i.valueAt || [-2,2],i.showValue));
             for(const [number,pids] of fp.pads){const value=i.pinNets?.[number] || fp.defaultNets.get(number);if(value){nets.add(value);for(const pid of pids)out.push(["PAD_NET",k,number,String(value),pid]);}}
             if(chosenFp.pads?.some(p=>p.kind==="via")){
               const {item:frame,footprint:pfp}=Waffle.pcbMirror.placed(i,chosenFp);

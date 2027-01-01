@@ -104,6 +104,8 @@ globalThis.WaffleEasyEDAExport = (() => {
   // How each pin of a symbol unit is drawn: the line from its connection point to the body, and the name and
   // number the sheet shows (Waffle.shownPinText). Both editions write these on the pin itself, so the line's
   // shape is in `lines`, to leave out of the symbol artwork. `out` points from the body to the connection point.
+  // The row that says how a board part shows its name or value.
+  const boardLabel=(item,field)=>[...item.boardLabels || [],...item.hiddenBoardLabels || []].find(l=>l.field===field);
   function pinDrawing(part,def) {
     const text=Waffle.shownPinText(def),used=new Set(),lines=new Set(),of=new Map();
     for(const pin of part.pins || []){
@@ -204,7 +206,7 @@ globalThis.WaffleEasyEDAExport = (() => {
       const list=normalized.list.filter(r=>!used || used(d,r));
       return list.length?{list,all:normalized.list}:null;
     }
-    const ctx={project,docs,defs,edition,options,scope,stems,safe,round,add,rules,defaultRuleKeys,pinDrawing,check:()=>check(options.signal),source:d=>sources.get(d.id)?.edition===edition ? sources.get(d.id) : null};
+    const ctx={project,docs,defs,edition,options,scope,stems,safe,round,add,rules,defaultRuleKeys,pinDrawing,boardLabel,check:()=>check(options.signal),source:d=>sources.get(d.id)?.edition===edition ? sources.get(d.id) : null};
     const defaulted=new Set(["NET","LAYER","HEAD","LINESTYLE","FONTSTYLE","CANVAS"]);
     const reportedSources=new Set();
     for(const d of docs){

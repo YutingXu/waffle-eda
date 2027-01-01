@@ -1,0 +1,97 @@
+{
+ "head": {
+  "docType": "3",
+  "editorVersion": "6.5.22",
+  "newgId": true,
+  "c_para": {},
+  "x": "4020",
+  "y": "3400.5"
+ },
+ "canvas": "CA~1000~1000~#000000~yes~#FFFFFF~10~1000~1000~line~0.5~mm~1~45~visible~0.5~4000~3000~1~yes",
+ "shape": [
+  "LIB~4100~3100~package`SOIC-8`Contributor`LCSC`Manufacturer`TI`Supplier Part`C7420~90~0~gge100~1~fpuuid~1600000000~1#@$TEXT~N~4085~3080~0.7~90~0~3~~5~OPA2340~M 0 0 L 1 1~none~gge101~~0#@$TEXT~P~4115~3120~0.8~0~0~3~~6~U1~M 0 0 L 1 1~~gge102~~0#@$TEXT~L~4100~3100~0.6~45~0~3~~4~U~M 0 0 L 1 1~~gge103~~0#@$PAD~RECT~4090~3110~6~2.4~1~IN~1~0~4087 3108.8 4093 3108.8 4093 3111.2 4087 3111.2~90~gge104~~~Y~0~0~0.4~#@$PAD~OVAL~4100~3110~6~2.4~1~OUT~2~0~~45~gge105~~~Y~0~~~#@$PAD~ELLIPSE~4110~3110~4~4~1~GND~3~0~~0~gge106~~~Y~0~~~#@$PAD~POLYGON~4120~3110~6~6~1~GND~4~0~4117 3107 4123 3107 4123 3113 4119 3113~0~gge107~~~Y~0~~~#@$PAD~ELLIPSE~4090~3090~7~7~11~VCC~5~1.8~~0~gge108~~~Y~0~~0.4~#@$PAD~OVAL~4105~3090~7~12~11~IN~6~2~~0~gge109~8~4105 3088 4105 3092~Y~0~~~#@$PAD~RECT~4120~3090~8~8~11~~7~2~~0~gge110~~~N~0~~~4121,3090#@$HOLE~4130~3100~2~gge111~0#@$VIA~4130~3110~3~GND~0.8~gge112~0#@$TRACK~0.6~3~~4085 3100 4125 3100~gge113~0#@$TRACK~1~1~GND~4110 3110 4120 3110~gge114~0#@$CIRCLE~4085~3115~1~0.4~3~gge115~0~#@$RECT~4095~3095~10~5~12~gge116~0~0.5~none~~#@$ARC~0.6~3~~M 4085 3100 A 5 5 0 0 1 4095 3100~~gge117~0#@$SOLIDREGION~1~GND~M 4112 3100 L 4118 3100 L 4118 3104 L 4112 3104 Z M 4114 3101 L 4116 3101 L 4116 3103 L 4114 3103 Z~solid~gge118~~~~0#@$SOLIDREGION~5~~M 4089 3109 L 4091 3109 L 4091 3111 L 4089 3111 Z~solid~gge119~~~~0#@$SOLIDREGION~1~~M 4095 3098 L 4099 3098 L 4099 3102 Z~cutout~gge120~~~~0#@$SVGNODE~{\"gId\":\"gge121\",\"nodeName\":\"g\"}",
+  "LIB~4200~3100~package`R0603`spiceSymbolName`R`Value`10k`Link``~180~0~gge130~2~fpuuid2~1600000000~0#@$TEXT~N~4200~3090~0.6~180~1~4~~4.5~10k~M 0 0 L 1 1~~gge131~~0#@$TEXT~P~4200~3110~0.6~180~1~4~~4.5~R1~M 0 0 L 1 1~~gge132~~0#@$PAD~RECT~4195~3100~3~3.5~2~OUT~1~0~~180~gge133~~~Y~0~~~#@$PAD~RECT~4205~3100~3~3.5~2~VCC~2~0~~180~gge134~~~Y~0~~~",
+  "LIB~4300~3100~package`MARK~0~0~gge140~~~0~0#@$TEXT~P~4300~3090~0.6~0~0~3~~4.5~J1~M 0 0 L 1 1~~gge141~~0#@$PAD~RECT~4300~3100~3~3~1~~1~0~~0~gge142~~~Y~0~~~",
+  "TRACK~1~1~IN~4030 3030 4060 3030 4090 3060~gge150~1",
+  "TRACK~1~2~OUT~4030 3040 4060 3040~gge151~0",
+  "TRACK~1~21~VCC~4030 3050 4060 3050~gge152~0",
+  "TRACK~0.6~3~~4030 3060 4060 3060~gge153~0",
+  "TRACK~0.6~5~~4030 3062 4060 3062~gge154~0",
+  "TRACK~0.6~7~~4030 3064 4060 3064~gge155~0",
+  "TRACK~0.6~12~~4030 3066 4060 3066~gge156~0",
+  "TRACK~0.6~15~~4030 3068 4060 3068~gge157~0",
+  "TRACK~0.6~13~~4030 3070 4060 3070~gge158~0",
+  "TRACK~0.6~6~~4030 3072 4060 3072~gge159~0",
+  "ARC~1~1~IN~M 4070 3030 A 10 10 0 0 1 4090 3030~~gge160~1",
+  "ARC~0.5~3~~M 4070 3040 A 10 5 0 0 1 4090 3040~~gge161~0",
+  "CIRCLE~4110~3030~5~0.8~3~gge162~1~",
+  "CIRCLE~4125~3030~5~0.8~1~gge163~0~GND",
+  "RECT~4140~3020~20~10~3~gge164~1~0.8~none~~",
+  "RECT~4165~3020~10~10~1~gge165~0~0~none~~VCC",
+  "TEXT~L~4030~3090~0.8~0~0~3~~8~CENSUS~M 0 0 L 1 1~~gge170~~1",
+  "TEXT~L~4060~3100~0.5~90~1~4~~5~BACK~M 0 0 L 1 1~~gge171~~0",
+  "TEXT~L~4030~3110~0.5~0~1~1~~5~MIRRORED~M 0 0 L 1 1~~gge172~NotoSerif~0",
+  "VIA~4060~3030~2.4~IN~0.6~gge180~1",
+  "HOLE~4020~3020~6~gge181~1",
+  "PAD~ELLIPSE~4020~3150~10~10~11~GND~1~3~~0~gge182~~~Y~1~~~",
+  "PAD~ELLIPSE~4040~3150~10~6~1~GND~2~0~~0~gge183~~~Y~0~~~",
+  "PAD~RECT~4060~3150~10~6~2~GND~3~0~~30~gge184~~~Y~0~0.2~0.2~",
+  "PAD~ELLIPSE~4080~3150~8~8~11~~4~3~~0~gge185~~~N~0~~~",
+  "COPPERAREA~0.5~1~GND~M 4010 3010 L 4350 3010 L 4350 3190 L 4010 3190 Z~1~solid~gge190~spoke~none~[]~1~Ground~2~1~1~0~yes",
+  "COPPERAREA~1~2~GND~M 4010 3010 L 4350 3010 L 4350 3190 L 4010 3190 Z~0.8~grid~gge191~direct~yes~~0~~1~1~1~0~yes",
+  "SOLIDREGION~3~~M 4250 3030 L 4280 3030 L 4280 3050 L 4250 3050 Z M 4255 3035 L 4260 3035 L 4260 3040 L 4255 3040 Z~solid~gge200~~~~1",
+  "SOLIDREGION~1~IN~M 4088 3058 L 4092 3060 L 4090 3064 Z~solid~gge201~teardrop~gge104~gge150~0",
+  "SOLIDREGION~2~~M 4250 3130 L 4280 3130 L 4280 3150 L 4250 3150 Z~cutout~gge202~~~~0",
+  "SOLIDREGION~11~~M 4290 3130 L 4300 3130 L 4300 3150 L 4290 3150 Z~cutout~gge203~~~~0",
+  "SOLIDREGION~11~~M 4320 3130 L 4330 3130 L 4330 3150 L 4320 3150 Z~npth~gge204~~~~0",
+  "TRACK~1~10~~4000 3000 4360 3000 4360 3180~gge210~0",
+  "ARC~1~10~~M 4360 3180 A 20 20 0 0 1 4340 3200~~gge211~0",
+  "TRACK~1~10~~4340 3200 4000 3200 4000 3000~gge212~1",
+  "DIMENSION~3~M 4000 2990 L 4360 2990~gge220~0",
+  "PROTRACTOR~4010~3005~45"
+ ],
+ "layers": [
+  "1~TopLayer~#FF0000~true~true~true~",
+  "2~BottomLayer~#0000FF~true~false~true~",
+  "3~TopSilkLayer~#FFCC00~true~false~true~",
+  "4~BottomSilkLayer~#66CC33~true~false~true~",
+  "5~TopPasteMaskLayer~#808080~true~false~true~",
+  "10~BoardOutLine~#FF00FF~true~false~true~",
+  "11~Multi-Layer~#C0C0C0~true~false~true~",
+  "12~Document~#FFFFFF~true~false~true~",
+  "19~3DModel~#66CCFF~false~false~false~",
+  "21~Ground plane~#999966~true~false~true~~",
+  "22~Inner2~#008000~false~false~true~~",
+  "Hole~Hole~#222222~false~false~true~"
+ ],
+ "objects": [
+  "All~true~false"
+ ],
+ "BBox": {
+  "x": 4000,
+  "y": 3000,
+  "width": 360,
+  "height": 200
+ },
+ "preference": {
+  "hideFootprints": "",
+  "hideNets": ""
+ },
+ "DRCRULE": {
+  "Default": {
+   "trackWidth": 1,
+   "clearance": 0.6,
+   "viaHoleDiameter": 2.4,
+   "viaHoleD": 1.2
+  },
+  "Power": {
+   "trackWidth": 2,
+   "clearance": 0.8,
+   "viaHoleDiameter": 2.8,
+   "viaHoleD": 1.4
+  },
+  "isRealtime": false
+ },
+ "netColors": [],
+ "title": "Census board"
+}

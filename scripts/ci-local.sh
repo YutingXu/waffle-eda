@@ -18,13 +18,13 @@
 #               Altium, and Eagle boards: import -> MCP edits -> save back as KiCad, Eagle, and Altium source
 #               copy -> independent readers -> outputs; known defects in tests/e2e/edit-known-failures.json).
 #               Full tier (--tier full --fetch) runs the same corpora and is not gated yet.
-#            4. Source census: tests/e2e/census.cjs --tier full (vendored KiCad, Altium, and Eagle boards and KiCad and
-#               Altium schematics, and the cached corpora; fails on any field neither held nor reported, and on a reported
-#               loss nobody has agreed to; known in tests/e2e/census-known-failures.json and census-reported.json).
+#            4. Source census: tests/e2e/census.cjs --tier full (vendored KiCad, Altium, Eagle, and EasyEDA boards and
+#               KiCad, Altium, and EasyEDA schematics, and the cached corpora; fails on any field neither held nor
+#               reported, and on a reported loss nobody has agreed to; known in tests/e2e/census-known-failures.json and census-reported.json).
 #            5. Equivalency mutation self-test: --mutations in run.py / edit-flow.py (run in equiv);
 #               census rule suites (tests/formats/census-altium-rules.cjs, eagle-census-rules.cjs,
-#               census-kicad-rules.cjs, census-kicad-sch-rules.cjs, census-altium-sch-rules.cjs) run under
-#               the JS unit suites (scripts/test-jsc.sh / node).
+#               easyeda-census-rules.cjs, census-kicad-rules.cjs, census-kicad-sch-rules.cjs,
+#               census-altium-sch-rules.cjs) run under the JS unit suites (scripts/test-jsc.sh / node).
 #            WAFFLE_E2E_PRIVATE=/folder adds a local private corpus (never printed or committed).
 #   mcp      tests/automation/mcp.py, mcp_runner.py, headless-parity.py, eco-e2e.py
 #            the generated contract suite (mcp-contract.py; --full adds every in-range value)

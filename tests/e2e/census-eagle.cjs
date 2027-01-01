@@ -19,6 +19,7 @@
 // offset), or a reason or note that names the property. A few fields are declared outside a design's
 // meaning in OUTSIDE below, each with its reason.
 const {references} = require("./census-report.cjs");
+const {close, closeP, angleDiff, rad, turn, flipY: W, placeWaffle: placeW, HELD, lost, outside, fmt, same, claim, outlineSegments, arcEnd, arcSweep, outlineWire, endsMatch, ringMatch, accountRows} = require("./census-shared.cjs");
 const SKIP = new Set(("drawing settings layers libraries packages symbols devicesets gates devices connects technologies " +
   "parts sheets instances plain nets busses elements signals classes attributes variantdefs packages3d " +
   "mfgpreviewcolors package3dinstances packageinstances autorouter errors segment compatibility filters").split(" "));
@@ -102,33 +103,18 @@ function census(files) {
 }
 
 // ------------------------------------------------------------ units and frames
-const TOL = 2e-3;
 function mm(v) {
   const m = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(mm|mil|in|mic)?\s*$/i.exec(String(v ?? ""));
   return m ? +m[1] * ({mil: .0254, in: 25.4, mic: .001}[(m[2] || "mm").toLowerCase()] || 1) : NaN;
 }
 const n = (v, d = 0) => { const x = mm(v); return Number.isFinite(x) ? x : d; };
-const close = (a, b, tol = TOL) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= tol;
-const closeP = (p, q, tol = TOL) => !!p && !!q && close(p[0], q[0], tol) && close(p[1], q[1], tol);
-const angleDiff = (a, b, period = 360) => { const d = ((a - b) % period + period) % period; return Math.min(d, period - d); };
 function rot(v) {
   const m = /^(S?)(M?)R(-?\d+(?:\.\d+)?)$/.exec(String(v || "R0"));
   return m ? {spin: !!m[1], mirror: !!m[2], angle: +m[3]} : {spin: false, mirror: false, angle: 0, bad: true};
 }
-const rad = a => a * Math.PI / 180;
-const turn = (p, a) => { const c = Math.cos(rad(a)), s = Math.sin(rad(a)); return [p[0] * c - p[1] * s, p[0] * s + p[1] * c]; };
 // Eagle: an object at `at` turned by r.angle (counter-clockwise, Y up), then mirrored in X.
 function eaglePlace(at, r, p) { const q = turn(p, r.angle); return [at[0] + (r.mirror ? -q[0] : q[0]), at[1] + q[1]]; }
-const W = p => [p[0], -p[1]];
-// Waffle: model.js world(): mirror local X (schematic parts), turn by angle, then offset.
-const placeW = (item, p) => { const q = turn(item.mirror ? [-p[0], p[1]] : p, item.angle || 0); return [q[0] + item.x, q[1] + item.y]; };
-
 // ------------------------------------------------------------ results
-const HELD = {held: true};
-const lost = why => ({lost: why});
-const outside = why => ({outside: why});
-const fmt = v => typeof v === "number" ? String(Math.round(v * 1e4) / 1e4) : JSON.stringify(v);
-const same = (v, model, what) => v === model ? HELD : lost(what + " is " + fmt(model) + ", source " + fmt(v));
 const sameMm = (v, model, what) => close(n(v, NaN), model) ? HELD : lost(what + " is " + fmt(model) + ", source " + fmt(v) + " (" + fmt(n(v, NaN)) + " mm)");
 const dflt = (v, d, why) => v === d ? HELD : lost(why);
 const yes = v => v === "yes";
@@ -156,12 +142,6 @@ function view(imported, files) {
   const sources = new Map((imported.provenance?.fields || []).filter(f => f.type === "library").map(f => [f.id, f.values.source || {}]));
   return {model, defs, sources, report, byFile, rules: model.rules?.list || [], cache: new Map(), claimed: new Set(), found: new Map()};
 }
-function claim(ctx, list, test) {
-  const hit = list.find(x => !ctx.claimed.has(x) && test(x));
-  if (hit) ctx.claimed.add(hit);
-  return hit || null;
-}
-
 // ------------------------------------------------------------ libraries
 // A library file holds the same packages, symbols and device sets as the libraries of a design. Nothing places them, so
 // each is read as placed once at the origin: a package by an element, and every device in every technology as a part.
@@ -281,12 +261,6 @@ function packageHost(ctx, e) {
   if (!pl.def?.footprint) return {missing: "element " + els[0].attrs.name + " has no footprint"};
   return pl;
 }
-function outlineSegments(doc) {
-  const s = doc?.boardShape;
-  return s ? [...(s.contour || []), ...(s.cutouts || []).flat()] : [];
-}
-const arcEnd = (a, ang) => [a.c[0] + a.r * Math.cos(rad(ang)), a.c[1] - a.r * Math.sin(rad(ang))];
-const arcSweep = a => { const d = ((a.end - a.start) % 360 + 360) % 360; return a.ccw ? (d || 360) : -(((a.start - a.end) % 360 + 360) % 360 || 360); };
 function outlineSlot(doc, p1, p2, w) {
   const r = w / 2;
   if (!(r > 1e-4)) return null;
@@ -298,20 +272,6 @@ function outlineSlot(doc, p1, p2, w) {
   }
   return null;
 }
-// An Eagle wire on the outline: a line or arc segment of the board shape with the same ends.
-function outlineWire(doc, p1, p2, curve) {
-  for (const s of outlineSegments(doc)) {
-    if (s.kind === "line" && (closeP(s.a, p1) && closeP(s.b, p2) || closeP(s.a, p2) && closeP(s.b, p1))) return {seg: s};
-    if (s.kind === "arc") {
-      const a = arcEnd(s, s.start), b = arcEnd(s, s.end), sw = arcSweep(s);
-      if (closeP(a, p1) && closeP(b, p2)) return {seg: s, curve: sw};
-      if (closeP(a, p2) && closeP(b, p1)) return {seg: s, curve: -sw};
-    }
-  }
-  return null;
-}
-const endsMatch = (pts, p1, p2) => pts?.length >= 2 && (closeP(pts[0], p1) && closeP(pts.at(-1), p2) || closeP(pts[0], p2) && closeP(pts.at(-1), p1));
-const ringMatch = (pts, ring) => pts && ring.every(q => pts.some(p => closeP(p, q)));
 function rectCorners(a, angle = rot(a.rot).angle) {
   const x1 = n(a.x1), y1 = n(a.y1), x2 = n(a.x2), y2 = n(a.y2), c = [(x1 + x2) / 2, (y1 + y2) / 2];
   return [[x1, y1], [x2, y1], [x2, y2], [x1, y2]].map(p => { const q = turn([p[0] - c[0], p[1] - c[1]], angle); return [c[0] + q[0], c[1] + q[1]]; });
@@ -1418,48 +1378,11 @@ rule(["schematic/classes/class", "schematic/classes/class/clearance"], {find: ()
 
 // ------------------------------------------------------------ accounting
 function account(entries, imported, files) {
-  const ctx = view(imported, files), rows = new Map();
-  const row = id => { if (!rows.has(id)) rows.set(id, {id, pass: true, gating: true, metric: {source: 0, held: 0, reported: 0, outside: 0, lost: 0, unmapped: 0, unplaced: 0}, detail: []}); return rows.get(id); };
-  const tally = (id, how, what) => {
-    const r = row(id);
-    r.metric.source++; r.metric[how]++;
-    if (how === "lost" || how === "unmapped") { r.pass = false; if (r.detail.length < 8) r.detail.push(what); }
-  };
-  const status = (file, at) => ctx.report.get(file + "\0" + at);
-  for (const e of entries) {
-    const spec = RULES[e.kind] || RULES[e.kind.replace(/^library(?=\/packages)/, BRD_LIB).replace(/^library(?=$|\/)/, SCH_LIB)] || {}, rep = status(e.file, e.node.at), parentRep = spec.parentTold && status(e.file, e.node.parent.at);
-    let target = null, findError = null;
-    try { target = spec.find ? spec.find(e, ctx) : null; } catch (error) { findError = String(error?.message || error); }
-    if (target?.missing) target = {...target};
-    const found = target && !target.missing;
-    // The object.
-    const objOut = spec.outsideKind || OUTSIDE[e.kind];
-    const objLost = !found && !(rep && (rep.status === "dropped" || rep.status === "approximated")) && !objOut;
-    if (found) tally(e.kind, "held");
-    else if (rep && (rep.status === "dropped" || rep.status === "approximated")) tally(e.kind, "reported");
-    else if (objOut) tally(e.kind, "outside");
-    else tally(e.kind, "lost", e.id + ": " + (findError || target?.missing || "not in the model, and the Import Report " + (rep ? "says " + rep.status : "has no row for it")));
-    // Its fields.
-    for (const [name, value] of Object.entries(e.fields)) {
-      const id = e.kind + "." + name;
-      if (objOut || spec.outside?.[name]) { tally(id, "outside"); continue; }
-      let res;
-      const fn = spec.fields?.[name];
-      try { res = fn ? fn(value, e, ctx, target) : {unmapped: true}; } catch (error) { res = lost("check failed: " + String(error?.message || error)); }
-      if (res.held) { tally(id, "held"); continue; }
-      if (res.outside) { tally(id, "outside"); continue; }
-      const at = e.fieldAt[name], own = at != null ? status(e.file, at) : rep;
-      const told = typeof spec.told === "function" ? spec.told(e, name) : spec.told?.[name];
-      // Dropped says it for every field; an approximation only for the property its reason or a note names.
-      const says = s => s && (s.status === "dropped" || s.status === "approximated" && told && told.test(s.reason));
-      if (says(own) || says(parentRep) || told && ctx.byFile.get(e.file).notes.some(t => told.test(t))) { tally(id, "reported"); continue; }
-      if (objLost) { tally(id, "unplaced"); continue; }  // its object is the failure; the object row counts it once
-      const what = e.id + " " + name + "=" + JSON.stringify(value).slice(0, 60) + ": ";
-      if (res.unmapped) tally(id, "unmapped", what + "unmapped: the census has no check for this field" + (own ? " [report: " + own.status + "]" : ""));
-      else tally(id, "lost", what + (res.lost || "lost") + (own ? " [report: " + own.status + "]" : ""));
-    }
-  }
-  return [...rows.values()];
+  const ctx = view(imported, files), status = (file, at) => ctx.report.get(file + "\0" + at);
+  // A library file's packages, symbols and device sets have the rules of a design's own.
+  const ruleOf = kind => RULES[kind] || RULES[kind.replace(/^library(?=\/packages)/, BRD_LIB).replace(/^library(?=$|\/)/, SCH_LIB)];
+  return accountRows(entries, ctx, {ruleOf, outside: OUTSIDE, notesOf: e => ctx.byFile.get(e.file).notes,
+    reportOf: (e, field) => status(e.file, e.fieldAt[field] ?? e.node.at), parentReportOf: e => status(e.file, e.node.parent.at)});
 }
 
 const FIXTURES = [
