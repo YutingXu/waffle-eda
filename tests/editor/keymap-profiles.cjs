@@ -300,7 +300,7 @@ for (const preset of presets) {
     const at = where.of(command, row.when || ""), name = `${preset.id} ${command.id} ${key} (${at.expr})`;
     if (!at.label || at.custom) placeProblems.push(`${name}: no place`);
     if (at.choices.length && !at.choices.includes(at.place)) placeProblems.push(`${name}: its own place is not offered`);
-    const acts = kind => keymap.statesOf(at.expr).some((on, i) => on && keymap.contexts()[i][kind]);
+    const acts = kind => keymap.statesOf(at.expr).some((on, i) => on && keymap.contexts()[i].kind === kind);
     if (at.place?.id === "all" && acts("pcb") !== acts("schematic")) placeProblems.push(`${name}: reads Everywhere and never works ${acts("pcb") ? "on schematics" : "on boards"}`);
     for (const place of at.choices) {
       const when = where.when(command, at.rule, place, key), there = where.of(command, when);

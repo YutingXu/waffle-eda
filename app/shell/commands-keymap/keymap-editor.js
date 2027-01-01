@@ -25,9 +25,9 @@ globalThis.WaffleKeymapEditor = (() => {
   // Splits a shortcut's condition into its place and the rest, the finer rule, as a list of clauses.
   function places(api){
     const PLACE=new Set(["pcb","schematic","view3d"]),cut=new Map(),shorter=new Map();
-    // (What is only kept off boards has its place on schematics.)
-    const offBoards=list=>list.includes("!pcb")&&!list.includes("!schematic"),parts=when=>{const e=api.parseWhen(api.contextOf("",when));return e?(e.and||[e]).map(x=>api.whenText(x,1)):[];};
-    const clauses=when=>{if(!cut.has(when)){const list=parts(when);cut.set(when,offBoards(list)?[...new Set(list.map(x=>x==="!pcb"?"schematic":x))]:list);}return cut.get(when);};
+    // (What is only kept off boards has its place on schematics, and the other way round.)
+    const KEPT_OFF={"!pcb":"schematic","!schematic":"pcb"},keptOff=list=>{const off=list.filter(x=>KEPT_OFF[x]);return off.length===1?off[0]:"";},parts=when=>{const e=api.parseWhen(api.contextOf("",when));return e?(e.and||[e]).map(x=>api.whenText(x,1)):[];};
+    const clauses=when=>{if(!cut.has(when)){const list=parts(when),off=keptOff(list);cut.set(when,[...new Set(list.map(x=>x===off?KEPT_OFF[x]:x))]);}return cut.get(when);};
     const alike=(a,b)=>a.length===b.length&&a.every(x=>b.includes(x)),acts=when=>api.statesOf(when).includes(true);
     const ruleOf=(cmd,when)=>clauses(when).filter(x=>!PLACE.has(x)&&!clauses(cmd.when).includes(x));
     const within=(when,p)=>{const at=api.statesOf(p.when);return api.statesOf(when).every((v,i)=>!v||at[i]);};
@@ -46,7 +46,7 @@ globalThis.WaffleKeymapEditor = (() => {
           list.forEach(trim);
           if(!e.not)for(const x of [...list])if(list.length>1||e===top){const i=list.indexOf(x);list.splice(i,1);if(held()!==all)list.splice(i,0,x);}
         })(top);
-        shorter.set(expr,api.describeWhen(api.whenText({and:top.and.filter(x=>!PLACE.has(x.name)&&!(api.whenText(x,1)==="!pcb"&&offBoards(parts(expr))))})));
+        shorter.set(expr,api.describeWhen(api.whenText({and:top.and.filter(x=>!PLACE.has(x.name)&&api.whenText(x,1)!==keptOff(parts(expr)))})));
       }
       return shorter.get(expr);
     }
@@ -58,7 +58,7 @@ globalThis.WaffleKeymapEditor = (() => {
       if(cmd.focus)return {label:LISTS[cmd.focus]||cmd.focus,when,expr,words:"",choices:[],tip:api.describeWhen(expr)};
       const rule=ruleOf(cmd,when),at=clauses(expr).filter(x=>PLACE.has(x)),place=smallest(api.contextOf(at.join(" && "),known(cmd,rule)));
       const custom=at.includes("schematic")&&at.length>1||rule.length>0&&!rules(cmd).some(x=>alike(x,rule)),mine=custom?[]:rule,list=choices(cmd,mine);
-      const only=list.length>1||custom?"":place.when?"This command only works "+place.says+".":"This shortcut has no other place.",plain=at.length===clauses(expr).length&&!offBoards(parts(expr));
+      const only=list.length>1||custom?"":place.when?"This command only works "+place.says+".":"This shortcut has no other place.",plain=at.length===clauses(expr).length&&!keptOff(parts(expr));
       return {label:custom?"Custom":place.label,place,custom,rule:mine,when,expr,words:custom?"":short(expr),choices:custom||list.length>1?list:[],
         tip:custom?api.describeWhen(expr)+"\n"+when:plain?only||place.tip:full(expr)+(only&&"\n"+only)};
     }
