@@ -374,7 +374,7 @@ function view(imported, files, entries) {
   const model = imported.model, docs = model.documents || [], report = new Map(), docOf = new Map(), documents = entries.documents;
   for (const row of imported.report?.kinds || []) for (const r of references(row)) report.set(r.file + "\0" + r.object, {status: r.status, reason: r.reason || ""});
   for (const [kind, name] of [["sch", "schematic"], ["pcb", "pcb"]]) { const mine = docs.filter(d => d.kind === name); documents.filter(d => d.kind === kind).forEach((d, i) => docOf.set(d, mine[i])); }
-  return {model, docs, documents, docOf, report, defs: new Map(model.library.map(d => [d.id, d])), rules: model.rules?.list || [], notes: [...(imported.report?.notes || []), ...(model.importNotes || []), ...docs.flatMap(d => d.notes || [])],
+  return {model, docs, documents, docOf, report, defs: new Map(model.library.map(d => [d.id, d])), rules: model.rules?.list || [], notes: imported.report?.notes || [], // what the user reads, each note once
     claimed: new Set(), cache: new Map()};
 }
 const cached = (ctx, key, make) => { if (!ctx.cache.has(key)) ctx.cache.set(key, make()); return ctx.cache.get(key); };
@@ -501,16 +501,29 @@ function drawn(e, ctx) {
   }
   const list = pool(ctx, e).filter(t => t.pts);
   if (tag === "COPPERAREA" || tag === "POUR") rings.length = 1;
-  // Rings inside another are its holes.
-  const hole = r => rings.filter(x => x !== r && inRing(r[0], x)).length % 2 === 1, main = rings.filter(r => !AREAS.includes(tag) || !hole(r)), targets = [];
-  for (const ring of main) {
+  if (AREAS.includes(tag) && rings.length > 1) {
+    const on = filled(ctx, list.filter(t => t.o.layer === layer), rings);
+    return on.missing ? filled(ctx, list, rings) : on;
+  }
+  const targets = [];
+  for (const ring of rings) {
     const like = list.filter(t => !ctx.claimed.has(t.o) && sameCurve(t.o.regionShape ? regionRing(t) : t.pts, ring)), hit = like.find(t => t.o.layer === layer) || like[0];
     if (!hit) return {missing: "no object of the model has its shape"};
     ctx.claimed.add(hit.o); targets.push(hit);
   }
-  const cut = targets.flatMap(t => (t.o.regionShape?.cutouts || []).map(c => regionRing(t, c))), holes = rings.filter(r => !main.includes(r));
-  if (cut.length !== holes.length || !holes.every(h => cut.some(c => sameCurve(c, h)))) return {missing: "the model has " + cut.length + " of its " + holes.length + " holes"};
-  return {...targets[0], all: targets};
+  const cut = targets.find(t => t.o.regionShape?.cutouts?.length);
+  return cut ? {missing: "the model cuts holes in it"} : {...targets[0], all: targets};
+}
+// An area of several rings is filled by even-odd, a ring given twice counting once: the objects made of its lines must fill the same points, which are asked on both sides of every line.
+function filled(ctx, list, given) {
+  const rings = given.filter((r, i) => !given.slice(0, i).some(q => sameCurve(q, r))), odd = (p, all) => all.filter(r => inRing(p, r)).length % 2 === 1;
+  const all = list.filter(t => !ctx.claimed.has(t.o) && t.pts.every(p => rings.some(r => onCurve(p, r)))), has = all.map(t => t.o.regionShape ? [regionRing(t), ...(t.o.regionShape.cutouts || []).map(c => regionRing(t, c))] : [t.pts]);
+  if (!all.length) return {missing: "no object of the model follows its rings"};
+  const spots = rings.flatMap(r => r.slice(1).flatMap((b, i) => { const a = r[i], l = Math.hypot(b[0] - a[0], b[1] - a[1]); return !l ? [] : [.13, .38, .62, .87].flatMap(f => [.02, -.02].map(d => [a[0] + (b[0] - a[0]) * f - (b[1] - a[1]) / l * d, a[1] + (b[1] - a[1]) * f + (b[0] - a[0]) / l * d])); }));
+  const wrong = spots.find(p => has.filter(own => odd(p, own)).length !== (odd(p, rings) ? 1 : 0));
+  if (wrong) return {missing: "its copper differs at " + fmt(wrong)};
+  for (const t of all) ctx.claimed.add(t.o);
+  return {...all[0], all};
 }
 const regionRing = (t, c = t.o.regionShape.contour) => loop(contour(c), true).map(p => t.part ? placeWaffle(t.part, p) : p);
 const contourLines = doc => [doc.boardShape?.contour, ...doc.boardShape?.cutouts || []].filter(Boolean).map(c => loop(contour(c), true));
@@ -528,7 +541,7 @@ const ID = "an identifier inside the file; the links it makes are checked throug
 const COLOUR = "a screen colour; Waffle draws sheets in its own";
 const CACHE = "a drawing EasyEDA derives from the other fields";
 const LIBRARY_ID = "the entry's identifier in EasyEDA's online library";
-const FACE = "the typeface; a sheet's text has no electrical or mechanical meaning in one";
+const FACE = "EasyEDA's usual typeface, for which Waffle has its own";
 const GRID = {lost: "the fill style", told: /grid fill or none/};
 const USUAL = outside("the value that asks for nothing");
 const ON = [1, "1", true], yes = v => ON.includes(v);
@@ -622,7 +635,7 @@ const letters = {size: (v, e, ctx, t) => near(t?.o?.size, num(v) * unit(e), "tex
 const TYPEFACE = /typeface/;
 rule("std-pcb/TEXT std-pcb/LIB/TEXT", {find: boardText, told: {fontFamily: TYPEFACE}, fields: {...PLAIN_ID, mark: byShape, x: textPlace, y: textPlace,
   strokeWidth: letters.strokeWidth, fontSize: letters.size, rotation: (v, e, ctx, t) => t && angleDiff(t.angle, num(v)) < .01 ? HELD : lost("angle is " + fmt(t?.angle)),
-  mirror: (v, e, ctx, t) => same(yes(v), lettering(t), "mirrored"), layer, net: () => outside("text names no net"), path: () => outside(CACHE),
+  mirror: (v, e, ctx, t) => same(isBottom(layerOf(ctx, e)) ? v !== "0" : yes(v), lettering(t), "mirrored"), layer, net: () => outside("text names no net"), path: () => outside(CACHE),
   text: (v, e, ctx, t) => same(v, t?.name ? t.part[t.name] : t?.o?.text, "text"), display: (v, e, ctx, t) => t?.name ? same(v !== "none", t.part[t.name === "ref" ? "showRef" : "showValue"] !== false, "shown") : v === "none" ? lost("hidden text") : USUAL,
   fontFamily: v => /^[01]$/.test(v) ? USUAL : lost("typeface"), pinPart: () => outside("which kind of library text it is; its mark says it")}});
 const NO_MEANING = ["SVGNODE", "DIMENSION", "PROTRACTOR"].flatMap(t => ["std-pcb/" + t, "std-pcb/LIB/" + t]);
@@ -636,11 +649,13 @@ const placedPart = (e, ctx) => {
   ctx.claimed.add(o);
   return {o};
 };
-rule("std-sch/LIB std-pcb/LIB", {find: placedPart, told: {convertToPcb: /EasyEDA keeps off the board/}, fields: {...PLAIN_ID, x: byShape, y: byShape,
+rule("std-sch/LIB std-pcb/LIB", {find: placedPart, fields: {...PLAIN_ID, x: byShape, y: byShape,
   rotation: (v, e, ctx, t) => angleDiff(t?.o?.angle, e.doc.kind === "pcb" ? -num(v) : num(v)) < .01 ? HELD : lost("angle is " + fmt(t?.o?.angle)), importFlag: () => outside("which editor the library entry came from"),
   packageUuid: () => outside(LIBRARY_ID), symbolUuid: () => outside(LIBRARY_ID), footprintUuid: () => outside(LIBRARY_ID), boardId: () => outside(LIBRARY_ID), updateTime: () => outside("when the library entry was saved"),
-  side: (v, e, ctx, t) => v === "0" ? outside("no side is given; the pads say it") : same({1: "Top", 2: "Bottom"}[v], t?.o?.layer, "side"),
-  locked: (v, e, ctx, t) => same(yes(v), t?.o?.locked === true, "locked"), convertToPcb: v => v === "yes" ? USUAL : lost("the setting"), addToBom: (v, e, ctx, t) => same(v === "no", !!t?.o?.excludeFromBOM, "left out of the BOM")}});
+  side: (v, e, ctx, t) => v === "0" ? same(padSide(e), t?.o?.layer, "side") : same({1: "Top", 2: "Bottom"}[v], t?.o?.layer, "side"),
+  locked: (v, e, ctx, t) => same(yes(v), t?.o?.locked === true, "locked"), convertToPcb: (v, e, ctx, t) => v === "yes" ? USUAL : {lost: "the setting", told: new RegExp("EasyEDA keeps off the board .*[:,] " + t?.o?.ref + "(,|$)")}, addToBom: (v, e, ctx, t) => same(v === "no", !!t?.o?.excludeFromBOM, "left out of the BOM")}});
+// The side of a part that names none: where most of its surface pads are, its designator being one more on the bottom silk.
+const padSide = e => { const on = (type, layer) => e.doc.entries.filter(x => x.parent === e && x.kind === "std-pcb/LIB/" + type && x.fields.layer === layer && (type === "PAD" || x.fields.mark === "P")).length; return on("PAD", "2") + on("TEXT", "4") > on("PAD", "1") ? "Bottom" : "Top"; };
 const defOf = (ctx, o) => ctx.defs.get(o?.def);
 const PARAMETERS = {
   package: (v, ctx, o, sheet) => sheet ? defOf(ctx, o)?.footprintName : defOf(ctx, o)?.footprint?.name, pre: (v, ctx, o) => v.startsWith(defOf(ctx, o)?.prefix) ? v : defOf(ctx, o)?.prefix,
@@ -674,7 +689,7 @@ rule("std-sch/BE", {find: (e, ctx) => {
 const ALIGN = {start: "left", middle: "center", end: "right", 0: "left", 1: "center", 2: "right"}, BASE = {0: "top", 1: "middle", 2: "bottom"};
 const paintOf = t => t?.paint ?? t?.o?.schPaint;
 const sizeOf = (e, v) => e.doc.edition === "std" ? parseFloat(v) * .35 : num(v) * U;
-const INK = {color: () => outside(COLOUR), fillColor: () => outside(COLOUR), fontFamily: () => outside(FACE),
+const INK = {color: () => outside(COLOUR), fillColor: () => outside(COLOUR), fontFamily: (v, e, ctx, t) => /^(arial|default)$/i.test(v) ? outside(FACE) : same(v, paintOf(t)?.family, "typeface"),
   fontSize: (v, e, ctx, t) => near(paintOf(t)?.size ?? t?.size ?? t?.o?.size, sizeOf(e, v), "text size"),
   anchor: (v, e, ctx, t) => same(ALIGN[v], paintOf(t)?.align ?? t?.o?.align ?? "left", "anchor"), hAlign: (v, e, ctx, t) => same(ALIGN[v], paintOf(t)?.align ?? "left", "anchor"), vAlign: (v, e, ctx, t) => same(BASE[v], paintOf(t)?.baseline ?? "bottom", "baseline"),
   bold: (v, e, ctx, t) => same(yes(v), !!paintOf(t)?.bold, "bold"), italic: (v, e, ctx, t) => same(yes(v), !!paintOf(t)?.italic, "italic"), underline: (v, e, ctx, t) => same(yes(v), !!paintOf(t)?.underline, "underline"), strikeout: v => yes(v) ? lost("strikeout") : USUAL,
@@ -786,8 +801,8 @@ function attributeTarget(e, ctx) {
   if (owner.type !== "COMPONENT") return /^NET$/i.test(key) ? {...(t.all ? t : {all: [t]}), ...labelAt(e, ctx), net: true} : null;
   if (t.type !== "part") return FLAG_KEY.includes(key) && t.o.text === String(value) ? {...t, flag: true} : null;
   const name = key === "Designator" ? "ref" : key === (set(attribute(doc, owner, "Value")) ? "Value" : "Name") ? "value" : "", paint = t.o.schPaint?.parameters?.[key];
-  const more = doc.kind === "pcb" ? name && fieldRow(ctx, e, t.o, name) : t.o.paramShow?.[key] && paint ? {at: placeWaffle(t.o, paint.at), paint, angle: paint.angle + (t.o.angle || 0), text: paint.text, shown: true, caption: paint.caption}
-    : name && {...sheetField(ctx, t.o, name), shown: t.o[name === "ref" ? "showRef" : "showValue"] !== false};
+  const more = doc.kind === "pcb" ? name && (fieldRow(ctx, e, t.o, name) || t.o[name + "At"] && {at: placeWaffle(t.o, t.o[name + "At"])}) : t.o.paramShow?.[key] && paint ? {at: placeWaffle(t.o, paint.at), paint, angle: paint.angle + (t.o.angle || 0), text: paint.text, shown: true, caption: paint.caption}
+    : name && {...sheetField(ctx, t.o, name), shown: t.o[name === "ref" ? "showRef" : "showValue"] !== false, caption: t.o.schPaint?.[name]?.caption};
   const shown = doc.kind === "pcb" && name ? {shown: t.o[name === "ref" ? "showRef" : "showValue"] !== false} : {};
   return {shown: false, ...(more || {}), ...shown, o: t.o, row: more?.o, name, component: owner};
 }
@@ -798,8 +813,8 @@ function labelAt(e, ctx) {
   return hit ? {shown: true, at: hit.at, angle: hit.angle, paint: hit.o.schPaint, size: hit.o.size, label: hit} : {shown: false};
 }
 const SHOWN = /Attributes shown on the board/, KEY = /The word Designator shown/;
-// The look of an attribute matters where it is shown.
-const HIDDEN = "the attribute is not shown", look = fn => (v, e, ctx, t) => t?.pin ? outside(PIN_TEXT) : t?.flag ? outside(FLAG_TEXT) : !yes(e.fields.valueVisible) ? outside(HIDDEN) : t && e.doc.kind === "pcb" && !t.name ? {lost: "the text", told: SHOWN} : t ? fn(v, e, ctx, t) : lost("the attribute");
+// The look of an attribute matters where it is shown, and for a designator or value where it has a place.
+const HIDDEN = "the attribute is not shown", look = fn => (v, e, ctx, t) => t?.pin ? outside(PIN_TEXT) : t?.flag ? outside(FLAG_TEXT) : !yes(e.fields.valueVisible) && !(t?.name && set(e.fields.x)) ? outside(HIDDEN) : t && e.doc.kind === "pcb" && !t.name ? {lost: "the text", told: SHOWN} : t ? fn(v, e, ctx, t) : lost("the attribute");
 const looks = fields => Object.fromEntries(Object.entries(fields).map(([k, fn]) => [k, look(fn)]));
 const atSpot = (v, e, ctx, t) => t.at && closeP(t.at, put(ctx, e, spotOf(e))) ? HELD : lost("place of the text");
 const attributeFields = {id: DRAW.id, parentId: byShape, groupId: DRAW.groupId, zIndex: DRAW.zIndex, partId: () => outside(ID),
@@ -808,10 +823,12 @@ const attributeFields = {id: DRAW.id, parentId: byShape, groupId: DRAW.groupId, 
     if (t?.pin === "electrical") return same(PIN_TYPE[String(v).toUpperCase()] ?? 4, t.o.electrical, "pin type");
     if (t?.pin) return same(String(v), t.o[t.pin], "pin " + t.pin);
     if (t?.net) return t.all.every(x => x.o.net === String(v)) ? HELD : lost("net is " + fmt(t.all[0]?.o.net));
+    // What is drawn beside the part is the text of this attribute.
+    if (t && !t.flag && t.shown && !t.name && t.text !== undefined && t.text !== attributeText(e.doc, t.component, v)) return lost("the text drawn is " + fmt(t.text));
     return t?.flag ? HELD : t ? heldAttribute(ctx, e.doc, t.component, e.fields.key, v, t.o) : lost("the attribute");
   },
   valueVisible: (v, e, ctx, t) => t?.pin ? t.pin === "electrical" ? outside("the type of a pin is shown by its symbol") : t.o.hidden ? outside("the pin itself is not shown") : same(yes(v), shows(t, t.pin), "shown") : t?.flag ? outside(FLAG_TEXT) : !t ? lost("the attribute") : e.doc.kind === "pcb" && !t.name && yes(v) ? {lost: "the text", told: SHOWN} : same(yes(v), !!t.shown, "shown"),
-  keyVisible: look((v, e, ctx, t) => t.net ? yes(v) ? lost("the name beside it") : USUAL : yes(v) && e.fields.key === "Designator" ? {lost: "the name beside it", told: KEY} : e.doc.kind === "pcb" ? yes(v) ? {lost: "the name beside it", told: SHOWN} : USUAL : same(yes(v) ? e.fields.key : undefined, t.caption, "the name beside it")),
+  keyVisible: look((v, e, ctx, t) => !yes(e.fields.valueVisible) ? outside(HIDDEN) : t.net ? yes(v) ? lost("the name beside it") : USUAL : yes(v) && e.fields.key === "Designator" ? {lost: "the name beside it", told: KEY} : e.doc.kind === "pcb" ? yes(v) ? {lost: "the name beside it", told: SHOWN} : USUAL : same(yes(v) ? e.fields.key : undefined, t.caption, "the name beside it")),
   x: look(atSpot), y: look(atSpot), rotation: look((v, e, ctx, t) => angleDiff(t.angle, -v) < .01 ? HELD : lost("angle is " + fmt(t.angle)))};
 const ATTRIBUTE_TOLD = {fontFamily: TYPEFACE, bold: TYPEFACE};
 rule("pro-sch/ATTR pro-symbol/ATTR pro-footprint/ATTR", {find: attributeTarget, told: {...INK_TOLD, ...ATTRIBUTE_TOLD}, fields: {...attributeFields, ...looks(INK)}});
@@ -823,12 +840,13 @@ const LETTER = {
   fontFamily: v => /^default$/i.test(v) ? USUAL : lost("typeface"), bold: v => yes(v) ? lost("bold") : USUAL,
   fontSize: (v, e, ctx, t) => near(label(t)?.size, num(v) * MIL, "text size"), strokeWidth: (v, e, ctx, t) => num(v) > 0 ? near(label(t)?.width, num(v) * MIL, "text stroke") : HELD,
   italic: (v, e, ctx, t) => same(yes(v), !!label(t)?.italic, "italic"), origin: (v, e, ctx, t) => same(ANCHOR[v - 1] || "bottom-left", label(t)?.justify || "bottom-left", "anchor"),
-  angle: (v, e, ctx, t) => t && angleDiff(t.angle, turnOf(ctx, e, v)) < .01 ? HELD : lost("angle is " + fmt(t?.angle)),
+  // (Letters turned over with their footprint, top to bottom, are mirrored ones after half a turn.)
+  angle: (v, e, ctx, t) => t && angleDiff(t.angle, turnOf(ctx, e, v) + (e.doc.kind === "footprint" && bottomPart(ctx, e) ? 180 : 0)) < .01 ? HELD : lost("angle is " + fmt(t?.angle)),
   reverse: (v, e, ctx, t) => same(yes(v), !!label(t)?.inverted, "inverted"), expansion: (v, e, ctx, t) => yes(e.fields.reverse) ? near(label(t)?.margin, num(v) * MIL, "margin") : outside("the text is not reversed"),
   mirror: (v, e, ctx, t) => same(yes(v) !== (e.doc.kind === "footprint" && bottomPart(ctx, e)), lettering({o: label(t)}), "mirrored")
 };
 const bottomPart = (ctx, e) => { const pl = placement(ctx, e.doc); return !!pl && onBottom(ctx, pl.doc, pl.e); };
-const textLayer = (v, e, ctx, t) => { const want = layerOf(ctx, e); return same(want === "Outline" ? "Mechanical" : want, label(t)?.layer, "layer"); };
+const textLayer = (v, e, ctx, t) => { if (t?.component && !set(e.fields.fontSize)) return outside("the file gives the text no look"); const want = layerOf(ctx, e); return same(want === "Outline" ? "Mechanical" : want, label(t)?.layer, "layer"); };
 rule("pro-pcb/ATTR", {find: attributeTarget, told: ATTRIBUTE_TOLD, fields: {...attributeFields, ...looks({...LETTER, layerId: textLayer})}});
 rule("pro-pcb/STRING pro-footprint/STRING", {find: standing(["label", "text"], (t, e) => t.o.text === e.fields.text), told: {fontFamily: TYPEFACE, bold: TYPEFACE}, fields: {...PLAIN_ID, ...LETTER, x: byShape, y: byShape, layerId: textLayer, text: (v, e, ctx, t) => same(v, t?.o?.text, "text")}});
 
@@ -938,10 +956,9 @@ function nativeLayer(e, ctx) {
 }
 rule("std-pcb/layer", {find: nativeLayer, fields: {...LAYER_LOOK, id: () => outside(LAYER_ID), name: (v, e, ctx, t) => t ? layerTitle(ctx, e.doc, t.name, v) : lost("the layer"), type: () => outside(EDITOR),
   config: placed((v, e, ctx, t) => t?.missing ? lost(t.missing) : !/^Inner/.test(t?.name) || v === "false" ? outside(LISTED) : HELD)}});
-const RULE_OF = {trackWidth: "trackWidth", clearance: "clearance", viaHoleD: "viaDrill"};
-rule("std-pcb/rule", {find: sheetOf, fields: {...Object.fromEntries(Object.entries(RULE_OF).map(([k, own]) => [k, (v, e, ctx) => e.group === "Default" ? near(leastRule(ctx, own), num(v) * U, own) : lost("a rule of " + e.group)])),
-  viaHoleDiameter: () => lost("the least diameter of a via"), value: () => lost("the setting")}});
-const RULE_TYPE = {trackWidth: ["width", "min"], clearance: ["clearance", "gap"], viaDrill: ["viaStyle", "holeMin"]};
+const RULE_OF = {trackWidth: "trackWidth", clearance: "clearance", viaHoleD: "viaDrill", viaHoleDiameter: "viaDiameter"};
+rule("std-pcb/rule", {find: sheetOf, fields: {...Object.fromEntries(Object.entries(RULE_OF).map(([k, own]) => [k, (v, e, ctx) => e.group === "Default" ? near(leastRule(ctx, own), num(v) * U, own) : lost("a rule of " + e.group)])), value: () => lost("the setting")}});
+const RULE_TYPE = {trackWidth: ["width", "min"], clearance: ["clearance", "gap"], viaDrill: ["viaStyle", "holeMin"], viaDiameter: ["viaStyle", "diameterMin"]};
 // The rule that covers the whole board.
 const leastRule = (ctx, name) => ctx.rules.find(r => r.type === RULE_TYPE[name][0])?.[RULE_TYPE[name][1]];
 // A document's own fields: its name, and what only the file has.
@@ -1017,7 +1034,14 @@ const OUTSIDE = {};
 function account(entries, imported, files) {
   const ctx = view(imported, files, entries);
   const status = (file, at) => ctx.report.get(file + "\0" + at);
-  return accountRows(entries, ctx, {rules: Object.fromEntries(Object.entries(RULES).map(([k, spec]) => [k, {...spec, find: spec.find && ((e, c) => target(c, e))}])), outside: OUTSIDE, notesOf: () => ctx.notes, parentReportOf: e => e.parent && status(e.parent.file, e.parent.at),
+  // A note speaks for as many objects as it counts ("… (3)"), or for those it names.
+  const spoken = new Map();
+  const speaks = (e, note) => {
+    if (/(^| — )(Parts that EasyEDA keeps off|The sheets keep the order)/.test(note)) return true;
+    const own = spoken.get(note) || spoken.set(note, new Set()).get(note), room = +(/ \((\d+)\)$/.exec(note)?.[1] || 1);
+    return own.has(e) || own.size < room && !!own.add(e);
+  };
+  return accountRows(entries, ctx, {rules: Object.fromEntries(Object.entries(RULES).map(([k, spec]) => [k, {...spec, find: spec.find && ((e, c) => target(c, e))}])), outside: OUTSIDE, notesOf: () => ctx.notes, speaks, parentReportOf: e => e.parent && status(e.parent.file, e.parent.at),
     reportOf: (e, field) => status(e.file, e.fieldAt[field] ?? e.at),
     outsideOf: e => e.doc?.unplaced ? "a library entry that no sheet or board of the file places" : e.doc && !/HEAD|META/.test(e.type) && inOwnSymbol(ctx, e.doc) ? "Waffle draws a flag in its own symbol, and a short symbol as the wire between its pins" : null});
 }

@@ -146,7 +146,7 @@ globalThis.WaffleEasyEDALog = (() => {
   function documents(members, evidence) {
     const log = replay(members), has = type => log.documents.some(d => d.type === type);
     const reported = {SYMBOL: has("SCH_PAGE"), FOOTPRINT: has("PCB"), DEVICE: true, SCH_PAGE: true, PCB: true};
-    const grouped = log.documents.some(d => reported[d.type] && [...d.records.values()].some(r => r.data?.groupId && r.data.groupId !== "0"));
+    const grouped = log.documents.filter(d => Object.hasOwn(reported, d.type) && reported[d.type]).flatMap(d => [...d.records.values()]).filter(r => r.data?.groupId && r.data.groupId !== "0").length;
     return {unreadable: log.unreadable, grouped, documents: log.documents.map(doc => {
       const report = !!evidence && Object.hasOwn(reported, doc.type) && reported[doc.type];
       // A record without a V2 row is still counted, as unsupported. An attribute without a value holds nothing.

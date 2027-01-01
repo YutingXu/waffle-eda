@@ -1002,7 +1002,7 @@ globalThis.WaffleSchObjects = (() => {
       const value = SCH()?.displayText ? SCH().displayText(rawVal, doc, null, part, def) : rawVal;
       if (paint && SCH()?.glyph) {
         const at = A.world(paint.at, part);
-        SCH().glyph(ctx, paint.caption ? paint.caption + ": " + value : value, ...at, {...paint, angle:paint.angle + (part.angle || 0)}, scale, selected ? INK.select : null);
+        SCH().glyph(ctx, SCH().captioned(paint, value), ...at, {...paint, angle:paint.angle + (part.angle || 0)}, scale, selected ? INK.select : null);
       } else text(ctx, value, base[0], base[1] + ++stacked * SIZE * 1.15, {align, baseline:"alphabetic", ink:selected ? INK.select : INK.text}, scale);
     }
   }

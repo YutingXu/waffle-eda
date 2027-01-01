@@ -71,5 +71,9 @@ for (const d of designs) {
   }
 }
 assert.deepEqual([...told].filter(id => !silent.has(id)), [], "reported rows that pass without the report");
+// A note speaks for as many objects as it counts.
+const uncounted = d => d.rows({model: d.model(), report: {...d.report, notes: d.report.notes.map(n => n.replace(/ \(\d+\)$/, ""))}});
+const short = new Set(designs.flatMap(d => [...uncounted(d).values()].filter(r => r.metric.lost).map(r => r.id)));
+for (const id of ["pro-sch/POLY.strokeStyle", "pro-sch/ATTR.keyVisible"]) assert.ok(short.has(id), id + " needs a note that counts it; short are " + [...short].join(", "));
 const held = new Set(designs.flatMap(d => [...d.base.values()].filter(r => r.metric.held > 0).map(r => r.id)));
 console.log("PASS EasyEDA census rules: " + held.size + " held rows reject a broken model (" + fields.size + " kinds of field), " + told.size + " reported rows need the report");

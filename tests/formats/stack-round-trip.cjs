@@ -24,8 +24,8 @@ const KEPT = {
   kicad: {Overlay: "color material", "Solder Mask": "color df dk material thickness", "Surface Finish": "material", Signal: "key material thickness", Dielectric: "color df dielectric dk material thickness", Plane: "key material thickness"},
   altium: {"Solder Mask": "dk material thickness", Signal: "key material name thickness", Dielectric: "dielectric dk material thickness"},
   eagle: {Signal: "key material thickness", Dielectric: "dielectric thickness"},
-  "easyeda pro": {Signal: "key material thickness", Dielectric: "df dielectric dk material thickness"},
-  "easyeda standard": {}
+  "easyeda pro": {Signal: "key material name thickness", Dielectric: "df dielectric dk material thickness"},
+  "easyeda standard": {Signal: "key material name", Dielectric: "dielectric"}
 };
 for (const [id, options] of [["kicad", {}], ["altium", {}], ["eagle", {}], ["easyeda", {edition: "pro"}], ["easyeda", {edition: "standard"}]]) {
   const project = Waffle.project("Stack"), doc = Waffle.sheet("pcb", "Board");

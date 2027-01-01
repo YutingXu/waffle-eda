@@ -2,16 +2,16 @@
 // Synthetic end-to-end regression suite for systemic Eagle & EasyEDA import/export fixes.
 // Verifies real downstream consumers: polygon pours, DRC rules, Gerber/Excellon fab outputs,
 // schematic netlists, board outlines, resolved land geometry, and export fixed-point stability.
-const assert = require("node:assert/strict");
+const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), root = path.join(__dirname, "../..");
 for (const m of [
-  "model", "sch-objects", "sch-appearance", "hierarchy", "spatial", "net-intent", "signals",
+  "model", "sch-objects", "sch-appearance", "sch-fields", "hierarchy", "spatial", "net-intent", "signals",
   "altium-rules", "altium-ids", "component-classes", "query", "pcb-appearance", "pcb-draw",
   "pcb-pours", "board-shape", "board-shape-sources", "stackup", "viastack", "engine-core",
   "rules", "project-rules", "polygon-pour", "drc-pours", "resolved-land", "mask-openings",
   "land-contours", "vectorize", "pcb-text-rich", "pcb-text", "designator-place", "rigid-flex",
   "flex-fold", "zip", "variants", "bom", "fab-outputs", "board-edit", "net-ties", "erc",
   "sexpr", "source-file", "pcb-import", "import-formats", "import-eagle", "import-easyeda-log",
-  "import-easyeda", "import-link", "io", "altium-rule-conversion", "import-rules",
+  "import-easyeda", "import-easyeda-pro", "import-link", "io", "altium-rule-conversion", "import-rules",
   "translator-table", "translator-registry", "translator-provenance", "format-2-codec",
   "format-2-units", "format-2-values", "format-2-model", "translator-adapters", "translators",
   "export-eagle", "export-easyeda", "export-easyeda-standard", "export-easyeda-pro",
@@ -527,7 +527,7 @@ function pourArea(regions, layer) {
   const fp = model.library[0].footprint;
   assert.equal(fp.pads[0].layer, "Bottom", "pad flips Top -> Bottom");
   assert.deepEqual(fp.shapes.map(s => s.layer).sort(), ["Bottom", "Bottom mask", "Bottom paste", "Bottom silk"], "all footprint layers flip to bottom counterparts");
-  assert.equal(fp.shapes.find(s => s.kind === "text").angle, 45, "bottom footprint text angle negated properly");
+  assert.equal(fp.shapes.find(s => s.kind === "text").angle, 225, "the letters of a footprint turned over top to bottom are mirrored ones, half a turn on");
   const files = fabFiles(model, pcbOf(model));
   const gbp = WaffleGerberParser.parseGerber(gerberText(files, ".GBP"));
   const gtp = WaffleGerberParser.parseGerber(gerberText(files, ".GTP"));
@@ -983,4 +983,45 @@ function pourArea(regions, layer) {
   assert.equal((reR1.hiddenBoardLabels || []).filter(l => l.field === "value").length, 1, "hidden VALUE survives round-trip");
 }
 
-console.log("PASS Eagle & EasyEDA systemic regression suite (all 32 scenarios)");
+// ------------------------------------------------------------------ 33. What the file does not give is Waffle's, and is not reported on export
+{
+  const {model} = importFiles([fileOf("census-pcb.json", fs.readFileSync(path.join(root, "tests/fixtures/census/easyeda/census-pcb.json")))]), report = [];
+  assert.deepEqual(model.rules.list.filter(r => r.origin?.kind !== "default").map(r => r.type), [], "the rules of an imported board are the stock ones with the file's sizes");
+  WaffleEasyEDAExport.export(model, {edition: "standard"}, {add(kind, status) { if (/^Board rule/.test(kind) && status !== "kept") report.push(kind + " " + status); }});
+  assert.deepEqual(report, [], "no stock rule is named as lost");
+  WaffleEasyEDAExport.export(model, {edition: "pro"}, {add(kind, status, ref, reason) { if (/minimum via diameter/.test(reason)) report.push(status); }});
+  assert.deepEqual(report, ["dropped"], "a Pro file does not take the least via diameter");
+}
+
+// ------------------------------------------------------------------ 34. A value shown with its key is drawn from the part's value
+{
+  const {model} = importFiles([fileOf("census.epro", fs.readFileSync(path.join(root, "tests/fixtures/census/easyeda/census.epro")))]);
+  const part = schOf(model).items.find(i => i.ref === "R1"), def = defsOf(model).get(part.def), shown = () => WaffleSchFields.list(part, def, {ref: part.refAt, value: part.valueAt}).filter(f => f.visible !== false).map(f => f.text);
+  assert.ok(shown().some(t => /^Value.*10k$/.test(t)), "the value has its key: " + shown());
+  part.value = "22k";
+  assert.ok(shown().some(t => /^Value.*22k$/.test(t)) && !shown().some(t => /10k/.test(t)), "and follows an edit: " + shown());
+}
+
+// ------------------------------------------------------------------ 35. The sheets of a folder are ordered by their ids, whatever their names
+{
+  const folder = ["Demo.eprj3", "sch/Main/Input.esch2", "sch/Main/Amplifier.esch2"].map(n => fileOf(path.basename(n), fs.readFileSync(path.join(root, "tests/fixtures/import/eprj3", n)))), [index, ...sheets] = folder;
+  const told = files => importFiles(files).report.notes.filter(n => /order of the selected files/.test(n)).length;
+  const renamed = sheets.map((f, i) => ({...f, name: "Sheet " + i + ".esch2"})); // no title of the index names these files
+  assert.deepEqual([told([index, ...sheets]), told([index, ...renamed]), told([index, ...renamed.slice().reverse()])], [0, 0, 1]);
+}
+
+// ------------------------------------------------------------------ 36. Texts of a board: a value without a label stays hidden, and bottom text is mirrored unless the file says 0
+{
+  const {model} = importFiles([fileOf("census-pcb.json", fs.readFileSync(path.join(root, "tests/fixtures/census/easyeda/census-pcb.json")))]), doc = pcbOf(model);
+  const mirrored = text => A.pcbMirror.lettering(doc.items.find(i => i.text === text));
+  assert.deepEqual(["BACK", "UNSAID", "CENSUS", "MIRRORED"].map(mirrored), [true, true, false, true]);
+  const part = doc.items.find(i => i.ref === "J1");
+  assert.deepEqual(part.boardLabels.map(l => l.field), ["ref"]);
+  part.value = "10k";
+  for (const edition of ["standard", "pro"]) {
+    const back = pcbOf(importFiles(WaffleEasyEDAExport.export(model, {edition}, {add() {}}).files).model).items.find(i => i.ref === "J1");
+    assert.deepEqual([back.value, back.showValue !== false && (!back.boardLabels || back.boardLabels.some(l => l.field === "value"))], ["10k", false], edition);
+  }
+}
+
+console.log("PASS Eagle & EasyEDA systemic regression suite (all 36 scenarios)");

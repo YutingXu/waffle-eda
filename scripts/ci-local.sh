@@ -24,7 +24,7 @@
 #            5. Equivalency mutation self-test: --mutations in run.py / edit-flow.py (run in equiv);
 #               census rule suites (tests/formats/census-altium-rules.cjs, eagle-census-rules.cjs,
 #               easyeda-census-rules.cjs, census-kicad-rules.cjs, census-kicad-sch-rules.cjs,
-#               census-altium-sch-rules.cjs) run under the JS unit suites (scripts/test-jsc.sh / node).
+#               census-altium-sch-rules.cjs) and census-round-trip.cjs run under the JS unit suites (scripts/test-jsc.sh / node).
 #            WAFFLE_E2E_PRIVATE=/folder adds a local private corpus (never printed or committed).
 #   mcp      tests/automation/mcp.py, mcp_runner.py, headless-parity.py, eco-e2e.py
 #            the generated contract suite (mcp-contract.py; --full adds every in-range value)

@@ -52,8 +52,9 @@ const ringMatch = (pts, ring) => pts && ring.every(q => pts.some(p => closeP(p, 
 //        told: {field: RegExp} (a report reason or note that names the property; a lost result may carry its own), outside: {field: reason}, outsideKind: reason}
 // how: {rules (or ruleOf(kind)), outside: {kind: reason}, reportOf(e, field) -> the Import Report's {status, reason} for the entry (field null) or
 //       one of its fields, parentReportOf(e), notesOf(e) -> the notes that speak for its file,
+//       speaks(e, note) -> whether a note that names the property can mean this object too,
 //       outsideOf(e) -> why this one object is outside the design}
-function accountRows(entries, ctx, {rules, ruleOf = kind => rules[kind], outside: OUTSIDE, reportOf, parentReportOf, notesOf, outsideOf = () => null}) {
+function accountRows(entries, ctx, {rules, ruleOf = kind => rules[kind], outside: OUTSIDE, reportOf, parentReportOf, notesOf, speaks = () => true, outsideOf = () => null}) {
   const rows = new Map();
   const row = id => { if (!rows.has(id)) rows.set(id, {id, pass: true, gating: true, metric: {source: 0, held: 0, reported: 0, outside: 0, lost: 0, unmapped: 0, unplaced: 0}, detail: []}); return rows.get(id); };
   const tally = (id, how, what) => {
@@ -87,7 +88,7 @@ function accountRows(entries, ctx, {rules, ruleOf = kind => rules[kind], outside
       const told = res.told || (typeof spec.told === "function" ? spec.told(e, name) : spec.told?.[name]);
       // Dropped says it for every field; an approximation only for the property its reason or a note names.
       const says = s => s && (s.status === "dropped" || s.status === "approximated" && told && told.test(s.reason));
-      if (says(own) || says(parentRep) || told && notesOf(e).some(t => told.test(t))) { tally(id, "reported"); continue; }
+      if (says(own) || says(parentRep) || told && notesOf(e).some(t => told.test(t) && speaks(e, t))) { tally(id, "reported"); continue; }
       if (objLost) { tally(id, "unplaced"); continue; }  // its object is the failure; the object row counts it once
       const what = e.id + " " + name + "=" + JSON.stringify(value).slice(0, 60) + ": ";
       if (res.unmapped) tally(id, "unmapped", what + "unmapped: the census has no check for this field" + (own ? " [report: " + own.status + "]" : ""));

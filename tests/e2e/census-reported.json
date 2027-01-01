@@ -5426,7 +5426,6 @@
    "std-pcb/COPPERAREA.strokeWidth": 1,
    "std-pcb/canvas": 1,
    "std-pcb/rule.value": 1,
-   "std-pcb/rule.viaHoleDiameter": 1,
    "std-sch/F/drawing": 2,
    "std-sch/canvas": 1
   },
@@ -5481,7 +5480,7 @@
    "std-pcb/rule.trackWidth": 1,
    "std-pcb/rule.value": 1,
    "std-pcb/rule.viaHoleD": 1,
-   "std-pcb/rule.viaHoleDiameter": 2,
+   "std-pcb/rule.viaHoleDiameter": 1,
    "std-sch.head.c_para": 1,
    "std-sch/F.visible": 1,
    "std-sch/F/drawing": 2,

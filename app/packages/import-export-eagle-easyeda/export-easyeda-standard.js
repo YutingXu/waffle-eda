@@ -70,7 +70,19 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
     // paint: a text's own style (schPaint), which is drawn instead of the plain one.
     const ANCHOR={center:"middle",right:"end"}, BASELINE={middle:"middle",top:"hanging"}, sheetFont=(paint,size)=>[clean(paint?.family || "Arial"),c.round((paint?.size || size)/.35)+"pt"];
     const sheetText=(role,at,angle,value,size=1.27,show=true,paint)=>row("T",role,...pt(at),angle,"#000080",...sheetFont(paint,size),paint?.bold?"bold":"",paint?.italic?"italic":"",BASELINE[paint?.baseline] || "","comment",clean(value),show?1:0,ANCHOR[paint?.align] || "start",id(),0);
-    const fieldText=(role,item,at,value,show,paint)=>sheetText(role,at,(item.angle || 0)+(paint?.angle || 0),value,1.27,show,paint);
+    // (A field without a style of its own is drawn upright, however its part is turned.)
+    const fieldText=(role,item,at,value,show,paint)=>{
+      if(paint?.caption && show)add("Shown parameter","dropped","EasyEDA Standard shows a part's value without its name.");
+      return sheetText(role,at,paint?(item.angle || 0)+(paint.angle || 0):0,value,1.27,show,paint);
+    };
+    // A row with its object's lock, at the column of its kind.
+    function withLock(text,table) {
+      const end=text.search(/#@\$|\^\^/),head=(end<0?text:text.slice(0,end)).split("~"),at=table[head[0]];
+      if(!at){add("Lock","dropped","EasyEDA Standard has no lock on this object.");return text;}
+      for(let k=head.length;k<at;k++)head[k]="";
+      head[at]=1;return head.join("~")+(end<0?"":text.slice(end));
+    }
+    const attributes=pairs=>pairs.map(clean).join("`")+"`";
     // strokeStyle 1 is dashed (EasyEDA Standard schematic file format).
     const poly=(ps,closed,fill,width,dash=false)=>row(closed?"PG":"PL",points(ps),"#880000",n(width ?? .254),+dash,fill?"#FFFFFF":"none",id(),0);
     function symbol(item,def) {
@@ -79,7 +91,8 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       const refs=item.ref+(unit?"."+unit:""), prefix=(def.prefix || "U")+"?"+(unit?"."+unit:"");
       const params=["package",def.footprint?.name || def.footprintName || "","pre",prefix,"spiceSymbolName",def.name,"value",item.value ?? def.value ?? ""];
       for(const [k,v] of Object.entries({...def.parameters,...item.parameters}))if(typeof v==="string" || typeof v==="number")params.push(k,v);
-      const sub=[row("LIB",...pt(loc(item)),params.map(clean).join("`")+"`",item.angle || 0,0,id(),0),
+      for(const k of Object.keys(item.paramShow || {}))if(item.paramShow[k])add("Shown parameter","dropped","EasyEDA Standard shows no parameter beside its part, only the designator and the value.");
+      const sub=[row("LIB",...pt(loc(item)),attributes(params),item.angle || 0,0,id(),0,"","","","",item.excludeFromBOM?"no":"yes"),
         fieldText("P",item,abs(item.refAt || [-2.54,-2.54]),refs,item.showRef!==false,item.schPaint?.ref),
         fieldText("N",item,abs(item.valueAt || [-2.54,2.54]),item.value ?? def.value ?? "",item.showValue!==false,item.schPaint?.value)];
       const drawing=c.pinDrawing(geo,def);
@@ -94,19 +107,19 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       for(const pin of geo.pins || []) {
         const hot=pt(abs(loc(pin))),number=clean(pin.number),name=clean(pin.name);
         const type=electric[pin.electrical] ?? 0;
-        const {inner,text,out}=drawing.of.get(pin),world=d=>Waffle.rotate(item.mirror?[-d[0],d[1]]:d,item.angle || 0);
+        const {inner,text,out,art,shows}=drawing.of.get(pin),dot=art.find(s=>s.kind==="circle"),clock=art.find(s=>s.kind==="path"),world=d=>Waffle.rotate(item.mirror?[-d[0],d[1]]:d,item.angle || 0);
         const [rx,ry]=out?world(out):[],angle=out?c.round((Math.atan2(-ry,rx)*180/Math.PI+360)%360):c.round((item.angle || 0)+(pin.angle || 0));
         const lead=inner?path([abs(loc(pin)),abs(inner)]):"M "+hot.join(" ")+" h 0";
-        let nameText=row(0,...hot,angle,name,"start","","7pt"),numberText=row(0,...hot,angle,number,"end","","7pt");
+        let nameText=row(+shows[0],...hot,angle,name,"start","","7pt"),numberText=row(+shows[1],...hot,angle,number,"end","","7pt");
         if(text) {
           // Standard writes placed symbols, so text reads upright: rightwards, or upwards on a vertical pin.
           const start=abs(text.start),end=abs(text.end),d=world(text.direction);
           const vertical=Math.abs(d[1])>.5,turn=vertical?270:0;
-          nameText=row(+!!text.name,...pt([start[0]-d[0]*.6,start[1]-d[1]*.6]),turn,name,(vertical?d[1]<0:d[0]>0)?"end":"start","","7pt");
-          numberText=row(+!!text.number,...pt([(start[0]+end[0])/2,(start[1]+end[1])/2]),turn,number,"middle","","7pt");
+          nameText=row(+shows[0],...pt([start[0]-d[0]*.6,start[1]-d[1]*.6]),turn,name,(vertical?d[1]<0:d[0]>0)?"end":"start","","7pt");
+          numberText=row(+shows[1],...pt([(start[0]+end[0])/2,(start[1]+end[1])/2]),turn,number,"middle","","7pt");
         }
         sub.push([row("P",pin.hidden?"0":"show",type,number,...hot,angle,id(),0),row(...hot),row(lead,"#880000"),
-          nameText,numberText,row(+!!pin.inverted,...hot),row(+!!pin.clock,"")].join("^^"));
+          nameText,numberText,row(+!!pin.inverted,...dot?pt(abs(loc(dot))):hot),row(+!!pin.clock,clock?path(clock.points.map(abs)):"")].join("^^"));
         add("Symbol pin",pin.electrical!=null && electric[pin.electrical]==null?"approximated":"kept",pin.electrical!=null && electric[pin.electrical]==null?"Electrical type mapped to unspecified.":undefined);
       }
       if(item.mirror)add("Symbol mirror","approximated","The displayed mirror is baked into the editable symbol geometry.");
@@ -134,7 +147,7 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       return null;
     }
     function boardText(role,at,v,angle,l,{size,width,...style}={},visible=true) {
-      return row("TEXT",role,...pt(at),n(width || Math.max(.1,(size || 1)*.14)),angle || 0,+Waffle.pcbMirror.lettering(style,[2,4,6,8].includes(l)?"Bottom":"Top"),l,"",n(size || 1),clean(v),"",visible?"":"none",id(),0);
+      return row("TEXT",role,...pt(at),n(width || Math.max(.1,(size || 1)*.14)),angle || 0,+Waffle.pcbMirror.lettering(style,[2,4,6,8].includes(l)?"Bottom":"Top"),l,"",n(size || 1),clean(v),"",visible?"":"none",id(),"",0);
     }
     function pad(p,at,angle,l,net) {
       const r=p.drill || 0;
@@ -174,7 +187,7 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       }
       let ps=i.points.map(abs);
       if(i.closed && !Waffle.same(ps[0],ps.at(-1)))ps=[...ps,ps[0]];
-      if(i.fill)return row("SOLIDREGION",l,cleanNet(i.net),path(ps)+" Z","solid",id(),"",0);
+      if(i.fill)return row("SOLIDREGION",l,cleanNet(i.net),c.regionRings(i).map(ring=>path(ring.map(abs))+" Z").join(" "),"solid",id(),"",0);
       return row("TRACK",n(i.width || .15),l,cleanNet(i.net),points(ps),id(),0);
     }
     const extraBoardItems=[];
@@ -186,10 +199,10 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       // Standard footprints have no mirror flag: a mirrored part writes its reflected footprint.
       const {item:frame,footprint:fp}=Waffle.pcbMirror.placed(i,chosen);
       const textItem=stands.item, abs=p=>Waffle.world(p,textItem), local=p=>Waffle.world(p,frame), angle=i.angle || 0, silk=layer(i.layer==="Bottom"?"Bottom silk":"Silk");
-      const sub=[row("LIB",...pt(loc(i)),["package",fp.name || def.name,"pre",(def.prefix || "U")+"?","value",i.value || ""].map(clean).join("`")+"`",-(stands.item.angle || 0),"",id(),0,"",0),
-        ...[["P","ref",textItem.refAt || [-2,-2],i.ref,i.showRef],["N","value",textItem.valueAt || [-2,2],i.value ?? def.value ?? "",i.showValue]].map(([role,field,at,text,show])=>{
-          const style=c.boardLabel(textItem,field);
-          return boardText(role,abs(style?.at || at),text,(textItem.angle || 0)+(style?.angle || 0),layer(style?.layer) || silk,style,show!==false);
+      const sub=[row("LIB",...pt(loc(i)),attributes(["package",fp.name || def.name,"pre",(def.prefix || "U")+"?","value",i.value || "",...Object.entries(i.parameters || {}).flat()]),-(stands.item.angle || 0),"",id(),i.layer==="Bottom"?2:1,"",0),
+        ...[["P","ref",textItem.refAt || [-2,-2],i.ref],["N","value",textItem.valueAt || [-2,2],i.value ?? def.value ?? ""]].map(([role,field,at,text])=>{
+          const {row:style,shown}=c.boardLabel(textItem,field);
+          return boardText(role,abs(style?.at || at),text,(textItem.angle || 0)+(style?.angle || 0),layer(style?.layer) || silk,style,shown);
         })];
       for(const p of fp.pads || []) {
         if(p.kind==="via"){
@@ -215,7 +228,7 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       if(i.kind==="pad"){const l=layer(i.drill?"Multi":i.layer || "Top");return l?pad(i,loc(i),i.angle || 0,l,i.net):null;}
       // A pour cutout and a keepout are both a region without copper on their layer.
       if(i.kind==="polygon" && i.cutout)return layer(i.layer)?boardGraphic({...i,closed:true,keepout:true},p=>p,null):null;
-      if(i.kind==="polygon") {const l=layer(i.layer);return l && i.points?.length>=3 ? row("COPPERAREA",1,l,cleanNet(i.net),path(i.points)+" Z",n(i.clearance || 0),"solid",id(),i.connectStyle==="direct"?"direct":"spoke",i.removeDeadCopper===false?"yes":"none","",0,"",0,1,1,0,"yes"):null;}
+      if(i.kind==="polygon") {const l=layer(i.layer);return l && i.points?.length>=3 ? row("COPPERAREA",1,l,cleanNet(i.net),path(i.points)+" Z",n(i.clearance || 0),"solid",id(),i.connectStyle==="direct"?"direct":"spoke",i.removeDeadCopper===false?"yes":"none","",0,clean(i.name),i.pourIndex || 0,1,1,0,"yes"):null;}
       if(i.kind==="keepout")return boardGraphic({...i,closed:true,keepout:true},p=>p,null);
       if(["track","graphic","circle","label","text"].includes(i.kind))return boardGraphic(i,p=>p,null);
       return null;
@@ -239,7 +252,7 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       } else {
         const value=pcb?boardItem(item,c.defs.get(item.def)):sheetItem(item,c.defs.get(item.def));
         if(!value){add(item.kind,"dropped","No corresponding editable Standard primitive for this geometry or layer.");continue;}
-        out.push(value);
+        out.push(item.locked?withLock(value,tables().locks[pcb?"board":"sheet"]):value);
         const approx=["polygon","keepout","port"].includes(item.kind) || item.keepout || item.layer==="Keepout" || item.arc;
         add(item.kind,approx?"approximated":"kept",approx?"Boundary or connection retained with the available Standard representation.":undefined);
         if(!pcb && item.kind==="wire" && item.net && item.points?.length) {
@@ -266,27 +279,28 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       for(const note of spare.notes("EasyEDA's Mechanical"))c.add("Mechanical layer","approximated",d,null,note);
       const oldLayers=new Map((old?.layers || []).map(v=>[Number(String(v).split("~")[0]),v]));
       for(const l of [1,2,3,4,10,11])usedLayers.add(l);
-      const layerRow=l=>{const prev=oldLayers.get(l);return prev && (l<21 || l>52 || String(prev).split("~")[5]!=="false") ? prev : row(l,layerNames[l] || "Inner"+(l-20),colors[l] || "#BBBBBB","true","true","true","");};
+      // An inner copper layer's own name, and that of the outer two.
+      const named=l=>clean(tables().ownName(d.stackup?.layers?.find(s=>s.key && tables().standardLayer(s.key)===l)?.name));
+      const layerRow=l=>{const prev=oldLayers.get(l);return prev && (l<21 || l>52 || String(prev).split("~")[5]!=="false") ? prev : row(l,named(l) || layerNames[l] || "Inner"+(l-20),colors[l] || "#BBBBBB","true","true","true","");};
       data.layers=[...usedLayers].sort((a,b)=>a-b).map(layerRow);
       const set=c.rules(d);
       if(set) {
-        const rule={},fields={clearance:["clearance","gap"],width:["trackWidth","min"],viaStyle:["viaHoleD","holeMin"]};
+        const rule={},fields={clearance:{gap:"clearance"},width:{min:"trackWidth"},viaStyle:{holeMin:"viaHoleD",diameterMin:"viaHoleDiameter"}};
+        const given=r=>Object.entries(fields[r.type] || {}).filter(([k])=>Number.isFinite(r[k]));
         const allScope=r=>WaffleRules.kit.allScope(r.scope) && WaffleRules.kit.allScope(r.scope2);
         const winners=new Map(), base=new Map((globalThis.WaffleRules?.migrate(null).list || []).filter(r=>fields[r.type]).map(r=>[r.type,r]));
         for(const r of set.all || set.list || []){
-          const f=fields[r.type];
-          if(f && r.enabled && allScope(r) && Number.isFinite(r[f[1]]) && !winners.has(r.type))winners.set(r.type,r);
+          if(given(r).length && r.enabled && allScope(r) && !winners.has(r.type))winners.set(r.type,r);
         }
         for(const r of set.list || []){
-          const f=fields[r.type];
           if(winners.get(r.type)!==r){
             c.add("Board rule "+r.type,"dropped",d,r,"This rule, priority or scope cannot be expressed by a Standard default dimension.");continue;
           }
-          rule[f[0]]=n(r[f[1]]);
+          for(const [k,to] of given(r))rule[to]=n(r[k]);
           const template=base.get(r.type);
           const sourceIdentity=c.defaultRuleKeys?.get(r.id) ?? r.id;
           const exact=template && template.id===sourceIdentity && Object.keys(r).every(k=>
-            k==="id" || k===f[1] || k==="scope" || k==="scope2" || r[k]===template[k]);
+            k==="id" || k==="origin" || k in fields[r.type] || k==="scope" || k==="scope2" || r[k]===template[k]);
           c.add("Board rule "+r.type,exact?"kept":"approximated",d,r,exact?undefined:"The all-object minimum is written; the additional native rule settings or identity are omitted.");
         }
         // Version-one standalone board data can be read without the rule-book module.

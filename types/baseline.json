@@ -253,6 +253,7 @@
     "app/packages/import-export-eagle-easyeda/import-eagle.js",
     "app/packages/import-export-eagle-easyeda/import-easyeda-log.js",
     "app/packages/import-export-eagle-easyeda/import-easyeda.js",
+    "app/packages/import-export-eagle-easyeda/import-easyeda-pro.js",
     "app/packages/import-export-kicad/import-kicad.js",
     "app/packages/translator-worker/import-link.js",
     "app/packages/translator-worker/import-rules.js",

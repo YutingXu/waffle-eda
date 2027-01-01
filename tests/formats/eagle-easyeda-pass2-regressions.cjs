@@ -11,7 +11,7 @@ for (const m of [
   "land-contours", "vectorize", "pcb-text-rich", "pcb-text", "designator-place", "rigid-flex",
   "flex-fold", "zip", "variants", "bom", "fab-outputs", "board-edit", "net-ties", "erc",
   "sexpr", "source-file", "pcb-import", "import-formats", "import-eagle", "import-easyeda-log",
-  "import-easyeda", "import-link", "io", "altium-rule-conversion", "import-rules",
+  "import-easyeda", "import-easyeda-pro", "import-link", "io", "altium-rule-conversion", "import-rules",
   "translator-table", "translator-registry", "translator-provenance", "format-2-codec",
   "format-2-units", "format-2-values", "format-2-model", "translator-adapters", "translators",
   "export-eagle", "export-easyeda", "export-easyeda-standard", "export-easyeda-pro",

@@ -24,7 +24,7 @@ for (const name of [
   "pcb-draw", "zip", "sexpr", "kicad-records", "kicad-copper", "flex-transfer", "land-contours",
   "import-scrub", "import-formats", "import-kicad", "kicad-export", "altium-export",
   "altium-records", "altium-ids", "altium-stackup", "pcb-import", "sch-import",
-  "import-eagle", "import-easyeda", "export-easyeda-pro", "export-easyeda", "frame-conversion"
+  "import-eagle", "import-easyeda", "import-easyeda-pro", "export-easyeda-pro", "export-easyeda", "frame-conversion"
 ]) require(appFile(name + ".js"));
 
 const A = Waffle, S = WaffleBoardShape, BS = WaffleBoardShapeSources;
