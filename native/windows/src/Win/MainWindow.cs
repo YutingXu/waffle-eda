@@ -320,7 +320,8 @@ namespace Waffle.Windows
             this.translators = translators;
             this.startupLink = startupLink;
             this.qualification = qualification;
-            host = new Host(fs, this, new GitRunner(root), support, translators, recent, supportArchitecture: Native.SupportArchitecture, located: located);
+            host = new Host(fs, this, new GitRunner(root), support, translators, recent, supportArchitecture: Native.SupportArchitecture, located: located,
+                documentsFolder: qualification ? Path.Combine(support, "Documents") : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
             host.ExternalUi = this;
             host.Lan = new LanRelay(new DnsSdDiscovery(), () => LanNetworks.Inventory(Native.HardwareInterface));
             host.ToolWindowMessage = HandleToolWindowMessage;

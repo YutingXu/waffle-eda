@@ -627,6 +627,16 @@ async function main() {
   offAgent();
   host({type: "agentEvent", event: {type: "exit", turnId: "t1", code: 0}});
   assert.equal(agentEvents.length, 1, "unsubscribed listener stops receiving agentEvent");
+  // Library folders are the same calls on every host. Opening links in the system browser stays off under WebView2.
+  for (const [name, args, fields] of [["chooseLibraryFolder", ["write"], {purpose: "write"}], ["personalLibraryFolder", [true], {create: true}],
+      ["libraryFolderList", ["g"], {grant: "g"}], ["libraryFolderRead", ["g", ["a.kicad_sym"]], {grant: "g", paths: ["a.kicad_sym"]}],
+      ["libraryFolderWrite", ["g", "components/a.json", "{}"], {grant: "g", path: "components/a.json", text: "{}"}], ["forgetLibraryFolder", ["g"], {grant: "g"}]]) {
+    const answer = api[name](...args), {id, ...message} = calls.at(-1);
+    assert.deepEqual(message, {action: name, ...fields});
+    host({id, result: "answer"});
+    assert.equal(await answer, "answer", name);
+  }
+  assert.ok(!("openURL" in api) && !("openKiCadLicence" in api));
   await notebookDrops();
   await performanceBoundaries();
   console.log("Passed GTK/WebView2 launch and WebView2 bridge, including ownership of delayed native drops.");

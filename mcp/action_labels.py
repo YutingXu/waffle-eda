@@ -321,6 +321,7 @@ LABELS = {
     "library-duplicate": ["Library: duplicate component"],
     "library-edit-footprint": ["Library: edit footprint"],
     "library-edit-symbol": ["Library: edit symbol"],
+    "library-harvest": ["Add components to a library…"],
     "library-panel": ["Library", "Library panel"],
     "library-sources": ["Library sources…"],
     "library-workspace": ["Library tab", "Library workspace tab"],

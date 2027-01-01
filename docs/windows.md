@@ -18,7 +18,7 @@ Add-AppxPackage -AllowUnsigned .\Waffle-0.8.0.msix
 
 **WebView2 Runtime.** It is preinstalled on Windows 11 and on Windows 10 with current updates. If Waffle says it is missing, install the *Evergreen WebView2 Runtime* from Microsoft, then start Waffle again.
 
-**Uninstall.** Delete the folder, or remove the MSIX in **Settings → Apps**. Waffle keeps its own data in `%LOCALAPPDATA%\Waffle`: the recent-projects list, remembered library files, the window position and the WebView2 profile, which holds editor preferences and autosaves. Delete that folder too to remove everything.
+**Uninstall.** Delete the folder, or remove the MSIX in **Settings → Apps**. Waffle keeps its own data in `%LOCALAPPDATA%\Waffle`: the recent-projects list, remembered library files and folders, the window position and the WebView2 profile, which holds editor preferences and autosaves. Delete that folder too to remove everything.
 
 ## Keys
 

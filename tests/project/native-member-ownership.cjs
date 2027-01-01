@@ -32,13 +32,13 @@ async function reports() {
   const host = {project: () => file.project, doc: () => file.project.documents[0], currentId: () => "doc", revision: () => 1,
     fileSession: () => file, edit: fn => { edits++; fn(); }, on() {}, registerAction() {}, info: m => assert.fail(m)};
   r.attach(host); const remember = () => r.remember(file, {report: {translator: "altium", kinds: []}, provenance: {files: [{name: "source"}]}}, ["doc"], ["source"]);
-  remember(); globalThis.WaffleLazy = {need: async () => [{toLegacy: p => p}, {applyBinding() {}}]};
+  remember(); globalThis.WaffleLazy = {forAction: () => null, need: async () => [{toLegacy: p => p}, {applyBinding() {}}]};
   const bind = () => r.bindSource(host.project(), host.doc(), {identities: []}), linking = bind(); remember();
   await assert.rejects(linking, /stale/); assert.equal(edits, 0); await bind(); assert.equal(edits, 1);
   Object.assign(globalThis, {
     WaffleNavCommon: {el(tag) { const n = {append() {}, setAttribute() {}, classList: {add() {}}, querySelector() {}}; if (tag === "button") buttons.push(n); return n; }},
     WaffleTranslatorRegistry: {get: () => ({label: "Altium"})}, WaffleDocViews: {open(_id, {mount}) { const v = WaffleNavCommon.el("div"); mount(v); return v; }},
-    WaffleLazy: {need: async () => ({useOriginal: () => uses++, originalFiles: () => (reads++, [])})}
+    WaffleLazy: {forAction: () => null, need: async () => ({useOriginal: () => uses++, originalFiles: () => (reads++, [])})}
   });
   const opening = r.openDocument(); file = mkSess(); const entry = remember(); assert.deepEqual([await opening, buttons.length], [null, 0]);
   await r.openDocument(); await buttons[0].onclick(); assert.equal(uses, 1); entry.index = {}; await r.withOriginals([entry.provenance]); assert.equal(reads, 1);

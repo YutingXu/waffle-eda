@@ -91,7 +91,7 @@ globalThis.WaffleAI=(()=>{
     else if(access==="full")args.push("--trust","full");
     return args;
   };
-  const FOREIGN_PROJECT_RE=/\.(?:prjpcb|pcbdoc|schdoc|kicad_pro|kicad_pcb|kicad_sch|brd|sch|epro2?|epcb2?|esch2?|eprj[23]?)$/i;
+  const FOREIGN_PROJECT_RE=/\.(?:prjpcb|pcbdoc|schdoc|kicad_pro|kicad_pcb|kicad_sch|brd|sch|epro2?|epcb2?|esch2?|eprj[23]?|dsn)$/i;
   function verificationSummary(proposal,unit){
     const s=proposal?.summary;
     if(!s||typeof s!=="object"||!s.verification||typeof s.verification!=="object")return null;
@@ -189,7 +189,7 @@ globalThis.WaffleAI=(()=>{
       const hasTarget=Boolean(path||ws||access.value==="full");
       output.textContent=configuration(path,ws);
       copy.disabled=!(okPath&&okWs&&hasTarget&&!foreignWrite);
-      say(status,(path&&!okPath)?"Enter an absolute path to a .waffle project folder/manifest or foreign Altium/KiCad/Eagle/EasyEDA design."
+      say(status,(path&&!okPath)?"Enter an absolute path to a .waffle project folder/manifest or foreign Altium/KiCad/Eagle/EasyEDA/OrCAD design."
         :(ws&&!okWs)?"Enter an absolute workspace directory path."
         :foreignWrite?"Foreign designs open read-only: choose Read only / Propose, or leave Saved project blank and pass a Workspace root."
         :(!hasTarget)?"Enter a project path, workspace root, or select Full trust.":"");

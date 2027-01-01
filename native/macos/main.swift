@@ -4096,12 +4096,14 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                     } catch { DispatchQueue.main.async { self.reply(id, error: error.localizedDescription) } }
                 }
             }
-        case "libraryFolderList", "libraryFolderRead", "libraryFolderWrite", "forgetLibraryFolder":
+        case "personalLibraryFolder", "libraryFolderList", "libraryFolderRead", "libraryFolderWrite", "forgetLibraryFolder":
             let grant = request["grant"], paths = request["paths"], path = request["path"], text = request["text"]
+            let create = request["create"] as? Bool == true
             LibraryFolders.queue.async {
                 do {
                     let value: Any
                     switch action {
+                    case "personalLibraryFolder": value = try LibraryFolders.personal(create: create) as Any? ?? NSNull()
                     case "libraryFolderList": value = try LibraryFolders.list(grant)
                     case "libraryFolderRead": value = try LibraryFolders.read(grant, paths)
                     case "libraryFolderWrite": try LibraryFolders.write(grant, path, text); value = true

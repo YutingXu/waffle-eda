@@ -715,6 +715,8 @@ declare var WaffleChangeTitles: WaffleGen<"WaffleChangeTitles">; // app/packages
 declare var WaffleFabProfilesUI: WaffleGen<"WaffleFabProfilesUI">; // app/packages/fab-outputs/fab-profiles-ui.js
 declare var WaffleFaultNotice: WaffleGen<"WaffleFaultNotice">; // app/shell/problems-diagnostics/fault-notice.js
 declare var WaffleFaults: WaffleGen<"WaffleFaults">; // app/kernel/faults/faults.js
+declare var WaffleLibraryHarvest: WaffleGen<"WaffleLibraryHarvest">; // app/packages/library/library-harvest.js
+declare var WaffleLibraryHarvestUI: WaffleGen<"WaffleLibraryHarvestUI">; // app/packages/library/library-harvest-ui.js
 declare var WaffleNDJSONStream: WaffleGen<"WaffleNDJSONStream">; // app/shared/parsers/ndjson-stream.js
 declare var WaffleCLIAdapters: WaffleGen<"WaffleCLIAdapters">; // app/packages/ai-assistant/cli-adapters.js
 declare var WaffleAgentAccessUI: WaffleGen<"WaffleAgentAccessUI">; // app/packages/ai-assistant/agent-access-ui.js
@@ -872,6 +874,7 @@ declare var WaffleStackupUI: WaffleGen<"WaffleStackupUI">; // app/packages/pcb-s
 declare var WaffleStatusBar: WaffleGen<"WaffleStatusBar">; // app/shell/workbench/status-bar.js
 declare var WaffleTabOverflow: WaffleGen<"WaffleTabOverflow">; // app/shell/ui/tab-overflow.js
 declare var WaffleTestpointManager: WaffleGen<"WaffleTestpointManager">; // app/packages/drc/testpoint-manager.js
+declare var WaffleThirdParty: WaffleGen<"WaffleThirdParty">;
 declare var WaffleToolbarsPage: WaffleGen<"WaffleToolbarsPage">; // app/shell/workbench/toolbars-page.js
 declare var WaffleTrueType: WaffleGen<"WaffleTrueType">; // app/shared/pdf-fonts/truetype.js
 declare var WaffleUIGallery: WaffleGen<"WaffleUIGallery">; // app/shell/ui/gallery.js
@@ -1023,6 +1026,8 @@ declare var WaffleEagleImport: WaffleGen<"WaffleEagleImport">; // app/import-eag
 declare var WaffleEasyEDAExport: WaffleGen<"WaffleEasyEDAExport">; // app/export-easyeda.js
 declare var WaffleEasyEDALog: WaffleGen<"WaffleEasyEDALog">; // app/import-easyeda-log.js
 declare var WaffleEasyEDAImport: WaffleGen<"WaffleEasyEDAImport">; // app/import-easyeda.js
+declare var WaffleOrcadRecords: WaffleGen<"WaffleOrcadRecords">; // app/orcad-records.js
+declare var WaffleOrcadImport: WaffleGen<"WaffleOrcadImport">; // app/import-orcad.js
 declare var WaffleEasyEDAProWriter: WaffleGen<"WaffleEasyEDAProWriter">; // app/export-easyeda-pro.js
 declare var WaffleEasyEDAStandardWriter: WaffleGen<"WaffleEasyEDAStandardWriter">; // app/export-easyeda-standard.js
 declare var WaffleECO: WaffleGen<"WaffleECO">; // app/eco.js

@@ -284,7 +284,7 @@ function cases(page) {
   add("Save a library component to a folder", async () => {
     await selectDefinition("std-r", "Resistor");
     await componentCommand("Save to folder…");
-    await dialog("Save to folder").getByRole("combobox", {name:"Library folder", exact:true}).waitFor();
+    await dialog("Save to folder").getByRole("combobox", {name:"Library", exact:true}).waitFor();
   });
   add("Manage KiCad 3D model folders", async () => {
     await action("library-sources");
@@ -435,6 +435,27 @@ function cases(page) {
       await closeLibraryTab();
     }});
   }
+  add("Add components to a library without an Altium project", async () => {
+    await action("library-harvest");
+    await dialog("Add components to a library").getByText("No Altium project", {exact:true}).waitFor();
+  });
+  // Last: it opens another project.
+  add("Add an Altium project's components to a library", async () => {
+    await page.evaluate(() => {
+      const input = Object.assign(document.createElement("input"), {type:"file", multiple:true, id:"geometry-altium-files", hidden:true});
+      document.body.append(input);
+    });
+    const dir = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
+    await page.locator("#geometry-altium-files").setInputFiles(["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"].map(name => path.join(dir, name)));
+    await page.evaluate(() => { window.geometryAltium = WaffleNavHost.openFiles([...document.getElementById("geometry-altium-files").files]); });
+    const report = page.locator(".import-report:visible"), here = button(dialog("Open project"), "Open here");
+    await report.or(here).first().waitFor();
+    if (await here.isVisible()) await here.click();
+    await report.waitFor();
+    await page.evaluate(() => document.getElementById("geometry-altium-files").remove());
+    await action("library-harvest");
+    await dialog("Add components to a library").locator("tbody tr").first().waitFor();
+  });
   return outcomes;
 }
 

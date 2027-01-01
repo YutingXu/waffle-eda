@@ -40,7 +40,7 @@ globalThis.WaffleUIGallery = (() => {
     };
     const recorder = () => {
       const r = k.el("span", "ui-shortcut-recorder"), help = k.el("small");
-      help.append("Press keys · ", keycap("Enter", "keycap"), " to finish · ", keycap("Escape", "keycap"), " to cancel");
+      help.append("· ", keycap("Enter", "inline"), " · ", keycap("Escape", "inline"));
       r.append(keycap("Mod+K", "inline"), help); return r;
     };
     const menu = () => {
@@ -521,7 +521,7 @@ globalThis.WaffleUIGallery = (() => {
         specimen("Toasts", toast("info"), toast("ok"), toast("warn")),
         specimen("Status lines", k.statusLine("Saved 2 minutes ago"), k.statusLine("Counting matches…", {busy: true}), k.statusLine("3 links are broken", {tone: "danger"}))),
       family("notice", "Notices", "An inline note about a surface's state: stale, offline, read-only, partial.",
-        specimen("Warnings", k.notice({tone: "warning", items: ["No board outline.", "No plated holes."]})),
+        specimen("Warnings", k.notice({tone: "warning", items: ["No board outline.", "No plated holes."]}), k.notice({tone: "warning", title: "2 footprints are not in the selected files.", details: ["OPA_DUAL → SOIC-8", "LDO → SOT-223"]})),
         specimen("Tones", k.notice({text: "This view shows the saved revision."}), k.notice({tone: "info", title: "Read-only.", text: "Opened from a Git revision."}),
           k.notice({tone: "warning", title: "Stale.", text: "The board changed after this preview.", actions: [b("Refresh", {size: "sm"})]}),
           k.notice({tone: "danger", title: "Offline.", text: "The datasheet source cannot be reached.", actions: [b("Try again", {size: "sm"})]})),
