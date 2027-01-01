@@ -51,7 +51,7 @@ The exploration version was three identical flat rhombi seen dead-on. That is th
 
 ## Release flavours
 
-Names come from `docs/releases.md`. They are labelled by build order, not version number: Apricot, Butter, Cinnamon, Dark Chocolate, Espresso, Fig, Ginger, Hazelnut. A flavour **glazes the pocket floors and walls and tints the via ring**. Nothing else changes, so every release is recognisably the same icon and the colour shows at Dock size.
+Names come from `docs/releases.md`. They are labelled by build order, not version number: Apricot, Butter, Coconut, Dark Chocolate, Espresso, Fig, Ginger, Hazelnut. A flavour **glazes the pocket floors and walls and tints the via ring**. Nothing else changes, so every release is recognisably the same icon and the colour shows at Dock size.
 
 | Order | Flavour | Pool (far / near) | Walls | Via ring |
 |---|---|---|---|---|

@@ -23,7 +23,7 @@ const put = (p, s) => { fs.writeFileSync(p, s); return s; };
 const uri = s => 'data:image/svg+xml;base64,' + Buffer.from(s).toString('base64');
 
 // ---------------------------------------------------------------------------
-// Flavours, in build order (docs/releases.md: Apricot, Butter, Cinnamon, Dark Chocolate,
+// Flavours, in build order (docs/releases.md: Apricot, Butter, Coconut, Dark Chocolate,
 // Espresso, Fig, Ginger, Hazelnut). A flavour glazes the pocket floors and tints the
 // via ring. Nothing else moves.
 const FLAVOURS = [
