@@ -178,6 +178,20 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(said, newViolations(D.compare(one, two, {drc: true})));
   }
 
+  // The worker has every file that the import of a revision needs, whatever the format.
+  for (const file of ["altium/pidp11-io-expander/PiDP11IOExpander.PcbDoc", "altium/pidp11-io-expander/PiDP11IOExpander.SchDoc", "import/demo.kicad_pcb",
+    "import/child.kicad_sch", "import/demo-eagle.brd", "import/demo-easyeda-pcb.json", "import/demo-easyeda.epro", "orcad/cutiepi/CutiePi_V2.3-20210409.DSN"]) {
+    const reader = coldWorker("packages/history-diff-merge/diff-worker.js"), data = fs.readFileSync(path.join(__dirname, "../fixtures", file)).toString("base64");
+    const side = digit => ({blob: digit.repeat(64), files: [{name: path.basename(file), data}]});
+    let reply; reader.postMessage = m => { reply = m; };
+    await reader.onmessage({data: {history: true, sources: true, before: side("1"), after: side("2")}});
+    assert.ok(reply?.result, file + ": " + reply?.error);
+    if (/\.PcbDoc$/.test(file)) {   // and the same worker can still check boards of several stacks
+      await reader.onmessage({data: {before: split, after: split, opts: {drc: true}}});
+      assert.ok(reply?.result && reader.WaffleMaskOpenings, reply?.error || "the stack readers are loaded after an import");
+    }
+  }
+
   const route = coldWorker("packages/pcb-routing/route-suggest-worker.js");
   let routeReply;
   route.postMessage = reply => { routeReply = reply; };
