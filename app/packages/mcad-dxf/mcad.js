@@ -1183,48 +1183,6 @@ globalThis.WaffleMCAD = (() => {
 
   // ---------------------------------------------------------------- apply
   const newId = () => A()?.id ? A().id() : "m" + Math.random().toString(36).slice(2, 12);
-  // Many tools write a curve as short lines: runs of lines are fitted with arcs, the arcs the file states stay as they are.
-  // An arc further from its lines than two outlines may be apart would change the shape, and the file would propose it again.
-  function fitRuns(contour, chordTolerance) {
-    const B = BS(), at = contour.findIndex(s => s.kind === "arc"), out = [], fit = {fitArcs: true, chordTolerance};
-    if (at < 0) return B.polySegments(contour.map(s => s.a), true, fit);
-    let run = [];
-    const flush = () => { out.push(...B.polySegments(run, false, fit)); run = []; };
-    for (const s of [...contour.slice(at), ...contour.slice(0, at)]) if (s.kind === "arc") { flush(); out.push(s); } else run.push(...run.length ? [s.b] : [s.a, s.b]);
-    flush();
-    return out;
-  }
-  function setOutline(doc, {after, before, source}) {
-    const B = BS();
-    if (!B) { doc.outline = after.outline.map(p => [p[0], p[1]]); return; }
-    // A contour the proposal leaves alone keeps the board's own segments, points and voids, untouched.
-    const tol = matchTolerance(source), own = joined(B.current(doc)), outline = doc.outline, used = new Set(), flat = c => B.flattenContour(c);
-    const segments = (points, exact) => exact?.length ? fitRuns(exact, tol) : B.polySegments(points, true, {fitArcs: true, chordTolerance: tol});
-    const keep = own && samePoly(flat(own.contour), after.outline), mine = (own?.cutouts || []).map(flat);
-    const exact = after.cutoutContours?.length === (after.cutouts || []).length ? after.cutoutContours : [];
-    // A proposal made before islands were written has the cutout alone on both of its sides.
-    const alone = mine.map((_, i) => { const r = B.cutoutRegion(own, i); return r && flat(r.contour); });
-    const kept = (after.cutouts || []).map(c => {
-      const same = before?.cutouts?.some(b => samePoly(b, c)), k = mine.findIndex((q, i) => !used.has(i) && (samePoly(q, c) || same && alone[i] && samePoly(alone[i], c)));
-      used.add(k); return k;
-    });
-    // An island in a changed cutout is a loop that the file joins to it. Arcs are fitted to the loops, not to the ring: they would
-    // part the two ends of the line that joins them, and the next file would not find the island.
-    const raw = i => exact[i]?.length ? exact[i] : B.polySegments(after.cutouts[i], true);
-    const apart = (after.cutouts || []).map((c, i) => kept[i] >= 0 ? null : G.WaffleBoardShapeSources.cutApart(raw(i)));
-    const shape = B.apply(doc, {contour: keep ? own.contour : segments(after.outline, after.contour),
-      cutouts: (after.cutouts || []).map((c, i) => kept[i] >= 0 ? own.cutouts[kept[i]] : apart[i] ? raw(i) : segments(c, exact[i]))}, "mcad");
-    if (keep) { shape.contour = own.contour; doc.outline = outline; shape.sig = B.signature(outline); }
-    kept.forEach((k, i) => {
-      if (k < 0) {
-        if (apart[i]) G.WaffleBoardShapeSources.keepIslands(shape, i, fitRuns(apart[i].contour, tol), apart[i].cutouts.map(l => fitRuns(l, tol)), shape.cutouts[i]);
-        return;
-      }
-      shape.cutouts[i] = own.cutouts[k];
-      const region = B.cutoutRegion(own, k);
-      if (region) (shape.cutoutRegions ||= {})[i] = region;
-    });
-  }
   function apply(project, doc, p) {
     if (!p.id) pcbOf(project, doc);
     else if (pendingProposal(project, doc, p.id) !== p) throw Error("This MCAD proposal does not belong to this board.");
@@ -1251,7 +1209,7 @@ globalThis.WaffleMCAD = (() => {
           throw Error("This placement no longer matches the assembly variant. Import the MCAD changes again.");
         moves.set(part.id, p.after); return {};
       }
-      case "outline": setOutline(doc, p); return {outline: true};
+      case "outline": G.WaffleBoardShapeSources.updateOutline(doc, p, matchTolerance(p.source), samePoly); return {outline: true};
       case "hole-add": {
         const a = p.after, s = a.slot ? slotMetrics(a.d, a.slot) : null;
         const w = s ? (a.plated ? r4(s.length + 0.6) : s.length) : (a.plated ? r4(a.d + 0.6) : a.d);

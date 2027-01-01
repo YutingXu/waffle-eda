@@ -479,5 +479,47 @@ globalThis.WaffleBoardShapeSources = (() => {
     // An island runs the other way round than the cutout; a second cutout joined by a line runs the same way.
     return cutouts.length && cutouts.every(c => area.get(c) * area.get(contour) < 0) ? {contour, cutouts} : null;
   }
-  return Object.assign(shape, {keepIslands, joinIslands, cutApart, chain, shapeFromLoops, fromSegments, fromItems, fromComponent, itemSegments, cutInContours});
+  // Many tools write a curve as short lines: runs of lines are fitted with arcs, the arcs the file states stay as they are.
+  // An arc further from its lines than two outlines may be apart would change the shape, and the file would propose it again.
+  function fitRuns(contour, chordTolerance) {
+    const at = contour.findIndex(s => s.kind === "arc"), out = [], fit = {fitArcs: true, chordTolerance};
+    if (at < 0) return polySegments(contour.map(s => s.a), true, fit);
+    let run = [];
+    const flush = () => { out.push(...polySegments(run, false, fit)); run = []; };
+    for (const s of [...contour.slice(at), ...contour.slice(0, at)]) if (s.kind === "arc") { flush(); out.push(s); } else run.push(...run.length ? [s.b] : [s.a, s.b]);
+    flush();
+    return out;
+  }
+  // Give a board the outline and cutouts that a mechanical file proposes (mcad.js). samePoly: two outlines are one within tol.
+  function updateOutline(doc, {after, before}, tol, samePoly) {
+    const B = shape;
+    // A contour the proposal leaves alone keeps the board's own segments, points and voids, untouched.
+    const own = joinIslands(B.current(doc)), outline = doc.outline, used = new Set(), flat = c => B.flattenContour(c);
+    const segments = (points, exact) => exact?.length ? fitRuns(exact, tol) : B.polySegments(points, true, {fitArcs: true, chordTolerance: tol});
+    const keep = own && samePoly(flat(own.contour), after.outline), mine = (own?.cutouts || []).map(flat);
+    const exact = after.cutoutContours?.length === (after.cutouts || []).length ? after.cutoutContours : [];
+    // A proposal made before islands were written has the cutout alone on both of its sides.
+    const alone = mine.map((_, i) => { const r = B.cutoutRegion(own, i); return r && flat(r.contour); });
+    const kept = (after.cutouts || []).map(c => {
+      const same = before?.cutouts?.some(b => samePoly(b, c)), k = mine.findIndex((q, i) => !used.has(i) && (samePoly(q, c) || same && alone[i] && samePoly(alone[i], c)));
+      used.add(k); return k;
+    });
+    // An island in a changed cutout is a loop that the file joins to it. Arcs are fitted to the loops, not to the ring: they would
+    // part the two ends of the line that joins them, and the next file would not find the island.
+    const raw = i => exact[i]?.length ? exact[i] : B.polySegments(after.cutouts[i], true);
+    const apart = (after.cutouts || []).map((c, i) => kept[i] >= 0 ? null : cutApart(raw(i)));
+    const made = B.apply(doc, {contour: keep ? own.contour : segments(after.outline, after.contour),
+      cutouts: (after.cutouts || []).map((c, i) => kept[i] >= 0 ? own.cutouts[kept[i]] : apart[i] ? raw(i) : segments(c, exact[i]))}, "mcad");
+    if (keep) { made.contour = own.contour; doc.outline = outline; made.sig = B.signature(outline); }
+    kept.forEach((k, i) => {
+      if (k < 0) {
+        if (apart[i]) keepIslands(made, i, fitRuns(apart[i].contour, tol), apart[i].cutouts.map(l => fitRuns(l, tol)), made.cutouts[i]);
+        return;
+      }
+      made.cutouts[i] = own.cutouts[k];
+      const region = B.cutoutRegion(own, k);
+      if (region) (made.cutoutRegions ||= {})[i] = region;
+    });
+  }
+  return Object.assign(shape, {updateOutline, keepIslands, joinIslands, cutApart, chain, shapeFromLoops, fromSegments, fromItems, fromComponent, itemSegments, cutInContours});
 })();
