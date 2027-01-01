@@ -165,11 +165,7 @@ globalThis.WaffleSchObjects = (() => {
       }
       case "image": if (i.asset && globalThis.WaffleNotebookImages) return WaffleNotebookImages.bounds(i);
       // Earlier projects store upright images as inline data.
-      case "textframe": return frameBounds(i);
-      case "compilemask": {
-        const b = frameBounds(i), t = maskCaptionAt(i);   // A long caption runs out of the mask.
-        return t ? [b[0], b[1], Math.max(b[2], t.x + globalLabelWidth(t.label) * t.size / SIZE * 1.15), Math.max(b[3], t.y + t.size * 1.3)] : b;
-      }
+      case "textframe": case "compilemask": return frameBounds(i);
       case "blanket": return Array.isArray(i.points) && i.points.length >= 3 ? A.bounds(i.points) : frameBounds(i);
       default: return [i.x - .5, i.y - .5, i.x + .5, i.y + .5];
     }
@@ -237,9 +233,13 @@ globalThis.WaffleSchObjects = (() => {
   // On the sheet the triangle stands for an enabled mask without a caption of its own.
   const maskLabel = i => i.enabled === false ? maskCaption(i) : i.text || "";
   const maskRoomy = i => Math.abs(i.w) > 4 && Math.abs(i.h) > 2.4;
+  // A caption may run out of its mask. Its painted bounds are for the canvas's repaint only: box(), which frames,
+  // channels, selection and alignment read, is the mask's own rectangle.
   function maskCaptionAt(i) {
-    const label = maskRoomy(i) && maskLabel(i), [x, y] = frameBounds(i);
-    return label ? {label, x:x + (i.enabled === false ? 1.2 : 3.2), y:y + 1.1, size:SIZE * .82} : null;
+    const label = maskRoomy(i) && maskLabel(i), b = frameBounds(i);
+    if (!label) return null;
+    const size = SIZE * .82, x = b[0] + (i.enabled === false ? 1.2 : 3.2), y = b[1] + 1.1;
+    return {label, size, x, y, bounds:[x, y, x + globalLabelWidth(label) * .82 * 1.35, y + size * 1.3]};   // Bold is up to a third wider.
   }
   function maskedExport(docs, defs, {sheets = false} = {}) {
     // A sheet without a mask item has nothing masked, so only a sheet with one is searched.
@@ -864,7 +864,7 @@ globalThis.WaffleSchObjects = (() => {
     }
     if (o.selected && o.schBox) {
       const resizeGrips = grips(i);
-      o.schBox(i.kind === "compilemask" ? frameBounds(i) : box(i), resizeGrips.length > 0);
+      o.schBox(box(i), resizeGrips.length > 0);
       const S = SCH();
       if (S?.grip) for (const q of i.kind === "bus" || i.kind === "signalharness" ? i.points : [...hotspots(i), ...resizeGrips.map(g => g.at)]) S.grip(ctx, q, scale);
     }
@@ -1222,7 +1222,7 @@ globalThis.WaffleSchObjects = (() => {
     addControls(panel, (ui, target) => ui.partParameters(target, part, def, c, toolHost), c.info);
   }
   const exported = {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, LABELS, kindLabel, isBus, busGroup:group, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busSlots, busNetworks,
-    isFrame, frameBounds, frameContents, maskedIds, maskedExport, blanketContains, blanketPerimeter, blanketNets, grips, hasEntries, reflow, resizeAt, withEntryWires, editEntries, resizeBox, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
+    isFrame, frameBounds, frameContents, maskedIds, maskCaptionAt, maskedExport, blanketContains, blanketPerimeter, blanketNets, grips, hasEntries, reflow, resizeAt, withEntryWires, editEntries, resizeBox, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
     hotspots, netSources, portShape, directiveText, box, hit, entryBox, entryAt, edgeAt, validateItem, draw, text, textWidth, hops, hopPath, shownParams, drawParams, make, powerStyleFor, isPort, portsOf, layoutEntries,
     fitSymbol, syncEntries, handles, command, live, click, preview, finish, rotatable, upright, turnable, floatingTurns, cancel, active, dblclick, inspector,
     partParameters, directives, toolHost, owns:i => KINDS.has(i?.kind)};

@@ -562,6 +562,9 @@ globalThis.WaffleCanvas = (() => {
       const rotation=-(i.direction||0)*90,d=A.rotate([1,0],rotation),mark=objects.POWER[i.style];
       const offset=A.rotate([mark===4||mark===8?5.3:3.25,0],rotation),at=[i.x+offset[0],i.y+offset[1]];
       b=union(b,paintedTextBox(i.text,size,d[0]>.5?"left":d[0]<-.5?"right":"center",at,0,d[1]>.5?"top":d[1]<-.5?"bottom":"middle"));
+    }else if(i.kind==="compilemask"){
+      const caption=objects.maskCaptionAt(i);
+      if(caption)b=union(b,caption.bounds);
     }
     return expand(b,.25);
   }

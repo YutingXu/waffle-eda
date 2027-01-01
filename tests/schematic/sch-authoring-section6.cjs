@@ -362,7 +362,7 @@ const makeProject = (name = "Sec6", lib = [R_DEF, C_DEF, U_DEF]) => {
       assert.equal(ids(), ids(), "a file just opened is searched once");
       m.x = 40; assert.equal(ids().size, 0, "a dragged mask lets go before the edit is recorded");
       m.x = 0; assert.equal(ids().size, 1);
-      assert.ok(S.box(m)[2] > 40 && S.box({...m, text: ""})[2] === 30, "the box holds a long caption");
+      assert.ok(S.box(m)[2] === 30 && S.maskCaptionAt(m).bounds[2] > 40, "a long caption is painted past the mask, not part of its box");
     } finally { globalThis.WaffleNavHost = held; WaffleUndoStore.reset(); }
   }
   assert.ok(!A.connectivity(sch, defs).nets.some(n => n.name === "MASKED_NET"));
