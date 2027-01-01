@@ -636,7 +636,7 @@ globalThis.WaffleReviewAnnotate = (() => {
     try {
       const anchor = anchorFor(target, S.world || [(cur[0] + cur[2]) / 2, (cur[1] + cur[3]) / 2]);
       // A comment is kept with the project: no document changes.
-      if (c.cmd.edit(() => { made = RC().add(host.project(), {doc: doc.id, anchor, text, author: (RCUI().author?.() || "Reviewer")}); }, undefined, [{fields: true}]) === false) return;
+      if (c.cmd.edit(() => { made = RC().add(host.project(), {doc: doc.id, anchor, text, author: (RCUI().author?.() || "Reviewer")}); }, undefined, [{fields: ["review"]}], {documents: [], items: []}) === false) return;
     } catch (err) { c.say(err.message); return; }
     c.text.value = "";
     closeComposer();

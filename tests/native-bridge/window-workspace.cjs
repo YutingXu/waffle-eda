@@ -686,18 +686,19 @@ require("../support/async-suite.cjs")(async () => {
       localState: {projectWindows: {version: W.version, project, owner: primary, current: detached, saved: []}},
       on(fn) { sessionListeners.add(fn); return () => sessionListeners.delete(fn); },
       draftMetrics: () => ({error: activeError}),
-      setView: async () => true, requireClosure: async () => {}, completeFor: () => true,
+      setView: async () => true, flushDrafts: async () => {}, requireClosure: async () => {}, completeFor: () => true,
       workspaceDocuments: async () => [docs[1]]
     };
     activeWriterSession = writerSession;
     const emit = (ev, detail) => { for (const fn of sessionListeners) fn(ev, detail); };
     const sentBroadcasts = [];
+    let writerRev = 1;
     const writerHost = {
       project: () => ({id: project, name: "Project", documents: docs}),
-      currentId: () => board, folderProject: () => activeWriterSession, authoredRevision: () => 1,
+      currentId: () => board, folderProject: () => activeWriterSession, authoredRevision: () => writerRev,
       on() {}, onEdit() {}, info: m => { throw Error(m); }, afterWorkspaceGesture: fn => fn()
     };
-    const {client: writerWin} = clientOf({
+    const {client: writerWin, scope: writerScope} = clientOf({
       crypto, WaffleNavHost: writerHost, WafflePrefs: {get: () => true},
       WaffleHost: {async workspaceWindow({operation, value}) {
         if (operation === "describe") return {writer: true, project, window: primary, tab: board};
@@ -798,6 +799,29 @@ require("../support/async-suite.cjs")(async () => {
     recoverResolve?.(mirrorRecover);
     await Promise.resolve();
     assert.equal(mirrorWarnings.length, beforeLazy, "late WaffleRecover load after writer-unavailable does not show stale warning");
+
+    // 6. Detached-window Undo/Redo gates on requesting doc ID with {silent: true} and passes doc ID to editor.historyGo();
+    // mirror arrival terminates any active live session via WaffleKernelHost.get("collab").leave(true).
+    const historyCalls = [], guardCalls = [];
+    writerScope.WaffleKernelHost.provide("collab", Object.freeze({
+      guardDocument(id, opts) {
+        guardCalls.push([id, opts]);
+        return id === board ? "Alice is editing Board." : "";
+      },
+      isDocumentBlocked: id => id === board,
+      guardObjects: () => "",
+      leave: () => {}
+    }));
+    writerHost.historyGo = (dir, tree, reqDoc) => { historyCalls.push([dir, tree, reqDoc]); writerRev++; };
+    const undoAns = await writerWin.serve({from: secondary, value: {kind: "undo", data: {document: schematic}}});
+    assert.equal(undoAns.revision, writerRev, "detached window Undo on unlocked schematic succeeds even when main window's active board is locked");
+    assert.deepEqual(historyCalls, [[-1, null, schematic]], "detached window forwards requesting document ID into editor.historyGo()");
+    assert.deepEqual(guardCalls, [[schematic, {silent: true}]], "detached window checks guardDocument with {silent: true}");
+    const mirrorLeaveCalls = [];
+    mirrorScope.WaffleKernelHost.provide("collab", Object.freeze({leave: immediate => mirrorLeaveCalls.push(immediate)}));
+    assert.deepEqual(mirrorLeaveCalls, [true], "late collab registration in an active mirror tears down live session via collab.leave(true)");
+    await mirrorWin.receive({type: "arrival", tab: schematic});
+    assert.deepEqual(mirrorLeaveCalls, [true, true], "mirror window arrival also tears down live session via collab.leave(true)");
   }
   console.log("Window workspaces preserve tab ownership, recover removed documents, refresh after writer replacement, and publish the writer's edits only");
 });

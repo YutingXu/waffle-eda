@@ -116,6 +116,30 @@ function counters() {
       return v.stage(rank, key, (...x) => { if (wake.counting) wake.sources.set(name, (wake.sources.get(name) || 0) + 1); return callback(...x); }, o);
     }};
   }});
+  // Count worker-hosted online DRC passes (WaffleLivePourClient.check with operation: "online").
+  const drc = window.pcDrc = {calls: 0, items: 0, wrapped: false};
+  let livePourClient;
+  Object.defineProperty(window, "WaffleLivePourClient", {configurable: true, get: () => livePourClient, set(v) {
+    if (!v || typeof v.check !== "function") { livePourClient = v; return; }
+    const orig = v.check;
+    drc.wrapped = true;
+    livePourClient = Object.freeze({...v, pcWrapped: true, check(doc, defs, project, still, options, session) {
+      const p = orig.call(this, doc, defs, project, still, options, session);
+      if (options?.operation === "online") {
+        return Promise.resolve(p).then(res => {
+          if (res && res.mode !== "none") {
+            drc.calls++;
+            const n = typeof res.checked === "number" ? res.checked
+              : res.mode === "full" ? (res.dirty || doc?.items?.length || 0)
+              : (res.dirty || 0);
+            drc.items += n;
+          }
+          return res;
+        });
+      }
+      return p;
+    }});
+  }});
 }
 // In-page instrumentation of the live session (installed after start or join; again after a replica swap).
 function instrument() {
@@ -147,13 +171,36 @@ function instrument() {
   r.snapshot = function () { const t = performance.now(), s = snapshot.call(this); pc.snapshots.push({ms: performance.now() - t}); return s; };
   r.pcDiff = diff;
   if (!pc.frameHook) { pc.frameHook = true; H.on("frame", () => pc.frames.push(now())); }
-  pc.drc ||= {calls: 0, items: 0};
+  pc.drc = window.pcDrc ||= {calls: 0, items: 0, wrapped: false};
   return Object.isFrozen(H);
 }
 // The guest's change-set reading after an edit: journal syncs (a full one compares every object),
 // the board's journal range (what online DRC, redraw, minimap, pours and Design Insights read), and
-// the items online DRC hands to WaffleRules.drc (wrapped once the rules module has loaded).
+// the items online DRC checks (worker-hosted via WaffleLivePourClient.check, or main-thread
+// WaffleRules.drc when running without a worker).
 function scopeMark() {
+  pc.drc = window.pcDrc ||= pc.drc || {calls: 0, items: 0, wrapped: false};
+  const LPC = globalThis.WaffleLivePourClient;
+  if (LPC && !LPC.pcWrapped && typeof LPC.check === "function") {
+    const orig = LPC.check;
+    pc.drc.wrapped = true;
+    globalThis.WaffleLivePourClient = Object.freeze({...LPC, pcWrapped: true, check(doc, defs, project, still, options, session) {
+      const p = orig.call(this, doc, defs, project, still, options, session);
+      if (options?.operation === "online") {
+        return Promise.resolve(p).then(res => {
+          if (res && res.mode !== "none") {
+            pc.drc.calls++;
+            const n = typeof res.checked === "number" ? res.checked
+              : res.mode === "full" ? (res.dirty || doc?.items?.length || 0)
+              : (res.dirty || 0);
+            pc.drc.items += n;
+          }
+          return res;
+        });
+      }
+      return p;
+    }});
+  }
   const R = globalThis.WaffleRules;
   if (R && !R.pcWrapped && !Object.isFrozen(R)) {
     const drc = R.drc;
@@ -162,13 +209,15 @@ function scopeMark() {
   }
   const U = WaffleJournal, board = WaffleNavHost.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000);
   const seq = U.changed(board, null).seq, st = U.stats();
-  return {full: st.full, scoped: st.scoped, seq, drcCalls: pc.drc.calls, drcItems: pc.drc.items, drcWrapped: !!globalThis.WaffleRules?.pcWrapped};
+  const drcWrapped = !!(pc.drc.wrapped || globalThis.WaffleLivePourClient?.pcWrapped || globalThis.WaffleRules?.pcWrapped);
+  return {full: st.full, scoped: st.scoped, seq, drcCalls: pc.drc.calls, drcItems: pc.drc.items, drcWrapped};
 }
 function scopeSince(m) {
   const U = WaffleJournal, board = WaffleNavHost.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000);
   const range = U.changed(board, m.seq), st = U.stats();
+  const drcWrapped = !!(m.drcWrapped || pc.drc.wrapped || globalThis.WaffleLivePourClient?.pcWrapped || globalThis.WaffleRules?.pcWrapped);
   return {fullSyncs: st.full - m.full, scopedSyncs: st.scoped - m.scoped, journalIds: range.ids ? range.ids.size : "unknown",
-    drcCalls: pc.drc.calls - m.drcCalls, drcItems: pc.drc.items - m.drcItems, drcWrapped: m.drcWrapped};
+    drcCalls: pc.drc.calls - m.drcCalls, drcItems: pc.drc.items - m.drcItems, drcWrapped};
 }
 function stat(xs) {
   xs = xs.filter(x => Number.isFinite(x)).sort((a, b) => a - b);

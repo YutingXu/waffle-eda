@@ -37,12 +37,14 @@ A.validate(base);
 let project = A.project("Mine", [def]);
 const notes = [];
 const listeners = new Map();
+let currentCam = {cx: 0, cy: 0, scale: 1, flipped: false, rotation: 0}, sealHistoryCalls = 0, currentDocId = null;
+const cameraRestores = [];
 const host = {
   project: () => project, revision: () => 1, isDirty: () => false, drag: () => null, tool: () => "select", selection: () => [], defs: () => new Map(),
-  docById: id => project.documents.find(d => d.id === id), currentId: () => project.documents[0].id, selectDocument() {}, panes: () => [],
-  view: () => ({camera: () => ({cx: 0, cy: 0, scale: 1, flipped: false}), worldToScreen: p => p, screenToWorld: p => p}), canvas: () => null, pointer: () => null,
-  derive(fn) { fn(); }, markUnsaved() {}, info(text) { notes.push(String(text)); }, undoSteps: () => ({history: [], future: []}), redraw() {},
-  async replaceProject(p, o) { if (o.current && !o.current()) return false; project = p; return true; },
+  docById: id => project.documents.find(d => d.id === id), currentId: () => currentDocId ?? project.documents[0].id, selectDocument(id) { currentDocId = id; }, panes: () => [],
+  view: () => ({camera: () => ({...currentCam}), restoreCamera(c) { currentCam = {...currentCam, ...c}; cameraRestores.push({...currentCam}); }, worldToScreen: p => p, screenToWorld: p => p}), canvas: () => null, pointer: () => null,
+  derive(fn) { fn(); }, markUnsaved() {}, sealHistory() { sealHistoryCalls++; }, info(text) { notes.push(String(text)); }, undoSteps: () => ({history: [], future: []}), redraw() {},
+  async replaceProject(p, o) { if (o.current && !o.current()) return false; project = p; currentDocId = null; return true; },
   on(type, fn) { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type).add(fn); return () => listeners.get(type).delete(fn); },
   registerAction() {}, addRenderer: () => () => {}
 };
@@ -480,7 +482,9 @@ require("../support/async-suite.cjs")(async () => {
   const previousVector = r.vv();
   J.record(project, {doc: board, items: [via]}); signal(); Live.flush();
   assert.equal(planned, 1, "a no-op never installs a pending publication timer"); assert.deepEqual(r.vv(), previousVector);
-  // A hit restores just the blocked geometry and still publishes a genuine independent edit.
+  // A soft-lock conflict in commitNow() refuses and reverts the ENTIRE conflicted batch atomically
+  // so zero ops from the batch are published (preventing detached copper across coupled objects).
+  const originalY = via.y;
   joint.x += 9; via.y++;
   J.record(project, [{doc: sheet, items: [joint]}, {doc: board, items: [via]}]); signal();
   const originalX = via.x;
@@ -488,12 +492,17 @@ require("../support/async-suite.cjs")(async () => {
   sent.length = 0; Live.flush();
   assert.equal(sent.filter(m => m.kind === "ops").length, 0, "a flush during the next gesture does not publish its pose");
   assert.equal(via.x, originalX + 12, "the tentative drag remains visible");
-  finishViaMove(true); // Escape restores the mark, then publishes the preceding completed edit.
+  finishViaMove(true); // Escape restores the mark, then reconciles the preceding batch atomically.
   assert.equal(via.x, originalX);
+  assert.equal(via.y, originalY, "unlocked item in the same conflicted batch is rolled back atomically");
   assert.equal(joint.x, 1); assert.equal(sheet.items, sheetItems);
-  assert.deepEqual(derives.at(-1).map(x => x.items.map(i => i.id)), [["joint"]]);
+  assert.deepEqual(derives.at(-1).map(x => x.items.map(i => i.id)), [["joint"], ["v1"]]);
+  assert.equal(sent.filter(m => m.kind === "ops").length, 0, "zero ops published from a soft-lock conflicted batch");
+  assert.deepEqual(remote.raw(), r.raw());
+  // A subsequent independent edit touching only unlocked objects still publishes cleanly.
+  sent.length = 0; via.y++; J.record(project, {doc: board, items: [via]}); signal(); Live.flush();
   const unlocked = sent.find(m => m.kind === "ops");
-  assert.deepEqual(unlocked.body.ops.map(op => [op.o, op.k]), [["v1", "y"]], "rollback never publishes the next drag preview");
+  assert.deepEqual(unlocked.body.ops.map(op => [op.o, op.k]), [["v1", "y"]], "independent unlocked edit publishes cleanly");
   remote.receive(clone(unlocked.body)); assert.deepEqual(remote.raw(), r.raw());
   r.commit = orig;
   // A normal peer edit arrives during both Escape and Drop. It is received in order,
@@ -600,5 +609,167 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(readCell(), "Measured");
   assert.ok(!sent.some(message => message.kind === "ops"));
   Live.leave(true); store.reset(); host.derive = originalDerive;
-  console.log("collab-session: ok (verified authors, host-only catch-up, merge and restore boundary, restore checks, timers, host-only start, forged-start reset, rejoin, format owner, set-aside, versions, Join recognition, journaled tables, Undo and table locks)");
+
+  // ---- Track A regressions: derived pour skip, historyTouches undo enforcement, post-session Undo seal,
+  // Follow auto-cancel, First Save survival, and WaffleKernelHost "collab" service ----
+  {
+    const collabSvc = globalThis.WaffleKernelHost?.get?.("collab");
+    assert.ok(collabSvc && collabSvc.syncPoursExcluded === true, "WaffleKernelHost collab service registered");
+    project = clone(base); currentDocId = project.documents[1].id;
+    currentCam = {cx: 0, cy: 0, scale: 1, flipped: false, rotation: 0};
+    cameraRestores.length = 0; sent.length = 0;
+    await Live.start("local", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456");
+    wire.onState("open", {peers: 1});
+    const peerR = C.create({replica: HOST, snapshot: clone(Live.session().r.snapshot())});
+    say("hello", {name: "Peer", has: true, vv: {}, personalUndo: 2, joinRound: 1}, HOST);
+    const pcb = project.documents[1];
+
+    // 1. Derived pour updates (source: "pours") emit zero CRDT ops.
+    sent.length = 0;
+    pcb.sourcePourSignature = "0123456789abcdef";
+    pcb.pcbDrawing = {annotations: {}, pours: [{id: "live-1", polygon: "p", layer: "Top", net: "GND"}], pourSignatures: {p: "0123456789abcdef"}};
+    for (const f of listeners.get("change") || []) f({source: "pours"});
+    Live.flush();
+    assert.equal(sent.filter(m => m.kind === "ops").length, 0, "derived pour change emits zero CRDT ops");
+
+    // 2. historyTouches personal undo enforcement (soft-lock & hard-lock refusal without popping undoStack).
+    const v1 = item("v1");
+    edit(() => { v1.x = 55; J.record(project, {doc: pcb, items: [v1]}); });
+    assert.ok(Live.session().r.canUndo());
+    sent.length = 0;
+    say("cursor", {doc: pcb.id, act: "dragging via", lock: ["v1"]}, HOST);
+    // Silent guardObjects via kernel service does not emit toast/info; non-silent does.
+    const beforeNotes = notes.length;
+    assert.match(collabSvc.guardObjects(["v1"], {silent: true}), /Peer.*dragging via/);
+    assert.equal(notes.length, beforeNotes, "silent guardObjects emits no user notice");
+    assert.equal(Live.undo(false), true);
+    assert.equal(sent.filter(m => m.kind === "ops").length, 0, "personal undo refused while peer soft-locks the target");
+    assert.equal(item("v1").x, 55, "refused undo leaves item unchanged");
+    assert.ok(Live.session().r.canUndo(), "refused undo keeps undoStack intact");
+    // Release soft lock, then peer hard-locks v1 (locked: true) via CRDT ops.
+    say("cursor", {doc: pcb.id, act: "", lock: []}, HOST);
+    const lockDesign = clone(peerR.project());
+    lockDesign.documents[1].items.find(i => i.id === "v1").locked = true;
+    say("ops", clone(peerR.commit(lockDesign)), HOST);
+    assert.equal(item("v1").locked, true);
+    assert.equal(Live.undo(false), true);
+    assert.equal(sent.filter(m => m.kind === "ops").length, 0, "personal undo refused while item is hard-locked");
+    assert.ok(Live.session().r.canUndo(), "hard-locked undo refusal keeps undoStack intact");
+    const unlockDesign = clone(peerR.project());
+    unlockDesign.documents[1].items.find(i => i.id === "v1").locked = false;
+    say("ops", clone(peerR.commit(unlockDesign)), HOST);
+    assert.equal(Live.undo(false), true);
+    assert.ok(sent.some(m => m.kind === "ops"), "once unlocked, personal undo publishes");
+    assert.equal(item("v1").x, 3, "personal undo restores prior x");
+
+    // 3. Follow mode applies rotated camera without cancelling itself, then auto-cancels on local pan/zoom or doc switch.
+    say("cursor", {doc: pcb.id, cam: {cx: 15, cy: 25, scale: 2, flipped: false, rotation: 0.75}}, HOST);
+    Live.follow(HOST);
+    assert.equal(Live.session().followed, HOST, "Follow activates");
+    assert.equal(cameraRestores.at(-1).rotation, 0.75, "Follow applies peer camera rotation");
+    // Firing frame with unchanged camera keeps Follow active.
+    for (const f of listeners.get("frame") || []) f();
+    assert.equal(Live.session().followed, HOST, "unchanged camera keeps Follow active");
+    // Local pan cancels Follow.
+    currentCam.cx = 99;
+    for (const f of listeners.get("frame") || []) f();
+    assert.equal(Live.session().followed, null, "local pan/zoom auto-cancels Follow");
+    // Re-enable Follow, then local document switch cancels Follow.
+    Live.follow(HOST);
+    assert.equal(Live.session().followed, HOST);
+    for (const f of listeners.get("document") || []) f();
+    assert.equal(Live.session().followed, null, "local document switch auto-cancels Follow");
+
+    // 4. First Save / Save As (replace with {sameProject: true, reason: "save"}) flushes pending debounced edits
+    // BEFORE rebinding editProject and advancing editCursor.
+    sent.length = 0;
+    const v1Pending = item("v1");
+    v1Pending.y = 77;
+    J.record(project, {doc: pcb, items: [v1Pending]});
+    for (const f of listeners.get("change") || []) f({}); // arms 16ms commitTimer without flushing
+    const savedCopy = clone(project);
+    project = savedCopy;
+    for (const f of listeners.get("replace") || []) f({sameProject: true, reason: "save"});
+    assert.ok(Live.active() && Live.session().editProject === savedCopy, "First Save keeps live session alive and rebinds editProject");
+    assert.ok(sent.some(m => m.kind === "ops" && m.body.ops.some(op => op.o === "v1" && op.k === "y" && op.v === 77)),
+      "First Save flushes pending debounced edits before rebinding editProject and advancing editCursor");
+
+    // 5. Mid-drag soft-lock claim detected via WaffleJournal.changedIds + collab.lockedIds() in WaffleCommit.finish():
+    // Drag starts when NO peer holds any soft-lock; peer claims soft-lock on an undeclared item mid-drag; finish() rolls back ALL mutations atomically.
+    require("../../app/kernel/transactions/commit.js");
+    const dragBoard = project.documents[1];
+    const tMid = {id: "t-mid", kind: "track", layer: "Top", width: 0.25, points: [[0, 0], [3, 3]]};
+    dragBoard.items.push(tMid);
+    store.reset(); J.sync(project);
+    const dragWork = WaffleCommit.begin({
+      project: () => project,
+      journal: () => J,
+      mark: () => store.mark(project, {current: dragBoard.id}),
+      lockedChanges: (s, hint) => J.lockedChanges(hint),
+      changedIds: (s, touched) => {
+        if (!collabSvc.objectsBlocked(null)) return [];
+        return J.changedIds(s.pos, touched, collabSvc.lockedIds());
+      },
+      putBack: (s, way) => { project = store[way](s); },
+      held: ids => collabSvc.guardObjects(ids, {silent: true}),
+      closed: () => ""
+    }, {doc: dragBoard, documents: [dragBoard.id], items: ["v1"], gesture: true});
+    assert.ok(!dragWork.refused, "gesture begins cleanly before peer soft-locks anything");
+    const v1BeforeDrag = item("v1").x, tMidBeforeDrag = item("t-mid").width;
+    item("v1").x = 123;
+    item("t-mid").width = 0.88; // undeclared connected track mutated mid-drag
+    // Remote peer claims soft-lock on t-mid MID-DRAG (after begin, before finish).
+    say("cursor", {doc: dragBoard.id, act: "routing track", lock: ["t-mid"]}, HOST);
+    assert.deepEqual(collabSvc.lockedIds(), ["t-mid"], "lockedIds exposes active peer soft-lock");
+    const dragDone = WaffleCommit.finish(dragWork, {touched: [item("v1")]});
+    assert.equal(dragDone.refused?.code, "held", "mid-drag soft-lock claim on undeclared item is caught atomically at finish()");
+    assert.equal(item("v1").x, v1BeforeDrag, "dragged part rolled back atomically");
+    assert.equal(item("t-mid").width, tMidBeforeDrag, "mid-drag soft-locked connected track rolled back atomically");
+    say("cursor", {doc: dragBoard.id, act: "", lock: []}, HOST);
+
+    // 6. Post-session Undo seal: leaving after applying remote peer edits seals local undo history.
+    const peerDesign = clone(peerR.project());
+    peerDesign.name = "Peer Remote Edit";
+    say("ops", clone(peerR.commit(peerDesign)), HOST);
+    assert.equal(project.name, "Peer Remote Edit");
+    const sealsBefore = sealHistoryCalls;
+    Live.leave();
+    assert.equal(sealHistoryCalls, sealsBefore + 1, "leaving after remote edits seals local undo history");
+    assert.equal(Live.active(), false);
+
+    // 7. Kernel collabService exposes leave(), lockingActive, liveActive, onSessionChange(), and forwards opts in guardDocument().
+    let sessionEvents = 0;
+    const offSession = collabSvc.onSessionChange(() => { sessionEvents++; });
+    assert.equal(typeof collabSvc.leave, "function", "collabService exposes leave()");
+    assert.equal(typeof collabSvc.lockingActive, "function", "collabService exposes lockingActive()");
+    assert.equal(typeof collabSvc.liveActive, "function", "collabService exposes liveActive()");
+    project = clone(base);
+    await Live.start("local", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456");
+    wire.onState("open", {peers: 0});
+    assert.equal(collabSvc.liveActive(), true);
+    assert.equal(sessionEvents, 1, "onSessionChange fires on start");
+    const sealsSolo = sealHistoryCalls;
+    collabSvc.leave(true);
+    assert.equal(Live.active(), false, "WaffleKernelHost.get('collab').leave(true) terminates active live session");
+    assert.equal(collabSvc.liveActive(), false);
+    assert.equal(sessionEvents, 2, "onSessionChange fires on leave");
+    assert.equal(sealHistoryCalls, sealsSolo, "leaving without remote edits does not call sealHistory");
+    offSession();
+    // Unsubscribed listener no longer fires.
+    await Live.start("local", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456");
+    collabSvc.leave(true);
+    assert.equal(sessionEvents, 2, "unsubscribed onSessionChange listener does not fire");
+    // Forward {silent} opts through collabService.guardDocument().
+    let seenLockOpts = null;
+    const prevLockGlobal = globalThis.WaffleCollabLock;
+    globalThis.WaffleCollabLock = {active: () => true, guard: (id, opts) => { seenLockOpts = opts; return "Locked"; }, manager: () => ({blocked: () => true})};
+    try {
+      assert.equal(collabSvc.guardDocument("d1", {silent: true}), "Locked");
+      assert.deepEqual(seenLockOpts, {silent: true}, "collabService.guardDocument forwards {silent} opts");
+      assert.equal(collabSvc.lockingActive(), true);
+    } finally { globalThis.WaffleCollabLock = prevLockGlobal; }
+    currentDocId = null;
+  }
+
+  console.log("collab-session: ok (verified authors, host-only catch-up, merge and restore boundary, restore checks, timers, host-only start, forged-start reset, rejoin, format owner, set-aside, versions, Join recognition, journaled tables, Undo and table locks, Track A regressions)");
 }, {exit: true});

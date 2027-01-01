@@ -31,6 +31,7 @@
 //   lockedChanges(state, touched) -> [{before, after}], the locked objects that differ from the mark
 //   released(state)          why a released design refuses it, once it is made (blocked, below, when left out)
 //   closed(work), held(ids)  why documents take no edit; why these objects are someone else's
+//   changedIds(state, touched) -> [id], every object/document/library id changed since the mark (optional)
 //   failed(name)             whether loading this code was tried and failed: an edit does not wait for it
 //   journal(), defs(), report(error), documents(state, touched) -> the documents it changed, when no hint says
 globalThis.WaffleCommit = (() => {
@@ -107,6 +108,39 @@ globalThis.WaffleCommit = (() => {
     return [...docs];
   }
 
+  function addId(out, value) {
+    const id = typeof value === "string" ? value : value?.id;
+    if (typeof id === "string" && id) out.add(id);
+  }
+  function addIds(out, list) {
+    if (!list) return;
+    if (typeof list === "string" || typeof list.id === "string") { addId(out, list); return; }
+    if (typeof list[Symbol.iterator] === "function") for (const x of list) addId(out, x);
+  }
+  function addHintIds(out, hint) {
+    if (!hint) return;
+    for (const h of Array.isArray(hint) ? hint.flat(Infinity) : [hint]) {
+      if (!h) continue;
+      if (typeof h === "string" || h.kind) { addId(out, h); continue; }
+      addIds(out, h.items);
+      if (Array.isArray(h.library)) addIds(out, h.library);
+      if (h.fields && h.doc) addId(out, h.doc);
+    }
+  }
+  function heldRefusal(host, items, unknownAll) {
+    if (typeof host.held !== "function") return null;
+    if (items == null) {
+      if (!unknownAll) return null;
+      const reason = host.held(null);
+      return reason ? {code: "held", items: null, reason} : null;
+    }
+    const ids = new Set();
+    addIds(ids, items);
+    if (!ids.size) return null;
+    const list = [...ids], reason = host.held(list);
+    return reason ? {code: "held", items: list, reason} : null;
+  }
+
   // ------------------------------------------------------------------ the change
   const blocked = project => R().blocked(project) ? R().message(project) : "";
   function refusal(work) {
@@ -117,9 +151,9 @@ globalThis.WaffleCommit = (() => {
   }
   function begin(host, {documents, doc, items, scoped = false, gesture = false} = {}) {
     const work = {host, project: host.project(), documents, doc, items, scoped, gesture, journal: host.journal?.()};
-    // (A gesture is asked once it is done: until then it changes nothing for good.)
+    // (A gesture is asked once it is done: until then it changes nothing for good, unless its items are already held.)
     const near = documents && work.project.documents.filter(d => documents.includes(d.id));
-    const no = !gesture && refusal(work) || unready(work.project, near || work.project.documents, host.failed);
+    const no = (!gesture && refusal(work)) || heldRefusal(host, work.items, !gesture && scoped) || unready(work.project, near || work.project.documents, host.failed);
     if (no) return {refused: no};
     const before = () => { for (const f of followers) if (f.before && !lacks(f).length) f.before(work, ...code(f)); };
     if (gesture) before();
@@ -148,6 +182,22 @@ globalThis.WaffleCommit = (() => {
       const locked = host.lockedChanges(state, work.touched), broken = L().refused(locked);
       for (const c of locked) asked.set(c.before.id, JSON.stringify(c.after));
       if (broken.length) stop({code: "locked", items: broken, reason: L().message(broken)});
+      const checked = new Set();
+      const checkHeld = ids => {
+        if (typeof host.held !== "function" || !ids.size) return;
+        const fresh = [];
+        for (const id of ids) if (!checked.has(id)) { checked.add(id); fresh.push(id); }
+        if (!fresh.length) return;
+        const held = host.held(fresh);
+        if (held) stop({code: "held", items: fresh, reason: held});
+      };
+      if (typeof host.held === "function") {
+        const mutated = new Set();
+        addIds(mutated, work.items);
+        addHintIds(mutated, work.touched);
+        addIds(mutated, host.changedIds?.(state, work.touched));
+        checkHeld(mutated);
+      }
       work.docs = documentsOf(work);
       work.designators = designators;
       // A draft opened or started can hold boards another program left behind.
@@ -168,10 +218,19 @@ globalThis.WaffleCommit = (() => {
         if (r.moved) copied = true;
         if (r.unknown) unknown = true;
         if (r.touched?.length) more.push(...r.touched);
-        const held = work.scoped && r.held?.length && host.held?.(r.held);
-        if (held) stop({code: "held", reason: held});
+        if (typeof host.held === "function" && (r.held || r.touched)) {
+          const followerIds = new Set();
+          addIds(followerIds, r.held);
+          addHintIds(followerIds, r.touched);
+          checkHeld(followerIds);
+        }
       }
       work.touched = declared;
+      if (typeof host.held === "function" && typeof host.changedIds === "function" && followed.size) {
+        const after = new Set();
+        addIds(after, host.changedIds(state, declared && more.length ? [declared, more].flat() : declared));
+        checkHeld(after);
+      }
       const closed = host.released ? host.released(state) : blocked(project);
       if (closed) stop({code: "revision", reason: closed});
       if (work.scoped && !work.locked && R().locked(project)) {
@@ -227,7 +286,7 @@ globalThis.WaffleCommit = (() => {
         try { did.push({doc, ...B.settle(doc, project, work.defs(), {touched: touched && [touched].flat(), designators, report})}); }
         catch (error) { report(error); unknown = true; globalThis.Waffle.pruneOrphanMeanders(doc); }
       }
-      return {did, unknown, held: did.flatMap(r => r.teardrops), touched: work.reopened ? B.followDimensions(project) : []};
+      return {did, unknown, held: did.flatMap(r => [...(r.teardrops || []), ...(r.followed || []).map(i => i.id), ...(r.library || []).map(d => d.id)]), touched: work.reopened ? B.followDimensions(project) : []};
     },
     arrived: (project, touched, B) => B.followDimensions(project, touched)});
 

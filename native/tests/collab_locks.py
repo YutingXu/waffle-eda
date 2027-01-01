@@ -161,6 +161,25 @@ def check(hosts_a, hosts_b, root, project):
     assert old_stage.read_text() == '{"atrium-lock":1,"session":"another-session"}', "closing ignores an unrelated staged lock"
     old_stage.unlink()
 
+    # Corrupt/0-byte edit lock files are surfaced with corrupt=True (never silently dropped) and can be taken over.
+    corrupt_sidecar = root / (project.name + ".d-corrupt" + suffix)
+    corrupt_sidecar.write_bytes(b"")
+    listed_corrupt = [row for row in a.call("list")["locks"] if row["key"] == "d-corrupt"]
+    assert len(listed_corrupt) == 1 and listed_corrupt[0].get("corrupt") is True, f"0-byte lock listed as corrupt: {listed_corrupt}"
+    assert a.call("write", key="d-corrupt", data=data, mode="create") == {"written": False, "exists": True}, "create never overwrites corrupt lock"
+    assert a.call("write", key="d-corrupt", data=data, mode="takeover") == {"written": True}, "takeover repairs corrupt lock"
+    listed_repaired = [row for row in a.call("list")["locks"] if row["key"] == "d-corrupt"]
+    assert len(listed_repaired) == 1 and not listed_repaired[0].get("corrupt"), "repaired lock is valid"
+    assert a.call("remove", key="d-corrupt") == {"removed": True}
+
+    # Stale presence sidecars (s-* older than 24 hours) are pruned automatically on listing.
+    old_presence = root / (project.name + ".s-ancient" + suffix)
+    old_ts = 1_000_000
+    old_presence.write_text(json.dumps({"atrium-lock": 1, "machine": "other", "session": "ancient", "pid": 1, "written": old_ts, "data": {"kind": "presence"}}))
+    os.utime(old_presence, (old_ts / 1000, old_ts / 1000))
+    assert not any(row["key"] == "s-ancient" for row in a.call("list")["locks"]), "stale presence sidecar is pruned"
+    assert not old_presence.exists(), "stale presence sidecar removed from disk"
+
 
 def check_ended(app, locks, other, project):
     """A Waffle on this computer that ended without closing (a crash, or killed) holds nothing."""

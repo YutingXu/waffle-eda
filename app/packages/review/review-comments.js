@@ -52,11 +52,14 @@ globalThis.WaffleReviewComments = (() => {
     return s.length > max ? s.slice(0, max) : s;
   }
   function line(text, max) { return clean(text, max).replace(/\s+/g, " ").trim(); }
-  const MENTION = /(^|[^\w@])@([\p{L}\p{N}][\p{L}\p{N}._-]{0,39})/gu;
+  const MENTION = /(^|[^\w@])@(?:"([^"\n\r]{1,80})"|([\p{L}\p{N}][\p{L}\p{N}._-]{0,39}))/gu;
   // @mentions as plain names (no links, no lookups).
   function mentions(text) {
     const out = new Set();
-    for (const m of clean(text).matchAll(MENTION)) out.add(m[2].replace(/[._-]+$/, ""));
+    for (const m of clean(text).matchAll(MENTION)) {
+      const name = m[2] != null ? m[2].trim() : m[3].replace(/[._-]+$/, "");
+      if (name) out.add(name);
+    }
     return [...out];
   }
   // Text split into plain runs and mention runs, for display with textContent.
@@ -64,10 +67,13 @@ globalThis.WaffleReviewComments = (() => {
     const s = clean(text), out = [];
     let last = 0;
     for (const m of s.matchAll(MENTION)) {
-      const name = m[2].replace(/[._-]+$/, ""), at = m.index + m[1].length;
+      const name = m[2] != null ? m[2].trim() : m[3].replace(/[._-]+$/, "");
+      if (!name) continue;
+      const at = m.index + m[1].length;
+      const token = m[2] != null ? m[0].slice(m[1].length) : "@" + name;
       if (at > last) out.push({text: s.slice(last, at)});
-      out.push({text: "@" + name, mention: name});
-      last = at + 1 + name.length;
+      out.push({text: token, mention: name});
+      last = at + token.length;
     }
     if (last < s.length) out.push({text: s.slice(last)});
     return out;

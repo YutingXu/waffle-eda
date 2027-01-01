@@ -703,6 +703,50 @@
     PS.putBack(project,was);undoStore();journal()?.touch(project);
     return project;
   };
+  const collab=()=>WaffleKernelHost.get("collab");
+  const whyCollabDocument=(id,opts)=>{
+    const c=collab();
+    if(!c)return "";
+    if(typeof c.guardDocument==="function")return c.guardDocument(id,opts)||"";
+    return c.isDocumentBlocked?.(id)?"This document is locked by another editing session.":"";
+  };
+  const docMetaJSON=d=>JSON.stringify({...d,items:undefined});
+  function diffProjectIds(was,now){
+    const changed=new Set(),diffList=(a=[],b=[])=>{
+      const before=new Map();for(const o of a)if(o?.id)before.set(o.id,JSON.stringify(o));
+      const seen=new Set();
+      for(const o of b){if(!o?.id)continue;seen.add(o.id);if(!before.has(o.id)||JSON.stringify(o)!==before.get(o.id))changed.add(o.id);}
+      for(const id of before.keys())if(!seen.has(id))changed.add(id);
+    };
+    diffList(was?.library,now?.library);
+    const oldDocs=new Map((was?.documents||[]).filter(d=>d?.id).map(d=>[d.id,d]));
+    const newDocs=new Map((now?.documents||[]).filter(d=>d?.id).map(d=>[d.id,d]));
+    for(const [id,d] of oldDocs){
+      const next=newDocs.get(id);
+      if(!next){changed.add(id);for(const it of d.items||[])if(it?.id)changed.add(it.id);continue;}
+      if(docMetaJSON(d)!==docMetaJSON(next))changed.add(id);
+      diffList(d.items,next.items);
+    }
+    for(const [id,d] of newDocs){
+      if(oldDocs.has(id))continue;
+      changed.add(id);for(const it of d.items||[])if(it?.id)changed.add(it.id);
+    }
+    return [...changed];
+  }
+  function collabChangedIds(state,touched){
+    const c=collab();
+    if(!c||(typeof c.objectsBlocked==="function"&&!c.objectsBlocked(null)))return [];
+    if(UNDO&&state&&state.project==null){
+      const J=journal();
+      if(typeof J?.changedIds==="function"){
+        const filter=typeof c.lockedIds==="function"?c.lockedIds():null;
+        const ids=J.changedIds(state.pos,touched,filter);
+        if(ids)return ids;
+      }
+    }
+    if(state?.project!=null)return diffProjectIds(JSON.parse(state.project),project);
+    return [];
+  }
   const snapshot=()=>{followJournal();A.locks.begin();const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture(),projectEpoch:activeEntry.projectEpoch,draft:WaffleRevisionRecord.draftState(project)};
     if(!undoStore())return {project:JSON.stringify(project),...meta};
     const state=UNDO.mark(project,meta);
@@ -721,21 +765,22 @@
   function whyClosed(targets){
     const files=folder();
     if(files&&targets.some(id=>!files.canEdit(id)))return "This Waffle document is read-only.";
-    for(const id of targets){const why=globalThis.WaffleCollabLock?.guard(id);if(why)return why;}
+    for(const id of targets){const why=whyCollabDocument(id,{silent:true});if(why)return why;}
     return "";
   }
   // How WaffleCommit reads, marks and puts back the open design. (A second window drafts: its main window is asked.)
   const keeper={
     project:()=>project,journal,defs:()=>defs,mark:snapshot,
     lockedChanges:(state,hint)=>lockedChanges(state,hint),
+    changedIds:(state,touched)=>collabChangedIds(state,touched),
     putBack(state,way,error){
       project=revive(state,null,way);current=state.current;assignSelection(state.ids||[state.selected].filter(Boolean),state.selected);
       refreshDefs();invalidateViews(doc());refresh();
       if(error&&!error.quiet)globalThis.WaffleDiagnostics?.failed(error);
     },
     released:state=>state&&revisionBlocked()?"released":"",
-    closed:work=>mirrorWorkspace()?"":whyClosed(work.documents)||work.scoped&&keeper.held(work.items),
-    held:ids=>globalThis.WaffleCollabLive?.guardObjects?.(ids),
+    closed:work=>mirrorWorkspace()?"":whyClosed(work.documents),
+    held:ids=>{const c=collab();return c?(c.guardObjects?.(ids,{silent:true})||c.held?.(ids)||""):"";},
     failed:name=>WaffleLazy.failed(name),
     report:error=>globalThis.WaffleDiagnostics?.failed(error),
   };
@@ -747,8 +792,8 @@
   }
   // A change the canvas makes as it goes (a drag, a part or wire placed), in the open document: marked before it starts,
   // and given to dropped() once it is done. Null, with the reason said, when it cannot start.
-  function beginGesture(){
-    const work=WaffleCommit.begin(keeper,{doc:doc(),documents:[current],gesture:true});
+  function beginGesture(items){
+    const work=WaffleCommit.begin(keeper,{doc:doc(),documents:[current],items,gesture:true});
     return work.refused?saidRefused(work.refused)||null:work;
   }
   // The result of a gesture that stands, else null. record: how it is kept.
@@ -782,21 +827,32 @@
     if(u){UNDO.use(u);u.reset(verifiedProject);}
   }
   // n<0 undoes and n>0 redoes |n| steps in one restore (History panel jumps); tree switches to an alternate branch's state.
-  function undo(redo=false,n=redo?1:-1,tree=null){
+  function undo(redo=false,n=redo?1:-1,tree=null,requestDoc=null){
     if(adopting())return false;
     const live=liveTool()||heldDrag();
     if(live){if(redo||tree||n<-1)info("Finish or cancel the "+live.name+" first.");else if(live.back)live.back();else live.cancel();return;}
     if(mirrorWorkspace())return !starter&&forwardMirror(redo?"redo":"undo");
     if(drag)endDrag(true);
-    if(globalThis.WaffleCollabLock?.guard(current))return;
-    if(!tree&&globalThis.WaffleCollabLive?.undo(redo))return;
+    syncCollabSession(true);
+    const c=collab();
+    const liveUndo=!tree&&typeof c?.undo==="function"&&(typeof c.active==="function"?c.active():!!c.historyAvailability?.());
     const source=n>0?future:history,target=n>0?history:future;
+    const next=tree||n&&source[source.length-Math.min(Math.abs(n),source.length)],other=!!next&&next.projectEpoch!==activeEntry.projectEpoch;
+    const guardDocs=new Set([requestDoc||current]);
+    if(!liveUndo&&next&&!other&&next.current)guardDocs.add(next.current);
+    for(const id of guardDocs){
+      const locked=whyCollabDocument(id,{silent:true});
+      if(locked){if(requestDoc)throw Error(locked);return refuse(locked);}
+    }
+    if(!tree&&typeof c?.undo==="function"){
+      if(liveUndo){if(revisionBlocked())return false;if(c.undo(redo))return;}
+      else if(!WaffleRevisionRecord.blocked(project)&&c.undo(redo))return;
+    }
     if(!tree&&!source.length)return;
     // A step that brings another project back (an Open undone or redone; a branch of the history across one) is a
     // switch to it that cannot wait for answers: while a tab, note or editor holds unsaved work a switch would ask
     // about, it does not happen. Otherwise it is announced as an Open is: a "replace" that is not sameProject, once
     // the project is restored.
-    const next=tree||n&&source[source.length-Math.min(Math.abs(n),source.length)],other=!!next&&next.projectEpoch!==activeEntry.projectEpoch;
     const leavesDraft=next&&!WaffleRevisionRecord.returnsToDraft(next.draft,project);
     if((other||leavesDraft)&&globalThis.WaffleLeaveProject.unsaved(navHost,{settled:true})){info(globalThis.WaffleI18n.text("Kept the current project.","start"));return;}
     // The other pane already shows the document the step belongs to: it becomes the active one, as when its tab is chosen.
@@ -1250,7 +1306,7 @@
   // edited: the call follows an edit that changed only objects (refreshEdited). The controls are then those
   // of the last sync, and they are visited again only when a state they show has moved since.
   let toolState=null,toolNodes=null,toolNeeds=null,toolAsks=[],layerState=null,checkState=null,checkNodes=null;
-  function syncTools(edited=false){chromeTools=false;if(!edited)pcbEdit?.sync?.();const h=globalThis.WaffleCollabLive?.historyAvailability?.();
+  function syncTools(edited=false){chromeTools=false;syncCollabSession(true);if(!edited)pcbEdit?.sync?.();const h=collab()?.historyAvailability?.();
     selectComponent();
     // What the layer control shows: the lists are the same objects for as long as the board uses the same layers.
     const layersNow=()=>pcb()&&globalThis.WafflePCBLayerBar?[currentLayers(),WafflePCBLayerBar.otherLayers(navHost),layer,layerMode,viewportVisible,[...hidden].join("\n")]:null;
@@ -1430,6 +1486,18 @@
   // (folder-project-ui.js install, uninstall: U.reconcile); what is left is the project's own fields (its settings, the
   // revision list and record), so the seal names those: what was read asks for no whole-project comparison.
   function sealHistory(read=false){if(UNDO?.seal)UNDO.seal(history,future,read?[{fields:true}]:undefined,drag?.before);else{history=[];future=[];}lockRevert=null;refresh();}
+  let collabLive=false,offCollabSession=null;
+  function syncCollabSession(quiet=false){
+    const liveNow=!!collab()?.active?.();
+    if(liveNow===collabLive)return;
+    collabLive=liveNow;
+    if(!quiet)syncTools();
+  }
+  WaffleKernelHost.when("collab",c=>{
+    offCollabSession?.();
+    offCollabSession=c?.onSessionChange?.(()=>syncCollabSession())||null;
+    syncCollabSession();
+  },"editor-collab-session");
   function edit(fn,label,touched,scope){
     if(revisionBlocked())return false;
     const {resume}=clearForEdit(touched);
@@ -1456,8 +1524,11 @@
       error=>{info(error.message);return error.unknown?{unknown:true,error:error.message}:error.changed?{changed:true}:false;});
   }
   function applyEdit(fn,label,touched,amending,scope){
+    syncCollabSession(true);
     const mirror=mirrorWorkspace();
     if(mirror){
+      const held=scope?.items?keeper.held(scope.items):"";
+      if(held)return refuse(held);
       const state=snapshot(),d0=doc();let after,broken,refused;
       try{fn();broken=A.locks.refused(lockedChanges(state,WaffleCommit.hintOf(touched,d0)));after=mirror.copyProject(project);}
       catch(error){if(!WaffleRevisionRecord.refused(error))throw error;refused=error;}
@@ -1470,7 +1541,7 @@
     // The review of an Automatic connection scope after the edit compares with what the Projects panel last drew:
     // an action still owed to it (a script's undo just before) is drawn first.
     if(viewsOwed&&globalThis.WaffleHierarchy?.scopeSetting?.(project)==="automatic")flushChrome();
-    const made=WaffleCommit.run(keeper,fn,{touched,doc:doc(),documents:scope?.documents?.length?scope.documents:[current],scoped:!!scope,items:scope?.items,
+    const made=WaffleCommit.run(keeper,fn,{touched,doc:doc(),documents:Array.isArray(scope?.documents)?scope.documents:[current],scoped:!!scope,items:scope?.items,
       record({touched},{state}){
         if(!amending)checkpoint0(state,label);else if(UNDO)UNDO.fork(future);else future=[];
         change({touched});
@@ -1800,6 +1871,7 @@
     // Close Project or replacing Starter: drop any prior Undo journal and start from a clean baseline.
     if(o.closeProject||wasStarter)resetHistory();
     showProject(p,targetDocId(p,o),{quiet:o.dirty===false||!!o.starter,same:mirror,sameRevision:mirror&&!!o.sameRevision,nextStarter:!!o.starter});
+    syncCollabSession(true);
     importSessionChanged();
     notifyGitBindingChanged(false);
   }
@@ -2397,6 +2469,7 @@
     const write=()=>afterWorkspaceGesture(()=>{
       if(folderAdoption||fileSession!==session||mirror&&current!==documentId)return false;
       if(mirror)return forwardMirror("save",{all:o.all===true});
+      collab()?.flush?.();
       // A first save and Save As reopen the project from where it was written.
       if(!folder()||o.as)settleTool();
       const target=docById(documentId), whole=o.all||o.as||!folder(), owner=project;
@@ -2421,6 +2494,7 @@
   function saveCommitted(o,pending,documentId){
     // A refused direct edit may still be waiting for change() to restore the snapshot.
     if(lockRevert?.project===project&&revisionBlocked())return false;
+    collab()?.flush?.();
     if(folder()?.standalone && o.as)return folder().standalone.copyOriginal();
     const context=()=>folderContext(documentId);
     if(folder()&&!o.as)return FUI().save(folder(),context(),o);
@@ -2440,6 +2514,7 @@
     t.dispatchEvent(new CustomEvent("atrium-print",{detail:{mode:a==="export-pdf"?"pdf":"print"}}));return true;
   }
   function workflow(a){
+    collab()?.flush?.();
     const session=folder();
     if(session){
       const current=PS.capture(navHost,{document:true});
@@ -2617,8 +2692,8 @@
     return tool==="select"&&selectedIds.size>0&&turns(selectedItems());
   }
   // Marks the design as the drag finds it (drag.before). False when it cannot start.
-  function holdDrag(){
-    const work=beginGesture();if(!work){drag=null;clearCursor("editor-gesture");return false;}
+  function holdDrag(items){
+    const work=beginGesture(items);if(!work){drag=null;clearCursor("editor-gesture");return false;}
     drag.work=work;drag.before=work.state;return true;
   }
   // Takes hold of what a drag moves, at its first movement or turn. False when it cannot: locked, or no router to slide with.
@@ -2627,7 +2702,8 @@
     if(readOnly()||pcbEdit&&!pcbEdit.guardLocked([drag.item.id])){drag=null;return false;}
     const free=drag.segment?A.locks.group([drag.item]):unlocked(drag.ids);if(!free){drag=null;return false;}
     drag.items=free.items;drag.free=free;drag.designators=designatorFollow&&pcb();
-    if(!holdDrag())return false;
+    const dragIds=drag.segment?[drag.item.id,...(drag.segment.followers||[]).map(f=>f.wire.id)]:drag.items.map(i=>i.id);
+    if(!holdDrag(dragIds))return false;
     if(drag.segment)drag.originalPoints=drag.item.points;
     else {
       // Parts keep their tracks: re-route each pad's connection while dragging (one undo step on drop).
@@ -2781,6 +2857,7 @@
     case "new":newProject();break;
     case "save":save();break;case "save-all":save({all:true});break;case "save-as":save({as:true});break;case "open":openFilePicker();break;case "undo":undo();break;case "redo":undo(true);break;
     case "save-project-zip":case "discard-import-data":{
+      collab()?.flush?.();
       const owner=PS.capture(navHost);
       WaffleLazy.need("WaffleProjectArchiveUI").then(ui=>owner()&&ui[a==="save-project-zip"?"save":"discard"]({host:navHost})).catch(e=>info(e.message));break;
     }
@@ -2945,7 +3022,7 @@
   // attached wires or tracks where they are.
   function beginStickyMove(item,p,opts={}){
     if(drag?.finishing||readOnly())return;
-    globalThis.WaffleCollabLive?.flush?.();
+    collab()?.flush?.();
     beginHeld(item,p,{detach:!!opts.detach,sticky:true,shift:false});
   }
   function beginHeld(item,p,how){
@@ -3013,7 +3090,7 @@
     pcbEdit?.pointerDown(p);
     if(globalThis.WaffleBlocks?.canvasClick(p.map(n=>A.snap(n,A.snapStep(doc()))))){draw();return;}
     if(tool!=="select"){clickCtrl=e.ctrlKey||e.metaKey;clickTool(tool==="paste"?pastePoint(p):snapAt(p));clickCtrl=false;return;}
-    globalThis.WaffleCollabLive?.flush?.();
+    collab()?.flush?.();
     // Altium: Ctrl+click (⌘+click on macOS) on copper highlights its net and dims the rest.
     if(pcb()&&e.pointerType!=="touch"&&(e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.button===0){act("net-click");return;}
     const selectedWire=!pcb()&&!e.shiftKey&&selectedIds.size===1?active():null;
@@ -3177,7 +3254,7 @@
     else if(drag.kind==="text")textDrag(p,e);
   }
   function resizeDrag(p,e){
-    if(!drag.before){if(readOnly()){drag=null;clearCursor("editor-gesture");return;}drag.free=A.locks.group([drag.item]);if(!holdDrag())return;}
+    if(!drag.before){if(readOnly()){drag=null;clearCursor("editor-gesture");return;}drag.free=A.locks.group([drag.item]);if(!holdDrag(drag.resize?.affected?.length?drag.resize.affected.map(i=>i.id):[drag.item.id]))return;}
     const smoothCard=drag.item.kind==="textframe"||drag.item.kind==="image";
     const step=touchFree()||(smoothCard&&!e.shiftKey)?0:A.snapStep(doc());
     drag.resize.move(p,step);
@@ -3190,7 +3267,7 @@
   }
   function liftText(){
     if(readOnly()){drag=null;return;}
-    if(!holdDrag())return;
+    if(!holdDrag([drag.item.id]))return;
     drag.session=SF().session(doc(),defs,drag.t);
     if(drag.session)navEmit("move-intent",drag);else drag=null;
   }
@@ -4140,6 +4217,7 @@
         fn();
         const followed=pours?[]:WaffleCommit.arrived(project,touched);
         change({source,touched:touched&&[].concat(touched,followed),derived:true,persistDerived});
+        if(source==="collaboration-lock")sealHistory();
         return followed;
       }finally{resume?.();}
     },
@@ -4166,7 +4244,7 @@
     ui:inspectorHost.ui,
     // Autosave and recovery (autosave.js), recent projects (palette.js), board modules that load after first paint (lazy.js).
     // History panel (history-panel.js): the undo states, and jumps of n steps or to an alternate branch's state.
-    undoSteps:()=>({history,future}),historyGo:(n,tree)=>undo(n>0,n,tree),
+    undoSteps:()=>({history,future}),historyGo:(n,tree,requestDoc)=>undo(n>0,n,tree,requestDoc),
     fileSession:()=>fileSession,importSession,importSessionChanged,
     restoreImportSession:input=>fileUI().then(ui=>ui.restoreImported(input,navHost)),
     showImportReport(result,ids,names,options){const s=fileSession;return WaffleLazy.need("WaffleImportReports").then(r=>s===fileSession&&r.show(r.remember(s,result,ids,names,options)));},

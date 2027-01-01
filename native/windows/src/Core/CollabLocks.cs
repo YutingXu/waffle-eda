@@ -19,6 +19,7 @@ namespace Waffle.Windows
         static string SuffixFor(string project) => ".waffle-lock";
         internal static string PendingName(string nonce) => ".waffle.pending-" + nonce + ".waffle-lock";
         public const int TextCap = 16 * 1024, DataCap = 8 * 1024, ListCap = 256;
+        const double StalePresenceMs = 24.0 * 60 * 60 * 1000;
         readonly IHostFs fs;
         readonly string supportFolder;
         string machine;
@@ -77,12 +78,17 @@ namespace Waffle.Windows
         static readonly int OwnProcess = Process.GetCurrentProcess().Id;
         static readonly string OwnStart = Started(OwnProcess) ?? "";
 
+        static bool ValidEnvelope(Dictionary<string, object> value)
+        {
+            object version, data;
+            return value != null && value.TryGetValue("atrium-lock", out version) && version is double d && d == 1.0 &&
+                value.TryGetValue("data", out data) && data is Dictionary<string, object>;
+        }
+
         /// Written on this computer, since the user signed in, by a Waffle that has ended (a crash, or killed):
         /// nobody holds it. A copied disk or profile has the same machine id but another SignInMark.
-        bool Abandoned(string text)
+        bool Abandoned(Dictionary<string, object> value)
         {
-            Dictionary<string, object> value;
-            try { value = Json.Parse(text) as Dictionary<string, object>; } catch (JsonException) { return false; }
             object m, s, p, t;
             if (value == null || !value.TryGetValue("machine", out m) || m as string != Machine ||
                 !value.TryGetValue("session", out s) || s as string == Session ||
@@ -92,6 +98,18 @@ namespace Waffle.Windows
             was = was.Substring(fs.SignInMark.Length + 1);
             var started = Started((int)id);
             return started == null || started != "" && was != "" && was != started;
+        }
+
+        bool StalePresence(string key, Dictionary<string, object> value, double modifiedMs, double nowMs)
+        {
+            if (!key.StartsWith("s-", StringComparison.Ordinal) || nowMs - modifiedMs <= StalePresenceMs) return false;
+            if (value != null)
+            {
+                object s, w;
+                if (value.TryGetValue("session", out s) && s as string == Session) return false;
+                if (value.TryGetValue("written", out w) && w is double written && nowMs - written <= StalePresenceMs) return false;
+            }
+            return true;
         }
 
         static void CheckProject(string project)
@@ -106,7 +124,9 @@ namespace Waffle.Windows
             var folder = fs.Parent(canonical);
             var prefix = fs.Name(canonical) + ".";
             var suffix = SuffixFor(canonical);
+            var nowMs = Millis(DateTime.UtcNow);
             var locks = new List<object>();
+            int pruned = 0;
             var names = new List<string>(fs.ListNames(folder));
             names.Sort(StringComparer.Ordinal);
             foreach (var name in names)
@@ -116,17 +136,43 @@ namespace Waffle.Windows
                     || !name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) continue;
                 var key = name.Substring(prefix.Length, name.Length - prefix.Length - suffix.Length);
                 if (ValidKey(key) == null) continue;
-                try
+                var path = fs.Join(folder, name);
+                long entrySize;
+                if (fs.Kind(path, out entrySize) != EntryKind.File) continue;
+                RegularRead read;
+                try { read = fs.ReadRegular(path, TextCap); }
+                catch (Exception)
                 {
-                    var path = fs.Join(folder, name);
-                    var read = fs.ReadRegular(path, TextCap);
-                    var text = new UTF8Encoding(false, true).GetString(read.Bytes);
-                    if (Abandoned(text) && fs.RemoveIfUnchanged(path, read.Bytes)) continue;
-                    locks.Add(new Dictionary<string, object> { { "key", key }, { "text", text }, { "modified", Millis(read.ModifiedUtc) } });
+                    if (fs.Kind(path, out entrySize) == EntryKind.File)
+                    {
+                        var fallbackMod = fs.ModifiedUtc(path);
+                        locks.Add(new Dictionary<string, object> { { "key", key }, { "text", "" }, { "modified", Millis(fallbackMod ?? DateTime.UtcNow) }, { "corrupt", true } });
+                    }
+                    continue;
                 }
-                catch (Exception) { }
+                var modMs = Millis(read.ModifiedUtc);
+                string text;
+                try { text = new UTF8Encoding(false, true).GetString(read.Bytes); }
+                catch (ArgumentException)
+                {
+                    locks.Add(new Dictionary<string, object> { { "key", key }, { "text", "" }, { "modified", modMs }, { "corrupt", true } });
+                    continue;
+                }
+                Dictionary<string, object> parsed = null;
+                try { parsed = Json.Parse(text) as Dictionary<string, object>; } catch (JsonException) { }
+                if (ValidEnvelope(parsed))
+                {
+                    if (Abandoned(parsed) && fs.RemoveIfUnchanged(path, read.Bytes)) continue;
+                    if (pruned < ListCap && StalePresence(key, parsed, modMs, nowMs) && fs.RemoveIfUnchanged(path, read.Bytes)) { pruned++; continue; }
+                    locks.Add(new Dictionary<string, object> { { "key", key }, { "text", text }, { "modified", modMs } });
+                }
+                else
+                {
+                    if (pruned < ListCap && StalePresence(key, null, modMs, nowMs) && fs.RemoveIfUnchanged(path, read.Bytes)) { pruned++; continue; }
+                    locks.Add(new Dictionary<string, object> { { "key", key }, { "text", text }, { "modified", modMs }, { "corrupt", true } });
+                }
             }
-            var result = new Dictionary<string, object> { { "session", Session }, { "machine", Machine }, { "now", Millis(DateTime.UtcNow) }, { "locks", locks } };
+            var result = new Dictionary<string, object> { { "session", Session }, { "machine", Machine }, { "now", nowMs }, { "locks", locks } };
             long size;
             if (fs.Kind(canonical, out size) == EntryKind.File)
             {
@@ -136,17 +182,20 @@ namespace Waffle.Windows
             return result;
         }
 
-        // Whether a lock exists and the session it names (null when unreadable).
-        bool Current(string path, out string session)
+        // Whether a lock exists and its session, raw bytes and entry kind (null when unreadable).
+        bool Current(string path, out string session, out byte[] bytes, out EntryKind kind)
         {
             session = null;
+            bytes = null;
             long size;
-            var kind = fs.Kind(path, out size);
+            kind = fs.Kind(path, out size);
             if (kind == EntryKind.None) return false;
             if (kind != EntryKind.File) return true;
             try
             {
-                var value = Json.Parse(Encoding.UTF8.GetString(fs.ReadRegular(path, TextCap).Bytes)) as Dictionary<string, object>;
+                var read = fs.ReadRegular(path, TextCap);
+                bytes = read.Bytes;
+                var value = Json.Parse(new UTF8Encoding(false, true).GetString(read.Bytes)) as Dictionary<string, object>;
                 object s;
                 if (value != null && value.TryGetValue("session", out s)) session = s as string;
             }
@@ -179,20 +228,19 @@ namespace Waffle.Windows
             var m = mode as string;
             if (m == "create")
             {
-                if (!fs.CreateNew(path, bytes)) return new Dictionary<string, object> { { "written", false }, { "exists", true } };
+                if (!fs.AtomicCreate(path, bytes)) return new Dictionary<string, object> { { "written", false }, { "exists", true } };
                 return new Dictionary<string, object> { { "written", true } };
             }
             if (m == "replace" || m == "takeover")
             {
                 string session;
-                bool exists = Current(path, out session);
+                EntryKind kind;
+                bool exists = Current(path, out session, out _, out kind);
                 if (m == "replace")
                 {
                     if (!exists) return new Dictionary<string, object> { { "written", false }, { "missing", true } };
                     if (session != Session) return new Dictionary<string, object> { { "written", false }, { "owner", false } };
                 }
-                long size;
-                var kind = fs.Kind(path, out size);
                 if (kind != EntryKind.None && kind != EntryKind.File && kind != EntryKind.FileLink) throw new HostError("The lock path is not a file.");
                 fs.AtomicWrite(path, bytes, false, collaborationLock: true);
                 return new Dictionary<string, object> { { "written", true } };
@@ -207,10 +255,18 @@ namespace Waffle.Windows
             if (key == null) throw new HostError("Invalid lock name.");
             var path = PathFor(project, key);
             string session;
-            if (!Current(path, out session)) return new Dictionary<string, object> { { "removed", false } };
-            if (!force && session != Session) return new Dictionary<string, object> { { "removed", false }, { "owner", false } };
-            long size;
-            var kind = fs.Kind(path, out size);
+            byte[] existing;
+            EntryKind kind;
+            if (!Current(path, out session, out existing, out kind)) return new Dictionary<string, object> { { "removed", false } };
+            if (!force)
+            {
+                if (session != Session || existing == null) return new Dictionary<string, object> { { "removed", false }, { "owner", false } };
+                if (fs.RemoveIfUnchanged(path, existing)) return new Dictionary<string, object> { { "removed", true } };
+                if (!Current(path, out session, out _, out _)) return new Dictionary<string, object> { { "removed", true } };
+                return session != Session
+                    ? new Dictionary<string, object> { { "removed", false }, { "owner", false } }
+                    : new Dictionary<string, object> { { "removed", false } };
+            }
             if (kind != EntryKind.File && kind != EntryKind.FileLink) return new Dictionary<string, object> { { "removed", false } };
             fs.Unlink(path);
             return new Dictionary<string, object> { { "removed", true } };

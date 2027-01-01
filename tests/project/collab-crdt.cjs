@@ -871,4 +871,281 @@ const nextMinor = version => {
   assert.equal(twin.since({pG: acked}, "pG"), null, "trim() without keep drops unconfirmed edits: what keep prevents");
 }
 
+// ---- Track A regressions: UNSHARED local keys, derived pour exclusion, pre-seqNo LIMITS.value,
+// ownClock rejoin, merge() past LIMITS.gap & N4 FORMAT_KEYS, historyTouches, and universal WaffleCommit held rollback ----
+{
+  // activeVariant and other local-only keys in UNSHARED never replicate and survive patch().
+  const base = fixture();
+  const a = C.create({replica: "pA", project: clone(base)}), b = C.create({replica: "pB", snapshot: clone(a.snapshot())});
+  const pa = clone(a.project());
+  pa.activeVariant = "LowPower"; pa.variantApplied = true; pa.layerSpellings = {Top: "F.Cu"};
+  pa.ui = {panel: "rules"}; pa.view = {zoom: 3}; pa.history = {cursor: 1};
+  assert.equal(a.commit(pa), null, "UNSHARED local keys produce zero CRDT operations");
+  const editorProj = clone(pa);
+  const pb = clone(b.project()); pb.name = "Renamed by B";
+  const res = a.receive(b.commit(pb), {author: "pB"});
+  a.patch(editorProj, res.touched);
+  assert.equal(editorProj.name, "Renamed by B");
+  assert.equal(editorProj.activeVariant, "LowPower", "patch() preserves local activeVariant");
+  assert.equal(editorProj.variantApplied, true, "patch() preserves local variantApplied");
+  assert.deepEqual(editorProj.layerSpellings, {Top: "F.Cu"}, "patch() preserves local layerSpellings");
+  const filtBefore = a.stats().filtered;
+  const ignored = a.receive({from: "pB", ops: [{t: "meta", k: "activeVariant", v: "Evil", ts: {c: 99, r: "pB"}, n: (b.vv().pB || 0) + 1}]}, {author: "pB"});
+  assert.equal(ignored.applied, 0, "remote meta op targeting activeVariant is ignored (not applied)");
+  assert.ok(a.stats().filtered > filtBefore, "ignored UNSHARED meta op is counted as filtered");
+  assert.equal(a.project().activeVariant, undefined, "UNSHARED activeVariant never enters shared project");
+}
+{
+  // Derived PCB pour fields are excluded from CRDT replication and preserved on local patch().
+  const base = fixture();
+  base.documents[1].sourcePourSignature = "0123456789abcdef";
+  base.documents[1].pcbDrawing = {
+    annotations: {"components/data#1": []},
+    pours: [{id: "reg-1", polygon: "poly", layer: "Top", net: "GND", outline: [[0, 0], [5, 0], [5, 5]]}],
+    pourSignatures: {poly: "0123456789abcdef"},
+    pourBoardSignatures: {board: "fedcba9876543210"},
+    pourSignatureVersion: 2
+  };
+  const a = C.create({replica: "pA", project: clone(base)}), b = C.create({replica: "pB", snapshot: clone(a.snapshot())});
+  assert.equal(b.project().documents[1].sourcePourSignature, undefined, "sourcePourSignature is never seeded into snapshot");
+  assert.equal(b.project().documents[1].pcbDrawing?.pours, undefined, "pcbDrawing.pours is stripped from CRDT");
+  assert.equal(b.project().documents[1].pcbDrawing?.pourSignatures, undefined, "pcbDrawing.pourSignatures is stripped");
+  assert.deepEqual(b.project().documents[1].pcbDrawing?.annotations, {"components/data#1": []}, "authored pcbDrawing.annotations replicates");
+  const pa = clone(base);
+  pa.documents[1].sourcePourSignature = "fedcba9876543210";
+  pa.documents[1].pcbDrawing.pours.push({id: "reg-2", polygon: "poly", layer: "Top", net: "GND", outline: [[1, 1], [2, 1], [2, 2]]});
+  pa.documents[1].pcbDrawing.pourSignatures.poly = "fedcba9876543210";
+  assert.equal(a.commit(pa), null, "derived pour cache changes emit zero CRDT ops");
+  // Remote authored pcbDrawing update preserves local derived pour caches when patched into editor project.
+  const pb = clone(b.project());
+  pb.documents[1].pcbDrawing = {annotations: {"components/data#1": [], "components/data#2": []}};
+  const batchB = b.commit(pb);
+  assert.ok(batchB && batchB.ops.every(op => !op.v?.pours && !op.v?.pourSignatures), "published pcbDrawing op carries no derived pours");
+  const res = a.receive(batchB, {author: "pB"});
+  const localDoc = clone(pa);
+  a.patch(localDoc, res.touched);
+  assert.deepEqual(localDoc.documents[1].pcbDrawing.annotations, {"components/data#1": [], "components/data#2": []}, "authored annotations update");
+  assert.equal(localDoc.documents[1].sourcePourSignature, "fedcba9876543210", "local sourcePourSignature preserved across patch");
+  assert.equal(localDoc.documents[1].pcbDrawing.pours.length, 2, "local derived pours preserved across patch");
+  assert.equal(localDoc.documents[1].pcbDrawing.pourSignatures.poly, "fedcba9876543210", "local pourSignatures preserved");
+  assert.equal(localDoc.documents[1].pcbDrawing.pourSignatureVersion, 2, "local pourSignatureVersion preserved");
+
+  // Selective pour split (Spec §1.3):
+  // (a) Static imported copper artwork (!sourceFill && region.polygon == null) + sourcePourSignature replicates and validates.
+  const artData = "A".repeat(91) + "="; // 68 decoded bytes (>= 1*52, (68-4)%16 === 0); pure JS for Node + JSC
+  const artRegion = {layer: "Top", net: "GND", bounds: [0, 0, 10, 10], count: 1, data: artData};
+  const liveRegion = {polygon: "poly", layer: "Top", net: "GND", bounds: [1, 1, 5, 5], count: 1, data: artData};
+  const artBase = fixture();
+  artBase.documents[1].sourcePourSignature = "0123456789abcdef";
+  artBase.documents[1].pcbDrawing = {
+    annotations: {"components/data#1": []},
+    pours: [artRegion, liveRegion],
+    pourSignatures: {poly: "0123456789abcdef"}
+  };
+  const aArt = C.create({replica: "pA", project: clone(artBase)});
+  const bArt = C.create({replica: "pB", snapshot: clone(aArt.snapshot())});
+  assert.equal(bArt.project().documents[1].sourcePourSignature, "0123456789abcdef", "sourcePourSignature replicates with static artwork pours");
+  assert.deepEqual(bArt.project().documents[1].pcbDrawing.pours, [artRegion], "static artwork pours replicate while polygon-owned live pours are stripped");
+  assert.equal(bArt.project().documents[1].pcbDrawing.pourSignatures, undefined, "derived pourSignatures stripped even when static artwork exists");
+  Waffle.validate(clone(bArt.project()));
+  // Patching a remote static artwork annotation update merges incoming static artwork with local live derived pours.
+  const pbArt = clone(bArt.project());
+  pbArt.documents[1].pcbDrawing.annotations["components/data#2"] = [];
+  const artPatchBatch = bArt.commit(pbArt);
+  const artRes = aArt.receive(artPatchBatch, {author: "pB"});
+  const localMixed = clone(artBase);
+  aArt.patch(localMixed, artRes.touched);
+  assert.equal(localMixed.documents[1].pcbDrawing.pours.length, 2, "patch merges incoming static artwork with local live pour regions");
+  assert.equal(localMixed.documents[1].pcbDrawing.pours[0].polygon, undefined, "static artwork region preserved");
+  assert.equal(localMixed.documents[1].pcbDrawing.pours[1].polygon, "poly", "local live pour region preserved");
+  assert.equal(localMixed.documents[1].sourcePourSignature, "0123456789abcdef");
+
+  // (b) sourceFill: true without sourceHatchSignature strips BOTH pours AND sourceFill AND sourcePourSignature (no dangling sourceFill).
+  const sfBase = fixture();
+  sfBase.documents[1].sourcePourSignature = "abcdef0123456789";
+  sfBase.documents[1].pcbDrawing = {annotations: {}, sourceFill: true, pours: [artRegion]};
+  const aSf = C.create({replica: "pA", project: clone(sfBase)});
+  const bSf = C.create({replica: "pB", snapshot: clone(aSf.snapshot())});
+  assert.equal(bSf.project().documents[1].sourcePourSignature, undefined, "sourceFill pours do not replicate sourcePourSignature");
+  assert.equal(bSf.project().documents[1].pcbDrawing.pours, undefined, "sourceFill pours are stripped");
+  assert.equal(bSf.project().documents[1].pcbDrawing.sourceFill, undefined, "dangling sourceFill: true is stripped alongside derived pours");
+  Waffle.validate(clone(bSf.project()));
+  // Local patch preserves local sourceFill, pours, and sourcePourSignature.
+  const pbSf = clone(bSf.project()); pbSf.documents[1].pcbDrawing = {annotations: {"components/data#1": []}};
+  const sfRes = aSf.receive(bSf.commit(pbSf), {author: "pB"});
+  const localSf = clone(sfBase);
+  aSf.patch(localSf, sfRes.touched);
+  assert.equal(localSf.documents[1].pcbDrawing.sourceFill, true, "local sourceFill preserved on patch");
+  assert.equal(localSf.documents[1].pcbDrawing.pours.length, 1, "local sourceFill pours preserved on patch");
+  assert.equal(localSf.documents[1].sourcePourSignature, "abcdef0123456789", "local sourcePourSignature preserved on patch");
+
+  // (c) sourceFill: true WITH sourceHatchSignature preserves both for valid hatched pours.
+  const hatchBase = fixture();
+  hatchBase.documents[1].items.push(
+    {id: "poly-h", kind: "polygon", layer: "Top", net: "GND", points: [[0, 0], [10, 0], [10, 10]]},
+    {id: "trk-h", kind: "track", layer: "Top", net: "GND", width: 0.2, points: [[1, 1], [9, 1]], sourcePour: "poly-h"}
+  );
+  hatchBase.documents[1].pcbDrawing = {annotations: {}, sourceFill: true, sourceHatchSignature: "1122334455667788"};
+  const aHatch = C.create({replica: "pA", project: clone(hatchBase)});
+  const bHatch = C.create({replica: "pB", snapshot: clone(aHatch.snapshot())});
+  assert.equal(bHatch.project().documents[1].pcbDrawing.sourceFill, true, "sourceFill preserved when sourceHatchSignature is present");
+  assert.equal(bHatch.project().documents[1].pcbDrawing.sourceHatchSignature, "1122334455667788", "sourceHatchSignature preserved");
+  Waffle.validate(clone(bHatch.project()));
+}
+{
+  // Pre-seqNo LIMITS.value guard: an oversized local value throws BEFORE advancing seqNo/clock/log/state.
+  const base = fixture(), r = C.create({replica: "pL", project: clone(base)});
+  const p1 = clone(r.project()); p1.name = "First";
+  const b1 = r.commit(p1);
+  assert.equal(b1.ops[0].n, 1);
+  const vvBefore = clone(r.vv()), statsBefore = clone(r.stats()), canonBefore = C.canon(r.project());
+  const huge = clone(r.project()); huge.name = "x".repeat(C.LIMITS.value + 32);
+  assert.throws(() => r.commit(huge), /too large to share/, "oversized local value is rejected");
+  assert.deepEqual(r.vv(), vvBefore, "rejected oversized value does not advance vv/seqNo");
+  assert.equal(r.stats().clock, statsBefore.clock, "rejected oversized value does not advance clock");
+  assert.equal(r.stats().log, statsBefore.log, "rejected oversized value does not append to log");
+  assert.equal(C.canon(r.project()), canonBefore, "rejected oversized value leaves replica state untouched");
+  // UTF-8 multi-byte string: UTF-16 .length (400,000) < 1 MiB, but UTF-8 byte length (1,200,002) > 1 MiB.
+  const utf8Huge = clone(r.project()); utf8Huge.name = "中".repeat(400000);
+  assert.ok(utf8Huge.name.length < C.LIMITS.value, "UTF-16 code-unit length is below limit");
+  assert.throws(() => r.commit(utf8Huge), err => err.code === "value_limit" && /too large to share/.test(err.message), "multi-byte UTF-8 value exceeding 1 MiB is rejected");
+  assert.deepEqual(r.vv(), vvBefore, "rejected UTF-8 oversized value does not advance vv/seqNo");
+  assert.equal(r.stats().clock, statsBefore.clock, "rejected UTF-8 oversized value does not advance clock");
+  // Multi-field add op where each field is < 1 MiB individually, but combined serialized op exceeds MAX_BODY (8 MiB).
+  const multiFieldHuge = clone(r.project());
+  const bigItem = {id: "big-item", kind: "text", x: 0, y: 0, text: "ok"};
+  for (let i = 0; i < 9; i++) bigItem["extra" + i] = "a".repeat(950000);
+  multiFieldHuge.documents[0].items.push(bigItem);
+  assert.throws(() => r.commit(multiFieldHuge), err => err.code === "value_limit" && /too large to share/.test(err.message), "multi-field add op exceeding MAX_BODY is rejected before stamping");
+  assert.deepEqual(r.vv(), vvBefore, "rejected multi-field add op does not advance vv/seqNo");
+  assert.equal(r.stats().clock, statsBefore.clock, "rejected multi-field add op does not advance clock");
+  const p2 = clone(r.project()); p2.name = "Second";
+  const b2 = r.commit(p2);
+  assert.equal(b2.ops[0].n, 2, "next valid edit continues with contiguous seqNo (no poisoned gap)");
+}
+{
+  // ownClock rejoin: rejoined replica advances clock past ownClock so new writes strictly outrank prior writes.
+  const base = fixture(), host = C.create({replica: "pH", project: clone(base)}), me = C.create({replica: "pR", snapshot: clone(host.snapshot())});
+  const pm = clone(me.project()); pm.name = "Old write";
+  host.receive(clone(me.commit(pm)), {author: "pR"});
+  const prevSeq = me.vv().pR, prevClock = me.stats().clock;
+  const rejoined = C.create({replica: "pR", snapshot: clone(host.snapshot()), ownSeq: prevSeq, ownClock: prevClock + 50});
+  assert.ok(rejoined.stats().clock >= prevClock + 50, "ownClock raises the rejoined replica clock");
+  const next = clone(rejoined.project()); next.name = "Rejoined write";
+  const batch = rejoined.commit(next);
+  assert.ok(batch.ops[0].ts.c > prevClock + 50 && batch.ops[0].n === prevSeq + 1, "rejoined op strictly outranks prior clock and sequence");
+  host.receive(clone(batch), {author: "pR"});
+  assert.equal(host.project().name, "Rejoined write");
+}
+{
+  // merge() past LIMITS.gap & N4 FORMAT_KEYS owner protection on snapshot merge.
+  const base = fixture(), currentFmt = WaffleFormat2.FORMAT;
+  base.formatVersion = currentFmt;
+  const host = C.create({replica: "pH", project: clone(base), owner: "pH"});
+  const guest = C.create({replica: "pG", snapshot: clone(host.snapshot()), owner: "pH"});
+  // Host advances more than LIMITS.gap (4096) edits ahead of guest.
+  const target = C.LIMITS.gap + 20;
+  for (let i = 1; i <= target; i++) {
+    const p = clone(host.project());
+    p.documents[1].items.find(x => x.id === "v1").x = 1 + (i % 50);
+    host.commit(p, {recordUndo: false});
+  }
+  assert.ok(host.vv().pH > C.LIMITS.gap);
+  assert.ok(guest.merge(clone(host.snapshot())).applied > 0, "merge() catches up past LIMITS.gap");
+  assert.equal(guest.vv().pH, host.vv().pH);
+  assert.equal(C.canon(guest.project()), C.canon(host.project()));
+  // N4 FORMAT_KEYS on snapshot merge: non-owner formatVersion in a merged snapshot is filtered out.
+  const rogue = C.create({replica: "pM", snapshot: clone(host.snapshot())});
+  const pr = clone(rogue.project()); pr.formatVersion = "9.9"; pr.name = "Merged name";
+  rogue.commit(pr);
+  guest.merge(clone(rogue.snapshot()));
+  assert.equal(guest.project().name, "Merged name", "non-format edits in merged snapshot apply");
+  assert.equal(guest.project().formatVersion, currentFmt, "non-owner FORMAT_KEYS in merged snapshot are ignored (N4)");
+}
+{
+  // historyTouches() inspects pending undo/redo targets without mutating stacks.
+  const base = fixture(), r = C.create({replica: "pU", project: clone(base)});
+  const p = clone(r.project()); item(p, "v1").x = 19;
+  r.commit(p);
+  const p2 = clone(r.project()); item(p2, "v1").x = 25;
+  r.commit(p2);
+  const seenUndo = [];
+  r.historyTouches(false, (obj, k, v, prevV) => { seenUndo.push([obj?.id, k, v, prevV]); return false; });
+  assert.deepEqual(seenUndo, [["v1", "x", 25, 19]], "historyTouches(false) reports pending undo field and author's prior value");
+  assert.ok(r.canUndo() && !r.canRedo(), "historyTouches() does not pop undoStack");
+  r.undo();
+  const seenRedo = [];
+  r.historyTouches(true, (obj, k, v, prevV) => { seenRedo.push([obj?.id, k, v, prevV]); return false; });
+  assert.deepEqual(seenRedo, [["v1", "x", 25, 19]], "historyTouches(true) reports pending redo field and author's prior value");
+  assert.ok(r.canUndo() && r.canRedo(), "historyTouches() does not pop redoStack");
+}
+{
+  // Universal WaffleCommit held rollback (non-scoped, gesture, changedIds, and followers).
+  require("../../app/kernel/trace/kernel-host.js");
+  require("../../app/kernel/transactions/commit.js");
+  require("../../app/kernel/transactions/headless-keeper.js");
+  const KH = globalThis.WaffleKernelHost, Commit = globalThis.WaffleCommit, HK = globalThis.WaffleHeadlessKeeper;
+  const proj = fixture(), pcb = proj.documents[1]; pcb.items = pcb.items.filter(i => i.kind !== "polygon");
+  const heldIds = new Set(["v1"]);
+  let guardObjectsOpts = null, guardDocOpts = null;
+  KH.provide("collab", {
+    guardDocument(id, opts) {
+      guardDocOpts = opts;
+      return id === "locked-doc" ? "Locked doc" : "";
+    },
+    guardObjects(ids, opts) {
+      guardObjectsOpts = opts;
+      if (ids == null) return heldIds.size ? "Alice is editing" : "";
+      for (const id of ids) if (heldIds.has(id)) return "Alice is editing " + id;
+      return "";
+    }
+  });
+  let followerActive = false;
+  Commit.follower({
+    id: "test-held-follower", title: "Test follower", stage: "copy",
+    reads: () => followerActive,
+    settle(work) {
+      if (!followerActive) return null;
+      const via = work.project.documents[1].items.find(i => i.id === "v1");
+      if (via) via.x = 999;
+      return {did: 1, held: ["v1"]};
+    }
+  });
+  try {
+    const keeper = HK.inPlace(proj, () => []);
+    // 1. Upfront refusal in begin() even when scoped is false.
+    let ran = false;
+    const r1 = Commit.run(keeper, () => { ran = true; }, {doc: pcb, items: ["v1"], scoped: false});
+    assert.equal(r1.refused?.code, "held", "non-scoped commit with held items refuses upfront");
+    assert.equal(guardObjectsOpts?.silent, true, "WaffleHeadlessKeeper passes {silent: true} to guardObjects");
+    assert.equal(guardDocOpts?.silent, true, "WaffleHeadlessKeeper passes {silent: true} to guardDocument");
+    assert.equal(ran, false);
+    // 2. Gesture/non-scoped edit mutating unlocked t0 + held v1 (only t0 in touched): changedIds catches v1 and rolls back BOTH.
+    const t0Before = clone(item(proj, "t0")), v1Before = clone(item(proj, "v1"));
+    const work = Commit.begin(keeper, {doc: pcb, gesture: true});
+    assert.ok(!work.refused);
+    item(proj, "t0").width = 0.99;
+    item(proj, "v1").x = 88;
+    const r2 = Commit.finish(work, {touched: [item(proj, "t0")]});
+    assert.equal(r2.refused?.code, "held", "gesture mutating a held object is refused via changedIds");
+    assert.deepEqual(item(proj, "t0"), t0Before, "unlocked item rolled back atomically with held refusal");
+    assert.deepEqual(item(proj, "v1"), v1Before, "held item rolled back atomically");
+    // 3. Follower touching a held object rolls back both the primary edit and the follower's mutation.
+    followerActive = true;
+    const r3 = Commit.run(keeper, () => { item(proj, "t0").width = 0.77; }, {doc: pcb, documents: [pcb.id], touched: [item(proj, "t0")]});
+    assert.equal(r3.refused?.code, "held", "follower touching a held item refuses the commit");
+    assert.deepEqual(item(proj, "t0"), t0Before, "primary edit rolled back when follower hits a held object");
+    assert.deepEqual(item(proj, "v1"), v1Before, "follower mutation rolled back atomically");
+    // 4. Once released, the same edit commits cleanly.
+    followerActive = false;
+    heldIds.clear();
+    const r4 = Commit.run(keeper, () => { item(proj, "t0").width = 0.77; }, {doc: pcb, documents: [pcb.id], touched: [item(proj, "t0")]});
+    assert.equal(r4.refused, undefined);
+    assert.equal(item(proj, "t0").width, 0.77);
+  } finally {
+    followerActive = false;
+    KH.provide("collab", null);
+  }
+}
+
 console.log("collab-crdt: ok");

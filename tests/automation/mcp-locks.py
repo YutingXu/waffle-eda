@@ -498,5 +498,123 @@ class LockedRevision(unittest.TestCase):
                         if refusal:
                             self.assertIn(refusal, text)
 
+class FolderDocumentLocks(unittest.TestCase):
+    """MCP folder commits refuse writes to documents actively locked by another editing session
+    via <manifest>.d-*.waffle-lock or .waffle-lock/d-*.json sidecars unless WAFFLE_MCP_FORCE_LOCKED=1."""
+
+    def test_check_document_locks_unit(self):
+        import folder_files
+        now_ms = 1_700_000_000_000
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manifest = root / "Board.waffle"
+            manifest.write_text(
+                '{"kind":"project","formatVersion":"2.0","id":"p1"}\n'
+                '{"kind":"document","id":"pcb","name":"Main Board","path":"Main Board.wpcb"}\n'
+                '{"kind":"document","id":"sch","name":"Main Sheet","path":"Main Sheet.wsch"}\n'
+                '{"kind":"document","id":"odd/doc id","name":"Odd","path":"Odd.wsch"}\n',
+                encoding="utf-8",
+            )
+            pcb_plan = [{"path": "Main Board.wpcb", "text": '{"kind":"pcb","id":"pcb","name":"Main Board"}\n'}]
+            sch_plan = [{"path": "Main Sheet.wsch", "text": '{"kind":"schematic","id":"sch","name":"Main Sheet"}\n'}]
+            odd_plan = [{"path": "Odd.wsch", "text": '{"kind":"schematic","id":"odd/doc id","name":"Odd"}\n'}]
+
+            # 1. Active <manifest>.d-pcb.waffle-lock blocks pcb write, allows sch write.
+            sidecar = root / "Board.waffle.d-pcb.waffle-lock"
+            sidecar.write_text(json.dumps({
+                "atrium-lock": 1, "machine": "remote-machine-1234", "session": "sess-alice", "pid": 42,
+                "written": now_ms - 5_000, "data": {"kind": "edit", "doc": "pcb", "docName": "Main Board", "name": "Alice"}
+            }), encoding="utf-8")
+            with self.assertRaises(folder_files.FolderError) as ctx:
+                folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms)
+            self.assertEqual(ctx.exception.code, "document_locked")
+            self.assertEqual(ctx.exception.state, "locked")
+            self.assertIn("Alice", str(ctx.exception))
+            self.assertEqual(folder_files.check_document_locks(manifest, sch_plan, now_ms=now_ms), [])
+            # Override via force_locked=True allows writing.
+            self.assertEqual(folder_files.check_document_locks(manifest, pcb_plan, force_locked=True, now_ms=now_ms), [])
+            # Stale lock (> LOCK_STALE_MS) from another machine FAILS CLOSED (clock skew / sleep protection).
+            stale_now = now_ms + folder_files.LOCK_STALE_MS + 60_000
+            with self.assertRaises(folder_files.FolderError) as stale_ctx:
+                folder_files.check_document_locks(manifest, pcb_plan, now_ms=stale_now)
+            self.assertEqual(stale_ctx.exception.code, "document_locked")
+            self.assertIn("stale", str(stale_ctx.exception).lower())
+            self.assertEqual(folder_files.check_document_locks(manifest, pcb_plan, force_locked=True, now_ms=stale_now), [])
+            # Definitely-dead local PID on THIS machine is skipped cleanly.
+            orig_mid, orig_alive = folder_files._local_machine_id, folder_files._process_alive_on_this_machine
+            try:
+                folder_files._local_machine_id = lambda: "remote-machine-1234"
+                folder_files._process_alive_on_this_machine = lambda rec, mid: False
+                self.assertEqual(folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms), [])
+            finally:
+                folder_files._local_machine_id, folder_files._process_alive_on_this_machine = orig_mid, orig_alive
+            sidecar.unlink()
+
+            # 2. Active .waffle-lock/d-<key>.json (including hashed key for non-alphanumeric IDs) blocks write.
+            lock_dir = root / ".waffle-lock"
+            lock_dir.mkdir()
+            odd_key = folder_files.doc_lock_key("odd/doc id")
+            self.assertTrue(odd_key.startswith("d-h"))
+            odd_lock = lock_dir / f"{odd_key}.json"
+            odd_lock.write_text(json.dumps({
+                "doc": "odd/doc id", "name": "Bob", "session": "sess-bob", "written": now_ms - 2_000
+            }), encoding="utf-8")
+            with self.assertRaises(folder_files.FolderError) as ctx2:
+                folder_files.check_document_locks(manifest, odd_plan, now_ms=now_ms)
+            self.assertEqual(ctx2.exception.code, "document_locked")
+            self.assertIn("Bob", str(ctx2.exception))
+            odd_lock.unlink()
+
+            # 3. Corrupt/unreadable sidecar fails closed regardless of age; symlink sidecar is ignored.
+            corrupt = root / "Board.waffle.d-pcb.waffle-lock"
+            corrupt.write_bytes(b"")
+            os.utime(corrupt, (now_ms / 1000, now_ms / 1000))
+            with self.assertRaises(folder_files.FolderError) as ctx3:
+                folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms)
+            self.assertEqual(ctx3.exception.code, "document_locked")
+            self.assertIn("unreadable", str(ctx3.exception))
+            with self.assertRaises(folder_files.FolderError) as ctx3_old:
+                folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms + folder_files.LOCK_STALE_MS + 120_000)
+            self.assertEqual(ctx3_old.exception.code, "document_locked")
+            self.assertIn("unreadable", str(ctx3_old.exception))
+            corrupt.unlink()
+
+            if os.name != "nt":
+                target = root / "outside.txt"
+                target.write_text("secret", encoding="utf-8")
+                corrupt.symlink_to(target)
+                self.assertEqual(folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms), [])
+                corrupt.unlink()
+
+    def test_mcp_server_respects_active_folder_locks(self):
+        ensure_native_host()
+        import time
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "S.waffle"
+            design = json.loads(sample_project())
+            write_design(path, design)
+            # Place an active .waffle-lock sidecar for the PCB document "pcb" from another machine.
+            now_ms = int(time.time() * 1000)
+            pcb_lock = path.parent / f"{path.name}.d-{P}.waffle-lock"
+            pcb_lock.write_text(json.dumps({
+                "atrium-lock": 1, "machine": "other-workstation-9999", "session": "other-win", "pid": 9999,
+                "written": now_ms, "data": {"kind": "edit", "doc": P, "docName": "Board", "name": "Alice"}
+            }), encoding="utf-8")
+            before = authored_files(path.parent)
+            server = Server(self, path, ["--allow-write"])
+            res = server.request("tools/call", {"name": "move_component", "arguments": {"component": "R1", "dx": 1, "dy": 0, "mode": "write"}})
+            self.assertTrue(res["isError"], res["content"][0]["text"])
+            self.assertEqual(res["structuredContent"]["error"]["code"], "document_locked")
+            self.assertIn("Alice", res["content"][0]["text"])
+            self.assertEqual(authored_files(path.parent), before, "refused write leaves every authored file untouched")
+            # Writing to the unlocked schematic sheet still succeeds while pcb is locked.
+            sch_res = server.request("tools/call", {"name": "add_net_label", "arguments": {"sheet": S, "text": "UNLOCKED_OK", "x": 50, "y": 50, "mode": "write"}})
+            self.assertFalse(sch_res["isError"], sch_res["content"][0]["text"])
+            # With WAFFLE_MCP_FORCE_LOCKED=1, the locked PCB write is explicitly overridden.
+            forced = Server(self, path, ["--allow-write"], WAFFLE_MCP_FORCE_LOCKED="1")
+            forced_res = forced.request("tools/call", {"name": "move_component", "arguments": {"component": "R1", "dx": 1, "dy": 0, "mode": "write"}})
+            self.assertFalse(forced_res["isError"], forced_res["content"][0]["text"])
+
+
 if __name__ == "__main__":
     unittest.main()

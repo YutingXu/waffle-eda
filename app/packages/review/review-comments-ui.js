@@ -9,8 +9,9 @@ globalThis.WaffleReviewCommentsUI = (() => {
   // ------------------------------------------------------------------ panel
   const PREF_AUTHOR = "review.author", PREF_NAME = "collab.displayName", FILTER_KEY = "atrium.comments.v1";
   let host = null, panel = null, ui = null, selected = null, visible = true, filter = {status: "open", scope: "doc", query: ""};
-  // What each edit of this panel writes, for the undo journal: the project's comment store.
+  // What each edit of this panel writes, for the undo journal: the project's comment store, never a document.
   const REVIEW = Object.freeze([Object.freeze({fields: Object.freeze(["review"])})]);
+  const REVIEW_SCOPE = Object.freeze({documents: Object.freeze([]), items: Object.freeze([])});
   let changeTimer = 0, filterFrame = 0;
   try { Object.assign(filter, JSON.parse(localStorage.getItem(FILTER_KEY) || "{}")); } catch {}
   if (!["open", "resolved", "all"].includes(filter.status)) filter.status = "open";
@@ -167,19 +168,19 @@ globalThis.WaffleReviewCommentsUI = (() => {
     const actions = el("div", null, "rc-buttons");
     const send = btn("Reply", () => {
       const text = box.value; if (!clean(text).trim()) { box.focus(); return; }
-      if (cmd.edit(() => reply(host.project(), t.id, {text, author: author()}), undefined, REVIEW) === false) return;
+      if (cmd.edit(() => reply(host.project(), t.id, {text, author: author()}), undefined, REVIEW, REVIEW_SCOPE) === false) return;
       replies.delete(t.id); host.info("Reply added"); paint();
     }, "is-primary");
     const detach = globalThis.WaffleMentions?.attachInput?.(box, {host, project: () => host.project(), doc: () => host.project?.()?.documents?.find(d => d.id === t.doc) || host.doc()});
     if (detach) mentionCleanups.push(detach);
     box.onkeydown = e => { if (e.defaultPrevented) return; e.stopPropagation(); if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send.click(); } };
     const status = btn(t.status === "resolved" ? "Reopen" : "Resolve", () => {
-      if (cmd.edit(() => setStatus(host.project(), t.id, t.status === "resolved" ? "open" : "resolved", {author: author()}), undefined, REVIEW) === false) return;
+      if (cmd.edit(() => setStatus(host.project(), t.id, t.status === "resolved" ? "open" : "resolved", {author: author()}), undefined, REVIEW, REVIEW_SCOPE) === false) return;
       host.info(t.status === "resolved" ? "Comment reopened" : "Comment resolved"); paint(); host.invalidate?.();
     });
     const del = btn("Delete", () => {
       // Undo restores it (comments are design edits), so no confirmation.
-      if (cmd.edit(() => remove(host.project(), t.id), undefined, REVIEW) === false) return;
+      if (cmd.edit(() => remove(host.project(), t.id), undefined, REVIEW, REVIEW_SCOPE) === false) return;
       selected = null; host.info("Comment deleted. Undo restores it."); paint(); host.invalidate?.();
     }, "rc-delete");
     actions.append(del, status, send);
@@ -266,7 +267,7 @@ globalThis.WaffleReviewCommentsUI = (() => {
     const ok = {label: "Comment", role: "primary", default: false, run: d => {
       if (!clean(text.value).trim()) { d.update({status: "Write a comment first."}); text.focus(); return false; }
       let made = null;
-      try { if (cmd.edit(() => { made = add(host.project(), {doc: doc.id, anchor: options[+where.value], text: text.value, author: author(), diff: extra.diff}); }, undefined, REVIEW) === false) return false; }
+      try { if (cmd.edit(() => { made = add(host.project(), {doc: doc.id, anchor: options[+where.value], text: text.value, author: author(), diff: extra.diff}); }, undefined, REVIEW, REVIEW_SCOPE) === false) return false; }
       catch (e) { d.update({status: K.statusLine(e.message, {tone: "danger"})}); return false; }
       d.close(); host.info("Comment added");
       if (made) focus(made.id, false);

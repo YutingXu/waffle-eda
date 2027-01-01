@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // WaffleCollabLock: document locking and presence for shared folders (SMB/NFS, Dropbox,
 // OneDrive, iCloud) and Git teams (docs/collaboration.md). Lazy; the
 // editor prefetches it when idle. Nothing here talks to a network: the only shared medium is
@@ -127,26 +128,39 @@ globalThis.WaffleCollabLock = (() => {
     const listeners = new Set();
     let session = null, machine = null, records = [], project = null, timer = 0, lastBeat = 0, stopped = false, busy = null;
     let lastSig = "", changedNow = true;   // the listing changed since the last poll was scheduled
-    const seen = new Map();          // key -> {written, at}: heartbeat observations on this machine
-    const held = new Map();          // doc id -> {started, lastShown}
+    const seen = new Map();          // key -> {session, written, at, moved}: heartbeat observations on this machine
+    const seenAsks = new Map();      // session\0doc\0at -> local observation time
+    const corrupt = new Map();       // d-<key> -> {key, modified, observedAt}: unreadable/truncated edit lock files
+    const held = new Map();          // doc id -> {started, lastShown, pending}
     const asks = new Map();          // doc id -> time this window asked for it
+    const pendingGrants = new Map(); // doc id -> owner record that offered handover while release is in flight
+    const liveDocs = new Set();      // document ids held on behalf of an active live co-editing session
+    let liveActive = false;
     const lost = new Set();          // documents whose lock someone took over
     let grant = null;                // {doc, to, at}: a hand-over this window offered
     const emit = why => { for (const f of [...listeners]) try { f(why); } catch (e) { G.console?.error?.(e); } };
 
     function observe(rec) {
       const s = seen.get(rec.key);
-      if (!s || s.written !== rec.written) seen.set(rec.key, {written: rec.written, at: now()});
+      if (!s || s.session !== rec.session) seen.set(rec.key, {session: rec.session, written: rec.written, at: now(), moved: false});
+      else if (s.written !== rec.written) seen.set(rec.key, {session: rec.session, written: rec.written, at: now(), moved: true});
     }
-    // Stale: the heartbeat has not moved for STALE ms here, or it is very old by the host clock.
+    // Stale: the heartbeat has not moved for STALE ms here, or (if never observed advancing
+    // locally) it is very old by the host clock.
     function stale(rec) {
       if (!rec) return false;
       const s = seen.get(rec.key);
-      return (s && now() - s.at > STALE) || (listingNow && rec.written && listingNow - rec.written > FAR);
+      if (s && s.session === rec.session) {
+        if (now() - s.at > STALE) return true;
+        if (s.moved) return false;
+      }
+      return !!(listingNow && rec.written && listingNow - rec.written > FAR);
     }
     let listingNow = 0;
     const others = () => records.filter(r => r.session !== session);
     const lockOf = id => records.find(r => r.kind === "edit" && r.key === docKey(id)) || null;
+    const corruptLock = id => corrupt.get(docKey(id)) || null;
+    const granter = id => others().find(r => r.kind === "presence" && r.grant?.doc === id && r.grant.to === session) || null;
     function owner(id) { const r = lockOf(id); return r && r.session !== session ? r : null; }
 
     async function refresh() {
@@ -156,12 +170,32 @@ globalThis.WaffleCollabLock = (() => {
       session = text(r.session, 80) || session; machine = text(r.machine, 80) || machine; listingNow = num(r.now);
       const prev = project;
       project = isObj(r.project) ? {size: num(r.project.size), modified: num(r.project.modified), inode: num(r.project.inode)} : null;
-      records = r.locks.map(l => parse(l?.key, l?.text)).filter(Boolean);
-      // Other sessions' records and the project file's stamp: this window's own heartbeats are not a change.
-      const sig = JSON.stringify([others(), project]);
+      const parsed = [], nextCorrupt = new Map();
+      for (const l of r.locks) {
+        const rec = parse(l?.key, l?.text);
+        if (rec) parsed.push(rec);
+        else if (typeof l?.key === "string" && KEY.test(l.key) && l.key.startsWith("d-")) {
+          nextCorrupt.set(l.key, {key: l.key, modified: num(l?.modified), observedAt: corrupt.get(l.key)?.observedAt ?? now()});
+        }
+      }
+      records = parsed;
+      corrupt.clear();
+      for (const [k, v] of nextCorrupt) corrupt.set(k, v);
+      // Other sessions' records, corrupt edit locks, and the project file's stamp: own heartbeats are not a change.
+      const sig = JSON.stringify([others(), [...corrupt.keys()].sort(), project]);
       if (sig !== lastSig) { lastSig = sig; changedNow = true; }
       records.forEach(observe);
       for (const k of [...seen.keys()]) if (!records.some(r => r.key === k)) seen.delete(k);
+      const liveAsks = new Set();
+      for (const rec of others()) {
+        if (rec.kind !== "presence") continue;
+        for (const a of rec.asks) {
+          const k = rec.session + "\0" + a.doc + "\0" + a.at;
+          liveAsks.add(k);
+          if (!seenAsks.has(k)) seenAsks.set(k, now());
+        }
+      }
+      for (const k of [...seenAsks.keys()]) if (!liveAsks.has(k)) seenAsks.delete(k);
       // A lock this window held that now names another session was taken over.
       for (const [id, h] of [...held]) {
         if (h.pending) continue;
@@ -169,11 +203,23 @@ globalThis.WaffleCollabLock = (() => {
         if (rec && rec.session !== session) { held.delete(id); lost.add(id); emit({type: "lost", doc: id, by: rec}); }
         else if (!rec && !stopped) { held.delete(id); emit({type: "lost", doc: id, by: null}); }
       }
-      // An ask this window made: the owner released the lock, or handed it over.
+      // An ask this window made: wait for the owner's lock to disappear before dropping the ask,
+      // so polling between a grant write and the release delete never drops a handover.
       for (const [id, at] of [...asks]) {
         const o = owner(id);
-        if (now() - at > ASK_TTL) asks.delete(id);
-        else if (!o || (o.grant?.doc === id && o.grant.to === session)) { asks.delete(id); emit({type: "granted", doc: id, by: o}); }
+        if (o && o.grant?.doc === id && o.grant.to === session && !stale(o)) {
+          pendingGrants.set(id, o);
+          continue;
+        }
+        if (!o && !corruptLock(id)) {
+          const by = granter(id) || pendingGrants.get(id) || null;
+          asks.delete(id);
+          pendingGrants.delete(id);
+          emit({type: "granted", doc: id, by});
+        } else if (now() - at > ASK_TTL) {
+          asks.delete(id);
+          pendingGrants.delete(id);
+        }
       }
       if (prev && project && !sameStamp(prev, project)) emit({type: "disk", project, prev});
       emit({type: "state"});
@@ -182,7 +228,8 @@ globalThis.WaffleCollabLock = (() => {
     const data = (kind, extra = {}) => ({kind, name: env.name() || "Someone", ...extra});
     function presence() {
       const mine = [...asks].filter(([, at]) => now() - at <= ASK_TTL).map(([doc, at]) => ({doc, at}));
-      return data("presence", {viewing: env.open().slice(0, 64), asks: mine, ...(grant && now() - grant.at < ASK_TTL ? {grant} : {})});
+      const viewing = liveDocs.size ? [...new Set([...env.open(), ...liveDocs])].slice(0, 64) : env.open().slice(0, 64);
+      return data("presence", {viewing, asks: mine, ...(grant && now() - grant.at < ASK_TTL ? {grant} : {})});
     }
     async function writePresence() {
       const key = sessionKey(session || "pending");
@@ -192,28 +239,45 @@ globalThis.WaffleCollabLock = (() => {
     }
     const editData = id => data("edit", {doc: id, docName: env.docName(id) || "", started: held.get(id)?.started || now(), ...(grant?.doc === id ? {grant} : {})});
 
-    // Take the edit lock for a document: "held", "locked" (someone else, fresh) or "stale".
+    // Take the edit lock for a document: "held", "locked" (someone else, fresh), "stale", or "corrupt".
     async function acquire(id, {takeover = false} = {}) {
       if (stopped) return {state: "closed"};
       if (held.has(id)) return {state: held.get(id).pending ? "pending" : "held"};
       if (!session) await refresh();
       if (stopped || !session) return {state: "closed"};
-      const o = owner(id);
+      const o = owner(id), c = corruptLock(id);
       if (o && !takeover) return {state: stale(o) ? "stale" : "locked", owner: o};
-      const started = now();
-      held.set(id, {started, lastShown: started, pending: true});
+      if (c && !takeover) return {state: "corrupt", owner: null, corrupt: c};
+      const started = now(), entry = {started, lastShown: started, pending: true};
+      held.set(id, entry);
       let r;
-      try { r = await env.host.write(docKey(id), editData(id), o || takeover ? "takeover" : "create"); }
-      catch (e) { held.delete(id); throw e; }
-      if (stopped) return {state: "closed"};
-      if (held.has(id)) held.get(id).pending = false;
+      try { r = await env.host.write(docKey(id), editData(id), o || c || takeover ? "takeover" : "create"); }
+      catch (e) { if (held.get(id) === entry) held.delete(id); throw e; }
+      if (stopped || held.get(id) !== entry) {
+        if (r?.written) try { await env.host.remove(docKey(id), false); } catch { /* silent: best-effort-cleanup */ }
+        return {state: stopped ? "closed" : "free"};
+      }
+      entry.pending = false;
       if (!r?.written) {
         held.delete(id);
         await refresh();
         const now2 = owner(id);
-        return {state: now2 ? (stale(now2) ? "stale" : "locked") : "free", owner: now2};
+        if (now2) {
+          if (now2.grant?.doc === id && now2.grant.to === session) {
+            asks.set(id, now());
+            pendingGrants.set(id, now2);
+          }
+          return {state: stale(now2) ? "stale" : "locked", owner: now2};
+        }
+        const c2 = corruptLock(id);
+        if (c2 || r?.exists) {
+          const info = c2 || {key: docKey(id), modified: 0, observedAt: now()};
+          if (!c2) corrupt.set(info.key, info);
+          return {state: "corrupt", owner: null, corrupt: info};
+        }
+        return {state: "free", owner: null};
       }
-      lost.delete(id); asks.delete(id);
+      lost.delete(id); asks.delete(id); pendingGrants.delete(id); corrupt.delete(docKey(id));
       await refresh();
       return {state: "held"};
     }
@@ -228,22 +292,62 @@ globalThis.WaffleCollabLock = (() => {
     async function ask(id) { asks.set(id, now()); await writePresence(); emit({type: "state"}); }
     // Hand a document to the session that asked: the grant is published, then the lock released.
     async function handOver(id, to) {
-      if (stopped || !held.has(id)) return false;
+      if (stopped || !held.has(id) || held.get(id).pending) return false;
       grant = {doc: id, to, at: now()};
-      if (held.has(id)) await env.host.write(docKey(id), editData(id), "replace");
+      const r = await env.host.write(docKey(id), editData(id), "replace");
+      if (stopped) return false;
+      if (r && !r.written) {
+        if (grant?.doc === id) grant = null;
+        held.delete(id); lost.add(id);
+        emit({type: "lost", doc: id, by: owner(id)});
+        return false;
+      }
       await writePresence();
       return release(id);
+    }
+    // Hold folder locks on behalf of an active live co-editing session without stealing other
+    // folder collaborators' locks, and keep them from idle-releasing while guests edit them.
+    async function coordinateLive(docIds) {
+      if (docIds == null || docIds === false) {
+        liveActive = false;
+        liveDocs.clear();
+        return {held: [], blocked: []};
+      }
+      liveActive = true;
+      liveDocs.clear();
+      for (const id of docIds) if (typeof id === "string" && id) liveDocs.add(id);
+      if (stopped || !liveDocs.size) return {held: [], blocked: []};
+      if (!session) await refresh();
+      if (stopped || !session) return {held: [], blocked: []};
+      const acquired = [], refused = [];
+      for (const id of [...liveDocs]) {
+        if (stopped || !liveActive || !liveDocs.has(id)) continue;
+        if (held.has(id)) {
+          held.get(id).lastShown = now();
+          acquired.push(id);
+          continue;
+        }
+        const res = await acquire(id);
+        if (stopped || !liveActive) break;
+        if (res.state === "held" || res.state === "pending") acquired.push(id);
+        else if (res.state === "locked" || res.state === "stale" || res.state === "corrupt") {
+          refused.push({id, state: res.state, owner: res.owner || null, corrupt: res.corrupt || null});
+        }
+      }
+      return {held: acquired, blocked: refused};
     }
     // Heartbeat: rewrite held locks and presence; release idle, unchanged documents.
     async function beat() {
       if (stopped) return;
       lastBeat = now();
-      const open = new Set(env.open());
+      const active = new Set([...env.open(), ...liveDocs]);
       for (const [id, h] of [...held]) {
         if (stopped) return;
-        if (open.has(id)) h.lastShown = now();
+        if (h.pending) continue;
+        if (active.has(id)) h.lastShown = now();
         else if (now() - h.lastShown > IDLE_RELEASE && !env.changed(id)) { await release(id); continue; }
         const r = await env.host.write(docKey(id), editData(id), "replace");
+        if (stopped || held.get(id) !== h) continue;
         if (r && !r.written) { held.delete(id); lost.add(id); emit({type: "lost", doc: id, by: owner(id)}); }
       }
       await writePresence();
@@ -266,7 +370,7 @@ globalThis.WaffleCollabLock = (() => {
     function next() {
       if (stopped || env.schedule === false || typeof G.setTimeout !== "function") return;
       if (timer) G.clearTimeout(timer);
-      const quiet = !others().length && !asks.size && !changedNow;
+      const quiet = !others().length && !asks.size && !corrupt.size && !changedNow;
       wait = !quiet ? POLL : Math.min(HEARTBEAT, wait * 2);
       let idle = false;
       try { idle = !!G.WafflePower?.idle?.(); } catch { idle = false; }
@@ -278,34 +382,42 @@ globalThis.WaffleCollabLock = (() => {
     function start() { stopped = false; const t = tick(); if (!timer && env.schedule !== false) Promise.resolve(t).then(next, next); return t; }
     async function stop() {
       stopped = true; if (timer) G.clearTimeout(timer); timer = 0;
+      liveActive = false; liveDocs.clear(); pendingGrants.clear();
       for (const id of [...held.keys()]) { held.delete(id); try { await env.host.remove(docKey(id), false); } catch { /* best effort */ } }
       if (session) try { await env.host.remove(sessionKey(session), false); } catch { /* best effort */ }
     }
     // Who else is here, per document: the editor (lock owner) and the viewers (presence).
     function docState(id) {
-      const o = owner(id);
+      const o = owner(id), c = corruptLock(id), isHeld = held.has(id) && !held.get(id).pending;
       const viewers = others().filter(r => r.kind === "presence" && r.viewing.includes(id) && !stale(r));
-      const askers = held.has(id) ? others().filter(r => r.kind === "presence" && !stale(r) && r.asks.some(a => a.doc === id && now() - a.at <= ASK_TTL)) : [];
-      return {held: held.has(id) && !held.get(id).pending, owner: o, stale: !!o && stale(o), viewers, askers, asked: asks.has(id), lost: lost.has(id)};
+      const askFresh = (r, a) => {
+        const t = seenAsks.get(r.session + "\0" + a.doc + "\0" + a.at);
+        return t !== undefined && now() - t <= ASK_TTL;
+      };
+      const askers = isHeld ? others().filter(r => r.kind === "presence" && !stale(r) && r.asks.some(a => a.doc === id && askFresh(r, a))) : [];
+      return {held: isHeld, owner: o, stale: !!o && stale(o), corrupt: !!c, viewers, askers, asked: asks.has(id), lost: lost.has(id)};
     }
-    // Edits to a document someone else holds a fresh lock on are refused.
-    const blocked = id => { const o = owner(id); return !!o && !stale(o) && (!held.has(id) || held.get(id).pending); };
+    // Edits to a document someone else holds a lock on (even if stale) or with a corrupt lock
+    // remain refused until this window explicitly acquires it via Take Over or it disappears.
+    const blocked = id => (!!owner(id) || !!corruptLock(id)) && (!held.has(id) || held.get(id).pending);
     const people = () => {
       const by = new Map();
       for (const r of others()) { if (stale(r)) continue; const p = by.get(r.session) || {session: r.session, name: r.name, machine: r.machine, editing: [], viewing: []}; if (r.kind === "edit") p.editing.push(r.doc); else { p.name = r.name; p.viewing = r.viewing; } by.set(r.session, p); }
       return [...by.values()];
     };
-    return {refresh, tick, wake, start, stop, acquire, release, ask, handOver, beat, docState, blocked, owner, people, stale,
+    return {refresh, tick, wake, start, stop, acquire, release, ask, handOver, beat, coordinateLive, docState, blocked, owner, corrupt: corruptLock, corruptLocks: () => [...corrupt.values()], people, stale,
       on(f) { listeners.add(f); return () => listeners.delete(f); },
-      held: () => [...held.keys()], session: () => session, machine: () => machine, project: () => project, records: () => records};
+      held: () => [...held.keys()], liveDocs: () => [...liveDocs], liveActive: () => liveActive,
+      session: () => session, machine: () => machine, project: () => project, records: () => records};
   }
 
   // ------------------------------------------------------------------ app wiring
-  let nav = null, binding = null, stopping = Promise.resolve(), ro = null, reverting = false;
+  let nav = null, binding = null, stopping = Promise.resolve(), ro = null, reverting = false, liveSession = null;
   const pref = (k, d) => { try { return G.WafflePref?.get?.(k, d) ?? d; } catch { return d; } };
   const enabled = () => pref(PREF_ON, true) !== false;
   const host = () => G.WaffleHost;
   const name = () => text(pref(PREF_NAME, "")) || "Someone";
+  const isLiveActive = () => liveSession !== null || !!G.WaffleCollabLive?.active?.();
   function folder() {
     const session = nav?.folderProject?.();
     return session?.grant && !session.temporary && session.grant === host()?.folderGitGrant ? session : null;
@@ -324,11 +436,12 @@ globalThis.WaffleCollabLock = (() => {
 
   // Refresh a locked owner's rollback snapshot only when the folder installs its saved bytes.
   function roSync() {
+    if (isLiveActive()) { ro = null; return; }
     const id = nav?.currentId?.(), doc = nav?.docById?.(id);
     ro = doc && manager()?.blocked(id) ? {id, text: JSON.stringify(doc)} : null;
   }
   function backstop() {
-    if (reverting) return;
+    if (reverting || isLiveActive()) { if (isLiveActive()) ro = null; return; }
     const id = nav?.currentId?.(), doc = nav?.docById?.(id);
     if (!doc || !manager()?.blocked(id)) { ro = null; return; }
     if (!ro || ro.id !== id) { roSync(); return; }
@@ -342,14 +455,18 @@ globalThis.WaffleCollabLock = (() => {
     } finally { reverting = false; }
     guard(id);
   }
-  // Why someone else's lock refuses an edit of this document, which it also says; "" when none does.
-  function guard(id) {
+  // Why someone else's lock refuses an edit of this document, which it also says unless opts.silent; "" when none does.
+  function guard(id, opts) {
     const m = manager();
     if (!m?.blocked(id)) return "";
-    const reason = (m.owner(id)?.name || "Someone") + " is editing " + (nav.docById?.(id)?.name || "this document") +
-      ". It is read-only here. Use Ask to Edit.";
-    say(reason, "warning");
-    emit({type:"blocked", doc:id});
+    const o = m.owner(id), docName = nav?.docById?.(id)?.name || "this document";
+    const reason = o
+      ? (o.name || "Someone") + " is editing " + docName + ". It is read-only here. " + (m.stale(o) ? "Use Take Over." : "Use Ask to Edit.")
+      : "The editing lock for " + docName + " is unreadable. Use Take Over to repair it.";
+    if (!opts?.silent) {
+      say(reason, "warning");
+      emit({type:"blocked", doc:id});
+    }
     return reason;
   }
   async function take(id, options, m = manager()) {
@@ -369,6 +486,21 @@ globalThis.WaffleCollabLock = (() => {
     roSync();
     for (const id of shown()) take(id);
   }
+  async function coordinateLive(docIds, m = manager()) {
+    if (docIds == null || docIds === false) {
+      liveSession = null;
+      if (m && m === manager()) await m.coordinateLive(null);
+      roSync();
+      return {held: [], blocked: []};
+    }
+    const ids = new Set([...docIds].filter(id => typeof id === "string" && id));
+    liveSession = ids;
+    ro = null;
+    const session = folder();
+    if (!m || m !== manager() || !session) return {held: [], blocked: []};
+    const editable = [...ids].filter(id => session.canEdit?.(id) !== false);
+    return m.coordinateLive(editable);
+  }
   async function synchronize(id, m = manager()) {
     const session = folder(), ref = session?.getDocumentRef?.(id);
     if (ref?.path && m && m === manager()) await session.synchronize([ref.path]);
@@ -379,8 +511,12 @@ globalThis.WaffleCollabLock = (() => {
     // An unavailable share can still use the folder transaction's own stale-write checks.
     try { await m.refresh(); } catch (error) { if (error.name === "AbortError") throw error; }
     if (m !== manager()) throw new DOMException("The editing lock changed. Try saving again.", "AbortError");
-    for (const id of ids) if (m.blocked(id))
-      throw Error((m.owner(id)?.name || "Someone") + " holds the editing lock for " + (nav.docById?.(id)?.name || "this document") + ".");
+    for (const id of ids) if (m.blocked(id)) {
+      const o = m.owner(id), docName = nav.docById?.(id)?.name || "this document";
+      throw Error(o
+        ? (o.name || "Someone") + " holds the editing lock for " + docName + "."
+        : "The editing lock for " + docName + " is unreadable. Use Take Over to repair it.");
+    }
   }
   async function enable() {
     const H = host(), session = folder(), generation = H?.projectGeneration;
@@ -402,7 +538,7 @@ globalThis.WaffleCollabLock = (() => {
     m.on(event => {
       if (m !== manager()) return;
       if (event.type === "state") {
-        if (!m.blocked(nav.currentId?.())) ro = null;
+        if (isLiveActive() || !m.blocked(nav.currentId?.())) ro = null;
         else if (!ro) roSync();
       }
       if (event.type !== "disk") emit(event);
@@ -410,6 +546,7 @@ globalThis.WaffleCollabLock = (() => {
     await m.start();
     if (m !== manager()) return;
     takeShown();
+    if (liveSession) await coordinateLive(liveSession, m);
     emit({type:"enabled"});
     G.WaffleLazy?.need?.("WaffleCollabPresence").catch(() => {});
   }
@@ -457,8 +594,32 @@ globalThis.WaffleCollabLock = (() => {
   }
   if (G.document) G.WaffleNavCommon?.ready?.(attach);
 
+  // Register the base "collab" kernel service immediately so folder document locks enforce even before
+  // lazy-loaded collab-presence.js upgrades the slot with live-session capabilities.
+  if (!G.WaffleKernelHost.get("collab")) {
+    G.WaffleKernelHost.provide("collab", Object.freeze({
+      active: () => false,
+      liveActive: () => false,
+      lockingActive: () => !!manager(),
+      lockActive: () => !!manager(),
+      guardDocument: (id, opts) => guard(id, opts),
+      isDocumentBlocked: id => !!manager()?.blocked?.(id),
+      beforeSave: (session, ids) => manager() ? beforeSave(session, ids) : Promise.resolve(),
+      guardObjects: () => "",
+      held: () => "",
+      objectsBlocked: () => false,
+      lockedIds: () => [],
+      undo: () => false,
+      historyAvailability: () => null,
+      flush: () => {},
+      leave: () => {},
+      onSessionChange: () => () => {},
+      syncPoursExcluded: true
+    }));
+  }
+
   return Object.freeze({create, merge, parse, docKey, sessionKey, canon, constants: Object.freeze({HEARTBEAT, STALE, POLL, ASK_TTL, IDLE_RELEASE, FAR}),
-    attach, guard, enable, disable, take, synchronize, beforeSave, folder, manager, active: () => !!manager(), name,
+    attach, guard, enable, disable, take, coordinateLive, synchronize, beforeSave, folder, manager, active: () => !!manager(), name,
     on(f) { extra.add(f); return () => extra.delete(f); },
     release: id => manager()?.release(id), ask: id => manager()?.ask(id),
     takeOver: (id, m) => take(id, {takeover:true}, m),

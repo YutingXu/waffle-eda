@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 
 // A detached native WebView is a project view. Only the adopted folder's
 // authoritative editor has the capability that can write project members.
@@ -275,6 +276,7 @@ globalThis.WaffleProjectWindowClient = (() => {
         const delegate = await native({operation:"describe"});
         if (delegate.writer) return;
         identity = delegate;
+        G.WaffleKernelHost.get("collab")?.leave?.(true);
         if (!isWatching) {
           isWatching = true;
           for (const type of ["selection", "highlight"]) host().on(type, () => publish(type));
@@ -455,6 +457,21 @@ globalThis.WaffleProjectWindowClient = (() => {
       if (!replay && editor.authoredRevision() !== data.revision) throw designChanged();
       const project = editor.project();
       if (!Array.isArray(data.ops) || data.ops.length === 0 || !ownChanges(data.ops, data.document)) throw Error(NOT_OWN);
+      const collab = G.WaffleKernelHost.get("collab");
+      if (collab) {
+        const touchesDoc = data.ops.some(op => op.target === "item" || op.target === "document");
+        if (touchesDoc) {
+          const docReason = typeof collab.guardDocument === "function" ? collab.guardDocument(data.document, {silent: true})
+            : collab.isDocumentBlocked?.(data.document) ? "This document is locked by another editing session." : "";
+          if (docReason) throw Error(docReason);
+        }
+        const ids = [...new Set(data.ops.flatMap(op => op.target === "item" || op.target === "library" || op.target === "document"
+          ? [op.id ?? op.value?.id] : []).filter(Boolean))];
+        if (ids.length) {
+          const held = collab.guardObjects?.(ids, {silent: true}) || collab.held?.(ids) || "";
+          if (held) throw Error(held);
+        }
+      }
       const proposal = {format:"atrium-ai", version:2, tool:"workspace-edit", project:project.name,
         document_ids:project.documents.map(row => row.id).sort(), source_sha256:null, ops:data.ops};
       // The tab's own editor already applied these edits, so the designator rules for automation
@@ -621,8 +638,14 @@ globalThis.WaffleProjectWindowClient = (() => {
       if (CHANGES.has(kind) && assigned(packet.from)?.includes(data.document)) {
         const [before, revision] = await editor.afterWorkspaceGesture(() => {
           checkWriter(session);
+          if (kind !== "units") {
+            const collab = G.WaffleKernelHost.get("collab");
+            const docReason = collab && (typeof collab.guardDocument === "function" ? collab.guardDocument(data.document, {silent: true})
+              : collab.isDocumentBlocked?.(data.document) ? "This document is locked by another editing session." : "");
+            if (docReason) throw Error(docReason);
+          }
           const before = editor.authoredRevision();
-          if (kind !== "units") editor.historyGo(kind === "undo" ? -1 : 1);
+          if (kind !== "units") editor.historyGo(kind === "undo" ? -1 : 1, null, data.document);
           else if (editor.units() !== data.units) editor.act("toggle-units");
           return [before, editor.authoredRevision()];
         });
@@ -714,6 +737,8 @@ globalThis.WaffleProjectWindowClient = (() => {
   // A detached window closes once the main window has every edit made in it: one that is refused keeps it open.
   G.WaffleLeaveProject.register("window-edits", {order:"project", ask:t => t.sameProject || !pendingEdits.size ||
     Promise.all(pendingEdits).then(() => true)});
+  // A mirror window never hosts or joins a standalone live session of its own.
+  G.WaffleKernelHost.when("collab", collab => { if (isMirror()) collab?.leave?.(true); }, "project-window-client-mirror");
 
   function install() {
     if (installed || !G.WaffleHost?.workspaceWindow) return;

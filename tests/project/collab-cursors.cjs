@@ -22,7 +22,7 @@ function context() {
     fillRect(x, y, w, h) { this.box = {x, y, w, h}; },
     fillText(text, x, y) { this.labels.push({text, x, y, box: this.box}); },
     moveTo(x, y) { this.tip = [x, y]; }, fill() { this.arrows.push(this.tip); },
-    setLineDash() {}, strokeRect() { this.strokes = (this.strokes || 0) + 1; }, beginPath() {}, lineTo() {}, closePath() {}, stroke() {}
+    setLineDash(d) { this.dash = d; }, strokeRect(x, y, w, h) { this.strokes = (this.strokes || 0) + 1; (this.rects ||= []).push({x, y, w, h, dash: this.dash}); }, beginPath() {}, lineTo() {}, closePath() {}, stroke() {}
   };
 }
 globalThis.document = {documentElement: {}, createElement() {
@@ -167,4 +167,48 @@ advance(3200);
 assert.deepEqual(sent.slice(-3).map(p => [p.at, p.turn, p.end]), [
   [[0,0],false,false], [[90,0],true,false], [[90,80],false,true]
 ], "a fast gesture sends its pending turn and its final point");
-console.log("collab-cursors: sparse motion, high-DPI labels, collisions, split views and cleanup passed");
+
+// Rotated camera selection boxes: project all 4 corners and invalidate cache on rotation change.
+{
+  const rotBoard = {id: "rot", items: [{id: "rect1"}]};
+  let rotAngle = Math.PI / 4;
+  const rotPane = {
+    docId: "rot",
+    view: {
+      camera: () => ({cx: 0, cy: 0, scale: 1, flipped: false, rotation: rotAngle}),
+      worldToScreen: ([wx, wy]) => {
+        const c = Math.cos(rotAngle), s = Math.sin(rotAngle);
+        return [100 + wx * c - wy * s, 100 + wx * s + wy * c];
+      }
+    },
+    canvas: {width: 800, height: 400, clientWidth: 400, clientHeight: 200, after(el) {
+      if (el.className === "collab-selections") this.highlights = el;
+      else this.surface = el;
+    }}
+  };
+  const rotHost = {panes: () => [rotPane], docById: () => rotBoard, revision: () => 1, defs: () => new Map()};
+  globalThis.Waffle = {itemPoints: () => [[0, 0], [40, 0], [40, 20], [0, 20]], bounds: () => [0, 0, 40, 20]};
+  const peer = {name: "Rot", colour: 0, doc: "rot", sel: ["rect1"], lock: ["rect1"], lockAt: Date.now()};
+  const rotOverlay = WaffleCollabCursors.create(rotHost, () => [peer], ["--ink"]);
+  rotOverlay.refresh();
+  const hctx = rotPane.canvas.highlights.ctx;
+  assert.equal(hctx.strokes, 1);
+  const rect = hctx.rects.at(-1);
+  const s2 = Math.SQRT1_2;
+  const wantMinX = 100 - 20 * s2 - 4, wantMaxX = 100 + 40 * s2 + 4;
+  const wantMinY = 100 - 4, wantMaxY = 100 + 60 * s2 + 4;
+  assert.ok(Math.abs(rect.x - wantMinX) < 1e-6, "rotated minX encloses all 4 corners");
+  assert.ok(Math.abs((rect.x + rect.w) - wantMaxX) < 1e-6, "rotated maxX encloses all 4 corners");
+  assert.ok(Math.abs(rect.y - wantMinY) < 1e-6, "rotated minY encloses all 4 corners");
+  assert.ok(Math.abs((rect.y + rect.h) - wantMaxY) < 1e-6, "rotated maxY encloses all 4 corners");
+  assert.deepEqual(rect.dash, [], "fresh soft lock renders with solid stroke");
+  rotAngle = Math.PI / 2;
+  rotOverlay.refresh();
+  assert.equal(hctx.strokes, 2, "rotation change redraws selection overlay");
+  peer.lockAt = Date.now() - 10000;
+  rotOverlay.refresh();
+  assert.equal(hctx.strokes, 3, "expired soft lock triggers redraw");
+  assert.deepEqual(hctx.rects.at(-1).dash, [5, 3], "expired soft lock no longer draws solid lock stroke");
+  rotOverlay.stop();
+}
+console.log("collab-cursors: sparse motion, high-DPI labels, collisions, split views, rotation and cleanup passed");

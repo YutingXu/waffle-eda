@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
 if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../../kernel/records/revision-record.js");
@@ -347,7 +348,7 @@ globalThis.WaffleFolderProject = (() => {
       });
       if (others && (settings || edited.length)) for (const doc of owners.values()) {
         if (doc.kind !== "pcb" || here.has(doc.id) || !ownerHere(doc.id) || conflicts.has(doc.id) || !api.canEdit(doc.id) || saved.get(doc.id)?.upgradePending ||
-            globalThis.WaffleCollabLock?.manager?.()?.blocked(doc.id)) continue;
+            WaffleKernelHost.get("collab")?.isDocumentBlocked?.(doc.id)) continue;
         const used = settings || definitionsOf({documents:[doc],library:project.library});
         if (!settings && !edited.some(row => used.has(row.id))) continue;
         const copperBases = WaffleCopper.priorBases(doc,project,true);
@@ -1800,10 +1801,11 @@ globalThis.WaffleFolderProject = (() => {
           throw Object.assign(Error(stale), {code:"followed"});
         }
         timing?.start();
-        const locks = globalThis.WaffleCollabLock;
+        const collab = WaffleKernelHost.get("collab");
         // The worker can prepare a plan while the host refreshes ownership. The plan is
         // still private, and a refusal must discard its token before the next queued write.
-        const ownership = locks?.active() ? locks.beforeSave(api,written).catch(error => ({error})) : null;
+        const ownershipCheck = typeof collab?.beforeSave === "function" && collab.lockActive?.() !== false ? collab.beforeSave(api,written) : null;
+        const ownership = ownershipCheck && typeof ownershipCheck.then === "function" ? ownershipCheck.catch(error => ({error})) : null;
         const sidecars = sidecarEdit ? await takeSidecars(readAbort.signal) : null;
         const planned = await projectPlan(projectEdit?.value,{duringWrite:true}), {revisions,revisionAssets} = planned;
         let slice = stamp();

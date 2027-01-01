@@ -107,18 +107,45 @@ globalThis.WaffleCollabCursors = (() => {
     }
     return null;
   }
-  function selectionBoxes(layer, doc, peers, host) {
-    const ids = new Set(peers.flatMap(p => [...(p.sel || []), ...(p.lock || [])])), revision = host.revision();
-    if (layer.doc === doc && layer.revision === revision && ids.size === layer.boxes.size && [...ids].every(id => layer.boxes.has(id))) return;
+  const SOFT_LOCK_TTL = 8000;
+  const power = () => globalThis.WafflePower;
+  const peerLocks = (p, nowMs) => p.lock?.length && (p.lockAt == null || nowMs - p.lockAt < SOFT_LOCK_TTL) ? p.lock : null;
+  function lookupItem(layer, doc, id) {
+    let idx = layer.index?.get(id);
+    if (idx !== undefined && doc.items[idx]?.id === id) return doc.items[idx];
+    if (layer.indexDoc !== doc || layer.indexItems !== doc.items || layer.indexRev !== layer.revision) {
+      layer.index = new Map();
+      for (let i = 0; i < doc.items.length; i++) {
+        const item = doc.items[i];
+        if (item?.id) layer.index.set(item.id, i);
+      }
+      layer.indexDoc = doc; layer.indexItems = doc.items; layer.indexRev = layer.revision;
+      idx = layer.index.get(id);
+      if (idx !== undefined && doc.items[idx]?.id === id) return doc.items[idx];
+    }
+    return null;
+  }
+  function selectionBoxes(layer, doc, selected, host) {
+    const ids = new Set(selected.flatMap(({sel, lock}) => [...(sel || []), ...(lock || [])])), revision = host.revision();
+    const sameRev = layer.doc === doc && layer.revision === revision;
+    if (sameRev && ids.size === layer.boxes.size && [...ids].every(id => layer.boxes.has(id))) return;
     layer.doc = doc; layer.revision = revision;
-    layer.boxes = new Map([...ids].map(id => [id, null]));
-    if (!ids.size) return;
+    const prev = sameRev ? layer.boxes : null;
+    const next = new Map();
+    const missing = [];
+    for (const id of ids) {
+      if (prev && prev.has(id)) next.set(id, prev.get(id));
+      else { next.set(id, null); missing.push(id); }
+    }
+    layer.boxes = next;
+    if (!missing.length) return;
     const defs = host.defs(), A = globalThis.Waffle;
-    for (const item of doc.items) {
-      if (!ids.has(item.id)) continue;
+    for (const id of missing) {
+      const item = lookupItem(layer, doc, id);
+      if (!item) continue;
       try {
         const points = A.itemPoints(item, defs.get(item.def), doc.kind);
-        if (points?.length) layer.boxes.set(item.id, A.bounds(points));
+        if (points?.length) next.set(id, A.bounds(points));
       } catch { /* This item has no drawable selection bounds. */ }
     }
   }
@@ -134,39 +161,49 @@ globalThis.WaffleCollabCursors = (() => {
     ctx.clearRect(0, 0, width, height);
   }
   // Selections stay on their own surface while pointers animate above them.
-  function paintSelections(layer, pane, doc, peers, host, colours, style, width, height) {
-    const selected = peers.filter(p => p.sel?.length || p.lock?.length);
+  function paintSelections(layer, pane, doc, peers, host, palette, width, height, nowMs) {
+    const selected = peers.map(p => ({peer: p, sel: p.sel, lock: peerLocks(p, nowMs)})).filter(x => x.sel?.length || x.lock?.length);
     if (!selected.length) { layer.selection?.surface.remove(); layer.selection = null; return; }
-    const {canvas, view} = pane, cam = view.camera();
-    const key = [cam.cx, cam.cy, cam.scale, cam.flipped, width, height, canvas.width, canvas.height].join("/");
+    const {canvas, view} = pane, cam = view.camera(), rot = cam.rotation || 0;
+    const key = [cam.cx, cam.cy, cam.scale, cam.flipped, rot, width, height, canvas.width, canvas.height].join("/");
     const selection = layer.selection ||= surfaceAfter(canvas, "collab-selections");
-    const paints = selected.map(p => style.getPropertyValue(colours[p.colour]).trim());
+    const paints = selected.map(({peer}) => palette.colours[peer.colour]);
     if (layer.doc === doc && layer.revision === host.revision() && selection.key === key &&
-        selection.people.length === selected.length && selected.every((p, i) => {
+        selection.people.length === selected.length && selected.every((entry, i) => {
           const old = selection.people[i];
-          return old.peer === p && old.sel === p.sel && old.lock === p.lock && old.paint === paints[i];
+          return old.peer === entry.peer && old.sel === entry.sel && old.lock === entry.lock && old.paint === paints[i];
         })) return;
     selection.key = key;
-    selection.people = selected.map((p, i) => ({peer: p, sel: p.sel, lock: p.lock, paint: paints[i]}));
+    selection.people = selected.map((entry, i) => ({peer: entry.peer, sel: entry.sel, lock: entry.lock, paint: paints[i]}));
     selectionBoxes(layer, doc, selected, host);
     clearSurface(selection, canvas, width, height);
     const ctx = selection.ctx;
     ctx.lineWidth = 2;
-    for (const [i, p] of selected.entries()) {
+    for (const [i, {sel, lock}] of selected.entries()) {
       ctx.strokeStyle = paints[i];
-      for (const id of new Set([...(p.sel || []), ...(p.lock || [])])) {
+      const lockSet = lock?.length ? new Set(lock) : null;
+      for (const id of new Set([...(sel || []), ...(lock || [])])) {
         const b = layer.boxes.get(id); if (!b) continue;
-        const a = view.worldToScreen([b[0], b[1]]), z = view.worldToScreen([b[2], b[3]]);
-        ctx.setLineDash(p.lock?.includes(id) ? [] : [5, 3]);
-        ctx.strokeRect(Math.min(a[0], z[0]) - 4, Math.min(a[1], z[1]) - 4, Math.abs(z[0] - a[0]) + 8, Math.abs(z[1] - a[1]) + 8);
+        const p0 = view.worldToScreen([b[0], b[1]]), p1 = view.worldToScreen([b[2], b[3]]);
+        let minX, minY, maxX, maxY;
+        if (rot) {
+          const p2 = view.worldToScreen([b[2], b[1]]), p3 = view.worldToScreen([b[0], b[3]]);
+          minX = Math.min(p0[0], p1[0], p2[0], p3[0]); minY = Math.min(p0[1], p1[1], p2[1], p3[1]);
+          maxX = Math.max(p0[0], p1[0], p2[0], p3[0]); maxY = Math.max(p0[1], p1[1], p2[1], p3[1]);
+        } else {
+          minX = Math.min(p0[0], p1[0]); minY = Math.min(p0[1], p1[1]);
+          maxX = Math.max(p0[0], p1[0]); maxY = Math.max(p0[1], p1[1]);
+        }
+        ctx.setLineDash(lockSet?.has(id) ? [] : [5, 3]);
+        ctx.strokeRect(minX - 4, minY - 4, maxX - minX + 8, maxY - minY + 8);
       }
     }
   }
-  function paint(layer, pane, doc, peers, host, colours, style, now) {
+  function paint(layer, pane, doc, peers, host, palette, now, nowMs) {
     const {canvas, view} = pane, {ctx} = layer;
     const width = canvas.clientWidth, height = canvas.clientHeight;
     if (!width || !height) return false;
-    paintSelections(layer, pane, doc, peers, host, colours, style, width, height);
+    paintSelections(layer, pane, doc, peers, host, palette, width, height, nowMs);
     const tips = [];
     let traveling = false;
     for (const p of peers) {
@@ -174,7 +211,7 @@ globalThis.WaffleCollabCursors = (() => {
       if (!at) continue;
       const [x, y] = view.worldToScreen(at);
       if (x >= 0 && x < width && y >= 0 && y < height) {
-        tips.push({p, x, y, colour: style.getPropertyValue(colours[p.colour]).trim()});
+        tips.push({p, x, y, colour: palette.colours[p.colour]});
         traveling ||= !!p.glide;
       } else if (p.glide) {
         const [tx, ty] = view.worldToScreen(p.at);
@@ -188,7 +225,7 @@ globalThis.WaffleCollabCursors = (() => {
     layer.hasInk = tips.length > 0;
     ctx.font = "600 11px system-ui, sans-serif";
     ctx.textAlign = "left"; ctx.textBaseline = "middle";
-    const background = style.getPropertyValue("--menu-bg").trim(), ink = style.getPropertyValue("--ink").trim();
+    const {background, ink} = palette;
     const occupied = tips.map(t => ({x: t.x - 2, y: t.y - 2, w: 6, h: 7})), labels = [];
     const local = pane.active && host.pointer?.();
     if (local) {
@@ -221,28 +258,50 @@ globalThis.WaffleCollabCursors = (() => {
   }
   function create(host, people, colours) {
     const layers = new Map();
-    let frame = 0;
-    function request() { if (!frame) frame = requestAnimationFrame(draw); }
+    let frame = 0, palette = null, themeKey = null;
+    const dropPalette = () => { palette = null; };
+    function readPalette() {
+      const key = document.documentElement?.dataset?.theme ?? "";
+      if (palette && themeKey === key) return palette;
+      const style = getComputedStyle(document.documentElement);
+      themeKey = key;
+      palette = {
+        colours: colours.map(c => style.getPropertyValue(c).trim()),
+        background: style.getPropertyValue("--menu-bg").trim(),
+        ink: style.getPropertyValue("--ink").trim()
+      };
+      return palette;
+    }
+    globalThis.addEventListener?.("atrium-theme", dropPalette);
+    const offPower = power()?.onChange?.(() => {
+      if (power()?.idle?.()) { if (frame) { cancelAnimationFrame(frame); frame = 0; } }
+      else request();
+    });
+    function request() { if (!frame && !power()?.idle?.()) frame = requestAnimationFrame(draw); }
     function draw(now) {
       frame = 0;
+      if (power()?.idle?.()) return;
       const peers = people();
       if (!peers.length && !layers.size) return;
-      const seen = new Set(), style = getComputedStyle(document.documentElement);
+      const seen = new Set(), pal = readPalette(), nowMs = Date.now();
       for (const pane of host.panes()) {
-        const canvas = pane.canvas, doc = host.docById(pane.docId), here = peers.filter(p => p.doc === pane.docId && (p.at || p.sel?.length || p.lock?.length));
-        if (!doc || !here.length || globalThis.Waffle3D?.isOpen?.(canvas.parentElement)) continue;
+        const canvas = pane.canvas, doc = host.docById(pane.docId);
+        const here = peers.filter(p => p.doc === pane.docId && (p.at || p.sel?.length || peerLocks(p, nowMs)?.length));
+        if (!doc || !here.length || pane.covered || globalThis.Waffle3D?.isOpen?.(canvas.parentElement)) continue;
         seen.add(canvas);
         let layer = layers.get(canvas);
         if (!layer) {
           layer = {...surfaceAfter(canvas, "collab-cursors"), boxes: new Map(), slots: new WeakMap()};
           layers.set(canvas, layer);
         }
-        if (paint(layer, pane, doc, here, host, colours, style, now)) request();
+        if (paint(layer, pane, doc, here, host, pal, now, nowMs)) request();
       }
       for (const [canvas, layer] of layers) if (!seen.has(canvas)) { layer.surface.remove(); layer.selection?.surface.remove(); layers.delete(canvas); }
     }
     function refresh() {
       if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+      if (power()?.idle?.()) return;
       draw(performance.now());
     }
     function sample(p, doc, at, end = false, turn = false) {
@@ -268,6 +327,8 @@ globalThis.WaffleCollabCursors = (() => {
     }
     function stop() {
       cancelAnimationFrame(frame); frame = 0;
+      globalThis.removeEventListener?.("atrium-theme", dropPalette);
+      offPower?.();
       for (const layer of layers.values()) { layer.surface.remove(); layer.selection?.surface.remove(); }
       layers.clear();
     }

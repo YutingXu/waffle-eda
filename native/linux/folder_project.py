@@ -2706,6 +2706,7 @@ class FolderWatch:
         self.by_dir = {}
         self.wanted = {()}
         self.overflowed = False
+        self.locks_changed = False
         try:
             self.refresh()
         except BaseException:
@@ -2748,6 +2749,18 @@ class FolderWatch:
             self.by_watch[watch] = path
             self.by_dir[path] = watch
 
+    @staticmethod
+    def _is_collab_lock(directory, name, manifest):
+        if directory != ():
+            return False
+        prefix = manifest + "."
+        suffix = ".waffle-lock"
+        if not (name.startswith(prefix) and name.endswith(suffix)):
+            return False
+        key = name[len(prefix):-len(suffix)]
+        return (1 <= len(key) <= 64 and key.isascii() and key[0].isalnum()
+                and all(ch.isalnum() or ch in "-_" for ch in key))
+
     def drain(self):
         folders_changed = False
         paths = set()
@@ -2778,6 +2791,9 @@ class FolderWatch:
                         folders_changed = True
                     continue
                 if not name:
+                    continue
+                if self._is_collab_lock(directory, name, self.root.manifest):
+                    self.locks_changed = True
                     continue
                 path = "/".join((*directory, name))
                 try:

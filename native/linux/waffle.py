@@ -686,6 +686,77 @@ class LibraryFolders:
 LOCK_TEXT_CAP = 16 * 1024
 LOCK_DATA_CAP = 8 * 1024
 LOCK_LIST_CAP = 256
+LOCK_STALE_PRESENCE_MS = 24 * 60 * 60 * 1000
+_LINK_UNSUPPORTED = frozenset((
+    errno.EPERM, errno.EACCES, errno.EOPNOTSUPP,
+    getattr(errno, "ENOTSUP", errno.EOPNOTSUPP), errno.ENOSYS, errno.EXDEV, errno.EINVAL,
+))
+
+
+def _fsync_dir(folder):
+    try:
+        fd = os.open(str(folder), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _rename_noreplace(source, destination):
+    """Atomic rename that fails with FileExistsError if destination exists.
+    Returns True on success, or None when the OS/filesystem does not support it."""
+    import ctypes
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+    except OSError:
+        return None
+    src_b, dst_b = os.fsencode(source), os.fsencode(destination)
+    if sys.platform.startswith("linux") and hasattr(libc, "renameat2"):
+        fn = libc.renameat2
+        fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        fn.restype = ctypes.c_int
+        rc = fn(-100, src_b, -100, dst_b, 1)  # AT_FDCWD, RENAME_NOREPLACE
+    elif sys.platform == "darwin" and hasattr(libc, "renamex_np"):
+        fn = libc.renamex_np
+        fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+        fn.restype = ctypes.c_int
+        rc = fn(src_b, dst_b, 4)  # RENAME_EXCL
+    else:
+        return None
+    if rc == 0:
+        return True
+    err = ctypes.get_errno()
+    if err == errno.EEXIST:
+        raise FileExistsError(err, os.strerror(err), destination)
+    if err in _LINK_UNSUPPORTED:
+        return None
+    raise OSError(err, os.strerror(err), destination)
+
+
+def _stage_lock(destination, payload):
+    fd, temporary = tempfile.mkstemp(prefix=".waffle.pending-", suffix=".waffle-lock", dir=str(destination.parent))
+    try:
+        os.fchmod(fd, 0o644)
+        with os.fdopen(fd, "wb") as out:
+            out.write(payload)
+            out.flush()
+            os.fsync(out.fileno())
+        return temporary
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def _valid_lock_envelope(value):
+    return (isinstance(value, dict) and type(value.get("atrium-lock")) is int
+            and value.get("atrium-lock") == 1 and isinstance(value.get("data"), dict))
 
 
 def lock_suffix(project):
@@ -758,12 +829,13 @@ class CollabLocks:
         project = Path(project)
         return project.parent / (project.name + "." + key + lock_suffix(project))
 
-    def _abandoned(self, text):
+    def _abandoned(self, value):
         """Written on this computer, since it started, by a Waffle that has ended (a crash, or killed): nobody holds it."""
-        try:
-            value = json.loads(text)
-        except (ValueError, RecursionError):
-            return False
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except (ValueError, RecursionError):
+                return False
         if not isinstance(value, dict) or value.get("machine") != self.machine or value.get("session") == self.session:
             return False
         pid, (mark, _, was) = value.get("pid"), str(value.get("started")).partition(":")
@@ -772,10 +844,36 @@ class CollabLocks:
         started = process_started(pid)
         return started is None or started != "" and started != was
 
+    def _stale_presence(self, key, value, modified_ms, now_ms):
+        if not key.startswith("s-") or now_ms - modified_ms <= LOCK_STALE_PRESENCE_MS:
+            return False
+        if isinstance(value, dict):
+            if value.get("session") == self.session:
+                return False
+            written = value.get("written")
+            if isinstance(written, (int, float)) and not isinstance(written, bool) and now_ms - written <= LOCK_STALE_PRESENCE_MS:
+                return False
+        return True
+
     @staticmethod
     def _drop(path, payload):
         """Removes the lock file if it still holds payload: True once it is gone, also when another window was first.
-        False when it holds something else, or can't be removed."""
+        False when it holds something else, or can't be removed. Never vacates path when it already differs,
+        and never overwrites a newer takeover on restore."""
+        try:
+            current, _ = read_regular_file(path, LOCK_TEXT_CAP)
+        except HostError:
+            try:
+                os.lstat(str(path))
+                return False
+            except FileNotFoundError:
+                return True
+            except OSError:
+                return False
+        except OSError:
+            return False
+        if current != payload:
+            return False
         aside = path.with_name(".waffle.pending-" + uuid.uuid4().hex + ".waffle-lock")
         try:
             os.rename(str(path), str(aside))
@@ -784,18 +882,41 @@ class CollabLocks:
         except OSError:
             return False
         try:
-            same = read_regular(aside, LOCK_TEXT_CAP)[0] == payload
+            aside_bytes = read_regular(aside, LOCK_TEXT_CAP)[0]
+            same = aside_bytes == payload
         except (HostError, OSError):
+            aside_bytes = None
             same = False
         try:
-            if not same:   # someone took it over in between: it goes back, unless a newer one is there
+            if not same:   # someone took it over in between: put it back only if path is still vacant
+                restored = False
                 try:
                     os.link(str(aside), str(path), follow_symlinks=False)
+                    restored = True
                 except FileExistsError:
-                    pass
-                except OSError:   # no hard links on this drive
-                    os.rename(str(aside), str(path))
-                    return False
+                    restored = True
+                except OSError:
+                    try:
+                        if _rename_noreplace(str(aside), str(path)):
+                            return False
+                    except FileExistsError:
+                        restored = True
+                    except OSError:
+                        pass
+                if not restored and aside_bytes is not None:
+                    try:
+                        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
+                    except (FileExistsError, OSError):
+                        pass
+                    else:
+                        try:
+                            os.fchmod(fd, 0o644)
+                            with os.fdopen(fd, "wb") as out:
+                                out.write(aside_bytes)
+                                out.flush()
+                                os.fsync(out.fileno())
+                        except OSError:
+                            pass
             os.unlink(str(aside))
         except OSError:
             pass
@@ -805,7 +926,9 @@ class CollabLocks:
         project = Path(project)
         prefix = project.name + "."
         suffix = lock_suffix(project)
+        now_ms = round(time.time() * 1000)
         locks = []
+        pruned = 0
         try:
             names = sorted(os.listdir(str(project.parent)))
         except OSError:
@@ -818,15 +941,46 @@ class CollabLocks:
             key = name[len(prefix):-len(suffix)]
             if not lock_key(key):
                 continue
+            file_path = project.parent / name
             try:
-                payload, modified = read_regular(project.parent / name, LOCK_TEXT_CAP)
-                text = payload.decode("utf-8")
-                if self._abandoned(text) and self._drop(project.parent / name, payload):
-                    continue
-                locks.append({"key": key, "text": text, "modified": round(modified * 1000)})
-            except (HostError, UnicodeError, OSError):
+                entry = os.lstat(str(file_path))
+            except OSError:
                 continue
-        result = {"session": self.session, "machine": self.machine, "now": round(time.time() * 1000), "locks": locks}
+            if not stat.S_ISREG(entry.st_mode):
+                continue
+            stat_mod_ms = round(entry.st_mtime * 1000)
+            try:
+                payload, modified = read_regular(file_path, LOCK_TEXT_CAP)
+            except (HostError, OSError):
+                try:
+                    if stat.S_ISREG(os.lstat(str(file_path)).st_mode):
+                        locks.append({"key": key, "text": "", "modified": stat_mod_ms, "corrupt": True})
+                except OSError:
+                    pass
+                continue
+            mod_ms = round(modified * 1000)
+            try:
+                text = payload.decode("utf-8")
+            except UnicodeError:
+                locks.append({"key": key, "text": "", "modified": mod_ms, "corrupt": True})
+                continue
+            try:
+                parsed = json.loads(text)
+            except (ValueError, RecursionError):
+                parsed = None
+            if _valid_lock_envelope(parsed):
+                if self._abandoned(parsed) and self._drop(file_path, payload):
+                    continue
+                if pruned < LOCK_LIST_CAP and self._stale_presence(key, parsed, mod_ms, now_ms) and self._drop(file_path, payload):
+                    pruned += 1
+                    continue
+                locks.append({"key": key, "text": text, "modified": mod_ms})
+            else:
+                if pruned < LOCK_LIST_CAP and self._stale_presence(key, None, mod_ms, now_ms) and self._drop(file_path, payload):
+                    pruned += 1
+                    continue
+                locks.append({"key": key, "text": text, "modified": mod_ms, "corrupt": True})
+        result = {"session": self.session, "machine": self.machine, "now": now_ms, "locks": locks}
         try:
             info = os.stat(str(project), follow_symlinks=False)
             if stat.S_ISREG(info.st_mode):
@@ -839,14 +993,16 @@ class CollabLocks:
         try:
             info = os.lstat(str(path))
         except FileNotFoundError:
-            return False, None
+            return False, None, None, None
         if not stat.S_ISREG(info.st_mode):
-            return True, None
+            return True, None, None, None
         try:
-            value = json.loads(read_regular(path, LOCK_TEXT_CAP)[0])
-            return True, value.get("session") if isinstance(value, dict) else None
+            payload, st = read_regular_file(path, LOCK_TEXT_CAP)
+            stamp = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+            value = json.loads(payload)
+            return True, value.get("session") if isinstance(value, dict) else None, payload, stamp
         except (HostError, ValueError, RecursionError, OSError):
-            return True, None
+            return True, None, None, None
 
     def record(self, data):
         if not isinstance(data, str) or len(data.encode("utf-8", "surrogatepass")) > LOCK_DATA_CAP:
@@ -868,31 +1024,90 @@ class CollabLocks:
         payload, path = self.record(data), self.path(project, key)
         if mode == "create":
             try:
-                fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
-            except FileExistsError:
-                return {"written": False, "exists": True}
+                temporary = _stage_lock(path, payload)
             except OSError:
                 raise HostError("Could not create the lock file.") from None
             try:
-                os.fchmod(fd, 0o644)
-                with os.fdopen(fd, "wb") as out:
-                    out.write(payload)
-                    out.flush()
-                    os.fsync(out.fileno())
-            except OSError:
                 try:
-                    os.unlink(str(path))
-                except OSError:
-                    pass
+                    os.link(temporary, str(path), follow_symlinks=False)
+                except FileExistsError:
+                    return {"written": False, "exists": True}
+                except OSError as error:
+                    if error.errno not in _LINK_UNSUPPORTED:
+                        raise HostError("Could not create the lock file.") from None
+                    try:
+                        renamed = _rename_noreplace(temporary, str(path))
+                    except FileExistsError:
+                        return {"written": False, "exists": True}
+                    except OSError:
+                        raise HostError("Could not create the lock file.") from None
+                    if renamed:
+                        temporary = None
+                        _fsync_dir(path.parent)
+                        return {"written": True}
+                    try:
+                        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
+                    except FileExistsError:
+                        return {"written": False, "exists": True}
+                    except OSError as open_error:
+                        if open_error.errno in (errno.EEXIST, errno.ELOOP):
+                            return {"written": False, "exists": True}
+                        raise HostError("Could not create the lock file.") from None
+                    try:
+                        os.fchmod(fd, 0o644)
+                        with os.fdopen(fd, "wb") as out:
+                            out.write(payload)
+                            out.flush()
+                            os.fsync(out.fileno())
+                    except OSError:
+                        try:
+                            os.unlink(str(path))
+                        except OSError:
+                            pass
+                        raise HostError("Could not write the lock file.") from None
+                    _fsync_dir(path.parent)
+                    return {"written": True}
+                _fsync_dir(path.parent)
+                return {"written": True}
+            finally:
+                if temporary and os.path.exists(temporary):
+                    try:
+                        os.unlink(temporary)
+                    except OSError:
+                        pass
+        if mode == "replace":
+            exists, session, _, stamp = self._current(path)
+            if not exists:
+                return {"written": False, "missing": True}
+            if session != self.session:
+                return {"written": False, "owner": False}
+            try:
+                temporary = _stage_lock(path, payload)
+            except OSError:
                 raise HostError("Could not write the lock file.") from None
-            return {"written": True}
-        if mode in ("replace", "takeover"):
-            exists, session = self._current(path)
-            if mode == "replace":
-                if not exists:
+            try:
+                try:
+                    info = os.lstat(str(path))
+                except FileNotFoundError:
                     return {"written": False, "missing": True}
-                if session != self.session:
+                if not stat.S_ISREG(info.st_mode):
                     return {"written": False, "owner": False}
+                if (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns) != stamp:
+                    exists, session, _, _ = self._current(path)
+                    if not exists:
+                        return {"written": False, "missing": True}
+                    if session != self.session:
+                        return {"written": False, "owner": False}
+                durable_replace(temporary, str(path))
+                temporary = None
+                return {"written": True}
+            finally:
+                if temporary and os.path.exists(temporary):
+                    try:
+                        os.unlink(temporary)
+                    except OSError:
+                        pass
+        if mode == "takeover":
             try:
                 info = os.lstat(str(path))
                 if not (stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)):
@@ -908,11 +1123,18 @@ class CollabLocks:
         if key is None or Path(str(project)).suffix.lower() not in PROJECT_EXTENSIONS:
             raise HostError("Invalid lock name.")
         path = self.path(project, key)
-        exists, session = self._current(path)
+        exists, session, payload, _ = self._current(path)
         if not exists:
             return {"removed": False}
-        if not force and session != self.session:
-            return {"removed": False, "owner": False}
+        if not force:
+            if session != self.session or payload is None:
+                return {"removed": False, "owner": False}
+            if self._drop(path, payload):
+                return {"removed": True}
+            exists, session, _, _ = self._current(path)
+            if not exists:
+                return {"removed": True}
+            return {"removed": False, "owner": False} if session != self.session else {"removed": False}
         try:
             info = os.lstat(str(path))
             if stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
@@ -2257,14 +2479,16 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             value, error = None, refusal(failure)
         GLib.idle_add(reply, request_id, value, error)
 
-    def folder_event(grant, record, paths, overflow, status=None):
-        if closed or renderer_failed or folders.get(grant) is not record or not (paths or overflow or status):
+    def folder_event(grant, record, paths, overflow, status=None, locks=False):
+        if closed or renderer_failed or folders.get(grant) is not record or not (paths or overflow or status or locks):
             return False
         record["seq"] += 1
         event = {"type": "folderChanged", "grant": grant, "seq": record["seq"],
                  "paths": sorted(paths), "overflow": overflow}
         if status is not None:
             event["status"] = status
+        if locks:
+            event["locks"] = True
         editor.run_javascript("window.__waffleFolderChanged?.(" + json.dumps(event, ensure_ascii=True) + ")",
                               None, None, None)
         return False
@@ -2273,8 +2497,12 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         record = folders.get(grant)
         if record is None:
             return False
-        paths, overflow = record["events"], record["overflow"]
-        record.update(events=set(), overflow=False, scheduled=0)
+        paths, overflow, locks = record["events"], record["overflow"], record["locks"]
+        record.update(events=set(), overflow=False, locks=False, scheduled=0)
+        if not paths and not overflow:
+            if locks:
+                folder_event(grant, record, (), False, locks=True)
+            return False
         def verify():
             root = record["root"]
             observed = set()
@@ -2290,7 +2518,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                     if identity == root.installed[path]:
                         continue
                 observed.add(path)
-            GLib.idle_add(folder_event, grant, record, observed, overflow or root.state in ("conflict", "recoveryPending"))
+            GLib.idle_add(folder_event, grant, record, observed, overflow or root.state in ("conflict", "recoveryPending"), None, locks)
         folder_queue.submit(verify)
         return False
 
@@ -2302,12 +2530,15 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             record["watch_id"] = 0
             return folder_event(grant, record, (), True)
         paths, overflow = record["watch"].drain()
+        locks = record["watch"].locks_changed
+        record["watch"].locks_changed = False
         record["events"].update(paths)
         if len(record["events"]) > 512:
             record["events"] = set(sorted(record["events"])[:512])
             overflow = True
         record["overflow"] |= overflow
-        if (paths or overflow) and not record["scheduled"]:
+        record["locks"] |= locks
+        if (paths or overflow or locks) and not record["scheduled"]:
             record["scheduled"] = GLib.timeout_add(75, flush_folder_events, grant)
         return True
 
@@ -2316,7 +2547,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             root.close()
             raise HostError("Close a Waffle project folder before opening another.")
         grant = uuid.uuid4().hex
-        record = {"root": root, "watch": None, "watch_id": 0, "scheduled": 0, "events": set(), "overflow": False, "seq": 0}
+        record = {"root": root, "watch": None, "watch_id": 0, "scheduled": 0, "events": set(), "overflow": False, "locks": False, "seq": 0}
         folders[grant] = record
         try:
             observer = folder_project.FolderWatch(root)

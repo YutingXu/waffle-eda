@@ -614,7 +614,10 @@ final class CollabLocks {
         ".waffle-lock"
     }
     static let textCap = 16 * 1024, dataCap = 8 * 1024, listCap = 256
+    static let stalePresenceMs: Double = 24 * 60 * 60 * 1000
     let session = UUID().uuidString.lowercased()
+    let boot = CollabLocks.bootMark()
+    private static let ownStart = CollabLocks.processStarted(getpid()) ?? ""
     private(set) lazy var machine: String = CollabLocks.machineID()
 
     static func validKey(_ value: Any?) -> String? {
@@ -643,20 +646,183 @@ final class CollabLocks {
 
     private static func millis(_ date: Date) -> Double { (date.timeIntervalSince1970 * 1000).rounded() }
 
+    /// This boot of this computer (kern.boottime): process ids mean the same only within one boot.
+    static func bootMark() -> String {
+        var tv = timeval()
+        var size = MemoryLayout<timeval>.size
+        var mib: [Int32] = [CTL_KERN, KERN_BOOTTIME]
+        guard sysctl(&mib, 2, &tv, &size, nil, 0) == 0, size == MemoryLayout<timeval>.size, tv.tv_sec > 0 else { return "" }
+        return "\(tv.tv_sec).\(tv.tv_usec)"
+    }
+
+    /// A process's start time: with its id it names one process, also after the id is used again.
+    /// nil when no such process runs (or is a zombie), "" when it can't be told.
+    static func processStarted(_ pid: pid_t) -> String? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        if proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size {
+            if info.pbi_status == UInt32(SZOMB) { return nil }
+            return "\(info.pbi_start_tvsec).\(info.pbi_start_tvusec)"
+        }
+        if kill(pid, 0) == -1 && errno == ESRCH { return nil }
+        return ""
+    }
+
+    private static func isLinkUnsupported(_ err: Int32) -> Bool {
+        err == EPERM || err == EACCES || err == ENOTSUP || err == EOPNOTSUPP || err == ENOSYS || err == EXDEV || err == EINVAL
+    }
+
+    private static func fsyncDir(_ folder: String) {
+        let dir = Darwin.open(folder, O_RDONLY | O_CLOEXEC)
+        if dir >= 0 { _ = fcntl(dir, F_FULLFSYNC) == 0 || fsync(dir) == 0; Darwin.close(dir) }
+    }
+
+    private static func stage(_ bytes: Data, beside destination: URL) throws -> String {
+        let folder = destination.deletingLastPathComponent().path
+        let suffix = ".waffle-lock"
+        var template = Array((folder + "/.waffle.pending-XXXXXX" + suffix).utf8CString)
+        let fd = mkstemps(&template, Int32(suffix.utf8.count))
+        guard fd >= 0 else { throw HostFiles.failure("Could not create the lock file.") }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        let temporary = String(cString: template)
+        var ok = false
+        defer { if !ok { unlink(temporary) } }
+        fchmod(fd, 0o644)
+        let written = ProjectWrites.writeAll(bytes, to: fd)
+        let synced = fcntl(fd, F_FULLFSYNC) == 0 || fsync(fd) == 0
+        Darwin.close(fd)
+        guard written, synced else { throw HostFiles.failure("Could not write the lock file.") }
+        ok = true
+        return temporary
+    }
+
+    private static func validEnvelope(_ object: [String: Any]?) -> Bool {
+        guard let object = object,
+              let version = object["atrium-lock"] as? NSNumber,
+              CFGetTypeID(version) != CFBooleanGetTypeID(),
+              version.intValue == 1 && version.doubleValue == 1.0,
+              object["data"] is [String: Any] else { return false }
+        return true
+    }
+
+    /// Written on this computer, since this boot, by a Waffle that has ended (a crash, or killed): nobody holds it.
+    private func abandoned(_ object: [String: Any]) -> Bool {
+        guard !boot.isEmpty,
+              object["machine"] as? String == machine,
+              object["session"] as? String != session,
+              let pidNum = object["pid"] as? NSNumber,
+              CFGetTypeID(pidNum) != CFBooleanGetTypeID(),
+              pidNum.doubleValue == pidNum.doubleValue.rounded(.towardZero),
+              pidNum.int64Value > 0 && pidNum.int64Value <= Int64(Int32.max),
+              let startedField = object["started"] as? String,
+              let colon = startedField.firstIndex(of: ":") else { return false }
+        let mark = String(startedField[..<colon])
+        let was = String(startedField[startedField.index(after: colon)...])
+        guard !mark.isEmpty, mark == boot, !was.isEmpty else { return false }
+        guard let current = Self.processStarted(pid_t(pidNum.int32Value)) else { return true }
+        return !current.isEmpty && current != was
+    }
+
+    private func stalePresence(key: String, object: [String: Any]?, modifiedMs: Double, nowMs: Double) -> Bool {
+        guard key.hasPrefix("s-"), nowMs - modifiedMs > Self.stalePresenceMs else { return false }
+        if let object = object {
+            if object["session"] as? String == session { return false }
+            if let written = object["written"] as? NSNumber, CFGetTypeID(written) != CFBooleanGetTypeID(),
+               nowMs - written.doubleValue <= Self.stalePresenceMs { return false }
+        }
+        return true
+    }
+
+    /// Removes the lock file if it still holds `expected`: true once it is gone (also when another
+    /// window removed it first); false when it holds something else or cannot be removed.
+    /// Never vacates `url` when it already differs, and never overwrites a newer takeover on restore.
+    func drop(_ url: URL, expected: Data) -> Bool {
+        let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+        if fd < 0 { return errno == ENOENT }
+        var info = stat()
+        let currentMatches: Bool
+        do {
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            if fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_size == off_t(expected.count),
+               let data = try? handle.read(upToCount: expected.count + 1) {
+                currentMatches = data == expected
+            } else {
+                currentMatches = false
+            }
+        }
+        guard currentMatches else { return false }
+        let aside = url.deletingLastPathComponent().appendingPathComponent(".waffle.pending-" + UUID().uuidString.lowercased() + ".waffle-lock").path
+        if rename(url.path, aside) != 0 { return errno == ENOENT }
+        let asideBytes = (try? HostFiles.readRegular(URL(fileURLWithPath: aside), cap: Self.textCap))?.0
+        let same = asideBytes == expected
+        if !same {
+            var restored = false
+            if link(aside, url.path) == 0 || errno == EEXIST {
+                restored = true
+            } else if renamex_np(aside, url.path, UInt32(RENAME_EXCL)) == 0 {
+                return false
+            } else if errno == EEXIST {
+                restored = true
+            }
+            if !restored, let restoreBytes = asideBytes {
+                let rfd = Darwin.open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644)
+                if rfd >= 0 {
+                    fchmod(rfd, 0o644)
+                    _ = ProjectWrites.writeAll(restoreBytes, to: rfd)
+                    _ = fcntl(rfd, F_FULLFSYNC) == 0 || fsync(rfd) == 0
+                    Darwin.close(rfd)
+                }
+            }
+        }
+        unlink(aside)
+        return same
+    }
+
     /// The lock and presence files beside the project, and the project file's stat.
     func listing(project: URL) -> [String: Any] {
         let folder = project.deletingLastPathComponent()
         let prefix = project.lastPathComponent + ".", suffix = Self.suffix(for: project)
+        let nowMs = Self.millis(Date())
         var locks: [[String: Any]] = []
+        var pruned = 0
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        for name in names.sorted() where name.hasPrefix(prefix) && name.hasSuffix(suffix) && locks.count < Self.listCap {
+        for name in names.sorted() where name.hasPrefix(prefix) && name.hasSuffix(suffix) {
+            if locks.count >= Self.listCap { break }
             let key = String(name.dropFirst(prefix.count).dropLast(suffix.count))
-            guard Self.validKey(key) != nil,
-                  let (bytes, modified) = try? HostFiles.readRegular(folder.appendingPathComponent(name), cap: Self.textCap),
-                  let text = String(data: bytes, encoding: .utf8) else { continue }
-            locks.append(["key": key, "text": text, "modified": Self.millis(modified)])
+            guard Self.validKey(key) != nil else { continue }
+            let fileURL = folder.appendingPathComponent(name)
+            var entry = stat()
+            guard lstat(fileURL.path, &entry) == 0, (entry.st_mode & S_IFMT) == S_IFREG else { continue }
+            let statModMs = (Double(entry.st_mtimespec.tv_sec) * 1000 + Double(entry.st_mtimespec.tv_nsec) / 1e6).rounded()
+            guard let (bytes, modified) = try? HostFiles.readRegular(fileURL, cap: Self.textCap) else {
+                var still = stat()
+                if lstat(fileURL.path, &still) == 0, (still.st_mode & S_IFMT) == S_IFREG {
+                    locks.append(["key": key, "text": "", "modified": statModMs, "corrupt": true])
+                }
+                continue
+            }
+            let modMs = Self.millis(modified)
+            guard let text = String(data: bytes, encoding: .utf8) else {
+                locks.append(["key": key, "text": "", "modified": modMs, "corrupt": true])
+                continue
+            }
+            let parsed = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any]
+            if Self.validEnvelope(parsed), let object = parsed {
+                if abandoned(object) && drop(fileURL, expected: bytes) { continue }
+                if pruned < Self.listCap && stalePresence(key: key, object: object, modifiedMs: modMs, nowMs: nowMs) && drop(fileURL, expected: bytes) {
+                    pruned += 1
+                    continue
+                }
+                locks.append(["key": key, "text": text, "modified": modMs])
+            } else {
+                if pruned < Self.listCap && stalePresence(key: key, object: nil, modifiedMs: modMs, nowMs: nowMs) && drop(fileURL, expected: bytes) {
+                    pruned += 1
+                    continue
+                }
+                locks.append(["key": key, "text": text, "modified": modMs, "corrupt": true])
+            }
         }
-        var result: [String: Any] = ["session": session, "machine": machine, "now": Self.millis(Date()), "locks": locks]
+        var result: [String: Any] = ["session": session, "machine": machine, "now": nowMs, "locks": locks]
         var info = stat()
         if lstat(project.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG {
             result["project"] = ["size": Int(info.st_size), "inode": Double(info.st_ino),
@@ -665,13 +831,16 @@ final class CollabLocks {
         return result
     }
 
-    /// Whether a lock file exists, and the session it names (nil when unreadable).
-    private func current(_ url: URL) -> (exists: Bool, session: String?) {
+    /// Whether a lock file exists, and its session, raw bytes and stat stamp (nil when unreadable).
+    private func current(_ url: URL) -> (exists: Bool, session: String?, bytes: Data?, stamp: FileStamp?) {
         var info = stat()
-        guard lstat(url.path, &info) == 0 else { return (false, nil) }
-        guard (info.st_mode & S_IFMT) == S_IFREG, let (bytes, _) = try? HostFiles.readRegular(url, cap: Self.textCap),
-              let object = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any] else { return (true, nil) }
-        return (true, object["session"] as? String)
+        guard lstat(url.path, &info) == 0 else { return (false, nil, nil, nil) }
+        guard (info.st_mode & S_IFMT) == S_IFREG,
+              let (bytes, _, stamp) = try? HostFiles.readRegularFile(url, cap: Self.textCap) else {
+            return (true, nil, nil, nil)
+        }
+        let object = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any]
+        return (true, object?["session"] as? String, bytes, stamp)
     }
 
     func record(_ data: Any?) throws -> Data {
@@ -680,7 +849,7 @@ final class CollabLocks {
             throw HostFiles.failure("Lock data must be a small JSON object.")
         }
         let record: [String: Any] = ["atrium-lock": 1, "machine": machine, "session": session, "pid": Int(getpid()),
-                                     "written": Self.millis(Date()), "data": object]
+                                     "started": boot + ":" + Self.ownStart, "written": Self.millis(Date()), "data": object]
         return try JSONSerialization.data(withJSONObject: record, options: [.sortedKeys])
     }
 
@@ -688,25 +857,61 @@ final class CollabLocks {
     func write(project: URL, key value: Any?, data: Any?, mode: Any?) throws -> [String: Any] {
         guard ProjectFileType.accepts(project), let key = Self.validKey(value) else { throw HostFiles.failure("Invalid lock name.") }
         let bytes = try record(data), destination = Self.url(project: project, key: key)
+        let folder = destination.deletingLastPathComponent().path
         switch mode as? String {
         case "create":
+            let temporary = try Self.stage(bytes, beside: destination)
+            var keepTemp = false
+            defer { if !keepTemp { unlink(temporary) } }
+            if link(temporary, destination.path) == 0 {
+                unlink(temporary)
+                keepTemp = true
+                Self.fsyncDir(folder)
+                return ["written": true]
+            }
+            let linkErr = errno
+            if linkErr == EEXIST { return ["written": false, "exists": true] }
+            guard Self.isLinkUnsupported(linkErr) else { throw HostFiles.failure("Could not create the lock file.") }
+            if renamex_np(temporary, destination.path, UInt32(RENAME_EXCL)) == 0 {
+                keepTemp = true
+                Self.fsyncDir(folder)
+                return ["written": true]
+            }
+            let renameErr = errno
+            if renameErr == EEXIST { return ["written": false, "exists": true] }
+            guard Self.isLinkUnsupported(renameErr) else { throw HostFiles.failure("Could not create the lock file.") }
             let fd = Darwin.open(destination.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644)
             if fd < 0 {
-                if errno == EEXIST { return ["written": false, "exists": true] }
+                if errno == EEXIST || errno == ELOOP { return ["written": false, "exists": true] }
                 throw HostFiles.failure("Could not create the lock file.")
             }
             fchmod(fd, 0o644)
             let ok = ProjectWrites.writeAll(bytes, to: fd)
-            let synced = fsync(fd) == 0
+            let synced = fcntl(fd, F_FULLFSYNC) == 0 || fsync(fd) == 0
             Darwin.close(fd)
             guard ok, synced else { unlink(destination.path); throw HostFiles.failure("Could not write the lock file.") }
+            Self.fsyncDir(folder)
             return ["written": true]
-        case "replace", "takeover":
+        case "replace":
             let found = current(destination)
-            if mode as? String == "replace" {
-                guard found.exists else { return ["written": false, "missing": true] }
-                guard found.session == session else { return ["written": false, "owner": false] }
+            guard found.exists else { return ["written": false, "missing": true] }
+            guard found.session == session else { return ["written": false, "owner": false] }
+            let temporary = try Self.stage(bytes, beside: destination)
+            var moved = false
+            defer { if !moved { unlink(temporary) } }
+            var info = stat()
+            guard lstat(destination.path, &info) == 0 else { return ["written": false, "missing": true] }
+            guard (info.st_mode & S_IFMT) == S_IFREG else { return ["written": false, "owner": false] }
+            if FileStamp(info) != found.stamp {
+                let again = current(destination)
+                guard again.exists else { return ["written": false, "missing": true] }
+                guard again.session == session else { return ["written": false, "owner": false] }
             }
+            guard rename(temporary, destination.path) == 0 else { throw HostFiles.failure("Could not replace the lock file.") }
+            moved = true
+            Self.fsyncDir(folder)
+            return ["written": true]
+        case "takeover":
             var info = stat()
             if lstat(destination.path, &info) == 0, (info.st_mode & S_IFMT) != S_IFREG, (info.st_mode & S_IFMT) != S_IFLNK {
                 throw HostFiles.failure("The lock path is not a file.")
@@ -722,7 +927,13 @@ final class CollabLocks {
         guard ProjectFileType.accepts(project), let key = Self.validKey(value) else { throw HostFiles.failure("Invalid lock name.") }
         let destination = Self.url(project: project, key: key), found = current(destination)
         guard found.exists else { return ["removed": false] }
-        guard force || found.session == session else { return ["removed": false, "owner": false] }
+        if !force {
+            guard found.session == session, let expected = found.bytes else { return ["removed": false, "owner": false] }
+            if drop(destination, expected: expected) { return ["removed": true] }
+            let again = current(destination)
+            if !again.exists { return ["removed": true] }
+            return again.session != session ? ["removed": false, "owner": false] : ["removed": false]
+        }
         var info = stat()
         guard lstat(destination.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG || (info.st_mode & S_IFMT) == S_IFLNK else {
             return ["removed": false]

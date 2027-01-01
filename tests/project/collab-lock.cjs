@@ -3,6 +3,7 @@
 // host's rules (exclusive create, owner-only replace and remove, explicit take-over), plus the
 // three-way region merge a save uses when someone else saved first. Runs under Node and JSC.
 const assert = require("node:assert/strict");
+require("../../app/kernel/trace/kernel-host.js");
 require("../../app/packages/collab-ui/collab-lock.js");
 const L = globalThis.WaffleCollabLock, {STALE, HEARTBEAT, ASK_TTL, IDLE_RELEASE} = L.constants;
 
@@ -68,7 +69,7 @@ require("../support/async-suite.cjs")(async () => {
   // Alice's window freezes (no more heartbeats); Bob's view of the lock goes stale.
   for (let t = 0; t < 6; t++) { clock += HEARTBEAT; await B.m.tick(); }
   assert.ok(B.m.docState("board").stale, "stale after " + STALE + " ms without a heartbeat");
-  assert.ok(!B.m.blocked("board"), "a stale lock no longer blocks");
+  assert.ok(B.m.blocked("board"), "a stale lock stays blocked until explicit Take Over");
   assert.equal((await B.m.acquire("board")).state, "stale", "acquire reports the stale lock instead of taking it");
   assert.equal((await B.m.acquire("board", {takeover: true})).state, "held", "take over after the warning");
   // Alice's window wakes up: her next poll notices the lock is gone.
@@ -212,6 +213,173 @@ require("../support/async-suite.cjs")(async () => {
   await L.disable();
   assert.equal(L.manager(),null);
   assert.ok(!notice.some(message => /Could not lock/.test(message)));
+
+  // ---- Track A regressions: stale-lock blocking, clock skew, pending-lock beat(), corrupt recovery, handover release-wait ----
+  {
+    const skewSidecars = new Map();
+    const farPast = clock - L.constants.FAR - 120000;
+    let skewStep = 0;
+    const skewedPeerHost = {
+      async list() { return {session: "peer-skew", machine: "m-skew", now: clock, project: {size: 10, modified: 1}, locks: [...skewSidecars].map(([key, f]) => ({key, text: f.text, modified: f.mtime}))}; },
+      async write(key, data, mode) {
+        const text = JSON.stringify({"atrium-lock": 1, machine: "m-skew", session: "peer-skew", pid: 9, written: farPast + (skewStep * HEARTBEAT), data});
+        if (mode === "create" && skewSidecars.has(key)) return {written: false, exists: true};
+        skewSidecars.set(key, {text, mtime: clock}); return {written: true};
+      },
+      async remove(key) { skewSidecars.delete(key); return {removed: true}; }
+    };
+    await skewedPeerHost.write("d-skew", {kind: "edit", doc: "skew", name: "Skewed"}, "create");
+    const viewer = L.create({host: host("m-v", "viewer", 10, skewSidecars), now: () => clock, name: () => "Viewer", open: () => ["skew"], docName: () => "Skew", changed: () => false, schedule: false});
+    await viewer.tick();
+    assert.ok(viewer.docState("skew").stale, "an unmoving lock with far-past written time starts stale");
+    assert.ok(viewer.blocked("skew"), "a stale lock still blocks editing until Take Over");
+    // Peer's heartbeat moves forward (even though its wall clock is still far in the past): no longer stale.
+    skewStep = 1;
+    await skewedPeerHost.write("d-skew", {kind: "edit", doc: "skew", name: "Skewed"}, "replace");
+    clock += HEARTBEAT;
+    await viewer.tick();
+    assert.ok(!viewer.docState("skew").stale, "a moving heartbeat clears staleness despite host clock skew");
+    assert.ok(viewer.blocked("skew"));
+    // Clock skew on ask timestamps: an ask written with a far-past timestamp stays fresh for ASK_TTL locally.
+    assert.equal((await viewer.acquire("mine")).state, "held");
+    skewSidecars.set("s-peer-skew", {text: JSON.stringify({"atrium-lock": 1, machine: "m-skew", session: "peer-skew", pid: 9, written: clock, data: {kind: "presence", name: "Skewed", viewing: ["mine"], asks: [{doc: "mine", at: farPast}]}}), mtime: clock});
+    await viewer.tick();
+    assert.equal(viewer.docState("mine").askers.length, 1, "ask freshness uses local observation time, not the peer's skewed clock");
+    clock += ASK_TTL + 1000;
+    await viewer.tick();
+    assert.equal(viewer.docState("mine").askers.length, 0, "the ask expires after ASK_TTL on the local clock");
+    await viewer.stop();
+  }
+
+  {
+    // Pending-lock beat(): a slow acquire() in flight must not be lost, replaced, or idle-released by beat().
+    const pSidecars = new Map(), baseHost = host("m-p", "sp", 11, pSidecars);
+    let releaseWrite;
+    const slowHost = {
+      list: () => baseHost.list(),
+      remove: (k, f) => baseHost.remove(k, f),
+      async write(key, data, mode) {
+        if (key === "d-slow" && mode === "create") {
+          return new Promise(resolve => { releaseWrite = () => resolve(baseHost.write(key, data, mode)); });
+        }
+        return baseHost.write(key, data, mode);
+      }
+    };
+    const evs = [];
+    const pm = L.create({host: slowHost, now: () => clock, name: () => "Pending", open: () => [], docName: () => "Slow", changed: () => false, schedule: false});
+    pm.on(e => evs.push(e));
+    await pm.tick();
+    const pendingAcquire = pm.acquire("slow");
+    assert.equal((await pm.acquire("slow")).state, "pending", "second acquire sees pending");
+    clock += IDLE_RELEASE + HEARTBEAT;
+    await pm.beat();
+    await pm.refresh();
+    assert.ok(!evs.some(e => e.type === "lost"), "beat() and refresh() ignore in-flight pending acquires");
+    releaseWrite();
+    assert.equal((await pendingAcquire).state, "held", "pending acquire completes cleanly");
+    assert.ok(pm.held().includes("slow"));
+    // coordinateLive() keeps live-session docs from idle-releasing.
+    await pm.coordinateLive(["slow"]);
+    clock += IDLE_RELEASE + HEARTBEAT;
+    await pm.beat();
+    assert.ok(pm.held().includes("slow"), "coordinateLive() prevents idle release");
+    await pm.coordinateLive(null);
+    await pm.stop();
+  }
+
+  {
+    // Corrupt/0-byte lock recovery: blocks edits, refuses save, and Take Over repairs it.
+    const cSidecars = new Map();
+    const cHost = host("m-c", "sc2", 12, cSidecars);
+    cSidecars.set("d-broken", {text: "", mtime: clock});
+    const cm = L.create({host: cHost, now: () => clock, name: () => "Repairer", open: () => ["broken"], docName: () => "Broken", changed: () => false, schedule: false});
+    await cm.tick();
+    assert.ok(cm.docState("broken").corrupt, "0-byte d-* file is tracked as corrupt");
+    assert.ok(cm.blocked("broken"), "a corrupt lock blocks edits until explicit Take Over");
+    assert.equal((await cm.acquire("broken")).state, "corrupt", "acquire reports corrupt without stealing");
+    assert.equal((await cm.acquire("broken", {takeover: true})).state, "held", "explicit Take Over replaces corrupt lock");
+    assert.ok(!cm.docState("broken").corrupt && !cm.blocked("broken"), "corrupt state clears once repaired");
+    // Also verify app-wired guard() and beforeSave() refuse a corrupt lock.
+    cSidecars.set("d-sheet", {text: "{truncated", mtime: clock});
+    const corruptSession = folderSession("grant-corrupt");
+    const corruptHost = host("m-c", "win-c", 12, cSidecars);
+    const prevList = H.collabLocks, prevWrite = H.collabLockWrite, prevRemove = H.collabLockRemove;
+    H.collabLocks = () => corruptHost.list();
+    H.collabLockWrite = (g, k, d, m) => corruptHost.write(k, d, m);
+    H.collabLockRemove = (g, k) => corruptHost.remove(k, false);
+    await select(corruptSession);
+    assert.match(L.guard("sheet"), /unreadable/i, "guard() refuses edits on a corrupt lock");
+    await assert.rejects(L.beforeSave(corruptSession, new Set(["sheet"])), /unreadable/i, "beforeSave() refuses saving over a corrupt lock");
+    assert.equal((await L.takeOver("sheet")).state, "held", "app takeOver repairs the corrupt lock");
+    assert.equal(L.guard("sheet"), "", "edits allowed after corrupt lock repair");
+    // Base "collab" kernel service registered by collab-lock.js alone (without collab-presence.js)
+    // enforces folder locks, supports {silent: true}, and provides safe live-session no-ops.
+    const svc = globalThis.WaffleKernelHost.get("collab");
+    assert.ok(svc, "collab-lock.js registers the base collab service on WaffleKernelHost immediately on load");
+    assert.equal(svc.lockingActive(), true, "lockingActive() reflects active folder lock manager");
+    assert.equal(svc.lockActive(), true, "lockActive() alias matches lockingActive()");
+    assert.equal(svc.liveActive(), false, "base service reports liveActive() === false");
+    assert.equal(svc.active(), false, "base service reports active() === false");
+    assert.equal(svc.guardObjects(["x"]), "", "base service guardObjects is a safe no-op");
+    assert.equal(svc.objectsBlocked(["x"]), false, "base service objectsBlocked is false");
+    assert.equal(svc.undo(false), false, "base service undo is a safe no-op");
+    assert.equal(svc.historyAvailability(), null, "base service historyAvailability is null");
+    assert.equal(svc.syncPoursExcluded, true, "base service declares syncPoursExcluded");
+    cSidecars.set("d-sheet", {text: JSON.stringify({"atrium-lock": 1, machine: "other-m", session: "other-s", pid: 99, written: clock, data: {doc: "sheet", name: "Dana"}}), mtime: clock});
+    await L.manager().refresh();
+    assert.equal(svc.isDocumentBlocked("sheet"), true, "base service isDocumentBlocked reflects remote lock");
+    let blockedEvents = 0;
+    const offBlocked = L.on(e => { if (e.type === "blocked") blockedEvents++; });
+    const silentReason = svc.guardDocument("sheet", {silent: true});
+    assert.match(silentReason, /Dana/, "silent guardDocument still returns refusal reason");
+    assert.equal(blockedEvents, 0, "silent guardDocument does not emit blocked event or toast");
+    const noisyReason = svc.guardDocument("sheet");
+    assert.match(noisyReason, /Dana/, "non-silent guardDocument returns refusal reason");
+    assert.equal(blockedEvents, 1, "non-silent guardDocument emits blocked event");
+    offBlocked();
+    await assert.rejects(svc.beforeSave(corruptSession, new Set(["sheet"])), /Dana/, "base service beforeSave rejects locked document");
+    await select(null); await L.disable();
+    H.collabLocks = prevList; H.collabLockWrite = prevWrite; H.collabLockRemove = prevRemove;
+    await cm.stop();
+  }
+
+  {
+    // Handover release-wait: polling between owner's grant-write and release-delete must keep the ask
+    // alive until the lock actually disappears, then emit "granted".
+    const hSidecars = new Map();
+    const ownerBase = host("m-o", "owner-s", 13, hSidecars), askerBase = host("m-a", "asker-s", 14, hSidecars);
+    let releaseRemove;
+    const ownerHost = {
+      list: () => ownerBase.list(),
+      write: (k, d, m) => ownerBase.write(k, d, m),
+      remove(k, f) {
+        if (k === "d-handoff") return new Promise(resolve => { releaseRemove = () => resolve(ownerBase.remove(k, f)); });
+        return ownerBase.remove(k, f);
+      }
+    };
+    const O = L.create({host: ownerHost, now: () => clock, name: () => "Owner", open: () => ["handoff"], docName: () => "Handoff", changed: () => false, schedule: false});
+    const K = L.create({host: askerBase, now: () => clock, name: () => "Asker", open: () => ["handoff"], docName: () => "Handoff", changed: () => false, schedule: false});
+    const kEvents = [];
+    K.on(e => kEvents.push(e));
+    await O.tick(); await K.tick();
+    assert.equal((await O.acquire("handoff")).state, "held");
+    await K.ask("handoff");
+    await O.tick();
+    assert.equal(O.docState("handoff").askers.length, 1);
+    const handingOver = O.handOver("handoff", K.session());
+    for (let i = 0; i < 20 && !releaseRemove; i++) await Promise.resolve();
+    assert.ok(releaseRemove, "handOver wrote grant and is waiting to remove the lock");
+    await K.refresh();
+    assert.ok(K.docState("handoff").asked, "ask stays pending while owner's lock with grant is still on disk");
+    assert.ok(!kEvents.some(e => e.type === "granted"), "granted does not fire before the lock is removed");
+    releaseRemove();
+    await handingOver;
+    await K.refresh();
+    const granted = kEvents.find(e => e.type === "granted" && e.doc === "handoff");
+    assert.ok(granted && granted.by?.name === "Owner", "granted fires once the lock disappears, naming the owner");
+    assert.equal((await K.acquire("handoff")).state, "held", "asker acquires cleanly after release");
+    await O.stop(); await K.stop();
+  }
 
   console.log("collab-lock: ok");
 });

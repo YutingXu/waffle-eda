@@ -157,16 +157,16 @@ globalThis.WaffleRichTextEditor = (() => {
     s.list.hidden=true;s.root.removeAttribute("aria-activedescendant");
   }
   function suggestions(s) {
-    const t=currentTextRange(s);
+    const t=currentTextRange(s),M=globalThis.WaffleMentions;
     s.list.replaceChildren();s.rows=[];s.choice=0;hideSuggestions(s);
     if(!t || insideMath(t.before))return;
-    const field=/\{([^{}\n]*)$/.exec(t.before), at=!field && /(?:^|[^\w@])@([\p{L}\p{N}._-]*)$/u.exec(t.before);
+    const field=/\{([^{}\n]*)$/.exec(t.before), at=!field && M.TRIGGER.exec(t.before);
     const dot=!field && !at && Fields.dotTrigger?.(t.before);
     if(!field && !at && !dot)return;
     const rows=field ? Fields.complete(s.project,s.doc,field[1],10)
       : dot ? Fields.completeForOwner(s.project,s.doc,dot.owner,dot.fieldPrefix,12)
-      : (globalThis.WaffleMentions?.complete(s.project,s.doc,at[1],{limit:10,host:s.host}) || []);
-    const replaceLen=field ? field[0].length : dot ? dot.length : at[1].length+1;
+      : M.complete(s.project,s.doc,at[2] ?? at[3] ?? "",{limit:10,host:s.host});
+    const replaceLen=field ? field[0].length : dot ? dot.length : at[0].length-at[1].length;
     function pick(i){const row=rows[i];if(!row)return;s.root.focus({preventScroll:true});const source=currentTextRange(s) || t;
       let node;
       if(field || dot) node=atom({type:"field",expression:row.expression,binding:row.binding});
@@ -188,7 +188,7 @@ globalThis.WaffleRichTextEditor = (() => {
       if(!range.collapsed && s.bar.hidden){s.bar.hidden=false;position(s,false);}}
   }
   function position(s,keep=true) {
-    if(session!==s)return;
+    if(session!==s || s.saving)return;
     if(!here(s)) {
       const lost=s.held() && JSON.stringify(readBody(s))!==s.initial;
       close(false);if(lost)s.host.info("The note changed in another window. What you typed was not saved.");
@@ -252,12 +252,12 @@ globalThis.WaffleRichTextEditor = (() => {
     family.onchange=system;fonts.onchange=()=>{family.hidden=fonts.value!=="system";if(!family.hidden){family.focus();s.host.info("Other computers and PDFs may substitute this system font.");return;}s.font=fonts.value==="asset"?assetFont:fonts.value;position(s);resume(s);};
     s.bar.append(align,fonts,family);
   }
-  // The note as it is now: the project can come back as new objects while it is edited. False once it is not on the
-  // sheet in front, or those objects have it changed.
+  // The note as it is now: the project can come back as new objects while it is edited, or a live peer can patch it in
+  // place. False once it is not on the sheet in front, or its stored body has changed since it opened.
   function here(s) {
     if(!s.held())return false;
     const doc=s.host.doc(),item=doc.items.find(i=>i.id===s.item.id);
-    if(!item || item!==s.item && JSON.stringify(item.richText)!==s.opened)return false;
+    if(!item || JSON.stringify(item.richText)!==s.opened)return false;
     s.project=s.host.project();s.doc=doc;s.item=item;return true;
   }
   function close(save) {
@@ -265,7 +265,12 @@ globalThis.WaffleRichTextEditor = (() => {
     if(save && here(s)) {
       const body=readBody(s);
       if(!N.validate(body))return false;
-      if(JSON.stringify(body)!==s.initial && s.host.edit(()=>{s.item.richText=body;s.item.text=N.bodyText(body,null,null,{},true).text;const l=globalThis.WaffleRichText.layout(s.project,s.doc,s.item);s.item.h=Math.max(Math.abs(s.item.h),l.height);},"Edit engineering note",[s.item])===false)return false;
+      if(JSON.stringify(body)!==s.initial) {
+        s.saving=true;
+        try {
+          if(s.host.edit(()=>{s.item.richText=body;s.item.text=N.bodyText(body,null,null,{},true).text;const l=globalThis.WaffleRichText.layout(s.project,s.doc,s.item);s.item.h=Math.max(Math.abs(s.item.h),l.height);},"Edit engineering note",[s.item])===false)return false;
+        } finally { s.saving=false; }
+      }
     }
     session=null;s.abort.abort();s.unsub?.();s.root.remove();s.tools.remove();s.list.remove();s.host.redraw();s.host.canvas()?.focus?.({preventScroll:true});
   }

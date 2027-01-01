@@ -92,7 +92,7 @@ MODULES = ModuleTable({
     "format-2-closure": _app("kernel/format2/format-2-closure", "format-2-model", "import-sidecars"),
     "folder-project-mcp": (HERE / "folder-project.js", ("headless", "table-format", "format-2-closure", "format-2-models"), False),
     "collab-crdt": _app("kernel/collab/collab-crdt", "order-keys", "geometry", "layers", "revision-record"),
-    "folder-save-mcp": (HERE / "folder-save.js", ("folder-project-mcp", "proposal", "collab-crdt", "format-2-models", "revision-store"), False),
+    "folder-save-mcp": (HERE / "folder-save.js", ("folder-project-mcp", "proposal", "order-keys", "format-2-models", "revision-store"), False),
     # Project templates (open_project create) with every module the built-in templates need; net ties before
     # parts, as the editor loads them, so the parts catalogue a new project starts from has its net tie.
     "templates": _app("packages/editor-tools/templates", "net-ties", "parts", "stackup", "viastack", "rules", "fab-profiles", "impedance",
@@ -112,7 +112,7 @@ MODULES = ModuleTable({
     # The one path for a change to a design, with what follows a change; the followers' code loads with a design that has
     # the content (headless.js FOLLOW_MODULES).
     "commit": _app("kernel/transactions/commit", "model", "revision-record", "proposal"),
-    "headless-keeper": _app("kernel/transactions/headless-keeper", "model"),  # how a host with no journal keeps its design
+    "headless-keeper": _app("kernel/transactions/headless-keeper", "kernel-host", "model"),  # how a host with no journal keeps its design
     "generic-definitions": _app("packages/library/generic-definitions", "commit", "layers"),  # hashing and digests generic-parts.js reads
     "sheet-followers": _app("packages/schematic-authoring/sheet-followers", "commit"),
     "board-followers": _app("packages/pcb-editing/board-followers", "commit"),

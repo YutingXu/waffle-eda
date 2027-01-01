@@ -836,6 +836,143 @@ globalThis.WaffleJournal = (() => {
     }
     return out;
   }
+  // Compare a shadow value/node against a live value without mutating the shadow.
+  function sameShadow(kid, val) {
+    if (typeof kid === "string") return js(val) === kid;
+    if (!kid?.t || val == null || typeof val !== "object") return false;
+    if (kid.t === "o") {
+      if (!plain(val)) return false;
+      let count = 0;
+      for (const k of Object.keys(val)) {
+        const x = val[k];
+        if (skip(x) || kid.depth === 0 && UNTRACKED.has(k)) continue;
+        count++;
+        if (!kid.kids.has(k) || !sameShadow(kid.kids.get(k), x)) return false;
+      }
+      return count === kid.kids.size;
+    }
+    if (kid.t === "a") {
+      if (!Array.isArray(val) || val.length !== kid.vals.length) return false;
+      for (let i = 0; i < val.length; i++) {
+        const w = kid.vals[i];
+        if (kid.sh && w?.sh) { if (!plain(val[i]) || !sameShallow(val[i], w)) return false; continue; }
+        if (js(val[i]) !== (w?.table ? snapshotJSON(w) : w)) return false;
+      }
+      return true;
+    }
+    return false;
+  }
+  function sameDocMeta(d, doc) {
+    let count = 0;
+    for (const k of Object.keys(doc)) {
+      if (k === "items" || skip(doc[k])) continue;
+      count++;
+      if (!d.kids.has(k) || !sameShadow(d.kids.get(k), doc[k])) return false;
+    }
+    return count === (d.kids.size - (d.kids.has("items") ? 1 : 0));
+  }
+  function addRecordIds(r, out, wanted) {
+    const keep = id => typeof id === "string" && id && (!wanted || wanted.has(id));
+    if (r.t === "e") {
+      if (keep(r.ref?.id)) out.add(r.ref.id);
+      const before = valuesOf(r).before;
+      if (before?.table && keep(before.id)) out.add(before.id);
+      else if (typeof before === "string" && (!r.ref?.id || !before.includes('"id":' + JSON.stringify(r.ref.id)))) {
+        const id = JSON.parse(before)?.id;
+        if (keep(id)) out.add(id);
+      }
+    } else if (r.t === "s") {
+      for (const op of r.removed) {
+        const ref = op[1];
+        if (keep(ref?.id)) out.add(ref.id);
+        if (r.node.t === "l") for (const it of ref?.items || []) if (keep(it?.id)) out.add(it.id);
+      }
+      for (const op of r.inserted) {
+        const ref = op[1];
+        if (keep(ref?.id)) out.add(ref.id);
+        if (r.node.t === "l") for (const it of ref?.items || []) if (keep(it?.id)) out.add(it.id);
+      }
+    } else if (r.t === "k" && r.node.doc) {
+      if (keep(r.node.doc.ref?.id)) out.add(r.node.doc.ref.id);
+    }
+  }
+  // Every item, document, or library id changed since `sincePos` (combining any committed log delta
+  // since `sincePos` with live mutations against the pre-edit shadow). When `onlyIds` is provided,
+  // checks only those candidate ids in O(|onlyIds|) per document without scanning unchanged items.
+  function changedIds(sincePos, hint, onlyIds) {
+    if (!root) return null;
+    const out = new Set();
+    const wanted = onlyIds ? new Set(onlyIds) : null;
+    if (wanted && !wanted.size) return [];
+    const keep = id => typeof id === "string" && id && (!wanted || wanted.has(id));
+    if (sincePos != null && sincePos >= base && sincePos <= end()) {
+      for (let i = sincePos - base; i < log.length; i++) {
+        if (log[i].t === "r") return null;
+        addRecordIds(log[i], out, wanted);
+      }
+    }
+    const checkArray = (n, liveList) => {
+      if (n?.t !== "a") return;
+      const list = Array.isArray(liveList) ? liveList : [];
+      if (wanted) {
+        const sameLen = list.length === n.refs.length;
+        let byId = null;
+        const findLive = id => {
+          if (!byId) { byId = new Map(); for (const it of list) if (it?.id) byId.set(it.id, it); }
+          return byId.get(id);
+        };
+        for (const id of wanted) {
+          if (out.has(id)) continue;
+          const i = place(n, id);
+          if (i >= 0) {
+            const e = n.refs[i], was = n.vals[i];
+            const now = list[i] === e ? e : findLive(id);
+            if (!now || js(now) !== (was?.table ? snapshotJSON(was) : was)) out.add(id);
+          } else if (!sameLen && findLive(id)) {
+            out.add(id);
+          }
+        }
+        return;
+      }
+      const liveByRef = new Map();
+      const liveById = new Map();
+      for (const it of list) if (it) { liveByRef.set(it, it); if (it.id) liveById.set(it.id, it); }
+      const seen = new Set();
+      for (let i = 0; i < n.refs.length; i++) {
+        const e = n.refs[i], was = n.vals[i], id = e?.id;
+        if (!id) continue;
+        seen.add(id);
+        const now = liveByRef.has(e) ? e : liveById.get(id);
+        if (!now || js(now) !== (was?.table ? snapshotJSON(was) : was)) out.add(id);
+      }
+      for (const id of liveById.keys()) if (!seen.has(id)) out.add(id);
+    };
+    checkArray(root.kids.get("library"), root.ref.library);
+    const L = root.kids.get("documents");
+    if (L?.t === "l") {
+      const liveDocs = Array.isArray(root.ref.documents) ? root.ref.documents : [];
+      const liveDocSet = new Set(liveDocs);
+      const oldDocSet = new Set(L.refs);
+      for (let k = 0; k < L.vals.length; k++) {
+        const d = L.vals[k], doc = L.refs[k];
+        if (!doc) continue;
+        if (!liveDocSet.has(doc)) {
+          if (keep(doc.id)) out.add(doc.id);
+          const n = d?.kids?.get("items");
+          if (n?.t === "a") for (const e of n.refs) if (keep(e?.id)) out.add(e.id);
+          continue;
+        }
+        if (keep(doc.id) && !sameDocMeta(d, doc)) out.add(doc.id);
+        checkArray(d?.kids?.get("items"), doc.items);
+      }
+      for (const doc of liveDocs) {
+        if (!doc || oldDocSet.has(doc)) continue;
+        if (keep(doc.id)) out.add(doc.id);
+        for (const it of doc.items || []) if (keep(it?.id)) out.add(it.id);
+      }
+    }
+    return [...out];
+  }
   const NONE = new Set();
   // A declared sync of a document's items: the content of the items the edit names, in list order.
   // The list's structure is compared only when it was replaced, changed length, or does not hold
@@ -2284,7 +2421,7 @@ globalThis.WaffleJournal = (() => {
   }
   function dispose() { clear(); jlog = []; libraryLog = []; sheetCaches = new WeakMap(); }
   const api = {stats: () => ({...vs}), touch, record, sync: p => sync(p), wrote, isCleanFolder: p => !root && !pending && cleanFolder === p, tableCellEdit, tableItemSnapshot,
-    root: () => root?.ref ?? pending, changed, recordedChanges, recordedSides, placedItems, declaredItems, lockedChanges, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, recordedItems, placeOf, partsOf, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, definitionsChanged, familyVersion: () => familyVersion, elementText, peerPatch, find,
+    root: () => root?.ref ?? pending, changed, recordedChanges, recordedSides, placedItems, declaredItems, lockedChanges, changedIds, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, recordedItems, placeOf, partsOf, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, definitionsChanged, familyVersion: () => familyVersion, elementText, peerPatch, find,
     // fresh: worked out again from the stored values, with nothing kept from before (a test compares the two).
     hash: fresh => { sync(); if (fresh && root) forget(root); return root ? nodeHash(root) : null; },
     // The content hash of a board and what surrounds it, as recorded: the document (its items in

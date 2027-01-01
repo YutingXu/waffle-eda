@@ -49,10 +49,10 @@ globalThis.WaffleReviewNotes=(()=>{
   function editCurrent(id,label,fn,touchesReview=false) {
     const d=host.doc(),i=d.items.find(x=>x.id===id);
     if(!i)throw Error("The selected note was removed.");
-    host.edit(()=>fn(i,d,host.project()),label,touchesReview?[{doc:d,items:[i]},{fields:["review"]}]:[i]);
+    host.edit(()=>fn(i,d,host.project()),label,touchesReview?[{fields:["review"]}]:[i],touchesReview?{documents:[],items:[]}:undefined);
   }
   function makeThread(p,d,i,row) {
-    return R.add(p,{doc:d.id,anchor:{kind:"item",id:i.id,at:[i.x,i.y],label:"Review checklist"},text:row.text}).id;
+    return R.add(p,{doc:d.id,anchor:{kind:"item",id:i.id,at:[i.x,i.y],label:"Review checklist"},text:row.text,author:RUI.author()}).id;
   }
   function place(type,at,text) {
     const d=host.doc(),p=host.project();
@@ -309,7 +309,7 @@ globalThis.WaffleReviewNotes=(()=>{
   function attach(h) {
     if(!h||host===h)return;host=h;
     host.registerAction("review-notes",open);host.addLiveTool?.(stroke);
-    host.on("selection",refresh);host.on("change",refresh);host.on("document",refresh);host.on("frame",syncTool);
+    host.on("selection",refresh);host.on("change",refresh);host.on("document",refresh);host.on("replace",refresh);host.on("frame",syncTool);
     document.addEventListener("waffle-sketch-input",handleSketch);
     function restoreDot(i,d){
       if(!i?.sticky || !M.localView(d).minimized.has(i.id))return false;

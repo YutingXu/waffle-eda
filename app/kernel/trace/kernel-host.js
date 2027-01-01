@@ -8,6 +8,7 @@
 //   WaffleKernelHost.version(name)               monotonic integer bumped whenever the slot changes
 //   WaffleKernelHost.when(name, fn, key?)        invoke fn(service) when non-null (deduped by key); returns off()
 //   WaffleKernelHost.activeEditor()              current editor host ("editor" slot)
+//   WaffleKernelHost.collab()                    active collaboration policy service ("collab" slot) or null
 //   WaffleKernelHost.pref(key, fallback)         read preference ("prefs" slot)
 //   WaffleKernelHost.setPref(key, value)         write preference ("prefs" slot)
 //   WaffleKernelHost.resetPrefs(keys)            reset preferences ("prefs" slot)
@@ -96,6 +97,7 @@ globalThis.WaffleKernelHost ||= (() => {
   }
 
   const activeEditor = () => get("editor");
+  const collab = () => get("collab");
 
   function pref(key, fallback) {
     const P = get("prefs");
@@ -177,6 +179,6 @@ globalThis.WaffleKernelHost ||= (() => {
     return (typeof p === "function" ? p() : p) ?? null;
   }
 
-  return Object.freeze({provide, get, version, when, activeEditor, pref, setPref, resetPrefs, onPref, define, t, performance});
+  return Object.freeze({provide, get, version, when, activeEditor, collab, pref, setPref, resetPrefs, onPref, define, t, performance});
 })();
 if (typeof module === "object" && module.exports) module.exports = globalThis.WaffleKernelHost;

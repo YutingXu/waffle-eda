@@ -19,12 +19,21 @@ globalThis.WaffleGroupSync = (() => {
           const timer = setTimeout(resolve, Math.max(0, window.start + 10250 - Date.now()));
           window.wake = () => { clearTimeout(timer); resolve(); };
         });
-        traffic.delete(from);
+        if (traffic.get(from) === window) traffic.delete(from);
       }
     }
     const resetTraffic = () => { for (const window of traffic.values()) window.wake?.(); traffic.clear(); };
     const sizeOf = e => { if (!sizes.has(e)) sizes.set(e, JSON.stringify(e).length); return sizes.get(e); };
-    let selected = null, closed = false, serial = Promise.resolve();
+    const queues = new Map();
+    let selected = null, closed = false, accepting = Promise.resolve();
+    const acceptSerial = async (info, items, from) => {
+      const prev = accepting;
+      let done;
+      accepting = new Promise(resolve => { done = resolve; });
+      await prev;
+      try { return await accept(info, items, from); }
+      finally { done(); }
+    };
     const group = () => selected && current(selected);
     const post = (op, payload, to) => { if (!closed) send({op, ...payload, ...(to ? {to} : {})}); };
     const offer = to => { if (group()) post("offer", {library: group().info}, to); };
@@ -110,13 +119,13 @@ globalThis.WaffleGroupSync = (() => {
         else {
           const e = JSON.parse(job.pieces.join(""));
           if (e.key !== msg.key) throw Error("The group revision identifier differs from its transfer.");
-          await accept(g.info, [e], from);
+          await acceptSerial(g.info, [e], from);
           await pace(from, msg.data.length * 3, job.next !== null);
           if (!closed && reading.get(from) === job) finish(from, job);
         }
       } else if (msg.op === "records" && job.want && Array.isArray(msg.items) && msg.items.length === job.want.length &&
         msg.items.every((e, i) => e?.key === job.want[i])) {
-        await accept(g.info, msg.items, from);
+        await acceptSerial(g.info, msg.items, from);
         await pace(from, msg.items.reduce((n, e) => n + sizeOf(e) * 3, 0), job.next !== null);
         if (!closed && group()?.info.id === msg.group && reading.get(from) === job) finish(from, job);
       }
@@ -127,8 +136,12 @@ globalThis.WaffleGroupSync = (() => {
       else offer();
     }, offers, selected: () => selected,
       receive(msg, from) {
-        const task = serial.then(() => receive(msg, from));
-        serial = task.catch(e => { reading.delete(from); error?.(e.message); }); return serial;
+        if (!from) return Promise.resolve();
+        const prev = queues.get(from) || Promise.resolve();
+        const next = prev.then(() => receive(msg, from)).catch(e => { reading.delete(from); error?.(e.message); });
+        queues.set(from, next);
+        next.finally(() => { if (queues.get(from) === next) queues.delete(from); });
+        return next;
       },
       disconnect() { reading.clear(); offers.clear(); outgoing.clear(); resetTraffic(); },
       left(from) { reading.delete(from); offers.delete(from); outgoing.delete(from); traffic.get(from)?.wake?.(); traffic.delete(from); },
@@ -151,7 +164,7 @@ globalThis.WaffleGroupSync = (() => {
     if (!keys?.host || !keys.salt) throw Error("This library invitation is incomplete.");
     return {info, ...keys};
   }
-  async function room(info, invite, handlers) {
+  async function room(info, invite, handlers, options) {
     const G = globalThis, T = G.WaffleCollabTransport, host = !invite;
     const relay = invite?.relay || G.WafflePref?.get?.("collab.relay", "") || "local";
     const salt = invite?.salt || T.newSalt(), key = invite?.roomKey || T.newRoomKey();
@@ -161,17 +174,27 @@ globalThis.WaffleGroupSync = (() => {
       if (h?.relay === relay && typeof h.token === "string") token = h.token;
     } catch { /* no host invitation */ }
     let t, closed = false;
+    const early = [];
+    const cancelled = () => closed || !!options?.cancelled?.();
+    const deliver = (body, from) => {
+      if (!closed && body && (!body.to || body.to === t.peer)) handlers.receive(body, from);
+    };
     t = await T.connect({url: relay, roomKey: key, salt, host: invite?.host, hostToken: token, path: G.WafflePref?.get?.("collab.path", "auto"),
+      cancelled,
       owner: host ? Array.from(G.crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("") : undefined,
       onMessage(kind, body, from) {
-        if (!closed && kind === "group-library" && body && (!body.to || body.to === t?.peer)) handlers.receive(body, from);
+        if (closed || kind !== "group-library" || !body) return;
+        if (!t) { early.push([body, from]); return; }
+        deliver(body, from);
       }, onState(state, detail) {
-        if (closed) return;
+        if (cancelled()) return;
         if (state === "open" || state === "resync") handlers.opened();
         else if (state === "left") handlers.left(detail.peer);
         else if (state === "offline" || state === "error" || state === "ended") handlers.offline();
         handlers.state?.(state, detail);
       }});
+    if (cancelled()) { closed = true; t.close(); return null; }
+    for (const [body, from] of early.splice(0)) deliver(body, from);
     return {invitation: host ? invitation(info, relay, key, salt, t.peer) : null,
       send(body) { if (!closed && t.state === "open") return t.send("group-library", body); },
       close() { closed = true; t.close(); }};

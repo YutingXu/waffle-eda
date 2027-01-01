@@ -1,7 +1,77 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 // WaffleHeadlessKeeper: how WaffleCommit (commit.js) reads, marks and puts back a design on a host with no journal: the
 // MCP server, and the scripts and extensions it runs. The editor has its undo store and does not load this file.
 globalThis.WaffleHeadlessKeeper = (() => {
+  const collab = () => globalThis.WaffleKernelHost?.get?.("collab") || null;
+
+  /** Object-level soft-lock policy from the registered "collab" kernel service, if any. */
+  function collabHeld(ids) {
+    const policy = collab();
+    if (!policy) return "";
+    if (ids == null) {
+      if (typeof policy.guardObjects === "function") return policy.guardObjects(null, {silent: true}) || "";
+      if (typeof policy.held === "function") return policy.held(null, {silent: true}) || "";
+      return "";
+    }
+    const list = Array.isArray(ids) ? ids : [...ids];
+    if (!list.length) return "";
+    if (typeof policy.guardObjects === "function") return policy.guardObjects(list, {silent: true}) || "";
+    if (typeof policy.held === "function") return policy.held(list, {silent: true}) || "";
+    return "";
+  }
+
+  /** Document edit-lock policy from the registered "collab" kernel service, if any. */
+  function collabClosed(work) {
+    const policy = collab();
+    if (!policy) return "";
+    if (typeof policy.closed === "function") {
+      const why = policy.closed(work);
+      if (why) return why;
+    }
+    const docId = typeof work?.doc === "string" ? work.doc : work?.doc?.id;
+    const targets = work?.documents?.length ? work.documents : docId ? [docId] : [];
+    for (const id of targets) {
+      if (typeof policy.guardDocument === "function") {
+        const why = policy.guardDocument(id, {silent: true});
+        if (why) return why;
+      } else if (typeof policy.isDocumentBlocked === "function" && policy.isDocumentBlocked(id)) {
+        return "Document " + id + " is locked by another editing session.";
+      }
+    }
+    return "";
+  }
+
+  /** Every item, document, or library id added, removed, or modified since `was` (only computed when collab is active). */
+  function diffIds(was, now) {
+    const changed = new Set();
+    const diffList = (a = [], b = []) => {
+      const before = new Map(a.map(o => [o?.id, o]));
+      const after = new Map(b.map(o => [o?.id, o]));
+      for (const [id, item] of before) {
+        if (!id) continue;
+        const next = after.get(id);
+        if (!next || JSON.stringify(item) !== JSON.stringify(next)) changed.add(id);
+      }
+      for (const id of after.keys()) if (id && !before.has(id)) changed.add(id);
+    };
+    diffList(was?.library, now?.library);
+    const oldDocs = new Map((was?.documents || []).map(d => [d?.id, d]));
+    const newDocs = new Map((now?.documents || []).map(d => [d?.id, d]));
+    for (const [id, doc] of oldDocs) {
+      if (!id) continue;
+      const next = newDocs.get(id);
+      if (!next) { changed.add(id); for (const it of doc.items || []) if (it?.id) changed.add(it.id); continue; }
+      diffList(doc.items, next.items);
+    }
+    for (const [id, doc] of newDocs) {
+      if (!id || oldDocs.has(id)) continue;
+      changed.add(id);
+      for (const it of doc.items || []) if (it?.id) changed.add(it.id);
+    }
+    return [...changed];
+  }
+
   /** A copy of plain data, as saving and reading it gives. (Many times faster than by way of its text.) kept: gets each
    *  object followed by its copy. */
   function copyOf(v, kept) {
@@ -27,6 +97,9 @@ globalThis.WaffleHeadlessKeeper = (() => {
       }
     },
     lockedChanges: ({was}) => globalThis.Waffle.locks.changes(globalThis.Waffle.locks.held(was), project),
+    closed: collabClosed,
+    held: collabHeld,
+    changedIds: ({was}) => collab() ? diffIds(was, project) : [],
     documents: ({was}) => differ(was, project)
   });
 
