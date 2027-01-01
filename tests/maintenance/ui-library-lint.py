@@ -155,6 +155,7 @@ def dismiss_focus(text):
 DANGER = re.compile(r"""\bvariant\s*[:=]\s*(?:[^,;{}]*\?\s*)?["']danger["']|\bconfirm\([^;]*?\bdanger:\s*true|\bbutton\(.*["'][\w -]*["'],\s*["']danger["']\)""")
 OWN_TIME = re.compile(r"\.toLocale(?:Date|Time)String\(|\bDateTimeFormat\b|\bnew Date\([^;]*?\)\.toLocaleString\(")
 TIME_OK = {
+    "app/packages/import-export-orcad/import-orcad.js": "the title block's dates, as Capture prints them",
     "app/packages/pcb-autorouter/autorouter.js": "the log's clock, with seconds",
     "app/packages/schematic-authoring/sch-appearance.js": "the sheet's date and time special strings",
     "app/packages/widgets/sheet-widget-editor.js": "a due date without a time",

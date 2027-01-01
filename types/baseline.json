@@ -252,6 +252,8 @@
     "app/shell/loader-workers/idle.js",
     "app/packages/import-export-eagle-easyeda/import-eagle.js",
     "app/packages/import-export-eagle-easyeda/import-easyeda-log.js",
+    "app/packages/import-export-orcad/orcad-records.js",
+    "app/packages/import-export-orcad/import-orcad.js",
     "app/packages/import-export-eagle-easyeda/import-easyeda.js",
     "app/packages/import-export-eagle-easyeda/import-easyeda-pro.js",
     "app/packages/import-export-kicad/import-kicad.js",

@@ -1,0 +1,18 @@
+CutiePi board: an OrCAD Capture design used as an import test fixture.
+
+Source:   https://github.com/cutiepi-io/cutiepi-board
+Commit:   1c5492733812fe1ae23d3b046f65bc3c73a0dd2f
+Licence:  BSD-3-Clause; the full text is in LICENSE.txt.
+
+Files (unmodified, byte-for-byte copies):
+
+  CutiePi_V2.3-20210409.DSN   sha256 d919412efa4e73d995439fbb6ee50cfb5f2c1fab97bc1fd4321561ed61ff9755
+  pstxnet.dat                 sha256 8537da874dc2f7af56068b84238cdc979d17ac505b7dc8bfea0d5ecfece9c600
+
+pstxnet.dat is the netlist OrCAD Capture itself writes for this design. It comes from
+https://github.com/IntelligentElectron/test-fixtures, commit b4948299e317d38b2f959b5db2e743467d7dd96b,
+cadence/CutiePi/allegro/pstxnet.dat, which distributes it under the design's own licence.
+
+Used by tests/formats/import-orcad.cjs, which compares the nets Waffle reads with that netlist.
+Waffle is not affiliated with the authors or with Cadence Design Systems, Inc. OrCAD and Allegro are
+trademarks of Cadence Design Systems, Inc.

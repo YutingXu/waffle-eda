@@ -50,11 +50,11 @@ globalThis.WaffleBoardShape = (() => {
   function* profileCutouts(s) { for (const [i, contour] of (s.cutouts || []).entries()) { const r = cutoutRegion(s, i); yield r?.cutouts ? r : {contour: r?.contour || contour, cutouts: []}; } }
   const profileContours = s => s.cutoutRegions ? [s.contour, ...[...profileCutouts(s)].flatMap(r => [r.contour, ...r.cutouts])] : [s.contour, ...(s.cutouts || [])];
   // What a file that has one outline for each cutout makes of an island in one, or "". Older projects store the void alone.
+  const islandsCut = (s, i) => { const area = c => Math.abs(signedArea(c)), r = cutoutRegion(s, i); return area(s.cutouts[i]) < area(r.contour) - area(r.cutouts[0]) / 2; };
   const islandNote = s => {
-    const area = c => Math.abs(signedArea(c)), i = [...profileCutouts(s)].findIndex(r => r.cutouts.length);
+    const i = [...profileCutouts(s)].findIndex(r => r.cutouts.length);
     if (i < 0) return "";
-    const r = cutoutRegion(s, i), joined = area(s.cutouts[i]) < area(r.contour) - area(r.cutouts[0]) / 2;
-    return joined ? "Islands in cutouts are joined to the cutout's edge." : "Islands in cutouts are left out.";
+    return islandsCut(s, i) ? "Islands in cutouts are joined to the cutout's edge." : "Islands in cutouts are left out.";
   };
   function splitArc(s, angles) {
     const w = sweep(s), sign = Math.sign(w), aw = Math.abs(w), cuts = [];
@@ -452,7 +452,7 @@ globalThis.WaffleBoardShape = (() => {
   return {TOL, CHAIN_TOL, roundPoint: P, roundScalar: r6, validSegment: validSeg, validPoint: pt, boundsOf, mapCutoutRegions,
     line, arc, ends, head, tail, reverse, sweep, segLength, arcPoints, splitArc, within, angleOf, pointAt: at, cornerCut,
     flatten, flattenContour, signedArea, polyArea, contourLength, crossingProblem, misplacedCutouts, outlineProblem, contourBounds, area, perimeter, bounds, contains, crossings, polyContains,
-    orient, translate, validate, signature, fresh, setOutline, placeContour, regionOf, cutoutRegion, profileCutouts, profileContours, islandNote, screenProfile, holes, inCutout, clipOutsideCutouts, clipPolyline,
+    orient, translate, validate, signature, fresh, setOutline, placeContour, regionOf, cutoutRegion, profileCutouts, profileContours, islandsCut, islandNote, screenProfile, holes, inCutout, clipOutsideCutouts, clipPolyline,
     toUser, fromUser, traceContour};
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleBoardShape;

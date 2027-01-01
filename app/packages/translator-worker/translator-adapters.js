@@ -437,5 +437,5 @@ globalThis.WaffleTranslatorAdapters = (() => {
     return {model: p, provenance};
   }
   const design = {import:designImport};
-  return Object.freeze({altium:design,"altium-dblib":{import:dbLibImport},kicad:design,eagle:design,easyeda:design});
+  return Object.freeze({altium:design,"altium-dblib":{import:dbLibImport},kicad:design,eagle:design,easyeda:design,orcad:design});
 })();
