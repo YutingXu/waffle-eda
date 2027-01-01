@@ -989,6 +989,8 @@ function pourArea(regions, layer) {
   assert.deepEqual(model.rules.list.filter(r => r.origin?.kind !== "default").map(r => r.type), [], "the rules of an imported board are the stock ones with the file's sizes");
   WaffleEasyEDAExport.export(model, {edition: "standard"}, {add(kind, status) { if (/^Board rule/.test(kind) && status !== "kept") report.push(kind + " " + status); }});
   assert.deepEqual(report, [], "no stock rule is named as lost");
+  WaffleEasyEDAExport.export(model, {edition: "pro"}, {add(kind, status, ref, reason) { if (/minimum via diameter/.test(reason)) report.push(status); }});
+  assert.deepEqual(report, ["dropped"], "a Pro file does not take the least via diameter");
 }
 
 // ------------------------------------------------------------------ 34. A value shown with its key is drawn from the part's value
@@ -1008,4 +1010,18 @@ function pourArea(regions, layer) {
   assert.deepEqual([told([index, ...sheets]), told([index, ...renamed]), told([index, ...renamed.slice().reverse()])], [0, 0, 1]);
 }
 
-console.log("PASS Eagle & EasyEDA systemic regression suite (all 35 scenarios)");
+// ------------------------------------------------------------------ 36. Texts of a board: a value without a label stays hidden, and bottom text is mirrored unless the file says 0
+{
+  const {model} = importFiles([fileOf("census-pcb.json", fs.readFileSync(path.join(root, "tests/fixtures/census/easyeda/census-pcb.json")))]), doc = pcbOf(model);
+  const mirrored = text => A.pcbMirror.lettering(doc.items.find(i => i.text === text));
+  assert.deepEqual(["BACK", "UNSAID", "CENSUS", "MIRRORED"].map(mirrored), [true, true, false, true]);
+  const part = doc.items.find(i => i.ref === "J1");
+  assert.deepEqual(part.boardLabels.map(l => l.field), ["ref"]);
+  part.value = "10k";
+  for (const edition of ["standard", "pro"]) {
+    const back = pcbOf(importFiles(WaffleEasyEDAExport.export(model, {edition}, {add() {}}).files).model).items.find(i => i.ref === "J1");
+    assert.deepEqual([back.value, back.showValue !== false && (!back.boardLabels || back.boardLabels.some(l => l.field === "value"))], ["10k", false], edition);
+  }
+}
+
+console.log("PASS Eagle & EasyEDA systemic regression suite (all 36 scenarios)");

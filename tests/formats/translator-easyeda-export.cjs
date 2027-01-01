@@ -433,6 +433,10 @@ for(const len of [10,0]){
   drawn(back).at(-1).points[0][0]+=1;
   const again=save(read,{edition:"pro",scope:"document",documentId:back.id}), at=out=>rows(out).filter(r=>r[0]==="LINE").map(r=>r[4]).sort(), table=out=>rows(out).filter(r=>r[0]==="LAYER" && r[2]==="CUSTOM").map(r=>r.slice(1,4).join()).sort();
   assert.deepEqual([at(again),table(again),told(again)],[at(pro),table(pro),[]]);
+  // Layers 13 and 14 are the editor's own; INNER_n is an inner copper layer, 15 to 46.
+  const own=structuredClone(p), plan=own.documents.find(x=>x.id===d.id);plan.items=["Mechanical","Mechanical 16","Inner 1"].map((layer,i)=>({id:"o"+i,kind:"graphic",layer,width:.1,points:[[1,1+i],[4,1+i]]}));
+  const titles=new Map(rows(save({model:own},{edition:"pro",...scope})).filter(r=>r[0]==="LAYER").map(r=>[r[1],r[2]]));
+  assert.deepEqual([13,14,15].map(n=>titles.get(n)),["DOCUMENT","MECHANICAL","INNER_1"]);
   const std=save({model:p},{edition:"standard",...scope});
   assert.deepEqual(told(std),["Mechanical 2, Mechanical 17, Mechanical 19, Mechanical 20, Mechanical 21, Mechanical 31, Mechanical 32 \"F.Stiffener\" share EasyEDA's Mechanical layer 15 in the file."]);
   assert.equal(drawn(board(open(std.files).model)).length,keys.length);
