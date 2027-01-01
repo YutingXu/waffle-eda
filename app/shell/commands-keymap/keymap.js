@@ -591,15 +591,16 @@ globalThis.WaffleKeymap = (() => {
   function rowsOf(id){
     const own=user.get(id),change=own&&changeOf(id),older=own?.set===presetName,set=base(id),whose=commands.get(id)?.keysFrom==="user"?"user":"default",mine=own&&older&&!own.edited?"user":whose;
     if(!change)return (own?own.list:set).map(x=>({...x,source:own?"user":whose}));
+    const ofSet=x=>({...x,source:mine,carried:mine!==whose});
     const list=older?set.filter(x=>x.was!==""||took(x,id)):set,unseen=change.remove.filter(y=>y.at===undefined);
     const gone=(x,by=change.remove)=>change.clear||by.some(y=>sameKey(x,y)||keyText(x.key)===keyText(y.key)&&!has(list,y));
     const old=asBefore(list),cleared=old.length&&old.every(x=>gone(x,unseen));
     const out=list.flatMap(x=>{
       const same=!x.was||sameKeys(x.was,x.key),lost=!!x.was&&gone(earlier(x),same?change.remove:unseen);
       if(has(change.add,x))return [{...x,was:lost?"":x.was,source:"user",added:true}];
-      if(x.was===undefined)return gone(x)?[]:[{...x,source:mine}];
+      if(x.was===undefined)return gone(x)?[]:[ofSet(x)];
       if(!x.was)return cleared&&!folded(x,id)||gone(x)?[]:[{...x,source:"default"}];
-      return lost?[]:gone(x)?same&&x.was!==x.key?[{...x,key:x.was,source:mine}]:[]:[{...x,source:same?mine:"default"}];
+      return lost?[]:gone(x)?same&&x.was!==x.key?[ofSet({...x,key:x.was})]:[]:[same?ofSet(x):{...x,source:"default"}];
     });
     for(const x of without(change.add,out).sort((a,b)=>(a.at??99)-(b.at??99)))out.splice(x.at??out.length,0,{...x,source:"user"});
     return out;
@@ -712,7 +713,7 @@ globalThis.WaffleKeymap = (() => {
   function record(cmd,x,i,uid){
     const spec=parse(x.key),cw=cmd.whenTest,bw=compileWhen(x.when),test=cw&&bw?(s,c)=>cw(s,c)&&bw(s,c):cw||bw||TRUE;
     return {uid,command:cmd,id:cmd.id,key:spec.map(chordText).join(" "),when:x.when||"",row:x.row||x,label:x.label,anyShift:!!x.anyShift,
-      source:x.source,lead:!!x.lead,order:x.source==="user"&&cmd.keysFrom!=="user"?i:x.order??i,index:i,seqs:expand(spec,x.anyShift),test,repeatable:cmd.repeatable,bits:null};
+      source:x.source,carried:!!x.carried,lead:!!x.lead,order:x.source==="user"&&cmd.keysFrom!=="user"?i:x.order??i,index:i,seqs:expand(spec,x.anyShift),test,repeatable:cmd.repeatable,bits:null};
   }
   function build(exchange){
     const all=[],errors=[],byCommand=new Map(),byAction=new Map();
@@ -740,8 +741,12 @@ globalThis.WaffleKeymap = (() => {
         else if(!child.bindings.includes(rec))child.bindings.push(rec);
       }
     }
-    // Of two keys that the user set, the one with the smaller place is found first.
-    (function place(n){if(n.bindings[1]?.source==="user")n.bindings.sort((a,b)=>rank(a)-rank(b)||(rank(a)?0:width(a)-width(b)));n.kids.forEach(place);})(root);
+    // Of two keys that the user set, the one with the smaller place is found first. Where one of them is a key of the set that
+    // a map from 0.8.7 took over with the user's own, all keep the order they had there.
+    (function place(n){
+      if(n.bindings[1]?.source==="user"){if(n.bindings.some(r=>r.carried))for(const r of n.bindings)r.fixed=true;else n.bindings.sort(foundFirst);}
+      n.kids.forEach(place);
+    })(root);
     return {root:root.children,rootNode:root,all,byCommand,byAction,errors,bindingRevision};
   }
   function table(){
@@ -848,11 +853,18 @@ globalThis.WaffleKeymap = (() => {
   }
   // How wide the place of a key is: the 3D view lies within boards, and every other place lies within Everywhere.
   function width(rec){
+    if(rec.wide!==undefined)return rec.wide;
     const {pcb,schematic}=kinds(rec);
-    return pcb&&schematic?2:pcb&&bits(rec).every((v,i)=>!v||contexts()[i].view3d)?0:1;
+    return rec.wide=pcb&&schematic?2:pcb&&bits(rec).every((v,i)=>!v||contexts()[i].view3d)?0:1;
   }
+  const foundFirst=(a,b)=>rank(a)-rank(b)||(rank(a)?0:width(a)-width(b))||a.order-b.order||a.command.order-b.command.order;
   const SAYS={all:"everywhere",schematic:"on schematics",pcb:"on boards",view3d:"in the 3D view",other:"in drawings and panels"};
-  const placeOf=rec=>{const {pcb,schematic}=kinds(rec);return !width(rec)?"view3d":schematic?"schematic":pcb?"pcb":"other";}; // (of one that is not everywhere)
+  // Where a key works that does not work everywhere, to start a sentence: its place, or its whole rule where that is finer.
+  const IN={view3d:s=>s.view3d,schematic:s=>s.kind==="schematic",pcb:s=>s.kind==="pcb",other:s=>s.kind!=="pcb"&&s.kind!=="schematic"};
+  function sayPlace(rec){
+    const {pcb,schematic}=kinds(rec),p=!width(rec)?"view3d":schematic?"schematic":pcb?"pcb":"other",on=bits(rec);
+    return contexts().every((s,i)=>on[i]||!IN[p](s))?SAYS[p][0].toUpperCase()+SAYS[p].slice(1):describeWhen(contextOf(rec.command.when,rec.when));
+  }
   const brief=rec=>({command:rec.id,title:rec.command.title,key:rec.key,when:rec.when,source:rec.source});
   // Same keys with overlapping contexts are conflicts; a sequence prefix that hides a
   // shorter binding is a shadow warning. A focused list's keys meet only that list's keys.
@@ -860,8 +872,9 @@ globalThis.WaffleKeymap = (() => {
   // Pan and Rotate on one key both work (firstPass): that is no conflict.
   const tapped=(a,b)=>a.id==="pan-hold"&&TURNS.test(b.id);
   const meets=(a,b)=>a.id!==b.id&&!apart(a,b)&&!tapped(a,b)&&!tapped(b,a)&&(a.source==="user"||b.source==="user"||a.command.priority===b.command.priority)&&overlap(a,b);
-  // A key that the user set for a smaller place wins there, and the wider one works in the rest of its place: no conflict.
-  const inside=(a,b)=>a.source==="user"&&width(a)<width(b);
+  // Of two keys that the user set the one with the smaller place wins there, and the other works in the rest of its place: no
+  // conflict. A key of Waffle's own that the user's hides is one.
+  const inside=(a,b)=>a.source==="user"&&b.source==="user"&&!a.fixed&&!b.fixed&&width(a)<width(b);
   const clash=(a,b)=>meets(a,b)&&!inside(a,b)&&!inside(b,a);
   const hides=(a,b)=>!b.lead&&!apart(a,b)&&overlap(a,b); // sequence `a` starts with the key of `b`
   function conflicts(){
@@ -888,22 +901,28 @@ globalThis.WaffleKeymap = (() => {
     const {key,problem}=readKey(text,when),problems=problem?[problem]:[];
     if(!key)return {key,clashes:[],problems,notes:[]};
     const t=table(),mine=t.byCommand.get(id)?.find(r=>r.key===key&&r.when===when)||record(commands.get(id)||{id,focus:"",priority:false},{key,when,source:"user"},0,-1);
-    const same=[],longer=[],shorter=[],within=[],around=[];
+    const same=[],longer=[],shorter=[],within=[],around=[],beside=[];
     for(const r of t.all)if(r!==mine&&mine.seqs.some(p=>r.seqs.some(q=>starts(p,q)))){
       const more=r.seqs[0].length-mine.seqs[0].length;
       if(!more&&meets(mine,r)&&!clash(mine,r))(width(r)<width(mine)?within:around).push(r);
+      else if(!more&&r.source==="user"&&r.id!==mine.id&&!apart(r,mine)&&!overlap(r,mine))beside.push(r);
       if(more?more>0?hides(r,mine):hides(mine,r):clash(mine,r))(more?more>0?longer:shorter:same).push(r);
     }
     const title=r=>r.command.title.replace(/…$/,""),row=r=>display(r.key,true)+" ("+title(r)+")";
-    const name=display(key,true),at=taken(mine);
-    const named=list=>{const titles=[...new Set(list.map(title))],more=titles.length-1;return titles[0]+(more?" and "+more+" other command"+(more>1?"s":""):"");};
+    const name=display(key,true),at=taken(mine),titles=[...new Set(same.map(title))],more=titles.length-1;
     if(at>=0)problems.push((mac?"macOS":"The Linux desktop")+" keeps "+displayParts(key,true)[at]+" for itself.");
-    if(same.length)problems.push(name+" also runs "+named(same)+".");
+    if(titles.length)problems.push(name+" also runs "+titles[0]+(more?" and "+more+" other command"+(more>1?"s":""):"")+".");
     if(longer.length)problems.push(name+" is hidden by "+(longer.length>1?longer.length+" sequences, such as ":"the sequence ")+row(longer[0])+".");
     if(shorter.length)problems.push(name+" hides "+row(shorter[0])+(shorter.length>1?" and "+(shorter.length-1)+" more":"")+".");
-    const notes=[...new Set(within.map(placeOf))].map(p=>SAYS[p][0].toUpperCase()+SAYS[p].slice(1)+", "+name+" runs "+named(within.filter(r=>placeOf(r)===p))+" first.");
-    const next=around.filter(r=>width(r)===Math.min(...around.map(width)));
-    if(next.length)notes.push((width(next[0])>1?"Elsewhere":"Outside the 3D view")+", "+name+" runs "+named(next)+".");
+    // What the key runs in the other places, as the key map finds it. A sequence that hides the key does so everywhere.
+    const notes=[],wider=around.sort(foundFirst)[0],told=new Set();
+    if(!longer.length){
+      for(const r of [...within,...beside.filter(r=>wider&&width(r)<width(wider))].sort(foundFirst)){
+        const says=sayPlace(r);if(told.has(says))continue;told.add(says);
+        notes.push(says+", "+name+" runs "+title(r)+" first.");
+      }
+      if(wider)notes.push((width(wider)>1?"Elsewhere":"Elsewhere on boards")+", "+name+" runs "+title(wider)+".");
+    }
     return {key,clashes:[...same,...longer,...shorter].map(brief),problems,notes};
   }
 

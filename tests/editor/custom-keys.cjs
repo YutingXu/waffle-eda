@@ -317,12 +317,14 @@ N.resetAll(); N.setPreset("altium"); N.addBinding("save", "F9"); N.addBinding("u
 
 // A key that several changed commands share still runs the same one, also after a switch to another set and back. Presses
 // of a command whose own keys or contexts changed on purpose are left out, and the sequences KiCad-like gave up on sheets.
-for (const set of SETS) {
+for (const set of SETS) for (const all of [false, true]) {
   const changed = new Set([...ON_PURPOSE[set], ...Object.keys(PASSED_ON[set] ?? {}), ...set === "kicad" ? ["prefix"] : []]);
   edits(old, set, id => O.addBinding(id, X)); O.setBindings("measure", [...O.bindingsFor("measure"), ...ids.flatMap((id, i) => i % 9 ? [] : O.bindingsFor(id).slice(0, 1))]);
+  // (`all`: each command also got a key that the set has for another one.)
+  if (all) { const taken = [...new Set(ids.flatMap(id => O.bindingsFor(id).map(b => b.key)))].filter(k => k !== O.normalize(X)); taken.forEach((key, i) => O.addBinding(ids[i * 7 % ids.length], key)); }
   const keys = [...new Set(ids.flatMap(id => O.bindingsFor(id).map(b => b.key)))], runs = (K, state) => STATES.map(s => keys.map(k => K.resolve(k, state(s))));
-  const before = runs(O, s => s), smaller = (k, now, was) => { const wide = id => Math.max(...N.table().byCommand.get(id)?.filter(r => r.source === "user" && N.normalize(r.key) === N.normalize(k)).map(r => { const on = N.contexts().filter(s => r.test(s, s.canvas)); return on.some(s => s.kind === "schematic") && on.some(s => s.kind === "pcb") ? 2 : on.length && on.every(s => s.view3d) ? 0 : 1; }) ?? [], -1); return wide(now) >= 0 && wide(now) < wide(was); }, // (the smaller place wins since 0.9)
-    unlike = (a, b) => a.map((list, s) => list.flatMap((id, k) => id === b[s][k] || smaller(keys[k], b[s][k], id) || [id, b[s][k]].some(x => changed.has(x)) ? [] : [keys[k], id, b[s][k]]));
+  const before = runs(O, s => s), smaller = (k, now, was) => { if (N.normalize(k) !== N.normalize(X)) return false; const wide = id => Math.max(...N.table().byCommand.get(id)?.filter(r => r.source === "user" && N.normalize(r.key) === N.normalize(k)).map(r => { const on = N.contexts().filter(s => r.test(s, s.canvas)); return on.some(s => s.kind === "schematic") && on.some(s => s.kind === "pcb") ? 2 : on.length && on.every(s => s.view3d) ? 0 : 1; }) ?? [], -1); return wide(now) >= 0 && wide(now) < wide(was); }, // (X is the one key that the user gave here; of two such keys the smaller place wins now)
+    unlike = (a, b) => a.map((list, s) => list.flatMap((id, k) => id === b[s][k] || all && set === "vscode" && keys[k] === "P W" /* Route's two keys there changed places since */ || smaller(keys[k], b[s][k], id) || [id, b[s][k]].some(x => changed.has(x)) ? [] : [keys[k], id, b[s][k]]));
   const none = STATES.map(() => []); now.read(old.text()); same(unlike(before, runs(N, CARRY)), none, "keys shared in 0.8.7's " + set);
   N.setPreset(set === "kicad" ? "rts" : "kicad"); now.read(now.text()); N.setPreset(set); now.read(now.text()); same(unlike(before, runs(N, CARRY)), none, "keys shared in 0.8.7's " + set + ", after another set");
 }

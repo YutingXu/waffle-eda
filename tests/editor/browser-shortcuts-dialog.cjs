@@ -118,8 +118,8 @@ const {pathToFileURL} = require("node:url");
       const before = await stored(), r = keyed("route", "Ctrl+W"), was = (await place(r).focus(), await focused());
       await page.keyboard.press("Enter"); await menu.waitFor(); assert.deepEqual(await menu.getByRole("menuitemradio").allTextContents(), ["Everywhere", "Schematics", "Boards", "3D view"]);
       assert.equal(await menu.locator("[aria-checked=true]").textContent(), "Boards"); await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter");
-      assert.ok((await keys("route")).includes("Ctrl+W [schematic && !routing]")); assert.match(await status(), /Route: Ctrl\+W now works on schematics\./); assert.deepEqual(await focused(), was);
-      await choose(r, "Boards"); assert.match(await status(), /^Route: Ctrl\+W now works on boards\.$/); assert.equal(await stored(), before); assert.deepEqual(await focused(), was);
+      assert.ok((await keys("route")).includes("Ctrl+W [schematic && !routing]")); assert.match(await status(), /Route: Control\+W now works on schematics\./); assert.deepEqual(await focused(), was);
+      await choose(r, "Boards"); assert.match(await status(), /^Route: Control\+W now works on boards\.$/); assert.equal(await stored(), before); assert.deepEqual(await focused(), was);
     });
     await test("a moved shortcut stays in view until the filter changes", async () => {
       const select = page.locator(".keymap-dialog .ui-sheet-toolbar select"), count = () => page.locator('.keymap-dialog tr:is([data-command="route"],[data-more="route"])').count();
@@ -160,7 +160,7 @@ const {pathToFileURL} = require("node:url");
       await choose(r, "Schematics"); assert.ok(await recorder.evaluate(n => n === document.activeElement)); await page.keyboard.press("Control+j"); assert.equal(await height(), 36);
       await place(r).click(); await menu.waitFor(); await page.waitForTimeout(1500); assert.equal(await recorder.count(), 1, "an open menu stops the clock"); assert.ok(!(await keys("route")).some(k => /\+J/.test(k)));
       const revision = await page.evaluate(() => WaffleKeymap.revision); await menu.getByRole("menuitemradio", {name: "Boards"}).click(); await recorder.waitFor({state: "detached"});
-      assert.ok((await keys("route")).includes("Mod+J [pcb]")); assert.equal(await page.evaluate(() => WaffleKeymap.revision), revision + 1); assert.match(await status(), /Route: Ctrl\+J, on boards\./); assert.match((await focused()).join(), /J.*,where$/);
+      assert.ok((await keys("route")).includes("Mod+J [pcb]")); assert.equal(await page.evaluate(() => WaffleKeymap.revision), revision + 1); assert.match(await status(), /Route: Control\+J, on boards\./); assert.match((await focused()).join(), /J.*,where$/);
       await record("save"); await page.keyboard.press("Control+Alt+9"); await place(r).click(); await menu.waitFor(); await page.keyboard.press("Escape"); await recorder.waitFor({state: "detached"}); assert.ok((await keys("save")).includes("Mod+Alt+9"), "closing the menu saves too");
       await record("save"); await page.keyboard.press("F9"); await place(r).click(); await menu.waitFor(); await place(r).click(); await recorder.waitFor({state: "detached"}); assert.ok((await keys("save")).includes("F9"), "so does its own button");
       await record("save"); await page.keyboard.press("F8"); await place(r).hover(); await page.mouse.down(); await page.waitForTimeout(1500); assert.equal(await recorder.count(), 1, "a press on it stops the clock"); await page.mouse.move(5, 5); await page.mouse.up(); await recorder.waitFor({state: "detached"}); assert.ok((await keys("save")).includes("F8"), "released elsewhere, the clock goes on");
@@ -188,15 +188,20 @@ const {pathToFileURL} = require("node:url");
         for (const set of await page.evaluate(() => WaffleKeymap.presets().map(p => p.id))) { await page.locator(".keymap-dialog header select,.keymap-dialog .ui-dialog-head select").first().selectOption(set); for (const group of await all()) { assert.ok(up(group.map(c => c[0])), set + ": commands"); assert.ok(group.every(up), set + ": shortcuts"); } } }
       await page.evaluate(() => WaffleKeymap.setPreset("altium")); await search.fill("zoom"); await row("save").waitFor({state: "detached"}); const ids = () => page.locator(".keymap-dialog tr[data-command]").evaluateAll(a => a.map(n => n.dataset.command)), seats = () => page.locator(".keymap-dialog tr[data-shortcut]").evaluateAll(a => a.map(n => n.dataset.shortcut.split("\n").slice(0, 2).join())), was = [await ids(), await seats()];
       await choose(keyed("zoom-in", "Mod+="), "Boards"); assert.deepEqual([await ids(), await seats()], was); await search.fill(""); await row("save").waitFor(); await search.fill("zoom"); await row("save").waitFor({state: "detached"}); assert.notDeepEqual(await seats(), was[1]); await page.evaluate(() => WaffleKeymap.resetAll());
+      // A key that the command has already moves nothing, and a whole other map is sorted at once.
+      await search.fill(""); await row("save").waitFor(); const before = await seats(); await record("zoom-in"); await page.keyboard.press("Control+="); await page.keyboard.press("Enter"); await page.waitForTimeout(100); assert.deepEqual(await seats(), before);
+      await load(JSON.stringify({format: "atrium-keys", version: 1, preset: "kicad", bindings: {}})); await page.waitForTimeout(150); for (const group of await all()) assert.ok(up(group.map(c => c[0])) && group.every(up), "after an import");
     });
     await test("of two keys of the user the one with the smaller place wins there, and both rows say so without a conflict", async () => {
       await page.evaluate(() => { WaffleKeymap.addBinding("save", "F11", ""); WaffleKeymap.addBinding("undo", "F11", ""); }); assert.equal(await page.locator('.keymap-dialog tr[data-state="conflict"]').count(), 2);
       await choose(keyed("undo", "F11"), "Boards"); assert.match(await status(), /^Undo: F11 now works on boards\. Elsewhere, F11 runs Save project\.$/); assert.equal(await page.locator('.keymap-dialog tr[data-state="conflict"]').count(), 0);
       assert.match(await keyed("save", "F11").locator(".ui-shortcut-edit").getAttribute("aria-description"), /^On boards, F11 runs Undo first\.$/);
+      // A key that hides one of Waffle's own is a conflict, also in a smaller place.
+      await page.evaluate(() => { WaffleKeymap.resetAll(); WaffleKeymap.addBinding("toggle-units", "Mod+Z", "pcb"); }); await page.waitForTimeout(100); assert.deepEqual(await page.locator('.keymap-dialog tr[data-state="conflict"]').evaluateAll(a => a.map(n => n.dataset.command || n.dataset.more)), ["undo", "toggle-units"]);
     });
     await test("a new key takes the finer rule that Waffle's own keys of the command share, and says so", async () => {
       await record("route-via"); await page.keyboard.press("Control+j"); await page.keyboard.press("Enter"); await page.waitForTimeout(100);
-      assert.ok((await keys("route-via")).includes("Mod+J [routing]")); assert.match(await status(), /Add via while routing: Ctrl\+J, on boards, while routing\./); assert.match(await shortcut("route-via", 1).locator(".km-place").getAttribute("data-tooltip"), /^On boards, while routing\n/);
+      assert.ok((await keys("route-via")).includes("Mod+J [routing]")); assert.match(await status(), /Add via while routing: Control\+J, on boards, while routing\./); assert.match(await shortcut("route-via", 1).locator(".km-place").getAttribute("data-tooltip"), /^On boards, while routing\n/);
       await page.locator(".keymap-dialog .ui-segmented > *", {hasText: /^All \(/}).click(); await record("route-width-prev"); await page.keyboard.press("Shift+Q"); await page.keyboard.press("Enter"); assert.deepEqual(await keys("route-width-prev"), ["Shift+Q [routing]"], "another set's rule, where this one has no key");
     });
     await test("an imported condition works, reads Custom and is exported unchanged, and a place replaces it", async () => {
@@ -228,11 +233,10 @@ const {pathToFileURL} = require("node:url");
       } finally { await page.setViewportSize({width: 1440, height: 900}); }
     });
     await test("nothing is cut beside free space, in any set", async () => {
-      await page.setViewportSize({width: 1280, height: 800});
       try {
-        for (const set of await page.evaluate(() => WaffleKeymap.presets().map(p => p.id))) {
-          await page.evaluate(set => WaffleKeymap.setPreset(set), set); await page.waitForTimeout(50);
-          assert.deepEqual(await page.locator(".km-table").evaluate(t => [...t.querySelectorAll(".ui-row-title,.ui-shortcut-edit,.km-place > :first-child")].filter(n => n.scrollWidth > n.clientWidth + 1).map(n => n.textContent)), [], set);
+        for (const [width, parts] of [[1280, ".ui-row-title,.ui-shortcut-edit,.km-place > :first-child"], [680, ".ui-row-title,.km-place > :first-child"]]) for (const set of await page.evaluate(() => WaffleKeymap.presets().map(p => p.id))) {
+          await page.setViewportSize({width, height: 800}); await page.evaluate(set => WaffleKeymap.setPreset(set), set); await page.waitForTimeout(50);
+          assert.deepEqual(await page.locator(".km-table").evaluate((t, parts) => [...t.querySelectorAll(parts)].filter(n => n.scrollWidth > n.clientWidth + 1).map(n => n.textContent), parts), [], set + " at " + width);
         }
       } finally { await page.setViewportSize({width: 1440, height: 900}); }
     });

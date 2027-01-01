@@ -454,7 +454,7 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :is(.ui-settings-row):has(> :is(.ui-settings-help)) > :is(.ui-settings-reset) {grid-row:1 / span 2}
 :is(.ui-settings-reset)[hidden] {display:none}
 @media (hover:hover) and (pointer:fine) {
-  :is(.ui-settings-reset) {opacity:0;pointer-events:none;transition:opacity var(--motion-instant) var(--ease-decelerate)}
+  :where(:root:not([data-pointer=touch])) :is(.ui-settings-reset) {opacity:0;pointer-events:none;transition:opacity var(--motion-instant) var(--ease-decelerate)}
   :is(.ui-settings-row):is(:hover,:focus-within) :is(.ui-settings-reset) {opacity:1;pointer-events:auto}
 }
 /* The control column fits its control (data-fit; K.settingRow sets it for a lone switch, checkbox or button), so a

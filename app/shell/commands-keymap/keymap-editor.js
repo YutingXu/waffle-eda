@@ -77,7 +77,7 @@ globalThis.WaffleKeymapEditor = (() => {
     const doc=globalThis.document,K=globalThis.WaffleUIKit,el=(tag,text,cls)=>WaffleNavCommon.elementIn(doc, tag, text, cls);
     const button=(text,fn,cls,label)=>{const n=el("button",text,cls);n.type="button";n.onclick=fn;if(label){n.title=label;n.setAttribute("aria-label",label);}return n;};
     const presetPick=K.select(api.presets().map(p=>[p.id,p.title]),{value:I.presetName(),label:"Key map preset"});
-    presetPick.onchange=()=>{order.clear();api.setPreset(presetPick.value);status("Preset: "+I.presetTitle(presetPick.value)+". Your own bindings still apply on top.");};
+    presetPick.onchange=()=>{api.setPreset(presetPick.value);status("Preset: "+I.presetTitle(presetPick.value)+". Your own bindings still apply on top.");};
     const restore={label:"Restore defaults…",role:"utility",run:async()=>{
       if(!I.userCount())return false;
       if(!await WaffleShell.confirm("Your own key bindings are removed, and the preset's keys apply again.",{title:"Restore defaults for keyboard shortcuts?",scope:"app",confirmLabel:"Restore defaults",danger:true}))return false;
@@ -189,19 +189,21 @@ globalThis.WaffleKeymapEditor = (() => {
         for(const [cat,n] of catCounts)addItem(cat,cat,n);
       }
     }
-    // Another filter: what was kept in view goes.
     const shared=new Set();
     // In a category and in a command the widest place comes first and the lists last. What is changed here keeps its row until
     // the filter changes: `order` has the seat of each command, and of each shortcut that got a key or a place.
     const order=new Map(),rank=x=>{const n=PLACES.indexOf(x.place);return n<0?PLACES.length:n;},seat=r=>order.get(identity(r.command,r.key,r.row.when||""))??rank(at(r));
+    let drawn="";
+    // Another filter: what was kept in view goes.
     const afresh=()=>{touched.clear();order.clear();},show=()=>{afresh();K.keepFocus(pane,draw);};
     function draw(){
-      stopEditing();clearTimeout(pending);presetPick.value=I.presetName();
+      stopEditing();clearTimeout(pending);if(drawn!==I.presetName())order.clear();
+      drawn=presetPick.value=I.presetName();
       const q=search.value.trim().toLowerCase(),kind=kindOf(),place=scope.value,problems=issues(),t=api.table();
       const spokenQuery=q.replace(/\bctrl\b/g,"control").replace(/\bcmd\b/g,"command");
       // The keys that the user set and that more than one shortcut has.
       const times=new Map();shared.clear();
-      for(const r of t.all)for(const q of r.seqs){const k=q.join(),n=times.get(k)||{n:0};times.set(k,{n:n.n+1,own:n.own||r.source==="user"});}
+      for(const r of t.all)for(const seq of r.seqs){const k=seq.join(),n=times.get(k)||{n:0};times.set(k,{n:n.n+1,own:n.own||r.source==="user"});}
       for(const [k,x] of times)if(x.n>1&&x.own)shared.add(k);
       const conflictTotal=new Set([...problems.values()].flat()).size;
       let keyQ="";
@@ -324,7 +326,7 @@ globalThis.WaffleKeymapEditor = (() => {
         whereCell.append(placeControl(title,spoken,here,place=>{
           if(place===here.place&&!here.custom)return;
           const when=where.when(cmd,here.rule,place,api.normalize(row.key));
-          if(change(cmd,rec.key,when,title+": "+api.display(rec.key)+" now works "+place.says+".",()=>api.setWhen(cmd.id,row,when),seat(rec)))focusRow(cmd,rec.key,when);
+          if(change(cmd,rec.key,when,title+": "+api.display(rec.key,true)+" now works "+place.says+".",()=>api.setWhen(cmd.id,row,when),seat(rec)))focusRow(cmd,rec.key,when);
         }));
         return tr;
       });
@@ -348,7 +350,8 @@ globalThis.WaffleKeymapEditor = (() => {
     // Gives a command a key or a place, and says so with what is wrong with the key. The row stays in view. False when it
     // was not done.
     function change(cmd,key,when,text,run,at){
-      touched.add(cmd.id).add(identity(cmd,key,when));order.set(identity(cmd,key,when),at);
+      const row=identity(cmd,key,when);touched.add(cmd.id).add(row);
+      if(![...body.rows].some(tr=>tr.dataset.shortcut===row))order.set(row,at);
       try{
         if(run()===false){status(GONE);return false;}
         const {problems,notes}=api.checkKey(key,when,cmd.id);
@@ -387,7 +390,7 @@ globalThis.WaffleKeymapEditor = (() => {
         if(!chords.length)return;
         const key=chords.join(" "),press=presses.join(" ");
         const when=rec&&here===start||!here.place?here.when:where.when(cmd,here.rule,here.place,key),words=api.describeWhen(api.contextOf(cmd.when,when));
-        const done=change(cmd,key,when,title+": "+api.display(key)+joined(words)+".",
+        const done=change(cmd,key,when,title+": "+api.display(key,true)+joined(words)+".",
           ()=>rec?api.replaceBinding(cmd.id,rec.row,key,when,press):api.addBinding(cmd.id,key,when,press),rec?rec.seat:PLACES.length);
         if(!rec&&done&&mine)focusRow(cmd,key,when);
       };
@@ -433,7 +436,7 @@ globalThis.WaffleKeymapEditor = (() => {
         const file=ctx.pickFile?await ctx.pickFile([".waffle-keys",".json"]):await pick();
         if(!file)return;
         const problems=await api.importAsked(typeof file==="string"?file:await file.text());
-        if(problems)status(problems.length?"Key bindings imported. "+problems.join(" "):"Key bindings imported.");
+        if(problems){show();status(["Key bindings imported.",...problems].join(" "));}
       }catch(e){status("Import failed: "+e.message);}
     }
     function pick(){

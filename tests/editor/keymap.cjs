@@ -509,9 +509,9 @@ KM.setPreset("altium");
 KM.setBindings("toggle-units",[{key:"Mod+Z"}]);
 let c=KM.conflicts();assert.equal(c.length,1);assert.equal(c[0].type,"conflict");assert.match(c[0].message,/Undo/);
 assert.equal(KM.resolve("Mod+Z",sch),"toggle-units","a user binding wins its conflict");
-KM.setBindings("toggle-units",[{key:"Mod+Z",when:"pcb"}]);assert.deepEqual(KM.conflicts(),[]);assert.equal(KM.resolve("Mod+Z",sch),"undo");assert.equal(KM.resolve("Mod+Z",pcb),"toggle-units");KM.resetAll();
+KM.setBindings("toggle-units",[{key:"Mod+Z",when:"pcb"}]);assert.equal(KM.conflicts().length,1);assert.equal(KM.resolve("Mod+Z",sch),"undo");assert.equal(KM.resolve("Mod+Z",pcb),"toggle-units");KM.resetAll();
 // Of two keys that the user set the one with the smaller place wins there, whichever command and order; the same place, or
-// Waffle's own key in the smaller one, is a conflict.
+// a key of Waffle's own, is a conflict.
 {
   const at=["","schematic","pcb","pcb && view3d","!pcb && !schematic"],ids=["save","undo"],wide=when=>!when?2:when==="pcb && view3d"?0:1;
   for(const a of at)for(const b of at)for(const turn of [false,true]){
@@ -520,6 +520,15 @@ KM.setBindings("toggle-units",[{key:"Mod+Z",when:"pcb"}]);assert.deepEqual(KM.co
       assert.ok(on.length?on.some(x=>x[0]===got&&wide(x[1])===wide(on[0][1])):!ids.includes(got),JSON.stringify([a,b,s.kind,got]));}
     const meet=KM.statesOf(a).some((v,i)=>v&&KM.statesOf(b)[i]),clash=meet&&wide(a)===wide(b),check=KM.checkKey("F11",a,"save");
     assert.equal(KM.conflicts().length,+clash,a+" / "+b);assert.equal(check.problems.length,+clash);assert.equal(check.notes.length,+(meet&&!clash));KM.resetAll();
+  }
+  // What the notes say of three keys is what the key map runs, in every state.
+  const holds={"In the 3D view":s=>s.view3d,"On boards":s=>s.kind==="pcb","On schematics":s=>s.kind==="schematic","In drawings and panels":s=>s.kind!=="pcb"&&s.kind!=="schematic","Elsewhere on boards":s=>s.kind==="pcb",Elsewhere:()=>true},by=title=>["save","undo","redo"].find(id=>KM.command(id).title===title);
+  for(const a of at)for(const b of at)for(const c of at){
+    [["save",a],["undo",b],["redo",c]].forEach(([id,when])=>KM.addBinding(id,"F11",when));
+    if(!KM.conflicts().length){const notes=KM.checkKey("F11",a,"save").notes.map(n=>/^(.+), F11 runs (.+?)(?: first)?\.$/.exec(n).slice(1)),mine=KM.statesOf(a);
+      KM.contexts().forEach((s,i)=>{const note=notes.find(([where])=>!where.startsWith("Elsewhere")&&holds[where](s))||!mine[i]&&notes.find(([where])=>where.startsWith("Elsewhere")&&holds[where](s)),says=note?by(note[1]):mine[i]?"save":"";
+        if(says)assert.equal(KM.resolve("F11",s),says,JSON.stringify([a,b,c,s.kind,notes]));});}
+    KM.resetAll();
   }
   KM.addBinding("toggle-units","P W","");assert.ok(KM.conflicts().length);assert.equal(KM.resolve("P W",sch),"toggle-units");KM.resetAll();
 }

@@ -39,9 +39,9 @@
 .km-name,.km-place {position:relative}
 .km-place > .visually-hidden {inset-inline-start:0}
 .km-table td.km-actions {text-align:end;width:1%}
-@media (max-width:800px) {
+@media (max-width:869px) {
   .km-table thead th:nth-child(2) {width:144px}
-  .km-table thead th:nth-child(3) {width:100px}
+  .km-table thead th:nth-child(3) {width:calc(var(--fs-12) * 8.4)}
   .km-table thead th:nth-child(4) {width:64px}
 }
 @media (max-width:680px) {
@@ -49,4 +49,6 @@
   .km-rail,.km-body > .ui-splitter {display:none}
   .km-table {table-layout:auto}
   .km-table thead th:nth-child(n) {width:auto}
+  .km-table td.km-where {inline-size:auto;max-inline-size:none}
+  .km-table tbody td:first-child {inline-size:100%;max-inline-size:0}
 }

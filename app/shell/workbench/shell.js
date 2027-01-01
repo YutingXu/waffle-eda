@@ -343,15 +343,16 @@ globalThis.WaffleShell = (() => {
     };
     // A finger after the mouse shows the controls that had waited for a hover. One that was not there to be seen when the
     // finger came down is not pressed by it.
+    const PRESSED = "button,a,[role=button]";
     let seen = null;
     const onPointerDownNav = e => {
       navigating(false); seen = null;
       if (e.pointerType !== "touch") return;
-      if (root.dataset.pointer !== "touch") seen = e.target.checkVisibility?.({opacityProperty: true}) === false ? d : e.target;
+      if (root.dataset.pointer !== "touch") seen = (e.target.closest?.(PRESSED) || e.target).checkVisibility?.({opacityProperty: true}) === false ? d : e.target;
       root.dataset.pointer = "touch";
     };
     const onFirstTap = e => {
-      const at = seen, control = e.detail && e.target.closest?.("button,a,[role=button]"); seen = null;
+      const at = seen, control = e.detail && e.target.closest?.(PRESSED); seen = null;
       if (at?.isConnected && control && !control.contains(at)) { e.preventDefault(); e.stopPropagation(); }
     };
     const onPointerMoveNav = e => {
