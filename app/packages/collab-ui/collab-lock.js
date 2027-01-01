@@ -183,7 +183,7 @@ globalThis.WaffleCollabLock = (() => {
       if (stopped) return false;
       const gen = ++refreshGen;
       const r = await env.host.list();
-      if (stopped || gen < appliedGen || !r || !Array.isArray(r.locks)) return false;
+      if (stopped || gen <= appliedGen || !r || !Array.isArray(r.locks)) return false;
       appliedGen = gen;
       session = text(r.session, 80) || session; machine = text(r.machine, 80) || machine; listingNow = num(r.now);
       const prev = project;
@@ -293,48 +293,42 @@ globalThis.WaffleCollabLock = (() => {
           if (r?.written) try { await env.host.remove(docKey(id), false); } catch { /* silent: best-effort-cleanup */ }
           return {state: stopped ? "closed" : "free"};
         }
-        if (!r?.written) {
-          try { await refresh(); }
-          catch (e) { if (held.get(id) === entry) held.delete(id); throw e; }
-          if (stopped) {
-            if (held.get(id) === entry) held.delete(id);
-            return {state: "closed"};
+        appliedGen = Math.max(appliedGen, refreshGen);
+        try { await refresh(); }
+        catch (e) {
+          if (held.get(id) === entry) {
+            held.delete(id);
+            if (r?.written) try { await env.host.remove(docKey(id), false); } catch { /* silent: best-effort-cleanup */ }
           }
-          const mine = lockOf(id);
-          if (mine && mine.session === session) {
-            if (held.get(id) !== entry) return {state: "free"};
-            const t = now();
-            entry.started = mine.started || t;
-            entry.lastShown = t;
-            entry.pending = false;
-            lost.delete(id); asks.delete(id); pendingGrants.delete(id); corrupt.delete(docKey(id));
-            return {state: "held"};
-          }
+          throw e;
+        }
+        if (stopped) {
           if (held.get(id) === entry) held.delete(id);
-          const now2 = owner(id);
-          if (now2) {
-            if (now2.grant?.doc === id && now2.grant.to === session) {
-              asks.set(id, now());
-              pendingGrants.set(id, now2);
-            }
-            return {state: stale(now2) ? "stale" : "locked", owner: now2};
+          return {state: "closed"};
+        }
+        const mine = lockOf(id);
+        if (mine && mine.session === session) {
+          if (held.get(id) !== entry) return {state: "free", owner: null};
+          const t = now();
+          entry.started = mine.started || entry.started || t;
+          entry.lastShown = t;
+          entry.pending = false;
+          lost.delete(id); asks.delete(id); pendingGrants.delete(id); corrupt.delete(docKey(id));
+          emit({type: "state"});
+          return {state: "held"};
+        }
+        if (held.get(id) === entry) held.delete(id);
+        const now2 = owner(id);
+        if (now2) {
+          if (!r?.written && now2.grant?.doc === id && now2.grant.to === session) {
+            asks.set(id, now());
+            pendingGrants.set(id, now2);
           }
-          const c2 = corruptLock(id);
-          if (c2) return {state: "corrupt", owner: null, corrupt: c2};
-          return {state: "free", owner: null};
+          return {state: stale(now2) ? "stale" : "locked", owner: now2};
         }
-        entry.pending = false;
-        lost.delete(id); asks.delete(id); pendingGrants.delete(id); corrupt.delete(docKey(id));
-        await refresh();
-        if (stopped) return {state: "closed"};
-        if (held.get(id) !== entry) {
-          const now2 = owner(id);
-          if (now2) return {state: stale(now2) ? "stale" : "locked", owner: now2};
-          const c2 = corruptLock(id);
-          if (c2) return {state: "corrupt", owner: null, corrupt: c2};
-          return {state: "free", owner: null};
-        }
-        return {state: "held"};
+        const c2 = corruptLock(id);
+        if (c2) return {state: "corrupt", owner: null, corrupt: c2};
+        return {state: "free", owner: null};
       })().finally(() => { entry.promise = null; });
       if (held.get(id) === entry) entry.promise = work;
       return work;
@@ -536,10 +530,10 @@ globalThis.WaffleCollabLock = (() => {
   }
   function lockReason(m, id, saving = false) {
     const o = m.owner(id), docName = nav?.docById?.(id)?.name || "this document";
-    if (!o) return "The editing lock for " + docName + " is unreadable. Use Repair Lock to replace it.";
+    if (!o) return "The editing lock for " + docName + " is unreadable. Use Repair lock to replace it.";
     const who = o.name || "Someone";
     if (saving) return who + " holds the editing lock for " + docName + ".";
-    return who + " is editing " + docName + ". It is read-only here. " + (m.stale(o) ? "Use Take Over." : "Use Ask to Edit.");
+    return who + " is editing " + docName + ". It is read-only here. " + (m.stale(o) ? "Use Take over." : "Use Ask to edit.");
   }
   // Why someone else's lock refuses an edit of this document, which it also says unless opts.silent; "" when none does.
   function guard(id, opts) {

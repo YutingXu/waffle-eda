@@ -739,11 +739,38 @@
     if(c)for(const id of targets){const why=c.guardDocument?.(id,{silent:true});if(why)return why;}
     return "";
   }
+  function docClosed(id){
+    const files=folder(),c=collab();
+    if(files&&!files.canEdit(id))return true;
+    if(!c)return false;
+    return typeof c.isDocumentBlocked==="function"?!!c.isDocumentBlocked(id):!!c.guardDocument?.(id,{silent:true});
+  }
+  function closedDocuments(state){
+    if(mirrorWorkspace())return [];
+    const files=folder(),c=collab();
+    const locksOn=!!c&&(typeof c.lockingActive==="function"?c.lockingActive():typeof c.isDocumentBlocked==="function"||typeof c.guardDocument==="function");
+    if(!files&&!locksOn)return [];
+    const folderDocs=files?.documents?.()||[];
+    if(!locksOn&&!files.readOnly&&project.documents.every(d=>!d?.id||files.canEdit(d.id))&&folderDocs.every(d=>!d?.id||files.canEdit(d.id)))return [];
+    if(UNDO&&state&&state.project==null){
+      const J=journal(),ids=typeof J?.changedIds==="function"?J.changedIds(state.pos,{documents:docClosed}):null;
+      if(ids!==null)return ids.map(id=>project.documents.find(d=>d?.id===id)||id);
+    }else if(state?.project!=null){
+      const was=JSON.parse(state.project),oldDocs=new Map((was.documents||[]).filter(d=>d?.id).map(d=>[d.id,d])),curDocs=new Map((project.documents||[]).filter(d=>d?.id).map(d=>[d.id,d])),out=[];
+      for(const [id,d] of curDocs)if(docClosed(id)&&WaffleCommit.diffProjectIds({documents:oldDocs.has(id)?[oldDocs.get(id)]:[]},{documents:[d]}).length)out.push(d);
+      for(const id of oldDocs.keys())if(!curDocs.has(id)&&docClosed(id))out.push(id);
+      return out;
+    }
+    const out=project.documents.filter(d=>d?.id&&docClosed(d.id));
+    for(const d of folderDocs)if(d?.id&&docClosed(d.id)&&!out.some(x=>x.id===d.id))out.push(d.id);
+    return out;
+  }
   // How WaffleCommit reads, marks and puts back the open design. (A second window drafts: its main window is asked.)
   const keeper={
     project:()=>project,journal,defs:()=>defs,mark:snapshot,
     lockedChanges:(state,hint)=>lockedChanges(state,hint),
     changedIds:state=>collabChangedIds(state),
+    documents:state=>closedDocuments(state),
     putBack(state,way,error){
       project=revive(state,null,way);current=state.current;assignSelection(state.ids||[state.selected].filter(Boolean),state.selected);
       refreshDefs();invalidateViews(doc());refresh();
@@ -4036,7 +4063,7 @@
     return Promise.all([WaffleLazy.need(modules),follows]).then(install);
   }
   const navHost={
-    kindName,in3D:covered3D,only2D,mayStart,cursorTo,unlocked,syncTools,
+    kindName,in3D:covered3D,only2D,mayStart,cursorTo,unlocked,
     setField(items,key,value,o){
       // A sheet that has just opened may still be loading its transform.
       if((o?.doc||doc()).kind==="schematic"&&["x","y","angle","mirror","vertex"].includes(key)&&!globalThis.WaffleSchPlace){

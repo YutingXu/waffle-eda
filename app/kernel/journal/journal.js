@@ -1444,7 +1444,7 @@ globalThis.WaffleJournal = (() => {
       this.log = []; this.base = 0; this.dirty = this.settled = this.owed = this.later = this.open = this.uncompared = false;
       this.told = []; this.cleanFolder = verifiedProject; }
     reset(verifiedProject) { for (const k in this.vs) this.vs[k] = 0; this.clear(verifiedProject); this.gap(); }
-    changedIds(sincePos, hintOrIds, onlyIds) { snapCleanProto = checkCleanProto(); return WaffleFixedJournal._changedIds(this, sincePos, hintOrIds, onlyIds, {isSnap, snapField, sameSnap, valuesOf, opsOf, tableJSON: v => this.tableJSON(v), itemFrame, plain, skip, js, UNTRACKED}); }
+    changedIds(sincePos, hintOrIds, onlyIds) { snapCleanProto = checkCleanProto(); return WaffleFixedJournal._changedIds(this, sincePos, hintOrIds, onlyIds, {isSnap, snapField, sameSnap, sameTable: sameLockedTable, valuesOf, opsOf, plain, skip, js, UNTRACKED}); }
     dispose() { this.clear(); this.jlog = []; this.libLog = []; this.sheetCaches = new WeakMap(); }
   }
 

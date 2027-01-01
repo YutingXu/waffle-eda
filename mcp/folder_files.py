@@ -73,7 +73,7 @@ def _read_lock_sidecar(path, cap=LOCK_TEXT_CAP):
             return None
         except OSError:
             return None, int(time.time() * 1000)
-        if not stat.S_ISREG(st.st_mode) or getattr(st, "st_reparse_tag", 0):
+        if not stat.S_ISREG(st.st_mode) or (getattr(st, "st_reparse_tag", 0) & 0x20000000):
             return None
     flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
              | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))

@@ -735,6 +735,47 @@ class FolderDocumentLocks(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
 
+    def test_windows_reparse_tag_filtering(self):
+        """On Windows, non-surrogate reparse tags (Cloud Files / OneDrive 0x9000101A) still block,
+        while name-surrogate reparse tags (symlink 0xA000000C) are ignored."""
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import folder_files
+        now_ms = 1_700_000_000_000
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manifest = root / "Board.waffle"
+            sidecar = root / "Board.waffle.d-pcb.waffle-lock"
+            sidecar.write_text(json.dumps({
+                "atrium-lock": 1, "machine": "remote-machine-win", "session": "sess-win", "pid": 88,
+                "written": now_ms - 1_000, "data": {"kind": "edit", "doc": "pcb", "docName": "Main Board", "name": "Alice"}
+            }), encoding="utf-8")
+            pcb_plan = [{"id": "pcb", "name": "Main Board", "path": "Main Board.wpcb"}]
+            real_lstat = os.lstat
+
+            def fake_lstat(tag):
+                def _lstat(p):
+                    st = real_lstat(p)
+                    return SimpleNamespace(st_mode=st.st_mode, st_mtime=st.st_mtime, st_size=st.st_size, st_reparse_tag=tag)
+                return _lstat
+
+            # IO_REPARSE_TAG_CLOUD_1 (0x9000101A): bit 29 (IO_REPARSE_TAG_NAME_SURROGATE) is 0 -> still blocks!
+            with patch.object(folder_files.os, "name", "nt"), patch.object(folder_files.os, "lstat", fake_lstat(0x9000101A)), \
+                    patch.object(folder_files, "_local_machine_id", lambda: "local-machine-win"):
+                found = folder_files._read_lock_sidecar(sidecar)
+                self.assertIsNotNone(found)
+                self.assertIsInstance(found[0], bytes)
+                with self.assertRaises(folder_files.FolderError) as ctx:
+                    folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms)
+                self.assertEqual(ctx.exception.code, "document_locked")
+                self.assertIn("Alice", str(ctx.exception))
+
+            # IO_REPARSE_TAG_SYMLINK (0xA000000C): bit 29 (IO_REPARSE_TAG_NAME_SURROGATE) is 1 -> ignored!
+            with patch.object(folder_files.os, "name", "nt"), patch.object(folder_files.os, "lstat", fake_lstat(0xA000000C)), \
+                    patch.object(folder_files, "_local_machine_id", lambda: "local-machine-win"):
+                self.assertIsNone(folder_files._read_lock_sidecar(sidecar))
+                self.assertEqual(folder_files.check_document_locks(manifest, pcb_plan, now_ms=now_ms), [])
+
     def test_collab_lock_common_windows_import_skips_cdll(self):
         """On Windows, _init_rename_noreplace() returns None without calling ctypes.CDLL(None)."""
         from unittest.mock import MagicMock, patch

@@ -6,7 +6,9 @@ globalThis.WaffleCommit = (() => {
 
   // Canonical structural diff of object/document/library IDs changed between two project snapshots.
   // Skips derived live pour caches (matching collab-crdt.js) while comparing authored document metadata.
-  const DERIVED_PCB_DRAWING = new Set(["pourSignatures", "pourBoardSignatures", "pourSignatureVersion"]);
+  const DERIVED_PCB_DRAWING = new Set(["pourSignatures", "pourBoardSignatures", "pourSignatureVersion", "importedPourSignature", "pourUnverified"]);
+  const isDerivedPcbKey = k => k !== "pours" && k !== "sourceHatchSignature" &&
+    (globalThis.WaffleCopper?.isDerived ? globalThis.WaffleCopper.isDerived(k) : DERIVED_PCB_DRAWING.has(k) || /^wafflePourUnverified(?:[1-9][0-9]*)?$/.test(k));
   const hasStaticArtworkPours = d => !!d && typeof d === "object" && !Array.isArray(d) &&
     d.sourceFill !== true && Array.isArray(d.pours) && d.pours.some(r => r && r.polygon == null);
   function authoredPcbDrawing(v) {
@@ -15,7 +17,7 @@ globalThis.WaffleCommit = (() => {
     const staticPours = Array.isArray(v.pours) && !sourceFill ? v.pours.filter(r => r && r.polygon == null) : null;
     const out = {};
     for (const k of Object.keys(v).sort()) {
-      if (v[k] === undefined || DERIVED_PCB_DRAWING.has(k) || (k === "sourceFill" && dropSourceFill)) continue;
+      if (v[k] === undefined || isDerivedPcbKey(k) || (k === "sourceFill" && dropSourceFill)) continue;
       if (k === "pours") { if (staticPours?.length) out.pours = staticPours; continue; }
       out[k] = v[k];
     }

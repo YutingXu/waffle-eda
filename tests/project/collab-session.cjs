@@ -531,5 +531,80 @@ require("../support/async-suite.cjs")(async () => {
     }
   }
 
+  // ---- snapCache / catch-up stateKey & dirty Don't-save join with background pour ----
+  {
+    // 1. snapCache invalidates on concurrent remote op whose ts.c <= host clock (clock unchanged, applied increments).
+    const origConnect = globalThis.WaffleCollabTransport.connect;
+    globalThis.WaffleCollabTransport.connect = async o => ({...(await origConnect(o)), room: "r-snapcache"});
+    try {
+      project = clone(base); sent.length = 0;
+      await Live.start("local", KEY); wire.onState("open", {peers: 2});
+      const initialSnap = clone(Live.session().r.snapshot());
+      const PEER_A = "p" + "A".repeat(22), JOINER_1 = "p" + "1".repeat(22), JOINER_2 = "p" + "2".repeat(22);
+      const peerA = C.create({replica: PEER_A, snapshot: initialSnap});
+      for (let i = 1; i <= 5; i++) edit(p => { const v = p.documents[1].items.find(x => x.id === "v1"); v.x = 10 + i; J.record(p, {doc: p.documents[1], items: [v]}); });
+      assert.equal(Live.session().r.stats().clock, 5, "host clock reaches 5");
+
+      // Joiner 1 populates snapCache at clock = 5.
+      sent.length = 0;
+      say("hello", {name: "Joiner 1", has: false, vv: {}, personalUndo: 2, joinRound: 1}, JOINER_1);
+      say("want", {to: ME, joinRound: 1}, JOINER_1);
+      const snap1 = sent.find(m => m.kind === "snapshot" && m.body.to === JOINER_1)?.body.snap;
+      assert.ok(snap1, "host sends initial snapshot to Joiner 1");
+
+      // Concurrent peer op with ts.c = 1 leaves host clock at 5 while incrementing applied.
+      const beforeApplied = Live.session().r.stats().applied;
+      const concurrentBatch = H.collabChange(peerA, p => { p.documents[0].items.push({id: "concurrent-j", kind: "junction", x: 7, y: 8}); });
+      assert.equal(Math.min(...concurrentBatch.ops.map(op => op.ts.c)), 1, "concurrent peer op starts at ts.c = 1");
+      assert.ok(concurrentBatch.ops.every(op => op.ts.c <= 5), "concurrent peer op has ts.c <= 5");
+      say("ops", clone(concurrentBatch), PEER_A);
+      assert.equal(Live.session().r.stats().clock, 5, "host clock remains 5 after concurrent op with ts.c <= 5");
+      assert.ok(Live.session().r.stats().applied > beforeApplied, "applied count increments");
+
+      // Joiner 2 must receive an updated snapshot containing concurrent-j (not the stale cached snapshot).
+      sent.length = 0;
+      say("hello", {name: "Joiner 2", has: false, vv: {}, personalUndo: 2, joinRound: 1}, JOINER_2);
+      say("want", {to: ME, joinRound: 1}, JOINER_2);
+      const snap2 = sent.find(m => m.kind === "snapshot" && m.body.to === JOINER_2)?.body.snap;
+      assert.ok(snap2, "host sends updated snapshot to Joiner 2");
+      const joiner2R = C.create({replica: JOINER_2, snapshot: clone(snap2)});
+      assert.ok(joiner2R.project().documents[0].items.some(i => i.id === "concurrent-j"),
+        "new joiner receives updated snapshot containing concurrent op despite unchanged clock");
+      Live.leave(true);
+    } finally {
+      globalThis.WaffleCollabTransport.connect = origConnect;
+    }
+
+    // 2. Dirty "Don't save" join compares authoredRevision(), so a background pour incrementing
+    //    host.revision() during async join does not abort adopt().
+    const origDirty = host.isDirty, origRev = host.revision, origAuthored = host.authoredRevision;
+    let rawRev = 10, authRev = 3;
+    host.isDirty = () => true;
+    host.revision = () => rawRev;
+    host.authoredRevision = () => authRev;
+    project = A.project("Dirty Mine", [def]); sent.length = 0;
+    try {
+      const joinDlg = Live.dialog(), joining = btn(joinDlg, "Join with this key").onclick();
+      await tick();
+      const discardBtn = btn(document, "Don’t save");
+      assert.ok(discardBtn, "Don't save button shown for dirty project");
+      discardBtn.click();
+      await joining;
+      assert.ok(Live.session(), "live session started after Don't save");
+      wire.onState("open", {peers: 1});
+      const freshHost = C.create({replica: HOST, project: clone(base)});
+      // Background copper pour bumps raw revision while authoredRevision stays unchanged.
+      rawRev = 11;
+      hello(HOST, "Host", {vv: freshHost.vv(), sharedRestore: "host"});
+      say("snapshot", {to: ME, joinRound: Live.session().joinRound, snap: clone(freshHost.snapshot())}, HOST);
+      assert.ok(await until(() => Live.session()?.r), "adopt() succeeds when only raw host.revision() changed (background pour)");
+      assert.equal(project.name, "Shared");
+    } finally {
+      Live.leave(true); closeDialogs();
+      host.isDirty = origDirty; host.revision = origRev;
+      if (origAuthored === undefined) delete host.authoredRevision; else host.authoredRevision = origAuthored;
+    }
+  }
+
   console.log("collab-session: ok");
 }, {exit: true});

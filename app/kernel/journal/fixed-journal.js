@@ -66,15 +66,16 @@ globalThis.WaffleFixedJournal = (() => {
     }
     return n.sid;
   }
-  function sameItemVal(j, now, was, ops) {
-    if (!now) return false;
-    if (ops.isSnap(was)) return ops.sameSnap(now, was);
-    if (was?.table) {
-      const known = j.liveTables.get(now);
-      if (known && known.value === was && known.state === now.widget?.state && ops.itemFrame(now) === was.frame) return true;
-      return ops.js(now) === ops.tableJSON(was);
-    }
+  function sameItemVal(now, was, ops) {
+    if (ops.isSnap(was)) return now != null && ops.sameSnap(now, was);
+    if (was?.table) return now != null && ops.sameTable(now, was);
     return ops.js(now) === was;
+  }
+  function sameItemsArray(n, liveList, ops) {
+    if (n?.t !== "a") return !Array.isArray(liveList) || !liveList.length;
+    if (!Array.isArray(liveList) || liveList.length !== n.vals.length) return false;
+    for (let i = 0; i < liveList.length; i++) if (!sameItemVal(liveList[i], n.vals[i], ops)) return false;
+    return true;
   }
   function sameShadowVal(j, kid, val, ops) {
     if (typeof kid === "string") return ops.js(val) === kid;
@@ -93,14 +94,15 @@ globalThis.WaffleFixedJournal = (() => {
       for (let i = 0; i < val.length; i++) {
         const w = kid.vals[i];
         if (kid.sh && w?.sh) { if (!ops.plain(val[i]) || !j.sameShallow(val[i], w)) return false; continue; }
-        if (!sameItemVal(j, val[i], w, ops)) return false;
+        if (!sameItemVal(val[i], w, ops)) return false;
       }
       return true;
     }
     return false;
   }
   function samePcbDraw(j, kid, val, isDerivedKey, ops) {
-    if (!kid || kid.t !== "o") return !ops.plain(val) ? (kid === undefined ? val === undefined : sameShadowVal(j, kid, val, ops)) : !Object.keys(val).some(k => !ops.skip(val[k]) && !isDerivedKey(k));
+    if (kid !== undefined && kid.t !== "o") return val !== undefined && !ops.plain(val) && sameShadowVal(j, kid, val, ops);
+    if (kid === undefined) return !ops.plain(val) ? val === undefined : !Object.keys(val).some(k => !ops.skip(val[k]) && !isDerivedKey(k));
     if (!ops.plain(val)) { if (val !== undefined) return false; for (const k of kid.kids.keys()) if (!isDerivedKey(k)) return false; return true; }
     let count = 0, kidCount = 0;
     for (const k of Object.keys(val)) { const x = val[k]; if (ops.skip(x) || isDerivedKey(k)) continue; count++; if (!kid.kids.has(k) || !sameShadowVal(j, kid.kids.get(k), x, ops)) return false; }
@@ -124,15 +126,38 @@ globalThis.WaffleFixedJournal = (() => {
     const {isSnap, snapField, valuesOf, opsOf} = ops;
     const isDerivedKey = k => host.isDerived ? !!host.isDerived(k) : DERIVED_PCB_DRAWING.has(k) || /^wafflePourUnverified(?:[1-9][0-9]*)?$/.test(k);
     const isDerivedRec = r => r.t !== "r" && (r.node.sh || (r.t === "k" && ((r.node.path === "pcbDrawing" && isDerivedKey(r.key)) || (r.node.path === "" && r.node.doc && r.key === "sourcePourSignature"))));
-    const filter = onlyIds !== undefined ? onlyIds : (hintOrIds instanceof Set || (Array.isArray(hintOrIds) && hintOrIds.every(x => typeof x === "string"))) ? hintOrIds : null;
+    const docFilter = onlyIds === undefined && hintOrIds && typeof hintOrIds === "object" && !Array.isArray(hintOrIds) && !(hintOrIds instanceof Set) && "documents" in hintOrIds ? hintOrIds.documents : undefined;
+    const docMode = docFilter !== undefined;
+    const docSet = docMode && docFilter !== true && typeof docFilter !== "function" ? new Set(docFilter) : null;
+    if (docSet && !docSet.size) return [];
+    const keepDoc = id => typeof id === "string" && id && (!docMode || docFilter === true || (typeof docFilter === "function" ? !!docFilter(id) : docSet.has(id)));
+    const filter = docMode ? null : onlyIds !== undefined ? onlyIds : (hintOrIds instanceof Set || (Array.isArray(hintOrIds) && hintOrIds.every(x => typeof x === "string"))) ? hintOrIds : null;
     const out = new Set(), wanted = filter ? new Set(filter) : null;
     if (wanted && !wanted.size) return [];
     const keep = id => typeof id === "string" && id && (!wanted || wanted.has(id));
+    const hasAuthDrawing = v => v !== undefined && (v?.t !== "o" || [...v.kids.keys()].some(k => !isDerivedKey(k)));
     if (sincePos != null) {
       if (sincePos < base || sincePos > j.end()) return null;
       for (let i = sincePos - base; i < log.length; i++) {
         const r = log[i]; if (r.t === "r") return null;
         if (isDerivedRec(r)) continue;
+        if (docMode) {
+          if (r.t === "e" || r.t === "s") {
+            if (r.node.doc) { if (keepDoc(r.node.doc.ref?.id)) out.add(r.node.doc.ref.id); continue; }
+            if (r.t === "s" && r.node.t === "l") {
+              const {removed, inserted} = opsOf(r);
+              for (const list of [removed, inserted]) for (const op of list) {
+                if (keepDoc(op[1]?.id)) out.add(op[1].id);
+                const raw = op[2]?.kids?.get("id"), oldId = typeof raw === "string" ? JSON.parse(raw) : ""; if (keepDoc(oldId)) out.add(oldId);
+              }
+            }
+          } else if (r.t === "k" && r.node.doc) {
+            if (r.node.path === "" && r.key === "pcbDrawing" && r.node.doc.ref?.kind === "pcb" && !hasAuthDrawing(r.before) && !hasAuthDrawing(r.after)) continue;
+            if (keepDoc(r.node.doc.ref?.id)) out.add(r.node.doc.ref.id);
+            if (r.node.path === "" && r.key === "id" && typeof r.before === "string") { const oldId = JSON.parse(r.before); if (keepDoc(oldId)) out.add(oldId); }
+          }
+          continue;
+        }
         if (r.t === "e") {
           if (r.node.doc && r.node.path !== "items") { if (keep(r.node.doc.ref?.id)) out.add(r.node.doc.ref.id); continue; }
           if (keep(r.ref?.id)) out.add(r.ref.id);
@@ -146,10 +171,7 @@ globalThis.WaffleFixedJournal = (() => {
             else if (r.node.t === "l") for (const it of ref?.items || []) if (keep(it?.id)) out.add(it.id);
           }
         } else if (r.t === "k" && r.node.doc) {
-          if (r.node.path === "" && r.key === "pcbDrawing" && r.node.doc.ref?.kind === "pcb") {
-            const hasAuth = v => v?.t === "o" && [...v.kids.keys()].some(k => !isDerivedKey(k));
-            if (!hasAuth(r.before) && !hasAuth(r.after)) continue;
-          }
+          if (r.node.path === "" && r.key === "pcbDrawing" && r.node.doc.ref?.kind === "pcb" && !hasAuthDrawing(r.before) && !hasAuthDrawing(r.after)) continue;
           if (keep(r.node.doc.ref?.id)) out.add(r.node.doc.ref.id);
         }
       }
@@ -166,7 +188,7 @@ globalThis.WaffleFixedJournal = (() => {
           if (at !== undefined) {
             for (const i of typeof at === "number" ? [at] : at) {
               const e = n.refs[i], was = n.vals[i], now = list[i] === e ? e : findLive(id);
-              if (!sameItemVal(j, now, was, ops)) { out.add(id); break; }
+              if (!now || !sameItemVal(now, was, ops)) { out.add(id); break; }
             }
           } else if (findLive(id)) out.add(id);
         }
@@ -176,14 +198,14 @@ globalThis.WaffleFixedJournal = (() => {
       for (const it of list) if (it) { liveByRef.set(it, it); if (typeof it.id === "string" && it.id) liveById.set(it.id, it); }
       for (let i = 0; i < n.refs.length; i++) {
         const e = n.refs[i], was = n.vals[i];
-        if (liveByRef.has(e) && sameItemVal(j, e, was, ops)) { if (typeof e?.id === "string" && e.id) seen.add(e.id); continue; }
+        if (liveByRef.has(e) && sameItemVal(e, was, ops)) { if (typeof e?.id === "string" && e.id) seen.add(e.id); continue; }
         const oldId = shadowIdOf(was, e, isSnap, snapField);
-        if (oldId) { seen.add(oldId); const now = liveByRef.has(e) && e?.id === oldId ? e : liveById.get(oldId); if (!sameItemVal(j, now, was, ops)) out.add(oldId); }
+        if (oldId) { seen.add(oldId); const now = liveByRef.has(e) && e?.id === oldId ? e : liveById.get(oldId); if (!now || !sameItemVal(now, was, ops)) out.add(oldId); }
         if (liveByRef.has(e) && typeof e?.id === "string" && e.id && e.id !== oldId) out.add(e.id);
       }
       for (const id of liveById.keys()) if (!seen.has(id)) out.add(id);
     };
-    checkArray(root.kids.get("library"), root.ref.library);
+    if (!docMode) checkArray(root.kids.get("library"), root.ref.library);
     const L = root.kids.get("documents");
     if (L?.t === "l") {
       const liveDocs = Array.isArray(root.ref.documents) ? root.ref.documents : [], liveDocSet = new Set(liveDocs), oldDocSet = new Set(L.refs);
@@ -191,15 +213,23 @@ globalThis.WaffleFixedJournal = (() => {
         const d = L.vals[k], doc = L.refs[k]; if (!doc) continue;
         const rawDocId = d?.kids?.get("id"), oldDocId = typeof rawDocId === "string" ? JSON.parse(rawDocId) : doc.id;
         if (!liveDocSet.has(doc)) {
+          if (docMode) { if (keepDoc(doc.id)) out.add(doc.id); if (keepDoc(oldDocId)) out.add(oldDocId); continue; }
           if (keep(doc.id)) out.add(doc.id); if (keep(oldDocId)) out.add(oldDocId);
           const n = d?.kids?.get("items");
           if (n?.t === "a") for (let i = 0; i < n.refs.length; i++) { const e = n.refs[i], oldId = shadowIdOf(n.vals[i], e, isSnap, snapField); if (keep(e?.id)) out.add(e.id); if (keep(oldId)) out.add(oldId); }
+          continue;
+        }
+        if (docMode) {
+          if ((keepDoc(doc.id) || keepDoc(oldDocId)) && (!sameDocMetaVal(j, d, doc, isDerivedKey, ops) || !sameItemsArray(d?.kids?.get("items"), doc.items, ops))) {
+            if (keepDoc(doc.id)) out.add(doc.id); if (keepDoc(oldDocId)) out.add(oldDocId);
+          }
           continue;
         }
         if ((keep(doc.id) || keep(oldDocId)) && !sameDocMetaVal(j, d, doc, isDerivedKey, ops)) { if (keep(doc.id)) out.add(doc.id); if (keep(oldDocId)) out.add(oldDocId); }
         checkArray(d?.kids?.get("items"), doc.items);
       }
       for (const doc of liveDocs) if (doc && !oldDocSet.has(doc)) {
+        if (docMode) { if (keepDoc(doc.id)) out.add(doc.id); continue; }
         if (keep(doc.id)) out.add(doc.id); for (const it of doc.items || []) if (keep(it?.id)) out.add(it.id);
       }
     }

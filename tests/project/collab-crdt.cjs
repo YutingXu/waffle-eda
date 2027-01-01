@@ -980,6 +980,71 @@ function replay(base, batches, check) {
   assert.equal(Object.hasOwn(board3, "pcbDrawing"), true, "pcbDrawing remains an own property set to undefined");
   assert.ok(J.changedIds(pos3).includes(board3.id), "changedIds() detects doc.pcbDrawing = undefined own-property mutation");
   assert.deepEqual(J.changedIds(pos3, [board3.id]), [board3.id], "changedIds(onlyIds) detects doc.pcbDrawing = undefined");
+
+  // Falsy metadata array elements (e.g. doc.origin = [0, 0]) do not falsely flag an untouched PCB.
+  U.reset();
+  const p4 = fixture(), sch4 = p4.documents[0], board4 = p4.documents[1];
+  board4.origin = [0, 0];
+  const pos4 = U.mark(p4).pos;
+  sch4.items[0].points[0] = [9, 9];
+  const ch4 = J.changedIds(pos4);
+  assert.ok(ch4.includes(sch4.items[0].id), "edited schematic item is reported");
+  assert.ok(!ch4.includes(board4.id), "untouched PCB with origin: [0, 0] is NOT reported by changedIds()");
+  assert.deepEqual(J.changedIds(pos4, [board4.id]), [], "untouched PCB with origin: [0, 0] is NOT reported by changedIds(onlyIds)");
+  assert.deepEqual(J.changedIds(pos4, {documents: [board4.id]}), [], "untouched PCB with origin: [0, 0] is NOT reported by document-mode changedIds()");
+
+  // In-place table cell mutation before sync() is detected by changedIds() (never bypassed by liveTables cache).
+  U.reset();
+  const p5 = fixture(), sch5 = p5.documents[0];
+  const tbl = {id: "tbl1", kind: "textframe", x: 0, y: 0, width: 20, height: 10, widget: {type: "table", state: {tableVersion: 1, cells: [{row: 0, col: 0, text: "before"}]}}};
+  sch5.items.push(tbl);
+  const pos5 = U.mark(p5).pos;
+  tbl.widget.state.cells[0].text = "mutated";
+  assert.deepEqual(J.changedIds(pos5), ["tbl1"], "in-place table cell mutation before sync() returns ['tbl1']");
+  assert.deepEqual(J.changedIds(pos5, ["tbl1"]), ["tbl1"], "in-place table cell mutation before sync() caught by onlyIds");
+  assert.deepEqual(J.changedIds(pos5, {documents: id => id === sch5.id}), [sch5.id], "in-place table cell mutation caught by document-mode changedIds()");
+
+  // Document-mode changedIds({documents}) catches item deletion inside a blocked doc without scanning unlocked docs.
+  U.reset();
+  const p5b = fixture(), sch5b = p5b.documents[0], board5b = p5b.documents[1];
+  const pos5b = U.mark(p5b).pos;
+  board5b.items = board5b.items.filter(i => i.id !== "v1");
+  assert.deepEqual(J.changedIds(pos5b, {documents: id => id === board5b.id}), [board5b.id], "document-mode changedIds catches item deletion in blocked doc");
+  assert.deepEqual(J.changedIds(pos5b, {documents: id => id === sch5b.id}), [], "document-mode changedIds ignores untouched doc");
+
+  // Asymmetric samePcbDraw: doc.pcbDrawing = null -> doc.pcbDrawing = {} is detected by changedIds().
+  U.reset();
+  const p6 = fixture(), board6 = p6.documents[1];
+  board6.pcbDrawing = null;
+  const pos6 = U.mark(p6).pos;
+  board6.pcbDrawing = {};
+  assert.ok(J.changedIds(pos6).includes(board6.id), "doc.pcbDrawing = null -> {} is detected by changedIds()");
+  assert.deepEqual(J.changedIds(pos6, [board6.id]), [board6.id], "doc.pcbDrawing = null -> {} is detected by changedIds(onlyIds)");
+  J.record(p6);
+  assert.ok(J.changedIds(pos6).includes(board6.id), "doc.pcbDrawing = null -> {} stays detected after sync()");
+  assert.deepEqual(J.changedIds(pos6, {documents: [board6.id]}), [board6.id], "doc.pcbDrawing = null -> {} stays detected in document mode after sync()");
+  // null -> delete (before and after sync)
+  board6.pcbDrawing = null; J.record(p6);
+  const pos6Del = U.mark(p6).pos;
+  delete board6.pcbDrawing;
+  assert.ok(J.changedIds(pos6Del).includes(board6.id), "doc.pcbDrawing = null -> delete is detected before sync()");
+  assert.deepEqual(J.changedIds(pos6Del, {documents: [board6.id]}), [board6.id], "doc.pcbDrawing = null -> delete is detected in document mode before sync()");
+  J.record(p6);
+  assert.ok(J.changedIds(pos6Del).includes(board6.id), "doc.pcbDrawing = null -> delete stays detected after sync()");
+  assert.deepEqual(J.changedIds(pos6Del, {documents: [board6.id]}), [board6.id], "doc.pcbDrawing = null -> delete stays detected in document mode after sync()");
+
+  // WaffleCommit.diffProjectIds() skips derived PCB pour keys (pourUnverified, wafflePourUnverified1, importedPourSignature).
+  const Commit = globalThis.WaffleCommit;
+  const dWas = fixture(), dNow = clone(dWas);
+  dNow.documents[1].pcbDrawing = {
+    pourUnverified: ["poly"],
+    wafflePourUnverified1: {format: "waffle.pour-unverified/1", owners: ["poly"]},
+    importedPourSignature: "0123456789abcdef"
+  };
+  assert.deepEqual(Commit.diffProjectIds(dWas, dNow), [], "derived pourUnverified/wafflePourUnverified1/importedPourSignature do not report PCB in diffProjectIds()");
+  H.withGlobals({WaffleCopper: undefined}, () => {
+    assert.deepEqual(Commit.diffProjectIds(dWas, dNow), [], "fallback DERIVED_PCB_DRAWING matches WaffleCopper.isDerived() when WaffleCopper is unloaded");
+  });
   U.reset();
 }
 {

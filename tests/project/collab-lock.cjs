@@ -470,5 +470,59 @@ require("../support/async-suite.cjs")(async () => {
     await am.stop();
   }
 
+  {
+    // acquire() vs pre-write in-flight refresh() race:
+    // A background refresh() started before write() (returning locks: []) resolves BEFORE the
+    // post-write refresh() — must be discarded without emitting "lost" or dropping held("doc1").
+    const rSidecars = new Map(), baseHost = host("m-race", "s-race", 31, rSidecars);
+    let deferLists = false, failList = false;
+    const listQueue = [];
+    const raceHost = {
+      async list() {
+        if (failList) throw Error("post-write list failed");
+        const snapshot = await baseHost.list();
+        if (!deferLists) return snapshot;
+        return new Promise(resolve => { listQueue.push(() => resolve(snapshot)); });
+      },
+      write: (k, d, m) => baseHost.write(k, d, m),
+      remove: (k, f) => baseHost.remove(k, f)
+    };
+    const raceEvents = [];
+    const rm = L.create({host: raceHost, now: () => clock, name: () => "Racer", open: () => ["doc1"], docName: id => id, changed: () => false, schedule: false});
+    rm.on(e => raceEvents.push(e));
+    await rm.tick();
+
+    deferLists = true;
+    const preWriteRefresh = rm.refresh();
+    await Promise.resolve();
+    assert.equal(listQueue.length, 1, "pre-write refresh is in flight with locks: []");
+
+    const acqPromise = rm.acquire("doc1");
+    await Promise.resolve(); await Promise.resolve();
+    assert.equal(listQueue.length, 2, "post-write refresh is in flight with d-doc1");
+    assert.ok(rSidecars.has("d-doc1"), "write placed d-doc1 on disk");
+
+    // Resolve the pre-write refresh FIRST, then the post-write refresh.
+    listQueue[0]();
+    await preWriteRefresh;
+    assert.equal(raceEvents.filter(e => e.type === "lost").length, 0, "pre-write refresh does not emit lost");
+
+    listQueue[1]();
+    const res = await acqPromise;
+    assert.deepEqual(res, {state: "held"}, "acquire returns {state: 'held'}");
+    assert.ok(rm.held().includes("doc1"), "held() includes doc1");
+    assert.equal(rm.docState("doc1").held, true, "docState('doc1').held is true");
+    assert.equal(raceEvents.filter(e => e.type === "lost").length, 0, "zero lost events emitted");
+
+    // Post-write refresh() throwing after write() cleans up held entry and removes the written lock.
+    deferLists = false;
+    failList = true;
+    await assert.rejects(rm.acquire("doc-err"), /post-write list failed/);
+    assert.ok(!rm.held().includes("doc-err"), "failed post-write refresh cleans up held entry");
+    assert.ok(!rSidecars.has("d-doc-err"), "failed post-write refresh removes orphaned lock from disk");
+    failList = false;
+    await rm.stop();
+  }
+
   console.log("collab-lock: ok");
 });

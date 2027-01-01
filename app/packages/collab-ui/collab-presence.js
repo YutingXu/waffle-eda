@@ -88,7 +88,7 @@ globalThis.WaffleCollabPresence = (() => {
   const relayAddress = u => /^wss?:\/\/[^\s/@?#]+(?:\/[^\s?#]*)?$/i.test(u);
   const initial = n => (String(n || "?").trim().match(/[\p{L}\p{N}]/u) || ["?"])[0].toUpperCase();
   const colourIndex = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.codePointAt(0)) >>> 0; return h % COLOURS.length; };
-  const notify = (t, kind, ms = 4200) => { G.WaffleNavCommon?.toast?.(t, {kind, ms}); host?.info?.(t); }, say = notify;
+  const notify = (t, kind, ms = 4200) => { G.WaffleNavCommon?.toast?.(t, {kind, ms}); host?.info?.(t); };
   let host = null;
   // The live-session renderers load with the first session (lazy.js registers this module only).
   for (const [name, file] of [["WaffleCollabCursors", "packages/collab-ui/collab-cursors.js"], ["WaffleCollabObjectMotion", "packages/collab-ui/collab-object-motion.js"], ["WaffleCollabPair", "packages/collab-ui/collab-pair.js"]])
@@ -1146,9 +1146,10 @@ globalThis.WaffleCollabPresence = (() => {
       ...(isHost(S.me) && {acks: 1, ...((S.lan || S.hub) && {hub: 1})}),
       app: appVersion(), format: FORMAT(), protocol: G.WaffleCollabTransport?.constants.PROTOCOL});
     const roundOf = body => Number.isSafeInteger(body.joinRound) && body.joinRound > 0 ? body.joinRound : 0;
+    const stateKey = s => { const st = s.r.stats(); return st.clock + ":" + st.applied + ":" + (s.mergeGen || 0); };
     function sendSnapshot(to, joinRound, reset = false) {
-      const clk = S.r.stats().clock;
-      const snap = S.snapCache?.r === S.r && S.snapCache.clock === clk ? S.snapCache.snap : (S.snapCache = {r: S.r, clock: clk, snap: S.r.snapshot()}).snap;
+      const key = stateKey(S);
+      const snap = S.snapCache?.r === S.r && S.snapCache.key === key ? S.snapCache.snap : (S.snapCache = {r: S.r, key, snap: S.r.snapshot()}).snap;
       const target = S.peers.get(to);
       if (snap.reviewRecords && !target?.reviewRecords) {
         S.t.send("snapshot", {to, joinRound, error: "Update Waffle to join this project with shared Review records. Your current project is unchanged."}); return;
@@ -1279,9 +1280,9 @@ globalThis.WaffleCollabPresence = (() => {
             }
           } else if (ops === null) {
             if (isHost(S.me)) {
-              const clk = S.r.stats().clock;
-              if (!round || p.catchUpRound !== round || p.catchUpClock !== clk) {
-                p.catchUpRound = round; p.catchUpClock = clk;
+              const key = stateKey(S);
+              if (!round || p.catchUpRound !== round || p.catchUpKey !== key) {
+                p.catchUpRound = round; p.catchUpKey = key;
                 sendSnapshot(p.id, round);
               }
             }
@@ -1290,9 +1291,9 @@ globalThis.WaffleCollabPresence = (() => {
             // accepts other people's edits only from the host it verified.
             const mine = isHost(S.me) ? ops : ops.filter(op => op.ts.r === S.me);
             if (mine.length) {
-              const clk = S.r.stats().clock, vvSig = JSON.stringify(body.vv), now = Date.now();
-              if (!(round && p.catchUpOps?.round === round && p.catchUpOps.clock === clk && p.catchUpOps.vv === vvSig && now - p.catchUpOps.at < 5000)) {
-                p.catchUpOps = {round, clock: clk, vv: vvSig, at: now};
+              const key = stateKey(S), vvSig = JSON.stringify(body.vv), now = Date.now();
+              if (!(round && p.catchUpOps?.round === round && p.catchUpOps.key === key && p.catchUpOps.vv === vvSig && now - p.catchUpOps.at < 5000)) {
+                p.catchUpOps = {round, key, vv: vvSig, at: now};
                 const parts = operationBatches({from: S.me, ops: mine});
                 if (isHost(S.me) && p.pagedVersions && S.restoreBoundary) sendVersion("ops", {to: p.id, joinRound: round, batches: parts, ...S.restoreBoundary});
                 else for (const part of parts) S.t.send("ops", {...part, to: p.id, catchUp: true});
@@ -1327,7 +1328,12 @@ globalThis.WaffleCollabPresence = (() => {
           resetFrom(body.snap, p, body);
         } else if (S.r && body.to === S.me && (!round || round === S.joinRound) && isHost(from)) {
           try {
-            const changed = takeIn(r => { const merged = r.merge(body.snap); rememberRestore(body, from); return merged; });
+            const changed = takeIn(r => {
+              const merged = r.merge(body.snap);
+              if (merged?.applied) { S.mergeGen = (S.mergeGen || 0) + 1; S.snapCache = null; }
+              rememberRestore(body, from);
+              return merged;
+            });
             if (changed && (S.mode === "start" || savedFolder())) host.markUnsaved();
           } catch (err) {
             G.console?.warn?.("Could not merge a collaboration snapshot", err.message);
@@ -1335,8 +1341,8 @@ globalThis.WaffleCollabPresence = (() => {
             else if (S && !S.diverged) {
               const session = S;
               const take = () => { if (S !== session || session.base === "other") return; session.base = "other"; hello(from); setSessionNotice(null); };
-              setSessionNotice({key: "merge-err:" + Date.now(), actions: [["Use the Host's Copy", take, false, "Replace this window's copy with the host's"]],
-                text: "Could not sync the host's update (" + err.message + "). Save As keeps your copy, or use the host's copy."});
+              setSessionNotice({key: "merge-err:" + Date.now(), actions: [["Use the host's copy", take, false, "Replace this window's copy with the host's"]],
+                text: "Could not sync the host's update (" + err.message + "). File › Save as… keeps your copy, or use the host's copy."});
             }
           }
         }
@@ -1412,7 +1418,7 @@ globalThis.WaffleCollabPresence = (() => {
           ownClocks.set(key, Math.max(ownClocks.get(key) || 0, clockFloor));
         }
         const nextR = replicaFrom(snap, p.id, seqFloor, clockFloor);
-        session.r = nextR; session.base = "host"; session.snapCache = null;
+        session.r = nextR; session.base = "host"; session.snapCache = null; session.mergeGen = (session.mergeGen || 0) + 1;
         session.acked = nextR.vv()[session.me] || 0;
         session.ackedClock = nextR.ownClock?.() || nextR.stats?.().clock || 0;
         if (session.diverged) { session.diverged = false; setSessionNotice(null); }
@@ -1444,7 +1450,7 @@ globalThis.WaffleCollabPresence = (() => {
         // Initial join consent predates the network wait. The current window may now contain a draft or a drag.
         const field = document.activeElement;
         const editingField = (field?.isContentEditable || field?.matches("input, textarea, select")) && !field.closest(".collab-dialog");
-        if ((host.isDirty() && session.unsaved !== host.revision()) || authoredRevision() !== session.joinRevision || ["move", "resize"].includes(host.drag()?.kind) || !["select", "pan", "measure"].includes(host.tool()) ||
+        if ((host.isDirty() && session.unsaved !== authoredRevision()) || authoredRevision() !== session.joinRevision || ["move", "resize"].includes(host.drag()?.kind) || !["select", "pan", "measure"].includes(host.tool()) ||
             editingField || document.querySelector("dialog[open]:not(.collab-dialog)")) {
           leave();
           notify("Kept your current project. Finish and save your work, then join the session again.", "warning");
@@ -2406,7 +2412,7 @@ globalThis.WaffleCollabPresence = (() => {
         if (!current()) return null;
         const answer = mode === "join" && host.isDirty() ? await saveBeforeJoining(current, save) : "saved";
         if (!answer && d.open) d.close();
-        return current() ? {unsaved: answer === "discard" ? host.revision() : undefined} : null;
+        return current() ? {unsaved: answer === "discard" ? authoredRevision() : undefined} : null;
       };
       const opened = mode => { const was = d.open; d.close(); if (was) dialogLive(); else if (mode === "join") notify("Joining…"); };
       // Host. Without a relay server: pairing codes where this window has WebRTC, else this computer only.
