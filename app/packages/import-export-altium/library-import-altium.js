@@ -67,9 +67,10 @@ globalThis.WaffleLibraryImportAltium = (() => {
           hits.forEach(h => used.add(h.def));
           const fp = clone(chosen.def.footprint);
           if (!fp.name) fp.name = rawName;
+          if (chosen.def.description) fp.description = chosen.def.description;
           if (chosen.def.footprint.height && !fp.height) fp.height = chosen.def.footprint.height;
           if (obj(model.pinMap) && Object.keys(model.pinMap).length) fp.pinMap = clone(model.pinMap);
-          matchedList.push({fp, chosen, isCurrent: !!model.current || want === key(d.footprintName)});
+          matchedList.push({fp, want, chosen, isCurrent: !!model.current || want === key(d.footprintName)});
         }
       }
       const def = clone(d);
@@ -86,7 +87,9 @@ globalThis.WaffleLibraryImportAltium = (() => {
           def.activeFootprint = def.footprint.name;
           def.source.footprints = matchedList.map(x => sourceOf("altium-pcblib", x.chosen.file, x.chosen.def.footprint.name || x.chosen.def.name));
         }
-        delete def.footprintModels;
+        // The footprints that none of the files has stay as names.
+        const left = (def.footprintModels || []).filter(m => !matchedList.some(x => x.want === key(m?.name)));
+        if (left.length) def.footprintModels = left; else delete def.footprintModels;
         const {noPad, noPin} = globalThis.WaffleLibraryPairing.difference(globalThis.WaffleLibraryPairing.pinsOf(def), globalThis.WaffleLibraryPairing.padsOf(def.footprint), def.footprint.pinMap || def.pinMap);
         if (noPad.length || noPin.length) report.mismatches.push({name: def.name, noPad, noPin});
         report.paired++;

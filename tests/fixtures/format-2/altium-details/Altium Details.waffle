@@ -1,0 +1,4 @@
+{"kind":"project","formatVersion":"2.0","id":"01900000-0000-7000-8000-000000000301","name":"Altium Details"}
+{"kind":"document","id":"01900000-0000-7000-8000-000000000302","docKind":"schematic","name":"Sheet","order":"K","path":"Sheet.wsch"}
+{"kind":"document","id":"01900000-0000-7000-8000-000000000303","docKind":"pcb","name":"Board","order":"e","path":"Board.wpcb"}
+{"kind":"library","id":"01900000-0000-7000-8000-000000000310","order":"V","path":"libraries/MCU.wlib"}

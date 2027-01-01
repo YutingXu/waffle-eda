@@ -496,7 +496,8 @@ globalThis.WaffleTranslatorProvenance = (() => {
     if (!R) return () => true;
     // Migrate/normalise materialises the complete Waffle rule book even for one bare track.
     // Compare the complete rule, including its identity, name, scope, priority and options.
-    const signature = r => JSON.stringify(r,(_,v)=>v && typeof v==="object" && !Array.isArray(v) ?
+    // (That a rule is a stock one is said by its identity.)
+    const signature = r => JSON.stringify({...r,origin:r.origin?.kind==="default"?undefined:r.origin},(_,v)=>v && typeof v==="object" && !Array.isArray(v) ?
       Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])) : v);
     const defaults = R.migrate(null).list, stock = new Map(defaults.map(r=>[r.id,signature(r)]));
     const fromClass = new Map();

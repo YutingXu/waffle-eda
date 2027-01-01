@@ -5,7 +5,7 @@
 // account() checks every source object and field against the imported Waffle schematic model,
 // the Import Report (via census-report.cjs), or declared OUTSIDE reasons.
 
-const {parse, plain} = require("./kicad-oracle.cjs");
+const {parse, plain, unescape} = require("./kicad-oracle.cjs");
 const {references} = require("./census-report.cjs");
 const {placeWorld:world, kicadPlace} = require("./sch-shared.cjs");
 
@@ -16,6 +16,9 @@ const FIXTURES = [
     "tests/fixtures/import/review/kicad-multi/root.kicad_sch",
     "tests/fixtures/import/review/kicad-multi/child.kicad_sch",
   ]},
+  {id:"kicad-sch-census", files:["tests/fixtures/census/kicad/census.kicad_sch"]},
+  {id:"kicad-lib-symbols", files:["tests/fixtures/kicad/Lab_Amp.kicad_sym", "tests/fixtures/kicad/Lab_Logic.kicad_symdir/BUF_Test.kicad_sym", "tests/fixtures/kicad/Lab_Logic.kicad_symdir/BUF_Test_Alt.kicad_sym"]},
+  {id:"kicad-lib-symbols-census", files:["tests/fixtures/census/kicad/Census_Lib.kicad_sym", ...["QFN-8_Custom", "NetTie_2"].map(n => "tests/fixtures/census/kicad/Census_Lib.pretty/" + n + ".kicad_mod")]},
 ];
 
 // ------------------------------------------------------------------ census
@@ -28,12 +31,12 @@ const POSITIONAL = {
   "lib_symbols/symbol/symbol":["unit_style"],
   "lib_symbols/symbol/symbol/pin":["electrical", "shape"],
   "lib_symbols/symbol/property":["name", "value"],
-  "lib_symbols/symbol/symbol/text":["text"],
+  "lib_symbols/symbol/symbol/text":["text"], "lib_symbols/symbol/symbol/text_box":["text"],
   "symbol/property":["name", "value"],
   "symbol/pin":["number"],
-  label:["text"],
-  global_label:["text"],
-  hierarchical_label:["text"],
+  label:["text"], "label/property":["name", "value"],
+  global_label:["text"], "global_label/property":["name", "value"],
+  hierarchical_label:["text"], "hierarchical_label/property":["name", "value"],
   text:["text"],
   text_box:["text"],
   "sheet/property":["name", "value"],
@@ -46,9 +49,10 @@ const POSITIONAL = {
 const OBJECTS = {
   lib_symbols:new Set(["symbol"]),
   "lib_symbols/symbol":new Set(["symbol", "property"]),
-  "lib_symbols/symbol/symbol":new Set(["pin", "polyline", "rectangle", "circle", "arc", "bezier", "text"]),
+  "lib_symbols/symbol/symbol":new Set(["pin", "polyline", "rectangle", "circle", "arc", "bezier", "text", "text_box"]),
   symbol:new Set(["property", "pin"]),
   sheet:new Set(["property", "pin"]),
+  label:new Set(["property"]), global_label:new Set(["property"]), hierarchical_label:new Set(["property"]),
   symbol_instances:new Set(["path"]),
   sheet_instances:new Set(["path"]),
 };
@@ -73,9 +77,10 @@ function flatten(fields, addr, name, node, at) {
   for (const l of lists) flatten(fields, addr, name + "." + l[0], l, at);
 }
 
+// The symbols of a .kicad_sym are those of a sheet's lib_symbols, with library set.
 function sheetEntries(file, root) {
-  const out = [];
-  const head = {kind:"kicad_sch", id:file + ":header", fields:{}};
+  const out = [], library = root[0] === "kicad_symbol_lib";
+  const head = {kind:root[0], id:file + ":header", fields:{}};
   Object.defineProperties(head, {file:{value:file}, address:{value:null}, ancestors:{value:[]}, addr:{value:{}}, node:{value:root}});
   out.push(head);
 
@@ -83,6 +88,8 @@ function sheetEntries(file, root) {
     const addr = {}, fields = {}, pos = POSITIONAL[kind] || [];
     const atoms = node.slice(1).filter(c => !isL(c));
     const own = prefix === null ? null : address(prefix, node, i);
+    // A library symbol's text or field for the symbol editor alone: (text private "note" ...).
+    if (kind.startsWith("lib_symbols/") && atoms[0] === "private" && atoms.length > pos.length) { fields.private = true; atoms.shift(); }
     atoms.forEach((a, k) => {
       if (k < pos.length) fields[pos[k]] = a;
       else fields[/^[a-z_]+$/.test(a) ? a : "atom" + k] = /^[a-z_]+$/.test(a) ? true : a;
@@ -90,7 +97,7 @@ function sheetEntries(file, root) {
     const e = {kind, id:"", fields};
     const childPrefix = kind === "lib_symbols" || kind === "symbol_instances" || kind === "sheet_instances" ? kind : own;
     Object.defineProperties(e, {
-      file:{value:file}, address:{value:own}, addr:{value:addr}, node:{value:node}, parent:{value:parent},
+      file:{value:file}, address:{value:own}, addr:{value:addr}, node:{value:node}, parent:{value:parent}, library:{value:library},
       ancestors:{value:parent ? [...parent.ancestors, parent.address].filter(Boolean) : []},
     });
     out.push(e);
@@ -107,7 +114,7 @@ function sheetEntries(file, root) {
   root.forEach((c, i) => {
     if (i === 0 || !isL(c)) return;
     if (HEADER.has(c[0])) { head.fields[c[0]] = c[1]; head.addr[c[0]] = address("", c, i); return; }
-    walk(c, String(c[0]), i, "", null);
+    walk(c, (library ? "lib_symbols/" : "") + c[0], i, "", null);
   });
   return out;
 }
@@ -130,9 +137,10 @@ function entryId(file, e, i) {
 function census(files) {
   const out = [];
   for (const f of files) {
-    if (!f.name.toLowerCase().endsWith(".kicad_sch")) continue;
+    const type = /\.(kicad_sch|kicad_sym)$/i.exec(f.name)?.[1].toLowerCase();
+    if (!type) continue;
     const root = parse(textOf(f.bytes));
-    if (root[0] !== "kicad_sch") throw Error(f.name + " is not a KiCad schematic");
+    if (root[0] !== {kicad_sch:"kicad_sch", kicad_sym:"kicad_symbol_lib"}[type]) throw Error(f.name + " is not a KiCad schematic or symbol library");
     out.push(...sheetEntries(f.name, root));
   }
   return out;
@@ -187,6 +195,7 @@ function buildContext(entries, imported) {
   const model = imported.model, report = imported.report || {}, prov = imported.provenance || {};
   const docs = (model.documents || []).filter(d => d.kind === "schematic");
   const defs = new Map((model.library || []).map(d => [d.id, d]));
+  const libSource = new Map((prov.fields || []).filter(f => f.type === "library").map(f => [f.id, f.values?.source]));
   const docSource = new Map((prov.fields || []).filter(f => f.type === "document").map(f => [f.id, f.values || {}]));
   const itemSource = new Map((prov.fields || []).filter(f => f.type === "item").map(f => [f.id, f.values || {}]));
   const bySourceId = new Map();
@@ -219,16 +228,135 @@ function buildContext(entries, imported) {
     const uuid = String(e.fields.path || "").split("/").filter(Boolean).pop();
     if (uuid) symInstByUuid.set(e.file + "\0" + uuid.toLowerCase(), {reference:e.fields.reference, unit:Number(e.fields.unit || 1)});
   }
-  const libSymbols = new Map();
+  const libSymbols = new Map(), placedBy = new Map();
   for (const e of entries) if (e.kind === "lib_symbols/symbol") libSymbols.set(e.file + "\0" + e.fields.lib_id, e);
+  else if (e.kind === "symbol") {
+    const key = e.file + "\0" + (e.fields.lib_name || e.fields.lib_id);
+    (placedBy.get(key) || placedBy.set(key, []).get(key)).push(e);
+  }
 
-  return {model, report, docs, defs, docSource, itemSource, bySourceId, docForFile, refs, notes, symInstByUuid, libSymbols, used:new Set()};
+  return {model, report, docs, defs, libSource, docSource, itemSource, bySourceId, docForFile, refs, notes, symInstByUuid, libSymbols, placedBy, entries, itemOf:new Map(), used:new Set()};
 }
 
 function claim(ctx, list, test) {
   const hit = list.find(x => !ctx.used.has(x) && test(x));
   if (hit) ctx.used.add(hit);
   return hit || null;
+}
+
+const FORMAT = "KiCad S-expression file-format bookkeeping (version, generator, UUID or instance cache).";
+const STYLE = "Schematic rendering/annotation display metadata (stroke style, fill style, font effects, autoplace, simulation/BOM flags).";
+const LIB_PLACE = "The placed symbol's own field says where and whether it shows; the library's is what a new placement starts from.";
+// In a library file it has no other place, and the symbol's settings are its own.
+const LIB_FIELD_PLACE = {outside:e => !e.library && LIB_PLACE, reason:/value, not its position, font or visibility/i};
+const libSetting = held => ({outside:e => !e.library && STYLE, held});
+const ID = "Identity UUID/timestamp linking records across edits.";
+
+// The placed symbols that draw a symbol of lib_symbols (by lib_name, a copy changed in this sheet, else lib_id), and their parts.
+const placedSymbols = (lib, ctx) => ctx.placedBy.get(lib.file + "\0" + lib.fields.lib_id) || [];
+const placedItems = (lib, ctx) => placedSymbols(lib, ctx).map(p => placedItem(p, ctx)).filter(Boolean);
+// The item a placed symbol became: a part, or the power port or label of a power symbol.
+function placedItem(e, ctx) {
+  if (!ctx.itemOf.has(e)) ctx.itemOf.set(e, findItem(e, ctx));
+  return ctx.itemOf.get(e);
+}
+function findItem(e, ctx) {
+  const f = e.fields, uuid = String(f.uuid || f.tstamp || "").toLowerCase();
+  if (uuid && ctx.bySourceId.has(uuid)) return ctx.bySourceId.get(uuid);
+  const doc = ctx.docForFile(e.file), p = xy(f.at);
+  const lib = ctx.libSymbols.get(e.file + "\0" + (f.lib_name || f.lib_id));
+  const isPower = !!lib?.fields?.power;
+  if (isPower) {
+    return claim(ctx, doc.items.filter(i => i.kind === "power"), i => same([i.x, i.y], p, 2e-3));
+  }
+  const refProp = e.node.find(c => isL(c) && c[0] === "property" && c[1] === "Reference");
+  const inst = uuid && ctx.symInstByUuid.get(e.file + "\0" + uuid);
+  const ref = inst?.reference || refProp?.[2] || "";
+  return claim(ctx, doc.items.filter(i => i.kind === "part"), i => same([i.x, i.y], p) && (!ref || i.ref === ref));
+}
+const ownField = (symbol, name) => symbol.node.find(c => isL(c) && c[0] === "property" && c[1] === name)?.[2];
+const entryName = id => String(id).split(":").pop();
+const drawingOf = def => JSON.stringify([def?.symbol?.shapes, (def?.symbol?.pins || []).map(({nativeId, nativeIdOwner, ...pin}) => pin)]);
+
+const sameSymbol = (a, b) => drawingOf(a) === drawingOf(b) && ["name", "description", "prefix", "value", "parameters"].every(k => JSON.stringify(a?.[k]) === JSON.stringify(b?.[k]));
+
+// The definition of a symbol in a library file.
+const libraryDef = (e, ctx) => ctx.model.library.find(d => { const s = ctx.libSource.get(d.id); return s?.kind === "kicad-symbol" && s.file === e.file && s.entry.slice(s.entry.indexOf(":") + 1) === e.fields.lib_id; }) || null;
+
+// A field of a library symbol: the definition holds it, or the parts do that KiCad copied it to.
+function libFieldHeld(v, d, e, ctx) {
+  // A field of a library file is plain text in Waffle, without KiCad's overbar marks (a pin name has them).
+  const k = e.fields.name, value = (e.library ? plain : String)(e.fields.value ?? ""), has = key => d.parameters?.[key] === value.trim();
+  if (k === "Reference") return d.prefix === (value.replace(/[?\d]+$/, "") || "U");
+  if (k === "Value") return !value || d.value === value;
+  if (k === "Footprint") return !value || d.footprintName === entryName(value);
+  if (k === "Datasheet") return value.trim() === "~" || has("DATASHEET");
+  if (k === "Description" || k === "ki_description") return (d.description || "") === value;
+  if (k === "ki_keywords") return has("Keywords");
+  if (k === "ki_fp_filters") return has("Footprint filters");
+  // Each placed symbol has the field: with this value, which its part holds, or with one of its own.
+  const placed = placedSymbols(e.parent, ctx).map(p => [ownField(p, k), placedItem(p, ctx)]);
+  return has(k) || placed.some(([own]) => own === value) && placed.every(([own, it]) => own !== undefined && (own !== value || it?.parameters?.[k] === value));
+}
+const REPLACED = "Every placed symbol has a field of its own in place of this one; the census checks that.";
+const replaced = (e, ctx) => {
+  if (e.fields.name === "ki_locked") {
+    const symbols = (e.library ? [libraryDef(e.parent, ctx)] : placedItems(e.parent, ctx).map(it => ctx.defs.get(it.def))).map(d => d?.symbol);
+    return symbols.length > 0 && !symbols.some(s => s?.parts > 1) && "A symbol with one unit has no units to exchange.";
+  }
+  if (!String(e.fields.value ?? "").trim()) return "An empty field of a library symbol holds nothing.";
+  const placed = placedSymbols(e.parent, ctx), own = placed.map(p => ownField(p, e.fields.name));
+  return !!e.fields.value && !/^(Reference|Value|Datasheet|Description|ki_.*)$/.test(e.fields.name) && placed.length > 0 && own.every(v => v !== undefined && v !== e.fields.value) && REPLACED;
+};
+
+// A symbol arc is held as the circle it lies on (degrees clockwise on screen from start to end).
+const arcAngle = (arc, [x, y]) => n360(Math.atan2(-y - arc.y, x - arc.x) * 180 / Math.PI);
+const onArc = (arc, p, tol = 2e-3) => !!arc && !!p && near(Math.hypot(p[0] - arc.x, -p[1] - arc.y), arc.r, tol) &&
+  n360(arcAngle(arc, p) - arc.start + tol / arc.r * 60) <= arc.end - arc.start + tol / arc.r * 120;
+const arcEnds = arc => [arc.start, arc.end].map(a => [arc.x + arc.r * Math.cos(a * Math.PI / 180), -arc.y - arc.r * Math.sin(a * Math.PI / 180)]);
+const atArcEnd = (arc, p) => !!arc && arcEnds(arc).some(q => same(q, p));
+// The ends of a source arc: its start and end, or (KiCad 5) its radius and angles counter-clockwise, Y up.
+function sourceArcEnds(f) {
+  if (!f["radius.at"]) return [xy(f.start), xy(f.end)];
+  const c = xy(f["radius.at"]), r = +f["radius.length"];
+  return f["radius.angles"].map(a => [c[0] + r * Math.cos(a * Math.PI / 180), c[1] + r * Math.sin(a * Math.PI / 180)]);
+}
+
+// Where the model holds a symbol text: KiCad stands its letters this many text heights below the anchor (top, middle and
+// bottom), turned with the text (tenths of a degree, counter-clockwise).
+function symbolTextAt(e) {
+  const f = e.kind.endsWith("/text_box") ? {...e.fields, at:textBoxAnchor(e.fields)} : e.fields, justify = [].concat(f["effects.justify"] ?? []), size = +(f["effects.font.size"]?.[0] ?? 1.27), a = (+f.at[2] || 0) / 10 * Math.PI / 180;
+  const below = size * (justify.includes("bottom") ? -.127 : justify.includes("top") ? 1.043 : .458);
+  return [+f.at[0] + below * Math.sin(a), -f.at[1] + below * Math.cos(a)];
+}
+
+// The text of a box starts at its side or middle, inside the margins (left, top, right, bottom). Y is up, so the height is negative.
+function textBoxAnchor(f) {
+  const [x, y, turn] = f.at.map(Number), [w, h] = f.size.map(Number), [l, t, r, b] = (f.margins || [0, 0, 0, 0]).map(Number), justify = [].concat(f["effects.justify"] ?? []);
+  const from = (low, high, atLow, atHigh) => justify.includes(atLow) ? low : justify.includes(atHigh) ? high : (low + high) / 2;
+  // Upright text has its left end at the bottom and its top at the left.
+  return turn % 180 ? [from(x + l, x + w - r, "top", "bottom"), from(y + h + b, y - t, "left", "right"), turn * 10] : [from(x + l, x + w - r, "left", "right"), from(y + h + b, y - t, "bottom", "top"), turn * 10];
+}
+// The numbers of a pin that stands for several: [1,3-5].
+const pinNumbers = v => !/^\[.*\]$/.test(v) ? [String(v)] : v.slice(1, -1).split(",").flatMap(part => {
+  const range = /^(\D*)(\d+)-\1(\d+)$/.exec(part);
+  return range ? Array.from({length:range[3] - range[2] + 1}, (_, i) => range[1] + (+range[2] + i)) : [part];
+});
+// The end of a pin KiCad draws: a bubble and a clock wedge have fields of their own, any other style its name.
+const pinShape = pin => pin.kicadPinStyle || (pin.inverted ? pin.clock ? "inverted_clock" : "inverted" : pin.clock ? "clock" : "line");
+
+// A label's fields: its net class, and the list of pages KiCad keeps on a global label.
+const LABEL_FIELD = {
+  locate:(e, ctx, targetOf) => targetOf.get(e.parent) || null,
+  outside:e => e.fields.name === "Intersheetrefs" && e.fields.value === "${INTERSHEET_REFS}" && "The pages a global label is on, which KiCad works out itself.",
+  fields:{
+    name:{held:labelField}, value:{held:labelField},
+    at:{outside:"A label's net class shows with the label."}, "effects*":{outside:STYLE}, show_name:{outside:STYLE}, do_not_autoplace:{outside:STYLE},
+  },
+};
+function labelField(v, l, e) {
+  const value = String(e.fields.value ?? "").trim();
+  return !value || /^net ?class$/i.test(e.fields.name) && value.split(",").every(c => String(l.netClass || "").split(",").includes(c.trim()));
 }
 
 function locateLibShape(e, def, test) {
@@ -247,9 +375,20 @@ function rectMatch(sh, a, b) {
   return corners.every((c, i) => near(sh.points[i][0], c[0]) && near(sh.points[i][1], c[1]));
 }
 
-const FORMAT = "KiCad S-expression file-format bookkeeping (version, generator, UUID or instance cache).";
-const STYLE = "Schematic rendering/annotation display metadata (stroke style, fill style, font effects, autoplace, simulation/BOM flags).";
-const ID = "Identity UUID/timestamp linking records across edits.";
+// The line and the fill of a symbol's graphic. A width below 0 is no line, which only a box without a frame has, and a colour without opacity is none of its own.
+const INK = {
+  "stroke.width":{held:(v, sh) => +v < 0 ? sh.width === undefined : near(sh.width ?? 0, v), reason:/fill without a line/i},
+  "stroke.type":{held:v => v === "default" || v === "solid", reason:/dash style is drawn as a solid line/i},
+  "stroke.color":{held:v => +v[3] === 0, reason:/line's own colour is not kept/i},
+  "fill.type":{held:(v, sh) => v === "none" ? !sh.fill : v === "background" && !!sh.fill, reason:/fill is drawn in the colour of the symbol's body/i},
+  "fill.color":{held:v => +v[3] === 0, reason:/fill is drawn in the colour of the symbol's body/i},
+};
+
+// A box without a line and a fill is its text alone.
+function textBoxFrame(e, targetOf) {
+  const [x, y] = xy(e.fields.at), [w, h] = xy(e.fields.size);
+  return +e.fields["stroke.width"] < 0 && e.fields["fill.type"] === "none" || locateLibShape(e, targetOf.get(e.parent), sh => rectMatch(sh, [x, y], [x + w, y + h]));
+}
 
 // ------------------------------------------------------------------ accounting rules per kind
 
@@ -258,6 +397,7 @@ const KINDS = {
     locate:(e, ctx) => ctx.docForFile(e.file),
     fields:{version:{outside:FORMAT}, generator:{outside:FORMAT}, generator_version:{outside:FORMAT}, uuid:{outside:ID}, embedded_fonts:{outside:FORMAT}},
   },
+  kicad_symbol_lib:{locate:() => ({}), fields:{version:{outside:FORMAT}, generator:{outside:FORMAT}, generator_version:{outside:FORMAT}, embedded_fonts:{outside:FORMAT}}},
   paper:{
     locate:(e, ctx) => ctx.docForFile(e.file),
     fields:{
@@ -276,36 +416,29 @@ const KINDS = {
   "lib_symbols/symbol":{
     locate:(e, ctx) => {
       if (e.fields.power) return null; // power libs become native power ports on placement
-      const libId = e.fields.lib_id, name = String(libId).split(":").pop();
-      return [...ctx.defs.values()].find(d => d.name === name) || null;
+      if (e.library) return libraryDef(e, ctx);
+      return ctx.defs.get(placedItems(e, ctx).find(it => it.kind === "part")?.def) || null;
     },
     fields:{
-      lib_id:{held:(v, d) => d.name === String(v).split(":").pop()},
+      // A copy changed in this sheet has a name of its own here; its definition keeps the library symbol's.
+      // Each footprint the placed symbols name makes a definition of its own: all must say the same as this one.
+      lib_id:{held:(v, d, e, ctx) => e.library ? d.name === plain(v) : placedSymbols(e, ctx).every(p => d.name === entryName(p.fields.lib_id)) &&
+        placedItems(e, ctx).every(it => it.kind !== "part" || sameSymbol(ctx.defs.get(it.def), d))},
       power:{outside:"KiCad power symbol marker; placed power symbols become native Waffle power ports."},
       "pin_names.offset":{outside:STYLE}, "pin_names.hide":{outside:STYLE}, pin_names:{outside:STYLE},
-      pin_numbers:{outside:STYLE}, exclude_from_sim:{outside:STYLE}, in_bom:{outside:STYLE}, on_board:{outside:STYLE},
+      pin_numbers:{outside:STYLE}, "pin_numbers.hide":{outside:STYLE}, exclude_from_sim:libSetting(v => !yes(v)), in_bom:libSetting((v, d) => !!d.excludeFromBOM !== yes(v)), on_board:libSetting(yes),
+      // A name for each body style; "demorgan" is KiCad's own pair.
+      body_styles:{held:(v, d) => v === "demorgan" ? d.symbol.alternate === true && !d.symbol.displayModes : JSON.stringify(d.symbol.displayModes) === JSON.stringify([].concat(v))},
+      // A derived symbol draws the body and pins of the one it extends.
+      extends:{held:(v, d, e, ctx, targetOf) => { const parent = ctx.entries.find(x => x.kind === e.kind && x.file === e.file && x.fields.lib_id === v); return drawingOf(d) === drawingOf(targetOf.get(parent)); }},
       embedded_fonts:{outside:STYLE},
     },
   },
   "lib_symbols/symbol/property":{
     locate:(e, ctx, targetOf) => targetOf.get(e.parent) || null,
     fields:{
-      name:{held:(v, d, e) => {
-        if (["Reference", "Value", "Footprint"].includes(v)) return true;
-        if (v === "Datasheet") return !e.fields.value || e.fields.value === "~" || d.parameters?.DATASHEET === e.fields.value;
-        if (v === "Description" || v === "ki_description") return (d.description || "") === (e.fields.value || "");
-        return Object.hasOwn(d.parameters || {}, v);
-      }},
-      value:{held:(v, d, e) => {
-        const k = e.fields.name;
-        if (k === "Reference") return d.prefix === (String(v).replace(/[?\d]+$/, "") || "U");
-        if (k === "Value") return !v || d.value === String(v);
-        if (k === "Footprint") return !v || d.footprintName === String(v).split(":").pop();
-        if (k === "Datasheet") return !v || v === "~" || d.parameters?.DATASHEET === v;
-        if (k === "Description" || k === "ki_description") return (d.description || "") === String(v ?? "");
-        return d.parameters?.[k] === String(v ?? "");
-      }},
-      at:{outside:STYLE}, "effects.*":{outside:STYLE},
+      id:{outside:BOOKKEEPING_ID()}, name:{held:libFieldHeld, outside:replaced}, value:{held:libFieldHeld, outside:replaced},
+      at:LIB_FIELD_PLACE, "effects*":LIB_FIELD_PLACE, hide:LIB_FIELD_PLACE, private:LIB_FIELD_PLACE, show_name:LIB_FIELD_PLACE, do_not_autoplace:LIB_FIELD_PLACE,
     },
   },
   "lib_symbols/symbol/symbol":{
@@ -322,26 +455,32 @@ const KINDS = {
       if (!def?.symbol?.pins) return null;
       const m = /_(\d+)_(\d+)$/.exec(e.parent.fields.unit_style || "");
       const unit = m ? +m[1] : 0, style = m ? +m[2] : 0;
-      if (style === 2) return null; // alternate De Morgan pin shares normal body pin (reported)
-      const p = xy(e.fields.at), numStr = String(e.fields.number ?? "");
-      return def.symbol.pins.find(pin => String(pin.number ?? "") === numStr && near(pin.x, p[0]) && near(pin.y, -p[1]) && (!unit || !def.symbol.parts || pin.part === unit))
-        || def.symbol.pins.find(pin => String(pin.number ?? "") === numStr && near(pin.x, p[0]) && near(pin.y, -p[1])) || null;
+      // A pin that two body styles draw alike is one pin, without a style.
+      const drawn = def.symbol.pins.filter(pin => !style || (pin.displayMode == null ? pin.alt == null || pin.alt === (style === 2) : pin.displayMode === style - 1));
+      const p = xy(e.fields.at), here = drawn.filter(pin => near(pin.x, p[0]) && near(pin.y, -p[1]));
+      const found = list => { const pins = pinNumbers(e.fields.number ?? "").map(n => list.find(pin => String(pin.number ?? "") === n)); return pins.every(Boolean) ? pins[0] : null; };
+      return found(here.filter(pin => !unit || !def.symbol.parts || pin.part === unit)) || found(here);
     },
     fields:{
       electrical:{held:(v, pin) => pin.electrical === (ELECTRICAL[v] ?? 7), reason:/pin type/i},
-      shape:{held:v => v === "line", reason:/pin-end artwork/i},
+      shape:{held:(v, pin) => pinShape(pin) === v, reason:/pin-end artwork/i},
       at:{held:(v, pin) => near(pin.x, +v[0]) && near(pin.y, -(+v[1]))},
       length:{held:(v, pin, e, ctx, targetOf) => {
         const len = Number(v);
         if (!(len > 0) || pin.hidden) return true;
-        const def = targetOf.get(e.parent);
-        return def?.symbol?.shapes?.some(s => s.kind === "path" && s.points?.length === 2 &&
+        // A pin with a bubble or a clock wedge has its length as a field; the bubble takes a part of its line.
+        const def = targetOf.get(e.parent), marked = pin.length !== undefined;
+        if (marked && !near(pin.length, len)) return false;
+        // Its line is drawn in its own unit and body style.
+        return def?.symbol?.shapes?.some(s => s.kind === "path" && s.points?.length === 2 && ["part", "alt", "displayMode"].every(k => s[k] == pin[k]) &&
           ((near(s.points[0][0], pin.x) && near(s.points[0][1], pin.y)) || (near(s.points[1][0], pin.x) && near(s.points[1][1], pin.y))) &&
-          near(Math.hypot(s.points[1][0] - s.points[0][0], s.points[1][1] - s.points[0][1]), len)) || false;
+          (marked || near(Math.hypot(s.points[1][0] - s.points[0][0], s.points[1][1] - s.points[0][1]), len))) || false;
       }},
       hide:{held:(v, pin) => !!pin.hidden === yes(v)},
-      name:{held:(v, pin) => { const want = plain(v) === "~" ? "" : plain(v); return (pin.name || "") === want; }},
-      number:{held:(v, pin) => String(pin.number ?? "") === String(v ?? "")},
+      // An overbar stays as KiCad writes it: ~{RESET}.
+      name:{held:(v, pin) => (pin.name || "") === (v === "~" ? "" : unescape(v))},
+      number:{held:(v, pin) => String(pin.number ?? "") === pinNumbers(v ?? "")[0]},
+      "alternate*":{held:([name, type, style], pin) => pin.kicadAlternates?.some(a => a.name === unescape(name) && a.electrical === type && a.style === style)},
       "name.effects.*":{outside:STYLE}, "number.effects.*":{outside:STYLE},
     },
   },
@@ -350,14 +489,14 @@ const KINDS = {
       const pts = ptsOf(e.fields.pts);
       return sh.kind === "path" && sh.points?.length === pts.length && pts.every((p, i) => near(sh.points[i][0], p[0]) && near(sh.points[i][1], -p[1]));
     }),
-    fields:{pts:{held:(v, sh) => { const pts = ptsOf(v); return sh.kind === "path" && sh.points?.length === pts.length && pts.every((p, i) => near(sh.points[i][0], p[0]) && near(sh.points[i][1], -p[1])); }}, "stroke.*":{outside:STYLE}, "fill.*":{outside:STYLE}},
+    fields:{pts:{held:(v, sh) => { const pts = ptsOf(v); return sh.kind === "path" && sh.points?.length === pts.length && pts.every((p, i) => near(sh.points[i][0], p[0]) && near(sh.points[i][1], -p[1])); }}, ...INK},
   },
   "lib_symbols/symbol/symbol/rectangle":{
     locate:(e, ctx, targetOf) => locateLibShape(e, targetOf.get(e.parent), sh => rectMatch(sh, xy(e.fields.start), xy(e.fields.end))),
     fields:{
       start:{held:(v, sh, e) => rectMatch(sh, xy(v), xy(e.fields.end))},
-      end:{held:(v, sh, e) => rectMatch(sh, xy(e.fields.start), xy(v))},
-      "stroke.*":{outside:STYLE}, "fill.*":{outside:STYLE},
+      end:{held:(v, sh, e) => rectMatch(sh, xy(e.fields.start), xy(v))}, radius:{held:v => +v === 0, reason:/rounded corners/i},
+      ...INK,
     },
   },
   "lib_symbols/symbol/symbol/circle":{
@@ -368,17 +507,23 @@ const KINDS = {
     fields:{
       center:{held:(v, sh) => { const c = xy(v); return sh.kind === "circle" && c && near(sh.x, c[0]) && near(sh.y, -c[1]); }},
       radius:{held:(v, sh) => sh.kind === "circle" && near(sh.r, +v)},
-      "stroke.*":{outside:STYLE}, "fill.*":{outside:STYLE},
+      ...INK,
     },
   },
   "lib_symbols/symbol/symbol/arc":{
-    locate:(e, ctx, targetOf) => locateLibShape(e, targetOf.get(e.parent), sh => sh.kind === "path" && sh.points?.length >= 2),
+    // By its ends; of two halves of one circle, the one its middle is on.
+    locate:(e, ctx, targetOf) => {
+      const def = targetOf.get(e.parent), ends = sourceArcEnds(e.fields), between = sh => sh.kind === "path" && !!sh.arc && ends.every(p => atArcEnd(sh.arc, p));
+      return locateLibShape(e, def, sh => between(sh) && (!e.fields.mid || onArc(sh.arc, xy(e.fields.mid)))) || locateLibShape(e, def, between);
+    },
     fields:{
-      start:{held:(v, sh) => { const p = xy(v); return p && sh.points?.some(q => near(q[0], p[0]) && near(q[1], -p[1])); }},
-      mid:{held:(v, sh) => { const p = xy(v); return p && sh.points?.some(q => near(q[0], p[0]) && near(q[1], -p[1])); }},
-      end:{held:(v, sh) => { const p = xy(v); return p && sh.points?.some(q => near(q[0], p[0]) && near(q[1], -p[1])); }},
-      "radius.*":{held:(v, sh) => sh.kind === "path" && sh.points?.length >= 2},
-      "stroke.*":{outside:STYLE}, "fill.*":{outside:STYLE},
+      start:{held:(v, sh) => atArcEnd(sh.arc, xy(v))},
+      mid:{held:(v, sh) => onArc(sh.arc, xy(v))},
+      end:{held:(v, sh) => atArcEnd(sh.arc, xy(v))},
+      "radius.at":{held:(v, sh) => same([sh.arc.x, -sh.arc.y], xy(v))},
+      "radius.length":{held:(v, sh) => near(sh.arc.r, +v)},
+      "radius.angles":{held:(v, sh, e) => sourceArcEnds(e.fields).every(p => atArcEnd(sh.arc, p))},
+      ...INK,
     },
   },
   "lib_symbols/symbol/symbol/bezier":{
@@ -395,42 +540,36 @@ const KINDS = {
           near(sh.points[0][0], pts[0][0]) && near(sh.points[0][1], -pts[0][1]) &&
           near(sh.points.at(-1)[0], pts.at(-1)[0]) && near(sh.points.at(-1)[1], -pts.at(-1)[1]);
       }},
-      "stroke.*":{outside:STYLE}, "fill.*":{outside:STYLE},
+      ...INK,
     },
   },
   "lib_symbols/symbol/symbol/text":{
-    locate:(e, ctx, targetOf) => locateLibShape(e, targetOf.get(e.parent), sh => {
-      const p = xy(e.fields.at);
-      return sh.kind === "text" && sh.text === plain(e.fields.text) && p && near(sh.x, p[0]) && near(sh.y, -p[1]);
-    }),
+    locate:(e, ctx, targetOf) => locateLibShape(e, targetOf.get(e.parent), sh => sh.kind === "text" && sh.text === plain(e.fields.text) && same([sh.x, sh.y], symbolTextAt(e))),
     fields:{
-      text:{held:(v, sh) => sh.kind === "text" && sh.text === plain(v)},
-      at:{held:(v, sh) => { const p = xy(v); return sh.kind === "text" && p && near(sh.x, p[0]) && near(sh.y, -p[1]); }},
+      text:{held:(v, sh) => sh.text === plain(v)},
+      at:{held:(v, sh, e) => same([sh.x, sh.y], symbolTextAt(e)) && sameAngle(sh.angle || 0, -(+v[2] || 0) / 10)},
       "effects.*":{outside:STYLE},
+    },
+  },
+  "lib_symbols/symbol/symbol/text_box":{
+    locate:(e, ctx, targetOf) => !e.fields.text ? textBoxFrame(e, targetOf) : locateLibShape(e, targetOf.get(e.parent), sh => sh.kind === "text" && sh.text === plain(e.fields.text) && same([sh.x, sh.y], symbolTextAt(e))),
+    fields:{
+      text:{held:(v, sh) => (sh.text ?? "") === plain(v)},
+      at:{held:(v, sh, e, ctx, targetOf) => !!textBoxFrame(e, targetOf)}, size:{held:(v, sh, e, ctx, targetOf) => !!textBoxFrame(e, targetOf)},
+      margins:{held:(v, sh, e) => !e.fields.text || same([sh.x, sh.y], symbolTextAt(e))},
+      ...Object.fromEntries(Object.entries(INK).map(([k, rule]) => [k, {...rule, held:(v, sh, e, ctx, targetOf) => { const frame = textBoxFrame(e, targetOf); return rule.held(v, frame === true ? {} : frame); }}])), "effects.*":{outside:STYLE},
     },
   },
 
   symbol:{
-    locate:(e, ctx) => {
-      const f = e.fields, uuid = String(f.uuid || f.tstamp || "").toLowerCase();
-      if (uuid && ctx.bySourceId.has(uuid)) return ctx.bySourceId.get(uuid);
-      const doc = ctx.docForFile(e.file), p = xy(f.at);
-      const lib = ctx.libSymbols.get(e.file + "\0" + (f.lib_name || f.lib_id));
-      const isPower = !!lib?.fields?.power;
-      if (isPower) {
-        return claim(ctx, doc.items.filter(i => i.kind === "power"), i => same([i.x, i.y], p, 2e-3));
-      }
-      const refProp = e.node.find(c => isL(c) && c[0] === "property" && c[1] === "Reference");
-      const inst = uuid && ctx.symInstByUuid.get(e.file + "\0" + uuid);
-      const ref = inst?.reference || refProp?.[2] || "";
-      return claim(ctx, doc.items.filter(i => i.kind === "part"), i => same([i.x, i.y], p) && (!ref || i.ref === ref));
-    },
+    locate:placedItem,
     fields:{
       lib_id:{held:(v, it, e, ctx) => {
         if (it.kind === "power") return true;
         return ctx.defs.get(it.def)?.name === String(v).split(":").pop();
       }},
-      lib_name:{held:(v, it, e, ctx) => it.kind === "power" || ctx.defs.get(it.def)?.name === String(v).split(":").pop()},
+      // The part draws the changed copy, which the lib_symbols rows compare with the file.
+      lib_name:{held:(v, it, e, ctx, targetOf) => it.kind === "power" || drawingOf(ctx.defs.get(it.def)) === drawingOf(targetOf.get(ctx.libSymbols.get(e.file + "\0" + v)))},
       at:{held:(v, it, e) => {
         if (it.kind === "power") return same([it.x, it.y], xy(v), 2e-3);
         return same([it.x, it.y], xy(v)) && sameFrame(it, v, e.fields.mirror);
@@ -585,6 +724,7 @@ const KINDS = {
       fields_autoplaced:{outside:STYLE}, "effects.*":{outside:STYLE}, uuid:{outside:ID},
     },
   },
+  "label/property":LABEL_FIELD, "global_label/property":LABEL_FIELD, "hierarchical_label/property":LABEL_FIELD,
   text:{
     locate:(e, ctx) => claim(ctx, ctx.docForFile(e.file).items.filter(i => i.kind === "label"), i => same([i.x, i.y], xy(e.fields.at)) && i.text === plain(e.fields.text)),
     fields:{text:{held:(v, l) => l.text === plain(v)}, at:{held:(v, l) => same([l.x, l.y], xy(v))}, exclude_from_sim:{outside:STYLE}, "effects.*":{outside:STYLE}, uuid:{outside:ID}},
@@ -664,7 +804,7 @@ function account(entries, imported) {
   const refsAt = (e, a) => (a ? ctx.refs.get(e.file + "\0" + a) || [] : []);
   const droppedAbove = e => [...e.ancestors, e.address].some(a => refsAt(e, a).some(r => r.status === "dropped" ||
     (r.status === "approximated" && /replaced by native power ports/i.test(r.reason || ""))));
-  const reasonOf = (v, e) => (typeof v === "function" ? v(e) : v);
+  const reasonOf = (v, e, ctx) => (typeof v === "function" ? v(e, ctx) : v);
   // A dropped or inapplicable object explains every field it had. An approximated one explains only
   // the fields its reason names: "hidden power pins use named wires" says nothing about a mirror.
   const excuses = (x, f) => x.status === "dropped" || x.status === "notApplicable" ||
@@ -673,7 +813,7 @@ function account(entries, imported) {
   for (const e of entries) {
     const spec = KINDS[e.kind] || {}, r = row(e.kind);
     r.source++;
-    const outside = reasonOf(spec.outside, e) || (e.parent && statusOf.get(e.parent) === "outside" ? "Part of an object outside the design." : null);
+    const outside = reasonOf(spec.outside, e, ctx) || (e.parent && statusOf.get(e.parent) === "outside" ? "Part of an object outside the design." : null);
     let s;
     if (outside) s = "outside";
     else {
@@ -694,7 +834,7 @@ function account(entries, imported) {
       const f = fieldSpec(spec, name), r = row(e.kind + "." + name);
       r.source++;
       let how;
-      const outside = s === "outside" ? "object" : reasonOf(f.outside, e);
+      const outside = s === "outside" ? "object" : reasonOf(f.outside, e, ctx);
       if (outside) how = "outside";
       else if (t && f.held && (() => { try { return !!f.held(value, t, e, ctx, targetOf); } catch { return false; } })()) how = "held";
       else if (s === "reported" || droppedAbove(e) || [...refsAt(e, e.addr[name]), ...own].some(x => excuses(x, f))) how = "reported";

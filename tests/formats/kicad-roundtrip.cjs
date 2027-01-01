@@ -693,7 +693,7 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   assert.ok(WaffleStackup.stored(d));
   const saved = K.exportBoard(p, d), back = reimport(saved).board;
   assert.match(saved.content, /"User\.3" user "B\.Stiffener"\)/);
-  assert.match(saved.content, /"Bottom Solder Mask"\) \(color "#4A2270FF"\)/); assert.match(saved.content, /"Bottom Silk Screen"\) \(color "#E3C52BFF"\)/);
+  assert.match(saved.content, /"Bottom Solder Mask"\) \(color "Purple"\)/); assert.match(saved.content, /"Bottom Silk Screen"\) \(color "Yellow"\)/);
   assert.deepEqual(back.layerNames, d.layerNames);
   assert.deepEqual(back.stackup.layers.filter(x => x.type !== "Overlay").map(x => [x.type, x.thickness]), [["Coverlay", .0375], ["Signal", .018], ["Dielectric", .012], ["Dielectric", .025], ["Signal", .018], ["Solder Mask", .02]]);
   assert.equal(back.stackup.layers.find(x => x.type === "Coverlay").material, "Kapton HN coverlay");

@@ -86,12 +86,14 @@ globalThis.WaffleRichTextView = (() => {
     fontsStarted=true;F.ready().then(()=>globalThis.WaffleNavHost?.redraw?.()).catch(()=>{fontsStarted=false;});
   }
   const paperColours={ink:"#191919",field:"#235b89",broken:"#a7241e",faint:"#8c8c8c",accent:"#235b89"};
+  // Only the paint of a frame has a text colour too. That of an imported text, which became a frame for its live string, has the text's own colour as ink.
+  const border=(item,o,c)=>o.selected?o.select || c.accent:item.schPaint?.textInk && item.schPaint.ink || c.faint;
   function draw(ctx,item,o) {
     const project="project" in o ? o.project : globalThis.WaffleNavHost?.project?.(),c=o.colours || (o.print?paperColours:colours());
     if(!o.print && (item.size || 2.7)*o.scale<2.4) {
       const x=Math.min(item.x,item.x+item.w),y=Math.min(item.y,item.y+item.h),w=Math.abs(item.w),h=Math.abs(item.h);
       ctx.save();if(item.fill){ctx.fillStyle=item.fill;ctx.fillRect(x,y,w,h);}
-      if(item.border || o.selected){ctx.strokeStyle=o.selected?o.select || c.accent:c.faint;ctx.lineWidth=1/o.scale;ctx.strokeRect(x,y,w,h);}
+      if(item.border || o.selected){ctx.strokeStyle=border(item,o,c);ctx.lineWidth=1/o.scale;ctx.strokeRect(x,y,w,h);}
       ctx.fillStyle=c.ink;ctx.globalAlpha*=.4;const pitch=(item.size || 2.7)*1.45;
       for(let n=0;n<Math.min(item.richText.blocks.length,Math.floor(h/pitch));n++)ctx.fillRect(x+PAD,y+PAD+n*pitch,Math.max(0,w-2*PAD)*.65,.8/o.scale);
       ctx.restore();return true;
@@ -104,7 +106,7 @@ globalThis.WaffleRichTextView = (() => {
     const ink=c.ink;
     ctx.save();ctx.translate(ox,oy);ctx.beginPath();ctx.rect(0,0,L.width,h);
     if(item.fill) {ctx.fillStyle=item.fill;ctx.fill();}
-    if(item.border || o.selected) {ctx.strokeStyle=o.selected?o.select || c.accent:c.faint;ctx.lineWidth=Math.max(.09,.8/(o.scale || 1));ctx.stroke();}
+    if(item.border || o.selected) {ctx.strokeStyle=border(item,o,c);ctx.lineWidth=Math.max(.09,.8/(o.scale || 1));ctx.stroke();}
     ctx.clip();ctx.textAlign="left";ctx.textBaseline="alphabetic";ctx.fontKerning="none";
     for(const {layout:part,y} of L.blocks) {
       if(y>=h) break;

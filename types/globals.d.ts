@@ -286,6 +286,8 @@ interface WaffleModelAPI {
   shownPinText(def: any): any[];
   /** The stored pin text of one pin, each text used once. */
   pinTextFor(pin: any, text: any[], used: Set<any>, byTip?: Map<string, any[]>): any;
+  /** The looks that a pin's name and number can have of their own in the stored pin text. */
+  PIN_TEXT_PAINT: readonly string[];
   /** Whether an exporter writes each pin's name and number as shown. */
   pinTextShown(def: any, pins: any[]): Map<any, {name: boolean, number: boolean}>;
   /** A symbol text shape that draws a pin's name or number, written on the pin instead. */
@@ -1033,6 +1035,7 @@ declare var WaffleEagleImport: WaffleGen<"WaffleEagleImport">; // app/import-eag
 declare var WaffleEasyEDAExport: WaffleGen<"WaffleEasyEDAExport">; // app/export-easyeda.js
 declare var WaffleEasyEDALog: WaffleGen<"WaffleEasyEDALog">; // app/import-easyeda-log.js
 declare var WaffleEasyEDAImport: WaffleGen<"WaffleEasyEDAImport">; // app/import-easyeda.js
+declare var WaffleEasyEDAPro: WaffleGen<"WaffleEasyEDAPro">; // app/import-easyeda-pro.js
 declare var WaffleOrcadRecords: WaffleGen<"WaffleOrcadRecords">; // app/orcad-records.js
 declare var WaffleOrcadImport: WaffleGen<"WaffleOrcadImport">; // app/import-orcad.js
 declare var WaffleEasyEDAProWriter: WaffleGen<"WaffleEasyEDAProWriter">; // app/export-easyeda-pro.js

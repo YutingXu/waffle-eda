@@ -778,6 +778,7 @@ globalThis.WaffleODB = (() => {
       const surfaceSeen=new Set(), chain=[], entries=[];
       for (let idx=0; idx<layers.length; idx++) {
         const row=layers[idx];
+        if (WaffleStackupMaterials.unknownFinish(row)) continue;
         const side=sFirst<0?"TOP":idx<=sFirst?"TOP":idx>=sLast?"BOTTOM":"INNER";
         if (isMain && idx===first && needsMask(above))
           chain.push(ensureNode("Top mask",{kind:"surface",type:"Solder Mask",bottom:false,ref:topKey,band:surfaceBand("Solder Mask",false),subIdx:0,idx:-1}));
@@ -1092,7 +1093,8 @@ globalThis.WaffleODB = (() => {
     }
     stats.layers=schema.layers.length; stats.symbols=symbols.size;
     const warnings=[...new Set(models.flatMap((model,i)=>{
-      const st=stats.steps[steps[i]], list=[...F.warnings(model)];
+      const st=stats.steps[steps[i]], list=[...F.warnings(model)], unknown=G.WaffleStackupMaterials.unknownFinishNote(model.doc.stackup,"ODB++");
+      if (unknown) list.push(model.doc.name+": "+unknown);
       if (st.routedCutouts) list.push(model.doc.name+": Intersecting cutout paths are on the profile_rout layer.");
       if (st.droppedCutouts) list.push(model.doc.name+": "+st.droppedCutouts+" board cutout"+(st.droppedCutouts===1?" lies":"s lie")+" outside the board outline and "+(st.droppedCutouts===1?"was":"were")+" omitted from the ODB++ step profile.");
       return list;

@@ -27,7 +27,7 @@ globalThis.WaffleKiCadSchematic = (() => {
     if (!(A.unitCount(def) > 1) && A.displayModesOf(def.symbol).length < 2 && new Set(pins.map(p => p.number)).size < pins.length) report("Repeated pin numbers in a symbol require review of stacked pins or multiple units.");
     if (pins.some(p => KR.wafflePinElectricalToKiCad(p) === "unspecified")) report("Pins without an unambiguous electrical type use KiCad unspecified. Review their ERC types.");
     const units = WaffleKiCadLibraryExport.symbolUnits(def, entry, {local, pinAt: n => pinPoints[n], mode, passive, note: report});
-    const props = [["Reference",def.prefix||"U"],["Value",def.value||def.name],["Footprint",def.footprint?.name?KR.footprintId(def.footprint.name):""],["Datasheet",datasheet(def)]];
+    const props = [["Reference",def.prefix||"U"],["Value",def.value||def.name],["Footprint",def.footprint?.name?KR.footprintId(def.footprint.name):""],["Datasheet",datasheet(def)], ...KR.searchFields(def.parameters)];
     return ["(symbol "+q(cached),...units.flags,"(in_bom yes) (on_board yes)",...props.map(([key,value],i)=>property(key,value,[0,0],0,1.27,i>1)),...units.lines,")"].join("\n      ");
   }
 
@@ -359,8 +359,8 @@ globalThis.WaffleKiCadSchematic = (() => {
         const kicadOwn=!i.footprintName&&!def.footprint&&/\.kicad_sch$/i.test(def.sourceName||"")&&def.footprintName;
         const footprint=kicadOwn||linked.get(i.link)||i.footprintName||A.resolveFootprint(def,i)?.name||def.footprint?.name||def.footprintName||"";
         if(footprint)report("Assigned footprints use the Waffle library nickname. Linked exported boards embed their footprints. Adding fresh footprints in KiCad requires a matching footprint library or reassignment.");
-        // The part's own fields and those its definition gives every part.
-        const propAngle=cardinal%180,named=new Set(Object.keys(i.parameters||{}).map(k=>k.toUpperCase()));
+        // The part's own fields and those its definition gives every part. Search words and footprint filters are the symbol's (makeLibrary).
+        const propAngle=cardinal%180,named=new Set([...Object.keys(KR.SEARCH_NAMES),...Object.keys(i.parameters||{}).map(k=>k.toUpperCase())]);
         const own={...Object.fromEntries(Object.entries(def.parameters||{}).filter(([k])=>!named.has(k.toUpperCase()))),...i.parameters};
         const fields=[property("Reference",i.ref,textAt(i.refAt,0),propAngle,1.72,i.showRef===false,i.refAt||vertical?"left":""),
           property("Value",i.value,textAt(i.valueAt,1),propAngle,1.45,i.showValue===false,i.valueAt||vertical?"left":""),
@@ -450,6 +450,9 @@ globalThis.WaffleKiCadSchematic = (() => {
         const rich=i.richText || i.math || i.widget || i.sticky || i.callout;
         const note=rich && !i.calculation && globalThis.WaffleNotebook?.describe(project,doc,i);
         if(rich)report(note?"Notebook content was exported as a static text box with its current field values.":"Notebook content used its plain-text projection because its field reader was unavailable.");
+        // import-kicad.js reads neither the line nor the colours of a text_box, so a round trip could not show that they are kept.
+        const unwritten=[i.fill&&"fill colour",i.schPaint?.textInk&&"line and text colour",(i.richText?!i.border:i.border===false&&!i.note)&&"that it has no border"].filter(Boolean);
+        if(unwritten.length)report("Not written of a text frame: "+unwritten.join(", ")+".");
         objects.push("(text_box "+q(note?.text ?? frameText)+" (at "+point(page([i.x,i.y]))+" 0) (size "+rounded(i.w)+" "+rounded(i.h)+") "+stroke(0)+
           " (fill (type "+(i.note?"background":"none")+")) "+effects(i.size||1.27,"left top")+" "+stamp(i.id)+")");counts.graphics++;
       }else if(i.kind==="image"){

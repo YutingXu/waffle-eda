@@ -1,0 +1,46 @@
+{
+ "head": {
+  "docType": "1",
+  "editorVersion": "6.5.22",
+  "newgId": true,
+  "c_para": {
+   "Prefix Start": "1"
+  },
+  "hasIdFlag": true
+ },
+ "canvas": "CA~1000~1000~#FFFFFF~yes~#CCCCCC~5~1000~1000~line~5~pixel~5~0~0",
+ "shape": [
+  "LIB~400~300~package`SOIC-8`nameAlias`Model`Contributor`LCSC`spicePre`X`spiceSymbolName`OPA2340`Manufacturer`TI`Supplier Part`C7420`Note``~0~0~gge10~pkguuid~symuuid~1~bid~yes~no#@$T~N~385~275~0~#000080~Arial~9pt~bold~italic~~comment~OPA2340~1~start~gge11~0~#@$T~P~415~265~90~#000080~Arial~~~~~comment~U1.1~1~middle~gge12~0~#@$T~L~395~318~0~#000080~Times~6pt~~~~comment~dual op amp~1~middle~gge13~0~#@$R~385~285~2~2~40~30~#880000~2~0~none~gge14~0#@$PL~388 290 392 290 390 295~#880000~1~0~none~gge15~0#@$PG~400 290 406 290 403 296~#880000~1~0~#880000~gge16~0#@$E~410~305~3~2~#880000~1~0~none~gge17~0#@$E~418~305~1.5~1.5~#880000~1~0~#880000~gge18~0#@$A~M 395 310 A 4 4 0 0 1 403 310~~#880000~1~0~none~gge19~0#@$PT~M 387 300 C 389 296 391 304 393 300 Z~#880000~1~0~none~gge20~0#@$P~show~1~1~375~290~180~gge21~0^^375~290^^M 375 290 h 10~#880000^^1~388~293~0~IN+~start~~~#0000FF^^1~380.0~289~0~3~end~~~#0000FF^^0~382~290^^0~M 385 293 L 382 290 L 385 287#@$P~show~1~2~375~300~180~gge22~0^^375~300^^M 375 300 h 10~#880000^^1~388~303~0~IN-~start~~~#0000FF^^1~380.0~299~0~2~end~~~#0000FF^^1~382~300^^0~M 385 303 L 382 300 L 385 297#@$P~show~1~3~375~310~180~gge23~0^^375~310^^M 375 310 h 10~#880000^^1~388~313~0~CK~start~~~#0000FF^^0~380.0~309~0~4~end~~~#0000FF^^0~382~310^^1~M 385 313 L 382 310 L 385 307#@$P~show~2~4~435~300~0~gge24~0^^435~300^^M 435 300 h -10~#880000^^0~422~303~0~OUT~end~~~#0000FF^^1~430.0~299~0~1~end~~~#0000FF^^0~422~300^^0~M 425 303 L 422 300 L 425 297#@$P~0~4~5~405~325~270~gge25~0^^405~325^^M 405 325 h 0~#880000^^0~402~328~0~V+~end~~~#0000FF^^0~405.0~324~0~8~end~~~#0000FF^^0~402~325^^0~M 405 328 L 402 325 L 405 322",
+  "LIB~500~300~package`R0603`pre`R?`Manufacturer Part`RC0603FR-0710KL~90~0~gge30~~~0~~no~yes#@$T~P~510~295~0~#000080~Arial~~~~~comment~R1~1~start~gge31~0~#@$T~N~510~305~0~#000080~Arial~~~~~comment~10k~0~start~gge32~0~#@$R~496~290~~~8~20~#A00000~1~0~none~gge33~0#@$P~show~0~1~500~280~90~gge34~0^^500~280^^M 500 280 h 0~#880000^^0~497~283~0~1~end~~~#0000FF^^0~500.0~279~0~1~end~~~#0000FF^^0~497~280^^0~M 500 283 L 497 280 L 500 277#@$P~show~0~2~500~320~270~gge35~0^^500~320^^M 500 320 h 0~#880000^^0~497~323~0~2~end~~~#0000FF^^0~500.0~319~0~2~end~~~#0000FF^^0~497~320^^0~M 500 323 L 497 320 L 500 317",
+  "W~435 300 470 300 470 280 500 280~#008800~2~0~none~gge40~1",
+  "W~340 290 375 290~#008800~1~1~none~gge41~0",
+  "B~340 200 340 260~#008800~3~0~none~gge42~1",
+  "BE~0~340~210~350~220~gge43~1",
+  "J~470~300~2.5~#CC0000~gge44~1",
+  "O~375~300~gge45~M 371 296 L 379 304 M 379 296 L 371 304~#33cc33~1",
+  "N~340~290~0~#0000ff~SENSE~gge46~middle~342~288~Times New Roman~8pt~1",
+  "N~440~300~90~#0000ff~VOUT~gge47~start~442~298~Times New Roman~7pt~0",
+  "F~part_netLabel_gnD~500~320~0~gge48~0^^500~320^^GND~#000000~505~325~0~start~1~Times New Roman~9pt~~flaggge48^^PL~500 320 500 330~#000000~1~0~none~gge49~0",
+  "F~part_netLabel_VCC~300~220~90~gge50~0^^300~220^^VCC~#000000~305~225~0~start~0~Times New Roman~9pt~~flaggge50^^PL~300 220 300 210~#000000~1~0~none~gge51~0",
+  "F~part_netLabel_netPort~340~320~180~gge52~0^^340~320^^BUS_IN~#000000~345~325~0~start~1~Times New Roman~9pt~~flaggge52",
+  "F~part_netLabel_netPort~340~340~0~gge53~0^^340~340^^BUS_OUT~#000000~345~345~0~start~0~Times New Roman~9pt~~flaggge53",
+  "T~L~300~400~0~#0000FF~Arial~12pt~bold~italic~~comment~Gain 2~1~end~gge60~1~",
+  "T~L~300~420~90~#0000FF~Arial~7pt~~~middle~comment~plain~1~start~gge61~0~",
+  "PL~100 400 140 400 140 420~#000000~1.5~2~none~gge62~1",
+  "PG~100 430 140 430 120 450~#000000~1~0~#ffcc00~gge63~1",
+  "PT~M 100 460 L 140 460 L 140 480 L 100 480 Z M 110 465 L 120 465 L 120 475 L 110 475 Z~#000000~1~0~#ffcc00~gge64~1",
+  "A~M 160 400 A 20 10 0 0 1 200 400~~#000000~1~0~none~gge65~1",
+  "R~160~420~5~5~40~20~#000000~2~0~#eeeeee~gge66~1",
+  "E~180~470~20~10~#000000~1~0~none~gge67~1",
+  "E~230~470~10~10~#000000~1~0~#ff0000~gge68~0",
+  "I~250~400~40~20~0~data:image/png;base64,iVBORw0KGgo=~gge69~0"
+ ],
+ "BBox": {
+  "x": 100,
+  "y": 200,
+  "width": 420,
+  "height": 290
+ },
+ "colors": {},
+ "title": "Census sheet"
+}

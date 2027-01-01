@@ -3151,6 +3151,7 @@
   "import_feature.maskOrPaste": "Mask or paste expansion",
   "import_feature.math": "Equation",
   "import_feature.netBoardRules": "Net-specific board rules",
+  "import_feature.netColour": "Net colour",
   "import_feature.netRuleOverride": "Net rule override",
   "import_feature.netTie": "Net tie",
   "import_feature.netlabel": "Net label",

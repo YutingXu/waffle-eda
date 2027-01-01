@@ -641,7 +641,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
 
 // ------------------------------------------------------------------ 4. hostile input (all formats)
 {
-  require("../../app/packages/import-export-eagle-easyeda/import-eagle.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda-log.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda.js");
+  require("../../app/packages/import-export-eagle-easyeda/import-eagle.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda-log.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda-pro.js");
   const quick = (what, fn) => { const t0 = Date.now(); const r = fn(); assert.ok(Date.now() - t0 < 3000, what + " took too long"); return r; };
   const clean = () => assert.equal(({}).polluted, undefined, "Object.prototype polluted");
   // S-expressions: nesting, truncation, prototype keys, non-finite numbers.
@@ -1141,7 +1141,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
 // ------------------------------------------------------------------ 6. damaged, oversized and unusual files (all formats)
 // Small files live in tests/fixtures/import/review; large ones are generated here.
 {
-  require("../../app/packages/import-export-eagle-easyeda/import-eagle.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda-log.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda.js");
+  require("../../app/packages/import-export-eagle-easyeda/import-eagle.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda-log.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda-pro.js");
   for (const f of ["io", "altium-rules", "pcb-pours", "sch-import", "pcb-import", "rooms", "multichannel"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
   globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
   const rv = n => path.join(__dirname, "../fixtures/import/review", n);
@@ -1469,4 +1469,37 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   assert.deepEqual(layers.map(l => u1p1.padStack?.[l]?.w), [1.2, 0, 0, 1.2], "pad at centre of hollow fp_circle ring drops In1.Cu");
   assert.deepEqual(layers.map(l => u1p2.padStack?.[l]?.w), [1.2, 1.2, 0, 1.2], "pad touching hollow fp_circle ring keeps In1.Cu");
   console.log("PASS KiCad unused-layer edge cases: adjacent removable lands, NPTH holes, hollow fp_circle rings");
+}
+// What a library symbol in a sheet says besides its drawing: search words and footprint filters are kept on the
+// definition and written back; a field the placed symbol does not have, and a label's own fields, are reported.
+{
+  const text = fs.readFileSync(path.join(__dirname, "../fixtures/census/kicad/census.kicad_sch"), "utf8");
+  const dropped = [], add = (kind, status, source, reason) => { if (kind === "component-field" && status === "dropped") dropped.push(reason); };
+  const [result] = I.readSet([file("census.kicad_sch", text)], {fidelity: {add, track() {}, produced() {}, note() {}}}), doc = result.documents[0];
+  const defOf = ref => result.library.find(d => d.id === doc.items.find(i => i.ref === ref).def);
+  assert.deepEqual(defOf("FL1").parameters, {DATASHEET: "https://example.com/filter.pdf", Keywords: "EMI filter", "Footprint filters": "L_* Filter*"});
+  assert.deepEqual(defOf("FL2").parameters, {Keywords: "line filter"}, "a copy changed in the sheet has its own");
+  assert.deepEqual(dropped.sort(), ["A label keeps its net class and no other field.", "A placed symbol does not have this field of its library symbol.", "A placed symbol does not have this field of its library symbol."]);
+  // The lock on the units of a symbol is reported; with one unit there is nothing to lock.
+  const locked = fixture("root.kicad_sch").replace(/\(symbol "[^":]*:[^"]*"/g, '$& (property "ki_locked" "" (at 0 0 0))'), at = dropped.length;
+  I.readSet([file("root.kicad_sch", locked)], {fidelity: {add, track() {}, produced() {}, note() {}}});
+  assert.equal(dropped.slice(at).filter(r => /no lock on the units/.test(r)).length, 1);
+  const project = A.project("Fields"); project.documents = result.documents; project.library = result.library;
+  const out = WaffleKiCadSchematic.exportSheet(project, doc).content, again = I.readSet([file("again.kicad_sch", out)])[0];
+  assert.equal(out.match(/"ki_keywords" "EMI filter"/g)?.length, 1);
+  Object.assign(defOf("FL2").parameters, {Keywords: "", KEYWORDS: "other case", "Footprint Filters": "R_*"});
+  for (const text of [WaffleKiCadSchematic.exportSheet(project, doc).content, [WaffleKiCadLibraryExport.exportSymLib([defOf("FL2")])].flat().map(f => f.content).join("")]) assert.match(text, /"ki_keywords" "other case"[^]*"ki_fp_filters" "R_\*"/);
+  assert.doesNotMatch(out, /"(Keywords|Footprint filters)"/, "not fields of the placed symbol");
+  assert.deepEqual(again.library.find(d => d.id === again.documents[0].items.find(i => i.ref === "FL1").def).parameters, defOf("FL1").parameters);
+  console.log("PASS KiCad sheet: search words, footprint filters and fields of library symbols; fields of labels");
+}
+// A drawing on the fabrication layer of the side its part is not on stays on that layer, out and back.
+{
+  const text = fs.readFileSync(path.join(__dirname, "../fixtures/census/kicad/two-layer.kicad_pcb"), "utf8");
+  const fab = read => { const doc = read.documents[0]; return read.library.find(d => d.id === doc.items.find(i => i.ref === "J1").def).footprint.shapes.filter(s => s.kind === "path").map(s => s.layer || s.style); };
+  const [read] = I.readSet([file("two-layer.kicad_pcb", text)]), project = A.project("Fab");
+  assert.deepEqual(fab(read), ["package", "Mechanical 13"]);
+  project.documents = read.documents; project.library = read.library;
+  assert.deepEqual(fab(I.readSet([file("again.kicad_pcb", K.exportBoard(project, read.documents[0]).content)])[0]), ["package", "Mechanical 13"]);
+  console.log("PASS KiCad fabrication drawing on the other side of its part");
 }

@@ -259,7 +259,7 @@ globalThis.WaffleAltiumExport = (() => {
     // Imports before sourceSheetVersion read the fraction ten times too long. What they read is written back the same way,
     // with the mark of those entries (sch-import.js entryProps). An item from a binary file tells by itself which import
     // read it, as a merge can bring items of both to one sheet. A text file's items have no schSource.
-    const olderText = /\.schdoc$/i.test(doc.sourceName || "") && doc.sourceSheetVersion !== 1 && !doc.items.some(i => i.schSource);
+    const olderText = /\.schdoc$/i.test(doc.sourceName || "") && !doc.sourceSheetVersion && !doc.items.some(i => i.schSource);
     // The record of an entry, with the fields that Altium has on every one.
     const entry = (owner, record, i, e, ink, fields) => {
       const older = i.schSource ? i.schSource.entries !== 1 : olderText, entryUnit = older ? 100000 : 1000000;
@@ -348,7 +348,7 @@ globalThis.WaffleAltiumExport = (() => {
           const swapPart = AR.formatSwapIdPart(pin.partSwapGroup, pin.partSwapSeq);
           owned(owner, gate, [["RECORD", 2], ["OWNERPARTDISPLAYMODE", activeMode], ["ELECTRICAL", AR.pinElectricalCode(pin.electrical)], ["PINCONGLOMERATE", flags],
             ...dxp("PINLENGTH", len), ...at("LOCATION", wb), ["NAME", text(pin.name || "")], ["DESIGNATOR", text(pin.number || "")],
-            ...(swapId && swapId !== "0" ? [["SWAPIDPIN", swapId]] : []), ...(swapPart ? [["SWAPIDPART", swapPart]] : [])]);
+            ...(swapId && swapId !== "0" ? [["SWAPIDPIN", swapId]] : []), ...(swapPart ? [["SWAPIDPART", swapPart]] : []), ...AR.pinFunctions(pin)]);
           counts.pins++;
         }
         view.shapes.forEach((s, k) => { if (!used.has(k)) shapeRecords(owner, gate, s, world, activeMode, placed); });
@@ -466,7 +466,7 @@ globalThis.WaffleAltiumExport = (() => {
         const rich=i.richText || i.math || i.widget || i.calculation || i.sticky || i.callout;
         const note=rich && globalThis.WaffleNotebook?.describe(project,doc,i);
         const value=note?.text ?? i.text ?? "",x0=Math.min(i.x,i.x+i.w),x1=Math.max(i.x,i.x+i.w),y0=Math.min(i.y,i.y+i.h),y1=Math.max(i.y,i.y+i.h);
-        push([["RECORD",i.note?209:28],...at("LOCATION",[x0,y1]),...at("CORNER",[x1,y0]),["FONTID",1],["WORDWRAP","T"],["CLIPTORECT","T"],
+        push([["RECORD",i.note?209:28],...at("LOCATION",[x0,y1]),...at("CORNER",[x1,y0]),["FONTID",i.size>0?fonts.id({family:"Times New Roman",size:i.size}):1],...(i.fill?[["AREACOLOR",AR.colorRef(i.fill,16777215)],["ISSOLID","T"]]:[]),["COLOR",AR.colorRef(i.schPaint?.ink,i.note?40371:0)],["TEXTCOLOR",AR.colorRef(i.schPaint?.textInk,8388608)],["WORDWRAP","T"],["CLIPTORECT","T"],
           ["SHOWBORDER",T(i.border!==false)],["ALIGNMENT",1],["TEXT",text(value.replace(/\r?\n/g,"~1"))]]);counts.graphics++;
         if(rich) report(note?"Notebook content was exported as a static text frame with its current field values.":"Notebook content used its plain-text projection because its field reader was unavailable.");
       } else if (i.kind === "compilemask") {
@@ -758,6 +758,19 @@ globalThis.WaffleAltiumExport = (() => {
     });
     return out;
   }
+  // The mask and overlay colours of the stack, as the 3D view that Altium saves with a board. The view replaces all of
+  // Altium's own 3D settings, so the rest of it is what Altium itself writes: without it a layer could be black or hidden.
+  const VIEW_3D = "`RECORD=Board`CFGALL.CONFIGURATIONKIND=3`CFG3D.POSITIVETOPSOLDERMASK=TRUE`CFG3D.POSITIVEBOTTOMSOLDERMASK=TRUE`CFG3D.SHOWCOMPONENTBODIES=TRUE`CFG3D.SHOWCOMPONENTSTEPMODELS=TRUE" +
+    "`CFG3D.SHOWBOARDCORE=TRUE`CFG3D.SHOWBOARDPREPREG=TRUE`CFG3D.SHOWTOPSILKSCREEN=TRUE`CFG3D.SHOWBOTSILKSCREEN=TRUE`CFG3D.SHOWCUTOUTS=TRUE`CFG3D.USESYSCOLORSFOR3D=FALSE" +
+    "`CFG3D.WORKSPACECOLOR=16777215`CFG3D.BOARDCORECOLOR=13491161`CFG3D.BOARDPREPREGCOLOR=0`CFG3D.COPPERCOLOR=2402753`CFG3D.WORKSPACECOLOROPACITY=1.000000`CFG3D.BOARDCORECOLOROPACITY=0.500000" +
+    "`CFG3D.BOARDPREPREGCOLOROPACITY=0.500000`CFG3D.TOPSOLDERMASKCOLOROPACITY=0.900000`CFG3D.BOTSOLDERMASKCOLOROPACITY=0.900000`CFG3D.COPPERCOLOROPACITY=1.000000" +
+    "`CFG3D.TOPSILKSCREENCOLOROPACITY=1.000000`CFG3D.BOTSILKSCREENCOLOROPACITY=1.000000`CFG3D.BOARDTHICKNESSSCALING=1.000000`CFG3D.EYEDIST=2000";
+  function viewFields(doc, {mask, silk}) {
+    if (!(mask.Top || mask.Bottom || silk.Top || silk.Bottom)) return [];
+    const drawn = WaffleStackup.boardColors(doc), color = side => "`CFG3D." + side.toUpperCase().slice(0, 3);
+    return [["3DCONFIGTYPE", ".config_3d"], ["3DCONFIGURATION", VIEW_3D + ["Top", "Bottom"].map(side =>
+      color(side) + "SOLDERMASKCOLOR=" + AR.colorRef(mask[side] || drawn.mask, 0x26540d) + color(side) + "SILKSCREENCOLOR=" + AR.colorRef(silk[side] || drawn.silk[side], 0xf0f0f0)).join("")]];
+  }
   function exportBoard(project, requested, modelFiles = new Map(), observer, names, nets) {
     const Atr = A(), doc = typeof requested === "string" ? project.documents.find(d => d.id === requested) : requested;
     if (doc?.kind !== "pcb") throw Error("Choose a PCB layout to export.");
@@ -871,26 +884,12 @@ globalThis.WaffleAltiumExport = (() => {
     const sourceClasses = globalThis.WaffleAltiumRules?.classes?.(doc.sourceClasses || []);
     board.push(...pinPairFields(project, doc, defs, sourceClasses));
     const outline = doc.outline || [];
-    // An arc's first vertex. An adjacent line retains the shared source vertex. Rounding the center
-    // and radius separately can put its computed location one native tick away.
-    function arcStart(edges, k) {
-      const edge = edges[k], previous = edges[(k + edges.length - 1) % edges.length];
-      const point = Atr.arcPoint(edge,edge.start), end = previous.kind === "line" && previous.b;
-      return end && Math.max(Math.abs(end[0]-point[0]),Math.abs(end[1]-point[1])) <= 2*MIL/10000 ? end : point;
-    }
-    function contourFields(segments, vertices = null) {
-      return segments.flatMap((g, k) => {
-        const arc = g.kind === "arc", p = vertices?.[k] || (arc ? arcStart(segments, k) : g.a);
-        return [["KIND" + k, arc ? 1 : 0], ...XY("VX" + k, "VY" + k, p),
-          ["CX" + k, arc ? X(g.c[0]) : "0mil"], ["CY" + k, arc ? Y(g.c[1]) : "0mil"],
-          ["SA" + k, arc ? g.ccw ? g.start : g.end : 0], ["EA" + k, arc ? g.ccw ? g.end : g.start : 0], ["R" + k, arc ? mil(g.r) : "0mil"]];
-      });
-    }
+    const contourFields = (segments, vertices) => AR.contourFields(segments, X, Y, vertices);
     const perimeter = globalThis.WaffleBoardShape?.fresh(doc)?.contour;
     if (outline.length >= 3) {
       // A Board uses consecutive vertex pairs. The last row terminates its last edge.
       const edges = perimeter ? perimeter.slice() : outline.map(a => ({kind:"line",a}));
-      const vertices = edges.map((edge, k) => edge.kind === "arc" ? arcStart(edges, k) : edge.a);
+      const vertices = edges.map((edge, k) => edge.kind === "arc" ? AR.arcStart(edges, k) : edge.a);
       const start = vertices[0];
       // Board6 and saved projects can already include the closing row as a zero-length line.
       while (edges.length > 1) {
@@ -1082,9 +1081,11 @@ globalThis.WaffleAltiumExport = (() => {
       board.push([side + "HEIGHT", mil(mask ? mask.thickness ?? .01016 : 0)], [side + "MATERIAL", text(mask?.material || "Solder Resist")], [side + "CONST", n4(mask?.dk || 3.5)]);
     }
     for (let k = 1; k <= 16; k++) { const name = doc.layerNames?.[AR.pcbLayerFromAltium(56 + k)]; if (name) board.push(["LAYER" + (56 + k) + "NAME", text(name)]); }
+    const colors = stack ? WaffleStackup.painted(stack) : null;
+    if (colors) board.push(...viewFields(doc, colors));
     push(board);
     const boardLine = lines.length - 1;
-    netList.forEach((name, k) => { push([["RECORD", "Net"], ["ID", k], ["NAME", netText.get(name)]]); counts.nets++; });
+    netList.forEach((name, k) => { push([["RECORD", "Net"], ["ID", k], ["NAME", netText.get(name)], ...(AR.colorRef(doc.netColors?.[name]) != null ? [["COLOR", AR.colorRef(doc.netColors[name])], ["OVERRIDECOLORFORDRAW", "TRUE"]] : [])]); counts.nets++; });
     // Primitives. owner: component ID or null.
     const ownerField = owner => owner == null ? [] : [["COMPONENT", owner]];
     const zones = doc.items.filter(i => i.kind === "polygon" && !i.cutout && i.points?.length >= 3 && COPPER.test(i.layer || "") && copperLayerOf(i.layer));
@@ -1641,6 +1642,8 @@ globalThis.WaffleAltiumExport = (() => {
       report(msg);
       observer?.observed(doc, {id: "impedance-profiles"}, "Impedance profile", "dropped", msg);
     }
+    const unwritten = WaffleStackupMaterials.unwritten(doc.stackup, ["dk", "material", ...(colors && !colors.rest ? ["color"] : [])]);
+    if (unwritten) { report(unwritten); observer?.observed(doc, {id: "stack-fields"}, "Layer stack", "approximated", unwritten); }
     if (doc.lengthTuning?.meanders?.length) {
       const n = doc.lengthTuning.meanders.length, msg = n + (n === 1 ? " parametric length-tuning meander was" : " parametric length-tuning meanders were") + " written as static copper tracks without SmartUnion accordion metadata.";
       report(msg);

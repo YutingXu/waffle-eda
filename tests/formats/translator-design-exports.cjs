@@ -26,6 +26,15 @@ function run(id, direction, value, options = {}) {
 }
 const fixture = path.join(__dirname,"../fixtures/altium/pidp11-io-expander");
 {
+  // KiCad gets the words and the size of a text frame. What else it has is named, and the frame is not called kept.
+  const source=A.project("Frames"),doc=source.documents[0],frame={kind:"textframe",x:0,y:0,w:20,h:10,text:"Words"}; source.documents=[doc];
+  const looks=[{},{fill:"#000080"},{schPaint:{ink:"#ff0000",textInk:"#ffffff"}},{border:false},{fill:"#000080",schPaint:{ink:"#ff0000",textInk:"#ffffff"},border:false}];
+  doc.items.push(...looks.map((look,n)=>({id:"frame-"+n,...frame,...look})));
+  const says=list=>"Not written of a text frame: "+list+".";
+  assert.deepEqual(run("kicad","export",source,{scope:"document",documentId:doc.id}).rows.filter(r=>r.kind==="textframe").map(r=>[r.status,r.reason||""]),[["kept",""],
+    ...["fill colour","line and text colour","that it has no border","fill colour, line and text colour, that it has no border"].map(s=>["approximated",says(s)])]);
+}
+{
   const source=A.project("Connector shapes"),doc=source.documents[0];
   source.documents=[doc];
   for (const [n,io] of [undefined,"unspecified","input","output","bidirectional"].entries()) {
@@ -218,6 +227,11 @@ assert.equal(nativeDef.source,undefined); assert.equal(nativeDef.libraryRef.libr
   assert.ok(!altiumProject.rows.some(r => r.kind === "Assembly variant" && r.status === "dropped"));
   const kicadProject = run("kicad","export",withVariant,{scope:"project",usedFeatures:true});
   assert.ok(kicadProject.rows.some(r => r.kind === "Assembly variant" && r.status === "dropped"));
+  // The colours of nets go to Altium only. The others say for how many nets they are left out.
+  const board = withVariant.documents.find(d => d.kind === "pcb"), sheet = withVariant.documents.find(d => d.kind === "schematic"); board.netColors = {A:"#ff0000", B:"#000000"};
+  const colours = (id, options) => run(id,"export",withVariant,options).rows.filter(r => r.kind === "Net colour").map(r => [r.status, r.count]);
+  assert.deepEqual([colours("altium",{scope:"project"}), colours("kicad",{scope:"project"}), colours("eagle",{scope:"project"}), colours("easyeda",{scope:"project"}),
+    colours("kicad",{scope:"document",documentId:board.id}), colours("kicad",{scope:"document",documentId:sheet.id})], [[], [["dropped", 2]], [["dropped", 2]], [["dropped", 2]], [["dropped", 2]], []]);
 }
 {
   // #380: compile masks in every schematic writer. KiCad, EAGLE and EasyEDA have none: each writes what a

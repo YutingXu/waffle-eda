@@ -5,7 +5,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 for (const n of ["model", "sch-objects", "hierarchy", "spatial", "board-shape", "board-shape-sources", "net-intent", "signals", "altium-rules", "altium-ids", "component-classes",
   "query", "pcb-appearance", "pcb-draw", "pcb-pours", "stackup", "viastack", "rules", "project-rules", "polygon-pour", "pcb-text-rich", "pcb-text", "rigid-flex", "flex-fold", "zip",
-  "variants", "bom", "erc", "sexpr", "source-file", "pcb-import", "import-formats", "import-kicad", "import-eagle", "import-easyeda-log", "import-easyeda", "import-link", "io", "altium-rule-conversion", "import-rules",
+  "variants", "bom", "erc", "sexpr", "source-file", "pcb-import", "import-formats", "import-kicad", "import-eagle", "import-easyeda-log", "import-easyeda", "import-easyeda-pro", "import-link", "io", "altium-rule-conversion", "import-rules",
   "translator-table", "translator-registry", "translator-provenance", "translator-adapters", "translator-manufacturing", "translators", "kicad-export", "kicad-schematic", "export-eagle",
   "export-easyeda", "export-easyeda-standard", "export-easyeda-pro", "mcad-xml", "mcad", "mcad-idx", "mcad-idf", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"]) require(require("../support/app-source-paths.cjs").appFile(n + ".js"));
 const T = WaffleTranslators, S = WaffleBoardShape, enc = new TextEncoder(), sink = {add() {}};

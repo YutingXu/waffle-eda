@@ -306,7 +306,6 @@ globalThis.WaffleLibrary = (() => {
   // Which stored pin text shows each pin's name and number: a definition's text on the sheet
   // (Waffle.shownPinText, none for a part that stores none), or null for a gated symbol saved
   // before its pin text moved into schDrawing, whose pin flags still say what its text shapes show.
-  const PIN_TEXT_PAINT = ["nameFont", "numberFont", "nameMargin", "numberMargin"];
   function storedPinText(symbol, def) {
     const shown = A.shownPinText(def);
     return shown.length || !(symbol?.shapes || []).some(s => s.pinArt && s.kind === "text") ? shown : null;
@@ -328,7 +327,7 @@ globalThis.WaffleLibrary = (() => {
       const dm = Number.isInteger(p.displayMode) && p.displayMode >= 0 ? p.displayMode : (p.alt === true ? 1 : p.alt === false ? 0 : undefined);
       const pin = {...p, number: String(p.number), name: p.name ?? "", electrical: p.electrical ?? 4, length, orientation: orientationOf(dir), ...(dm != null ? {displayMode: dm} : {}), ...(Object.keys(extra).length ? {extra} : {})};
       if (text && !p.hidden) {
-        const t = A.pinTextFor(p, text, used), paint = t && Object.fromEntries(PIN_TEXT_PAINT.filter(k => t[k] != null).map(k => [k, t[k]]));
+        const t = A.pinTextFor(p, text, used), paint = t && Object.fromEntries(A.PIN_TEXT_PAINT.filter(k => t[k] != null).map(k => [k, t[k]]));
         const stored = {hideName: !!p.hideName, hideNumber: !!p.hideNumber};
         const hide = {hideName: pin.name ? !t?.name : stored.hideName, hideNumber: pin.number ? !t?.number : stored.hideNumber};
         delete pin.hideName; delete pin.hideNumber; delete pin.textPaint;

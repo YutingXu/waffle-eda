@@ -69,11 +69,9 @@ globalThis.WaffleKiCadRecords = (() => {
   // A source lock, in each way KiCad writes one: bare "locked" (KiCad 6-7), "(locked)", or "(locked yes)" (KiCad 8+).
   const lockedOf = (nd, from = 1) => isL(nd) && (nd.slice(from).includes("locked") || (l => !!l && (l.length === 1 || l[1] === "yes"))(oneOf(nd, "locked")));
   const strokeWidth = nd => numOf(valOf(nd, "width") ?? valOf(oneOf(nd, "stroke"), "width"), 0);
+  const fillType = nd => { const f = oneOf(nd, "fill"); return f && isL(f[1]) ? f[1][1] : f?.[1]; };
   function fillOn(nd) {
-    const f = oneOf(nd, "fill");
-    if (!f) return false;
-    const t = isL(f[1]) ? f[1][1] : f[1];
-    return ["solid", "yes", "background", "outline", "color"].includes(t);
+    return ["solid", "yes", "background", "outline", "color"].includes(fillType(nd));
   }
   const textSize = nd => numOf(oneOf(oneOf(oneOf(nd, "effects"), "font"), "size")?.[1], 1.27);
   // How far below a text's anchor KiCad stands its letters, in text heights (kicad-cli 10); Waffle's anchor is that line.
@@ -389,6 +387,17 @@ globalThis.WaffleKiCadRecords = (() => {
     return "";
   }
 
+  // A symbol's datasheet, search words and footprint filters, as its definition's parameters hold them. props: its fields by name.
+  // Why the import leaves out ki_locked, on a symbol with more than one unit.
+  const UNIT_LOCK = "Waffle has no lock on the units of a symbol. It exchanges only units in a swap group, and KiCad will exchange these.";
+  function symbolParameters(props) {
+    const text = key => String(props[key] ?? "").trim(), datasheet = text("Datasheet");
+    return Object.fromEntries([["DATASHEET", datasheet === "~" ? "" : datasheet], ["Keywords", text("ki_keywords")], ["Footprint filters", text("ki_fp_filters")]].filter(([, value]) => value));
+  }
+  // The search words and footprint filters among a definition's parameters, as KiCad's own fields. Waffle reads names in any case.
+  const SEARCH_NAMES = Object.freeze({KEYWORDS: "ki_keywords", "FOOTPRINT FILTERS": "ki_fp_filters"});
+  const searchFields = parameters => Object.entries(parameters || {}).filter(([key, value]) => value && Object.hasOwn(SEARCH_NAMES, key.toUpperCase())).map(([key, value]) => [SEARCH_NAMES[key.toUpperCase()], String(value)]);
+
   // ---------------------------------------------------------------- 3D models of a footprint
   // The (model ...) records of a footprint (board file, library file) -> {kept: {model3d, bodyModels}, rows}. The first is the
   // footprint's model3d, {file, link?, offset, rotation, scale?, hidden?}; the others are in model3d.more, each with its own pose, and name their
@@ -425,7 +434,7 @@ globalThis.WaffleKiCadRecords = (() => {
   // or from its model folders for a .3dshapes one. One on somebody's disk keeps only the name.
   const LOCAL = /^[\\/]|^~|:/;
   function modelPath(name) {
-    const path = name.replace(/\\/g, "/").replace(/^:([A-Za-z_]\w*):\/?/, "${$1}/").replace(/^\$\((\w+)\)/, "${$1}").replace(/\.wrl$/i, ".step"), file = path.split("/").at(-1);
+    const path = name.replace(/\\/g, "/").replace(/^:([A-Za-z_]\w*):\/?/, "${$1}/").replace(/^\$\((\w+)\)/, "${$1}").replace(/(?!^)\/{2,}/g, "/").replace(/\.wrl$/i, ".step"), file = path.split("/").at(-1);
     if (/^\$\{KICAD[0-9]*_3DMODEL_DIR\}\//i.test(path)) return {file: path};
     if (/^\$\{\w+\}\//.test(path)) return {file, link: path};
     if (LOCAL.test(path)) return {file};
@@ -435,7 +444,7 @@ globalThis.WaffleKiCadRecords = (() => {
   return Object.freeze({
     KICAD_MAX, readModels, modelPath,
     r4, n, q, point, point4, pts, at, stroke, fill, effects, property, uuid, tstamp, locked,
-    lockedOf, strokeWidth, fillOn, textSize, textBaseline, hidden, unescapeString, plain, wildcard,
+    lockedOf, strokeWidth, fillType, fillOn, textSize, textBaseline, hidden, unescapeString, plain, wildcard,
     n360, normAngle, symPointFromKiCad, symPointToKiCad,
     uid,
     TECH_LAYERS, PAD_FILMS_FROM_KICAD,
@@ -443,7 +452,7 @@ globalThis.WaffleKiCadRecords = (() => {
     PAD_SHAPES_FROM_KICAD, signedArea, parametricPad,
     PIN_ELECTRICAL_FROM_KICAD, PIN_ELECTRICAL_TO_KICAD, kicadPinElectricalToWaffle, wafflePinElectricalToKiCad,
     kicadPinStyleToWaffle, wafflePinStyleToKiCad, LABEL_IO_FROM_KICAD,
-    nameFor, safeName, footprintId, sourceUuid, repeatedSources, symbolUuid, sheetSymbolUuid, sheetUuid, keyOf, sourceKey, keyUuid, settledMid, datasheetOf
+    nameFor, safeName, footprintId, sourceUuid, repeatedSources, symbolUuid, sheetSymbolUuid, sheetUuid, keyOf, sourceKey, keyUuid, settledMid, datasheetOf, symbolParameters, UNIT_LOCK, searchFields, SEARCH_NAMES
   });
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleKiCadRecords;

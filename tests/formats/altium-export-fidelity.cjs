@@ -571,6 +571,16 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   const kBack = viaSchLib(kicad);
   assert.deepEqual(flags(kBack), [["1", true, false]], "a KiCad import keeps its own flags");
   assert.equal(kBack.symbol.shapes.filter(s => s.kind === "text" && !s.schPaint?.pinNameFallback).length, 0, "its drawn name is not written twice");
+  // A library has one font for all pins: another font or a margin is reported, for a name or number that shows.
+  const font2 = {family: "Courier", size: 3}, text = (own = {}) => ({start: [-2, 0], end: [-5, 0], direction: [1, 0], name: "IN", number: "1", ...own});
+  const lead = (id, pin, pins, pinFont) => ({id, name: id, prefix: "U", symbol: {shapes: [], pins: [{number: "1", name: "IN", electrical: 0, x: -5, y: 0, length: 2.54, orientation: "left", ...pin}]},
+    schDrawing: {...pinFont && {pinFont}, pins}});
+  const noted = (...defs) => { const p = A.project("Fonts"); p.library = defs; return WaffleTranslators.export("altium", p, {scope: "schlib", name: "Fonts"}).report.notes.filter(n => /^Pin names and numbers with another font/.test(n)).length; };
+  const first = lead("a", {}, [text()], font2);
+  for (const [why, want, ...defs] of [["one font", 0, first, lead("b", {}, [text()], font2)], ["no font", 1, first, lead("b", {}, [text()])], ["hidden pin", 0, first, lead("b", {hidden: true}, [])],
+    ["nameFont", 1, lead("a", {}, [text({nameFont: font2})])], ["numberFont", 1, lead("a", {}, [text({numberFont: font2})])], ["numberMargin", 1, lead("a", {}, [text({numberMargin: 1})])],
+    ["a name that is not shown", 0, lead("a", {}, [text({name: "", nameFont: font2, nameMargin: 1})])], ["a number that is not shown", 0, lead("a", {}, [text({number: "", numberFont: font2, numberMargin: 1})])]])
+    assert.equal(noted(...defs), want, why);
   console.log("PASS pin names and numbers export as the sheet shows them; Altium and KiCad originals keep their own");
 }
 
@@ -1020,6 +1030,18 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
     }
   };
   const hidRead = WaffleAltiumIO.read("hid.SchLib", X.exportSchLib([hidSym]).bytes);
+  // The colour of a net's copper is written.
+  const tinted = A.project("Tinted"), tintedBoard = tinted.documents.find(d => d.kind === "pcb");
+  tintedBoard.items.push(...["A", "B"].map((net, k) => ({id: "t" + k, kind: "track", points: [[0, k], [5, k]], width: .2, layer: "Top", net}))); tintedBoard.netColors = {A: "#12ab00"};
+  const tintedFile = X.exportBoard(tinted, tintedBoard);
+  assert.deepEqual(WaffleAltiumIO.read(tintedFile.name, tintedFile.bytes).documents[0].netColors, {A: "#12ab00"});
+  // Black is 0, which a library leaves out as a sheet does: it is written and read as black.
+  const dark = {id: "dark", name: "Dark", prefix: "U", value: "", symbol: {pins: [], shapes: [{kind: "path", points: [[0, 0], [5.08, 2.54]], schPaint: {ink: "#000000", width: 0.254}}]}};
+  const bytesOf = X.exportSchLib([dark]).bytes, inks = bytes => WaffleAltiumIO.read("Dark.SchLib", bytes).library[0].symbol.shapes.map(s => s.schPaint.ink);
+  const without = CFB.read(bytesOf, {type: "array"}), at = without.FullPaths.findIndex(p => /Dark\/Data$/.test(p)), data = Buffer.from(without.FileIndex[at].content).toString("latin1");
+  assert.match(data, /\|COLOR=0(?=[|\0])/);
+  without.FileIndex[at].content = Buffer.from(data.replace(/\|COLOR=0(?=[|\0])/, "|C=00000"), "latin1");
+  assert.deepEqual([bytesOf, new Uint8Array(CFB.write(without, {type: "buffer"}))].map(inks), [["#000000"], ["#000000"]]);
   assert.equal(hidRead.library[0].symbol.shapes.filter(s => s.kind === "path").length, 1, "visible pin retains its lead when overlapping hidden pin precedes it");
 
   // Round-3 polish checks: Bottom-side TH (no Bottom silk) keeps its body over its pins, same-named footprints with colliding b.modelId + distinct bodyModels do not false-dedup, empty-ring STEP does not embed orphan stream
