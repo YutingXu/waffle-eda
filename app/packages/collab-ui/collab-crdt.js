@@ -1701,7 +1701,14 @@ globalThis.WaffleCollabCRDT = (() => {
         const addDoc = p => { if (p && p !== DOCS && p !== LIB && p !== REVIEW && !widgetPath(p)) docIds.add(p); };
         if (node.parent === DOCS) docIds.add(id);
         else addDoc(node.parent);
-        if (op.t === "add" && !wpath) { addDoc(op.p); addDoc(prev?.p?.v); }
+        if (op.t === "add" && !wpath) {
+          addDoc(op.p); addDoc(prev?.p?.v);
+          if (prev?.p && node.pts) {
+            const nextLoc = writeReg({v: node.parent, ts: node.pts, writers: node.locations},
+              redo ? op.p : prev.p.v, {c: clock + 1, r: replica}, redo ? op.ts.c : prev.p.at);
+            addDoc(nextLoc?.v);
+          }
+        }
         if (docIds.size) {
           for (const docId of docIds) if (test(obj, key, op.v, prev?.v, docId)) return true;
         } else if (test(obj, key, op.v, prev?.v, node.parent)) return true;

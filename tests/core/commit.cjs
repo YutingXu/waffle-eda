@@ -300,6 +300,22 @@ require("../support/async-suite.cjs")(async () => {
     const bareDocHint = C.run(mkScopedHost(() => []), () => {}, {touched: {doc: proj.documents[0]}});
     eq(bareDocHint.refused?.code, "held", "bare {doc} hint checks doc.id against guardObjects");
     held.delete("d1");
+    // Numeric follower `did` counts (e.g. dynamic-symbols returning [1]) trigger post-follower lock checks.
+    let dynRuns = 0;
+    C.follower({id: "test-numeric-did", stage: "library", title: "Numeric did", reads: () => true,
+      settle: () => ({did: [++dynRuns === 1 ? 1 : 0]})});
+    try {
+      let calls = 0;
+      const dynHit = C.run(mkScopedHost(() => (++calls === 1 ? ["t1"] : ["other-item"])), () => {}, {documents: ["d1"], scoped: true});
+      eq(dynHit.refused?.code, "held", "numeric did > 0 triggers post-follower changedIds lock check");
+      eq(calls, 2, "post-follower changedIds ran after numeric did > 0");
+      calls = 0;
+      const dynNoop = C.run(mkScopedHost(() => { calls++; return ["t1"]; }), () => {}, {documents: ["d1"], scoped: true});
+      assert.ok(!dynNoop.refused, "numeric did === 0 does not run spurious post-follower pass");
+      eq(calls, 1, "numeric did === 0 skips second changedIds pass");
+    } finally {
+      C.follower({id: "test-numeric-did", stage: "library", title: "Numeric did", reads: () => false, settle: () => null});
+    }
     // skipCollab suppresses collab gates while preserving host.closed
     const skipped = C.run(mkScopedHost(() => ["other-item"], {skipCollab: true}), () => {}, {documents: ["locked-doc"], scoped: true});
     assert.ok(!skipped.refused, "skipCollab suppresses collab document and object gates");

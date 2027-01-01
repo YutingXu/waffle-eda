@@ -765,4 +765,22 @@ function replay(base, batches, check) {
   assert.ok(remRes.applied > 0);
   A.validate(clone(a.project()));
 }
+{
+  // historyTouches reports both current and destination documents when undoing a cross-doc move of a seeded item.
+  const base = fixture();
+  const doc1 = base.documents[0];
+  const doc2 = {...clone(doc1), id: "doc2", name: "Sheet 2", items: []};
+  base.documents.push(doc2);
+  const seedId = doc1.items[0].id;
+  const r = C.create({replica: "alice", project: clone(base)});
+  const moved = clone(r.project());
+  const d1 = moved.documents.find(d => d.id === doc1.id), d2 = moved.documents.find(d => d.id === "doc2");
+  d2.items.push(d1.items.splice(d1.items.findIndex(i => i.id === seedId), 1)[0]);
+  assert.ok(r.commit(moved), "cross-doc move of seeded item commits");
+  const seenDocs = new Set();
+  r.historyTouches(false, (_obj, _k, _v, _prev, docId) => { if (docId) seenDocs.add(docId); return false; });
+  assert.deepEqual([...seenDocs].sort(), [doc1.id, "doc2"].sort(), "historyTouches reports both destination and current docs on seeded move undo");
+  assert.ok(r.undo(), "undo moves seeded item back to doc1");
+  assert.ok(r.project().documents.find(d => d.id === doc1.id).items.some(i => i.id === seedId), "seeded item restored to doc1");
+}
 console.log("collab-crdt: ok");

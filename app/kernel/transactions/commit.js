@@ -3,7 +3,7 @@ if (!globalThis.WaffleKernelHost && typeof require === "function") require("../t
 if (!globalThis.WaffleCopper && typeof require === "function") require("../geometry/copper.js");
 // Unified design commit pipeline (app/kernel/transactions/commit.js): locks, collab policy, followers, revision guard.
 globalThis.WaffleCommit = (() => {
-  const R = () => globalThis.WaffleRevisionRecord, L = () => globalThis.Waffle.locks, Copper = globalThis.WaffleCopper;
+  const R = () => globalThis.WaffleRevisionRecord, L = () => globalThis.Waffle.locks, C = () => globalThis.WaffleCopper;
   const policy = () => globalThis.WaffleKernelHost?.get?.("collab") || null;
   function documentClosed(id, opts) {
     const p = policy();
@@ -29,11 +29,11 @@ globalThis.WaffleCommit = (() => {
   // Skips derived live pour caches (via WaffleCopper) while comparing authored document metadata.
   function docMetaJSON(doc) {
     if (!doc || typeof doc !== "object") return "";
-    const out = {}, staticPours = Copper.hasStaticArtwork(doc.pcbDrawing);
+    const copper = C(), out = {}, staticPours = copper ? copper.hasStaticArtwork(doc.pcbDrawing) : false;
     for (const k of Object.keys(doc).sort()) {
       if (k === "items" || doc[k] === undefined) continue;
       if (k === "sourcePourSignature") { if (staticPours) out[k] = doc[k]; continue; }
-      if (k === "pcbDrawing" && doc.kind === "pcb") { const d = Copper.authoredDrawing(doc[k]); if (d !== undefined) out[k] = d; continue; }
+      if (k === "pcbDrawing" && doc.kind === "pcb") { const d = copper ? copper.authoredDrawing(doc[k]) : doc[k]; if (d !== undefined) out[k] = d; continue; }
       out[k] = doc[k];
     }
     return JSON.stringify(out);
@@ -113,7 +113,7 @@ globalThis.WaffleCommit = (() => {
     if (!hint) return;
     for (const h of Array.isArray(hint) ? hint.flat(Infinity) : [hint]) if (hintTouchesDoc(h)) addIds(out, h.doc);
   }
-  const didChanged = e => !!e && typeof e === "object" && !!(e.items?.length || e.teardrops?.length || e.followed?.length || e.library?.length || e.meanders || e.changed || e.items?.message || e.items?.overridden);
+  const didChanged = e => typeof e === "number" ? e > 0 : !!e && typeof e === "object" && !!(e.items?.length || e.teardrops?.length || e.followed?.length || e.library?.length || e.meanders || e.changed || e.items?.message || e.items?.overridden);
   const followerChanged = r => !!r && !!(r.unknown || r.moved || r.touched?.length || r.held?.length || (Array.isArray(r.did) && r.did.some(didChanged)));
   function addFollowerDocs(out, r) {
     if (!r) return;
