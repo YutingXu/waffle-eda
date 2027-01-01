@@ -11,3 +11,5 @@
 /tests/fixtures/butter-acceptance/drop/body.step -text
 # Frozen CAD assets are addressed by the hash of their exact bytes.
 /tests/fixtures/cad-native/design-diff/assets/** -text
+# The OrCAD import test compares a design and its netlist as published.
+/tests/fixtures/orcad/** -text
