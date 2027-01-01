@@ -109,7 +109,7 @@ function assertNewInstance(copy, source) {
   A.validate(project);
 }
 
-// Descriptive fields (source, description, keywords) match when one side lacks them; two definitions
+// Descriptive fields (source, description, keywords, footprint filters) match when one side lacks them; two definitions
 // that both have one and differ stay two.
 {
   const project = importedProject(WaffleKiCadImport.readBoard("Described.kicad_pcb", `(kicad_pcb (version 20240108)
@@ -130,6 +130,8 @@ function assertNewInstance(copy, source) {
   assert.equal(project.library.length, 2);
   assert.notEqual(placedDef(blockOf({parameters:{Keywords:"second"}})), own.id, "different keywords too");
   assert.equal(project.library.length, 3);
+  own.parameters = {...own.parameters, "Footprint filters":"D_*"};
+  assert.equal(placedDef(blockOf({parameters:{Keywords:"first"}})), own.id, "a block from before the filters were kept reuses the board's");
   A.validate(project);
 }
 

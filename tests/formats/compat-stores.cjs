@@ -59,7 +59,7 @@ require("../support/async-suite.cjs")(async () => {
   const migrated = await S.refresh(folder, provider, {index: offline.index});
   deq([offline.library.defs[0].name, Boolean(offline.library.defs[0].stub), offline.index.version, migrated.index.version, migrated.stats.read,
     migrated.index.files[file].sha256, migrated.library.defs[0].id, (await S.refresh(folder, provider, {index: migrated.index})).stats.read],
-  ["TestPad_Test", true, 1, 5, 1, old.files[file].sha256, offline.library.defs[0].id, 0]);
-  for (const version of [2, 3, 4]) { const o = await S.refresh(folder, provider, {index: {...migrated.index, version}}); deq([o.index.version, o.stats.read], [5, 1]); }
-  await assert.rejects(S.refresh(folder, provider, {index: {...old, version: 6}}), /newer version/);
+  ["TestPad_Test", true, 1, 7, 1, old.files[file].sha256, offline.library.defs[0].id, 0]);
+  for (const version of [2, 3, 4, 5, 6]) { const o = await S.refresh(folder, provider, {index: {...migrated.index, version}}); deq([o.index.version, o.stats.read], [7, 1]); }
+  await assert.rejects(S.refresh(folder, provider, {index: {...old, version: 8}}), /newer version/);
 });

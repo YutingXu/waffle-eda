@@ -15,7 +15,7 @@ for (const mod of [
   "format-2-model", "translator-provenance", "translator-precision",
   "translator-table", "translator-registry", "translator-adapters",
   "translator-exports", "translators", "hierarchy", "signals",
-  "pcb-appearance", "stroke-font", "pcb-text", "wire-edit"
+  "pcb-appearance", "stroke-font", "pcb-text", "wire-edit", "sexpr", "kicad-records", "import-kicad"
 ]) require(appFile(mod));
 
 const A = Waffle;
@@ -943,6 +943,42 @@ function makeCompSch(ref, xMil, yMil, ownerIdx, uidSeed) {
     globalThis.WaffleAltiumExport = origAltiumExport;
   }
   console.log("PASS 14: P2 Altium ASCII project export surfaces offset and shift diagnostic");
+}
+
+// "Compare with original" (project-archive-ui.js) reads the source as the design was read: what a later version reads
+// otherwise is no change of the design.
+{
+  const fs = require("node:fs"), dir = require("node:path").join(__dirname, "../fixtures/altium/reads-0.8.10") + "/", stored = JSON.parse(fs.readFileSync(dir + "imports.json", "utf8"));
+  const looks = doc => clone(JSON.parse(JSON.stringify([doc.stackup, doc.netColors, doc.items.map(i => [i.kind, i.schPaint?.ink, i.maskExpansion?.toFixed(4)])])));
+  for (const name of ["Board.PcbDoc", "Sheet.SchDoc"]) {
+    const was = stored[name].documents[0], read = readings => looks(T.import([{name, bytes: new Uint8Array(fs.readFileSync(dir + name))}], {translator: "altium", readings}).model.documents[0]);
+    assert.deepEqual(read({[was.sourceSha256]: R.readOptions(was)}), looks(was), name + " is compared as it was read");
+    assert.notDeepEqual(read(), looks(was));
+  }
+  // An ASCII file has no record of its own of how it was read, and one that is chosen with files of another format is read so too.
+  const ascii = {"Signals.PcbDoc": ["|RECORD=Board|KIND=Protel_Advanced_PCB|VERSION=5.01", "|RECORD=Component|ID=0|LAYER=TOP|X=100mil|Y=100mil|PATTERN=CHIP|SOURCEDESIGNATOR=R1|NAMEON=FALSE",
+    "|RECORD=Pad|COMPONENT=0|LAYER=TOP|NAME=1|X=100mil|Y=100mil|XSIZE=40mil|YSIZE=40mil|SHAPE=RECTANGLE", "|RECORD=Text|COMPONENT=0|LAYER=TOPOVERLAY|X=100mil|Y=150mil|HEIGHT=40mil|WIDTH=6mil|TEXT=R1|DESIGNATOR=TRUE"],
+  "Signals.SchDoc": ["|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0|WEIGHT=3", "|RECORD=31|FONTIDCOUNT=1|SIZE1=10|FONTNAME1=Arial", "|RECORD=1|LIBREFERENCE=R|PARTCOUNT=2|CURRENTPARTID=1|UNIQUEID=ABCDEFGH|LOCATION.X=100|LOCATION.Y=100",
+    "|RECORD=41|OWNERINDEX=1|OWNERPARTID=-1|LOCATION.X=100|LOCATION.Y=90|NAME=Maker|TEXT=M|FONTID=1|COLOR=255"]};
+  const kicad = {name: "Other.kicad_sch", bytes: new TextEncoder().encode('(kicad_sch (version 20231120) (generator "eeschema") (paper "A4") (lib_symbols))')};
+  for (const [name, rows] of Object.entries(ascii)) for (const more of [[], [kicad]]) {
+    const files = [{name, bytes: new TextEncoder().encode(rows.join("\r\n"))}, ...more], {model, provenance} = T.import(files, {}), doc = model.documents.find(d => d.name === "Signals");
+    const again = detail => T.import(files, {identityBindings: provenance.identityBindings, readings: {[provenance.files[0].sha256]: {...R.readOptions(doc), ...detail}}}).model;
+    const items = m => clone(m.documents.find(d => d.name === "Signals").items);
+    assert.deepEqual(items(again()), items(model), name + " of " + files.length + " is compared as it was read");
+    assert.equal(again({detail: false}).documents.find(d => d.name === "Signals").sourceDetailVersion, undefined, "the reading reaches each file of a mixed import");
+    assert.ok(WafflePCB.polygon({POLYGONTYPE: "Split Plane", LAYER: "PLANE1", VX0: 0, VY0: 0, VX1: "9mil", VY1: 0, VX2: 0, VY2: "9mil"}, {planes: {PLANE1: "Inner 1"}}), "an earlier reading ends with its file");
+  }
+  // Part.json is what Waffle 0.8.10 kept of an import: the exact values too, by the shape of each footprint drawing.
+  const M = globalThis.WaffleFormat2Model, {model, provenance} = JSON.parse(fs.readFileSync(dir + "Part.json", "utf8")), bytes = new Uint8Array(fs.readFileSync(dir + "Part.PcbDoc"));
+  provenance.files[0].bytes = bytes; assert.ok(model.library[0].footprint.shapes[0].regionShape.sig && provenance.exactValues);
+  const saved = M.fromEditor(clone(model), {manifestPath: "A.waffle"}), native = M.projectOfFiles(new Map(saved.files.map(f => [f.path, WaffleFormat2.serialize(f.file)])), "A.waffle");
+  for (const from of [model, native]) for (const width of [null, .3]) {
+    const p = clone(from); if (width) p.documents[0].items.find(i => i.kind === "track").width = width;
+    const all = globalThis.WaffleTranslatorProvenance.toLegacy(p, [provenance]), copy = WaffleSourceCopy.prepare(all.documents[0], all.library, bytes, {project: all, provenance: [provenance]}).bytes;
+    if (width) assert.equal(WaffleAltiumIO.read("Part.PcbDoc", copy).documents[0].items.find(i => i.kind === "track").width.toFixed(3), "0.300"); else assert.deepEqual(Buffer.from(copy), Buffer.from(bytes));
+  }
+  console.log("PASS 15: an original is compared as its design was read");
 }
 
 console.log("ALL ALTIUM PATCH & TRANSLATOR SYSTEMIC TESTS PASSED.");

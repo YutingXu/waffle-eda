@@ -327,6 +327,7 @@ MODULES = ModuleTable({
     "import-eagle": _app("packages/import-export-eagle-easyeda/import-eagle", "import-formats-base", "component-families"),
     "import-easyeda-log": _app("packages/import-export-eagle-easyeda/import-easyeda-log"),
     "import-easyeda": _app("packages/import-export-eagle-easyeda/import-easyeda", "import-formats-base", "import-easyeda-log", "source-file"),
+    "import-easyeda-pro": _app("packages/import-export-eagle-easyeda/import-easyeda-pro", "import-easyeda"),
     "orcad-records": _app("packages/import-export-orcad/orcad-records", "source-file"),
     "import-orcad": _app("packages/import-export-orcad/import-orcad", "import-formats-base", "orcad-records", "sch-curves", "sch-objects", "hierarchy"),
     "export-eagle": _app("packages/import-export-eagle-easyeda/export-eagle", "model", "erc", "board-shape", "flex-transfer", "import-eagle", "source-file", "translator-provenance"),
@@ -354,7 +355,7 @@ MODULES = ModuleTable({
     "source-copy": _app("packages/translator-worker/source-copy", "altium-io", "sch-patch", "pcb-patch", "sch-harness", "import-link"),
     # Imported board rules (import_design source_rules "use"): Altium source rules -> doc.rules, stale pours repoured.
     "import-rules": _app("packages/translator-worker/import-rules", "rules", "altium-rule-conversion", "polygon-pour", optional=True),
-    "import-formats": (None, ("import-formats-base", "polygon-pour", "import-kicad", "library-import-kicad", "import-eagle", "import-easyeda", "import-orcad", "import-link", "board-shape-sources", "stackup", "hierarchy", "altium-io", "format-2-model"), False),
+    "import-formats": (None, ("import-formats-base", "polygon-pour", "import-kicad", "library-import-kicad", "import-eagle", "import-easyeda", "import-easyeda-pro", "import-orcad", "import-link", "board-shape-sources", "stackup", "hierarchy", "altium-io", "format-2-model"), False),
     "netlist": _app("packages/eco-netlist/netlist", "model", "hierarchy", optional=True),
     "dxf": _app("packages/mcad-dxf/dxf", "model", "board-shape", optional=True),
     "mcad": _app("packages/mcad-dxf/mcad", "model", "sha256", "board-shape", "board-edit", "step-export", "part-models", "stackup", optional=True),
@@ -503,6 +504,7 @@ MODULES = ModuleTable({
     # Library tools (create_footprint, create_symbol, validate_library_def, update_parts_from_library).
     "component-families": _app("packages/library/component-families", "model"),
     "library-pairing": _app("packages/library/library-pairing"),
+    "library-harvest": _app("packages/library/library-harvest", "model", "body-models", "library-pairing", "library-store"),
     "library-store": _app("packages/library/library-store", "layers", "sha256", "library-pairing"),  # content hashes, 3D blob table, health checks (library-management)
     "library": _app("packages/library/library-panel", "model", "parts", "component-families", "library-store", "wire-edit", "pcb-appearance", "board-edit"),
     # Package families for the wizard (footprint-packages.js installs into whichever loads second).

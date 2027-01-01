@@ -236,6 +236,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
     const named = shown.filter(p => p.name != null), mixed = list => new Set(list.map(Boolean)).size > 1;
     if (mixed(named.map(p => p.name)) || mixed(shown.map(p => p.number))) note("KiCad shows or hides pin names and numbers for a whole symbol. Symbols that hide only some of them show them all in KiCad.");
     const order = k => { const [u, m] = k.split("_"); return u * 10 + +m; };
+    if (def.schDrawing?.pinFont || def.schDrawing?.pins?.some(t => A.PIN_TEXT_PAINT.some(k => t[k] != null))) note("The fonts and margins of pin names and numbers are not written to KiCad, which draws them in its own font.");
     const pnOff = Number.isFinite(def.symbol.pinNamesOffset) ? r4(def.symbol.pinNamesOffset) : null;
     return {...count, flags: [...(shown.length && !shown.some(p => p.number) ? ["(pin_numbers hide)"] : []),
       shown.length && !shown.some(p => p.name) ? "(pin_names (offset " + (pnOff ?? 0) + ") hide)" : "(pin_names (offset " + (pnOff ?? 0.508) + "))"],
@@ -301,10 +302,9 @@ globalThis.WaffleKiCadLibraryExport = (() => {
         property("Description", descStr, [0, 0], 0, 1.27, true)
       ];
       const params = def.parameters || {};
-      if (params.Keywords) propLines.push(property("ki_keywords", String(params.Keywords), [0, 0], 0, 1.27, true));
-      if (params["Footprint filters"]) propLines.push(property("ki_fp_filters", String(params["Footprint filters"]), [0, 0], 0, 1.27, true));
+      for (const [field, text] of KR.searchFields(params)) propLines.push(property(field, text, [0, 0], 0, 1.27, true));
       for (const [pk, pv] of Object.entries(params)) {
-        if (!pk || pv == null || pv === "" || /^(Datasheet|Keywords|Footprint filters)$/i.test(pk)) continue;
+        if (!pk || pv == null || pv === "" || /^Datasheet$/i.test(pk) || Object.hasOwn(KR.SEARCH_NAMES, pk.toUpperCase())) continue;
         // KiCad reads these names, in any case, as its own fields.
         const own = {reference: prefix, value: valStr, footprint: fpValue, description: descStr}[pk.toLowerCase()];
         if (own != null || /^ki_/i.test(pk)) { if (String(pv) !== own) report("Parameters with the name of a KiCad field of its own were left out: " + pk + ".", symName); continue; }
@@ -384,7 +384,8 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       "  (generator_version " + q(GENERATOR_VERSION) + ")",
       "  (layer \"F.Cu\")"
     ];
-    if (def.description) lines.push("  (descr " + q(def.description) + ")");
+    const descr = fp.description || def.description;
+    if (descr) lines.push("  (descr " + q(descr) + ")");
     if (def.parameters?.Keywords) lines.push("  (tags " + q(String(def.parameters.Keywords)) + ")");
 
     lines.push(

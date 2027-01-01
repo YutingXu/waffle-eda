@@ -397,9 +397,10 @@ globalThis.WaffleSchAppearance = (() => {
   function resolveSpecialStrings(text,project,doc,{missing="*",now=null,sheetParams=true,projectParameters=undefined}={}){
     if(typeof text!=="string" || !text.includes("="))return text;
     let env;
+    const owner=project!==undefined?project:context;
     // A name with spaces is quoted, as in part text (Waffle.partText): ="Drawn By".
     return text.replace(SPECIAL_TOKEN,(all,lead,double,single,bare)=>{
-      env??=specialEnv(project||context,doc,now,sheetParams,projectParameters);
+      env??=specialEnv(owner,doc,now,sheetParams,projectParameters);
       const key=(double??single??bare).trim().toLowerCase();
       const find=k=>{for(const t of env.tables){const v=t.get(k);if(v)return v;}};
       const val=find(key)??(key==="company"||key==="companyname"?find(key==="company"?"companyname":"company"):undefined)??env.builtin[key];
@@ -407,16 +408,16 @@ globalThis.WaffleSchAppearance = (() => {
     });
   }
   // Display text on canvas: resolves special strings and C1.Field references when enabled, leaving raw authored text unmutated.
-  function displayText(text,doc,project,part,def){
+  function displayText(text,doc,project,part,def,projectParameters){
     let s=String(text??"");
     if(!convertSpecialStrings())return s;
+    const owner=project!==undefined?project:context;
     if(s.includes("=")){
       if(part && A.partText)s=A.partText(s,part,def);
-      s=resolveSpecialStrings(s,project||context,doc,{missing:"*"});
+      s=resolveSpecialStrings(s,owner,doc,{missing:"*",projectParameters});
     }
-    if(s.includes(".") && G.WaffleNoteFields?.resolveInlineText){
-      const proj=project||context;
-      if(proj) s=G.WaffleNoteFields.resolveInlineText(s,proj,doc);
+    if(s.includes(".") && G.WaffleNoteFields?.resolveInlineText && owner){
+      s=G.WaffleNoteFields.resolveInlineText(s,owner,doc);
     }
     return s;
   }
@@ -594,15 +595,17 @@ globalThis.WaffleSchAppearance = (() => {
       }
     }
   }
+  // A part's text with the name of its field before it, where the paint says to show one.
+  const captioned=(paint,text)=>(paint?.caption?paint.caption+": ":"")+text;
   // Designator and Comment are navy system-font text, like Altium's parameters.
-  function refs(ctx,i,pos,scale,selected,doc,def){
+  function refs(ctx,i,pos,scale,selected,doc,def,project,projectParameters){
     for(const [key,offset,show,defaultAt] of [["ref",i.refAt,i.showRef,pos.ref],["value",i.valueAt,i.showValue,pos.value]]){
       if(show===false||!i[key])continue;
       const at=offset?A.world(offset,i):defaultAt;if(!at)continue;
       const source=i.schPaint?.[key];
       const paint=source?{...source,angle:source.angle+(i.angle||0)}:{...face,align:offset?"left":pos.align};
-      const shown=key==="value"?displayText(i[key],doc,context,i,def):i[key];
-      glyph(ctx,shown,at[0],at[1],paint,scale,selected?select:null);
+      const shown=key==="value"?displayText(i[key],doc,project,i,def,projectParameters):i[key];
+      glyph(ctx,captioned(source,shown),at[0],at[1],paint,scale,selected?select:null);
     }
   }
   function portOutline(p){
@@ -650,9 +653,9 @@ globalThis.WaffleSchAppearance = (() => {
   // A plain label turned upside down (90 to 270 degrees, e.g. KiCad's 180 degree labels) is
   // drawn a half turn further and right-aligned: same anchor and side, readable text.
   const upsideDown=a=>{const v=((a||0)%360+360)%360;return v>=90-1e-9&&v<270-1e-9;};
-  function label(ctx,i,scale,highlight,doc){
+  function label(ctx,i,scale,highlight,doc,project,projectParameters){
     const p=i.schPaint,ink=highlight?select:p?.ink||(p?.type==="port"||p?.type==="power"?component:wire);
-    const shown=i.kind==="label"&&!p?.type?displayText(i.text,doc):i.text;
+    const shown=i.kind==="label"&&!p?.type?displayText(i.text,doc,project,undefined,undefined,projectParameters):i.text;
     ctx.save();ctx.translate(i.x,i.y);ctx.rotate(A.rad(i.angle||0));
     if(p?.type==="port"){
       ctx.translate(...p.offset);if(p.style>=4)ctx.rotate(-Math.PI/2);
@@ -726,9 +729,9 @@ globalThis.WaffleSchAppearance = (() => {
     for(const p of [[x,y],[r,y],[r,v],[x,v]]){const s=2.4/scale;ctx.fillStyle=select;ctx.fillRect(p[0]-s,p[1]-s,s*2,s*2);}
     ctx.restore();
   }
-  function labelBox(i,doc,shownText){
+  function labelBox(i,doc,shownText,project,projectParameters){
     const p=i.schPaint,fontSize=p?.size||i.size||2.032;
-    const shown=shownText!==undefined?shownText:(i.kind==="label"&&!p?.type?displayText(i.text,doc):i.text);
+    const shown=shownText!==undefined?shownText:(i.kind==="label"&&!p?.type?displayText(i.text,doc,project,undefined,undefined,projectParameters):i.text);
     const w=Math.max(fontSize,String(shown||"").length*fontSize*.9);
     let box,origin=[0,0],angle=0;
     if(p?.type==="port"){
@@ -747,7 +750,7 @@ globalThis.WaffleSchAppearance = (() => {
     const corners=[[box[0],box[1]],[box[2],box[1]],[box[2],box[3]],[box[0],box[3]]];
     const bounds=A.bounds(corners.map(q=>A.world(A.world(q,{x:origin[0],y:origin[1],angle}),i)));
     for(const caption of p?.crossReferences||[]){
-      const [x,y]=A.world(caption.at,i),b=labelBox({kind:"label",x,y,text:caption.text,angle:i.angle,schPaint:caption});
+      const [x,y]=A.world(caption.at,i),b=labelBox({kind:"label",x,y,text:caption.text,angle:i.angle,schPaint:caption},doc,caption.text,project,projectParameters);
       bounds[0]=Math.min(bounds[0],b[0]);bounds[1]=Math.min(bounds[1],b[1]);bounds[2]=Math.max(bounds[2],b[2]);bounds[3]=Math.max(bounds[3],b[3]);
     }
     return bounds;
@@ -768,15 +771,17 @@ globalThis.WaffleSchAppearance = (() => {
     const k=item.schSource;
     return Number.isInteger(k?.record)&&typeof k.role==="string"?k.record+":"+k.role:null;
   }
-  const fingerprints=new WeakMap();
-  function symbolFingerprint(symbol,cache=fingerprints){
+  // The saved fingerprint (schRestored.definitions) leaves only the styling out. Whether a symbol is still drawn as in the
+  // source does not depend on its pins' types and functions, which an import may read otherwise than an earlier one.
+  const fingerprints=new WeakMap(),STYLE=new Set(["schPaint"]),UNDRAWN=new Set(["schPaint","electrical","alternates"]);
+  function symbolFingerprint(symbol,cache=fingerprints,leaveOut=STYLE){
     if(!symbol)return "";
     let value=cache.get(symbol);
     if(value)return value;
     // Project serialization sorts object keys. Hash the drawing without import-only
     // styling, preserving the order of the pins, primitives and vertices.
     const data=JSON.stringify(A.definitionGeometry({symbol}).symbol,(key,obj)=>{
-      if(key==="schPaint")return undefined;
+      if(leaveOut.has(key))return undefined;
       if(!obj||typeof obj!=="object"||Array.isArray(obj))return obj;
       return Object.fromEntries(Object.keys(obj).sort().map(k=>[k,obj[k]]));
     });
@@ -806,12 +811,12 @@ globalThis.WaffleSchAppearance = (() => {
       if(item.kind==="part"){
         const def=defs.get(item.def),ref=originalDefs.get(other.def);
         if(!def?.symbol || !ref?.symbol || def.name!==ref.name || def.sourceSymbolShapes ||
-           symbolFingerprint(def.symbol,cache)!==symbolFingerprint(ref.symbol,cache)){
+           symbolFingerprint(def.symbol,cache,UNDRAWN)!==symbolFingerprint(ref.symbol,cache,UNDRAWN)){
           custom++;
         }else{
           style.symbol=item.def;
           if(!Object.hasOwn(appearance.definitions,item.def)){
-            appearance.definitions[item.def]={fingerprint:symbolFingerprint(def.symbol,cache),
+            appearance.definitions[item.def]={fingerprint:symbolFingerprint(def.symbol),
               shapes:ref.symbol.shapes.map(s=>s.schPaint||null),pins:ref.schDrawing?.pins||[],...(ref.schDrawing?.pinFont?{pinFont:ref.schDrawing.pinFont}:{})};
           }
         }
@@ -866,5 +871,5 @@ globalThis.WaffleSchAppearance = (() => {
   }), "validator:schAppearance");
   WaffleKernelHost.when("apiCalls", C => C.registerDocumentField("sheet", setSheetSetup), "docField:sheet");
   // canvas.js paints junctions and free graphics in `body`; Altium draws both in navy.
-  return {sheetSizes:SIZES,importedGrid,visibleGrid,isInfinite,drawingBounds,sheetOf,validateSheet,sheetSetup,setSheetSetup,resolveSpecialStrings,convertSpecialStrings,displayText,setProject,sheetSettings,pageBounds,zoneOf,page,shape,glyph,textQuad,textAdvance,upright,negation,singleNegation,refs,pinText,label,labelBox,fontStack,baselineShift,crossReferences,drawCrossRefText,selection,grip,wire,body:wire,component,select,get workspace(){return palette.workspace;},get paper(){return palette.paper;},get marquee(){return palette.marquee;},setTheme,fontSize,eligible,sourceKey,planRestore,restore,displayItem,displayDef};
+  return {sheetSizes:SIZES,importedGrid,visibleGrid,isInfinite,drawingBounds,sheetOf,validateSheet,sheetSetup,setSheetSetup,resolveSpecialStrings,convertSpecialStrings,displayText,captioned,setProject,sheetSettings,pageBounds,zoneOf,page,shape,glyph,textQuad,textAdvance,upright,negation,singleNegation,refs,pinText,label,labelBox,fontStack,baselineShift,crossReferences,drawCrossRefText,selection,grip,wire,body:wire,component,select,get workspace(){return palette.workspace;},get paper(){return palette.paper;},get marquee(){return palette.marquee;},setTheme,fontSize,eligible,sourceKey,planRestore,restore,displayItem,displayDef};
 })();

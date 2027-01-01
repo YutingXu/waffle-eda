@@ -95,10 +95,13 @@ async function main() {
   // 3. ProjectArchiveUI: useOriginal/discard races, sidecarPlan, export snapshot lease, browser save, edge validation
   globalThis.WaffleImportReports = {capture: () => null, retained: () => []}; loadApp("project-archive-ui");
   {
-    const shown = [], sess = {}; let working = project; const host = {project: () => working, fileSession: () => sess, info: m => shown.push(m)};
-    await withGlobals({WaffleLazy: {need: async () => [{import: async () => ({model: {}})}, {start: (_, b) => shown.push(b.project)}]}}, async () => {
+    const shown = [], asked = [], sess = {}; let working = project; const host = {project: () => working, fileSession: () => sess, info: m => shown.push(m)};
+    await withGlobals({WaffleLazy: {need: async () => [{import: async (_, o) => (asked.push(o.readings), {model: {documents: [{id: project.documents[0].id, notes: ["Said now."]}]}})}, {start: (a, b) => (shown.push(b.project), assert.deepEqual(a.project.documents[0].notes, b.project.documents[0].notes))}, {readOptions: d => d.id}]}}, async () => {
       const compare = () => WaffleProjectArchiveUI.useOriginal(entry, "compare", {host}), pending = compare();
       working = {...project}; await assert.rejects(pending, /project changed/); await compare(); assert.deepEqual(shown, [working]);
+      // The original is read as the import read each design that it made.
+      const made = entry.provenance.files.filter(f => f.documents.length);
+      assert.ok(made.length); assert.deepEqual(asked[0], Object.fromEntries(made.map(f => [f.sha256, f.documents[0]])));
       host.folderProject = () => sess; sess.ensureImportReports = async () => {};
       const discard = WaffleProjectArchiveUI.discard({host}); working = project; await assert.rejects(discard, /project changed/); assert.equal(shown.length, 1);
     });

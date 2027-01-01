@@ -255,6 +255,7 @@
     "app/packages/import-export-orcad/orcad-records.js",
     "app/packages/import-export-orcad/import-orcad.js",
     "app/packages/import-export-eagle-easyeda/import-easyeda.js",
+    "app/packages/import-export-eagle-easyeda/import-easyeda-pro.js",
     "app/packages/import-export-kicad/import-kicad.js",
     "app/packages/translator-worker/import-link.js",
     "app/packages/translator-worker/import-rules.js",
@@ -417,8 +418,8 @@
       "why": "Items built as plain objects (kind widens to string, so they do not match the Item union) and defaulted callbacks typed as zero-argument. Annotating the builders with JSDoc @type clears these."
     },
     "app/packages/import-export-eagle-easyeda/import-easyeda.js": {
-      "TS2339": 5,
-      "TS2345": 2,
+      "TS2339": 1,
+      "TS2345": 1,
       "why": "Items built as plain objects (kind widens to string) and shape records extended after creation. Annotating the builders clears these."
     },
     "app/packages/import-export-kicad/import-kicad.js": {
@@ -438,7 +439,7 @@
     },
     "app/packages/translator-worker/import-formats.js": {
       "TS2339": 1,
-      "why": "A custom Error.fatal flag."
+      "why": "A custom Error.fatal flag and a union of importer modules where only some have link()."
     },
     "app/packages/history-diff-merge/diff-model.js": {
       "TS2345": 1,

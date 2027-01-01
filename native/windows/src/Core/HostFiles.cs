@@ -89,6 +89,9 @@ namespace Waffle.Windows
         IHeldFile OpenHeld(string path);
         /// Volume and file id of what the path points to; null when missing.
         string Identity(string path);
+        /// Holds a folder so that it can't be renamed, removed or replaced, and tells its volume and file id; null when
+        /// it can't be opened or is a link. Cloud folders (OneDrive) are not links.
+        IDisposable PinFolder(string path, out string identity);
         /// Creates a file that does not exist yet (never through an existing entry or link);
         /// false when something is already at the path. Lock sidecars (CollabLocks).
         bool CreateNew(string path, byte[] bytes);

@@ -360,25 +360,56 @@ globalThis.WafflePCBAppearance = (() => {
   }
   const partTextLayers=(doc,part,def)=>partText(doc,part,def,part,true);
   function* partText(doc,part,def,authoredPart=part,layersOnly=false){
+    const cuBase=globalThis.WaffleCopper?.baseOf?.(doc);
+    const cuPart=cuBase && cuBase.doc!==doc ? globalThis.WaffleCopper.basePart(cuBase.doc,part.id,cuBase.project) : null;
     const native=sourceLabels(doc,authoredPart);
-    if(part.designator){
-      const D=globalThis.WaffleDesignators, placed=layersOnly?D?.labelLayer(part):D?.label(part,def);
-      if(placed)yield layersOnly?placed:{kind:"designator",field:"ref",member:["reference"],authoredDegrees:part.designator.angle||0,
+    const emitDesignator=(src,wantCopper)=>{
+      if(!src?.designator)return false;
+      const D=globalThis.WaffleDesignators, layer=D?.labelLayer(src);
+      if(!layer || (index(layer)>=0)!==wantCopper)return false;
+      const placed=layersOnly?layer:D?.label(src,def);
+      if(!placed)return false;
+      return layersOnly?placed:{kind:"designator",field:"ref",member:["reference"],authoredDegrees:src.designator.angle||0,
         text:D.textShape(placed),box:placed.box,center:placed.center};
+    };
+    if(part.designator){
+      if(!cuPart){
+        const D=globalThis.WaffleDesignators, placed=layersOnly?D?.labelLayer(part):D?.label(part,def);
+        if(placed)yield layersOnly?placed:{kind:"designator",field:"ref",member:["reference"],authoredDegrees:part.designator.angle||0,
+          text:D.textShape(placed),box:placed.box,center:placed.center};
+      }else{
+        const own=emitDesignator(part,false); if(own)yield own;
+      }
     }else if(!native && part.showRef!==false && part.ref){
       const layer=overlay(part);
-      if(layersOnly){yield layer;return;}
-      const [x,y]=part.refAt?Waffle.world(part.refAt,part):referenceAnchor(part,Waffle.resolveFootprint?Waffle.resolveFootprint(def,part):def?.footprint);
-      const text={kind:"text",text:part.ref,x,y,size:.68,angle:0,layer,justify:part.refAt?"bottom-left":"bottom-center",
-        mirrored:textMirrored({},layer)};
-      yield {kind:"reference",field:"ref",member:["reference"],authoredDegrees:0,text};
+      if(layersOnly)yield layer;
+      else{
+        const [x,y]=part.refAt?Waffle.world(part.refAt,part):referenceAnchor(part,Waffle.resolveFootprint?Waffle.resolveFootprint(def,part):def?.footprint);
+        const text={kind:"text",text:part.ref,x,y,size:.68,angle:0,layer,justify:part.refAt?"bottom-left":"bottom-center",
+          mirrored:textMirrored({},layer)};
+        yield {kind:"reference",field:"ref",member:["reference"],authoredDegrees:0,text};
+      }
+    }
+    if(cuPart?.designator){
+      const cu=emitDesignator(cuPart,true); if(cu)yield cu;
     }
     if(native)for(const [i,a] of native.entries()){
+      if(cuPart && index(a.layer)>=0)continue;
       if(!annotationVisible(part,a))continue;
       if(layersOnly){yield a.layer;continue;}
       const text=annotationText(part,a,false), hidden=authoredPart.hiddenBoardLabels?.indexOf(a)??-1;
       const member=hidden<0?["label",String(i)]:["hiddenBoardLabels",String(hidden)];
       yield {kind:"annotation",field:a.field,member,authoredDegrees:a.angle,text,row:a,index:i};
+    }
+    if(cuPart){
+      const cuNative=sourceLabels(cuBase.doc,cuPart);
+      if(cuNative)for(const [i,a] of cuNative.entries()){
+        if(index(a.layer)<0 || !annotationVisible(cuPart,a))continue;
+        if(layersOnly){yield a.layer;continue;}
+        const text=annotationText(cuPart,a,false), hidden=cuPart.hiddenBoardLabels?.indexOf(a)??-1;
+        const member=hidden<0?["label",String(i)]:["hiddenBoardLabels",String(hidden)];
+        yield {kind:"annotation",field:a.field,member,authoredDegrees:a.angle,text,row:a,index:i};
+      }
     }
   }
   // Altium's View Configuration groups. Layers not listed fall into "Other".

@@ -125,18 +125,24 @@ globalThis.WaffleProjectArchiveUI = (() => {
       },signal);
     }finally{if(!inLease)await lease.release();}
   }
+  /** The files an import was read from: those of a saved project, or those still held since the import. */
+  const importedFiles=(entry,o)=>entry.index ? originalFiles(entry.index,o) : entry.provenance.files;
   async function useOriginal(entry, action, {host,signal}) {
     const current=G.WaffleProjectSession.capture(host,{revision:true});
-    const session=host.fileSession(),working=host.project(), files=entry.index ? await originalFiles(entry.index,{host,signal}) : entry.provenance.files;
+    const session=host.fileSession(),working=host.project(), files=await importedFiles(entry,{host,signal});
     check(current() && session===host.fileSession(),"The project changed while reading the original.");
     const identityBindings = entry.provenance.identityBindings;
     if(action==="open"){
       const input=files.map(f=>{const file=new File([f.bytes],f.name);if(f.path)Object.defineProperty(file,"altiumPath",{value:f.path});return file;});
       return host.openFiles(input,{identityBindings});
     }
-    const [client,viewer]=await G.WaffleLazy.need(["WaffleTranslatorClient","WaffleDiffView"]);
-    const original=await client.import(files,{translator:entry.report.translator,identityBindings,signal});
+    const [client,viewer,{readOptions}]=await G.WaffleLazy.need(["WaffleTranslatorClient","WaffleDiffView","WaffleAltiumRecords"]);
+    // Read as the design was: what a later import reads otherwise, or says, is no change of the design.
+    const own=new Map(working.documents.map(d=>[d.id,d]));
+    const readings=Object.fromEntries(entry.provenance.files.flatMap(f=>{const d=own.get(f.documents?.find(id=>own.has(id)));return d?[[f.sha256,readOptions(d)]]:[];}));
+    const original=await client.import(files,{translator:entry.report.translator,identityBindings,readings,signal});
     check(current() && session===host.fileSession(),"The project changed during original comparison.");
+    for(const d of original.model.documents)if(own.has(d.id))d.notes=own.get(d.id).notes;
     return viewer.start({project:original.model,label:"Imported original"},{project:working,working:true,label:"Working design"});
   }
   const newSnapshotId=()=>G.crypto?.randomUUID?.() || G.Waffle.id();
@@ -401,5 +407,5 @@ globalThis.WaffleProjectArchiveUI = (() => {
     if(!verified.files.has(S.IGNORE))verified.files.set(S.IGNORE,await read(S.IGNORE));
     return openFolder((await G.WaffleLazy.need("WaffleBrowserProject")).create(name,verified.files));
   }
-  return Object.freeze({save,discard,open,openManifest,chooseReference,sidecarPlan,restoreSidecars,announceUnreadable,originalFiles,useOriginal,chooseSavedExportSnapshot,acquireSavedExportSnapshot});
+  return Object.freeze({save,discard,open,openManifest,chooseReference,sidecarPlan,restoreSidecars,announceUnreadable,originalFiles,importedFiles,useOriginal,chooseSavedExportSnapshot,acquireSavedExportSnapshot});
 })();

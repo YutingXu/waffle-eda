@@ -128,6 +128,7 @@ function scratch(){
   pcb.items.push({id:"t1",kind:"track",points:[[1,1],[2,1]],width:.25,layer:"Top",net:"VOUT"});
   pcb.items.push({id:"x1",kind:"part",def:"std-tp",ref:"TP9",value:"",link:"zz",x:5,y:5,angle:0,pinNets:{"1":"OLD"}});
   pcb.items.push({id:"x2",kind:"part",def:"std-tp",ref:"TP8",value:"",link:"yy",x:9,y:5,angle:0,pinNets:{},locked:true});
+  pcb.netColors={VOUT:"#ff0000",GND:"#00ff00"};
   const plan=E.plan(p,{board:pcb.id});
   const one=a=>{const l=byAction(plan,a);assert.equal(l.length,1,a+": "+JSON.stringify(l));return l[0];};
   assert.deepEqual([one("ref").before,one("ref").after],["R1","R7"]);
@@ -142,7 +143,7 @@ function scratch(){
   assert.equal(E.plan(p,{board:pcb.id,removeExtras:true}).changes.find(x=>x.action==="removeComponent").selected,true);
   const r=E.execute(p,plan);assert.equal(r.failed,0,JSON.stringify(r.rows.filter(x=>x.state==="failed")));
   assert.equal(bR.ref,"R7");assert.equal(bR.def,"r-1206");assert.equal(bR.height,undefined,"the height of the old package goes with it");assert.equal(bR.parameters.TOLERANCE,"1%");assert.equal(bR.pinNets["2"],"SENSE");
-  assert.equal(pcb.items.find(i=>i.id==="t1").net,"SENSE","routed copper follows a renamed net");
+  assert.equal(pcb.items.find(i=>i.id==="t1").net,"SENSE","routed copper follows a renamed net");assert.deepEqual(pcb.netColors,{SENSE:"#ff0000",GND:"#00ff00"},"and its colour");
   assert.ok(pcb.items.some(i=>i.id==="x1"),"unticked removal keeps the footprint");
   assert.ok(pcb.items.some(i=>i.id==="x2"));
   rm.selected=true;

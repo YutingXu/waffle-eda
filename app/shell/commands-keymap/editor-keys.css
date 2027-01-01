@@ -1,31 +1,56 @@
 /* Snap grid: the title names the value, so its select and custom field have no caption and fill the body. */
 .keys-grid > .ui-dialog-body:is(select,input) {inline-size:100%}
 /* Keyboard shortcuts editor: the category rail and the table beside it (a .ui-split in the builder's banded body). */
-/* The toolbar band: the search takes the room the context select leaves (library gap: a select fills a band). */
+/* The toolbar band: the search takes the room the select of places leaves (library gap: a select fills a band). */
 .keymap-dialog > .ui-sheet-toolbar > .ui-search {flex:1 1 auto}
 .keymap-dialog > .ui-sheet-toolbar > select {flex:none;inline-size:auto}
 .km-rail {overflow:auto;padding:var(--s-8);background:var(--chrome);gap:var(--s-2)}
 .km-rail-sep {border:0;border-block-start:1px solid var(--line);margin:var(--s-6) var(--s-4)}
 .km-scroll {min-width:0;min-height:0;overflow:auto;background:var(--surface)}
-.km-table thead th:nth-child(1) {width:36%}
-.km-table thead th:nth-child(2) {width:25%}
-.km-table td.km-when {inline-size:100%;max-inline-size:0}
+.km-table {table-layout:fixed}
+/* The command takes the room that the widest key and the widest place leave. */
+.km-table thead th:nth-child(2) {width:calc(var(--fs-12) * 15.6)}
+.km-table thead th:nth-child(3) {width:calc(var(--fs-12) * 11.4)}
+/* Room for + and reset, so that a first change moves no column. */
+.km-table thead th:nth-child(4) {width:72px}
+.km-table td.km-where {inline-size:100%;max-inline-size:0}
 .km-table tbody tr[data-state=recording] {--ui-recorder-fill:transparent}
 .km-table tbody tr[data-state=recording] > td {background:var(--tint-accent)}
 .km-table tbody tr[data-state=conflict] > td:first-child {box-shadow:inset var(--s-2) 0 var(--error)}
 .km-group th {color:var(--head-ink);font-weight:var(--fw-semibold);font-size:var(--fs-12);background:var(--surface)}
-/* The command's name over its id: the id in the code face (the library's code face is a filled chip; none is plain). */
-.km-name .ui-row-detail {font-family:var(--mono)}
-.km-chips,.km-contexts {display:flex;align-items:center;gap:var(--s-4)}
+/* A command's further shortcuts, one row each, belong to the row above: no hairline between them. */
+.km-table tbody tr:has(+ [data-more]) > td {border-block-end-color:transparent}
 .km-dash {color:var(--faint)}
-.km-ctx-static {min-inline-size:0;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
-/* A long context ends in an ellipsis; its button's tooltip holds the whole expression. */
-.km-ctx {max-inline-size:180px;overflow:hidden;text-overflow:ellipsis}
-@media (max-width:800px) {.km-contexts {flex-wrap:wrap}} /* several contexts keep their words in the smallest window */
-.km-when input {width:100%;min-width:120px;font:var(--fs-11) var(--mono)}
+.km-ctx-static {color:var(--muted)}
+/* At rest a row is its command, its key and its place: the × of the key and the mark of the menu show on the row in use. A key has an outline only when it is in conflict. */
+.km-key > .ui-shortcut-chip {margin-inline-start:calc(-1 * (var(--s-6) + 1px))}
+.km-key > .ui-shortcut-recorder {margin-inline-start:calc(-1 * var(--s-8))}
+:where(:root:not([data-pointer=touch])) .km-table tr:not(:hover,:focus-within,[data-state],:has([aria-haspopup][aria-expanded=true])) :is(.ui-chip-remove,.km-place .icon) {opacity:0}
+.km-key > .ui-shortcut-chip:not([data-invalid=true]) {border-color:transparent;background:transparent}
+/* A place reads like the rest of its row, as a button and as text, and the button's words stand on the column's text line. */
+.km-place {display:flex;align-items:center;min-inline-size:0}
+.km-place > :is(.ui-button,span:first-child) {font:inherit}
+.km-place > .ui-button {flex:none;margin-inline-start:calc(-1 * (var(--ctl-px) + 1px))}
+.km-place > span:first-child {overflow:hidden;text-overflow:ellipsis}
+@supports (text-box:trim-both cap alphabetic) {
+  .km-place > span:first-child {text-box:trim-both cap alphabetic;padding-block:round(up,calc((1lh - 1cap) / 2),1px / 64) round(down,calc((1lh - 1cap) / 2),1px / 64)}
+}
+/* Words for a screen reader alone stay in their row: outside it they would give the dialog itself a place to scroll to. */
+.km-name,.km-place {position:relative}
+.km-place > .visually-hidden {inset-inline-start:0}
 .km-table td.km-actions {text-align:end;width:1%}
+/* (From 930 px on the dialog has its full width.) */
+@media (max-width:929px) {
+  .km-body {grid-template-columns:minmax(0,min(var(--ui-split-list),30%)) 1px minmax(0,1fr)}
+  .km-table thead th:nth-child(2) {width:calc(var(--fs-12) * 13.4)}
+  .km-table thead th:nth-child(3) {width:calc(var(--fs-12) * 8.4)}
+  .km-table thead th:nth-child(4) {width:64px}
+}
 @media (max-width:680px) {
   .km-body {grid-template-columns:minmax(0,1fr)}
   .km-rail,.km-body > .ui-splitter {display:none}
-  .km-table thead th:nth-child(1),.km-table thead th:nth-child(2) {width:auto}
+  .km-table {table-layout:auto}
+  .km-table thead th:nth-child(n) {width:auto}
+  .km-table td.km-where {inline-size:auto;max-inline-size:none}
+  .km-table tbody td:first-child {inline-size:100%;max-inline-size:0}
 }

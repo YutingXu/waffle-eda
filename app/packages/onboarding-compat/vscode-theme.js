@@ -654,7 +654,7 @@ globalThis.WaffleVSCode = (() => {
       if (K.bindingsFor(id).some(b => b.key === row.atrium)) { rows.push({...row, status:"same", detail:""}); continue; }
       // The row draws its key, so a sentence about it starts with "This key".
       const own = K.display(row.atrium, true) + " ";
-      const problems = check.problems.map(text => text.startsWith(own) ? "This key " + text.slice(own.length) : text).join(" ");
+      const problems = [...check.problems, ...check.notes].map(text => text.startsWith(own) ? "This key " + text.slice(own.length) : text).join(" ");
       rows.push({...row, status:check.clashes.length ? "conflict" : "ok", detail:problems || (row.when ? "VS Code's when clause is ignored." : "")});
     }
     // The same key imported for two commands is a conflict too.

@@ -7,7 +7,8 @@ if (!globalThis.WaffleProjectSession && typeof require === "function") require("
 globalThis.WaffleImportReports = (() => {
   const t=globalThis.WaffleI18n?.define({
     "import_report.compare_with_original": "Compare with original",
-    "import_report.reimport_original": "Re-import original…"
+    "import_report.reimport_original": "Re-import original…",
+    "import_report.add_to_library": "Add components to a library…"
   });
   globalThis.WaffleI18n?.scope(".import-report-actions","import_report");
   const sessions = new WeakMap(), visible = new Map(), sourceRows = new WeakMap();
@@ -102,7 +103,13 @@ globalThis.WaffleImportReports = (() => {
           if (current() && host.fileSession() === session) await archive.useOriginal(entry,id,{host});
         }catch(e){host.info(e.message);}finally{button.disabled=false;}};
         actions.append(button);
-      }content.append(actions);
+      }
+      const save=WaffleLazy.forAction("library-harvest",host.doc()?.kind);
+      if(save && report.translator==="altium"){
+        const button=node("button",t("import_report.add_to_library"));button.type="button";WaffleUI.button(button,"secondary");
+        button.onclick=()=>host.act("library-harvest");actions.append(button);
+      }
+      content.append(actions);
     }
     const warnings = node("section"), table = node("table"), head = node("thead"), columns = node("tr"), body = node("tbody");
     table.append(node("caption", "Translation by object kind"));
@@ -366,7 +373,7 @@ globalThis.WaffleImportReports = (() => {
     if (!records().length || model === host.project() || !model?.documents?.some(d => d.sourceName || d.sourceRules || d.kicadUuid) &&
         !model?.library?.some(d => d.sourceName || d.source)) return model;
     const [projection] = await globalThis.WaffleLazy.need(["WaffleTranslatorProvenance", "WaffleSignals"]);
-    return projection.separate(Waffle.clone(model), {});
+    return Waffle.attachProject(projection.separate(Waffle.clone(model), {}));
   }
   async function restoreAppearance(project, doc, ctx) {
     const original = await ctx.pickFile([".SchDoc"]);

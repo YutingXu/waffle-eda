@@ -956,4 +956,16 @@ function assertStrictOdbWinding(text, label) {
   assert.equal(rec.padY.raw, 400, "custom polygon smaller than nominal h reports 0.400 mm (Y0400)");
 }
 
+// A surface finish of unknown thickness (imported) is not in either stack-up, and both say so.
+for (const thickness of [0, .003]) {
+  const [top, ...rest] = G.WaffleStackup.build(["Signal", "Signal"]).layers, at = rest.findIndex(l => G.WaffleStackup.isCopper(l)) + 1;
+  const finish = {type: "Surface Finish", name: "Finish", material: "ENIG", thickness};
+  const layers = top.key === "Top" ? [finish, top, ...rest.slice(0, at), finish, ...rest.slice(at)] : [top, ...rest].flatMap(l => l.key === "Top" ? [finish, l] : l.key === "Bottom" ? [l, finish] : [l]);
+  const {project, board} = makeBoard("Finish", 30, 20, layers), odb = buildODB(project, board.id), ipc = X.build(project, board, {date, origin: "absolute"});
+  const said = [odb, ipc].map(r => r.warnings.filter(w => /thickness of the surface finish \(ENIG\) is not known/.test(w)).length);
+  assert.deepEqual(said, thickness ? [0, 0] : [1, 1]);
+  assert.equal(/SURFACE_FINISH_TOP/.test(ipc.content), thickness > 0);
+  assert.equal([...odb.files].some(([name, text]) => /stackup\.xml$/.test(name) && /ENIG/.test(String(text))), thickness > 0);
+}
+
 console.log("PASS odb-ipc-systemic: all ODB++, IPC-2581, and IPC-D-356 systemic regressions passed.");

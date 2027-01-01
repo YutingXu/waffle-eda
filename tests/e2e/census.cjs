@@ -8,7 +8,9 @@
 // no app code), and each one must then be accounted for in exactly one of three ways:
 //
 //   held      the imported model holds it (the census locates it there and compares the value);
-//   reported  the Import Report says it was approximated or dropped, so the user is told;
+//   reported  the Import Report says it was approximated or dropped, so the user is told, and
+//             census-reported.json has as many for the fixture: telling the user is not enough for a loss nobody
+//             has agreed to;
 //   outside   the census table declares it outside a design's meaning, with a written reason
 //             (an editor window position, a cache the tool rebuilds).
 //
@@ -34,18 +36,23 @@
 //
 //   node tests/e2e/census.cjs [--tier fast|full] [--cache DIR] [--verbose] [--json OUT] [--update-known] [--only FORMAT|FIXTURE ...]
 // Exit status 1 when a gating row fails that census-known-failures.json does not list, or a listed
-// one now passes. --update-known rewrites that list from this run (every fixture; not with --only):
-// read the difference before committing it. Prepare app assets first with python3 scripts/prepare-assets.py.
+// one now passes or loses more or less; the same for a reported loss and census-reported.json. --update-known rewrites both
+// lists from this run (--tier full with every fixture cached): read the difference before committing it.
+// A loss of something the model has a place for is a fault to fix, not a line to add. Prepare app assets first with python3 scripts/prepare-assets.py.
 const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
 const root = path.join(__dirname, "../..");
 
-const FORMATS = ["kicad", "altium", "eagle", "kicad-sch", "altium-sch"];
+const FORMATS = ["kicad", "altium", "eagle", "easyeda", "kicad-sch", "altium-sch"];
+// The design formats that Waffle imports without a census, and why.
+const WITHOUT = {"altium-dblib": "A database library draws nothing. It names the table and the columns where parts are listed, and the Altium libraries with their drawings, which the Altium census covers. tests/library/library-l3-importers.cjs checks what the links give.",
+  orcad: "Open: its census comes with the import of hierarchical blocks, which decides what Capture shows for a part. Until then tests/formats/import-orcad.cjs compares its nets with Capture's own netlists, and nothing says what else the import loses."};
+const uncovered = translators => translators.filter(t => t.group === "design" && t.adapter?.import && !FORMATS.includes(t.id) && !WITHOUT[t.id]).map(t => t.id);
 const defaultCacheDir = () => path.join(typeof os.homedir === "function" ? os.homedir() : os.tmpdir(), ".cache/waffle/altium-fidelity");
 const CORPUS_FORMAT = {
   kicad: {translator: "kicad"},
-  altium: {translator: "altium"},
+  altium: {translator: "altium", library: /\.pcblib$/i},
   "kicad-sch": {translator: "kicad", ext: /\.kicad_sch$/i},
-  "altium-sch": {translator: "altium", ext: /\.schdoc$/i},
+  "altium-sch": {translator: "altium", ext: /\.schdoc$/i, library: /\.schlib$/i},
 };
 
 function cachedCorpusFixtures(format, {tier = "fast", cacheDir = defaultCacheDir()} = {}) {
@@ -61,13 +68,13 @@ function cachedCorpusFixtures(format, {tier = "fast", cacheDir = defaultCacheDir
     const rawItems = p.translator === "altium"
       ? (p.assets || []).flatMap(a => a.members || [a])
       : (p.files || []);
-    const files = rawItems
+    const names = rawItems
       .filter(m => m.role === "source")
-      .map(m => path.basename(m.path || decodeURIComponent(new URL(m.url).pathname)))
-      .filter(name => !spec.ext || spec.ext.test(name))
-      .map(name => path.join(cacheDir, p.id, p.revision, name));
-    if (!files.length) continue;
-    out.push({id: p.id, translator: p.translator, absFiles: files});
+      .map(m => path.basename(m.path || decodeURIComponent(new URL(m.url).pathname)));
+    const libraries = names.filter(name => /\.(sch|pcb)lib$/i.test(name));  // imported on their own, as a library is
+    const add = (id, files) => { if (files.length) out.push({id, translator: p.translator, absFiles: files.map(name => path.join(cacheDir, p.id, p.revision, name))}); };
+    add(p.id, names.filter(name => !libraries.includes(name) && (!spec.ext || spec.ext.test(name))));
+    if (spec.library && libraries.some(name => spec.library.test(name))) add(p.id + "-libraries", libraries);
   }
   return out;
 }
@@ -92,14 +99,17 @@ function main(argv) {
   const only = args[0] === "--only" ? new Set(args.slice(1)) : null;
   const knownFile = path.join(__dirname, "census-known-failures.json"), knownList = JSON.parse(fs.readFileSync(knownFile, "utf8"));
   const known = knownList.failures;
-  if (update && only) { console.error("--update-known rewrites the whole list; run it without --only."); process.exit(2); }
+  if (update && (only || tier !== "full")) { console.error("--update-known rewrites the whole list; run it with --tier full and without --only."); process.exit(2); }
+  const reportedFile = path.join(__dirname, "census-reported.json"), reportedList = JSON.parse(fs.readFileSync(reportedFile, "utf8")), found = {};
 
-  let status = 0;
+  let status = 0, skipped = 0;
+  for (const id of uncovered(JSON.parse(fs.readFileSync(path.join(root, "app/translators.json"), "utf8")))) {
+    status = 1;
+    console.log("FAIL  " + id + ": Waffle imports this design format, and no census says what the import loses. Write census-" + id + ".cjs, or a reason in WITHOUT.");
+  }
   const reports = [];
   for (const format of FORMATS) {
-    const file = path.join(__dirname, "census-" + format + ".cjs");
-    if (!fs.existsSync(file)) continue;
-    const Census = require(file);
+    const Census = require("./census-" + format + ".cjs");
     const fixtures = [
       ...Census.FIXTURES.map(f => ({...f, absFiles: f.files.map(rel => path.join(root, rel))})),
       ...cachedCorpusFixtures(format, {tier, cacheDir}),
@@ -107,6 +117,7 @@ function main(argv) {
     for (const fixture of fixtures) {
       if (only && !only.has(format) && !only.has(fixture.id)) continue;
       if (fixture.absFiles.some(f => !fs.existsSync(f))) {
+        skipped++;
         console.log("SKIP  " + format + " " + fixture.id + " (not cached in " + cacheDir + ")");
         continue;
       }
@@ -122,13 +133,19 @@ function main(argv) {
       let failed = false;
       for (const r of rows) {
         const k = known.find(k => k.fixture === fixture.id && k.check === r.id);
-        const tag = !r.gating ? "info" : r.pass ? (k ? "FIXED" : "ok") : k ? "known" : "FAIL";
+        const same = k && (k.lost || 0) === (r.metric.lost || 0) && (k.unmapped || 0) === (r.metric.unmapped || 0);
+        const tag = !r.gating ? "info" : r.pass ? (k ? "FIXED" : "ok") : same ? "known" : "FAIL";
         if (tag === "FAIL" || tag === "FIXED") failed = true;
         if (tag === "ok" || tag === "known" && !verbose) continue;  // known losses are listed with --verbose
         lines.push("  " + tag.padEnd(5) + " " + r.id.padEnd(44) + " " + JSON.stringify(r.metric).slice(0, 200));
         if (tag === "FAIL" || tag === "known") for (const d of (r.detail || []).slice(0, 4)) lines.push("          " + String(d).slice(0, 200));
-        if (tag === "known") lines.push("          known: " + k.bug);
+        if (k && !r.pass) lines.push("          known: " + k.bug);
         if (tag === "FIXED") lines.push("          now passes; remove it from tests/e2e/census-known-failures.json");
+      }
+      const name = format + "/" + fixture.id, was = reportedList.losses[name] || {}, now = found[name] = Object.fromEntries(rows.filter(r => r.metric.reported).map(r => [r.id, r.metric.reported]).sort());
+      for (const id of new Set([...Object.keys(was), ...Object.keys(now)])) if (was[id] !== now[id]) {
+        failed = true;
+        lines.push("  LOSS  " + id.padEnd(44) + " the import says it does not keep " + (now[id] || 0) + " of these; census-reported.json has " + (was[id] || 0));
       }
       const gating = rows.filter(r => r.gating);
       const listed = rows.filter(r => r.gating && !r.pass && known.some(k => k.fixture === fixture.id && k.check === r.id));
@@ -142,10 +159,12 @@ function main(argv) {
   }
   if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify(reports, null, 1));
   if (update) {
+    if (skipped) { console.error("--update-known needs every fixture; " + skipped + " are not cached."); process.exit(2); }
     const count = m => [m.lost ? m.lost + " lost" : "", m.unmapped ? m.unmapped + " unmapped" : ""].filter(Boolean).join(", ") || "failed";
-    const failures = reports.flatMap(r => r.results.filter(x => x.gating && !x.pass).map(x => ({fixture:r.id, check:x.id,
+    const failures = reports.flatMap(r => r.results.filter(x => x.gating && !x.pass).map(x => ({fixture:r.id, check:x.id, lost:x.metric.lost || 0, unmapped:x.metric.unmapped || 0,
       bug:count(x.metric) + (x.metric.source ? " of " + x.metric.source : "") + ". First: " + String((x.detail || [])[0] ?? JSON.stringify(x.metric)).slice(0, 160)})));
     fs.writeFileSync(knownFile, JSON.stringify({...knownList, failures}, null, 1) + "\n");
+    fs.writeFileSync(reportedFile, JSON.stringify({...reportedList, losses:found}, null, 1) + "\n");
     console.log("Wrote " + failures.length + " known failures to " + path.relative(root, knownFile) + ".");
     status = 0;
   }
@@ -154,4 +173,4 @@ function main(argv) {
 
 if (require.main === module) main(process.argv.slice(2));
 
-module.exports = {FORMATS, CORPUS_FORMAT, cachedCorpusFixtures};
+module.exports = {FORMATS, uncovered, CORPUS_FORMAT, cachedCorpusFixtures};

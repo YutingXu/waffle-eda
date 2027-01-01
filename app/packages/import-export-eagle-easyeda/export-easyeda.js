@@ -101,16 +101,38 @@ globalThis.WaffleEasyEDAExport = (() => {
       }};
     };
   }
+  // How a board part shows its name or value: the row that places it, and whether it is shown. A part that lists its
+  // labels shows no other one.
+  function boardLabel(item,field) {
+    const row=item.boardLabels?.find(l=>l.field===field);
+    return {row:row || item.hiddenBoardLabels?.find(l=>l.field===field),shown:item[field==="ref"?"showRef":"showValue"]!==false && (!item.boardLabels || !!row)};
+  }
+  // The rings of a filled region: its outline and the holes in it.
+  function regionRings(item) {
+    const region=item.fill && globalThis.WaffleBoardShape?.regionOf(item);
+    return region?.cutouts?.length?[region.contour,...region.cutouts].map(ring=>WaffleBoardShape.flattenContour(ring)):[item.points];
+  }
   // How each pin of a symbol unit is drawn: the line from its connection point to the body, and the name and
   // number the sheet shows (Waffle.shownPinText). Both editions write these on the pin itself, so the line's
-  // shape is in `lines`, to leave out of the symbol artwork. `out` points from the body to the connection point.
+  // shape and the pin's marks (Waffle.pinArt) are in `lines`, to leave out of the symbol artwork; a text among them is the
+  // pin text of a symbol saved before it had any of its own, and stays artwork. `out` points from the
+  // body to the connection point; `art` is the marks; `shows` is whether the name and number show when the pin does.
   function pinDrawing(part,def) {
-    const text=Waffle.shownPinText(def),used=new Set(),lines=new Set(),of=new Map();
+    const text=Waffle.shownPinText(def),used=new Set(),lines=new Set((part.shapes || []).filter(s=>s.pinArt && s.kind!=="text")),of=new Map(),drawn=new Map([...lines].filter(s=>s.style==="pin" && s.points).map(s=>[Waffle.pointKey(s.points[0]),s.points[1]]));
     for(const pin of part.pins || []){
-      const line=(part.shapes || []).find(s=>s.style==="pin" && s.kind==="path" && s.points?.length===2 && !lines.has(s) && Waffle.same(s.points[0],[pin.x,pin.y]));
+      let dir=Waffle.PIN_DIR[pin.orientation],length=pin.length;
+      const end=drawn.get(Waffle.pointKey([pin.x,pin.y]));
+      if(end && !(dir && length>0)){
+        // The drawn line of a pin that does not keep both stops at its bubble, whose far side is on the body.
+        const dot=pin.inverted && [...lines].find(s=>s.kind==="circle" && Math.abs(Math.hypot(s.x-end[0],s.y-end[1])-s.r)<1e-4);
+        const v=dot?[pin.x-2*dot.x+end[0],pin.y-2*dot.y+end[1]]:[pin.x-end[0],pin.y-end[1]];
+        length=Math.hypot(...v);dir=length?v.map(x=>x/length):null;
+      }
+      const own=end && dir && length>0;
+      const line=own?null:(part.shapes || []).find(s=>s.style==="pin" && s.kind==="path" && s.points?.length===2 && !lines.has(s) && Waffle.same(s.points[0],[pin.x,pin.y]));
       if(line)lines.add(line);
-      const shown=pin.hidden?null:Waffle.pinTextFor(pin,text,used),inner=line?.points[1];
-      of.set(pin,{inner,text:shown,out:inner?[pin.x-inner[0],pin.y-inner[1]]:shown?.direction || Waffle.PIN_DIR[pin.orientation]});
+      const shown=pin.hidden?null:Waffle.pinTextFor(pin,text,used),inner=own?[pin.x-dir[0]*length,pin.y-dir[1]*length]:line?.points[1];
+      of.set(pin,{inner,text:shown,shows:pin.hidden?[!pin.hideName,!pin.hideNumber]:[!!shown?.name,!!shown?.number],art:own?Waffle.pinArt(pin,dir,length).slice(1):[],out:inner?[pin.x-inner[0],pin.y-inner[1]]:shown?.direction || Waffle.PIN_DIR[pin.orientation]});
     }
     return {lines,of};
   }
@@ -204,7 +226,7 @@ globalThis.WaffleEasyEDAExport = (() => {
       const list=normalized.list.filter(r=>!used || used(d,r));
       return list.length?{list,all:normalized.list}:null;
     }
-    const ctx={project,docs,defs,edition,options,scope,stems,safe,round,add,rules,defaultRuleKeys,pinDrawing,check:()=>check(options.signal),source:d=>sources.get(d.id)?.edition===edition ? sources.get(d.id) : null};
+    const ctx={project,docs,defs,edition,options,scope,stems,safe,round,add,rules,defaultRuleKeys,pinDrawing,boardLabel,regionRings,check:()=>check(options.signal),source:d=>sources.get(d.id)?.edition===edition ? sources.get(d.id) : null};
     const defaulted=new Set(["NET","LAYER","HEAD","LINESTYLE","FONTSTYLE","CANVAS"]);
     const reportedSources=new Set();
     for(const d of docs){
@@ -230,7 +252,7 @@ globalThis.WaffleEasyEDAExport = (() => {
       }
       const body=(v,model,owner)=>{if(v?.length||model)add(v?.length?"3D body":"3D model","dropped",d,owner,"This writer exports the editable two-dimensional design.",v?.length||1);};
       body(d.bodies3d,null,null);
-      if(d.stackup || d.layerStack)add("Physical layer stack","approximated",d,null,"Physical layer identifiers are written; material and dielectric construction are omitted.");
+      if(d.stackup || d.layerStack)add("Physical layer stack","approximated",d,null,["Physical layer identifiers are written; material and dielectric construction are omitted.",d.stackup?.layers?.some(l=>l.type==="Plane" && (edition==="standard" || !/^Inner/.test(l.key))) && "A plane layer is written as a signal layer.",WaffleStackupMaterials.unwritten(d.stackup,[])].filter(Boolean).join(" "));
       const flexLoss=d.kind==="pcb" && WaffleFlexTransfer.loss(d,"EasyEDA");
       if(flexLoss)add("Rigid-flex data","dropped",d,null,flexLoss);
       if(d.schPage || d.page)add("Schematic page setup","approximated",d,null,"The destination uses its own schematic canvas settings.");
@@ -251,7 +273,7 @@ globalThis.WaffleEasyEDAExport = (() => {
         if(fp && !footprintDefs.has(fp)){footprintDefs.add(fp);body(fp.bodies3d,defs.get(i.def)?.model3d||fp.model3d,i);for(const pad of fp.pads || [])padFeatures(pad,i);}
         if(i.kind==="pad" || i.kind==="via")padFeatures(i,i);
         if(i.kind==="via" && (i.fromLayer && i.fromLayer!=="Top" || i.toLayer && i.toLayer!=="Bottom"))add("Blind or buried via span","approximated",d,i,"The exported via uses the destination through-hole span.");
-        if(i.regionShape?.cutouts?.length)add("Internal region cutout","dropped",d,i,"Only the outer editable region boundary is emitted.",i.regionShape.cutouts.length);
+        if(i.regionShape?.cutouts?.length && (i.kind!=="graphic" || i.keepout || i.layer==="Keepout"))add("Internal region cutout","approximated",d,i,"The holes are written as cuts into the outline of the region.",i.regionShape.cutouts.length);
         if(i.powerPlane)add("Power plane settings","approximated",d,i,"Only the projected polygon, layer, and net are emitted.");
       }
     }

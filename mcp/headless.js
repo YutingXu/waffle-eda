@@ -2440,7 +2440,8 @@ globalThis.WaffleHeadless = (() => {
   OPS.thermal_map = a => need("WaffleThermal", "packages/thermal/thermal.js").headless(a, {project, board, defsOf}); // Temperature Rise Map (estimate)
   OPS.current_capacity_check = a => need("WaffleIPC2152", "packages/thermal/ipc2152.js").headless(a, {project, board, defsOf}); // IPC-2152 current capacity
   OPS.stress_check = a => need("WaffleStress", "packages/stress/stress.js").headless(a, {project, page}); // component stress
-  for (const op of ["library_folder_update", "library_import"]) OPS[op] = (a, body) => need("WaffleLibrarySources", "packages/library/library-sources.js").headless(op, a, body, {project, mutable, touched}); // folder libraries, library import
+  for (const op of ["library_folder_update", "library_import"]) OPS[op] = (a, body) => need("WaffleLibrarySources", "packages/library/library-sources.js").headless(op, a, body, {project, mutable, touched,
+    design: (files, existing) => WaffleLibraryHarvest.fresh(WaffleTranslators.import(files, {translator: "altium", role: "harvest"}), existing)}); // folder libraries, library import
   OPS.symbol_from_table = a => need("WaffleSymbolWizard", "packages/library/symbol-wizard.js").headless(a, {project, mutable, touched}); // Symbol Wizard (create_symbol_from_table)
   OPS.footprint_wizard = a => need("WaffleFootprintWizard", "packages/library/footprint-wizard.js").headless(a); // read-only: list / describe / generate / batch
   OPS.generic_part = a => need("WaffleGenericParts", "packages/library/generic-parts.js").headless(a.op, a.args || {}, {project, mutable, touched, afterwards}); // generic parts (place/edit/list_generic_parts)

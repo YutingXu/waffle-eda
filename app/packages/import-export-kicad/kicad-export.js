@@ -852,7 +852,7 @@ globalThis.WaffleKiCad = (() => {
       else if(!wrapper&&schematicLinks.has(item.link))addNote("Ambiguous schematic links omitted from footprint paths.");
       // Without its schematic in the project, a footprint read from KiCad keeps its own sheet path to its symbol.
       else if(!wrapper&&!schematicLinks.size&&/^(\/[0-9a-f-]{1,64})+$/i.test(item.kicadPath||"")&&boardLinkCounts.get(item.link)===1)lines.push("  (path "+q(item.kicadPath)+")");
-      if(!wrapper&&def?.description)lines.push("  (descr "+q(def.description)+")");
+      const descr=drawn.description||def?.description;if(!wrapper&&descr)lines.push("  (descr "+q(descr)+")");
       if(!wrapper&&def?.parameters?.Keywords)lines.push("  (tags "+q(def.parameters.Keywords)+")");
       const box=A.bounds(A.symbolPoints(g))||[0,0,0,0],above=spun?box[3]+.7:box[1]-.7,below=spun?box[1]-1:box[3]+1;
       const localRef=flip(item.refAt)||[(box[0]+box[2])/2,above],localValue=flip(item.valueAt)||[(box[0]+box[2])/2,below];
@@ -953,6 +953,8 @@ globalThis.WaffleKiCad = (() => {
     const uniformSingle=singleLayer&&!(doc.stackup?.bends?.length)&&!(doc.stackup?.stiffeners?.length)&&(doc.stackup?.substacks?.length||0)<=1&&(doc.stackup?.regions?.length||0)<=1;
     const flexLoss=uniformSingle?"":WaffleFlexTransfer.loss(doc,"KiCad"),flexDrawing=flexLoss?WaffleFlexTransfer.drawing(WaffleRigidFlex.regionsResolved(doc,defs),"Mechanical"):[];
     for(const o of flexDrawing)boardObjects.push(...graphic(o,null,o.id));
+    const unwritten=WaffleStackupMaterials.unwritten(doc.stackup,["color","material","ink","dk","df","finish"]);
+    if(unwritten){addNote(unwritten);observer?.observed(doc,{id:"stack-fields"},"Layer stack","approximated",unwritten);}
     if(flexLoss){
       addNote(flexLoss+(flexDrawing.length?" Their outlines and bend lines are drawn on Dwgs.User for reference.":""));
       observer?.observed(doc,{id:"rigid-flex"},"Rigid-flex data","dropped",flexLoss);

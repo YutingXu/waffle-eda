@@ -257,6 +257,12 @@ require("../support/async-suite.cjs")(async () => {
   if (pa) { pb.name = "AGND_L02_P045"; ok(find(D.compare(a, bn), "pour.property", c => /name/.test(c.text))); pb.name = "GND_L02_P045"; }
   ok(D.compare(a, bn, {ignoreMetadata: false}).changes.some(c => /sourceRecord|schSource/.test(c.text)));
   const x = base(), y = clone(x), px = x.documents[1].items.find(i => i.kind === "part"), py = y.documents[1].items.find(i => i.id === px.id);
+  // How an Altium import read the source is no change of the design.
+  {const board = p => p.documents.find(d => d.kind === "pcb"), [u, v] = [clone(x), clone(x)]; for (const k of ["Arc", "Detail", "Flex", "Layer", "Lock", "Meander", "Record", "Union"]) board(v)["source" + k + "Version"] = 1; eq(D.compare(u, v).changes.length, 0);}
+  // The signature of a region shape follows its points, which a saved project rounds. The shape itself, and a part's own parameter "sig", are compared.
+  {const look = (sig, end = 4, own = "a") => { const p = clone(x), b = p.documents[1]; b.items.push({id: "region-1", kind: "graphic", layer: "Silk", closed: true, fill: true, points: [[0, 0], [4, 0], [4, 4]],
+    regionShape: {version: 1, contour: [{kind: "line", a: [0, 0], b: [end, 0]}], cutouts: [], sig}}); b.items.find(i => i.id === px.id).parameters = {sig: own}; return p; };
+    deq([D.compare(look("3:aa"), look("3:bb")), D.compare(look("3:aa"), look("3:bb", 3)), D.compare(look("3:aa"), look("3:aa", 4, "b"))].map(d => d.changes.length), [0, 1, 1]);}
   px.sourceRecord = "components6/data#1"; py.sourceRecord = "components6/data#2"; r = D.compare(x, y); deq([r.summary.suppressed.metadata, r.changes.length], [1, 0]);
   py.value = (py.value || "") + "x"; r = D.compare(x, y); ok(r.summary.suppressed.metadata === 1 && r.changes.length >= 1 && !r.changes.some(c => /sourceRecord/.test(c.text)));
   px.schSource = 4; py.schSource = 5; eq(D.compare(x, y).summary.suppressed.metadata, 2);

@@ -200,7 +200,7 @@ globalThis.WaffleTranslatorAdapters = (() => {
   }
   // use: "use" converts the board's own rules here. "after" says that the host converts them as it opens the design, with the same
   // converter, so that the report counts them so. Otherwise they stay source records.
-  function rules(model, use, results, files, fidelity) {
+  function rules(model, use, results, files, fidelity, notes) {
     const summaries = [], defs = new Map(model.library.map(d => [d.id,d])), told = use === "use" || use === "after";
     for (const [i,result] of results.entries()) for (const doc of result.documents || []) {
       if (!doc.sourceRules?.length) continue;
@@ -214,12 +214,30 @@ globalThis.WaffleTranslatorAdapters = (() => {
         fidelity.add("Design rule",status,{file:fileName(files[i]),object:result.ruleRefs?.[row.record-1] || "Rules record " + row.record},
           [reason,...diagnostics].filter(Boolean).join(" ") || undefined);
       }
+      // Altium makes these from the schematic (a power net, a directive) and updates them with it.
+      const drawn = told ? rows.filter(r => r.status !== "source-only" && /(?:^|\|)DEFINEDBYLOGICALDOCUMENT=TRUE(?:\||$)/i.test(doc.sourceRules[r.record - 1])).length : 0;
+      if (drawn) notes.push("Design rules that Altium takes from the schematic, kept as rules of the board alone (" + drawn + ").");
       summaries.push(converted ? {...base,applied:true,converted:converted.converted,report:rows,rule_types:converted.types,
         ...(converted.unchecked&&{note:converted.unchecked}),repoured_regions:converted.repoured,kept_pours:converted.kept||0,...(converted.failed&&{failed_pours:converted.failed}),...(converted.blocked&&{blocked_pours:converted.blocked})} : {...base,applied:false,report:rows,
         note:"Checked against Waffle's default rules. Use the imported rules to apply the board's own constraints."});
     }
     return summaries;
   }
+  // The files that a project names, and whether the selection has them.
+  function projectMembers(manifest, files) {
+    // Folder and browser selections can provide exact paths. A flat selection can match a
+    // basename only when the file and the requested basename are each unambiguous.
+    const key = n => n.replace(/\\/g,"/").normalize("NFC").toLowerCase();
+    const base = n => key(n).split("/").pop();
+    const refs = [...manifest.paths,...(manifest.modelPaths || [])], integrated = manifest.integratedLibraries || [];
+    const counts = new Map();
+    for (const ref of [...refs,...integrated]) counts.set(base(ref),(counts.get(base(ref))||0)+1);
+    const exact = new Map(), flat = new Map();
+    for (const f of files) { const map = f.path ? exact : flat, k = f.path ? key(f.path) : base(f.name); map.set(k,(map.get(k)||0)+1); }
+    const selected = ref => exact.get(key(ref)) === 1 || !exact.has(key(ref)) && counts.get(base(ref)) === 1 && flat.get(base(ref)) === 1;
+    return {refs, integrated, selected};
+  }
+  const notOpened = ref => "Referenced file could not be opened: " + ref;
   function designImport(files, options, fidelity) {
     const sink = tracking(fidelity), assets = [], designs = [];
     const formats = new Map(files.map((f,i)=>[f,options.formats?.[i]]));
@@ -248,12 +266,14 @@ globalThis.WaffleTranslatorAdapters = (() => {
     const libraryOrigins = new Map();
     const onlyAltium = designs.every(f => formats.get(f) === "altium" || !formats.get(f) && /\.(schdoc|pcbdoc|schlib|pcblib|intlib|prjpcb)$/i.test(f.name));
     // Altium reads file by file here. KiCad and the others report from readSet.
+    // options.readings: for the digest of a file, how the design that it is compared with was read (readOptions).
+    const readingOf = f => options.readings?.[entry.get(f).sha256];
     const altiumRead = (f,i) => {
       options.progress?.({done:i,total:designs.length,name:fileName(f)});
-      return WaffleAltiumIO.read(f.name,f.bytes,{fidelity:source(f),selectedImage:graphic,existing:options.existing});
+      return WaffleAltiumIO.read(f.name,f.bytes,{...readingOf(f),fidelity:source(f),selectedImage:graphic,existing:options.existing,wholeParts:options.role === "harvest"});
     };
     const results = onlyAltium ? designs.map(altiumRead) :
-      WaffleImportFormats.readSet(designs,{formatFor:f=>formats.get(f),fidelityFor:source,existing:options.existing,libraryOrigins,progress:options.progress});
+      WaffleImportFormats.readSet(designs,{formatFor:f=>formats.get(f),fidelityFor:source,readingFor:readingOf,existing:options.existing,libraryOrigins,progress:options.progress});
     if (onlyAltium) options.progress?.({done:designs.length,total:designs.length,name:""});
     let all = results;
     if (onlyAltium && designs.every(f=>/\.(schlib|pcblib|intlib)$/i.test(f.name))) {
@@ -341,6 +361,17 @@ globalThis.WaffleTranslatorAdapters = (() => {
       P().adoptIdentities(p, provenance, options.identityBindings);
       return WaffleImportLink.reconcile(p, docs, manifest?.netScope);
     }, p, deferred ? {deferred} : undefined);
+    if (options.role === "harvest") {
+      globalThis.WaffleLoadExportModules?.(["library-harvest"]);
+      const {library, report} = WaffleLibraryHarvest.harvest(p);
+      const parts = {...p, documents:[], library}; // The sheets and boards stay behind.
+      globalThis.WaffleFormat2Model.quantize(parts);
+      validate(parts); provenance.pairing = report;
+      const members = manifest && projectMembers(manifest, files);
+      provenance.absent = (members?.refs || []).filter(ref => /\.(schdoc|pcbdoc)$/i.test(ref) && !members.selected(ref));
+      provenance.notes = provenance.absent.map(notOpened);
+      return {model:parts, provenance};
+    }
     // KiCad keeps its variants on the sheets.
     const variantIndex = manifest ? manifestIndex : all.findIndex(r => r.variants);
     const appliedVariants = WaffleImportLink.applyVariants(p, manifest || all[variantIndex], sink, designs[variantIndex] && fileName(designs[variantIndex]));
@@ -364,25 +395,16 @@ globalThis.WaffleTranslatorAdapters = (() => {
     notes.unshift(...linked.notes);
     notes.push(...(p.importNotes || []));
     if (manifest) {
-      // Folder and browser selections can provide exact paths. A flat selection can match a
-      // basename only when the file and the requested basename are each unambiguous.
-      const key = n => n.replace(/\\/g,"/").normalize("NFC").toLowerCase();
-      const base = n => key(n).split("/").pop();
-      const refs = [...manifest.paths,...(manifest.modelPaths || [])], integrated = manifest.integratedLibraries || [];
-      const counts = new Map();
-      for (const ref of [...refs,...integrated]) counts.set(base(ref),(counts.get(base(ref))||0)+1);
-      const exact = new Map(), flat = new Map();
-      for (const f of files) { const map = f.path ? exact : flat, k = f.path ? key(f.path) : base(f.name); map.set(k,(map.get(k)||0)+1); }
-      const selected = ref => exact.get(key(ref)) === 1 || !exact.has(key(ref)) && counts.get(base(ref)) === 1 && flat.get(base(ref)) === 1;
+      const {refs, integrated, selected} = projectMembers(manifest, files);
       for (const ref of integrated) sink.add("Project member",selected(ref)?"kept":"dropped",{file:fileName(manifestFile),object:ref},
         selected(ref) ? undefined : "The library was not in the selection. The design has its own copies of the parts that it uses.");
       for (const ref of refs) {
         const found = selected(ref);
         sink.add("Project member",found?"kept":"dropped",{file:fileName(manifestFile),object:ref},found ? undefined : "Referenced file was not in the selection.");
-        if (!found) notes.push("Referenced file could not be opened: " + ref);
+        if (!found) notes.push(notOpened(ref));
       }
     }
-    provenance.sourceRules = rules(p, options.source_rules, all, designs, sink);
+    provenance.sourceRules = rules(p, options.source_rules, all, designs, sink, notes);
     if (!provenance.pairing && options.role === "library") {
       const P = globalThis.WaffleLibraryPairing, mismatches = [];
       for (const d of libs) if (d.symbol && d.footprint && P) {

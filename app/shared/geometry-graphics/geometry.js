@@ -604,6 +604,29 @@ globalThis.WaffleGeometry = (() => {
     for (const q of p.reverse()) { while (up.length >= 2 && base.orient(up.at(-2), up.at(-1), q) <= 0) up.pop(); up.push(q); }
     return lo.slice(0, -1).concat(up.slice(0, -1));
   }
+  // The pieces of a polyline left when the given spans of its length are removed (pieces shorter than 1 µm drop).
+  function cutOpen(points, spans) {
+    const lengths = [0];
+    for (let k = 1; k < points.length; k++) lengths.push(lengths[k - 1] + Math.hypot(points[k][0] - points[k - 1][0], points[k][1] - points[k - 1][1]));
+    const total = lengths.at(-1), merged = [];
+    for (const [a, b] of spans.map(([a, b]) => [Math.max(0, a), Math.min(total, b)]).sort((x, y) => x[0] - y[0]))
+      if (merged.length && a <= merged.at(-1)[1]) merged.at(-1)[1] = Math.max(merged.at(-1)[1], b); else merged.push([a, b]);
+    let cur = 1, mid = 0;
+    const pointAt = s => {
+      while (cur < lengths.length - 1 && lengths[cur] < s) cur++;
+      const a = points[cur - 1], b = points[cur], f = (s - lengths[cur - 1]) / ((lengths[cur] - lengths[cur - 1]) || 1);
+      return [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])];
+    };
+    const keep = [], from = [0, ...merged.map(m => m[1])], to = [...merged.map(m => m[0]), total];
+    for (let k = 0; k < from.length; k++) if (to[k] - from[k] > 1e-3) {
+      const piece = [pointAt(from[k])];
+      while (mid < points.length && lengths[mid] <= from[k]) mid++;
+      while (mid < points.length && lengths[mid] < to[k]) piece.push(points[mid++]);
+      piece.push(pointAt(to[k]));
+      keep.push(piece);
+    }
+    return keep;
+  }
   function polylineLength(pts) {
     let s = 0;
     for (let i = 1; i < (pts?.length || 0); i++) s += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
@@ -1154,7 +1177,7 @@ globalThis.WaffleGeometry = (() => {
     if (far(ends[0], a) + far(ends[1], b) > far(ends[0], b) + far(ends[1], a)) ends.reverse();
     return whole && !nearPt(...ends) ? {line: ends, kept: items} : null;
   }
-  return {...base, simplifyPolyline, convexHull, polylineLength, polylineDistance, pouredCopper, ccwAngle, circle3, through3, arcFrom3, chordCircle, arcFromChord, offsetPoly, triangulateRing, mergeConvex, rad, rotate, world, placement, drillCore, arcSweep, arcPoint, wrapDegrees, fileArc, transformArc, pathArc, pathLength, validPathArc, pathBetween, bounds, validOutline, wireVertices, stretchStop, wirePathAt, clearOfWires, meanderLine, chainLine, create, createAffine3D, affine3D: createAffine3D()};
+  return {...base, simplifyPolyline, convexHull, polylineLength, cutOpen, polylineDistance, pouredCopper, ccwAngle, circle3, through3, arcFrom3, chordCircle, arcFromChord, offsetPoly, triangulateRing, mergeConvex, rad, rotate, world, placement, drillCore, arcSweep, arcPoint, wrapDegrees, fileArc, transformArc, pathArc, pathLength, validPathArc, pathBetween, bounds, validOutline, wireVertices, stretchStop, wirePathAt, clearOfWires, meanderLine, chainLine, create, createAffine3D, affine3D: createAffine3D()};
 })();
 
 if (typeof module === "object" && module.exports) module.exports = globalThis.WaffleGeometry;

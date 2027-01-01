@@ -351,6 +351,7 @@ commands:[
 ["toggle-left","Projects panel","Window",{"short":"Projects","reach":"views"}],
 ["toggle-right","Properties panel","Window",{"short":"Properties","reach":"views"}],
 ["components-panel","Components panel","Window",{"short":"Components"}],
+["library-harvest","Add components to a library…","Project"],
 ["messages","Messages panel","Window",{"short":"Messages","reach":"views"}],
 ["agent-toggle","Agent","Window",{"reach":"views"}],
 ["agent-mode-toggle","Agent layout","Window",{"reach":"views"}],

@@ -544,9 +544,13 @@ globalThis.WaffleTranslatorExports = (() => {
   }
   // These project-owned lists have no storage in the four design exporters. Count
   // authored entities only. Built-in empty defaults and derived output records add no row.
-  function projectWriter(write, {keepsVariants = false} = {}) {
+  function projectWriter(write, {keepsVariants = false, keepsNetColors = false} = {}) {
     return {export(model,options,report) {
       const result = write(model,options,report);
+      if (!keepsNetColors && (!options.scope || /^(project|documents?)$/.test(options.scope))) for (const board of model.documents) {
+        const nets = options.documentId == null || board.id === options.documentId ? Object.keys(board.netColors || {}).length : 0;
+        if (nets) report.add("Net colour","dropped",sourceOf(board),"The export leaves out the colours of nets.",nets);
+      }
       if (!options.usedFeatures || options.scope !== "project") return result;
       const fields = [["variants","Assembly variant"],["outputJobs","Output job"],["bomViews","BOM view"],["layoutBlocks","Reusable layout block"]];
       const add = (feature,item,status = "dropped",reason = "The exported project does not include this Waffle definition.") =>
@@ -561,7 +565,7 @@ globalThis.WaffleTranslatorExports = (() => {
       return result;
     }};
   }
-  return Object.freeze({kicad:projectWriter(kicad),altium:projectWriter(altium,{keepsVariants:true}),
+  return Object.freeze({kicad:projectWriter(kicad),altium:projectWriter(altium,{keepsVariants:true,keepsNetColors:true}),
     eagle:projectWriter((...args) => globalThis.WaffleEagleExport.export(...args)),
     easyeda:projectWriter((...args) => globalThis.WaffleEasyEDAExport.export(...args)),"altium-source-copy":{export:sourceCopy},
     "waffle-library":{import:importLibrary,export:exportLibrary},"netlist-kicad":netlist("kicad"),"netlist-protel":netlist("protel"),"netlist-csv":netlist("csv")});

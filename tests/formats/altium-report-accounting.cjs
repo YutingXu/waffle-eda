@@ -68,4 +68,29 @@ for (const r of report.kinds) {
 }
 assert.equal(report.version, 1);
 assert.equal(row("Pin").notApplicable, 2);
+// A setting that Waffle does not keep is named in its record's entry, and only where the source uses it.
+{
+  const c = {key: "c", record: 1, f: {LIBREFERENCE: "AMP", CURRENTPARTID: 1, PARTCOUNT: 2, "LOCATION.X": 100, "LOCATION.Y": 100}}, box = {"LOCATION.X": 90, "LOCATION.Y": 90, "CORNER.X": 110, "CORNER.Y": 110};
+  const impl = type => [{owner: "c", key: "list", record: 44, f: {}}, {owner: "list", key: "model", record: 45, f: {MODELNAME: "M", MODELTYPE: type}}, {owner: "model", key: "map", record: 48, f: {}}, {owner: "map", record: 41, f: {NAME: "Hash", TEXT: "F0"}}];
+  const port = more => ({record: 18, f: {NAME: "IN", "LOCATION.X": 300, "LOCATION.Y": 300, WIDTH: 40, HEIGHT: 10, ...more}});
+  const custom = {USECUSTOMSHEET: "T", CUSTOMX: 1000, CUSTOMY: 800}, pinOf = more => [c, pin("c", "p", "1", 1, 90, 100, {NAME: "A/B", PINCONGLOMERATE: 24, ...more})], shape = (record, f) => [c, {owner: "c", record, f}];
+  for (const [kind, lost, fine, reason] of [
+    ["Sheet settings", [{record: 31, f: {TITLEBLOCKON: "T"}}], [{record: 31, f: {TITLEBLOCKON: "F"}}], "Altium's standard title block is not drawn."],
+    ["Sheet settings", [{record: 31, f: {...custom, CUSTOMMARGINWIDTH: 30}}], [{record: 31, f: {...custom, CUSTOMMARGINWIDTH: 20}}], "The margin width of the sheet is not kept."],
+    ["Parameter", [c, ...impl("PCBLIB")], [c, ...impl("SI")], "Parameters of a footprint model are not kept."],
+    ["Pin", pinOf({NAME_CUSTOMCOLOR: 255, PINNAME_POSITIONCONGLOMERATE: 16}), pinOf({NAME_CUSTOMCOLOR: 255}), "The colour of the pin's own text is not kept."],
+    ["Note", [{record: 209, f: {...box, AUTHOR: "A", ALIGNMENT: 1}}], [{record: 209, f: {...box, COLOR: 255, ISSOLID: "T", AREACOLOR: 255, ALIGNMENT: 1}}], "Not kept of this text: author."],
+    ["Text frame", [{record: 28, f: box}], [{record: 28, f: {...box, ALIGNMENT: 1}}], "Not kept of this text: alignment."],
+    ["Rectangle", shape(14, {...box, ISSOLID: "T", TRANSPARENT: "T"}), shape(14, {...box, TRANSPARENT: "T"}), "Its transparent fill is drawn solid."],
+    ["Port", [port({BORDERWIDTH: 1})], [port({})], "Port represented by a net label. Its border width is not kept."],
+  ]) {
+    const entry = records => { const k = T.import([encoded("C.SchDoc", schDoc(kind === "Sheet settings" ? records : [sheet, ...records]))]).report.kinds.find(r => r.kind === kind); return [...R.references(k)][0]; };
+    const got = entry(lost), other = entry(fine);
+    assert.deepEqual([got.status, got.reason], [kind === "Parameter" ? "dropped" : "approximated", reason]);
+    assert.ok(other.reason !== reason && (kind === "Port" || other.status === "kept"), kind + " without the setting: " + JSON.stringify(other));
+  }
+  // A kind is called by its name, not by its record number.
+  const mask = T.import([encoded("C.SchDoc", schDoc([sheet, {record: 211, f: box}]))]);
+  assert.equal(mask.report.kinds.find(r => r.kind === "Compile mask").kept, 1);
+}
 console.log("PASS import report accounting: " + report.kinds.reduce((n, r) => n + (r.notApplicable || 0), 0) + " not applicable, " + report.kinds.reduce((n, r) => n + r.dropped, 0) + " dropped");
