@@ -11,6 +11,7 @@ RETAINED = {
     'app/index.html',
     'app/lazy.js',
     'app/style.css',
+    'app/third-party.js',
     'app/translators.json',
     'tests/altium-fidelity.json',
     'tests/crypto-shim.cjs',

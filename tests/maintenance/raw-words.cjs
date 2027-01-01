@@ -29,7 +29,7 @@ const KEPT = {
   "packages/history-diff-merge/git-picker.js": [/--install-merge-driver/, "a command to run"],
   "packages/notebook-authoring/notebook-media.js": [/importScripts/, "code"],
   "shell/canvas-host/canvas-gpu.js": [/flat in vec4|uniform vec/, "a shader"],
-  "shell/workbench/about.js": [/^(?:Mozilla PDF\.js|zip\.js DEFLATE encoder)$/, "other projects' names"],
+  "third-party.js": [/^(?:Mozilla PDF\.js|zip\.js DEFLATE encoder)$/, "other projects' names"],
   "shell/workbench/tool-window.js": [/^link\[href/, "a selector"],
   "shell/ui/dialog.js": [/await WaffleLazy\.need/, "for the author of a dialog"],
 };
@@ -78,6 +78,7 @@ const AS_IS = {
   "shell/ui/gallery.js": [/^(?:Gerber Studio|IPC Tools)$|Sensor board|Low cost|Evaluation kit/, "names a person gave"],
   "shell/workbench/start-page.js": [/Sensor interface demo/, "a project's name"],
   "shell/workbench/about.js": [/./, "licences and notices"],
+  "third-party.js": [/./, "licences and notices"],
   "shared/parsers/mcad-xml.js": [/^A bare & near/, "the sign itself"],
 };
 const label = t => !t.piece && /^[A-Z]/.test(t.v) && !/[.!?]$|[.!?] |\s$|[;,=<>{}\\]/.test(t.v) && t.v.split(" ").length <= 6;
