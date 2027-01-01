@@ -283,7 +283,7 @@ globalThis.WaffleTranslatorAdapters = (() => {
       sink.add("Net identifier scope", status, {file:fileName(manifestFile),object:"Design/HierarchyMode"}, reason)).manifest;
     const docs = all.flatMap(r => r.documents || []), libs = all.flatMap(r => r.library || []);
     if (!docs.length && !libs.length && !all.some(r => r.pairing?.skipped)) throw Error(manifest ? "Select the project together with its referenced documents: " + manifest.paths.join(", ") : "No supported documents or library entries were found.");
-    const p = A().project(String(options.name || manifest?.name || WaffleImportFormats.stem(designs[0].name)));
+    const p = A().project(String(options.name || manifest?.name || WaffleImportFormats.stem(WaffleImportLink.namingFile(docs, designs).name)));
     p.documents = docs; p.library = libs;
     const families = all.flatMap(r => r.componentFamilies || []);
     if (families.length) p.componentFamilies = families;

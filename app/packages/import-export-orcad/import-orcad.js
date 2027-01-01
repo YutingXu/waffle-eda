@@ -2,7 +2,7 @@
 if (!globalThis.WaffleOrcadRecords && typeof require === "function") require("./orcad-records.js");
 if (!globalThis.WaffleSchObjects && typeof require === "function") require("../schematic-authoring/sch-objects.js");
 if (!globalThis.WaffleSchCurves && typeof require === "function") require("../schematic-authoring/sch-curves.js");
-// OrCAD Capture designs (.DSN): each page of the root schematic becomes a sheet.
+// OrCAD Capture designs (.DSN): each page of the root schematic, and of every schematic its blocks reach, becomes a sheet.
 //
 // OrCAD draws in 1/100 inch with y down the page, as Waffle does, and turns counterclockwise after it mirrors.
 // Page names stay on their page, off-page connectors join the pages of one schematic and power symbols join the
@@ -116,10 +116,17 @@ globalThis.WaffleOrcadImport = (() => {
   }
   const middle = b => /** @type {[number, number]} */ ([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]);
   // One section of a package: its view's drawing, and its pins with the numbers of that section.
-  function section(view, slots, tag, font, net, free) {
+  // `shorts` are groups of pin names that the package joins inside. A section leaves a pin that it ignores out, but one
+  // of a group is on the net of the group's drawn pin, and so at its place.
+  function section(view, slots, tag, font, net, free, shorts) {
     const out = {shapes: view.primitives.flatMap(p => shapes(p, font)).map(s => ({...s, style: "body", ...tag})), pins: [], text: []};
     view.pins.forEach((pin, index) => {
-      if (!pin || slots[index]?.ignored) return;
+      if (!pin) return;
+      if (slots[index]?.ignored) {
+        const group = shorts.find(g => g.includes(pin.name.toUpperCase())), drawn = group && view.pins.find((p, n) => p && !slots[n]?.ignored && group.includes(p.name.toUpperCase()));
+        if (drawn) { const [x, y] = mm(drawn.hot); out.pins.push({x, y, number: slots[index].number || free(index + 1), name: pin.name, hidden: true, electrical: 4, orientation: side(drawn.start, drawn.hot), length: 0, ...tag}); }
+        return;
+      }
       // No wire can reach a hidden pin. It lies inside the symbol here, where none passes by chance.
       const shown = !!(pin.shape & PIN.shown), inside = middle([...pin.start, ...middle(view.box)]);
       inside[0] += index / 10; // two of them at one place would join
@@ -144,8 +151,8 @@ globalThis.WaffleOrcadImport = (() => {
 
   // What every step of one import needs: the design, its texts and fonts, and the notes.
   function context(name, bytes) {
-    const notes = F().notebook(), lost = new Map();
-    const design = R().open(bytes, page => lost.set(page, (lost.get(page) || 0) + 1)), text = design.text;
+    const notes = F().notebook(), lost = new Map(), losing = where => () => lost.set(where, (lost.get(where) || 0) + 1);
+    const design = R().open(bytes, losing("")), text = design.text;
     const font = index => { const f = design.fonts[Math.max(0, index - 1)]; return f ? {...f, size: r6((f.size || 9) * UNIT)} : {family: "Arial", size: 9 * UNIT}; };
     // OrCAD compares names without case. The first spelling stands for all.
     // A bus such as D[7:0] is D[7..0] in Waffle.
@@ -156,10 +163,10 @@ globalThis.WaffleOrcadImport = (() => {
     // One drawing as items of a sheet.
     function drawn(p, page, place) {
       const made = p.kind === "bitmap" ? [picture(p, place)].filter(Boolean) : shapes(p, font, place).map(asItem);
-      if (!made.length && UNDRAWN[p.kind]) notes.add(UNDRAWN[p.kind] + " omitted on sheet " + page.name);
+      if (!made.length && UNDRAWN[p.kind]) notes.add(UNDRAWN[p.kind] + " omitted on sheet " + page.title);
       return made;
     }
-    return {name, design, text, font, net, notes, lost, omit, propertiesOf, drawn};
+    return {name, design, text, font, net, notes, lost, losing, omit, propertiesOf, drawn};
   }
 
   // ------------------------------------------------------------ parts and blocks
@@ -180,17 +187,6 @@ globalThis.WaffleOrcadImport = (() => {
       return {at: q.at, turns: 0, mirror: false, standIn: q.id,
         own: {prefix: "", ...own, flags: 0, box: [...a, ...b], pins: Array.from(pins, p => p || null), primitives: [{kind: "rect", a, b, fill: 1}]}};
     }
-    // The sections of one package share the link of the first, which makes them one part. A link is the record's id, not
-    // the designator: it stays with the part when the design is annotated again. Ids of two designs can be equal, their
-    // creation dates are not, and a design keeps its date when it is saved.
-    const packages = new Map();
-    function linkOf(q) {
-      const first = packages.get(q.ref);
-      if (first?.name === q.package && !first.devices.has(q.device) && q.ref && !q.ref.includes("?")) { first.devices.add(q.device); return first.link; }
-      const link = "orcad-" + design.created.toString(36) + "-" + q.id;
-      packages.set(q.ref, {link, name: q.package, devices: new Set([q.device])});
-      return link;
-    }
     // A placed part repeats only the properties that differ from its library's.
     function definition(q, {own, standIn = 0}, placed) {
       const library = text(q.library), dot = q.symbol.lastIndexOf("."), view = q.symbol.slice(dot);
@@ -202,11 +198,13 @@ globalThis.WaffleOrcadImport = (() => {
       // A pin without a number gets its position, or the next number that no other pin of the package has.
       const taken = new Set(devices.flatMap(d => d.pins.map(p => p.number)));
       const free = n => { while (taken.has(String(n))) n++; taken.add(String(n)); notes.add("Pins without a number in the design, numbered by their position in " + (q.package || q.ref)); return String(n); };
+      // Written as (A,B)(C,D), or as A,B.
+      const shorts = (inherited.get("PACK_SHORT") || "").toUpperCase().split(/[()]+/).filter(Boolean).map(g => g.split(",").map(s => s.trim()));
       const symbol = {shapes: [], pins: []}, pins = [];
       devices.forEach((device, index) => {
         const drawn = index === q.device || !several ? own : design.symbol(q.library, device.cell + view);
         if (!drawn) return;
-        const s = section(drawn, device.pins, several ? {part: index + 1} : {}, font, net, free);
+        const s = section(drawn, device.pins, several ? {part: index + 1} : {}, font, net, free, several ? [] : shorts);
         for (const p of drawn.primitives) if (UNDRAWN[p.kind]) omit(UNDRAWN[p.kind] + " in symbols");
         symbol.shapes.push(...s.shapes); symbol.pins.push(...s.pins); pins.push(...s.text);
       });
@@ -218,7 +216,7 @@ globalThis.WaffleOrcadImport = (() => {
     }
     function part(q) {
       const drawing = drawnAs(q), {mirror, turns} = drawing, placed = propertiesOf(q), def = definition(q, drawing, placed), [x, y] = mm(drawing.at);
-      const out = /** @type {any} */ ({id: A.id(), kind: "part", def: def.id, ref: q.ref, value: text(q.value), link: linkOf(q), pinNets: {}, x, y, angle: turns * 270 % 360,
+      const out = /** @type {any} */ ({id: A.id(), kind: "part", def: def.id, ref: q.ref, value: text(q.value), link: "", pinNets: {}, x, y, angle: turns * 270 % 360,
         ...(mirror && {mirror: true}), ...(def.symbol.parts && {unit: q.device + 1}), showRef: false, showValue: false}), parameters = parametersOf(placed);
       if (Object.keys(parameters).length) out.parameters = parameters;
       for (const d of q.displays) {
@@ -234,7 +232,7 @@ globalThis.WaffleOrcadImport = (() => {
       }
       return out;
     }
-    // A block of a hierarchical design. What it contains is not read yet.
+    // A block of a hierarchical design. `link` gives it its sheet.
     function block(q) {
       const at = origin(q, q.block), [x1, y1, x2, y2] = q.block.box, b = A.bounds([[x1, y1], [x2, y2]].map(p => mm(onPage(p, q, at)))), entries = [];
       const out = {id: A.id(), kind: "sheetsymbol", x: b[0], y: b[1], w: Math.max(b[2] - b[0], 1), h: Math.max(b[3] - b[1], 1), name: q.ref, sheet: "", entries};
@@ -249,6 +247,8 @@ globalThis.WaffleOrcadImport = (() => {
   }
 
   // ------------------------------------------------------------ pages
+  const blank = (sourceName, title, width, height) => Object.assign(A.sheet("schematic", title), {sourceName, grid: 2.54, sheetOrigin: "top-left", netScope: "hierarchical",
+    schDrawing: {width: r6(width), height: r6(height), grid: 2.54, border: true, zones: false, frame: []}});
   // Makes a sheet from a page, and tells the import report what each record became.
   function sheetsOf({name, design, text, font, net, notes, omit, propertiesOf, drawn}, {part, block, boxed}, sink) {
     // A symbol on the page that names its net: where it connects, and the way it points from there. Its record names
@@ -282,21 +282,19 @@ globalThis.WaffleOrcadImport = (() => {
       }
       return labels;
     }
-    function sheet(page, number) {
-      const doc = A.sheet("schematic", page.name || F().stem(name));
-      Object.assign(doc, {sourceName: name, grid: 2.54, sheetOrigin: "top-left", netScope: "hierarchical",
-        schDrawing: {width: r6(page.width), height: r6(page.height), grid: 2.54, border: true, zones: false, frame: []}});
+    function sheet(page, number, folder) {
+      const doc = blank(name, page.title, page.width, page.height);
       // Adds what one record became, and tells the import report.
       function put(kind, id, items, reason) {
         doc.items.push(...items);
         if (!sink) return;
-        const source = {file: name, object: page.name + "/" + kind + " " + id};
+        const source = {file: name, object: page.title + "/" + kind + " " + id};
         if (items.length && sink.track) sink.track(kind, reason ? "approximated" : "kept", source, items, reason);
         else sink.add(kind, items.length ? reason ? "approximated" : "kept" : "dropped", source, reason);
         for (const i of items) sink.produced?.("schematic", source, i);
       }
       const wires = new Map(page.wires.map(w => [w.id, w])), names = ownNames(page, wires), joined = joinedPins(page);
-      const astray = () => notes.add("Pins or connectors are not on the wire the file names for them on sheet " + page.name + ". Check its nets");
+      const astray = () => notes.add("Pins or connectors are not on the wire the file names for them on sheet " + page.title + ". Check its nets");
       // A label where another net crosses would name both, so it moves along its own wire.
       const nearest = WaffleGeometry.projectPointOnSegment, crossing = (p, k) => page.wires.some(w => w.net !== k && A.nearSegment(p, mm(w.a), mm(w.b)) < .01);
       function clear(at, a, b, k) {
@@ -325,13 +323,13 @@ globalThis.WaffleOrcadImport = (() => {
       }
       for (const q of page.parts) {
         const items = [q.block ? block(q) : part(q)];
+        q.item = items[0];
         for (const p of q.pins) if (joined.has(p)) { const [x, y] = mm(p.at); items.push({id: A.id(), kind: "netlabel", x, y, text: joined.get(p), size: 1.27}); }
         // Every pin with a wire is at an end of it. A file where one is not is damaged, or of a kind Waffle does not know.
         for (const p of q.pins) if (p.wire && p.wire !== R().TOUCHED) { const w = wires.get(p.wire); if (w?.a + "" !== p.at + "" && w?.b + "" !== p.at + "") astray(); }
         // OrCAD draws its no-connect mark on a pin. On a wired pin it says nothing.
         for (const p of q.pins) if (p.flagged && !p.wire && !p.net) { const [x, y] = mm(p.at); items.push({id: A.id(), kind: "noerc", x, y}); }
-        if (q.block) notes.add("The sheets inside hierarchical blocks are not imported yet, and designators can differ from the ones Capture shows: " + q.ref);
-        put(q.block ? "Hierarchical block" : "Part", q.ref + " " + q.id, items, q.block ? "The sheets inside this block are not imported." : boxed.has(q) ? "It is drawn as a box, because the design has no symbol that fits its pins." : undefined);
+        put(q.block ? "Hierarchical block" : "Part", q.ref + " " + q.id, items, q.block ? q.unlinked : boxed.has(q) ? "It is drawn as a box, because the design has no symbol that fits its pins." : undefined);
       }
       const connect = (kind, list, make) => {
         for (const q of list) {
@@ -346,15 +344,15 @@ globalThis.WaffleOrcadImport = (() => {
       for (const [n, p] of page.graphics.entries()) {
         const items = drawn(p, page); put("Drawing", p.kind + " " + (n + 1), items, items.length ? undefined : UNDRAWN[p.kind] ? UNDRAWN[p.kind] + " of this type are not imported." : "The drawing is empty.");
       }
-      for (const q of page.titleBlocks) titleBlock(q, page, number, put);
+      for (const q of page.titleBlocks) titleBlock(q, page, number, folder, put);
       return doc;
     }
     // As Capture prints it on the sheet.
     const day = seconds => new Date(seconds * 1000).toLocaleDateString("en-US", {weekday: "long", year: "numeric", month: "long", day: "2-digit", timeZone: "UTC"});
-    function titleBlock(q, page, number, put) {
+    function titleBlock(q, page, number, folder, put) {
       const symbol = design.symbol(q.library, q.symbol), items = [];
       if (symbol) { const at = origin(q, symbol), place = p => onPage(p, q, at); for (const p of symbol.primitives) items.push(...drawn(p, page, place)); }
-      const values = new Map([["Page Size", page.sizeName], ["Page Number", String(q.number || number)], ["Page Count", String(q.count || design.root.pages.length)], ["Schematic Name", design.root.name], ["Page Name", page.name],
+      const values = new Map([["Page Size", page.sizeName], ["Page Number", String(q.number || number)], ["Page Count", String(q.count || folder.pages.length)], ["Schematic Name", folder.name], ["Page Name", page.name],
         ["Page Create Date", day(page.created)], ["Page Modify Date", day(page.modified)],
         ...propertiesOf(q)]);
       for (const d of q.displays) {
@@ -367,19 +365,124 @@ globalThis.WaffleOrcadImport = (() => {
     return sheet;
   }
 
-  function read(name, bytes, {fidelity: sink = null} = {}) {
+  // ------------------------------------------------------------ the hierarchy
+  const collator = new Intl.Collator("en", {numeric: true, sensitivity: "base"}), fileKey = path => path.split(/[\\/]/).pop().toUpperCase();
+  // The schematics that the blocks of `folder` lead to, itself first. Each is there once, however often it is placed.
+  function reach(folder, out = new Set()) {
+    if (!out.has(folder)) { out.add(folder); for (const q of folder.parts.values()) if (q.child) reach(q.child, out); }
+    return out;
+  }
+  // Reads the pages of the root and of what its blocks lead to. A block whose sheets are in a file of `others` is `away`.
+  function schematics({name, design, text, notes, losing}, others) {
+    const titles = new Set(), title = s => { let out = s, n = 2; while (titles.has(out.toUpperCase())) out = s + " (" + n++ + ")"; titles.add(out.toUpperCase()); return out; };
+    (function open(folder, above) {
+      // OrCAD Capture lists the pages of a schematic by name, and designers number them for that.
+      folder.pages.sort(collator.compare);
+      const root = folder === design.root, single = folder.pages.length === 1;
+      folder.sheets = folder.pages.map(p => {
+        const sheet = title(root ? p || F().stem(name) : single ? folder.name : folder.name + " - " + p);
+        return Object.assign(design.page(folder, p, losing(sheet)), {title: sheet});
+      });
+      folder.parts = new Map(folder.sheets.flatMap(p => p.parts).map(q => [q.id, q]));
+      for (const q of folder.parts.values()) if (q.block) {
+        const file = text(q.file), target = text(q.schematic), child = design.folders.get(target.toUpperCase()), found = others.filter(f => fileKey(f) === fileKey(file)).length;
+        if (file) { if (found === 1) q.away = {file: fileKey(file), target: target.toUpperCase()}; else q.unlinked = "Its sheets are in " + file.split(/[\\/]/).pop() + (found ? ", and several of the opened files have that name." : ". Open both files together."); }
+        else if (!child) q.unlinked = "The design has no schematic " + target + ".";
+        else if (above.includes(child)) q.unlinked = "Its schematic contains itself.";
+        else { q.child = child; if (!child.sheets) open(child, [...above, child]); }
+        if (q.unlinked) notes.add("Blocks without their sheets: " + q.ref + ". " + q.unlinked);
+      }
+    })(design.root, [design.root]);
+  }
+  // A schematic below a block is one sheet. When it has several pages, or connectors between them, that is a sheet with a
+  // block for each page: Waffle joins the connectors of the sheets below one sheet, so those of two placements stay apart.
+  function cover(folder, name, title) {
+    if (folder.top) return [];
+    const pages = folder.docs, GRID = 2.54, W = 20 * GRID, x = 20 * GRID;
+    if (pages.length === 1 && !folder.sheets[0].offPage.length) { folder.top = pages[0]; return []; }
+    const doc = folder.top = blank(name, title, x * 2 + W, 0), drawn = new Set(); let y = 4 * GRID;
+    for (const page of pages) {
+      const ports = [...new Map(page.items.filter(i => i.kind === "port").map(i => [i.text, i])).values()], h = Math.max(ports.length + 1, 4) * GRID, at = n => r6((n + 1) * GRID);
+      doc.items.push({id: A.id(), kind: "sheetsymbol", x, y, w: W, h, name: page.name, sheet: page.id, entries: ports.map((p, n) => ({id: A.id(), name: p.text, side: "left", offset: at(n), io: p.io}))});
+      // A port of several pages is drawn once. Labels of its name join it.
+      ports.forEach((p, n) => {
+        const place = {id: A.id(), x, y: r6(y + at(n)), text: p.text, angle: 180};
+        doc.items.push(drawn.has(p.text) ? {...place, kind: "netlabel", size: 1.27} : {...place, kind: "port", io: p.io});
+        drawn.add(p.text);
+      });
+      y = r6(y + h + 4 * GRID);
+    }
+    doc.schDrawing.height = y;
+    return [doc];
+  }
+  // Gives every part and block below the root of a design the designator of its occurrence, which is the one Capture
+  // shows: the first placement's, and on a sheet that is placed several times each one's.
+  function annotate({design, tree, notes}) {
+    const folders = [...reach(design.root)], pages = new Map(folders.flatMap(f => f.docs.map((d, n) => [d, f.sheets[n].parts]))), records = new Map([...pages.values()].flat().map(q => [q.item, q]));
+    const documents = [...new Set(folders.flatMap(f => f.top ? [f.top, ...f.docs] : f.docs))], {instances} = WaffleHierarchy.instances({documents}), byId = list => new Map(list.map(o => [o.of, o]));
+    const uses = new Map(), inside = new Map(), named = new Set();
+    for (const i of instances) uses.set(i.doc, (uses.get(i.doc) || 0) + 1);
+    for (const i of instances) {
+      const above = i.parent ? inside.get(i.parent) : byId(tree), block = records.get(i.symbol), here = block ? byId(above.get(block.id)?.children || []) : above;
+      inside.set(i, here);
+      for (const q of pages.get(i.doc) || []) {
+        const o = here.get(q.id); if (!o) continue;
+        if (o.numbered) notes.add("Pin numbers that belong to one placement of a part are not kept: " + (o.ref || q.ref));
+        if (!o.ref) continue;
+        if (!named.has(q)) { named.add(q); q.item[q.block ? "name" : "ref"] = o.ref; }
+        if (!q.block && uses.get(i.doc) > 1) F().put(q.item.instanceRefs ||= {}, i.id, o.ref);
+      }
+    }
+    // The sections of one package share the link of the first, which makes them one part. A link is the record's id, not
+    // the designator: it stays with the part when the design is annotated again. Ids of two designs can be equal, their
+    // creation dates are not, and a design keeps its date when it is saved. Ids of two schematics can be equal too.
+    const packages = new Map();
+    for (const f of folders) for (const q of f.parts.values()) if (!q.block) {
+      const {ref} = q.item, first = packages.get(ref);
+      if (first?.name === q.package && !first.devices.has(q.device) && ref && !ref.includes("?")) { first.devices.add(q.device); q.item.link = first.link; continue; }
+      q.item.link = "orcad-" + f.design.created.toString(36) + "-" + (f === f.design.root ? "" : encodeURIComponent(f.name) + "-") + q.id;
+      packages.set(ref, {link: q.item.link, name: q.package, devices: new Set([q.device])});
+    }
+  }
+
+  const designs = new WeakMap(); // what `link` needs of a result
+  function read(name, bytes, {fidelity: sink = null, files = []} = {}) {
     const cx = context(name, bytes), {design, notes, lost} = cx, defs = F().definitions(), sheet = sheetsOf(cx, partsOf(cx, defs), sink);
-    // OrCAD Capture lists the pages of a schematic by name, and designers number them for that.
-    const byName = (a, b) => a.localeCompare(b, "en", {numeric: true, sensitivity: "base"});
-    const documents = design.root.pages.sort(byName).map((page, index) => sheet(design.page(design.root, page), index + 1));
-    const others = design.folders.filter(f => f !== design.root);
-    for (const f of others) { notes.add("Other schematics of the design are not imported yet: " + f.name); sink?.add("Schematic", "dropped", {file: name, object: f.name}, "Only the root schematic of an OrCAD design is imported."); }
-    for (const [page, n] of lost) {
-      notes.add(page === undefined ? "Unreadable symbols left out" : "Unreadable records left out on sheet " + page + ". Check its nets", n);
-      sink?.add("Record", "dropped", {file: name, object: page ?? "Symbols"}, "The record cannot be read.", n);
+    schematics(cx, files.map(f => f.name));
+    const folders = [...reach(design.root)], documents = [];
+    for (const f of folders) {
+      f.design = design; f.docs = f.sheets.map((page, n) => sheet(page, n + 1, f));
+      documents.push(...f === design.root ? [] : cover(f, name, f.name), ...f.docs);
+    }
+    for (const f of folders) for (const q of f.parts.values()) if (q.child) q.item.sheet = q.child.top.id;
+    let tree = [];
+    try { tree = design.occurrences(); }
+    catch (error) { /* silent: probe (the note names it) */ notes.add("The list of designators in the design cannot be read. They can differ from the ones Capture shows"); }
+    annotate({design, tree, notes});
+    for (const f of design.folders.values()) if (!folders.includes(f)) { notes.add("Schematics that the design does not use left out: " + f.name); sink?.add("Schematic", "dropped", {file: name, object: f.name}, "No block of the root schematic leads to it."); }
+    for (const [title, n] of lost) {
+      notes.add(title ? "Unreadable records left out on sheet " + title + ". Check its nets" : "Unreadable symbols left out", n);
+      sink?.add("Record", "dropped", {file: name, object: title || "Symbols"}, "The record cannot be read.", n);
     }
     if (design.version[0] > R().NEWEST) notes.add("This design has a newer file format (" + design.version.join(".") + ") than Waffle knows. Check its nets");
-    return {documents, library: defs.list, notes: notes.list()};
+    const result = {documents, library: defs.list, notes: notes.list()};
+    designs.set(documents, {name, design, tree});
+    return result;
   }
-  return {read};
+  // Blocks whose sheets are in another of the files that were opened.
+  function link(results) {
+    const known = results.map(r => designs.get(r.documents)).filter(Boolean), resultOf = d => results.find(r => designs.get(r.documents) === d), below = new Set(), above = new Set();
+    for (const d of known) for (const f of reach(d.design.root)) for (const q of f.parts.values()) if (q.away) {
+      const other = known.find(o => fileKey(o.name) === q.away.file), child = other?.design.folders.get(q.away.target);
+      if (!child?.docs) { resultOf(d).notes.push("Blocks without their sheets: " + q.item.name + ". " + (other?.name || q.away.file) + " has no schematic " + q.away.target + "."); continue; }
+      const title = F().stem(other.name) + (child === other.design.root ? "" : " - " + child.name);
+      if (!child.top) for (const page of child.docs) page.name = child.docs.length > 1 ? title + " - " + page.name : title;
+      resultOf(other).documents.unshift(...cover(child, other.name, title));
+      q.child = child; q.item.sheet = child.top.id; above.add(d); below.add(other);
+    }
+    for (const d of above) if (!below.has(d)) {
+      const notes = F().notebook(); annotate({...d, notes}); resultOf(d).notes.push(...notes.list());
+    }
+  }
+  return {read, link};
 })();

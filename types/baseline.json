@@ -437,8 +437,8 @@
       "TS2345": 1
     },
     "app/packages/translator-worker/import-formats.js": {
-      "TS2339": 2,
-      "why": "A custom Error.fatal flag and a union of importer modules where only some have link()."
+      "TS2339": 1,
+      "why": "A custom Error.fatal flag."
     },
     "app/packages/history-diff-merge/diff-model.js": {
       "TS2345": 1,
