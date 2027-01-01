@@ -146,7 +146,7 @@ case $step in
     run "direct Chrome launches use the mock keychain" python3 -B tests/maintenance/chrome-launch-flags.py
     run "every suite runs in CI or is listed as manual" python3 -B tests/maintenance/ci-suites.py
     # shellcheck disable=SC2086
-    run "module closure, silent fallbacks, guarded edits, code size, layer direction, kernel levels and headless code (tests/support/ratchet.cjs)" node tests/support/ratchet.cjs $ratchet_flag tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs tests/core/guarded-edits.cjs tests/core/code-size.cjs tests/core/layer-direction.cjs tests/core/kernel-levels.cjs tests/core/headless-code.cjs
+    run "module closure, silent fallbacks, guarded edits, code size, layer direction, shell direction, kernel levels and headless code (tests/support/ratchet.cjs)" node tests/support/ratchet.cjs $ratchet_flag tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs tests/core/guarded-edits.cjs tests/core/code-size.cjs tests/core/layer-direction.cjs tests/core/shell-direction.cjs tests/core/kernel-levels.cjs tests/core/headless-code.cjs
     run "tests/editor/dialog-inventory.py" python3 tests/editor/dialog-inventory.py
     run "release version mirrors" python3 -B scripts/release-version.py --check
     run "gen-shortcuts --check" python3 scripts/gen-shortcuts.py --check
