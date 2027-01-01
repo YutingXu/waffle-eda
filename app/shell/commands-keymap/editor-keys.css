@@ -9,8 +9,8 @@
 .km-scroll {min-width:0;min-height:0;overflow:auto;background:var(--surface)}
 .km-table {table-layout:fixed}
 /* The command takes the room that the widest key and the widest place leave. */
-.km-table thead th:nth-child(2) {width:27%}
-.km-table thead th:nth-child(3) {width:136px}
+.km-table thead th:nth-child(2) {width:calc(var(--fs-12) * 15.6)}
+.km-table thead th:nth-child(3) {width:calc(var(--fs-12) * 11.4)}
 /* Room for + and reset, so that a first change moves no column. */
 .km-table thead th:nth-child(4) {width:72px}
 .km-table td.km-where {inline-size:100%;max-inline-size:0}

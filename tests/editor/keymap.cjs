@@ -528,7 +528,9 @@ KM.setBindings("toggle-units",[{key:"Mod+Z",when:"pcb"}]);assert.equal(KM.confli
     [["save",a],["undo",b],["redo",c]].forEach(([id,when])=>KM.addBinding(id,key,when));
     if(!KM.conflicts().some(c=>c.type==="conflict")){const notes=KM.checkKey(key,a,"save").notes.map(n=>/^(.+), \w+ runs (.+?)(?: first)?\.$/.exec(n).slice(1)),mine=KM.statesOf(a);
       KM.contexts().forEach((s,i)=>{const note=notes.find(([where])=>!where.startsWith("Elsewhere")&&holds[where](s))||!mine[i]&&notes.find(([where])=>where.startsWith("Elsewhere")&&holds[where](s)),got=KM.resolve(key,s);
-        if(note||mine[i]&&got!=="prefix")assert.equal(got,note?by(note[1]):"save",JSON.stringify([key,a,b,c,s.kind,notes]));});}
+        if(note||mine[i]&&got!=="prefix")assert.equal(got,note?by(note[1]):"save",JSON.stringify([key,a,b,c,s.kind,notes]));
+        // (A command in another place than this key's is named only beside a wider one.)
+        const other={undo:b,redo:c}[got];if(key==="F11"&&other!==undefined&&!note)assert.ok(!KM.statesOf(other).some((v,i)=>v&&mine[i]),JSON.stringify([a,b,c,s.kind,got,notes]));});}
     KM.resetAll();
   }
   // A key keeps its place among the others of its command when one before it is removed.

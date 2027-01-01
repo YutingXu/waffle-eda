@@ -330,12 +330,22 @@ for (const set of SETS) for (const all of [false, true]) {
 }
 // Two keys that the user gives here are settled by their places also where the map comes from 0.8.7 and a command changed there
 // has the same key from its set; the key map, its list of conflicts and the check of one key agree on it.
-for (const set of SETS) for (const id of ids.filter((id, i) => i % 9 === 0 && !["save", "undo"].includes(id))) {
+for (const set of SETS) for (const id of ids.filter((id, i) => i % 9 === 0 && !["save", "undo", "redo"].includes(id))) {
   O.resetAll(); O.setPreset(set); const key = O.bindingsFor(id).map(b => b.key).find(k => !/ /.test(k)); if (!key) continue;
   O.addBinding(id, X); now.read(old.text()); if (!N.bindingsFor(id).some(b => b.key === N.normalize(key))) continue;
   N.addBinding("undo", key); N.addBinding("save", key, "pcb"); const at = kind => N.resolve(key, N.stateOf({kind, tool: "select", canvas: true, count: 1}));
   if (at("schematic") !== "prefix") assert.equal(at("schematic"), "undo", [set, id, key].join()); if (at("pcb") !== "prefix") assert.equal(at("pcb"), "save", [set, id, key].join());
   const pair = c => [c.a.command, c.b.command].sort().join() === "save,undo"; assert.ok(!N.conflicts().some(pair), [set, id, key].join()); assert.ok(!N.checkKey(key, "pcb", "save").clashes.some(c => c.command === "undo")); assert.equal(N.checkKey(key, "", "undo").clashes.length, N.conflicts().filter(c => [c.a.command, c.b.command].includes("undo")).length, [set, id, key].join());
+  // The check says the same before a command has the key, and every command that its notes name runs somewhere.
+  N.removeBinding("save", N.bindingsFor("save").find(b => b.key === N.normalize(key) && b.when === "pcb"));
+  for (const when of ["pcb", "schematic"]) {
+    const early = N.checkKey(key, when, "save"); N.addBinding("save", key, when); const late = N.checkKey(key, when, "save"); assert.deepEqual([early.problems, early.notes], [late.problems, late.notes], [set, id, key, when].join());
+    const run = new Set(N.contexts().map(s => N.resolve(key, s))); for (const n of late.notes) assert.ok([...run].some(c => N.command(c) && n.includes(" runs " + N.command(c).title.replace(/…$/, ""))), [set, id, key, n].join());
+    N.removeBinding("save", N.bindingsFor("save").find(b => b.key === N.normalize(key) && b.when === when));
+  }
+  // Another key for a command, and its removal, change nothing about the key that it shares since 0.8.7.
+  O.addBinding("redo", key); now.read(old.text()); const shared = () => N.contexts().map(s => N.resolve(key, s)), was = shared();
+  N.addBinding("redo", "Ctrl+Alt+Shift+F19"); assert.deepEqual(shared(), was, [set, id, key].join()); N.removeBinding("redo", N.bindingsFor("redo").find(b => /F19/.test(b.key))); now.read(now.text()); assert.deepEqual(shared(), was, [set, id, key].join());
 }
 N.resetAll(); N.setPreset("altium");
 // A command cleared in 0.8.7 has no key in any set, whichever was chosen at the update, until it is given one.

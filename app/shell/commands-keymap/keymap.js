@@ -527,7 +527,7 @@ globalThis.WaffleKeymap = (() => {
         const k=typeof x==="string"?x:x?.key,when=typeof x==="object"&&x?String(x.when||"").replaceAll(CARRYING,"carrying"):"";
         const {key,problem}=readKey(k,when);
         if(problem)problems.push(id+": "+problem+(key&&" The key is kept."));
-        return key?[{key,when,...(x.press?{press:readKey(x.press).key||key}:{}),...(x.at>=0?{at:x.at}:{})}]:[];
+        return key?[{key,when,...(x.press?{press:readKey(x.press).key||key}:{}),...(x.at>=0?{at:x.at}:{}),...(x.old===true?{old:true}:{})}]:[];
       });
       const list=read(rows),change=d.changes?.[id],ours=change&&JSON.stringify(change.list)===JSON.stringify(rows);
       if(ours&&Array.isArray(change.add)&&Array.isArray(change.remove))next.set(id,{list,add:read(change.add),remove:read(change.remove),clear:change.clear===true||undefined,set:isSet(change.set)?change.set:undefined,edited:change.edited===true||undefined,current:change.current===true||undefined});
@@ -713,7 +713,7 @@ globalThis.WaffleKeymap = (() => {
   function record(cmd,x,i,uid){
     const spec=parse(x.key),cw=cmd.whenTest,bw=compileWhen(x.when),test=cw&&bw?(s,c)=>cw(s,c)&&bw(s,c):cw||bw||TRUE;
     return {uid,command:cmd,id:cmd.id,key:spec.map(chordText).join(" "),when:x.when||"",row:x.row||x,label:x.label,anyShift:!!x.anyShift,
-      source:x.source,carried:!!x.carried,given:x.source==="user"&&!x.carried&&!!user.get(cmd.id)?.current,lead:!!x.lead,order:x.source==="user"&&cmd.keysFrom!=="user"?i:x.order??i,index:i,seqs:expand(spec,x.anyShift),test,repeatable:cmd.repeatable,bits:null};
+      source:x.source,fixed:!!x.carried,given:x.source==="user"&&!x.carried&&!x.old&&!!user.get(cmd.id)?.current,lead:!!x.lead,order:x.source==="user"&&cmd.keysFrom!=="user"?i:x.order??i,index:i,seqs:expand(spec,x.anyShift),test,repeatable:cmd.repeatable,bits:null};
   }
   function build(exchange){
     const all=[],errors=[],byCommand=new Map(),byAction=new Map();
@@ -745,7 +745,7 @@ globalThis.WaffleKeymap = (() => {
     // the set with the user's own, its keys keep the order they had there, after those that the user gave since.
     (function place(n){
       if(n.bindings[1]?.source==="user"){
-        const old=n.bindings.some(r=>r.carried)?n.bindings.filter(r=>!r.given):[];for(const r of old)r.fixed=true;
+        const old=n.bindings.some(r=>r.fixed)?n.bindings.filter(r=>!r.given):[];for(const r of old)r.fixed=true;
         n.bindings=[...n.bindings.filter(r=>!old.includes(r)).sort(foundFirst),...old];
       }
       n.kids.forEach(place);
@@ -860,7 +860,7 @@ globalThis.WaffleKeymap = (() => {
     const {pcb,schematic}=kinds(rec);
     return rec.wide=pcb&&schematic?2:pcb&&bits(rec).every((v,i)=>!v||contexts()[i].view3d)?0:1;
   }
-  const foundFirst=(a,b)=>rank(a)-rank(b)||(rank(a)?0:width(a)-width(b))||a.order-b.order||a.command.order-b.command.order;
+  const foundFirst=(a,b)=>rank(a)-rank(b)||a.fixed-b.fixed||(rank(a)||a.fixed?0:width(a)-width(b))||a.order-b.order||a.command.order-b.command.order;
   const SAYS={all:"everywhere",schematic:"on schematics",pcb:"on boards",view3d:"in the 3D view",other:"in drawings and panels"};
   // Where a key works that does not work everywhere, to start a sentence: its place, or its whole rule where that is finer.
   const placeIn=s=>s.kind==="pcb"||s.kind==="schematic"?s.kind:"other",start=says=>says[0].toUpperCase()+says.slice(1);
@@ -921,13 +921,13 @@ globalThis.WaffleKeymap = (() => {
     // What the key runs in the other places, as the key map finds it: each command where no earlier one has the key. Where a
     // sequence takes the key, only the places without one are named. `spoken`: the states that have their command; `told`: those
     // of this key and of the notes.
-    const notes=[],wider=Math.min(...around.map(width)),states=contexts(),on=(r,not)=>states.flatMap((s,i)=>bits(r)[i]&&!not.has(i)?[i]:[]);
-    const spoken=new Set(),told=new Set(on(mine,spoken));let last=false;
-    for(const r of around.length||within.length?[mine,...within,...around,...beside.filter(r=>width(r)<wider&&around.length)].sort(foundFirst):[]){
+    const notes=[],widest=Math.max(...around.map(width)),states=contexts(),on=(r,not)=>states.flatMap((s,i)=>bits(r)[i]&&!not.has(i)?[i]:[]);
+    const spoken=new Set(),told=new Set(on(mine,spoken));let last=0;
+    for(const r of around.length||within.length?[mine,...within,...around,...beside.filter(r=>width(r)<widest&&around.length)].sort(foundFirst):[]){
       const left=on(r,spoken),wide=around.includes(r),runs=", "+name+" runs "+title(r)+(wide?".":" first.");
       for(const i of left)spoken.add(i);
-      if(r===mine||!left.length||wide&&last)continue;
-      last=wide;
+      if(r===mine||!left.length||wide&&last===width(r))continue;
+      last=wide?width(r):0;
       const kindsOf=list=>new Set(list.map(i=>placeIn(states[i]))),hidden=kindsOf((wide?on(r,told):left).filter(i=>deeper.some(d=>bits(d)[i])));
       const free=[...kindsOf(left)].filter(p=>!hidden.has(p));
       for(const i of left)if(free.includes(placeIn(states[i])))told.add(i);
@@ -1082,7 +1082,9 @@ globalThis.WaffleKeymap = (() => {
       const own=known(id)&&changeOf(id);
       if(own){
         const {add,remove}=difference(now,next),from=user.get(id)?.set,older=from&&(!PRESETS[from]||base(id,from).some(x=>x.was!==undefined));
-        const change={list:next,add:[...without(own.add,remove).map(x=>{const at=x.at>=0?next.findIndex(y=>sameKey(x,y)):-1;return at<0?x:{...x,at};}),...add],remove:own.remove,clear:own.clear,current:true,...(older&&{set:from,edited:true})};
+        // (`old`: a key that the user gave in 0.8.7 stays one when the command is changed here.)
+        const had=user.get(id)&&!user.get(id).current?own.add.map(x=>({...x,old:true})):own.add;
+        const change={list:next,add:[...without(had,remove).map(x=>{const at=x.at>=0?next.findIndex(y=>sameKey(x,y)):-1;return at<0?x:{...x,at};}),...add],remove:own.remove,clear:own.clear,current:true,...(older&&{set:from,edited:true})};
         user.set(id,change);
         // What the set would still give the command is removed: first a row's key, and then the one it had in 0.8.7.
         for(let more;(more=without(effective(id),next)).length;)change.remove=[...change.remove,...more.map(x=>({key:keyText(x.key),when:x.when||"",at:0}))];
