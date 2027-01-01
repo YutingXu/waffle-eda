@@ -211,7 +211,7 @@ globalThis.WaffleCanvasFast = (() => {
       k.push(n); flatInto(k, opts[n]);
     }
     k.push("routeHidden"); flatInto(k, opts.routePreview?.hidden || null);
-    const varProj = opts.project || globalThis.WaffleNavHost?.project?.();
+    const varProj = opts?.project !== undefined ? opts.project : (globalThis.Waffle?.projectOf?.(doc) || globalThis.WaffleNavHost?.project?.());
     if (varProj?.activeVariant && globalThis.WaffleVariants?.signature) k.push("variantSig", WaffleVariants.signature(varProj));
     return k;
   }
@@ -258,7 +258,7 @@ globalThis.WaffleCanvasFast = (() => {
     const resized = e.canvas.width !== I.canvas.width || e.canvas.height !== I.canvas.height;
     // A copy whose surface the GPU process dropped holds no pixels: draw the board afresh.
     if (lost(e.canvas) || e.under && lost(e.under)) { drop(s, doc, e); return false; }
-    const c = I.sync(doc, defs);
+    const c = I.sync(doc, defs, opts?.project);
     if (s.copies.get(doc) !== e) return false;
     const edited = e.rev !== c.rev;
     // The idle frame after an inexact repaint draws everything.
@@ -268,7 +268,7 @@ globalThis.WaffleCanvasFast = (() => {
       if (e.pending?.to !== c.rev || opts.transientGeometry || doc.hopOvers) return false;
       // Airwires are painted with their last completed result while the editor checks connectivity.
       // A new result may affect pixels away from the changed items and invalidates the whole copy.
-      if (doc.kind === "pcb" && opts.showUnrouted) I.airwireConnectivity(doc, defs);
+      if (doc.kind === "pcb" && opts.showUnrouted) I.airwireConnectivity(doc, defs, opts?.project);
     }
     const key = keyOf(I, doc, defs, opts, undefined, frame), sel = selOf(opts);
     const view = pourView(doc, frame), cam = I.cam(), copper = pourDamage(e.pourView, view, Math.abs(cam[2] * cam[6]));
@@ -483,7 +483,7 @@ globalThis.WaffleCanvasFast = (() => {
     // or the first post-drop frame can still retain the artwork.
     if (moving) s.drag = 0;
     if (opts.noReuse || moving) { free(pending); if (old) drop(s, doc, old); return; }
-    const c = I.sync(doc, defs);
+    const c = I.sync(doc, defs, opts?.project);
     // Release copies nobody used for a minute.
     for (const [d, e] of s.copies) if (d !== doc && now() - e.at > 60000) { free(e); s.copies.delete(d); }
     // Lightly populated views cost less to paint again. Detailed dense views retain their artwork

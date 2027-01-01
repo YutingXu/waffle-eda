@@ -199,7 +199,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
         return r.width && r.height ? r : null;
       };
       function paint(r) {
-        view.render(doc, defs, {grid: o.grid !== false, layer: o.layer?.() || "Top", hidden: o.hidden?.() || new Set(), origin: !sch, ...(o.options?.() || {})}, r);
+        view.render(doc, defs, {project: null, grid: o.grid !== false, layer: o.layer?.() || "Top", hidden: o.hidden?.() || new Set(), origin: !sch, ...(o.options?.() || {})}, r);
         painted = r;
         if (o.overlay) {
           const c = canvas.getContext("2d"), dpr = canvas.width / r.width || 1;

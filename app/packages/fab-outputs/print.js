@@ -479,7 +479,7 @@ globalThis.WafflePrint = (() => {
     const content = job.frame ? [(ar[0]+ar[2]-(box[2]-box[0])*s)/2, (ar[1]+ar[3]-(box[3]-box[1])*s)/2,
       (ar[0]+ar[2]+(box[2]-box[0])*s)/2, (ar[1]+ar[3]+(box[3]-box[1])*s)/2] : ar;
     rec.ctx.save(); clipTo(rec.ctx, content, R * dpr);
-    withPrintColours(pcb, o, () => view.render(doc, defs, opts), opts.copperPage);
+    try { withPrintColours(pcb, o, () => view.render(doc, defs, opts), opts.copperPage); } finally { view.dispose(); }
     rec.ctx.restore();
     const map = p => { const q = view.worldToScreen(p); return [q[0] / R, q[1] / R]; };
     const page = {w: W, h: H, list: rec.list, map, scale: s, area: content, frame: job.frame?.id};
@@ -500,7 +500,7 @@ globalThis.WafflePrint = (() => {
     const pins = o.comments && globalThis.WaffleReviewComments?.printOverlay?.(ctx.project, doc, defs); // review-comments
     addOverlay(opts, notFittedOverlay(ctx, doc, opts));
     addOverlay(opts, pins);
-    withPrintColours(pcb, o, () => view.render(doc, defs, opts), opts.copperPage);
+    try { withPrintColours(pcb, o, () => view.render(doc, defs, opts), opts.copperPage); } finally { view.dispose(); }
     ctx.note("“" + job.title + "” is larger than the page at " + ratio(s) + " and was tiled over " + grid.length + " pages (" + grid[0].cols + " × " + grid[0].rows + ", 6 mm overlap).");
     return grid.map(t => {
       const list = PDF.shift(rec.list, t.dx, t.dy, ar);
@@ -752,29 +752,24 @@ globalThis.WafflePrint = (() => {
       hidden:new Set(job.layers?.hidden ?? []), layer:job.layers?.active, layerMode:job.layers?.mode,
       viaMarks:false, hideRegionGuides:true, showUnrouted:false, netNames:false, highlight:job.netHighlight || ""};
     addOverlay(opts, notFittedOverlay(ctx, doc, opts));
-    if (doc.kind === "drawing") {
-      const D = globalThis.WaffleDrawing;
-      if (!D) throw Error("The drawing renderer is unavailable.");
-      const c = rec.ctx;
-      c.setTransform(dpr,0,0,dpr,0,0);c.translate(w/2,h/2);c.rotate(camera.rotation || 0);
-      c.scale(scale,scale);c.translate(-camera.cx,-camera.cy);
-      for (const issue of D.paintPresentation(c, project, doc, {...o,selection:job.selection})) ctx.note(issue);
-    } else withPrintColours(pcb, {...o,selectionInk}, () => {
-      const notes = notebookProjection(doc,ctx,box);
-      const render = () => {
-        view.render(scene, globalThis.WafflePanel?.definitionsFor(scene, defs) || defs, opts);
-        if (notes?.length) {
-          const c = rec.ctx;
-          c.save();
-          try {
-            view.internals().boardTransform();
-            paintNotebook(c,doc,ctx,notes);
-          } finally { c.restore(); }
-        }
-      };
-      render();
-      presentationFilter(rec,view,job,scene,defs,scale,render);
-    });
+    try {
+      if (doc.kind === "drawing") {
+        const D = globalThis.WaffleDrawing;
+        if (!D) throw Error("The drawing renderer is unavailable.");
+        const c = rec.ctx;
+        c.setTransform(dpr,0,0,dpr,0,0);c.translate(w/2,h/2);c.rotate(camera.rotation || 0);
+        c.scale(scale,scale);c.translate(-camera.cx,-camera.cy);
+        for (const issue of D.paintPresentation(c, project, doc, {...o,selection:job.selection})) ctx.note(issue);
+      } else withPrintColours(pcb, {...o,selectionInk}, () => {
+        const notes = notebookProjection(doc,ctx,box);
+        const render = () => {
+          view.render(scene, globalThis.WafflePanel?.definitionsFor(scene, defs) || defs, opts);
+          if (notes?.length) { const c = rec.ctx; c.save(); try { view.internals().boardTransform(); paintNotebook(c,doc,ctx,notes); } finally { c.restore(); } }
+        };
+        render();
+        presentationFilter(rec,view,job,scene,defs,scale,render);
+      });
+    } finally { view.dispose(); }
     const title = PDF.recorder(W, H);
     title.ctx.fillStyle = "#000000";title.ctx.font = "10px Helvetica";
     title.ctx.fillText(job.title, Math.max(8, margin), 15, Math.max(1, W - Math.max(16, margin * 2)));
@@ -1250,92 +1245,73 @@ globalThis.WafflePrint = (() => {
         getContext: k => sub.getContext(k),
         getBoundingClientRect: () => ({width: rw / ratio, height: rh / ratio})
       };
-      const view = globalThis.WaffleCanvas.create(surface);
-      const pixelScale = camera.scale * (rw / saved.pixelWidth);
-      view.restoreCamera({...camera, scale: pixelScale / ratio, referenceScale: (camera.referenceScale || camera.scale) * (rw / saved.pixelWidth) / ratio});
-      const scene = doc.kind === "panel" ? globalThis.WafflePanel?.view(doc, defs, project) : doc;
-      if (!scene) throw Error("The panel renderer is unavailable.");
-      const pcb = scene.kind === "pcb", subCtx = sub.getContext("2d");
-      if (doc.kind === "drawing") {
-        const D = globalThis.WaffleDrawing;
-        if (!D) throw Error("The drawing renderer is unavailable.");
-        subCtx.save();
-        subCtx.setTransform(1, 0, 0, 1, 0, 0);
-        subCtx.fillStyle = "#ffffff";
-        subCtx.fillRect(0, 0, rw, rh);
-        subCtx.translate(rw / 2, rh / 2);
-        subCtx.rotate(camera.rotation || 0);
-        subCtx.scale(pixelScale, pixelScale);
-        subCtx.translate(-camera.cx, -camera.cy);
-        for (const issue of D.paintPresentation(subCtx, project, doc, {...o, selection: job.selection})) note(issue);
-        subCtx.restore();
-      } else {
-        const selectedIds = new Set(job.selection ?? []);
-        const opts = {...sheetOptions(ctx, {...job, doc}), selectedIds, exactProfile: true, noReuse: true,
-          hidden: new Set(job.layers?.hidden ?? []), layer: job.layers?.active, layerMode: job.layers?.mode,
-          viaMarks: false, hideRegionGuides: true, showUnrouted: false, netNames: false, highlight: job.netHighlight || ""};
-        addOverlay(opts, notFittedOverlay(ctx, doc, opts));
-        const notes = notebookProjection(doc, ctx, viewportBounds(job));
-        withPrintColours(pcb, {...o, selectionInk}, () => {
-          const render = () => {
-            view.render(scene, globalThis.WafflePanel?.definitionsFor(scene, defs) || defs, opts);
-            if (notes?.length) {
-              subCtx.save();
-              try { view.internals().boardTransform(); paintNotebook(subCtx, doc, ctx, notes); }
-              finally { subCtx.restore(); }
-            }
-          };
-          render();
-          presentationFilter({ctx: subCtx, canvas: sub}, view, job, scene, defs, pixelScale / ratio, render);
-        });
-      }
-      if (o.color === "grey" || o.color === "mono") {
-        const img = subCtx.getImageData(0, 0, rw, rh), d = img.data;
-        for (let i = 0; i < d.length; i += 4) {
-          const L = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-          const v = o.color === "mono" ? (L > 230 ? 255 : 0) : Math.round(L);
-          d[i] = d[i + 1] = d[i + 2] = v;
+      let view = null;
+      try {
+        view = globalThis.WaffleCanvas.create(surface);
+        const pixelScale = camera.scale * (rw / saved.pixelWidth);
+        view.restoreCamera({...camera, scale: pixelScale / ratio, referenceScale: (camera.referenceScale || camera.scale) * (rw / saved.pixelWidth) / ratio});
+        const scene = doc.kind === "panel" ? globalThis.WafflePanel?.view(doc, defs, project) : doc;
+        if (!scene) throw Error("The panel renderer is unavailable.");
+        const pcb = scene.kind === "pcb", subCtx = sub.getContext("2d");
+        if (doc.kind === "drawing") {
+          const D = globalThis.WaffleDrawing; if (!D) throw Error("The drawing renderer is unavailable.");
+          subCtx.save(); subCtx.setTransform(1, 0, 0, 1, 0, 0); subCtx.fillStyle = "#ffffff"; subCtx.fillRect(0, 0, rw, rh);
+          subCtx.translate(rw / 2, rh / 2); subCtx.rotate(camera.rotation || 0); subCtx.scale(pixelScale, pixelScale); subCtx.translate(-camera.cx, -camera.cy);
+          for (const issue of D.paintPresentation(subCtx, project, doc, {...o, selection: job.selection})) note(issue);
+          subCtx.restore();
+        } else {
+          const selectedIds = new Set(job.selection ?? []);
+          const opts = {...sheetOptions(ctx, {...job, doc}), selectedIds, exactProfile: true, noReuse: true,
+            hidden: new Set(job.layers?.hidden ?? []), layer: job.layers?.active, layerMode: job.layers?.mode,
+            viaMarks: false, hideRegionGuides: true, showUnrouted: false, netNames: false, highlight: job.netHighlight || ""};
+          addOverlay(opts, notFittedOverlay(ctx, doc, opts));
+          const notes = notebookProjection(doc, ctx, viewportBounds(job));
+          withPrintColours(pcb, {...o, selectionInk}, () => {
+            const render = () => {
+              view.render(scene, globalThis.WafflePanel?.definitionsFor(scene, defs) || defs, opts);
+              if (notes?.length) { subCtx.save(); try { view.internals().boardTransform(); paintNotebook(subCtx, doc, ctx, notes); } finally { subCtx.restore(); } }
+            };
+            render();
+            presentationFilter({ctx: subCtx, canvas: sub}, view, job, scene, defs, pixelScale / ratio, render);
+          });
         }
-        subCtx.putImageData(img, 0, 0);
-      }
-      target.width = W; target.height = H;
-      const tc = target.getContext("2d");
-      tc.fillStyle = "#ffffff";
-      tc.fillRect(0, 0, W, H);
-      tc.drawImage(sub, ox, oy, rw, rh);
-      if (includeTitle && job.title) {
-        tc.fillStyle = "#000000";
-        tc.font = Math.max(12, Math.round(titleHeight * 0.45)) + "px Helvetica, Arial, sans-serif";
-        tc.textBaseline = "middle";
-        tc.fillText(job.title, Math.max(16, margin), titleHeight / 2, Math.max(1, W - Math.max(32, margin * 2)));
-      }
-      const recordLinks = [];
-      if (doc.kind === "schematic" && o.links !== false && options.recordLinks !== false) {
-        const map = pt => {
-          const [px, py] = view.worldToScreen(pt);
-          return [ox + px * ratio, oy + py * ratio];
-        };
-        for (const {href, rect: [l, t, r, b]} of pageRecordLinks(project, doc, {map, area: [ox, oy, ox + rw, oy + rh]})) {
-          const box = [Math.max(0, Math.min(1, l / W)), Math.max(0, Math.min(1, t / H)),
-            Math.max(0, Math.min(1, r / W)), Math.max(0, Math.min(1, b / H))];
-          if (box[2] > box[0] && box[3] > box[1]) recordLinks.push({href, box});
+        if (o.color === "grey" || o.color === "mono") {
+          const img = subCtx.getImageData(0, 0, rw, rh), d = img.data;
+          for (let i = 0; i < d.length; i += 4) {
+            const L = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2], v = o.color === "mono" ? (L > 230 ? 255 : 0) : Math.round(L);
+            d[i] = d[i + 1] = d[i + 2] = v;
+          }
+          subCtx.putImageData(img, 0, 0);
         }
-      }
-      const tables = [];
-      if (options.includeTables && doc.kind === "schematic") {
-        const box = viewportBounds(job);
-        const visible = item => item.x + (item.w || 0) >= box[0] && item.y + (item.h || 0) >= box[1] && item.x <= box[2] && item.y <= box[3];
-        const widgets = globalThis.WaffleSheetWidgets;
-        for (const item of doc.items) {
-          if (item.widget?.type !== "table" || !visible(item)) continue;
-          const v = o.widgetViews?.get(doc.id)?.get(item.id) ||
-            widgets?.view?.(project, doc, item, {...o.widgetContext, defs, purpose: "print", revision: o.snapshotId ?? o.revision, calculation: calculations?.lookup});
-          if (!v) continue;
-          const extracted = extractWidgetTable(v, item);
-          if (extracted) tables.push(extracted);
+        target.width = W; target.height = H;
+        const tc = target.getContext("2d"); tc.fillStyle = "#ffffff"; tc.fillRect(0, 0, W, H); tc.drawImage(sub, ox, oy, rw, rh);
+        if (includeTitle && job.title) {
+          tc.fillStyle = "#000000"; tc.font = Math.max(12, Math.round(titleHeight * 0.45)) + "px Helvetica, Arial, sans-serif";
+          tc.textBaseline = "middle"; tc.fillText(job.title, Math.max(16, margin), titleHeight / 2, Math.max(1, W - Math.max(32, margin * 2)));
         }
-      }
-      return {width: W, height: H, warnings, recordLinks, tables};
+        const recordLinks = [];
+        if (doc.kind === "schematic" && o.links !== false && options.recordLinks !== false) {
+          const map = pt => { const [px, py] = view.worldToScreen(pt); return [ox + px * ratio, oy + py * ratio]; };
+          for (const {href, rect: [l, t, r, b]} of pageRecordLinks(project, doc, {map, area: [ox, oy, ox + rw, oy + rh]})) {
+            const box = [Math.max(0, Math.min(1, l / W)), Math.max(0, Math.min(1, t / H)), Math.max(0, Math.min(1, r / W)), Math.max(0, Math.min(1, b / H))];
+            if (box[2] > box[0] && box[3] > box[1]) recordLinks.push({href, box});
+          }
+        }
+        const tables = [];
+        if (options.includeTables && doc.kind === "schematic") {
+          const box = viewportBounds(job), visible = item => item.x + (item.w || 0) >= box[0] && item.y + (item.h || 0) >= box[1] && item.x <= box[2] && item.y <= box[3];
+          const widgets = globalThis.WaffleSheetWidgets;
+          for (const item of doc.items) {
+            if (item.widget?.type !== "table" || !visible(item)) continue;
+            const v = o.widgetViews?.get(doc.id)?.get(item.id) ||
+              widgets?.view?.(project, doc, item, {...o.widgetContext, defs, purpose: "print", revision: o.snapshotId ?? o.revision, calculation: calculations?.lookup});
+            if (!v) continue;
+            const extracted = extractWidgetTable(v, item);
+            if (extracted) tables.push(extracted);
+          }
+        }
+        return {width: W, height: H, warnings, recordLinks, tables};
+      } finally { view?.dispose?.(); }
     } finally {
       sub.width = sub.height = 1;
       restoreSchematic(project);

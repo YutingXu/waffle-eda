@@ -888,7 +888,12 @@ void main(){
   const {boardLayer}=WaffleLayers, {layerRank}=PCB;
   const EDGE = Object.freeze({id: null});
   function stacked(p) { return PCB.hasPadRows(p) || p.kind === "via" && !!p.stackMode && p.stackMode !== "simple"; }
-  const committedGeometry = c => mode === "journal" ? (c.panel ? c.panel.geometry : G.WaffleNavHost?.boardGeometry?.(c.doc)) : null;
+  const committedGeometry = c => {
+    if (mode !== "journal") return null;
+    if (c.panel) return c.panel.geometry;
+    const host = G.WaffleNavHost;
+    return host?.boardGeometry && (!host.project || (host.project() ?? null) === (c.project ?? null)) ? host.boardGeometry(c.doc) : null;
+  };
   const sourceOwner = (c,id) => c.panel?.records.get(id)?.owner ||
     {documentId:c.panel?.root.id??c.doc.id,instancePath:[],kind:"item",id};
   const projectedId = (c,owner) => c.panel ? G.WafflePanel.projectedItem(c.panel,owner) :
@@ -1641,13 +1646,13 @@ void main(){
         if (E.captioned.length) emitCaptions(E, i);
         // Lettering and guides stay resident with the part. What a module that has not loaded leaves out is
         // noted: render keeps the board on the 2D renderer until it arrives.
-        const lettering = G.WaffleCanvas?.partVectorText?.(i, def, S.cache.doc);
+        const lettering = G.WaffleCanvas?.partVectorText?.(i, def, S.cache.doc, S.cache.project, S.cache.paramVersion);
         if (lettering) emitLetters(E, lettering);
         if (!lettering || !S.guides && hasGuides) S.unretained.add(i.id);
       } else if (twoD(i)) {
         if (i.kind === "label") {
           // A text object's lettering is retained like a part's. Its selection box goes on the overlay.
-          const lettering = G.WaffleCanvas?.itemVectorText?.(i, S.cache.doc);
+          const lettering = G.WaffleCanvas?.itemVectorText?.(i, S.cache.doc, S.cache.project, S.cache.paramVersion);
           if (lettering) { emitLetters(E, lettering); if (lettering[0]?.box) S.textBoxes.set(i.id, lettering[0].box); }
           else S.unretained.add(i.id);
         } else if (i.kind !== "netlabel") {
@@ -1888,7 +1893,7 @@ void main(){
     }
     // The spatial cache may rebuild on a definition or board metadata edit.
     // Keep the GPU slots if the same item array still has a committed lineage.
-    const rebound = S?.geometry && S.cache !== c && S.cache.doc === c.doc && S.cache.items === c.items;
+    const rebound = S?.geometry && S.cache !== c && S.cache.doc === c.doc && S.cache.project === c.project && S.cache.items === c.items;
     if (S && S.cache !== c && !rebound) {
       const back = st.parked.get(c);
       st.parked.delete(c);
@@ -3201,7 +3206,7 @@ void main(){
     }
     const tint = tints(st, opts);
     const showWires = opts.showUnrouted && !opts.transientGeometry;
-    if (showWires) airwires(S, wireResult === undefined ? I.airwireConnectivity(doc, defs) : wireResult, tint);
+    if (showWires) airwires(S, wireResult === undefined ? I.airwireConnectivity(doc, defs, opts?.project) : wireResult, tint);
     // (The slots whose states the frames worked out, counted up: a selection or an edit costs its own objects' slots.)
     st.stats.stateSlots = (st.stats.stateSlots || 0) + states(S, opts, tint);
     const segs = (b, color, alpha, o = {}) => {
@@ -3890,12 +3895,14 @@ void main(){
       opts.hidden?.size ? [...opts.hidden].join("\u0001") : "",
       opts.visibleLayers ? "v:" + opts.visibleLayers.join("\u0001") : ""].join("|");
   }
+  const projectIds = new WeakMap(); let nextProjectId = 0;
+  const projectKey = p => { if (!p || typeof p !== "object") return 0; let id = projectIds.get(p); if (!id) projectIds.set(p, id = ++nextProjectId); return id; };
   function baseFrameKey(st, doc, opts, cam, c, frame, list) {
     if (opts.boardHandles?.length || G.WafflePourAnim?.active?.(doc) || list?.some(r => r?.patch)) return null;
     if (!opts.noCamOverlay && camOverlayProvider?.(doc)?.layers?.length) return null;
     const hidden = goneIds(opts), sys = PCB.system, nc = opts.netColors, pourPaint = list?.length ? G.WafflePourPaint : null;
     const netColors = nc?.size ? (st.tint?.map === nc && st.tint.size === nc.size ? st.tint.key : [...nc].map(([n, k]) => n + "=" + k).join(";")) : "";
-    return [c.rev, c.docSig || "", ...cam, doc.grid || 0, doc.origin?.[0] || 0, doc.origin?.[1] || 0, doc.outline?.length || 0,
+    return [c.rev, projectKey(c.project), c.docSig || "", ...cam, doc.grid || 0, doc.origin?.[0] || 0, doc.origin?.[1] || 0, doc.outline?.length || 0,
       opts.grid !== false ? 1 : 0, opts.origin !== false ? 1 : 0, opts.viaMarks !== false ? 1 : 0,
       opts.netNames !== false ? 1 : 0, opts.hideRegionGuides ? 1 : 0, opts.transientGeometry ? 1 : 0,
       opts.showUnrouted ? 1 : 0, opts.highlight || "", netColors,
@@ -4156,7 +4163,7 @@ void main(){
   }
   function wideFits(st, E, doc, rev, list) {
     const w = st.wide;
-    return !!w && w.doc === doc && w.rev === rev && w.flipped === E.flipped && w.width === E.width && w.height === E.height && w.dpr === E.dpr &&
+    return !!w && w.doc === doc && w.project === E.project && w.rev === rev && w.flipped === E.flipped && w.width === E.width && w.height === E.height && w.dpr === E.dpr &&
       w.forOverlay === wideKey(st);
   }
   // True while the overlays above a GPU frame are drawn (on the 2D canvas the GPU path also uses as
@@ -4260,7 +4267,7 @@ void main(){
             const t = now();
             if (t - wait.since < START_WAIT_MS || t - wait.moved < START_GESTURE_MS || host?.drag?.()) { queue(); return; }
           }
-          try { const s = state(I, choice); if (s) update(s, I.sync(doc, defs), opts.layer || "Top", !!opts.transientGeometry, opts.netNames !== false); } catch {}
+          try { const s = state(I, choice); if (s) update(s, I.sync(doc, defs, opts?.project), opts.layer || "Top", !!opts.transientGeometry, opts.netNames !== false); } catch {}
           repaint(I);
         };
         queue();
@@ -4276,7 +4283,7 @@ void main(){
       const t0 = now(), cam = I.cam(), [, , , , width, height] = cam;
       if (!width || !height) return false;
       st.commandEpoch++;
-      const c = I.sync(doc, defs), active = opts.layer || "Top";
+      const c = I.sync(doc, defs, opts?.project), active = opts.layer || "Top";
       const cap = capBytes(), w = I.canvas.width, h = I.canvas.height, backing = w * h * 4, transient = !!opts.transientGeometry;
       if (!retryMemory(st, c, cap, w, h, t0, transient)) return false;
       if (cap !== st.checkedCap) st.checkMemory = true;
@@ -4304,12 +4311,12 @@ void main(){
       // An overlay-only repaint at rest (e.g. marquee box drag, hover) reuses the exact WebGL board frame
       // whenever st.canvas still holds that settled rest frame and all base inputs are unchanged.
       if (!gesture && !settling && !st.idle && !st.settleJob && opts.reuseBase && !opts.noReuse && E && !E.wirePreview && !E.pourPreview && E.baseKey &&
-          st.drawnBaseKey === E.baseKey && E.doc === doc && E.defs === defs && E.outline === doc.outline && E.scene === st.scene &&
+          st.drawnBaseKey === E.baseKey && E.doc === doc && E.project === c.project && E.defs === defs && E.outline === doc.outline && E.scene === st.scene &&
           E.updates === st.stats.updates && E.rev === c.rev && E.pourList === list && E.bw === w && E.bh === h) {
         const bKey = baseFrameKey(st, doc, opts, cam, c, frame, list);
         if (bKey === E.baseKey) {
           const showWires = opts.showUnrouted && !opts.transientGeometry;
-          const wireResult = showWires ? I.airwireConnectivity(doc, defs) ?? null : null;
+          const wireResult = showWires ? I.airwireConnectivity(doc, defs, opts?.project) ?? null : null;
           const wireList = wireResult?.airwires?.length ? wireResult.airwires : null;
           if (E.wires === wireList) return reuseBaseFrame(I, st, doc, defs, opts, cam, c, list, wireResult, frame, t0, stages);
         }
@@ -4319,7 +4326,7 @@ void main(){
       // A moving or settling camera owns these refreshes. Its last completed wide copy is still usable.
       if ((gesture || settling || pending) && (st.wideJob || st.widePrep)) cancelWide(st);
       // A resized pane is such a frame too (the editor's camera-only frame): the view's size can differ from E's.
-      if (!finishingPreview && (gesture || settling || pending) && E && E.doc === doc && E.rev === c.rev && E.flipped === flipped && E.dpr === dpr && E.pourList === list &&
+      if (!finishingPreview && (gesture || settling || pending) && E && E.doc === doc && E.project === c.project && E.rev === c.rev && E.flipped === flipped && E.dpr === dpr && E.pourList === list &&
         !opts.noReuse) {
         st.stats.gestureScale = 1;
         const sized = E.width === width && E.height === height;
@@ -4402,7 +4409,7 @@ void main(){
       if (!memory(I, st, doc)) return false;
       const showWires = opts.showUnrouted && !opts.transientGeometry;
       const wireStart = stages && showWires ? now() : 0;
-      const result = showWires ? I.airwireConnectivity(doc, defs) ?? null : null;
+      const result = showWires ? I.airwireConnectivity(doc, defs, opts?.project) ?? null : null;
       // A full artwork redraw during input still uses the moving airwire pass and defers pour LOD switches.
       // At rest both return to their exact representation, even on boards with no text.
       const gestureActive = gesture === true && !settling && !finishingPreview && !opts.noReuse;
@@ -4416,7 +4423,7 @@ void main(){
       overlay(I, st, doc, defs, opts, cam, V, hasWires ? exactWires : null, frame);
       const pourPreview = gestureActive && !!st.pourLodDeferred, preview = wirePreview || pourPreview;
       const bKey = !preview ? baseFrameKey(st, doc, opts, cam, c, frame, list) : null;
-      st.exact = {doc, defs, outline: doc.outline, scene: st.scene, updates: st.stats.updates, rev: c.rev, cx: cam[0], cy: cam[1], scale: cam[2], flipped: cam[3], width, height, bw: w, bh: h, dpr: cam[6], exactWires: hasWires, wires: hasWires ? exactWires : null, wirePreview, pourPreview, pourList: list, baseKey: bKey};
+      st.exact = {doc, project: c.project, defs, outline: doc.outline, scene: st.scene, updates: st.stats.updates, rev: c.rev, cx: cam[0], cy: cam[1], scale: cam[2], flipped: cam[3], width, height, bw: w, bh: h, dpr: cam[6], exactWires: hasWires, wires: hasWires ? exactWires : null, wirePreview, pourPreview, pourList: list, baseKey: bKey};
       st.drawnBaseKey = bKey;
       st.exactV = V; st.redrawBase = null;
       // The first moving frame replaces the settled wires with WebGL strokes. Starting its

@@ -45,9 +45,9 @@ globalThis.WaffleSchFields = (() => {
 
   // ------------------------------------------------------------------ the fields a part shows
   // The same positions and paints as WaffleSchAppearance.refs and WaffleSchObjects.drawParams.
-  function list(part, def, pos, doc) {
+  function list(part, def, pos, doc, project, projectParameters) {
     const out = [], lab = A().gateLabel ? A().gateLabel(part, def) : part;
-    const disp = (s, isVal) => isVal && SCH()?.displayText ? SCH().displayText(s, doc, null, part, def) : String(s);
+    const disp = (s, isVal) => isVal && SCH()?.displayText ? SCH().displayText(s, doc, project, part, def, projectParameters) : String(s);
     for (const key of ["ref", "value"]) {
       const text = lab[key], offset = part[OFFSET[key]];
       if (part[SHOW[key]] === false || !text) continue;
@@ -92,7 +92,7 @@ globalThis.WaffleSchFields = (() => {
       const part = nearby[n];
       if (part.kind !== "part" || part.locked || opts.hidden?.has?.(part.id) || opts.selectable && !opts.selectable(part)) continue;
       const def = defOf(defs, part);
-      for (const f of list(part, def, posOf(part, def)).reverse()) {
+      for (const f of list(part, def, posOf(part, def), doc, opts.project, opts.projectParameters).reverse()) {
         // Text drawn too small to read is not drawn, so it cannot be picked either.
         if ((f.paint.size || SIZE) * scale < 2.4) continue;
         const box = quad(f);
@@ -101,11 +101,11 @@ globalThis.WaffleSchFields = (() => {
     }
     return null;
   }
-  function find(doc, defs, ref) {
+  function find(doc, defs, ref, project, projectParameters) {
     const part = ref && doc?.items.find(i => i.id === ref.id && i.kind === "part");
     if (!part) return null;
     const def = defOf(defs, part), pos = posOf(part, def);
-    const f = list(part, def, pos).find(x => x.key === ref.key);
+    const f = list(part, def, pos, doc, project, projectParameters).find(x => x.key === ref.key);
     return f ? {...f, item:part, def, pos} : null;
   }
 
@@ -237,7 +237,7 @@ globalThis.WaffleSchFields = (() => {
   // ------------------------------------------------------------------ drawing
   // focus: {id, key, mode: "hover" | "selected" | "drag"}; o: {scale, select (ink)}.
   function drawFocus(ctx, doc, defs, focus, o) {
-    const f = find(doc, defs, focus);
+    const f = find(doc, defs, focus, o?.project, o?.projectParameters);
     if (!f) return;
     const scale = o.scale || 1, ink = o.select || "#00a000";
     ctx.save();

@@ -511,6 +511,12 @@ interface WaffleModelAPI {
   netTagName(item: unknown): string;
   /** The net one object is on; on a sheet nets() gives the connectivity a wire, net tag or junction is read from. */
   itemNet(doc: {kind?: string; items?: Item[]} | null | undefined, item: Item | null | undefined, nets?: () => Partial<SheetConnectivity> | null | undefined): string;
+  /** Register every document in a project as owned by that project (level 2 WeakMap). */
+  attachProject<T extends Project | null | undefined>(project: T): T;
+  /** Bind a document (or derived view when opts.derived is true) to its owning project. */
+  bindProjectOwner<T extends object | null | undefined>(doc: T, project: Project | null | undefined, opts?: {derived?: boolean}): T;
+  /** Return the owning project of a document (or derived view), or null if unattached. */
+  projectOf(doc: unknown): Project | null;
   /** A board's stored scope: the IDs of the sheets Update PCB was run for, or "*" when none is stored. */
   boardScope(project: Project, board: WaffleDocument | DocumentBase | null | undefined): "*" | string[];
   /** The IDs of the schematic sheets a board implements (its stored scope, or every sheet no other board's scope claims). */
