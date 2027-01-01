@@ -399,11 +399,11 @@ globalThis.WaffleOrcadImport = (() => {
       }
     })(design.root, [design.root]);
   }
-  // A part has the properties of its first placement, as it has its designator.
+  // What Capture shows of a part is what its first placement says (`placed`): its properties and its designator.
   function settle(folder, tree) {
     for (const o of tree) {
       const q = folder.parts.get(o.of); if (!q) continue;
-      q.values ||= o.values; if (q.child) settle(q.child, o.children);
+      q.placed ||= o; q.values ||= o.values; if (q.child) settle(q.child, o.children);
     }
   }
   // A schematic below a block is one sheet. When it has several pages, or connectors between them, that is a sheet with a
@@ -427,34 +427,41 @@ globalThis.WaffleOrcadImport = (() => {
     doc.schDrawing.height = y;
     return [doc];
   }
-  // Gives every part and block below the root of a design the designator of its occurrence, which is the one Capture
-  // shows: the first placement's, and on a sheet that is placed several times each one's.
-  function annotate({design, tree, notes}) {
-    const folders = [...reach(design.root)], pages = new Map(folders.flatMap(f => f.docs.map((d, n) => [d, f.sheets[n].parts]))), records = new Map([...pages.values()].flat().map(q => [q.item, q]));
-    const documents = [...new Set(folders.flatMap(f => f.top ? [f.top, ...f.docs] : f.docs))], {instances} = WaffleHierarchy.instances({documents}), byId = list => new Map(list.map(o => [o.of, o]));
-    const uses = new Map(), inside = new Map(), named = new Set();
-    for (const i of instances) uses.set(i.doc, (uses.get(i.doc) || 0) + 1);
-    for (const i of instances) {
-      const above = i.parent ? inside.get(i.parent) : byId(tree), block = records.get(i.symbol), here = block ? byId(above.get(block.id)?.children || []) : above;
-      inside.set(i, here);
-      for (const q of pages.get(i.doc) || []) {
-        const o = here.get(q.id); if (!o) continue;
-        if (o.numbered) notes.add("Pin numbers that belong to one placement of a part are not kept: " + (o.ref || q.ref));
-        if (!q.block && JSON.stringify(q.values || []) !== JSON.stringify(o.values)) notes.add("Parts whose placements have different properties, which have those of one placement: " + (o.ref || q.ref));
-        if (!o.ref) continue;
-        if (!named.has(q)) { named.add(q); q.item[q.block ? "name" : "ref"] = o.ref; }
-        if (!q.block && uses.get(i.doc) > 1) F().put(q.item.instanceRefs ||= {}, i.id, o.ref);
+  // Gives every part and block of the designs `tops`, and of the sheets that they open, the designator that Capture shows:
+  // that of its placement, or the page's when the placement has none. A part has the one of its first placement, and on a
+  // sheet that is placed several times each other one that is not the same.
+  function annotate(tops) {
+    const uses = new Map(), places = [], linked = new Set();
+    for (const {design, tree, notes} of tops) {
+      const folders = [...reach(design.root)], pages = new Map(folders.flatMap(f => f.docs.map((d, n) => [d, f.sheets[n].parts]))), records = new Map([...pages.values()].flat().map(q => [q.item, q]));
+      const documents = [...new Set(folders.flatMap(f => f.top ? [f.top, ...f.docs] : f.docs))], byId = list => new Map(list.map(o => [o.of, o])), inside = new Map();
+      for (const i of WaffleHierarchy.instances({documents}).instances) {
+        const above = i.parent ? inside.get(i.parent) : byId(tree), block = records.get(i.symbol), here = block ? byId(above.get(block.id)?.children || []) : above, parts = pages.get(i.doc) || [];
+        inside.set(i, here); uses.set(i.doc, (uses.get(i.doc) || 0) + 1); places.push({i, here, parts});
+        for (const q of parts) {
+          const o = here.get(q.id); if (!o) continue;
+          if (o.numbered) notes.add("Pin numbers that belong to one placement of a part are not kept: " + (o.ref || q.ref));
+          if (!q.block && JSON.stringify(q.values || []) !== JSON.stringify(o.values)) notes.add("Parts whose placements have different properties, which have those of one placement: " + (o.ref || q.ref));
+        }
       }
+      link(folders);
+    }
+    for (const q of new Set(places.flatMap(p => p.parts))) { q.item[q.block ? "name" : "ref"] = q.placed?.ref || q.ref; delete q.item.instanceRefs; }
+    for (const {i, here, parts} of places) if (uses.get(i.doc) > 1) for (const q of parts) if (!q.block) {
+      const ref = here.get(q.id)?.ref || q.ref; if (ref !== q.item.ref || !ref.includes("?")) F().put(q.item.instanceRefs ||= {}, i.id, ref);
     }
     // The sections of one package share the link of the first, which makes them one part. A link is the record's id, not
     // the designator: it stays with the part when the design is annotated again. Ids of two designs can be equal, their
     // creation dates are not, and a design keeps its date when it is saved. Ids of two schematics can be equal too.
-    const packages = new Map();
-    for (const f of folders) for (const q of f.parts.values()) if (!q.block) {
-      const {ref} = q.item, first = packages.get(ref);
-      if (first?.name === q.package && !first.devices.has(q.device) && ref && !ref.includes("?")) { first.devices.add(q.device); q.item.link = first.link; continue; }
-      q.item.link = "orcad-" + f.design.created.toString(36) + "-" + (f === f.design.root ? "" : encodeURIComponent(f.name) + "-") + q.id;
-      packages.set(ref, {link: q.item.link, name: q.package, devices: new Set([q.device])});
+    function link(folders) {
+      const packages = new Map();
+      for (const f of folders) if (!linked.has(f)) for (const q of f.parts.values()) if (!q.block) {
+        const ref = q.placed?.ref || q.ref, first = packages.get(ref);
+        if (first?.name === q.package && !first.devices.has(q.device) && ref && !ref.includes("?")) { first.devices.add(q.device); q.item.link = first.link; continue; }
+        q.item.link = "orcad-" + f.design.created.toString(36) + "-" + (f === f.design.root ? "" : encodeURIComponent(f.name) + "-") + q.id;
+        packages.set(ref, {link: q.item.link, name: q.package, devices: new Set([q.device])});
+      }
+      for (const f of folders) linked.add(f);
     }
   }
 
@@ -472,7 +479,7 @@ globalThis.WaffleOrcadImport = (() => {
       documents.push(...f === design.root ? [] : cover(f, name, f.name), ...f.docs);
     }
     for (const f of folders) for (const q of f.parts.values()) if (q.child) q.item.sheet = q.child.top.id;
-    annotate({design, tree, notes});
+    annotate([{design, tree, notes}]);
     for (const f of design.folders.values()) if (!folders.includes(f)) { notes.add("Schematics that the design does not use left out: " + f.name); sink?.add("Schematic", "dropped", {file: name, object: f.name}, "No block of the root schematic leads to it."); }
     for (const [title, n] of lost) {
       notes.add(title ? "Unreadable records left out on sheet " + title + ". Check its nets" : "Unreadable symbols left out", n);
@@ -485,18 +492,22 @@ globalThis.WaffleOrcadImport = (() => {
   }
   // Blocks whose sheets are in another of the files that were opened.
   function link(results) {
-    const known = results.map(r => designs.get(r.documents)).filter(Boolean), resultOf = d => results.find(r => designs.get(r.documents) === d), below = new Set(), above = new Set();
+    const known = results.map(r => designs.get(r.documents)).filter(Boolean), resultOf = d => results.find(r => designs.get(r.documents) === d), below = new Set();
     for (const d of known) for (const f of reach(d.design.root)) for (const q of f.parts.values()) if (q.away) {
       const other = known.find(o => fileKey(o.name) === q.away.file), child = other?.design.folders.get(q.away.target);
       if (!child?.docs) { resultOf(d).notes.push("Blocks without their sheets: " + q.item.name + ". " + (other?.name || q.away.file) + " has no schematic " + q.away.target + "."); continue; }
       const title = F().stem(other.name) + (child === other.design.root ? "" : " - " + child.name);
       if (!child.top) for (const page of child.docs) page.name = child.docs.length > 1 ? title + " - " + page.name : title;
       resultOf(other).documents.unshift(...cover(child, other.name, title));
-      q.child = child; q.item.sheet = child.top.id; above.add(d); below.add(other);
+      q.child = child; q.item.sheet = child.top.id; below.add(child);
     }
-    for (const d of above) if (!below.has(d)) {
-      const notes = F().notebook(); annotate({...d, notes}); resultOf(d).notes.push(...notes.list());
-    }
+    if (!below.size) return;
+    // The designators are those of the designs that no other one opens, and no longer a lower file's own.
+    const tops = known.filter(d => !below.has(d.design.root)).map(d => ({...d, notes: F().notebook()}));
+    for (const d of tops) for (const f of reach(d.design.root)) for (const q of f.parts.values()) q.placed = null;
+    for (const d of tops) settle(d.design.root, d.tree);
+    annotate(tops);
+    for (const d of tops) { const {notes} = resultOf(known.find(k => k.design === d.design)); notes.push(...d.notes.list().filter(n => !notes.includes(n))); }
   }
   return {read, link};
 })();

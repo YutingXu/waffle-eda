@@ -202,6 +202,18 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     assert.deepEqual([valued.library.find(d => d.id === u1.def)?.footprintName, u1.value, u1.parameters.Maker], ["RC0402", "4k7", "ACME"], "a part has the properties of its placement");
     const differing = imported([root], symbols, packages, {below: {BUF: [{...first, offPage: []}]}, tree: [occurrence(100, "BUF1", own(30, "R1", "RC0402")), occurrence(200, "BUF2", own(30, "R11", "RC0603"))]});
     assert.deepEqual(differing.notes, ["Parts whose placements have different properties, which have those of one placement: R11"]);
+    // A sheet that is placed twice. An occurrence without a designator has the one that is drawn on the page.
+    const sheet = {...first, offPage: [], parts: [{...part(30, "R9", "DUO", [0, 0], [11, 0]), value: "page"}]}, says = (ref, value) => ({...occurrence(30, ref), values: value ? [["Value", value]] : []});
+    const placing = (one, two) => { const {nets, of} = imported([root], symbols, packages, {below: {BUF: [sheet]}, tree: [occurrence(100, "", one), two && occurrence(200, "", two)].filter(Boolean)}), [item] = of("part"); return [nets.A, nets.B, item.ref, item.value]; };
+    assert.deepEqual(placing(says("R1"), says("")), ["R1.1", "R9.1", "R1", "page"], "the second placement is as drawn");
+    assert.deepEqual(placing(says(""), says("R2")), ["R9.1", "R2.1", "R9", "page"], "the first placement is as drawn");
+    assert.deepEqual(placing(says("R1")), ["R1.1", "R9.1", "R1", "page"], "a placement that the design says nothing of is as drawn");
+    const turned = imported([root], symbols, packages, {below: {BUF: [sheet]}, tree: [occurrence(200, "", says("R2", "2k")), occurrence(100, "", says("R1", "1k"))]});
+    assert.deepEqual([turned.nets.A, turned.nets.B, turned.of("part")[0].ref, turned.of("part")[0].value], ["R1.1", "R2.1", "R2", "2k"], "the designator and the value are of one placement");
+    // Two designs at the top that share a file, opened together.
+    const opens = (...refs) => design([{...root, parts: refs.map((_, n) => block((n + 1) * 100, "B" + n, "S", [n + 1], "LOW.DSN"))}], symbols, packages, {created: refs.length + 1, tree: refs.map((ref, n) => occurrence((n + 1) * 100, "", occurrence(30, ref)))});
+    const shared = opened({"T1.DSN": opens("R1", "R2"), "T2.DSN": opens("R5"), "LOW.DSN": design([{...sheet, ports: []}], symbols, packages, {created: 9, tree: [occurrence(30, "R8")]})});
+    assert.deepEqual([...new Set(netsOf(shared).flatMap(n => n.pins.filter(p => p.pin.number === "1").map(p => p.ref)))].sort(), ["R1", "R2", "R5"], "each design gives the parts of a shared file its own designators");
     const numbered = imported([{parts: [part(30, "U1", "DUO", [0, 0], [0, 0])]}], symbols, packages, {tree: [{...occurrence(30, "U4"), numbered: true}]});
     assert.deepEqual(numbered.notes, ["Pin numbers that belong to one placement of a part are not kept: U4"]);
     assert.match(imported([{}], {}, {}, {tree: null}).notes.join(), /^The list of designators in the design cannot be read/);
