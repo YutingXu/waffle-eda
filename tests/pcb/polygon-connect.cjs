@@ -155,9 +155,10 @@ const gndItems=[part("c2","C2","C_0402",20,20,{"1":"VDD","2":"GND"}),part("u2","
   for(let i=0;i<120;i++){const x=2+rnd()*90,y=2+rnd()*70;items.push({id:"k"+i,kind:"track",points:[[x,y],[x+3+rnd()*6,y+rnd()*6]],width:.25,layer:"Top",net:nets[1+Math.floor(rnd()*4)]});}
   const fixed=PP.make(rect(0,0,100,80),{net:"GND",connectStyle:"relief"}),smart={...fixed,connectStyle:"auto"};
   const doc={kind:"pcb",items:[...items],outline:rect(0,0,100,80),rules:R.create()};
-  const time=p=>{let best=Infinity;for(let k=0;k<4;k++){const t=performance.now();PP.pour(doc,defs,p,{});best=Math.min(best,performance.now()-t);}return best;};
-  time(fixed);const a=time(fixed),b=time(smart),ctxT=(()=>{const t=performance.now();PP.connectContext(doc,defs,{});return performance.now()-t;})();
+  // The least time of each, taken in turns, so that what else the machine does falls on both alike. The first runs warm the code up.
+  let a=Infinity,b=Infinity;
+  const time=p=>{const t=performance.now();PP.pour(doc,defs,p,{});return performance.now()-t;};
+  for(let k=0;k<16;k++){a=Math.min(a,time(fixed));b=Math.min(b,time(smart));}
   assert.ok(b<=a*1.15+5,"Auto repour "+b.toFixed(1)+" ms vs fixed "+a.toFixed(1)+" ms");
-  globalThis.__connectTiming={fixed:a,auto:b,context:ctxT};
 }
 console.log("polygon-connect: ok");

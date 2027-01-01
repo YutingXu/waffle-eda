@@ -209,6 +209,16 @@ module.exports = async function tooltips(browser) {
     await quiet(gallery.locator("#ui-row [role=tree] .ui-row").last(), "a row whose text fits has no tooltip");
     await shows(gallery.locator("#ui-toast .ui-status-line").first(), "Saved 2 minutes ago", "a cut status line");
     await shows(gallery.locator("#ui-select select.ui-field").first(), "Millimetres", "a closed select too narrow for its value");
+    // An ellipsis takes the last letters of a text a third of a pixel too wide for its box; one that has just its room shows whole.
+    assert.deepEqual(await gallery.evaluate(() => {
+      const tab = document.createElement("button"), name = document.createElement("span"), range = document.createRange();
+      tab.className = "ui-tab"; name.textContent = "Properties"; tab.append(name); document.body.append(tab);
+      name.style.cssText = "display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis";
+      range.selectNodeContents(name);
+      const {width} = range.getBoundingClientRect(), texts = [0, 1 / 3].map(lack => { name.style.width = width - lack + "px"; return WaffleTooltip.text(tab); });
+      tab.remove();
+      return texts;
+    }), ["", "Properties"], "a name cut by a fraction of a pixel has its tooltip");
     await shows(gallery.locator("#ui-prop-row [data-clip]"), "Waffle standard parts · passive components · thick-film chip resistors, 0402", "a cut property value");
     await row.evaluate(r => { r.dataset.tooltip = "Its own words"; });
     await shows(row, "Its own words", "a tooltip of the row's own wins over its cut text");

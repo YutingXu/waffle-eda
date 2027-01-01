@@ -40,7 +40,12 @@ globalThis.WaffleBase64 = (() => {
   /** @param {string} text */
   function decode(text) {
     if (typeof text !== "string") throw new TypeError("Invalid Base64.");
-    if (typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(text);
+    if (typeof Uint8Array.fromBase64 === "function") {
+      const bytes = Uint8Array.fromBase64(text), groups = bytes.length / 3;
+      // Safari 18 (macOS 15) drops a last character that stands alone and returns the rest: such text was cut off.
+      if (Number.isInteger(groups) && text.length > 4 * groups && text.replace(/[\t\n\f\r ]+/g, "").length % 4 === 1) throw Error("Invalid Base64.");
+      return bytes;
+    }
     if (typeof atob === "function") {
       const raw = atob(text), bytes = new Uint8Array(raw.length);
       for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);

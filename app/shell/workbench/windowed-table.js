@@ -57,12 +57,12 @@ globalThis.WaffleWindowedTable = (() => {
     }
     scroller.addEventListener("scroll", schedule);
     // A click that repaints the rows takes the clicked cell away, and the browser may send no dblclick for a cell that
-    // is gone: the cell now in its place gets one, unless the browser's own has come.
+    // is gone: the cell now in its place gets one, unless the browser's own has come or a key already opened a field.
     let sent = 0;
     tbody.addEventListener("dblclick", e => {if (e.isTrusted) sent++;}, true);
     tbody.addEventListener("click", e => {
       const td = e.detail === 2 && e.target.closest("td"), r = td && td.parentNode.dataset.r, c = td && td.cellIndex, before = sent;
-      if (r) setTimeout(() => {if (!td.isConnected && sent === before) tbody.querySelector(`tr[data-r="${r}"]`)?.cells[c]?.dispatchEvent(new MouseEvent("dblclick", e));});
+      if (r) setTimeout(() => {if (!td.isConnected && sent === before && !tbody.querySelector("[data-grid-editing]")) tbody.querySelector(`tr[data-r="${r}"]`)?.cells[c]?.dispatchEvent(new MouseEvent("dblclick", e));});
     });
     const observer = globalThis.ResizeObserver ? new ResizeObserver(() => {
       if ((scroller.clientHeight || 400) !== view) schedule();

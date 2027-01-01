@@ -791,10 +791,16 @@ globalThis.__uiProbes = (() => {
     out.rightClick = {ok: !!m && Math.abs(cam().cx - a.cx) < 1e-9, menu: !!m, native: await post("nativeMenus")};
     await key("Escape"); await cleanup();
     // Wheels: the Altium preset scrolls, a horizontal (side or tilt) wheel pans sideways, Ctrl zooms.
+    // The harness answers without knowing whether the page has the notches yet: wait until the camera has moved and rests.
+    const wheel = async (dx, dy) => {
+      const from = JSON.stringify(cam());
+      await post("wheel", {x, y, dx, dy});
+      await until(3000, async () => {const now = JSON.stringify(cam()); await wait(150); return now !== from && now === JSON.stringify(cam());});
+    };
     for (const preset of ["altium", "zoom"]) {
       globalThis.WaffleCamera.setPref("mouse.wheel", preset);
-      a = cam(); await post("wheel", {x, y, dx: 0, dy: -3}); const b = cam();
-      await post("wheel", {x, y, dx: -3, dy: 0}); const s = cam();
+      a = cam(); await wheel(0, -3); const b = cam();
+      await wheel(-3, 0); const s = cam();
       out["wheel " + preset] = {ok: (preset === "altium" ? b.scale === a.scale && b.cy !== a.cy : b.scale !== a.scale) && s.cx !== b.cx && s.cy === b.cy && s.scale === b.scale,
         notch: [a.cy !== b.cy, a.scale !== b.scale], side: [s.cx !== b.cx, s.cy === b.cy, s.scale === b.scale]};
     }

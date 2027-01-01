@@ -323,9 +323,17 @@ async function dockBeta(browser) {
       const renderer = WafflePrefs.get("display.renderer");
       WafflePrefs.set("display.renderer","2d");
       window.sashPaints = [];
+      // drawn: how many shapes a frame fills and strokes, on the screen and on a retained layer. A slow runner adds none.
+      let drawn = 0;
+      const brushes = [CanvasRenderingContext2D,OffscreenCanvasRenderingContext2D].flatMap(({prototype}) => ["fill","stroke"].map(name => {
+        const draw = prototype[name];
+        prototype[name] = function(...args) {drawn++; return draw.apply(this,args);};
+        return () => {prototype[name] = draw;};
+      }));
       view.render = function(...args) {
-        const started = performance.now(), reused = render.apply(this,args);
-        sashPaints.push({reused,ms:performance.now() - started,id:args[0].id,width:host.canvas().width});
+        const started = performance.now(); drawn = 0;
+        const reused = render.apply(this,args);
+        sashPaints.push({reused,drawn,ms:performance.now() - started,id:args[0].id,width:host.canvas().width});
         return reused;
       };
       window.slowPaint = () => {
@@ -338,12 +346,13 @@ async function dockBeta(browser) {
         };
       };
       slowPaint();
-      window.restoreSashPaint = () => {view.render = render; ctx.fillRect = fill; WafflePrefs.set("display.renderer",renderer || "auto");};
+      window.restoreSashPaint = () => {view.render = render; ctx.fillRect = fill; brushes.forEach(restore => restore()); WafflePrefs.set("display.renderer",renderer || "auto");};
       view.pan(1,0); host.redraw();
       return {board:host.doc().id,sheet:host.project().documents.find(d => d.kind === "schematic").id};
     });
     await frames(3);
-    assert.ok(await page.evaluate(id => sashPaints.some(p => p.id === id && !p.reused && p.ms >= 18),tabs.board),"the board had a costly full paint");
+    const full = await page.evaluate(id => sashPaints.find(p => p.id === id && !p.reused && p.ms >= 18)?.drawn,tabs.board);
+    assert.ok(full,"the board had a costly full paint");
     await page.evaluate(id => WaffleNavHost.selectDocument(id),tabs.sheet);
     await frames(2);
     await page.evaluate(id => WaffleNavHost.selectDocument(id),tabs.board);
@@ -351,7 +360,7 @@ async function dockBeta(browser) {
     const paints = await page.evaluate(() => sashPaints);
     const cached = paints.at(-1);
     assert.equal(cached.id,tabs.board);
-    assert.ok(cached.reused && cached.ms < 12,"returning to the board painted its cached base cheaply: " + JSON.stringify(paints));
+    assert.ok(cached.reused && cached.drawn < full / 4,"returning to the board painted its cached base cheaply: " + JSON.stringify(paints));
 
     const savedWidth = w => page.waitForFunction(w =>
       JSON.parse(localStorage.getItem("atrium.prefs"))?.values?.["workbench.layout"]?.sizes?.left === w,w);
@@ -361,7 +370,7 @@ async function dockBeta(browser) {
       assert.ok(state.leftGap <= .5 && state.rightGap <= .5 && state.bottomGap <= .5 && Math.abs(state.width - state.paneWidth) <= .5,what + ": the canvas fills its pane " + JSON.stringify(state));
       assert.equal(state.backingWidth,Math.round(state.width * state.dpr),what + ": the bitmap has the canvas's width");
       assert.equal(state.backingHeight,Math.round(state.height * state.dpr),what + ": the bitmap has the canvas's height");
-      assert.ok(state.last.reused && state.last.ms < 12,what + ": the resized frame reused the board layer " + JSON.stringify(state.last));
+      assert.ok(state.last.reused && state.last.drawn < full / 4,what + ": the resized frame reused the board layer " + JSON.stringify(state.last));
     };
     const beforeDrag = await paneState(), dragWidths = [];
     const leftSash = page.locator(".dock-sash-left");

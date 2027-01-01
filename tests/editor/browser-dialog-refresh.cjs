@@ -10,7 +10,8 @@
 // those of its menus and of the menu of each object on the canvas. A command that waits for points on the canvas gets
 // them, up to its dialog; a refresh between them ends a pick, which says so. An export after the refresh has the files of the design with that edit in it.
 // Run: node tests/editor/browser-dialog-refresh.cjs (NODE_PATH for Playwright Core). ONLY=<text> runs the commands
-// whose name contains it; ONLY= runs all. With either, it prints what each did.
+// whose name contains it; ONLY= runs all. With either, it prints what each did. pcb or schematic after the file name
+// walks the board or the sheet alone, as the two steps of integration-browser.cjs do.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -32,6 +33,8 @@ const TEXT = {"import-spice-model": ".subckt RX 1 2\nR1 1 2 1k\n.ends\n"};
 
 // (The walk is long: pages of one browser share it.)
 const PAGES = 4;
+// The least a walk of one kind reaches: [surfaces, edits]. Runs reach 119 to 148 and 38 to 58.
+const LEAST = {pcb: [110, 45], schematic: [95, 30]};
 
 const def = (id, prefix) => ({id, name: prefix, category: prefix, prefix, value: "1k",
   symbol: {pins: [{number: "1", name: "1", x: -5.08, y: 0}, {number: "2", name: "2", x: 5.08, y: 0}], shapes: [{kind: "path", points: [[-2.54, -1], [2.54, -1], [2.54, 1], [-2.54, 1]], closed: true}]},
@@ -83,7 +86,8 @@ async function open(browser) {
     const mouse = (target, type, x, y, o) => target.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, composed: true, view: window, pointerId: 1, isPrimary: true, clientX: x, clientY: y, ...o}));
     const at = p => { const c = host.canvas(), box = c.getBoundingClientRect(), [x, y] = host.view().worldToScreen(p); return [c, box.x + x, box.y + y]; };
     const click = p => { const [c, x, y] = at(p); mouse(c, "pointermove", x, y); mouse(c, "pointerdown", x, y, {buttons: 1}); mouse(c, "pointerup", x, y); };
-    const settled = async () => { for (let last = "", same = 0, n = 0; same < 4 && n < 120; n++) { await wait(15); const now = document.querySelectorAll("*").length + status.textContent + host.revision(); same = now === last && !document.querySelector("[aria-busy=true]") && !/^(Loading|Checking|Repouring)/.test(status.textContent) ? same + 1 : 0; last = now; } };
+    const settled = async () => { for (let last = "", same = 0, n = 0; same < 4 && n < 120; n++) { await wait(15); const now = document.querySelectorAll("*").length + status.textContent + host.revision(); same = now === last && !document.querySelector("[aria-busy=true]") && !/^(Loading|Checking|Repouring)/.test(status.textContent) ? same + 1 : 0; last = now; }
+      for (let bar, end = performance.now() + 12000; bar = [...document.querySelectorAll("dialog[open] [role=progressbar]")].find(shown);) { if (performance.now() > end) throw Error(nameOf(bar.closest("dialog").querySelector("h1,h2,h3")) + " still shows progress"); await wait(15); } };
     const field = s => [...s.querySelectorAll("input:not([type=hidden]):not([type=radio]):not([type=file]):not([type=color]),textarea")].find(c => shown(c) && !c.disabled && !c.readOnly && !/filter|search|find/i.test(c.type + nameOf(c) + c.placeholder));
     const change = (c, text) => {
       if (c.type === "checkbox") return c.click();
@@ -249,20 +253,23 @@ async function open(browser) {
   return page;
 }
 
-module.exports = async function dialogRefresh(browser) {
+module.exports = async function dialogRefresh(browser, ...given) {
+  const kinds = given.length ? given : Object.keys(ITEMS);
+  for (const kind of kinds) assert.ok(ITEMS[kind], "a kind is one of: " + Object.keys(ITEMS).join(", "));
   const only = process.env.ONLY, say = (...a) => { if (only !== undefined) console.log(...a); };
   const faults = [], counts = {surfaces: 0, edits: 0, exports: 0, picks: 0}, walked = new Set(), first = await open(browser);
   const actions = [...new Set([...await first.evaluate(() => WaffleKeymap.commands().map(c => c.action || c.id)), ...registered()])].filter(a => !LEAVES.test(a) && a.includes(only || ""));
-  const jobs = ["pcb", "schematic"].flatMap(kind => actions.map(action => [[action], kind, true]));
-  for (const kind of ["pcb", "schematic"]) for (const {id} of ITEMS[kind]) for (const name of await first.evaluate(a => refreshTest.menuOf(...a), [id, kind])) if (("menu:" + id + " " + name).includes(only || "")) jobs.push([["menu:" + id, name], kind]);
-  for (const name of await first.evaluate(() => refreshTest.loads)) if (name.includes(only || "")) {
+  const jobs = kinds.flatMap(kind => actions.map(action => [[action], kind, true]));
+  for (const kind of kinds) for (const {id} of ITEMS[kind]) for (const name of await first.evaluate(a => refreshTest.menuOf(...a), [id, kind])) if (("menu:" + id + " " + name).includes(only || "")) jobs.push([["menu:" + id, name], kind]);
+  if (kinds.includes("pcb")) for (const name of await first.evaluate(() => refreshTest.loads)) if (name.includes(only || "")) {
     const got = await first.evaluate(name => refreshTest.load(name), name); say(name, JSON.stringify(got));
     if (!got.met || got.failed || got.errors.length) faults.push(name + " after a refresh while it loads: " + JSON.stringify(got));
   }
   await Promise.all(Array.from({length: Math.min(PAGES, jobs.length)}, (_, i) => walk(browser, i ? open(browser) : first, jobs, {faults, counts, walked, say})));
   console.log(JSON.stringify(counts));
-  if (!only) assert.ok(counts.surfaces > 100 && counts.edits > 40, "the walk reached too few dialogs");
   assert.deepEqual(faults, []);
+  const least = at => kinds.reduce((sum, kind) => sum + LEAST[kind][at], 0);
+  if (!only) assert.ok(counts.surfaces > least(0) && counts.edits > least(1), "the walk reached too few dialogs");
 };
 
 // One page, taking the next command until none is left.
@@ -338,5 +345,5 @@ async function walk(browser, opening, jobs, {faults, counts, walked, say}) {
 
 if (require.main === module) (async () => {
   const browser = await require("../support/playwright.cjs").chromium.launch({channel: "chrome"});
-  try { await module.exports(browser); } finally { await browser.close(); }
+  try { await module.exports(browser, ...process.argv.slice(2)); } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

@@ -75,8 +75,9 @@ else if (request.mutation && P.EXPORT_MUTATIONS[request.mutation]) {
   // Only the foreign stage reads an export; a project whose export never runs is not applicable.
   const {target, edit} = P.EXPORT_MUTATIONS[request.mutation];
   mutationApplied = false;
-  Object.assign(spec, {render:false, roundTrip:false, mutateExport:{target, edit:files => { mutationApplied = edit(files); }}});
-} else if (request.mutation) spec.mutate = model => { mutationApplied = P.MUTATIONS[request.mutation](model); };
-const report = P.run(spec);
+  Object.assign(spec, {render:false, roundTrip:false, mutateExport:{target, edit:files => mutationApplied = edit(files)}});
+} else if (request.mutation) spec.mutate = model => mutationApplied = P.MUTATIONS[request.mutation](model);
+// (a source mutation that finds no code to revert leaves the app as it is: nothing to run)
+const report = P.SOURCE_MUTATIONS[request.mutation] && !mutationApplied ? {id:request.fixture.id, results:[]} : P.run(spec);
 if (published.result) report.results.push(published.result);
 fs.writeFileSync(request.out, JSON.stringify({...report, mutation:request.mutation || null, mutationApplied}));

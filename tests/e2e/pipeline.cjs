@@ -1168,20 +1168,22 @@ function run(spec) {
   for (const row of imported?.report?.kinds || []) accounting[row.kind] = {kept:row.kept, approximated:row.approximated, dropped:row.dropped};
   const model = imported && stage("validate", () => Waffle.validate(WaffleTranslatorProvenance.toLegacy(imported.model, imported.provenance)));
   if (!model) return done({accounting});
-  if (spec.mutate) spec.mutate(model);
+  if (spec.mutate?.(model) === false) return done({accounting});  // nothing here to damage: every check would answer as before
   const board = boardOf(model);
   results.push(check("import", !!board && board.items.length > 0, {documents:model.documents.length, boardItems:board?.items.length || 0}));
   if (!board) return done({accounting});
 
+  // An export mutation damages an export only: what comes before the export answers as it did undamaged.
+  const damage = spec.mutateExport;
   // 2. Model against the source read independently.
-  stage("model", () => {
+  if (!damage) stage("model", () => {
     const source = oracleBoard(spec.sources.find(f => /\.(pcbdoc|kicad_pcb)$/i.test(f.name)) || spec.sources.find(f => /\.brd$/i.test(f.name)));
     sourceChecks(source, model, fixture.id, results);
     if (source.copper.owned) results.push(check("model.pour-strokes", true, source.copper.owned, [], false));
   });
 
   // 2b. ERC and DRC run on the imported design without crashing.
-  stage("checks", () => {
+  if (!damage) stage("checks", () => {
     try {
       const command = (op, args, body) => JSON.parse(WaffleHeadless(JSON.stringify({op, args}), body));
       command("load", {digest:fixture.id}, JSON.stringify(model));
@@ -1211,7 +1213,7 @@ function run(spec) {
     results.push(check("outputs.netlist", !n.missing.length && !n.extra.length, {groups:n.groups, missing:n.missing.length, extra:n.extra.length},
       n.diff));
   });
-  stage("compare", () => {
+  if (!damage) stage("compare", () => {
     if (refs.gerbers?.length) results.push(...plotChecks(gen, refs.gerbers, fixture));
     results.push(drillCheck(gen, refs.drills || [], fixture));
     results.push(pnpCheck(gen, refs.pnp));
@@ -1227,8 +1229,9 @@ function run(spec) {
 
   // 6. Foreign round trip, in the project's own format (FOREIGN): the export, a second export of the
   // same model, the import of the first export, its export, and its fabrication outputs.
-  const translator = imported.report.translator, damage = spec.mutateExport;
-  const damaged = (target, files) => { if (damage?.target === target) damage.edit(files); return files; };
+  const translator = imported.report.translator;
+  let harmless = false;  // the export mutation found nothing to damage
+  const damaged = (target, files) => { if (damage?.target === target && damage.edit(files) === false) harmless = true; return files; };
   if (!spec.mutate && spec.foreign !== false && FOREIGN.has(translator)) {
     const failed = (id, error) => results.push(check(id, false, {error:String(error?.message || error).slice(0, 200)}));
     let first, again;
@@ -1243,7 +1246,7 @@ function run(spec) {
       damaged("export", first.files);
       results.push(foreignExportCheck(imported, first));
     });
-    if (first) stage("foreign-import", () => {
+    if (first && !harmless) stage("foreign-import", () => {
       try { again = foreignImport(first, translator, fixture.name || fixture.id); }
       catch (error) { return failed("foreign.reimport-model", error); }
       // Both sides built the same way, after the stages above have used the working model.
@@ -1257,7 +1260,7 @@ function run(spec) {
         results.push(check("foreign.fixed-point", !fixed.metric.changed, fixed.metric, fixed.detail));
       } catch (error) { failed("foreign.fixed-point", error); }
     });
-    if (again && gen && spec.foreignOutputs !== false) stage("foreign-outputs", () => {
+    if (again && gen && !harmless && spec.foreignOutputs !== false) stage("foreign-outputs", () => {
       try {
         const outputs = compareOutputs(outputDigest(gen), outputDigest(generate(again.legacy, fixture, layers)));
         results.push(check("foreign.outputs-identical", !outputs.metric.changed, outputs.metric, outputs.detail));

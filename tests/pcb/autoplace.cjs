@@ -400,16 +400,17 @@ test("WaffleAPI (AI Assistant): dryRun reports, propose:edits hands back a guard
 });
 
 test("500 footprints place within the 5 s benchmark budget", () => {
-  const {doc, defs, project} = design({ics: 50, perIc: 8, headers: 4, width: 200, height: 160, seed: 9});
-  assert.ok(doc.items.length >= 500, doc.items.length + " parts");
-  const {r, ms} = checkThroughput(now => {
+  const large = design({ics: 50, perIc: 8, headers: 4, width: 200, height: 160, seed: 9}), small = design({ics: 6, perIc: 8, headers: 4, width: 71, height: 57, seed: 9});
+  assert.ok(large.doc.items.length >= 500, large.doc.items.length + " parts");
+  const placed = ({doc, defs, project}, now) => {
     const t0 = now(), r = P.propose(project, doc, defs, {seed: 1}), ms = now() - t0;
     const best = r.alternatives[0];
     assert.equal(best.stats.unplaced.length, 0);
     assert.equal(best.score.overlaps, 0);
     assert.equal(best.score.outside, 0);
     return {r, ms};
-  }, "placement took", 5000);
+  };
+  const {r, ms} = checkThroughput(now => placed(large, now), "placement took", 5000, now => placed(small, now), large.doc.items.length / small.doc.items.length);
   const best = r.alternatives[0];
   console.log("  500+ parts: " + Math.round(ms) + " ms, " + r.alternatives.length + " alternatives, best " + best.strategy + " airwires " + best.score.wirelength_mm + " mm, DFA " + best.score.dfa_violations);
 });

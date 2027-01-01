@@ -26,7 +26,8 @@ globalThis.WaffleKiCadRecords = (() => {
 
   // ---------------------------------------------------------------- angles & coordinates
   const n360 = a => ((a % 360) + 360) % 360 + 0;
-  const normAngle = a => { const v = n360(a); return (v > 180 ? v - 360 : v) + 0; };
+  // The turn added and taken off again costs the last digits of a decimal angle: 12 places give back the one in the file.
+  const normAngle = a => { const v = n360(a); return +(v > 180 ? v - 360 : v).toFixed(12) + 0; };
   // KiCad angles turn counter-clockwise on screen; Waffle's turn clockwise.
   const waffleAngleToKiCadStr = a => WaffleGeometry.ccwAngle(a);
   // KiCad library symbols are Y-up; Waffle symbols are Y-down.
