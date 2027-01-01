@@ -36,7 +36,7 @@ const REDEFINED = {};
   assert.deepEqual(of("WafflePackage.f(); WaffleShell.f(); WaffleKernel.f();", "shell"), ["WafflePackage:1"]);
   assert.deepEqual(of("WaffleKernel.f(); WaffleShared.f();", "shared"), ["WaffleKernel:1"]);
   assert.deepEqual(of("function f(provider) { provider.f(); } globalThis.WaffleKernel = {f};"), []);
-  assert.deepEqual(defines(scan("G.WaffleA = {}; self.WaffleB ??= 1; function WaffleC() {} var WaffleD = 1;")), ["WaffleA", "WaffleB", "WaffleC", "WaffleD"]);
+  assert.deepEqual(defines(scan("G.WaffleA = {}; self.WaffleB ??= 1; function WaffleC() {} var WaffleD = 1; function* WaffleE() {}")), ["WaffleA", "WaffleB", "WaffleC", "WaffleD", "WaffleE"]);
   assert.deepEqual(defines(scan("// G.WaffleA = 1\nsay('G.WaffleB = 1'); const WaffleC = G.WaffleC; G.WaffleD.f = 1; G.WaffleE === 1;")), []);
   const both = homesOf([["WaffleA", 3], ["WaffleA", 1], ["WaffleB", 2], ["WaffleB", 3], ["WaffleC", 1], ["WaffleC", 1]]);
   assert.deepEqual([[...both.homes], [...both.twice]], [[["WaffleA", 1], ["WaffleB", 2], ["WaffleC", 1]], ["WaffleA"]]);

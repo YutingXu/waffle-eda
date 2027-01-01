@@ -8,9 +8,11 @@ const LAYERS = ["shared", "kernel", "shell", "packages"];
 const layerOf = file => LAYERS.indexOf(file.split("/")[0]); // -1: a script outside the four layers (app root, extensions, locales)
 const PATH = /^(?:\.{0,2}\/)*(?:app\/)?((?:shared|kernel|shell|packages)\/[\w./?=-]*)$/;
 
-// The globals a parsed script defines: G.WaffleX = …, var WaffleX, function WaffleX. A const is the script's own.
+// The globals a parsed script defines: G.WaffleX = …, var WaffleX, function WaffleX, function* WaffleX. A const is the script's own.
 const defines = tok => tok.filter((t, k) => t.t === "id" && GLOBAL.test(t.v) &&
-  (tok[k - 1]?.v === "." && ["=", "??=", "||="].includes(tok[k + 1]?.v) || ["var", "function"].includes(tok[k - 1]?.v))).map(t => t.v);
+  (tok[k - 1]?.v === "." && ["=", "??=", "||="].includes(tok[k + 1]?.v) ||
+    ["var", "function"].includes(tok[k - 1]?.v) ||
+    tok[k - 1]?.v === "*" && tok[k - 2]?.v === "function")).map(t => t.v);
 
 // Global -> the first layer that defines it, and the globals defined in an enforced layer and also in a later layer.
 function homesOf(definitions, enforced = ["shared", "kernel"]) {
