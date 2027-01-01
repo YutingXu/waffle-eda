@@ -9,7 +9,7 @@ const {pathToFileURL} = require("node:url");
 (async () => {
   const browser = await require("../support/playwright.cjs").chromium.launch(process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"}), failed = [];
   try {
-    const page = await browser.newPage({viewport: {width: 1440, height: 900}, reducedMotion: "reduce"}), errors = [];
+    const page = await browser.newPage({viewport: {width: 1440, height: 900}, hasTouch: true, reducedMotion: "reduce"}), errors = [];
     page.on("pageerror", e => errors.push(e.message)); page.setDefaultTimeout(8000);
     await page.addInitScript(() => localStorage.setItem("atrium.prefs", JSON.stringify({format: "atrium-prefs", version: 1, values: {"general.startPage": "never"}})));
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
@@ -174,8 +174,9 @@ const {pathToFileURL} = require("node:url");
     });
     await test("a press elsewhere ends a recording whose menu is open, and does what it says", async () => {
       await record("route"); await place(page.locator('.keymap-dialog tr[data-state="recording"]')).click(); await menu.waitFor();
-      const add = row("via").locator(".km-add"); await row("via").hover(); const b = await add.boundingBox(); await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2, {delay: 110});
-      await page.waitForTimeout(100); assert.equal(await recorder.count(), 1); assert.equal(await page.locator('.keymap-dialog tr[data-state="recording"]').getAttribute("data-more"), "via");
+      const add = row("library").locator(".km-add"); await row("library").hover(); const b = await add.boundingBox(); // (a row above the menu, which covers the ones below)
+      await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2, {delay: 110});
+      await page.waitForTimeout(100); assert.equal(await recorder.count(), 1); assert.equal(await page.locator('.keymap-dialog tr[data-state="recording"]').getAttribute("data-more"), "library");
     });
     await test("a new key takes the finer rule that Waffle's own keys of the command share, and says so", async () => {
       await record("route-via"); await page.keyboard.press("Control+j"); await page.keyboard.press("Enter"); await page.waitForTimeout(100);
@@ -201,13 +202,28 @@ const {pathToFileURL} = require("node:url");
       // At rest a row shows no controls; the row in use shows its own.
       const shown = async id => row(id).evaluate(tr => [".ui-chip-remove", ".km-place .icon", ".km-add"].map(q => { let n = tr.querySelector(q), o = 1; for (; n !== tr; n = n.parentElement) o *= getComputedStyle(n).opacity; return o; }));
       await search.hover(); assert.deepEqual(await shown("save"), [0, 0, 0]); await row("save").hover(); assert.deepEqual(await shown("save"), [1, 1, 1]); await search.hover(); await row("save").locator(".ui-shortcut-edit").focus(); assert.deepEqual(await shown("save"), [1, 1, 1]);
+      await place(row("save")).click(); await menu.waitFor(); await menu.getByRole("menuitemradio").first().hover(); assert.deepEqual(await shown("save"), [1, 1, 1], "while its menu is open"); await page.keyboard.press("Escape");
       const r = shortcut("pan", (await keys("pan")).indexOf("H [!pcb && !schematic]")); assert.equal(await r.locator(".km-place > :first-child").textContent(), "Drawings and panels"); assert.equal(await place(r).count(), 0);
       // In a narrow window its words end in an ellipsis, within the cell, and words that do not show never scroll the dialog.
       await page.setViewportSize({width: 700, height: 700});
       try {
-        const cell = await r.locator(".km-place").evaluate(n => { const own = n.firstChild; return [n.scrollWidth <= n.clientWidth, getComputedStyle(own).textOverflow]; }); assert.deepEqual(cell, [true, "ellipsis"]);
+        const cell = await r.locator(".km-place").evaluate(n => { const own = n.firstChild; return [n.scrollWidth <= n.clientWidth, own.scrollWidth > own.clientWidth, getComputedStyle(own).textOverflow]; }); assert.deepEqual(cell, [true, true, "ellipsis"]);
         const moved = await page.locator(".keymap-dialog").evaluate(d => { d.querySelectorAll(".visually-hidden").forEach(n => n.scrollIntoView()); return [d.scrollWidth - d.clientWidth, d.scrollHeight - d.clientHeight, d.scrollLeft, d.scrollTop]; }); assert.deepEqual(moved, [0, 0, 0, 0]);
       } finally { await page.setViewportSize({width: 1440, height: 900}); }
+    });
+    await test("nothing is cut beside free space, in any set", async () => {
+      await page.setViewportSize({width: 1280, height: 800});
+      try {
+        for (const set of await page.evaluate(() => WaffleKeymap.presets().map(p => p.id))) {
+          await page.evaluate(set => WaffleKeymap.setPreset(set), set); await page.waitForTimeout(50);
+          assert.deepEqual(await page.locator(".km-table").evaluate(t => [...t.querySelectorAll(".ui-row-title,.ui-shortcut-edit,.km-place > :first-child")].filter(n => n.scrollWidth > n.clientWidth + 1).map(n => n.textContent)), [], set);
+        }
+      } finally { await page.setViewportSize({width: 1440, height: 900}); }
+    });
+    await test("the first tap after the mouse does not press a × that could not be seen, and the next one does", async () => {
+      const tap = async id => { const b = await row(id).locator(".ui-chip-remove").boundingBox(); await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2); await page.waitForTimeout(100); return (await keys(id)).length; };
+      await page.mouse.move(5, 5); await page.mouse.move(8, 9); const had = (await keys("save")).length, cut = (await keys("cut")).length;
+      assert.equal(await tap("save"), had); assert.equal(await tap("cut"), cut - 1); await page.mouse.move(5, 5); await page.mouse.move(8, 9);
     });
     await test("a key that another window took away meanwhile is not changed, and the dialog says so", async () => {
       await page.evaluate(() => WaffleKeymap.setBindings("save", ["F9"])); await row("save").locator(".ui-shortcut-edit").click(); await page.evaluate(() => WaffleKeymap.setBindings("save", ["F7"]));

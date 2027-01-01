@@ -341,9 +341,18 @@ globalThis.WaffleShell = (() => {
       const control = target?.closest && target !== d.body && target !== root && !target.matches("canvas");
       navigating(!!control && NAV_KEYS.has(event.key));
     };
+    // A finger after the mouse shows the controls that had waited for a hover. One that was not there to be seen when the
+    // finger came down is not pressed by it.
+    let seen = null;
     const onPointerDownNav = e => {
-      navigating(false);
-      if (e.pointerType === "touch") root.dataset.pointer = "touch";
+      navigating(false); seen = null;
+      if (e.pointerType !== "touch") return;
+      if (root.dataset.pointer !== "touch") seen = e.target.checkVisibility?.({opacityProperty: true}) === false ? d : e.target;
+      root.dataset.pointer = "touch";
+    };
+    const onFirstTap = e => {
+      const at = seen, control = e.detail && e.target.closest?.("button,a,[role=button]"); seen = null;
+      if (at?.isConnected && control && !control.contains(at)) { e.preventDefault(); e.stopPropagation(); }
     };
     const onPointerMoveNav = e => {
       if (e.pointerType !== "touch" && !e.buttons && (e.movementX || e.movementY)) delete root.dataset.pointer;
@@ -377,6 +386,7 @@ globalThis.WaffleShell = (() => {
     d.addEventListener("focusin", onRoveFocusIn);
     d.addEventListener("keydown", onNavKey, true);
     d.addEventListener("pointerdown", onPointerDownNav, true);
+    d.addEventListener("click", onFirstTap, true);
     d.addEventListener("pointermove", onPointerMoveNav, true);
     win.addEventListener?.("keydown", onWinKey);
     d.addEventListener("focusin", onFieldFocus, true);
@@ -401,6 +411,7 @@ globalThis.WaffleShell = (() => {
       d.removeEventListener("focusin", onRoveFocusIn);
       d.removeEventListener("keydown", onNavKey, true);
       d.removeEventListener("pointerdown", onPointerDownNav, true);
+      d.removeEventListener("click", onFirstTap, true);
       d.removeEventListener("pointermove", onPointerMoveNav, true);
       win.removeEventListener?.("keydown", onWinKey);
       d.removeEventListener("focusin", onFieldFocus, true);

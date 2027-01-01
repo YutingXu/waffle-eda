@@ -8,8 +8,9 @@
 .km-rail-sep {border:0;border-block-start:1px solid var(--line);margin:var(--s-6) var(--s-4)}
 .km-scroll {min-width:0;min-height:0;overflow:auto;background:var(--surface)}
 .km-table {table-layout:fixed}
-.km-table thead th:nth-child(1) {width:32%}
-.km-table thead th:nth-child(2) {width:23%}
+/* The command takes the room that the widest key and the widest place leave. */
+.km-table thead th:nth-child(2) {width:27%}
+.km-table thead th:nth-child(3) {width:136px}
 /* Room for + and reset, so that a first change moves no column. */
 .km-table thead th:nth-child(4) {width:72px}
 .km-table td.km-where {inline-size:100%;max-inline-size:0}
@@ -24,7 +25,7 @@
 /* At rest a row is its command, its key and its place: the × of the key and the mark of the menu show on the row in use. A key has an outline only when it is in conflict. */
 .km-key > .ui-shortcut-chip {margin-inline-start:calc(-1 * (var(--s-6) + 1px))}
 .km-key > .ui-shortcut-recorder {margin-inline-start:calc(-1 * var(--s-8))}
-:where(:root:not([data-pointer=touch])) .km-table tr:not(:hover,:focus-within,[data-state]) :is(.ui-chip-remove,.km-place .icon) {opacity:0}
+:where(:root:not([data-pointer=touch])) .km-table tr:not(:hover,:focus-within,[data-state],:has([aria-haspopup][aria-expanded=true])) :is(.ui-chip-remove,.km-place .icon) {opacity:0}
 .km-key > .ui-shortcut-chip:not([data-invalid=true]) {border-color:transparent;background:transparent}
 /* A place reads like the rest of its row, as a button and as text, and the button's words stand on the column's text line. */
 .km-place {display:flex;align-items:center;min-inline-size:0}
@@ -38,6 +39,11 @@
 .km-name,.km-place {position:relative}
 .km-place > .visually-hidden {inset-inline-start:0}
 .km-table td.km-actions {text-align:end;width:1%}
+@media (max-width:800px) {
+  .km-table thead th:nth-child(2) {width:144px}
+  .km-table thead th:nth-child(3) {width:100px}
+  .km-table thead th:nth-child(4) {width:64px}
+}
 @media (max-width:680px) {
   .km-body {grid-template-columns:minmax(0,1fr)}
   .km-rail,.km-body > .ui-splitter {display:none}

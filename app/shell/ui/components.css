@@ -555,8 +555,8 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :where(:root:not([data-pointer=touch])) :is(.ui-row):not(:hover,:focus-within,[aria-selected=true],[aria-current]:where(:not([aria-current=false])),[aria-checked=true]) > :is(.ui-row-actions[data-reveal]) {visibility:hidden}
 /* In a list whose selected row stays selected while something else is worked on, that row is as quiet as the others. */
 :where(:root:not([data-pointer=touch])) :is(.ui-row):not(:hover,:focus-within) > :is(.ui-row-actions[data-reveal=hover]) {visibility:hidden}
-/* A table row is no tab stop, so Tab must reach the actions that its focus shows. */
-:where(:root:not([data-pointer=touch])) :is(.ui-table) tr:not(:hover,:focus-within,[aria-selected=true],[aria-current]:where(:not([aria-current=false]))) > td > :is(.ui-row-actions[data-reveal]) {opacity:0}
+/* A table row is no tab stop, so Tab must reach the actions that its focus shows. A row with a menu open is in use. */
+:where(:root:not([data-pointer=touch])) :is(.ui-table) tr:not(:hover,:focus-within,[aria-selected=true],[aria-current]:where(:not([aria-current=false])),:has([aria-haspopup][aria-expanded=true])) > td > :is(.ui-row-actions[data-reveal]) {opacity:0}
 /* A pressable row runs a command: its title takes the accent text ink (an info row stays in ink). */
 :is(.ui-row)[data-press]:not([aria-selected=true],[aria-current]:where(:not([aria-current=false])),[aria-pressed=true]) > .ui-row-text > .ui-row-title {color:var(--accent-text)}
 :where(:root:not([data-pointer=touch])) :is(.ui-row):not(:where(.ui-list:is([data-layout=flush],[data-layout=stacked]) .ui-row)):is(button,a,[role=option],[role=treeitem],[tabindex]):where(:not([aria-selected=true],[aria-current]:where(:not([aria-current=false])),[aria-pressed=true],[aria-checked=true])):hover:not(:disabled,[aria-disabled=true]),

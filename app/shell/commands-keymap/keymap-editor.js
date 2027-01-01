@@ -272,7 +272,7 @@ globalThis.WaffleKeymapEditor = (() => {
       showStatus();
       searchWrap.setCount(String(matching.length));
     }
-    // One row per shortcut: the command's name over its id (in its first row), the binding as a library .ui-shortcut-chip
+    // One row per shortcut: the command's name (in its first row), the binding as a library .ui-shortcut-chip
     // (click to re-record, × to remove), where it works, then the command's actions (in its first row).
     function rows({cmd,recs:shown,title,modified,flagged}){
       return (shown.length?shown:[null]).map((rec,n)=>{
@@ -320,8 +320,8 @@ globalThis.WaffleKeymapEditor = (() => {
       (tr?.querySelector("[data-key=where]")||tr?.querySelector(".ui-shortcut-edit"))?.focus();
     }
     const joined=words=>words&&", "+words.charAt(0).toLowerCase()+words.slice(1);
-    // Where a shortcut works: the place as a menu button, or as text when there is nothing to choose, then the finer rule in
-    // grey. The element around them has the tooltip: a button whose label shows whole never shows its own.
+    // Where a shortcut works: the place as a menu button, or as text when there is nothing to choose. The element
+    // around it has the full rule as its tooltip: a button whose label shows whole never shows its own.
     function placeControl(title,spoken,at,choose){
       const box=el("span",null,"km-place");
       box.title=at.tip;
