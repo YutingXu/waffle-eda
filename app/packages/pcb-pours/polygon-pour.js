@@ -12711,8 +12711,9 @@ globalThis.WafflePolygonPour=(()=>{
         if(!options.dueOnly&&here&&sourceMode(doc)&&sourceMode(doc)!=="fill")adopt(doc,d,o,false);
         const out=outputCopper(doc,d,{...o,solve:false});
         if(out.state!=="pending"||!here||started)return out;
-        // Live pours repour what edits made stale; a pour they leave (a failed run, never poured) gets Repour All.
-        if(liveEnabled()&&!hasRefillFault(doc)&&eligibleStale(doc,out.pending).length===out.pending.length){
+        // Live pours repour what edits made stale, a pour that a rule stopped included; a pour they leave (a failed run,
+        // never poured) gets Repour All.
+        if(liveEnabled()&&!refillFault(doc)&&eligibleStale(doc,out.pending).length===out.pending.length){
           schedule(true);if(refillPending(doc))continue;
         }
         if(options.dueOnly)return out;
@@ -13553,7 +13554,6 @@ globalThis.WafflePolygonPour=(()=>{
   async function tileRun(){
     const H=live.host;if(!H||!liveEnabled())return;
     const doc=H.doc?.();if(!doc||doc.kind!=="pcb")return;
-    if(hasRefillFault(doc)){tiles.quick=tiles.full=false;tiles.only=null;tiles.recorded=null;tiles.again=false;return;}
     const defs=H.defs(),options={project:H.project?.()};
     let st=tiles.state;
     const mirror=tiles.recorded?.st===st&&tiles.recorded?.mirror&&tiles.recorded.current();
