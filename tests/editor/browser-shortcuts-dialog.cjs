@@ -1,6 +1,6 @@
 "use strict";
 // The user's own keys in the Keyboard shortcuts dialog, with real keys and clicks: a recording ends when the user goes
-// elsewhere, an import is checked and asked about before it replaces anything, a typed context is never lost, and what
+// elsewhere, an import is checked and asked about before it replaces anything, a place is chosen from a menu, and what
 // is wrong with a key is said in one sentence. Then the menus of an extension follow the same contexts as its keys.
 // Run: node tests/editor/browser-shortcuts-dialog.cjs (NODE_PATH for Playwright Core). ONLY=<text> runs the cases whose name contains it.
 const assert = require("node:assert/strict"), path = require("node:path");
@@ -39,10 +39,13 @@ const {pathToFileURL} = require("node:url");
         await record("toggle-units"); await page.keyboard.press("j"); await pick().click(); await page.keyboard.press("k"); await page.waitForTimeout(1500); await none("toggle-units");
       });
     await test("one click goes from a recording to the next", async () => {
-      await record("toggle-units"); await row("save").hover(); await row("save").locator(".km-add").click();
-      assert.equal(await row("save").locator(".ui-shortcut-recorder").count(), 1); assert.equal(await recorder.count(), 1);
-      await page.keyboard.press("F9"); await page.keyboard.press("Enter");
-      assert.ok((await keys("save")).includes("F9")); await none("toggle-units");
+      // (The next one stands below as well as above: the row of the first goes only after the press.)
+      for (const [from, to] of [["toggle-units", "save"], ["save", "undo"]]) {
+        await record(from); const own = await keys(from); await row(to).hover(); await row(to).locator(".km-add").click({delay: 110});
+        assert.equal(await page.locator('.keymap-dialog tr[data-more="' + to + '"] .ui-shortcut-recorder').count(), 1, to); assert.equal(await recorder.count(), 1);
+        await page.keyboard.press("F9"); await page.keyboard.press("Enter");
+        assert.ok((await keys(to)).includes("F9")); assert.deepEqual(await keys(from), own);
+      }
     });
     await test("Escape ends a recording and keeps the dialog", async () => {
       await record("toggle-units"); await page.keyboard.press("Escape"); await none("toggle-units"); assert.ok(await search.isVisible());
@@ -107,40 +110,55 @@ const {pathToFileURL} = require("node:url");
       }
     });
 
-    const context = async text => { await page.evaluate(() => WaffleKeymap.setBindings("toggle-units", [{key: "F9"}])); await row("toggle-units").locator(".km-ctx").last().click(); await page.keyboard.type(text); };
-    await test("a typed context is saved when the field is left", async () => { await context("pcb"); await search.click(); assert.ok((await keys("toggle-units")).includes("F9 [pcb]")); });
-    await test("a context with a mistake stays open with the reason", async () => {
-      await context("pbc"); await search.click(); await page.waitForTimeout(100);
-      assert.equal(await row("toggle-units").locator(".km-when input").inputValue(), "pbc"); assert.match(await status(), /Unknown context “pbc”/); assert.ok((await keys("toggle-units")).includes("F9"));
+    // Where a shortcut works: a menu of places, in the row of each shortcut.
+    const shortcut = (id, n) => page.locator(`.keymap-dialog tr:is([data-command="${id}"],[data-more="${id}"])`).nth(n), place = r => r.locator("[data-key=where]"), menu = page.locator(".nav-menu.action-menu");
+    const choose = async (r, name) => { await place(r).click(); await menu.getByRole("menuitemradio", {name, exact: true}).click(); }, stored = () => page.evaluate(() => WaffleKeymap.exportJSON());
+    const focused = () => page.evaluate(() => { const a = document.activeElement; return [a.closest("tr")?.querySelector(".ui-shortcut-edit")?.textContent, a.dataset.key || a.className]; });
+    await test("a place is chosen by key: the finer rule stays, the keyboard stays in the row, and the old place leaves no trace", async () => {
+      const before = await stored(), r = shortcut("route", 2), was = (await place(r).focus(), await focused());
+      await page.keyboard.press("Enter"); await menu.waitFor(); assert.deepEqual(await menu.getByRole("menuitemradio").allTextContents(), ["Everywhere", "Schematics", "Boards", "3D view"]);
+      assert.equal(await menu.locator("[aria-checked=true]").textContent(), "Boards"); await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter");
+      assert.ok((await keys("route")).includes("Ctrl+W [schematic && !routing]")); assert.match(await status(), /Route: Ctrl\+W now works on schematics\./); assert.deepEqual(await focused(), was);
+      await choose(r, "Boards"); assert.match(await status(), /^Route: Ctrl\+W now works on boards\.$/); assert.equal(await stored(), before); assert.deepEqual(await focused(), was);
     });
-
-    // One press of the mouse on another control ends the field, saves it, and does what that control says to the row as it is now.
-    const press = async (target, delay) => { await target.scrollIntoViewIfNeeded(); const b = await target.boundingBox(); await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2, {delay}); };
-    const typed = async text => { await page.evaluate(() => WaffleKeymap.setBindings("save", [{key: "F9"}])); await page.waitForTimeout(100); await row("save").locator(".km-ctx").click(); await page.keyboard.type(text); };
-    for (const delay of [0, 110]) {
-      const how = delay ? ", with a slow press" : ", with a quick press";
-      await test("a typed context, then × on its key" + how, async () => {
-        await typed("pcb"); await press(row("save").locator(".ui-chip-remove"), delay); await page.waitForTimeout(150);
-        assert.deepEqual(await keys("save"), []); assert.match(await status(), /^Removed F9 from Save/);
-      });
-      await test("a typed context, then a new key" + how, async () => {
-        await typed("pcb"); await press(row("save").locator(".ui-shortcut-edit"), delay); await page.keyboard.press("F8"); await page.keyboard.press("Enter"); await page.waitForTimeout(150);
-        assert.deepEqual(await keys("save"), ["F8 [pcb]"]);
-      });
-      await test("a typed context, then another and back" + how, async () => {
-        await typed("pcb"); await press(row("undo").locator(".km-ctx").first(), delay); assert.equal(await row("undo").locator(".km-when input").count(), 1);
-        await press(row("save").locator(".km-ctx"), delay); const field = row("save").locator(".km-when input"); assert.equal(await field.inputValue(), "pcb");
-        await page.keyboard.press("End"); await page.keyboard.type(" && !placing"); await page.keyboard.press("Enter"); assert.deepEqual(await keys("save"), ["F9 [pcb && !placing]"]);
-      });
-      await test("a typed context, then + of another command" + how, async () => {
-        await typed("pcb"); await press(row("undo").locator(".km-add"), delay); assert.equal(await row("undo").locator(".ui-shortcut-recorder").count(), 1); assert.deepEqual(await keys("save"), ["F9 [pcb]"]);
-      });
-      await test("a typed context, then a category" + how, async () => {
-        await typed("pcb"); const edit = page.locator('.km-cat[data-key="Edit"]'); await press(edit, delay); await page.waitForTimeout(100); assert.equal(await edit.getAttribute("aria-checked"), "true"); assert.deepEqual(await keys("save"), ["F9 [pcb]"]);
-      });
-    }
+    await test("a moved shortcut stays in view until the filter changes", async () => {
+      const select = page.locator(".keymap-dialog .ui-sheet-toolbar select"), count = () => page.locator('.keymap-dialog tr:is([data-command="route"],[data-more="route"])').count();
+      assert.deepEqual(await select.locator("option").allTextContents(), ["All places", "Schematics", "Boards", "3D view"]);
+      await select.selectOption("pcb"); assert.equal(await row("undo").count(), 1, "what works everywhere is listed"); assert.equal(await row("start-wire").count(), 0); assert.match(await status(), /on boards, including/); const n = await count();
+      await choose(shortcut("route", 0), "Schematics"); assert.equal(await count(), n); await choose(shortcut("route", 0), "Boards"); await choose(shortcut("route", 0), "Schematics");
+      await select.selectOption("view3d"); await select.selectOption("pcb"); assert.equal(await count(), n - 1);
+    });
+    await test("a place chosen while a key is recorded is saved with it, as one change", async () => {
+      await record("route"); const r = page.locator('.keymap-dialog tr[data-state="recording"]'), height = () => r.evaluate(n => n.getBoundingClientRect().height); assert.equal(await r.getAttribute("data-more"), "route"); assert.equal(await height(), 36);
+      // Without a key yet, the recorder gets the keyboard back and the place is kept.
+      await choose(r, "Schematics"); assert.ok(await recorder.evaluate(n => n === document.activeElement)); await page.keyboard.press("Control+j"); assert.equal(await height(), 36);
+      await place(r).click(); await menu.waitFor(); await page.waitForTimeout(1500); assert.equal(await recorder.count(), 1, "an open menu stops the clock"); assert.ok(!(await keys("route")).some(k => /\+J/.test(k)));
+      const revision = await page.evaluate(() => WaffleKeymap.revision); await menu.getByRole("menuitemradio", {name: "Boards"}).click(); await recorder.waitFor({state: "detached"});
+      assert.ok((await keys("route")).includes("Mod+J [pcb]")); assert.equal(await page.evaluate(() => WaffleKeymap.revision), revision + 1); assert.match(await status(), /Route: Ctrl\+J, on boards\./); assert.match((await focused()).join(), /J.*,where$/);
+      await record("save"); await page.keyboard.press("Control+Alt+9"); await place(r).click(); await menu.waitFor(); await page.keyboard.press("Escape"); await recorder.waitFor({state: "detached"}); assert.ok((await keys("save")).includes("Mod+Alt+9"), "closing the menu saves too");
+    });
+    await test("a press elsewhere ends a recording whose menu is open, and does what it says", async () => {
+      await record("route"); await place(page.locator('.keymap-dialog tr[data-state="recording"]')).click(); await menu.waitFor();
+      const add = row("via").locator(".km-add"); await row("via").hover(); const b = await add.boundingBox(); await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2, {delay: 110});
+      await page.waitForTimeout(100); assert.equal(await recorder.count(), 1); assert.equal(await page.locator('.keymap-dialog tr[data-state="recording"]').getAttribute("data-more"), "via");
+    });
+    await test("a new key takes the finer rule that Waffle's own keys of the command share, and says so", async () => {
+      await record("route-via"); await page.keyboard.press("Control+j"); await page.keyboard.press("Enter"); await page.waitForTimeout(100);
+      assert.ok((await keys("route-via")).includes("Mod+J [routing]")); assert.match(await status(), /Add via while routing: Ctrl\+J, on boards, while routing\./); assert.match(await shortcut("route-via", 1).locator(".km-where").textContent(), /^BoardsWhile routing$/);
+    });
+    await test("an imported condition works, reads Custom and is exported unchanged, and a place replaces it", async () => {
+      const typed = "pcb && tool == via"; await page.evaluate(() => WaffleKeymap.resetAll()); await load(JSON.stringify({format: "atrium-keys", version: 1, preset: "altium", bindings: {save: [{key: "F9", when: typed}], undo: [{key: "F8", when: "pcb"}]}}));
+      assert.equal(await place(row("save")).textContent(), "Custom"); assert.equal(await place(row("undo")).textContent(), "Boards"); assert.deepEqual(JSON.parse(await stored()).bindings.save, [{key: "F9", when: typed}]);
+      assert.match(await row("save").locator(".km-place").getAttribute("data-tooltip"), /^On boards, with the Via tool\npcb && tool == via$/);
+      assert.deepEqual(await page.evaluate(() => ["via", "select"].map(tool => WaffleKeymap.resolve("F9", WaffleKeymap.stateOf({kind: "pcb", tool, canvas: true})))), ["save", null]);
+      await choose(row("save"), "Schematics"); assert.deepEqual(await keys("save"), ["F9 [schematic]"]);
+    });
+    await test("the words of places and finer rules are found", async () => {
+      await search.fill("while length tuning"); await page.waitForTimeout(150); assert.equal(await row("length-gap-up").count(), 1); await search.fill("saved views"); await page.waitForTimeout(150); assert.equal(await row("views-rename").locator(".km-where").textContent(), "Saved views"); assert.equal(await place(row("views-rename")).count(), 0);
+      await record("views-rename"); await page.keyboard.press("F9"); await page.keyboard.press("Enter"); assert.deepEqual(await keys("views-rename"), ["F2", "F9"], "a list's command takes a key too");
+    });
     await test("a key that another window took away meanwhile is not changed, and the dialog says so", async () => {
-      await typed(""); await page.keyboard.press("Escape"); await row("save").locator(".ui-shortcut-edit").click(); await page.evaluate(() => WaffleKeymap.setBindings("save", ["F7"]));
+      await page.evaluate(() => WaffleKeymap.setBindings("save", ["F9"])); await row("save").locator(".ui-shortcut-edit").click(); await page.evaluate(() => WaffleKeymap.setBindings("save", ["F7"]));
       await page.keyboard.press("F8"); await page.keyboard.press("Enter"); await page.waitForTimeout(100); assert.deepEqual(await keys("save"), ["F7"]); assert.match(await status(), /changed meanwhile/);
     });
 

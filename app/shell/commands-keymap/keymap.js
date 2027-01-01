@@ -275,7 +275,7 @@ globalThis.WaffleKeymap = (() => {
   }
   // ---------------------------------------------------------------- when, in words
   const WHEN_WORDS={pcb:"on boards","!pcb":"not on boards",schematic:"on schematics","!schematic":"not on schematics",
-    routing:"while routing","!routing":"not routing",placing:"while placing","!placing":"not placing",interactive:"while a tool is active","!interactive":"no tool active",
+    routing:"while routing","!routing":"not routing",placing:"while a tool is active","!placing":"no tool active",interactive:"while a tool is active","!interactive":"no tool active",
     moving:"while moving","!moving":"not moving",selection:"something selected","!selection":"nothing selected",canvas:"canvas focused","!canvas":"outside the canvas",
     rotatable:"selection can rotate","!rotatable":"nothing to rotate",corners:"while drawing corners","!corners":"not drawing corners",takesBack:"with a point to take back","!takesBack":"no point to take back",allLocked:"selection locked","!allLocked":"selection not locked",tuning:"while length tuning","!tuning":"not tuning",canProperties:"tool has properties","!canProperties":"tool has no properties",
     suggestion:"route ghost shown",suggestTab:"route ghost takes the Properties key",busRouting:"while routing a bus",cursorAt:"keyboard cursor shown","!cursorAt":"no keyboard cursor",dragging:"while dragging","!dragging":"not dragging",carrying:"while moving or placing objects","!carrying":"not moving or placing objects",busy:"while a tool or a drag is under way","!busy":"no tool or drag under way",
@@ -301,7 +301,7 @@ globalThis.WaffleKeymap = (() => {
     }
     return e.name!==undefined?WHEN_WORDS[e.name]||e.name:String(e.num??e.str);
   }
-  // "pcb && !placing" → "On boards, not placing"; "pcb && (placing || dragging)" → "On boards, either while placing or while dragging".
+  // "pcb && !placing" → "On boards, no tool active"; "pcb && (carrying || dragging)" → "On boards, either while moving or placing objects or while dragging".
   function describeWhen(src){
     let e;try{e=parseWhen(src);}catch{/* silent: probe: a condition that does not parse is shown as written */return String(src??"").trim();}
     if(!e)return "";
@@ -840,9 +840,9 @@ globalThis.WaffleKeymap = (() => {
   }
   function overlap(a,b){const x=bits(a),y=bits(b);for(let i=0;i<x.length;i++)if(x[i]&&y[i])return true;return false;}
   function kinds(rec){
-    const x=bits(rec),ctx=contexts();let pcb=false,sch=false;
-    for(let i=0;i<x.length;i++)if(x[i]){if(ctx[i].kind==="pcb")pcb=true;else if(ctx[i].kind==="schematic")sch=true;}
-    return {pcb,schematic:sch};
+    const x=bits(rec),ctx=contexts(),out={pcb:false,schematic:false,view3d:false};
+    for(let i=0;i<x.length;i++)if(x[i]){out[ctx[i].kind]=true;if(ctx[i].view3d)out.view3d=true;}
+    return out;
   }
   const brief=rec=>({command:rec.id,title:rec.command.title,key:rec.key,when:rec.when,source:rec.source});
   // Same keys with overlapping contexts are conflicts; a sequence prefix that hides a
@@ -1021,8 +1021,8 @@ globalThis.WaffleKeymap = (() => {
   function bindingsFor(id){
     return effective(id).map(x=>({key:normalize(x.key),when:x.when||"",source:x.source}));
   }
-  // Only what differs from the keys shown is a change. A key added after it was removed is in both lists: it works, and
-  // removing it again leaves the first removal standing.
+  // Only what differs from the keys shown is a change. A key that is added again after it was removed leaves no trace, unless
+  // this set does not have it: then it is in both lists, as another set that has it goes on without it.
   function setBindings(id,list){commit(()=>setKeys(id,list));}
   function setKeys(id,list){
     if(list==null)user.delete(id);
@@ -1037,6 +1037,12 @@ globalThis.WaffleKeymap = (() => {
         user.set(id,change);
         // What the set would still give the command is removed: first a row's key, and then the one it had in 0.8.7.
         for(let more;(more=without(effective(id),next)).length;)change.remove=[...change.remove,...more.map(x=>({key:keyText(x.key),when:x.when||"",at:0}))];
+        for(const x of change.add.filter(x=>has(change.remove,x))){
+          const {add,remove}=change,both=[x,...base(id).filter(y=>y.was&&sameKey(x,y)).map(y=>({key:y.was,when:y.when}))]; // (its key in 0.8.7 went with it)
+          Object.assign(change,{add:without(add,[x]),remove:without(remove,both)});
+          const shown=effective(id);
+          if(without(next,shown).length||without(shown,next).length)Object.assign(change,{add,remove});
+        }
         if(!change.add.length&&!change.remove.length&&!change.clear&&!older)user.delete(id);
       }else user.set(id,{list:next,set:presetName});
     }
@@ -1104,7 +1110,9 @@ globalThis.WaffleKeymap = (() => {
     CTRL,SHIFT,ALT,META,MODS,MODIFIER,SPACE,ESCAPE,ENTER,
     REACH,eventKey,eventMask,nodeFor,impliesShift:k=>k>=0&&shifted[k],table,isPrefix,live,anyPass,firstPass,hintText,invoke,
     target,successor,needs,refusal,commandProblem,wholeProject,handsOver,
-    parse,normalize,display,displayParts,displayKeys,label,chordFromEvent,compileWhen,whenProblem,checkKey,contextOf,describeWhen,
+    parse,normalize,display,displayParts,displayKeys,label,chordFromEvent,compileWhen,parseWhen,whenText,whenProblem,checkKey,contextOf,describeWhen,
+    // The editor states (contexts()) that a context holds in, and a set's own rows for a command, before the user's changes.
+    statesOf,setRows:base,
     commands:()=>[...commands.values()].sort(byCategory),command:id=>commands.get(id)||null,forAction,nameOf,edits(action){if(action?.run)return action.edits;for(const c of commands.values())if(c.edits&&!c.run&&c.action===action)return c.edits;return "";},categories:()=>ROWS.categories.slice(),
     documentFitRegistration,documentFitEntry,documentFitBinding,
     registerCommand,unregisterCommand,

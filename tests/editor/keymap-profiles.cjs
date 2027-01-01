@@ -282,6 +282,43 @@ for (const [words, expressions] of wordings) {
 assert.equal(contextProblems.length, 0, `${contextProblems.length} shortcut contexts read wrong\n${contextProblems.slice(0, 30).join("\n")}`);
 console.log(`PASS ${contexts} shortcut contexts in ${presets.length} profiles name each clause once, in words, as the key runs.`);
 
+// The Keyboard shortcuts dialog gives every shortcut of every set a place, offers only places where it can act, and a place
+// that is chosen and put back leaves the stored key map as it was. An extension's own condition is a finer rule.
+require(appFile("keymap-editor.js"));
+const where = globalThis.WaffleKeymapEditor.places(keymap), placeProblems = [], odd = keymap.registerCommand({id: "test.odd", title: "Odd", when: "tool == odd",
+  defaultKeys: [{key: "Alt+F9", when: "pcb && tool == odd"}, "Alt+F8"]});
+let moves = 0;
+for (const preset of presets) {
+  keymap.setPreset(preset.id);
+  const stored = keymap.exportJSON();
+  for (const command of keymap.commands()) if (!where.fresh(command).label || where.fresh(command).custom) placeProblems.push(`${preset.id} ${command.id}: no place for a new key`);
+  for (const command of keymap.commands()) for (const {key, row} of keymap.table().byCommand.get(command.id) || []) {
+    const at = where.of(command, row.when || ""), name = `${preset.id} ${command.id} ${key} (${at.expr})`;
+    if (!at.label || at.custom) placeProblems.push(`${name}: no place`);
+    if (at.choices.length && !at.choices.includes(at.place)) placeProblems.push(`${name}: its own place is not offered`);
+    for (const place of at.choices) {
+      const when = where.when(command, at.rule, place, key), there = where.of(command, when);
+      if (there.place !== place || there.custom) placeProblems.push(`${name}: ${place.label} reads ${there.label}`);
+      if (!keymap.statesOf(there.expr).includes(true)) placeProblems.push(`${name}: never works at ${place.label}`);
+      if (place === at.place) continue;
+      keymap.setWhen(command.id, {key: row.key, when: row.when || ""}, when);
+      assert.ok(keymap.isModified(command.id), `${name}: moved to ${place.label}`);
+      keymap.setWhen(command.id, {key, when}, where.when(command, there.rule, at.place, key));
+      moves++;
+      if (keymap.exportJSON() !== stored) { placeProblems.push(`${name}: ${place.label} and back leaves a trace`); keymap.resetAll(); }
+    }
+  }
+}
+odd.dispose();
+assert.equal(placeProblems.length, 0, `${placeProblems.length} places are wrong\n${placeProblems.slice(0, 30).join("\n")}`);
+// A key that was removed in one set and is given again in a set without it is kept there: only what the set has leaves no trace.
+{
+  const row = {key: "Ctrl+W", when: "pcb && !routing"}, has = () => keymap.bindingsFor("route").some(b => b.key === row.key && b.when === row.when);
+  keymap.setPreset("altium"); assert.ok(has()); keymap.removeBinding("route", row); keymap.setPreset("kicad"); assert.ok(!has());
+  keymap.addBinding("route", row.key, row.when); assert.ok(has()); keymap.resetAll();
+}
+console.log(`PASS every shortcut has a place; ${moves} moves to another place and back leave nothing behind.`);
+
 // No preset uses every comparison, so each operator is checked directly: how it runs, its words, and its source.
 const counted = n => ({kind: "pcb", selected: n > 0, selectionCount: n});
 const operators = {"==": (a, b) => a === b, "!=": (a, b) => a !== b, ">": (a, b) => a > b, "<": (a, b) => a < b,

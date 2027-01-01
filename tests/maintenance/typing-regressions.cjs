@@ -84,6 +84,7 @@ function installDOM() {
     createElement: create, createElementNS: (_, t) => create(t), createTextNode: t => Object.assign(new FakeNode("#text"), {nodeType: 3, _text: t}),
     querySelector: selector => body.querySelector(selector), querySelectorAll: selector => body.querySelectorAll(selector), getElementById: () => null, addEventListener() {}, removeEventListener() {}};
   globalThis.getComputedStyle = () => ({visibility: "visible"});
+  globalThis.MutationObserver ||= class { observe() {} };
   globalThis.Option = class extends FakeNode { constructor(text, value) { super("option"); this.textContent = text; this.value = value; } };
   return body;
 }
@@ -105,15 +106,13 @@ const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
   const keymap = globalThis.WaffleKeymap; globalThis.WaffleNavHost = {units: () => "mm"};
   for (const mac of [false, true]) {
     keymap.setPlatform(mac);
-    const bindings = [{key: "Mod+S", when: "", index: 0, row: {key: "Mod+S", when: ""}}];
+    const save = keymap.command("save"), bindings = keymap.table().byCommand.get("save");
     const added = [];
     const api = {
       ...keymap,
       presets: () => [{id: "atrium", title: "Waffle"}], setPreset() {}, resetAll() {}, conflicts: () => [],
-      table: () => ({byCommand: new Map([["save", bindings]])}),
-      commands: () => [{id: "save", title: "Save", category: "File", when: ""}],
-      kinds: () => ({schematic: true, pcb: true}), describeWhen: w => w || "",
-      replaceBinding: (id, row, text) => { assert.deepEqual(row, bindings[0].row, "the edit names the stored binding"); return added.push(text); },
+      table: () => ({all: bindings, byCommand: new Map([["save", bindings]])}), commands: () => [save],
+      replaceBinding: (id, row, text) => { assert.deepEqual(row, {key: bindings[0].row.key, when: ""}, "the edit names the stored binding"); return added.push(text); },
       addBinding: (id, text) => added.push(text), removeBinding() {}, setWhen() {}, resetCommand() {}, onChange: () => () => {},
       importJSON: () => [], exportJSON: () => "{}"};
     const I = {setOpen() {}, presetName: () => "atrium", presetTitle: () => "Waffle", userCount: () => 0,

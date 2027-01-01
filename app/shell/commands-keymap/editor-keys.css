@@ -1,15 +1,18 @@
 /* Snap grid: the title names the value, so its select and custom field have no caption and fill the body. */
 .keys-grid > .ui-dialog-body:is(select,input) {inline-size:100%}
 /* Keyboard shortcuts editor: the category rail and the table beside it (a .ui-split in the builder's banded body). */
-/* The toolbar band: the search takes the room the context select leaves (library gap: a select fills a band). */
+/* The toolbar band: the search takes the room the select of places leaves (library gap: a select fills a band). */
 .keymap-dialog > .ui-sheet-toolbar > .ui-search {flex:1 1 auto}
 .keymap-dialog > .ui-sheet-toolbar > select {flex:none;inline-size:auto}
 .km-rail {overflow:auto;padding:var(--s-8);background:var(--chrome);gap:var(--s-2)}
 .km-rail-sep {border:0;border-block-start:1px solid var(--line);margin:var(--s-6) var(--s-4)}
 .km-scroll {min-width:0;min-height:0;overflow:auto;background:var(--surface)}
-.km-table thead th:nth-child(1) {width:36%}
-.km-table thead th:nth-child(2) {width:25%}
-.km-table td.km-when {inline-size:100%;max-inline-size:0}
+.km-table {table-layout:fixed}
+.km-table thead th:nth-child(1) {width:32%}
+.km-table thead th:nth-child(2) {width:23%}
+/* Room for the User badge, + and reset, so that a first change moves no column. */
+.km-table thead th:nth-child(4) {width:96px}
+.km-table td.km-where {inline-size:100%;max-inline-size:0}
 .km-table tbody tr[data-state=recording] {--ui-recorder-fill:transparent}
 .km-table tbody tr[data-state=recording] > td {background:var(--tint-accent)}
 .km-table tbody tr[data-state=conflict] > td:first-child {box-shadow:inset var(--s-2) 0 var(--error)}
@@ -20,12 +23,18 @@
 .km-table tbody tr:has(+ [data-more]) > td {border-block-end-color:transparent}
 .km-dash {color:var(--faint)}
 .km-ctx-static {color:var(--muted)}
-/* The words stand on their column's text line. Long ones end in an ellipsis; the button's tooltip holds the whole expression. */
-.km-when > .km-ctx {margin-inline-start:calc(-1 * (var(--ctl-px) + 1px));max-inline-size:calc(100% + var(--ctl-px) + 1px)}
-.km-when input {width:100%;min-width:120px;font:var(--fs-11) var(--mono)}
+/* A place as a button stands on its column's text line, and the finer rule after it. Long words end in an ellipsis; the tooltip has them all. */
+.km-place {display:flex;align-items:center;gap:var(--s-4);min-inline-size:0}
+.km-place > .ui-button {flex:none;margin-inline-start:calc(-1 * (var(--ctl-px) + 1px))}
+.km-place > span:first-child {flex:none;padding-inline-end:var(--s-6);font-weight:var(--fw-medium)}
+.km-rule {overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
+@supports (text-box:trim-both cap alphabetic) {
+  .km-place > span {text-box:trim-both cap alphabetic;padding-block:round(up,calc((1lh - 1cap) / 2),1px / 64) round(down,calc((1lh - 1cap) / 2),1px / 64)}
+}
 .km-table td.km-actions {text-align:end;width:1%}
 @media (max-width:680px) {
   .km-body {grid-template-columns:minmax(0,1fr)}
   .km-rail,.km-body > .ui-splitter {display:none}
-  .km-table thead th:nth-child(1),.km-table thead th:nth-child(2) {width:auto}
+  .km-table {table-layout:auto}
+  .km-table thead th:nth-child(n) {width:auto}
 }
