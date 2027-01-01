@@ -368,8 +368,10 @@ namespace Waffle.Windows
                     var header = file == null ? null : FolderFormat.Header(file);
                     if (!FolderFormat.IsManifest(header) || FolderFormat.Text(header, "id") != projectId)
                         throw new HostError("The selected Waffle project changed.");
-                    return operation();
                 }
+                // Release the bootstrap directory barrier before lock sidecar renames inside Root:
+                // on Windows an unsaved folder's FILE_SHARE_READ-only root handle blocks MoveFileExW.
+                return operation();
             }
         }
         void Failure(Exception e)

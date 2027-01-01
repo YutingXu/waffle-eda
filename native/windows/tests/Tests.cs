@@ -1028,6 +1028,7 @@ namespace Waffle.Windows.Tests
             Check((bool)b.Write(project, "d-board", "{}", "takeover")["written"], "explicit take-over");
             Check(staged == 2 && Directory.GetFiles(work, ".waffle.pending-*.waffle-lock").SequenceEqual(new[] { oldStage }),
                   "publish removes its temporary without touching an unrelated pending file");
+            fs.ObserveLockStaging = null;
             Check(File.ReadAllText(project) == "{}" && File.GetLastWriteTimeUtc(project) == projectTime &&
                   File.ReadAllText(owner) == "unchanged native owner\n" && File.GetLastWriteTimeUtc(owner) == ownerTime,
                   "the collaboration writer preserves the authored manifest and owner");
@@ -1104,6 +1105,11 @@ namespace Waffle.Windows.Tests
             var writeReply = ui.Last;
             Check(writeReply.ContainsKey("id") && (double)writeReply["id"] == 3 && writeReply.ContainsKey("result") && writeReply["result"] is Dictionary<string, object> writeRes && (bool)writeRes["written"],
                 "write through the bridge: " + Json.Write(writeReply));
+            host.Receive(page, Msg("id", 31, "action", "collabLockWrite", "grant", grant, "key", "d-sheet", "data", "{\"kind\":\"edit\",\"doc\":\"sheet\",\"beat\":1}", "mode", "replace"));
+            host.WaitForCollab();
+            var replaceReply = ui.Last;
+            Check(replaceReply.ContainsKey("id") && (double)replaceReply["id"] == 31 && replaceReply.ContainsKey("result") && replaceReply["result"] is Dictionary<string, object> replaceRes && (bool)replaceRes["written"],
+                "replace through the bridge: " + Json.Write(replaceReply));
             host.Receive(page, Msg("id", 4, "action", "collabLockWrite", "grant", grant, "key", "../x", "data", "{}", "mode", "create"));
             host.WaitForCollab();
             Check((double)ui.Last["id"] == 4 && (string)ui.Last["error"] == "Invalid lock name.", "bad key through the bridge");
