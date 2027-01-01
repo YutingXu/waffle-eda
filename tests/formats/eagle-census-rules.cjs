@@ -34,6 +34,7 @@ const CASES = [
   ["eagle-census", "board/elements/element.locked", m => { delete part(m, "U1").locked; }],
   ["eagle-census", "board/elements/element.populate", m => { delete part(m, "J1").dnp; }],
   ["eagle-census", "board/elements/element.rot", m => { for (const l of part(m, "U2").boardLabels) l.upright = true; }],
+  ["eagle-census", "board/mfgpreviewcolors/mfgpreviewcolor.color", m => { pcb(m).stackup.layers.findLast(l => l.type === "Solder Mask").color = "#1f7a3d"; }],
   ["eagle-census", "board/plain/circle.width", m => { for (const i of pcb(m).items) if (i.kind === "graphic" && i.fill === true && i.points?.length > 8) delete i.fill; }],
   ["eagle-census", "board/plain/hole.drill", m => { for (const i of pcb(m).items) if (i.kind === "pad") i.drill += 0.5; }],
   ["eagle-census", "board/plain/text.x", m => { plainLabel(m, "CENSUS").x += 1; }],

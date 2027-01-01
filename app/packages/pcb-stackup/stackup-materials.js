@@ -136,6 +136,14 @@ globalThis.WaffleStackupMaterials = (() => {
     ["Copper", "#a8683f", /\bosp\b|organic|copper/i]].map(Object.freeze));
   const CORE_COLORS = Object.freeze([["#b8782b", /polyimide|kapton|pyralux/i], ["#dbd6c2", /rogers|\bro\d{4}|ptfe|teflon|duroid/i]].map(Object.freeze));
   const finishColor = words => FINISH_COLORS.find(([, , known]) => known.test(words.replaceAll("_", " ")))?.[1] || null;
+  // The colour a file gives a mask or a print, as "#rrggbb": its hex (without an opacity), or its name ("Green", "Matte black").
+  function namedColor(text, print = false) {
+    const hex = /^#([0-9a-f]{6})(?:[0-9a-f]{2})?$/i.exec(String(text ?? "").trim()), word = String(text ?? "").trim().toLowerCase().split(/\s+/).pop();
+    if (hex) return "#" + hex[1].toLowerCase();
+    return word && (print && PRINTS.find(([name]) => name.toLowerCase() === word)?.[1] || SOLDER_MASKS.find(m => m.id.endsWith("-" + word))?.color) || null;
+  }
+  // The name that namedColor reads as this colour, or null.
+  const colorName = (color, print) => ["Green", "Red", "Blue", "Purple", "Black", "White", "Yellow"].find(name => namedColor(name, print) === color?.toLowerCase()) || null;
   const coreColor = words => CORE_COLORS.find(([, known]) => known.test(words))?.[0] || "#c7b580";
 
   const CATEGORIES = Object.freeze({
@@ -375,7 +383,7 @@ globalThis.WaffleStackupMaterials = (() => {
   }
 
   return Object.freeze({
-    LAMINATES, GLASS_STYLES, COPPER_FOILS, SOLDER_MASKS, SURFACE_FINISHES, PRINTS, FINISH_COLORS, finishColor, coreColor,
+    LAMINATES, GLASS_STYLES, COPPER_FOILS, SOLDER_MASKS, SURFACE_FINISHES, PRINTS, FINISH_COLORS, finishColor, namedColor, colorName, coreColor,
     DISPERSION_MODES, FOIL_MODELS, FOIL_NUM_FIELDS,
     hasDk, hasDf, num, cleanDkTable, cleanRoughness,
     list, find, glassAdjusted, roughnessFromFoil, applyToLayer, cleanCustomMaterials

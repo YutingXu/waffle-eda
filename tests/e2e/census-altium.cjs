@@ -734,7 +734,16 @@ const BOARD_RULES = [
   [/^(CX|CY|SA|EA|R)<n>$/, H((v, e, o, M, nf, f) => (Number(e.fields["KIND" + /\d+/.exec(f)[0]]) === 0 ? true : !!M.doc.boardShape) || "outline arc")],
   [/^ORIGIN[XY]$/, H((v, e, o, M, f) => near((M.doc.origin || [0, 0])[f === "ORIGINX" ? 0 : 1], f === "ORIGINX" ? dim(v) : -dim(v), 1e-4) || "origin")],
   [/^SPLITLINECOUNT$/, H(v => Number(v) === 0 || "split plane lines")],
-  [/^(BIGVISIBLEGRIDSIZE|VISIBLEGRIDSIZE|ELECTRICALGRID.*|SNAPGRID.*|TRACKGRIDSIZE|VIAGRIDSIZE|COMPONENTGRID.*|DOTGRID|DISPLAYUNIT|DESIGNATORDISPLAYMODE|SHEET.*|SHOWSHEET|LOCKSHEET|TOGGLELAYERS|PLACEMARKER[XY]<n>|SELECTIONMEMORYLOCK<n>|SHOWDEFAULTSETS|LAYERSETSCOUNT|LAYERSET<n>.*|BOARDINSIGHTVIEWCONFIGURATIONNAME|VISIBLEGRIDMULTFACTOR|BIGVISIBLEGRIDMULTFACTOR|CURRENT2D3DVIEWSTATE|VP\..*|[23]DCONFIG.*|LOOKAT\..*|EYEROTATION\..*|ZOOMMULT|VIEWSIZE\..*|GR<n>_.*|EG.*|OGSNAPENABLED|MGSNAPENABLED|POINTGUIDEENABLED|GRIDSNAPENABLED|NEAROBJECTS.*|FAROBJECTS.*|NEARDISTANCE|VIEWPORTSAREVISIBLE|SHOWSIGNALLAYERSONLY|LAYERSTACKSTYLE|SHOWTOPDIELECTRIC|SHOWBOTTOMDIELECTRIC)$/, OUT(WHY.view)],
+  [/^(BIGVISIBLEGRIDSIZE|VISIBLEGRIDSIZE|ELECTRICALGRID.*|SNAPGRID.*|TRACKGRIDSIZE|VIAGRIDSIZE|COMPONENTGRID.*|DOTGRID|DISPLAYUNIT|DESIGNATORDISPLAYMODE|SHEET.*|SHOWSHEET|LOCKSHEET|TOGGLELAYERS|PLACEMARKER[XY]<n>|SELECTIONMEMORYLOCK<n>|SHOWDEFAULTSETS|LAYERSETSCOUNT|LAYERSET<n>.*|BOARDINSIGHTVIEWCONFIGURATIONNAME|VISIBLEGRIDMULTFACTOR|BIGVISIBLEGRIDMULTFACTOR|CURRENT2D3DVIEWSTATE|VP\..*|2DCONFIG.*|3DCONFIGTYPE|3DCONFIGFULLFILENAME|LOOKAT\..*|EYEROTATION\..*|ZOOMMULT|VIEWSIZE\..*|GR<n>_.*|EG.*|OGSNAPENABLED|MGSNAPENABLED|POINTGUIDEENABLED|GRIDSNAPENABLED|NEAROBJECTS.*|FAROBJECTS.*|NEARDISTANCE|VIEWPORTSAREVISIBLE|SHOWSIGNALLAYERSONLY|LAYERSTACKSTYLE|SHOWTOPDIELECTRIC|SHOWBOTTOMDIELECTRIC)$/, OUT(WHY.view)],
+  // The saved 3D view: the mask and overlay have a colour of their own in the stack, the rest is how the view is shown.
+  [/^3DCONFIGURATION$/, H((v, e, o, M) => {
+    const view = new Map(v.split("`").map(s => s.split("="))), hex = k => { const n = Number(view.get("CFG3D." + k)); return "#" + [n % 256, Math.floor(n / 256) % 256, Math.floor(n / 65536)].map(c => c.toString(16).padStart(2, "0")).join(""); };
+    if (truthy(view.get("CFG3D.USESYSCOLORSFOR3D"))) return {outside:WHY.view};
+    for (const [key, type, last] of [["TOPSOLDERMASKCOLOR", "Solder Mask"], ["BOTSOLDERMASKCOLOR", "Solder Mask", true], ["TOPSILKSCREENCOLOR", "Overlay"], ["BOTSILKSCREENCOLOR", "Overlay", true]]) {
+      const own = stackLayers(M).filter(l => l.type === type), got = own[last ? own.length - 1 : 0]?.color;
+      if (view.has("CFG3D." + key) && got !== hex(key)) return key + " " + hex(key) + " is " + got + " in the model";
+    }
+    return true; })],
   [/^(TOPLAYER|BOTTOMLAYER|MIDLAYER<n>)_MRLASTWIDTH$|^(MRLASTVIASIZE|MRLASTVIAHOLE|LASTTARGETLENGTH)$/, OUT(WHY.memory)],
   [/^(HOLESHAPEHASHSIZE|HASHKEY#?<n>|HASHVALUE#?<n>)$/, OUT(WHY.cache)],
   [/^SITUSSTRATEGY/, OUT(WHY.tool)], [/^SELECTIONFILTER_/, OUT(WHY.selection)], [/^SNAPPINGENTITYSET$/, OUT(WHY.view)], [/^ROUTELASTVIA\./, OUT(WHY.memory)],
@@ -823,7 +832,8 @@ const BOARD_RULES = [
   // A stack layer's context: 0 on every layer of those boards.
   [/^(V9_STACK_LAYER<n>_|LAYER_V8_<n>_)\{substack\}CONTEXT$/, H(v => Number(v) === 0 || "layer context " + v)],
   [/^V9_STACK_LAYER<n>_COPPERORIENTATION$/, H(reportedBy("stack", "copper orientation not kept"))],
-  [/^(V9_STACK_LAYER<n>_DIELLOSSTANGENT|LAYER_V8_<n>DIELLOSSTANGENT|V9_IMPEDANCEPROFILE<n>_.*|V9_TRACEIMPEDANCE<n>_.*|V9_STACKCUSTOMDATA)$/,
+  [/^(V9_STACK_LAYER<n>_|LAYER_V8_<n>)DIELLOSSTANGENT$/, H((v, e, o, M) => stackLayers(M).some(l => l.type === "Dielectric" && near(l.df, Number(v))) || "loss tangent " + v + " is not in the Waffle stack")],
+  [/^(V9_IMPEDANCEPROFILE<n>_.*|V9_TRACEIMPEDANCE<n>_.*|V9_STACKCUSTOMDATA)$/,
     H(reportedBy("stack", "Layer Stack Manager data (surface finish, material and impedance properties) not kept"))],
   [/^MECHPAIR<n>L<n>$/, H(reportedBy("mechPair", "mechanical layer pair not kept", (s, v) => s.split(", ").some(p => p.split(" and ").includes("Mechanical " + /\d+$/.exec(v)?.[0]))))],
   [/^(SURFACEMICROSTRIP|SYMMETRICSTRIPLINE)_[IW]$/, OUT(WHY.formula)],

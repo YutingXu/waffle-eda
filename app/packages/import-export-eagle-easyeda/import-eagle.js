@@ -22,9 +22,9 @@ globalThis.WaffleEagleImport = (() => {
   const MAX_DEPTH = 256, MAX_ELEMENTS = 8e6;
   // A source element can supply several placements. Collect its outcome once, even
   // for unused library records, and leave file data out of the editable model.
-  const containers = new Set("eagle drawing schematic settings layers libraries library packages symbols devicesets gates devices connects technologies parts sheets instances plain nets segments busses elements signals classes designrules".split(" "));
+  const containers = new Set("eagle drawing schematic settings layers libraries library packages symbols devicesets gates devices connects technologies parts sheets instances plain nets segments busses elements signals classes designrules mfgpreviewcolors".split(" "));
   const PLACEHOLDERS = new Set(["NAME", "VALUE", "PART", "GATE"]);
-  const objectKinds = new Set("board sheet part instance symbol pin gate device deviceset connect package element wire text frame rectangle circle polygon vertex junction label net signal bus segment pinref contactref attribute param class clearance smd pad hole via dimension layer grid setting description technology".split(" "));
+  const objectKinds = new Set("board sheet part instance symbol pin gate device deviceset connect package element wire text frame rectangle circle polygon vertex junction label net signal bus segment pinref contactref attribute param class clearance smd pad hole via dimension layer grid setting description technology mfgpreviewcolor".split(" "));
   function sourceEvidence(file, sink) {
     const records = [];
     const ref = el => ({file, object: "<" + el.name.slice(0, 96) + "> at character " + el.sourceOffset});
@@ -1346,6 +1346,14 @@ globalThis.WaffleEagleImport = (() => {
     const setupNums = [...new Set((layers.replace(/\[\d+:|:\d+\]/g, "").match(/\d+/g) || []).map(Number).filter(n => n >= 1 && n <= 16))];
     const stack = stackOf(dr, [1, ...inner, 16]);
     const singleStack = !stack && setupNums.length === 1 && !inner.length && (setupNums[0] === 1 || setupNums[0] === 16) ? singleLayerStackOf(dr, setupNums[0], doc.outline) : null;
+    // The colours of the board preview, 0xAARRGGBB (EAGLE 9). The stack has a place for those of the mask and the print.
+    const preview = kids(kid(brd, "mfgpreviewcolors"), "mfgpreviewcolor"), painted = {};
+    for (const el of preview) {
+      const what = {soldermaskcolor: "mask", silkscreencolor: "silk"}[el.attrs.name], color = /^0x[0-9a-f]{2}([0-9a-f]{6})$/i.exec(el.attrs.color || "")?.[1].toLowerCase();
+      if (what && color && (stack || singleStack)) { painted[what] = {Top: "#" + color, Bottom: "#" + color}; evidence?.use(el, null, what === "mask" && !/^0xff/i.test(el.attrs.color) ? "The colour is kept without its opacity." : undefined); }
+      else evidence?.drop(el, what ? "The board has no layer stack for this colour." : "Waffle has no setting for this preview colour.");
+    }
+    if (stack || singleStack) WaffleStackup.paint(stack || singleStack, painted);
     if (stack) {
       doc.stackup = stack;
       notes.add("Eagle layer setup " + layers + " imported as " + (2 + inner.length) + " copper layers with the copper and isolation thicknesses of the design rules. Eagle files name no dielectric material, so FR-4 is assumed; set it in the Layer stack manager");

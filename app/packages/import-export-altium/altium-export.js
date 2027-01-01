@@ -1647,6 +1647,11 @@ globalThis.WaffleAltiumExport = (() => {
       report(msg);
       observer?.observed(doc, {id: "impedance-profiles"}, "Impedance profile", "dropped", msg);
     }
+    if ((doc.stackup?.layers || []).some(l => /^(Solder Mask|Overlay)$/.test(l.type) && l.color)) {
+      const msg = "The colours of the solder mask and overlay were not written: Altium keeps them in its 3D view settings.";
+      report(msg);
+      observer?.observed(doc, {id: "board-colours"}, "Board colours", "dropped", msg);
+    }
     if (doc.lengthTuning?.meanders?.length) {
       const n = doc.lengthTuning.meanders.length, msg = n + (n === 1 ? " parametric length-tuning meander was" : " parametric length-tuning meanders were") + " written as static copper tracks without SmartUnion accordion metadata.";
       report(msg);

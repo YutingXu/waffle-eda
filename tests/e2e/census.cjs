@@ -8,7 +8,8 @@
 // no app code), and each one must then be accounted for in exactly one of three ways:
 //
 //   held      the imported model holds it (the census locates it there and compares the value);
-//   reported  the Import Report says it was approximated or dropped, so the user is told;
+//   reported  the Import Report says it was approximated or dropped, so the user is told, and
+//             census-reported.json lists it: telling the user is not enough for a loss nobody has agreed to;
 //   outside   the census table declares it outside a design's meaning, with a written reason
 //             (an editor window position, a cache the tool rebuilds).
 //
@@ -34,8 +35,9 @@
 //
 //   node tests/e2e/census.cjs [--tier fast|full] [--cache DIR] [--verbose] [--json OUT] [--update-known] [--only FORMAT|FIXTURE ...]
 // Exit status 1 when a gating row fails that census-known-failures.json does not list, or a listed
-// one now passes. --update-known rewrites that list from this run (every fixture; not with --only):
-// read the difference before committing it. Prepare app assets first with python3 scripts/prepare-assets.py.
+// one now passes; the same for a reported loss and census-reported.json. --update-known rewrites both
+// lists from this run (--tier full with every fixture cached): read the difference before committing it.
+// A loss of something the model has a place for is a fault to fix, not a line to add. Prepare app assets first with python3 scripts/prepare-assets.py.
 const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
 const root = path.join(__dirname, "../..");
 
@@ -92,9 +94,10 @@ function main(argv) {
   const only = args[0] === "--only" ? new Set(args.slice(1)) : null;
   const knownFile = path.join(__dirname, "census-known-failures.json"), knownList = JSON.parse(fs.readFileSync(knownFile, "utf8"));
   const known = knownList.failures;
-  if (update && only) { console.error("--update-known rewrites the whole list; run it without --only."); process.exit(2); }
+  if (update && (only || tier !== "full")) { console.error("--update-known rewrites the whole list; run it with --tier full and without --only."); process.exit(2); }
+  const reportedFile = path.join(__dirname, "census-reported.json"), reportedList = JSON.parse(fs.readFileSync(reportedFile, "utf8")), found = {};
 
-  let status = 0;
+  let status = 0, skipped = 0;
   const reports = [];
   for (const format of FORMATS) {
     const file = path.join(__dirname, "census-" + format + ".cjs");
@@ -107,6 +110,7 @@ function main(argv) {
     for (const fixture of fixtures) {
       if (only && !only.has(format) && !only.has(fixture.id)) continue;
       if (fixture.absFiles.some(f => !fs.existsSync(f))) {
+        skipped++;
         console.log("SKIP  " + format + " " + fixture.id + " (not cached in " + cacheDir + ")");
         continue;
       }
@@ -130,6 +134,12 @@ function main(argv) {
         if (tag === "known") lines.push("          known: " + k.bug);
         if (tag === "FIXED") lines.push("          now passes; remove it from tests/e2e/census-known-failures.json");
       }
+      for (const r of rows) if (r.metric.reported) {
+        (found[format] ||= new Set()).add(r.id);
+        if (reportedList.losses[format]?.includes(r.id)) continue;
+        failed = true;
+        lines.push("  LOSS  " + r.id.padEnd(44) + " the import says it does not keep this, and census-reported.json does not list it");
+      }
       const gating = rows.filter(r => r.gating);
       const listed = rows.filter(r => r.gating && !r.pass && known.some(k => k.fixture === fixture.id && k.check === r.id));
       const proven = listed.filter(r => r.metric.lost > 0 || r.metric.error).length;
@@ -140,12 +150,18 @@ function main(argv) {
       reports.push({format, id:fixture.id, results:rows});
     }
   }
+  if (!update && tier === "full" && !only && !skipped) for (const [format, ids] of Object.entries(reportedList.losses)) for (const id of ids) if (!found[format]?.has(id)) {
+    console.log("FIXED " + format + " " + id + " is no longer lost; remove it from tests/e2e/census-reported.json");
+    status = 1;
+  }
   if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify(reports, null, 1));
   if (update) {
     const count = m => [m.lost ? m.lost + " lost" : "", m.unmapped ? m.unmapped + " unmapped" : ""].filter(Boolean).join(", ") || "failed";
     const failures = reports.flatMap(r => r.results.filter(x => x.gating && !x.pass).map(x => ({fixture:r.id, check:x.id,
       bug:count(x.metric) + (x.metric.source ? " of " + x.metric.source : "") + ". First: " + String((x.detail || [])[0] ?? JSON.stringify(x.metric)).slice(0, 160)})));
     fs.writeFileSync(knownFile, JSON.stringify({...knownList, failures}, null, 1) + "\n");
+    if (skipped) { console.error("--update-known needs every fixture; " + skipped + " are not cached."); process.exit(2); }
+    fs.writeFileSync(reportedFile, JSON.stringify({...reportedList, losses:Object.fromEntries(FORMATS.map(f => [f, [...(found[f] || [])].sort()]))}, null, 1) + "\n");
     console.log("Wrote " + failures.length + " known failures to " + path.relative(root, knownFile) + ".");
     status = 0;
   }

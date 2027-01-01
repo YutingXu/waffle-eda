@@ -21,7 +21,7 @@
 const {references} = require("./census-report.cjs");
 const SKIP = new Set(("drawing settings layers libraries packages symbols devicesets gates devices connects technologies " +
   "parts sheets instances plain nets busses elements signals classes attributes variantdefs packages3d " +
-  "package3dinstances packageinstances autorouter errors segment compatibility filters").split(" "));
+  "mfgpreviewcolors package3dinstances packageinstances autorouter errors segment compatibility filters").split(" "));
 const FOLD = new Set(["board/designrules/param", "board/autorouter/pass/param"]);
 
 // ------------------------------------------------------------ XML
@@ -424,6 +424,14 @@ const SCH_LIB = "schematic/libraries/library", SYM = SCH_LIB + "/symbols/symbol"
 rule(["eagle"], {find: () => HELD, outside: {version: OUTSIDE.version}});
 rule(["compatibility/note"], {find: () => null, outsideKind: OUTSIDE["compatibility/note"]});
 rule(["settings/setting", "layers/layer"], {find: () => null});
+// The stack keeps the colour of the mask and the print on both sides, without the opacity (0xAARRGGBB).
+rule(["board/mfgpreviewcolors/mfgpreviewcolor"], {
+  find: (e, ctx) => {
+    const type = {soldermaskcolor: "Solder Mask", silkscreencolor: "Overlay"}[e.fields.name];
+    return type ? (ctx.byFile.get(e.file).pcb.stackup?.layers || []).filter(l => l.type === type) : null;
+  },
+  fields: {name: () => HELD, color: (v, e, ctx, own) => own?.length === 2 && own.every(l => l.color === "#" + v.slice(4).toLowerCase()) ? HELD : lost("the colours are " + fmt((own || []).map(l => l.color)))}
+});
 rule(["grid"], {find: () => null, fields: {distance: (v, e, ctx) => {
   const docs = ctx.byFile.get(e.file).docs, want = n(v) * ({inch: 25.4, mil: .0254, mic: .001}[e.fields.unitdist] || 1);
   return docs.length && docs.every(d => close(d.grid, want)) ? HELD : lost("grid " + fmt(want) + " mm; the model grid is " + fmt(docs.map(d => d.grid).join(", ")));

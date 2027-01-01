@@ -758,6 +758,8 @@ globalThis.WaffleEagleExport = (() => {
     plain.push(...retained.dimensions);
     const flexLoss = WaffleFlexTransfer.loss(doc,"EAGLE");
     if (flexLoss) say(sink,doc,{id:"rigid-flex"},"dropped",flexLoss,"Rigid-flex data");
+    if ((doc.stackup?.layers || []).some(l => /^(Solder Mask|Overlay)$/.test(l.type) && l.color))
+      say(sink,doc,{id:"board-colours"},"dropped","The colours of the solder mask and overlay were not written: EAGLE reads them from version 9 on, and this is a version 7 file.","Board colours");
     omit3d(sink,doc,doc.id,doc.bodies3d);
     const libraries = container("libraries",catalogue.libraries);
     const out = el("board",{},[...retained.descriptions,container("plain",plain),libraries,classes,

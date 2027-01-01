@@ -78,6 +78,7 @@ assert.equal(metric("pidp", "Models/<n>").held, 12);
 // ---------------------------------------------------------------- 2. each comparison rejects a value
 const {pidp, pairs} = boards;
 const key = (fields, re) => Object.keys(fields).find(k => re.test(k)) || assert.fail("no field " + re);
+rejects(boards.pidp, "Board6.3DCONFIGURATION", (e, imported) => { pcbOf(imported).stackup.layers.findLast(l => l.type === "Overlay").color = "#123456"; });
 rejects(pidp, "Models/<n>", (e, i) => { for (const m of pcbOf(i).bodyModels) delete m.zlib; });
 rejects(pidp, "Board6.V9_MASTERSTACK_NAME", (e, i, b) => { b.V9_MASTERSTACK_NAME = "Rigid core"; });
 rejects(pidp, "Board6.V9_SUBSTACK<n>_SERVICE", (e, i, b) => { b.V9_SUBSTACK0_SERVICE = "TRUE"; });

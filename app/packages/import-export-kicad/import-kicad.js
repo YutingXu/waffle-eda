@@ -372,6 +372,7 @@ globalThis.WaffleKiCadImport = (() => {
       ...(i < gaps ? [{type: "Dielectric", name: "dielectric " + (i + 1), material: "FR4", thickness: dielectric, dielectric: gaps === 1 || i % 2 ? "Core" : "Prepreg"}] : [])]);
     return {version: 1, source: "KiCad", layers: [mask("Top"), ...layers, mask("Bottom")], drillPairs: []};
   }
+  const platingOf = stackup => { const name = String(val(stackup, "copper_finish") || ""); return name === "None" ? "" : name.slice(0, 80); };
   function stackupOf(t, L, notes) {
     const st = one(one(t, "setup"), "stackup");
     if (!st) return null;
@@ -386,9 +387,10 @@ globalThis.WaffleKiCadImport = (() => {
           extra: {...(dk >= 1 && dk <= 20 ? {dk} : {}), ...(df >= 0 && df <= 1 ? {df} : {})}};
       });
       const {thick, material, extra} = sheet, side = /^B/.test(name) ? "Bottom" : "Top";
-      if (/silk/.test(type)) layers.push({type: "Overlay", name: side + " Overlay", material: "", thickness: 0});
+      const color = /silk|solder mask/.test(type) && WaffleStackupMaterials.namedColor(sheet.color, /silk/.test(type));
+      if (/silk/.test(type)) layers.push({type: "Overlay", name: side + " Overlay", material: "", thickness: 0, ...(color && {color})});
       else if (/solder mask/.test(type) && /coverlay/i.test(material)) layers.push({type: "Coverlay", name: side + " Coverlay", material, thickness: usual(thick, .0125), ...extra});
-      else if (/solder mask/.test(type)) layers.push({type: "Solder Mask", name: side + " Solder", material: material || "Solder Resist", thickness: usual(thick, .01), ...extra});
+      else if (/solder mask/.test(type)) layers.push({type: "Solder Mask", name: side + " Solder", material: material || "Solder Resist", thickness: usual(thick, .01), ...extra, ...(color && {color})});
       else if (type === "copper") {
         const key = L.layer(name);
         if (!isCopper(key)) continue;
@@ -400,6 +402,7 @@ globalThis.WaffleKiCadImport = (() => {
     }
     const copper = layers.filter(l => l.key);
     if (copper.length < 1) return null;
+    WaffleStackup.paint({layers}, {plating: platingOf(st)});
     if (copper.length === 1) {
       const flex = layers.some(l => l.type === "Coverlay" || l.type === "Dielectric" && /polyimide|kapton/i.test(l.material + " " + (l.color || "")));
       return singleLayerStackup(layers, flex);
@@ -1192,9 +1195,11 @@ globalThis.WaffleKiCadImport = (() => {
       for (const l of all(stack, "layer")) {
         const type = String(val(l, "type") || "").toLowerCase();
         const kept = !!doc.stackup && (/silk|solder mask/.test(type) || ["core", "prepreg"].includes(type) || type === "copper" && isCopper(L.key(l[1])));
-        outcome(audit, "stackup-layer", l, null, one(l, "color") && !["core", "prepreg"].includes(type) && "The layer colour is not kept.", !kept && "This layer was omitted from the imported stackup.");
+        const color = ["core", "prepreg"].includes(type) ? "" : String(val(l, "color") || ""), read = WaffleStackupMaterials.namedColor(color, /silk/.test(type));
+        outcome(audit, "stackup-layer", l, null, !read && color && !/^not specified$/i.test(color) ? "The layer colour is not kept." : /^#.{6}(?!ff$)..$/i.test(color) && "The layer colour's opacity is not kept.", !kept && "This layer was omitted from the imported stackup.");
       }
-      for (const field of stack.filter(isL)) if (field[0] !== "layer") audit.record("stackup-setting", "dropped", field, null, unsupported);
+      if (one(stack, "copper_finish")) outcome(audit, "stackup-setting", one(stack, "copper_finish"), null, "", !doc.stackup && unsupported);
+      for (const field of stack.filter(isL)) if (!["layer", "copper_finish"].includes(field[0])) audit.record("stackup-setting", "dropped", field, null, unsupported);
     }
     const classFields=new Set(["clearance","trace_width","via_dia","via_drill","add_net"]);
     for(const c of all(t,"net_class")){

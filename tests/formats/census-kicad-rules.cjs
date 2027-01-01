@@ -52,6 +52,9 @@ const CASES = [
   ["kicad-census", "setup.pad_to_paste_clearance", m => { m.rules.list.find(r => r.type === "pasteMask" && r.scope?.source === "object").expansion -= 0.05; }],
   ["kicad-census", "setup/stackup/layer.thickness", m => { pcb(m).stackup.layers.find(l => l.key === "Top").thickness += 0.01; }],
   ["kicad-census", "setup/stackup/layer.epsilon_r", m => { pcb(m).stackup.layers.find(l => l.dk != null).dk += 0.5; }],
+  ["kicad-census", "setup/stackup/layer.color", m => { pcb(m).stackup.layers.findLast(l => l.type === "Solder Mask").color = "#1f7a3d"; }],
+  ["kicad-census", "setup/stackup/layer.color", m => { delete pcb(m).stackup.layers.findLast(l => l.type === "Overlay").color; }],
+  ["kicad-census", "setup/stackup.copper_finish", m => { const s = pcb(m).stackup; s.layers = s.layers.filter(l => l.type !== "Surface Finish"); }],
   ["kicad-census", "footprint.at", m => { part(m, "U1").x += 0.5; }],
   ["kicad-census", "footprint.locked", m => { delete part(m, "U1").locked; }],
   ["kicad-census", "footprint.layer", m => { part(m, "U1").layer = "Bottom"; }],
@@ -126,7 +129,6 @@ const CASES = [
   ["kicad-census", "via.free", (m, r) => rewriteReport(r, /free-via mark is not kept/i)],
   ["kicad-census", "footprint/fp_line.stroke.type", (m, r) => rewriteReport(r, /dash style is drawn as a solid line/i)],
   ["kicad-census", "footprint/fp_line.locked", (m, r) => rewriteReport(r, /an object inside a footprint has no lock of its own/i)],
-  ["kicad-census", "setup/stackup/layer.color", (m, r) => rewriteReport(r, /layer colour is not kept/i)],
   ["kicad-demo", "kicad_pro/net_settings/netclass_patterns", (m, r) => rewriteReport(r, /expression is applied/i, null)],
   // named() fallback & near-miss rejection: an unrelated or pluralized reason must not excuse the field
   ["kicad-census", "zone.name", (m, r) => rewriteReport(r, /rule area's name is not kept/i, "rule area names were changed")],

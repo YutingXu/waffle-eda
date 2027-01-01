@@ -1020,6 +1020,14 @@ globalThis.WafflePCB = (() => {
   // Component record fields naming the library a part came from (counted in the notes, not kept).
   const LIBRARY_LINK=["SOURCEFOOTPRINTLIBRARY","SOURCECOMPONENTLIBRARY","SOURCELIBREFERENCE","SOURCEDESCRIPTION","FOOTPRINTDESCRIPTION",
     "SOURCECOMPLIBRARYIDENTIFIER"];
+  // The mask and overlay colours of the 3D view that the board was saved with, BGR integers in `-separated fields. null: it
+  // has none, or takes those of the program.
+  function viewColors(p){
+    const view=new Map(String(p["3DCONFIGURATION"]||"").split("`").map(s=>[s.slice(0,s.indexOf("=")).toUpperCase(),s.slice(s.indexOf("=")+1)]));
+    const color=k=>{const v=view.get("CFG3D."+k+"COLOR"),n=v?Number(v):NaN;return Number.isInteger(n)&&n>=0&&n<=0xffffff?"#"+[n,n>>8,n>>16].map(c=>(c&255).toString(16).padStart(2,"0")).join(""):null;};
+    const sides=k=>({Top:color("TOP"+k),Bottom:color("BOT"+k)}),mask=sides("SOLDERMASK"),silk=sides("SILKSCREEN");
+    return truth(view.get("CFG3D.USESYSCOLORSFOR3D"))||![mask,silk].some(c=>c.Top||c.Bottom)?null:{mask,silk};
+  }
   // Board6 settings Waffle has no place for, named in the import notes. Mechanical layer kinds
   // (V7 LAYER<57..72>MECHKIND, V8 LAYER_V8_<n>MECHKIND by its LAYERID 0x1020001 + k - 1) and the
   // MECHPAIR<n>L1/L2 pairs that swap on a flip; the Layer Stack Manager document
@@ -2122,7 +2130,7 @@ globalThis.WafflePCB = (() => {
     if (counts.undrawn) notes.push(counts.undrawn + (counts.undrawn === 1 ? " body record uses" : " body records use") + " an unsupported 3D model type.");
     if (counts.union) notes.push("3D bodies in Altium unions, which Waffle does not keep as unions (" + counts.union + "). Their parts keep their own union.");
   }
-  function read(name,streams,ascii,{appearance=true,drillDrawing=true,textPlacement=2,bodyGeometry=true,legacyArcPaths=false,nativeText=true,locks=true,unions=true,smartUnions=unions,rigidFlex=true,highLayers=true,fullRecords=recordVersion,fidelity=null}={}) {
+  function read(name,streams,ascii,{appearance=true,drillDrawing=true,textPlacement=2,bodyGeometry=true,legacyArcPaths=false,nativeText=true,locks=true,unions=true,smartUnions=unions,rigidFlex=true,stackDetail=true,highLayers=true,fullRecords=recordVersion,fidelity=null}={}) {
     if(textPlacement && textPlacement!==1)textPlacement=2;
     const isLib=/\.pcblib$/i.test(name),doc=A.sheet("pcb",name.replace(/\.[^.]+$/,""));
     // Stable ids (altium-ids.js): UNIQUEIDs and primitive GUIDs, else content; libraries keep fresh ids.
@@ -2210,6 +2218,25 @@ globalThis.WafflePCB = (() => {
     // Substacks, board regions and bending lines replace the legacy stack only on a board that uses them
     // (altium-stackup.js board()). An import made before they were read has no stamp, and its Altium copy
     // re-reads the source without them (source-copy.js passes rigidFlex: false).
+    // What the layer table lacks: the colours of the 3D view and, in the list of Altium 9 and up, the loss tangents. An import made
+    // before these were read has no stamp, and its Altium copy re-reads the source without them (stackDetail: false).
+    function readStackDetail(p,ref){
+      if(!stackDetail)return;
+      const colors=viewColors(p),layers=doc.stackup?.layers||[],losses=[[]];
+      if(layers.length)doc.sourceStackVersion=1;
+      if(colors&&layers.length)WaffleStackup.paint(doc.stackup,colors);
+      if(colors)evidence?.("3D view colours",ref,layers.length?"approximated":"dropped",null,layers.length?"The solder mask and overlay colours are kept in the layer stack. The colours of copper and core, and the opacities, are not.":"The board has no layer stack for these colours.");
+      for(let k=0;p["V9_STACK_LAYER"+k+"_NAME"]!=null;k++){
+        const f=s=>p["V9_STACK_LAYER"+k+"_"+s];
+        if(f("COPTHICK")!=null)losses.push([]);else if(/^[012]$/.test(f("DIELTYPE")))losses.at(-1).push(f("DIELLOSSTANGENT"));
+      }
+      const gaps=[[]];
+      for(const l of layers)if(l.key)gaps.push([]);else if(l.type==="Dielectric")gaps.at(-1).push(l);
+      if(gaps.length===losses.length&&gaps.every((own,k)=>own.length===losses[k].length))gaps.forEach((own,k)=>own.forEach((l,i)=>{
+        const df=losses[k][i]==null?NaN:Number(losses[k][i]);
+        if(l.df==null&&df>=0&&df<=1)l.df=df;
+      }));
+    }
     function readRigidFlex(p,rows){
       if(!rigidFlex)return false;
       // The layer list of a single-sided board ends at the top layer, and only the bottom layer still points back.
@@ -2356,6 +2383,8 @@ globalThis.WafflePCB = (() => {
         if(!isLib){readStack(boardFields);mechNames=mechanicalNames(boardFields);
           flexRows=data.filter(isBoardRegion).map(p=>flexRow(p,at(p),()=>asciiRegion(p)));
           if(!readRigidFlex(boardFields,flexRows))flexRows=[];
+          const viewed=data.find(p=>p.RECORD?.toLowerCase()==="board"&&p["3DCONFIGURATION"]);
+          if(viewed)readStackDetail(boardFields,at(viewed));
           classLines.push(...pinPairLines(boardFields));
           if(boardFields["WAFFLE.DRC.BATCHOFF"]!=null||boardFields["WAFFLE.DRC.ONLINEOFF"]!=null){
             const cleanChecks=s=>[...new Set(String(s||"").split(",").map(x=>x.trim()).filter(x=>/^[A-Za-z][A-Za-z0-9]{0,63}$/.test(x)))];
@@ -2587,7 +2616,7 @@ globalThis.WafflePCB = (() => {
       const tornRegions=[],regionRows=regionRecords(regionStream,false,()=>{},(i,why)=>tornRegions.push(flexRow({},regionPath+"#"+i,()=>{throw Error(why);}))).rows;
       const flexRead=readRigidFlex(board,[...regionRows.map(r=>
         flexRow(r.p,regionPath+"#"+r.index,()=>regionGeometry(r.bytes,r.start,r.end,r.holes,false))),...tornRegions]);
-      if(!isLib)unkeptBoardSettings(board,notes,flexRead);
+      if(!isLib){unkeptBoardSettings(board,notes,flexRead);readStackDetail(board,(streams.has("board6/data")?"board6/data":"board/data")+"#0");}
       if(!doc.outline.length)notes.push("No editable board perimeter was present in the Board6 record.");
       const dataPath=key=>streams.has(key+"6/data")?key+"6/data":key+"/data";
       evidence?.("Board settings",dataPath("board")+"#0","approximated",null,"Board geometry, layer stack and supported settings translated.");

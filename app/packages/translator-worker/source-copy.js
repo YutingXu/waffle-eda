@@ -518,7 +518,7 @@ globalThis.WaffleSourceCopy = (() => {
     const kind=doc.kind, drawing=kind==="pcb"?doc.pcbDrawing:doc.schDrawing;
     return {kind,appearance:!!drawing,drillDrawing:!!doc.sourceDrillDrawing,textPlacement:drawing?.textPlacement||false,nativeText:!!drawing?.nativeText,
       legacyArcPaths:doc.sourceArcVersion!==1,locks:doc.sourceLockVersion===1,unions:doc.sourceUnionVersion===1,smartUnions:doc.sourceMeanderVersion===1,
-      rigidFlex:doc.sourceFlexVersion===1,highLayers:doc.sourceLayerVersion===1,legacySheet:doc.sourceSheetVersion!==1,fullRecords:doc.sourceRecordVersion||0,
+      rigidFlex:doc.sourceFlexVersion===1,stackDetail:doc.sourceStackVersion===1,highLayers:doc.sourceLayerVersion===1,legacySheet:doc.sourceSheetVersion!==1,fullRecords:doc.sourceRecordVersion||0,
       bodyGeometry:!!doc.bodyModelVersion,hasOrigin:kind!=="pcb"||Object.hasOwn(doc,"origin")};
   }
   function cloneDefs(defs) { return new Map([...defs].map(([k,v])=>[k,Waffle.clone(v)])); }

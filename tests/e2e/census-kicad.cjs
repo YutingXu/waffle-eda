@@ -214,7 +214,7 @@ function context(entries, imported) {
   for (const d of pcb) (notes.get(d.sourceName) || notes.set(d.sourceName, []).get(d.sourceName)).push(...(d.notes || []));
   const nets = new Map();
   for (const e of entries) if (e.kind === "net") nets.set(e.file + "\0" + e.fields.number, unescape(e.fields.name ?? ""));
-  return {model, pcb, source, refs, notes, nets, docSource, itemSource, libSource, defs:new Map(model.library.map(d => [d.id, d])), used:new Set(),
+  return {model, pcb, source, refs, notes, nets, docSource, itemSource, libSource, defs:new Map(model.library.map(d => [d.id, d])), used:new Set(), usedIn:new Map(),
     doc:file => pcb.find(d => d.sourceName === file) || pcb[0], entries, layers:new Map()};
 }
 const netName = (ctx, e, v) => {
@@ -225,9 +225,11 @@ const netName = (ctx, e, v) => {
 const boardNet = n => /^unconnected-\(/.test(n) ? "" : n;
 // The record each graphic, label and zone landed in has no source identity: match its geometry
 // once and claim it, so two source objects cannot both find one model object.
-function claim(ctx, list, test) {
-  const hit = list.find(x => !ctx.used.has(x) && test(x));
-  if (hit) ctx.used.add(hit);
+// Parts of one footprint share its definition, so an object of a definition is claimed once for each part.
+function claim(ctx, list, test, part) {
+  if (part && !ctx.usedIn.has(part)) ctx.usedIn.set(part, new Set());
+  const used = part ? ctx.usedIn.get(part) : ctx.used, hit = list.find(x => !used.has(x) && test(x));
+  if (hit) used.add(hit);
   return hit || null;
 }
 const footprintOf = e => { let p = e.parent; while (p && !/^(footprint|module)$/.test(p.kind)) p = p.parent; return p; };
@@ -339,7 +341,7 @@ const FP_GRAPHIC = {
     if (!part) return null;
     if (e.fields.layer === "Edge.Cuts") return edgeHeld(e, ctx, p => place(p, fp.fields.at));
     const def = ctx.defs.get(part.def);
-    return claim(ctx, def?.footprint?.shapes || [], graphicTest(e));
+    return claim(ctx, def?.footprint?.shapes || [], graphicTest(e), part);
   },
   fields:{...GRAPHIC.fields,
     layer:{held:(v, t, e, ctx) => v === "Edge.Cuts" ? !!t?.contour : layerOk(ctx, e, t, v), note:JOINED},
@@ -374,7 +376,7 @@ function fieldLabel(e, ctx) {
   }
   const def = ctx.defs.get(part.def), txt = String(f.value ?? f.text ?? "");
   const want = txt === "${REFERENCE}" ? ".Designator" : txt === "${VALUE}" ? ".Comment" : txt.replace(/\$\{REFERENCE\}/g, part.ref);
-  const shape = p && claim(ctx, (def?.footprint?.shapes || []).filter(s => s.kind === "text"), s => s.text === want && same([s.x, s.y], p));
+  const shape = p && claim(ctx, (def?.footprint?.shapes || []).filter(s => s.kind === "text"), s => s.text === want && same([s.x, s.y], p), part);
   const param = e.kind.endsWith("/property") ? part.parameters?.[name] : undefined;
   if (!shape && param === undefined) return null;
   return {kind:"text", part, name, param, shape, ...(shape || {}), at:shape ? [shape.x, shape.y] : null, hidden:!shape, ka};
@@ -409,7 +411,7 @@ const PAD_FILM = {"F.Paste":"Top paste", "B.Paste":"Bottom paste", "F.Mask":"Top
 const filmsOf = (e, kind) => Object.keys(PAD_FILM).filter(l => l.endsWith(kind) && [l, "*" + l.slice(1)].some(x => [].concat(e.fields.layers).includes(x)));
 function padTarget(e, ctx) {
   const number = e.fields.type === "np_thru_hole" || !padCopper(e) ? "" : e.fields.number ?? "", p = drilledPad(e) ? xy(e.fields.at) : landAt(e);
-  return claim(ctx, padsOf(e, ctx), q => same([q.x, q.y], p) && (q.number ?? "") === number && (padCopper(e) || drilledPad(e)) === !/ (mask|paste)$/.test(q.layer));
+  return claim(ctx, padsOf(e, ctx), q => same([q.x, q.y], p) && (q.number ?? "") === number && (padCopper(e) || drilledPad(e)) === !/ (mask|paste)$/.test(q.layer), ctx.target.get(footprintOf(e)));
 }
 // The opening of a pad's own on a film.
 const openingOf = (e, ctx, film) => padsOf(e, ctx).find(q => q.layer === PAD_FILM[film] && same([q.x, q.y], landAt(e)));
@@ -758,7 +760,10 @@ const KINDS = {
       pad_to_paste_clearance_ratio:{held:(v, d, e, ctx) => inherited(e, ctx, "solder_paste_margin_ratio", p => pasteHeld(p.t, p.e, ctx), "solder_paste_ratio")}
     }
   },
-  "setup/stackup":{locate:(e, ctx) => ctx.doc(e.file).stackup || null},
+  "setup/stackup":{
+    locate:(e, ctx) => ctx.doc(e.file).stackup || null,
+    fields:{copper_finish:{held:(v, s) => { const own = s.layers.filter(l => l.type === "Surface Finish"); return v === "None" ? !own.length : own.length === 2 && own.every(l => l.material === v); }}}
+  },
   "setup/pcbplotparams":{locate:() => null},
   "setup/stackup/layer":{
     locate(e, ctx) {
@@ -773,7 +778,7 @@ const KINDS = {
     fields:{
       name:{held:(v, l) => !!l}, type:{held:(v, l) => !!l},
       thickness:num(l => l.thickness), material:eq(l => l.material),
-      epsilon_r:num(l => l.dk), loss_tangent:num(l => l.df), color:{...eq(l => l.color), reason:/layer colour is not kept/i}
+      epsilon_r:num(l => l.dk), loss_tangent:num(l => l.df), color:{held:(v, l) => l.type === "Dielectric" ? l.color === v : !!l.color && l.color === ({overlaywhite:"#f0f0f0", "solder maskgreen":"#1f7a3d", "solder maskblack":"#26292e"}[(l.type + v).toLowerCase()] || v.slice(0, 7).toLowerCase())}
     }
   },
   net:{
