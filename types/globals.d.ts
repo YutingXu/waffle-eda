@@ -286,6 +286,8 @@ interface WaffleModelAPI {
   shownPinText(def: any): any[];
   /** The stored pin text of one pin, each text used once. */
   pinTextFor(pin: any, text: any[], used: Set<any>, byTip?: Map<string, any[]>): any;
+  /** The looks that a pin's name and number can have of their own in the stored pin text. */
+  PIN_TEXT_PAINT: readonly string[];
   /** Whether an exporter writes each pin's name and number as shown. */
   pinTextShown(def: any, pins: any[]): Map<any, {name: boolean, number: boolean}>;
   /** A symbol text shape that draws a pin's name or number, written on the pin instead. */

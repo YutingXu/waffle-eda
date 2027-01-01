@@ -69,11 +69,9 @@ globalThis.WaffleKiCadRecords = (() => {
   // A source lock, in each way KiCad writes one: bare "locked" (KiCad 6-7), "(locked)", or "(locked yes)" (KiCad 8+).
   const lockedOf = (nd, from = 1) => isL(nd) && (nd.slice(from).includes("locked") || (l => !!l && (l.length === 1 || l[1] === "yes"))(oneOf(nd, "locked")));
   const strokeWidth = nd => numOf(valOf(nd, "width") ?? valOf(oneOf(nd, "stroke"), "width"), 0);
+  const fillType = nd => { const f = oneOf(nd, "fill"); return f && isL(f[1]) ? f[1][1] : f?.[1]; };
   function fillOn(nd) {
-    const f = oneOf(nd, "fill");
-    if (!f) return false;
-    const t = isL(f[1]) ? f[1][1] : f[1];
-    return ["solid", "yes", "background", "outline", "color"].includes(t);
+    return ["solid", "yes", "background", "outline", "color"].includes(fillType(nd));
   }
   const textSize = nd => numOf(oneOf(oneOf(oneOf(nd, "effects"), "font"), "size")?.[1], 1.27);
   // How far below a text's anchor KiCad stands its letters, in text heights (kicad-cli 10); Waffle's anchor is that line.
@@ -446,7 +444,7 @@ globalThis.WaffleKiCadRecords = (() => {
   return Object.freeze({
     KICAD_MAX, readModels, modelPath,
     r4, n, q, point, point4, pts, at, stroke, fill, effects, property, uuid, tstamp, locked,
-    lockedOf, strokeWidth, fillOn, textSize, textBaseline, hidden, unescapeString, plain, wildcard,
+    lockedOf, strokeWidth, fillType, fillOn, textSize, textBaseline, hidden, unescapeString, plain, wildcard,
     n360, normAngle, symPointFromKiCad, symPointToKiCad,
     uid,
     TECH_LAYERS, PAD_FILMS_FROM_KICAD,

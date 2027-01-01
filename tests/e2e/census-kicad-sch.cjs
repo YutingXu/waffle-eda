@@ -375,10 +375,19 @@ function rectMatch(sh, a, b) {
   return corners.every((c, i) => near(sh.points[i][0], c[0]) && near(sh.points[i][1], c[1]));
 }
 
+// The line and the fill of a symbol's graphic. A width below 0 is no line, and a colour without opacity is none of its own.
+const INK = {
+  "stroke.width":{held:(v, sh) => near(sh.width ?? 0, Math.max(0, +v))},
+  "stroke.type":{held:v => v === "default" || v === "solid", reason:/dash style is drawn as a solid line/i},
+  "stroke.color":{held:v => +v[3] === 0, reason:/line's own colour is not kept/i},
+  "fill.type":{held:(v, sh) => v === "none" ? !sh.fill : v === "background" && !!sh.fill, reason:/fill is drawn in the colour of the symbol's body/i},
+  "fill.color":{held:v => +v[3] === 0, reason:/fill is drawn in the colour of the symbol's body/i},
+};
+
 // A box without a line and a fill is its text alone.
 function textBoxFrame(e, targetOf) {
   const [x, y] = xy(e.fields.at), [w, h] = xy(e.fields.size);
-  return !(+e.fields["stroke.width"] > 0) && e.fields["fill.type"] === "none" || locateLibShape(e, targetOf.get(e.parent), sh => rectMatch(sh, [x, y], [x + w, y + h]));
+  return +e.fields["stroke.width"] < 0 && e.fields["fill.type"] === "none" || locateLibShape(e, targetOf.get(e.parent), sh => rectMatch(sh, [x, y], [x + w, y + h]));
 }
 
 // ------------------------------------------------------------------ accounting rules per kind
@@ -480,14 +489,14 @@ const KINDS = {
       const pts = ptsOf(e.fields.pts);
       return sh.kind === "path" && sh.points?.length === pts.length && pts.every((p, i) => near(sh.points[i][0], p[0]) && near(sh.points[i][1], -p[1]));
     }),
-    fields:{pts:{held:(v, sh) => { const pts = ptsOf(v); return sh.kind === "path" && sh.points?.length === pts.length && pts.every((p, i) => near(sh.points[i][0], p[0]) && near(sh.points[i][1], -p[1])); }}, "stroke.*":{outside:STYLE}, "fill.*":{outside:STYLE}},
+    fields:{pts:{held:(v, sh) => { const pts = ptsOf(v); return sh.kind === "path" && sh.points?.length === pts.length && pts.every((p, i) => near(sh.points[i][0], p[0]) && near(sh.points[i][1], -p[1])); }}, ...INK},
   },
   "lib_symbols/symbol/symbol/rectangle":{
     locate:(e, ctx, targetOf) => locateLibShape(e, targetOf.get(e.parent), sh => rectMatch(sh, xy(e.fields.start), xy(e.fields.end))),
     fields:{
       start:{held:(v, sh, e) => rectMatch(sh, xy(v), xy(e.fields.end))},
       end:{held:(v, sh, e) => rectMatch(sh, xy(e.fields.start), xy(v))}, radius:{held:v => +v === 0, reason:/rounded corners/i},
-      "stroke.*":{outside:STYLE}, "fill.*":{outside:STYLE},
+      ...INK,
     },
   },
   "lib_symbols/symbol/symbol/circle":{
@@ -498,7 +507,7 @@ const KINDS = {
     fields:{
       center:{held:(v, sh) => { const c = xy(v); return sh.kind === "circle" && c && near(sh.x, c[0]) && near(sh.y, -c[1]); }},
       radius:{held:(v, sh) => sh.kind === "circle" && near(sh.r, +v)},
-      "stroke.*":{outside:STYLE}, "fill.*":{outside:STYLE},
+      ...INK,
     },
   },
   "lib_symbols/symbol/symbol/arc":{
@@ -514,7 +523,7 @@ const KINDS = {
       "radius.at":{held:(v, sh) => same([sh.arc.x, -sh.arc.y], xy(v))},
       "radius.length":{held:(v, sh) => near(sh.arc.r, +v)},
       "radius.angles":{held:(v, sh, e) => sourceArcEnds(e.fields).every(p => atArcEnd(sh.arc, p))},
-      "stroke.*":{outside:STYLE}, "fill.*":{outside:STYLE},
+      ...INK,
     },
   },
   "lib_symbols/symbol/symbol/bezier":{
@@ -531,7 +540,7 @@ const KINDS = {
           near(sh.points[0][0], pts[0][0]) && near(sh.points[0][1], -pts[0][1]) &&
           near(sh.points.at(-1)[0], pts.at(-1)[0]) && near(sh.points.at(-1)[1], -pts.at(-1)[1]);
       }},
-      "stroke.*":{outside:STYLE}, "fill.*":{outside:STYLE},
+      ...INK,
     },
   },
   "lib_symbols/symbol/symbol/text":{
@@ -548,7 +557,7 @@ const KINDS = {
       text:{held:(v, sh) => (sh.text ?? "") === plain(v)},
       at:{held:(v, sh, e, ctx, targetOf) => !!textBoxFrame(e, targetOf)}, size:{held:(v, sh, e, ctx, targetOf) => !!textBoxFrame(e, targetOf)},
       margins:{held:(v, sh, e) => !e.fields.text || same([sh.x, sh.y], symbolTextAt(e))},
-      "stroke.*":{outside:STYLE}, "fill.*":{outside:STYLE}, "effects.*":{outside:STYLE},
+      ...Object.fromEntries(Object.entries(INK).map(([k, rule]) => [k, {...rule, held:(v, sh, e, ctx, targetOf) => { const frame = textBoxFrame(e, targetOf); return rule.held(v, frame === true ? {} : frame); }}])), "effects.*":{outside:STYLE},
     },
   },
 

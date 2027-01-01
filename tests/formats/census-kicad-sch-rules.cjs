@@ -45,6 +45,7 @@ const M = "kicad-sch-multi", C = "kicad-sch-census";
 const symbolOf = (m, ref) => def(m, part(m, ref)).symbol, pinOf = (m, ref, number) => symbolOf(m, ref).pins.find(p => p.number === number);
 const arcs = (m, ref) => symbolOf(m, ref).shapes.filter(s => s.arc);
 const L = "kicad-lib-symbols-census", lib = (m, name) => m.library.find(d => d.name === name).symbol, text = (m, t) => lib(m, "REG").shapes.find(s => s.text === t);
+const boxAt = (m, x, y) => lib(m, "REG").shapes.find(s => s.points?.length === 5 && s.points[0][0] === x && (y === undefined || s.points[0][1] === y));
 const CASES = [
   // placed symbols: position, rotation, mirror axis and the pins they place
   [M, "symbol", m => { part(m, "R1").x += 1.27; }],  // a placed symbol is found by its position
@@ -101,6 +102,14 @@ const CASES = [
   [L, "lib_symbols/symbol/symbol/pin.alternate", m => { for (const p of lib(m, "REG").pins) delete p.kicadAlternates; }],
   [L, "lib_symbols/symbol/symbol/text_box", m => { text(m, "LDO").x -= .9525; }],
   [L, "lib_symbols/symbol/symbol/text_box", m => { text(m, "FB").y += .5; }],
+  [L, "lib_symbols/symbol/symbol/text_box.stroke.width", m => { boxAt(m, -2.54).width = .2; }],
+  [L, "lib_symbols/symbol/symbol/text_box.stroke.width", m => { const s = lib(m, "REG"); s.shapes.splice(s.shapes.indexOf(boxAt(m, -5.08, 6.35)), 1); }],  // width 0 is KiCad's own line
+  [L, "lib_symbols/symbol/symbol/text_box.fill.type", m => { boxAt(m, 3.81).fill = false; }],
+  [L, "lib_symbols/symbol/symbol/text_box", m => { const s = lib(m, "REG"); s.shapes = s.shapes.filter(x => x.text !== "bare"); }],
+  ...[["polyline", s => s.points?.length === 4], ["rectangle", s => s.points?.length === 5 && s.points[0][0] === -5.08 && s.points[0][1] === -5.08], ["circle", s => s.kind === "circle"], ["arc", s => s.arc], ["bezier", s => s.bezier]].flatMap(([kind, is]) => [
+    [L, "lib_symbols/symbol/symbol/" + kind + ".stroke.width", m => { lib(m, "REG").shapes.find(is).width = .5; }],
+    ...(kind === "circle" ? [] : [[L, "lib_symbols/symbol/symbol/" + kind + ".fill.type", m => { const s = lib(m, "REG").shapes.find(is); s.fill = !s.fill; }]])]),
+  ...[["polyline.stroke.type", "polyline.stroke.color"], ["rectangle.fill.type", "rectangle.fill.color"]].flat().map(field => [L, "lib_symbols/symbol/symbol/" + field, (m, r) => unreport(r, /dash style|line's own colour|colour of the symbol's body/)]),
   [L, "lib_symbols/symbol/symbol/text_box.size", m => { const s = lib(m, "REG"); s.shapes = s.shapes.filter(x => x.kind !== "path" || x.points.length !== 5 || x.points[0][0] !== -2.54); }],
   [L, "lib_symbols/symbol/property.at", (m, r) => unreport(r, /value, not its position, font or visibility/i)],
   [L, "lib_symbols/symbol/symbol/rectangle.radius", (m, r) => unreport(r, /rounded corners/i)],

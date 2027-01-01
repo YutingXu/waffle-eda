@@ -236,9 +236,9 @@ const made = make(true);
   const directive = "Design rules that Altium takes from the schematic, kept as rules of the board alone (1).";
   const kept = WaffleTranslators.import(made.files, {name:"made", source_rules:"keep"});
   assert.deepEqual([made.imported, kept].map(i => i.model.importNotes.filter(n => /takes from the schematic/.test(n))), [[directive], []]);
-  // The stream of mask settings is omitted only when a row of it is not read, or reaches no object.
+  // A row of the mask settings is reported only when it is not read, or reaches no object.
   const omitted = (type, index = 0) => WafflePCB.read("Made.PcbDoc", new Map([...WaffleIO.streams(made.files[0].bytes), ["extendedprimitiveinformation/data",
-    WaffleAltiumRecords.textBlock("|PRIMITIVEINDEX=" + index + "|PRIMITIVEOBJECTID=Track|TYPE=" + type + "|SOLDERMASKEXPANSIONMODE=Manual|SOLDERMASKEXPANSION_MANUAL=4mil")]])).documents[0].notes.some(n => /extendedprimitiveinformation/.test(n));
+    WaffleAltiumRecords.textBlock("|PRIMITIVEINDEX=" + index + "|PRIMITIVEOBJECTID=Track|TYPE=" + type + "|SOLDERMASKEXPANSIONMODE=Manual|SOLDERMASKEXPANSION_MANUAL=4mil")]])).documents[0].notes.some(n => /^Mask and paste openings of single objects .* \(1\)\.$/.test(n));
   assert.deepEqual([omitted("Mask"), omitted("Glue"), omitted("Mask", 6)], [false, true, true]);
 }
 // A component's Footprint parameter rows are not kept; the notes count them.
@@ -352,10 +352,12 @@ function binaryLibrary() {
     contour(11, "Top", [[4, 4], [5, 4], [5, 5], [4, 5]], {V7_LAYER: "TOP", NAME: " ", KIND: 0, SUBPOLYINDEX: -1, UNIONINDEX: 0, ARCRESOLUTION: "0.5mil", ISSHAPEBASED: "FALSE", CAVITYHEIGHT: "0mil", KEEPOUTRESTRICTIONS: 1}, {keepout: true}),
     contour(12, "Mechanical 15", box, {V7_LAYER: "MECHANICAL15", NAME: " ", KIND: 0, SUBPOLYINDEX: -1, UNIONINDEX: 0, ARCRESOLUTION: "0.5mil", ISSHAPEBASED: "FALSE", STANDOFFHEIGHT: "0mil", OVERALLHEIGHT: "40mil", BODYPROJECTION: 0,
       BODYCOLOR3D: 255, BODYOPACITY3D: 1, IDENTIFIER: "66,111,120", MODELID: "{11111111-1111-4111-8111-111111111111}", "MODEL.MODELTYPE": 0, "MODEL.2D.X": "0mil", "MODEL.2D.Y": "0mil", "MODEL.2D.ROTATION": 0, "MODEL.3D.ROTX": 0, "MODEL.3D.ROTY": 0, "MODEL.3D.ROTZ": 0,
-      "MODEL.3D.DZ": "0mil", "MODEL.EXTRUDED.MINZ": "0mil", "MODEL.EXTRUDED.MAXZ": "40mil", "MODEL.SNAPCOUNT": 1, "MODEL.S0X": "1mil", "MODEL.S0Y": "2mil", "MODEL.S0Z": "3mil", BODYOVERRIDECOLOR: "TRUE"}, {locked: true})];
+      "MODEL.3D.DZ": "0mil", "MODEL.EXTRUDED.MINZ": "0mil", "MODEL.EXTRUDED.MAXZ": "40mil", "MODEL.SNAPCOUNT": 1, "MODEL.S0X": "1mil", "MODEL.S0Y": "2mil", "MODEL.S0Z": "3mil", BODYOVERRIDECOLOR: "TRUE"}, {locked: true}),
+    R.arcRecord([0, 3], .5, 0, 180, byte("Top"), .2), R.fillRecord(-1, -2, 1, -2.5, 0, byte("Top")), R.trackRecord([-1, 4], [1, 4], byte("Top"), .2), R.trackRecord([-1, 5], [1, 5], byte("Top paste"), .2)];
   const name = "BIN", layer = n => "LAYER" + (56 + n), settings = {KIND: "Protel_Advanced_PCB_Library", VERSION: "3.00", [layer(15) + "NAME"]: "Assembly top", [layer(15) + "MECHENABLED"]: "TRUE", [layer(15) + "MECHKIND"]: "AssemblyTop",
     [layer(14) + "NAME"]: "Nothing here", [layer(14) + "MECHENABLED"]: "TRUE", LAYER_V8_0NAME: "Glue", LAYER_V8_0LAYERID: 0x1020000 + 23, LAYER_V8_0MECHENABLED: "TRUE"};
-  const masks = [{PRIMITIVEINDEX: 2, PRIMITIVEOBJECTID: "Track", TYPE: "Mask", SOLDERMASKEXPANSIONMODE: "Manual", SOLDERMASKEXPANSION_MANUAL: "4mil", PASTEMASKEXPANSIONMODE: "None"}];
+  const masks = [{PRIMITIVEINDEX: 2, PRIMITIVEOBJECTID: "Track", TYPE: "Mask", SOLDERMASKEXPANSIONMODE: "Manual", SOLDERMASKEXPANSION_MANUAL: "4mil", PASTEMASKEXPANSIONMODE: "None"},
+    ...[[8, "Arc"], [9, "Fill"], [10, "Track"], [11, "Track"]].map(([index, kind]) => ({PRIMITIVEINDEX: index, PRIMITIVEOBJECTID: kind, TYPE: "Mask", SOLDERMASKEXPANSIONMODE: "None", PASTEMASKEXPANSIONMODE: "Manual", PASTEMASKEXPANSION_MANUAL: "-2mil"}))];
   const cfb = CFB.utils.cfb_new(), put = (at, bytes) => CFB.utils.cfb_add(cfb, "/" + at, bytes);
   put("FileHeader", R.textBlock("PCB 6.0 Binary Library File"));
   put("Library/Header", R.u32Bytes(1));
@@ -405,8 +407,12 @@ function binaryLibrary() {
     [binary, "Library/Layer.NAME", i => dropNote(i, /Names of the library's mechanical layers/)],
     [binary, "Library/Layer.MECHKIND", i => dropNote(i, /Mechanical layer kinds are not kept/)],
     [binary, "ExtendedPrimitiveInformation.SOLDERMASKEXPANSION_MANUAL", i => { delete shape(i, s => s.maskExpansion).maskExpansion; }],
+    ...[s => s.arc, s => s.fill && s.pasteExpansion, s => !s.arc && !s.fill && s.pasteExpansion].flatMap(test => [[binary, "ExtendedPrimitiveInformation.PASTEMASKEXPANSION_MANUAL", i => { shape(i, test).pasteExpansion = 0; }],
+      [binary, "ExtendedPrimitiveInformation.PASTEMASKEXPANSIONMODE", i => { delete shape(i, test).pasteExpansion; }]]),
     [binary, "Regions6.MAINCONTOURVERTEXCOUNT", i => { shape(i, s => s.regionShape).regionShape.contour.pop(); }],
     [binary, "Regions6.R<n>", i => { const c = shape(i, s => s.regionShape).regionShape.contour; c.splice(c.findIndex(g => g.kind === "arc"), 1, {kind: "line", a: [1, 1], b: [1, -1]}); }],
+    [binary, "Regions6.SA<n>", i => { const arc = shape(i, s => s.regionShape).regionShape.contour.find(g => g.kind === "arc"); [arc.start, arc.end] = [arc.end, arc.start]; }],
+    [binary, "Regions6.EA<n>", i => { const arc = shape(i, s => s.regionShape).regionShape.contour.find(g => g.kind === "arc"); arc.ccw = !arc.ccw; }],
     [binary, "Regions6.VX<n>", i => { for (const g of shape(i, s => s.regionShape).regionShape.contour) if (g.a) g.a[0] += .1; }],
     [binary, "Regions6.KEEPOUTRESTRICTIONS", i => { for (const s of own(i, "BIN").shapes) if (s.keepoutRestrictions) s.keepoutRestrictions = 31; }],
     [binary, "ComponentBodies6.LOCKED", i => dropNote(i, /Locks on 3D bodies in the library/)],
@@ -414,5 +420,13 @@ function binaryLibrary() {
     [binary, "ComponentBodies6.MODEL.S<n>X", i => dropNote(i, /Snap points of 3D bodies/)],
     [binary, "ComponentBodies6.BODYOVERRIDECOLOR", i => dropNote(i, /colour replaces the colours of their model/)],
   ]) rejects(board, id, (e, i) => edit(i));
+  // Written again, the footprint's region keeps its arc.
+  const again = WaffleTranslators.import(WaffleTranslators.export("altium", binary.imported.model, {scope: "libraries", name: "Again"}).files, {name: "again", source_rules: "use"});
+  const edgesOf = i => shape(i, s => s.regionShape?.contour.some(g => g.kind === "arc")).regionShape.contour;
+  assert.deepEqual(edgesOf(again), edgesOf(binary.imported));
+  // An object on a paste layer is the opening itself, and a library says once that it has unions.
+  assert.ok(!binary.imported.model.importNotes.some(n => /openings of single objects/.test(n)));
+  assert.equal(shape(binary.imported, s => s.layer === "Top paste").pasteExpansion, undefined);
+  assert.equal(binary.imported.model.importNotes.filter(n => /Unions of footprint primitives.*\(1\)/.test(n)).length, 1);
 }
 console.log("PASS Altium census rules: " + Object.values(ROWS).flat().length + " rows accounted for on the vendored boards; each new comparison rejects a changed value");

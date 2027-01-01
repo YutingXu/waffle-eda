@@ -871,26 +871,12 @@ globalThis.WaffleAltiumExport = (() => {
     const sourceClasses = globalThis.WaffleAltiumRules?.classes?.(doc.sourceClasses || []);
     board.push(...pinPairFields(project, doc, defs, sourceClasses));
     const outline = doc.outline || [];
-    // An arc's first vertex. An adjacent line retains the shared source vertex. Rounding the center
-    // and radius separately can put its computed location one native tick away.
-    function arcStart(edges, k) {
-      const edge = edges[k], previous = edges[(k + edges.length - 1) % edges.length];
-      const point = Atr.arcPoint(edge,edge.start), end = previous.kind === "line" && previous.b;
-      return end && Math.max(Math.abs(end[0]-point[0]),Math.abs(end[1]-point[1])) <= 2*MIL/10000 ? end : point;
-    }
-    function contourFields(segments, vertices = null) {
-      return segments.flatMap((g, k) => {
-        const arc = g.kind === "arc", p = vertices?.[k] || (arc ? arcStart(segments, k) : g.a);
-        return [["KIND" + k, arc ? 1 : 0], ...XY("VX" + k, "VY" + k, p),
-          ["CX" + k, arc ? X(g.c[0]) : "0mil"], ["CY" + k, arc ? Y(g.c[1]) : "0mil"],
-          ["SA" + k, arc ? g.ccw ? g.start : g.end : 0], ["EA" + k, arc ? g.ccw ? g.end : g.start : 0], ["R" + k, arc ? mil(g.r) : "0mil"]];
-      });
-    }
+    const contourFields = (segments, vertices) => AR.contourFields(segments, X, Y, vertices);
     const perimeter = globalThis.WaffleBoardShape?.fresh(doc)?.contour;
     if (outline.length >= 3) {
       // A Board uses consecutive vertex pairs. The last row terminates its last edge.
       const edges = perimeter ? perimeter.slice() : outline.map(a => ({kind:"line",a}));
-      const vertices = edges.map((edge, k) => edge.kind === "arc" ? arcStart(edges, k) : edge.a);
+      const vertices = edges.map((edge, k) => edge.kind === "arc" ? AR.arcStart(edges, k) : edge.a);
       const start = vertices[0];
       // Board6 and saved projects can already include the closing row as a zero-length line.
       while (edges.length > 1) {

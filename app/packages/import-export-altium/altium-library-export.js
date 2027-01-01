@@ -469,12 +469,13 @@ globalThis.WaffleAltiumLibraryExport = (() => {
 
     const streams = [], {strokeFields: stroke, fillFields: fill} = AR, fonts = AR.fontTable();
     const {gridFields, displayUnit} = schLibGridFields(Atr, project, defs, options);
+    const pinFont = fonts.id(defs.find(d => d.schDrawing?.pinFont)?.schDrawing.pinFont); // a library has one for all pins
     const headerFields = [
       ["HEADER", "Protel for Windows - Schematic Library Editor Binary File Version 5.0"],
       ["WEIGHT", 0], ["MINORVERSION", 9], ["UNIQUEID", uniqueId("schlib/" + libName)],
       ["USEMBCS", "T"], ["ISBOC", "T"], ["SHEETSTYLE", 9], ["BORDERON", "T"], ["SHEETNUMBERSPACESIZE", 4],
       ["AREACOLOR", 16317695], ...gridFields,
-      ["CUSTOMX", 2000], ["CUSTOMY", 2000], ["USECUSTOMSHEET", "T"], ["DISPLAY_UNIT", displayUnit],
+      ["CUSTOMX", 2000], ["CUSTOMY", 2000], ["USECUSTOMSHEET", "T"], ["DISPLAY_UNIT", displayUnit], ["SYSTEMFONT", pinFont],
       ["COMPCOUNT", namedDefs.length]
     ];
     let totalWeight = 0;
@@ -562,7 +563,9 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       const usedLeads = new Set(); // "mode:shapeIdx"
       const leadsAt = AR.pinLeads(shapes);
 
-      const pinText = Atr.pinTextShown(def, sym.pins || []);
+      const pinText = Atr.pinTextShown(def, sym.pins || []), drawn = def.schDrawing;
+      if (drawn?.pinFont && fonts.id(drawn.pinFont) !== pinFont || drawn?.pins?.some(t => Atr.PIN_TEXT_PAINT.some(k => t[k] != null)))
+        report("Pin names and numbers with a font or margin of their own are written with the library's pin font and Altium's margins.");
       for (const [pinIdx, pin] of (sym.pins || []).entries()) {
         onFeature?.("Pin", "kept", (def.id || ref) + "/Pin[" + pinIdx + "] " + (pin.number || pin.id || ""));
         const pinPart = sym.parts > 1 ? (pin.part > 0 ? pin.part : 0) : 1;
@@ -612,7 +615,8 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           const rxDxp = Math.round(xDxp), ryDxp = Math.round(yDxp), rlDxp = Math.round(lenDxp);
           const inInt16 = pinPart >= -32768 && pinPart <= 32767 && Math.abs(rxDxp) <= 32767 && Math.abs(ryDxp) <= 32767 && rlDxp >= 0 && rlDxp <= 32767;
           const isExactInt = inInt16 && Math.abs(xDxp - rxDxp) < 1e-4 && Math.abs(yDxp - ryDxp) < 1e-4 && Math.abs(lenDxp - rlDxp) < 1e-4;
-          if (isExactInt && asciiSimple) {
+          const functions = AR.pinFunctions(pin); // only the text record holds them
+          if (isExactInt && asciiSimple && !functions.length) {
             frames.push(binaryFrame(binaryPinPayload({
               ownerPartId: pinPart, displayMode: pinMode, electrical, conglomerate: flags,
               lengthDxp: rlDxp, xDxp: rxDxp, yDxp: ryDxp, color: 0, name: nameStr, designator: desigStr, swapIdPin, swapIdPart: swapIdPartBin
@@ -622,7 +626,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
             pushText([
               ["RECORD", 2], ["OWNERINDEX", 0], ["ISNOTACCESIBLE", "T"], ["OWNERPARTID", pinPart], ["OWNERPARTDISPLAYMODE", pinMode],
               ["ELECTRICAL", electrical], ["PINCONGLOMERATE", flags], ...dxp("PINLENGTH", len), ...at("LOCATION", body),
-              ["NAME", nameStr], ["DESIGNATOR", desigStr], ...(swapIdPin ? [["SWAPIDPIN", swapIdPin]] : []), ...(swapIdPart ? [["SWAPIDPART", swapIdPart]] : [])
+              ["NAME", nameStr], ["DESIGNATOR", desigStr], ...(swapIdPin ? [["SWAPIDPIN", swapIdPin]] : []), ...(swapIdPart ? [["SWAPIDPART", swapIdPart]] : []), ...functions
             ]);
           }
           counts.pins++;
@@ -857,12 +861,15 @@ globalThis.WaffleAltiumLibraryExport = (() => {
             }
           }
           if (!handledFill) {
+            const contour = shape?.contour?.some(e => e.kind === "arc") ? shape.contour : null; // the stored outline draws its arcs as chords
             const outerRing = shape?.contour?.length ? flattenContourRing(shape.contour) : pts;
             const holeRings = (shape?.cutouts || []).map(flattenContourRing);
             const rings = [outerRing, ...holeRings];
+            if (shape?.cutouts?.some(c => c.some(e => e.kind === "arc"))) report("Arcs in the holes of a region are written as short lines.");
             const propsFields = [
               ["V7_LAYER", layerName], ["KIND", s.cutout ? 1 : 0], ["SUBPOLYINDEX", -1],
-              ["ISBOARDCUTOUT", "FALSE"], ["ISSHAPEBASED", "FALSE"],
+              ["ISBOARDCUTOUT", "FALSE"], ["ISSHAPEBASED", contour ? "TRUE" : "FALSE"],
+              ...(contour ? [["MAINCONTOURVERTEXCOUNT", contour.length], ...AR.contourFields(contour, AR.mil, y => AR.mil(-y))] : []),
               ...(keep ? [["KEEPOUT", "TRUE"], ...(s.keepoutRestrictions != null ? [["KEEPOUTRESTRICTIONS", s.keepoutRestrictions]] : [])] : []),
               ...AR.expansionFields(s)
             ];

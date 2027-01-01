@@ -387,7 +387,7 @@ const packSch = recs => {
   const look = Buffer.concat([Buffer.from([17]), ints(3 * 1e5), Buffer.from([2, 0]), ints(255), Buffer.from([16, 2, 0]), ints(0)]);
   const cfb = CFB.utils.cfb_new(), put = (at, bytes) => CFB.utils.cfb_add(cfb, "/" + at, bytes);
   put("FileHeader", text("|HEADER=Protel for Windows - Schematic Library Editor Binary File Version 5.0|WEIGHT=5|MINORVERSION=9|COMPCOUNT=1|LIBREF0=BIN|COMPDESCR0=Made|PARTCOUNT0=3|FONTIDCOUNT=2|SIZE1=10|FONTNAME1=Times New Roman|SIZE2=8|BOLD2=T|FONTNAME2=Arial" +
-    "|SNAPGRIDON=T|SNAPGRIDSIZE=5|VISIBLEGRIDON=T|VISIBLEGRIDSIZE=10|DISPLAY_UNIT=4"));
+    "|SNAPGRIDON=T|SNAPGRIDSIZE=5|VISIBLEGRIDON=T|VISIBLEGRIDSIZE=10|DISPLAY_UNIT=4|SYSTEMFONT=2"));
   put("Storage", text("|HEADER=Icon storage|WEIGHT=0"));
   put("BIN/Data", R.concatBytes([text("|RECORD=1|LIBREFERENCE=BIN|COMPONENTDESCRIPTION=Made|PARTCOUNT=3|CURRENTPARTID=1|DISPLAYMODECOUNT=1|LOCATION.X=0|LOCATION.Y=0"),
     pin("1", "A", 10, 0, 24), pin("2", "B", -10, 0, 26, 2), text("|RECORD=14|OWNERINDEX=0|OWNERPARTID=1|LOCATION.X=-10|LOCATION.Y=-10|CORNER.X=10|CORNER.Y=10"),
@@ -424,6 +424,7 @@ const packSch = recs => {
     [binary, "FileHeader.PARTCOUNT<n>", m => { delete sym(m, "BIN").parts; }],
     [binary, "FileHeader.SNAPGRIDSIZE", m => { own(m, "BIN").schLibGrid.grid = 2.54; }],
     [binary, "FileHeader.VISIBLEGRIDON", m => { own(m, "BIN").schLibGrid.visibleGridOn = false; }],
+    [binary, "FileHeader.SYSTEMFONT", m => { own(m, "BIN").schDrawing.pinFont.bold = false; }],
     [binary, "FileHeader.DISPLAY_UNIT", m => { own(m, "BIN").schLibGrid.displayUnit = 0; }],
     [binary, at("Pin"), m => { sym(m, "BIN").pins.find(p => p.number === "1").x -= .5 * .254; }],  // the fraction of its place
     [binary, at("Pin", "PINLENGTH_FRAC"), m => { for (const s of sym(m, "BIN").shapes) if (s.points?.length === 2 && !s.closed) s.points = s.points.map((p, i) => i ? p.map((v, k) => v + (k ? 0 : .3 * .254)) : p); }],
@@ -435,6 +436,13 @@ const packSch = recs => {
     [binary, at("Text", "JUSTIFICATION"), m => { sym(m, "BIN").shapes.find(x => x.text === "words").schPaint.align = "left"; }],
   ];
   for (const [board, id, edit] of LIBRARY) rejects(board, id, edit);
+  // Written again, the library keeps its pin functions and its font for pins. Both writers report a pin text's own font and place.
+  const write = format => WaffleTranslators.export(format, binary.imported.model, {scope: "libraries", name: "Again"});
+  const again = write("altium"), read = WaffleTranslators.import(again.files, {name: "again", source_rules: "use"}).model, pins = m => sym(m, "BIN").pins.map(p => [p.number, p.name, p.alternates]);
+  assert.deepEqual(pins(read), pins(binary.imported.model)); assert.ok(pins(read).some(p => p[2]?.includes("SDA")));
+  assert.deepEqual(own(read, "BIN").schDrawing.pinFont, own(binary.imported.model, "BIN").schDrawing.pinFont);
+  const said = result => result.report.notes.filter(n => /pin names and numbers/i.test(n)).length;
+  assert.deepEqual([said(again), said(write("kicad"))], [1, 1]);
   CASES.push(...LIBRARY);
 }
 console.log("PASS Altium schematic census rules: every row accounted for; " + (CASES.length + 13) + " checks verified");

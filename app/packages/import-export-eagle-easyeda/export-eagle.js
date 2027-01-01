@@ -47,6 +47,11 @@ globalThis.WaffleEagleExport = (() => {
   const src = (doc,item) => ({file:doc.sourceName || doc.name || "Untitled",object:item?.id || doc.id});
   const say = (sink,doc,item,status,reason,kind = item?.kind || (doc.kind === "pcb" ? "PCB document" : "Schematic document")) =>
     sink.add(kind,status,src(doc,item),reason);
+  const sayOpening = (sink,doc,id,o) => {
+    if (sink && (Number.isFinite(o.maskExpansion) || Number.isFinite(o.pasteExpansion)))
+      say(sink,doc,{id},"dropped","EAGLE makes the mask and paste openings of copper with its design rules. The opening that an object sets for itself is not written.","Mask or paste opening");
+  };
+  const described = text => text ? [el("description",{},[String(text)])] : [];
   // The importer's layer table and lengths (import-eagle.js), read when the first file is written: each
   // Waffle layer goes on the first of these EAGLE layers that reads back as it.
   let shared;
@@ -245,6 +250,7 @@ globalThis.WaffleEagleExport = (() => {
     const transform = p => [xy(p)[0]*signX,xy(p)[1]], children = [];
     for (const [index,pad] of (footprint.pads || []).entries()) {
       if (pad.kind === "via") continue;
+      sayOpening(sink,doc,def.id+"/pad/"+(index+1),pad);
       const attrs = pt(transform([pad.x,pad.y])), drill = positive(pad.drill,0), rawName = String(pad.number ?? "");
       const quality = (status,reason) => {
         if (sink) say(sink,doc,{id:def.id+"/pad/"+(index+1)},status,reason,"Footprint pad");
@@ -302,6 +308,7 @@ globalThis.WaffleEagleExport = (() => {
       }
     }
     for (const [index,shape] of (footprint.shapes || []).entries()) {
+      sayOpening(sink,doc,def.id+"/shape/"+(index+1),shape);
       const restrict = restrictLayers(shape);
       const layer = mapLayer(shape.layer,spare) || (shape.style === "package" ? (bottom ? 52 : 51) : (bottom ? 22 : 21));
       const flip = bottom, textAngleFactor = bottom ? 1 : -1;
@@ -316,7 +323,7 @@ globalThis.WaffleEagleExport = (() => {
     if (footprint.netTie || footprint.netTieGroups?.length)
       say(sink,doc,{id:def.id},"approximated","Copper remains present, but the native net-tie exemption is not an EAGLE rule.","Net tie");
     if (placeholders) children.push(text({x:-1,y:-1,size:1,text:">NAME"},25),text({x:-1,y:1,size:1,text:">VALUE"},27));
-    return {name,pads:padNames,node:el("package",{name},children)};
+    return {name,pads:padNames,node:el("package",{name},[...described(footprint.description || !def.symbol && def.description),...children])};
   }
   // The 3D bodies of an object, or the model it names, which its bodies replace (step-export.js model).
   function omit3d(sink,doc,id,bodies,model) {
@@ -684,6 +691,7 @@ globalThis.WaffleEagleExport = (() => {
       }
     }
     for (const item of doc.items) {
+      sayOpening(sink,doc,item.id,item);
       if (item.kind === "part" || item.kind === "pad" && item.plated !== false && item.holeOnly !== true) continue;
       if (item.sourcePour != null) continue;
       const layer = boardLayerNumber(item.layer), net = item.net;
@@ -972,7 +980,7 @@ globalThis.WaffleEagleExport = (() => {
       }
       const device = el("device",{name:"",package:pkg?.name},[...(pkg && connects.length ? [container("connects",connects)] : []),
         container("technologies",[el("technology",{name:""},parameterRows(def.parameters))])]);
-      sets.push(el("deviceset",{name,prefix:token(def.prefix,"U"),uservalue:"yes"},[
+      sets.push(el("deviceset",{name,prefix:token(def.prefix,"U"),uservalue:"yes"},[...described(def.description),
         container("gates",gates),container("devices",[device])]));
       const record = {name,library,pinMaps,power};
       devices.set(key,record);
