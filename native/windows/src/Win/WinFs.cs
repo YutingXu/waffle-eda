@@ -13,7 +13,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Waffle.Windows
 {
-    sealed partial class WinFs : IHostFs, IStagedLockFs
+    sealed partial class WinFs : IHostFs
     {
         public StringComparer PathComparer => StringComparer.OrdinalIgnoreCase;
 

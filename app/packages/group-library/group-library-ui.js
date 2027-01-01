@@ -50,7 +50,7 @@ globalThis.WaffleGroupLibraryUI = (() => {
       G.WaffleKernelHost.setPref("collab.displayName", name);
       return name;
     }
-    const pref = String(G.WaffleKernelHost.pref("collab.displayName", "") || "").trim() || G.WaffleReviewCommentsUI?.author?.("") || "";
+    const pref = String(G.WaffleKernelHost.pref("collab.displayName", "") || "").trim();
     if (pref) return pref;
     try { return String(JSON.parse(localStorage.getItem("atrium.group-member.v1"))?.name || "").trim(); } catch { return ""; /* silent: optional-cache */ }
   }
@@ -122,6 +122,7 @@ globalThis.WaffleGroupLibraryUI = (() => {
   }
   function session() {
     if (sharing) return sharing.sync;
+    if (pendingConnect) throw Error("Stop the current library connection first.");
     const live = G.WaffleCollabLive;
     if (!live?.session()?.t) throw Error("Start or join a live session first.");
     const channel = sharingProtocol();
@@ -132,24 +133,26 @@ globalThis.WaffleGroupLibraryUI = (() => {
     const owner = view?.dialog || null;
     const attempt = {cancelled: false, dialog: owner};
     pendingConnect = attempt;
-    const cancelled = () => attempt.cancelled || (owner && (!owner.open || view?.dialog !== owner));
+    const cancelled = () => attempt.cancelled || (pendingConnect === attempt && owner && (!owner.open || view?.dialog !== owner));
     let channel = null;
     try {
       if (!G.WaffleCollabTransport) await G.WaffleLazy.need("WaffleCollabTransport");
-      if (cancelled()) return null;
+      if (cancelled() || sharing) return null;
       const invite = raw ? G.WaffleGroupSync.parseInvitation(raw) : null;
       info = invite?.info || info;
       if (!info) throw Error("Choose a group library or paste an invitation.");
       await Local.edit(info, () => {});
-      if (cancelled()) return null;
+      if (cancelled() || sharing) return null;
       channel = sharingProtocol();
       const transport = await G.WaffleGroupSync.room(info, invite, channel.handlers, {cancelled});
-      if (!transport || cancelled()) {
+      if (!transport || cancelled() || sharing) {
         transport?.close();
         channel.sync.close();
         return null;
       }
-      channel.room = true; channel.attach(transport); channel.sync.select(info.id); transport.drain();
+      channel.room = true; channel.attach(transport);
+      if (pendingConnect === attempt) pendingConnect = null;
+      channel.sync.select(info.id); transport.drain();
       return info;
     } catch (e) {
       channel?.sync.close();

@@ -58,7 +58,12 @@ globalThis.WaffleCollabCRDT = (() => {
     ...globalThis.WaffleRevisionRecord.history
   ]);
   const ART_SIG = "$sourcePourSignature";
-  const isDerivedDrawingKey = k => k !== "pours" && k !== "sourceHatchSignature" && Copper.isDerived(k);
+  const isDerivedItemField = (o, k) => k === "copperBasis" && o?.kind === "polygon";
+  function withoutCopperBasis(o) {
+    if (!isObj(o) || o.kind !== "polygon" || !own(o, "copperBasis")) return o;
+    const {copperBasis: _, ...rest} = o;
+    return rest;
+  }
   const PATH_KINDS = new Set(["wire", "track", "graphic", "polygon", "bus", "signalharness"]);
   const REM_CHUNK = 64;
   const sharedKeys = (...projects) => new Set(projects.flatMap(Object.keys).filter(k => !UNSHARED.has(k)));
@@ -111,71 +116,26 @@ globalThis.WaffleCollabCRDT = (() => {
     throw Error("value type");
   }
 
-  // Strip derived/source-fill poured copper caches from pcbDrawing while preserving authored annotations,
-  // letterSets, hatched sourceFill (with sourceHatchSignature), and static imported copper artwork
-  // (!sourceFill && region.polygon == null) coupled atomically with its validation signature.
-  function hasStaticArtworkPours(drawing) {
-    return isObj(drawing) && drawing.sourceFill !== true && Array.isArray(drawing.pours) &&
-      drawing.pours.some(r => r && r.polygon == null);
+  // Strip derived/source-fill poured copper caches from pcbDrawing via WaffleCopper (single owner)
+  // while coupling static imported copper artwork atomically with its validation signature.
+  function authoredPcbDrawing(v, sig) {
+    if (!isObj(v)) return v;
+    const clean = own(v, ART_SIG) ? {...v} : v;
+    if (clean !== v) delete clean[ART_SIG];
+    let {authored, staticPours} = Copper.splitDrawing(clean);
+    if (authored === undefined && isObj(clean.annotations)) authored = {annotations: clean.annotations};
+    if (!staticPours) return authored;
+    const stamp = sig !== undefined ? sig : v[ART_SIG];
+    return stamp !== undefined ? {...(authored || {}), [ART_SIG]: stamp} : authored;
   }
-  function hasLivePours(drawing) {
-    return isObj(drawing) && Array.isArray(drawing.pours) &&
-      (drawing.sourceFill === true ? drawing.pours.length > 0 : drawing.pours.some(r => r && r.polygon != null));
-  }
-  function splitPcbDrawing(drawing, sig) {
-    if (!isObj(drawing)) return {authored: drawing, kept: null, livePours: [], hasDerived: false};
-    const sourceFill = drawing.sourceFill === true;
-    const dropSourceFill = sourceFill && drawing.sourceHatchSignature === undefined;
-    const rawPours = Array.isArray(drawing.pours) ? drawing.pours : null;
-    const staticPours = rawPours && !sourceFill ? rawPours.filter(r => r && r.polygon == null) : [];
-    const livePours = rawPours ? (sourceFill ? rawPours : rawPours.filter(r => r && r.polygon != null)) : [];
-    const authored = {}, kept = {};
-    for (const k of Object.keys(drawing)) {
-      if (k === ART_SIG) continue;
-      if (isDerivedDrawingKey(k)) { kept[k] = drawing[k]; continue; }
-      if (k === "sourceFill" && dropSourceFill) { kept.sourceFill = true; continue; }
-      if (k === "pours") { if (staticPours.length) authored.pours = staticPours; continue; }
-      authored[k] = drawing[k];
-    }
-    if (staticPours.length) {
-      const stamp = sig !== undefined ? sig : drawing[ART_SIG];
-      if (stamp !== undefined) authored[ART_SIG] = stamp;
-    }
-    return {
-      authored: Object.keys(authored).length ? authored : undefined,
-      kept, livePours,
-      hasDerived: Object.keys(kept).length > 0 || livePours.length > 0
-    };
-  }
-  const authoredPcbDrawing = (v, sig) => isObj(v) ? splitPcbDrawing(v, sig).authored : v;
   const docArtworkStamp = (doc, refDoc) =>
-    hasLivePours(doc?.pcbDrawing) && refDoc?.sourcePourSignature !== undefined ? refDoc.sourcePourSignature : doc?.sourcePourSignature;
+    Copper.hasLivePours(doc?.pcbDrawing) && refDoc?.sourcePourSignature !== undefined ? refDoc.sourcePourSignature : doc?.sourcePourSignature;
   function authoredDocField(doc, k, v, refDoc) {
     if (k === "items" || k === "sourcePourSignature" || k === "layerSpellings" || v === undefined) return undefined;
     if (k === "pcbDrawing") return authoredPcbDrawing(v, docArtworkStamp(doc, refDoc));
     return v;
   }
-  function mergePcbDrawing(existing, incoming) {
-    if (isObj(incoming) && incoming.sourceHatchSignature !== undefined) return clone(incoming);
-    if (!isObj(existing)) return incoming === undefined ? undefined : clone(incoming);
-    const {kept, livePours, hasDerived} = splitPcbDrawing(existing);
-    if (incoming === undefined) {
-      if (!hasDerived) return undefined;
-      /** @type {any} */ const out = {annotations: {}, ...kept};
-      if (livePours.length) out.pours = livePours;
-      return out;
-    }
-    if (!isObj(incoming)) return clone(incoming);
-    const incomingStatic = Array.isArray(incoming.pours) && incoming.sourceFill !== true
-      ? incoming.pours.filter(r => r && r.polygon == null).map(clone) : [];
-    const keptLive = incomingStatic.length ? livePours.filter(r => r && r.polygon != null) : livePours;
-    const out = {...clone(incoming), ...kept};
-    if (incomingStatic.length) delete out.sourceFill;
-    if (incomingStatic.length && keptLive.length) out.pours = [...incomingStatic, ...keptLive];
-    else if (incomingStatic.length) out.pours = incomingStatic;
-    else if (keptLive.length) out.pours = keptLive;
-    return out;
-  }
+  const mergePcbDrawing = (existing, incoming) => Copper.mergeDrawing(existing, incoming === undefined ? undefined : clone(incoming));
   function withoutLayerSpellings(o) {
     if (!isObj(o) || !own(o, "layerSpellings")) return o;
     const {layerSpellings: _, ...rest} = o;
@@ -219,6 +179,7 @@ globalThis.WaffleCollabCRDT = (() => {
       {code: "value_limit", objectId: objectId || null, key: key || null, bytes, limit}
     );
   }
+  const isPointPair = v => Array.isArray(v) && v.length === 2 && typeof v[0] === "number" && typeof v[1] === "number";
   function checkOpSizes(op, {local = false, stampOverhead = 0} = {}) {
     const fail = (key, bytes, limit) => {
       if (local) throw sizeLimitError(op.o, key, bytes, limit);
@@ -228,7 +189,7 @@ globalThis.WaffleCollabCRDT = (() => {
     if (op.f) for (const [k, v] of Object.entries(op.f)) if (valueExceeds(v)) fail(k, jsonBytes(v), LIMITS.value);
     if (op.s) for (const [k, list] of Object.entries(op.s)) {
       if (list.length > LIMITS.points) fail(k, list.length, LIMITS.points);
-      for (const pt of list) if (valueExceeds(pt)) fail(k, jsonBytes(pt), LIMITS.value);
+      for (let i = 0; i < list.length; i++) if (!isPointPair(list[i]) && valueExceeds(list[i])) fail(k, jsonBytes(list[i]), LIMITS.value);
       if (valueExceeds(list, LIMITS.value * 8)) fail(k, jsonBytes(list), LIMITS.value * 8);
     }
     if (local && (op.t === "add" || op.f || op.s)) {
@@ -767,9 +728,10 @@ globalThis.WaffleCollabCRDT = (() => {
       meta.set(k, reg); return true;
     }
     // Applies one checked operation (local or remote). Returns the touched object id.
-    function apply(op) {
+    function apply(op, allowFloor = true) {
+      if (op.floor && allowFloor && op.ts.r !== replica) advanceFloor(op.ts.r, op.floor);
       if (seen(op.ts.r, op.n)) return null;
-      if (op.floor) advanceFloor(op.ts.r, op.floor);
+      if (op.floor && op.ts.r === replica) advanceFloor(op.ts.r, op.floor);
       mark(op.ts.r, op.n);
       clock = Math.max(clock, op.ts.c);
       log.push(op); stats.applied++;
@@ -800,8 +762,9 @@ globalThis.WaffleCollabCRDT = (() => {
           if (op.pos) x.pos = writeReg(x.pos, op.pos, op.ts);
           if (op.f) {
             const skipSpellings = x.parent === DOCS || x.parent === LIB;
+            const isPoly = (op.f.kind ?? x.f.get("kind")?.v) === "polygon";
             for (const [k, v] of Object.entries(op.f)) {
-              if (skipSpellings && k === "layerSpellings") continue;
+              if (skipSpellings && k === "layerSpellings" || isPoly && k === "copperBasis") continue;
               const val = k === "pcbDrawing" ? authoredPcbDrawing(v) : v;
               if (val === undefined) continue;
               x.f.set(k, writeReg(x.f.get(k), val, op.ts)); rememberGeometry(x, k, val, op.ts);
@@ -820,6 +783,7 @@ globalThis.WaffleCollabCRDT = (() => {
           break;
         case "set": {
           if (op.k === "layerSpellings" && (x.parent === DOCS || x.parent === LIB)) break;
+          if (op.k === "copperBasis" && x.f.get("kind")?.v === "polygon") break;
           const val = op.k === "pcbDrawing" ? authoredPcbDrawing(op.v) : op.v;
           x.f.set(op.k, writeReg(x.f.get(op.k), val, op.ts, rank));
           if (!rewind) rememberGeometry(x, op.k, val, op.ts);
@@ -903,12 +867,13 @@ globalThis.WaffleCollabCRDT = (() => {
           if (isObj(drawing) && own(drawing, ART_SIG)) {
             const sig = drawing[ART_SIG];
             delete drawing[ART_SIG];
-            if (hasStaticArtworkPours(drawing) && sig !== undefined) out.sourcePourSignature = sig;
+            if (Copper.hasStaticArtwork(drawing) && sig !== undefined) out.sourcePourSignature = sig;
           }
-          if (!hasStaticArtworkPours(drawing)) delete out.sourcePourSignature;
+          if (!Copper.hasStaticArtwork(drawing)) delete out.sourcePourSignature;
         }
         return out.kind === "pcb" ? Layers.readSettings(out) : out;
       }
+      if (out.kind === "polygon") delete out.copperBasis;
       return objs.get(x.parent)?.f.get("kind")?.v === "pcb" ? Layers.withLayers(out, Layers.keyed) : out;
     }
     function emptyAxis(owner, key, name) {
@@ -1371,7 +1336,7 @@ globalThis.WaffleCollabCRDT = (() => {
     function addOp(o, parent, pos, isDoc) {
       const f = {}, s = {}, isLib = parent === LIB;
       for (const [k, v] of Object.entries(widgetRegisters(o))) {
-        if (k === "id" || (isLib && k === "layerSpellings") || v === undefined) continue;
+        if (k === "id" || (isLib && k === "layerSpellings") || (!isDoc && !isLib && isDerivedItemField(o, k)) || v === undefined) continue;
         const val = isDoc ? authoredDocField(o, k, v) : v;
         if (val === undefined) continue;
         if (seqProp(k, val) && (val.length || PATH_KINDS.has(o.kind))) s[k] = clone(val); else f[k] = clone(val);
@@ -1388,7 +1353,8 @@ globalThis.WaffleCollabCRDT = (() => {
         }
       }
       for (const k of new Set([...Object.keys(cur), ...Object.keys(next)])) {
-        if (k === "id" || (isDoc && (k === "items" || k === "layerSpellings")) || (isLib && k === "layerSpellings")) continue;
+        if (k === "id" || (isDoc && (k === "items" || k === "layerSpellings")) || (isLib && k === "layerSpellings") ||
+            (!isDoc && !isLib && k === "copperBasis" && (next.kind === "polygon" || cur.kind === "polygon"))) continue;
         if (x?.seqs.has(k) && (seqProp(k, next[k]) || next[k] == null && !PATH_KINDS.has(next.kind))) {
           const list = seqList(x.seqs.get(k), minPoints(x, k));
           if (next[k] == null) {
@@ -1431,7 +1397,7 @@ globalThis.WaffleCollabCRDT = (() => {
             Array.isArray(before.points) !== Array.isArray(after.points)) return null;
         const shared = fields(x);
         const equal = fullTable(shared) ? globalThis.WaffleTableData?.equal : undefined;
-        if (!equal?.(shared, before) && canon(shared) !== canon(before)) return null;
+        if (!equal?.(shared, before) && canon(shared) !== canon(withoutCopperBasis(before))) return null;
         items.push({x, parent, shared, after});
       }
       if (structure?.length) return diffStructure(structure, items);
@@ -1508,7 +1474,7 @@ globalThis.WaffleCollabCRDT = (() => {
           checks.push(() => {
             const xs = window.map(o => objs.get(o.id));
             return xs.every((x, i) => inDoc(x) && (!i || byPos(xs[i - 1], x) < 0)) &&
-              run.every(o => canon(fields(objs.get(o.id))) === canon(o));
+              run.every(o => canon(fields(objs.get(o.id))) === canon(withoutCopperBasis(o)));
           });
           k = end + 1;
         }
@@ -1552,7 +1518,7 @@ globalThis.WaffleCollabCRDT = (() => {
           if (!shown || x.parent !== LIB || !library.has(id) || canon(fields(x)) !== canon(withoutLayerSpellings(library.get(id)))) return false;
         } else {
           const inDoc = shown && objs.get(x.parent)?.parent === DOCS, want = docs.has(x.parent) ? itemOf(x.parent, id) : undefined;
-          if (inDoc !== !!want || want && canon(fields(x)) !== canon(want)) return false;
+          if (inDoc !== !!want || want && canon(fields(x)) !== canon(withoutCopperBasis(want))) return false;
         }
       }
       return true;
@@ -1645,7 +1611,7 @@ globalThis.WaffleCollabCRDT = (() => {
     // verify: the last commit could not confirm that the replica holds the editor's project, so
     // the next one compares the whole project (diff) before relying on a journal range again.
     let verify = false;
-    /** @param {any} next @param {{recordUndo?: boolean, followed?: Array<{doc:any, items:any[]}>, updates?: Array<{doc:string, before:any, after:any, tableEdit?:{id:string, before:any, after:any, beforeJSON:string, afterJSON:string, beforeVersion?:object, afterVersion?:object}}>, structure?: Array<{doc:string, items:any[], added:any[], removed:string[]}>, reconcile?: (ops:any[]) => Set<string> | boolean | null, full?: boolean, after?: {batch:any, project:any}}} [options] */
+    /** @param {any} next @param {{recordUndo?: boolean, followed?: Array<{doc:any, items:any[]}>, updates?: Array<{doc:string, before:any, after:any, tableEdit?:{id:string, before:any, after:any, beforeJSON:string, afterJSON:string, beforeVersion?:object, afterVersion?:object}}>, structure?: Array<{doc:string, items:any[], added:any[], removed:string[]}>, reconcile?: (ops:any[]) => Set<string> | null, full?: boolean, after?: {batch:any, project:any}}} [options] */
     function commit(next, {recordUndo = true, followed, updates, structure, reconcile, full = false, after} = {}) {
       // followed: what a peer's change took along here, all that differs right after its patch. No Undo step has it, and
       // those there stay.
@@ -1656,12 +1622,14 @@ globalThis.WaffleCollabCRDT = (() => {
       const unused = left.size ? new Map([...after.project.library, ...after.project.documents].filter(o => left.has(o.id)).map(o => [o.id, canon(o)])) : null;
       const tableOps = full || structure?.length ? null : diffTableEdit(next, updates), /** @type {ScopedOps} */ scoped = full ? null : tableOps ?? diffUpdates(next, updates, structure);
       let ops = scoped && !verify ? scoped : diff(next, unused);
-      const shape = ops === scoped && scoped.check ? scoped : null;
+      let shape = ops === scoped && scoped.check ? scoped : null;
       // The objects a peer holds stay as they are shared, with their children; the caller patches them back into next.
       const refused = ops.length ? reconcile?.(ops) : null;
-      if (refused === true) ops = [];
-      else if (refused instanceof Set && refused.size) ops = ops.filter(op => !refused.has(operationTarget(op)));
-      if (!ops.length) { verify = false; return null; }
+      if (refused instanceof Set && refused.size) {
+        ops = ops.filter(op => !refused.has(operationTarget(op)));
+        shape = null;
+      }
+      if (!ops.length) { verify = !!(refused instanceof Set && refused.size); return null; }
       // The editor's lists this commit reshaped and that matched the view before it (see synced).
       const lists = shape && view && stale && !stale.size && viewDocs ? structure.map(e => [e.items, viewDocs.get(e.doc)])
         .filter(([list, d]) => d && synced.get(list) === (shapes.get(d) || 0)) : [];
@@ -1717,19 +1685,28 @@ globalThis.WaffleCollabCRDT = (() => {
     // Consult local edit policy before consuming any history or stamping a message.
     // Removed records retain their fields in the replica and may be restored by Undo.
     function historyTouches(redo, test) {
-      const group=(redo?redoStack:undoStack).at(-1) || [];
-      for(const {op,prev} of group){
-        if(op.t==="meta"){
-          if(test(null,op.k,op.v,prev?.v,null))return true;
+      const group = (redo ? redoStack : undoStack).at(-1) || [];
+      const memo = new Map(), snap = n => { let o = memo.get(n.id); if (!o) memo.set(n.id, o = fields(n)); return o; };
+      for (const {op, prev} of group) {
+        if (op.t === "meta") {
+          if (test(null, op.k, op.v, prev?.v, null)) return true;
           continue;
         }
-        const id=widgetPath(op.o)?.[1] || op.o, node=objs.get(id);
-        if(!node || reviewOperation(op))continue;
-        const docId=node.parent===DOCS ? id : node.parent;
-        const obj=fields(node);
-        if(test(obj,op.k,op.v,prev?.v,docId))return true;
-        if(node.parent===DOCS && (op.t==="rem" || op.t==="add") &&
-            children(id).some(child=>test(fields(child),undefined,undefined,undefined,id)))return true;
+        if (reviewOperation(op)) continue;
+        const wpath = widgetPath(op.o), id = wpath?.[1] || op.o, node = objs.get(id);
+        if (!node) continue;
+        const key = wpath || op.k?.startsWith(propertyPrefix) || op.k?.startsWith(listPrefix) ? "widget" : op.k;
+        const obj = snap(node);
+        const docIds = new Set();
+        const addDoc = p => { if (p && p !== DOCS && p !== LIB && p !== REVIEW && !widgetPath(p)) docIds.add(p); };
+        if (node.parent === DOCS) docIds.add(id);
+        else addDoc(node.parent);
+        if (op.t === "add" && !wpath) { addDoc(op.p); addDoc(prev?.p?.v); }
+        if (docIds.size) {
+          for (const docId of docIds) if (test(obj, key, op.v, prev?.v, docId)) return true;
+        } else if (test(obj, key, op.v, prev?.v, node.parent)) return true;
+        if (node.parent === DOCS && (op.t === "rem" || op.t === "add") &&
+            children(id).some(child => test(snap(child), undefined, undefined, undefined, id))) return true;
       }
       return false;
     }
@@ -1767,7 +1744,7 @@ globalThis.WaffleCollabCRDT = (() => {
     // A remote batch: every op is checked before any is applied (all or nothing).
     // Bounds every incoming counter: no edits by this replica that it never made, no clock far
     // ahead of ours, no sequence number far past what we hold, a bounded set of authors.
-    function checkCounters({ops = [], snapVv = [], snapExtra = [], maxClock = 0, checkSkew = true}) {
+    function checkCounters({ops = [], snapVv = [], snapExtra = [], maxClock = 0, checkSkew = true, allowFloor = false, checkFloorGap = false}) {
       if (checkSkew && maxClock > clock + LIMITS.skew) throw Error("clock too far ahead");
       const novel = new Set(), simVv = new Map(), simAdd = new Set(), simDel = new Set();
       const curVv = r => simVv.has(r) ? simVv.get(r) : (vv.get(r) || 0);
@@ -1782,7 +1759,10 @@ globalThis.WaffleCollabCRDT = (() => {
         simVv.set(r, cur);
       };
       const floors = [...snapVv];
-      for (const op of ops) if (op.floor && op.ts.r !== replica) floors.push([op.ts.r, op.floor]);
+      if (allowFloor) for (const op of ops) if (op.floor && op.ts.r !== replica) {
+        if (checkFloorGap && op.floor > curVv(op.ts.r) + LIMITS.gap) throw Error("sequence out of range");
+        floors.push([op.ts.r, op.floor]);
+      }
       for (const [r, n] of floors) {
         if (r === replica && n > seqNo) throw Error("sequence out of range");
         if (n > 0) noteAuthor(r);
@@ -1815,6 +1795,7 @@ globalThis.WaffleCollabCRDT = (() => {
     /** @param {any} b @param {{author?: string}} [o] */
     function receive(b, {author} = /** @type {{author?: string}} */ ({})) {
       if (!isObj(b) || !Array.isArray(b.ops) || b.ops.length > LIMITS.ops) { stats.rejected++; throw Error("Rejected a malformed collaboration message."); }
+      const allowFloor = author === undefined || (owner !== undefined && replica === owner);
       let checked;
       try {
         if (author !== undefined && (b.from !== undefined && b.from !== author || typeof author !== "string")) throw Error("sender");
@@ -1823,13 +1804,13 @@ globalThis.WaffleCollabCRDT = (() => {
             (op.reviewRecords !== 1 || op.v !== undefined && (!isObj(op.v.records) || Object.keys(op.v.records).length))))
           throw Error("Update the older editor before sharing Review changes. Its project still holds the original edits.");
         if (author !== undefined && checked.some(op => op.ts.r !== author)) throw Error("an operation by someone else");
-        checkCounters({ops: checked, maxClock: Math.max(0, ...checked.map(op => op.ts.c))});
+        checkCounters({ops: checked, maxClock: Math.max(0, ...checked.map(op => op.ts.c)), allowFloor, checkFloorGap: author !== undefined});
         if (jsonBytes(checked) > LIMITS.value * 16) throw Error("too large");
         for (const op of checked) checkOpSizes(op);
       } catch (e) { stats.rejected++; throw Error("Rejected a collaboration message: " + e.message); }
       const touched = new Set(), dependencies = dependenciesBefore(checked), lost = [];
       for (const op of checked) {
-        const id = apply(op);
+        const id = apply(op, allowFloor);
         if (!id) continue;
         touched.add(id);
         if (op.t === "set" && op.base && op.ts.r !== replica) lost.push(...overridden(op.o, op.k, op.ts, edit => cmp(op.base, edit.ts) < 0));
@@ -1960,9 +1941,9 @@ globalThis.WaffleCollabCRDT = (() => {
         deleted(id, true); // legacy deletion with unknown authorship
       }
     }
-    function filterOwnerReg(reg) {
+    function filterOwnerReg(reg, allowSeed = true) {
       if (!reg) return null;
-      const allowed = r => r === owner || r === "~";
+      const allowed = r => r === owner || (allowSeed && r === "~");
       if (!reg.writers) return allowed(reg.ts.r) ? reg : null;
       const kept = reg.writers.filter(w => allowed(w.r));
       return kept.length ? fromWriters(kept) : null;
@@ -2046,9 +2027,11 @@ globalThis.WaffleCollabCRDT = (() => {
       const read = checked ? (r, tx) => { const reg = r.writers ? fromWriters(r.writers) : r; return tx ? mapRegValue(reg, tx) : reg; } : readReg;
       const value = checked ? v => v : v => { const c = cleanValue(v); if (valueExceeds(c)) throw Error("value too large"); return c; };
       for (const [k, r] of snap.meta) {
-        checkMetaKey(k, "snapshot"); let reg = read(r);
+        checkMetaKey(k, "snapshot");
+        if (UNSHARED.has(k)) { if (!isObj(r)) throw Error("snapshot meta"); checkTs(r.ts); stats.filtered++; continue; }
+        let reg = read(r);
         if (FORMAT_KEYS.has(k) && owner !== undefined) {
-          reg = filterOwnerReg(reg);
+          reg = filterOwnerReg(reg, !meta.has(k));
           if (!reg) { stats.filtered++; continue; }
         }
         if (k === "review" && !snap.reviewRecords && reg.v !== undefined) {
@@ -2081,9 +2064,10 @@ globalThis.WaffleCollabCRDT = (() => {
           if (!details.edits && ts?.c > 0 && !x.tags.has(ts.c + "@" + ts.r)) noteEdit(x, {c: ts.c, r: ts.r});
         };
         const skipSpellings = x.parent === DOCS || x.parent === LIB;
+        const isPoly = f.some(([fk, fr]) => fk === "kind" && fr?.v === "polygon") || x.f.get("kind")?.v === "polygon";
         for (const [k, r] of f) {
           checkFieldKey(k, false, "snapshot");
-          if (skipSpellings && k === "layerSpellings") continue;
+          if (skipSpellings && k === "layerSpellings" || isPoly && k === "copperBasis") continue;
           const reg = k === "pcbDrawing" ? read(r, authoredPcbDrawing) : read(r);
           x.f.set(k, joinReg(x.f.get(k), reg)); rememberGeometry(x, k, reg.v, reg.ts); legacyWitness(reg.ts);
         }
@@ -2177,7 +2161,7 @@ globalThis.WaffleCollabCRDT = (() => {
         }
         const isLib = parent === LIB;
         for (const [k, v] of Object.entries(widgetRegisters(o))) {
-          if (k === "id" || (isLib && k === "layerSpellings") || v === undefined) continue;
+          if (k === "id" || (isLib && k === "layerSpellings") || (!isDoc && !isLib && isDerivedItemField(o, k)) || v === undefined) continue;
           const val = isDoc ? authoredDocField(o, k, v) : v;
           if (val === undefined) continue;
           if (seqProp(k, val) && (val.length || PATH_KINDS.has(o.kind))) {
@@ -2233,11 +2217,11 @@ globalThis.WaffleCollabCRDT = (() => {
       }
       if (doc.pcbDrawing?.sourceHatchSignature !== undefined) {
         delete doc.sourcePourSignature;
-      } else if (hasLivePours(doc.pcbDrawing)) {
-        if (doc.sourcePourSignature === undefined && own(want, "sourcePourSignature") && hasStaticArtworkPours(want.pcbDrawing)) {
+      } else if (Copper.hasLivePours(doc.pcbDrawing)) {
+        if (doc.sourcePourSignature === undefined && own(want, "sourcePourSignature") && Copper.hasStaticArtwork(want.pcbDrawing)) {
           doc.sourcePourSignature = clone(want.sourcePourSignature);
         }
-      } else if (own(want, "sourcePourSignature") && hasStaticArtworkPours(want.pcbDrawing)) {
+      } else if (own(want, "sourcePourSignature") && Copper.hasStaticArtwork(want.pcbDrawing)) {
         if (doc.sourcePourSignature !== want.sourcePourSignature) doc.sourcePourSignature = clone(want.sourcePourSignature);
       } else if (!(Array.isArray(doc.pcbDrawing?.pours) && doc.pcbDrawing.pours.length)) {
         delete doc.sourcePourSignature;
@@ -2249,6 +2233,13 @@ globalThis.WaffleCollabCRDT = (() => {
       if (!Array.isArray(a) || !Array.isArray(b)) return false;
       const cell = rows => rows.find(row => row?.id === hint.cell)?.[hint.field];
       return a.length !== b.length || canon(cell(a)) !== canon(cell(b));
+    }
+    function queueItemWrite(writes, before, after, hint, observe, items) {
+      const changedWidget = tableCellDiffers(before, after, hint);
+      if (!changedWidget && canon(withoutCopperBasis(before)) === canon(after)) return false;
+      if (items) items.push(before);
+      writes.push({before, after, observe, changedWidget});
+      return true;
     }
     function preparePatch(target, touched, observers) {
       // Incoming values always go through the complete model/compatibility validator: the whole
@@ -2278,10 +2269,11 @@ globalThis.WaffleCollabCRDT = (() => {
         docIds.push(id);
       }
       const scopes = [], writes = [], docWrites = [], lists = [], syncs = [], findIn = makeIdLookup();
+      if (top.length) scopes.push({fields: top.map(([k]) => k)});
       for (let d = 0; d < p.documents.length; d++) {
         const doc = target.documents[d], want = p.documents[d], items = [], docIds = placedByDoc?.get(want);
-        let changed = false;
-        if (touch.has(doc.id) && !sameDocFields(doc, want)) { docWrites.push([doc, want]); changed = true; }
+        let docFieldChanged = false, listChanged = false;
+        if (touch.has(doc.id) && !sameDocFields(doc, want)) { docWrites.push([doc, want]); docFieldChanged = true; }
         const observe = observers?.get(doc.id), list = doc.items, wanted = want.items, shape = shapes.get(want) || 0;
         let reorder = list.length !== wanted.length || !where || synced.get(list) !== shape, matched = null;
         if (!reorder && docIds) {
@@ -2294,13 +2286,16 @@ globalThis.WaffleCollabCRDT = (() => {
         }
         const replay = reorder && where && replayPlan(list, want, shape, docIds, hint, observe, findIn);
         if (replay) {
-          lists.push(replay); changed = true; syncs.push([list, shape]);
+          lists.push(replay); listChanged = true; syncs.push([list, shape]);
           for (const w of replay.writes) { items.push(w.before); writes.push(w); }
+          for (const it of replay.added) items.push(it);
+          for (const it of replay.removed) items.push(it);
+          for (const [, it] of replay.to) items.push(it);
         } else if (reorder && (list.length !== wanted.length || (where ? !!docIds : wanted.some(w => touch.has(w.id))))) {
           // Membership or order may have changed: one pass over the list, untouched items in order.
           const have = new Map();
           for (const it of list) if (touch.has(it.id)) have.set(it.id, it);
-          const out = new Array(wanted.length), added = [];
+          const out = new Array(wanted.length), added = [], reordered = [];
           let i = 0, same = list.length === wanted.length;
           for (let j = 0; j < wanted.length; j++) {
             const w = wanted[j];
@@ -2309,28 +2304,31 @@ globalThis.WaffleCollabCRDT = (() => {
               have.delete(w.id);
               if (!cur) { out[j] = clone(w); added.push(out[j]); same = false; continue; }
               out[j] = cur;
-              const changedWidget = tableCellDiffers(cur, w, hint);
-              if (changedWidget || canon(cur) !== canon(w)) { items.push(cur); writes.push({before: cur, after: w, observe, changedWidget}); }
+              queueItemWrite(writes, cur, w, hint, observe, items);
             } else {
               while (i < list.length && touch.has(list[i].id)) i++;
               if (list[i]?.id !== w.id) return full;
               out[j] = list[i++];
             }
-            if (out[j] !== list[j]) same = false;
+            if (out[j] !== list[j]) { same = false; reordered.push(out[j]); }
           }
           while (i < list.length && touch.has(list[i].id)) i++;
           if (i !== list.length) return full;
-          if (!same) { lists.push({list, out, added, removed: [...have.values()], observe}); changed = true; }
+          if (!same) {
+            const removed = [...have.values()];
+            lists.push({list, out, added, removed, observe});
+            listChanged = true;
+            for (const it of added) items.push(it);
+            for (const it of removed) items.push(it);
+            for (const it of reordered) items.push(it);
+          }
           if (where) syncs.push([list, shape]);
         } else if (!reorder) {
           // The list matches: only the touched items, where they are.
           if (where) syncs.push([list, shape]);
           if (matched) for (let k = 0; k < matched.length; k++) {
-            const i = matched[k], before = list[i], after = wanted[i];
-            const changedWidget = tableCellDiffers(before, after, hint);
-            if (!changedWidget && canon(before) === canon(after)) continue;
-            items.push(before);
-            writes.push({before, after, observe, changedWidget});
+            const i = matched[k];
+            queueItemWrite(writes, list[i], wanted[i], hint, observe, items);
           }
         } else for (let i = 0, last = wanted.length - 1; i <= last; i++) {
           const before = list[i], after = wanted[i];
@@ -2339,21 +2337,24 @@ globalThis.WaffleCollabCRDT = (() => {
           if (!touch.has(after.id)) continue;
           // A changed cell in the validated widget proves this field needs
           // replacement. Unchanged cells and other edits use the complete diff.
-          const changedWidget = tableCellDiffers(before, after, hint);
-          if (!changedWidget && canon(before) === canon(after)) continue;
-          items.push(before);
-          writes.push({before, after, observe, changedWidget});
+          queueItemWrite(writes, before, after, hint, observe, items);
         }
-        if (items.length || changed) scopes.push({doc, items});
+        if (items.length || docFieldChanged || listChanged) {
+          const entry = {doc, items};
+          if (docFieldChanged) entry.fields = true;
+          if (listChanged) entry.order = true;
+          scopes.push(entry);
+        }
       }
-      if (top.length && !scopes.length) scopes.push({doc: target.documents[0], items: []});
       return {scopes, revision, apply() {
         for (const [k, v] of top) if (v === undefined) delete target[k]; else target[k] = clone(v);
         for (const [doc, want] of docWrites) writeDocFields(doc, want);
         for (const {before, after, observe, changedWidget} of writes) {
           observe?.(before, after);
-          for (const k of Object.keys(before)) if (!own(after, k)) delete before[k];
+          const keepCopperBasis = before.kind === "polygon" && after.kind === "polygon";
+          for (const k of Object.keys(before)) if (!own(after, k) && !(keepCopperBasis && k === "copperBasis")) delete before[k];
           for (const [k, v] of Object.entries(after)) {
+            if (keepCopperBasis && k === "copperBasis") continue;
             if (k === "widget" && changedWidget || !own(before, k) || canon(before[k]) !== canon(v)) before[k] = clone(v);
           }
         }
@@ -2394,8 +2395,7 @@ globalThis.WaffleCollabCRDT = (() => {
         before.delete(id);
         if (!cur) { const item = clone(w); added.push(item); to.push([i, item]); continue; }
         to.push([i, cur]);
-        const changedWidget = tableCellDiffers(cur, w, hint);
-        if (changedWidget || canon(cur) !== canon(w)) writes.push({before: cur, after: w, observe, changedWidget});
+        queueItemWrite(writes, cur, w, hint, observe);
       }
       removed.push(...before.values());
       // Touched items of this list that kept their place (a field edit beside the change).
@@ -2404,11 +2404,10 @@ globalThis.WaffleCollabCRDT = (() => {
         const id = docIds[k];
         if (placed.has(id) || left.has(id)) continue;
         const i = findIn(list, id);
-        if (i < 0) continue;
+        if (i < 0) return null;
         const x = objs.get(id), j = x ? placeIn(wanted, x) : -1, w = wanted[j];
         if (w?.id !== id) return null;
-        const cur = list[i], changedWidget = tableCellDiffers(cur, w, hint);
-        if (changedWidget || canon(cur) !== canon(w)) writes.push({before: cur, after: w, observe, changedWidget});
+        queueItemWrite(writes, list[i], w, hint, observe);
       }
       return {list, at: change.removed, to, added, removed, observe, writes};
     }
@@ -2430,8 +2429,9 @@ globalThis.WaffleCollabCRDT = (() => {
           if (t(w.id)) {
             if (inner) writeDocFields(cur, w);
             else {
-              for (const k of Object.keys(cur)) if (!(k in w) && !(isLib && k === "layerSpellings")) delete cur[k];
-              for (const [k, v] of Object.entries(w)) if (!(isLib && k === "layerSpellings")) cur[k] = clone(v);
+              const keepCopperBasis = !isLib && cur.kind === "polygon" && w.kind === "polygon";
+              for (const k of Object.keys(cur)) if (!(k in w) && !(isLib && k === "layerSpellings") && !(keepCopperBasis && k === "copperBasis")) delete cur[k];
+              for (const [k, v] of Object.entries(w)) if (!(isLib && k === "layerSpellings") && !(keepCopperBasis && k === "copperBasis")) cur[k] = clone(v);
             }
           }
           if (inner) cur.items = sync(cur.items, w.items, false, w.id);
@@ -2472,5 +2472,5 @@ globalThis.WaffleCollabCRDT = (() => {
     };
   }
 
-  return Object.freeze({create, canon, between, spread, checkOp, cleanValue, reviewOperation, LIMITS, LIB, DOCS});
+  return Object.freeze({create, canon, between, spread, checkOp, cleanValue, reviewOperation, jsonBytes, OP_BODY_LIMIT, LIMITS, LIB, DOCS});
 })();

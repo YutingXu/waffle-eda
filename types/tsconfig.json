@@ -229,6 +229,7 @@
     "../app/packages/pcb-routing/timing-vision.js",
     "../app/kernel/trace/kernel-host.js",
     "../app/kernel/journal/fixed-journal.js",
+    "../app/kernel/journal/journal-diff.js",
     "../app/kernel/journal/journal.js",
     "../app/kernel/transactions/undo-store.js",
     "../app/shared/geometry-graphics/vectorize.js",

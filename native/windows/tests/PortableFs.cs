@@ -77,8 +77,41 @@ namespace Waffle.Windows.Tests
         public byte[] ReadIfExists(string path) => File.Exists(path) ? File.ReadAllBytes(path) : null;
 
         internal Action<string, string> ObserveLockStaging;
+        public string StageLock(string path, byte[] bytes)
+        {
+            var nonce = Guid.NewGuid().ToString("N").Substring(0, 12);
+            var temporary = Path.Combine(Path.GetDirectoryName(path), CollabLocks.PendingName(nonce));
+            bool owned = false;
+            try
+            {
+                using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    owned = true;
+                    stream.Write(bytes, 0, bytes.Length);
+                    stream.Flush(true);
+                }
+                return temporary;
+            }
+            catch { if (owned && File.Exists(temporary)) File.Delete(temporary); throw; }
+        }
+
+        public void CommitStaged(string temporary, string path)
+        {
+            try
+            {
+                ObserveLockStaging?.Invoke(temporary, path);
+                File.Move(temporary, path, true); // rename(2): replaces a link, never follows it
+            }
+            finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        }
+
         public void AtomicWrite(string path, byte[] bytes, bool privateFile, DateTime? modifiedUtc = null, bool collaborationLock = false)
         {
+            if (collaborationLock && !privateFile && !modifiedUtc.HasValue)
+            {
+                CommitStaged(StageLock(path, bytes), path);
+                return;
+            }
             var nonce = Guid.NewGuid().ToString("N").Substring(0, 12);
             var temporary = Path.Combine(Path.GetDirectoryName(path), collaborationLock ? CollabLocks.PendingName(nonce) : "." + Path.GetFileName(path) + "." + nonce + ".tmp");
             bool owned = false;

@@ -5,7 +5,7 @@ if (!globalThis.WaffleMentionsParse && typeof require === "function") require(".
 // review comments and to-do lists. Pure model helpers work headless in Node tests.
 globalThis.WaffleMentions = (() => {
   const G = globalThis;
-  const {TRIGGER, MENTION, cleanLine, formatMention, mentions, segments} = G.WaffleMentionsParse;
+  const {TRIGGER, MENTION, cleanLine, formatMention, matchTrigger, mentions, segments} = G.WaffleMentionsParse;
   const lower = s => String(s ?? "").trim().toLowerCase();
   const natural = typeof Intl !== "undefined" ? new Intl.Collator("en", {numeric: true, sensitivity: "base"}) : {compare: (a, b) => (a < b ? -1 : a > b ? 1 : 0)};
 
@@ -88,7 +88,7 @@ globalThis.WaffleMentions = (() => {
       out.push({name, detail});
     };
     for (const p of G.WaffleCollabPresence?.people?.() || []) add(p.name, p.detail || "Collaborator");
-    const selfName = G.WafflePref?.get?.("collab.displayName", "") || G.WaffleKernelHost.pref("collab.displayName", "") || G.WaffleReviewCommentsUI?.author?.("");
+    const selfName = G.WafflePref?.get?.("collab.displayName", "") || G.WaffleKernelHost.pref("collab.displayName", "") || G.WaffleReviewComments?.defaultAuthor?.("");
     if (selfName && selfName !== "Reviewer") add(selfName, "You");
     for (const rec of Object.values(project?.review?.records || {})) {
       if (rec?.author) add(rec.author, "Comment author");
@@ -722,15 +722,15 @@ globalThis.WaffleMentions = (() => {
       const before = (el.value || "").slice(0, caret);
       const project = resolveProject();
       const currentDoc = resolveDoc();
-      const m = opts.mentions !== false ? TRIGGER.exec(before) : null;
+      const m = opts.mentions !== false ? matchTrigger(before) : null;
       const dot = !m && opts.fields !== false && G.WaffleNoteFields?.dotTrigger ? G.WaffleNoteFields.dotTrigger(before) : null;
       if (!m && !dot) { hide(); return; }
       if (!project) { hide(); return; }
       const rows = m
-        ? complete(project, currentDoc, m[2] ?? m[3] ?? "", {kinds: opts.kinds, limit: opts.limit ?? 10, host: opts.host || G.WaffleNavHost})
+        ? complete(project, currentDoc, m.query, {kinds: opts.kinds, limit: opts.limit ?? 10, host: opts.host || G.WaffleNavHost})
         : G.WaffleNoteFields.completeForOwner(project, currentDoc, dot.owner, dot.fieldPrefix, opts.limit ?? 12);
       if (!rows.length) { hide(); return; }
-      match = {start: caret - (m ? m[0].length - m[1].length : dot.length), end: caret, quoted: !!(m && m[2] != null)};
+      match = {start: caret - (m ? m.length : dot.length), end: caret, quoted: !!m?.quoted};
       items = rows;
       active = 0;
       list.replaceChildren(...rows.map((row, idx) => {
@@ -796,7 +796,7 @@ globalThis.WaffleMentions = (() => {
     return destroy;
   }
 
-  const exported = Object.freeze({TRIGGER, MENTION, mentions, segments, complete, createResolver, resolveTarget, pulse, pulseState: () => activePulse ? {...activePulse} : null, jump, followField, attachInput});
+  const exported = Object.freeze({TRIGGER, MENTION, matchTrigger, mentions, segments, complete, createResolver, resolveTarget, pulse, pulseState: () => activePulse ? {...activePulse} : null, jump, followField, attachInput});
   WaffleKernelHost.provide("mentions", exported);
   return exported;
 })();

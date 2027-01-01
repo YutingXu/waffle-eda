@@ -1,28 +1,38 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Pull causal pages from explicitly shared libraries over the existing authenticated live
 // session. There is no timer. A join, reconnect or new local record announces availability.
 // Persist a complete page before asking for the next one. Replaying any page is harmless.
 globalThis.WaffleGroupSync = (() => {
   const LIMIT = 128, PAGE = 512 * 1024;
+  // Request the next page after the transport's receive-rate window when necessary.
+  // Local BroadcastChannel and direct WebRTC do not have the relay's outgoing pacer.
+  function createPacer(active) {
+    const traffic = new Map();
+    return {
+      async pace(from, bytes, more) {
+        if (!active(from)) return;
+        const now = Date.now();
+        for (const [peer, w] of traffic) if (!w.wake && now - w.start >= 10250) traffic.delete(peer);
+        let window = traffic.get(from);
+        if (!window || now - window.start >= 10250) { window?.wake?.(); window = {start: now, bytes: 0, messages: 0}; traffic.set(from, window); }
+        window.bytes += bytes; window.messages += 4 + Math.ceil(bytes / (256 * 1024));
+        if (more && (window.bytes >= 6 * 1024 * 1024 || window.messages >= 220)) {
+          await new Promise(resolve => {
+            const timer = setTimeout(resolve, Math.max(0, window.start + 10250 - Date.now()));
+            window.wake = () => { clearTimeout(timer); resolve(); };
+          });
+          delete window.wake;
+          if (traffic.get(from) === window) traffic.delete(from);
+        }
+      },
+      drop(from) { traffic.get(from)?.wake?.(); traffic.delete(from); },
+      reset() { for (const window of traffic.values()) window.wake?.(); traffic.clear(); }
+    };
+  }
   function create({current, accept, send, offered, error}) {
     const reading = new Map(), offers = new Map(), outgoing = new Map(), sizes = new WeakMap();
-    const traffic = new Map();
-    // Request the next page after the transport's receive-rate window when necessary.
-    // Local BroadcastChannel and direct WebRTC do not have the relay's outgoing pacer.
-    async function pace(from, bytes, more) {
-      const now = Date.now();
-      let window = traffic.get(from);
-      if (!window || now - window.start >= 10250) { window = {start: now, bytes: 0, messages: 0}; traffic.set(from, window); }
-      window.bytes += bytes; window.messages += 4 + Math.ceil(bytes / (256 * 1024));
-      if (more && (window.bytes >= 6 * 1024 * 1024 || window.messages >= 220)) {
-        await new Promise(resolve => {
-          const timer = setTimeout(resolve, Math.max(0, window.start + 10250 - Date.now()));
-          window.wake = () => { clearTimeout(timer); resolve(); };
-        });
-        if (traffic.get(from) === window) traffic.delete(from);
-      }
-    }
-    const resetTraffic = () => { for (const window of traffic.values()) window.wake?.(); traffic.clear(); };
+    const pacer = createPacer(from => !closed && reading.has(from));
     const sizeOf = e => { if (!sizes.has(e)) sizes.set(e, JSON.stringify(e).length); return sizes.get(e); };
     const queues = new Map();
     let selected = null, closed = false, accepting = Promise.resolve();
@@ -41,7 +51,7 @@ globalThis.WaffleGroupSync = (() => {
     const group = () => selected && current(selected);
     const post = (op, payload, to) => { if (!closed) send({op, ...payload, ...(to ? {to} : {})}); };
     const offer = to => { if (group()) post("offer", {library: group().info}, to); };
-    const refresh = () => { reading.clear(); offers.clear(); outgoing.clear(); resetTraffic(); if (!closed) { post("find", {}); offer(); } };
+    const refresh = () => { reading.clear(); offers.clear(); outgoing.clear(); pacer.reset(); if (!closed) { post("find", {}); offer(); } };
     function select(id) { selected = id; refresh(); }
     const list = (from, at) => { reading.set(from, {at, again: reading.get(from)?.again}); post("list", {group: selected, at}, from); };
     function finish(from, msg) {
@@ -50,6 +60,11 @@ globalThis.WaffleGroupSync = (() => {
       if (msg.next !== null) list(from, msg.next);
       else if (job.again) { reading.delete(from); list(from, 0); }
       else reading.delete(from);
+    }
+    async function completePage(g, job, from, items, bytes) {
+      if (!await acceptSerial(g.info, items, from) || closed || reading.get(from) !== job) return;
+      await pacer.pace(from, bytes, job.next !== null);
+      if (!closed && group()?.info.id === g.info.id && reading.get(from) === job) finish(from, job);
     }
     async function receive(msg, from) {
       if (closed || !msg || !from) return;
@@ -117,21 +132,17 @@ globalThis.WaffleGroupSync = (() => {
         if (held > 64 * 1024 * 1024) throw Error("Too many large library revisions are arriving. Sync again.");
         (job.pieces ||= []).push(msg.data);
         if (job.offset < job.total) {
-          await pace(from, msg.data.length * 3, true);
+          await pacer.pace(from, msg.data.length * 3, true);
           if (!closed && reading.get(from) === job) post("want", {...head, ids: job.want, offset: job.offset}, from);
         }
         else {
           const e = JSON.parse(job.pieces.join(""));
           if (e.key !== msg.key) throw Error("The group revision identifier differs from its transfer.");
-          if (!await acceptSerial(g.info, [e], from) || closed) return;
-          await pace(from, msg.data.length * 3, job.next !== null);
-          if (!closed && group()?.info.id === msg.group && reading.get(from) === job) finish(from, job);
+          await completePage(g, job, from, [e], msg.data.length * 3);
         }
       } else if (msg.op === "records" && job.want && Array.isArray(msg.items) && msg.items.length === job.want.length &&
         msg.items.every((e, i) => e?.key === job.want[i])) {
-        if (!await acceptSerial(g.info, msg.items, from) || closed) return;
-        await pace(from, msg.items.reduce((n, e) => n + sizeOf(e) * 3, 0), job.next !== null);
-        if (!closed && group()?.info.id === msg.group && reading.get(from) === job) finish(from, job);
+        await completePage(g, job, from, msg.items, msg.items.reduce((n, e) => n + sizeOf(e) * 3, 0));
       }
     }
     return {select, refresh, announce(from) {
@@ -140,16 +151,16 @@ globalThis.WaffleGroupSync = (() => {
       else offer();
     }, offers, selected: () => selected,
       receive(msg, from) {
-        if (!from) return Promise.resolve();
+        if (closed || !from) return Promise.resolve();
         const prev = queues.get(from) || Promise.resolve();
-        const next = prev.then(() => receive(msg, from)).catch(e => { reading.delete(from); error?.(e.message); });
+        const next = prev.then(() => receive(msg, from)).catch(e => { reading.delete(from); if (!closed) error?.(e.message); });
         queues.set(from, next);
         next.finally(() => { if (queues.get(from) === next) queues.delete(from); });
         return next;
       },
-      disconnect() { reading.clear(); offers.clear(); outgoing.clear(); resetTraffic(); },
-      left(from) { reading.delete(from); offers.delete(from); outgoing.delete(from); traffic.get(from)?.wake?.(); traffic.delete(from); },
-      close() { closed = true; selected = null; reading.clear(); offers.clear(); outgoing.clear(); resetTraffic(); }};
+      disconnect() { reading.clear(); offers.clear(); outgoing.clear(); pacer.reset(); },
+      left(from) { reading.delete(from); offers.delete(from); outgoing.delete(from); pacer.drop(from); },
+      close() { closed = true; selected = null; reading.clear(); offers.clear(); outgoing.clear(); pacer.reset(); }};
   }
   // A library-only room uses the same WebRTC, relay, crypto and peer verification as a live
   // project. Its invitation cannot be pasted into Share to request a project snapshot.
@@ -170,49 +181,63 @@ globalThis.WaffleGroupSync = (() => {
   }
   async function room(info, invite, handlers, options) {
     const G = globalThis, T = G.WaffleCollabTransport, host = !invite;
-    const relay = invite?.relay || G.WafflePref?.get?.("collab.relay", "") || "local";
+    const relay = invite?.relay || G.WaffleKernelHost.pref("collab.relay", "") || "local";
     const salt = invite?.salt || T.newSalt(), key = invite?.roomKey || T.newRoomKey();
     let token;
     if (host) try {
       const h = JSON.parse(G.localStorage?.getItem("atrium.collab.hostToken") || "null");
       if (h?.relay === relay && typeof h.token === "string") token = h.token;
     } catch { /* no host invitation */ }
-    let t, closed = false, started = false, drainTimer = 0;
+    let t, closed = false, connected = false, started = false, drainTimer = 0;
     const early = [];
-    const cancelled = () => closed || !!options?.cancelled?.();
+    const connectCancelled = () => closed || !!options?.cancelled?.();
     const deliver = (body, from) => {
-      if (!cancelled() && body && (!body.to || body.to === t.peer)) handlers.receive(body, from);
+      if (!closed && body && (!body.to || body.to === t.peer)) handlers.receive(body, from);
+    };
+    const deliverState = (state, detail) => {
+      if (closed) return;
+      if (state === "open" || state === "resync") handlers.opened();
+      else if (state === "left") handlers.left(detail.peer);
+      else if (state === "offline" || state === "error" || state === "ended") handlers.offline();
+      handlers.state?.(state, detail);
+    };
+    const closeTransport = () => {
+      if (closed) return;
+      closed = true;
+      if (drainTimer) { clearTimeout(drainTimer); drainTimer = 0; }
+      early.length = 0;
+      t?.close?.();
     };
     const drain = () => {
       if (drainTimer) { clearTimeout(drainTimer); drainTimer = 0; }
       if (started) return;
       started = true;
-      if (cancelled()) { closed = true; early.length = 0; return; }
-      for (const [body, from] of early.splice(0)) {
-        if (cancelled()) { early.length = 0; break; }
-        deliver(body, from);
+      if (closed || (!connected && connectCancelled())) { closeTransport(); return; }
+      for (const [kind, a, b] of early.splice(0)) {
+        if (closed) { early.length = 0; break; }
+        if (kind === "state") deliverState(a, b);
+        else deliver(a, b);
       }
     };
-    t = await T.connect({url: relay, roomKey: key, salt, host: invite?.host, hostToken: token, path: G.WafflePref?.get?.("collab.path", "auto"),
-      cancelled,
+    t = await T.connect({url: relay, roomKey: key, salt, host: invite?.host, hostToken: token, path: G.WaffleKernelHost.pref("collab.path", "auto"),
+      cancelled: connectCancelled,
       owner: host ? Array.from(G.crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("") : undefined,
       onMessage(kind, body, from) {
-        if (cancelled() || kind !== "group-library" || !body) return;
-        if (!t || !started) { early.push([body, from]); return; }
+        if (closed || (!connected && connectCancelled()) || kind !== "group-library" || !body) return;
+        if (!t || !started) { early.push(["msg", body, from]); return; }
         deliver(body, from);
       }, onState(state, detail) {
-        if (cancelled()) return;
-        if (state === "open" || state === "resync") handlers.opened();
-        else if (state === "left") handlers.left(detail.peer);
-        else if (state === "offline" || state === "error" || state === "ended") handlers.offline();
-        handlers.state?.(state, detail);
+        if (closed || (!connected && connectCancelled())) return;
+        if (!t || !started) { early.push(["state", state, detail]); return; }
+        deliverState(state, detail);
       }});
-    if (cancelled()) { closed = true; early.length = 0; t.close(); return null; }
+    if (connectCancelled()) { closeTransport(); return null; }
+    connected = true;
     drainTimer = setTimeout(drain, 0);
     return {invitation: host ? invitation(info, relay, key, salt, t.peer) : null,
       send(body) { if (!closed && t.state === "open") return t.send("group-library", body); },
       drain,
-      close() { closed = true; if (drainTimer) { clearTimeout(drainTimer); drainTimer = 0; } early.length = 0; t.close(); }};
+      close: closeTransport};
   }
   return Object.freeze({create, room, parseInvitation});
 })();

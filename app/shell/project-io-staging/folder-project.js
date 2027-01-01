@@ -1,6 +1,7 @@
 "use strict";
 if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
+if (!globalThis.WaffleCommit && typeof require === "function") require("../../kernel/transactions/commit.js");
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
 if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../../kernel/records/revision-record.js");
 if (!globalThis.WaffleFormat2Units && typeof require === "function") require("../../kernel/format2/format-2-units.js");
@@ -381,7 +382,7 @@ globalThis.WaffleFolderProject = (() => {
       });
       if (others && (settings || edited.length)) for (const doc of owners.values()) {
         if (doc.kind !== "pcb" || here.has(doc.id) || !ownerHere(doc.id) || conflicts.has(doc.id) || !api.canEdit(doc.id) || saved.get(doc.id)?.upgradePending ||
-            WaffleKernelHost.collab()?.isDocumentBlocked?.(doc.id)) continue;
+            WaffleCommit.collab.isDocumentBlocked(doc.id)) continue;
         const used = settings || definitionsOf({documents:[doc],library:project.library});
         if (!settings && !edited.some(row => used.has(row.id))) continue;
         const copperBases = WaffleCopper.priorBases(doc,project,true);
@@ -1891,10 +1892,9 @@ globalThis.WaffleFolderProject = (() => {
           throw Object.assign(Error(stale), {code:"followed"});
         }
         timing?.start();
-        const collab = WaffleKernelHost.collab();
         // The worker can prepare a plan while the host refreshes ownership. The plan is
         // still private, and a refusal must discard its token before the next queued write.
-        const ownershipCheck = typeof collab?.beforeSave === "function" && collab.lockingActive?.() ? collab.beforeSave(api,written) : null;
+        const ownershipCheck = WaffleCommit.collab.beforeSave(api,written);
         const ownership = ownershipCheck && typeof ownershipCheck.then === "function" ? ownershipCheck.catch(error => ({error})) : null;
         const sidecars = sidecarEdit ? await takeSidecars(readAbort.signal) : null;
         const planned = await projectPlan(projectEdit?.value,{duringWrite:true}), {revisions,revisionAssets} = planned;

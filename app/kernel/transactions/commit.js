@@ -1,35 +1,39 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
+if (!globalThis.WaffleCopper && typeof require === "function") require("../geometry/copper.js");
 // Unified design commit pipeline (app/kernel/transactions/commit.js): locks, collab policy, followers, revision guard.
 globalThis.WaffleCommit = (() => {
-  const R = () => globalThis.WaffleRevisionRecord, L = () => globalThis.Waffle.locks;
-  const collab = () => globalThis.WaffleKernelHost?.collab?.() || null;
+  const R = () => globalThis.WaffleRevisionRecord, L = () => globalThis.Waffle.locks, Copper = globalThis.WaffleCopper;
+  const policy = () => globalThis.WaffleKernelHost?.get?.("collab") || null;
+  function documentClosed(id, opts) {
+    const p = policy();
+    if (!p) return "";
+    if (typeof p.guardDocument === "function") return p.guardDocument(id, opts) || "";
+    if (typeof p.isDocumentBlocked === "function" && p.isDocumentBlocked(id)) return "Document " + id + " is locked by another editing session.";
+    return "";
+  }
+  const isDocumentBlocked = id => !!documentClosed(id, {silent: true});
+  const objectsHeld = (ids, opts) => { const p = policy(); return typeof p?.guardObjects === "function" ? p.guardObjects(ids, opts) || "" : ""; };
+  const objectsBlocked = ids => { const p = policy(); return typeof p?.objectsBlocked === "function" ? !!p.objectsBlocked(ids) : !!objectsHeld(ids, {silent: true}); };
+  const lockedIds = () => { const p = policy(); return typeof p?.lockedIds === "function" ? p.lockedIds() : null; };
+  const lockingActive = () => { const p = policy(); return typeof p?.lockingActive === "function" ? !!p.lockingActive() : !!(p?.beforeSave || p?.guardDocument || p?.isDocumentBlocked); };
+  const beforeSave = (api, ids) => { const p = policy(); return lockingActive() && typeof p?.beforeSave === "function" ? p.beforeSave(api, ids) : null; };
+  const liveActive = () => !!policy()?.liveActive?.();
+  const historyAvailability = () => policy()?.historyAvailability?.() ?? null;
+  const liveUndo = (redo, opts) => { const p = policy(); return typeof p?.undo === "function" ? (p.undo(redo, opts) ?? null) : null; };
+  const flushCollab = () => policy()?.flush?.();
+  const leaveCollab = immediate => policy()?.leave?.(immediate);
+  const collab = Object.freeze({policy, documentClosed, isDocumentBlocked, objectsHeld, objectsBlocked, lockedIds, lockingActive, beforeSave, liveActive, historyAvailability, undo: liveUndo, flush: flushCollab, leave: leaveCollab});
 
   // Canonical structural diff of object/document/library IDs changed between two project snapshots.
-  // Skips derived live pour caches (matching collab-crdt.js) while comparing authored document metadata.
-  const DERIVED_PCB_DRAWING = new Set(["pourSignatures", "pourBoardSignatures", "pourSignatureVersion", "importedPourSignature", "pourUnverified"]);
-  const isDerivedPcbKey = k => k !== "pours" && k !== "sourceHatchSignature" &&
-    (globalThis.WaffleCopper?.isDerived ? globalThis.WaffleCopper.isDerived(k) : DERIVED_PCB_DRAWING.has(k) || /^wafflePourUnverified(?:[1-9][0-9]*)?$/.test(k));
-  const hasStaticArtworkPours = d => !!d && typeof d === "object" && !Array.isArray(d) &&
-    d.sourceFill !== true && Array.isArray(d.pours) && d.pours.some(r => r && r.polygon == null);
-  function authoredPcbDrawing(v) {
-    if (!v || typeof v !== "object" || Array.isArray(v)) return v;
-    const sourceFill = v.sourceFill === true, dropSourceFill = sourceFill && v.sourceHatchSignature === undefined;
-    const staticPours = Array.isArray(v.pours) && !sourceFill ? v.pours.filter(r => r && r.polygon == null) : null;
-    const out = {};
-    for (const k of Object.keys(v).sort()) {
-      if (v[k] === undefined || isDerivedPcbKey(k) || (k === "sourceFill" && dropSourceFill)) continue;
-      if (k === "pours") { if (staticPours?.length) out.pours = staticPours; continue; }
-      out[k] = v[k];
-    }
-    return Object.keys(out).length ? out : undefined;
-  }
+  // Skips derived live pour caches (via WaffleCopper) while comparing authored document metadata.
   function docMetaJSON(doc) {
     if (!doc || typeof doc !== "object") return "";
-    const out = {}, staticPours = hasStaticArtworkPours(doc.pcbDrawing);
+    const out = {}, staticPours = Copper.hasStaticArtwork(doc.pcbDrawing);
     for (const k of Object.keys(doc).sort()) {
       if (k === "items" || doc[k] === undefined) continue;
       if (k === "sourcePourSignature") { if (staticPours) out[k] = doc[k]; continue; }
-      if (k === "pcbDrawing" && doc.kind === "pcb") { const d = authoredPcbDrawing(doc[k]); if (d !== undefined) out[k] = d; continue; }
+      if (k === "pcbDrawing" && doc.kind === "pcb") { const d = Copper.authoredDrawing(doc[k]); if (d !== undefined) out[k] = d; continue; }
       out[k] = doc[k];
     }
     return JSON.stringify(out);
@@ -97,62 +101,55 @@ globalThis.WaffleCommit = (() => {
     if (!touched) for (const d of host.documents?.(state) || []) docs.add(d);
     return [...docs];
   }
-  const docIdOf = v => typeof v === "string" ? v : v?.id || "";
-  function addDocIds(out, list) {
+  const idOf = v => typeof v === "string" ? v : typeof v?.id === "string" ? v.id : "";
+  function addIds(out, list) {
     if (!list) return;
-    if (typeof list === "string" || typeof list.id === "string") { const id = docIdOf(list); if (id) out.add(id); return; }
-    if (typeof list[Symbol.iterator] === "function") for (const x of list) { const id = docIdOf(x); if (id) out.add(id); }
+    const single = idOf(list);
+    if (single) { out.add(single); return; }
+    if (typeof list[Symbol.iterator] === "function") for (const x of list) { const id = idOf(x); if (id) out.add(id); }
   }
   const hintTouchesDoc = h => !!h && typeof h === "object" && !h.kind && !!h.doc && !!(h.items?.length || h.fields === true || h.fields?.length || (!("items" in h) && !("fields" in h)));
   function addHintDocs(out, hint) {
     if (!hint) return;
-    for (const h of Array.isArray(hint) ? hint.flat(Infinity) : [hint]) if (hintTouchesDoc(h)) { const id = docIdOf(h.doc); if (id) out.add(id); }
+    for (const h of Array.isArray(hint) ? hint.flat(Infinity) : [hint]) if (hintTouchesDoc(h)) addIds(out, h.doc);
   }
+  const didChanged = e => !!e && typeof e === "object" && !!(e.items?.length || e.teardrops?.length || e.followed?.length || e.library?.length || e.meanders || e.changed || e.items?.message || e.items?.overridden);
+  const followerChanged = r => !!r && !!(r.unknown || r.moved || r.touched?.length || r.held?.length || (Array.isArray(r.did) && r.did.some(didChanged)));
   function addFollowerDocs(out, r) {
     if (!r) return;
     addHintDocs(out, r.touched);
-    if (Array.isArray(r.did)) for (const e of r.did) if (e && typeof e === "object" && e.doc && (e.items?.length || e.teardrops?.length || e.followed?.length || e.meanders || e.changed || e.items?.message || e.items?.overridden)) {
-      const id = docIdOf(e.doc); if (id) out.add(id);
-    }
-  }
-  const addId = (out, v) => { const id = typeof v === "string" ? v : v?.id; if (typeof id === "string" && id) out.add(id); };
-  function addIds(out, list) {
-    if (!list) return;
-    if (typeof list === "string" || typeof list.id === "string") { addId(out, list); return; }
-    if (typeof list[Symbol.iterator] === "function") for (const x of list) addId(out, x);
+    if (Array.isArray(r.did)) for (const e of r.did) if (e?.doc && didChanged(e)) addIds(out, e.doc);
   }
   function addHintIds(out, hint) {
     if (!hint) return;
     for (const h of Array.isArray(hint) ? hint.flat(Infinity) : [hint]) {
       if (!h) continue;
-      if (typeof h === "string" || h.kind) { addId(out, h); continue; }
+      if (typeof h === "string" || h.kind) { addIds(out, h); continue; }
       addIds(out, h.items);
       if (Array.isArray(h.library)) addIds(out, h.library);
-      if ((h.fields === true || h.fields?.length) && h.doc) addId(out, h.doc);
+      if (h.doc && (h.fields === true || h.fields?.length || (!("items" in h) && !("fields" in h)))) addIds(out, h.doc);
     }
   }
   function collabClosed(ids) {
-    const p = collab(); if (!p) return "";
-    for (const id of ids) {
-      if (typeof p.guardDocument === "function") { const why = p.guardDocument(id, {silent: true}); if (why) return why; }
-      else if (typeof p.isDocumentBlocked === "function" && p.isDocumentBlocked(id)) return "Document " + id + " is locked by another editing session.";
-    }
+    for (const id of ids) { const why = documentClosed(id, {silent: true}); if (why) return why; }
     return "";
   }
-  const collabHeld = ids => typeof collab()?.guardObjects === "function" ? collab().guardObjects(ids, {silent: true}) || "" : "";
-  const hasClosedGate = host => { const c = collab(); return typeof host.closed === "function" || typeof c?.guardDocument === "function" || typeof c?.isDocumentBlocked === "function"; };
-  const hasHeldGate = host => typeof host.held === "function" || typeof collab()?.guardObjects === "function";
-  const askHeld = (host, ids) => typeof host.held === "function" ? host.held(ids) || "" : collabHeld(ids);
-  const upfrontDocs = w => Array.isArray(w.documents) ? w.documents : w.doc ? [docIdOf(w.doc)].filter(Boolean) : [];
+  const collabEnabled = host => host?.skipCollab !== true;
+  const hasCollabDocGate = () => { const p = policy(); return !!p && (typeof p.lockingActive === "function" ? !!p.lockingActive() : typeof p.guardDocument === "function" || typeof p.isDocumentBlocked === "function"); };
+  const hasCollabHeldGate = () => { const p = policy(); return typeof p?.guardObjects === "function" && (typeof p.objectsBlocked !== "function" || !!p.objectsBlocked(null)); };
+  const hasClosedGate = host => typeof host.closed === "function" || (collabEnabled(host) && hasCollabDocGate());
+  const hasHeldGate = host => typeof host.held === "function" || (collabEnabled(host) && hasCollabHeldGate());
+  const askHeld = (host, ids) => (typeof host.held === "function" && host.held(ids)) || (collabEnabled(host) && objectsHeld(ids, {silent: true})) || "";
+  const upfrontDocs = w => Array.isArray(w.documents) ? w.documents : w.doc ? [idOf(w.doc)].filter(Boolean) : [];
   function checkClosed(host, work, ids, checkedDocs, callWhenEmpty = false) {
     const fresh = [];
-    if (ids) for (const x of ids) { const id = docIdOf(x); if (id && (!checkedDocs || !checkedDocs.has(id))) { checkedDocs?.add(id); fresh.push(id); } }
+    if (ids) for (const x of ids) { const id = idOf(x); if (id && (!checkedDocs || !checkedDocs.has(id))) { checkedDocs?.add(id); fresh.push(id); } }
     if (!fresh.length) {
       if (!callWhenEmpty || typeof host.closed !== "function") return null;
       const reason = host.closed({...work, documents: work.documents || []});
       return reason ? {code: "closed", reason} : null;
     }
-    const reason = (typeof host.closed === "function" && host.closed({...work, documents: fresh})) || collabClosed(fresh);
+    const reason = (typeof host.closed === "function" && host.closed({...work, documents: fresh})) || (collabEnabled(host) && collabClosed(fresh));
     return reason ? {code: "closed", reason} : null;
   }
   function checkHeld(host, items, {unknownAll = false, seen = null} = {}) {
@@ -173,7 +170,7 @@ globalThis.WaffleCommit = (() => {
   function begin(host, {documents, doc, items, scoped = false, gesture = false} = {}) {
     const work = {host, project: host.project(), documents, doc, items, scoped, gesture, journal: host.journal?.(), checkedDocs: new Set()};
     const near = documents && work.project.documents.filter(d => documents.includes(d.id));
-    const no = (!gesture && refusal(work, work.checkedDocs)) || checkHeld(host, work.items, {unknownAll: !gesture && scoped}) || unready(work.project, near || work.project.documents, host.failed);
+    const no = (!gesture && refusal(work, work.checkedDocs)) || checkHeld(host, work.items, {unknownAll: !gesture && scoped && typeof host.changedIds !== "function"}) || unready(work.project, near || work.project.documents, host.failed);
     if (no) return {refused: no};
     const before = () => { for (const f of followers) if (f.before && !lacks(f).length) f.before(work, ...code(f)); };
     if (gesture) before();
@@ -205,8 +202,8 @@ globalThis.WaffleCommit = (() => {
       }
       work.docs = documentsOf(work);
       if (hasClosedGate(host)) {
-        const mutatedDocs = new Set(); addDocIds(mutatedDocs, work.docs); addHintDocs(mutatedDocs, work.touched);
-        if (work.touched && typeof host.documents === "function") addDocIds(mutatedDocs, host.documents(state, work.touched));
+        const mutatedDocs = new Set(); addIds(mutatedDocs, work.docs); addHintDocs(mutatedDocs, work.touched);
+        if (work.touched && typeof host.documents === "function") addIds(mutatedDocs, host.documents(state, work.touched));
         const curDocIds = new Set((project.documents || []).map(d => d?.id).filter(Boolean));
         for (const id of work.beforeDocIds || []) if (!curDocIds.has(id)) mutatedDocs.add(id);
         if (mutated?.size) { for (const id of curDocIds) if (mutated.has(id)) mutatedDocs.add(id); for (const id of work.beforeDocIds || []) if (mutated.has(id)) mutatedDocs.add(id); }
@@ -227,7 +224,8 @@ globalThis.WaffleCommit = (() => {
       const followerDocs = new Set();
       for (const f of followers) {
         if (!f.settle || lacks(f).length) continue;
-        ranFollower = true; const r = f.settle(work, ...code(f)); if (!r) continue;
+        const r = f.settle(work, ...code(f)); if (!r) continue;
+        if (followerChanged(r)) ranFollower = true;
         followed.set(f.id, r.did); if (r.notes) notes.push(...r.notes); if (r.moved) copied = true; if (r.unknown) unknown = true;
         if (r.touched?.length) more.push(...r.touched);
         addFollowerDocs(followerDocs, r);
@@ -241,7 +239,7 @@ globalThis.WaffleCommit = (() => {
       if (ranFollower) {
         const afterTouched = declared && more.length ? [declared, more].flat() : declared;
         if (hasClosedGate(host)) {
-          if (typeof host.documents === "function") addDocIds(followerDocs, host.documents(state, afterTouched));
+          if (typeof host.documents === "function") addIds(followerDocs, host.documents(state, afterTouched));
           const afterDocIds = new Set((project.documents || []).map(d => d?.id).filter(Boolean));
           for (const id of work.beforeDocIds || []) if (!afterDocIds.has(id)) followerDocs.add(id);
           const closedNo = checkClosed(host, work, followerDocs, checkedDocs, false); if (closedNo) stop(closedNo);
@@ -283,11 +281,11 @@ globalThis.WaffleCommit = (() => {
     if (rev) return {code: "revision", reason: rev};
     if (hasClosedGate(host)) {
       const docs = new Set();
-      if (typeof host.documents === "function") addDocIds(docs, host.documents(state));
+      if (typeof host.documents === "function") addIds(docs, host.documents(state));
       const wasDocs = state?.was?.documents || state?.documents, nowDocs = host.project?.()?.documents;
       if (Array.isArray(wasDocs) && Array.isArray(nowDocs)) {
         const curIds = new Set(nowDocs.map(d => d?.id).filter(Boolean));
-        for (const d of wasDocs) { const id = docIdOf(d); if (id && !curIds.has(id)) docs.add(id); }
+        for (const d of wasDocs) { const id = idOf(d); if (id && !curIds.has(id)) docs.add(id); }
       }
       const closedNo = checkClosed(host, {host, project: host.project?.(), documents: [...docs]}, docs, new Set(), false);
       if (closedNo) return closedNo;
@@ -306,11 +304,11 @@ globalThis.WaffleCommit = (() => {
     settle(work, B) {
       const {project, touched, designators, report} = work, did = []; let unknown = false;
       for (const doc of work.docs) try { did.push({doc, ...B.settle(doc, project, work.defs(), {touched: touched && [touched].flat(), designators, report})}); } catch (e) { report(e); unknown = true; globalThis.Waffle.pruneOrphanMeanders(doc); }
+      if (!unknown && !work.reopened && did.every(r => !r.teardrops?.length && !r.followed?.length && !r.library?.length && !r.meanders)) return null;
       return {did, unknown,
-        held: did.flatMap(r => [...(r.teardrops || []), ...(r.followed || []).map(i => i.id), ...(r.library || []).map(d => d.id),
-          ...(r.meanders ? (Array.isArray(r.meanders) ? (r.meanders.length ? [r.doc?.id, ...r.meanders] : []) : [r.doc?.id]) : [])]),
+        held: did.flatMap(r => [...(r.teardrops || []), ...(r.followed || []).map(i => i.id), ...(r.library || []).map(d => d.id), ...(r.meanders ? [r.doc?.id] : [])]),
         touched: work.reopened ? B.followDimensions(project) : []};
     },
     arrived: (p, touched, B) => B.followDimensions(p, touched)});
-  return Object.freeze({follower, needs, follows, hintOf, unready, diffProjectIds, begin, finish, run, judge, arrived});
+  return Object.freeze({collab, follower, needs, follows, hintOf, unready, diffProjectIds, begin, finish, run, judge, arrived});
 })();

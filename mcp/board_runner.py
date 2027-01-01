@@ -64,7 +64,8 @@ API_CALLS = {name + "-calls": "packages/" + path for name, path in {
 MODULES = ModuleTable({
     "kernel-host": (APP / "kernel/trace/kernel-host.js", (), False),
     "fixed-journal": (APP / "kernel/journal/fixed-journal.js", ("kernel-host",), False),  # first: headless.js puts its own in front of the kernel's caches
-    "journal": (APP / "kernel/journal/journal.js", ("kernel-host", "fixed-journal"), False),
+    "journal-diff": (APP / "kernel/journal/journal-diff.js", (), False),
+    "journal": (APP / "kernel/journal/journal.js", ("kernel-host", "fixed-journal", "journal-diff"), False),
     "headless": (HERE / "headless.js", ("kernel-host", "fixed-journal"), False),
     "diagnostic-failures": _app("shell/problems-diagnostics/diagnostics", "kernel-host"),
     "diagnostics": _app("shell/problems-diagnostics/performance-diagnostics", "kernel-host", "diagnostic-failures", "trace"),

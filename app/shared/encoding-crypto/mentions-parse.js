@@ -13,6 +13,13 @@ globalThis.WaffleMentionsParse = (() => {
     return BARE_TOKEN.test(s) ? "@" + s : '@"' + s + '"';
   }
 
+  function matchTrigger(before) {
+    if (typeof before !== "string") return null;
+    const m = TRIGGER.exec(before);
+    if (!m) return null;
+    return {query: m[2] ?? m[3] ?? "", length: m[0].length - m[1].length, quoted: m[2] != null};
+  }
+
   function mentions(text) {
     const out = new Set();
     if (typeof text !== "string") return [];
@@ -39,6 +46,6 @@ globalThis.WaffleMentionsParse = (() => {
     return out;
   }
 
-  return Object.freeze({TRIGGER, MENTION, BARE_TOKEN, cleanLine, formatMention, mentions, segments});
+  return Object.freeze({TRIGGER, MENTION, BARE_TOKEN, cleanLine, formatMention, matchTrigger, mentions, segments});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleMentionsParse;

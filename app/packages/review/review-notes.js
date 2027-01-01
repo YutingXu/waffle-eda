@@ -1,7 +1,6 @@
 "use strict";
 globalThis.WaffleReviewNotes=(()=>{
   const G=globalThis,M=G.WaffleMarkup,W=G.WaffleSheetWidgets,R=G.WaffleReviewComments,RUI=()=>G.WaffleReviewCommentsUI;
-  const reviewAuthor=()=>RUI()?.author?.() || String(G.WaffleKernelHost.pref("collab.displayName","") || "").trim() || "Reviewer";
   const el=(tag,text)=>WaffleNavCommon.el(tag, text);
   const names={sticky:"Sticky note",callout:"Callout",reviewChecklist:"Review checklist",inkStroke:"Sketch"};
   const pretty=s=>s[0].toUpperCase()+s.slice(1);
@@ -47,13 +46,13 @@ globalThis.WaffleReviewNotes=(()=>{
     if(draft&&!M.policy(d).hit({kind:"inkStroke"}))G.WaffleCanvasInput.cancelSketch(armed.canvas);
     repaint();refresh();
   }
-  function editCurrent(id,label,fn,touchesReview=false) {
+  function editCurrent(id,label,fn) {
     const d=host.doc(),i=d.items.find(x=>x.id===id);
     if(!i)throw Error("The selected note was removed.");
-    host.edit(()=>fn(i,d,host.project()),label,touchesReview?R.REVIEW_TOUCHED:[i],touchesReview?R.REVIEW_SCOPE:undefined);
+    host.edit(()=>fn(i,d,host.project()),label,[i]);
   }
   function makeThread(p,d,i,row) {
-    return R.add(p,{doc:d.id,anchor:{kind:"item",id:i.id,at:[i.x,i.y],label:"Review checklist"},text:row.text,author:reviewAuthor()}).id;
+    return R.add(p,{doc:d.id,anchor:{kind:"item",id:i.id,at:[i.x,i.y],label:"Review checklist"},text:row.text,author:R.defaultAuthor()}).id;
   }
   function place(type,at,text) {
     const d=host.doc(),p=host.project();
@@ -248,7 +247,11 @@ globalThis.WaffleReviewNotes=(()=>{
     if(k==="reviewChecklist"){
       for(const row of i.widget.state.rows) {
         const done=W.checked(p,row);
-        const c=input(s,row.text,done===true,x=>editCurrent(i.id,"Set review status",live=>W.setDone(host.project(),live,row.id,x,row.threadId?{author:reviewAuthor()}:undefined),!!row.threadId),{type:"checkbox"});
+        const c=input(s,row.text,done===true,x=>{
+          const live=at();if(!live)throw Error("The selected note was removed.");
+          const spec=W.doneEdit(live,row);
+          host.edit(()=>W.setDone(host.project(),live,row.id,x,spec.ctx),"Set review status",spec.touched,spec.scope);
+        },{type:"checkbox"});
         c.disabled=done===null;
         if(done===null)s.append(el("span","Review thread missing"));
         if(row.threadId&&done!==null)btn(s,"Open in comments",()=>RUI()?.focus?.(row.threadId,true));

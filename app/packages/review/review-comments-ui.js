@@ -3,11 +3,11 @@
 // drawing and the headless entry point are review-comments.js (WaffleReviewComments); the MCP server loads only that.
 // Comment text, authors and labels are untrusted: see "Security" there.
 globalThis.WaffleReviewCommentsUI = (() => {
-  const {MAX_TEXT, MAX_AUTHOR, PIN_HEAD, PIN_REACH, REVIEW_TOUCHED, REVIEW_SCOPE, clean, line, segments, orderedThreads, matchesThread, thread, add, reply, setStatus, remove, locate, candidates,
+  const {MAX_TEXT, MAX_AUTHOR, PIN_HEAD, PIN_REACH, REVIEW_TOUCHED, REVIEW_SCOPE, defaultAuthor, clean, line, segments, orderedThreads, matchesThread, thread, add, reply, setStatus, remove, locate, candidates,
     itemBox, pinsFor, motionOK, themed, drawTarget, drawPins} = globalThis.WaffleReviewComments;
 
   // ------------------------------------------------------------------ panel
-  const PREF_AUTHOR = "review.author", PREF_NAME = "collab.displayName", FILTER_KEY = "atrium.comments.v1";
+  const PREF_AUTHOR = "review.author", FILTER_KEY = "atrium.comments.v1";
   let host = null, panel = null, ui = null, selected = null, visible = true, filter = {status: "open", scope: "doc", query: ""};
   let changeTimer = 0, filterFrame = 0;
   try { Object.assign(filter, JSON.parse(localStorage.getItem(FILTER_KEY) || "{}")); } catch {}
@@ -26,11 +26,10 @@ globalThis.WaffleReviewCommentsUI = (() => {
   // The author is the user's one identity: Preferences › Collaboration › display name. A name typed
   // per comment in earlier versions (review.author) still counts until a display name is set.
   function author(fallback = "Reviewer") {
-    let v = "";
-    try {
-      v = line(WaffleKernelHost.pref(PREF_NAME, "") || "", MAX_AUTHOR) || WaffleKernelHost.pref(PREF_AUTHOR, "") || localStorage.getItem("atrium." + PREF_AUTHOR) || "";
-    } catch {}
-    return line(v, MAX_AUTHOR) || fallback;
+    const v = defaultAuthor("");
+    if (v) return v;
+    try { return line(localStorage.getItem("atrium." + PREF_AUTHOR) || "", MAX_AUTHOR) || fallback; }
+    catch { return fallback; /* silent: optional-cache */ }
   }
   // Comment text into a node: plain text runs and mention spans/buttons, textContent only.
   function textNode(text, cls, doc) {

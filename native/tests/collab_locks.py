@@ -66,6 +66,7 @@ class LinuxHost:
     def __init__(self, app, support, project):
         self.locks, self.project, self.app = app.CollabLocks(support), project, app
         self.session, self.machine = self.locks.session, self.locks.machine
+        self.boot, self.pid = self.locks.boot, os.getpid()
 
     def call(self, op, **kw):
         try:
@@ -86,6 +87,10 @@ class LinuxHost:
                     return self.locks.write(kw.get("project", self.project), kw.get("key"), kw.get("data"), kw.get("mode"))
             if op == "remove":
                 return self.locks.remove(self.project, kw.get("key"), kw.get("force", False))
+            if op == "drop":
+                return {"dropped": self.locks._drop(Path(kw["path"]), kw["expected"].encode("utf-8"))}
+            if op == "processStarted":
+                return {"started": self.app.process_started(kw["pid"])}
             if op == "own":
                 self.locks.remove_own(self.project)
                 return {"done": True}
@@ -190,48 +195,8 @@ def check(hosts_a, hosts_b, root, project):
     assert not old_presence.exists(), "stale presence sidecar removed from disk"
 
 
-def check_ended(app, locks, other, project):
+def check_ended(host, other_machine, project):
     """A Waffle on this computer that ended without closing (a crash, or killed) holds nothing."""
-    left = locks.path(project, "d-left")
-    child = subprocess.Popen([sys.executable, "-c", ""])
-    child.wait()
-
-    def record(machine, pid, started):
-        return json.dumps({"atrium-lock": 1, "machine": machine, "session": "gone", "pid": pid, "started": started, "written": 1, "data": {}})
-
-    def listed(*args):
-        left.write_text(record(*args))
-        shown = any(lock["key"] == "d-left" for lock in locks.listing(project)["locks"])
-        assert shown == left.exists(), "a lock is listed, or its file is gone"
-        return shown
-    own, here = app.process_started(os.getpid()), locks.boot + ":"
-    if not locks.boot:   # no /proc: nothing is judged
-        assert listed(locks.machine, child.pid, ":1")
-    else:
-        assert json.loads(locks.record("{}"))["started"] == here + own
-        assert not listed(locks.machine, child.pid, here + "1"), "a lock whose Waffle has ended is dropped"
-        assert locks.write(project, "d-left", "{}", "create") == {"written": True}, "and its document can be locked at once"
-        assert not listed(locks.machine, os.getpid(), here + "1"), "also when another process has its id now"
-        assert listed(locks.machine, os.getpid(), here + own), "another window of a running Waffle keeps its lock"
-        assert listed(locks.machine, child.pid, "other-boot:1"), "a computer or container that shares this home folder can't be judged here"
-        assert listed(locks.machine, child.pid, "1") and listed(locks.machine, child.pid, None), "nor a lock without the mark, as older versions write"
-        assert listed(other.machine, child.pid, here + "1"), "nor another computer's"
-        # Taken over between the reading and the removal: it stays, also where the drive has no hard links.
-        for link in (os.link, lambda *a, **k: (_ for _ in ()).throw(PermissionError())):
-            left.write_text("taken over")
-            with patch.object(os, "link", link):
-                assert not locks._drop(left, b"ended") and left.read_text() == "taken over"
-        assert not list(left.parent.glob(".waffle.pending-*"))
-        left.unlink()
-        assert locks._drop(left, b"ended"), "another window removed it first"
-    left.write_text("[" * 16000)
-    assert any(lock["key"] == "d-left" for lock in locks.listing(project)["locks"]), "a damaged lock file doesn't stop the listing"
-    locks.remove_own(project)
-    left.unlink()
-
-
-def check_ended_mac(swift, other_machine, project):
-    """Same abandoned-process, reused-PID, boot-mark and atomic-drop invariants on macOS (SwiftHost)."""
     suffix = ".atrium-lock" if project.suffix == ".atrium" else ".waffle-lock"
     left = project.parent / (project.name + ".d-left" + suffix)
     child = subprocess.Popen([sys.executable, "-c", ""])
@@ -242,42 +207,54 @@ def check_ended_mac(swift, other_machine, project):
 
     def listed(*args):
         left.write_text(record(*args))
-        shown = any(lock["key"] == "d-left" for lock in swift.call("list")["locks"])
-        assert shown == left.exists(), "macOS: a lock is listed, or its file is gone"
+        shown = any(lock["key"] == "d-left" for lock in host.call("list")["locks"])
+        assert shown == left.exists(), f"{host.name}: a lock is listed, or its file is gone"
         return shown
 
-    assert swift.boot, "macOS kern.bootsessionuuid boot mark must be non-empty"
-    here = swift.boot + ":"
-    own_started = swift.call("processStarted", pid=os.getpid())["started"]
-    swift_started = swift.call("processStarted", pid=swift.pid)["started"]
-    assert own_started and swift_started
-    assert swift.call("write", key="d-check", data="{}", mode="create") == {"written": True}
-    written_row = next(lock for lock in swift.call("list")["locks"] if lock["key"] == "d-check")
-    assert json.loads(written_row["text"])["started"] == here + swift_started
-    assert swift.call("remove", key="d-check") == {"removed": True}
+    if not host.boot:   # Linux without /proc: nothing is judged
+        assert host.name != "macos", "macOS kern.bootsessionuuid boot mark must be non-empty"
+        assert listed(host.machine, child.pid, ":1")
+    else:
+        here = host.boot + ":"
+        own_started = host.call("processStarted", pid=os.getpid())["started"]
+        host_started = host.call("processStarted", pid=host.pid)["started"]
+        assert own_started and host_started
+        assert host.call("write", key="d-check", data="{}", mode="create") == {"written": True}
+        written_row = next(lock for lock in host.call("list")["locks"] if lock["key"] == "d-check")
+        assert json.loads(written_row["text"])["started"] == here + host_started
+        assert host.call("remove", key="d-check") == {"removed": True}
 
-    assert not listed(swift.machine, child.pid, here + "1"), "macOS: lock whose Waffle has ended is dropped"
-    assert swift.call("write", key="d-left", data="{}", mode="create") == {"written": True}, "macOS: document can be locked immediately after drop"
-    assert swift.call("remove", key="d-left") == {"removed": True}
-    assert not listed(swift.machine, os.getpid(), here + "1"), "macOS: reused PID with mismatched start time is dropped"
-    assert listed(swift.machine, os.getpid(), here + own_started), "macOS: running process with matching start time keeps its lock"
-    assert listed(swift.machine, child.pid, "other-boot:1"), "macOS: lock from another boot stays"
-    assert listed(swift.machine, child.pid, "1") and listed(swift.machine, child.pid, None), "macOS: lock without boot mark stays"
-    assert listed(other_machine, child.pid, here + "1"), "macOS: another machine's lock stays"
+        assert not listed(host.machine, child.pid, here + "1"), f"{host.name}: lock whose Waffle has ended is dropped"
+        assert host.call("write", key="d-left", data="{}", mode="create") == {"written": True}, f"{host.name}: document can be locked immediately after drop"
+        assert host.call("remove", key="d-left") == {"removed": True}
+        assert not listed(host.machine, os.getpid(), here + "1"), f"{host.name}: reused PID with mismatched start time is dropped"
+        assert listed(host.machine, os.getpid(), here + own_started), f"{host.name}: running process with matching start time keeps its lock"
+        assert listed(host.machine, child.pid, "other-boot:1"), f"{host.name}: lock from another boot stays"
+        assert listed(host.machine, child.pid, "1") and listed(host.machine, child.pid, None), f"{host.name}: lock without boot mark stays"
+        assert listed(other_machine, child.pid, here + "1"), f"{host.name}: another machine's lock stays"
 
-    # Taken over between reading and drop(): file stays untouched and no staging file leaks.
-    left.write_text("taken over")
-    assert not swift.call("drop", path=str(left), expected="ended")["dropped"] and left.read_text() == "taken over"
-    assert not list(left.parent.glob(".waffle.pending-*"))
-    left.unlink()
-    assert swift.call("drop", path=str(left), expected="ended")["dropped"], "macOS: drop returns true when already removed"
+        # Taken over between reading and drop(): file stays untouched and no staging file leaks.
+        link_impls = (
+            (os.link, lambda *a, **k: (_ for _ in ()).throw(PermissionError()))
+            if host.name == "linux" else (None,)
+        )
+        for link in link_impls:
+            left.write_text("taken over")
+            if link is not None:
+                with patch.object(os, "link", link):
+                    assert not host.call("drop", path=str(left), expected="ended")["dropped"] and left.read_text() == "taken over"
+            else:
+                assert not host.call("drop", path=str(left), expected="ended")["dropped"] and left.read_text() == "taken over"
+        assert not list(left.parent.glob(".waffle.pending-*"))
+        left.unlink()
+        assert host.call("drop", path=str(left), expected="ended")["dropped"], f"{host.name}: drop returns true when already removed"
 
     # Damaged and oversized (>16 KiB) lock files are surfaced as corrupt and do not abort listing.
     for size in (16000, 17000):
         left.write_text("[" * size)
-        matches = [lock for lock in swift.call("list")["locks"] if lock["key"] == "d-left"]
-        assert len(matches) == 1 and matches[0].get("corrupt") is True, f"macOS: damaged lock ({size} B) listed as corrupt: {matches}"
-    swift.call("own")
+        matches = [lock for lock in host.call("list")["locks"] if lock["key"] == "d-left"]
+        assert len(matches) == 1 and matches[0].get("corrupt") is True, f"{host.name}: damaged lock ({size} B) listed as corrupt: {matches}"
+    host.call("own")
     left.unlink()
 
 
@@ -330,15 +307,15 @@ def main():
                     if hasattr(h, "close"):
                         h.close()
                 runs += 1
-        check_ended(app, app.CollabLocks(root / "support-a00"), app.CollabLocks(root / "support-b00"), project)
-        if sys.platform == "darwin":
-            mac_a = factories[1](root / "support-mac-ended-a", project)
-            mac_b = factories[1](root / "support-mac-ended-b", project)
+        for i, factory in enumerate(factories):
+            host_a = factory(root / f"support-ended-a{i}", project)
+            host_b = factory(root / f"support-ended-b{i}", project)
             try:
-                check_ended_mac(mac_a, mac_b.machine, project)
+                check_ended(host_a, host_b.machine, project)
             finally:
-                mac_a.close()
-                mac_b.close()
+                for h in (host_a, host_b):
+                    if hasattr(h, "close"):
+                        h.close()
         assert oct(os.stat(root / "support-a00" / "machine-id").st_mode & 0o777) == "0o600"
     print("collab_locks: ok (%d host pairings: %s)" % (runs, ", ".join("linux" if i == 0 else "macos" for i in range(len(factories)))))
 

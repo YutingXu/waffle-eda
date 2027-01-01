@@ -617,4 +617,118 @@ const LIMIT = 4 * 1048576, NOTE = "n".repeat(1000);
   pG.documents[0].items.pop(); good.x = 99; J.record(pG, undefined);
   eq(J.elementText(pG.documents[0], good, 1), json(good), "scratch buffers stayed clean after a throwing getter"); U.reset();
 }
+{ // 11. seal(..., "synced"), jumpDocuments(), and adoptDocuments().
+  const mk = () => ({
+    name: "SealAndDocs", library: [],
+    documents: [
+      {id: "s1", kind: "schematic", name: "Sheet", items: [{id: "w1", kind: "wire", points: [[0, 0], [5, 0]]}]},
+      {id: "b1", kind: "pcb", name: "Board", items: [
+        {id: "t0", kind: "track", layer: "Top", width: .25, points: [[0, 0], [5, 0]]},
+        {id: "v1", kind: "via", x: 5, y: 0, diameter: .6}
+      ]}
+    ]
+  });
+
+  // Non-exact touch() sets uncompared, so seal("synced") runs compareAll to catch any unhinted edit
+  // alongside the pending touch, while exact record(p, hint, true) on a clean shadow keeps fullSyncs at 0.
+  U.reset();
+  const pA = mk(), bA = pA.documents[1], histA = [], futA = [];
+  U.mark(pA);
+  const fullBeforeA = J.stats().full, scopedBeforeA = J.stats().scoped;
+  const v1A = bA.items.find(i => i.id === "v1"), t0A = bA.items.find(i => i.id === "t0");
+  v1A.x = 123; t0A.width = .55; // t0A is unhinted alongside the scoped touch on v1A
+  J.touch(pA, {doc: bA, items: [v1A]});
+  U.seal(histA, futA, "synced");
+  eq(J.stats().full, fullBeforeA + 1, "non-exact touch() + seal('synced') runs compareAll so unhinted edits are not missed");
+  eq(J.stats().scoped, scopedBeforeA + 1, "touch() + seal('synced') flushes pending scoped touch before sealing");
+  const mA = U.mark(pA), t0Before = t0A.width;
+  t0A.width = .99; J.record(pA, {doc: bA, items: [t0A]});
+  U.checkpoint(histA, futA, mA, "post-seal");
+  U.jump(histA, futA, U.mark(pA), -1);
+  deq([t0A.width, v1A.x], [t0Before, 123], "post-seal Undo reverts post-seal edit without reverting pre-seal touched or unhinted edits");
+
+  // Exact record(p, hint, true) on a clean shadow + seal("synced") keeps fullSyncs at 0.
+  U.reset();
+  const pE = mk(), bE = pE.documents[1], histE = [], futE = [];
+  U.mark(pE);
+  const fullBeforeE = J.stats().full, scopedBeforeE = J.stats().scoped;
+  const v1E = bE.items.find(i => i.id === "v1"), t0E = bE.items.find(i => i.id === "t0");
+  v1E.x = 144;
+  J.record(pE, {doc: bE, items: [v1E]}, true);
+  eq(J.uncompared(), false, "exact record() on a clean shadow preserves uncompared === false");
+  U.seal(histE, futE, "synced");
+  eq(J.stats().full, fullBeforeE, "exact record() + seal('synced') on empty history keeps fullSyncs at 0");
+  eq(J.stats().scoped, scopedBeforeE + 1, "exact record() + seal('synced') stays scoped");
+  const mE = U.mark(pE), t0EBefore = t0E.width;
+  t0E.width = .81; J.record(pE, {doc: bE, items: [t0E]});
+  U.checkpoint(histE, futE, mE, "post-exact-seal");
+  U.jump(histE, futE, U.mark(pE), -1);
+  deq([t0E.width, v1E.x], [t0EBefore, 144], "post-seal Undo preserves exact pre-seal edit");
+
+  // Unhinted touch() (dirty = true) followed by seal("synced") also records before sealing.
+  U.reset();
+  const pD = mk(), bD = pD.documents[1], histD = [], futD = [];
+  U.mark(pD);
+  const v1D = bD.items.find(i => i.id === "v1");
+  v1D.y = 321; J.touch(pD); U.seal(histD, futD, "synced");
+  const mD = U.mark(pD), t0D = bD.items.find(i => i.id === "t0");
+  t0D.width = .77; J.record(pD, {doc: bD, items: [t0D]});
+  U.checkpoint(histD, futD, mD, "after-dirty-seal");
+  U.jump(histD, futD, U.mark(pD), -1);
+  eq(v1D.y, 321, "unhinted touch() + seal('synced') is preserved across post-seal Undo");
+
+  // Non-empty local history with a pre-seal uncompared mutation runs compareAll ONCE on seal("synced"),
+  // while subsequent exact remote seals on empty history stay O(touched) with fullSyncs === 0,
+  // and exact=true never clears a pre-existing uncompared=true.
+  U.reset();
+  const pB = mk(), bB = pB.documents[1], histB = [], futB = [];
+  const v1B = bB.items.find(i => i.id === "v1"), t0B = bB.items.find(i => i.id === "t0");
+  const mB1 = U.mark(pB);
+  v1B.x = 55; t0B.width = .88; // unhinted pre-seal mutation
+  J.record(pB, {doc: bB, items: [v1B]});
+  U.checkpoint(histB, futB, mB1, "local edit with missed hint");
+  const fullBeforeSeal = J.stats().full;
+  U.seal(histB, futB, "synced");
+  eq(J.stats().full, fullBeforeSeal + 1, "seal('synced') across non-empty history runs compareAll once");
+  eq(J.uncompared(), false, "compareAll clears uncompared");
+  const fullAfterFirstSeal = J.stats().full;
+  v1B.x = 66; J.record(pB, {doc: bB, items: [v1B]}, true); U.seal(histB, futB, "synced");
+  eq(J.stats().full, fullAfterFirstSeal, "subsequent exact seal('synced') on empty history keeps fullSyncs === 0");
+  // Non-exact record sets uncompared=true, and a subsequent exact record does NOT clear it.
+  v1B.x = 68; J.record(pB, {doc: bB, items: [v1B]});
+  v1B.x = 69; J.record(pB, {doc: bB, items: [v1B]}, true);
+  eq(J.uncompared(), true, "exact record() does not clear pre-existing uncompared === true");
+  U.seal(histB, futB, "synced");
+  eq(J.stats().full, fullAfterFirstSeal + 1, "seal('synced') runs compareAll when uncompared remained true");
+  const mB2 = U.mark(pB);
+  v1B.x = 77; J.record(pB, {doc: bB, items: [v1B]});
+  U.checkpoint(histB, futB, mB2, "post-seal edit");
+  U.jump(histB, futB, U.mark(pB), -1);
+  deq([v1B.x, t0B.width], [69, .88], "post-seal Undo reverts only post-seal edit and keeps pre-seal unhinted edit");
+
+  // jumpDocuments() & adoptDocuments() report exact touched document IDs across undo, redo, multi-doc steps,
+  // branch switches, and fail closed (null) on legacy snapshot entries or unknown tips.
+  U.reset();
+  const pJ = mk(), sJ = pJ.documents[0], bJ = pJ.documents[1], hJ = [], fJ = [];
+  const step = (fn, hint, label) => { const m = U.mark(pJ, {current: bJ.id}); fn(); J.record(pJ, hint); U.checkpoint(hJ, fJ, m, label); };
+  const sorted = set => set && [...set].sort();
+  step(() => { sJ.items[0].points[1][0] = 20; }, {doc: sJ, items: [sJ.items[0]]}, "edit sheet");
+  step(() => { bJ.items[1].x = 42; }, {doc: bJ, items: [bJ.items[1]]}, "edit board");
+  deq(sorted(U.jumpDocuments(hJ, fJ, 0)), []);
+  deq(sorted(U.jumpDocuments(hJ, fJ, -1)), ["b1"], "single-step undo touches only board");
+  deq(sorted(U.jumpDocuments(hJ, fJ, -2)), ["b1", "s1"], "two-step undo touches both board and sheet");
+  U.jump(hJ, fJ, U.mark(pJ, {current: bJ.id}), -2);
+  deq(sorted(U.jumpDocuments(hJ, fJ, 1)), ["s1"], "single-step redo touches only sheet");
+  deq(sorted(U.jumpDocuments(hJ, fJ, 2)), ["b1", "s1"], "two-step redo touches both sheet and board");
+  // Fork a branch on sheet, then inspect adoptDocuments() to the abandoned branch tip (which edited sheet + board).
+  step(() => { sJ.name = "Branched Sheet"; }, {doc: sJ, fields: ["name"]}, "fork sheet");
+  const branchTip = U.branches().at(-1)?.trees?.at(-1);
+  ok(branchTip, "branch tip created on fork");
+  deq(sorted(U.adoptDocuments(branchTip)), ["b1", "s1"], "adoptDocuments() reports all docs changed along branch switch");
+  eq(U.adoptDocuments({id: 99999}), null, "adoptDocuments() returns null for unknown tip");
+  // Legacy snapshot entry fails closed (returns null).
+  hJ.push({project: json(pJ), current: bJ.id});
+  eq(U.jumpDocuments(hJ, fJ, -1), null, "jumpDocuments() fails closed on legacy snapshot entry");
+  U.reset();
+}
 console.log("PASS undo store");

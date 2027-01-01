@@ -176,6 +176,18 @@ require("../support/async-suite.cjs")(async () => {
     collabLockWrite: (grant, key, data, mode) => bound(grant, "write").write(key, data, mode), collabLockRemove: (grant, key) => bound(grant, "remove").remove(key, false)
   };
   const select = (session, grant = session?.grant || null) => { current = session; H.folderGitGrant = grant; H.projectGeneration++; return listeners.get("replace")(); };
+  async function withLockHost(mockHost, fn) {
+    const prev = [H.collabLocks, H.collabLockWrite, H.collabLockRemove];
+    H.collabLocks = () => mockHost.list();
+    H.collabLockWrite = (g, k, d, m) => mockHost.write(k, d, m);
+    H.collabLockRemove = (g, k) => mockHost.remove(k, false);
+    try { return await fn(); }
+    finally {
+      try { await select(null); await L.disable(); } finally {
+        [H.collabLocks, H.collabLockWrite, H.collabLockRemove] = prev;
+      }
+    }
+  }
   L.attach({folderProject: () => current, currentId: () => current?.project?.documents?.[0]?.id || "sheet", docById: id => current?.project.documents.find(d => d.id === id),
     panes: () => [], on(ev, fn) { listeners.set(ev, fn); }, onEdit(fn) { editListeners.push(fn); }, info: m => notice.push(m), derive(fn, opts) { lastDeriveOpts = opts || null; fn(); }});
   await L.enable(); assert.deepEqual([L.manager(), calls], [null, []]);
@@ -276,44 +288,41 @@ require("../support/async-suite.cjs")(async () => {
     cSidecars.set("d-sheet", {text: "{truncated", mtime: clock});
     const corruptSession = folderSession("grant-corrupt");
     const corruptHost = host("m-c", "win-c", 12, cSidecars);
-    const prevList = H.collabLocks, prevWrite = H.collabLockWrite, prevRemove = H.collabLockRemove;
-    H.collabLocks = () => corruptHost.list();
-    H.collabLockWrite = (g, k, d, m) => corruptHost.write(k, d, m);
-    H.collabLockRemove = (g, k) => corruptHost.remove(k, false);
-    await select(corruptSession);
-    assert.match(L.guard("sheet"), /unreadable/i, "guard() refuses edits on a corrupt lock");
-    await assert.rejects(L.beforeSave(corruptSession, new Set(["sheet"])), /unreadable/i, "beforeSave() refuses saving over a corrupt lock");
-    assert.equal((await L.takeOver("sheet")).state, "held", "app takeOver repairs the corrupt lock");
-    assert.equal(L.guard("sheet"), "", "edits allowed after corrupt lock repair");
-    // Base "collab" kernel service registered by collab-lock.js alone (without collab-presence.js)
-    // enforces folder locks, supports {silent: true}, and provides safe live-session no-ops.
-    const svc = globalThis.WaffleKernelHost.get("collab");
-    assert.ok(svc, "collab-lock.js registers the base collab service on WaffleKernelHost immediately on load");
-    assert.equal(svc.lockingActive(), true, "lockingActive() reflects active folder lock manager");
-    assert.equal(svc.lockActive, undefined, "deprecated lockActive alias is absent from collab service");
-    assert.equal(svc.liveActive(), false, "base service reports liveActive() === false");
-    assert.equal(svc.active, undefined, "deprecated active alias is absent from collab service");
-    assert.equal(svc.held, undefined, "deprecated held alias is absent from collab service");
-    assert.equal(svc.guardObjects(["x"]), "", "base service guardObjects is a safe no-op");
-    assert.equal(svc.objectsBlocked(["x"]), false, "base service objectsBlocked is false");
-    assert.equal(svc.undo(false), false, "base service undo is a safe no-op");
-    assert.equal(svc.historyAvailability(), null, "base service historyAvailability is null");
-    assert.equal(svc.syncPoursExcluded, true, "base service declares syncPoursExcluded");
-    cSidecars.set("d-sheet", {text: JSON.stringify({"atrium-lock": 1, machine: "other-m", session: "other-s", pid: 99, written: clock, data: {doc: "sheet", name: "Dana"}}), mtime: clock});
-    await L.manager().refresh();
-    assert.equal(svc.isDocumentBlocked("sheet"), true, "base service isDocumentBlocked reflects remote lock");
-    let blockedEvents = 0;
-    const offBlocked = L.on(e => { if (e.type === "blocked") blockedEvents++; });
-    const silentReason = svc.guardDocument("sheet", {silent: true});
-    assert.match(silentReason, /Dana/, "silent guardDocument still returns refusal reason");
-    assert.equal(blockedEvents, 0, "silent guardDocument does not emit blocked event or toast");
-    const noisyReason = svc.guardDocument("sheet");
-    assert.match(noisyReason, /Dana/, "non-silent guardDocument returns refusal reason");
-    assert.equal(blockedEvents, 1, "non-silent guardDocument emits blocked event");
-    offBlocked();
-    await assert.rejects(svc.beforeSave(corruptSession, new Set(["sheet"])), /Dana/, "base service beforeSave rejects locked document");
-    await select(null); await L.disable();
-    H.collabLocks = prevList; H.collabLockWrite = prevWrite; H.collabLockRemove = prevRemove;
+    await withLockHost(corruptHost, async () => {
+      await select(corruptSession);
+      assert.match(L.guard("sheet"), /unreadable/i, "guard() refuses edits on a corrupt lock");
+      await assert.rejects(L.beforeSave(corruptSession, new Set(["sheet"])), /unreadable/i, "beforeSave() refuses saving over a corrupt lock");
+      assert.equal((await L.takeOver("sheet")).state, "held", "app takeOver repairs the corrupt lock");
+      assert.equal(L.guard("sheet"), "", "edits allowed after corrupt lock repair");
+      // Base "collab" kernel service registered by collab-lock.js alone (without collab-presence.js)
+      // enforces folder locks, supports {silent: true}, and provides safe live-session no-ops.
+      const svc = globalThis.WaffleKernelHost.get("collab");
+      assert.ok(svc, "collab-lock.js registers the base collab service on WaffleKernelHost immediately on load");
+      assert.equal(svc.lockingActive(), true, "lockingActive() reflects active folder lock manager");
+      assert.equal(svc.lockActive, undefined, "deprecated lockActive alias is absent from collab service");
+      assert.equal(svc.liveActive(), false, "base service reports liveActive() === false");
+      assert.equal(svc.active, undefined, "deprecated active alias is absent from collab service");
+      assert.equal(svc.held, undefined, "deprecated held alias is absent from collab service");
+      assert.equal(svc.guardObjects(["x"]), "", "base service guardObjects is a safe no-op");
+      assert.equal(svc.objectsBlocked(["x"]), false, "base service objectsBlocked is false");
+      assert.equal(svc.undo(false), false, "base service undo is a safe no-op");
+      assert.equal(svc.historyAvailability(), null, "base service historyAvailability is null");
+      assert.equal(svc.syncPoursExcluded, true, "base service declares syncPoursExcluded");
+      cSidecars.set("d-sheet", {text: JSON.stringify({"atrium-lock": 1, machine: "other-m", session: "other-s", pid: 99, written: clock, data: {doc: "sheet", name: "Dana"}}), mtime: clock});
+      await L.manager().refresh();
+      assert.equal(svc.isDocumentBlocked("sheet"), true, "base service isDocumentBlocked reflects remote lock");
+      let blockedEvents = 0;
+      const offBlocked = L.on(e => { if (e.type === "blocked") blockedEvents++; });
+      try {
+        const silentReason = svc.guardDocument("sheet", {silent: true});
+        assert.match(silentReason, /Dana/, "silent guardDocument still returns refusal reason");
+        assert.equal(blockedEvents, 0, "silent guardDocument does not emit blocked event or toast");
+        const noisyReason = svc.guardDocument("sheet");
+        assert.match(noisyReason, /Dana/, "non-silent guardDocument returns refusal reason");
+        assert.equal(blockedEvents, 1, "non-silent guardDocument emits blocked event");
+      } finally { offBlocked(); }
+      await assert.rejects(svc.beforeSave(corruptSession, new Set(["sheet"])), /Dana/, "base service beforeSave rejects locked document");
+    });
     await cm.stop();
   }
 
@@ -375,42 +384,38 @@ require("../support/async-suite.cjs")(async () => {
       getDocumentRef: id => id === "board" ? boardDoc : null,
       modified: () => false, canEdit: () => true
     };
-    const prevList = H.collabLocks, prevWrite = H.collabLockWrite, prevRemove = H.collabLockRemove;
-    H.collabLocks = () => pWin.list();
-    H.collabLockWrite = (g, k, d, m) => pWin.write(k, d, m);
-    H.collabLockRemove = (g, k) => pWin.remove(k, false);
     const blockedEvs = [];
     const offBlocked = L.on(e => { if (e.type === "blocked") blockedEvs.push(e); });
     try {
-      await select(pSession);
-      assert.ok(L.manager()?.blocked("board"), "board is read-only under Alice's lock");
-      assert.equal(editListeners.length, 1, "attach() subscribes backstop via nav.onEdit");
-      const backstop = editListeners[0];
-      // 1. Derived pour update updates ro snapshot without reverting or warning.
-      boardDoc.sourcePourSignature = "0123456789abcdef";
-      boardDoc.pcbDrawing = {annotations: {}, pours: [{id: "reg-1", polygon: "p1", layer: "Top"}]};
-      backstop({source: "pours"});
-      assert.equal(boardDoc.sourcePourSignature, "0123456789abcdef", "backstop({source: 'pours'}) keeps derived pour signature");
-      assert.equal(boardDoc.pcbDrawing.pours.length, 1, "backstop({source: 'pours'}) keeps derived pours");
-      assert.equal(blockedEvs.length, 0, "backstop({source: 'pours'}) emits no blocked warning");
-      // 2. Shown-only detail is ignored.
-      backstop({shown: true});
-      assert.equal(blockedEvs.length, 0);
-      // 3. Unauthorized authored edit reverts to the synced snapshot (keeping poured copper) and emits blocked.
-      lastDeriveOpts = null;
-      boardDoc.name = "Tampered";
-      boardDoc.items[0].x = 999;
-      backstop({});
-      assert.equal(boardDoc.name, "Board", "backstop reverts unauthorized authored doc field");
-      assert.equal(boardDoc.items[0].x, 1, "backstop reverts unauthorized authored item change");
-      assert.equal(boardDoc.pcbDrawing.pours.length, 1, "backstop preserves poured copper synced by roSync()");
-      assert.equal(blockedEvs.length, 1, "backstop emits blocked warning on reverted edit");
-      assert.equal(lastDeriveOpts?.source, "collaboration-lock", "backstop derives with collaboration-lock source");
-      assert.equal(lastDeriveOpts?.sealHistory, true, "backstop passes sealHistory: true when reverting");
-      await select(null); await L.disable();
+      await withLockHost(pWin, async () => {
+        await select(pSession);
+        assert.ok(L.manager()?.blocked("board"), "board is read-only under Alice's lock");
+        assert.equal(editListeners.length, 1, "attach() subscribes backstop via nav.onEdit");
+        const backstop = editListeners[0];
+        // 1. Derived pour update updates ro snapshot without reverting or warning.
+        boardDoc.sourcePourSignature = "0123456789abcdef";
+        boardDoc.pcbDrawing = {annotations: {}, pours: [{id: "reg-1", polygon: "p1", layer: "Top"}]};
+        backstop({source: "pours"});
+        assert.equal(boardDoc.sourcePourSignature, "0123456789abcdef", "backstop({source: 'pours'}) keeps derived pour signature");
+        assert.equal(boardDoc.pcbDrawing.pours.length, 1, "backstop({source: 'pours'}) keeps derived pours");
+        assert.equal(blockedEvs.length, 0, "backstop({source: 'pours'}) emits no blocked warning");
+        // 2. Shown-only detail is ignored.
+        backstop({shown: true});
+        assert.equal(blockedEvs.length, 0);
+        // 3. Unauthorized authored edit reverts to the synced snapshot (keeping poured copper) and emits blocked.
+        lastDeriveOpts = null;
+        boardDoc.name = "Tampered";
+        boardDoc.items[0].x = 999;
+        backstop({});
+        assert.equal(boardDoc.name, "Board", "backstop reverts unauthorized authored doc field");
+        assert.equal(boardDoc.items[0].x, 1, "backstop reverts unauthorized authored item change");
+        assert.equal(boardDoc.pcbDrawing.pours.length, 1, "backstop preserves poured copper synced by roSync()");
+        assert.equal(blockedEvs.length, 1, "backstop emits blocked warning on reverted edit");
+        assert.equal(lastDeriveOpts?.source, "collaboration-lock", "backstop derives with collaboration-lock source");
+        assert.equal(lastDeriveOpts?.sealHistory, true, "backstop passes sealHistory: true when reverting");
+      });
     } finally {
       offBlocked();
-      H.collabLocks = prevList; H.collabLockWrite = prevWrite; H.collabLockRemove = prevRemove;
     }
   }
 
@@ -522,6 +527,97 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(!rSidecars.has("d-doc-err"), "failed post-write refresh removes orphaned lock from disk");
     failList = false;
     await rm.stop();
+  }
+
+  {
+    // M2: Concurrent acquire("doc1") + acquire("doc2") overlapping refresh(), and beforeSave() overlapping acquire().
+    const m2Sidecars = new Map(), baseHost = host("m-m2", "s-m2", 32, m2Sidecars);
+    let deferLists = false;
+    const listQueue = [];
+    const m2Host = {
+      async list() {
+        const snapshot = await baseHost.list();
+        if (!deferLists) return snapshot;
+        return new Promise(resolve => { listQueue.push(() => resolve(snapshot)); });
+      },
+      write: (k, d, m) => baseHost.write(k, d, m),
+      remove: (k, f) => baseHost.remove(k, f)
+    };
+    const m2Events = [];
+    const m2 = L.create({host: m2Host, now: () => clock, name: () => "M2", open: () => ["doc1", "doc2"], docName: id => id, changed: () => false, schedule: false});
+    m2.on(e => m2Events.push(e));
+    await m2.tick();
+
+    // 1. Overlapping acquire("doc1") and acquire("doc2"): doc1's post-write refresh is captured BEFORE doc2's write;
+    //    resolving doc1's list before doc2's list must NOT drop doc1 or doc2 or emit "lost".
+    deferLists = true;
+    const acq1 = m2.acquire("doc1");
+    await Promise.resolve(); await Promise.resolve();
+    assert.equal(listQueue.length, 1, "doc1 post-write refresh queued (contains d-doc1, not d-doc2)");
+    const acq2 = m2.acquire("doc2");
+    await Promise.resolve(); await Promise.resolve();
+    assert.equal(listQueue.length, 2, "doc2 post-write refresh queued (contains d-doc1 and d-doc2)");
+    // Resolving listQueue[0] (captured before d-doc2) then listQueue[1] (with both) keeps both held!
+    listQueue[0]();
+    await Promise.resolve(); await Promise.resolve();
+    listQueue[1]();
+    const [r1, r2] = await Promise.all([acq1, acq2]);
+    assert.deepEqual([r1.state, r2.state], ["held", "held"], "concurrent acquire('doc1') + acquire('doc2') both settle as held");
+    assert.ok(m2.held().includes("doc1") && m2.held().includes("doc2"), "both doc1 and doc2 remain held");
+    assert.equal(m2Events.filter(e => e.type === "lost").length, 0, "concurrent acquires emit zero spurious lost events");
+    deferLists = false;
+    await m2.stop();
+
+    // 2. beforeSave() overlapping an in-flight acquire(): beforeSave's refresh must see a remote lock on disk
+    //    even while another doc's acquire() is mid-flight, and must not drop the acquiring doc.
+    const bsSidecars = new Map(), bsWinBase = host("m-bs", "win-bs", 33, bsSidecars), bsPeer = host("m-bs", "peer-bs", 34, bsSidecars);
+    let bsDefer = false;
+    const bsQueue = [];
+    const bsWin = {
+      async list() {
+        const snap = await bsWinBase.list();
+        if (!bsDefer) return snap;
+        return new Promise(resolve => { bsQueue.push(() => resolve(snap)); });
+      },
+      write: (k, d, m) => bsWinBase.write(k, d, m),
+      remove: (k, f) => bsWinBase.remove(k, f)
+    };
+    const bsSession = folderSession("grant-bs");
+    await withLockHost(bsWin, async () => {
+      await select(bsSession);
+      // Peer takes lock on "sheet" on disk right before beforeSave() overlaps with acquire("cold").
+      await bsPeer.write("d-sheet", {kind: "edit", doc: "sheet", name: "Eve"}, "takeover");
+      bsDefer = true;
+      const savePromise = L.beforeSave(bsSession, new Set(["sheet"]));
+      await Promise.resolve();
+      const coldAcq = L.manager().acquire("cold");
+      await Promise.resolve(); await Promise.resolve();
+      assert.ok(bsQueue.length >= 1, "beforeSave refresh queued alongside acquire('cold')");
+      while (bsQueue.length) { bsQueue.shift()(); await Promise.resolve(); await Promise.resolve(); }
+      bsDefer = false;
+      await assert.rejects(savePromise, /Eve holds the editing lock/, "beforeSave overlapping acquire() still detects remote lock on sheet");
+      assert.equal((await coldAcq).state, "held", "acquire('cold') overlapping beforeSave() still finishes held");
+    });
+  }
+
+  {
+    // M11: Detached windows' tabs (WaffleProjectWindowClient.detachedTabs()) are included in shown()
+    // so the main writer window acquires and keeps locks for documents open in detached windows.
+    const detSidecars = new Map(), detWin = host("m-det", "win-det", 35, detSidecars);
+    const detSession = folderSession("grant-det");
+    const prevPWC = globalThis.WaffleProjectWindowClient;
+    globalThis.WaffleProjectWindowClient = {detachedTabs: () => new Set(["cold"])};
+    try {
+      await withLockHost(detWin, async () => {
+        await select(detSession);
+        await Promise.resolve(); await Promise.resolve();
+        const heldNow = L.manager().held();
+        assert.ok(heldNow.includes("sheet") && heldNow.includes("cold"),
+          "shown() includes detachedTabs() so detached document 'cold' is acquired alongside main window 'sheet': " + JSON.stringify(heldNow));
+      });
+    } finally {
+      globalThis.WaffleProjectWindowClient = prevPWC;
+    }
   }
 
   console.log("collab-lock: ok");

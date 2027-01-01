@@ -27,7 +27,7 @@ globalThis.WaffleCollabObjectMotion = (() => {
   function offset(from, to) {
     if (!from || !to || from.kind !== to.kind) return null;
     if (!from.points && !to.points) {
-      if (from.w !== to.w || from.h !== to.h || from.angle !== to.angle || from.layer !== to.layer || from.flipped !== to.flipped || from.side !== to.side) return null;
+      if (from.w !== to.w || from.h !== to.h || from.angle !== to.angle || from.layer !== to.layer || from.mirror !== to.mirror || from.side !== to.side) return null;
       const delta = [from.x - to.x, from.y - to.y];
       return finitePair(delta) ? delta : null;
     }

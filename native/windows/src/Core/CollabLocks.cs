@@ -15,12 +15,6 @@ using System.Threading;
 
 namespace Waffle.Windows
 {
-    internal interface IStagedLockFs
-    {
-        string StageLock(string path, byte[] bytes);
-        void CommitStaged(string temporary, string path);
-    }
-
     public sealed class CollabLocks
     {
         static string SuffixFor(string project) => ".waffle-lock";
@@ -282,46 +276,28 @@ namespace Waffle.Windows
                 NoteOwnWrite();
                 try
                 {
-                    if (fs is IStagedLockFs stagedFs)
+                    var temporary = fs.StageLock(path, bytes);
+                    bool committed = false;
+                    try
                     {
-                        var temporary = stagedFs.StageLock(path, bytes);
-                        bool committed = false;
-                        try
+                        var afterStamp = fs.Stamp(path);
+                        if (afterStamp == null)
                         {
-                            var afterStamp = fs.Stamp(path);
-                            if (afterStamp == null)
-                            {
-                                long sz;
-                                return fs.Kind(path, out sz) == EntryKind.None
-                                    ? new Dictionary<string, object> { { "written", false }, { "missing", true } }
-                                    : new Dictionary<string, object> { { "written", false }, { "owner", false } };
-                            }
-                            if (!afterStamp.Equals(initialStamp))
-                            {
-                                if (!Current(path, out session, out _, out kind)) return new Dictionary<string, object> { { "written", false }, { "missing", true } };
-                                if (session != Session || kind != EntryKind.File) return new Dictionary<string, object> { { "written", false }, { "owner", false } };
-                            }
-                            stagedFs.CommitStaged(temporary, path);
-                            committed = true;
-                            return new Dictionary<string, object> { { "written", true } };
+                            long sz;
+                            return fs.Kind(path, out sz) == EntryKind.None
+                                ? new Dictionary<string, object> { { "written", false }, { "missing", true } }
+                                : new Dictionary<string, object> { { "written", false }, { "owner", false } };
                         }
-                        finally { if (!committed) fs.Unlink(temporary); }
+                        if (!afterStamp.Equals(initialStamp))
+                        {
+                            if (!Current(path, out session, out _, out kind)) return new Dictionary<string, object> { { "written", false }, { "missing", true } };
+                            if (session != Session || kind != EntryKind.File) return new Dictionary<string, object> { { "written", false }, { "owner", false } };
+                        }
+                        fs.CommitStaged(temporary, path);
+                        committed = true;
+                        return new Dictionary<string, object> { { "written", true } };
                     }
-                    var currentStamp = fs.Stamp(path);
-                    if (currentStamp == null)
-                    {
-                        long sz;
-                        return fs.Kind(path, out sz) == EntryKind.None
-                            ? new Dictionary<string, object> { { "written", false }, { "missing", true } }
-                            : new Dictionary<string, object> { { "written", false }, { "owner", false } };
-                    }
-                    if (!currentStamp.Equals(initialStamp))
-                    {
-                        if (!Current(path, out session, out _, out kind)) return new Dictionary<string, object> { { "written", false }, { "missing", true } };
-                        if (session != Session || kind != EntryKind.File) return new Dictionary<string, object> { { "written", false }, { "owner", false } };
-                    }
-                    fs.AtomicWrite(path, bytes, false, collaborationLock: true);
-                    return new Dictionary<string, object> { { "written", true } };
+                    finally { if (!committed) fs.Unlink(temporary); }
                 }
                 finally { NoteOwnWrite(); }
             }

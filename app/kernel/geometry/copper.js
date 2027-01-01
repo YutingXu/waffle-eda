@@ -1,7 +1,8 @@
 "use strict";
 // Stored poured copper (doc.pcbDrawing.pours): ownership, evidence, currency and mutation.
 globalThis.WaffleCopper = (() => {
-  const FIELDS = Object.freeze(["pours", "pourSignatures", "pourBoardSignatures", "pourSignatureVersion", "importedPourSignature", "sourceHatchSignature"]);
+  const CACHE_FIELDS = Object.freeze(["pourSignatures", "pourBoardSignatures", "pourSignatureVersion", "importedPourSignature"]);
+  const FIELDS = Object.freeze(["pours", ...CACHE_FIELDS, "sourceHatchSignature"]);
   const NONE = Object.freeze([]), NOTHING_LEFT = Object.freeze({regions: NONE, left: NONE}), EMPTY_OWNERS = Object.freeze(Object.create(null));
   const mark = "wafflePourUnverified", markFormat = "waffle.pour-unverified/1";
   const currentCache = new WeakMap(), keptCurrent = new WeakMap(), boards = new WeakMap(), detachedSubs = new WeakSet(), copperBases = new WeakMap(), basePartMaps = new WeakMap(), places = new WeakMap(), absent = new WeakMap(), kept = new WeakMap();
@@ -27,7 +28,79 @@ globalThis.WaffleCopper = (() => {
     return out;
   }
   const isMark = k => k === "pourUnverified" || typeof k === "string" && k.startsWith(mark) && /^wafflePourUnverified(?:[1-9][0-9]*)?$/.test(k);
-  const isDerived = k => FIELDS.includes(k) || isMark(k), isIds = v => Array.isArray(v) && v.every(id => typeof id === "string" && id) && new Set(v).size === v.length;
+  const isDerived = k => FIELDS.includes(k) || isMark(k), isCacheKey = k => CACHE_FIELDS.includes(k) || isMark(k), isIds = v => Array.isArray(v) && v.every(id => typeof id === "string" && id) && new Set(v).size === v.length;
+  const hasStaticArtwork = drawing => !!drawing && typeof drawing === "object" && !Array.isArray(drawing) &&
+    drawing.sourceFill !== true && Array.isArray(drawing.pours) && drawing.pours.some(r => r && r.polygon == null);
+  const hasLivePours = drawing => !!drawing && typeof drawing === "object" && !Array.isArray(drawing) &&
+    Array.isArray(drawing.pours) && drawing.pours.length > 0 &&
+    (drawing.sourceFill === true || drawing.pours.some(r => !r || r.polygon != null));
+  const isEmptyAnnotations = v => !!v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).every(k => v[k] === undefined);
+  function splitDrawing(drawing) {
+    if (!drawing || typeof drawing !== "object" || Array.isArray(drawing))
+      return {authored: drawing, kept: {}, staticPours: null, livePours: null, hasDerived: false};
+    const sourceFill = drawing.sourceFill === true, dropSourceFill = sourceFill && drawing.sourceHatchSignature === undefined;
+    const rawPours = Array.isArray(drawing.pours) ? drawing.pours : null;
+    const staticPours = rawPours && !sourceFill ? rawPours.filter(r => r && r.polygon == null) : [];
+    const livePours = rawPours ? (sourceFill ? rawPours : rawPours.filter(r => !r || r.polygon != null)) : [];
+    /** @type {any} */ let authored = {};
+    /** @type {any} */ const kept = {};
+    let hasDerived = false;
+    for (const k of Object.keys(drawing).sort()) {
+      const v = drawing[k];
+      if (v === undefined) continue;
+      if (isCacheKey(k)) { kept[k] = v; hasDerived = true; continue; }
+      if (k === "sourceFill" && dropSourceFill) { kept.sourceFill = true; hasDerived = true; continue; }
+      if (k === "pours") {
+        if (staticPours.length) authored.pours = staticPours;
+        if (livePours.length) hasDerived = true;
+        continue;
+      }
+      authored[k] = v;
+    }
+    const keys = Object.keys(authored);
+    if (!keys.length || ((hasDerived || rawPours !== null) && keys.length === 1 && keys[0] === "annotations" && isEmptyAnnotations(authored.annotations)))
+      authored = undefined;
+    return {authored, kept, staticPours: staticPours.length ? staticPours : null, livePours: livePours.length ? livePours : null, hasDerived};
+  }
+  const authoredDrawing = drawing => splitDrawing(drawing).authored;
+  function mergeDrawing(existing, incoming) {
+    const incObj = !!incoming && typeof incoming === "object" && !Array.isArray(incoming);
+    if (incObj && incoming.sourceHatchSignature !== undefined) return incoming;
+    const prev = splitDrawing(existing);
+    if (!prev.hasDerived) return incoming;
+    const kept = {...prev.kept};
+    if (incoming == null) {
+      if (prev.staticPours || existing?.sourceHatchSignature !== undefined) delete kept.importedPourSignature;
+      /** @type {any} */ const out = {annotations: {}, ...kept};
+      if (prev.livePours) out.pours = prev.livePours;
+      return out;
+    }
+    if (!incObj) return incoming;
+    const incStatic = incoming.sourceFill !== true && Array.isArray(incoming.pours) ? incoming.pours.filter(r => r && r.polygon == null) : [];
+    const prevStatic = prev.staticPours || [];
+    const staticChanged = prevStatic.length !== incStatic.length || (prevStatic.length > 0 && JSON.stringify(prevStatic) !== JSON.stringify(incStatic));
+    const prevAuthFill = existing.sourceHatchSignature !== undefined && existing.sourceFill === true;
+    const nextAuthFill = incoming.sourceFill === true;
+    if (staticChanged || existing.sourceHatchSignature !== incoming.sourceHatchSignature || prevAuthFill !== nextAuthFill)
+      delete kept.importedPourSignature;
+    let livePours = prev.livePours;
+    if (incStatic.length && kept.sourceFill) {
+      delete kept.sourceFill;
+      livePours = livePours ? livePours.filter(r => r && r.polygon != null) : null;
+      if (livePours && !livePours.length) livePours = null;
+    }
+    /** @type {any} */ const out = {};
+    for (const k of Object.keys(incoming)) {
+      if (incoming[k] === undefined || isCacheKey(k) || k === "pours") continue;
+      if (k === "sourceFill" && incoming.sourceFill === true && incoming.sourceHatchSignature === undefined) continue;
+      out[k] = incoming[k];
+    }
+    if (out.annotations === undefined) out.annotations = {};
+    Object.assign(out, kept);
+    const pours = [...incStatic, ...(livePours || [])];
+    if (pours.length) out.pours = pours;
+    return out;
+  }
   function markKey(d) {
     if (!d) return;
     if (isIds(d.pourUnverified)) return "pourUnverified";
@@ -271,6 +344,7 @@ globalThis.WaffleCopper = (() => {
     return out(false, NONE, null);
   }
   return Object.freeze({provide, provider, inspect, isPour, regionCurrent, currentRegions, currencyNote, priorBases, asSaved, savedAs,
-    isDerived, markKey, unverified, setUnverified, part, shareCopper, inheritCopper, detachCopper, baseOf, basePart, textOwner, read, regions, evaluated, isArtwork, planeLayers, replace, drop, certified, savedByEngine});
+    CACHE_FIELDS, FIELDS, isDerived, isCacheKey, hasStaticArtwork, hasLivePours, isEmptyAnnotations, splitDrawing, authoredDrawing, mergeDrawing,
+    markKey, unverified, setUnverified, part, shareCopper, inheritCopper, detachCopper, baseOf, basePart, textOwner, read, regions, evaluated, isArtwork, planeLayers, replace, drop, certified, savedByEngine});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleCopper;

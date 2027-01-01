@@ -795,8 +795,7 @@ def _stage_lock(destination, payload):
 
 
 def _valid_lock_envelope(value):
-    return (isinstance(value, dict) and type(value.get("atrium-lock")) is int
-            and value.get("atrium-lock") == 1 and isinstance(value.get("data"), dict))
+    return collab_lock_common.valid_lock_envelope(value)
 
 
 def lock_suffix(project):
@@ -840,13 +839,11 @@ class CollabLocks:
                 value = json.loads(value)
             except (ValueError, RecursionError):
                 return False
-        if not isinstance(value, dict) or value.get("machine") != self.machine or value.get("session") == self.session:
+        if not isinstance(value, dict) or value.get("session") == self.session:
             return False
-        pid, (mark, _, was) = value.get("pid"), str(value.get("started")).partition(":")
-        if not mark or mark != self.boot or not was or type(pid) is not int or not 0 < pid < 1 << 31:
-            return False
-        started = process_started(pid)
-        return started is None or started != "" and started != was
+        return not collab_lock_common.process_alive_on_this_machine(
+            value, self.machine, boot=self.boot, process_started_fn=process_started
+        )
 
     def _stale_presence(self, key, value, modified_ms, now_ms):
         if not key.startswith("s-") or now_ms - modified_ms <= LOCK_STALE_PRESENCE_MS:
@@ -920,23 +917,13 @@ class CollabLocks:
             if not key:
                 continue
             file_path = project.parent / name
-            try:
-                entry = os.lstat(str(file_path))
-            except OSError:
+            found = collab_lock_common.read_lock_sidecar(file_path, LOCK_TEXT_CAP)
+            if found is None:
                 continue
-            if not stat.S_ISREG(entry.st_mode):
+            payload, mod_ms = found
+            if payload is None:
+                locks.append({"key": key, "text": "", "modified": mod_ms, "corrupt": True})
                 continue
-            stat_mod_ms = round(entry.st_mtime * 1000)
-            try:
-                payload, modified = read_regular(file_path, LOCK_TEXT_CAP)
-            except (HostError, OSError):
-                try:
-                    if stat.S_ISREG(os.lstat(str(file_path)).st_mode):
-                        locks.append({"key": key, "text": "", "modified": stat_mod_ms, "corrupt": True})
-                except OSError:
-                    pass
-                continue
-            mod_ms = round(modified * 1000)
             try:
                 text = payload.decode("utf-8")
             except UnicodeError:

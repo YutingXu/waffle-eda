@@ -268,31 +268,32 @@ require("../support/async-suite.cjs")(async () => {
     say("hello", {name: "Peer", has: true, vv: {}, personalUndo: 2, joinRound: 1}, HOST);
     const pcb = project.documents[1];
 
-    // 1. Derived pour updates (source: "pours") short-circuit in onLocal(): zero 16 ms commitTimer,
-    // zero r.commit() calls, zero ops — even when an unrecorded mutation sits on the project (proving
-    // the test is not tautologically passing only because collab-crdt strips pour keys).
+    // 1. Derived pour updates (source: "pours") short-circuit in onLocal(): zero timers armed synchronously,
+    // zero r.commit() calls even after Live.flush(), zero ops — even when an unrecorded mutation sits on the project.
     sent.length = 0;
     const pourSession = Live.session(), origPourCommit = pourSession.r.commit, origSetTimeout = globalThis.setTimeout;
-    let pourCommitCalls = 0, commitTimersArmed = 0;
+    let pourCommitCalls = 0, timersArmed = 0;
     pourSession.r.commit = function (...a) { pourCommitCalls++; return origPourCommit.apply(this, a); };
-    globalThis.setTimeout = function (fn, ms, ...a) { if (ms === 16) commitTimersArmed++; return origSetTimeout.call(globalThis, fn, ms, ...a); };
+    globalThis.setTimeout = function (fn, ms, ...a) { timersArmed++; return origSetTimeout.call(globalThis, fn, ms, ...a); };
     try {
       const origBoardName = pcb.name;
       pcb.sourcePourSignature = "0123456789abcdef";
       pcb.pcbDrawing = {annotations: {}, pours: [{id: "live-1", polygon: "p", layer: "Top", net: "GND"}], pourSignatures: {p: "0123456789abcdef"}};
       pcb.name = "Unrecorded Non-Pour Side Mutation";
       J.record(project);
+      timersArmed = 0;
       for (const f of listeners.get("change") || []) f({source: "pours"});
-      await new Promise(r => origSetTimeout(r, 30));
-      assert.equal(commitTimersArmed, 0, "change({source: 'pours'}) must not arm the 16 ms commitTimer");
-      assert.equal(pourCommitCalls, 0, "change({source: 'pours'}) must not run r.commit() or diff()");
+      assert.equal(timersArmed, 0, "change({source: 'pours'}) must not arm any commit timer synchronously");
+      Live.flush();
+      assert.equal(pourCommitCalls, 0, "change({source: 'pours'}) must not run r.commit() even on Live.flush()");
       assert.equal(sent.filter(m => m.kind === "ops").length, 0, "derived pour change emits zero CRDT ops");
       assert.equal(Live.historyAvailability().undo, false, "pour refill leaves undo availability unchanged");
-      // Contrast: a real authored change event arms the 16 ms timer and runs r.commit().
+      // Contrast: a real authored change event arms a timer synchronously and runs r.commit() on flush.
       pcb.name = "Real Authored Change";
       J.record(project);
+      timersArmed = 0;
       for (const f of listeners.get("change") || []) f({});
-      assert.equal(commitTimersArmed, 1, "authored change arms the 16 ms commitTimer");
+      assert.ok(timersArmed >= 1, "authored change arms a commit timer synchronously");
       Live.flush();
       assert.equal(pourCommitCalls, 1, "authored change invokes r.commit()");
       assert.equal(sent.filter(m => m.kind === "ops").length, 1, "authored change publishes ops");
@@ -381,9 +382,9 @@ require("../support/async-suite.cjs")(async () => {
       journal: () => J,
       mark: () => store.mark(project, {current: dragBoard.id}),
       lockedChanges: (s, hint) => J.lockedChanges(hint),
-      changedIds: (s, touched) => {
+      changedIds: s => {
         if (!collabSvc.objectsBlocked(null)) return [];
-        return J.changedIds(s.pos, touched, collabSvc.lockedIds());
+        return J.changedIds(s.pos, collabSvc.lockedIds());
       },
       putBack: (s, way) => { project = store[way](s); },
       held: ids => collabSvc.guardObjects(ids, {silent: true}),
@@ -418,6 +419,25 @@ require("../support/async-suite.cjs")(async () => {
       lastSealOpts = "unset";
       assert.equal(Live.undo(false), true, "personal undo runs cleanly with follower teardrops");
       assert.equal(lastSealOpts, undefined, "personal undo with settled.full omits {synced: true} so compareAll runs");
+
+      // M1: WaffleBoardEdit.settle() returns meanders as {gone: [], dropped: []} (non-iterable object),
+      // never an Array — personal undo must NOT throw TypeError and must commit cleanly.
+      const beforeM1 = item("v1").x;
+      sent.length = 0;
+      edit(p => { const v = p.documents[1].items.find(i => i.id === "v1"); v.x = 91; J.record(p, {doc: p.documents[1], items: [v]}); });
+      sent.length = 0;
+      globalThis.WaffleBoardEdit = {settle: () => ({teardrops: [], followed: [], meanders: {gone: [], dropped: []}})};
+      assert.equal(Live.undo(false), true, "M1: personal undo with meanders: {gone: [], dropped: []} does not throw");
+      assert.ok(sent.some(m => m.kind === "ops"), "M1: personal undo publishes ops cleanly");
+      assert.equal(item("v1").x, beforeM1, "M1: personal undo restores via position cleanly");
+
+      edit(p => { const v = p.documents[1].items.find(i => i.id === "v1"); v.x = 95; J.record(p, {doc: p.documents[1], items: [v]}); });
+      sent.length = 0;
+      globalThis.WaffleBoardEdit = {settle: () => ({teardrops: [], followed: [], meanders: {gone: ["m1"], dropped: ["m2"]}})};
+      lastSealOpts = "unset";
+      assert.equal(Live.undo(false), true, "M1: personal undo with populated meanders object does not throw");
+      assert.ok(sent.some(m => m.kind === "ops"), "M1: personal undo with populated meanders publishes ops cleanly");
+      assert.equal(item("v1").x, beforeM1, "M1: personal undo with populated meanders restores via position cleanly");
     } finally { globalThis.WaffleBoardEdit = prevBoardEdit; }
 
     const sealsBefore = sealHistoryCalls;

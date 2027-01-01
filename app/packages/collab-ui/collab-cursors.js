@@ -260,14 +260,15 @@ globalThis.WaffleCollabCursors = (() => {
       return palette;
     }
     globalThis.addEventListener?.("atrium-theme", dropPalette);
+    const paused = () => power()?.visible?.() === false || !!globalThis.document?.hidden;
     const offPower = power()?.onChange?.(() => {
-      if (power()?.idle?.()) { if (frame) { cancelAnimationFrame(frame); frame = 0; } }
+      if (paused()) { if (frame) { cancelAnimationFrame(frame); frame = 0; } }
       else request();
     });
-    function request() { if (!frame && !power()?.idle?.()) frame = requestAnimationFrame(draw); }
+    function request() { if (!frame && !paused()) frame = requestAnimationFrame(draw); }
     function draw(now) {
       frame = 0;
-      if (power()?.idle?.()) return;
+      if (paused()) return;
       const peers = people();
       if (!peers.length && !layers.size) return;
       const seen = new Set(), pal = readPalette(), nowMs = Date.now();
@@ -288,7 +289,7 @@ globalThis.WaffleCollabCursors = (() => {
     function refresh() {
       if (frame) cancelAnimationFrame(frame);
       frame = 0;
-      if (power()?.idle?.()) return;
+      if (paused()) return;
       draw(performance.now());
     }
     function sample(p, doc, at, end = false, turn = false) {

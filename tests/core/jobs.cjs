@@ -12,7 +12,7 @@ const fs = require("node:fs"), path = require("node:path"), {scan} = require("..
   assert.deepEqual(names("setTimeout(f); G.Worker; WafflePrefs.get(); async () => { await 1; }; x.then(f); // document\n say('window'); WaffleTrace.open(); ({worker: 1})"),
     ["setTimeout", "Worker", "WafflePrefs", "async", "await", "then"]);
   for (const f of ["jobs/jobs.js", "jobs/follow.js", "trace/trace.js", "faults/faults.js", "holdings/holdings.js"]) assert.deepEqual(names(readK(f)), [], f);
-  for (const f of ["journal/journal.js", "journal/fixed-journal.js"]) assert.deepEqual(names(readK(f)).filter(n => !/^Waffle/.test(n)), [], f);
+  for (const f of ["journal/journal.js", "journal/journal-diff.js", "journal/fixed-journal.js"]) assert.deepEqual(names(readK(f)).filter(n => !/^Waffle/.test(n)), [], f);
   assert.deepEqual(names(readK("transactions/commit.js"), /^Waffle(?:Commit|Revision(?:Record|Store)|Proposal|BoardEdit)?$/), []);
 }
 withoutAsync(() => {

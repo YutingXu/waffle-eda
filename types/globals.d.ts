@@ -1495,6 +1495,7 @@ declare var WaffleTranslatorTable: WaffleGen<"WaffleTranslatorTable">; // app/tr
 declare var WaffleTranslatorWorkerModules: WaffleGen<"WaffleTranslatorWorkerModules">; // app/translator-worker-modules.js
 declare var WaffleTutorial: WaffleGen<"WaffleTutorial">; // app/tutorial.js
 declare var WaffleFixedJournal: WaffleGen<"WaffleFixedJournal">; // app/kernel/journal/fixed-journal.js
+declare var WaffleJournalDiff: WaffleGen<"WaffleJournalDiff">; // app/kernel/journal/journal-diff.js
 declare var WaffleJournal: WaffleGen<"WaffleJournal">; // app/kernel/journal/journal.js
 declare var WaffleKernelHost: WaffleGen<"WaffleKernelHost">; // app/kernel/trace/kernel-host.js
 declare var WaffleUndoStore: WaffleGen<"WaffleUndoStore">; // app/undo-store.js

@@ -161,14 +161,14 @@ globalThis.WaffleRichTextEditor = (() => {
     const t=currentTextRange(s),M=globalThis.WaffleMentions;
     s.list.replaceChildren();s.rows=[];s.choice=0;hideSuggestions(s);
     if(!t || insideMath(t.before))return;
-    const field=/\{([^{}\n]*)$/.exec(t.before), at=!field && M?.TRIGGER?.exec(t.before);
+    const field=/\{([^{}\n]*)$/.exec(t.before), at=!field && M.matchTrigger(t.before);
     const dot=!field && !at && Fields.dotTrigger?.(t.before);
     if(!field && !at && !dot)return;
     const rows=field ? Fields.complete(s.project,s.doc,field[1],10)
       : dot ? Fields.completeForOwner(s.project,s.doc,dot.owner,dot.fieldPrefix,12)
-      : M?.complete?.(s.project,s.doc,at[2] ?? at[3] ?? "",{limit:10,host:s.host}) || [];
-    const replaceLen=field ? field[0].length : dot ? dot.length : at[0].length-at[1].length;
-    const quoted=!!(at && at[2]!=null);
+      : M.complete(s.project,s.doc,at.query,{limit:10,host:s.host});
+    const replaceLen=field ? field[0].length : dot ? dot.length : at.length;
+    const quoted=!!at?.quoted;
     function pick(i){const row=rows[i];if(!row)return;s.root.focus({preventScroll:true});const source=currentTextRange(s) || t;
       let node;
       if(field || dot) node=atom({type:"field",expression:row.expression,binding:row.binding});
@@ -192,7 +192,7 @@ globalThis.WaffleRichTextEditor = (() => {
   function position(s,keep=true) {
     if(session!==s || s.saving)return;
     if(!here(s)) {
-      const lost=s.held() && JSON.stringify(readBody(s))!==s.initial;
+      const lost=lostEdit(s);
       close(false);if(lost)s.host.info(CONFLICT_MSG);
       return;
     }
@@ -262,6 +262,7 @@ globalThis.WaffleRichTextEditor = (() => {
     if(!item || JSON.stringify(item.richText)!==s.opened)return false;
     s.project=s.host.project();s.doc=doc;s.item=item;return true;
   }
+  const lostEdit=s=>s.held() && JSON.stringify(readBody(s))!==s.initial;
   function close(save) {
     const s=session;if(!s)return true;
     let lost=false;
@@ -275,7 +276,7 @@ globalThis.WaffleRichTextEditor = (() => {
             if(s.host.edit(()=>{s.item.richText=body;s.item.text=N.bodyText(body,null,null,{},true).text;const l=globalThis.WaffleRichText.layout(s.project,s.doc,s.item);s.item.h=Math.max(Math.abs(s.item.h),l.height);},"Edit engineering note",[s.item])===false)return false;
           } finally { s.saving=false; }
         }
-      } else if(JSON.stringify(readBody(s))!==s.initial) lost=true;
+      } else if(lostEdit(s)) lost=true;
     }
     session=null;s.abort.abort();s.unsub?.();s.root.remove();s.tools.remove();s.list.remove();s.host.redraw();s.host.canvas()?.focus?.({preventScroll:true});
     if(lost)s.host.info(CONFLICT_MSG);

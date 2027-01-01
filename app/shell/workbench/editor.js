@@ -10,7 +10,7 @@
   function info(text) {text=refusedFor||WaffleKeymap.phrase(text);said=text;const node=$("status");if(node&&node.textContent!==text)node.textContent=text;return text;}
   // Why an edit was refused. It stands until the command that made the edit has finished, or the next key or press:
   // most commands report what they did without asking whether it was accepted.
-  function refuse(text,quiet=false){refusedFor=WaffleKeymap.phrase(text);if(!quiet)info(text);setTimeout(()=>{refusedFor="";});return false;}
+  function refuse(text,quiet=false){refusedFor=WaffleKeymap.phrase(text);if(quiet)said=refusedFor;else info(text);setTimeout(()=>{refusedFor="";});return false;}
   // i18n: the status text may be shown translated (i18n-dom.js); compare with both.
   const loadingStatus=()=>{const t=$("status")?.textContent;return t==="Loading…"||t===globalThis.WaffleI18n?.text?.("Loading…","status");};
   let project, current, defs, selected=null,tool="select",pending=null,ghostAngle=0,drag=null,pan=null,chain=[],routeNet="",routeWidth=globalThis.WafflePref?.get("pcb.trackWidth",.25)||.25,layer="Top",grid=true,highlight="",hidden=new Set(),refScale=1,showUnrouted=globalThis.WafflePref?.get("pcb.showRatsnest",true)!==false,focusedPart=null,swapFootprint=null;
@@ -632,7 +632,7 @@
     revision++;
     if(authored)authoredRevision++;
   }
-  function applyChange({undoRecorded=false,source,touched,derived=false,persistDerived,shown=false,sameRevision=false}={}){
+  function applyChange({undoRecorded=false,source,touched,derived=false,persistDerived,shown=false,sameRevision=false,exact=false}={}){
     if(lockRevert){
       const r=lockRevert;lockRevert=null;
       if(r.project===project&&r.mirror){
@@ -666,7 +666,7 @@
         if(store?.record&&store.root()===project&&(folder()||source==="numeric-field"||source==="pours"&&touched||source==null&&(touched||visibleBoard()))&&source!=="undo"){
           // (Copper can land under a drag: what the drag has moved so far is the step of its mark.)
           const held=derived?drag?.before:undefined;
-          if(touched&&store.recordLater)store.recordLater(project,touched,held);else store.record(project,touched,held);
+          if(touched&&store.recordLater)store.recordLater(project,touched,held,!!exact);else store.record(project,touched,held,!!exact);
         }
         else{
           store?.touch?.(project,touched,source==="undo");
@@ -705,16 +705,18 @@
     PS.putBack(project,was);undoStore();journal()?.touch(project);
     return project;
   };
-  const collab=()=>WaffleKernelHost.collab();
+  const collab=()=>WaffleCommit.collab;
+  const parsedSnapshots=new WeakMap();
+  const parsedSnapshot=state=>{let p=parsedSnapshots.get(state);if(!p){p=JSON.parse(state.project);parsedSnapshots.set(state,p);}return p;};
   function collabChangedIds(state){
     const c=collab();
-    if(!c||(typeof c.objectsBlocked==="function"&&!c.objectsBlocked(null)))return [];
-    const filter=typeof c.lockedIds==="function"?c.lockedIds():null;
+    if(!c.objectsBlocked(null))return [];
+    const filter=c.lockedIds();
     if(UNDO&&state&&state.project==null){
       const J=journal();
       return typeof J?.changedIds==="function"?J.changedIds(state.pos,filter):null;
     }
-    if(state?.project!=null)return WaffleCommit.diffProjectIds(JSON.parse(state.project),project,filter);
+    if(state?.project!=null)return WaffleCommit.diffProjectIds(parsedSnapshot(state),project,filter);
     return null;
   }
   const snapshot=()=>{followJournal();A.locks.begin();const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture(),projectEpoch:activeEntry.projectEpoch,draft:WaffleRevisionRecord.draftState(project)};
@@ -732,42 +734,47 @@
     return true;
   }
   // Why these documents take no edit, or "": their files are read-only, or someone else holds one.
-  function whyClosed(targets){
+  function folderClosed(targets){
     const files=folder();
-    if(files&&targets.some(id=>!files.canEdit(id)))return "This Waffle document is read-only.";
-    const c=collab();
-    if(c)for(const id of targets){const why=c.guardDocument?.(id,{silent:true});if(why)return why;}
+    return files&&targets.some(id=>!files.canEdit(id))?"This Waffle document is read-only.":"";
+  }
+  function whyClosed(targets){
+    const why=folderClosed(targets);
+    if(why)return why;
+    for(const id of targets){const c=collab().documentClosed(id,{silent:true});if(c)return c;}
     return "";
   }
   function docClosed(id){
-    const files=folder(),c=collab();
-    if(files&&!files.canEdit(id))return true;
-    if(!c)return false;
-    return typeof c.isDocumentBlocked==="function"?!!c.isDocumentBlocked(id):!!c.guardDocument?.(id,{silent:true});
+    const files=folder();
+    return !!(files&&!files.canEdit(id))||collab().isDocumentBlocked(id);
   }
   function closedDocuments(state){
     if(mirrorWorkspace())return [];
-    const files=folder(),c=collab();
-    const locksOn=!!c&&(typeof c.lockingActive==="function"?c.lockingActive():typeof c.isDocumentBlocked==="function"||typeof c.guardDocument==="function");
+    const files=folder(),locksOn=collab().lockingActive();
     if(!files&&!locksOn)return [];
     const folderDocs=files?.documents?.()||[];
-    if(!locksOn&&!files.readOnly&&project.documents.every(d=>!d?.id||files.canEdit(d.id))&&folderDocs.every(d=>!d?.id||files.canEdit(d.id)))return [];
+    const closedIds=new Set();
+    for(const d of project.documents)if(d?.id&&docClosed(d.id))closedIds.add(d.id);
+    for(const d of folderDocs)if(d?.id&&docClosed(d.id))closedIds.add(d.id);
+    if(!closedIds.size)return [];
+    const isClosed=id=>closedIds.has(id)||docClosed(id);
     if(UNDO&&state&&state.project==null){
-      const J=journal(),ids=typeof J?.changedIds==="function"?J.changedIds(state.pos,{documents:docClosed}):null;
+      const J=journal(),ids=typeof J?.changedIds==="function"?J.changedIds(state.pos,{documents:isClosed}):null;
       if(ids!==null)return ids.map(id=>project.documents.find(d=>d?.id===id)||id);
     }else if(state?.project!=null){
-      const was=JSON.parse(state.project),oldDocs=new Map((was.documents||[]).filter(d=>d?.id).map(d=>[d.id,d])),curDocs=new Map((project.documents||[]).filter(d=>d?.id).map(d=>[d.id,d])),out=[];
-      for(const [id,d] of curDocs)if(docClosed(id)&&WaffleCommit.diffProjectIds({documents:oldDocs.has(id)?[oldDocs.get(id)]:[]},{documents:[d]}).length)out.push(d);
-      for(const id of oldDocs.keys())if(!curDocs.has(id)&&docClosed(id))out.push(id);
+      const was=parsedSnapshot(state),oldDocs=new Map((was.documents||[]).filter(d=>d?.id).map(d=>[d.id,d])),curDocs=new Map((project.documents||[]).filter(d=>d?.id).map(d=>[d.id,d])),out=[];
+      for(const [id,d] of curDocs)if(isClosed(id)&&WaffleCommit.diffProjectIds({documents:oldDocs.has(id)?[oldDocs.get(id)]:[]},{documents:[d]}).length)out.push(d);
+      for(const id of oldDocs.keys())if(!curDocs.has(id)&&isClosed(id))out.push(id);
       return out;
     }
-    const out=project.documents.filter(d=>d?.id&&docClosed(d.id));
-    for(const d of folderDocs)if(d?.id&&docClosed(d.id)&&!out.some(x=>x.id===d.id))out.push(d.id);
+    const out=project.documents.filter(d=>d?.id&&closedIds.has(d.id));
+    for(const d of folderDocs)if(d?.id&&closedIds.has(d.id)&&!out.some(x=>x.id===d.id))out.push(d.id);
     return out;
   }
   // How WaffleCommit reads, marks and puts back the open design. (A second window drafts: its main window is asked.)
   const keeper={
     project:()=>project,journal,defs:()=>defs,mark:snapshot,
+    get skipCollab(){return !!mirrorWorkspace();},
     lockedChanges:(state,hint)=>lockedChanges(state,hint),
     changedIds:state=>collabChangedIds(state),
     documents:state=>closedDocuments(state),
@@ -777,8 +784,7 @@
       if(error&&!error.quiet)globalThis.WaffleDiagnostics?.failed(error);
     },
     released:state=>state&&revisionBlocked()?"released":"",
-    closed:work=>mirrorWorkspace()?"":whyClosed(work.documents),
-    held:ids=>collab()?.guardObjects?.(ids,{silent:true})||"",
+    closed:work=>mirrorWorkspace()?"":folderClosed(work.documents),
     failed:name=>WaffleLazy.failed(name),
     report:error=>globalThis.WaffleDiagnostics?.failed(error),
   };
@@ -832,21 +838,24 @@
     if(mirrorWorkspace())return !starter&&forwardMirror(redo?"redo":"undo");
     if(drag)endDrag(true);
     const c=collab();
-    if(tree&&c?.liveActive?.()){
+    if(tree&&c.liveActive()){
       const msg="Leave the live session before switching history branches.";
       if(requestDoc)throw Error(msg);
       return refuse(msg);
     }
-    const liveUndo=!tree&&typeof c?.undo==="function"&&c.historyAvailability?.()!=null;
+    const liveUndo=!tree&&c.historyAvailability()!=null;
     if(liveUndo){
-      if(requestDoc){const locked=c.guardDocument?.(requestDoc,{silent:true});if(locked)throw Error(locked);}
+      if(requestDoc){const locked=c.documentClosed(requestDoc,{silent:true});if(locked)throw Error(locked);}
       if(requestDoc?WaffleRevisionRecord.blocked(project):revisionBlocked()){
         if(requestDoc)throw Error(WaffleRevisionRecord.message(project));
         return false;
       }
       const res=c.undo(redo,{silent:!!requestDoc});
       if(res&&typeof res==="object"){
-        if(res.refused){if(requestDoc)throw Error(res.refused);return refuse(res.refused,true);}
+        if(res.refused){
+          if(requestDoc)throw Error(res.refused);
+          return refuse(res.refused,!!res.notified||said===WaffleKeymap.phrase(res.refused));
+        }
         if(res.handled)return;
       }else if(res)return;
     }
@@ -854,8 +863,25 @@
     const next=tree||n&&source[source.length-Math.min(Math.abs(n),source.length)],other=!!next&&next.projectEpoch!==activeEntry.projectEpoch;
     const guardDocs=new Set([requestDoc||current]);
     if(next&&!other&&next.current)guardDocs.add(next.current);
-    if(c)for(const id of guardDocs){
-      const locked=c.guardDocument?.(id,{silent:true});
+    if(next&&!other&&(c.lockingActive()||folder())){
+      let touched;
+      if(UNDO&&typeof (tree?UNDO.adoptDocuments:UNDO.jumpDocuments)==="function"){
+        touched=tree?UNDO.adoptDocuments(tree):UNDO.jumpDocuments(history,future,n);
+      }else if(next.project!=null){
+        const was=parsedSnapshot(next),oldDocs=new Map((was.documents||[]).filter(d=>d?.id).map(d=>[d.id,d])),curDocs=new Map((project.documents||[]).filter(d=>d?.id).map(d=>[d.id,d]));
+        touched=[];
+        for(const [id,d] of curDocs)if(WaffleCommit.diffProjectIds({documents:oldDocs.has(id)?[oldDocs.get(id)]:[]},{documents:[d]}).length)touched.push(id);
+        for(const id of oldDocs.keys())if(!curDocs.has(id))touched.push(id);
+      }
+      if(touched===null){
+        for(const d of project.documents)if(d?.id)guardDocs.add(d.id);
+        for(const d of folder()?.documents?.()||[])if(d?.id)guardDocs.add(d.id);
+      }else if(touched){
+        for(const id of touched)if(id)guardDocs.add(id);
+      }
+    }
+    for(const id of guardDocs){
+      const locked=c.documentClosed(id,{silent:true})||(!other&&(tree||source.length)?folderClosed([id]):"");
       if(locked){if(requestDoc)throw Error(locked);return refuse(locked);}
     }
     if(!tree&&!source.length)return;
@@ -1322,7 +1348,7 @@
   // edited: the call follows an edit that changed only objects (refreshEdited). The controls are then those
   // of the last sync, and they are visited again only when a state they show has moved since.
   let toolState=null,toolNodes=null,toolNeeds=null,toolAsks=[],layerState=null,checkState=null,checkNodes=null;
-  function syncTools(edited=false){chromeTools=false;if(!edited)pcbEdit?.sync?.();const h=collab()?.historyAvailability?.();
+  function syncTools(edited=false){chromeTools=false;if(!edited)pcbEdit?.sync?.();const h=collab().historyAvailability();
     selectComponent();
     // What the layer control shows: the lists are the same objects for as long as the board uses the same layers.
     const layersNow=()=>pcb()&&globalThis.WafflePCBLayerBar?[currentLayers(),WafflePCBLayerBar.otherLayers(navHost),layer,layerMode,viewportVisible,[...hidden].join("\n")]:null;
@@ -1530,7 +1556,7 @@
   function applyEdit(fn,label,touched,amending,scope){
     const mirror=mirrorWorkspace();
     if(mirror){
-      const held=scope?.items?keeper.held(scope.items):"";
+      const held=scope?.items?collab().objectsHeld(scope.items,{silent:true}):"";
       if(held)return refuse(held);
       const state=snapshot(),d0=doc();let after,broken,refused;
       try{fn();broken=A.locks.refused(lockedChanges(state,WaffleCommit.hintOf(touched,d0)));after=mirror.copyProject(project);}
@@ -2481,7 +2507,7 @@
     const write=()=>afterWorkspaceGesture(()=>{
       if(folderAdoption||fileSession!==session||mirror&&current!==documentId)return false;
       if(mirror)return forwardMirror("save",{all:o.all===true});
-      collab()?.flush?.();
+      collab().flush();
       // A first save and Save As reopen the project from where it was written.
       if(!folder()||o.as)settleTool();
       const target=docById(documentId), whole=o.all||o.as||!folder(), owner=project;
@@ -2506,7 +2532,7 @@
   function saveCommitted(o,pending,documentId){
     // A refused direct edit may still be waiting for change() to restore the snapshot.
     if(lockRevert?.project===project&&revisionBlocked())return false;
-    collab()?.flush?.();
+    collab().flush();
     if(folder()?.standalone && o.as)return folder().standalone.copyOriginal();
     const context=()=>folderContext(documentId);
     if(folder()&&!o.as)return FUI().save(folder(),context(),o);
@@ -2526,7 +2552,7 @@
     t.dispatchEvent(new CustomEvent("atrium-print",{detail:{mode:a==="export-pdf"?"pdf":"print"}}));return true;
   }
   function workflow(a){
-    collab()?.flush?.();
+    collab().flush();
     const session=folder();
     if(session){
       const current=PS.capture(navHost,{document:true});
@@ -2870,7 +2896,7 @@
     case "new":newProject();break;
     case "save":save();break;case "save-all":save({all:true});break;case "save-as":save({as:true});break;case "open":openFilePicker();break;case "undo":undo();break;case "redo":undo(true);break;
     case "save-project-zip":case "discard-import-data":{
-      collab()?.flush?.();
+      collab().flush();
       const owner=PS.capture(navHost);
       WaffleLazy.need("WaffleProjectArchiveUI").then(ui=>owner()&&ui[a==="save-project-zip"?"save":"discard"]({host:navHost})).catch(e=>info(e.message));break;
     }
@@ -3034,7 +3060,7 @@
   // attached wires or tracks where they are.
   function beginStickyMove(item,p,opts={}){
     if(drag?.finishing||readOnly())return false;
-    collab()?.flush?.();
+    collab().flush();
     return beginHeld(item,p,{detach:!!opts.detach,sticky:true,shift:false});
   }
   function wireSegment(item,p,pick){
@@ -3113,7 +3139,7 @@
     pcbEdit?.pointerDown(p);
     if(globalThis.WaffleBlocks?.canvasClick(p.map(n=>A.snap(n,A.snapStep(doc()))))){draw();return;}
     if(tool!=="select"){clickCtrl=e.ctrlKey||e.metaKey;clickTool(tool==="paste"?pastePoint(p):snapAt(p));clickCtrl=false;return;}
-    collab()?.flush?.();
+    collab().flush();
     // Altium: Ctrl+click (⌘+click on macOS) on copper highlights its net and dims the rest.
     if(pcb()&&e.pointerType!=="touch"&&(e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.button===0){act("net-click");return;}
     const selectedWire=!pcb()&&!e.shiftKey&&selectedIds.size===1?active():null;
@@ -4246,14 +4272,14 @@
     // true also asks an autosave (interruptedRefill's marker, a collaborator's edit). In a folder the journal
     // is synced first, so a kept change reaches the folder session even right after the folder opened.
     // Returns the hints of the dimensions that followed it (WaffleCommit.arrived).
-    derive(fn,{source,touched,persistDerived,sealHistory:seal=false}={}){
+    derive(fn,{source,touched,persistDerived,sealHistory:seal=false,exact=false}={}){
       // (Copper touches nothing a move holds, so it lands under it.)
       const pours=source==="pours",resume=pours?null:clearForEdit(touched,{derived:true}).resume;
       if(folder()){undoStore();journal()?.sync(project);}
       try{
         fn();
         const followed=pours?[]:WaffleCommit.arrived(project,touched);
-        change({source,touched:touched&&[].concat(touched,followed),derived:true,persistDerived});
+        change({source,touched:touched&&[].concat(touched,followed),derived:true,persistDerived,exact:!!exact&&!!touched});
         if(seal)sealHistory();
         return followed;
       }finally{resume?.();}

@@ -92,13 +92,22 @@ globalThis.WaffleSheetWidgets = (() => {
       return {...out,id:r.id,checked:done,action:"toggle",...(done===null?{error:"Review thread unavailable"}:{}),...(r.link?{link:{...r.link}}:{})};
     });
   }
+  function doneEdit(item,row) {
+    if (!row?.threadId) return {touched:[item],scope:undefined,ctx:undefined};
+    const rev=G.WaffleReviewComments;
+    return {
+      touched:rev?.REVIEW_TOUCHED || [{fields:["review"]}],
+      scope:rev?.REVIEW_SCOPE || {documents:[],items:[]},
+      ctx:{author:rev?.defaultAuthor?.()}
+    };
+  }
   function setDone(project,item,id,done,ctx={}) {
     const r=item.widget.state.rows.find(x=>x.id===id);
     if (!r) throw Error("Checklist row was removed.");
     if (r.threadId) {
       const api=ctx.reviews || G.WaffleReviewComments;
       if (!api?.thread(project,r.threadId)) throw Error("Review thread unavailable.");
-      const author=ctx.author || String(G.WaffleKernelHost?.pref("collab.displayName","") || "").trim() || G.WaffleKernelHost?.pref("review.author","") || "Reviewer";
+      const author=ctx.author || api.defaultAuthor?.() || "Reviewer";
       api.setStatus(project,r.threadId,done?"resolved":"open",{author});
     } else r.done=!!done;
   }
@@ -654,5 +663,5 @@ globalThis.WaffleSheetWidgets = (() => {
     draw(ctx,options.widgetViews?.get(item.id) || storedFallback(item),{x,y,w,h,assets:options.assets,viewport:options.viewport,scale:options.scale,print:options.purpose==="print"});
     return true;
   }
-  return Object.freeze({types,limits,size,storedFallback,paint,moveBindings,registerNotebook,isWidget,valid,validCell,stateOK,withinBytes,fallbackOK,make,keyFor,view,views,draw,resolveCell,checked,setDone,safeURL,openURL,bodeResult});
+  return Object.freeze({types,limits,size,storedFallback,paint,moveBindings,registerNotebook,isWidget,valid,validCell,stateOK,withinBytes,fallbackOK,make,keyFor,view,views,draw,resolveCell,checked,doneEdit,setDone,safeURL,openURL,bodeResult});
 })();

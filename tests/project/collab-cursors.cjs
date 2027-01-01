@@ -13,8 +13,8 @@ Object.assign(globalThis, {
   }}
 });
 const tick = time => { now = time; const run = frame; assert.ok(run, "expected a scheduled frame"); frame = null; run(now); };
-const pane = (docId, zoom) => ({
-  docId, view: {worldToScreen: at => at.map(n => n * zoom), camera: () => ({cx: 0, cy: 0, scale: zoom})},
+const pane = (docId, zoom = 1, {worldToScreen = at => at.map(n => n * zoom), camera = () => ({cx: 0, cy: 0, scale: zoom})} = {}) => ({
+  docId, view: {worldToScreen, camera},
   canvas: {width: 800, height: 400, clientWidth: 400, clientHeight: 200, after(el) { this[el.className === "collab-selections" ? "highlights" : "surface"] = el; }}
 });
 const board = {id: "board", items: []}, sheet = {id: "sheet", items: []}, panels = [pane("board", 2), pane("sheet", 1)];
@@ -66,21 +66,14 @@ assert.deepEqual(sent.slice(-3).map(p => [p.at, p.turn, p.end]), [[[0, 0], false
 {
   const rotBoard = {id: "rot", items: [{id: "rect1"}]};
   let rotAngle = Math.PI / 4;
-  const rotPane = {
-    docId: "rot",
-    view: {
-      camera: () => ({cx: 0, cy: 0, scale: 1, flipped: false, rotation: rotAngle}),
-      worldToScreen: ([wx, wy]) => {
-        const c = Math.cos(rotAngle), s = Math.sin(rotAngle);
-        return [100 + wx * c - wy * s, 100 + wx * s + wy * c];
-      }
-    },
-    canvas: {width: 800, height: 400, clientWidth: 400, clientHeight: 200, after(el) {
-      if (el.className === "collab-selections") this.highlights = el;
-      else this.surface = el;
-    }}
-  };
-  const rotHost = {panes: () => [rotPane], docById: () => rotBoard, revision: () => 1, defs: () => new Map()};
+  const rotPane = pane("rot", 1, {
+    camera: () => ({cx: 0, cy: 0, scale: 1, flipped: false, rotation: rotAngle}),
+    worldToScreen: ([wx, wy]) => {
+      const c = Math.cos(rotAngle), s = Math.sin(rotAngle);
+      return [100 + wx * c - wy * s, 100 + wx * s + wy * c];
+    }
+  });
+  const rotHost = {...host, panes: () => [rotPane], docById: () => rotBoard};
   globalThis.Waffle = {itemPoints: () => [[0, 0], [40, 0], [40, 20], [0, 20]], bounds: () => [0, 0, 40, 20]};
   const realDateNow = Date.now;
   let wallMs = 1_700_000_000_000;
@@ -110,6 +103,47 @@ assert.deepEqual(sent.slice(-3).map(p => [p.at, p.turn, p.end]), [[[0, 0], false
     rotOverlay.stop();
   } finally {
     Date.now = realDateNow;
+  }
+}
+
+// M10: Power visibility vs idle — idle() === true with visible() === true still renders remote cursors;
+// visible() === false pauses rendering until visible() === true again.
+{
+  const prevPower = globalThis.WafflePower;
+  let isIdle = true, isVisible = true, onPowerChange = null;
+  globalThis.WafflePower = {
+    idle: () => isIdle,
+    visible: () => isVisible,
+    onChange(fn) { onPowerChange = fn; return () => { onPowerChange = null; }; }
+  };
+  try {
+    const pPane = pane("board", 1), pHost = {...host, panes: () => [pPane]};
+    const peer = {name: "Watch", colour: 0};
+    const visOverlay = WaffleCollabCursors.create(pHost, () => [peer], ["--ink"]);
+    now = 6000;
+    visOverlay.sample(peer, "board", [30, 40]);
+    assert.ok(frame, "idle() === true with visible() === true still schedules cursor frame");
+    tick(6000);
+    assert.deepEqual(pPane.canvas.surface.ctx.arrows, [[30, 40]], "idle viewer still renders remote cursors while visible");
+    // Hide tab/window: pauses scheduling and cancels in-flight frame.
+    now = 6050;
+    visOverlay.sample(peer, "board", [60, 40]);
+    assert.ok(frame);
+    isVisible = false;
+    onPowerChange?.({idle: isIdle, visible: isVisible});
+    assert.equal(frame, null, "visible() === false cancels pending cursor frame");
+    now = 6100;
+    visOverlay.sample(peer, "board", [90, 40]);
+    assert.equal(frame, null, "visible() === false does not schedule frames");
+    // Visible again (still idle): resumes rendering remote cursors.
+    isVisible = true;
+    onPowerChange?.({idle: isIdle, visible: isVisible});
+    assert.ok(frame, "returning to visible() === true while idle schedules cursor redraw");
+    tick(6300);
+    assert.deepEqual(pPane.canvas.surface.ctx.arrows, [[90, 40]], "cursor renders immediately once visible again");
+    visOverlay.stop();
+  } finally {
+    globalThis.WafflePower = prevPower;
   }
 }
 console.log("collab-cursors: ok");

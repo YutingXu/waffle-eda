@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleCommit && typeof require === "function") require("../../kernel/transactions/commit.js");
 
 // A detached native WebView is a project view. Only the adopted folder's
 // authoritative editor has the capability that can write project members.
@@ -276,7 +276,7 @@ globalThis.WaffleProjectWindowClient = (() => {
         const delegate = await native({operation:"describe"});
         if (delegate.writer) return;
         identity = delegate;
-        G.WaffleKernelHost.collab()?.leave?.(true);
+        G.WaffleCommit.collab.leave(true);
         if (!isWatching) {
           isWatching = true;
           for (const type of ["selection", "highlight"]) host().on(type, () => publish(type));
@@ -457,20 +457,6 @@ globalThis.WaffleProjectWindowClient = (() => {
       if (!replay && editor.authoredRevision() !== data.revision) throw designChanged();
       const project = editor.project();
       if (!Array.isArray(data.ops) || data.ops.length === 0 || !ownChanges(data.ops, data.document)) throw Error(NOT_OWN);
-      const collab = G.WaffleKernelHost.collab();
-      if (collab) {
-        const touchesDoc = data.ops.some(op => op.target === "item" || op.target === "document");
-        if (touchesDoc) {
-          const docReason = collab.guardDocument?.(data.document, {silent: true}) || "";
-          if (docReason) throw Error(docReason);
-        }
-        const ids = [...new Set(data.ops.flatMap(op => op.target === "item" || op.target === "library" || op.target === "document"
-          ? [op.id ?? op.value?.id] : []).filter(Boolean))];
-        if (ids.length) {
-          const held = collab.guardObjects?.(ids, {silent: true}) || "";
-          if (held) throw Error(held);
-        }
-      }
       const proposal = {format:"atrium-ai", version:2, tool:"workspace-edit", project:project.name,
         document_ids:project.documents.map(row => row.id).sort(), source_sha256:null, ops:data.ops};
       // The tab's own editor already applied these edits, so the designator rules for automation
@@ -484,6 +470,17 @@ globalThis.WaffleProjectWindowClient = (() => {
         if (!recoveredStructure(P,project,data.ops)) throw error;
         if (original.length) P.inspect({...proposal, ops:original}, project, undefined, 0, replayed);
         return editor.authoredRevision();
+      }
+      const C = G.WaffleCommit.collab;
+      if (data.ops.some(op => op.target === "item" || op.target === "document")) {
+        const docReason = C.documentClosed(data.document, {silent: true});
+        if (docReason) throw Error(docReason);
+      }
+      const ids = [...new Set(data.ops.flatMap(op => op.target === "item" || op.target === "library" || op.target === "document"
+        ? [op.id ?? op.value?.id] : []).filter(Boolean))];
+      if (ids.length) {
+        const held = C.objectsHeld(ids, {silent: true});
+        if (held) throw Error(held);
       }
       const accepted = P.applyChecked(project, proposal, {designators:waited ? true : "elsewhere", validate:p => G.Waffle.validate(p, {normalize:false}),
         edit:(change, _, touched, scope) => editor.edit(waited ? change : G.Waffle.locks.declared("checked", change), typeof data.label === "string" ? data.label.slice(0,120) : "Edit in another window", touched, scope)});
@@ -638,7 +635,7 @@ globalThis.WaffleProjectWindowClient = (() => {
         const [before, revision] = await editor.afterWorkspaceGesture(() => {
           checkWriter(session);
           if (kind !== "units") {
-            const docReason = G.WaffleKernelHost.collab()?.guardDocument?.(data.document, {silent: true}) || "";
+            const docReason = G.WaffleCommit.collab.documentClosed(data.document, {silent: true});
             if (docReason) throw Error(docReason);
           }
           const before = editor.authoredRevision();
@@ -655,7 +652,7 @@ globalThis.WaffleProjectWindowClient = (() => {
   }
 
   // In the main window: the documents that other windows hold.
-  const detachedTabs = () => new Set(enabled() && identity?.writer === true && host().folderProject() === ownerSession ?
+  const detachedTabs = () => new Set(enabled() && identity?.writer === true && host()?.folderProject?.() === ownerSession ?
     record?.current?.windows.filter(row => row.id !== identity.window).flatMap(row => row.tabs) : []);
 
   function visibleTabs(tabs) {

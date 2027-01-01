@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (!globalThis.WaffleMentionsParse && typeof require === "function") require("../../shared/encoding-crypto/mentions-parse.js");
 // Design review comments (Panels › Comments, Project › Add comment): threads pinned to a part,
 // net, track, area or point of a schematic or board, with replies, resolve/reopen, plain-text
@@ -38,8 +39,8 @@ globalThis.WaffleReviewComments = (() => {
   const REVIEW_TOUCHED = Object.freeze([Object.freeze({fields: Object.freeze(["review"])})]);
   const REVIEW_SCOPE = Object.freeze({documents: Object.freeze([]), items: Object.freeze([])});
   const writable = p => {
-    const collab = globalThis.WaffleKernelHost?.get("collab");
-    const warning = typeof collab?.reviewWarning === "function" ? collab.reviewWarning(p) : globalThis.WaffleCollabLive?.reviewWarning?.(p);
+    const collab = globalThis.WaffleKernelHost.get("collab");
+    const warning = typeof collab?.reviewWarning === "function" ? collab.reviewWarning(p) : null;
     if (warning) fail(warning);
   };
   const A = () => globalThis.Waffle;
@@ -59,6 +60,11 @@ globalThis.WaffleReviewComments = (() => {
     return s.length > max ? s.slice(0, max) : s;
   }
   function line(text, max) { return clean(text, max).replace(/\s+/g, " ").trim(); }
+  function defaultAuthor(fallback = "Reviewer") {
+    const v = line(globalThis.WaffleKernelHost.pref("collab.displayName", "") || "", MAX_AUTHOR) ||
+      line(globalThis.WaffleKernelHost.pref("review.author", "") || "", MAX_AUTHOR);
+    return v || fallback;
+  }
   // @mentions as plain names (no links, no lookups).
   const mentions = text => globalThis.WaffleMentionsParse.mentions(clean(text));
   // Text split into plain runs and mention runs, for display with textContent.
@@ -476,7 +482,7 @@ globalThis.WaffleReviewComments = (() => {
     } catch { return fallback; }
   }
 
-  return Object.freeze({VERSION, MAX_TEXT, MAX_GROUP, REVIEW_TOUCHED, REVIEW_SCOPE, canvasColour, cssColour, motionOK, clean, mentions, segments, store, records, threads, thread, add, reply, setStatus, remove,
+  return Object.freeze({VERSION, MAX_TEXT, MAX_GROUP, REVIEW_TOUCHED, REVIEW_SCOPE, defaultAuthor, canvasColour, cssColour, motionOK, clean, mentions, segments, store, records, threads, thread, add, reply, setStatus, remove,
     candidates, locate, labelFor, pinBox, roomBox, roundBox, drawTarget, pinsFor, drawPins, pinPath, PIN_HEAD, PIN_REACH, printOverlay, headless,
     // The panel (review-comments-ui.js) reads these too.
     MAX_AUTHOR, line, orderedThreads, matchesThread, itemBox, themed});

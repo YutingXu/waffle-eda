@@ -243,6 +243,17 @@ globalThis.WaffleCollabLock = (() => {
       emit({type: "state"});
       return true;
     }
+    // Wait until a listing started after this call has been applied to records.
+    async function refreshFresh() {
+      if (stopped) return false;
+      const target = refreshGen + 1;
+      for (;;) {
+        const ok = await refresh();
+        if (stopped) return false;
+        if (appliedGen >= target) return true;
+        if (!ok) return false;
+      }
+    }
     const data = (kind, extra = {}) => ({kind, name: env.name() || "Someone", ...extra});
     function activeGrant(id) {
       const g = grants.get(id);
@@ -293,8 +304,8 @@ globalThis.WaffleCollabLock = (() => {
           if (r?.written) try { await env.host.remove(docKey(id), false); } catch { /* silent: best-effort-cleanup */ }
           return {state: stopped ? "closed" : "free"};
         }
-        appliedGen = Math.max(appliedGen, refreshGen);
-        try { await refresh(); }
+        let fresh;
+        try { fresh = await refreshFresh(); }
         catch (e) {
           if (held.get(id) === entry) {
             held.delete(id);
@@ -302,9 +313,12 @@ globalThis.WaffleCollabLock = (() => {
           }
           throw e;
         }
-        if (stopped) {
-          if (held.get(id) === entry) held.delete(id);
-          return {state: "closed"};
+        if (stopped || !fresh) {
+          if (held.get(id) === entry) {
+            held.delete(id);
+            if (r?.written) try { await env.host.remove(docKey(id), false); } catch { /* silent: best-effort-cleanup */ }
+          }
+          return {state: stopped ? "closed" : "free", owner: null};
         }
         const mine = lockOf(id);
         if (mine && mine.session === session) {
@@ -334,14 +348,14 @@ globalThis.WaffleCollabLock = (() => {
       return work;
     }
     async function release(id) {
-      if (!held.has(id)) return false;
+      if (stopped || !held.has(id)) return false;
       held.delete(id);
       grants.delete(id);
       await env.host.remove(docKey(id), false);
-      await refresh();
+      if (!stopped) await refresh();
       return true;
     }
-    async function ask(id) { asks.set(id, now()); await writePresence(); emit({type: "state"}); }
+    async function ask(id) { if (stopped) return; asks.set(id, now()); await writePresence(); if (!stopped) emit({type: "state"}); }
     // Hand a document to the session that asked: the grant is published, then the lock released.
     async function handOver(id, to) {
       if (stopped || !held.has(id) || held.get(id).pending) return false;
@@ -357,10 +371,14 @@ globalThis.WaffleCollabLock = (() => {
           if (grants.get(id) === entry) grants.delete(id);
           held.delete(id); lost.add(id);
           await refresh();
-          emit({type: "lost", doc: id, by: owner(id)});
+          if (!stopped) emit({type: "lost", doc: id, by: owner(id)});
           return false;
         }
         await writePresence();
+        if (stopped) {
+          if (grants.get(id) === entry) grants.delete(id);
+          return false;
+        }
       } catch (e) {
         if (grants.get(id) === entry) grants.delete(id);
         throw e;
@@ -453,9 +471,14 @@ globalThis.WaffleCollabLock = (() => {
     function start() { stopped = false; const t = tick(); if (!timer && env.schedule !== false) Promise.resolve(t).then(next, next); return t; }
     async function stop() {
       stopped = true; if (timer) G.clearTimeout(timer); timer = 0;
-      liveActive = false; liveDocs.clear(); pendingGrants.clear(); grants.clear();
-      for (const id of [...held.keys()]) { held.delete(id); try { await env.host.remove(docKey(id), false); } catch { /* best effort */ } }
-      if (session) try { await env.host.remove(sessionKey(session), false); } catch { /* best effort */ }
+      liveActive = false; liveDocs.clear(); pendingGrants.clear(); grants.clear(); asks.clear();
+      const inFlight = [...held.values()].map(h => h.promise).filter(Boolean);
+      const ids = [...held.keys()];
+      held.clear();
+      if (busy) try { await busy; } catch { /* silent: best-effort-cleanup */ }
+      if (inFlight.length) await Promise.allSettled(inFlight);
+      for (const id of ids) { try { await env.host.remove(docKey(id), false); } catch { /* silent: best-effort-cleanup */ } }
+      if (session) try { await env.host.remove(sessionKey(session), false); } catch { /* silent: best-effort-cleanup */ }
     }
     // Who else is here, per document: the editor (lock owner) and the viewers (presence).
     function docState(id) {
@@ -476,7 +499,7 @@ globalThis.WaffleCollabLock = (() => {
       for (const r of others()) { if (stale(r)) continue; const p = by.get(r.session) || {session: r.session, name: r.name, machine: r.machine, editing: [], viewing: []}; if (r.kind === "edit") p.editing.push(r.doc); else { p.name = r.name; p.viewing = r.viewing; } by.set(r.session, p); }
       return [...by.values()];
     };
-    return {refresh, tick, wake, start, stop, acquire, release, ask, handOver, beat, coordinateLive, docState, blocked, owner, people, stale,
+    return {refresh, refreshFresh, tick, wake, start, stop, acquire, release, ask, handOver, beat, coordinateLive, docState, blocked, owner, people, stale,
       on(f) { listeners.add(f); return () => listeners.delete(f); },
       held: () => [...held.keys()],
       session: () => session, machine: () => machine, project: () => project, records: () => records};
@@ -488,7 +511,7 @@ globalThis.WaffleCollabLock = (() => {
   const enabled = () => pref(PREF_ON, true) !== false;
   const host = () => G.WaffleHost;
   const name = () => text(pref(PREF_NAME, "")) || "Someone";
-  const isLiveActive = () => liveSession !== null || !!G.WaffleKernelHost.collab()?.liveActive?.();
+  const isLiveActive = () => liveSession !== null || !!G.WaffleKernelHost.get("collab")?.liveActive?.();
   function folder() {
     const session = nav?.folderProject?.();
     return session?.grant && !session.temporary && session.grant === host()?.folderGitGrant ? session : null;
@@ -497,7 +520,7 @@ globalThis.WaffleCollabLock = (() => {
     return !!entry && entry.host === host() && entry.folder === folder() && entry.generation === entry.host.projectGeneration;
   }
   const manager = () => current(binding) && !binding.folder.readOnly && enabled() ? binding.manager : null;
-  const shown = () => [...new Set([nav?.currentId?.(), ...(nav?.panes?.() || []).map(p => p.docId)].filter(Boolean))];
+  const shown = () => [...new Set([nav?.currentId?.(), ...(nav?.panes?.() || []).map(p => p.docId), ...(G.WaffleProjectWindowClient?.detachedTabs?.() || [])].filter(Boolean))];
   const say = (message, kind) => {
     try { G.WaffleNavCommon?.toast?.(message, {kind, ms: 4200}); } catch { /* no DOM */ }
     nav?.info?.(message);
@@ -586,7 +609,7 @@ globalThis.WaffleCollabLock = (() => {
     const m = manager();
     if (!m || session !== folder() || !ids.size) return;
     // An unavailable share can still use the folder transaction's own stale-write checks.
-    try { await m.refresh(); } catch (error) { if (error.name === "AbortError") throw error; }
+    try { await m.refreshFresh(); } catch (error) { if (error.name === "AbortError") throw error; }
     if (m !== manager()) throw new DOMException("The editing lock changed. Try saving again.", "AbortError");
     for (const id of ids) if (m.blocked(id)) throw Error(lockReason(m, id, true));
   }
@@ -603,10 +626,16 @@ globalThis.WaffleCollabLock = (() => {
     }, name, open: shown, docName: id => session.document?.(id)?.name || nav.docById?.(id)?.name || "",
       changed: id => session.modified?.(id) === true});
     const entry = binding = {folder:session, host:H, generation, manager:m};
-    entry.off = session.on?.((event, detail) => {
+    const onWorkspace = () => { if (m === manager()) takeShown(); };
+    G.addEventListener?.("atrium-window-workspace-status", onWorkspace);
+    const offSession = session.on?.((event, detail) => {
       if (session.readOnly) reconcile();
       else if (event === "loaded" && detail?.id === nav.currentId?.()) roSync();
     });
+    entry.off = () => {
+      offSession?.();
+      G.removeEventListener?.("atrium-window-workspace-status", onWorkspace);
+    };
     m.on(event => {
       if (m !== manager()) return;
       if (event.type === "state") {
@@ -672,6 +701,7 @@ globalThis.WaffleCollabLock = (() => {
   // Compose the canonical "collab" kernel service (Spec §1.1 names only). Both collab-lock.js (base
   // slot) and collab-presence.js (live upgrade) share this single builder and delegate dynamically
   // through WaffleCollabLock.
+  const preSessionListeners = new Map();
   function composeCollabService(overrides = null) {
     const L = () => G.WaffleCollabLock;
     const base = {
@@ -687,10 +717,23 @@ globalThis.WaffleCollabLock = (() => {
       historyAvailability: () => null,
       flush: () => {},
       leave: () => {},
-      onSessionChange: () => () => {},
+      reviewWarning: () => "",
+      onSessionChange: fn => {
+        if (typeof fn !== "function") return () => {};
+        if (!preSessionListeners.has(fn)) preSessionListeners.set(fn, null);
+        return () => {
+          const off = preSessionListeners.get(fn);
+          preSessionListeners.delete(fn);
+          off?.();
+        };
+      },
       syncPoursExcluded: true
     };
-    return Object.freeze(overrides && typeof overrides === "object" ? {...base, ...overrides, syncPoursExcluded: true} : base);
+    const merged = overrides && typeof overrides === "object" ? {...base, ...overrides, syncPoursExcluded: true} : base;
+    if (overrides && typeof overrides.onSessionChange === "function" && preSessionListeners.size) {
+      for (const [fn, off] of [...preSessionListeners]) if (!off) preSessionListeners.set(fn, overrides.onSessionChange(fn));
+    }
+    return Object.freeze(merged);
   }
 
   const api = Object.freeze({create, merge, parse, docKey, sessionKey, canon, composeCollabService,

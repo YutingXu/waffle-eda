@@ -354,8 +354,9 @@ async function pressed(page, name, within, waits, faults) {
     const again = await fill(); await update(); await same(again, "typed again, held");
   }
   const typed = await fill(), press = async () => { await (await page.evaluateHandle(([within, field]) => Typed.button(within, field), [within, waits[0]])).click(); await settle(page); await settle(page); return page.evaluate(mark => Typed.holds(mark), typed.at(-1).mark); };
-  await page.evaluate(() => { globalThis.heldLock = globalThis.WaffleCollabLock; globalThis.WaffleCollabLock = {...heldLock, guard:() => "Someone else holds this sheet."}; });
-  const early = await press(); await page.evaluate(() => { globalThis.WaffleCollabLock = heldLock; });
+  await page.evaluate(() => { globalThis.heldCollab = globalThis.WaffleKernelHost.provide("collab", {guardDocument: () => "Someone else holds this sheet.", isDocumentBlocked: () => true, lockingActive: () => true}); });
+  let early;
+  try { early = await press(); } finally { await page.evaluate(() => { globalThis.WaffleKernelHost.provide("collab", heldCollab); }); }
   if (early) faults.push(`${name}: the button was not refused`); else await same(typed, "refused");
   if (await press()) await same(typed.map(() => ({text:""})), "taken"); else faults.push(`${name}: the button gave nothing to the project`);
 }

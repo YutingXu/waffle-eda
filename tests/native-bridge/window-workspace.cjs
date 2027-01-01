@@ -694,7 +694,7 @@ require("../support/async-suite.cjs")(async () => {
     const sentBroadcasts = [];
     let writerRev = 1;
     const writerHost = {
-      project: () => ({id: project, name: "Project", documents: docs}),
+      project: () => ({id: project, name: "Project", documents: docs, library: []}),
       currentId: () => board, folderProject: () => activeWriterSession, authoredRevision: () => writerRev,
       on() {}, onEdit() {}, info: m => { throw Error(m); }, afterWorkspaceGesture: fn => fn()
     };
@@ -821,6 +821,42 @@ require("../support/async-suite.cjs")(async () => {
     mirrorScope.WaffleKernelHost.provide("collab", Object.freeze({leave: immediate => mirrorLeaveCalls.push(immediate)}));
     await mirrorWin.receive({type: "arrival", tab: schematic});
     assert.deepEqual(mirrorLeaveCalls, [true], "mirror window arrival tears down live session via collab.leave(true)");
+
+    // 7. M11: detachedTabs() exposes tabs held in detached mirror windows, and crash-recovery replay of an
+    // already-committed edit succeeds even if another peer later locks the document (while new edits are refused).
+    assert.deepEqual([...writerWin.detachedTabs()], [schematic], "detachedTabs() reports detached mirror window tabs");
+    const replayId = uuid(777);
+    const replayOps = [{op: "set", target: "document", id: schematic, path: ["name"], before: "Sheet 1", after: "Sheet 1 Renamed"}];
+    const writerEpochVal = (await writerWin.serve({operation: "snapshot", from: secondary, value: {document: schematic}})).epoch;
+    docs[1].name = "Sheet 1 Renamed"; // already committed before crash
+    writerHost.isDirty = () => false;
+    const prevLazy = globalThis.WaffleLazy;
+    globalThis.WaffleLazy = writerScope.WaffleLazy = {need: async name => name === "WaffleProposal" ? WaffleProposal : globalThis[name], forContent: async () => {}};
+    writerSession.localState.workspacePending = {
+      id: replayId, document: schematic, revision: writerRev, epoch: writerEpochVal,
+      label: "Rename sheet", ops: replayOps
+    };
+    writerScope.WaffleKernelHost.provide("collab", Object.freeze({
+      guardDocument: id => id === schematic ? "Bob is editing Sheet 1." : "",
+      isDocumentBlocked: id => id === schematic,
+      guardObjects: () => "",
+      leave: () => {}
+    }));
+    try {
+      const replayReceipt = await writerWin.serve({from: secondary, value: {kind: "edit", data: writerSession.localState.workspacePending}});
+      assert.equal(replayReceipt.refused, undefined, "M11 replay refused: " + replayReceipt.refused);
+      assert.equal(replayReceipt.id, replayId, "M11: replay of already-committed edit succeeds even when doc is now locked");
+      // A brand-new edit on the locked schematic is still refused before applyChecked.
+      writerSession.localState.workspacePending = null;
+      const newEditAns = await writerWin.serve({from: secondary, value: {kind: "edit", data: {
+        id: uuid(778), document: schematic, revision: writerRev, epoch: writerEpochVal,
+        label: "Second rename", ops: [{op: "set", target: "document", id: schematic, path: ["name"], before: "Sheet 1 Renamed", after: "Sheet 1 Again"}]
+      }}});
+      assert.match(newEditAns.refused || "", /Bob is editing Sheet 1/, "M11: uncommitted edit on locked document is still refused");
+    } finally {
+      globalThis.WaffleLazy = prevLazy;
+      writerScope.WaffleKernelHost.provide("collab", null);
+    }
   }
   console.log("Window workspaces preserve tab ownership, recover removed documents, refresh after writer replacement, and publish the writer's edits only");
 });

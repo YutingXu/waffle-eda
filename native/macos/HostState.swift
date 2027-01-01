@@ -732,6 +732,24 @@ final class CollabLocks {
     let boot = CollabLocks.bootMark()
     private static let ownStart = CollabLocks.processStarted(getpid()) ?? ""
     private(set) lazy var machine: String = CollabLocks.machineID()
+    private let ownWriteLock = NSLock()
+    private var lastOwnWriteNanos: UInt64 = 0
+
+    private func noteOwnWrite() {
+        let now = DispatchTime.now().uptimeNanoseconds
+        ownWriteLock.lock()
+        lastOwnWriteNanos = now
+        ownWriteLock.unlock()
+    }
+
+    func recentOwnWrite(windowSeconds: Double = 1.0) -> Bool {
+        ownWriteLock.lock()
+        let last = lastOwnWriteNanos
+        ownWriteLock.unlock()
+        guard last != 0 else { return false }
+        let now = DispatchTime.now().uptimeNanoseconds
+        return now >= last && Double(now - last) / 1_000_000_000.0 < windowSeconds
+    }
 
     static func validKey(_ value: Any?) -> String? {
         guard let key = value as? String, !key.isEmpty, key.utf8.count <= 64 else { return nil }
@@ -739,6 +757,20 @@ final class CollabLocks {
         func alnum(_ c: UInt8) -> Bool { (48...57).contains(c) || (65...90).contains(c) || (97...122).contains(c) }
         guard alnum(bytes[0]), bytes.allSatisfy({ alnum($0) || $0 == 45 || $0 == 95 }) else { return nil }
         return key
+    }
+
+    static func extractKey(name: String, manifest: String) -> String? {
+        guard !name.isEmpty, !manifest.isEmpty, !name.contains("/") else { return nil }
+        let prefix = manifest + "."
+        let suffix = ".waffle-lock"
+        guard let pre = name.range(of: prefix, options: [.anchored, .caseInsensitive]),
+              let suf = name.range(of: suffix, options: [.anchored, .backwards, .caseInsensitive]),
+              pre.upperBound < suf.lowerBound else { return nil }
+        return validKey(String(name[pre.upperBound..<suf.lowerBound]))
+    }
+
+    static func isLockFileName(_ name: String, manifest: String) -> Bool {
+        extractKey(name: name, manifest: manifest) != nil
     }
 
     static func url(project: URL, key: String) -> URL {
@@ -868,6 +900,8 @@ final class CollabLocks {
               let (currentBytes, _) = try? HostFiles.readRegular(url, cap: Self.textCap),
               currentBytes == expected else { return false }
         let aside = url.deletingLastPathComponent().appendingPathComponent(".waffle.pending-" + UUID().uuidString.lowercased() + ".waffle-lock").path
+        noteOwnWrite()
+        defer { noteOwnWrite() }
         if rename(url.path, aside) != 0 { return errno == ENOENT }
         let asideBytes = (try? HostFiles.readRegular(URL(fileURLWithPath: aside), cap: Self.textCap))?.0
         let same = asideBytes == expected
@@ -885,22 +919,31 @@ final class CollabLocks {
     /// The lock and presence files beside the project, and the project file's stat.
     func listing(project: URL) -> [String: Any] {
         let folder = project.deletingLastPathComponent()
-        let prefix = project.lastPathComponent + ".", suffix = Self.suffix(for: project)
+        let manifest = project.lastPathComponent
         let nowMs = Self.millis(Date())
         var locks: [[String: Any]] = []
         var pruned = 0
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        for name in names.sorted() where name.hasPrefix(prefix) && name.hasSuffix(suffix) {
+        for name in names.sorted() {
             if locks.count >= Self.listCap { break }
-            let key = String(name.dropFirst(prefix.count).dropLast(suffix.count))
-            guard Self.validKey(key) != nil else { continue }
+            guard let key = Self.extractKey(name: name, manifest: manifest) else { continue }
             let fileURL = folder.appendingPathComponent(name)
             var entry = stat()
-            guard lstat(fileURL.path, &entry) == 0, (entry.st_mode & S_IFMT) == S_IFREG else { continue }
+            guard lstat(fileURL.path, &entry) == 0 else {
+                if errno != ENOENT {
+                    locks.append(["key": key, "text": "", "modified": nowMs, "corrupt": true])
+                }
+                continue
+            }
+            guard (entry.st_mode & S_IFMT) == S_IFREG else { continue }
             let statModMs = (Double(entry.st_mtimespec.tv_sec) * 1000 + Double(entry.st_mtimespec.tv_nsec) / 1e6).rounded()
             guard let (bytes, modified) = try? HostFiles.readRegular(fileURL, cap: Self.textCap) else {
                 var still = stat()
-                if lstat(fileURL.path, &still) == 0, (still.st_mode & S_IFMT) == S_IFREG {
+                if lstat(fileURL.path, &still) == 0 {
+                    if (still.st_mode & S_IFMT) == S_IFREG {
+                        locks.append(["key": key, "text": "", "modified": statModMs, "corrupt": true])
+                    }
+                } else if errno != ENOENT {
                     locks.append(["key": key, "text": "", "modified": statModMs, "corrupt": true])
                 }
                 continue
@@ -938,7 +981,9 @@ final class CollabLocks {
     /// Whether a lock file exists, and its session, raw bytes and stat stamp (nil when unreadable).
     private func current(_ url: URL) -> (exists: Bool, session: String?, bytes: Data?, stamp: FileStamp?) {
         var info = stat()
-        guard lstat(url.path, &info) == 0 else { return (false, nil, nil, nil) }
+        guard lstat(url.path, &info) == 0 else {
+            return errno == ENOENT ? (false, nil, nil, nil) : (true, nil, nil, nil)
+        }
         guard (info.st_mode & S_IFMT) == S_IFREG,
               let (bytes, _, stamp) = try? HostFiles.readRegularFile(url, cap: Self.textCap) else {
             return (true, nil, nil, nil)
@@ -964,6 +1009,8 @@ final class CollabLocks {
         let folder = destination.deletingLastPathComponent().path
         switch mode as? String {
         case "create":
+            noteOwnWrite()
+            defer { noteOwnWrite() }
             let temporary = try ProjectWrites.stage(bytes, beside: destination, mode: 0o644, collaborationLock: true)
             var keepTemp = false
             defer { if !keepTemp { unlink(temporary) } }
@@ -975,11 +1022,15 @@ final class CollabLocks {
             let found = current(destination)
             guard found.exists else { return ["written": false, "missing": true] }
             guard found.session == session else { return ["written": false, "owner": false] }
+            noteOwnWrite()
+            defer { noteOwnWrite() }
             let temporary = try ProjectWrites.stage(bytes, beside: destination, mode: 0o644, collaborationLock: true)
             var moved = false
             defer { if !moved { unlink(temporary) } }
             var info = stat()
-            guard lstat(destination.path, &info) == 0 else { return ["written": false, "missing": true] }
+            guard lstat(destination.path, &info) == 0 else {
+                return errno == ENOENT ? ["written": false, "missing": true] : ["written": false, "owner": false]
+            }
             guard (info.st_mode & S_IFMT) == S_IFREG else { return ["written": false, "owner": false] }
             if FileStamp(info) != found.stamp {
                 let again = current(destination)
@@ -992,9 +1043,15 @@ final class CollabLocks {
             return ["written": true]
         case "takeover":
             var info = stat()
-            if lstat(destination.path, &info) == 0, (info.st_mode & S_IFMT) != S_IFREG, (info.st_mode & S_IFMT) != S_IFLNK {
-                throw HostFiles.failure("The lock path is not a file.")
+            if lstat(destination.path, &info) == 0 {
+                if (info.st_mode & S_IFMT) != S_IFREG, (info.st_mode & S_IFMT) != S_IFLNK {
+                    throw HostFiles.failure("The lock path is not a file.")
+                }
+            } else if errno != ENOENT {
+                throw HostFiles.failure("Could not inspect the lock file.")
             }
+            noteOwnWrite()
+            defer { noteOwnWrite() }
             try ProjectWrites.atomicWrite(bytes, to: destination, mode: 0o644, collaborationLock: true)
             return ["written": true]
         default:
@@ -1017,6 +1074,8 @@ final class CollabLocks {
         guard lstat(destination.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG || (info.st_mode & S_IFMT) == S_IFLNK else {
             return ["removed": false]
         }
+        noteOwnWrite()
+        defer { noteOwnWrite() }
         return ["removed": unlink(destination.path) == 0]
     }
 

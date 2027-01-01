@@ -1,6 +1,6 @@
 "use strict"; const assert = require("node:assert/strict"), {loadApp} = require("../support/project-test.cjs"); loadApp("collab-object-motion");
 let now = 0, sequence = 0, level = "full", editorFrames = 0, saveEnergy = false, onPower, selected = [];
-const frames = new Map(), dirty = new Set(), events = new Map(), renderers = new Set(), defs = new Map(), oldDefs = new Map();
+const frames = new Map(), defs = new Map(), oldDefs = new Map();
 Object.defineProperty(globalThis, "performance", {value: {now: () => now}, configurable: true});
 Object.assign(globalThis, {
   WaffleMotion: {level: () => level}, WafflePower: {idle: () => saveEnergy, onChange(fn) { onPower = fn; return () => { onPower = null; }; }},
@@ -10,36 +10,48 @@ Object.assign(globalThis, {
   }}
 });
 const docs = new Map([["board", {id: "board", kind: "pcb", items: []}], ["sheet", {id: "sheet", kind: "schematic", items: []}]]);
-const pane = docId => {
+const pane = (docId, {scale = 1, active = true, camera = null, worldToScreen = p => p} = {}) => {
   const paint = (g, it, d, opts) => {
-    assert.equal(opts.hide, null); g.ink.push({id: it.id, x: (it.points?.[0][0] ?? it.x) + g.at[0], y: (it.points?.[0][1] ?? it.y) + g.at[1], matrix: g.matrix, alpha: g.globalAlpha, defs: d});
+    assert.equal(opts.hide, null);
+    g.ink.push({id: it.id, x: (it.points?.[0][0] ?? it.x) + g.at[0], y: (it.points?.[0][1] ?? it.y) + g.at[1], matrix: [...g.matrix], alpha: g.globalAlpha, defs: d});
   };
-  const internals = {frame: () => [docs.get(docId), defs, {}], cam: () => [0, 0, 1, false, 800, 600, 1], worldToScreen: p => p,
-    drawBoard: (g, [it], doc, d, s, opts) => paint(g, it, d, opts), drawItem: (g, it, doc, d, s, opts) => paint(g, it, d, opts)};
-  return {docId, canvas: {width: 800, height: 600, after(el) { this.surface = el; }}, view: {internals: () => internals}};
+  const internals = {
+    frame: () => [docs.get(docId), defs, {}],
+    cam: () => { const c = camera?.(); return [0, 0, c?.scale ?? scale, !!c?.flipped, 800, 600, 1]; },
+    worldToScreen,
+    drawBoard: (g, [it], doc, d, s, opts) => paint(g, it, d, opts),
+    drawItem: (g, it, doc, d, s, opts) => paint(g, it, d, opts)
+  };
+  return {docId, active, canvas: {width: 800, height: 600, after(el) { this.surface = el; }}, view: {internals: () => internals, ...(camera ? {camera} : {})}};
 };
-const board = pane("board"), sheet = pane("sheet"), panes = [board, sheet];
-const host = {
-  panes: () => panes, docById: id => docs.get(id), currentId: () => "board", defs: () => defs, selection: () => selected,
-  invalidateDocument: id => dirty.add(id), addRenderer(f) { renderers.add(f); return () => renderers.delete(f); },
-  on(k, f) { if (!events.has(k)) events.set(k, new Set()); events.get(k).add(f); return () => events.get(k).delete(f); }
-};
-const emit = type => { for (const fn of events.get(type) || []) fn(); };
-function frame(time) {
-  now = time; const display = [...frames.keys()];
-  if (dirty.size) {
-    for (const p of panes) if (dirty.has(p.docId)) {
-      p.hidden = new Set();
-      for (const f of renderers) {
-        const o = f(docs.get(p.docId)); for (const i of o?.hide || []) { assert.ok(docs.get(p.docId).items.includes(i)); p.hidden.add(i.id); }
-        if (o) p.noReuse = o.noReuse;
+function makeHarness(panesList, {passActive = false, selection = () => selected, checkItems = true} = {}) {
+  const hDirty = new Set(), hEvents = new Map(), hRenderers = new Set();
+  const hHost = {
+    panes: () => panesList, docById: id => docs.get(id), currentId: () => "board", defs: () => defs, selection,
+    invalidateDocument: id => hDirty.add(id), addRenderer(f) { hRenderers.add(f); return () => hRenderers.delete(f); },
+    on(k, f) { if (!hEvents.has(k)) hEvents.set(k, new Set()); hEvents.get(k).add(f); return () => hEvents.get(k).delete(f); }
+  };
+  const hEmit = type => { for (const fn of hEvents.get(type) || []) fn(); };
+  function step(time) {
+    now = time; const display = [...frames.keys()];
+    if (hDirty.size) {
+      for (const p of panesList) if (hDirty.has(p.docId)) {
+        p.hidden = new Set(); p.noReuse = false;
+        for (const f of hRenderers) {
+          const o = passActive ? f(docs.get(p.docId), {active: p.active}) : f(docs.get(p.docId));
+          for (const i of o?.hide || []) { if (checkItems) assert.ok(docs.get(p.docId).items.includes(i)); p.hidden.add(i.id); }
+          if (o) p.noReuse = o.noReuse;
+        }
+        editorFrames++;
       }
-      editorFrames++;
+      hDirty.clear(); hEmit("frame");
     }
-    dirty.clear(); emit("frame");
+    for (const id of display) { const fn = frames.get(id); if (fn) { frames.delete(id); fn(now); } }
   }
-  for (const id of display) { const fn = frames.get(id); if (fn) { frames.delete(id); fn(now); } }
+  return {host: hHost, dirty: hDirty, renderers: hRenderers, events: hEvents, emit: hEmit, frame: step};
 }
+const board = pane("board"), sheet = pane("sheet"), panes = [board, sheet];
+const {host, dirty, renderers, events, emit, frame} = makeHarness(panes);
 const live = WaffleCollabObjectMotion.create(host), item = (x, y = 5) => ({id: "V1", kind: "via", x, y, diameter: 1});
 const ink = p => p.canvas.surface.ctx.ink[0], update = (docId, a, b) => { live.change(docId, a, b, oldDefs); docs.get(docId).items = b ? [b] : []; };
 update("board", null, item(10)); frame(0); assert.ok(board.hidden.has("V1") && !board.canvas.surface.ctx.ink.length && sheet.canvas.surface === undefined);
@@ -66,67 +78,26 @@ assert.ok(onPower === null && frames.size === 0 && board.canvas.surface.removed 
 // Rotated camera transform (normal and flipped) & split-pane same-document hide consistency.
 {
   let rotAngle = Math.PI / 2, isFlipped = false;
-  function rotPane(docId, active) {
-    const paint = (g, it, d, opts) => {
-      assert.equal(opts.hide, null);
-      g.ink.push({id: it.id, matrix: [...g.matrix], alpha: g.globalAlpha});
-    };
-    const internals = {
-      frame: () => [docs.get(docId), defs, {}],
-      cam: () => [0, 0, 2, isFlipped, 800, 600, 1],
-      worldToScreen: ([dx, dy]) => [dx, dy],
-      drawBoard: (g, [it], d, df, sc, opts) => paint(g, it, df, opts),
-      drawItem: (g, it, d, df, sc, opts) => paint(g, it, df, opts)
-    };
-    return {
-      docId, active,
-      canvas: {width: 800, height: 600, after(el) { this.surface = el; }},
-      view: {camera: () => ({cx: 0, cy: 0, scale: 2, flipped: isFlipped, rotation: rotAngle}), internals: () => internals}
-    };
-  }
-  const p1 = rotPane("board", true), p2 = rotPane("board", false);
-  const splitPanes = [p1, p2];
-  const splitRenderers = new Set(), splitEvents = new Map(), splitDirty = new Set();
-  const splitHost = {
-    panes: () => splitPanes, docById: id => docs.get(id), currentId: () => "board", defs: () => defs, selection: () => [],
-    invalidateDocument: id => splitDirty.add(id),
-    addRenderer(f) { splitRenderers.add(f); return () => splitRenderers.delete(f); },
-    on(k, f) { if (!splitEvents.has(k)) splitEvents.set(k, new Set()); splitEvents.get(k).add(f); return () => splitEvents.get(k).delete(f); }
-  };
-  const emitSplit = type => { for (const fn of splitEvents.get(type) || []) fn(); };
-  function stepSplit(time) {
-    now = time;
-    const display = [...frames.keys()];
-    if (splitDirty.size) {
-      for (const p of splitPanes) if (splitDirty.has(p.docId)) {
-        p.hidden = new Set(); p.noReuse = false;
-        for (const f of splitRenderers) {
-          const o = f(docs.get(p.docId), {active: p.active});
-          for (const i of o?.hide || []) p.hidden.add(i.id);
-          if (o) p.noReuse = o.noReuse;
-        }
-      }
-      splitDirty.clear(); emitSplit("frame");
-    }
-    for (const id of display) { const fn = frames.get(id); if (fn) { frames.delete(id); fn(now); } }
-  }
-  const rotLive = WaffleCollabObjectMotion.create(splitHost);
+  const cam = () => ({cx: 0, cy: 0, scale: 2, flipped: isFlipped, rotation: rotAngle});
+  const p1 = pane("board", {active: true, camera: cam}), p2 = pane("board", {active: false, camera: cam});
+  const split = makeHarness([p1, p2], {passActive: true, selection: () => [], checkItems: false});
+  const rotLive = WaffleCollabObjectMotion.create(split.host);
   const vMoved = item(20);
   docs.get("board").items = [vMoved];
   rotLive.change("board", item(10), vMoved, oldDefs);
-  stepSplit(1000);
+  split.frame(1000);
   assert.ok(p1.hidden.has("V1") && p2.hidden.has("V1"), "both split panes hide the moving item on the same frame");
   assert.ok(p1.noReuse && p2.noReuse, "both split panes get noReuse=true when hide set changes");
-  stepSplit(1050);
+  split.frame(1050);
   const m1 = p1.canvas.surface.ctx.ink[0].matrix;
   assert.ok(Math.abs(m1[0] - 0) < 1e-6 && Math.abs(m1[1] - 2) < 1e-6 && Math.abs(m1[2] - (-2)) < 1e-6 && Math.abs(m1[3] - 0) < 1e-6,
     "rotated canvas transform applies cos/sin rotation matrix: " + JSON.stringify(m1));
   isFlipped = true;
-  stepSplit(1100);
+  split.frame(1100);
   const m2 = p1.canvas.surface.ctx.ink[0].matrix;
   assert.ok(Math.abs(m2[0] - 0) < 1e-6 && Math.abs(m2[1] - (-2)) < 1e-6 && Math.abs(m2[2] - (-2)) < 1e-6 && Math.abs(m2[3] - 0) < 1e-6,
     "flipped + rotated canvas transform applies both flip and rotation: " + JSON.stringify(m2));
-  stepSplit(1300); stepSplit(1320);
+  split.frame(1300); split.frame(1320);
   assert.equal(p1.hidden.size, 0); assert.equal(p2.hidden.size, 0);
   assert.ok(p1.noReuse && p2.noReuse, "both split panes receive noReuse=true on finish");
   rotLive.stop();

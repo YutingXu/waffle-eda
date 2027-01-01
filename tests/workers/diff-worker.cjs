@@ -190,6 +190,28 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(JSON.stringify(route.WaffleDesignQueryWorkerModules), JSON.stringify(queryModules));
   assert.ok(names.every(name => cold[name] && route[name]), "DRC and route suggestions load every query global");
 
+  // Cold diff worker with notebook markup notes loads NOTEBOOK_READERS.markup.files (mentions-parse before review-comments).
+  {
+    const markupWorker = coldWorker("packages/history-diff-merge/diff-worker.js");
+    const loadedOrder = [];
+    const origImport = markupWorker.importScripts;
+    markupWorker.importScripts = (...files) => {
+      for (const f of files) loadedOrder.push(f);
+      return origImport(...files);
+    };
+    const mBefore = Waffle.clone(base), mAfter = Waffle.clone(base);
+    mBefore.documents[0].items.push({id: "stk1", kind: "textframe", x: 10, y: 10, w: 20, h: 15, sticky: true, text: "Check @alice"});
+    mAfter.documents[0].items.push({id: "stk1", kind: "textframe", x: 10, y: 10, w: 20, h: 15, sticky: true, text: "Check @bob"});
+    let mReply;
+    markupWorker.postMessage = reply => { if (!reply.progress) mReply = reply; };
+    await markupWorker.onmessage({data: {before: mBefore, after: mAfter, opts: {validate: false}}});
+    assert.ok(mReply?.result, mReply?.error || "cold worker compares markup notes without error");
+    const idxMentions = loadedOrder.findIndex(f => /mentions-parse\.js$/.test(f));
+    const idxReview = loadedOrder.findIndex(f => /review-comments\.js$/.test(f));
+    assert.ok(idxMentions >= 0 && idxReview > idxMentions, "NOTEBOOK_READERS.markup loads mentions-parse before review-comments");
+    assert.ok(markupWorker.WaffleMentionsParse && markupWorker.WaffleReviewComments, "mentions-parse and review-comments globals loaded in cold worker");
+  }
+
   // The native Git worker reads one verified folder per revision.
   const fixtures = path.join(__dirname, "../fixtures"), manifest = "Sensor Board.waffle";
   const files = {}, objects = {};

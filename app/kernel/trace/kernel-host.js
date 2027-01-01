@@ -56,7 +56,6 @@ globalThis.WaffleKernelHost ||= (() => {
     return () => { if (list.delete(entry) && !list.size && watchers.get(name) === list) watchers.delete(name); };
   }
   const activeEditor = () => get("editor");
-  const collab = () => get("collab");
   function pref(key, fallback) {
     const P = get("prefs");
     if (!P || typeof P.get !== "function") return fallback;
@@ -123,7 +122,7 @@ globalThis.WaffleKernelHost ||= (() => {
   let enc = null;
   const utf8Encode = s => (enc ||= new TextEncoder()).encode(s);
 
-  return Object.freeze({provide, get, version, when, activeEditor, collab, pref, setPref, resetPrefs, onPref, define, t, performance,
+  return Object.freeze({provide, get, version, when, activeEditor, pref, setPref, resetPrefs, onPref, define, t, performance,
     FORBIDDEN_KEYS, isPlain, isPlainProto, clone, utf8Encode});
 })();
 if (typeof module === "object" && module.exports) module.exports = globalThis.WaffleKernelHost;

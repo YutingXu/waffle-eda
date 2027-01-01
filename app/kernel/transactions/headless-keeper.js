@@ -13,8 +13,8 @@ globalThis.WaffleHeadlessKeeper = (() => {
     },
     lockedChanges: ({was}) => globalThis.Waffle.locks.changes(globalThis.Waffle.locks.held(was), project),
     changedIds: ({was}) => {
-      const c = globalThis.WaffleKernelHost?.collab?.();
-      return globalThis.WaffleCommit.diffProjectIds(was, project, typeof c?.lockedIds === "function" ? c.lockedIds() : null);
+      const C = globalThis.WaffleCommit;
+      return C.collab.objectsBlocked(null) ? C.diffProjectIds(was, project, C.collab.lockedIds()) : [];
     },
     documents: ({was}) => differ(was, project)
   });

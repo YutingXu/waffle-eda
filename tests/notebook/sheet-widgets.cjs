@@ -75,4 +75,57 @@ require("../support/async-suite.cjs")(async () => {
   for (const phase of ["runtime loading", "insertion pending"]) { const first = project, pending = insert(); project = clone(first);
     await assert.rejects(pending, /sheet changed/, phase); deq([first.documents[0].items.length, host.doc().items.length], [0, 0]); }
   await insert(); eq(host.doc().items[0].widget.type, "todo");
+  // M6 + R10: doneEdit spec and sheet-widget-editor default scope includes items: [itemId]
+  {
+    const revRow = {id: "r1", text: "Check", threadId: "t1"}, plainRow = {id: "r2", text: "Plain", done: false};
+    deq(W.doneEdit(todo, plainRow), {touched: [todo], scope: undefined, ctx: undefined});
+    const revSpec = W.doneEdit(todo, revRow);
+    deq([revSpec.touched, revSpec.scope], [WaffleReviewComments.REVIEW_TOUCHED, WaffleReviewComments.REVIEW_SCOPE]);
+    const prev = {doc: globalThis.document, raf: globalThis.requestAnimationFrame, caf: globalThis.cancelAnimationFrame,
+      NC: globalThis.WaffleNavCommon, Shell: globalThis.WaffleShell, Lazy: globalThis.WaffleLazy,
+      UIKit: globalThis.WaffleUIKit, Runtime: globalThis.WaffleSheetWidgetRuntime};
+    try {
+      const scopes = [], inputs = [];
+      const mk = (tag = "div") => {
+        const el = {tagName: tag.toUpperCase(), children: [], dataset: {}, style: {}, attrs: {}, classList: {add() {}},
+          append(...c) { this.children.push(...c.filter(Boolean)); },
+          prepend(...c) { this.children.unshift(...c.filter(Boolean)); },
+          replaceChildren(...c) { this.children = c.filter(Boolean); },
+          setAttribute(k, v) { this.attrs[k] = String(v); },
+          addEventListener() {}, querySelector() { return {textContent: ""}; }
+        };
+        if (tag === "input") inputs.push(el);
+        return el;
+      };
+      globalThis.document = {documentElement: {dataset: {}}, createElement: mk};
+      globalThis.requestAnimationFrame = () => 1; globalThis.cancelAnimationFrame = () => {};
+      globalThis.WaffleNavCommon = {el: (tag, text, cls) => Object.assign(mk(tag), {textContent: text || "", className: cls || ""})};
+      globalThis.WaffleUIKit = {
+        statusLine: () => mk("div"), redraw: (_c, fn) => fn(),
+        list: items => Object.assign(mk("div"), {children: items}),
+        row: opts => Object.assign(mk("div"), opts),
+        section: (_t, _o, ...c) => Object.assign(mk("section"), {children: c}),
+        propRow: (_l, c) => Object.assign(mk("div"), {children: [c]}),
+        iconButton: () => mk("button"), button: () => mk("button")
+      };
+      globalThis.WaffleShell = {dialog: () => ({open: true, close() { this.open = false; }})};
+      globalThis.WaffleLazy = {modules: () => [], need: async name => name === "WaffleUIKit" ? globalThis.WaffleUIKit : null};
+      globalThis.WaffleSheetWidgetRuntime = {prepare: async () => W.view(p, d, link), preparedView: () => null};
+      delete globalThis.WaffleSheetWidgetEditor;
+      require("../../app/packages/widgets/sheet-widget-editor.js");
+      const edHost = {project: () => p, doc: () => d, revision: () => 1, defs: () => new Map(),
+        edit(fn, _label, _touched, scope) { scopes.push(scope); fn(); return true; }, on: () => () => {}};
+      await WaffleSheetWidgetEditor.open(link.id, edHost);
+      const captionInput = inputs.find(i => i.type === "text");
+      captionInput.value = "Updated caption";
+      captionInput.onchange();
+      deq(scopes[0], {documents: [d.id], items: [link.id]}, "M6: widget edit default scope must narrow to items: [itemId]");
+    } finally {
+      for (const [k, v] of [["document", prev.doc], ["requestAnimationFrame", prev.raf], ["cancelAnimationFrame", prev.caf],
+        ["WaffleNavCommon", prev.NC], ["WaffleShell", prev.Shell], ["WaffleLazy", prev.Lazy],
+        ["WaffleUIKit", prev.UIKit], ["WaffleSheetWidgetRuntime", prev.Runtime]]) {
+        if (v === undefined) delete globalThis[k]; else globalThis[k] = v;
+      }
+    }
+  }
 });

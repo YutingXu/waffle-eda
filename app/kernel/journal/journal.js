@@ -1,6 +1,7 @@
 "use strict";
 if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 if (!globalThis.WaffleFixedJournal && typeof require === "function") require("./fixed-journal.js");
+if (!globalThis.WaffleJournalDiff && typeof require === "function") require("./journal-diff.js");
 // WaffleJournal: per-project change shadow, delta log, content hashes and incremental readers.
 // Records: e (in-place element edit), s (array identity splice), k (container key/order edit), r (project replace).
 globalThis.WaffleJournal = (() => {
@@ -589,8 +590,8 @@ globalThis.WaffleJournal = (() => {
       }
       if (!said) sc.rest = true;
     }
-    hinted(hint) { if (hint && !this.dirty) { this.addScope(hint); if (this.told.length) this.addScope(this.told); } else this.dirty = true;
-      this.told = []; this.open = false; this.uncompared = true; }
+    hinted(hint, exact = false) { if (hint && !this.dirty) { this.addScope(hint); if (this.told.length) this.addScope(this.told); } else this.dirty = true;
+      this.told = []; this.open = false; if (!(exact && hint && !this.dirty && !this.scope?.rest)) this.uncompared = true; }
     /** @param {any} hint @param {Project} [project] */
     wrote(hint, project) { const live = this.root?.ref, named = h => h.items?.length || h.fields || h.library === true || h.library?.length, mine = live ? [hint].flat().filter(h => named(h) && (h.doc ? live.documents?.includes(h.doc) : project === live)) : [];
       if (mine.length) { if (this.open || !this.uncompared) { for (const h of mine) this.told.push(h); } else this.record(live, mine); } }
@@ -598,9 +599,9 @@ globalThis.WaffleJournal = (() => {
     // ---- shadow hashing & invalidation ---------------------------------------------------------
     rootHash() { return this.kept.root === this.root && this.kept.gen === this.shadowGen ? this.kept.hash : (this.kept.root = this.root, this.kept.gen = this.shadowGen, this.kept.hash = nodeHash(this.root)); }
     unkey(n) { n.hr = undefined; this.shadowGen++; }
-    leaf(n, i) { n.hr = undefined; this.shadowGen++; if (n.locked) holdLock(n, i); if (n.sid) WaffleFixedJournal._leafSid(n, i, isSnap, snapField); if (!n.hs) return; n.hs[i] = -1; if (n.sum !== undefined) { drop(n, i); drop(n, i + 1); } }
+    leaf(n, i) { n.hr = undefined; this.shadowGen++; if (n.locked) holdLock(n, i); if (!n.hs) return; n.hs[i] = -1; if (n.sum !== undefined) { drop(n, i); drop(n, i + 1); } }
     reshape(n, removed, inserted) {
-      n.hr = undefined; this.shadowGen++; if (n.sid) { n.sid = null; n.sids = null; }
+      n.hr = undefined; this.shadowGen++;
       if (n.locked) { for (const op of removed) n.locked.delete(op[1]); for (const op of inserted) holdLock(n, op[0]); }
       if (n.at || n.atId) {
         const was = n.refs.length - inserted.length;
@@ -656,11 +657,11 @@ globalThis.WaffleJournal = (() => {
       } else for (let at = 0; at < state.cells.length; at += CELL_CHUNK) { const rows = state.cells.slice(at, at + CELL_CHUNK); chunks.push(chunkOf(js(rows), rows.length)); }
       const value = this.tableValue(item.id, shell, frame, buildCells(chunks)); this.liveTables.set(item, {state, value}); return value;
     }
-    tableJSON(value) {
+    snapshotJSON(value) {
+      if (!value?.table) return value; this.vs.tableSnapshots++;
       const hole = value.shellDigest.hole; if (hole) return hole[0] + cellArrayJSON(value) + hole[1];
       const item = JSON.parse(value.shell); item.widget.state.cells = JSON.parse(cellArrayJSON(value)); return js(item);
     }
-    snapshotJSON(value) { if (!value?.table) return value; this.vs.tableSnapshots++; return this.tableJSON(value); }
     parse(v) { return isSnap(v) ? snapToValue(v) : typeof v === "string" ? JSON.parse(v) : v?.table ? JSON.parse(this.snapshotJSON(v)) : v?.sh ? this.fromShallow(v) : v && typeof v === "object" ? v.ref : v; }
     /** @returns {{t:string,node:any,ref:any,before?:any,after?:any,tableEdit?:any,cellOffset?:number,peer?:boolean}} */
     elementEdit(n, ref, before, after, tableEdit, offset) {
@@ -911,10 +912,10 @@ globalThis.WaffleJournal = (() => {
     touch(project, hint, restored = false) { if (project) this.pending = project; if (this.settled && restored) { if (hint) { this.hinted(hint);
         this.uncompared = false; } if (this.strict()) this.owed = true; } else this.hinted(hint);
       this.settled = false; if (this.dirty || this.scope || this.owed) this.host.waiting?.(); }
-    record(project, hint, held) { this.settled = false; this.hinted(hint); this.sync(project, held); }
-    recordLater(project, hint, held) { if (this.later) this.settleLater();
-      if (!this.root || this.root.ref !== project || this.dirty || this.strict()) { this.record(project, hint, held);
-        return; } this.settled = false; this.pending = project; this.hinted(hint);
+    record(project, hint, held, exact = held === true) { this.settled = false; this.hinted(hint, exact); this.sync(project, held === true ? undefined : held); }
+    recordLater(project, hint, held, exact = held === true) { if (this.later) this.settleLater();
+      if (!this.root || this.root.ref !== project || this.dirty || this.strict()) { this.record(project, hint, held, exact);
+        return; } this.settled = false; this.pending = project; this.hinted(hint, exact);
       if (this.dirty || !this.scope || this.scope.rest || this.scope.library || this.scope.fields.size || cellProofs(this.scope)) { this.sync();
         return; } this.later = true; }
 
@@ -1444,7 +1445,7 @@ globalThis.WaffleJournal = (() => {
       this.log = []; this.base = 0; this.dirty = this.settled = this.owed = this.later = this.open = this.uncompared = false;
       this.told = []; this.cleanFolder = verifiedProject; }
     reset(verifiedProject) { for (const k in this.vs) this.vs[k] = 0; this.clear(verifiedProject); this.gap(); }
-    changedIds(sincePos, hintOrIds, onlyIds) { snapCleanProto = checkCleanProto(); return WaffleFixedJournal._changedIds(this, sincePos, hintOrIds, onlyIds, {isSnap, snapField, sameSnap, sameTable: sameLockedTable, valuesOf, opsOf, plain, skip, js, UNTRACKED}); }
+    changedIds(sincePos, onlyIdsOrOpts) { snapCleanProto = checkCleanProto(); return WaffleJournalDiff.changedIds(this, sincePos, onlyIdsOrOpts, {isSnap, snapField, sameSnap, sameTable: sameLockedTable, valuesOf, opsOf, place, plain, skip, js, UNTRACKED}); }
     dispose() { this.clear(); this.jlog = []; this.libLog = []; this.sheetCaches = new WeakMap(); }
   }
 
