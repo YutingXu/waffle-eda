@@ -626,7 +626,7 @@ interface WaffleLazyAPI {
   [member: string]: any;
 }
 
-/** What WaffleIO.read returns: a project (.waffle), a .PrjPcb manifest, or imported documents. */
+/** What WaffleAltiumIO.read returns: a project (.waffle), a .PrjPcb manifest, or imported documents. */
 interface ImportResult {
   project?: Project;
   manifest?: {name: string; paths: string[]; modelPaths?: string[]};
@@ -997,7 +997,6 @@ declare var WaffleDiffProps: WaffleGen<"WaffleDiffProps">; // app/diff-props.js
 declare var WaffleDiffView: WaffleGen<"WaffleDiffView">; // app/diff-view.js
 declare var WaffleDiffWorker: WaffleGen<"WaffleDiffWorker">; // app/diff-worker.js
 declare var WaffleDock: WaffleGen<"WaffleDock">; // app/dock.js
-declare var WaffleDockPending: WaffleGen<"WaffleDockPending">; // app/dock.js
 declare var WaffleDocTabs: WaffleGen<"WaffleDocTabs">; // app/doc-tabs.js
 declare var WaffleDocumentInspector: WaffleGen<"WaffleDocumentInspector">; // app/document-inspector.js
 declare var WaffleDocViews: WaffleGen<"WaffleDocViews">; // app/doc-views.js
@@ -1140,7 +1139,7 @@ declare var WaffleInsightsIntent: WaffleGen<"WaffleInsightsIntent">; // app/insi
 declare var WaffleInsightsPCB: WaffleGen<"WaffleInsightsPCB">; // app/insights-pcb.js
 declare var WaffleInsightsSch: WaffleGen<"WaffleInsightsSch">; // app/insights-sch.js
 declare var WaffleInsightsUI: WaffleGen<"WaffleInsightsUI">; // app/insights-ui.js
-declare var WaffleIO: Partial<WaffleIOAPI>; // File controls and the Altium reader load independently.
+declare var WaffleIO: Partial<Pick<WaffleIOAPI, "serializer" | "pickFile" | "exportFile" | "exportBinaryCopy">>; // Host and browser file controls (shell/project-io-staging/io-browser.js).
 declare var WaffleIPC2152: WaffleGen<"WaffleIPC2152">; // app/ipc2152.js
 declare var WaffleIPC2581: WaffleGen<"WaffleIPC2581">; // app/ipc2581.js
 declare var WaffleJobHost: WaffleGen<"WaffleJobHost">; // app/shell/loader-workers/job-host.js

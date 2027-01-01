@@ -140,7 +140,7 @@ globalThis.WaffleLibrarySources = (() => {
     return p => aliases.get(kicadLibraryPath(p));
   }
   function altiumRows(kind, bytes, path) {
-    const IO = globalThis.WaffleIO;
+    const IO = globalThis.WaffleAltiumIO;
     if (!IO?.read) throw Error("Altium library reading is not loaded.");
     const lib = IO.read(base(path), bytes).library || [];
     if (kind === "schlib") return lib.filter(d => d.symbol).map(d => ({t: "sym", n: str(d.name), asset: Lib().defHash(d), params: d.parameters, fpn: str(d.footprintName), ref: str(d.prefix, 16), val: str(d.value), cat: str(d.category, 128), d: str(d.description, 1024),
@@ -178,8 +178,8 @@ globalThis.WaffleLibrarySources = (() => {
   }
   function readIntegrated(kind, name, bytes, opts) {
     if (kind === "intlib") {
-      if (!globalThis.WaffleIO?.read) throw Error("Altium library reading is not loaded.");
-      return WaffleIO.read(name, bytes, opts);
+      if (!globalThis.WaffleAltiumIO?.read) throw Error("Altium library reading is not loaded.");
+      return WaffleAltiumIO.read(name, bytes, opts);
     }
     const E = globalThis.WaffleEagleImport;
     if (!E?.readLibrary) throw Error("Eagle library reading is not loaded.");
@@ -412,7 +412,8 @@ globalThis.WaffleLibrarySources = (() => {
     const kind = classify(path);
     let data;
     if (kind === "schlib" || kind === "pcblib") {
-      const defs = globalThis.WaffleIO.read(base(path), bytes).library || [];
+      if (!globalThis.WaffleAltiumIO?.read) throw Error("Altium library reading is not loaded.");
+      const defs = WaffleAltiumIO.read(base(path), bytes).library || [];
       data = new Map(defs.map(d => [kind === "pcblib" ? d.footprint?.name || d.name : d.name, d]));
     } else if (kind === "intlib" || kind === "lbr") {
       const defs = readIntegrated(kind, base(path), bytes).library || [];
@@ -512,7 +513,7 @@ globalThis.WaffleLibrarySources = (() => {
         footprints: attribution.footprints || folderCredit(library, s.footprint, "footprints")
       });
     } else if (s.kind === "altium") {
-      const P = globalThis.WaffleLibraryImportAltium, IO = globalThis.WaffleIO;
+      const P = globalThis.WaffleLibraryImportAltium, IO = globalThis.WaffleAltiumIO;
       if (!P || !IO) throw Error("Altium library reading is not loaded.");
       const input = needs(stub).map(p => {
         const entry = get(p).get(p === s.footprint ? s.footprintEntry : s.entry);
@@ -674,7 +675,7 @@ globalThis.WaffleLibrarySources = (() => {
   async function ensureReaders({altium, eagle}, o = {}) {
     if (altium) {
       if (o.loadAltium) o.loadAltium();
-      else if ((!globalThis.WaffleLibraryImportAltium || !globalThis.WaffleIO?.read) && globalThis.WaffleLazy) await WaffleLazy.need("WaffleImport");
+      else if ((!globalThis.WaffleLibraryImportAltium || !globalThis.WaffleAltiumIO?.read) && globalThis.WaffleLazy) await WaffleLazy.need("WaffleImport");
     }
     if (eagle) {
       if (o.loadEagle) o.loadEagle();
@@ -1292,8 +1293,8 @@ globalThis.WaffleLibrarySources = (() => {
             footprintOnly: lib.filter(d => !d.symbol && d.footprint).length, mismatches: [], unmatched: [], ambiguous: [], notes: r.notes || []}});
         }
         else if (/\.(schlib|pcblib)$/i.test(name)) {
-          if (!globalThis.WaffleIO?.read) throw Error("Altium library reading is unavailable in this build.");
-          altium.push({name, sha256: sha(bytes), library: WaffleIO.read(name, bytes).library || []});
+          if (!globalThis.WaffleAltiumIO?.read) throw Error("Altium library reading is unavailable in this build.");
+          altium.push({name, sha256: sha(bytes), library: WaffleAltiumIO.read(name, bytes).library || []});
         }
       }
       const reports = [], added = [];

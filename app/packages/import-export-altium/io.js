@@ -266,4 +266,3 @@ globalThis.WaffleAltiumIO = (() => {
   }
   return {read,streams,modelLinks,modelNotes};
 })();
-Object.assign(globalThis.WaffleIO ??= {}, globalThis.WaffleAltiumIO);

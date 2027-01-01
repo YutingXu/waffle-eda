@@ -13,7 +13,7 @@ async function measure(fixture) {
   const input = fs.readFileSync(path.join(root, fixture.id, fixture.revision, path.basename(member.path)));
   assert.equal(crypto.createHash("sha256").update(input).digest("hex"), member.sha256);
   U.reset();
-  const read = WaffleIO.read("board.PcbDoc", new Uint8Array(input));
+  const read = WaffleAltiumIO.read("board.PcbDoc", new Uint8Array(input));
   const project = {...A.project("Board"), documents: read.documents, library: read.library}, doc = project.documents[0];
   const history = [], future = [], before = U.mark(project), track = doc.items.find(i => i.kind === "track");
   const cache = V.meshFor(project, doc, 0, false), sources = doc.bodyModels.filter(a => !a.assetId);
@@ -49,7 +49,7 @@ require("../support/async-suite.cjs")(async () => {
     for (const member of members) {
       const input = fs.readFileSync(path.join(root, p.id, p.revision, path.basename(member.path)));
       assert.equal(crypto.createHash("sha256").update(input).digest("hex"), member.sha256);
-      const {library} = WaffleIO.read(path.basename(member.path), new Uint8Array(input));
+      const {library} = WaffleAltiumIO.read(path.basename(member.path), new Uint8Array(input));
       const placed = A.sheet("pcb", "Library"), project = {...A.project("Placed"), documents: [placed], library};
       placed.outline = [[0,0], [80,0], [80,80], [0,80]];
       for (const [n, def] of library.entries()) if (def.footprint?.bodies3d) {

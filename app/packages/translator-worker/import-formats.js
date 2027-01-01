@@ -384,8 +384,8 @@ globalThis.WaffleImportFormats = (() => {
       if (total > MAX_SET) throw Error("The selected files are larger than 1 GB in total.");
       const format = options.formatFor?.(f);
       if (format === "altium" || !format && !handles(f.name)) {
-        if (!globalThis.WaffleIO) throw Error("Unsupported file type.");
-        try { results.push(WaffleIO.read(f.name, bytes, {fidelity})); }
+        if (!globalThis.WaffleAltiumIO) throw Error("Unsupported file type.");
+        try { results.push(WaffleAltiumIO.read(f.name, bytes, {fidelity})); }
         catch (error) { throw Error(baseName(f.name) + " — " + (error instanceof RangeError || error instanceof TypeError ? "the file is damaged or too complex to read" : error?.message || String(error))); }
         continue;
       }

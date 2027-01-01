@@ -137,7 +137,7 @@
     if (data.operation === "inspect-manifest" || data.operation === "source-digest") {
       modules(["altium-io"]);
       const bytes = inputBytes(data.buffer), sha256 = WaffleSourceFile.sha256(bytes);
-      return {sha256, size: bytes.byteLength, ...(data.operation === "inspect-manifest" && {manifest: WaffleIO.read(data.name, bytes).manifest})};
+      return {sha256, size: bytes.byteLength, ...(data.operation === "inspect-manifest" && {manifest: WaffleAltiumIO.read(data.name, bytes).manifest})};
     }
     if (data.operation === "source-copy") {
       // The text of an added footprint is laid out where its justification puts it.
@@ -146,7 +146,7 @@
     }
     if (data.operation !== "read") throw Error("Unknown translator operation.");
     modules(["altium-io"]);
-    return WaffleIO.read(data.name, inputBytes(data.buffer));
+    return WaffleAltiumIO.read(data.name, inputBytes(data.buffer));
   }
   self.onmessage = async ({data: {type, id, part, work, job, ...data}}) => {
     try {

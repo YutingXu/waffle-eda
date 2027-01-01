@@ -108,7 +108,7 @@ globalThis.WafflePourManagerUI = (() => {
     ui = {count, list, empty, detail, status, all, stale, sel, shelveAll, restoreAll};
     list.addEventListener("keydown", keys);
     const spec = {id: "pours", title: t("pours.title"), element: panel, area: "right", action: "pour-manager", scope: "pcb"};
-    if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
+    WaffleKernelHost.when("dock", d => d.register(spec), "dock:pours");
     return true;
   }
   // One undo step per change; the panel repaints on the editor's change event. The undo journal is told

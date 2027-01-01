@@ -20,7 +20,7 @@ function imported(source, name) {
 }
 function importOnce(source, name) {
   const p = Waffle.project(name);
-  const result = /\.brd$/i.test(source.name) ? WaffleImportFormats.read(source.name, source.bytes) : WaffleIO.read(source.name, source.bytes);
+  const result = /\.brd$/i.test(source.name) ? WaffleImportFormats.read(source.name, source.bytes) : WaffleAltiumIO.read(source.name, source.bytes);
   p.documents = result.documents;
   p.library = result.library;
   WaffleImportLink.reconcile(p, p.documents);

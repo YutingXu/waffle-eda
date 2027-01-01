@@ -16,7 +16,7 @@ const {nativeRoundTrip} = require("../support/native-cad.cjs");
 const A = Waffle, enc = new TextEncoder(), clone = v => JSON.parse(JSON.stringify(v));
 const {linksOf, webURL} = WaffleSchObjectInspector;
 function open(files) {
-  const all = files.map(f => WaffleIO.read(f.name, f.bytes));
+  const all = files.map(f => WaffleAltiumIO.read(f.name, f.bytes));
   return A.validate(clone(WaffleImport.assemble(all, files, A.project("x", WaffleParts.catalogue), null, false).after));
 }
 const imported = p => p.documents.filter(d => d.sourceName);

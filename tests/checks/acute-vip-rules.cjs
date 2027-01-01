@@ -181,7 +181,7 @@ test("Altium AcuteAngle / ViasUnderSMD import, convert, and export round-trip", 
     {id: "u1", kind: "part", def: "smd2", ref: "U1", x: 30, y: 30, angle: 0, layer: "Top", pinNets: {"1": "CLK", "2": "GND"}}
   ], [rAA, rVIP]);
   const exp = X.exportProject(project);
-  const read = exp.files.map(f => WaffleIO.read(f.name, f.bytes));
+  const read = exp.files.map(f => WaffleAltiumIO.read(f.name, f.bytes));
   const rePcb = read.flatMap(r => r.documents || []).find(d => d.kind === "pcb");
   const sourceLines = rePcb.sourceRules || [];
   const aaLineRT = sourceLines.find(l => AR.describe(l).kind === "AcuteAngle");

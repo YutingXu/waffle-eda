@@ -24,7 +24,11 @@ PANEL_ELEMENT = re.compile(r"""\b(?:createElement|el|element|mk|node)\(\s*["']se
 PANEL_HTML = re.compile(r"""<section\b[^>]*\bclass\s*=\s*["']([^"']+)["']""")
 PANEL_CLASS = re.compile(r"""\.className\s*=\s*["']([^"']+)["']""")
 PANEL_SPEC = re.compile(r"\{([^{}]+)\}")
-DOCK_REGISTER = re.compile(r"\bWaffleDock(?:\?\.|\.)register(?:\?\.)?\(\s*(\{[^{}]+\}|[\w$]+)")
+DOCK_REGISTER = re.compile(
+    r"(?:\bWaffleDock(?:\?\.|\.)register(?:\?\.)?\(\s*"
+    r"|\bWaffleKernelHost(?:\?\.|\.)when(?:\?\.)?\(\s*[\"']dock[\"']\s*,\s*([\w$]+)\s*=>\s*(?:\{[^{}]*?)?\1\.register\(\s*)"
+    r"(\{[^{}]+\}|[\w$]+)"
+)
 
 
 def location(source, kind, script, start, template=None, tool=None):
@@ -45,9 +49,10 @@ def panel_id(classes):
     return next((token.removeprefix("panel-") for token in tokens if re.fullmatch(r"panel-[a-z][a-z0-9-]*", token)), None)
 
 
-def string_property(spec, name):
+def string_property(spec, name, conditional=False):
     # The value runs to its own closing quote: a selector may hold the other quote ('[data-dock="x"]').
-    match = re.search(rf"""\b{name}\s*:\s*(["'])((?:(?!\1).)+)\1""", spec)
+    prefix = r"(?:[^,}]*[?:]\s*)?" if conditional else ""
+    match = re.search(rf"""\b{name}\s*:\s*{prefix}(["'])((?:(?!\1).)+)\1""", spec)
     return match[2] if match else None
 
 
@@ -56,7 +61,7 @@ def dock_registrations(source, script):
         start_line = script.rfind("\n", 0, match.start()) + 1
         if script[start_line:match.start()].lstrip().startswith(("//", "*", "/*")):
             continue
-        spec = match[1]
+        spec = match[2]
         if not spec.startswith("{"):
             assignment = re.compile(rf"\b(?:const|let|var)\s+{re.escape(spec)}\s*=\s*\{{([^{{}}]+)\}}")
             candidates = list(assignment.finditer(script, 0, match.start()))
@@ -64,7 +69,7 @@ def dock_registrations(source, script):
         panel = string_property(spec, "id")
         if not panel:
             raise SystemExit(f"{source}:{location(source,'panel',script,match.start())['line']} Dock registration needs a literal ID for field coverage.")
-        action = string_property(spec, "action")
+        action = string_property(spec, "action", conditional=True)
         yield {"id": panel, "selector": f'[data-dock-panel="{panel}"]', "action": action,
                **location(source, "panel", script, match.start())}
 

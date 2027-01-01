@@ -34,7 +34,7 @@ const {assert,clone,prepare,persisted,imported,diff,pidpBoard}=require("../suppo
     // A primitive's lock is one bit of its header.
     const unlocked=clone(pristine),via=unlocked.documents[0].items.find(i=>i.kind==="via"&&i.locked);
     delete via.locked;
-    const before=WaffleIO.streams(bytes).get("vias6/data"),after=WaffleIO.streams(prepare(persisted(unlocked),bytes).bytes).get("vias6/data");
+    const before=WaffleAltiumIO.streams(bytes).get("vias6/data"),after=WaffleAltiumIO.streams(prepare(persisted(unlocked),bytes).bytes).get("vias6/data");
     const changed=[...after].flatMap((v,i)=>v!==before[i]?[[i,before[i]^v]]:[]);
     assert.equal(changed.length,1);assert.equal(changed[0][1],4);
   }

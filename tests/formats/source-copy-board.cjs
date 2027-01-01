@@ -83,7 +83,7 @@ const {assert,fs,path,reopenAltium,clone,entries,retained,fillStream,prepare,per
   // Routing: a new track or via is a copy of a free source record with the same other fields, appended to
   // its stream; a removed one leaves it, and the records after it move down. The stream's count follows.
   {
-    const count=(b,key)=>Buffer.from(WaffleIO.streams(b).get(key+"/header")).readUInt32LE(0);
+    const count=(b,key)=>Buffer.from(WaffleAltiumIO.streams(b).get(key+"/header")).readUInt32LE(0);
     const routed=clone(pristine),doc=routed.documents[0];
     const track=doc.items.find(i=>i.kind==="track"&&i.layer==="Top"&&!i.sourcePour&&!i.locked);
     const via=doc.items.find(i=>i.kind==="via"&&!i.locked&&i.sourceRecord!=="vias6/data#0");
@@ -107,7 +107,7 @@ const {assert,fs,path,reopenAltium,clone,entries,retained,fillStream,prepare,per
     assert.ok(!again.items.some(i=>i.kind==="via"&&close(i.x,removedVia.x)&&close(i.y,removedVia.y)));
     assert.equal(again.items.length,doc.items.length);
     // Every other source record keeps its bytes: the stream is the original minus one record plus one.
-    const before=Buffer.from(WaffleIO.streams(bytes).get("vias6/data")),after=Buffer.from(WaffleIO.streams(copy.bytes).get("vias6/data"));
+    const before=Buffer.from(WaffleAltiumIO.streams(bytes).get("vias6/data")),after=Buffer.from(WaffleAltiumIO.streams(copy.bytes).get("vias6/data"));
     assert.equal(after.length,before.length);
     const size=5+321;
     assert.deepEqual(after.subarray(0,before.length-size),before.subarray(size));
@@ -251,7 +251,7 @@ const {assert,fs,path,reopenAltium,clone,entries,retained,fillStream,prepare,per
   {
     const baseName="PiDP11IOExpander.PcbDoc";
     const baseBytes=fs.readFileSync(path.join(__dirname,"../fixtures/altium/pidp11-io-expander",baseName));
-    const parsed=WaffleIO.read(baseName,baseBytes),bdoc=parsed.documents[0];
+    const parsed=WaffleAltiumIO.read(baseName,baseBytes),bdoc=parsed.documents[0];
     const part=bdoc.items.find(i=>i.kind==="part");
     assert.ok(part);
     const cf=WaffleSourceFile.open(baseBytes), clsRaw=cf.read("Classes6/Data");

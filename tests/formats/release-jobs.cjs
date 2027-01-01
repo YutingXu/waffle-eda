@@ -168,7 +168,7 @@ require("../support/async-suite.cjs")(async () => {
     const sent = /^(general\.language|schematic\.(singleNegation|convertSpecialStrings)|butter\.odb)$/;
     const editor = /^(pcb\.(livePours|livePourDrag|speculativeRepour|trackWidth|viaDrill|viaDiameter)|routing\.liveReturnPath)$/;
     const texts = ALL.map(name => [name, fs.readFileSync(app + name, "utf8").replace(/\/\*[^]*?\*\/|(^|\s)\/\/.*$/gm, "$1")]);
-    const keys = texts.flatMap(([name, text]) => [...text.matchAll(/WafflePrefs?\)?\??\.get(?:\?\.)?\(\s*(?:"([^"]+)"|([^,)]+))/g)].map(([, key, held]) => key || name + " " + held));
+    const keys = texts.flatMap(([name, text]) => [...text.matchAll(/(?:WafflePrefs?\)?\??\.get|WaffleKernelHost\??\.pref)(?:\?\.)?\(\s*(?:"([^"]+)"|([^,)]+))/g)].map(([, key, held]) => key || name + " " + held));
     const others = new Set(keys.filter(key => !sent.test(key) && !editor.test(key)));
     // Keys held in a variable: the checks that a preference turns on, none of them asked for by a release, and a panel's columns.
     assert.ok(keys.length > 10); assert.deepEqual([...others], ["packages/drc/rules.js key", "shell/problems-diagnostics/messages.js COLUMN_PREF"]);

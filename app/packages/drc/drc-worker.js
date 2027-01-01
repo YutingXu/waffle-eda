@@ -1,10 +1,12 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Manual and online checks share the ordered board mirror and the same rule engines.
 globalThis.WaffleDRCWorker = (() => {
   const onlineMode = {checkMode:"online"}, boards = new WeakMap(), enclosures = new WeakMap();
   // Each finding object keeps its number while the engine keeps it, so the editor can keep its own copy.
   const numbers = new WeakMap();
-  let numbered = 0, defaultRules = null;
+  let numbered = 0, defaultRules = null, activePrefs = null;
+  const prefsService = {get: (key, fallback) => activePrefs?.[key] ?? fallback};
   const serials = list => list && Float64Array.from(list, v => numbers.get(v) ?? (numbers.set(v, ++numbered), numbered));
   // Runs an iterator, SLICE_MS at a time, and hears of a cancel in between: the one place where a check stops.
   // -> what it returns, or undefined when it was stopped.
@@ -77,7 +79,11 @@ globalThis.WaffleDRCWorker = (() => {
   // engine and the pour checker each read the edits since their own last pass from it.
   async function check(project, doc, defs, request, changes, stopped = () => false, wasted = () => true) {
     const {operation, checkMode, preferences, version} = request;   // tell(value): how far it is, for the editor
-    globalThis.WafflePref = {get:(key, fallback) => preferences[key] ?? fallback};
+    const prevPrefs = activePrefs, prevSlot = WaffleKernelHost.get("prefs");
+    const restoreSlot = prevSlot !== null && prevSlot !== prefsService;
+    activePrefs = preferences;
+    if (prevSlot !== prefsService) WaffleKernelHost.provide("prefs", prefsService);
+    try {
     // Project fields and other documents can be replaced between checks.
     WaffleSignals.attach(project);
     let state = boards.get(doc);
@@ -178,6 +184,10 @@ globalThis.WaffleDRCWorker = (() => {
       wantsBodies:clears || models?.lacking(project,doc).length ? {clears} : null,
       ...(doc.mcad?.enclosure || rules.list?.some(r => (r.impedanceProfile || ["componentClearance","returnPath","currentCapacity"].includes(r.type)) && r.enabled !== false) ? {unfit:WaffleVariants.leftOut(project,doc,defs).join()} : null)},
       [["list","serials"],["pours","pourSerials"]],false);
+    } finally {
+      activePrefs = prevPrefs;
+      if (restoreSlot && WaffleKernelHost.get("prefs") === prefsService) WaffleKernelHost.provide("prefs", prevSlot);
+    }
   }
   return {check, rememberEnclosure, forget:doc => {
     const st = boards.get(doc);

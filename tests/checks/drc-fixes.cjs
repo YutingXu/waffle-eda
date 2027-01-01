@@ -130,20 +130,20 @@ test("missing courtyard: only footprints without one", () => {
 test("missing courtyard is off by default; asked for by type or turned on in Preferences", () => {
   const b = board([{kind: "part", id: "u", def: "r2", ref: "R1", x: 0, y: 0, angle: 0, pinNets: {}}]);
   const courtyards = (o = {}, d = b) => F.augment(R.drc(d, defs, rules, o), d, defs, o).violations.filter(v => v.type === "courtyard").map(v => v.id);
-  const previous = globalThis.WafflePref;
+  const previous = WaffleKernelHost.get("prefs");
   try {
-    delete globalThis.WafflePref;
+    WaffleKernelHost.provide("prefs", null);
     assert.deepEqual(courtyards(), [], "batch DRC without the preference");
     assert.deepEqual(courtyards({checkMode: "online"}), [], "online DRC without the preference");
     assert.equal(R.checkSelected(b, "courtyard", {checkMode: "online"}), false);
     assert.equal(R.checkSelected(b, "netAntennae", {checkMode: "online"}), true, "net antennae stays on");
     assert.deepEqual(courtyards({types: ["courtyard"]}), ["u"], "asked for by type");
-    globalThis.WafflePref = {get: (key, fallback) => key === "checks.courtyard" ? true : fallback};
+    WaffleKernelHost.provide("prefs", {get: (key, fallback) => key === "checks.courtyard" ? true : fallback});
     assert.deepEqual(courtyards(), ["u"], "turned on in Preferences");
     const excluded = {...b, ruleCheckSelection: {batch: ["courtyard"], online: []}};
     assert.deepEqual(courtyards({}, excluded), [], "a board's own exclusion still applies");
     assert.deepEqual(courtyards({checkMode: "online"}, excluded), ["u"]);
-  } finally { if (previous === undefined) delete globalThis.WafflePref; else globalThis.WafflePref = previous; }
+  } finally { WaffleKernelHost.provide("prefs", previous); }
 });
 
 test("augment adds the extra checks and their rule rows to a DRC result", () => {

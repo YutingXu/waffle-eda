@@ -449,7 +449,7 @@ console.log("PASS 2D layer palette; active copper and footprint draw order; exac
 const flag=process.argv.indexOf("--fixtures");
 if(flag>=0){
   const file="qfsae-0.PcbDoc",data=fs.readFileSync(path.join(process.argv[flag+1],file));
-  const {documents:[d],library}=WaffleIO.read(file,data), byDef=new Map(library.map(g=>[g.id,g]));
+  const {documents:[d],library}=WaffleAltiumIO.read(file,data), byDef=new Map(library.map(g=>[g.id,g]));
   const source=WaffleSourceFile.open(data),t=Buffer.from(source.read("Texts6/Data"));
   let actual=0;
   for(let n=0;n<t.length;){
