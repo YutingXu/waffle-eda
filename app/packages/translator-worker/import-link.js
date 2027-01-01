@@ -290,8 +290,8 @@ globalThis.WaffleImportLink=(()=>{
         if(!item.instanceRefs)refer(refKey,rec);
       }
     }
-    for(const inst of globalThis.WaffleHierarchy?.instances(project).instances||[])for(const item of inst.doc.items)if(item.instanceRefs){
-      const refKey=key(item.instanceRefs[inst.id]??item.instanceRefs[inst.symbol?.id]),k=(item.link||item.id)+"@"+inst.id;
+    for(const inst of globalThis.WaffleHierarchy?.instances(project).instances||[])for(const item of inst.doc.items)if(item.kind==="part"&&(item.instanceRefs||inst.suffix)){
+      const refKey=key(item.instanceRefs?item.instanceRefs[inst.id]??item.instanceRefs[inst.symbol?.id]:globalThis.WaffleHierarchy.refIn(inst,item)),k=(item.link||item.id)+"@"+inst.id;
       if(k.length<=VARIANT_LIMIT.key)refer(refKey,{item,doc:inst.doc,key:k,refKey});
     }
     const matchKeys=(uniqueId,designator)=>{

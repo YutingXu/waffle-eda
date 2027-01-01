@@ -1871,49 +1871,30 @@ globalThis.WaffleAltiumExport = (() => {
   }
 
   // ---------------------------------------------------------------- project (.PrjPcb)
-  // Under the global net scope Altium joins the net labels of one name on all sheets. In a sheet that is written for each of its
-  // places, a label that is on several nets gets the name that Waffle gives its net there: with the channel's.
-  function channelLabels(project, H, report) {
-    const SO = globalThis.WaffleSchObjects, nets = new Map(), texts = new Map(), key = name => name.toLowerCase();
-    for (const n of H.compile(project).nets) for (const {net} of n.local) for (const {type, name} of net.sources) if (type === "label") nets.set(key(name), (nets.get(key(name)) || new Set()).add(n));
-    return inst => {
-      // The names of a bus that leaves the sheet are its connections, so they stay.
-      const fixed = new Set(SO.busNetworks(inst.doc).filter(b => b.names.some(n => n.entry || H.sourceType(n.item) !== "label")).flatMap(b => b.names.flatMap(n => SO.busMembers(n.name))));
-      const label = name => {
-        if (SO.isBus(name)) {
-          if (SO.busMembers(name).some(m => label(m) !== m)) report(inst.doc.name + ": the nets of bus " + name + " have the channel's name in their labels and the bus has not. Check the bus in Altium.");
-          return name;
-        }
-        if (!(nets.get(key(name))?.size > 1)) return name;
-        if (fixed.has(name)) { report(inst.doc.name + ": Altium joins the net labels " + name + " of all sheets, which Waffle keeps on separate nets. Check that net in Altium."); return name; }
-        const own = inst.channelScope + "/" + name, base = name + inst.suffix;
-        if (!texts.has(own)) {
-          let text = base;
-          for (let n = 2; nets.has(key(text)); n++) text = base + "_" + n;
-          nets.set(key(text), new Set()); texts.set(own, text);
-        }
-        return texts.get(own);
-      };
-      return label;
-    };
-  }
   // The file of each sheet and board. Altium names the parts of a sheet that is placed more than once by the designator and the
-  // channel. Where Waffle names them otherwise the sheet is written once for each place, and so are the repeated sheets above and
-  // below it, as a sheet symbol opens one file. Repeat() channels are one symbol, so they keep one sheet.
-  function placedSheets(project, docs, reserveName, report) {
-    const H = globalThis.WaffleHierarchy, places = new Map(docs.map(d => [d.id, []])), copied = new Set(), word = s => String(s || "").replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
+  // channel, and under the global net scope joins its net labels. Where Waffle has other designators or nets the sheet is written
+  // once for each place, and so are the repeated sheets above and below it, as a sheet symbol opens one file. Repeat() channels
+  // are one symbol, so they keep one sheet.
+  function placedSheets(project, docs, reserveName, nets, report) {
+    const H = globalThis.WaffleHierarchy, SO = globalThis.WaffleSchObjects, places = new Map(docs.map(d => [d.id, []])), copied = new Map(), word = s => String(s || "").replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
     const {instances} = H.instances(project), inRepeat = inst => !!inst && (inst.channel != null || inRepeat(inst.parent));
     for (const inst of instances) places.get(inst.doc.id)?.push(inst);
-    for (const [id, insts] of places) if (insts.length > 1 && insts.some(inst => inst.doc.items.some(i => i.kind === "part" && H.refIn(inst, i) !== (i.ref || "") + inst.suffix))) {
-      const {name} = insts[0].doc;
-      if (insts.some(inRepeat)) { report(name + ": Repeat() multi-channel sheet keeps a single Altium sheet; per-instance designators require Altium channel annotation."); continue; }
-      copied.add(id);
-      report(name + ": written as one Altium sheet for each place it is used (" + insts.length + "), because its parts have other designators in each.");
+    const repeated = [...places].filter(([, insts]) => insts.length > 1), free = new Set(repeated.filter(([, insts]) => !insts.some(inRepeat)).map(([id]) => id));
+    const {texts, joined} = WaffleAltiumNetCase.channelNames(project, inst => free.has(inst.doc.id), nets.name);
+    for (const [id, insts] of repeated) {
+      const named = insts.some(inst => inst.doc.items.some(i => i.kind === "part" && H.refIn(inst, i) !== (i.ref || "") + inst.suffix));
+      if (!free.has(id)) { if (named) report(insts[0].doc.name + ": Repeat() multi-channel sheet keeps a single Altium sheet; per-instance designators require Altium channel annotation."); }
+      else if (named) copied.set(id, "its parts have other designators in each");
+      else if (insts.some(inst => texts.has(inst.id))) copied.set(id, "its net labels are on other nets in each");
     }
     for (let size = -1; size !== copied.size;) {
       size = copied.size;
-      for (const [id, insts] of places) if (insts.length > 1 && !insts.some(inRepeat) && insts.some(i => copied.has(i.parent?.doc.id) || i.children.some(c => copied.has(c.doc.id)))) copied.add(id);
+      for (const [id, insts] of repeated) if (free.has(id) && !copied.has(id) && insts.some(i => copied.has(i.parent?.doc.id) || i.children.some(c => copied.has(c.doc.id)))) copied.set(id, "a sheet above or below it is");
     }
+    for (const [id, why] of copied) report(places.get(id)[0].doc.name + ": written as one Altium sheet for each place it is used (" + places.get(id).length + "), because " + why + ".");
+    for (const inst of instances) for (const i of texts.has(inst.id) ? inst.doc.items : []) if (i.text && SO.isBus(i.text) && SO.busMembers(i.text).some(m => texts.get(inst.id).has(m)))
+      report(inst.doc.name + ": the nets of bus " + i.text + " have the channel's name in their labels and the bus has not. Check the bus in Altium.");
+    if (joined.length) report("Altium joins the net labels of one name on all sheets, also these nets, which Waffle keeps apart: " + listed(joined.map(n => n.join(" and "))) + ". Rename their labels, or use another net scope.");
     const names = new Map(), childFiles = new Map(instances.map(i => [i.id, new Map()]));
     for (const d of docs) if (!copied.has(d.id)) names.set(d.id, reserveName(fileName(d.name, d.kind === "pcb" ? ".PcbDoc" : ".SchDoc")));
     for (const d of docs) if (copied.has(d.id)) for (const [k, inst] of places.get(d.id).entries()) {
@@ -1922,9 +1903,22 @@ globalThis.WaffleAltiumExport = (() => {
       names.set(inst.id, reserveName(fileName(d.name + "-" + (path.filter(Boolean).join("-") || k + 1), ".SchDoc")));
     }
     for (const i of instances) if (i.parent) childFiles.get(i.parent.id).set(i.symbol.id, names.get(i.id) || names.get(i.doc.id));
-    const labels = copied.size && H.effectiveScope(project, H.scopeSetting(project)) === "global" ? channelLabels(project, H, report) : () => undefined;
     return {copied, single: new Map(docs.map(d => [d.id, {name: names.get(d.id), options: d.kind === "schematic" ? {childFiles: childFiles.get(places.get(d.id)[0]?.id)} : null}])),
-      copies: docs.filter(d => copied.has(d.id)).flatMap(doc => places.get(doc.id).map(inst => ({doc, name: names.get(inst.id), options: {childFiles: childFiles.get(inst.id), ref: i => H.refIn(inst, i), link: i => WaffleMultichannel.chLink(i.link, inst), label: labels(inst)}})))};
+      copies: docs.filter(d => copied.has(d.id)).flatMap(doc => places.get(doc.id).map(inst => ({doc, name: names.get(inst.id), options: {childFiles: childFiles.get(inst.id), ref: i => H.refIn(inst, i), link: i => placedLink(i, inst), label: name => texts.get(inst.id)?.get(name)}})))};
+  }
+  const placedLink = (part, inst) => WaffleMultichannel.chLink(part.link || part.id, inst);
+  // The written parts that an entry of a variant is for, by its key: a part's link stands for all placements of its sheet, and
+  // link@placement for one (own). A sheet that is written once has one part for all its placements.
+  function variantParts(project, copied) {
+    const H = globalThis.WaffleHierarchy, linkId = linkIds(project), out = new Map();
+    const add = (key, own, ref) => { const list = out.get(key) || []; if (!list.some(p => p.own === own)) list.push({own, ref: clean(ref || ""), uid: linkId(own)}); out.set(key, list); };
+    for (const inst of H.instances(project).instances) for (const i of inst.doc.items) if (i.kind === "part") {
+      const key = i.link || i.id, own = placedLink(i, inst);
+      add(own, own, H.refIn(inst, i));
+      if (own !== key) { if (copied.has(inst.doc.id)) add(key, own, H.refIn(inst, i)); else add(key, key, i.ref); }
+    }
+    for (const d of project.documents) if (d.kind === "pcb") for (const i of d.items) if (i.kind === "part" && !out.has(i.link || i.id)) add(i.link || i.id, i.link || i.id, i.ref);
+    return out;
   }
   function exportProject(project, observer) {
     const Atr = A();
@@ -1963,7 +1957,7 @@ globalThis.WaffleAltiumExport = (() => {
       taken.add(name.toLowerCase());
       return name;
     };
-    const {copied, single, copies} = placedSheets(project, docs, reserveName, m => diagnostics.push(m));
+    const {copied, single, copies} = placedSheets(project, docs, reserveName, nets, m => diagnostics.push(m));
     const boardOffsets = {};
     for (const d of docs) {
       if (copied.has(d.id)) continue;
@@ -2046,22 +2040,16 @@ globalThis.WaffleAltiumExport = (() => {
     for(const [name,value] of named.values())parameterLines.push("[Parameter"+(++parameterIndex)+"]","Name="+name,"Value="+value,"");
     const variantLines=[];
     if(Array.isArray(project.variants)&&project.variants.length){
-      const variantParts=new Map(),linkId=linkIds(project);
-      for(const d of project.documents)if(d.kind==="pcb"||d.kind==="schematic")for(const i of d.items)if(i.kind==="part"){
-        const k=i.link||i.id;
-        if(!k)continue;
-        const prev=variantParts.get(k);
-        if(!prev||(d.kind==="schematic"&&prev.kind!=="schematic"))variantParts.set(k,{ref:i.ref||"",uid:linkId(k),kind:d.kind});
-      }
+      const written=variantParts(project,copied);
       const safeIni=s=>String(s??"").replace(/[\r\n\0]+/g," ").trim();
       for(const [vi,variant] of project.variants.entries()){
         if(!variant||typeof variant!=="object")continue;
         const variations=[],paramVariations=[];
-        for(const [key,entry] of Object.entries(variant.parts||{})){
-          const info=variantParts.get(key);
-          if(!info||!entry||typeof entry!=="object")continue;
-          const ref=clean(info.ref),uid=info.uid;
-          if(!ref)continue;
+        const entries=Object.entries(variant.parts||{}),left=entries.filter(([key])=>!written.has(key)).length;
+        if(left)diagnostics.push("Variant "+(variant.name||vi+1)+": "+left+" part"+(left===1?"":"s")+" that no sheet or board has "+(left===1?"was":"were")+" not written.");
+        // The entry of one placement counts before the one of all.
+        for(const [key,entry] of entries)for(const {own,ref,uid} of written.get(key)||[]){
+          if(!ref||!entry||typeof entry!=="object"||own!==key&&variant.parts[own])continue;
           if(entry.fitted===false){
             variations.push("Designator="+ref+"|UniqueId=\\"+uid+"|Kind=1|AlternatePart=");
           }else if(entry.alternate&&typeof entry.alternate==="object"){

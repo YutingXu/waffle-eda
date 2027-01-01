@@ -328,7 +328,7 @@ async function repeatedSheets() {
       const part=(k,x)=>({id:d.id+k,kind:'part',def:'res',ref:'R'+(n*10+k),value:'1k',link:'link'+d.id+k,x,y:0,angle:0,pinNets:{}});
       d.items=[part(1,0),part(2,10.16),{id:d.id+'w',kind:'wire',points:[[5.08,0],[10.16,0]]},{id:d.id+'l',kind:'netlabel',x:5.08,y:0,text:'LOC'},
         {id:d.id+'g',kind:'power',style:'bar',direction:1,x:15.24,y:0,text:'GND'},
-        ...(tree[d.id]||[]).map(([name,sheet],k)=>({id:d.id+name,kind:'sheetsymbol',x:k*40,y:40,w:30,h:20,name,sheet,entries:[]}))];
+        ...(tree[d.id]||[]).map(([name,sheet,key=name],k)=>({id:d.id+key,kind:'sheetsymbol',x:k*40,y:40,w:30,h:20,name,sheet,entries:[]}))];
     }
     annotate(p,H.instances(p).instances);
     const board={...A.sheet('pcb','Board'),outline:[[0,0],[200,0],[200,40],[0,40]]}, owner=new Map(H.compile(p,{defs:defs(p)}).nets.flatMap(n=>n.pins.map(q=>[q.ref+'.'+q.pin.number,n.name])));
@@ -342,18 +342,42 @@ async function repeatedSheets() {
     'two levels, with an override and parts without a designator of their own':{scope:'global',tree:nested,annotate:(p,all)=>{
       const own=all.filter(i=>i.doc.id==='Leaf'); leaf(p,0).instanceRefs=Object.fromEntries(own.map((i,k)=>[i.id,'R'+(301+k)]));
       assert.ok(WaffleMultichannel.setOverride(p,own[1],leaf(p,0),'R900')!==false);}},
-    'two top sheets':{scope:'hierarchical',tree:nested,other:true,annotate:(p,all)=>{leaf(p,0).instanceRefs=Object.fromEntries(all.filter(i=>i.doc.id==='Leaf').map((i,k)=>[i.id,'R'+(301+k)]));}}
+    'two top sheets':{scope:'hierarchical',tree:nested,other:true,annotate:(p,all)=>{leaf(p,0).instanceRefs=Object.fromEntries(all.filter(i=>i.doc.id==='Leaf').map((i,k)=>[i.id,'R'+(301+k)]));},
+      altium:says=>assert.match(says,/Mid: written as one Altium sheet for each place it is used \(2\), because a sheet above or below it is\./)},
+    // A label of one sheet is on the net of its power port, port, hidden pin or bus, and its new name is not another net's.
+    'net labels with the names of other objects':{scope:'global',tree:{Top:[['CH1','Leaf'],['CH2','Leaf'],['CH1','Sub','S1'],['CH2','Sub','S2']],Leaf:[],Sub:[]},only:'altium',annotate:p=>{
+      p.library.push({...A.clone(p.library[0]),id:'hidden',name:'HID',prefix:'U',symbol:{pins:[symbolPins[0],{number:'2',name:'VDD',x:5.08,y:0,hidden:true,electrical:'power'}],shapes:[]}});
+      const [top,leafSheet,sub]=p.documents, at=new Map(), add=(d,tags,def='res')=>{const k=at.get(d)||0,y=100+10.16*k,ref=(def==='res'?'R':'U')+(100*p.documents.indexOf(d)+100+k); at.set(d,k+1);
+        d.items.push({id:d.id+ref,kind:'part',def,ref,value:'1k',link:'link'+d.id+ref,x:0,y,angle:0,pinNets:{}},...tags.map(([kind,text],n)=>({id:d.id+ref+n,kind,x:0,y,text,...(kind==='power'&&{style:'bar',direction:1}),...(kind==='port'&&{io:'input',width:3,angle:180})})));};
+      for (const d of [top,leafSheet]) { add(d,[['netlabel','VCC']]); add(d,[['power','VCC']]); add(d,[['netlabel','SDA']]); add(d,[['port','SDA']]); add(d,[['netlabel','VDD']]); add(d,[],'hidden');
+        add(d,[['netlabel','B0']]); add(d,[['netlabel','B1']]); d.items.push({id:d.id+'bus',kind:'bus',points:[[60,0],[60,20]]},{id:d.id+'port',kind:'port',io:'input',width:3,angle:180,x:60,y:0,text:'B[0..1]'}); }
+      add(leafSheet,[['power','LOC_CH1']]); add(leafSheet,[['netlabel','VCC'],['netlabel','AUX']]); add(top,[['netlabel','AUX']]); for (const n of ['VCC','SDA','VDD','B0','B1']) add(sub,[['netlabel',n]]);
+      sub.items.push({id:'Subbus',kind:'bus',points:[[60,0],[60,20]]},{id:'Sublabel',kind:'netlabel',x:60,y:0,text:'B[0..1]'});},
+      altium:says=>assert.match(says,/Sub: the nets of bus B\[0\.\.1\] have the channel's name in their labels and the bus has not/)},
+    'ordinary channel designators under a project-wide net scope':{scope:'global',tree:twice,annotate:()=>{},altium:(says,files)=>{
+      assert.match(says,/Leaf: written as one Altium sheet for each place it is used \(2\), because its net labels are on other nets in each\./);
+      assert.deepEqual(files.filter(f=>/\.SchDoc$/.test(f.name)).map(f=>[f.name,...new Set(text(f).match(/LOC(?:_CH\d)?(?=[|\r])/g))]),[['Top.SchDoc','LOC'],['Leaf-CH1.SchDoc','LOC_CH1'],['Leaf-CH2.SchDoc','LOC_CH2']]);}},
+    'Repeat() channels under a project-wide net scope':{scope:'global',tree:{Top:[['Repeat(CH,1,2)','Leaf']],Leaf:[]},only:'altium',annotate:()=>{},change:p=>p.documents.pop(),altium:says=>assert.match(says,/these nets, which Waffle keeps apart: LOC and LOC_CH1 and LOC_CH2\./)},
+    // An entry of a variant for a part's link is for all its placements, but not for one that has its own.
+    'variants':{scope:'hierarchical',tree:twice,only:'altium',variant:true,annotate:p=>{p.multichannel={naming:'index'};}},
+    'variants without a board':{scope:'hierarchical',tree:twice,only:'altium',variant:true,annotate:p=>{p.multichannel={naming:'index'};},change:p=>p.documents.pop()},
+    'variants of a sheet that is written once':{scope:'hierarchical',tree:twice,only:'altium',variant:true,annotate:()=>{},change:p=>p.documents.pop()}
   };
-  for (const [name,plan] of Object.entries(cases)) for (const [format,edition] of [['kicad'],['altium'],['eagle'],['easyeda','standard'],['easyeda','pro']]) {
-    const p=design(plan), at=name+', '+[format,edition].filter(Boolean).join(' ');
+  const text=f=>f.text??new TextDecoder().decode(f.bytes), notFitted=p=>[...p.variants].map(({name,parts})=>[name,...placedParts(p).filter(q=>(parts[q.link]||parts[q.part.link])?.fitted===false).map(q=>q.ref).sort()]);
+  for (const [name,plan] of Object.entries(cases)) for (const [format,edition] of [['kicad'],['altium'],['eagle'],['easyeda','standard'],['easyeda','pro']]) if (!plan.only||plan.only===format) {
+    const p=design(plan); plan.change?.(p);
+    if (plan.variant) p.variants=[{id:'v1',name:'All',parts:{linkLeaf1:{fitted:false}}},{id:'v2',name:'One',parts:{'linkLeaf1@Top/TopCH1':{fitted:true},linkLeaf1:{fitted:false},'linkLeaf2@Top/TopCH2':{fitted:false},gone:{fitted:false}}}];
+    const at=name+', '+[format,edition].filter(Boolean).join(' ');
     // A worker that failed is not used again, so this export starts one, which has loaded nothing for another format.
     await assert.rejects(C.export(format,{...p,documents:[]},{scope:'project'})); const before=workers;
     const out=await C.export(format,p,{scope:'project',...(edition&&{edition})});
     assert.equal(workers,before+1,at+': a new worker');
     const back=(await C.import(out.files.map(f=>({name:f.name,bytes:f.bytes||new TextEncoder().encode(f.text??f.content)})),{source_rules:'use'})).model;
     assert.deepEqual(nets(back),nets(p),at);
+    if (format==='altium') plan.altium?.(JSON.stringify(out.report),[...out.files]);
+    if (plan.variant) { assert.deepEqual(notFitted(back),notFitted(p),at); assert.match(JSON.stringify(out.report),/Variant One: 1 part that no sheet or board has was not written\./); }
     const placed=new Map(placedParts(back).map(q=>[q.link,q.ref])), parts=[...back.documents].filter(d=>d.kind==='pcb').flatMap(d=>[...d.items]).filter(i=>i.kind==='part');
-    assert.deepEqual(parts.map(i=>i.ref+' of '+placed.get(i.link)).sort(),placedParts(p).map(q=>q.ref+' of '+q.ref).sort(),at+': board parts and their placements');
+    assert.deepEqual(parts.map(i=>i.ref+' of '+placed.get(i.link)).sort(),p.documents.some(d=>d.kind==='pcb')?placedParts(p).map(q=>q.ref+' of '+q.ref).sort():[],at+': board parts and their placements');
   }
 }
 require("../support/async-suite.cjs")(async()=>{
