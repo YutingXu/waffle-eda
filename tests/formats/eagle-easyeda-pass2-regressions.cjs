@@ -11,7 +11,7 @@ for (const m of [
   "land-contours", "vectorize", "pcb-text-rich", "pcb-text", "designator-place", "rigid-flex",
   "flex-fold", "zip", "variants", "bom", "fab-outputs", "board-edit", "net-ties", "erc",
   "sexpr", "source-file", "pcb-import", "import-formats", "import-eagle", "import-easyeda-log",
-  "import-easyeda", "import-link", "io", "altium-rule-conversion", "import-rules",
+  "import-easyeda", "import-easyeda-pro", "import-link", "io", "altium-rule-conversion", "import-rules",
   "translator-table", "translator-registry", "translator-provenance", "format-2-codec",
   "format-2-units", "format-2-values", "format-2-model", "translator-adapters", "translators",
   "export-eagle", "export-easyeda", "export-easyeda-standard", "export-easyeda-pro",
@@ -500,6 +500,10 @@ function pinNetMap(project) {
   const zDoc = pcbOf(zipped);
   assert.equal(zDoc.items.filter(i => i.kind === "pad").length, 0, ".epro ZIP leaks 0 stray board pads to (0,0)");
   assert.equal(defsOf(zipped).get(zDoc.items.find(i => i.ref === "U1").def).footprint.pads.length, 2, ".epro ZIP resolves embedded DOCTYPE FOOTPRINT");
+  // Damage is named: a line that is no record, and a project list that cannot be read.
+  const cut = importFiles([fileOf("cut.epro", WaffleZip.create([{name: "project.json", data: "{"}, {name: "PCB/main.epcb", data: epcb + '\n["VIA","v'}]))]);
+  assert.deepEqual([/project\.json\) is damaged/, /Damaged EasyEDA records/].map(what => cut.report.notes.filter(n => what.test(n)).length), [1, 1]);
+  assert.ok(pcbOf(cut.model).items.some(i => i.ref === "U1"));
 }
 
 // ------------------------------------------------------------------ 15. EasyEDA Standard SOLIDREGION cutout: ignore Layer 100, keep single-layer copper fill cutout

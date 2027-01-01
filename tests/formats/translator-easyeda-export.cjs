@@ -2,7 +2,7 @@
 // Reopen the bytes from a real Task 27 import after editing the native model.
 // The checks of tilde fields and the Pro owner graph inspect the target documents directly.
 const assert=require("node:assert/strict"), fs=require("node:fs"), path=require("node:path");
-for(const n of ["model","sch-objects","sch-appearance","hierarchy","board-shape","board-shape-sources","net-intent","signals","altium-rules","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","stackup","polygon-pour","altium-ids","source-file","pcb-import","sexpr", "import-formats","import-easyeda-log", "import-easyeda","import-link","io","altium-rule-conversion", "import-rules","translator-table","translator-registry","translator-provenance","format-2-codec","format-2-units","format-2-values","format-2-model","translator-adapters","translators","zip","export-easyeda","export-easyeda-standard","export-easyeda-pro"])require(require("../support/app-source-paths.cjs").appFile(n+".js"));
+for(const n of ["model","sch-objects","sch-appearance","hierarchy","board-shape","board-shape-sources","net-intent","signals","altium-rules","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","stackup","polygon-pour","altium-ids","source-file","pcb-import","sexpr", "import-formats","import-easyeda-log", "import-easyeda", "import-easyeda-pro","import-link","io","altium-rule-conversion", "import-rules","translator-table","translator-registry","translator-provenance","format-2-codec","format-2-units","format-2-values","format-2-model","translator-adapters","translators","zip","export-easyeda","export-easyeda-standard","export-easyeda-pro"])require(require("../support/app-source-paths.cjs").appFile(n+".js"));
 const enc=txt=>WaffleZip.utf8(txt), txt=b=>WaffleImportFormats.utf8(b), fixture=n=>({name:n,bytes:new Uint8Array(fs.readFileSync(path.join(__dirname,"../fixtures/import",n)))}),
   open=files=>WaffleTranslators.import(files.map(f=>({name:f.name,bytes:f.bytes || enc(f.text)})),{source_rules:"use"}),
   copy=v=>JSON.parse(JSON.stringify(v)), close=(a,b)=>assert.ok(Math.abs(a-b)<.0002,a+" must equal "+b);
@@ -307,7 +307,7 @@ async function usedRulesInFirstSave() {
       assert.equal(intoPro.report.kinds.find(k=>k.kind==="Board design rules").approximated,1);
     }
     const all=await C.import([fixture("demo-easyeda-pcb.json")]),real=await prepare(all);
-    assert.deepEqual(Object.keys(table(real)).sort(),["clearance","trackWidth","viaHoleD"]);
+    assert.deepEqual(Object.keys(table(real)).sort(),["clearance","trackWidth","viaHoleD","viaHoleDiameter"]);
     assert.equal(features(real).reduce((n,r)=>n+r.kept,0),3);assert.ok(features(real).every(r=>r.dropped===0));
     const authored=projected(src),width=authored.model.rules.list.find(r=>r.type==="width");
     width.min=.15; // A deliberate edit back to the native stock value, distinct from inherited .25.
@@ -433,6 +433,10 @@ for(const len of [10,0]){
   drawn(back).at(-1).points[0][0]+=1;
   const again=save(read,{edition:"pro",scope:"document",documentId:back.id}), at=out=>rows(out).filter(r=>r[0]==="LINE").map(r=>r[4]).sort(), table=out=>rows(out).filter(r=>r[0]==="LAYER" && r[2]==="CUSTOM").map(r=>r.slice(1,4).join()).sort();
   assert.deepEqual([at(again),table(again),told(again)],[at(pro),table(pro),[]]);
+  // Layers 13 and 14 are the editor's own; INNER_n is an inner copper layer, 15 to 46.
+  const own=structuredClone(p), plan=own.documents.find(x=>x.id===d.id);plan.items=["Mechanical","Mechanical 16","Inner 1"].map((layer,i)=>({id:"o"+i,kind:"graphic",layer,width:.1,points:[[1,1+i],[4,1+i]]}));
+  const titles=new Map(rows(save({model:own},{edition:"pro",...scope})).filter(r=>r[0]==="LAYER").map(r=>[r[1],r[2]]));
+  assert.deepEqual([13,14,15].map(n=>titles.get(n)),["DOCUMENT","MECHANICAL","INNER_1"]);
   const std=save({model:p},{edition:"standard",...scope});
   assert.deepEqual(told(std),["Mechanical 2, Mechanical 17, Mechanical 19, Mechanical 20, Mechanical 21, Mechanical 31, Mechanical 32 \"F.Stiffener\" share EasyEDA's Mechanical layer 15 in the file."]);
   assert.equal(drawn(board(open(std.files).model)).length,keys.length);

@@ -54,7 +54,7 @@ globalThis.WaffleSchFields = (() => {
       const at = offset ? A().world(offset, part) : pos?.[key];
       if (!at) continue;
       const src = part.schPaint?.[key];
-      out.push({key, label:label(key), text:disp(text, key === "value"), at, paint:src ? {...src, angle:(src.angle || 0) + (part.angle || 0)} : face(offset ? "left" : pos.align)});
+      out.push({key, label:label(key), text:SCH().captioned(src, disp(text, key === "value")), at, paint:src ? {...src, angle:(src.angle || 0) + (part.angle || 0)} : face(offset ? "left" : pos.align)});
     }
     const S = globalThis.WaffleSchObjects, keys = S?.shownParams ? S.shownParams(part) : [];
     const base = part.valueAt ? A().world(part.valueAt, part) : pos?.value || [part.x, part.y];
@@ -62,7 +62,7 @@ globalThis.WaffleSchFields = (() => {
     for (const k of keys) {
       const paint = part.schPaint?.parameters?.[k], value = disp(part.parameters?.[k] ?? paint?.text ?? "", true);
       const key = "param:" + k;
-      if (paint) out.push({key, label:k, text:paint.caption ? paint.caption + ": " + value : value, at:A().world(paint.at, part), paint:{...paint, angle:(paint.angle || 0) + (part.angle || 0)}});
+      if (paint) out.push({key, label:k, text:SCH().captioned(paint, value), at:A().world(paint.at, part), paint:{...paint, angle:(paint.angle || 0) + (part.angle || 0)}});
       else out.push({key, label:k, text:value, at:[base[0], base[1] + ++stacked * SIZE * 1.15], paint:face(part.valueAt ? "left" : pos?.align || "left"), stacked:true});
     }
     return out;

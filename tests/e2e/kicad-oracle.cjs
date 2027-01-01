@@ -9,13 +9,15 @@
 
 const {landOf} = require("./pipeline-rows.cjs");
 
+// The escapes of a quoted string that stand for another character than the one written.
+const ESCAPES = {n:"\n", r:"\r", t:"\t", a:"\x07", b:"\b", f:"\f", v:"\v"};
 function parse(text) {
   let i = 0;
   function skip() { while (i < text.length && /\s/.test(text[i])) i++; }
   function atom() {
     if (text[i] === '"') {
       let s = ""; i++;
-      while (i < text.length && text[i] !== '"') { if (text[i] === "\\") i++; s += text[i++]; }
+      while (i < text.length && text[i] !== '"') { if (text[i] !== "\\") s += text[i++]; else { s += ESCAPES[text[i + 1]] ?? text[i + 1]; i += 2; } }
       i++; return s;
     }
     const start = i;

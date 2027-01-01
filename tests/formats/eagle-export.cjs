@@ -698,3 +698,30 @@ console.log("PASS EAGLE XML pair and single-source export, live edits, net refer
   assert.equal(new Set(back.items.filter(i=>i.kind === "graphic").map(i=>i.layer)).size,keys.length);
   assert.ok(Object.values(back.layerNames).includes("F.Stiffener"));
 }
+// The package and the device set have their descriptions. An object's own mask or paste opening is reported, each once, where the
+// file's design rules do not make the same one: EAGLE's 4 mil and none, or the board's own rules when they are written.
+{
+  const p = A.project("Openings",[]), b = A.sheet("pcb","Openings"), s = A.sheet("schematic","Openings");
+  p.documents = [s,b];
+  p.library = [{id:"f",name:"F",description:"The part",prefix:"U",symbol:{pins:[],shapes:[{kind:"path",points:[[0,0],[5,0]],width:.1}]},footprint:{name:"F",description:"The <package>",
+    pads:[{number:"1",x:0,y:0,w:1,h:1,shape:"rect",layer:"Top",maskExpansion:.1},
+      {number:"2",x:2,y:0,w:1,h:1,shape:"rect",layer:"Top",maskExpansion:.1016,pasteExpansion:0},{number:"3",x:4,y:0,w:1,h:1,shape:"rect",layer:"Top",maskExpansion:.3,tent:{top:true}},
+      {number:"4",x:6,y:0,w:1,h:1,shape:"rect",layer:"Top",pasteExpansion:-.5,noPaste:true},{number:"5",x:8,y:0,w:1,h:1,shape:"rect",layer:"Top",pasteExpansion:-.1},
+      // On the bottom one cover is the pad's own side and the other is not; a drilled pad has one setting for both sides; vias are written tented.
+      ...[{bottom:true},{top:true}].map((tent,i)=>({number:String(6+i),x:10+2*i,y:0,w:1,h:1,shape:"rect",layer:"Bottom",maskExpansion:.3,tent})),
+      {number:"8",x:14,y:0,w:1.6,h:1.6,drill:.8,shape:"round",layer:"Multi",tent:{top:true}},
+      {kind:"via",number:"8",x:16,y:0,diameter:.6,drill:.3,maskExpansion:.1016},{kind:"via",number:"8",x:18,y:0,diameter:.6,drill:.3,tent:{top:false,bottom:true}}],shapes:[{kind:"path",layer:"Top",width:.2,points:[[0,0],[9,0]],pasteExpansion:0}]}}];
+  b.items = [{id:"u",kind:"part",def:"f",ref:"U1",x:20,y:20,angle:0,layer:"Top"},{id:"t",kind:"track",layer:"Top",width:.2,points:[[0,0],[1,0]],maskExpansion:.05},{id:"n",kind:"track",layer:"Top",width:.2,points:[[0,1],[1,1]]},
+    ...[["c",.3,true],["o",.3,false],["e",.1016,false]].map(([id,maskExpansion,top],i)=>({id,kind:"via",x:i,y:5,diameter:.6,drill:.3,maskExpansion,tent:{top,bottom:top}})),
+    {id:"w",kind:"via",x:5,y:5,diameter:.6,drill:.3,maskExpansion:.1016},{id:"h",kind:"via",x:6,y:5,diameter:.6,drill:.3,maskExpansion:.1016,tent:{top:true}}];
+  s.items = [{id:"v",kind:"part",def:"f",ref:"U1",x:20,y:20,angle:0}];
+  const {files,rows} = write(p,undefined,{scope:"project"}), brd = files.find(f=>/\.brd$/.test(f.name)).text, schematic = files.find(f=>/\.sch$/.test(f.name)).text;
+  assert.match(brd,/<package name="F">\s*<description>The &lt;package&gt;<\/description>/);
+  assert.match(schematic,/<deviceset [^>]*>\s*<description>The part<\/description>/);
+  const openings = list => list.filter(r=>r.kind === "Mask or paste opening").map(r=>r.source.object+" "+r.status);
+  assert.deepEqual(openings(rows),["f/pad/1","f/pad/5","f/pad/7","f/pad/8","f/pad/9","f/shape/1","t","o","w","h"].map(id=>id+(id === "f/pad/8" ? " approximated" : " dropped")));
+  assert.deepEqual(rows.filter(r=>r.kind === "via" && /one-sided/.test(r.reason)).map(r=>r.source.object),["u/pad/10"]);
+  p.rules = WaffleRules.migrate(null);
+  for (const [type,expansion] of [["solderMask",.3],["pasteMask",-.1]]) p.rules.list.find(r=>r.type === type).expansion = expansion;
+  assert.deepEqual(openings(write(p,undefined,{scope:"project"}).rows),["f/pad/1","f/pad/2","f/pad/8","f/pad/9","f/shape/1","t","e","w","h"].map(id=>id+(id === "f/pad/8" ? " approximated" : " dropped")));
+}

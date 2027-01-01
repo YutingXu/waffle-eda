@@ -311,6 +311,12 @@ globalThis.WaffleSchObjectInspector = (() => {
         field(s, "Note style", ...flag("note"));
         field(s, "Border", ...flag("border", true));
         field(s, "Fill colour", item.fill || (item.note ? "#ffffd5" : "#ffffff"), v => edit(() => {item.fill = v;}), {color:true, fallback:item.note ? "#ffffd5" : "#ffffff"});
+        {
+          // The two colours go together: a paint without a text colour is that of a text (rich-text-view.js).
+          const {INK} = globalThis.WaffleSchObjects, own = item.schPaint?.textInk ? item.schPaint : {}, paint = {ink:item.note ? INK.note : INK.frame, textInk:INK.text, ...own};
+          for (const [label, key] of [["Line colour", "ink"], ...(item.richText ? [] : [["Text colour", "textInk"]])])
+            field(s, label, paint[key], v => edit(() => {item.schPaint = {...item.schPaint, ...paint, [key]:v};}), {color:true});
+        }
         break;
       case "image":
         if (item.asset) rot();

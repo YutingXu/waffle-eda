@@ -221,6 +221,28 @@ if(f>=0){
   assert.throws(()=>A.validate(invalid),/Invalid Waffle editor model/);
   console.log("PASS source sheet, title block, ports, power symbols, pin numbers, native colors and 0.3 appearance restoration with retained edits and native copy");
 }
+{
+  // A symbol is still the source's when only the types and functions of its pins are read otherwise. The fingerprint that a
+  // design saves is the one of Waffle 0.8.10: displayDef compares it with the symbol after a reopen.
+  const symbol=pin=>({pins:[{number:"1",name:"A",x:0,y:0,...pin}],shapes:[{kind:"path",points:[[0,0],[1,1]]}]}),def=(id,pin)=>({id,name:"U",prefix:"U",value:"",symbol:symbol(pin)});
+  const part=id=>({id:"u",kind:"part",def:id,ref:"U1",value:"",x:0,y:0,angle:0,schSource:{record:1,role:"part"}});
+  const sheet={...A.sheet("schematic","S"),sourceName:"S.SchDoc",sourceSha256:"a".repeat(64),items:[part("old")]};
+  const plan=pin=>appearance.planRestore(sheet,[def("old",{electrical:"passive"})],{documents:[{...sheet,schDrawing:{width:1},items:[part("new")]}],library:[def("new",pin)]});
+  assert.deepEqual([{electrical:"input",alternates:["B"]},{electrical:"passive",name:"Z"}].map(pin=>plan(pin).custom),[0,1]);
+  assert.equal(plan({electrical:"input"}).appearance.definitions.old.fingerprint,"92bb9d2b80cc9410d9358a4e6dd957abf668643e603bfc7d476fd05c73e42728");
+}
+{
+  // A text frame from Altium is drawn in its own colours: white on navy stays so. Without them it has Waffle's.
+  const frame={id:"f",kind:"textframe",x:0,y:0,w:40,h:20,text:"Words",fill:"#000080"},inks=paint=>{
+    const out=[],ctx=new Proxy({measureText:s=>({width:s.length}),fillText(){out.push(this.fillStyle);},stroke(){out.push(this.strokeStyle);}},{get:(t,k)=>k in t?t[k]:()=>{}});
+    WaffleSchObjects.draw(ctx,{...frame,...(paint?{schPaint:paint}:{})},{scale:10});return out;};
+  assert.deepEqual([inks({ink:"#ff0000",textInk:"#ffffff"}),inks()],[["#ff0000","#ffffff"],["#000000","#000080"]]);
+  // So is the line of one with a live string. The ink of a text that became a frame is that of its words.
+  load(["note-fields","notebook","packages/notebook-authoring/notebook-fonts/faces","notebook-fonts","rich-text-view"]);
+  const line=(paint,scale)=>{const out=[],ctx=new Proxy({measureText:s=>({width:s.length}),stroke(){out.push(this.strokeStyle);},strokeRect(){out.push(this.strokeStyle);}},{get:(t,k)=>k in t?t[k]:()=>{}});
+    WaffleRichTextView.draw(ctx,{...frame,border:true,schPaint:paint,richText:{blocks:[{runs:[{text:"W"}]}]}},{scale,print:scale===10,colours:{ink:"#111111",faint:"#222222"}});return out[0];};
+  for(const scale of [.5,10])assert.deepEqual([line({ink:"#ff0000",textInk:"#ffffff"},scale),line({ink:"#ff0000"},scale)],["#ff0000","#222222"]);
+}
 console.log("PASS schematic sheet fit, custom portrait page, port bounds/picking, grid, pin labels, plain net labels, the native Altium-style sheet, sheet templates and special strings");
 {
   // Altium negation (beta feedback on the private-project-03 import): "C\S\" shows CS with a bar over each letter, a

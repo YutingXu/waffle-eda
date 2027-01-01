@@ -804,7 +804,7 @@ globalThis.WaffleRules = (() => {
     most:(v,eps=EPS)=>v==null?v:v+(ALTIUM_SLACK-eps)+ROUND};
   // What tells such a board: the stamps that only the Altium importer writes (pcb-import.js), saved with the board. The name
   // of the file is in the import's record, and rules from Altium do not tell: a .RUL file can be opened on any board.
-  const ALTIUM_STAMPS=["sourceArcVersion","sourceFlexVersion","sourceLayerVersion","sourceLockVersion","sourceMeanderVersion","sourceRecordVersion","sourceUnionVersion"];
+  const ALTIUM_STAMPS=["sourceArcVersion","sourceDetailVersion","sourceFlexVersion","sourceLayerVersion","sourceLockVersion","sourceMeanderVersion","sourceRecordVersion","sourceUnionVersion"];
   const judgement=doc=>ALTIUM_STAMPS.some(k=>doc?.[k]>0)?TOLERANT:EXACT;
   function compile(set,cx){const CC=globalThis.WaffleComponentClasses,ccMap=()=>cx?.doc&&CC?(cx.cc??=CC.map(cx.doc,cx.project,cx?.store?{store:cx.store}:undefined)):new Map();
     set=designKeys(set,cx?.doc);

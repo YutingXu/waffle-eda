@@ -1,0 +1,8 @@
+{"kind":"pcb","formatVersion":"2.0","id":"01900000-0000-7000-8000-000000000303","requires":[]}
+{"kind":"part","id":"01900000-0000-7000-8000-000000000312","angle":0,"at":[10000000,10000000],"def":"01900000-0000-7000-8000-000000000310","layer":"Top","order":"K","pinNets":{"1":"GND"},"ref":"U1","value":""}
+{"kind":"track","id":"01900000-0000-7000-8000-000000000314","layer":"Top","net":"GND","order":"e","points":[[10000000,10000000],[15000000,10000000]],"width":200000}
+{"kind":"layer","id":"01a2cefe-6f3e-72f8-b494-671a7b77a64e","order":"C","value":{"color":"#1f6b3a","material":"SM","name":"Top Mask","side":"Top","thickness":10000,"type":"Solder Mask"}}
+{"kind":"layer","id":"01a2cefe-6f3e-72f8-b494-671a7b77a64f","order":"O","value":{"key":"Top","material":"Copper","name":"Top","thickness":35000,"type":"Signal"}}
+{"kind":"layer","id":"01a2cefe-6f3e-72f8-b494-671a7b77a650","order":"a","value":{"df":"0.02","dielectric":"Core","dk":"4.5","material":"FR-4","name":"Core","thickness":1500000,"type":"Dielectric"}}
+{"kind":"layer","id":"01a2cefe-6f3e-72f8-b494-671a7b77a651","order":"m","value":{"key":"Bottom","material":"Copper","name":"Bottom","thickness":35000,"type":"Signal"}}
+{"kind":"documentSettings","id":"01a2cefe-6f3e-72f8-b494-671a7b77a652","value":{"grid":250000,"netColors":{"GND":"#0000ff"},"notes":[],"outline":[[0,0],[20000000,0],[20000000,20000000],[0,20000000]],"sourceArcVersion":1,"sourceDetailVersion":1,"stackup":{"drillPairs":[],"layers":[],"version":1}}}

@@ -402,7 +402,6 @@ globalThis.WaffleFormat2Model = (() => {
         const authored = typeof item.id === "string" && item.id ? item.id : null, exact = state?.trackResiduals && !authored ? [] : null;
         const report = authored ? residual(state, owner, authored, kind) : exact ? (path, quantity, unit, native, number, physical) => exact.push({path, quantity, unit, native, number, physical}) : undefined;
         const value = V.encode(terminalIdentity ? fields(item, terminalProjection) : item, "", [], report);
-        if (item.regionShape) refreshShapeSig(item.regionShape, value.regionShape, item.points, value.points);
         if (exact?.length) {
           let geom = kind === "copperRegion" && item.source === "altium" && item.polygon != null ? (({links, ...rest}) => (void links, rest))(value) : value;
           geom = Layers.withLayers(geom, k => k === "Mechanical" ? Layers.name(k) : k);
@@ -410,6 +409,8 @@ globalThis.WaffleFormat2Model = (() => {
           const emit = residual(state, owner, owner, kind), at = U.pointer([...keys, digest, occ]);
           for (const {path, quantity, unit, native, number, physical} of exact) emit(state.exact ? at + U.pointer(path) : [...keys, digest, occ, ...path], quantity, unit, native, number, physical);
         }
+        // After the digest: saved exact values are keyed with the signature that the import read.
+        if (item.regionShape) refreshShapeSig(item.regionShape, value.regionShape, item.points, value.points);
         records.push({kind, id, order: order[index], value});
       }
     }

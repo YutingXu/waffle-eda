@@ -125,6 +125,29 @@ globalThis.WaffleStackup = (() => {
     return build(p.kinds, p.names);
   }
 
+  // Colours and a finish that a file gives beside its layers: mask and silk {Top, Bottom} as "#rrggbb", plating by name.
+  // A layer's own colour stays. The plating has no thickness, as the file gives none.
+  const outer = (layers, side, type) => {
+    const top = side === "Top", cu = copperOf({layers}), edge = layers.indexOf(top ? cu[0] : cu.at(-1));
+    return layers.find((l, i) => l.type === type && (top ? i < edge : i > edge));
+  };
+  // The colours that paint() sets, as a stack has them. rest: another layer of it has a colour too.
+  function painted({layers}) {
+    const held = new Set(), of = type => Object.fromEntries(["Top", "Bottom"].map(side => { const l = outer(layers, side, type); held.add(l); return [side, l?.color || null]; }));
+    return {mask:of("Solder Mask"), silk:of("Overlay"), rest:layers.some(l => l.color && !held.has(l))};
+  }
+  function paint(stack, {mask:masks = {}, silk = {}, plating = ""}) {
+    for (const {layers} of [stack, ...(stack.substacks || [])]) for (const side of ["Top", "Bottom"]) {
+      const top = side === "Top", cu = copperOf({layers}), edge = layers.indexOf(top ? cu[0] : cu.at(-1));
+      const of = type => outer(layers, side, type), film = of("Solder Mask");
+      if (film && masks[side]) film.color ??= masks[side];
+      if (plating && !of("Surface Finish") && (cu.length > 1 || (cu[0].key || "Top") === side)) layers.splice(top ? edge : edge + 1, 0, {...finish(side), material:plating, thickness:0});
+      if (silk[side] && !of("Overlay") && film) layers.splice(top ? 0 : layers.length, 0, overlay(side));
+      if (silk[side] && of("Overlay")) of("Overlay").color ??= silk[side];
+    }
+    return stack;
+  }
+
   // ---- Validation ----
   function cleanLayer(raw, where) {
     if (!obj(raw) || !TYPES.includes(raw.type)) throw Error(where + " has an unknown type.");
@@ -1418,8 +1441,8 @@ globalThis.WaffleStackup = (() => {
       const material = film ? " (material " + q(/coverlay/i.test(film.material) ? film.material : (film.material + " coverlay").trim()) + ")"
         : m?.material && m.material !== MASK.material ? " (material " + q(m.material) + ")" : "";
       const F = side === "Top" ? "F" : "B", word = side === "Top" ? "Top" : "Bottom";
-      const color = l => l.color && l.type !== "Coverlay" ? " (color " + q(l.color.toUpperCase() + "FF") + ")" : "";
-      return {silk:silk ? "(layer " + q(F + ".SilkS") + " (type " + q(word + " Silk Screen") + ")" + color(silk) + ")" : null,
+      const color = l => l.color && l.type !== "Coverlay" ? " (color " + q(WaffleStackupMaterials.colorName(l.color, l.type === "Overlay") || l.color.toUpperCase() + "FF") + ")" : "";
+      return {silk:silk ? "(layer " + q(F + ".SilkS") + " (type " + q(word + " Silk Screen") + ")" + color(silk) + (silk.material ? " (material " + q(silk.material) + ")" : "") + ")" : null,
         mask:m ? "(layer " + q(F + ".Mask") + " (type " + q(word + " Solder Mask") + ")" + color(m) + " (thickness " + num(h) + ")" + material +
           (m.dk != null && m.dk > 0 ? " (epsilon_r " + num(m.dk) + ")" : "") +
           (m.df != null ? " (loss_tangent " + num(m.df) + ")" : "") + ")" : null};
@@ -1465,7 +1488,7 @@ globalThis.WaffleStackup = (() => {
     });
   }, "stackup-touch");
 
-  return Object.freeze({VERSION, OZ, TYPES, PRESETS, UNASSIGNED_PLANE, unreadable, guard, copperIndex, keyAt, weight, isCopper, isReferenceNet, copperFill, referenceCopper, references, boardNets, planeNet, build, preset, blank, normalize, problems,
+  return Object.freeze({VERSION, OZ, TYPES, LAYER_KEYS, PRESETS, UNASSIGNED_PLANE, unreadable, guard, copperIndex, keyAt, weight, isCopper, isReferenceNet, copperFill, referenceCopper, references, boardNets, planeNet, build, paint, painted, preset, blank, normalize, problems,
     stored, derive, get, flexMaterials, copperLayers, copperStack, layerNames, thickness, maskColor, boardColors, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, turnedOver, plan, apply, kicad,
     substacks, flexCopper, flexLayers, flexRows, keepUnread, keepSaved, cleanFlex, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, fieldSignature, packFieldResult, delay, pairDelay,
     fabLimits, SOLVER_POLICY, LEGACY_POLICY, DEFAULT_FAB,

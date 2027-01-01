@@ -690,14 +690,14 @@ globalThis.WaffleCanvas = (() => {
         if(!rawText||!size||show===false)continue;
         const text = key === "value" && SCH?.displayText ? SCH.displayText(rawText, doc, proj, i, def) : rawText;
         const style=i.schPaint?.[key];
-        b=union(b,paintedTextBox(text,style?.size||size,style?.align||(offset?"left":pos.align),offset?A.world(offset,i):defaultAt,
+        b=union(b,paintedTextBox(SCH?.captioned?.(style,text)??text,style?.size||size,style?.align||(offset?"left":pos.align),offset?A.world(offset,i):defaultAt,
           style?(style.angle||0)+(i.angle||0):0,style?.baseline));
       }
       for(const [name,paint] of Object.entries(i.schPaint?.parameters||{})){
         if(i.paramShow?.[name]){
           const rawParam=i.parameters?.[name]??paint.text;
           const shownParam=SCH?.displayText?SCH.displayText(rawParam,doc,proj,i,def):rawParam;
-          b=union(b,expand(paintedTextBox((paint.caption?paint.caption+": ":"")+shownParam,paint.size,paint.align,A.world(paint.at,i),(paint.angle||0)+(i.angle||0)),paint.size));
+          b=union(b,expand(paintedTextBox(SCH?.captioned?.(paint,shownParam)??shownParam,paint.size,paint.align,A.world(paint.at,i),(paint.angle||0)+(i.angle||0)),paint.size));
         }
       }
       if(!pcb&&SCH)for(const pin of A.shownPinText(def)){

@@ -595,6 +595,8 @@ globalThis.WaffleSchAppearance = (() => {
       }
     }
   }
+  // A part's text with the name of its field before it, where the paint says to show one.
+  const captioned=(paint,text)=>(paint?.caption?paint.caption+": ":"")+text;
   // Designator and Comment are navy system-font text, like Altium's parameters.
   function refs(ctx,i,pos,scale,selected,doc,def,project,projectParameters){
     for(const [key,offset,show,defaultAt] of [["ref",i.refAt,i.showRef,pos.ref],["value",i.valueAt,i.showValue,pos.value]]){
@@ -603,7 +605,7 @@ globalThis.WaffleSchAppearance = (() => {
       const source=i.schPaint?.[key];
       const paint=source?{...source,angle:source.angle+(i.angle||0)}:{...face,align:offset?"left":pos.align};
       const shown=key==="value"?displayText(i[key],doc,project,i,def,projectParameters):i[key];
-      glyph(ctx,shown,at[0],at[1],paint,scale,selected?select:null);
+      glyph(ctx,captioned(source,shown),at[0],at[1],paint,scale,selected?select:null);
     }
   }
   function portOutline(p){
@@ -769,15 +771,17 @@ globalThis.WaffleSchAppearance = (() => {
     const k=item.schSource;
     return Number.isInteger(k?.record)&&typeof k.role==="string"?k.record+":"+k.role:null;
   }
-  const fingerprints=new WeakMap();
-  function symbolFingerprint(symbol,cache=fingerprints){
+  // The saved fingerprint (schRestored.definitions) leaves only the styling out. Whether a symbol is still drawn as in the
+  // source does not depend on its pins' types and functions, which an import may read otherwise than an earlier one.
+  const fingerprints=new WeakMap(),STYLE=new Set(["schPaint"]),UNDRAWN=new Set(["schPaint","electrical","alternates"]);
+  function symbolFingerprint(symbol,cache=fingerprints,leaveOut=STYLE){
     if(!symbol)return "";
     let value=cache.get(symbol);
     if(value)return value;
     // Project serialization sorts object keys. Hash the drawing without import-only
     // styling, preserving the order of the pins, primitives and vertices.
     const data=JSON.stringify(A.definitionGeometry({symbol}).symbol,(key,obj)=>{
-      if(key==="schPaint")return undefined;
+      if(leaveOut.has(key))return undefined;
       if(!obj||typeof obj!=="object"||Array.isArray(obj))return obj;
       return Object.fromEntries(Object.keys(obj).sort().map(k=>[k,obj[k]]));
     });
@@ -807,12 +811,12 @@ globalThis.WaffleSchAppearance = (() => {
       if(item.kind==="part"){
         const def=defs.get(item.def),ref=originalDefs.get(other.def);
         if(!def?.symbol || !ref?.symbol || def.name!==ref.name || def.sourceSymbolShapes ||
-           symbolFingerprint(def.symbol,cache)!==symbolFingerprint(ref.symbol,cache)){
+           symbolFingerprint(def.symbol,cache,UNDRAWN)!==symbolFingerprint(ref.symbol,cache,UNDRAWN)){
           custom++;
         }else{
           style.symbol=item.def;
           if(!Object.hasOwn(appearance.definitions,item.def)){
-            appearance.definitions[item.def]={fingerprint:symbolFingerprint(def.symbol,cache),
+            appearance.definitions[item.def]={fingerprint:symbolFingerprint(def.symbol),
               shapes:ref.symbol.shapes.map(s=>s.schPaint||null),pins:ref.schDrawing?.pins||[],...(ref.schDrawing?.pinFont?{pinFont:ref.schDrawing.pinFont}:{})};
           }
         }
@@ -867,5 +871,5 @@ globalThis.WaffleSchAppearance = (() => {
   }), "validator:schAppearance");
   WaffleKernelHost.when("apiCalls", C => C.registerDocumentField("sheet", setSheetSetup), "docField:sheet");
   // canvas.js paints junctions and free graphics in `body`; Altium draws both in navy.
-  return {sheetSizes:SIZES,importedGrid,visibleGrid,isInfinite,drawingBounds,sheetOf,validateSheet,sheetSetup,setSheetSetup,resolveSpecialStrings,convertSpecialStrings,displayText,setProject,sheetSettings,pageBounds,zoneOf,page,shape,glyph,textQuad,textAdvance,upright,negation,singleNegation,refs,pinText,label,labelBox,fontStack,baselineShift,crossReferences,drawCrossRefText,selection,grip,wire,body:wire,component,select,get workspace(){return palette.workspace;},get paper(){return palette.paper;},get marquee(){return palette.marquee;},setTheme,fontSize,eligible,sourceKey,planRestore,restore,displayItem,displayDef};
+  return {sheetSizes:SIZES,importedGrid,visibleGrid,isInfinite,drawingBounds,sheetOf,validateSheet,sheetSetup,setSheetSetup,resolveSpecialStrings,convertSpecialStrings,displayText,captioned,setProject,sheetSettings,pageBounds,zoneOf,page,shape,glyph,textQuad,textAdvance,upright,negation,singleNegation,refs,pinText,label,labelBox,fontStack,baselineShift,crossReferences,drawCrossRefText,selection,grip,wire,body:wire,component,select,get workspace(){return palette.workspace;},get paper(){return palette.paper;},get marquee(){return palette.marquee;},setTheme,fontSize,eligible,sourceKey,planRestore,restore,displayItem,displayDef};
 })();

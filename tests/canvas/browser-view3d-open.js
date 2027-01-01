@@ -156,28 +156,29 @@ async function checkOpen(page, board) {
   assert.equal(chrome.canvas, "grab");
   assert.ok(!/grab/.test(chrome.button + chrome.bar), "the 3D toolbar has no grab cursor");
 
-  // Non-blank, and covered copper takes the mask colour: from the top, board pixels are mostly
-  // mask green with copper only at the mask openings (the pour drew solid gold before).
+  // Non-blank, and covered copper takes the mask colour: from the top, most board pixels are near the
+  // colour of the board's own mask, or green if it has none, with copper only at the mask openings (the pour drew solid gold before).
   const pixels = await page.evaluate(v => {
     const view = eval(v), gl = view.R.gl;
     view.command("view3d-top"); view.renderNow();
     const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, px = new Uint8Array(w * h * 4);
     gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
     const bg = [px[0], px[1], px[2]];
-    let board = 0, green = 0, gold = 0;
+    const own = WaffleStackup.boardColors(WaffleNavHost.doc()).mask, mask = own && [1, 3, 5].map(k => parseInt(own.slice(k, k + 2), 16));
+    let board = 0, covered = 0, gold = 0;
     for (let i = 0; i < px.length; i += 4) {
       const r = px[i], g = px[i + 1], b = px[i + 2];
       if (Math.abs(r - bg[0]) + Math.abs(g - bg[1]) + Math.abs(b - bg[2]) < 12) continue;
       board++;
-      if (g > r + 12 && g > b + 12) green++;
+      if (mask ? [r, g, b].every((v, k) => Math.abs(v - mask[k]) < 64) : g > r + 12 && g > b + 12) covered++;
       else if (r > 150 && r > g + 15 && g > b + 25) gold++;
     }
-    return {share: board / (w * h), green: green / board, gold: gold / board};
+    return {share: board / (w * h), covered: covered / board, gold: gold / board};
   }, viewer());
   console.log("3D pixels on " + board.name + ": " + JSON.stringify(pixels));
   assert.ok(pixels.share > 0.1, board.name + ": the 3D view shows the board (" + (pixels.share * 100).toFixed(1) + " % of the canvas)");
-  assert.ok(pixels.green > 0.4, board.name + ": covered copper and laminate show the mask colour");
-  assert.ok(pixels.gold < pixels.green / 3, board.name + ": bare copper only where the mask opens");
+  assert.ok(pixels.covered > 0.4, board.name + ": covered copper and laminate show the mask colour");
+  assert.ok(pixels.gold < pixels.covered / 3, board.name + ": bare copper only where the mask opens");
 
   // 2 then 3 again: the built geometry is cached, so the view returns complete with no long task,
   // at the camera the user left it at.

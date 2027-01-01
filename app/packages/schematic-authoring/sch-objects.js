@@ -19,7 +19,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
 //   bus        {kind,points,width?}
 //   busentry   {kind,x,y,angle?,size?}                   from (x,y) to world([size,-size])
 //   noerc      {kind,x,y}
-//   textframe  {kind,x,y,w,h,text,note?,border?,fill?,size?}
+//   textframe  {kind,x,y,w,h,text,note?,border?,fill?,size?,schPaint?:{ink,textInk}}
 //   textframe.role:"frame" is an organisational frame. Its existing text field is its title.
 //   image      {kind,x,y,w,h,src}                          src: data:image/... URL
 //   part.parameters {NAME:"value"} (read by the BOM), part.paramShow {NAME:true}
@@ -829,10 +829,10 @@ globalThis.WaffleSchObjects = (() => {
         if (i.note) {const f = Math.min(2.5, w / 4, h / 4); ctx.moveTo(b[0], b[1]); ctx.lineTo(b[2] - f, b[1]); ctx.lineTo(b[2], b[1] + f); ctx.lineTo(b[2], b[3]); ctx.lineTo(b[0], b[3]); ctx.closePath();}
         else ctx.rect(b[0], b[1], w, h);
         ctx.fillStyle = i.fill || (i.note ? INK.noteFill : "#ffffff"); ctx.fill();
-        if (i.border !== false || i.note || hot) {ctx.strokeStyle = ink(i.note ? INK.note : INK.frame); ctx.lineWidth = thin; ctx.stroke();}
+        if (i.border !== false || i.note || hot) {ctx.strokeStyle = ink(i.schPaint?.ink || (i.note ? INK.note : INK.frame)); ctx.lineWidth = thin; ctx.stroke();}
         if (size * scale >= 2.4) {
           ctx.save(); ctx.beginPath(); ctx.rect(b[0], b[1], w, h); ctx.clip();
-          ctx.font = size + "px " + FONT; ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.fillStyle = INK.text;
+          ctx.font = size + "px " + FONT; ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.fillStyle = i.schPaint?.textInk || INK.text;
           const bodyText = SCH()?.displayText ? SCH().displayText(i.text, o.doc, o.project, undefined, undefined, o.projectParameters) : i.text;
           wrap(ctx, bodyText, w - 2 * pad).forEach((line, n) => ctx.fillText(line, b[0] + pad, b[1] + pad + n * size * 1.2));
           ctx.restore();
@@ -1002,7 +1002,7 @@ globalThis.WaffleSchObjects = (() => {
       const value = SCH()?.displayText ? SCH().displayText(rawVal, doc, project, part, def, projectParameters) : rawVal;
       if (paint && SCH()?.glyph) {
         const at = A.world(paint.at, part);
-        SCH().glyph(ctx, paint.caption ? paint.caption + ": " + value : value, ...at, {...paint, angle:paint.angle + (part.angle || 0)}, scale, selected ? INK.select : null);
+        SCH().glyph(ctx, SCH().captioned(paint, value), ...at, {...paint, angle:paint.angle + (part.angle || 0)}, scale, selected ? INK.select : null);
       } else text(ctx, value, base[0], base[1] + ++stacked * SIZE * 1.15, {align, baseline:"alphabetic", ink:selected ? INK.select : INK.text}, scale);
     }
   }

@@ -26,7 +26,7 @@ globalThis.WaffleLibrarySources = (() => {
   const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const Store = () => globalThis.WaffleLibraryStore, Lib = () => globalThis.WaffleLibrary;
   const KI = () => globalThis.WaffleLibraryImportKiCad, IK = () => globalThis.WaffleKiCadImport, SX = () => globalThis.WaffleSexpr;
-  const INDEX_VERSION = 6;
+  const INDEX_VERSION = 7;
   const LIMITS = Object.freeze({files: 200000, depth: 24, component: 16 << 20, atrlib: 64 << 20, schlib: 64 << 20, pcblib: 64 << 20, intlib: 128 << 20, lbr: 64 << 20, "kicad-sym": 64 << 20, "kicad-mod": 8 << 20, "kicad-table": 4 << 20, "library-notice": 64 << 10, pins: 4096, pads: 8192});
   const sha = s => Store().sha256(s);
   const hid = (...parts) => "lib-" + sha(parts.join("\u0001")).slice(0, 24);
