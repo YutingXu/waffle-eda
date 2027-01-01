@@ -48,6 +48,8 @@ globalThis.WaffleLibraryHarvestUI = (() => {
     // What a library would refuse is said here, not after Add.
     const refusal = def => [...new Set(WaffleLibrary.validateDef(def, {footprintWarnings: false}).errors.map(text => text.replace(/\.$/, "")))];
     const rows = model.library.map((def, i) => ({def, ...pairing.rows[i], label: def.name + ", " + pairing.rows[i].refs[0], refused: refusal(def), problems: problems(pairing.rows[i])}));
+    // One notice for the life of the window, so that its list stays open.
+    const missing = absent.length ? K.notice({tone: "warning", title: WaffleI18n.plural(absent.length, "file") + " of the project " + (absent.length === 1 ? "was" : "were") + " not imported.", text: "Parts drawn only there are missing or incomplete.", details: absent}) : null;
     let lib = null, states = null, table, turn = 0, failures = null;
     const select = K.select(personal ? folders : [["", "Choose a library"], ...folders], {label: "Library", onChange: pick});
     const add = {label: "Add components", role: "primary", run: save};
@@ -70,7 +72,7 @@ globalThis.WaffleLibraryHarvestUI = (() => {
       table.table.classList.add("lib-harvest");
       // One notice at a time; what just failed comes first.
       const notice = failures ? K.notice({tone: "danger", live: true, title: WaffleI18n.plural(failures.length, "component") + (failures.length === 1 ? " was" : " were") + " not added.", open: true, details: failures.map(f => f.name + ": " + f.message)}) :
-        absent.length ? K.notice({tone: "warning", title: WaffleI18n.plural(absent.length, "file") + " of the project " + (absent.length === 1 ? "was" : "were") + " not imported.", text: "Parts drawn only there are missing or incomplete.", details: absent}) : null;
+        missing;
       d.update({body: [K.propRow("Library", select), el("p", "Each component is saved as a draft with its symbol, footprint and 3D models. One that differs from the library's becomes a new revision there. The project does not change."),
         ...(notice ? [notice] : []),
         table.table], actions: [{label: "Cancel", role: "dismiss"}, add], status: message ?? summary()});

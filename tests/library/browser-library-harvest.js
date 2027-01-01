@@ -173,6 +173,9 @@ module.exports = async function libraryHarvest(browser, shot = async () => {}) {
     });
     await open("tbody tr");
     await review.getByText("1 file of the project was not imported.").waitFor();
+    const absent = review.locator(".ui-notice details"); await absent.locator("summary").click(); await review.getByText("PiDP11IOExpander.SchDoc", {exact: true}).waitFor();
+    await review.getByRole("combobox", {name: "Library", exact: true}).selectOption({label: "Lab parts"}); await review.getByText("Reading the library…").waitFor({state: "detached"});
+    assert.ok(await absent.evaluate(list => list.open), "the list of files stays open when the library changes");
     await shot(page, "7-missing");
     await page.keyboard.press("Escape"); await review.waitFor({state: "detached"});
     await page.evaluate(() => { without = ""; keptFiles.delete([...keptFiles.keys()][0]); });
