@@ -146,7 +146,7 @@ globalThis.WaffleEasyEDAExport = (() => {
     const selected=options.documentId==null ? null : project.documents.find(d=>d.id===options.documentId);
     if ((scope==="document" || options.documentId!=null) && (!selected || !design(selected))) throw Error("Choose a schematic or PCB for EasyEDA export.");
     const defs=new Map((project.library || []).map(def=>[def.id,def]));
-    const list=scope==="document" ? [selected] : project.documents.filter(design), sheets=list.filter(d=>d.kind==="schematic"), flat=WaffleMultichannel.flatSheets(project,sheets,defs);
+    const list=scope==="document" ? [selected] : project.documents.filter(design), sheets=list.filter(d=>d.kind==="schematic"), flat=WaffleMultichannel.flatSheets(project,sheets,defs,{ports:true});
     const docs=flat===sheets ? list : [...list.filter(d=>d.kind!=="schematic"),...flat];
     if (!docs.length) throw Error("There are no schematics or PCBs to export.");
     const originals=retainedFiles(options.provenance), sources=new Map(docs.map(d=>[d.id,originals(d)]));

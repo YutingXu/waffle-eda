@@ -74,7 +74,7 @@ globalThis.WaffleKiCadSchematic = (() => {
     const H = globalThis.WaffleHierarchy, compiled = H.compile(project), scope = compiled.effective;
     const strict = scope === "strict-hierarchical", hier = strict || scope === "hierarchical";
     // Each sheet's names, with the kinds of tag that write them and their nets; the nets each name is on, with the
-    // number of placed sheets where it is; the sheets with a net label of a name; the sheet net of each pin; the net
+    // number of placed sheets where it is; the sheets, other than a channel's, with a net label of a name; the sheet net of each pin; the net
     // of each sheet entry whose wire has no name; the sheets where one net has two names.
     const sheets = new Map(), users = new Map(), labelled = new Map(), pins = new Map(), unnamed = new Map(), conflicts = new Set();
     for (const {doc, symbol} of compiled.instances) {
@@ -86,7 +86,7 @@ globalThis.WaffleKiCadSchematic = (() => {
       at(at(users, name, () => new Map()), net, () => new Set()).add(id);
       const tag = at(sheets.get(doc.id).names, name, () => ({types: new Set(), nets: new Set()}));
       tag.types.add(type); tag.nets.add(net); tag.bus ||= bus;
-      if (type === "label" && !bus) at(labelled, name, () => new Set()).add(doc.id);
+      if (type === "label" && !bus && sheets.get(doc.id).placed < 2) at(labelled, name, () => new Set()).add(doc.id);
     }
     for (const n of compiled.nets) for (const {inst, net} of n.local) {
       if (net.names.length > 1) conflicts.add(inst.doc.id);
@@ -110,13 +110,32 @@ globalThis.WaffleKiCadSchematic = (() => {
       for (const l of sets) for (const name of l) joined.join(l[0], name);
       if (sets.some(l => joined.root(l[0]) !== joined.root(sets[0][0]))) mixed.add(n);
     }
+    // A net label inside a channel joins its name on all sheets of the channel, which no KiCad label does. The nets that
+    // come apart: their places are joined neither by a project-wide name nor by a sheet pin.
+    const apart = compiled.nets.filter(n => {
+      if (scope !== "global" || n.local.length < 2) return false;
+      const places = H.dsu(), child = (k, inst, symbol, name) => { for (const c of inst.children) if (c.symbol === symbol) places.join("H:" + c.id + ":" + name, k); };
+      const tag = (k, inst, name, type) => {
+        const sheet = sheets.get(inst.doc.id);
+        if (wide(sheet, name, type)) places.join(mixed.has(n) ? "W" : "W:" + name, k);
+        if (type === "port" && sheet.entries.has(name)) places.join("H:" + inst.id + ":" + name, k);
+      };
+      const at = n.local.map(({inst, net}) => ({inst, net, k: inst.id + "#" + net.index}));
+      for (const {inst, net, k} of at) { for (const s of net.sources) tag(k, inst, s.name, s.type); for (const e of net.entries) child(k, inst, e.symbol, e.entry.name); }
+      for (const {inst, item, entry, keys} of compiled.busLinks) if (keys.includes(n.key)) for (const m of WaffleSchObjects.busMembers(entry ? entry.name : item.text))
+        for (const {k} of at.filter(l => l.inst === inst && l.net.names.includes(m))) entry ? child(k, inst, item, m) : tag(k, inst, m, H.sourceType(item));
+      return new Set(at.filter(l => l.net.pins.length).map(l => places.root(l.k))).size > 1;
+    }).map(n => n.name);
     const across = (sheet, name) => [...sheet.names.get(name)?.types || []].some(type => wide(sheet, name, type));
-    // A net's name, numbered when another net has it across the project or on one of the net's sheets.
+    // A net's name, numbered when another net has it, across the project or on one of the net's sheets.
+    const owners = new Map(compiled.nets.map(n => [n.name, n])), given = new Map();
     function ownName(n) {
-      const taken = name => [...sheets.values()].some(sheet => [...sheet.names.get(name)?.nets || []].some(o => o !== n) &&
+      if (given.has(n)) return given.get(n);
+      const taken = name => (owners.get(name) ?? n) !== n || [...sheets.values()].some(sheet => [...sheet.names.get(name)?.nets || []].some(o => o !== n) &&
         (across(sheet, name) || n.local.some(l => l.inst.doc === sheet.doc)));
       let name = n.name;
       for (let k = 2; taken(name); k++) name = n.name + "_" + k;
+      owners.set(name, n); given.set(n, name);
       return name;
     }
     // What a sheet's tags of one name are written as: the name, unless KiCad would join it otherwise than Waffle.
@@ -150,7 +169,7 @@ globalThis.WaffleKiCadSchematic = (() => {
         const [tag] = tags(id, "power", joins, report), power = tag.kind === "power";
         return power && tag.text === pin.name && !/\s/.test(pin.name) ? {named: true} : {tag: power ? {...tag, kind: "global_label"} : tag};
       }
-      return {named: !/\s/.test(pin.name) && sources.some(s => s.name === pin.name && (users.get(pin.name).size === 1 || s.type === "power" && tags(id, "power", pin.name, report)[0].text === pin.name))};
+      return {named: !/\s/.test(pin.name) && sources.some(s => s.name === pin.name && (users.get(pin.name).size === 1 || s.type === "power" && tags(id, "power", pin.name, report).some(t => t.kind === "power" && t.text === pin.name)))};
     }
     // KiCad joins a sheet pin on a wire with no name to a net that has the pin's name as a second one. Returns the
     // label that keeps such a pin on its own net.
@@ -158,7 +177,7 @@ globalThis.WaffleKiCadSchematic = (() => {
       const sheet = sheets.get(id), net = unnamed.get(entry);
       return net && sheet.doc.netNaming !== "kicad" && [...sheet.names.get(entry.name)?.nets || []].some(n => n !== net) ? {kind: "label", text: ownName(net)} : null;
     }
-    return {tags, hiddenPin, entryLabel, conflicts};
+    return {tags, hiddenPin, entryLabel, conflicts, apart};
   }
   const labelShape = io => ({input:"input", output:"output", bidirectional:"bidirectional"})[io] || "passive";
 
@@ -494,6 +513,7 @@ globalThis.WaffleKiCadSchematic = (() => {
     }
     objects.push(...flags.sort());
     // Two names can also meet through a signal harness, which the plan does not follow within a sheet.
+    if(shared.connections.apart.length)report("KiCad labels join on one sheet only, so these nets, which Waffle joins on the sheets of a channel, come apart: "+shared.connections.apart.slice(0,8).join(", ")+(shared.connections.apart.length>8?" and "+(shared.connections.apart.length-8)+" more":"")+". Join them with sheet pins.");
     if(shared.connections.conflicts.has(doc.id)||doc.items.some(i=>/harness/.test(i.kind))&&A.connectivity(doc,defs).nets.some(n=>n.conflict))report("A connected net has conflicting source labels. Resolve its name in KiCad.");
     counts.librarySymbols=lib.size;
     const content=["(kicad_sch (version 20230121) (generator waffle)","  (uuid "+root+")","  (paper "+paper+")","  (title_block (title "+q(doc.name)+"))",

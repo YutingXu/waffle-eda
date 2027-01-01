@@ -523,7 +523,10 @@ globalThis.WaffleKiCad = (() => {
     const schematicLinks=new Map(),boardLinkCounts=new Map();
     for(const sheet of project.documents.filter(d=>d.kind==="schematic")){
       for(const part of sheet.items.filter(i=>i.kind==="part"&&i.link)){
-        schematicLinks.set(part.link,schematicLinks.has(part.link)?null:{sheet,part});
+        // The sections of a part share one link, and KiCad takes the path of the first. Other parts with one link are ambiguous.
+        const held=schematicLinks.get(part.link),n=A.unitOf(part)||1,m=held&&(A.unitOf(held.part)||1);
+        if(held===undefined||held&&held.part.ref===part.ref&&n<m)schematicLinks.set(part.link,{sheet,part});
+        else if(held&&(held.part.ref!==part.ref||n===m))schematicLinks.set(part.link,null);
       }
     }
     // A footprint's path is its symbol's sheet path below the root sheet, then the symbol's UUID. A part
@@ -849,7 +852,7 @@ globalThis.WaffleKiCad = (() => {
       const lines=["(footprint "+q(entry||footprintId(g.name))+lock(item)+" (layer "+q(side+"Cu")+") "+own(item,fk),"  "+at([item.x,item.y],item.angle,wrapper||spun?undefined:observer?.precision?.angle(given))];
       const path=item.link&&boardLinkCounts.get(item.link)===1&&symbolPath(item.link);
       if(path)lines.push("  (path "+q(path)+")");
-      else if(!wrapper&&schematicLinks.has(item.link))addNote("Ambiguous schematic links omitted from footprint paths.");
+      else if(!wrapper&&schematicLinks.has(item.link?.split("@")[0]))addNote("Ambiguous schematic links omitted from footprint paths.");
       // Without its schematic in the project, a footprint read from KiCad keeps its own sheet path to its symbol.
       else if(!wrapper&&!schematicLinks.size&&/^(\/[0-9a-f-]{1,64})+$/i.test(item.kicadPath||"")&&boardLinkCounts.get(item.link)===1)lines.push("  (path "+q(item.kicadPath)+")");
       const descr=drawn.description||def?.description;if(!wrapper&&descr)lines.push("  (descr "+q(descr)+")");

@@ -94,6 +94,37 @@ globalThis.WaffleImportLink=(()=>{
   const childFiles=file=>{const name=base(file);return name?[name,name+".SCHDOC"]:[];};
   // Whether a sheet symbol is linked to the sheet that its own file name opens, as an import links it.
   const opensChild=(project,symbol)=>childFiles(symbol.file).includes(base(project?.documents.find(d=>d.id===symbol.sheet)?.sourceName));
+  // The parts of the Altium sheets that are used more than once. Altium names such a part by its path: the ids of the
+  // sheet symbols above it, then its own. find() gives the placement that a path is for, by its designator where the
+  // path does not say it (Repeat() channels, files without the symbols' ids).
+  function placements(project){
+    const H=globalThis.WaffleHierarchy,all=H?.instances(project).instances||[],uses=new Map(),parts=new Map();
+    for(const i of all){if(!uses.has(i.doc))uses.set(i.doc,[]);uses.get(i.doc).push(i.symbol?.id);}
+    for(const inst of all)if(uses.get(inst.doc).length>1)for(const part of inst.doc.items)if(part.kind==="part"&&part.altiumSourceId){
+      if(!parts.has(part.altiumSourceId))parts.set(part.altiumSourceId,[]);
+      parts.get(part.altiumSourceId).push({part,inst,link:part.link+"@"+inst.id});
+    }
+    const only=list=>new Set(list.map(p=>p.link)).size===1&&list[0],above=i=>i.parent?above(i.parent)+String(i.symbol.altiumSourcePath||"\\").toUpperCase():"";
+    return {
+      // The sheet symbol that makes the channel, as multichannel.js has it.
+      channel(inst){while(!inst.channel&&new Set(uses.get(inst.doc)).size<2)inst=inst.parent;return inst.id;},
+      has:id=>parts.has(id),
+      find(id,path,ref){
+        const list=parts.get(id)||[],sheet=String(path||"").trim().toUpperCase().replace(/\\[^\\]*$/,""),there=list.filter(p=>sheet&&above(p.inst)===sheet);
+        return only(there)||only((there.length?there:list).filter(p=>key(H.refIn(p.inst,p.part))===key(ref)))||null;
+      }
+    };
+  }
+  function linkPlacements(project,docs,warn){
+    const places=placements(project);
+    let linked=0;
+    for(const d of docs)if(d.kind==="pcb")for(const item of d.items)if(item.kind==="part"&&item.altiumSourceId&&item.link===item.altiumSourceId&&places.has(item.altiumSourceId)){
+      const at=places.find(item.altiumSourceId,item.altiumSourcePath,item.ref);
+      if(!at){warn("Parts of a sheet that is used more than once, without a place on it; link them in Update PCB",item.ref);continue;}
+      item.sourceLink=at.part.link;item.link=at.link;item.channel=places.channel(at.inst);linked++;
+    }
+    return linked;
+  }
   function reconcile(project,importedDocs,netScope = ""){
     const incoming=new Set(importedDocs.map(d=>typeof d==="string"?d:d.id));
     if(!incoming.size)return {linked:0,removed:[],notes:[]};
@@ -220,6 +251,7 @@ globalThis.WaffleImportLink=(()=>{
       for(const s of sch)s.item.link=link;
       b.item.link=link;used.set(link,sch.length+1);linked++;
     }
+    linked+=linkPlacements(project,docs,warn);
     const notes=[...messages].map(([reason,refs])=>reason+" · "+[...refs].sort((a,b)=>a.localeCompare(b,"en",{numeric:true})).join(", ")+".");
     notes.push(...spellings);
     return {linked,removed,notes};
@@ -294,9 +326,10 @@ globalThis.WaffleImportLink=(()=>{
       const refKey=key(item.instanceRefs?item.instanceRefs[inst.id]??item.instanceRefs[inst.symbol?.id]:globalThis.WaffleHierarchy.refIn(inst,item)),k=(item.link||item.id)+"@"+inst.id;
       if(k.length<=VARIANT_LIMIT.key)refer(refKey,{item,doc:inst.doc,key:k,refKey});
     }
-    const matchKeys=(uniqueId,designator)=>{
+    const places=placements(project),matchKeys=(uniqueId,designator)=>{
       const refKey=key(designator);
-      const sid=uniqueId&&Ids?.sourceLink?Ids.sourceLink(uniqueId):"";
+      const sid=uniqueId&&Ids?.sourceLink?Ids.sourceLink(uniqueId):"",at=places.find(sid,uniqueId,designator);
+      if(at&&at.link.length<=VARIANT_LIMIT.key)return [at.link];
       let hits=sid?bySourceId.get(sid)||[]:[];
       if(hits.length){
         const distinct=new Set(hits.map(h=>h.key));

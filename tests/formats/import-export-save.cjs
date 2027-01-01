@@ -319,6 +319,7 @@ async function repeatedSheets() {
   const A=Waffle, H=WaffleHierarchy, symbolPins=[{number:'1',name:'1',x:0,y:0},{number:'2',name:'2',x:5.08,y:0}], defs=p=>new Map(p.library.map(d=>[d.id,d]));
   const nets=p=>H.compile(p,{defs:defs(p)}).nets.map(n=>n.pins.map(q=>q.ref+'.'+q.pin.number).sort().join(' ')).filter(Boolean).sort();
   const placedParts=p=>H.instances(p).instances.flatMap(inst=>inst.doc.items.filter(i=>i.kind==='part').map(part=>({inst,part,ref:H.refIn(inst,part),link:WaffleMultichannel.chLink(part.link,inst)})));
+  const once=list=>[...new Map(list.map(q=>[q.link,q])).values()]; // the sections of a part are one part on the board
   // Each sheet has R1 on its own net LOC, whose name all sheets use, and R2 from LOC to the ground.
   const design=({scope,tree,other,annotate})=>{
     const p=A.project('Twice',[{id:'res',name:'RES',prefix:'R',value:'1k',symbol:{pins:symbolPins,shapes:[]},footprint:{name:'R',pads:symbolPins.map(q=>({number:q.number,x:q.x,y:0,w:1,h:1,shape:'rect',layer:'Top'})),shapes:[]}}]);
@@ -332,11 +333,23 @@ async function repeatedSheets() {
     }
     annotate(p,H.instances(p).instances);
     const board={...A.sheet('pcb','Board'),outline:[[0,0],[200,0],[200,40],[0,40]]}, owner=new Map(H.compile(p,{defs:defs(p)}).nets.flatMap(n=>n.pins.map(q=>[q.ref+'.'+q.pin.number,n.name])));
-    board.items=placedParts(p).map(({ref,link},k)=>({id:'b'+k,kind:'part',def:'res',ref,value:'1k',link,x:5+k*8,y:10,angle:0,layer:'Top',pinNets:Object.fromEntries(['1','2'].flatMap(n=>owner.has(ref+'.'+n)?[[n,owner.get(ref+'.'+n)]]:[]))}));
+    board.items=once(placedParts(p)).map(({ref,link,part:{def}},k)=>({id:'b'+k,kind:'part',def,ref,value:'1k',link,x:5+k*8,y:10,angle:0,layer:'Top',pinNets:Object.fromEntries(['1','2','3','4','5','6'].flatMap(n=>owner.has(ref+'.'+n)?[[n,owner.get(ref+'.'+n)]]:[]))}));
     p.documents.push(board); return p;
   };
   const twice={Top:[['CH1','Leaf'],['CH2','Leaf']],Leaf:[]}, nested={Top:[['A','Mid'],['B','Mid']],Mid:[['L','Leaf'],['R','Leaf']],Leaf:[]}, leaf=(p,k)=>p.documents.find(d=>d.id==='Leaf').items[k];
   const cases={
+    // Hidden pins: U1 is on the net of its pin's name, U2 on another one. U3 has three sections, the second drawn first.
+    'hidden power pins and a part in sections':{scope:'hierarchical',tree:twice,annotate:p=>{
+      const [res]=p.library, add=(id,pins,more)=>p.library.push({...A.clone(res),id,name:id,prefix:'U',symbol:{pins,shapes:[],...(more&&{parts:3})},...more}), supply=(name,more)=>[symbolPins[0],{number:'2',name,x:5.08,y:0,hidden:true,electrical:'power',...more}];
+      add('NAMED',supply('VDD')); add('OTHER',supply('2',{connectTo:'VDD'}));
+      add('DUAL',[1,2,3].flatMap(part=>symbolPins.map((q,k)=>({...q,number:String(2*part-1+k),name:String(2*part-1+k),part}))),{unitCount:3,footprint:{...res.footprint,pads:['1','2','3','4','5','6'].map((number,k)=>({...res.footprint.pads[0],number,x:k*2}))}});
+      for (const d of p.documents) [['NAMED','1'],['OTHER','2'],['DUAL','3',2],['DUAL','3',1],['DUAL','3',3]].forEach(([def,ref,unit],k)=>d.items.push({id:d.id+'U'+k,kind:'part',def,ref:'U'+p.documents.indexOf(d)+ref,value:'1k',link:'link'+d.id+'U'+ref,...(unit&&{unit}),x:0,y:100+k*10.16,angle:0,pinNets:{}},
+        {id:d.id+'n'+k,kind:'netlabel',x:0,y:100+k*10.16,text:'N'+(k>>1)}));},
+      altium:says=>assert.match(says,/Hidden pins on other nets are written with a power port\./),
+      kicad:(says,files)=>{ // The path of a board part ends with the first section, as KiCad has it.
+        const sections=files.filter(f=>/_sch$/.test(f.name)).flatMap(f=>text(f).split(/\n(?=\s*\(symbol\s+\(lib_id)/).slice(1)).filter(s=>/DUAL/.test(s.split('\n')[0])), first=sections.filter(s=>/\(unit 1\)/.test(s)).map(s=>/\(uuid "?([0-9a-f-]+)/.exec(s)[1]);
+        assert.equal(first.length,2); const board=text(files.find(f=>/_pcb$/.test(f.name))); for (const id of first) assert.ok(board.includes(id+'")'),'the first section of a part'); }},
+    'two parts with one link':{scope:'hierarchical',tree:twice,only:'kicad',unlinked:true,annotate:()=>{},change:p=>{leaf(p,1).link=leaf(p,0).link;},kicad:says=>assert.match(says,/Ambiguous schematic links omitted from footprint paths\./)},
     'designators for each sheet symbol':{scope:'hierarchical',tree:twice,annotate:p=>{leaf(p,0).instanceRefs={TopCH1:'R101',TopCH2:'R201'};leaf(p,1).instanceRefs={TopCH1:'R102',TopCH2:'R202'};}},
     'the net labels of a project-wide net scope':{scope:'global',tree:twice,annotate:p=>{leaf(p,0).instanceRefs={TopCH1:'R101',TopCH2:'R201'};}},
     'two levels, with an override and parts without a designator of their own':{scope:'global',tree:nested,annotate:(p,all)=>{
@@ -354,17 +367,45 @@ async function repeatedSheets() {
       add(leafSheet,[['power','LOC_CH1']]); add(leafSheet,[['netlabel','VCC'],['netlabel','AUX']]); add(top,[['netlabel','AUX']]); for (const n of ['VCC','SDA','VDD','B0','B1']) add(sub,[['netlabel',n]]);
       sub.items.push({id:'Subbus',kind:'bus',points:[[60,0],[60,20]]},{id:'Sublabel',kind:'netlabel',x:60,y:0,text:'B[0..1]'});},
       altium:says=>assert.match(says,/Sub: the nets of bus B\[0\.\.1\] have the channel's name in their labels and the bus has not/)},
+    // Such a label can have another name, as the wire joins it to the port.
+    'a label on the wire of a power port of its name':{scope:'global',tree:twice,only:'altium',annotate:p=>p.documents[1].items.push({id:'n1',kind:'power',style:'bar',direction:1,x:10.16,y:0,text:'LOC'}),altium:says=>assert.doesNotMatch(says,/which Waffle keeps apart/)},
     'ordinary channel designators under a project-wide net scope':{scope:'global',tree:twice,annotate:()=>{},altium:(says,files)=>{
       assert.match(says,/Leaf: written as one Altium sheet for each place it is used \(2\), because its net labels are on other nets in each\./);
       assert.deepEqual(files.filter(f=>/\.SchDoc$/.test(f.name)).map(f=>[f.name,...new Set(text(f).match(/LOC(?:_CH\d)?(?=[|\r])/g))]),[['Top.SchDoc','LOC'],['Leaf-CH1.SchDoc','LOC_CH1'],['Leaf-CH2.SchDoc','LOC_CH2']]);}},
-    'Repeat() channels under a project-wide net scope':{scope:'global',tree:{Top:[['Repeat(CH,1,2)','Leaf']],Leaf:[]},only:'altium',annotate:()=>{},change:p=>p.documents.pop(),altium:says=>assert.match(says,/these nets, which Waffle keeps apart: LOC and LOC_CH1 and LOC_CH2\./)},
+    'Repeat() channels under a project-wide net scope':{scope:'global',tree:{Top:[['Repeat(CH,1,2)','Leaf']],Leaf:[]},only:'altium',annotate:()=>{},altium:says=>{ assert.match(says,/these nets, which Waffle keeps apart: LOC and LOC_CH1 and LOC_CH2\./); assert.match(says,/Altium's own ids for the parts of Repeat\(\) channels are not known\./); }},
     // A symbol opens one file, so the sheets next to a Repeat() sheet are written once as well.
-    'a Repeat() sheet below and beside ordinary channels':{scope:'global',tree:{Top:[['A','Mid'],['B','Mid'],['Repeat(K,1,2)','Sub']],Mid:[['Repeat(CH,1,2)','Leaf']],Leaf:[],Sub:[['X','Leaf']]},only:'altium',annotate:()=>{},change:p=>p.documents.pop(),
+    'a Repeat() sheet below and beside ordinary channels':{scope:'global',tree:{Top:[['A','Mid'],['B','Mid'],['Repeat(K,1,2)','Sub']],Mid:[['Repeat(CH,1,2)','Leaf']],Leaf:[],Sub:[['X','Leaf']]},only:'altium',annotate:()=>{},
       altium:(says,files)=>assert.deepEqual(files.filter(f=>/\.SchDoc$/.test(f.name)).map(f=>f.name),['Top.SchDoc','Mid.SchDoc','Leaf.SchDoc','Sub.SchDoc'])},
+    // Top joins the ports of the placements with a label on its sheet symbols; a pin there has no wire or label of its own. Two nets have a tag LOC and two a tag EN.
+    'a net with a port on one sheet and a label or hidden pin on another':{scope:'global',tree:twice,annotate:p=>{
+      const [top,sheet]=p.documents, add=(d,ref,y,...tags)=>d.items.push({id:d.id+ref,kind:'part',def:'res',ref,value:'1k',link:'link'+d.id+ref,x:0,y,angle:0,pinNets:{}},...tags.map(([kind,text,x=0],k)=>({id:d.id+ref+k,kind,x,y,text,...(kind==='power'&&{style:'bar',direction:1}),...(kind==='port'&&{io:'input',width:3,angle:180})})));
+      add(sheet,'R91',100,['port','BUSY']); add(top,'R92',100,['power','BUSY']); add(top,'R93',120,['power','LOC']); add(sheet,'R94',120,['power','LOC']); add(top,'R95',140,['netlabel','EN']); add(top,'R96',160,['port','EN']); add(top,'R97',180,['power','VDD']);
+      p.library.push({...A.clone(p.library[0]),id:'hidden',symbol:{pins:[symbolPins[0],{number:'2',name:'VDD',x:5.08,y:0,hidden:true,electrical:'power'}],shapes:[]}}); add(sheet,'U9',220); sheet.items.at(-1).def='hidden';
+      for (const s of top.items.filter(i=>i.kind==='sheetsymbol')) { s.entries=[{id:s.id+'e',name:'BUSY',side:'left',offset:5.08,io:'input'}]; const [x,y]=WaffleSchObjects.entryPoint(s,s.entries[0]); top.items.push({id:s.id+'t',kind:'netlabel',x,y,text:'BUSY'}); }}},
+    // Formats without hierarchy join all tags of one name, so the nets of a label and a port of one name get two names.
+    'a label and a port of one name on two sheets':{scope:'global',tree:{Top:[],Sub:[]},annotate:p=>p.documents.forEach((d,k)=>{d.items[3].text='SIG'+k;d.items.push({id:d.id+'t',kind:k?'port':'netlabel',io:'input',width:3,angle:180,x:0,y:0,text:'EN'});}),
+      eagle:(says,files)=>assert.match(text(files.find(f=>/sch$/.test(f.name))),/<net name="EN_(?:2|Sub)"/),easyeda:(says,files)=>assert.match(files.map(text).join(),/EN_(?:2|Sub)/)},
+    // The labels LOC of Top and Other are one net, the hidden pins on LOC another, and the port of the channels' bus has a net of the name B0, as Top does.
+    'names that KiCad would join across the project':{scope:'global',tree:twice,other:true,only:'kicad',annotate:p=>{
+      p.library.push({...A.clone(p.library[0]),id:'hidden',symbol:{pins:[symbolPins[0],{number:'2',name:'P',x:5.08,y:0,hidden:true,electrical:'power',connectTo:'LOC'}],shapes:[]}});
+      const [top,sheet]=p.documents; sheet.items[3].text='SIG'; for (const [k,d] of [top,sheet,sheet].entries()) d.items.push({id:'x'+k,kind:'part',def:k===2?'hidden':'res',ref:'R9'+k,value:'1k',link:'lx'+k,x:0,y:100+k*20,angle:0,pinNets:{}},...(k<2?[{id:'xl'+k,kind:'netlabel',x:0,y:100+k*20,text:'B0'}]:[]));
+      for (const d of [top,sheet]) d.items.push({id:d.id+'bus',kind:'bus',points:[[60,0],[60,20]]},{id:d.id+'tag',kind:d===top?'netlabel':'port',io:'input',width:3,angle:180,x:60,y:0,text:'B[0..1]'});
+      top.items.push({id:'x3',kind:'part',def:'res',ref:'R93',value:'1k',link:'lx3',x:0,y:160,angle:0,pinNets:{}},{id:'xl3',kind:'netlabel',x:0,y:160,text:'LOC_CH1'});}},
+    // A power port is on its sheet only, and so is the hidden pin that is wired to it.
+    'a wired hidden pin under a strict net scope':{scope:'strict-hierarchical',tree:twice,annotate:p=>{
+      p.library.push({...A.clone(p.library[0]),id:'hidden',symbol:{pins:[symbolPins[1],{number:'1',name:'GND',x:0,y:0,hidden:true,electrical:'power'}],shapes:[]}});
+      for (const d of p.documents) { d.items[1].def='hidden'; d.items.splice(2,3,{id:d.id+'g',kind:'power',style:'bar',direction:1,x:10.16,y:0,text:'GND'}); }}},
+    // KiCad has no label for the sheets of one channel.
+    'a label on two sheets of one channel':{scope:'global',tree:{Top:[['A','Mid'],['B','Mid']],Mid:[['L','Leaf']],Leaf:[]},apart:'kicad',annotate:()=>{},kicad:says=>assert.match(says,/come apart: LOC_A, LOC_B\. Join them with sheet pins\./)},
+    // The board's designators are its own, so only the ids say which placement a part is.
+    'ordinary channels that keep one sheet':{scope:'hierarchical',tree:nested,only:'altium',annotate:()=>{},change:p=>p.documents.at(-1).items.forEach((i,k)=>{i.ref='R'+(700+k);}),altium:(says,files)=>{
+      const ids=name=>files.filter(f=>f.name.endsWith(name)).flatMap(f=>text(f).split(/\r\n/)).flatMap(l=>/\|RECORD=(?:1|15)\|/.test(l)?[/\|UNIQUEID=([^|]*)/.exec(l)[1]]:[]), paths=text(files.find(f=>/\.PcbDoc$/.test(f.name))).match(/SOURCEUNIQUEID=[^|\r]*/g).map(s=>s.split('\\').slice(1));
+      assert.ok(paths.length===14&&paths.every(p=>p.every((id,k)=>ids(['Top','Mid','Leaf'][k]+'.SchDoc').includes(id)))&&new Set(paths.map(String)).size===14,'the ids of the sheet symbols above a part, then its own'); }},
     // An entry of a variant for a part's link is for all its placements, but not for one that has its own.
     'variants':{scope:'hierarchical',tree:twice,only:'altium',variant:true,annotate:p=>{p.multichannel={naming:'index'};}},
     'variants without a board':{scope:'hierarchical',tree:twice,only:'altium',variant:true,annotate:p=>{p.multichannel={naming:'index'};},change:p=>p.documents.pop()},
-    'variants of a sheet that is written once':{scope:'hierarchical',tree:twice,only:'altium',variant:true,annotate:()=>{},change:p=>p.documents.pop()}
+    'variants of a sheet that is written once':{scope:'hierarchical',tree:twice,only:'altium',variant:true,annotate:()=>{}},
+    'the same without a board':{scope:'hierarchical',tree:twice,only:'altium',variant:true,annotate:()=>{},change:p=>p.documents.pop()}
   };
   const text=f=>f.text??new TextDecoder().decode(f.bytes), notFitted=p=>[...p.variants].map(({name,parts})=>[name,...placedParts(p).filter(q=>(parts[q.link]||parts[q.part.link])?.fitted===false).map(q=>q.ref).sort()]);
   for (const [name,plan] of Object.entries(cases)) for (const [format,edition] of [['kicad'],['altium'],['eagle'],['easyeda','standard'],['easyeda','pro']]) if (!plan.only||plan.only===format) {
@@ -376,11 +417,12 @@ async function repeatedSheets() {
     const out=await C.export(format,p,{scope:'project',...(edition&&{edition})});
     assert.equal(workers,before+1,at+': a new worker');
     const back=(await C.import(out.files.map(f=>({name:f.name,bytes:f.bytes||new TextEncoder().encode(f.text??f.content)})),{source_rules:'use'})).model;
-    assert.deepEqual(nets(back),nets(p),at);
-    if (format==='altium') plan.altium?.(JSON.stringify(out.report),[...out.files]);
+    if (plan.apart!==format) assert.deepEqual(nets(back),nets(p),at);
+    plan[format]?.(JSON.stringify(out.report),[...out.files]);
     if (plan.variant) { assert.deepEqual(notFitted(back),notFitted(p),at); assert.match(JSON.stringify(out.report),/Variant One: 1 part that no sheet or board has was not written\./); }
-    const placed=new Map(placedParts(back).map(q=>[q.link,q.ref])), parts=[...back.documents].filter(d=>d.kind==='pcb').flatMap(d=>[...d.items]).filter(i=>i.kind==='part');
-    assert.deepEqual(parts.map(i=>i.ref+' of '+placed.get(i.link)).sort(),p.documents.some(d=>d.kind==='pcb')?placedParts(p).map(q=>q.ref+' of '+q.ref).sort():[],at+': board parts and their placements');
+    if (plan.unlinked) continue;
+    const onBoard=m=>{ const placed=new Map(placedParts(m).map(q=>[q.link,q.ref])); return [...m.documents].filter(d=>d.kind==='pcb').flatMap(d=>[...d.items]).filter(i=>i.kind==='part').map(i=>i.ref+' of '+placed.get(i.link)).sort(); };
+    assert.deepEqual(onBoard(back),onBoard(p),at+': board parts and their placements');
   }
 }
 require("../support/async-suite.cjs")(async()=>{

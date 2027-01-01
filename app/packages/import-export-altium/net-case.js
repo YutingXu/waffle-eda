@@ -95,14 +95,14 @@ globalThis.WaffleAltiumNetCase = (() => {
     each((n,inst,label)=>{const k=capitals(label);labels.set(k,(labels.get(k)||new Set()).add(n));});
     const given=new Map(now.nets.map(n=>[n,new Map()]));
     each((n,inst,label)=>{
-      if(!copies(inst)||labels.get(capitals(label)).size<2||n.candidates.some(c=>c.type!=="label"&&c.name===label))return;
+      if(!copies(inst)||labels.get(capitals(label)).size<2)return;
       const own=given.get(n),base=label+inst.suffix;
       if(!own.has(label)){
         let text=n.sourceName===base?n.name:base;
         for(let k=2;taken.has(capitals(text))||(owner.get(capitals(text))??n)!==n;k++)text=base+"_"+k;
         owner.set(capitals(text),n);own.set(label,text);
       }
-      uses.push({net:n.name,inst,label,text:own.get(label)});
+      uses.push({net:n.name,inst,label,text:own.get(label),shared:n.candidates.some(c=>c.type!=="label"&&c.name===label)});
     });
     for(let all=uses;;){
       const texts=new Map(),docs=new Map();
@@ -115,7 +115,8 @@ globalThis.WaffleAltiumNetCase = (() => {
       const model=renamed({...project,documents:[...docs.values()]},new Set(docs.values()),n=>capitals(name(n))),byId=new Map(model.documents.map(d=>[d.id,d])),placed=new Map();
       for(const i of instances)placed.set(i.id,{...i,doc:byId.get(i.id),parent:i.parent&&placed.get(i.parent.id),channelScope:""});
       const after=H.compile(model,{scope:"global",structure:{instances:[...placed.values()],roots:[],issues:[]}});
-      const apart=meet(after,now),whole=all.filter(u=>!(apart.get(u.net)?.size>1));
+      // Of a net that comes apart, first the labels that share their name with another object get it back, then all.
+      const apart=meet(after,now),cut=u=>apart.get(u.net)?.size>1,first=new Set(all.filter(u=>u.shared&&cut(u)).map(u=>u.net)),whole=all.filter(u=>!cut(u)||!u.shared&&first.has(u.net));
       if(whole.length===all.length)return {texts,joined:[...meet(now,after).values()].filter(s=>s.size>1).map(s=>[...s].sort())};
       all=whole;
     }
