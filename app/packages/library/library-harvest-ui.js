@@ -13,9 +13,10 @@ globalThis.WaffleLibraryHarvestUI = (() => {
   // A pad 0 without a pin is a mounting or shield pad, as Altium numbers it.
   const problem = row => row.missing === "footprint" ? "No footprint" : row.missing ? "No symbol" :
     row.noPad.length || row.noPin.some(number => number !== "0") ? F().mismatchText(row).replace(/^./, c => c.toUpperCase()) : "";
-  const FIELD = {footprint: "footprint pads", parameters: "parameters"};
-  const notes = row => [row.problem, row.beside ? "Not the same as " + row.beside.ref + ": " + row.beside.fields.map(k => FIELD[k] || k).join(", ") : "",
-    row.drawings ? "Drawn differently on the board in places, one drawing is added" : ""].filter(Boolean).join(". ");
+  // A component of the library that somebody has taken further than a draft goes back to one.
+  const approved = ({there} = {}) => there?.state && there.state !== "draft" ? there.state : there?.verified ? "verified" : "";
+  const notes = (row, state) => [state?.message, row.problem, approved(state) && approved(state).replace(/^./, c => c.toUpperCase()) + " there, becomes a draft again", WaffleLibraryHarvest.remarks(row)]
+    .filter(Boolean).join(". ");
   async function open(host) {
     const entry = source(host);
     if (!entry) { host.info("This project has no Altium files to take components from. Import an Altium project first."); return null; }
@@ -32,38 +33,41 @@ globalThis.WaffleLibraryHarvestUI = (() => {
     if (d.open) review(host, d, read, signal);
     return d;
   }
-  function review(host, d, {model, provenance: {pairing}}, signal) {
+  function review(host, d, {model, provenance: {pairing, notes: absent}}, signal) {
     // My library where the app has one; else nothing, until a folder is chosen.
     const K = WaffleUIKit, folders = F().writableFolders(), personal = !!globalThis.WaffleHost?.personalLibraryFolder, first = personal ? folders[0][0] : "";
     const rows = model.library.map((def, i) => ({def, ...pairing.rows[i], problem: problem(pairing.rows[i])})).sort((a, b) => !!b.problem - !!a.problem);
     let lib = null, states = null, table, turn = 0, failures = null;
     const select = K.select(personal ? folders : [["", "Choose a library…"], ...folders], {label: "Library", onChange: pick});
     const add = {label: "Add components", role: "primary", run: save};
-    const stateOf = row => states?.get(row.def.id)?.state;
+    const stateOf = row => states?.get(row.def.id);
     function paint(message) {
+      select.disabled = false;
       for (const row of rows) {
-        const state = stateOf(row);
-        row.disabled = state === "same";
+        const state = stateOf(row)?.state;
+        row.disabled = state === "same" || state === "unread";
         if (!row.touched) row.checked = state === "new" && !row.problem;
       }
       table = F().componentTable(["Component", "Check", "Value", "Footprint", "Parts"], rows, row => {
-        const parts = el("td", row.refs.slice(0, 3).join(", ") + (row.refs.length > 3 ? " and " + (row.refs.length - 3).toLocaleString("en") + " more" : "")), check = el("td"), state = stateOf(row);
+        const parts = el("td", row.refs.slice(0, 3).join(", ") + (row.refs.length > 3 ? " and " + (row.refs.length - 3).toLocaleString("en") + " more" : "")), check = el("td"), at = stateOf(row), state = at?.state;
         if (state === "same") check.append(K.badge("In the library"));
         else if (state === "different") check.append(K.badge("Different in the library", "warning"));
-        check.append(check.childElementCount ? " " : "", notes(row) || (check.childElementCount ? "" : "Complete"));
-        if (row.problem) check.classList.add("lib-warning");
+        else if (state === "unread") check.append(K.badge("Could not be read", "warning"));
+        check.append(check.childElementCount ? " " : "", notes(row, at) || (check.childElementCount ? "" : "Complete"));
+        if (row.problem || state === "unread" || approved(at)) check.classList.add("lib-warning");
         return [el("td", row.def.name), check, el("td", row.def.value || "—"), el("td", row.def.footprintName || "—"), parts];
       }, row => { row.touched = true; button(); });
-      const different = rows.filter(row => stateOf(row) === "different").length;
+      const different = rows.filter(row => stateOf(row)?.state === "different").length;
       d.update({body: [K.propRow("Library", select), el("p", "Each component is saved as a draft with its symbol, footprint and 3D models. The project does not change."),
         ...(failures ? [K.notice({tone: "danger", live: true, title: WaffleI18n.plural(failures.length, "component") + " not added.",
           text: failures.slice(0, 8).map(f => f.name + ": " + f.message).join(" ") + (failures.length > 8 ? " …" : "")})] : []),
+        ...(absent.length ? [K.notice({tone: "warning", title: "The project names files that were not imported. Their parts are missing here, or incomplete.", text: absent.slice(0, 8).join(". ") + (absent.length > 8 ? " …" : "")})] : []),
         ...(different ? [K.notice({tone: "warning", text: WaffleI18n.plural(different, "component") + " already in the library with other contents. Adding one saves it there as a new revision."})] : []),
         table.table], actions: [{label: "Cancel", role: "dismiss"}, add], status: message ?? summary()});
       button();
     }
     function summary() {
-      const check = rows.filter(row => row.problem).length, same = rows.filter(row => stateOf(row) === "same").length;
+      const check = rows.filter(row => row.problem).length, same = rows.filter(row => stateOf(row)?.state === "same").length;
       return [WaffleI18n.plural(rows.length, "component"), check && check.toLocaleString("en") + " to check", same && same.toLocaleString("en") + " in the library already"].filter(Boolean).join(" · ");
     }
     function button() {
@@ -92,21 +96,27 @@ globalThis.WaffleLibraryHarvestUI = (() => {
     }
     const compared = opened => WaffleLibraryHarvest.compare(model.library, pairing.rows, async id => opened && S().findEntry(opened, id) ? S().load(opened, id) : null);
     async function save() {
-      const defs = table.chosen(), from = document.activeElement, heard = new Set(), cancel = new AbortController(), line = K.statusLine("");
+      const chosen = table.chosen(), from = document.activeElement, heard = new Set(), cancel = new AbortController(), line = K.statusLine("");
       signal.addEventListener("abort", () => cancel.abort(), {once: true});
+      // The list and the ticks stay as they are until this is done.
+      select.disabled = table.table.inert = true;
       const done = (async () => {
-        lib ||= await F().openFolder(select.value, {create: true, signal: cancel.signal});
-        return S().saveAll(lib, defs, model, {signal: cancel.signal, progress: (at, total) => heard.forEach(f => f({done: at, total}))});
+        if (!lib) {
+          const made = await F().openFolder(select.value, {create: true, signal: cancel.signal}), found = await compared(made);
+          lib = made; states = found;
+          if (chosen.some(def => found.get(def.id).state !== "new")) throw Error("The library changed since this window opened. Review the components again.");
+        }
+        return S().saveAll(lib, chosen.map(def => ({...def, id: states.get(def.id).id})), model, {signal: cancel.signal, progress: (at, total) => heard.forEach(f => f({done: at, total}))});
       })();
       d.update({status: line});
-      K.jobProgress(line, {done, subscribe: f => heard.add(f), cancel: () => cancel.abort()}, () => "Adding components", from);
+      K.jobProgress(line, {done, subscribe: f => { heard.add(f); f({done: 0, total: chosen.length}); }, cancel: () => cancel.abort()}, () => "Adding components", from);
       let saved;
       try { saved = await done; } catch (e) { report(e); return false; }
       const added = saved.filter(row => !row.error).length, name = lib.name;
-      const refused = saved.flatMap((row, i) => row.error ? [{name: defs[i].name, message: row.error.message}] : []);
+      const refused = saved.flatMap((row, i) => row.error ? [{name: chosen[i].name, message: row.error.message}] : []);
       host.info(WaffleI18n.plural(added, "component") + " added to " + name + " as drafts." + (refused.length ? " " + WaffleI18n.plural(refused.length, "component") + " could not be added." : ""));
       if (!d.open) return true;
-      if (refused.length || saved.length < defs.length) {
+      if (refused.length || saved.length < chosen.length) {
         failures = refused.length ? refused : null;
         for (const row of rows) row.touched = false;
         await pick(lib.folder); return false;

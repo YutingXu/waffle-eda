@@ -188,8 +188,8 @@ globalThis.WaffleLibrarySourcesUI = (() => {
       provider = S().providers.directoryHandle(handle);
     }
     signal?.throwIfAborted();
-    const known = S().library(rec.id);
-    return !provider && known && !known.scan && !known.offline && !known.unopened ? known : (await S().scan(rec, {provider, signal})).library;
+    // The folder may have changed since it was read. A scan reads only the files that did.
+    return (await S().scan(rec, {provider, signal})).library;
   }
   function saveToFolder(ctx, def, done) {
     const K = WaffleUIKit, held = WaffleLibraryPanelUI.holdProject(ctx, project => project.library.find(d => d.id === def.id));

@@ -7,7 +7,8 @@
 //
 //   pinsOf(def) / padsOf(footprint) -> designators in first-seen order
 //   difference(pins, pads)          -> {noPad, noPin}
-//   lands(footprint)                -> one text for footprints with the same pads (number, place, size, shape, hole, layer)
+//   lands(footprint, {openings})    -> one text for footprints with the same pads: number, place, land on each layer,
+//                                      hole, and unless openings is false their own solder mask and paste
 globalThis.WaffleLibraryPairing = (() => {
   const pinsOf = def => [...new Set((def.symbol?.pins || []).map(p => String(p.number)).filter(Boolean))];
   const padsOf = fp => [...new Set((fp?.pads || []).filter(p => !p.thermalVia).map(p => String(p.number ?? "")).filter(Boolean))];
@@ -31,16 +32,20 @@ globalThis.WaffleLibraryPairing = (() => {
   }
   // To 1 µm. The offset keeps the sizes of both units clear of the rounding edge: a turned footprint is a hair off.
   const um = v => Math.round(Number(v || 0) * 1000 + .137);
-  // Half a turn leaves a land as it is, a quarter turn a square one, and any turn a round one. One drawn off its centre
-  // on some layer has no such symmetry.
-  function turn(p, stack) {
-    const same = stack.some(([, , , x, y]) => x || y) ? 360 : um(p.w) !== um(p.h) || p.slotLength ? 180 : p.shape === "round" ? 1 : 90;
-    const a = (Math.round(Number(p.angle || 0) * 100) % (same * 100) + same * 100) % (same * 100);
-    return same === 1 ? 0 : a;
-  }
-  const lands = fp => JSON.stringify((fp?.pads || []).map(p => {
-    const stack = Object.entries(p.padStack || {}).filter(([, l]) => l && typeof l === "object").map(([layer, l]) => [layer, um(l.w ?? l.diameter), um(l.h ?? l.diameter), um(l.x), um(l.y)]);
-    return [String(p.number ?? ""), um(p.x), um(p.y), um(p.w), um(p.h), p.shape || "", um(p.drill), um(p.slotLength), p.holeOnly || p.plated === false && p.drill ? 1 : 0, p.layer || "", turn(p, stack), stack].join();
+  // How far a land turns before it lies as it did: half a turn, a quarter for a square one, any turn for a round one, and
+  // a whole turn for one off its centre.
+  const period = l => l.poly || l.x || l.y ? 360 : um(l.w) !== um(l.h) ? 180 : l.shape === "round" ? 1 : 90;
+  const corner = l => l.shape === "roundrect" && Number.isFinite(l.roundrectRadiusRatio) ? um(l.roundrectRadiusRatio) : "";
+  const outline = l => [um(l.w), um(l.h), l.shape || "", corner(l), l.poly ? l.poly.map(p => p.map(um)).join(" ") : ""];
+  const own = v => Number.isFinite(v) ? um(v) : "";
+  const lands = (fp, {openings = true} = {}) => JSON.stringify((fp?.pads || []).map(p => {
+    const stack = Object.entries(p.padStack || {}).filter(([, l]) => l && typeof l === "object")
+      .map(([layer, l]) => [layer, {w: l.diameter, h: l.diameter, shape: p.shape, roundrectRadiusRatio: p.roundrectRadiusRatio, ...l}]);
+    const nominal = {...p, x: 0, y: 0}, turns = Math.max(p.slotLength ? 180 : 1, ...[nominal, ...stack.map(([, l]) => l)].filter(l => l.w > 0).map(period));
+    const angle = turns === 1 ? 0 : (Math.round(Number(p.angle || 0) * 100) % (turns * 100) + turns * 100) % (turns * 100);
+    return [String(p.number ?? ""), um(p.x), um(p.y), ...outline(p), um(p.drill), um(p.slotLength), p.slotLength ? Math.round(Number(p.slotAngle || 0) % 180 * 100 + 18000) % 18000 : 0,
+      p.holeOnly || p.plated === false && p.drill ? 1 : 0, p.layer || "", angle, ...(openings ? [own(p.maskExpansion), own(p.pasteExpansion), p.tent?.top ? 1 : 0, p.tent?.bottom ? 1 : 0] : []),
+      stack.map(([layer, l]) => [layer, ...outline(l), um(l.x), um(l.y), own(l.angle)])].join();
   }).sort());
   return Object.freeze({pinsOf, padsOf, difference, lands});
 })();

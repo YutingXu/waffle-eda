@@ -798,6 +798,8 @@ globalThis.WaffleLibrarySources = (() => {
   const saveFolders = list => { try { globalThis.localStorage?.setItem(KEY, JSON.stringify(list.map(f => ({id: f.id, name: str(f.name, 200), kind: f.kind, root: str(f.root, 1024), libraryId: f.libraryId, grant: f.grant, writable: !!f.writable, added: f.added})))); return true; } catch { return false; } };
   function addFolder(rec) {
     const list = folders().filter(f => f.id !== rec.id);
+    // Another grant is another folder, or the same one made again: what was read under the old one is not in it.
+    if (folders().some(f => f.id === rec.id && f.grant !== rec.grant)) { cancelScan(rec.id); state.providers.delete(rec.id); state.libraries.delete(rec.id); }
     list.push({added: new Date().toISOString(), ...rec});
     saveFolders(list);
     emit();
@@ -1250,7 +1252,7 @@ globalThis.WaffleLibrarySources = (() => {
     const id = /^[A-Za-z0-9_-]{1,64}$/.test(entry.id) ? entry.id : hid(entry.id);
     const path = /^components\/[^/]+\.json$/i.test(previousPath || "") ? previousPath : "components/" + slug + "-" + id + ".json";
     const stillCurrent = () => (!current || current()) && state.libraries.get(lib.folder) === lib && !lib.scan;
-    const stale = () => Error("The component or library changed. Reopen Save to folder to review the current revision.");
+    const stale = () => Error("The component changed in the library folder meanwhile. Open this window again to review the current revision.");
     if (!stillCurrent()) throw stale();
     const expected = lib.digests?.[path];
     if (expected) {

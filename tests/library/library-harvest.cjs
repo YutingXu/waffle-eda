@@ -6,9 +6,12 @@ const root = path.join(__dirname, "../..");
 require(root + "/tests/e2e/modules.cjs").load(root);
 require(root + "/app/packages/library/library-sources.js");
 const A = Waffle, H = WaffleLibraryHarvest, S = WaffleLibrarySources;
-const read = role => {
+const read = (role, edit = f => f) => {
   const dir = path.join(root, "tests/fixtures/altium/pidp11-io-expander");
   const files = ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"].map(name => ({name, bytes: new Uint8Array(fs.readFileSync(path.join(dir, name)))}));
+  return harvestOf(edit(files), role);
+};
+const harvestOf = (files, role) => {
   return WaffleTranslators.import(files, {translator: "altium", role});
 };
 const lands = [["1", -1, 0], ["2", 1, 0]];
@@ -16,15 +19,15 @@ const pads = (net, noise = 0) => lands.map(([number, x, y]) => ({kind: "pad", nu
 const symbol = {shapes: [], pins: [{x: -5, y: 0, number: "1", name: ""}, {x: 5, y: 0, number: "2", name: ""}]};
 const from = {kind: "altium-schdoc", file: "Main.SchDoc", entry: "RES", library: "Lab.SchLib"};
 const resistor = (id, value, extra) => ({id, name: "RES", prefix: "R", value, category: "Imported symbols", symbol: A.clone(symbol), source: {...from}, ...extra});
-// A design as the importer gives it: each placement has a footprint definition of its own.
+// A design as the importer gives it: each placement has a footprint definition of its own, and copies of a sheet share a link.
 function design(parts, defs) {
   const project = A.project("Lab", defs), sheet = A.sheet("schematic", "Main"), board = A.sheet("pcb", "Main");
   sheet.sourceName = "Main.SchDoc"; board.sourceName = "Main.PcbDoc"; sheet.items = []; board.items = [];
-  for (const [ref, def, footprint, placed = {}] of parts) {
-    if (def) sheet.items.push({id: "s-" + ref, kind: "part", def, x: 0, y: 0, angle: 0, ref, value: "", link: "l-" + ref});
+  for (const [ref, def, footprint, placed = {}, {link = "l-" + ref, on = ref, part} = {}] of parts) {
+    if (def) sheet.items.push({id: "s-" + sheet.items.length, kind: "part", def, x: 0, y: 0, angle: 0, ref, value: "", link, ...(part && {part})});
     if (!footprint) continue;
     project.library.push({id: "f-" + ref, name: footprint.name, category: "PCB footprints", footprint});
-    board.items.push({id: "b-" + ref, kind: "part", def: "f-" + ref, x: 0, y: 0, angle: 0, layer: "Top", ref, value: "", link: "l-" + ref, ...placed});
+    board.items.push({id: "b-" + ref, kind: "part", def: "f-" + ref, x: 0, y: 0, angle: 0, layer: "Top", ref: on, value: "", link, ...placed});
   }
   project.documents = [sheet, board];
   return project;
@@ -42,6 +45,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(pairing.rows.every(r => !r.missing && !r.noPad.length && !r.noPin.length));
     assert.ok(model.library.some(d => d.footprint.bodies3d?.length), "3D models stay with the footprint");
     assert.ok(!JSON.stringify(model.library).includes('"net":'), "no net of the board");
+    assert.deepEqual(read("harvest", files => files.filter(f => !/SchDoc$/.test(f.name))).provenance.notes, ["Referenced file could not be opened: PiDP11IOExpander.SchDoc"], "a sheet that is not there is said");
     const again = read("harvest").model.library;
     assert.deepEqual(again.map(d => [d.id, H.content(d)]), model.library.map(d => [d.id, H.content(d)]), "the same files give the same components");
     console.log("PASS an Altium project gives complete draft components, the same every time");
@@ -61,12 +65,17 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok([...(await H.compare(model.library, pairing.rows, find)).values()].every(r => r.state === "same"), "a second harvest finds them all in the library");
     const changed = A.clone(model.library); changed[0].description = "Another";
     const states = await H.compare(changed, pairing.rows, find);
-    assert.deepEqual([...states.values()].filter(r => r.state !== "same"), [{state: "different", id: changed[0].id}]);
+    assert.deepEqual([...states.values()].filter(r => r.state !== "same").map(r => [r.state, r.id, r.there.id]), [["different", changed[0].id, changed[0].id]]);
+    // A file that cannot be read is said of its own component alone.
+    const broken = await H.compare(model.library, pairing.rows, async id => { if (id === model.library[0].id) throw Error("Changed on disk."); return find(id); });
+    assert.deepEqual([...broken.values()].map(r => r.message || r.state), ["Changed on disk.", ...model.library.slice(1).map(() => "same")]);
 
     // A component that is refused holds up no other, and a stop leaves the rest unwritten.
     const more = ["a", "b", "c"].map(id => ({...A.clone(model.library[0]), id: "new-" + id}));
     const mixed = await S.saveAll(S.library("lab"), [more[0], {...more[1], symbol: {shapes: [], pins: [{x: 0}]}}, more[2]], model);
     assert.deepEqual(mixed.map(r => !!r.error), [false, true, false]);
+    const heavy = {...more[0], id: "new-heavy", description: "x".repeat(S.LIMITS.component)};
+    assert.match((await S.saveAll(S.library("lab"), [heavy], model))[0].error.message, /larger than 16 MB/);
     const stop = new AbortController(), before = files.size;
     const part = await S.saveAll(S.library("lab"), ["d", "e"].map(id => ({...more[0], id: "new-" + id})), model, {signal: stop.signal, progress: () => stop.abort()});
     assert.equal(part.length, 1); assert.equal(files.size, before + 1);
@@ -95,5 +104,59 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(again.report.skipped, 1); assert.ok(!again.library.some(d => d.id === library[at("R3")].id || d.id === library[at("R1")].id), "a taken ID is not used twice");
     assert.equal(again.library.length, library.length - 1);
     console.log("PASS placements join by symbol, fields and lands; what lacks a half or a pin says so");
+  }
+  {
+    // Which component a part is: its link and designator together, by the first gate.
+    const defs = [resistor("a", "10k"), resistor("b", "22k"), resistor("g1", "MCU"), resistor("g2", "A comment")];
+    const of = parts => { const {library, report} = H.harvest(design(parts, defs)); return report.rows.map((r, i) => [r.refs.join(), library[i].value, r.missing]).sort((a, b) => a[0] < b[0] ? -1 : 1); };
+    for (const fp of [r0402(), null]) assert.deepEqual(of([["R1", "a", fp, {}, {link: "x"}], ["R9", "b", fp, {}, {link: "x"}]]),
+      [["R1", "10k", fp ? undefined : "footprint"], ["R9", "22k", fp ? undefined : "footprint"]], "copies of a sheet share their links, not their components");
+    assert.deepEqual(of([["R6", "a", r0402(), {}, {on: "R6X"}], ["R6", null, r0402(), {}, {on: "R6Y"}]]), [["R6X,R6Y", "10k", undefined]], "the parts of a repeated channel are its one part on the sheet");
+    assert.deepEqual(of([["R1", "a", null, {}, {link: "x"}], ["R9", "b", null, {}, {link: "x"}], ["R7", null, r0402(), {}, {link: "x"}]]).map(r => r[2]), ["footprint", "symbol", "footprint"], "one that could be either is neither");
+    assert.deepEqual(of([["U1", "g2", null, {}, {part: 7}], ["U1", "g1", r0402(), {}, {part: 1}], ["U1", "g2", null, {}, {part: 12}]]), [["U1", "MCU", undefined]]);
+
+    // A different component never takes the place of another that the design uses, whichever has more parts.
+    const cap = (id, volt) => ({...resistor(id, "100n"), parameters: {Voltage: volt}}), caps = [cap("b", "16V"), cap("c", "50V")];
+    const one = H.harvest(design([["C1", "c", r0402()]], caps)).library[0], two = H.harvest(design([["C1", "b", r0402()], ["C2", "b", r0402()], ["C3", "c", r0402()]], caps));
+    assert.equal(two.library[0].id, one.id, "the one with the most parts has the plain ID");
+    const known = {...one, state: "released"}, at = async rows => [...(await H.compare(two.library, two.report.rows, async id => rows.find(d => d.id === id))).values()];
+    const states = await at([known]);
+    assert.deepEqual(states.map(r => r.state), ["new", "same"]); assert.notEqual(states[0].id, one.id);
+    assert.deepEqual((await at([known, {...two.library[0], id: states[0].id}])).map(r => r.state), ["same", "same"], "and is found there the next time");
+    assert.equal((await at([{...known, description: "Edited"}]))[0].there.state, "released", "what would be replaced comes with it");
+    const more = H.fresh({model: {library: two.library}, provenance: {pairing: {rows: two.report.rows}, notes: ["Referenced file could not be opened: B.SchDoc"]}}, [known]);
+    assert.deepEqual(more.library.map(d => [d.id, d.parameters.Voltage]), [[states[0].id, "16V"]]);
+    assert.deepEqual(more.report.notes, ["Referenced file could not be opened: B.SchDoc", "RES (C3): Not the same as C1: parameters."]);
+
+    // A part on the bottom side is drawn from below, and is the same component.
+    const lying = (layer, face, y) => ({name: "ODD", pads: [...pads(), {...pads()[0], number: "3", y, angle: y * 10, h: 3, tent: {[face]: true}}].map(p => ({...p, layer})), shapes: []});
+    const over = lying("Top", "top", 4), under = lying("Bottom", "bottom", -4);
+    const sides = H.harvest(design([["Q1", "a", over], ["Q2", "a", under, {layer: "Bottom"}]], defs));
+    assert.deepEqual(sides.report.rows.map(r => [r.refs, r.drawings]), [[["Q1", "Q2"], undefined]]);
+    assert.notEqual(WaffleLibraryPairing.lands(under), WaffleLibraryPairing.lands(over));
+
+    // The solder mask is the board's: one component, which says so.
+    const masked = H.harvest(design([["R1", "a", r0402()], ["R2", "a", {...r0402(), pads: pads().map(p => ({...p, maskExpansion: .05}))}]], defs));
+    assert.deepEqual(masked.report.rows.map(r => [r.refs.length, r.drawings]), [[2, 2]]);
+    // A sheet has one gate of a part placed, and the symbol of all of them.
+    const sheet = ["|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0|WEIGHT=8", "|RECORD=31",
+      "|RECORD=1|LIBREFERENCE=OPAMP|PARTCOUNT=3|CURRENTPARTID=2|LOCATION.X=100|LOCATION.Y=100|OWNERPARTID=-1|UNIQUEID=OPAMP001|SOURCELIBRARYNAME=C:\\\\Lab\\\\Amps.SchLib",
+      ...[1, 2].map(gate => "|RECORD=2|OWNERINDEX=1|OWNERPARTID=" + gate + "|PINLENGTH=10|PINCONGLOMERATE=0|LOCATION.X=100|LOCATION.Y=100|NAME=IN|DESIGNATOR=" + gate),
+      "|RECORD=34|OWNERINDEX=1|OWNERPARTID=-1|LOCATION.X=100|LOCATION.Y=110|TEXT=U1|NAME=Designator"].join("\r\n");
+    const amp = harvestOf([{name: "Main.SchDoc", bytes: new TextEncoder().encode(sheet)}], "harvest").model.library[0];
+    assert.deepEqual([amp.symbol.parts, amp.symbol.pins.map(p => [p.number, p.part]), amp.source.library, amp.source.entry], [2, [["1", 1], ["2", 2]], "Amps.SchLib", "OPAMP"]);
+    console.log("PASS a part keeps its own component on copied sheets, channels and gates, and no component takes another's place");
+  }
+  {
+    const land = o => ({number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", drill: 0, angle: 0, layer: "Top", ...o}), text = (o, as) => WaffleLibraryPairing.lands({pads: [land(o)]}, as);
+    const stack = (mid, angle = 0, bottom = {w: 2, h: 2, shape: "round"}) => ({w: 2, h: 2, shape: "round", drill: .8, layer: "Multi", angle, padStack: {Top: {w: 2, h: 2, shape: "round"}, Mid: {w: 2, h: 2, shape: mid}, Bottom: bottom}});
+    const slot = o => ({w: 2, h: 2, drill: .5, slotLength: .9, layer: "Multi", ...o}), oblong = {w: 2, h: 4, shape: "rect"};
+    for (const [what, a, b] of [["corner radius", {shape: "roundrect", roundrectRadiusRatio: .05}, {shape: "roundrect", roundrectRadiusRatio: .5}], ["slot angle", slot(), slot({slotAngle: 90})],
+      ["inner land", stack("round"), stack("rect")], ["turned oblong land on one layer", stack("round", 0, oblong), stack("round", 90, oblong)], ["mask", {maskExpansion: .05}, {maskExpansion: -10}],
+      ["paste", {}, {pasteExpansion: -1}], ["turned oblong", {h: 2}, {h: 2, angle: 90}], ["45 degrees", {}, {angle: 45}], ["shape", {}, {shape: "round"}]]) assert.notEqual(text(a), text(b), what);
+    for (const [what, a, b] of [["half a turn", {h: 2}, {h: 2, angle: 180}], ["a square's quarter", {}, {angle: -90}], ["a round land", {shape: "round"}, {shape: "round", angle: 37}],
+      ["round on every layer", stack("round"), stack("round", 90)], ["a slot's half turn", slot(), slot({angle: 180})]]) assert.equal(text(a), text(b), what);
+    assert.equal(text({maskExpansion: .05}, {openings: false}), text({}, {openings: false}));
+    console.log("PASS lands differ by every layer, corner, slot and opening, and not by a turn that leaves them alike");
   }
 });
