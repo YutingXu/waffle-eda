@@ -306,7 +306,8 @@ MODULES = ModuleTable({
     "sch-note-layer": _app("packages/notebook-authoring/sch-note-layer"),
     "review-notes-model": _app("packages/review/review-notes-model", "rich-text", "review-comments", "sheet-widgets",
                                "sch-note-ink", "sch-note-leader", "sch-note-layer"),
-    "print": _app("packages/fab-outputs/print", "notebook-output", "pdf", "dejavu", "pdf-fonts", "pcb-text", "canvas", "fab-outputs", "sheet-connections"),
+    "nets-panel": _app("shell/navigation/nets-panel", "model", "hierarchy"),  # the net colours of a sheet's wires
+    "print": _app("packages/fab-outputs/print", "nets-panel", "notebook-output", "pdf", "dejavu", "pdf-fonts", "pcb-text", "canvas", "fab-outputs", "sheet-connections"),
     # Embedded Unicode font for PDF output and drawing documents (draftsman).
     "dejavu": _app("shared/pdf-fonts/vendor/dejavu-sans"),
     # The TrueType reader alone; print loads WafflePDF and DejaVu first, so the font installs on load.

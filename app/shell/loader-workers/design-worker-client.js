@@ -18,7 +18,8 @@ globalThis.WaffleDesignWorker = (() => {
   });
   // What a request is about: one search, or one reading of one sheet or board.
   const SAYS = {"eco-compare":"faults.design_compare","pcb-creepage-evidence":"faults.design_creepage","schematic-navigator":"faults.design_navigator",
-    "schematic-nets":"faults.design_nets","schematic-connections":"faults.design_connections","schematic-insights":"faults.design_insights","schematic-live":"faults.design_live"};
+    "schematic-nets":"faults.design_nets","schematic-connections":"faults.design_connections","schematic-insights":"faults.design_insights","schematic-live":"faults.design_live",
+    "schematic-wires":"faults.design_live"};
   function subject({operation,args}) {
     const says = operation === "schematic-live" && args.check ? "faults.design_checks" : SAYS[operation] ?? (operation.startsWith("find-") ? "faults.design_find" : "faults.design_query");
     return {id:[says,operation,args.docId ?? args.documentId ?? args.boardId ?? "",args.query ?? args.options?.query ?? ""].join(" "),says:t(says)};

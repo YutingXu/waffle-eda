@@ -71,7 +71,7 @@ globalThis.WaffleLazy = (() => {
     WaffleFolderCopperWorkerSource: {scripts:["folder-copper-worker-source.js"]},
     WaffleBrowserProject: {scripts:["shell/project-io-staging/browser-project.js"],deps:["WaffleProjectArchive","WaffleFormat2Closure",
       ...(globalThis.location?.protocol==="file:" ? ["WaffleFolderProjectWorkerSource"] : [])]},
-    WaffleAltiumIO: {scripts: ["packages/import-export-altium/io.js"], deps: ["WaffleImportScrub"]},
+    WaffleAltiumIO: {scripts: ["packages/import-export-altium/io.js"], deps: ["WaffleImportScrub", "WaffleAltiumRecords"]},
     WaffleTranslatorClient: {scripts: ["packages/translator-worker/import-worker-client.js", "packages/translator-worker/translator-jobs.js"], deps: ["WaffleTranslatorRegistry", "WaffleAltiumIO", "WaffleJobHost"]},
     WaffleImportWorkerSource: {scripts: ["worker-source.js"]},
     WaffleTranslatorProvenance: {scripts: ["packages/translator-worker/translator-provenance.js"], deps: ["WaffleSignals", "WaffleSourceFile"]},
@@ -86,7 +86,7 @@ globalThis.WaffleLazy = (() => {
     WaffleEditorWorkflows: {scripts: ["shell/workbench/editor-workflows.js"]},
     WaffleEditorDemand: {scripts: ["shell/workbench/editor-demand.js"]},
     WaffleConnectivity: {scripts: ["packages/connectivity/connectivity.js"], deps: ["WaffleGeometryCurves", "WaffleLandContours"]},
-    WaffleNetsPanel: {scripts: ["shell/navigation/nets-panel.js"]},
+    WaffleNetsPanel: {scripts: ["shell/navigation/nets-panel.js", "shell/navigation/sheet-colours.js"]},
     WaffleCrossProbe: {scripts: ["shell/navigation/crossprobe.js"], deps:["WaffleNetsPanel", "WaffleMultichannel"]},
     WaffleContextMenu: {scripts: ["shell/workbench/context-menu.js"], deps:["WaffleLayer"]},
     WaffleWindowedTable: {scripts: ["shell/workbench/windowed-table.js"]},
@@ -270,7 +270,7 @@ globalThis.WaffleLazy = (() => {
     WaffleVariants: {scripts: ["packages/editor-tools/variants.js", "packages/editor-tools/variants-ui.js"], css: ["packages/editor-tools/variants.css"]},
     // PDF writer and printing (pdf.js, print.js). The Path2D recorder stays eager (path-record.js).
     WafflePDF: {scripts: ["shared/pdf-fonts/pdf.js"], deps: ["WaffleStrokeFont"]},
-    WafflePrint: {scripts: ["packages/fab-outputs/print.js"], deps: ["WafflePDF", "WafflePDFFonts", "WaffleFabOutputs", "WaffleSchCurves", "WaffleVariants"]},
+    WafflePrint: {scripts: ["packages/fab-outputs/print.js"], deps: ["WafflePDF", "WafflePDFFonts", "WaffleFabOutputs", "WaffleSchCurves", "WaffleVariants", "WaffleNetsPanel"]},
     // The Print and Export PDF dialog and the system print (print-ui.js) on the print engine.
     WafflePrintUI: {scripts: ["packages/fab-outputs/print-ui.js"], css: ["packages/fab-outputs/print.css"], deps: ["WafflePrint"]},
     // Reports (BOM, Messages, comparisons) as PDF pages for the same print path and dialog.
@@ -1081,7 +1081,7 @@ globalThis.WaffleLazy = (() => {
       if (!globalThis.WaffleGeometryCurves) out.push("WaffleGeometryCurves");
       if (!globalThis.WaffleConnectivity) out.push("WaffleConnectivity");
     }
-    if (!globalThis.WaffleNetsPanel && project?.documents?.some?.(d => d.kind === "pcb" && Object.keys(d.netColors || {}).length))
+    if (!globalThis.WaffleNetsPanel && (project?.netColors || project?.documents?.some?.(d => d.kind === "pcb" && Object.keys(d.netColors || {}).length)))
       out.push("WaffleNetsPanel");
     if ((!globalThis.WafflePCBPours || !globalThis.WafflePourPaint) && project?.documents?.some?.(d => d.kind === "pcb" && d.pcbDrawing?.pours?.length))
       out.push("WafflePourPaint");

@@ -45,9 +45,14 @@ globalThis.WaffleImportLink=(()=>{
   // the board's, else that of a hidden pin, else the first. Where the board, or the sheets it leaves alone, have
   // two spellings as two nets, all stay as they are. The item keeps what its file says in schSource.spelling, so
   // an edited copy of the file keeps it too (source-copy.js sourceItemProjection); a hidden pin keeps its name.
-  function joinSpellings(project,incoming){
+  // netColors: the colours of nets that the Altium project gives, kept under the names that the sheets now spell.
+  function joinSpellings(project,incoming,netColors={}){
     const SO=globalThis.WaffleSchObjects,sheets=project.documents.filter(d=>d.kind==="schematic"&&/\.schdoc$/i.test(d.sourceName||""));
-    if(!SO||!sheets.some(d=>incoming.has(d.id)))return [];
+    const colour=namesOf=>{
+      const named=Object.entries(netColors).flatMap(([n,c])=>[...namesOf(n.toUpperCase())||[n]].map(name=>[name,c]));
+      if(named.length)project.netColors={...Object.fromEntries(named),...project.netColors};
+    };
+    if(!SO||!sheets.some(d=>incoming.has(d.id))){if(incoming.size)colour(()=>null);return [];}
     const defs=new Map(project.library.map(d=>[d.id,d])),spelled=new Map(),still=new Map(),board=new Map(),hidden=new Map();
     const add=(map,name)=>{const k=name.toUpperCase();if(!name)return;if(!map.has(k))map.set(k,new Set());map.get(k).add(name);};
     const names=i=>[...(typeof i.text==="string"&&["netlabel","power","port","offsheet"].includes(i.kind)?[[i,"text"]]:[]),
@@ -60,13 +65,14 @@ globalThis.WaffleImportLink=(()=>{
       for(const i of d.items)for(const [o,k] of names(i))for(const m of SO.busMembers(o[k])){add(spelled,m);if(fixed)add(still,m);}
     }
     const mixed=new Set([...spelled].filter(([,s])=>s.size>1).map(([k])=>k));
-    if(!mixed.size)return [];
+    if(!mixed.size){colour(k=>spelled.get(k));return [];}
     const onBoard=n=>{if(n&&mixed.has(String(n).toUpperCase()))add(board,String(n));};
     for(const d of project.documents)if(d.kind==="pcb"&&/\.pcbdoc$/i.test(d.sourceName||""))for(const i of d.items){onBoard(i.net);for(const n of Object.values(i.pinNets||{}))onBoard(n);}
     const chosen=new Map(),apart=[];
     for(const k of mixed)if(board.get(k)?.size>1||still.get(k)?.size>1)apart.push([...spelled.get(k)].join(", "));
       else chosen.set(k,[...(still.get(k)||board.get(k)||hidden.get(k)||spelled.get(k))][0]);
     const one=n=>chosen.get(n.toUpperCase())??n;
+    colour(k=>chosen.has(k)?[chosen.get(k)]:spelled.get(k));
     const whole=name=>{
       if(!SO.isBus(name))return one(name);
       // A bus takes the prefix that all its members have.
@@ -94,7 +100,7 @@ globalThis.WaffleImportLink=(()=>{
   const childFiles=file=>{const name=base(file);return name?[name,name+".SCHDOC"]:[];};
   // Whether a sheet symbol is linked to the sheet that its own file name opens, as an import links it.
   const opensChild=(project,symbol)=>childFiles(symbol.file).includes(base(project?.documents.find(d=>d.id===symbol.sheet)?.sourceName));
-  function reconcile(project,importedDocs,netScope = ""){
+  function reconcile(project,importedDocs,netScope = "",netColors = {}){
     const incoming=new Set(importedDocs.map(d=>typeof d==="string"?d:d.id));
     if(!incoming.size)return {linked:0,removed:[],notes:[]};
     const arrivedKinds=new Set(project.documents.filter(d=>incoming.has(d.id)&&!A.pristineImportPlaceholder(d)).map(d=>d.kind));
@@ -137,7 +143,7 @@ globalThis.WaffleImportLink=(()=>{
         s.sheet=found[0].id;
         if(found.length>1)twice.add(found[0].sourceName);
       }
-    const spellings=joinSpellings(project,incoming);
+    const spellings=joinSpellings(project,incoming,netColors);
     const defs=new Map(project.library.map(d=>[d.id,d])),groups=new Map(),used=new Map(),messages=new Map();
     const warn=(why,ref)=>{if(!messages.has(why))messages.set(why,new Set());messages.get(why).add(ref);};
     for(const name of twice)warn("Several sheets have the file name of a child sheet; its sheet symbols open the first",name);

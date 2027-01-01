@@ -2060,6 +2060,15 @@ globalThis.WaffleAltiumExport = (() => {
     }
     let parameterIndex=0;
     for(const [name,value] of named.values())parameterLines.push("[Parameter"+(++parameterIndex)+"]","Name="+name,"Value="+value,"");
+    // The colours of nets on the sheets. (A board's are in its own file.)
+    const colourLines=[], unwritten=[];
+    for(const [net,color] of Object.entries(project.netColors||{})){
+      const name=nets.name(net), ref=AR.colorRef(color);
+      if(ref==null || name!==name.trim() || /[|\r\n\0]/.test(name)){unwritten.push(net);continue;}
+      colourLines.push("Net"+(colourLines.length+1)+"=NetName="+name+"|NetColor=$"+ref.toString(16).toUpperCase().padStart(8,"0"));
+    }
+    if(colourLines.length){colourLines.unshift("[NetInfos]");colourLines.push("");}
+    if(unwritten.length)diagnostics.push("The colours of these nets were left out, as an Altium project file cannot hold them: "+listed(unwritten)+".");
     const variantLines=[];
     if(Array.isArray(project.variants)&&project.variants.length){
       const variantParts=new Map(),linkId=linkIds(project);
@@ -2126,7 +2135,7 @@ globalThis.WaffleAltiumExport = (() => {
       "ManagedProjectGUID=", "", ...files.flatMap((f, k) => ["[Document" + (k + 1) + "]", "DocumentPath=" + clean(f.name), "AnnotationEnabled=1", "AnnotateStartValue=1",
         "AnnotationIndexControlEnabled=0", "AnnotateSuffix=", "AnnotateScope=All", "AnnotateOrder=-1", "DoLibraryUpdate=1", "DoDatabaseUpdate=1", "ClassGenCCAutoEnabled=1",
         "ClassGenCCAutoRoomEnabled=1", "ClassGenNCAutoScope=None", "DItemRevisionGUID=", "GenerateClassCluster=0", "DocumentUniqueId=" + uniqueId(f.name), ""]),
-      ...variantLines, ...parameterLines].join("\r\n") + "\r\n";
+      ...variantLines, ...parameterLines, ...colourLines].join("\r\n") + "\r\n";
     // Native projects use a UTF-8 BOM to identify Unicode INI values.
     const prjBytes=/[^\x00-\x7f]/.test(prj)?new TextEncoder().encode("\ufeff"+prj):encode(prj);
     files.unshift({name:base+".PrjPcb",content:prj,bytes:prjBytes});

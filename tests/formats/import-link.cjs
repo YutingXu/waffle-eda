@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict");
-require("../../app/kernel/model/model.js");require("../../app/packages/translator-worker/import-link.js");
+require("../../app/kernel/model/model.js");require(require("../support/app-source-paths.cjs").appFile("sch-objects.js"));require("../../app/packages/translator-worker/import-link.js");
 const A=Waffle,L=WaffleImportLink;
 function fixture(){
   const p=A.project("Dual import",[]);p.documents=[];
@@ -59,5 +59,14 @@ for(const first of ["pcb","schematic"]){
   const {notes}=L.reconcile(p,p.documents);
   assert.deepEqual(top.items.map(s=>s.sheet),[first.id,first.id]);
   assert.deepEqual(notes.filter(n=>/Child\.SchDoc/.test(n)),["Several sheets have the file name of a child sheet; its sheet symbols open the first · Child.SchDoc."]);
+}
+{
+  // The Altium project's net colours take the names that the sheets spell; a colour that is there stays.
+  const {p,imp}=fixture(),sheet=imp("schematic","Nets",[]),colours={GND:"#6fa8dc",main_reset:"#ff0000",ABSENT:"#00ff00"};
+  for(const text of ["GND","Main_Reset"])sheet.items.push({id:text,kind:"netlabel",x:0,y:0,text});
+  p.netColors={GND:"#111111"};
+  L.reconcile(p,[sheet],"",colours);
+  assert.deepEqual(p.netColors,{GND:"#111111",Main_Reset:"#ff0000",ABSENT:"#00ff00"});
+  L.reconcile(p,[],"",{OTHER:"#123456"});assert.equal(p.netColors.OTHER,undefined,"an import that brings nothing brings no colours");
 }
 console.log("PASS separate imports in either order, stable links, pin/package compatibility, ambiguous hierarchy, explicit counterpart preservation and safe placeholder cleanup");

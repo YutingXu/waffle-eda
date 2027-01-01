@@ -547,9 +547,9 @@ globalThis.WaffleTranslatorExports = (() => {
   function projectWriter(write, {keepsVariants = false, keepsNetColors = false} = {}) {
     return {export(model,options,report) {
       const result = write(model,options,report);
-      if (!keepsNetColors && (!options.scope || /^(project|documents?)$/.test(options.scope))) for (const board of model.documents) {
-        const nets = options.documentId == null || board.id === options.documentId ? Object.keys(board.netColors || {}).length : 0;
-        if (nets) report.add("Net colour","dropped",sourceOf(board),"The export leaves out the colours of nets.",nets);
+      if (!keepsNetColors && (!options.scope || /^(project|documents?)$/.test(options.scope))) for (const held of [model,...model.documents]) {
+        const nets = options.documentId == null || held.id === options.documentId ? Object.keys(held.netColors || {}).length : 0;
+        if (nets) report.add("Net colour","dropped",held === model ? {file:model.name || "Project"} : sourceOf(held),"The export leaves out the colours of nets.",nets);
       }
       if (!options.usedFeatures || options.scope !== "project") return result;
       const fields = [["variants","Assembly variant"],["outputJobs","Output job"],["bomViews","BOM view"],["layoutBlocks","Reusable layout block"]];

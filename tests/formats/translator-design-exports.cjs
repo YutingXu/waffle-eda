@@ -228,10 +228,10 @@ assert.equal(nativeDef.source,undefined); assert.equal(nativeDef.libraryRef.libr
   const kicadProject = run("kicad","export",withVariant,{scope:"project",usedFeatures:true});
   assert.ok(kicadProject.rows.some(r => r.kind === "Assembly variant" && r.status === "dropped"));
   // The colours of nets go to Altium only. The others say for how many nets they are left out.
-  const board = withVariant.documents.find(d => d.kind === "pcb"), sheet = withVariant.documents.find(d => d.kind === "schematic"); board.netColors = {A:"#ff0000", B:"#000000"};
+  const board = withVariant.documents.find(d => d.kind === "pcb"), sheet = withVariant.documents.find(d => d.kind === "schematic"); board.netColors = {A:"#ff0000", B:"#000000"}; withVariant.netColors = {A:"#00ff00"};
   const colours = (id, options) => run(id,"export",withVariant,options).rows.filter(r => r.kind === "Net colour").map(r => [r.status, r.count]);
   assert.deepEqual([colours("altium",{scope:"project"}), colours("kicad",{scope:"project"}), colours("eagle",{scope:"project"}), colours("easyeda",{scope:"project"}),
-    colours("kicad",{scope:"document",documentId:board.id}), colours("kicad",{scope:"document",documentId:sheet.id})], [[], [["dropped", 2]], [["dropped", 2]], [["dropped", 2]], [["dropped", 2]], []]);
+    colours("kicad",{scope:"document",documentId:board.id}), colours("kicad",{scope:"document",documentId:sheet.id})], [[], ...Array(3).fill([["dropped", 1], ["dropped", 2]]), [["dropped", 2]], []]);
 }
 {
   // #380: compile masks in every schematic writer. KiCad, EAGLE and EasyEDA have none: each writes what a

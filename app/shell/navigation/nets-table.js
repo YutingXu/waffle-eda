@@ -3,7 +3,7 @@
 globalThis.WaffleNetsTable = (() => {
   const C = globalThis.WaffleNavCommon, N = globalThis.WaffleNetsPanel;
   const A = () => globalThis.Waffle, CP = globalThis.WaffleCrossProbe;
-  const {PALETTE, summary, filterRows, classColours, colors, setOverride} = N;
+  const {PALETTE, summary, filterRows, classColours, owner, colors, setOverride} = N;
   let host, panel = null, ui = null, rows = [], view = [], active = -1, dirty = true, timer = 0;
   const state = {query:"", cls:"", sort:"name", dir:1};
 
@@ -121,20 +121,20 @@ globalThis.WaffleNetsTable = (() => {
     globalThis.WaffleLazy?.queryFilter?.(search, {domain: "nets", project: () => host.project(), doc: () => host.doc(), onReady: () => refilter(), onAccept: () => { state.query = search.value; refilter(); }});
     const clsPick = C.el("select", null, "ui-compact-field"); clsPick.setAttribute("aria-label", "Net class");
     clsPick.onchange = () => {state.cls = clsPick.value; refilter();};
-    const byClass = C.button("Colour by class", colourByClass, "nets-small ui-button", "Give every net class its own colour (one undo step)");
+    const byClass = C.button("Colour by class", colourByClass, "nets-small nets-board ui-button", "Give every net class its own colour (one undo step)");
     const clear = C.button("Clear colours", clearColours, "nets-small ui-button", "Remove all net colours");
     const toggleBtn = C.button("Override", () => setOverride(!N.override()), "nets-small nets-override ui-button");
-    const route = C.button("Route",()=>routeSelected(view[active]),"nets-small ui-button");
+    const route = C.button("Route",()=>routeSelected(view[active]),"nets-small nets-board ui-button");
     toggleBtn.setAttribute("aria-label", "Net colour override");
     C.shortcutTitle(route, "Route selected net or differential pair", "R");
-    // Quiet toolbar buttons. Override is a toggle, pressed while the board shows net colours; the library draws the
+    // Quiet toolbar buttons. Override is a toggle, pressed while net colours show; the library draws the
     // pressed face only on a secondary button.
     for (const b of [byClass, clear, toggleBtn, route]) { b.dataset.size = "sm"; b.dataset.variant = b === toggleBtn ? "secondary" : "quiet"; }
     tools.append(route,byClass,clear,find,clsPick,toggleBtn);
     const scroller = C.el("div", null, "nets-scroll pane-scroll");
     const table = C.el("table", null, "ui-table nets-table"), thead = C.el("thead"), hr = C.el("tr"), tbody = C.el("tbody");
     table.tabIndex = 0; table.setAttribute("role", "grid"); table.setAttribute("aria-label", "Nets");
-    const help = C.el("p", "Use arrow keys to choose a net and Enter to highlight it. Shift+Enter zooms to it. On a board, press R to route it, C to set its colour or Delete to clear it.", "visually-hidden");
+    const help = C.el("p", "Use arrow keys to choose a net and Enter to highlight it. Shift+Enter zooms to it. Press C to set its colour or Delete to clear it. On a board, press R to route it.", "visually-hidden");
     help.id = "nets-grid-help"; table.setAttribute("aria-describedby", help.id);
     const swatch = C.el("th", null, "nets-sw");
     swatch.scope = "col"; swatch.append(C.el("span", "Colour", "visually-hidden")); hr.append(swatch);
@@ -186,7 +186,7 @@ globalThis.WaffleNetsTable = (() => {
     tr.setAttribute("aria-rowindex", String(i + 2));
     tr.id = i === active ? "nets-active-row" : "";
     if (r.name === host.highlight()) tr.classList.add("is-lit");
-    if (pcb) {
+    if (owner(d)) {
       const col = colors(d)[r.name], sw = C.el("td", null, "nets-sw"), b = C.el("span", null, "nets-swatch");
       if (col) b.style.setProperty("--swatch", col); else b.classList.add("is-empty");
       b.title = col ? "Net colour " + col + " (click to change, Delete clears)" : "Assign a net colour";
@@ -226,7 +226,8 @@ globalThis.WaffleNetsTable = (() => {
     const counted = view.length === total ? String(total) : view.length + " of " + total;
     if (ui.find.setCount) ui.find.setCount(counted); else ui.countNode.textContent = counted;
     for (const [key] of COLS) ui.sorters[key].setAttribute("aria-sort", state.sort === key ? (state.dir > 0 ? "ascending" : "descending") : "none");
-    for (const n of panel.querySelectorAll(".nets-col-length,.nets-col-unrouted,thead .nets-sw,.nets-small")) n.hidden = d.kind !== "pcb";
+    for (const n of panel.querySelectorAll("thead .nets-sw,.nets-small")) n.hidden = !owner(d);
+    for (const n of panel.querySelectorAll(".nets-col-length,.nets-col-unrouted,.nets-board")) n.hidden = d.kind !== "pcb";
     ui.route.disabled=active<0;
     ui.clear.disabled = !Object.keys(colors(d)).length;
     ui.toggleBtn.setAttribute("aria-pressed", String(N.override()));
@@ -309,23 +310,23 @@ globalThis.WaffleNetsTable = (() => {
     });
   }
   function pickColour(r) {
-    if (!r || host.doc().kind !== "pcb") return;
+    if (!r || !owner(host.doc())) return;
     ui.picker.dataset.net = r.name; ui.picker.value = colors(host.doc())[r.name] || PALETTE[rows.indexOf(r) % PALETTE.length];
     ui.picker.click();
   }
   let previewing = null;
-  // What a colour edit changes, for the undo journal: the board's net colours.
-  const COLOURS = d => [{doc:d, items:[], fields:["netColors"]}];
+  // What a colour edit changes, for the undo journal: the net colours of the board, or of the project for its sheets.
+  const COLOURS = held => [held === host.project() ? {fields:["netColors"]} : {doc:held, items:[], fields:["netColors"]}];
   function setColour(net, value, preview) {
-    const d = host.doc();
-    if (!net || d.kind !== "pcb") return;
-    if (preview) {previewing = {net, value}; host.invalidate(); return;}
+    const d = host.doc(), held = owner(d);
+    if (!net || !held) return;
+    if (preview) {previewing = {owner:held, net, value}; host.invalidate(); return;}
     previewing = null;
     host.edit(() => {
       const map = {...colors(d)};
       if (value) map[net] = value; else delete map[net];
-      if (Object.keys(map).length) d.netColors = map; else delete d.netColors;
-    }, undefined, COLOURS(d));
+      if (Object.keys(map).length) held.netColors = map; else delete held.netColors;
+    }, undefined, COLOURS(held));
     if (value && !N.override()) setOverride(true);
     host.info(value ? "Net " + net + " coloured " + value : "Net colour removed from " + net);
   }
@@ -354,9 +355,9 @@ globalThis.WaffleNetsTable = (() => {
     apply();
   }
   function clearColours() {
-    const d = host.doc();
-    if (!d.netColors) return;
-    host.edit(() => {delete d.netColors;}, undefined, COLOURS(d));
+    const held = owner(host.doc());
+    if (!held?.netColors) return;
+    host.edit(() => {delete held.netColors;}, undefined, COLOURS(held));
     host.info("Net colours cleared");
   }
   function toggle(show) {

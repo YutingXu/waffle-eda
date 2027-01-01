@@ -576,7 +576,6 @@
   "shell/navigation/navigator-panel.js|catch": 5,
   "shell/navigation/navigator-panel.js|dependency": 23,
   "shell/navigation/nets-panel.js|catch": 2,
-  "shell/navigation/nets-panel.js|dependency": 1,
   "shell/navigation/nets-table.js|catch": 2,
   "shell/navigation/nets-table.js|dependency": 3,
   "shell/navigation/project-tree.js|dependency": 12,

@@ -359,7 +359,7 @@ globalThis.WaffleTranslatorAdapters = (() => {
     const deferred = globalThis.WafflePolygonPour ? new Set() : null;
     const linked = WafflePCBPours.keepSigned(docs, p.library, () => {
       P().adoptIdentities(p, provenance, options.identityBindings);
-      return WaffleImportLink.reconcile(p, docs, manifest?.netScope);
+      return WaffleImportLink.reconcile(p, docs, manifest?.netScope, manifest?.netColors);
     }, p, deferred ? {deferred} : undefined);
     if (options.role === "harvest") {
       globalThis.WaffleLoadExportModules?.(["library-harvest"]);

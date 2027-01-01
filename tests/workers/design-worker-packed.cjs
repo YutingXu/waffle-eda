@@ -41,7 +41,7 @@ function requests(project, board, all) {
     out.push(["find-replace", {key: JSON.stringify(options), options, replacement: "Z", all: true}]);
   }
   out.push(["eco-compare", {boardId: board.id}], ["pcb-creepage-evidence", {docId: board.id, locale: "en"}], ["schematic-navigator", {}],
-    ["schematic-nets", {docId: sheet}], ["schematic-connections", {}], ["schematic-live", {check: true}],
+    ["schematic-nets", {docId: sheet}], ["schematic-wires", {docId: sheet}], ["schematic-connections", {}], ["schematic-live", {check: true}],
     ["schematic-insights", {docId: sheet, locale: "en", options: {}}]);
   return out;
 }
