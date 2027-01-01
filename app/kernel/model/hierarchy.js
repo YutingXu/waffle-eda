@@ -23,7 +23,7 @@ globalThis.WaffleHierarchy = (() => {
   };
   const joinSegments = (coords, items, tol, join) => Sem.joinSegments(coords, items, tol, join, 0);
   const sourceType = i => i.kind === "power" || i.kind === "port" || i.kind === "offsheet" ? i.kind : i.kind === "netlabel" ? (i.schPaint?.offSheet ? "offsheet" : i.schPaint?.type === "power" ? "power" : i.schPaint?.type === "port" ? "port" : "label") : null;
-  const entryMembers = (doc, symbol, entry) => kicadNets(doc) ? members(entry.name).map(m => JSON.stringify([symbol.id, entry.id, m])) : members(entry.name);
+  const entryMembers = (symbol, entry) => members(entry.name).map(m => JSON.stringify([symbol.id, entry.id, m]));
   function kicadBusAliases(doc, buses, netNamed) {
     const at = new Map(buses.map(b => [b.entry || b.item, b])), drawn = dsu(), together = new Map(), aliases = [], labelled = new Set(buses.flatMap(b => b.type === "entry" ? [] : b.members));
     for (const net of Sem.busNetworks(doc)) { const on = net.names.map(n => at.get(n.entry || n.item)).filter(Boolean); for (const b of on) drawn.join(on[0].key, b.key); }
@@ -32,6 +32,27 @@ globalThis.WaffleHierarchy = (() => {
       const slots = new Map(Sem.busSlots(first.name).map((slot, n) => [slot, first.members[n]]));
       for (const b of others) Sem.busSlots(b.name).forEach((slot, n) => { const m = slots.get(slot) ?? (b.type === "entry" && Number.isInteger(slot) && first.members[slot]); if (m) aliases.push([m, b.members[n]]); });
       if (first.type === "entry") members(first.name).forEach((m, n) => { if (netNamed.has(m) || labelled.has(m)) aliases.push([first.members[n], m]); });
+    }
+    return aliases;
+  }
+  function sheetBusAliases(doc, buses, netNamed) {
+    if (!buses.length) return [];
+    const at = new Map(buses.map(b => [b.entry || b.item, b])), drawn = dsu(), together = new Map(), aliases = [], labelled = new Set(buses.flatMap(b => b.type === "entry" ? [] : b.members));
+    for (const net of Sem.busNetworks(doc)) { const on = net.names.map(n => at.get(n.entry || n.item)).filter(b => b && !repeatEntry(b.name)); for (let i = 1; i < on.length; i++) drawn.join(on[0].key, on[i].key); }
+    for (const b of buses) if (!repeatEntry(b.name)) pushMap(together, drawn.root(b.key), b);
+    const pair = (a, b) => {
+      if (!isBus(a.name) || !isBus(b.name) || Sem.busKind(a.name) !== Sem.busKind(b.name)) return;
+      const ap = Sem.busParts(a.name), bp = Sem.busParts(b.name), other = new Map(bp.map(([, k], n) => [k, b.members[n]]));
+      let matched = 0;
+      ap.forEach(([, k], n) => { const m = other.get(k); if (m) { matched++; if (a.members[n] !== m) aliases.push([a.members[n], m]); } });
+      if (!matched && (a.type === "entry" || b.type === "entry") && ap.length === bp.length) {
+        const slots = new Map(Sem.busSlots(a.name).map((s, n) => [s, a.members[n]]));
+        Sem.busSlots(b.name).forEach((s, n) => { const m = slots.get(s); if (m && m !== b.members[n]) aliases.push([m, b.members[n]]); });
+      }
+    };
+    for (const group of together.values()) {
+      for (let x = 0; x < group.length; x++) for (let y = x + 1; y < group.length; y++) pair(group[x], group[y]);
+      if (group.every(b => b.type === "entry")) for (const b of group) members(b.name).forEach((m, n) => { if (netNamed.has(m) || labelled.has(m)) aliases.push([b.members[n], m]); });
     }
     return aliases;
   }
@@ -53,7 +74,7 @@ globalThis.WaffleHierarchy = (() => {
       } else if (i.kind === "junction") node([i.x, i.y]);
       else if (i.kind === "sheetsymbol") { for (const e of i.entries || []) if (!e.harnessType) {
         const k = node(entryPoint(i, e));
-        if (isBus(e.name) || repeatEntry(e.name)) buses.push({type: "entry", name: e.name, symbol: i, entry: e, key: k, members: entryMembers(doc, i, e)});
+        if (isBus(e.name) || repeatEntry(e.name)) buses.push({type: "entry", name: e.name, symbol: i, entry: e, key: k, members: entryMembers(i, e)});
         else entries.push({key: k, symbol: i, entry: e});
       } } else {
         const type = sourceType(i); if (!type || !i.text || i.harnessType) continue;
@@ -79,9 +100,7 @@ globalThis.WaffleHierarchy = (() => {
     for (const e of entries) group(e.key).entries.push(e); for (const [w, k] of wires) group(k).wires.push(w);
     for (const [mk, k] of harnessMemberKeys) harnessNetIndex.set(mk, group(k).index);
     for (const g of nets) { g.names = [...new Set(g.sources.map(s => s.name))]; for (const n of g.names) if (!netNamed.has(n)) netNamed.set(n, g.index); }
-    const aliases = kicadNets(doc) ? kicadBusAliases(doc, buses, netNamed) : [];
-    if (!kicadNets(doc)) for (const net of Sem.busNetworks(doc)) { const ns = [...new Set(net.names.map(n => repeatEntry(n.name) ? "" : n.name).filter(Boolean))];
-      for (let x = 0; x < ns.length; x++) for (let y = x + 1; y < ns.length; y++) aliases.push(...Sem.busAlias(ns[x], ns[y])); }
+    const aliases = (kicadNets(doc) ? kicadBusAliases : sheetBusAliases)(doc, buses, netNamed);
     return {doc, nets, buses, aliases, harnessNets, harnessNetIndex, netNamed, netOfKey: k => parent.has(k) ? groups.get(root(k))?.index : undefined};
   }
 

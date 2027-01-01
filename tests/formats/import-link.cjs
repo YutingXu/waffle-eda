@@ -72,4 +72,16 @@ for(const first of ["pcb","schematic"]){
   L.reconcile(p,[later]);assert.deepEqual(p.netColors,{GND:"#111111",Main_Reset:"#ff0000",Absent:"#00ff00"});
   L.reconcile(p,[],"",{OTHER:"#123456"});assert.equal(p.netColors.OTHER,undefined,"an import that brings nothing brings no colours");
 }
+{
+  // namingFile matches path-prefixed file names by basename against sourceName.
+  const {p,imp}=fixture(),child=imp("schematic","Block",[]),top=imp("schematic","Top",[]);
+  child.sourceName="BLOCK.DSN"; top.sourceName="TOP.DSN";
+  top.items.push({id:"s1",kind:"sheetsymbol",x:0,y:0,w:10,h:10,name:"B1",sheet:child.id,entries:[]});
+  assert.equal(L.namingFile([child,top],[{name:"dir/BLOCK.DSN"},{name:"dir/TOP.DSN"}]).name,"dir/TOP.DSN");
+  // reconcile lazy-loads WaffleProjectRules in CommonJS when an imported sheet carries netScope (e.g. OrCAD hierarchical).
+  assert.equal(globalThis.WaffleProjectRules,undefined,"rules not preloaded");
+  top.netScope="hierarchical"; child.netScope="hierarchical";
+  L.reconcile(p,[child,top]);
+  assert.equal(WaffleHierarchy.scopeSetting(p),"hierarchical","doc.netScope survives CommonJS reconcile");
+}
 console.log("PASS separate imports in either order, stable links, pin/package compatibility, ambiguous hierarchy, explicit counterpart preservation and safe placeholder cleanup");
