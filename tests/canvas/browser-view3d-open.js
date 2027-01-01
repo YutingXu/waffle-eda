@@ -178,7 +178,7 @@ async function checkOpen(page, board) {
   console.log("3D pixels on " + board.name + ": " + JSON.stringify(pixels));
   assert.ok(pixels.share > 0.1, board.name + ": the 3D view shows the board (" + (pixels.share * 100).toFixed(1) + " % of the canvas)");
   assert.ok(pixels.covered > 0.4, board.name + ": covered copper and laminate show the mask colour");
-  assert.ok(pixels.gold < pixels.green / 3, board.name + ": bare copper only where the mask opens");
+  assert.ok(pixels.gold < pixels.covered / 3, board.name + ": bare copper only where the mask opens");
 
   // 2 then 3 again: the built geometry is cached, so the view returns complete with no long task,
   // at the camera the user left it at.
