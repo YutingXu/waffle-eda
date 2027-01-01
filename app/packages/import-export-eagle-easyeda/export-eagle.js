@@ -758,7 +758,7 @@ globalThis.WaffleEagleExport = (() => {
     plain.push(...retained.dimensions);
     const flexLoss = WaffleFlexTransfer.loss(doc,"EAGLE");
     if (flexLoss) say(sink,doc,{id:"rigid-flex"},"dropped",flexLoss,"Rigid-flex data");
-    const unwritten = WaffleStackup.unwritten(doc.stackup,[]);
+    const unwritten = WaffleStackupMaterials.unwritten(doc.stackup,[]);
     if (unwritten) say(sink,doc,{id:"stack-fields"},"approximated",unwritten,"Layer stack");
     omit3d(sink,doc,doc.id,doc.bodies3d);
     const libraries = container("libraries",catalogue.libraries);

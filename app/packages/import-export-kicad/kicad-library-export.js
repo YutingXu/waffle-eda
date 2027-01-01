@@ -301,10 +301,9 @@ globalThis.WaffleKiCadLibraryExport = (() => {
         property("Description", descStr, [0, 0], 0, 1.27, true)
       ];
       const params = def.parameters || {};
-      if (params.Keywords) propLines.push(property("ki_keywords", String(params.Keywords), [0, 0], 0, 1.27, true));
-      if (params["Footprint filters"]) propLines.push(property("ki_fp_filters", String(params["Footprint filters"]), [0, 0], 0, 1.27, true));
+      for (const [field, text] of KR.searchFields(params)) propLines.push(property(field, text, [0, 0], 0, 1.27, true));
       for (const [pk, pv] of Object.entries(params)) {
-        if (!pk || pv == null || pv === "" || /^(Datasheet|Keywords|Footprint filters)$/i.test(pk)) continue;
+        if (!pk || pv == null || pv === "" || /^Datasheet$/i.test(pk) || Object.hasOwn(KR.SEARCH_NAMES, pk.toUpperCase())) continue;
         // KiCad reads these names, in any case, as its own fields.
         const own = {reference: prefix, value: valStr, footprint: fpValue, description: descStr}[pk.toLowerCase()];
         if (own != null || /^ki_/i.test(pk)) { if (String(pv) !== own) report("Parameters with the name of a KiCad field of its own were left out: " + pk + ".", symName); continue; }

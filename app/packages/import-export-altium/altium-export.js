@@ -1647,7 +1647,7 @@ globalThis.WaffleAltiumExport = (() => {
       report(msg);
       observer?.observed(doc, {id: "impedance-profiles"}, "Impedance profile", "dropped", msg);
     }
-    const unwritten = WaffleStackup.unwritten(doc.stackup, ["dk", "material"]);
+    const unwritten = WaffleStackupMaterials.unwritten(doc.stackup, ["dk", "material"]);
     if (unwritten) { report(unwritten); observer?.observed(doc, {id: "stack-fields"}, "Layer stack", "approximated", unwritten); }
     if (doc.lengthTuning?.meanders?.length) {
       const n = doc.lengthTuning.meanders.length, msg = n + (n === 1 ? " parametric length-tuning meander was" : " parametric length-tuning meanders were") + " written as static copper tracks without SmartUnion accordion metadata.";

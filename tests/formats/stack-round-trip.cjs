@@ -43,7 +43,7 @@ for (const [id, options] of [["kicad", {}], ["altium", {}], ["eagle", {}], ["eas
   if (process.argv.includes("--print")) console.log(name, JSON.stringify(list, null, 1)); else assert.deepEqual(list, KEPT[name], name);
 }
 
-assert.match(S.unwritten({layers: [plating, {...plating, material: "OSP"}]}, ["finish"]), /second surface finish/); // KiCad has one
+assert.match(WaffleStackupMaterials.unwritten({layers: [plating, {...plating, material: "OSP"}]}, ["finish"]), /second surface finish/); // KiCad has one
 // Each side has its own colour, also on a board with one copper layer, and a loss tangent goes to its own dielectric.
 const colorsOf = doc => { const {mask, silk} = WaffleStackup.boardColors(doc); return {mask, silk, layers: doc.stackup.layers.filter(l => l.color && /Mask|Overlay/.test(l.type)).map(l => l.name + " " + l.color)}; };
 const view = "3DCONFIGURATION=`RECORD=Board`CFG3D.TOPSOLDERMASKCOLOR=1`CFG3D.BOTSOLDERMASKCOLOR=512`CFG3D.TOPSILKSCREENCOLOR=196608`CFG3D.BOTSILKSCREENCOLOR=4";

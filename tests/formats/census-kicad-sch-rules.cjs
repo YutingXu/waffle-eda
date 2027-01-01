@@ -61,7 +61,7 @@ const CASES = [
   // search words, filters and fields of a library symbol
   [C, "lib_symbols/symbol/property.value", m => { delete def(m, part(m, "FL1")).parameters.Keywords; }],
   [C, "lib_symbols/symbol/property.value", m => { def(m, part(m, "FL1")).parameters["Footprint filters"] = "L_*"; }],
-  [C, "lib_symbols/symbol/property.name", m => { pinOf(m, "FL1", "1").partSwapGroup = "1"; }],  // ki_locked
+  [C, "lib_symbols/symbol.lib_id", m => { delete def(m, part(m, "FL3")).parameters.Keywords; }],  // the second definition of one symbol
   [C, "lib_symbols/symbol/property.value", m => { part(m, "FL1").parameters.Height = "2"; }],
   [C, "lib_symbols/symbol/property.value", (m, r) => dropReport(r, "component-field")],  // "Shelf", which the placed symbol does not have
   // a copy of a library symbol changed in its sheet

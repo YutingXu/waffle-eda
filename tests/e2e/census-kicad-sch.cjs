@@ -268,9 +268,11 @@ const ownField = (symbol, name) => symbol.node.find(c => isL(c) && c[0] === "pro
 const entryName = id => String(id).split(":").pop();
 const drawingOf = def => JSON.stringify([def?.symbol?.shapes, (def?.symbol?.pins || []).map(({nativeId, nativeIdOwner, ...pin}) => pin)]);
 
+const sameSymbol = (a, b) => drawingOf(a) === drawingOf(b) && ["name", "description", "prefix", "value", "parameters"].every(k => JSON.stringify(a?.[k]) === JSON.stringify(b?.[k]));
+
 // A field of a library symbol: the definition holds it, or the parts do that KiCad copied it to.
 function libFieldHeld(v, d, e, ctx) {
-  const k = e.fields.name, value = String(e.fields.value ?? ""), has = key => !value.trim() || d.parameters?.[key] === value.trim();
+  const k = e.fields.name, value = String(e.fields.value ?? ""), has = key => d.parameters?.[key] === value.trim();
   if (k === "Reference") return d.prefix === (value.replace(/[?\d]+$/, "") || "U");
   if (k === "Value") return !value || d.value === value;
   if (k === "Footprint") return !value || d.footprintName === entryName(value);
@@ -278,12 +280,17 @@ function libFieldHeld(v, d, e, ctx) {
   if (k === "Description" || k === "ki_description") return (d.description || "") === value;
   if (k === "ki_keywords") return has("Keywords");
   if (k === "ki_fp_filters") return has("Footprint filters");
-  // Units that must not be exchanged: Waffle exchanges only those in a swap group.
-  if (k === "ki_locked") return d.symbol.pins.every(pin => !pin.partSwapGroup);
-  return has(k) || placedItems(e.parent, ctx).some(it => it.parameters?.[k] === value);
+  // Each placed symbol has the field: with this value, which its part holds, or with one of its own.
+  const placed = placedSymbols(e.parent, ctx).map(p => [ownField(p, k), placedItem(p, ctx)]);
+  return has(k) || placed.some(([own]) => own === value) && placed.every(([own, it]) => own !== undefined && (own !== value || it?.parameters?.[k] === value));
 }
 const REPLACED = "Every placed symbol has a field of its own in place of this one; the census checks that.";
 const replaced = (e, ctx) => {
+  if (e.fields.name === "ki_locked") {
+    const symbols = placedItems(e.parent, ctx).map(it => ctx.defs.get(it.def)?.symbol);
+    return symbols.length > 0 && !symbols.some(s => s?.parts > 1) && "A symbol with one unit has no units to exchange.";
+  }
+  if (!String(e.fields.value ?? "").trim()) return "An empty field of a library symbol holds nothing.";
   const placed = placedSymbols(e.parent, ctx), own = placed.map(p => ownField(p, e.fields.name));
   return !!e.fields.value && !/^(Reference|Value|Datasheet|Description|ki_.*)$/.test(e.fields.name) && placed.length > 0 && own.every(v => v !== undefined && v !== e.fields.value) && REPLACED;
 };
@@ -371,7 +378,9 @@ const KINDS = {
     },
     fields:{
       // A copy changed in this sheet has a name of its own here; its definition keeps the library symbol's.
-      lib_id:{held:(v, d, e, ctx) => placedSymbols(e, ctx).every(p => d.name === entryName(p.fields.lib_id))},
+      // Each footprint the placed symbols name makes a definition of its own: all must say the same as this one.
+      lib_id:{held:(v, d, e, ctx) => placedSymbols(e, ctx).every(p => d.name === entryName(p.fields.lib_id)) &&
+        placedItems(e, ctx).every(it => it.kind !== "part" || sameSymbol(ctx.defs.get(it.def), d))},
       power:{outside:"KiCad power symbol marker; placed power symbols become native Waffle power ports."},
       "pin_names.offset":{outside:STYLE}, "pin_names.hide":{outside:STYLE}, pin_names:{outside:STYLE},
       pin_numbers:{outside:STYLE}, exclude_from_sim:{outside:STYLE}, in_bom:{outside:STYLE}, on_board:{outside:STYLE},

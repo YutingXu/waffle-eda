@@ -1478,11 +1478,17 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   const [result] = I.readSet([file("census.kicad_sch", text)], {fidelity: {add, track() {}, produced() {}, note() {}}}), doc = result.documents[0];
   const defOf = ref => result.library.find(d => d.id === doc.items.find(i => i.ref === ref).def);
   assert.deepEqual(defOf("FL1").parameters, {DATASHEET: "https://example.com/filter.pdf", Keywords: "EMI filter", "Footprint filters": "L_* Filter*"});
-  assert.deepEqual(defOf("FL2").parameters, {}, "a copy changed in the sheet has its own");
-  assert.deepEqual(dropped.sort(), ["A label keeps its net class and no other field.", "The placed symbol does not have this field of its library symbol."]);
+  assert.deepEqual(defOf("FL2").parameters, {Keywords: "line filter"}, "a copy changed in the sheet has its own");
+  assert.deepEqual(dropped.sort(), ["A label keeps its net class and no other field.", "A placed symbol does not have this field of its library symbol.", "A placed symbol does not have this field of its library symbol."]);
+  // The lock on the units of a symbol is reported; with one unit there is nothing to lock.
+  const locked = fixture("root.kicad_sch").replace(/\(symbol "[^":]*:[^"]*"/g, '$& (property "ki_locked" "" (at 0 0 0))'), at = dropped.length;
+  I.readSet([file("root.kicad_sch", locked)], {fidelity: {add, track() {}, produced() {}, note() {}}});
+  assert.equal(dropped.slice(at).filter(r => /no lock on the units/.test(r)).length, 1);
   const project = A.project("Fields"); project.documents = result.documents; project.library = result.library;
   const out = WaffleKiCadSchematic.exportSheet(project, doc).content, again = I.readSet([file("again.kicad_sch", out)])[0];
   assert.equal(out.match(/"ki_keywords" "EMI filter"/g)?.length, 1);
+  Object.assign(defOf("FL2").parameters, {Keywords: "", KEYWORDS: "other case", "Footprint Filters": "R_*"});
+  for (const text of [WaffleKiCadSchematic.exportSheet(project, doc).content, [WaffleKiCadLibraryExport.exportSymLib([defOf("FL2")])].flat().map(f => f.content).join("")]) assert.match(text, /"ki_keywords" "other case"[^]*"ki_fp_filters" "R_\*"/);
   assert.doesNotMatch(out, /"(Keywords|Footprint filters)"/, "not fields of the placed symbol");
   assert.deepEqual(again.library.find(d => d.id === again.documents[0].items.find(i => i.ref === "FL1").def).parameters, defOf("FL1").parameters);
   console.log("PASS KiCad sheet: search words, footprint filters and fields of library symbols; fields of labels");

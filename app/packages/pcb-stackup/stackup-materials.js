@@ -382,7 +382,27 @@ globalThis.WaffleStackupMaterials = (() => {
     return out;
   }
 
+  const layersOf = stack => [stack, ...(stack?.substacks || [])].flatMap(s => s?.layers || []);
+  // What a file that keeps only the fields `kept` of a saved stack leaves out, for the export report: "" for nothing.
+  const UNWRITTEN = Object.freeze({color:"layer colours", material:"materials", ink:"silkscreen material", dk:"dielectric constants", df:"loss tangents", dkFreq:"frequency data", dispersion:"frequency data",
+    dkTable:"frequency data", glassStyle:"glass and resin", resinPct:"glass and resin", foil:"copper foils", roughness:"copper foils", finish:"surface finish", second:"second surface finish", conductivity:"finish properties", rfLossFactor:"finish properties"});
+  function unwritten(stack, kept) {
+    const layers = layersOf(stack), first = layers.find(l => l.type === "Surface Finish");
+    const has = l => l.type === "Surface Finish" ? [!kept.includes("finish") ? "finish" : l.material !== first.material && "second", ["conductivity", "rfLossFactor"].find(k => l[k] != null)]
+      : Object.keys(l).filter(k => l[k] != null && l[k] !== "" && !(k === "material" && /^(Signal|Plane)$/.test(l.type))).map(k => k === "material" && l.type === "Overlay" ? "ink" : k);
+    const words = [...new Set(layers.flatMap(has).filter(k => !kept.includes(k)).map(k => UNWRITTEN[k]).filter(Boolean))];
+    return words.length ? "The layer stack was written without its " + words.join(", ").replace(/, ([^,]*)$/, " and $1") + "." : "";
+  }
+
+  // The surface finish of an imported stack can have no known thickness (0). A stack-up for the fabricator leaves it out and says so.
+  const unknownFinish = l => l.type === "Surface Finish" && !(l.thickness > 0);
+  function unknownFinishNote(stack, format) {
+    const names = [...new Set(layersOf(stack).filter(unknownFinish).map(l => l.material || l.name))];
+    return names.length ? "The thickness of the surface finish (" + names.join(", ") + ") is not known, so the " + format + " stack-up leaves it out." : "";
+  }
+
   return Object.freeze({
+    unwritten, unknownFinish, unknownFinishNote,
     LAMINATES, GLASS_STYLES, COPPER_FOILS, SOLDER_MASKS, SURFACE_FINISHES, PRINTS, FINISH_COLORS, finishColor, namedColor, colorName, coreColor,
     DISPERSION_MODES, FOIL_MODELS, FOIL_NUM_FIELDS,
     hasDk, hasDf, num, cleanDkTable, cleanRoughness,

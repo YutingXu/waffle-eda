@@ -164,7 +164,7 @@ globalThis.WaffleIPC2581 = (() => {
           rows.push({layer: seenCopper ? "SOLDERMASK_BOTTOM" : "SOLDERMASK_TOP", l});
         } else if (l.type === "Stiffener") {
           rows.push({layer: ensureSurface("Stiffener", seenCopper), l});
-        } else if (l.type === "Surface Finish" && revC && l.thickness > 0) { // an imported one has no known thickness
+        } else if (l.type === "Surface Finish" && revC && !WaffleStackupMaterials.unknownFinish(l)) {
           rows.push({layer: ensureSurface("Surface Finish", seenCopper), l});
         }
       }
@@ -172,6 +172,8 @@ globalThis.WaffleIPC2581 = (() => {
     };
     if (stack && stackCopper.length === model.stack.length && stackCopper.every((l, i) => l.key === model.stack[i])) {
       stackRows.push(...mapStackRows(stack.layers));
+      const unknown = revC && WaffleStackupMaterials.unknownFinishNote(stack, "IPC-2581");
+      if (unknown) warnings.push(unknown);
       if (revC && ST?.substacks && stack.substacks?.length) {
         const subs = ST.substacks(stack);
         const usedStackupNames = new Set(["PRIMARY"]);

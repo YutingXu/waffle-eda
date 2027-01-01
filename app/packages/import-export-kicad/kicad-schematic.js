@@ -27,8 +27,7 @@ globalThis.WaffleKiCadSchematic = (() => {
     if (!(A.unitCount(def) > 1) && A.displayModesOf(def.symbol).length < 2 && new Set(pins.map(p => p.number)).size < pins.length) report("Repeated pin numbers in a symbol require review of stacked pins or multiple units.");
     if (pins.some(p => KR.wafflePinElectricalToKiCad(p) === "unspecified")) report("Pins without an unambiguous electrical type use KiCad unspecified. Review their ERC types.");
     const units = WaffleKiCadLibraryExport.symbolUnits(def, entry, {local, pinAt: n => pinPoints[n], mode, passive, note: report});
-    const props = [["Reference",def.prefix||"U"],["Value",def.value||def.name],["Footprint",def.footprint?.name?KR.footprintId(def.footprint.name):""],["Datasheet",datasheet(def)],
-      ...[["ki_keywords",def.parameters?.Keywords],["ki_fp_filters",def.parameters?.["Footprint filters"]]].filter(([,value])=>value)];
+    const props = [["Reference",def.prefix||"U"],["Value",def.value||def.name],["Footprint",def.footprint?.name?KR.footprintId(def.footprint.name):""],["Datasheet",datasheet(def)], ...KR.searchFields(def.parameters)];
     return ["(symbol "+q(cached),...units.flags,"(in_bom yes) (on_board yes)",...props.map(([key,value],i)=>property(key,value,[0,0],0,1.27,i>1)),...units.lines,")"].join("\n      ");
   }
 
@@ -361,7 +360,7 @@ globalThis.WaffleKiCadSchematic = (() => {
         const footprint=kicadOwn||linked.get(i.link)||i.footprintName||A.resolveFootprint(def,i)?.name||def.footprint?.name||def.footprintName||"";
         if(footprint)report("Assigned footprints use the Waffle library nickname. Linked exported boards embed their footprints. Adding fresh footprints in KiCad requires a matching footprint library or reassignment.");
         // The part's own fields and those its definition gives every part. Search words and footprint filters are the symbol's (makeLibrary).
-        const propAngle=cardinal%180,named=new Set(["KEYWORDS","FOOTPRINT FILTERS",...Object.keys(i.parameters||{}).map(k=>k.toUpperCase())]);
+        const propAngle=cardinal%180,named=new Set([...Object.keys(KR.SEARCH_NAMES),...Object.keys(i.parameters||{}).map(k=>k.toUpperCase())]);
         const own={...Object.fromEntries(Object.entries(def.parameters||{}).filter(([k])=>!named.has(k.toUpperCase()))),...i.parameters};
         const fields=[property("Reference",i.ref,textAt(i.refAt,0),propAngle,1.72,i.showRef===false,i.refAt||vertical?"left":""),
           property("Value",i.value,textAt(i.valueAt,1),propAngle,1.45,i.showValue===false,i.valueAt||vertical?"left":""),

@@ -953,7 +953,7 @@ globalThis.WaffleKiCad = (() => {
     const uniformSingle=singleLayer&&!(doc.stackup?.bends?.length)&&!(doc.stackup?.stiffeners?.length)&&(doc.stackup?.substacks?.length||0)<=1&&(doc.stackup?.regions?.length||0)<=1;
     const flexLoss=uniformSingle?"":WaffleFlexTransfer.loss(doc,"KiCad"),flexDrawing=flexLoss?WaffleFlexTransfer.drawing(WaffleRigidFlex.regionsResolved(doc,defs),"Mechanical"):[];
     for(const o of flexDrawing)boardObjects.push(...graphic(o,null,o.id));
-    const unwritten=WaffleStackup.unwritten(doc.stackup,["color","material","ink","dk","df","finish"]);
+    const unwritten=WaffleStackupMaterials.unwritten(doc.stackup,["color","material","ink","dk","df","finish"]);
     if(unwritten){addNote(unwritten);observer?.observed(doc,{id:"stack-fields"},"Layer stack","approximated",unwritten);}
     if(flexLoss){
       addNote(flexLoss+(flexDrawing.length?" Their outlines and bend lines are drawn on Dwgs.User for reference.":""));

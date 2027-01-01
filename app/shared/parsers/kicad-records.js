@@ -393,6 +393,9 @@ globalThis.WaffleKiCadRecords = (() => {
     const text = key => String(props[key] ?? "").trim(), datasheet = text("Datasheet");
     return Object.fromEntries([["DATASHEET", datasheet === "~" ? "" : datasheet], ["Keywords", text("ki_keywords")], ["Footprint filters", text("ki_fp_filters")]].filter(([, value]) => value));
   }
+  // The search words and footprint filters among a definition's parameters, as KiCad's own fields. Waffle reads names in any case.
+  const SEARCH_NAMES = Object.freeze({KEYWORDS: "ki_keywords", "FOOTPRINT FILTERS": "ki_fp_filters"});
+  const searchFields = parameters => Object.entries(parameters || {}).filter(([key, value]) => value && Object.hasOwn(SEARCH_NAMES, key.toUpperCase())).map(([key, value]) => [SEARCH_NAMES[key.toUpperCase()], String(value)]);
 
   // ---------------------------------------------------------------- 3D models of a footprint
   // The (model ...) records of a footprint (board file, library file) -> {kept: {model3d, bodyModels}, rows}. The first is the
@@ -448,7 +451,7 @@ globalThis.WaffleKiCadRecords = (() => {
     PAD_SHAPES_FROM_KICAD, signedArea, parametricPad,
     PIN_ELECTRICAL_FROM_KICAD, PIN_ELECTRICAL_TO_KICAD, kicadPinElectricalToWaffle, wafflePinElectricalToKiCad,
     kicadPinStyleToWaffle, wafflePinStyleToKiCad, LABEL_IO_FROM_KICAD,
-    nameFor, safeName, footprintId, sourceUuid, repeatedSources, symbolUuid, sheetSymbolUuid, sheetUuid, keyOf, sourceKey, keyUuid, settledMid, datasheetOf, symbolParameters
+    nameFor, safeName, footprintId, sourceUuid, repeatedSources, symbolUuid, sheetSymbolUuid, sheetUuid, keyOf, sourceKey, keyUuid, settledMid, datasheetOf, symbolParameters, searchFields, SEARCH_NAMES
   });
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleKiCadRecords;

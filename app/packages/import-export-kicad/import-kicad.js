@@ -1839,6 +1839,15 @@ globalThis.WaffleKiCadImport = (() => {
     doc.schDrawing = {width:w, height:h, grid:2.54, border:true, zones:false, frame:[]};
   }
 
+  // The fields of a library symbol that the import leaves out, each reported once. A part has the fields KiCad copied to its symbol.
+  function lostLibraryFields(audit, seen, lib, parts, fields) {
+    for (const p of all(lib, "property")) {
+      const reason = seen.has(p) ? "" : p[1] === "ki_locked" ? parts > 1 && "Waffle has no lock on the units of a symbol. It exchanges only units in a swap group, and KiCad will exchange these."
+        : String(p[2] ?? "").trim() && !fields[p[1]] && !isPrivate(p) && !/^(Reference|Value|Footprint|Datasheet|Description|ki_.*)$/.test(p[1]) && "A placed symbol does not have this field of its library symbol.";
+      if (reason) { seen.add(p); audit.record("component-field", "dropped", p, null, reason); }
+    }
+  }
+
   function readSheet(name, text, sink) {
     const t = typeof text === "string" ? WaffleSexpr.parse(text) : text;
     if (t[0] !== "kicad_sch") throw Error("This is not a KiCad schematic (kicad_sch).");
@@ -1925,11 +1934,9 @@ globalThis.WaffleKiCadImport = (() => {
           symbols.set(key, entry = {def, parts: geo.parts});
           if (observeLib) {
             seenLibs.add(lib); audit.record("symbol-definition", "kept", lib, def);
-            // A part has the fields KiCad copied to its symbol.
-            for (const p of all(lib, "property")) if (String(p[2] ?? "").trim() && !fields[p[1]] && !isPrivate(p) && !/^(Reference|Value|Footprint|Datasheet|Description|ki_.*)$/.test(p[1]))
-              audit.record("component-field", "dropped", p, null, "The placed symbol does not have this field of its library symbol.");
           }
         }
+        if (audit) lostLibraryFields(audit, seenLibs, lib, entry.parts, fields);
         const def = entry.def, parameters = {};
         for (const key of Object.keys(fields)) if (!["Reference", "Value", "Footprint"].includes(key) && fields[key][2]) F().put(parameters, key === "Datasheet" ? "DATASHEET" : key, String(fields[key][2]));
         const item = {id: A.id(), kind: "part", def: def.id, ref, value, link: linkOf(uuid), pinNets: {}, x, y, angle};
