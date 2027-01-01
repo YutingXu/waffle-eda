@@ -43,11 +43,11 @@ globalThis.WafflePourAnim = (() => {
   const dur = (name, fallback) => { try { const v = M()?.duration?.(name); return Number.isFinite(v) ? v : fallback; } catch { return fallback; } };
   const host = () => G.WaffleNavHost || null;
 
-  let run = null, version = 0, anims = new WeakMap(), raf = 0, timer = 0, overlayAt = 0, attached = false;
+  let run = null, version = 0, anims = new WeakMap(), raf = 0, timer = 0, overlayAt = 0, attachedHost = null, attachedPower = null, hostOffs = [], powerOff = null;
   const stats = {runs: 0, animated: 0, frames: 0, boardFrames: 0, overlayFrames: 0, reveals: 0, cheapReveals: 0, maxTickMs: 0, lastTickMs: 0, slowTicks: 0};
 
   // ---------------------------------------------------------------- run lifecycle
-  const sameDoc = (R, doc) => !!doc && (doc === R.doc || (R.docId != null && doc.id === R.docId));
+  const sameDoc = (R, doc) => !!doc && doc === R.doc;
   function boundsOf(regions, into) {
     for (const r of regions || []) {
       const b = r?.bounds;
@@ -66,14 +66,23 @@ globalThis.WafflePourAnim = (() => {
     for (const p of pts) { if (!Array.isArray(p) || !Number.isFinite(+p[0]) || !Number.isFinite(+p[1])) return null; xy[n++] = +p[0]; xy[n++] = +p[1]; }
     return xy;
   }
-  // Is the stored copper shown now (pourState "source")? A stale board hides it, so a pour waiting for its
-  // reveal shows nothing rather than stale copper.
-  function shownNow(doc) {
+  // Which stored regions are currently shown on screen before the run starts:
+  // true (all stored regions), false (none), or a Set of shown regions (partial board).
+  function shownNow(doc, hadFault) {
     try {
-      const H = host(), v = H?.view?.(), defs = H?.defs?.();
-      if (v?.pourState && defs) return v.pourState(doc, defs) === "source";
+      const H = host(), v = H?.view?.(), defs = H?.defs?.(), project = H?.project?.();
+      const PP = G.WafflePolygonPour;
+      if (PP?.displayState && PP?.displayPours && defs) {
+        const opts = project ? {project} : undefined;
+        const state = PP.displayState(doc, defs, opts);
+        if (state === "source") return !hadFault;
+        if (state === "partial") return new Set(PP.displayPours(doc, defs, opts));
+        return false;
+      }
+      if (hadFault) return false;
+      if (v?.pourState && defs) return v.pourState(doc, defs, project) === "source";
     } catch { /* no editor */ }
-    return true;
+    return !hadFault;
   }
   function begin(o) {
     const doc = o?.doc, ids = Array.isArray(o?.ids) ? o.ids : null;
@@ -85,13 +94,14 @@ globalThis.WafflePourAnim = (() => {
     ids.forEach((id, k) => { if (!order.has(id)) order.set(id, k); });
     for (const r of pours) if (r?.polygon != null && order.has(r.polygon)) { let l = byPolygon.get(r.polygon); if (!l) byPolygon.set(r.polygon, l = []); l.push(r); }
     for (const i of doc.items || []) if (i?.kind === "polygon" && order.has(i.id)) items.set(i.id, i);
-    const showOld = shownNow(doc);
+    const showOld = shownNow(doc, !!o.hadFault);
+    const oldFor = id => !showOld ? [] : showOld === true ? byPolygon.get(id) || [] : (byPolygon.get(id) || []).filter(r => showOld.has(r));
     const list = [...order.keys()].map((id, k) => ({
-      id, k, phase: WAIT, solveAt: 0, old: showOld ? byPolygon.get(id) || [] : [], preview: null, regions: null,
+      id, k, phase: WAIT, solveAt: 0, old: oldFor(id), preview: null, regions: null,
       outline: outlineOf(items.get(id)), path: null, start: -1, ms: 0, p: 0, x0: 0, x1: 0, y0: 0, y1: 0, edge: 0, flash: 0, flashMs: 0,
       aNew: {alpha: 1, clip: null}, aOld: {alpha: 1, clip: null}, aPrev: {alpha: .45, clip: null},
     }));
-    run = {token: o.token, doc, docId: doc.id ?? null, list, byId: new Map(list.map(s => [s.id, s])), next: 0, struct: 0,
+    run = {token: o.token, doc, project: host()?.project?.() ?? null, list, byId: new Map(list.map(s => [s.id, s])), next: 0, struct: 0,
       committed: null, ended: false, cached: null, cachedKey: null, cachedStruct: -1, lastStart: null, level: level(), cheapAt: -Infinity};
     stats.animated++;
     attach();
@@ -187,11 +197,11 @@ globalThis.WafflePourAnim = (() => {
     return out;
   }
   // How a region paints during the run: {alpha, clip: [x0, x1] in board mm or null}, or null for as stored.
-  const of = region => run && region ? anims.get(region) || null : null;
+  const of = (region, doc) => run && region && (doc === undefined || sameDoc(run, doc)) ? anims.get(region) || null : null;
   // The same for the GPU renderer, in its framebuffer's pixels: {alpha, x0, x1} (scissor columns, full
   // height), false to skip the region, null for as stored. cam: canvas.js I.cam().
-  function gpu(region, cam, W) {
-    const a = of(region);
+  function gpu(region, cam, W, doc) {
+    const a = of(region, doc);
     if (!a) return null;
     if (!(a.alpha > 0)) return false;
     if (!a.clip) return {alpha: a.alpha, x0: 0, x1: W};
@@ -200,7 +210,7 @@ globalThis.WafflePourAnim = (() => {
     const p = px(a.clip[0]), q = px(a.clip[1]), x0 = Math.min(p, q), x1 = Math.max(p, q);
     return x1 > x0 ? {alpha: a.alpha, x0, x1} : false;
   }
-  const active = doc => !!run && (doc == null || sameDoc(run, doc));
+  const active = doc => !!run && (doc === undefined || sameDoc(run, doc));
 
   // ---------------------------------------------------------------- the frame loop
   function slowBoard() {
@@ -362,15 +372,25 @@ globalThis.WafflePourAnim = (() => {
   const OVERLAY = Object.freeze({overlay});
   function attach() {
     readAccent();
-    if (attached) return;
+    if (G.WafflePower?.onChange && attachedPower !== G.WafflePower) {
+      powerOff?.(); powerOff = null;
+      attachedPower = G.WafflePower;
+      const off = G.WafflePower.onChange(state => { if (!state.visible || state.efficient) stop(); });
+      if (typeof off === "function") powerOff = off;
+    }
     const H = host();
-    if (!H?.addRenderer) return;
-    attached = true;
-    H.addRenderer((d, info) => run && info?.active && sameDoc(run, d) ? OVERLAY : null);
+    if (!H || attachedHost === H) return;
+    for (const off of hostOffs.splice(0)) off?.();
+    attachedHost = H;
+    const keep = fn => { if (typeof fn === "function") hostOffs.push(fn); };
+    keep(H.addRenderer?.((d, info) => run && info?.active && sameDoc(run, d) ? OVERLAY : null));
     // Another document on screen: its frames never show the run, so the run ends there (the document keeps
     // whatever the pipeline commits).
-    H.on?.("document", () => { if (run && !sameDoc(run, H.doc?.())) stop(); });
-    G.WafflePower?.onChange?.(state => { if (!state.visible || state.efficient) stop(); });
+    keep(H.on?.("document", () => { if (run && !sameDoc(run, H.doc?.())) stop(); }));
+    // Project replacement (including Undo adopt, which emits "replace" before mutating doc) stops the run.
+    keep(H.on?.("replace", () => { if (run) stop(); }));
+    // Any authored change during the post-commit reveal tail stops it immediately.
+    keep(H.on?.("change", detail => { if (run?.ended && detail?.source !== "pours") stop(); }));
   }
 
   return Object.freeze({begin, solving, needsPreview, preview, done, end, display, of, gpu, active, stop,

@@ -315,11 +315,12 @@ async function snapGridAndKeys(browser) {
     const restore = button(keys, "Restore defaults…");
     assert.equal(await restore.isDisabled(), true, "nothing to restore without a binding of yours");
     await page.evaluate(() => WaffleKeymap.setBindings("save", ["F7"]));
-    await keys.locator('tr[data-command="save"] .ui-badge', {hasText:"User"}).waitFor();
+    const resetSave = button(keys.locator('tr[data-command="save"]'), "Reset Save project");
+    await resetSave.waitFor();
     assert.equal(await restore.isDisabled(), false);
     await restore.click();
     await button(dialog(page, "Restore defaults for keyboard shortcuts?"), "Restore defaults").click();
-    await keys.locator('tr[data-command="save"] .ui-badge', {hasText:"User"}).waitFor({state:"detached"});
+    await resetSave.waitFor({state:"detached"});
     await keys.getByText("All bindings reset to the preset.").waitFor();
     await button(keys, "Close").click();
     await keys.waitFor({state:"hidden"});

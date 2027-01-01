@@ -373,7 +373,7 @@ globalThis.WaffleImportReports = (() => {
     if (!records().length || model === host.project() || !model?.documents?.some(d => d.sourceName || d.sourceRules || d.kicadUuid) &&
         !model?.library?.some(d => d.sourceName || d.source)) return model;
     const [projection] = await globalThis.WaffleLazy.need(["WaffleTranslatorProvenance", "WaffleSignals"]);
-    return projection.separate(Waffle.clone(model), {});
+    return Waffle.attachProject(projection.separate(Waffle.clone(model), {}));
   }
   async function restoreAppearance(project, doc, ctx) {
     const original = await ctx.pickFile([".SchDoc"]);

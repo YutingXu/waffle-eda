@@ -39,9 +39,10 @@ const board = {id: "pcb1", kind: "pcb", items: [
   {id: "b", kind: "polygon", points: [[20, 0], [30, 0], [30, 10], [20, 10]]},
   {id: "c", kind: "polygon", points: [[60, 0], [70, 0], [70, 10], [60, 10]]}],
   pcbDrawing: {pours: [oldA, oldB, other]}};
+let currentDoc = board, currentProject = {format: "atrium", name: "Live", documents: [board], library: []};
 globalThis.WaffleNavHost = {
   addRenderer: f => { renderers.push(f); return () => {}; }, on: (t, f) => { (listeners[t] ||= []).push(f); return () => {}; },
-  doc: () => board, defs: () => new Map(), view: () => ({pourState: () => "source"}),
+  doc: () => currentDoc, defs: () => new Map(), project: () => currentProject, view: () => ({pourState: () => "source"}),
   redraw: () => { redraws++; }, redrawOverlay: () => { overlays++; },
 };
 require("../../app/shell/workbench/editor-motion.js");
@@ -205,6 +206,193 @@ const shown = () => A.display(board, board.pcbDrawing.pours);
   assert.equal(P.simplify(dot, .01).length, 6, "a sub-tolerance ring keeps a triangle");
   assert.equal(typeof P.lod.enabled, "boolean");
   assert.equal(P.lodRings({}, {count: 1, data: ""}), null, "no Canvas context: no LOD");
+}
+
+// ---- document identity, replace/change lifecycle, shownNow, keyOf stability, paintPatch isolation ---
+{
+  const P = globalThis.WafflePourPaint;
+  const liveOldA = R("a", 0, 10), liveOldB = R("b", 20, 30), cloneA = R("a", 0, 10);
+  board.pcbDrawing = {pours: [liveOldA, liveOldB, other]};
+  const deepClone = {...board, pcbDrawing: {pours: [cloneA]}};
+  const shallowClone = {...board, items: [...board.items]};   // like WaffleVariants.apply: shares pcbDrawing & regions
+  const cam = [5, 5, 10, false, 100, 100, 2];
+  const tok = {}, newA = [R("a", 1, 9)], newB = [R("b", 21, 29)], newC = [R("c", 61, 69)];
+  assert.equal(A.begin({doc: board, ids, estimateMs: 1000, token: tok}), true);
+  assert.equal(A.run.project, currentProject, "begin() captures host project");
+  A.solving(tok, "a"); A.done(tok, "a", newA);
+  step(16, 2);
+  // Mid-run reveal: live board animates, clones with same doc.id are untouched.
+  assert.equal(A.active(board), true, "live board is active");
+  assert.equal(A.active(), true, "active() with no arg reports whether any run is active");
+  assert.equal(A.active(null), false, "active(null) explicitly opts out of animation");
+  assert.equal(A.active(deepClone), false, "deep clone with same doc.id is not active");
+  assert.equal(A.active(shallowClone), false, "shallow clone with same doc.id is not active");
+  assert.equal(A.display(deepClone, deepClone.pcbDrawing.pours), deepClone.pcbDrawing.pours, "deep clone keeps its own pours mid-run");
+  assert.equal(A.display(shallowClone, shallowClone.pcbDrawing.pours), shallowClone.pcbDrawing.pours, "shallow clone keeps its own pours mid-run");
+  assert.equal(renderers.at(-1)(deepClone, {active: true}), null, "overlay does not attach to a cloned doc with same id");
+  assert.ok(A.of(liveOldA, board)?.clip, "live board's revealing region keeps its sweep clip");
+  assert.equal(A.of(liveOldA, shallowClone), null, "shallow clone sharing region object gets no sweep clip/alpha");
+  assert.equal(A.of(liveOldA, null), null, "explicit non-animated paint gets no sweep clip/alpha");
+  assert.ok(A.gpu(liveOldA, cam, 200, board), "GPU scissor applies on live board");
+  assert.equal(A.gpu(liveOldA, cam, 200, shallowClone), null, "GPU scissor does not leak to shallow clone sharing region");
+  assert.equal(A.gpu(liveOldA, cam, 200, null), null, "GPU scissor does not leak to non-animated paint");
+  // paintWith forwards doc so shared regions on clones/print do not get clipped or faded.
+  const paintCheck = docArg => {
+    let clips = 0, fills = 0;
+    const ctx = {globalAlpha: 1, save() {}, restore() {}, beginPath() {}, rect() {}, clip() { clips++; }};
+    P.paintWith(ctx, liveOldA, () => { fills++; }, docArg);
+    return {clips, fills, alpha: ctx.globalAlpha};
+  };
+  assert.deepEqual(paintCheck(board), {clips: 1, fills: 1, alpha: 1}, "live board paintWith applies sweep clip");
+  assert.deepEqual(paintCheck(shallowClone), {clips: 0, fills: 1, alpha: 1}, "shallow clone paintWith skips live sweep clip");
+  assert.deepEqual(paintCheck(null), {clips: 0, fills: 1, alpha: 1}, "print/null paintWith skips live sweep clip");
+
+  // Post-commit reveal tail (R.ended === true): rendering a clone with a different pcbDrawing.pours
+  // array must NOT stop() the live board's animation.
+  A.done(tok, "b", newB); A.done(tok, "c", newC);
+  board.pcbDrawing.pours = [other, ...newA, ...newB, ...newC];
+  A.end(tok, {committed: true});
+  assert.ok(A.run && A.run.ended, "post-commit reveal tail is running");
+  assert.equal(A.active(deepClone), false, "deep clone is still inactive during post-commit reveal");
+  assert.equal(A.display(deepClone, deepClone.pcbDrawing.pours), deepClone.pcbDrawing.pours, "deep clone display returns its own list during reveal tail");
+  assert.ok(A.run && A.active(board), "displaying a clone during post-commit reveal must not stop the live run");
+  // A derived pours change event does NOT stop the reveal tail, while any authored change DOES even when pours reference is unchanged.
+  for (const fn of listeners.change || []) fn({source: "pours"});
+  assert.ok(A.run && A.run.ended, "derived pours change does not stop post-commit reveal");
+  for (const fn of listeners.change || []) fn({source: "edit"});
+  assert.equal(A.run, null, "authored change stops post-commit reveal even without changing pcbDrawing.pours");
+
+  // Undoing/editing the live board's pours array also stops the post-commit reveal cleanly.
+  const tokUndo = {};
+  board.pcbDrawing = {pours: [liveOldA, liveOldB, other]};
+  assert.equal(A.begin({doc: board, ids, estimateMs: 1000, token: tokUndo}), true);
+  A.done(tokUndo, "a", newA); A.done(tokUndo, "b", newB); A.done(tokUndo, "c", newC);
+  board.pcbDrawing.pours = [other, ...newA, ...newB, ...newC];
+  A.end(tokUndo, {committed: true});
+  const undonePours = [liveOldA, liveOldB, other];
+  board.pcbDrawing.pours = undonePours;
+  assert.equal(A.display(board, undonePours), undonePours, "live board undo/edit shows the document immediately");
+  assert.equal(A.run, null, "live board undo/edit stops the post-commit reveal");
+
+  // "replace" stops an active run unconditionally, even when H.doc() still returns the same board object
+  // (editor.js emits "replace" before UNDO.adopt mutates doc in place).
+  const tok2 = {};
+  assert.equal(A.begin({doc: board, ids, estimateMs: 1000, token: tok2}), true);
+  assert.ok(A.active(board));
+  assert.equal(currentDoc, board);
+  for (const fn of listeners.replace || []) fn({switched: false});
+  assert.equal(A.run, null, "replace stops the run even when H.doc() has not swapped identity yet");
+
+  // hadFault: true hides old copper; partial board via WafflePolygonPour preserves valid pours only.
+  const prevPP = globalThis.WafflePolygonPour;
+  try {
+    const tokFault = {};
+    assert.equal(A.begin({doc: board, ids, estimateMs: 1000, token: tokFault, hadFault: true}), true);
+    assert.deepEqual(A.run.byId.get("a").old, [], "hadFault hides old copper when no partial valid set is available");
+    A.stop();
+    globalThis.WafflePolygonPour = {
+      displayState: () => "partial",
+      displayPours: () => [liveOldB, other],
+    };
+    const tokPartial = {};
+    assert.equal(A.begin({doc: board, ids, estimateMs: 1000, token: tokPartial, hadFault: true}), true);
+    assert.deepEqual(A.run.byId.get("a").old, [], "partial board keeps stale/failed pourA hidden");
+    assert.deepEqual(A.run.byId.get("b").old, [liveOldB], "partial board preserves valid pourB during repour");
+    A.stop();
+  } finally {
+    if (prevPP === undefined) delete globalThis.WafflePolygonPour; else globalThis.WafflePolygonPour = prevPP;
+  }
+
+  // Host replacement rebinds listeners cleanly (attachedHost tracking) and unsubscribes old host listeners.
+  const listeners2 = {};
+  let unsubCount = 0;
+  const savedHost = globalThis.WaffleNavHost;
+  try {
+    globalThis.WaffleNavHost = {
+      addRenderer: () => () => { unsubCount++; }, on: (t, f) => { (listeners2[t] ||= []).push(f); return () => { unsubCount++; }; },
+      doc: () => currentDoc, defs: () => new Map(), project: () => currentProject, view: () => ({pourState: () => "source"}),
+      redraw: () => { redraws++; }, redrawOverlay: () => { overlays++; },
+    };
+    const tokRebind = {};
+    assert.equal(A.begin({doc: board, ids, estimateMs: 1000, token: tokRebind}), true);
+    assert.ok((listeners2.replace || []).length > 0, "replacing WaffleNavHost rebinds listeners");
+    for (const fn of listeners2.replace) fn({});
+    assert.equal(A.run, null, "rebound host replace listener stops run");
+  } finally {
+    globalThis.WaffleNavHost = savedHost;
+  }
+  const tokRestore = {};
+  assert.equal(A.begin({doc: board, ids, estimateMs: 1000, token: tokRestore}), true);
+  assert.ok(unsubCount >= 4, "rebinding back to original host unsubscribes previous host listeners");
+  A.stop();
+
+  // Behavioral keyOf stability across step(): live render advances keyOf, non-live renders stay deepEqual.
+  require("../../app/kernel/model/model.js");
+  require("../../app/kernel/model/spatial.js");
+  require("../../app/packages/pcb-editing/pcb-appearance.js");
+  require("../../app/shell/canvas-host/canvas.js");
+  require("../../app/shell/canvas-host/canvas-fast.js");
+  const fakeCtx = new Proxy({}, {get: (o, k) => o[k] ?? (() => {})});
+  const view = WaffleCanvas.create({getContext: () => fakeCtx, getBoundingClientRect: () => ({width: 200, height: 150})});
+  const I = view.internals(), defs = new Map();
+  const foreignProject = {format: "atrium", name: "Foreign", documents: [deepClone], library: []};
+  const tokKey = {};
+  assert.equal(A.begin({doc: board, ids, estimateMs: 1000, token: tokKey}), true);
+  A.solving(tokKey, "a"); A.done(tokKey, "a", newA);
+  step(16, 2);
+  const key = (d, extra) => WaffleCanvasFast.keyOf(I, d, defs, {visibleLayers: ["Top"], layer: "Top", ...extra});
+  const kLive1 = key(board, {project: currentProject, print: false});
+  const kStatic1 = key(board, {project: currentProject, static: true});
+  const kPrint1 = key(board, {project: currentProject, print: true});
+  const kPurpose1 = key(board, {project: currentProject, purpose: "print"});
+  const kClone1 = key(deepClone, {project: currentProject, print: false});
+  const kForeign1 = key(board, {project: foreignProject, print: false});
+  const kDetached1 = key(board, {project: null, print: false});
+  step(16, 2);
+  assert.notDeepEqual(key(board, {project: currentProject, print: false}), kLive1, "keyOf advances across animation step for live render");
+  assert.deepEqual(key(board, {project: currentProject, static: true}), kStatic1, "keyOf stays stable for static: true (without print: true)");
+  assert.deepEqual(key(board, {project: currentProject, print: true}), kPrint1, "keyOf stays stable for print: true");
+  assert.deepEqual(key(board, {project: currentProject, purpose: "print"}), kPurpose1, "keyOf stays stable for purpose: print");
+  assert.deepEqual(key(deepClone, {project: currentProject, print: false}), kClone1, "keyOf stays stable for cloned doc sharing doc.id");
+  assert.deepEqual(key(board, {project: foreignProject, print: false}), kForeign1, "keyOf stays stable for foreign opts.project");
+  assert.deepEqual(key(board, {project: null, print: false}), kDetached1, "keyOf stays stable for explicit project: null");
+  A.stop();
+
+  // WafflePourPaint.view(stored, live) records hook: null for non-live views, and paintPatch clips only the matching doc.
+  const savedSlot = P.displaySlot();
+  const savedPath2D = globalThis.Path2D;
+  try {
+    globalThis.Path2D = class { constructor() { this.rects = []; } rect(...args) { this.rects.push(args); } moveTo() {} lineTo() {} };
+    const {appFile} = require("../support/app-source-paths.cjs");
+    require(appFile("board-shape.js"));
+    require(appFile("polygon-pour.js"));
+    const PP = globalThis.WafflePolygonPour;
+    // Register a real live tile patch on `board` clipping shared region `liveOldA`.
+    board.pcbDrawing = {pours: [liveOldA, other]};
+    const patchObj = {id: "a", doc: board, shown: new Set([0]), alpha: 1, rects: [[0, 0, 5, 5]], path: new Path2D(),
+      region: {layer: "Top", net: "GND", polygon: "a", bounds: [-1, -1, 6, 6], count: 0, data: "", patch: null}};
+    patchObj.region.patch = patchObj;
+    PP.tiles.patches.set("a", patchObj);
+    // displayPours populates tiles.clipped for liveOldA on board.
+    const liveList = PP.displayPours(board);
+    assert.ok(liveList.includes(patchObj.region), "live displayPours includes active tile patch");
+    assert.notEqual(P.view(liveList, true).hook, null, "WafflePourPaint.view(..., true) records display slot version");
+    assert.equal(P.view(liveList, false).hook, null, "WafflePourPaint.view(..., false) records hook: null");
+
+    const patchPaintCheck = docArg => {
+      let clips = 0, fills = 0;
+      const ctx = {globalAlpha: 1, save() {}, restore() {}, clip() { clips++; }, fill() { fills++; }};
+      P.paintWith(ctx, liveOldA, () => { fills++; }, docArg);
+      return {clips, fills};
+    };
+    assert.deepEqual(patchPaintCheck(board), {clips: 1, fills: 1}, "live board paintPatch clips stored region out of tile patch");
+    assert.deepEqual(patchPaintCheck(shallowClone), {clips: 0, fills: 1}, "shallow clone sharing region object is NOT clipped by live board tile patch");
+    assert.deepEqual(patchPaintCheck(null), {clips: 0, fills: 1}, "print/null render sharing region object is NOT clipped by live board tile patch");
+    PP.tiles.patches.clear();
+  } finally {
+    P.setDisplaySlot(savedSlot);
+    if (savedPath2D === undefined) delete globalThis.Path2D; else globalThis.Path2D = savedPath2D;
+  }
 }
 
 console.log("pour-anim: ok");

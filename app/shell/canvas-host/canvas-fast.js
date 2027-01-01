@@ -144,7 +144,7 @@ globalThis.WaffleCanvasFast = (() => {
   // pours' paint hook (polygon-pour.js tile patches: it clips a stored region out of its patch) still
   // applies, with this fill.
   // A Repour All reveal (pour-anim.js) applies too: pcb-pours.js paintWith.
-  function paintPour(ctx, region, viewport) {
+  function paintPour(ctx, region, viewport, doc) {
     const PP = globalThis.WafflePourPaint, alt = PP?.lodRings?.(ctx, region);
     const rings = pourRings(region, viewport, alt);
     if (!rings) return false;
@@ -155,8 +155,8 @@ globalThis.WaffleCanvasFast = (() => {
       for (const xy of rings) { path.moveTo(xy[0], xy[1]); for (let i = 2; i < xy.length; i += 2) path.lineTo(xy[i], xy[i + 1]); }
       ctx.fill(path, "evenodd");
     };
-    if (PP?.paintWith) PP.paintWith(ctx, region, fill);
-    else if (!globalThis.WafflePCBPours?.displaySlot?.()?.paint?.(ctx, region, fill)) fill();
+    if (PP?.paintWith) PP.paintWith(ctx, region, fill, doc);
+    else if (!globalThis.WafflePCBPours?.displaySlot?.()?.paint?.(ctx, region, fill, doc)) fill();
     return true;
   }
 
@@ -195,24 +195,27 @@ globalThis.WaffleCanvasFast = (() => {
   function keyOf(I, doc, defs, opts, v = I.cam(), frame) {
     watchLooks();
     const P = globalThis.WafflePCBAppearance, d = globalThis.document, pcb = doc.kind === "pcb";
-    const pours = pcb && !opts.hidden?.has("Source pours") && doc.pcbDrawing?.pours?.length ? frame?.state ?? I.pourState(doc, defs, opts.project) : null;
+    const live = frame ? frame.live : (I.isLiveRender ? I.isLiveRender(doc, opts) : !opts.static && !opts.print && opts.purpose !== "print");
+    const pours = pcb && !opts.hidden?.has("Source pours") && doc.pcbDrawing?.pours?.length ? frame?.state ?? I.pourState(doc, defs, opts && "project" in opts ? opts.project : undefined, opts) : null;
     const airwires = pcb && opts.showUnrouted && !opts.transientGeometry ? I.connectivity : null;
     const labels = globalThis.WaffleNavHost?.units?.() + (pcb ? "" : new Date().toDateString());
     const lod = pcb ? globalThis.WafflePourPaint?.lod : null, scale = v[2] * v[6];
     // The camera-independent gesture key still needs the global epoch. For an unrotated
     // backing at a known camera, match the device-pixel scale of the pour painter's transform.
     const detail = lod && Number.isFinite(scale) && scale !== 0 ? lod.keyAt?.(Math.sqrt(scale * scale)) : undefined;
+    const PA = live ? globalThis.WafflePourAnim : null, anim = PA?.active?.(doc) ? PA.version : 0;
     const k = [doc, doc.items, defs, airwires, pours, labels, doc.pcbDrawing, doc.outline, doc.outline?.length, doc.grid, doc.origin,
       ...v, I.canvas.width, I.canvas.height, P?.system, P?.opacity, looks, !!globalThis.WaffleStackup?.isPlanning?.(),
-      globalThis.WafflePourAnim?.version, detail ?? lod?.version, d?.scripts?.length, d?.fonts?.status];
+      anim, detail ?? lod?.version, d?.scripts?.length, d?.fonts?.status];
     for (const n of Object.keys(opts).sort()) {
       if (TOP.has(n) || SEL.has(n)) continue;
       if (n === "compiledView") { k.push(n, opts.compiledView?.instanceId || null, opts.compiledView?.rev ?? null); continue; }
       k.push(n); flatInto(k, opts[n]);
     }
     k.push("routeHidden"); flatInto(k, opts.routePreview?.hidden || null);
-    const varProj = opts.project || globalThis.WaffleNavHost?.project?.();
-    if (varProj?.activeVariant && globalThis.WaffleVariants?.signature) k.push("variantSig", WaffleVariants.signature(varProj));
+    const varProj = I.ownerProject ? I.ownerProject(doc, opts?.project) : (opts?.project !== undefined ? opts.project : (globalThis.Waffle?.projectOf?.(doc) || globalThis.WaffleNavHost?.project?.()));
+    const varSig = I.variantSig ? I.variantSig(varProj) : (varProj?.activeVariant ? globalThis.WaffleVariants?.signature?.(varProj) || "" : "");
+    if (varSig) k.push("variantSig", varSig);
     return k;
   }
   function sameKey(a, b, skip) {
@@ -258,7 +261,7 @@ globalThis.WaffleCanvasFast = (() => {
     const resized = e.canvas.width !== I.canvas.width || e.canvas.height !== I.canvas.height;
     // A copy whose surface the GPU process dropped holds no pixels: draw the board afresh.
     if (lost(e.canvas) || e.under && lost(e.under)) { drop(s, doc, e); return false; }
-    const c = I.sync(doc, defs);
+    const c = I.sync(doc, defs, opts?.project);
     if (s.copies.get(doc) !== e) return false;
     const edited = e.rev !== c.rev;
     // The idle frame after an inexact repaint draws everything.
@@ -268,7 +271,7 @@ globalThis.WaffleCanvasFast = (() => {
       if (e.pending?.to !== c.rev || opts.transientGeometry || doc.hopOvers) return false;
       // Airwires are painted with their last completed result while the editor checks connectivity.
       // A new result may affect pixels away from the changed items and invalidates the whole copy.
-      if (doc.kind === "pcb" && opts.showUnrouted) I.airwireConnectivity(doc, defs);
+      if (doc.kind === "pcb" && opts.showUnrouted) I.airwireConnectivity(doc, defs, opts?.project);
     }
     const key = keyOf(I, doc, defs, opts, undefined, frame), sel = selOf(opts);
     const view = pourView(doc, frame), cam = I.cam(), copper = pourDamage(e.pourView, view, Math.abs(cam[2] * cam[6]));
@@ -296,7 +299,7 @@ globalThis.WaffleCanvasFast = (() => {
   const sameSet = (a, b) => { if (a.size !== b.size) return false; for (const x of a) if (!b.has(x)) return false; return true; };
   // The poured copper a board frame shows, and the boxes where it changed since a copy (pour-paint.js
   // view, viewDamage); null: repaint the whole frame.
-  const pourView = (doc, frame) => doc.kind === "pcb" ? globalThis.WafflePourPaint?.view?.(frame ? frame.pours || [] : WaffleCopper.regions(doc)) ?? null : null;
+  const pourView = (doc, frame) => doc.kind === "pcb" ? globalThis.WafflePourPaint?.view?.(frame ? frame.pours || [] : WaffleCopper.regions(doc), frame ? frame.live : true) ?? null : null;
   function pourDamage(a, b, k) {
     if (!a && !b) return [];
     return a && b ? globalThis.WafflePourPaint?.viewDamage?.(a, b, k) ?? null : null;
@@ -483,7 +486,7 @@ globalThis.WaffleCanvasFast = (() => {
     // or the first post-drop frame can still retain the artwork.
     if (moving) s.drag = 0;
     if (opts.noReuse || moving) { free(pending); if (old) drop(s, doc, old); return; }
-    const c = I.sync(doc, defs);
+    const c = I.sync(doc, defs, opts?.project);
     // Release copies nobody used for a minute.
     for (const [d, e] of s.copies) if (d !== doc && now() - e.at > 60000) { free(e); s.copies.delete(d); }
     // Lightly populated views cost less to paint again. Detailed dense views retain their artwork

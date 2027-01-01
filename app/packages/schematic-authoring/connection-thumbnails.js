@@ -38,16 +38,17 @@ globalThis.WaffleConnectionThumbnails = (() => {
     ctx.setTransform(scale, 0, 0, scale, W / 2 - cx * scale, H / 2 - cy * scale);
     if (!copied) {
       let items;
+      const project = host.project?.();
       if (pane) items = pane.view.query(t.doc, defs, box);
       else {
         art.prepare();
-        s.index ??= G.WaffleSpatial.create([], item => art.box(item, t.doc, defs), 10);
+        s.index ??= G.WaffleSpatial.create([], item => art.box(item, t.doc, defs, project), 10);
         while (s.scanned < s.items.length) { s.index.insert(s.items[s.scanned], s.scanned); if (++s.scanned % 24 === 0) yield; }
         items = s.index.query(box);
       }
       ctx.fillStyle = G.WaffleSchAppearance.paper; ctx.fillRect(box[0], box[1], W / scale, H / scale);
       ctx.lineCap = ctx.lineJoin = "round";
-      const opts = {wireHops: t.doc.hopOvers ? G.WaffleSchObjects.hops({...t.doc, items}) : null};
+      const opts = {...(project !== undefined ? {project} : null), wireHops: t.doc.hopOvers ? G.WaffleSchObjects.hops({...t.doc, items}) : null};
       const layers = [[], [], [], [], []];
       for (const i of items) layers[art.order(i)].push(i);
       let count = 0;
