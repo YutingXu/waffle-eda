@@ -204,7 +204,8 @@ class Inventory(unittest.TestCase):
         missing = {(source.name, need.name) for files in loads for source in files for need in required(source) - files}
         # What a set may lack, and why nothing there asks for it.
         self.assertEqual(missing, {
-            # Only a dimension's text strokes, which only resolved-geometry.js, fab-outputs.js and kicad-export.js ask for.
+            # Only a dimension's text strokes, which only resolved-geometry.js, fab-outputs.js, kicad-export.js and dxf.js ask for
+            # (the export_dxf command runs in the set of the translators, which has it).
             # It would add four files (about 113 KB) to the pour worker and seven other bundles.
             ("pcb-draw.js", "pcb-text.js"),
             # Filled shapes with cutouts. All who draw them (artworkInk) name geometry-material.js, which itself needs the curves.
@@ -217,7 +218,8 @@ class Inventory(unittest.TestCase):
             ("rules.js", "drc-pours.js"),
             # The page's live refill, which starts the worker. The worker loads the file when it is told to (ensureServices).
             ("polygon-pour.js", "length-tuning.js"),
-            # A board whose zones hold stored fills. The library scan reads symbols and footprints only.
+            # Stored fills, zone cutouts and pads of several shapes. The library scan only indexes footprints; reading one there
+            # (readFootprint) would lose such pads without this file.
             ("import-kicad.js", "polygon-pour.js"),
             # Hints under a search field of the page.
             ("query-filter.js", "query-lint.js"),
