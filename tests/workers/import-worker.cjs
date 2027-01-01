@@ -157,7 +157,7 @@ if (!isMainThread) {
     assert.deepEqual(fs.readFileSync(fixture),original);
     // Cold source-copy with {project} must load polygon-pour + component-classes in the isolated worker.
     {
-      for (const m of ["component-classes", "import-link"]) require(appFile(m + ".js"));
+      for (const m of ["component-classes", "import-link", "stackup"]) require(appFile(m + ".js"));
       const cf = WaffleSourceFile.open(original), clsRaw = cf.read("Classes6/Data");
       const part = board.items.find(i => i.kind === "part");
       const rec = "|RECORD=Class|NAME=SheetOne|KIND=1|SUPERCLASS=FALSE|M0=" + part.ref + "|";
