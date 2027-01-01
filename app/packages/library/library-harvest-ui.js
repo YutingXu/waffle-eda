@@ -68,10 +68,9 @@ globalThis.WaffleLibraryHarvestUI = (() => {
         return [el("td", row.def.name), parts, el("td", row.def.value || "—"), el("td", row.def.footprintName || "—"), F().statusCell(STATUS[rank(row, at)], why, at?.message && [at.message, ...why.slice(1)].join(". "))];
       }, changed => { for (const row of changed) row.touched = true; button(); d.update({status: summary()}); });
       table.table.classList.add("lib-harvest");
-      const some = (list, text) => [...list.slice(0, 8).map(text), ...(list.length > 8 ? ["And " + (list.length - 8).toLocaleString("en") + " more"] : [])];
       // One notice at a time; what just failed comes first.
-      const notice = failures ? K.notice({tone: "danger", live: true, title: WaffleI18n.plural(failures.length, "component") + (failures.length === 1 ? " was" : " were") + " not added.", items: some(failures, f => f.name + ": " + f.message)}) :
-        absent.length ? K.notice({tone: "warning", title: WaffleI18n.plural(absent.length, "file") + " of the project " + (absent.length === 1 ? "was" : "were") + " not imported.", text: "Parts drawn only there are missing or incomplete: " + some(absent, f => f).join(", ") + "."}) : null;
+      const notice = failures ? K.notice({tone: "danger", live: true, title: WaffleI18n.plural(failures.length, "component") + (failures.length === 1 ? " was" : " were") + " not added.", open: true, details: failures.map(f => f.name + ": " + f.message)}) :
+        absent.length ? K.notice({tone: "warning", title: WaffleI18n.plural(absent.length, "file") + " of the project " + (absent.length === 1 ? "was" : "were") + " not imported.", text: "Parts drawn only there are missing or incomplete.", details: absent}) : null;
       d.update({body: [K.propRow("Library", select), el("p", "Each component is saved as a draft with its symbol, footprint and 3D models. One that differs from the library's becomes a new revision there. The project does not change."),
         ...(notice ? [notice] : []),
         table.table], actions: [{label: "Cancel", role: "dismiss"}, add], status: message ?? summary()});

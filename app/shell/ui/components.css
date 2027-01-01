@@ -1162,6 +1162,10 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 }
 :is(.ui-notice) > :is(.ui-dot) {margin-block-start:calc((1lh - var(--s-8)) / 2);background:var(--ui-tone)}
 :is(.ui-notice-text) > ul {list-style:none;margin:0;padding:0}
+:is(.ui-notice-text) > details > summary {display:flex;align-items:baseline;margin:0;cursor:default}
+:is(.ui-notice-text) > details > summary::before {flex:none;translate:0 -3px}
+:is(.ui-notice-text) > details > ul {list-style:none;margin:var(--s-4) 0 0;padding-inline-start:var(--s-12)}
+@media (any-pointer:coarse) {:is(.ui-notice-text) > details > summary {--hit:calc((var(--row-h-touch) - 1lh) / 2);padding-block:var(--hit);margin-block:calc(-1 * var(--hit))}}
 :is(.ui-notice-text) {flex:1 1 auto;min-inline-size:0}
 :is(.ui-notice-title) {font-weight:var(--fw-semibold)}
 :is(.ui-notice-actions) {display:flex;flex-wrap:wrap;gap:var(--s-4);flex:none;margin-block:calc(-1 * var(--s-2));--ui-control-height:var(--ctl-h-sm)}

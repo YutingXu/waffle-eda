@@ -326,8 +326,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
     const K = WaffleUIKit, el = ui().el;
     const current = WaffleLibraryPanelUI.holdProject(ctx), unchanged = WaffleLibraryPanelUI.holdProject(ctx, components);
     const unmatched = report.unmatched || [];
-    const missing = unmatched.length ? [K.notice({tone: "warning", title: n(unmatched.length, "footprint") + (unmatched.length === 1 ? " is" : " are") + " not in the selected files.",
-      text: unmatched.slice(0, 8).map(u => u.symbol + " → " + u.footprint).join("; ") + (unmatched.length > 8 ? "…" : "") + "."})] : [];
+    const missing = unmatched.length ? [K.notice({tone: "warning", title: n(unmatched.length, "footprint") + (unmatched.length === 1 ? " is" : " are") + " not in the selected files.", details: unmatched.map(u => u.symbol + " → " + u.footprint)})] : [];
     const notes = report.notes.filter(t => !/^Paired \d|^Footprints not in the selected |^Pins and pads that do not match: /.test(t)).map(t => el("p", t));
     const mismatch = new Map(report.mismatches.map(m => [m.name, m]));
     const lacks = def => [...(def.symbol ? [] : ["No symbol"]), ...(def.footprint ? [] : [def.footprintName ? "Footprint not found" : "No footprint"]), ...(mismatch.has(def.name) ? WaffleLibraryPairing.mismatches(mismatch.get(def.name)) : [])];

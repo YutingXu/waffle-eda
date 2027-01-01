@@ -863,20 +863,21 @@ globalThis.WaffleUIKit = (() => {
     return t;
   }
   /** An inline notice. tone: info, success, warning, danger or none. */
-  function notice({tone: toneName, title, text, items, actions = [], live, floating, doc: targetDoc = doc} = {}) {
+  function notice({tone: toneName, title, text, items, details, open, actions = [], live, floating, doc: targetDoc = doc} = {}) {
     const d = targetDoc || doc;
     const n = tone(el("div", "ui-notice", null, d), toneName);
     if (floating) n.dataset.floating = ""; // a banner over the canvas: solid surface under the tint, --elev-2
     if (live) n.setAttribute("role", toneName === "danger" ? "alert" : "status");
     n.append(dot(toneName, {doc: d}));
     const body = el("div", "ui-notice-text", null, d);
-    if (title) body.append(el("span", "ui-notice-title", title, d), text ? d.createTextNode(" ") : "");
-    if (text) body.append(text);
-    if (items?.length) {
-      const list = el("ul", null, null, d);
-      for (const item of items) list.append(el("li", null, item, d));
-      body.append(list);
-    }
+    const said = details?.length ? el("span", null, null, d) : body, list = el("ul", null, null, d);
+    if (title) said.append(el("span", "ui-notice-title", title, d), text ? d.createTextNode(" ") : "");
+    if (text) said.append(text);
+    for (const item of (details?.length ? details : items) || []) list.append(el("li", null, item, d));
+    if (said !== body) {
+      const fold = /** @type {HTMLDetailsElement} */ (el("details", null, null, d)), head = el("summary", "ui-disclosure-marker", null, d);
+      fold.open = !!open; head.append(said); fold.append(head, list); body.append(fold);
+    } else if (list.firstChild) body.append(list);
     n.append(body);
     if (actions.length) { const a = el("div", "ui-notice-actions", null, d); a.append(...actions); n.append(a); }
     return n;
