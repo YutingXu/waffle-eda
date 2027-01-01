@@ -1,7 +1,7 @@
 "use strict";
 // Reads a real OrCAD Capture design and compares its nets with the netlist Capture writes for it.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-for (const mod of ["model", "sch-semantics", "sch-objects", "hierarchy", "spatial", "net-intent", "zip", "source-file", "import-formats", "sch-curves", "orcad-records", "import-orcad"])
+for (const mod of ["model", "sch-semantics", "sch-objects", "hierarchy", "multichannel", "import-link", "spatial", "net-intent", "zip", "source-file", "import-formats", "sch-curves", "orcad-records", "import-orcad"])
   require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
 const CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 const fixture = (folder, file) => fs.readFileSync(path.join(__dirname, "../fixtures/orcad", folder, file)), name = "CutiePi.dsn";
@@ -21,14 +21,14 @@ const pinsOf = net => [...new Set(net.pins.map(p => (p.ref + "." + p.pin.number)
 
 // Every net joins exactly the pins it joins in Capture's own netlist. `renamed` nets are pins that touch without a wire:
 // OrCAD makes a name for such a net, and so does Waffle.
-function matches(model, netlist, count, renamed) {
+function matches(model, netlist, count, renamed, apart = []) {
   const expected = new Map(), lines = netlist.toString("latin1").split(/\r?\n/);
   let pins;
   lines.forEach((line, i) => {
     if (line === "NET_NAME") expected.set(lines[i + 1].slice(1, -1).toUpperCase(), pins = []);
     else if (line.startsWith("NODE_NAME")) pins.push(line.split(/\s+/).slice(1, 3).join(".").toUpperCase());
   });
-  expected.delete("NC");
+  for (const net of ["NC", ...apart]) expected.delete(net);
   const actual = new Map(netsOf(model).map(n => [pinsOf(n), n.name.toUpperCase()])), others = [];
   for (const [net, list] of expected) {
     const key = [...new Set(list)].sort().join(" ");
@@ -53,6 +53,23 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
   for (const d of bees.documents) for (const text of ["SARA-G350 Raspberry PI Hat", "A4", "Wednesday, March 18, 2020"])
     assert.ok(d.items.some(i => i.kind === "label" && i.text === text), "the title block shows " + text);
 }
+// A design whose blocks have their sheets in nine other files, opened together.
+{
+  const files = ["12RGB_IS31FL3236", "CLAYR6", "ESP8266EX", "I2C_SUPPORT", "LM3658_BATTERY_CHARGER", "MK64FN1M0VLL12", "MPU9250", "NRF24L01P", "PIEZO", "TPS61201"]
+    .map(f => ({name: f + ".DSN", bytes: new Uint8Array(fixture("clay", f + ".DSN"))}));
+  const open = list => { const results = Waffle.withRevisionIds("a".repeat(64), () => WaffleImportFormats.readSet(list)); return {documents: results.flatMap(r => r.documents), library: results.flatMap(r => r.library), notes: results.flatMap(r => r.notes)}; };
+  for (const list of [files, [...files].reverse()]) {
+    const clay = open(list);
+    // Other names: 23 that the netlist cuts at 31 characters, 4 of nets with two names, and 1 that OrCAD makes up.
+    // VDD_RTC is one pin, which its package ignores.
+    matches(clay, fixture("clay", "pstxnet.dat"), 163, 28, ["VDD_RTC"]);
+    assert.deepEqual(clay.notes, []);
+  }
+  assert.equal(WaffleImportLink.namingFile(open(files).documents, files).name, "CLAYR6.DSN", "the design at the top names the project");
+  const alone = open(files.filter(f => f.name === "CLAYR6.DSN"));
+  assert.equal(alone.notes.length, 9);
+  assert.ok(alone.notes.includes("Blocks without their sheets: IMU. Its sheets are in MPU9250.DSN. Open both files together."));
+}
 {
   assert.deepEqual(read(source), model, "the same model with and without the report");
   assert.equal(new Set(outputs).size, outputs.length, "each object is reported once");
@@ -76,16 +93,24 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
   // A part whose pins are 10 apart and 60 to the right of it. A pin is given as its wire, or 0.
   const part = (id, ref, name, at, wires, device = 0) => ({...placed, id, ref, value: "", block: null, package: name, device, symbol: name + ".Normal", at, box: [...at, at[0] + 40, at[1] + 20],
     pins: wires.map((wire, n) => ({index: n + 1, flagged: !wire, at: [at[0] + 60, at[1] + 10 + n * 10], wire, net: wire}))});
-  // Imports pages that hold only the lists a case needs. `nets` are the pins that each net joins.
-  function imported(pages, symbols = {}, packages = {}, created = 1) {
-    const all = pages.map((page, n) => ({name: "Page" + n, width: 100, height: 100, nets: new Map(), ports: [], offPage: [], titleBlocks: [], wires: [], globals: [], parts: [], busEntries: [], graphics: [], ...page}));
-    globalThis.WaffleOrcadRecords = {...R, open: () => ({version: [R.NEWEST, 0], created, fonts: [], text: s => s, root: {name: "S", pages: all.map(p => p.name)}, folders: [], page: (_, name) => all.find(p => p.name === name),
-      symbol: (_, name) => symbols[name] || null, package: (_, name) => packages[name] || null})};
+  // A design whose pages hold only the lists a case needs. `below` has the pages of other schematics by name, and `tree` the occurrences.
+  function design(pages, symbols = {}, packages = {}, {created = 1, below = {}, tree = []} = {}) {
+    const empty = {width: 100, height: 100, nets: new Map(), ports: [], offPage: [], titleBlocks: [], wires: [], globals: [], parts: [], busEntries: [], graphics: []};
+    const folders = new Map(Object.entries({S: pages, ...below}).map(([name, list]) => [name, {name, pages: list.map((_, n) => "Page" + n), list: list.map((page, n) => ({name: "Page" + n, ...empty, ...page, parts: (page.parts || []).map(p => ({...p}))}))}]));
+    return {version: [R.NEWEST, 0], created, fonts: [], text: s => s, root: folders.get("S"), folders, page: (f, name) => f.list.find(p => p.name === name), occurrences: () => tree.map(o => o),
+      symbol: (_, name) => symbols[name] || null, package: (_, name) => packages[name] || null};
+  }
+  // Opens designs together, by file name. `nets` are the pins that each net joins.
+  function opened(designs) {
+    const files = Object.keys(designs).map((name, n) => ({name, bytes: Uint8Array.of(n)}));
+    globalThis.WaffleOrcadRecords = {...R, open: bytes => designs[files[bytes[0]].name]};
     try {
-      const model = read([]), items = model.documents.flatMap(d => d.items);
+      const results = Waffle.withRevisionIds("a".repeat(64), () => WaffleImportFormats.readSet(files));
+      const model = {documents: results.flatMap(r => r.documents), library: results.flatMap(r => r.library), notes: results.flatMap(r => r.notes)}, items = model.documents.flatMap(d => d.items);
       return {...model, of: kind => items.filter(i => i.kind === kind), nets: Object.fromEntries(netsOf(model).map(n => [n.name, pinsOf(n)]))};
     } finally { globalThis.WaffleOrcadRecords = R; }
   }
+  const imported = (...args) => opened({"CutiePi.dsn": design(...args)});
   // Two pins, 10 apart, that the part of `part` fits.
   const pair = symbol([0, 0, 40, 20], pin("A", [60, 10]), pin("B", [60, 20]));
   {
@@ -123,9 +148,77 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     assert.deepEqual([nets.A, nets.A_Page1], ["", "U7.1"], "a label joins its own sheet only");
   }
   {
-    const links = (ref, created) => imported([{parts: [part(51, ref, "DUO", [0, 0], [0, 0])]}], {"DUO.Normal": pair}, {DUO: pack("DUO", ["1", "2"])}, created).of("part")[0].link;
+    const links = (ref, created) => imported([{parts: [part(51, ref, "DUO", [0, 0], [0, 0])]}], {"DUO.Normal": pair}, {DUO: pack("DUO", ["1", "2"])}, {created}).of("part")[0].link;
     assert.equal(links("U1", 1), links("U2", 1), "a part keeps its link, and so its place on a board, when the design is annotated again");
     assert.notEqual(links("U1", 1), links("U1", 2), "a record of another design is another part");
+  }
+  {
+    const shorted = {"SIX.Normal": {...symbol([0, 0, 40, 40], pin("VDD", [60, 10]), pin("VDD1", [60, 20]), pin("GND", [60, 30]), pin("TAB", [60, 40])), pairs: [["PACK_SHORT", "(Vdd,VDD1)(GND,PAD)"]]}};
+    const page = {nets: new Map([[1, ["VCC"]]]), wires: [wire(1, [60, 10], [90, 10], label("VCC", [70, 10]))], parts: [part(58, "U3", "SIX", [0, 0], [1, 0, 0, 0])]};
+    assert.equal(imported([page], shorted, {SIX: pack("SIX", ["1", "!2", "3", "!4"])}).nets.VCC, "U3.1 U3.2", "a pin that the package joins to another inside is on its net");
+    const sections = imported([page], shorted, {SIX: pack("SIX", ["1", "!2", "3", "!4"], ["5", "6", "7", "8"])});
+    assert.equal(sections.nets.VCC, "U3.1", "a section leaves out a pin that another one has");
+  }
+  // Blocks. BUF has a port, a part on each of two pages, and a connector that joins the two.
+  {
+    const symbols = {"DUO.Normal": pair, PORT: symbol([0, 0, 10, 10], pin("P", [0, 0]))}, packages = {DUO: pack("DUO", ["1", "2"])};
+    const at = (id, name, [x, y], wire) => ({...placed, id, name, symbol: "PORT", at: [x, y], wire, type: 0});
+    const block = (id, ref, schematic, wires, file = "") => ({...part(id, ref, "", [0, id * 10], wires), block: symbol([0, 0, 60, 20], pin("IN", [60, 10])), file, schematic});
+    const first = {nets: new Map([[11, ["IN"]], [12, ["X"]]]), wires: [wire(11, [60, 10], [90, 10]), wire(12, [60, 20], [90, 20])], ports: [at(20, "IN", [90, 10], 11)], offPage: [at(21, "X", [90, 20], 12)], parts: [part(30, "R?", "DUO", [0, 0], [11, 12])]};
+    const second = {nets: new Map([[12, ["X"]], [13, ["LOCAL"]]]), wires: [wire(12, [60, 10], [90, 10]), wire(13, [60, 20], [90, 20], label("LOCAL", [70, 20]))], offPage: [at(22, "X", [90, 10], 12)], parts: [part(31, "R?", "DUO", [0, 0], [12, 13])]};
+    const root = {nets: new Map([[1, ["A"]], [2, ["B"]]]), wires: [wire(1, [60, 1010], [90, 1010], label("A", [70, 1010])), wire(2, [60, 2010], [90, 2010], label("B", [70, 2010]))], parts: [block(100, "BLK?", "BUF", [1]), block(200, "BLK?", "BUF", [2])]};
+    const occurrence = (of, ref, ...children) => ({of, ref, values: [], numbered: false, children});
+    const tree = [occurrence(100, "BUF1", occurrence(30, "R1"), occurrence(31, "R2")), occurrence(200, "BUF2", occurrence(30, "R11"), occurrence(31, "R12"))];
+    const made = imported([root], symbols, packages, {below: {BUF: [first, second], OLD: [first]}, tree}), joined = Object.values(made.nets).sort();
+    assert.deepEqual([made.nets.A, made.nets.B], ["R1.1", "R11.1"], "a port joins the wire at its own placement's block");
+    assert.ok(joined.includes("R1.2 R2.1") && joined.includes("R11.2 R12.1"), "a connector joins the pages of one placement only");
+    assert.ok(joined.includes("R2.2") && joined.includes("R12.2"), "a label in a block stays in its placement");
+    assert.deepEqual(made.documents.map(d => d.name), ["Page0", "BUF", "BUF - Page0", "BUF - Page1"]);
+    assert.deepEqual(made.of("sheetsymbol").map(s => s.name), ["BUF1", "BUF2", "BUF - Page0", "BUF - Page1"]);
+    assert.deepEqual(made.notes, ["Schematics that the design does not use left out: OLD"]);
+    const twice = imported([root], symbols, packages, {below: {BUF: [first, {...first, parts: [{...first.parts[0], id: 32}]}]}, tree: [occurrence(100, "BUF1", occurrence(30, "R1"), occurrence(32, "R2"))]});
+    assert.ok(twice.nets.A.includes("R1.1") && twice.nets.A.includes("R2.1"), "a port of two pages joins both");
+    assert.deepEqual(twice.documents[1].items.filter(i => i.text === "IN").map(i => i.kind), ["port", "netlabel"], "and is one port on the sheet that holds them");
+    const single = imported([root], symbols, packages, {below: {BUF: [first]}, tree});
+    assert.ok(Object.values(single.nets).includes("R1.2") && Object.values(single.nets).includes("R11.2"), "a connector in a block of one page too");
+    const plain = imported([root], symbols, packages, {below: {BUF: [{...first, offPage: []}]}, tree: [occurrence(100, ""), occurrence(200, "")]});
+    assert.equal(plain.documents.length, 2, "a block of one page without connectors is that page");
+    assert.ok(!plain.of("part")[0].instanceRefs && plain.of("part")[0].ref === "R?", "a part without a designator of its own keeps the drawn one");
+    const ids = imported([{parts: [part(30, "U1", "DUO", [0, 0], [0, 0]), block(100, "B", "BUF", [0])]}], symbols, packages, {below: {BUF: [second, first]}}).of("part").map(p => p.link);
+    assert.equal(new Set(ids).size, 3, "records of two schematics with one id are two parts");
+    // TOP has a block in MID, and that one a block in LOW.
+    const chain = (order, more = {}) => { const all = {"TOP.DSN": design([{parts: [block(100, "M", "S", [0], "..\\mid\\MID.DSN")]}], symbols, packages, {tree: [occurrence(100, "M1", occurrence(200, "L1", occurrence(30, "R7")))]}),
+      "MID.DSN": design([{parts: [block(200, "L", "S", [0], "LOW.DSN")]}], symbols, packages, {tree: [occurrence(200, "L9", occurrence(30, "R9"))]}), "LOW.DSN": design([{...first, offPage: []}], symbols, packages, {tree: [occurrence(30, "R8")]}), ...more};
+      return opened(Object.fromEntries(order.map(f => [f, all[f]]))); };
+    for (const order of [["TOP.DSN", "MID.DSN", "LOW.DSN"], ["LOW.DSN", "MID.DSN", "TOP.DSN"]]) {
+      const {of, documents} = chain(order);
+      assert.equal(of("part")[0].ref, "R7", "the design at the top names the parts");
+      assert.deepEqual(documents.map(d => d.name).sort(), ["LOW", "MID", "Page0"]);
+    }
+    const twins = chain(["TOP.DSN", "a/MID.DSN", "b/mid.dsn"], {"a/MID.DSN": design([{}]), "b/mid.dsn": design([{}])});
+    assert.deepEqual(twins.notes, ["Blocks without their sheets: M. Its sheets are in MID.DSN, and several of the opened files have that name."]);
+    const own = (of, ref, footprint) => ({...occurrence(of, ref), values: [["PCB Footprint", footprint], ["Value", "4k7"], ["Maker", "ACME"]]});
+    const valued = imported([{parts: [part(30, "U1", "DUO", [0, 0], [0, 0])]}], symbols, packages, {tree: [own(30, "U1", "RC0402")]}), [u1] = valued.of("part");
+    assert.deepEqual([valued.library.find(d => d.id === u1.def)?.footprintName, u1.value, u1.parameters.Maker], ["RC0402", "4k7", "ACME"], "a part has the properties of its placement");
+    const differing = imported([root], symbols, packages, {below: {BUF: [{...first, offPage: []}]}, tree: [occurrence(100, "BUF1", own(30, "R1", "RC0402")), occurrence(200, "BUF2", own(30, "R11", "RC0603"))]});
+    assert.deepEqual(differing.notes, ["Parts whose placements have different properties, which have those of one placement: R11"]);
+    // A sheet that is placed twice. An occurrence without a designator has the one that is drawn on the page.
+    const sheet = {...first, offPage: [], parts: [{...part(30, "R9", "DUO", [0, 0], [11, 0]), value: "page"}]}, says = (ref, value) => ({...occurrence(30, ref), values: value ? [["Value", value]] : []});
+    const placing = (one, two) => { const {nets, of} = imported([root], symbols, packages, {below: {BUF: [sheet]}, tree: [occurrence(100, "", one), two && occurrence(200, "", two)].filter(Boolean)}), [item] = of("part"); return [nets.A, nets.B, item.ref, item.value]; };
+    assert.deepEqual(placing(says("R1"), says("")), ["R1.1", "R9.1", "R1", "page"], "the second placement is as drawn");
+    assert.deepEqual(placing(says(""), says("R2")), ["R9.1", "R2.1", "R9", "page"], "the first placement is as drawn");
+    assert.deepEqual(placing(says("R1")), ["R1.1", "R9.1", "R1", "page"], "a placement that the design says nothing of is as drawn");
+    const turned = imported([root], symbols, packages, {below: {BUF: [sheet]}, tree: [occurrence(200, "", says("R2", "2k")), occurrence(100, "", says("R1", "1k"))]});
+    assert.deepEqual([turned.nets.A, turned.nets.B, turned.of("part")[0].ref, turned.of("part")[0].value], ["R1.1", "R2.1", "R2", "2k"], "the designator and the value are of one placement");
+    // Two designs at the top that share a file, opened together.
+    const opens = (...refs) => design([{...root, parts: refs.map((_, n) => block((n + 1) * 100, "B" + n, "S", [n + 1], "LOW.DSN"))}], symbols, packages, {created: refs.length + 1, tree: refs.map((ref, n) => occurrence((n + 1) * 100, "", occurrence(30, ref)))});
+    const shared = opened({"T1.DSN": opens("R1", "R2"), "T2.DSN": opens("R5"), "LOW.DSN": design([{...sheet, ports: []}], symbols, packages, {created: 9, tree: [occurrence(30, "R8")]})});
+    assert.deepEqual([...new Set(netsOf(shared).flatMap(n => n.pins.filter(p => p.pin.number === "1").map(p => p.ref)))].sort(), ["R1", "R2", "R5"], "each design gives the parts of a shared file its own designators");
+    const numbered = imported([{parts: [part(30, "U1", "DUO", [0, 0], [0, 0])]}], symbols, packages, {tree: [{...occurrence(30, "U4"), numbered: true}]});
+    assert.deepEqual(numbered.notes, ["Pin numbers that belong to one placement of a part are not kept: U4"]);
+    assert.match(imported([{}], {}, {}, {tree: null}).notes.join(), /^The list of designators in the design cannot be read/);
+    const broken = [block(100, "A", "NONE", [0]), block(200, "B", "S", [0]), block(300, "C", "S", [0], "C:\\x\\other.dsn")];
+    assert.deepEqual(imported([{parts: broken}], symbols).notes, ["A. The design has no schematic NONE.", "B. Its schematic contains itself.", "C. Its sheets are in other.dsn. Open both files together."].map(s => "Blocks without their sheets: " + s));
   }
   {
     const joined = part(56, "U8", "DUO", [1000, 600], [0, 0]); Object.assign(joined.pins[0], {flagged: false, net: 4});
@@ -161,9 +254,8 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     assert.match(notes.join(), /drawn as boxes/);
   }
   {
-    const {of, notes} = imported([{parts: [{...part(60, "B1", "", [1000, 100], []), block: symbol([0, 0, 200, 100], pin("IN", [200, 50])), pins: [{index: 1, at: [1200, 150], wire: 0, net: 0}]}]}]);
+    const {of} = imported([{parts: [{...part(60, "B1", "", [1000, 100], []), file: "", schematic: "", block: symbol([0, 0, 200, 100], pin("IN", [200, 50])), pins: [{index: 1, at: [1200, 150], wire: 0, net: 0}]}]}]);
     assert.deepEqual(of("sheetsymbol")[0].entries.map(e => [e.name, e.side, e.offset]), [["IN", "right", 12.7]]);
-    assert.match(notes.join(), /hierarchical blocks are not imported yet.*B1/);
   }
   {
     // Two pixels of 24 bits, stored blue first.

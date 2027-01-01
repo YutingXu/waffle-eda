@@ -1,0 +1,26 @@
+Clay R6 board: a hierarchical OrCAD Capture design used as an import test fixture. Each of its nine blocks has its sheets in
+a design file of its own.
+
+Source:   https://github.com/ah-cog/Clay
+Commit:   31a84237d09eb93affb9b2587ff1d5b9a2b8c6a6
+Licence:  MIT, Copyright (c) 2014 Michael Gubbels; the full text is in LICENSE.txt.
+
+Files (unmodified, byte-for-byte copies from Circuit/R6 and its folders; pstxnet.dat from Circuit/R6/allegro), with sha256:
+
+  12RGB_IS31FL3236.DSN         2e232355460888a1d8be03e217ea1ef1f883ec8d62b2c2f2f617b620b3a3b87e
+  CLAYR6.DSN                   594f2fd47827dae0b510fe6c4adad264d1791a0e48853bab5463ddab8b4dd77b
+  ESP8266EX.DSN                a1ae30264f72fb9d1c98a8467cd5f9f2ee0d80d2cdb24346dfbbc122ccacba7e
+  I2C_SUPPORT.DSN              bfd32a9b3f15361ddea4e48e1e3128fef31b395c49ccdb0ddcf9a21f370e64f7
+  LM3658_BATTERY_CHARGER.DSN   44d03f624d68f9484298b4224796fb103a90f3ea2c87c34a553fe9ac3ebf2896
+  MK64FN1M0VLL12.DSN           d940cab68d005712a27a80d906ac0c30e123fc440e3b143780be4b4afcf058c1
+  MPU9250.DSN                  9a88928749208b2afa207ac52192a5d9c25a012b90f83d088a2f217560446896
+  NRF24L01P.DSN                176590a03b67d114c6aff356c2d9f76627f12093b0eedd61c0ec6b6ef27b5b9b
+  PIEZO.DSN                    817f1b01cbde7c28ec62798639ee5a50381fd8b14f2cb802208bedb9210b9fe3
+  TPS61201.DSN                 cf43e621693129562202bd451b52d8abc19e946b6d58ce430be3cc04905e55ba
+  pstxnet.dat                  be92b0a89f1d60fa211b118f68eeaafcc56f9ba88ceb192778f5e7dd0b8cfdb7
+
+pstxnet.dat is the netlist OrCAD Capture itself wrote for this design.
+
+Used by tests/formats/import-orcad.cjs, which compares the nets Waffle reads with that netlist.
+Waffle is not affiliated with the author or with Cadence Design Systems, Inc. OrCAD and Allegro are
+trademarks of Cadence Design Systems, Inc.

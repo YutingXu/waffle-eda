@@ -20,6 +20,11 @@ globalThis.WaffleImportLink=(()=>{
   }
   // The Altium project's [Design] section owns this setting. A standalone sheet
   // has no project-wide scope to contribute to an existing project.
+  // The file that names a project without a manifest: the first one, or the one with the top sheet when the first has only a sheet inside a block.
+  function namingFile(documents, files) {
+    const below = new Set(documents.flatMap(d => (d.items || []).filter(i => i.kind === "sheetsymbol").map(i => i.sheet)));
+    return below.has(documents[0]?.id) && files.find(f => documents.some(d => d.sourceName === f.name && !below.has(d.id))) || files[0];
+  }
   function manifestScope(parsed, bytes, record) {
     if (!parsed?.manifest || !bytes || parsed.manifest.netScope) return parsed;
     const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : "utf-8";
@@ -438,5 +443,5 @@ globalThis.WaffleImportLink=(()=>{
     if(project.variants!=null)globalThis.WaffleVariants?.validate?.(project.variants);
     return {variants:added,matched,unmatched:unmatchedTotal,notes};
   }
-  return {opensChild,placeholder,preferred:A.preferredDocument,reconcile,manifestScope,settleComponentClasses,applyVariants};
+  return {opensChild,placeholder,preferred:A.preferredDocument,reconcile,manifestScope,namingFile,settleComponentClasses,applyVariants};
 })();
