@@ -57,6 +57,25 @@ namespace Waffle.Windows
             return null;
         }
 
+        static bool IsLinkTag(SafeFileHandle h)
+        {
+            Native.FILE_ATTRIBUTE_TAG_INFO tag;
+            if (!Native.GetFileInformationByHandleEx(h, Native.FileAttributeTagInfo, out tag, (uint)Marshal.SizeOf(typeof(Native.FILE_ATTRIBUTE_TAG_INFO))))
+                return true; // unknown: treat as a link
+            return (tag.Attributes & Native.FILE_ATTRIBUTE_REPARSE_POINT) != 0 && (tag.ReparseTag & Native.IO_REPARSE_TAG_NAME_SURROGATE) != 0;
+        }
+
+        public IDisposable PinFolder(string path, out string identity)
+        {
+            // Read access: Windows leaves a handle that only reads attributes out of its sharing checks.
+            var h = Native.CreateFileW(NativeFolderPath(path), Native.GENERIC_READ, Native.FILE_SHARE_READ | Native.FILE_SHARE_WRITE,
+                IntPtr.Zero, Native.OPEN_EXISTING, NoFollow | Native.FILE_FLAG_BACKUP_SEMANTICS, IntPtr.Zero);
+            identity = h.IsInvalid || IsLinkTag(h) || !Native.GetFileInformationByHandle(h, out var info) ||
+                (info.Attributes & Native.FILE_ATTRIBUTE_DIRECTORY) == 0 ? null : IdentityOf(h);
+            if (identity != null) return h;
+            h.Dispose(); return null;
+        }
+
         public string ExportIdentity(string path,bool directory)
         {
             using (var file=StrictHandle(path,Native.FILE_READ_ATTRIBUTES,Native.FILE_SHARE_READ|Native.FILE_SHARE_WRITE,directory))

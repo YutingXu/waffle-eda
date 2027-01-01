@@ -125,9 +125,11 @@ globalThis.WaffleProjectArchiveUI = (() => {
       },signal);
     }finally{if(!inLease)await lease.release();}
   }
+  /** The files an import was read from: those of a saved project, or those still held since the import. */
+  const importedFiles=(entry,o)=>entry.index ? originalFiles(entry.index,o) : entry.provenance.files;
   async function useOriginal(entry, action, {host,signal}) {
     const current=G.WaffleProjectSession.capture(host,{revision:true});
-    const session=host.fileSession(),working=host.project(), files=entry.index ? await originalFiles(entry.index,{host,signal}) : entry.provenance.files;
+    const session=host.fileSession(),working=host.project(), files=await importedFiles(entry,{host,signal});
     check(current() && session===host.fileSession(),"The project changed while reading the original.");
     const identityBindings = entry.provenance.identityBindings;
     if(action==="open"){
@@ -401,5 +403,5 @@ globalThis.WaffleProjectArchiveUI = (() => {
     if(!verified.files.has(S.IGNORE))verified.files.set(S.IGNORE,await read(S.IGNORE));
     return openFolder((await G.WaffleLazy.need("WaffleBrowserProject")).create(name,verified.files));
   }
-  return Object.freeze({save,discard,open,openManifest,chooseReference,sidecarPlan,restoreSidecars,announceUnreadable,originalFiles,useOriginal,chooseSavedExportSnapshot,acquireSavedExportSnapshot});
+  return Object.freeze({save,discard,open,openManifest,chooseReference,sidecarPlan,restoreSidecars,announceUnreadable,originalFiles,importedFiles,useOriginal,chooseSavedExportSnapshot,acquireSavedExportSnapshot});
 })();

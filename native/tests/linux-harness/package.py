@@ -407,6 +407,9 @@ class Probe:
                     assert write(grant)["error"] == "Interrupted before publication"
             assert component.read_bytes() == original and list(component.parent.iterdir()) == [component]
         assert write(grant) == {"value": True} and component.read_text() == updated
+        self.begin(window, "WaffleHost.personalLibraryFolder(true)")
+        personal = self.result(window, "personal library folder")["value"]
+        assert personal["name"] == "My library" and Path(personal["root"]).is_dir()
         print("PASS native library writer preserves original bytes after denied access and interrupted rename", flush=True)
 
     def run(self):

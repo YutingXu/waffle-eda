@@ -194,7 +194,9 @@ globalThis.WaffleSCH = (() => {
   // legacySheet reads a SchDoc as Waffle did before doc.sourceSheetVersion: without the Additional stream,
   // sheet entry offsets ten times too long, harness connectors without a side pointing right, a port on the end
   // that a wire or pin is on, long wires in two and wire ends where the file has them.
-  function read(name,streams,ascii,{appearance=true,textPlacement=2,fidelity=null,selectedImage=null,legacySheet=false}={}) {
+  // wholeParts reads each part of a SchDoc as its library has it, with all gates (a SchDoc stores them with every
+  // placed gate) and the library entry it was placed from (library-harvest.js).
+  function read(name,streams,ascii,{appearance=true,textPlacement=2,fidelity=null,selectedImage=null,legacySheet=false,wholeParts=false}={}) {
     if(textPlacement && textPlacement!==1)textPlacement=2;
     const library=[],documents=[],notes=[], placedFrom=new Set(), skipped=new Map(), simplified=new Set();
     const count=key=>skipped.set(key,(skipped.get(key)||0)+1);
@@ -433,14 +435,14 @@ globalThis.WaffleSCH = (() => {
           const c={origin:at(r),activePart:numeric(r.CURRENTPARTID,1)||1,partCount:numeric(r.PARTCOUNT),mode,modeCount:totalModes,
             angle:libraryStream?0:componentAngle(r),mirror:!libraryStream&&isTrue(r.ISMIRRORED),
             symbol:alternate?{shapes:[],pins:[],alternate:true,...(displayModes?{displayModes}:{})}:{shapes:[],pins:[]},params:Object.create(null),paramNames:Object.create(null),paramExact:Object.create(null),refExact:false,prefix:"U",ref:"",value:"",name:defName,
-            footprintName:"",desc:r.COMPONENTDESCRIPTION||"",index:idx,pinText:[],captions:[],kind:R.componentKind(r),pinRanges:[]};
+            footprintName:"",desc:r.COMPONENTDESCRIPTION||"",index:idx,pinText:[],captions:[],kind:R.componentKind(r),pinRanges:[],library:String(r.SOURCELIBRARYNAME||"").split(/[\\/]/).pop()};
           if(!libraryStream)placedFrom.add(R.libraryPart(r.SOURCELIBRARYNAME,defName));
           kept();ancestors[idx]=c;components.set(idx,c);activeLibraryRoot=idx;recognized++;continue;
         }
         ancestors[idx]=ancestor;
         if(isTrue(r.IGNOREONLOAD) && numeric(records[idx-1]?.EXTRALOCATIONCOUNT)>0 && !legacySheet){inapplicable("The rest of a long wire, repeated for older Altium versions.");continue;}
         const c=ancestor || (libraryStream ? components.get(activeLibraryRoot) : null);
-        const ownerPart=numeric(r.OWNERPARTID,-1),gates=libraryStream && c && c.partCount>2;
+        const ownerPart=numeric(r.OWNERPARTID,-1),gates=(libraryStream||wholeParts) && c && c.partCount>2;
         const recMode=numeric(r.OWNERPARTDISPLAYMODE);
         const modeMatch=c && (c.symbol.alternate ? (recMode>=0 && recMode<c.modeCount) : recMode===c.mode);
         const componentWide=c && (t===34 || (t===41 && (libraryStream || owner===c.index)));
@@ -818,7 +820,7 @@ globalThis.WaffleSCH = (() => {
         deduplicateDeMorganPins(c);
         const params=c.params,param=name=>params[c.paramNames[name.toUpperCase()]];
         // Gates of a multi-part library symbol: Altium counts part 0 (shared) in PARTCOUNT.
-        if(libraryStream && c.partCount>2){const top=Math.max(c.partCount-1,...c.symbol.pins.map(p=>p.part||0),...c.symbol.shapes.map(s=>s.part||0));if(top>1)c.symbol.parts=top;}
+        if((libraryStream||wholeParts) && c.partCount>2){const top=Math.max(c.partCount-1,...c.symbol.pins.map(p=>p.part||0),...c.symbol.shapes.map(s=>s.part||0));if(top>1)c.symbol.parts=top;}
         const value=R.componentValue(param,c.name);
         // "=Name" and "=\"Two words\"" name another parameter (A.fieldReference).
         const named=text=>text.startsWith("=")?A.fieldReference?.(text)?.name??text.slice(1):null;
@@ -925,6 +927,7 @@ globalThis.WaffleSCH = (() => {
         if(kind){def.componentKind=kind;if(kind==="netTie"||kind==="netTieNoBom")c.symbol.netTie=true;kinds.set(kind,(kinds.get(kind)||0)+1);}
         if(appearance&&c.pinText.length)def.schDrawing={...(pinFont?{pinFont}:{}),pins:c.pinText.map(pin=>({...pin,start:normalize(pin.start),
           end:normalize(pin.end),direction:normalize(pin.direction)}))};
+        if(wholeParts)def.source={kind:"altium-schdoc",file:name,entry:c.name,...(c.library?{library:c.library}:{})};
         const key=JSON.stringify([def.name,def.value,def.symbol,def.footprintName,def.footprintModels,params,def.schDrawing,kind,def.pinMap,def.models]);
         const existing=symbolDefs.get(key);
         if(!existing){if(ids)def.id=ids.def(key);library.push(def);symbolDefs.set(key,def);}
@@ -933,6 +936,7 @@ globalThis.WaffleSCH = (() => {
           /** @type {PartItem} */
           const item={id:A.id(),kind:"part",def:matched.id,ref:c.ref||c.prefix+"?",value,link:ids&&records[c.index]?.UNIQUEID?ids.link("part:"+records[c.index].UNIQUEID):A.id(),pinNets:{},...xy(c.origin),angle:c.angle};
           if(c.mirror)item.mirror=true;
+          if(wholeParts&&c.symbol.parts>1)item.part=c.activePart;
           if(c.mode>1)item.displayMode=c.mode;
           else if(c.mode===1)item.alt=true;
           const sourceId=ids&&globalThis.WaffleAltiumIds.sourceLink(records[c.index]?.UNIQUEID);

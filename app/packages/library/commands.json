@@ -11,6 +11,7 @@
     {"command": "quick-place", "title": "Quick place component…", "category": "Place", "palette": "library"},
     {"command": "library-catalogue", "title": "Component library…", "category": "Place"},
     {"command": "components-panel", "title": "Components panel", "category": "Window", "short": "Components", "order": 3340},
+    {"command": "library-harvest", "title": "Add components to a library…", "category": "Project"},
     {"command": "symbols", "title": "Symbol preferences…", "category": "Project", "order": 3760}
   ],
   "keybindings": [

@@ -1087,13 +1087,15 @@
       return ()=>{agentListeners.delete(fn);};
     },
     aiCredential(operation, provider){return request("aiCredential",{operation,provider});},
-    // macOS and Linux issue opaque grants from their folder pickers. Every path below is relative.
+    // The host issues opaque grants, from its folder picker and for the user's own library in Documents:
+    // {grant, name, root}, or null when that folder does not exist and create is false. Every path below is relative.
+    chooseLibraryFolder(purpose = "read"){return request("chooseLibraryFolder",{purpose});},
+    personalLibraryFolder(create = false){return request("personalLibraryFolder",{create:create===true});},
+    libraryFolderList(grant){return request("libraryFolderList",{grant});},
+    libraryFolderRead(grant, paths){return request("libraryFolderRead",{grant,paths});},
+    libraryFolderWrite(grant, path, text){return request("libraryFolderWrite",{grant,path,text});},
+    forgetLibraryFolder(grant){return request("forgetLibraryFolder",{grant});},
     ...(!webview ? {
-      chooseLibraryFolder(purpose = "read"){return request("chooseLibraryFolder",{purpose});},
-      libraryFolderList(grant){return request("libraryFolderList",{grant});},
-      libraryFolderRead(grant, paths){return request("libraryFolderRead",{grant,paths});},
-      libraryFolderWrite(grant, path, text){return request("libraryFolderWrite",{grant,path,text});},
-      forgetLibraryFolder(grant){return request("forgetLibraryFolder",{grant});},
       openKiCadLicence(){return request("openKiCadLicence");},
       // An external http(s) link the user followed opens in the system browser (shell.js).
       openURL(url){

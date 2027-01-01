@@ -99,6 +99,7 @@ STATEFUL = {
     "generic-bind": "Bind to Manufacturer Part dialog, for the selected generic part",
     "diffpair-retrace": "gap prompt, once a pair track is picked", "room-replicate": "Copy Room Formats dialog, when the board has rooms",
     "drc-waive": "waiver note dialog, on a DRC marker",
+    "library-harvest": "Add components to a library dialog, in an imported Altium project, exercised by tests/library/browser-library-harvest.js",
     "save-project-zip": "archive picker for a native project folder",
     "discard-import-data": "confirmation for retained imports in a native project folder",
     "git-commit": "Commit dialog for staged project members, exercised by tests/formats/browser-format-2-git.cjs",

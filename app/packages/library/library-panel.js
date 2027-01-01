@@ -478,11 +478,13 @@ globalThis.WaffleLibrary = (() => {
       }
       return Math.min(...axis.map(q => Math.min(p.w / 2 - Math.abs(q[0]), p.h / 2 - Math.abs(q[1])))) - p.drill / 2;
     };
+    const numbered = p => String(p.number ?? "") !== "", padName = p => numbered(p) ? "Pad " + p.number : "An unnumbered pad";
+    const pair = (a, b) => numbered(a) && numbered(b) ? "pads " + a.number + " and " + b.number : "pad " + (numbered(a) ? a : b).number + " and an unnumbered pad";
     pads.forEach((p, i) => {
-      const at = [p.x, p.y], label = "Pad " + (p.number ?? i + 1);
+      const at = [p.x, p.y], label = padName(p);
       if (!(p.w > 0 && p.h > 0)) out.push({level: "error", code: "size", message: label + " has no size.", pads: [i], at});
       const ring = p.drill > 0 && p.w > 0 && p.h > 0 && p.plated !== false ? padRing(p) : null;
-      if (ring != null && ring <= 1e-9) out.push({level: "error", code: "annular", message: label + ": the hole is as large as the copper (no annular ring).", pads: [i], at});
+      if (ring != null && ring <= 1e-9) out.push({level: "error", code: "annular", message: label + " has no annular ring.", pads: [i], at});
       else if (ring != null && ring < .1 - 1e-9 && !p.thermalVia) out.push({level: "warning", code: "annular", message: label + ": annular ring under 0.10 mm.", pads: [i], at});
       // noPaste: fiducials, test pads and net ties shrink the paste to nothing on purpose.
       if (Number.isFinite(p.pasteExpansion) && p.pasteExpansion * 2 <= -Math.min(p.w, p.h) && !p.noPaste) out.push({level: "error", code: "paste", message: label + ": the paste expansion removes the whole opening.", pads: [i], at});
@@ -502,7 +504,7 @@ globalThis.WaffleLibrary = (() => {
       for (const j of grid.query([ra[0] - reach, ra[1] - reach, ra[2] + reach, ra[3] + reach])) {
         if (j <= i) continue;
         const b = pads[j];
-        if (b.thermalVia || String(a.number) === String(b.number)) continue;
+        if (b.thermalVia || String(a.number ?? "") === String(b.number ?? "")) continue;
         // SMD pads on opposite copper layers (card-edge fingers) cannot short.
         if (!(a.drill > 0) && !(b.drill > 0) && (a.layer || "Top") !== (b.layer || "Top") && /^(Top|Bottom)$/.test(a.layer || "Top") && /^(Top|Bottom)$/.test(b.layer || "Top")) continue;
         const gap = padGap(a, b, ra, rects[j]);
@@ -515,11 +517,11 @@ globalThis.WaffleLibrary = (() => {
       }
     });
     const mid = (i, j) => [(pads[i].x + pads[j].x) / 2, (pads[i].y + pads[j].y) / 2];
-    for (const [i, j, gap] of shorts.slice(0, 6)) out.push({level: "error", code: "short", message: "Pads " + pads[i].number + " and " + pads[j].number + (gap < -1e-9 ? " overlap." : " touch (no copper gap)."), pads: [i, j], at: mid(i, j)});
+    for (const [i, j, gap] of shorts.slice(0, 6)) out.push({level: "error", code: "short", message: (numbered(pads[i]) !== numbered(pads[j]) ? pair(pads[i], pads[j]).replace(" and", gap < -1e-9 ? " overlaps" : " touches") + "." : pair(pads[i], pads[j]) + (gap < -1e-9 ? " overlap." : " touch.")).replace("p", "P"), pads: [i, j], at: mid(i, j)});
     if (shorts.length > 6) out.push({level: "error", code: "short", message: (shorts.length - 6) + (shorts.length - 6 === 1 ? " more pad pair overlaps or touches." : " more pad pairs overlap or touch.")});
-    for (const [i, j, gap] of close.slice(0, 6)) out.push({level: "warning", code: "clearance", message: "Copper gap between pads " + pads[i].number + " and " + pads[j].number + " is " + (Math.round(gap * 1000) / 1000) + " mm, under " + minGap + " mm.", pads: [i, j], at: mid(i, j)});
+    for (const [i, j, gap] of close.slice(0, 6)) out.push({level: "warning", code: "clearance", message: "Copper gap between " + pair(pads[i], pads[j]) + " is " + (Math.round(gap * 1000) / 1000) + " mm, under " + minGap + " mm.", pads: [i, j], at: mid(i, j)});
     if (close.length > 6) out.push({level: "warning", code: "clearance", message: (close.length - 6) + (close.length - 6 === 1 ? " more pad pair is" : " more pad pairs are") + " closer than " + minGap + " mm."});
-    if (sliver) out.push({level: "info", code: "mask-web", message: "Solder mask web between pads " + pads[sliver[0]].number + " and " + pads[sliver[1]].number + " is under " + web + " mm (gang relief).", pads: sliver});
+    if (sliver) out.push({level: "info", code: "mask-web", message: "Solder mask web between " + pair(pads[sliver[0]], pads[sliver[1]]) + " is under " + web + " mm (gang relief).", pads: sliver});
     // Silkscreen over copper: only pads near each silk shape are measured.
     let silkHits = 0;
     for (const s of shapes) {
