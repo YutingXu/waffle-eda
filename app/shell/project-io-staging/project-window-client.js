@@ -574,7 +574,7 @@ globalThis.WaffleProjectWindowClient = (() => {
 
   // A command about the whole project, started in a detached window: this window comes to the front and runs it, with the
   // document and the selection it was started on.
-  async function runHere(session, {action, param, document, selection}) {
+  async function runHere(session, {action, param, document, instance, selection}) {
     const K = G.WaffleKeymap, editor = host();
     if (!K.handsOver(action, host().docById(document)?.kind)) throw Error("This command runs in its own window.");
     await applyNative(record.current, identity.window);
@@ -591,6 +591,11 @@ globalThis.WaffleProjectWindowClient = (() => {
         await editor.selectDocument(document);
         checkWriter(session);
         if (editor.currentId() !== document) throw Error("The selected project tab is unavailable.");
+        if (instance !== undefined) {
+          await G.WaffleNavCommon.showInstance(editor, document, instance);
+          checkWriter(session);
+          if (editor.currentId() !== document) throw Error("The selected project tab is unavailable.");
+        }
         editor.select(selection);
         G.document.activeElement?.blur?.(); // (Print is of the document then, not of the panel used last here.)
       }

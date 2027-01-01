@@ -1929,7 +1929,7 @@ globalThis.WaffleAltiumExport = (() => {
     }
     if (instances.some(i => i.channel && places.has(i.doc.id))) report("Altium's own ids for the parts of Repeat() channels are not known. The board's parts have the ids of the sheet symbol and the part, the same in every channel. Check Project > Component Links in Altium.");
     return {copied, paths, single: new Map(docs.map(d => [d.id, {name: names.get(d.id), options: d.kind === "schematic" ? {childFiles: childFiles.get(places.get(d.id)[0]?.id), symbolId: i => symbolId(names.get(d.id), d, i)} : null}])),
-      copies: docs.filter(d => copied.has(d.id)).flatMap(doc => places.get(doc.id).map(inst => ({doc, name: names.get(inst.id), options: {childFiles: childFiles.get(inst.id), symbolId: i => idOf(inst, i), ref: i => H.refIn(inst, i), link: i => placedLink(i, inst), label: name => texts.get(inst.id)?.get(name)}})))};
+      copies: docs.filter(d => copied.has(d.id)).flatMap(doc => places.get(doc.id).map(inst => ({doc, inst, name: names.get(inst.id), options: {childFiles: childFiles.get(inst.id), symbolId: i => idOf(inst, i), ref: i => H.refIn(inst, i), link: i => placedLink(i, inst), label: name => texts.get(inst.id)?.get(name)}})))};
   }
   const placedLink = (part, inst) => WaffleMultichannel.chLink(part.link || part.id, inst);
   // The written parts that an entry of a variant is for, by its key: a part's link stands for all placements of its sheet, and
@@ -2063,6 +2063,15 @@ globalThis.WaffleAltiumExport = (() => {
     }
     let parameterIndex=0;
     for(const [name,value] of named.values())parameterLines.push("[Parameter"+(++parameterIndex)+"]","Name="+name,"Value="+value,"");
+    // The colours of nets on the sheets. (A board's are in its own file.)
+    const colourLines=[], unwritten=[], written=project.netColors&&WaffleAltiumNetCase.writtenNames(project,nets.name,copies);
+    for(const [net,color] of Object.entries(project.netColors||{}))for(const name of written.get(net)||[net]){
+      const ref=AR.colorRef(color);
+      if(ref==null || name!==name.trim() || /[|\r\n\0]/.test(name)){unwritten.push(net);continue;}
+      colourLines.push("Net"+(colourLines.length+1)+"=NetName="+name+"|NetColor=$"+ref.toString(16).toUpperCase().padStart(8,"0"));
+    }
+    if(colourLines.length){colourLines.unshift("[NetInfos]");colourLines.push("");}
+    if(unwritten.length)diagnostics.push("The colours of these nets were left out, as an Altium project file cannot hold them: "+listed(unwritten)+".");
     const variantLines=[];
     if(Array.isArray(project.variants)&&project.variants.length){
       const written=variantParts(project,paths);
@@ -2123,7 +2132,7 @@ globalThis.WaffleAltiumExport = (() => {
       "ManagedProjectGUID=", "", ...files.flatMap((f, k) => ["[Document" + (k + 1) + "]", "DocumentPath=" + clean(f.name), "AnnotationEnabled=1", "AnnotateStartValue=1",
         "AnnotationIndexControlEnabled=0", "AnnotateSuffix=", "AnnotateScope=All", "AnnotateOrder=-1", "DoLibraryUpdate=1", "DoDatabaseUpdate=1", "ClassGenCCAutoEnabled=1",
         "ClassGenCCAutoRoomEnabled=1", "ClassGenNCAutoScope=None", "DItemRevisionGUID=", "GenerateClassCluster=0", "DocumentUniqueId=" + uniqueId(f.name), ""]),
-      ...variantLines, ...parameterLines].join("\r\n") + "\r\n";
+      ...variantLines, ...parameterLines, ...colourLines].join("\r\n") + "\r\n";
     // Native projects use a UTF-8 BOM to identify Unicode INI values.
     const prjBytes=/[^\x00-\x7f]/.test(prj)?new TextEncoder().encode("\ufeff"+prj):encode(prj);
     files.unshift({name:base+".PrjPcb",content:prj,bytes:prjBytes});

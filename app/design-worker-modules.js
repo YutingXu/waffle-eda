@@ -67,7 +67,7 @@ globalThis.WaffleDesignWorkerModules = (() => {
     if (operation.startsWith("schematic-")) {
       loadModel(load);
       if (operation==="schematic-navigator") load("shell/navigation/navigator-panel.js");
-      else if (operation==="schematic-nets") load("shell/navigation/nets-panel.js");
+      else if (operation==="schematic-nets" || operation==="schematic-wires") load("shell/navigation/nets-panel.js");
       else if (operation==="schematic-connections") load("packages/schematic-authoring/sheet-connections.js");
       else if (operation==="schematic-insights") {
         load("shell/prefs-theme-i18n/i18n-core.js","shared/geometry-graphics/geometry.js","kernel/geometry/resolved-land.js","packages/pcb-editing/pcb-appearance.js","kernel/model/net-ties.js","kernel/geometry/land-contours.js","kernel/model/signals.js",

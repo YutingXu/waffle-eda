@@ -268,7 +268,7 @@ globalThis.WaffleCanvasFast = (() => {
     if (e.inexact && I.exactNext) return false;
     if (resized && (edited || e.pending)) return false;
     if (edited) {
-      if (e.pending?.to !== c.rev || opts.transientGeometry || doc.hopOvers) return false;
+      if (e.pending?.to !== c.rev || opts.transientGeometry || doc.hopOvers || opts.wireColors?.size) return false;
       // Airwires are painted with their last completed result while the editor checks connectivity.
       // A new result may affect pixels away from the changed items and invalidates the whole copy.
       if (doc.kind === "pcb" && opts.showUnrouted) I.airwireConnectivity(doc, defs, opts?.project);

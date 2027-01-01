@@ -6202,7 +6202,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Nets: list_nets.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by show_picture (hidden_layers, region, highlight). Nets: list_nets. Their colours: run_command net_colours.",
    "sources": [
     "index.html",
     "shell/navigation/nets-panel.js registerAction",
@@ -11823,6 +11823,7 @@
   "list_variants",
   "make_array",
   "mirror",
+  "net_colours",
   "new_revision",
   "panel_report",
   "panel_setup",

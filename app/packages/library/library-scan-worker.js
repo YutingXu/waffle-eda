@@ -2,8 +2,8 @@
 // One short-lived worker per active scan. The page can terminate it without waiting for a large
 // file to parse. The editor page owns the index transaction.
 (() => {
-  importScripts("../../kernel/trace/kernel-host.js", "../../shared/encoding-crypto/base64.js", "../../shared/encoding-crypto/uuid-v7.js", "../../shared/geometry-graphics/geometry.js", "../../kernel/records/revision-record.js", "../../kernel/model/layers.js", "../../kernel/geometry/copper.js", "../../kernel/model/packed-board.js", "../../kernel/model/sch-semantics.js", "../../kernel/model/model.js", "./parts.js", "./component-families.js", "./library-pairing.js", "../../shared/encoding-crypto/sha256.js", "./library-store.js", "./library-panel.js", "../../shared/geometry-graphics/polygon-overlay.js", "../../kernel/geometry/resolved-geometry-curves.js", "../../kernel/geometry/board-shape-core.js", "../pcb-editing/board-shape.js",
-    "../../shared/encoding-crypto/zip.js", "../../shared/parsers/sexpr.js", "../translator-worker/import-scrub.js", "../translator-worker/import-formats.js", "../../shared/parsers/kicad-records.js", "../import-export-kicad/kicad-copper.js", "../import-export-kicad/import-kicad.js", "../import-export-kicad/library-import-kicad.js", "./catalogue.js", "./library-sources.js");
+  importScripts("../../translator-worker-modules.js");
+  importScripts(...globalThis.WaffleTranslatorWorkerModules["library-sources"].map(name => "../../" + name));
   const pending = new Map();
   let next = 0;
   const ask = (type, ...args) => new Promise((resolve, reject) => {
@@ -11,11 +11,6 @@
     pending.set(request, {resolve, reject});
     self.postMessage({type, request, args});
   });
-  const loadAltium = () => {
-    importScripts("../../shared/encoding-crypto/vendor/cfb.min.js", "../../shared/parsers/altium-records.js", "../../shared/parsers/altium-ids.js", "../import-export-altium/sch-import.js", "../drc/altium-rules.js", "../../kernel/geometry/pcb-pours.js", "../import-export-altium/pcb-import.js",
-      "../../kernel/format2/source-file.js", "../import-export-altium/io.js", "../import-export-altium/library-import-altium.js");
-  };
-  const loadEagle = () => { importScripts("../import-export-eagle-easyeda/import-eagle.js"); };
   function providerOf(config) {
     if (!config) return null;
     if (config.kind === "zip") return WaffleLibrarySources.providers.archiveProvider(config.blobs);
@@ -75,7 +70,7 @@
       if (m.error) job.reject(Error(m.error)); else job.resolve(m.value);
     } else if (m.type === "scan") {
       try {
-        const r = await WaffleLibrarySources.refresh(m.folder, providerOf(m.provider), {worker: true, loadAltium, loadEagle, reuse: m.reuse, index: m.index, cache,
+        const r = await WaffleLibrarySources.refresh(m.folder, providerOf(m.provider), {worker: true, reuse: m.reuse, index: m.index, cache,
           progress: value => self.postMessage({type: "progress", value}), partial: lib => send("partial", lib)});
         send("done", r.library, r.stats, r.reuse, r.cachedOK);
       } catch (e) {
