@@ -74,7 +74,7 @@ assert.deepEqual(WaffleStackup.boardColors(single), {...WaffleStackup.boardColor
 assert.equal(WaffleStackup.boardColors(single).silk.Top, "#1a1a1c");
 
 // An Altium board imported before its colours were read has none in its stack, and its Altium copy is still the same file.
-const fs = require("node:fs"), dir = require("node:path").join(__dirname, "../fixtures/altium/pidp11-io-expander"), file = fs.readdirSync(dir).find(f => /\.PcbDoc$/i.test(f));
+const fs = require("node:fs"), dir = require("node:path").join(__dirname, "../fixtures/altium/pidp11-io-expander"), file = "PiDP11IOExpander.PcbDoc";
 const bytes = fs.readFileSync(require("node:path").join(dir, file));
 for (const old of [false, true]) {
   const {documents: [board], library} = WaffleAltiumIO.read(file, bytes), colors = board.stackup.layers.filter(l => l.color);

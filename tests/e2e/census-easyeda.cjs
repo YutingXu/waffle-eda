@@ -305,7 +305,7 @@ function svgRings(text) {
       case "L": to(pt(rel)); break;
       case "H": to([(rel ? p[0] : 0) + n(), p[1]]); break;
       case "V": to([p[0], (rel ? p[1] : 0) + n()]); break;
-      case "Z": to(ring[0]); break;
+      case "Z": to(ring[0]); op = ""; break; // (a number after it is no command)
       case "C": case "Q": {
         const a = p, c = op.toUpperCase() === "C" ? [pt(rel), pt(rel), pt(rel)] : [pt(rel), pt(rel)], all = [a, ...c];
         for (let k = 1; k <= 48; k++) { let q = all; while (q.length > 1) q = q.slice(1).map((b, j) => [q[j][0] + (b[0] - q[j][0]) * k / 48, q[j][1] + (b[1] - q[j][1]) * k / 48]); ring.push(q[0]); }

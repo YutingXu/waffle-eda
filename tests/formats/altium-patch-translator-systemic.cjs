@@ -948,7 +948,7 @@ function makeCompSch(ref, xMil, yMil, ownerIdx, uidSeed) {
 // "Compare with original" (project-archive-ui.js) reads the source as the design was read: what a later version reads
 // otherwise is no change of the design.
 {
-  const fs = require("node:fs"), dir = require("node:path").join(__dirname, "../fixtures/altium/reads-0.8.10/"), stored = JSON.parse(fs.readFileSync(dir + "imports.json", "utf8"));
+  const fs = require("node:fs"), dir = require("node:path").join(__dirname, "../fixtures/altium/reads-0.8.10") + "/", stored = JSON.parse(fs.readFileSync(dir + "imports.json", "utf8"));
   const looks = doc => clone(JSON.parse(JSON.stringify([doc.stackup, doc.netColors, doc.items.map(i => [i.kind, i.schPaint?.ink, i.maskExpansion?.toFixed(4)])])));
   for (const name of ["Board.PcbDoc", "Sheet.SchDoc"]) {
     const was = stored[name].documents[0], read = readings => looks(T.import([{name, bytes: new Uint8Array(fs.readFileSync(dir + name))}], {translator: "altium", readings}).model.documents[0]);
