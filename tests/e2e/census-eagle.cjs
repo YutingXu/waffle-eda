@@ -150,9 +150,11 @@ function view(imported, files) {
     for (const d of mine) for (const it of d.items) if (it.kind === "part") { if (!parts.has(it.ref)) parts.set(it.ref, []); parts.get(it.ref).push({doc: d, item: it}); }
     // Notes that speak for this file: the report's, prefixed with the file name, and its documents' own.
     const notes = [...new Set([...reportNotes.filter(t => t.startsWith(f.name + " — ")).map(t => t.slice(f.name.length + 3)), ...mine.flatMap(d => d.notes || [])])];
+    if (/\.lbr$/i.test(f.name)) notes.push(...(model.importNotes || []).filter(t => t.startsWith(f.name + " — ")).map(t => t.slice(f.name.length + 3)));
     byFile.set(f.name, {brd, docs: mine, pcb: brd ? mine[0] : null, parts, notes, items: mine.flatMap(d => d.items.map(it => ({doc: d, item: it})))});
   }
-  return {model, defs, report, byFile, rules: model.rules?.list || [], cache: new Map(), claimed: new Set(), found: new Map()};
+  const sources = new Map((imported.provenance?.fields || []).filter(f => f.type === "library").map(f => [f.id, f.values.source || {}]));
+  return {model, defs, sources, report, byFile, rules: model.rules?.list || [], cache: new Map(), claimed: new Set(), found: new Map()};
 }
 function claim(ctx, list, test) {
   const hit = list.find(x => !ctx.claimed.has(x) && test(x));
@@ -160,11 +162,35 @@ function claim(ctx, list, test) {
   return hit || null;
 }
 
+// ------------------------------------------------------------ libraries
+// A library file holds the same packages, symbols and device sets as the libraries of a design. Nothing places them, so
+// each is read as placed once at the origin: a package by an element, and every device in every technology as a part.
+const libraryRoot = e => kid(kid(kid(rootOf(e.node), "eagle"), "drawing"), "library");
+// In the name of a device set, * stands for the technology and ? for the device, which otherwise follow it.
+const nameOfDevice = (set, device, technology) =>
+  (set.includes("?") ? set : set + "?").split("*").join(technology).split("?").join(device) + (technology && !set.includes("*") ? " " + technology : "");
+const AT_ORIGIN = {spin: false, mirror: false, angle: 0};
+function libraryParts(ctx, e) {
+  const lbr = libraryRoot(e), key = "parts\0" + e.file;
+  if (!lbr || ctx.cache.has(key)) return ctx.cache.get(key) || null;
+  const out = [], own = ctx.model.library.filter(d => ctx.sources.get(d.id)?.file === e.file);
+  for (const ds of kids(kid(lbr, "devicesets"), "deviceset")) for (const device of kids(kid(ds, "devices"), "device")) {
+    const techs = kids(kid(device, "technologies"), "technology").map(t => t.attrs.name || ""), dev = device.attrs.name || "";
+    for (const technology of techs.length ? techs : [""]) {
+      const set = ds.attrs.name, name = nameOfDevice(set, dev, technology);
+      const def = own.find(d => d.name === name && d.symbol && (d.footprintName || "") === (device.attrs.package || ""));
+      out.push({part: {attrs: {deviceset: set, device: dev, technology, name}}, def, item: {ref: name, x: 0, y: 0, angle: 0, refAt: def?.symbol.refAt, valueAt: def?.symbol.valueAt}, ds, device});
+    }
+  }
+  ctx.cache.set(key, out);
+  return out;
+}
+
 // ------------------------------------------------------------ board: layers, rules, placements
 function boardFacts(ctx, e) {
   const root = rootOf(e.node), key = "board\0" + e.file;
   if (ctx.cache.has(key)) return ctx.cache.get(key);
-  const brd = kid(kid(kid(root, "eagle"), "drawing"), "board");
+  const brd = kid(kid(kid(root, "eagle"), "drawing"), "board") || libraryRoot(e);
   const packages = new Map();
   for (const lib of kids(kid(brd, "libraries"), "library")) for (const p of kids(kid(lib, "packages"), "package")) packages.set(lib.attrs.name + "\0" + p.attrs.name, p);
   const placements = new Map();
@@ -243,7 +269,12 @@ function elementPlacement(ctx, elNode) {
 // A package child is checked where its first element places it.
 function packageHost(ctx, e) {
   const pkg = up(e.node, "package"), lib = up(e.node, "library");
-  const facts = boardFacts(ctx, e), els = facts.placements.get(lib.attrs.name + "\0" + pkg.attrs.name) || [];
+  const facts = boardFacts(ctx, e);
+  if (libraryRoot(e)) {
+    const def = ctx.model.library.find(d => d.footprint?.name === pkg.attrs.name && ctx.sources.get(d.id)?.file === e.file);
+    return def ? {facts, def, part: {ref: pkg.attrs.name, x: 0, y: 0, angle: 0}, r: AT_ORIGIN, elNode: pkg, world: W, model: q => q} : {missing: "package " + pkg.attrs.name + " is in no definition"};
+  }
+  const els = facts.placements.get(lib.attrs.name + "\0" + pkg.attrs.name) || [];
   if (!els.length) return {missing: "no element places package " + pkg.attrs.name};
   const pl = elementPlacement(ctx, els[0]);
   if (!pl.part) return {missing: "element " + els[0].attrs.name + " is not in the model"};
@@ -404,8 +435,10 @@ const TOLD = {
   library: /library names, URNs, versions, local-modification flags and 3D package links are not kept/,
   font: /fonts are drawn in the vector font/, style: /line styles are drawn solid/, cap: /line ends are drawn round/,
   pen: /pen width is not applied/, thermals: /thermals=no\) are not kept/, route: /route=any|route tags are not kept/,
-  field: /name and value text style/, ratio: /stroke ratio is not kept/, align: /alignment is not kept/, rot: /rotation is not kept/
+  field: /name and value text style/, place: /holds no text for a part's name and value\. The position and style of this text are not kept/, ratio: /stroke ratio is not kept/, align: /alignment is not kept/, rot: /rotation is not kept/
 };
+// A library's >NAME and >VALUE texts.
+const PLACE_TOLD = Object.fromEntries(["#text", "x", "y", "layer", "size", "ratio", "align", "rot", "font"].map(k => [k, TOLD.place]));
 const LIB_TOLD = Object.fromEntries(["name", "urn", "library_version", "locally_modified", "library", "library_urn", "package3d_urn"].map(k => [k, TOLD.library]));
 
 // ------------------------------------------------------------ the table
@@ -438,7 +471,7 @@ rule(["grid"], {find: () => null, fields: {distance: (v, e, ctx) => {
 }}});
 // Descriptions: user-typed rich text on boards, schematics, sheets, libraries and their parts.
 const descriptionTarget = (e, ctx) => {
-  const t = e.fields["#text"], hits = [ctx.model, ...ctx.model.documents, ...ctx.model.library].filter(o => o?.description === t || o?.sheet?.description === t);
+  const t = e.fields["#text"], hits = [ctx.model, ...ctx.model.documents, ...ctx.model.library, ...ctx.model.library.map(d => d.footprint)].filter(o => o?.description === t || o?.sheet?.description === t);
   return hits[0] || null;
 };
 rule(["board/description", "schematic/description", SHEET + "/description", BRD_LIB + "/description", SCH_LIB + "/description",
@@ -600,6 +633,7 @@ rule([PKG + "/hole"], {find: (e, ctx) => packageTarget(ctx, e), fields: {
 const pkgShape = {
   find: (e, ctx) => packageTarget(ctx, e),
   fields: {
+    ...textFields(t => t?.hit?.field ? null : t?.hit),
     ...Object.fromEntries(["x", "y", "x1", "y1", "x2", "y2"].map(k => [k, (v, e, ctx, t) => t?.hit ? corners(t.hit) : lost(t?.missing || "not found")])),
     radius: (v, e, ctx, t) => {
       if (!t?.hit) return lost(t?.missing || "not found");
@@ -631,10 +665,10 @@ const pkgShape = {
       if (t.hit.field) return lost("the " + t.hit.field + " placeholder's rotation is not kept");
       return angleDiff((t.hit.angle || 0) + (t.pl.part.angle || 0), textTurn(t.pl, e.fields)) < .01 ? HELD : lost("text angle " + fmt((t.hit.angle || 0) + (t.pl.part.angle || 0)) + ", Eagle " + fmt(textTurn(t.pl, e.fields)));
     },
-    ...textFields(t => t?.hit?.field ? null : t?.hit),
     "#text": (v, e, ctx, t) => t?.hit?.field ? HELD : t?.hit ? same(v, t.hit.text, "text") : lost(t?.missing || "text not found")
   },
-  told: {curve: /Curves were converted/, ...Object.fromEntries(["rot", "x1", "y1", "x2", "y2"].map(k => [k, /rectangle rotation was omitted/])), font: TOLD.font, style: TOLD.style, cap: TOLD.cap}
+  told: (e, name) => (libraryRoot(e) && /^>(NAME|VALUE)$/i.test(e.fields["#text"] || "") ? PLACE_TOLD :
+    {curve: /Curves were converted/, ...Object.fromEntries(["rot", "x1", "y1", "x2", "y2"].map(k => [k, /rectangle rotation was omitted/])), font: TOLD.font, style: TOLD.style, cap: TOLD.cap})[name] || null
 };
 for (const k of ["wire", "circle", "rectangle", "polygon", "text", "dimension", "frame"]) rule([PKG + "/" + k], pkgShape);
 // >NAME and >VALUE in a package place the designator; its font and size are the part's label.
@@ -974,7 +1008,11 @@ const sheetDoc = (ctx, e) => {
 rule([SHEET], {find: (e, ctx) => sheetDoc(ctx, e)});
 // Symbol children: checked where the first instance of a gate that draws the symbol places them.
 function symbolHost(ctx, e) {
-  const sym = up(e.node, "symbol"), lib = up(e.node, "library"), root = rootOf(e.node), sch = kid(kid(kid(root, "eagle"), "drawing"), "schematic");
+  const sym = up(e.node, "symbol") || e.node, lib = up(e.node, "library"), root = rootOf(e.node), sch = kid(kid(kid(root, "eagle"), "drawing"), "schematic");
+  if (libraryRoot(e)) for (const x of libraryParts(ctx, e)) {
+    const gates = kids(kid(x.ds, "gates"), "gate"), gate = gates.find(g => g.attrs.symbol === sym.attrs.name), unit = gates.length > 1 ? gates.indexOf(gate) + 1 : 0;
+    if (gate && x.def) return {...x, unit, r: AT_ORIGIN, inst: {attrs: {}}, gate, world: p => W([n(p[0]), n(p[1])]), model: q => q, mine: s => !unit || !s.part || s.part === unit};
+  }
   for (const part of kids(kid(sch, "parts"), "part")) {
     if (part.attrs.library !== lib.attrs.name) continue;
     const ds = kids(kid(lib, "devicesets"), "deviceset").find(d => d.attrs.name === part.attrs.deviceset);
@@ -994,6 +1032,8 @@ function symbolHost(ctx, e) {
         mine: s => !unit || !s.part || s.part === unit};
     }
   }
+  const spare = libraryRoot(e) && ctx.model.library.find(d => d.name === sym.attrs.name && d.symbol && !d.footprint && ctx.sources.get(d.id)?.file === e.file);
+  if (spare) return {item: {ref: spare.name}, def: spare, unit: 0, r: AT_ORIGIN, inst: {attrs: {}}, world: p => W([n(p[0]), n(p[1])]), model: q => q, mine: () => true};
   return {missing: "no instance draws symbol " + sym.attrs.name};
 }
 function symbolTarget(ctx, e) {
@@ -1042,7 +1082,9 @@ const pinRule = {
     visible: (v, e, ctx, t) => {
       if (t?.power) return HELD;
       if (!t?.hit) return lost(t?.missing);
-      const nameShown = t.h.def.symbol.shapes.some(s => t.h.mine(s) && s.kind === "text" && s.text === t.hit.name && Math.hypot(...[0, 1].map(i => t.h.model([s.x, s.y])[i] - t.h.model([t.hit.x, t.hit.y])[i])) < 12);
+      // A text that the symbol itself has there is its author's, not the name that Eagle shows.
+      const written = kids(up(e.node, "symbol"), "text").filter(x => textOf(x) === t.hit.name).map(x => t.h.world([x.attrs.x, x.attrs.y]));
+      const nameShown = t.h.def.symbol.shapes.some(s => t.h.mine(s) && s.kind === "text" && s.text === t.hit.name && !written.some(p => closeP(p, t.h.model([s.x, s.y]))) && Math.hypot(...[0, 1].map(i => t.h.model([s.x, s.y])[i] - t.h.model([t.hit.x, t.hit.y])[i])) < 12);
       const wantName = v === "both" || v === "pin", wantNumber = v === "both" || v === "pad";
       const errs = [];
       if (nameShown !== wantName && t.hit.name) errs.push(wantName ? "name hidden" : "name shown");
@@ -1122,7 +1164,7 @@ const symShape = {
     ...Object.fromEntries(["columns", "rows", "border-left", "border-right", "border-top", "border-bottom"].map(k => [k, /rectangular drawing frame/])),
     font: TOLD.font, style: TOLD.style, cap: TOLD.cap,
     // A >NAME or >VALUE text's style belongs to the part's label; another text's to the text.
-    ...(/^>(NAME|VALUE)$/i.test(e.fields["#text"] || "") ? {size: TOLD.field, ratio: TOLD.field, align: TOLD.field, rot: TOLD.field} :
+    ...(/^>(NAME|VALUE)$/i.test(e.fields["#text"] || "") ? {...PLACE_TOLD, ...Object.fromEntries(["size", "ratio", "align", "rot"].map(k => [k, libraryRoot(e) ? TOLD.place : TOLD.field]))} :
       {ratio: TOLD.ratio, align: TOLD.align, rot: e.node.name === "rectangle" ? /rectangle rotation was omitted/ : TOLD.rot})})[name] || null
 };
 for (const k of ["wire", "circle", "rectangle", "polygon", "text", "frame", "dimension"]) rule([SYM + "/" + k], symShape);
@@ -1134,14 +1176,15 @@ for (const k of ["size", "ratio", "font", "align", "rot"]) {
 rule([SYM + "/polygon/vertex"], vertexRule((ctx, pe) => pe && symbolTarget(ctx, pe)?.hit));
 rule([SYM], {
   find: (e, ctx) => { const h = symbolHost(ctx, {node: e.node.kids[0] ? e.node.kids[0] : e.node, file: e.file}); return h.missing ? null : h; },
-  fields: {name: (v, e, ctx, t) => t?.def?.symbolName === v ? HELD : lost("symbol name " + fmt(v) + " is not kept (the definition is named after the device)"), urn: libField("symbol URN"),
+  fields: {name: (v, e, ctx, t) => t?.def?.symbolName === v || t?.def && !t.device && t.def.name === v ? HELD : lost("symbol name " + fmt(v) + " is not kept (the definition is named after the device)"), urn: libField("symbol URN"),
     library_version: libField("library version"), locally_modified: v => lost("locally modified flag")},
   told: {name: /symbol names are not kept/, urn: TOLD.library, library_version: TOLD.library, locally_modified: TOLD.library}
 });
 // Device sets, gates, devices, connects and technologies: the definition a part is made from.
 const dsDefs = (ctx, e) => {
   const ds = e.node.name === "deviceset" ? e.node : up(e.node, "deviceset"), lib = up(e.node, "library"), root = rootOf(e.node);
-  const sch = kid(kid(kid(root, "eagle"), "drawing"), "schematic"), out = [];
+  const sch = kid(kid(kid(root, "eagle"), "drawing"), "schematic"), out = (libraryParts(ctx, e) || []).filter(x => x.ds === ds && x.def);
+  if (libraryRoot(e)) return out;
   for (const part of kids(kid(sch, "parts"), "part")) if (part.attrs.library === lib.attrs.name && part.attrs.deviceset === ds.attrs.name)
     for (const x of ctx.byFile.get(e.file).parts.get(part.attrs.name) || []) { const def = ctx.defs.get(x.item.def); if (def) out.push({part, item: x.item, def}); }
   if (!out.length) for (const x of ctx.byFile.get(e.file).items) if (x.item.kind === "power") out.push({power: x.item});
@@ -1150,7 +1193,7 @@ const dsDefs = (ctx, e) => {
 rule([DS], {
   find: (e, ctx) => dsDefs(ctx, e)[0] || null,
   fields: {
-    name: (v, e, ctx, t) => t?.power || t?.def && t.def.name.startsWith(v.split("*")[0]) ? HELD : lost("device set " + v),
+    name: (v, e, ctx, t) => t?.power || t?.def && t.def.name.startsWith(v.split(/[*?]/)[0]) ? HELD : lost("device set " + v),
     prefix: (v, e, ctx, t) => t?.power ? lost("supply prefix " + v + "; a power port has no designator") : t?.def ? same(v, t.def.prefix, "prefix") : lost("no definition"),
     uservalue: (v, e, ctx, t) => t?.def && (t.def.userValue ?? t.def.uservalue) === yes(v) ? HELD : lost("uservalue=" + v + " (whether a part must be given its own value) is not kept"),
     urn: libField("device set URN"), library_version: libField("library version"), locally_modified: v => lost("locally modified flag")
@@ -1198,7 +1241,7 @@ function connectPads(e, t) {
   const gates = kids(up(e.node, "deviceset").kids.find(k => k.name === "gates"), "gate"), unit = gates.length > 1 ? gates.findIndex(g => g.attrs.name === e.fields.gate) + 1 : 0;
   const pads = String(e.fields.pad || "").trim().split(/\s+/), name = e.fields.pin.replace(/@.*$/, "");
   const pins = t.def.symbol.pins.filter(p => (!unit || !p.part || p.part === unit) && p.name === name);
-  const missing = pads.filter(pad => !pins.some(p => String(p.number) === pad));
+  const missing = pads.filter(pad => !pins.some(p => (t.def.pinMap?.[p.number] || [p.number]).map(String).includes(pad)));
   return missing.length ? lost("pin " + e.fields.gate + "." + e.fields.pin + " has no pad " + missing.join(", ")) : HELD;
 }
 rule([DS + "/devices/device/technologies/technology"], {
@@ -1211,7 +1254,8 @@ rule([DS + "/devices/device/technologies/technology/attribute"], {
     name: (v, e, ctx, t) => t?.def?.parameters && Object.hasOwn(t.def.parameters, v) ? HELD : lost("no parameter " + v),
     value: (v, e, ctx, t) => t?.def?.parameters ? same(v, t.def.parameters[e.fields.name], e.fields.name) : lost("no parameter " + e.fields.name),
     constant: (v) => dflt(v, "no", "constant=" + v + " (a part may not override the value) is not kept")
-  }
+  },
+  told: {constant: /constant=yes .* is not kept/}
 });
 rule([DS + "/devices/device/package3dinstances/package3dinstance"], {find: () => null, fields: {package3d_urn: v => lost("3D package " + v + " is not linked")}});
 rule([SCH_LIB + "/packages/package"], {
@@ -1226,7 +1270,7 @@ rule(["schematic/parts/part"], {
   fields: {
     name: (v, e, ctx, t) => t ? HELD : lost("no part " + v),
     value: (v, e, ctx, t) => t ? same(v, t.value, "value") : lost("no part"),
-    deviceset: (v, e, ctx, t) => t && ctx.defs.get(t.def)?.name.startsWith(v.split("*")[0]) ? HELD : lost("device set " + v),
+    deviceset: (v, e, ctx, t) => t && ctx.defs.get(t.def)?.name.startsWith(v.split(/[*?]/)[0]) ? HELD : lost("device set " + v),
     device: (v, e, ctx, t) => t && ctx.defs.get(t.def)?.name.includes(v) ? HELD : lost("device " + v),
     technology: (v, e, ctx, t) => t && ctx.defs.get(t.def)?.name.includes(v) ? HELD : lost("technology " + v),
     library: libField("library name"), library_urn: libField("library URN"),
@@ -1383,7 +1427,7 @@ function account(entries, imported, files) {
   };
   const status = (file, at) => ctx.report.get(file + "\0" + at);
   for (const e of entries) {
-    const spec = RULES[e.kind] || {}, rep = status(e.file, e.node.at), parentRep = spec.parentTold && status(e.file, e.node.parent.at);
+    const spec = RULES[e.kind] || RULES[e.kind.replace(/^library(?=\/packages)/, BRD_LIB).replace(/^library(?=$|\/)/, SCH_LIB)] || {}, rep = status(e.file, e.node.at), parentRep = spec.parentTold && status(e.file, e.node.parent.at);
     let target = null, findError = null;
     try { target = spec.find ? spec.find(e, ctx) : null; } catch (error) { findError = String(error?.message || error); }
     if (target?.missing) target = {...target};
@@ -1420,7 +1464,8 @@ function account(entries, imported, files) {
 
 const FIXTURES = [
   {id: "eagle-demo", files: ["tests/fixtures/import/demo-eagle.brd", "tests/fixtures/import/demo-eagle.sch"]},
-  {id: "eagle-census", files: ["tests/fixtures/census/eagle/census.brd", "tests/fixtures/census/eagle/census.sch"]}
+  {id: "eagle-census", files: ["tests/fixtures/census/eagle/census.brd", "tests/fixtures/census/eagle/census.sch"]},
+  {id: "eagle-lib-census", files: ["tests/fixtures/census/eagle/census.lbr"]}
 ];
 
 module.exports = {FIXTURES, census, account, parse, kids, kid, mm, rot, eaglePlace, boardRules, padExpect, padTurn, SWAP, textOf};

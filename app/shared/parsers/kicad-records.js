@@ -389,6 +389,8 @@ globalThis.WaffleKiCadRecords = (() => {
   }
 
   // A symbol's datasheet, search words and footprint filters, as its definition's parameters hold them. props: its fields by name.
+  // Why the import leaves out ki_locked, on a symbol with more than one unit.
+  const UNIT_LOCK = "Waffle has no lock on the units of a symbol. It exchanges only units in a swap group, and KiCad will exchange these.";
   function symbolParameters(props) {
     const text = key => String(props[key] ?? "").trim(), datasheet = text("Datasheet");
     return Object.fromEntries([["DATASHEET", datasheet === "~" ? "" : datasheet], ["Keywords", text("ki_keywords")], ["Footprint filters", text("ki_fp_filters")]].filter(([, value]) => value));
@@ -433,7 +435,7 @@ globalThis.WaffleKiCadRecords = (() => {
   // or from its model folders for a .3dshapes one. One on somebody's disk keeps only the name.
   const LOCAL = /^[\\/]|^~|:/;
   function modelPath(name) {
-    const path = name.replace(/\\/g, "/").replace(/^:([A-Za-z_]\w*):\/?/, "${$1}/").replace(/^\$\((\w+)\)/, "${$1}").replace(/\.wrl$/i, ".step"), file = path.split("/").at(-1);
+    const path = name.replace(/\\/g, "/").replace(/^:([A-Za-z_]\w*):\/?/, "${$1}/").replace(/^\$\((\w+)\)/, "${$1}").replace(/(?!^)\/{2,}/g, "/").replace(/\.wrl$/i, ".step"), file = path.split("/").at(-1);
     if (/^\$\{KICAD[0-9]*_3DMODEL_DIR\}\//i.test(path)) return {file: path};
     if (/^\$\{\w+\}\//.test(path)) return {file, link: path};
     if (LOCAL.test(path)) return {file};
@@ -451,7 +453,7 @@ globalThis.WaffleKiCadRecords = (() => {
     PAD_SHAPES_FROM_KICAD, signedArea, parametricPad,
     PIN_ELECTRICAL_FROM_KICAD, PIN_ELECTRICAL_TO_KICAD, kicadPinElectricalToWaffle, wafflePinElectricalToKiCad,
     kicadPinStyleToWaffle, wafflePinStyleToKiCad, LABEL_IO_FROM_KICAD,
-    nameFor, safeName, footprintId, sourceUuid, repeatedSources, symbolUuid, sheetSymbolUuid, sheetUuid, keyOf, sourceKey, keyUuid, settledMid, datasheetOf, symbolParameters, searchFields, SEARCH_NAMES
+    nameFor, safeName, footprintId, sourceUuid, repeatedSources, symbolUuid, sheetSymbolUuid, sheetUuid, keyOf, sourceKey, keyUuid, settledMid, datasheetOf, symbolParameters, UNIT_LOCK, searchFields, SEARCH_NAMES
   });
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleKiCadRecords;

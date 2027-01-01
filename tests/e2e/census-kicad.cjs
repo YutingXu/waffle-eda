@@ -27,7 +27,11 @@ const {references} = require("./census-report.cjs");
 const FIXTURES = [
   {id:"kicad-demo", files:["tests/fixtures/import/demo.kicad_pcb", "tests/fixtures/import/demo.kicad_pro"]},
   {id:"kicad-census", files:["tests/fixtures/census/kicad/census.kicad_pcb", "tests/fixtures/census/kicad/census.kicad_pro"]},
-  {id:"kicad-two-layer", files:["tests/fixtures/census/kicad/two-layer.kicad_pcb"]}
+  {id:"kicad-two-layer", files:["tests/fixtures/census/kicad/two-layer.kicad_pcb"]},
+  {id:"kicad-lib-footprints", files:["R_0603_Test", "SOIC-8_Test", "SOT-223_Test", "TestPad_Test"].map(n => "tests/fixtures/kicad/Lab_Package.pretty/" + n + ".kicad_mod")
+    .concat("tests/fixtures/kicad/Legacy.pretty/DIP-4_Legacy.kicad_mod")},
+  {id:"kicad-lib-pair", files:["tests/fixtures/kicad/Lab_Amp.kicad_sym", "tests/fixtures/kicad/Lab_Package.pretty/SOIC-8_Test.kicad_mod"]},
+  {id:"kicad-lib-census", files:["QFN-8_Custom", "NetTie_2", "Curves", "Old_Module"].map(n => "tests/fixtures/census/kicad/Census_Lib.pretty/" + n + ".kicad_mod")}
 ];
 
 // ------------------------------------------------------------------ census
@@ -36,14 +40,18 @@ const isL = Array.isArray;
 const text = bytes => new TextDecoder("utf-8").decode(bytes).replace(/^﻿/, "");
 // Positional atoms by kind; any further bare word is a flag (KiCad 6–7 "locked", "hide").
 const POSITIONAL = {
-  footprint:["name"], module:["name"], "footprint/pad":["number", "type", "shape"], "module/pad":["number", "type", "shape"],
+  footprint:["name"], "footprint/pad":["number", "type", "shape"],
   "footprint/property":["name", "value"], "footprint/fp_text":["type", "text"], "footprint/fp_text_box":["text"], "footprint/model":["path"],
   "footprint/group":["name"], gr_text:["text"], gr_text_box:["text"], group:["name"], net:["number", "name"], net_class:["name", "description"],
   "layers/layer":["ordinal", "name", "type", "user_name"], "setup/stackup/layer":["name"], target:["shape"], paper:["size", "width", "height"]
 };
+// KiCad 5 called a footprint a module.
+const withModules = table => { for (const k of Object.keys(table)) if (/^footprint\b/.test(k)) table[k.replace("footprint", "module")] ??= table[k]; return table; };
+withModules(POSITIONAL);
 // A text's bare "locked" comes straight after its token, before the text (an fp_text's before its type):
 // (gr_text locked "Six" (at ...)). A text that reads "locked" has nothing after it.
 const LEADING_LOCK = {gr_text:a => a.length > 1, gr_text_box:a => a.length > 1, "footprint/fp_text":a => ["reference", "value", "user"].includes(a[1])};
+withModules(LEADING_LOCK);
 // Child tokens that are objects of their own (everything else is a field of its parent).
 const OBJECTS = {
   footprint:new Set(["property", "fp_text", "fp_text_box", "fp_line", "fp_rect", "fp_circle", "fp_arc", "fp_poly", "fp_curve", "pad", "zone",
@@ -52,8 +60,8 @@ const OBJECTS = {
   setup:new Set(["stackup", "pcbplotparams"]),
   "setup/stackup":new Set(["layer"])
 };
-OBJECTS.module = OBJECTS.footprint;
-OBJECTS["footprint/zone"] = OBJECTS["module/zone"] = OBJECTS.zone;
+OBJECTS["footprint/zone"] = OBJECTS.zone;
+withModules(OBJECTS);
 const HEADER = new Set(["version", "generator", "generator_version", "host"]);
 // Lists kept whole as one field value: point lists and custom-pad primitive drawings.
 const LEAF = new Set(["pts", "primitives", "data"]);
@@ -82,17 +90,18 @@ function flatten(fields, addr, name, node, at, kind) {
   }
 }
 
-function boardEntries(file, root) {
+// A .kicad_mod is one footprint; its entries are those of a footprint on a board, with library set.
+function boardEntries(file, root, library = false) {
   const out = [];
   const head = {kind:"kicad_pcb", id:"header", fields:{}};
   Object.defineProperties(head, {file:{value:file}, address:{value:null}, ancestors:{value:[]}, addr:{value:{}}, node:{value:root}});
-  out.push(head);
+  if (!library) out.push(head);
   function walk(node, kind, i, prefix, parent) {
     // A layer-table row has no token: (0 "F.Cu" signal) starts with its ordinal.
     const addr = {}, fields = {}, pos = POSITIONAL[kind] || [];
     let atoms = (kind === "layers/layer" ? node : node.slice(1)).filter(c => !isL(c));
     if (LEADING_LOCK[kind] && atoms[0] === "locked" && LEADING_LOCK[kind](atoms)) { fields.locked = true; atoms = atoms.slice(1); }
-    const own = prefix === null ? null : address(prefix, node, i);
+    const own = library && !parent ? "footprint" : address(prefix, node, i);
     atoms.forEach((a, k) => {
       if (k < pos.length) fields[pos[k]] = a;
       else if (kind === "via" && (a === "blind" || a === "micro" || a === "through")) fields.type = a;
@@ -100,7 +109,7 @@ function boardEntries(file, root) {
     });
     const e = {kind, id:"", fields};
     const childPrefix = kind === "setup" || kind === "layers" || kind === "setup/stackup" ? kind : own;
-    Object.defineProperties(e, {file:{value:file}, address:{value:own}, addr:{value:addr}, node:{value:node}, parent:{value:parent},
+    Object.defineProperties(e, {file:{value:file}, address:{value:own}, addr:{value:addr}, node:{value:node}, parent:{value:parent}, library:{value:library},
       ancestors:{value:parent ? [...parent.ancestors, parent.address].filter(Boolean) : []}});
     out.push(e);
     const subs = kind === "layers" ? null : OBJECTS[kind];
@@ -113,6 +122,7 @@ function boardEntries(file, root) {
     e.id = entryId(e, i);
     return e;
   }
+  if (library) { walk(root, root[0], 0, "", null); return out; }
   root.forEach((c, i) => {
     if (i === 0 || !isL(c)) return;
     if (HEADER.has(c[0])) { head.fields[c[0]] = c[1]; head.addr[c[0]] = address("", c, i); return; }
@@ -162,7 +172,8 @@ function census(files) {
       const root = parse(text(f.bytes));
       if (root[0] !== "kicad_pcb") throw Error(f.name + " is not a KiCad board");
       out.push(...boardEntries(f.name, root));
-    } else if (name.endsWith(".kicad_pro")) out.push(...projectEntries(f.name, JSON.parse(text(f.bytes))));
+    } else if (name.endsWith(".kicad_mod")) out.push(...boardEntries(f.name, parse(text(f.bytes)), true));
+    else if (name.endsWith(".kicad_pro")) out.push(...projectEntries(f.name, JSON.parse(text(f.bytes))));
   }
   return out;
 }
@@ -175,7 +186,10 @@ const same = (p, q, tol = 1e-3) => !!p && !!q && near(p[0], q[0], tol) && near(p
 const angle = (a, b) => { const d = (((a - b) % 360) + 540) % 360 - 180; return Math.abs(d) < 1e-3; };
 const xy = v => Array.isArray(v) ? [+v[0], +v[1]] : null;
 const yes = v => v === true || v === "yes";
-const pointsOf = pts => (pts || []).filter(p => isL(p) && p[0] === "xy").map(p => [+p[1], +p[2]]);
+// The corners of an outline, with the ends of its arcs. An arc's middle point is on the drawn line.
+const pointsOf = pts => (pts || []).filter(isL).flatMap(p => p[0] === "xy" ? [xy(p.slice(1))] : p[0] === "arc" ? ["start", "end"].map(k => arcPoint(p, k)) : []);
+const arcPoint = (arc, key) => xy(arc.find(c => isL(c) && c[0] === key).slice(1));
+const middlesOf = pts => (pts || []).filter(p => isL(p) && p[0] === "arc").map(p => arcPoint(p, "mid"));
 const copperName = l => l === "F.Cu" ? "Top" : l === "B.Cu" ? "Bottom" : /^In(\d+)\.Cu$/.test(l || "") ? "Inner " + /\d+/.exec(l)[0] : null;
 // A footprint-local point placed on the board (KiCad's counter-clockwise angle, Y down).
 function place(p, at) {
@@ -203,7 +217,8 @@ function context(entries, imported) {
   const libSource = new Map((prov.fields || []).filter(f => f.type === "library").map(f => [f.id, f.values || {}]));
   const refs = new Map();
   for (const k of report.kinds || []) for (const r of references(k)) {
-    const key = r.file + "\0" + r.object;
+    // A library footprint is the whole file, so its name and place in the board it is read as are left out.
+    const key = r.file + "\0" + (/\.kicad_mod$/i.test(r.file) ? String(r.object).replace(/^(?:footprint|module) [^]*?(?: #\d+)?(?=\/[a-z_0-9]+(?: [^/]*)? #\d+|$)/, "footprint") : r.object);
     if (!refs.has(key)) refs.set(key, []);
     refs.get(key).push({...r, kind:k.kind});
   }
@@ -216,12 +231,12 @@ function context(entries, imported) {
   const nets = new Map();
   for (const e of entries) if (e.kind === "net") nets.set(e.file + "\0" + e.fields.number, unescape(e.fields.name ?? ""));
   return {model, pcb, source, refs, notes, nets, docSource, itemSource, libSource, defs:new Map(model.library.map(d => [d.id, d])), used:new Set(), usedIn:new Map(),
-    doc:file => pcb.find(d => d.sourceName === file) || pcb[0], entries, layers:new Map()};
+    doc:file => pcb.find(d => d.sourceName === file) || pcb[0] || {items:[]}, entries, layers:new Map()};
 }
 const netName = (ctx, e, v) => {
   if (v == null) return "";
   if (Array.isArray(v)) return unescape(v[1] ?? "");
-  return ctx.nets.get(e.file + "\0" + v) ?? unescape(v);
+  return ctx.nets.get(e.file + "\0" + v) ?? (e.library && +v === 0 ? "" : unescape(v));
 };
 const boardNet = n => /^unconnected-\(/.test(n) ? "" : n;
 // The record each graphic, label and zone landed in has no source identity: match its geometry
@@ -292,6 +307,18 @@ function layerOk(ctx, e, t, v) {
 // Footprint drawings on the fabrication layer of the part's side become the package outline, which has no layer and is on that side.
 const layerOf = (e, t) => !t ? null : /^(footprint|module)\//.test(e.kind) && !/\/zone/.test(e.kind) ? t.layer || t.style : t.layer;
 
+// An arc's first, middle and last point. KiCad 5 wrote its centre ("start"), first point ("end") and angle, clockwise on screen.
+function arcPoints(f) {
+  if (f.angle === undefined) return [xy(f.start), xy(f.mid), xy(f.end)];
+  const c = xy(f.start), p = xy(f.end), d = [p[0] - c[0], p[1] - c[1]];
+  return [0, .5, 1].map(k => turned(d, k * +f.angle)).map(q => [c[0] + q[0], c[1] + q[1]]);
+}
+// On the drawn line, within what its straight pieces leave of a curve.
+const nearLine = (points, p, tol = .02) => points.some((b, i) => {
+  if (!i) return false;
+  const a = points[i - 1], d = [b[0] - a[0], b[1] - a[1]], l2 = d[0] ** 2 + d[1] ** 2, u = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2)) : 0;
+  return Math.hypot(p[0] - a[0] - u * d[0], p[1] - a[1] - u * d[1]) <= tol;
+});
 // Board graphics: the record the importer wrote for one drawing, by geometry.
 function graphicTest(e, list) {
   const f = e.fields, g = e.kind.split("/").pop().replace(/^(fp|gr)_/, "");
@@ -300,10 +327,12 @@ function graphicTest(e, list) {
   if (g === "rect") { const a = xy(f.start), b = xy(f.end); return t => t.closed && [a, [b[0], a[1]], b, [a[0], b[1]]].every(c => P(t).some(p => same(p, c))); }
   if (g === "circle") {
     const c = xy(f.center), r = Math.hypot(xy(f.end)[0] - c[0], xy(f.end)[1] - c[1]);
+    // A circle without a radius is a dot as wide as its line.
+    if (!r) { const w = +N(f["stroke.width"] ?? f.width ?? 0); return t => t.kind === "circle" && same([t.x, t.y], c) && near(t.r, w / 2) && !!t.fill; }
     return t => t.kind === "circle" ? same([t.x, t.y], c) && near(t.r, r) : P(t).length > 8 && P(t).every(p => near(Math.hypot(p[0] - c[0], p[1] - c[1]), r, 2e-3));
   }
-  if (g === "arc") return t => P(t).length > 2 && same(P(t)[0], xy(f.start)) && same(P(t).at(-1), xy(f.end));
-  if (g === "poly") { const pts = pointsOf(f.pts); return t => P(t).length >= pts.length && pts.every((p, k) => same(P(t)[k], p)); }
+  if (g === "arc") { const [a, m, b] = arcPoints(f); return t => P(t).length > 2 && (same(P(t)[0], a) && same(P(t).at(-1), b) || f.angle !== undefined && same(P(t)[0], b) && same(P(t).at(-1), a)) && nearLine(P(t), m); }
+  if (g === "poly") { const pts = pointsOf(f.pts), mid = middlesOf(f.pts); return t => P(t).length >= pts.length && pts.every((p, k) => mid.length ? P(t).some(q => same(q, p)) : same(P(t)[k], p)) && mid.every(m => nearLine(P(t), m)); }
   if (g === "curve") { const pts = pointsOf(f.pts); return t => P(t).length > 4 && same(P(t)[0], pts[0]) && same(P(t).at(-1), pts.at(-1)); }
   return () => false;
 }
@@ -316,10 +345,12 @@ function edgeHeld(e, ctx, map = p => p) {
   else if (g === "rect") { const a = xy(f.start), b = xy(f.end); pts = [a, [b[0], a[1]], b, [a[0], b[1]]]; }
   else if (g === "circle") { const c = xy(f.center), r = Math.hypot(xy(f.end)[0] - c[0], xy(f.end)[1] - c[1]); pts = [0, 1, 2, 3].map(k => [c[0] + r * Math.cos(k * Math.PI / 2), c[1] + r * Math.sin(k * Math.PI / 2)]); }
   else if (g === "arc") pts = [xy(f.start), xy(f.mid), xy(f.end)];
-  else if (g === "poly" || g === "curve") pts = pointsOf(f.pts);
+  else if (g === "poly" || g === "curve") pts = [...pointsOf(f.pts), ...middlesOf(f.pts)];
   return pts && pts.every(p => segs.some(s => onSegment(map(p), s))) ? shape : null;
 }
 
+const dot = e => /_circle$/.test(e.kind) && same(xy(e.fields.center), xy(e.fields.end), 1e-9);
+const lineWidth = (v, t, e) => near(dot(e) ? 2 * t.r : t.width, N(v));
 const GRAPHIC = {
   locate(e, ctx) {
     if (e.fields.layer === "Edge.Cuts") return edgeHeld(e, ctx);
@@ -327,12 +358,12 @@ const GRAPHIC = {
     return claim(ctx, d.items.filter(i => i.kind === "graphic" || i.kind === "track"), graphicTest(e));
   },
   fields:{
-    start:{held:(v, t) => !!t}, end:{held:(v, t) => !!t}, mid:{held:(v, t) => !!t}, center:{held:(v, t) => !!t}, pts:{held:(v, t) => !!t},
+    start:{held:(v, t) => !!t}, end:{held:(v, t) => !!t}, mid:{held:(v, t) => !!t}, angle:{held:(v, t) => !!t}, center:{held:(v, t) => !!t}, pts:{held:(v, t) => !!t},
     layer:{held:(v, t, e, ctx) => v === "Edge.Cuts" ? !!t?.contour : layerOk(ctx, e, t, v), note:JOINED},
-    "stroke.width":{held:(v, t, e) => e.fields.layer !== "Edge.Cuts" && near(t.width, N(v)), outside:e => e.fields.layer === "Edge.Cuts" && EDGE_STROKE},
+    "stroke.width":{held:(v, t, e) => e.fields.layer !== "Edge.Cuts" && lineWidth(v, t, e), outside:e => e.fields.layer === "Edge.Cuts" && EDGE_STROKE},
     "stroke.type":{held:(v, t, e) => (v === "solid" || v === "default") && !t.dash && !t.lineStyle, outside:e => e.fields.layer === "Edge.Cuts" && EDGE_STROKE, reason:/dash style is drawn as a solid line/i},
-    fill:{held:(v, t, e) => e.fields.layer !== "Edge.Cuts" && !!t.fill === (v === "solid" || v === "yes"), outside:e => e.fields.layer === "Edge.Cuts" && EDGE_STROKE},
-    width:{held:(v, t) => near(t.width, N(v))},
+    fill:{held:(v, t, e) => e.fields.layer !== "Edge.Cuts" && !!t.fill === (v === "solid" || v === "yes" || dot(e)), outside:e => e.fields.layer === "Edge.Cuts" && EDGE_STROKE},
+    width:{held:lineWidth},
     net:{held:(v, t, e, ctx) => (t.net || "") === boardNet(netName(ctx, e, v))},
     locked:{held:(v, t, e) => e.fields.layer !== "Edge.Cuts" && locked.held(v, t), note:EDGE_LOCK}, uuid
   }
@@ -355,6 +386,7 @@ const TEXT = {
   "effects.font.size":{held:(v, t) => near(t.size, +v[0]) && (+v[1] === +v[0] || near(t.fontWidth, +v[1]))},
   "effects.font.thickness":{held:(v, t) => near(t.width, N(v))},
   "effects.font.bold":flagHeld(t => t.bold), "effects.font.italic":flagHeld(t => t.italic),
+  "effects.font":{held:(v, t) => [].concat(v).every(flag => /^(bold|italic)$/.test(flag) && t[flag] === true)},
   "effects.font.face":{held:(v, t) => v === "KiCad Font" ? !t.family : t.family === v},
   "effects.justify":{held:(v, t) => {
     const j = [].concat(v), h = j.includes("left") ? "left" : j.includes("right") ? "right" : "center", vv = j.includes("top") ? "top" : j.includes("bottom") ? "bottom" : "middle";
@@ -377,18 +409,21 @@ function fieldLabel(e, ctx) {
       ...(label || {}), hidden:!(name === "Reference" ? part.showRef !== false : part.showValue !== false), at:label?.at, ka, hiddenSource:hidden};
   }
   const def = ctx.defs.get(part.def), txt = String(f.value ?? f.text ?? "");
-  const want = txt === "${REFERENCE}" ? ".Designator" : txt === "${VALUE}" ? ".Comment" : txt.replace(/\$\{REFERENCE\}/g, part.ref);
+  const want = txt === "${REFERENCE}" || txt === "%R" ? ".Designator" : txt === "${VALUE}" || txt === "%V" ? ".Comment" : txt.replace(/\$\{REFERENCE\}/g, part.ref);
   const shape = p && claim(ctx, (def?.footprint?.shapes || []).filter(s => s.kind === "text"), s => s.text === want && same([s.x, s.y], p), part);
   const param = e.kind.endsWith("/property") ? part.parameters?.[name] : undefined;
   if (!shape && param === undefined) return null;
   return {kind:"text", part, name, param, shape, ...(shape || {}), at:shape ? [shape.x, shape.y] : null, hidden:!shape, ka};
 }
+// KiCad puts the placed symbol's designator and value in place of a library footprint's own text, whose place is on its record.
+const PLACEHOLDER = "KiCad writes REF** and the footprint's name here; the placed symbol's designator and value replace them.";
+const placeholder = e => e.library && (/^(Reference|Value)$/.test(e.fields.name) || /^(reference|value)$/.test(e.fields.type)) && PLACEHOLDER;
 const FIELD_TEXT = {
   locate:fieldLabel,
   fields:{...TEXT,
     name:{held:(v, t) => t.kind === "field" || t.param !== undefined},
-    value:{held:(v, t) => t.kind === "field" ? t.value === v : t.param === v},
-    text:{held:(v, t) => !!t.shape},
+    value:{outside:placeholder, held:(v, t) => t.kind === "field" ? t.value === v : t.param === v},
+    text:{outside:placeholder, held:(v, t) => !!t.shape},
     type:{held:(v, t) => !!t},
     at:{held:(v, t) => same(t.at, xy(v)) && angle(t.angle, (t.ka || 0) - (+v[2] || 0))},
     hide:{held:(v, t) => t.hidden === yes(v)},
@@ -397,8 +432,8 @@ const FIELD_TEXT = {
   }
 };
 // A hidden user field keeps its value as a part parameter; its placement and font are reported on its record.
-for (const name of ["at", "layer", "unlocked", "effects.font.size", "effects.font.thickness", "effects.font.bold", "effects.font.italic", "effects.font.face", "effects.justify"])
-  FIELD_TEXT.fields[name] = {...FIELD_TEXT.fields[name], reason:/hidden field's placement and font are not kept/i};
+for (const name of ["at", "layer", "hide", "effects.hide", "unlocked", "effects.font", "effects.font.size", "effects.font.thickness", "effects.font.bold", "effects.font.italic", "effects.font.face", "effects.justify"])
+  FIELD_TEXT.fields[name] = {...FIELD_TEXT.fields[name], reason:/hidden field's placement and font are not kept|no designator or value text/i};
 
 const PIN_COPY = "KiCad copies the symbol pin's name and type to the pad.";
 // Pads: the footprint definition's pad at the same local position and number. The hole stays at the pad's
@@ -413,10 +448,14 @@ const PAD_FILM = {"F.Paste":"Top paste", "B.Paste":"Bottom paste", "F.Mask":"Top
 const filmsOf = (e, kind) => Object.keys(PAD_FILM).filter(l => l.endsWith(kind) && [l, "*" + l.slice(1)].some(x => [].concat(e.fields.layers).includes(x)));
 function padTarget(e, ctx) {
   const number = e.fields.type === "np_thru_hole" || !padCopper(e) ? "" : e.fields.number ?? "", p = drilledPad(e) ? xy(e.fields.at) : landAt(e);
-  return claim(ctx, padsOf(e, ctx), q => same([q.x, q.y], p) && (q.number ?? "") === number && (padCopper(e) || drilledPad(e)) === !/ (mask|paste)$/.test(q.layer), ctx.target.get(footprintOf(e)));
+  const [w, h] = sizeOf(e), part = ctx.target.get(footprintOf(e));
+  const here = q => same([q.x, q.y], p) && (q.number ?? "") === number && (padCopper(e) || drilledPad(e)) === !/ (mask|paste)$/.test(q.layer);
+  // Pads of one number can share a centre: the one of this size first.
+  return claim(ctx, padsOf(e, ctx), q => here(q) && near(q.w, w) && near(q.h, h), part) || claim(ctx, padsOf(e, ctx), here, part);
 }
-// The opening of a pad's own on a film.
-const openingOf = (e, ctx, film) => padsOf(e, ctx).find(q => q.layer === PAD_FILM[film] && same([q.x, q.y], landAt(e)));
+// The opening of a pad's own on a film, not one the file has as a pad of its own.
+const openingOf = (e, ctx, film) => padsOf(e, ctx).find(q => q.layer === PAD_FILM[film] && same([q.x, q.y], landAt(e)) &&
+  (q === ctx.target.get(e) || !ctx.usedIn.get(ctx.target.get(footprintOf(e)))?.has(q)));
 const sizeOf = e => (e.fields.size || []).map(Number);
 const margin = (e, own, fpKey, boardKey, ctx) => {
   const fp = footprintOf(e), pick = (o, k) => o && o[k] !== undefined && (+N(o[k]) !== 0 || versionOf(e, ctx) >= 20241229) ? +N(o[k]) : undefined;
@@ -439,13 +478,13 @@ function pasteHeld(t, e, ctx) {
   return films.every(film => { const own = openingOf(e, ctx, film); return !!own && near(own.w, w + 2 * grown(w)) && near(own.h, h + 2 * grown(h)); });
 }
 const corners = (w, h) => ({top_left:[-w / 2, -h / 2], top_right:[w / 2, -h / 2], bottom_right:[w / 2, h / 2], bottom_left:[-w / 2, h / 2]});
-const chamfered = e => +N(e.fields.chamfer_ratio ?? 0) > 0 && [].concat(e.fields.chamfer || []).length > 0;
+const chamfered = e => +N(e.fields.chamfer_ratio ?? 0) > 0 && [].concat(e.fields.chamfer || []).some(c => c !== true);
 function chamferHeld(t, e) {
-  const [w, h] = sizeOf(e), c = N(e.fields.chamfer_ratio ?? 0) * Math.min(w, h), rounded = +N(e.fields.roundrect_rratio ?? 0.25) > 0, cut = [].concat(e.fields.chamfer || []);
+  const [w, h] = sizeOf(e), c = N(e.fields.chamfer_ratio ?? 0) * Math.min(w, h), r = N(e.fields.roundrect_rratio ?? 0.25) * Math.min(w, h), cut = [].concat(e.fields.chamfer || []);
   if (t.shape !== "custom" || !t.poly) return false;
   for (const [name, [x, y]] of Object.entries(corners(w, h))) {
     const sx = -Math.sign(x), sy = -Math.sign(y), hit = q => t.poly.some(p => same(p, q, 1e-4));
-    if (cut.includes(name) ? !(hit([x + sx * c, y]) && hit([x, y + sy * c])) : !rounded && !hit([x, y])) return false;
+    if (cut.includes(name) ? !(hit([x + sx * c, y]) && hit([x, y + sy * c])) : !(hit([x + sx * r, y]) && hit([x, y + sy * r]))) return false;
   }
   return true;
 }
@@ -453,6 +492,7 @@ function trapezoidHeld(t, e) {
   const [w, h] = sizeOf(e), d = (e.fields.rect_delta || [0, 0]).map(Number), dx = d[0] / 2, dy = d[1] / 2;
   // The documented trapezoid: rect_delta widens one pair of opposite edges and narrows the other.
   const want = [[-w / 2 - dy, h / 2 + dx], [w / 2 + dy, h / 2 - dx], [w / 2 - dy, -h / 2 + dx], [-w / 2 + dy, -h / 2 - dx]];
+  if (!dx && !dy) return t.shape === "rect" && near(t.w, w) && near(t.h, h);
   return t.shape === "custom" && t.poly?.length === 4 && want.every(q => t.poly.some(p => same(p, q, 1e-4)));
 }
 function padLayersHeld(v, t, e, ctx) {
@@ -463,7 +503,7 @@ function padLayersHeld(v, t, e, ctx) {
   if (drilledPad(e)) return t.layer === "Multi" && open("F") === opened("F") && open("B") === opened("B") && paste.every(l => openingOf(e, ctx, l));
   // A surface pad on several copper layers is a pad on each.
   return cu.every(l => {
-    const pad = padsOf(e, ctx).find(q => q.layer === copperName(l) && q.number === t.number && same([q.x, q.y], [t.x, t.y])), side = l[0];
+    const pad = padsOf(e, ctx).find(q => q.layer === copperName(l) && q.number === t.number && same([q.x, q.y], [t.x, t.y]) && near(q.w, t.w) && near(q.h, t.h)), side = l[0];
     if (!pad || !"FB".includes(side)) return !!pad;
     return !pad.tent?.[side === "F" ? "top" : "bottom"] === opened(side) && (!pad.noPaste || !!openingOf(e, ctx, side + ".Paste")) === paste.includes(side + ".Paste");
   });
@@ -471,14 +511,15 @@ function padLayersHeld(v, t, e, ctx) {
 // A custom pad's copper: every corner of its primitives is in the outline, or in another piece of the same pad number.
 function primitivesHeld(v, t, e, ctx) {
   const pieces = padsOf(e, ctx).filter(q => q.shape === "custom" && q.number === t.number && q.layer === t.layer), a = padAngle(e);
-  const inside = (p, poly) => poly.some((q, i) => {
+  const inside = (p, poly, tol) => poly.some((q, i) => {
     const r = poly[(i + 1) % poly.length], d = [r[0] - q[0], r[1] - q[1]], n = d[0] * d[0] + d[1] * d[1], u = n ? Math.max(0, Math.min(1, ((p[0] - q[0]) * d[0] + (p[1] - q[1]) * d[1]) / n)) : 0;
-    return Math.hypot(p[0] - q[0] - u * d[0], p[1] - q[1] - u * d[1]) < 2e-3;
+    return Math.hypot(p[0] - q[0] - u * d[0], p[1] - q[1] - u * d[1]) < tol;
   }) || poly.reduce((odd, q, i) => { const r = poly[(i + 1) % poly.length]; return (q[1] > p[1]) !== (r[1] > p[1]) && p[0] < (r[0] - q[0]) * (p[1] - q[1]) / (r[1] - q[1]) + q[0] ? !odd : odd; }, false);
   return pieces.length > 0 && v.filter(isL).every(p => {
     const get = n => p.find(c => isL(c) && c[0] === n)?.slice(1), at = n => get(n)?.map(Number), c = at("center"), end = at("end"), start = at("start");
     const points = c && end ? [end, [2 * c[0] - end[0], 2 * c[1] - end[1]]] : [...pointsOf(get("pts")), ...(start ? [start, end] : [])];
-    return points.length > 0 && points.every(q => pieces.some(piece => { const [x, y] = turned(q, a); return inside(turned([x + t.x - piece.x, y + t.y - piece.y], -a), piece.poly); }));
+    const held = (q, tol) => pieces.some(piece => { const [x, y] = turned(q, a); return inside(turned([x + t.x - piece.x, y + t.y - piece.y], -a), piece.poly, tol); });
+    return points.length > 0 && points.every(q => held(q, 2e-3)) && middlesOf(get("pts")).every(q => held(q, .02));
   });
 }
 // How a pad joins the pours of its net on its layers: zone_connect 0, 1 and 2, or 3 for reliefs on through-hole pads alone.
@@ -525,16 +566,17 @@ const zoneLayersHeld = (v, t, e, ctx) => {
   const span = new Set(spanLayers(e, ctx)), layers = [].concat(v).map(copperName).filter(l => l && span.has(l));
   return layers.length > 0 && layers.every(l => landSize(t, l) > 0);
 };
+const noCopper = e => !padCopper(e) && "A pad without copper joins no zone.";
 const PAD = {
   locate:padTarget,
   fields:{
     number:{held:(v, t, e) => (t.number ?? "") === (e.fields.type === "np_thru_hole" ? "" : v), outside:e => e.fields.type === "np_thru_hole" && e.fields.number === "" && NP_NUMBER},
-    type:{held:(v, t, e) => !padCopper(e) && v === "smd" ? !t.number : v === "smd" ? t.layer !== "Multi" : v === "thru_hole" ? t.layer === "Multi" && t.plated !== false : v === "np_thru_hole" ? t.plated === false : false},
+    type:{held:(v, t, e) => !padCopper(e) && v === "smd" ? !t.number : v === "smd" ? t.layer !== "Multi" : v === "thru_hole" ? t.layer === "Multi" && t.plated !== false : v === "np_thru_hole" ? t.plated === false : false, reason:/connector pads import as surface pads/i},
     shape:{held:(v, t, e) => {
       const [w, h] = sizeOf(e);
       if (v === "circle") return t.shape === "round";
       if (v === "rect") return t.shape === "rect";
-      if (v === "oval") return t.shape === "oval";  // both are a capsule: a rectangle with its short sides rounded
+      if (v === "oval") return t.shape === "oval" || !padCopper(e) && drilledPad(e) && t.slotLength > 0;  // both are a capsule: a rectangle with its short sides rounded
       if (chamfered(e)) return chamferHeld(t, e);
       if (v === "roundrect") return t.shape === "roundrect" || +N(e.fields.roundrect_rratio ?? 0.25) === 0 && t.shape === "rect";
       if (v === "trapezoid") return trapezoidHeld(t, e);
@@ -548,6 +590,8 @@ const PAD = {
       if (s === "custom") return t.shape === "custom";
       if (chamfered(e)) return chamferHeld(t, e);
       const drill = t.drill || 0;
+      // A hole without copper has no land: its size is the mask opening.
+      if (!padCopper(e) && drilledPad(e)) return near(t.w + 2 * (t.maskExpansion || 0), w) && near(t.h + 2 * (t.maskExpansion || 0), h);
       return near(t.w, Math.max(w, drill > Math.min(w, h) ? drill : 0)) && near(t.h, Math.max(h, drill > Math.min(w, h) ? drill : 0));
     }},
     drill:{held:(v, t) => {
@@ -559,30 +603,33 @@ const PAD = {
       return lands.every(land => same([land.x ?? t.x, land.y ?? t.y], landAt(e)));
     }},
     layers:{held:padLayersHeld},
-    remove_unused_layers:{held:unusedHeld}, keep_end_layers:{held:keepEndsHeld}, zone_layer_connections:{held:zoneLayersHeld},
+    // A library footprint has no copper layers of its own: its pad keeps the setting for the board it is placed on.
+    remove_unused_layers:{held:(v, t, e, ctx) => e.library ? !!t.removeUnusedLayers === yes(v) : unusedHeld(v, t, e, ctx)},
+    keep_end_layers:{held:(v, t, e, ctx) => e.library ? !!t.keepEndLayers === (yes(v) && yes(e.fields.remove_unused_layers)) : keepEndsHeld(v, t, e, ctx)},
+    zone_layer_connections:{held:(v, t, e, ctx) => e.library ? JSON.stringify(t.zoneLayerConnections) === JSON.stringify([].concat(v)) : zoneLayersHeld(v, t, e, ctx)},
     pinfunction:{outside:PIN_COPY}, pintype:{outside:PIN_COPY},
     net:{held:(v, t, e, ctx) => {
       const part = ctx.target.get(footprintOf(e)), n = boardNet(netName(ctx, e, v));
       return (part?.pinNets?.[e.fields.number] ?? "") === n || !e.fields.number && !n;
     }},
-    roundrect_rratio:{held:(v, t, e) => +v === 0 ? !t.roundrectRadiusRatio : near(t.roundrectRadiusRatio, Math.min(0.5, +v), 1e-6)},
+    roundrect_rratio:{held:(v, t, e) => chamfered(e) ? chamferHeld(t, e) : +v === 0 ? !t.roundrectRadiusRatio : near(t.roundrectRadiusRatio, Math.min(0.5, +v), 1e-6)},
     chamfer_ratio:{held:(v, t, e) => !chamfered(e) || chamferHeld(t, e)}, chamfer:{held:(v, t, e) => !chamfered(e) || chamferHeld(t, e)},
     rect_delta:{held:(v, t, e) => trapezoidHeld(t, e)},
     "options.anchor":{held:(v, t) => t.shape === "custom"},
     // A custom pad's clearance follows its stored outline: KiCad's "outline", and its "convexhull" when that outline is convex.
     "options.clearance":{held:(v, t) => t.shape === "custom" && (v === "outline" || v === "convexhull" && convex(t.poly)), reason:/not of its convex hull/i},
     primitives:{held:primitivesHeld},
-    zone_connect:{held:(v, t, e, ctx) => joinedBy(v, [e], ctx), outside:e => !boardNet([].concat(e.fields.net ?? "").at(-1)) && "A pad without a net joins no zone.",
+    zone_connect:{held:(v, t, e, ctx) => e.library ? t.zoneConnect === +v : joinedBy(v, [e], ctx), outside:e => noCopper(e) || !e.library && !boardNet([].concat(e.fields.net ?? "").at(-1)) && "A pad without a net joins no zone.",
       note:e => new RegExp("zone connections without a zone of the pad's net are not kept.* pad " + e.fields.number + "[,) ]", "i")},
-    clearance:{held:(v, t, e, ctx) => clearanceHeld(v, [e], ctx), note:/Clearances of single pads were not imported/i},
+    clearance:{held:(v, t, e, ctx) => e.library ? near(t.clearance, N(v)) : clearanceHeld(v, [e], ctx), note:/Clearances of single pads were not imported/i},
     solder_mask_margin:{held:(v, t) => near(t.maskExpansion, N(v), 1e-6)},
     solder_paste_margin:{held:(v, t, e, ctx) => pasteHeld(t, e, ctx)},
     solder_paste_margin_ratio:{held:(v, t, e, ctx) => pasteHeld(t, e, ctx)},
     solder_paste_ratio:{held:(v, t, e, ctx) => pasteHeld(t, e, ctx)},
     die_length:{held:(v, t) => near(t.dieLength, N(v), 1e-6)},
-    thermal_bridge_width:{held:(v, t) => near(t.thermalBridgeWidth, N(v), 1e-6)},
-    thermal_gap:{held:(v, t) => near(t.thermalGap, N(v), 1e-6)},
-    thermal_bridge_angle:{held:(v, t) => near(t.thermalBridgeAngle, N(v), 1e-6)},
+    thermal_bridge_width:{outside:noCopper, held:(v, t) => near(t.thermalBridgeWidth, N(v), 1e-6)},
+    thermal_gap:{outside:noCopper, held:(v, t) => near(t.thermalGap, N(v), 1e-6)},
+    thermal_bridge_angle:{outside:noCopper, held:(v, t) => near(t.thermalBridgeAngle, N(v), 1e-6)},
     locked:CHILD_LOCK,
     uuid:{outside:ID}
   }
@@ -606,18 +653,23 @@ function zoneTargets(e, ctx) {
   const outline = ctx.entries.find(x => x.parent === e && /\/polygon$/.test(x.kind));
   const pts = pointsOf(outline?.fields.pts);
   if (!pts.length) return null;
-  const d = ctx.doc(e.file), match = t => (t.points || []).length >= pts.length && pts.every(p => t.points.some(q => same(q, p)));
+  const items = e.library ? ctx.target.get(e.parent)?.areas || [] : ctx.doc(e.file).items, match = t => (t.points || []).length >= pts.length && pts.every(p => t.points.some(q => same(q, p)));
   const keep = e.fields["keepout.tracks"] !== undefined || Object.keys(e.fields).some(k => k.startsWith("keepout"));
-  const list = d.items.filter(i => keep ? i.kind === "graphic" && (i.keepout || i.layer === "Keepout") : i.kind === "polygon").filter(i => !ctx.used.has(i) && match(i));
+  // Areas of one outline each have the layers they name.
+  const twin = ctx.entries.some(x => x !== outline && x.kind === outline.kind && x.parent.parent === e.parent && JSON.stringify(x.fields.pts) === JSON.stringify(outline.fields.pts));
+  const copper = zoneCopper(e, ctx), on = i => !twin || (i.layer === "Keepout" ? allCopper(e, ctx).every(l => copper.includes(l)) : copper.includes(i.layer));
+  const list = items.filter(i => keep ? i.kind === "graphic" && (i.keepout || i.layer === "Keepout") : i.kind === "polygon").filter(i => !ctx.used.has(i) && match(i) && on(i));
   for (const t of list) ctx.used.add(t);
   return list.length ? list : null;
 }
 const every = test => (v, ts, e, ctx) => ts.every(t => test(v, t, e, ctx));
 const zoneLayers = e => [].concat(e.fields.layers ?? e.fields.layer ?? []);
 function zoneCopper(e, ctx) {
-  const table = ctx.entries.filter(x => x.kind === "layers/layer" && x.file === e.file && /\.Cu$/.test(x.fields.name)).map(x => x.fields.name);
-  return [...new Set(zoneLayers(e).flatMap(l => l === "*.Cu" ? table : l === "F&B.Cu" ? ["F.Cu", "B.Cu"] : [l]).filter(l => /\.Cu$/.test(l)))].map(copperName);
+  const layers = [...new Set(zoneLayers(e).flatMap(l => l === "*.Cu" ? allCopper(e, ctx) : l === "F&B.Cu" ? ["Top", "Bottom"] : copperName(l) || []))];
+  return e.library && layers.length === 32 ? allCopper(e, ctx) : layers;  // all that KiCad has
 }
+// The copper layers of the board, or of the one a library footprint is placed on.
+const allCopper = (e, ctx) => e.library ? ["every copper layer"] : ctx.entries.filter(x => x.kind === "layers/layer" && x.file === e.file && /\.Cu$/.test(x.fields.name)).map(x => copperName(x.fields.name));
 const RULE_AREA = "A rule area (keep-out) has no copper fill or pad connection; KiCad writes its default fill settings on it anyway.";
 const ruleArea = e => Object.keys(e.fields).some(k => k.startsWith("keepout")) && RULE_AREA;
 const fillOf = (ts, ctx, e) => (ctx.doc(e.file).pcbDrawing?.pours || []).filter(p => ts.some(t => t.id === p.polygon));
@@ -627,7 +679,7 @@ const ZONE = {
     net:{held:every((v, t, e, ctx) => (t.net || "") === boardNet(netName(ctx, e, v)))},
     net_name:{held:every((v, t) => (t.net || "") === boardNet(unescape(v)))},
     layer:{held:(v, ts, e, ctx) => sameSet(ts, e, ctx)}, layers:{held:(v, ts, e, ctx) => sameSet(ts, e, ctx)},
-    name:{held:every((v, t) => t.name === v), reason:/rule area's name is not kept/i},
+    name:{held:every((v, t) => (t.name ?? "") === v), reason:/rule area's name is not kept/i},
     locked:{held:every((v, t) => !!t.locked === yes(v))},
     hatch:{outside:HATCH},
     priority:{held:every((v, t) => t.pourIndex === -+v)},
@@ -644,7 +696,7 @@ const ZONE = {
     "fill.thermal_bridge_width":{outside:ruleArea, held:every((v, t) => t.kind === "graphic" ? false : near(t.reliefConductorWidth, N(v)))},
     // Below an area limit (mode 2): the pour's island area threshold also removes connected copper, so the
     // limit is not held there; the zone's record reports it.
-    "fill.island_removal_mode":{held:every((v, t) => +v === 0 ? t.removeDeadCopper === true : +v === 1 ? t.removeDeadCopper === false : false), reason:/island area limit is not kept/i},
+    "fill.island_removal_mode":{outside:ruleArea, held:every((v, t) => +v === 0 ? t.removeDeadCopper === true : +v === 1 ? t.removeDeadCopper === false : false), reason:/island area limit is not kept/i},
     "fill.island_area_min":{held:(v, ts, e) => +(e.fields["fill.island_removal_mode"] ?? 0) !== 2, reason:/island area limit is not kept \(island_area_min /i},
     // Corner smoothing and its radius: held when there is none, else reported.
     "fill.smoothing":{held:(v, ts) => v === "none", reason:/corner smoothing/i},
@@ -659,19 +711,19 @@ const ZONE = {
     "keepout.*":{held:(v, ts, e, ctx, name) => ts.every(t => keepoutHeld(t, name.split(".")[1], v)), reason:/keepout restrictions/i},
     "keepout.footprints":{held:every((v, t) => keepoutHeld(t, "footprints", v)), reason:/rule area's footprint restriction is not kept/i},
     "attr.teardrop.type":{held:every((v, t) => t.teardrop === true), reason:/teardrop zone imports as an ordinary pour/i},
+    "placement.*":{held:(v, ts, e) => !yes(e.fields["placement.enabled"]), reason:/placement link is not kept/i},
     uuid:{outside:ID}
   }
 };
 function sameSet(ts, e, ctx) {
   // A keep-out on the Keepout layer blocks every copper layer of the board.
-  const all = ctx.entries.filter(x => x.kind === "layers/layer" && x.file === e.file && /\.Cu$/.test(x.fields.name)).map(x => copperName(x.fields.name));
-  const want = zoneCopper(e, ctx).sort(), got = [...new Set(ts.flatMap(t => t.layer === "Keepout" ? all : [t.layer]))].sort();
+  const want = zoneCopper(e, ctx).sort(), got = [...new Set(ts.flatMap(t => t.layer === "Keepout" ? allCopper(e, ctx) : [t.layer]))].sort();
   return JSON.stringify(want) === JSON.stringify(got);
 }
 // The zone's outline and its cutouts, joined into one outline.
 const ZONE_POLYGON = {
   locate:(e, ctx) => ctx.target.get(e.parent),
-  fields:{pts:{held:every((v, t) => pointsOf(v).every(p => t.points.some(q => same(q, p))))}}
+  fields:{pts:{held:every((v, t) => pointsOf(v).every(p => t.points.some(q => same(q, p))) && middlesOf(v).every(m => nearLine(t.points, m)))}}
 };
 const ZONE_FILL = {
   locate(e, ctx) {
@@ -685,23 +737,39 @@ const ZONE_FILL = {
   fields:{layer:{held:(v, t) => t.layer === copperName(v)}, pts:{held:(v, t) => !!t}, island:{outside:ISLAND}}
 };
 
+// A library footprint is read like one placed at the origin: the part stands in for the component that has it.
+const fileEntry = e => e.file.replace(/\.kicad_mod$/i, "");
+function libraryPart(e, ctx) {
+  const from = d => { const s = ctx.libSource.get(d.id)?.source; return [s, s?.footprint].some(x => x?.kind === "kicad-footprint" && x.file === e.file); };
+  const own = d => [d.footprint, ...(d.footprints || [])].find(f => f?.name === fileEntry(e)), def = ctx.model.library.find(d => from(d) && own(d)) || ctx.model.library.find(own);
+  if (!def) return null;
+  const id = e.file + "\0" + def.id;
+  ctx.defs.set(id, {...def, footprint:own(def)});
+  // A rule area is a keep-out of the footprint's own, drawn as its other shapes are.
+  const areas = (own(def).shapes || []).filter(s => s.keepout || s.layer === "Keepout").map(s => ({...s, kind:"graphic"}));
+  return {def:id, x:0, y:0, angle:0, layer:"Top", areas, ref:def.prefix, value:def.value, parameters:def.parameters, excludeFromBOM:def.excludeFromBOM};
+}
+// A margin of the footprint is for the pads without one of their own.
+const fpMargin = (key, test) => ({held:(v, t, e, ctx) => inherited(e, ctx, key, p => test(p, v, ctx)),
+  outside:(e, ctx) => !heirs(e, ctx, key).length && "Every pad has a value of its own in place of the footprint's."});
 // Footprints: the placed part, by its KiCad UUID.
 const FOOTPRINT = {
-  locate:(e, ctx) => ctx.source.get(String(e.fields.uuid || e.fields.tstamp || "").toLowerCase()) || null,
+  locate:(e, ctx) => e.library ? libraryPart(e, ctx) : ctx.source.get(String(e.fields.uuid || e.fields.tstamp || "").toLowerCase()) || null,
   fields:{
     // The library identity "Library:Name": the definition's source entry, kept as the footprint library import keeps it.
-    name:{held:(v, t, e, ctx) => { const d = ctx.defs.get(t.def), src = d && (d.source || ctx.libSource.get(d.id)?.source);
+    name:{outside:e => e.library && String(e.fields.name).split(":").pop() !== fileEntry(e) && "KiCad names a library footprint after its file; the name inside is what it was last saved as.",
+      held:(v, t, e, ctx) => { const d = ctx.defs.get(t.def), src = d && (d.source || ctx.libSource.get(d.id)?.source);
       return !!d && (src?.kind === "kicad-footprint" && src.entry === v || !String(v).includes(":") && (d.name === v || d.footprint?.name === v)); }},
     layer:{held:(v, t) => t.layer === (v === "B.Cu" ? "Bottom" : "Top")},
     at:{held:(v, t) => same([t.x, t.y], xy(v)) && angle(t.angle, -(+v[2] || 0))},
     locked:{held:(v, t) => !!t.locked === yes(v)},
     placed:{held:(v, t) => !!t.placed === yes(v), reason:/placed mark is not kept/i},
-    descr:{held:(v, t, e, ctx) => { const d = ctx.defs.get(t.def); return d?.description === v || t.description === v; }},
+    descr:{held:(v, t, e, ctx) => { const d = ctx.defs.get(t.def); return ([d?.footprint?.description, d?.description, t.description].find(Boolean) || "") === (e.library ? String(v).trim() : v); }},
     net_tie_pad_groups:{held:(v, t, e, ctx) => {
       const d = ctx.defs.get(t.def), groups = [].concat(v).map(g => g.split(",").map(n => n.trim()));
       return d?.footprint?.netTie === true && JSON.stringify(d.footprint.netTieGroups) === JSON.stringify(groups);
     }},
-    tags:{held:(v, t, e, ctx) => { const d = ctx.defs.get(t.def); return d?.parameters?.Keywords === String(v).trim(); }},
+    tags:{held:(v, t, e, ctx) => { const d = ctx.defs.get(t.def); return (d?.parameters?.Keywords ?? "") === String(v).trim(); }},
     // The sheet path (provenance kicadPath); its last step is the symbol the part links to.
     path:{held:(v, t, e, ctx) => { const s = String(v).split("/").filter(Boolean);
       return s.length > 0 && t.link === "kicad-" + s.at(-1) && (s.length === 1 || ctx.itemSource.get(t.id)?.kicadPath === v); }},
@@ -709,7 +777,7 @@ const FOOTPRINT = {
     // The footprint type: Waffle takes it from the pads; a type the pads contradict is reported.
     "attr.smd":{held:(v, t, e, ctx) => { const d = ctx.defs.get(t.def); return !!d && d.footprint.pads.every(p => p.layer !== "Multi" || p.plated === false); }, reason:/footprint type \(\w+\) is not kept/i},
     "attr.through_hole":{held:(v, t, e, ctx) => { const d = ctx.defs.get(t.def); return !!d && d.footprint.pads.some(p => p.layer === "Multi" && p.plated !== false); }, reason:/footprint type \(\w+\) is not kept/i},
-    "attr.dnp":{held:(v, t) => t.dnp === true},
+    "attr.dnp":{held:(v, t) => t.dnp === true, reason:/do-not-populate mark of a library footprint is not kept/i},
     "attr.exclude_from_bom":{held:(v, t) => t.excludeFromBOM === true},
     // Held when the part is also excluded from the BOM: parts the BOM leaves out are not placed.
     "attr.exclude_from_pos_files":{held:(v, t) => t.excludeFromBOM === true, reason:/exclusion from position files is not kept/i},
@@ -717,23 +785,26 @@ const FOOTPRINT = {
     "attr.board_only":{held:(v, t) => t.parameters?.["Board only"] === "yes"},
     "attr.allow_missing_courtyard":{reason:/DRC exemptions are not kept \([^)]*allow_missing_courtyard/i},
     "attr.allow_soldermask_bridges":{reason:/DRC exemptions are not kept \([^)]*allow_soldermask_bridges/i},
-    zone_connect:{held:(v, t, e, ctx) => joinedBy(v, ctx.entries.filter(x => /\/pad$/.test(x.kind) && footprintOf(x) === e && x.fields.zone_connect === undefined), ctx)},
-    clearance:{held:(v, t, e, ctx) => clearanceHeld(v, ctx.entries.filter(x => /\/pad$/.test(x.kind) && footprintOf(x) === e && x.fields.clearance === undefined), ctx), note:/Clearances of single pads were not imported/i},
-    solder_mask_margin:{held:(v, t, e, ctx) => inherited(e, ctx, "solder_mask_margin", p => near(p.t.maskExpansion, N(v), 1e-6))},
-    solder_paste_margin:{held:(v, t, e, ctx) => inherited(e, ctx, "solder_paste_margin", p => pasteHeld(p.t, p.e, ctx))},
-    solder_paste_ratio:{held:(v, t, e, ctx) => inherited(e, ctx, "solder_paste_ratio", p => pasteHeld(p.t, p.e, ctx))},
-    solder_paste_margin_ratio:{held:(v, t, e, ctx) => inherited(e, ctx, "solder_paste_margin_ratio", p => pasteHeld(p.t, p.e, ctx))},
-    uuid, tstamp:uuid
+    zone_connect:{held:(v, t, e, ctx) => e.library ? ctx.defs.get(t.def).footprint.zoneConnect === +v : joinedBy(v, ctx.entries.filter(x => /\/pad$/.test(x.kind) && footprintOf(x) === e && x.fields.zone_connect === undefined), ctx)},
+    clearance:{held:(v, t, e, ctx) => e.library ? near(ctx.defs.get(t.def).footprint.clearance, N(v)) : clearanceHeld(v, ctx.entries.filter(x => /\/pad$/.test(x.kind) && footprintOf(x) === e && x.fields.clearance === undefined), ctx), note:/Clearances of single pads were not imported/i},
+    solder_mask_margin:fpMargin("solder_mask_margin", (p, v) => near(p.t.maskExpansion, N(v), 1e-6)),
+    solder_paste_margin:fpMargin("solder_paste_margin", (p, v, ctx) => pasteHeld(p.t, p.e, ctx)),
+    solder_paste_ratio:fpMargin("solder_paste_ratio", (p, v, ctx) => pasteHeld(p.t, p.e, ctx)),
+    solder_paste_margin_ratio:fpMargin("solder_paste_margin_ratio", (p, v, ctx) => pasteHeld(p.t, p.e, ctx)),
+    version:{outside:FORMAT}, generator:{outside:FORMAT}, generator_version:{outside:FORMAT}, embedded_fonts:{outside:FORMAT},
+    tedit:{outside:"When the footprint was last edited."}, uuid, tstamp:uuid
   }
 };
 // A footprint (or board) margin is held when every copper pad that inherits it carries it.
 function inherited(owner, ctx, key, test, board) {
-  const film = /mask/.test(key) ? "Mask" : "Paste";
-  const pads = ctx.entries.filter(x => /\/pad$/.test(x.kind) && x.file === owner.file && (board ? true : footprintOf(x) === owner))
-    .filter(x => { const l = [].concat(x.fields.layers || []); return l.some(n => /\.Cu$/.test(n)) && l.some(n => n.endsWith("." + film)); })
-    .filter(x => (board ? !footprintOf(x).fields[board] : true) && x.fields[key] === undefined)
-    .map(x => ({e:x, t:ctx.target.get(x)}));
+  const pads = heirs(owner, ctx, key, board).map(x => ({e:x, t:ctx.target.get(x)}));
   return pads.length > 0 && pads.every(p => p.t && test(p));
+}
+function heirs(owner, ctx, key, board) {
+  const film = /mask/.test(key) ? "Mask" : "Paste";
+  return ctx.entries.filter(x => /\/pad$/.test(x.kind) && x.file === owner.file && (board ? true : footprintOf(x) === owner))
+    .filter(x => { const l = [].concat(x.fields.layers || []); return l.some(n => /\.Cu$/.test(n)) && l.some(n => n.endsWith("." + film)); })
+    .filter(x => (board ? !footprintOf(x).fields[board] : true) && x.fields[key] === undefined);
 }
 
 function rule(ctx, type, test) { return (ctx.model.rules?.list || []).some(r => r.type === type && test(r)); }
@@ -749,13 +820,15 @@ const MODEL = {
   },
   fields:{
     // A path without a variable starts at the project folder.
-    path:{held:(v, t) => [v, "${KIPRJMOD}/" + v].includes(t.link || t.file), reason:/VRML reference points to a STEP file|Only the file name is kept|stored inside the KiCad file/i},
+    path:{held:(v, t) => { const p = variable(v); return [p, "${KIPRJMOD}/" + p, ...(/^[^/]+\.3dshapes\//i.test(p) ? ["${KISYS3DMOD}/" + p] : [])].includes(t.link || t.file); }, reason:/VRML reference points to a STEP file|Only the file name is kept|stored inside the KiCad file/i},
     "offset.xyz":{held:(v, t) => xyz(t.offset, v)}, "at.xyz":{held:(v, t) => xyz(t.offset, v.map(n => n * 25.4))},  // KiCad 5 wrote inches
     "rotate.xyz":{held:(v, t) => t.rotation.every((r, k) => angle(r, -v[k]))},
     "scale.xyz":{held:(v, t) => xyz(t.scale || [1, 1, 1], v), reason:/mirrors the model with its negative scale/i},
     hide:{held:(v, t) => !!t.hidden === yes(v)}, opacity:{held:v => +v === 1, reason:/opacity of the model is not kept/i}
   }
 };
+// KiCad's other ways to write a path variable: $(NAME) and :NAME:. A path of its own can start with "./".
+const variable = path => path.replace(/^\$\((\w+)\)/, "${$1}").replace(/^:(\w+):\/?/, "${$1}/").replace(/^(\.\/)+/, "").replace(/(?!^)\/{2,}/g, "/");
 const xyz = (p, v) => p?.length === 3 && p.every((n, k) => near(n, v[k]));
 
 const KINDS = {
@@ -813,9 +886,9 @@ const KINDS = {
     outside:e => !e.fields.name && "KiCad's mandatory empty net 0 stands for no net.",
     fields:{number:{outside:"KiCad's per-file net code; objects in the file refer to the net by it, and the name carries the meaning."}, name:{held:(v, t) => !!t}}
   },
-  footprint:FOOTPRINT, module:FOOTPRINT,
+  footprint:FOOTPRINT,
   "footprint/property":FIELD_TEXT, "footprint/fp_text":FIELD_TEXT,
-  "footprint/pad":PAD, "module/pad":PAD, "footprint/model":MODEL, "module/model":MODEL,
+  "footprint/pad":PAD, "footprint/model":MODEL,
   segment:{
     locate:(e, ctx) => ctx.source.get(String(e.fields.uuid || e.fields.tstamp || "").toLowerCase()) || null,
     fields:{
@@ -855,7 +928,8 @@ const KINDS = {
   }
 };
 for (const g of ["gr_line", "gr_rect", "gr_circle", "gr_arc", "gr_poly", "gr_curve", "gr_bbox"]) KINDS[g] = GRAPHIC;
-for (const g of ["fp_line", "fp_rect", "fp_circle", "fp_arc", "fp_poly", "fp_curve"]) KINDS["footprint/" + g] = KINDS["module/" + g] = FP_GRAPHIC;
+for (const g of ["fp_line", "fp_rect", "fp_circle", "fp_arc", "fp_poly", "fp_curve"]) KINDS["footprint/" + g] = FP_GRAPHIC;
+withModules(KINDS);
 KINDS.arc = {...KINDS.segment, fields:{...KINDS.segment.fields,
   mid:{held:(v, t, e) => { const g = circle(xy(e.fields.start), xy(v), xy(e.fields.end)); return !!t.arc && same(t.arc.c, g.c) && near(t.arc.r, g.r); }}}};
 
@@ -925,7 +999,7 @@ function fieldSpec(spec, name) {
   if (name === "uuid" || name === "tstamp") return {outside:ID};
   return {};
 }
-const reasonOf = (v, e) => typeof v === "function" ? v(e) : v;
+const reasonOf = (v, e, ctx) => typeof v === "function" ? v(e, ctx) : v;
 
 function account(entries, imported) {
   const ctx = context(entries, imported);
@@ -968,7 +1042,7 @@ function account(entries, imported) {
       const f = fieldSpec(spec, name), r = row(e.kind + "." + name);
       r.source++;
       let how;
-      const outside = s === "outside" ? "object" : reasonOf(f.outside, e);
+      const outside = s === "outside" ? "object" : reasonOf(f.outside, e, ctx);
       if (outside) how = "outside";
       else if (t && f.held && safe(() => f.held(value, t, e, ctx, name))) how = "held";
       else if (s === "reported" || droppedAbove(e) ||

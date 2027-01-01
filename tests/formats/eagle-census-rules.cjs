@@ -20,6 +20,8 @@ const footprint = (m, ref) => m.library.find(d => d.id === part(m, ref).def).foo
 const label = (m, ref, field) => [...part(m, ref).boardLabels || [], ...part(m, ref).hiddenBoardLabels || []].find(l => l.field === field);
 const symbolPin = (m, name) => m.library.flatMap(d => d.symbol?.pins || []).filter(p => p.name === name);
 const plainLabel = (m, text) => pcb(m).items.find(i => i.kind === "label" && i.text === text);
+const device = (m, name) => m.library.find(d => d.name === name);
+const packageOf = (m, name) => m.library.filter(d => d.footprint?.name === name).map(d => d.footprint);
 // Remove a report reason (from every row reference) or a note that names a property.
 function untell(result, pattern) {
   for (const row of result.report?.kinds || []) for (const r of row.references || []) if (pattern.test(r.reason || "")) r.reason = r.reason.replace(pattern, "");
@@ -78,6 +80,21 @@ const CASES = [
   ["eagle-census", "schematic/sheets/sheet/nets/net/segment/wire.width", m => { for (const d of sheets(m)) for (const i of d.items) if (i.kind === "wire") delete i.width; }],
   ["eagle-census", "schematic/sheets/sheet/busses/bus/segment/wire.width", m => { for (const d of sheets(m)) for (const i of d.items) if (i.kind === "bus") delete i.width; }],
   ["eagle-census", "schematic/sheets/sheet/nets/net/segment/label.size", m => { for (const d of sheets(m)) for (const i of d.items) if (i.kind === "netlabel") delete i.size; }],
+  // a library file: the same rules, with every package and device placed once at the origin
+  ["eagle-lib-census", "library/devicesets/deviceset", m => { device(m, "74HC00N").name = device(m, "74LS00N").name = "74*00?N"; }],
+  ["eagle-lib-census", "library/devicesets/deviceset.prefix", m => { device(m, "74LS00N").prefix = device(m, "74HC00N").prefix = "U"; }],
+  ["eagle-lib-census", "library/devicesets/deviceset/description", m => { device(m, "SENSORLP-QFN").description = device(m, "SENSORHP-QFN").description = ""; }],
+  ["eagle-lib-census", "library/devicesets/deviceset/devices/device/connects/connect.pad", m => { delete device(m, "SENSORLP-QFN").pinMap; }],
+  ["eagle-lib-census", "library/devicesets/deviceset/devices/device/technologies/technology", m => { m.library = m.library.filter(d => d.name !== "74HC00N"); }],
+  ["eagle-lib-census", "library/devicesets/deviceset/devices/device/technologies/technology/attribute.value", m => { device(m, "SENSORHP-QFN").parameters.POWER = "1mW"; }],
+  ["eagle-lib-census", "library/packages/package/description", m => { for (const f of packageOf(m, "TH-CENSUS")) delete f.description; for (const d of m.library) if (d.name === "EDGE-CENSUS") d.description = ""; }],
+  ["eagle-lib-census", "library/packages/package/smd.x", m => { for (const f of packageOf(m, "QFN-CENSUS")) f.pads[0].x += .1; }],
+  ["eagle-lib-census", "library/packages/package/pad.drill", m => { for (const f of packageOf(m, "TH-CENSUS")) f.pads[1].drill += .1; }],
+  ["eagle-lib-census", "library/packages/package/rectangle.rot", m => { for (const f of packageOf(m, "EDGE-CENSUS")) for (const s of f.shapes) if (s.layer === "Keepout") s.points = [[-1, -3], [1, -3], [1, -4], [-1, -4], [-1, -3]]; }],
+  ["eagle-lib-census", "library/symbols/symbol", m => { device(m, "SPARE").name = "U1"; }],
+  ["eagle-lib-census", "library/symbols/symbol/wire.x1", m => { for (const d of m.library) for (const s of d.symbol?.shapes || []) if (s.points) s.points = s.points.map(p => [p[0] + 1, p[1]]); }],
+  ["eagle-lib-census", "library/symbols/symbol/pin.y", m => { for (const d of m.library) for (const p of d.symbol?.pins || []) p.y += 1; }],
+  ["eagle-lib-census", "library/symbols/symbol/pin.visible", m => { device(m, "SENSORLP-QFN").symbol.shapes.push({kind: "text", text: "NC", x: 7.62, y: 9, size: 1, part: 1}); }],
   // reported: the row passes only while the Import Report names the property
   ["eagle-census", "board/libraries/library.urn", (m, r) => untell(r, /Eagle library names, URNs.*/)],
   ["eagle-census", "schematic/parts/part.package3d_urn", (m, r) => untell(r, /Eagle library names, URNs.*/)],
@@ -108,6 +125,12 @@ const CASES = [
   ["eagle-census", "schematic/sheets/sheet/nets/net.class", (m, r) => untell(r, /Schematic net classes are not kept\./)],
   ["eagle-census", "schematic/sheets/sheet/nets/net/segment/label.xref", (m, r) => untell(r, /Cross-reference labels import as plain net labels\./)],
   ["eagle-census", "schematic/sheets/sheet/nets/net/segment/label.ratio", (m, r) => untell(r, /Text stroke ratio is not kept\./)],
+  ["eagle-lib-census", "library/packages/package.urn", (m, r) => untell(r, /Eagle library names, URNs.*/)],
+  ["eagle-lib-census", "library/packages/package/text.y", (m, r) => untell(r, /A library definition holds no text[^.]*\. The position[^.]*\./)],
+  ["eagle-lib-census", "library/symbols/symbol/text.x", (m, r) => untell(r, /A library definition holds no text[^.]*\. The position[^.]*\./)],
+  ["eagle-lib-census", "library/symbols/symbol/pin.direction", (m, r) => untell(r, /A supply symbol in a library[^.]*\./)],
+  ["eagle-lib-census", "library/devicesets/deviceset/devices/device/technologies/technology/attribute.constant", (m, r) => untell(r, /constant=yes[^.]*\./)],
+  ["eagle-lib-census", "library/devicesets/deviceset/gates/gate.x", (m, r) => untell(r, /Eagle gate offsets.*/)],
   ["eagle-demo", "board/libraries/library.name", (m, r) => untell(r, /Eagle library names, URNs.*/)]
 ];
 

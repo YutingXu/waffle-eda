@@ -800,6 +800,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         const layerName = isKeepoutLayer ? "KEEPOUT" : pcbLayerName(raw);
         if (!layerByte || !layerName) { report("Footprint graphics on unsupported layer (" + raw + ") omitted."); continue; }
         const keepOpts = {keepout: keep, keepoutRestrictions: s.keepoutRestrictions};
+        if (AR.ownOpening(s)) report(AR.OPENING_NOTE);
         if (s.kind === "text" || s.kind === "label") {
           const wIdx = addWide(s.text || "");
           primitives.push(AR.textRecord(s, layerByte, wIdx, null, {}, AR.ticks, globalThis.WafflePCBText));

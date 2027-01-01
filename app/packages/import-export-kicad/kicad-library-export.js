@@ -383,7 +383,8 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       "  (generator_version " + q(GENERATOR_VERSION) + ")",
       "  (layer \"F.Cu\")"
     ];
-    if (def.description) lines.push("  (descr " + q(def.description) + ")");
+    const descr = def.footprint?.description || def.description;
+    if (descr) lines.push("  (descr " + q(descr) + ")");
     if (def.parameters?.Keywords) lines.push("  (tags " + q(String(def.parameters.Keywords)) + ")");
 
     lines.push(

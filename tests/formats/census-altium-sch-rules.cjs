@@ -169,9 +169,14 @@ for (const [id, edit] of CASES) rejects(pidp, id, edit);
 // ---------------------------------------------------------------- 5. --tier full selects corpus SchDocs and .kicad_sch files
 {
   assert.deepEqual(cachedCorpusFixtures("altium-sch", {tier:"fast", cacheDir:"/tmp/waffle-test-cache"}), [], "fast tier skips corpus SchDocs");
-  const altiumSch = cachedCorpusFixtures("altium-sch", {tier:"full", cacheDir:"/tmp/waffle-test-cache"});
+  const altiumSch = cachedCorpusFixtures("altium-sch", {tier:"full", cacheDir:"/tmp/waffle-test-cache"}).filter(f => !/-libraries$/.test(f.id));
   assert.deepEqual(altiumSch.map(f => f.id), ["pidp11-io-expander", "snes-tap", "midas-communication", "cm4-5-shim", "esp32c3-haptic", "garganturam"],
     "full tier selects every Altium corpus project with SchDocs");
+  for (const format of ["altium", "altium-sch"]) {
+    const libraries = cachedCorpusFixtures(format, {tier:"full", cacheDir:"/tmp/waffle-test-cache"}).filter(f => /-libraries$/.test(f.id));
+    assert.deepEqual(libraries.map(f => f.id), ["snes-tap-libraries", "midas-communication-libraries", "esp32c3-haptic-libraries"], format + " selects every Altium corpus project with libraries");
+    assert.ok(libraries.every(f => f.absFiles.every(p => /\.(sch|pcb)lib$/i.test(p))), "libraries are imported without the design");
+  }
   for (const f of altiumSch) {
     assert.equal(f.translator, "altium", f.id + " uses altium translator");
     assert.ok(f.absFiles.length > 0 && f.absFiles.every(p => /\.schdoc$/i.test(p)), f.id + " passes only .SchDoc files");
@@ -186,7 +191,7 @@ for (const [id, edit] of CASES) rejects(pidp, id, edit);
     assert.ok(f.absFiles.length > 0 && f.absFiles.every(p => /\.kicad_sch$/i.test(p)), f.id + " passes only .kicad_sch files");
   }
 
-  const altiumPcb = cachedCorpusFixtures("altium", {tier:"full", cacheDir:"/tmp/waffle-test-cache"});
+  const altiumPcb = cachedCorpusFixtures("altium", {tier:"full", cacheDir:"/tmp/waffle-test-cache"}).filter(f => !/-libraries$/.test(f.id));
   assert.ok(altiumPcb.every(f => f.absFiles.some(p => /\.pcbdoc$/i.test(p))), "altium PCB format still includes .PcbDoc files");
 }
 
@@ -358,5 +363,66 @@ const packSch = recs => {
   ];
   for (const [id, edit] of LOSSES) rejects(made, id, edit);
   CASES.push(...LOSSES);
+}
+// ---------------------------------------------------------------- 8. libraries
+// The two text libraries of the vendored fixtures, and a binary one made here, whose pins have more data in streams beside them.
+{
+  const R = WaffleAltiumRecords, text = s => R.textBlock(s), zlib = require("node:zlib");
+  const pinRow = (n, data) => { const size = Buffer.alloc(4), packed = zlib.deflateSync(data); size.writeUInt32LE(packed.length); return R.binaryFrame(Buffer.concat([Buffer.from([0xd0, 1, 48 + n]), size, packed]), 1); };
+  const ints = (...v) => { const b = Buffer.alloc(4 * v.length); v.forEach((x, i) => b.writeInt32LE(x, 4 * i)); return b; }, wide = s => { const b = Buffer.from(s, "utf16le"); return Buffer.concat([ints(b.length), b]); };
+  const pin = (designator, name, xDxp, yDxp, conglomerate, ownerPartId = 1) => R.binaryFrame(R.writeBinaryPin({ownerPartId, displayMode: 0, electrical: 4, conglomerate, lengthDxp: 20, xDxp, yDxp, color: 0, name, designator}), 1);
+  // The name's place (30 mil off) and its font 2; the number in font 2 alone.
+  const look = Buffer.concat([Buffer.from([17]), ints(3 * 1e5), Buffer.from([2, 0]), ints(255), Buffer.from([16, 2, 0]), ints(0)]);
+  const cfb = CFB.utils.cfb_new(), put = (at, bytes) => CFB.utils.cfb_add(cfb, "/" + at, bytes);
+  put("FileHeader", text("|HEADER=Protel for Windows - Schematic Library Editor Binary File Version 5.0|WEIGHT=5|MINORVERSION=9|COMPCOUNT=1|LIBREF0=BIN|COMPDESCR0=Made|PARTCOUNT0=3|FONTIDCOUNT=2|SIZE1=10|FONTNAME1=Times New Roman|SIZE2=8|BOLD2=T|FONTNAME2=Arial" +
+    "|SNAPGRIDON=T|SNAPGRIDSIZE=5|VISIBLEGRIDON=T|VISIBLEGRIDSIZE=10|DISPLAY_UNIT=4"));
+  put("Storage", text("|HEADER=Icon storage|WEIGHT=0"));
+  put("BIN/Data", R.concatBytes([text("|RECORD=1|LIBREFERENCE=BIN|COMPONENTDESCRIPTION=Made|PARTCOUNT=3|CURRENTPARTID=1|DISPLAYMODECOUNT=1|LOCATION.X=0|LOCATION.Y=0"),
+    pin("1", "A", 10, 0, 24), pin("2", "B", -10, 0, 26, 2), text("|RECORD=14|OWNERINDEX=0|OWNERPARTID=1|LOCATION.X=-10|LOCATION.Y=-10|CORNER.X=10|CORNER.Y=10"),
+    text("|RECORD=4|OWNERINDEX=0|OWNERPARTID=1|LOCATION.X=0|LOCATION.Y=5|TEXT=words|FONTID=2|ORIENTATION=1|JUSTIFICATION=4"),
+    text("|RECORD=13|OWNERINDEX=0|OWNERPARTID=1|LOCATION.X=0|LOCATION.Y=0|CORNER.X=5|CORNER.Y=5|LINESTYLE=1"), text("|RECORD=34|OWNERINDEX=0|OWNERPARTID=-1|TEXT=Q?|NAME=Designator|LOCATION.X=0|LOCATION.Y=20|FONTID=2")]));
+  put("BIN/PinFrac", R.concatBytes([text("|HEADER=PinFrac|WEIGHT=1"), pinRow(0, ints(50000, 25000, 30000))]));
+  put("BIN/PinTextData", R.concatBytes([text("|HEADER=PinTextData|WEIGHT=1"), pinRow(0, look)]));
+  put("BIN/PinFunctionData", R.concatBytes([text("|HEADER=PinFunctionData|WEIGHT=1"), pinRow(0, wide("|PINDEFINEDFUNCTIONSCOUNT=2|PINDEFINEDFUNCTION1=A|PINDEFINEDFUNCTION2=SDA"))]));
+  put("BIN/PinSymbolLineWidth", R.concatBytes([text("|HEADER=PinSymbolLineWidth|WEIGHT=1"), pinRow(1, wide("|SYMBOL_LINEWIDTH=1"))]));
+  const files = [{name: "Binary.SchLib", bytes: new Uint8Array(CFB.write(cfb, {type: "array"}))}];
+  const binary = {files, entries: C.census(files).filter(e => !/sh33tj5/i.test(e.id)) /* the mark of the file writer */, imported: WaffleTranslators.import(files, {name: "binary library", source_rules: "use"})};
+  const symbols = load("altium-lib-symbols"), pair = load("altium-lib-pair"), lib = load("altium-lib-census");
+  for (const board of [symbols, pair, lib, binary]) assert.deepEqual(census(board).filter(r => r.gating && !r.pass).map(r => r.id + " " + (r.detail || [])[0]), [], "every row of " + board.files[0].name + " is accounted for");
+  const own = (m, name) => m.library.find(d => d.name === name), sym = (m, name) => own(m, name).symbol;
+  const unsaid = pattern => (m, imported) => { for (const k of imported.report.kinds) if (k.references) k.references = references(k).map(({file, object, ...rest}) => ({...rest, source: {file, object}, ...(pattern.test(rest.reason || "") ? {status: "kept", reason: ""} : {})})); };
+  const at = (k, name) => k + " (RECORD=" + {Component: 1, Pin: 2, Text: 4, Bezier: 5, Arc: 12, EllipticalArc: 11, Line: 13, Rectangle: 14, Designator: 34, Parameter: 41, Implementation: 45, MapDefinition: 47}[k] + ")" + (name ? "." + name : "");
+  const LIBRARY = [
+    [symbols, at("Component"), m => { m.library = m.library.filter(d => d.name !== "OPA2333"); }],
+    [symbols, at("Component", "PARTCOUNT"), m => { sym(m, "OPA2333").parts = 3; }],
+    [symbols, at("Pin"), m => { const p = sym(m, "OPA2333").pins.find(q => q.part === 1); p.part = 2; }],  // the other gate
+    [symbols, "Polygon (RECORD=7)", m => { for (const s of sym(m, "OPA2333").shapes) s.part = 2; }],
+    [pair, at("Implementation"), m => { const d = own(m, "LMV321"); d.footprint.name = d.footprintName = "SOT23"; }],
+    [lib, at("Designator", "TEXT"), m => { own(m, "SHAPES").prefix = "U"; }],
+    [lib, at("Pin", "PINLENGTH"), m => { for (const s of sym(m, "MAPPED").shapes) if (s.points?.length === 2) s.points[1][0] *= 1.1; }],
+    [lib, at("Arc"), m => { const s = sym(m, "SHAPES").shapes.find(x => x.arc && x.arc.r < 2.1); s.arc.end += 20; }],
+    [lib, at("EllipticalArc"), m => { sym(m, "SHAPES").shapes.find(x => x.ellipse).ellipse.sweep *= .5; }],
+    [lib, at("Bezier", "X<n>"), m => { sym(m, "SHAPES").shapes.find(x => x.bezier).bezier.controlPoints[1][0] += .2; }],
+    [lib, at("MapDefinition", "DESIMP<n>"), m => { const d = own(m, "MAPPED"); for (const o of [d, d.footprint, ...(d.footprints || [])]) if (o?.pinMap) o.pinMap = {A: ["2"], K: ["1"]}; }],
+    [lib, at("Text", "FONTID"), m => { sym(m, "SHAPES").shapes.find(x => x.text === "note").schPaint.family = "Times New Roman"; }],
+    [lib, at("Line", "LINESTYLE"), unsaid(/dashed line is drawn solid/)],
+    [lib, "Polyline (RECORD=6).ENDLINESHAPE", unsaid(/shapes at the ends of the line are not drawn/)],
+    [lib, at("Designator", "LOCATION.Y"), unsaid(/keeps the text's value, not its position/)],
+    [binary, "FileHeader.LIBREF<n>", m => { own(m, "BIN").name = "BIN2"; }],
+    [binary, "FileHeader.PARTCOUNT<n>", m => { delete sym(m, "BIN").parts; }],
+    [binary, "FileHeader.SNAPGRIDSIZE", m => { own(m, "BIN").schLibGrid.grid = 2.54; }],
+    [binary, "FileHeader.VISIBLEGRIDON", m => { own(m, "BIN").schLibGrid.visibleGridOn = false; }],
+    [binary, "FileHeader.DISPLAY_UNIT", m => { own(m, "BIN").schLibGrid.displayUnit = 0; }],
+    [binary, at("Pin"), m => { sym(m, "BIN").pins.find(p => p.number === "1").x -= .5 * .254; }],  // the fraction of its place
+    [binary, at("Pin", "PINLENGTH_FRAC"), m => { for (const s of sym(m, "BIN").shapes) if (s.points?.length === 2 && !s.closed) s.points = s.points.map((p, i) => i ? p.map((v, k) => v + (k ? 0 : .3 * .254)) : p); }],
+    [binary, at("Pin", "NAME_CUSTOMPOSITION_MARGIN"), m => { for (const p of own(m, "BIN").schDrawing.pins) delete p.nameMargin; }],
+    [binary, at("Pin", "NAME_CUSTOMFONTID"), m => { for (const p of own(m, "BIN").schDrawing.pins) delete p.nameFont; }],
+    [binary, at("Pin", "DESIGNATOR_CUSTOMFONTID"), m => { for (const p of own(m, "BIN").schDrawing.pins) delete p.numberFont; }],
+    [binary, at("Pin", "PINDEFINEDFUNCTION<n>"), m => { delete sym(m, "BIN").pins.find(p => p.number === "1").alternates; }],
+    [binary, at("Text", "ORIENTATION"), m => { sym(m, "BIN").shapes.find(x => x.text === "words").schPaint.angle = 0; }],
+    [binary, at("Text", "JUSTIFICATION"), m => { sym(m, "BIN").shapes.find(x => x.text === "words").schPaint.align = "left"; }],
+  ];
+  for (const [board, id, edit] of LIBRARY) rejects(board, id, edit);
+  CASES.push(...LIBRARY);
 }
 console.log("PASS Altium schematic census rules: every row accounted for; " + (CASES.length + 13) + " checks verified");

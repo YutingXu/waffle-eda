@@ -327,7 +327,8 @@ globalThis.WaffleEagleImport = (() => {
 
   // Library identity: the managed library a package, symbol or device set came from.
   function libraryNotes(host, notes) {
-    if (kids(kid(host, "libraries"), "library").length)
+    const own = host.name === "library" && [host, ...["packages", "packages3d", "symbols", "devicesets"].flatMap(k => kid(host, k)?.children || [])];
+    if (own ? own.some(e => e.name === "package3d" || ["urn", "library_version", "locally_modified"].some(k => e.attrs[k])) : kids(kid(host, "libraries"), "library").length)
       notes.add("Eagle library names, URNs, versions, local-modification flags and 3D package links are not kept; each definition holds its own copy of the package or symbol");
   }
 
@@ -345,8 +346,17 @@ globalThis.WaffleEagleImport = (() => {
     netClass: "Schematic net classes are not kept.",
     addlevel: "Gate add levels (must, can, request, always) are not kept.", gateSwap: "Gate swap levels are not kept.",
     route: "route=any (any one of the pads may carry the connection) is not kept.",
+    constant: "constant=yes (a part may not change this attribute's value) is not kept.",
+    place: "A library definition holds no text for a part's name and value. The position and style of this text are not kept.",
     uservalue: "The device set's user-value flag (each part must be given its own value) is not kept."
   };
+  // The name of a device: in the name of its set, ? is the place of the device's name and * of the technology's.
+  // Without them the device's name follows the set's, and the technology comes last.
+  const deviceName = (set, device, tech) => (set.includes("?") ? set : set + "?").replace(/[?*]/g, c => c === "?" ? device : tech) + (tech && !set.includes("*") ? " " + tech : "");
+  const SYMBOL_NAMES = "Eagle symbol names are not kept; each definition is named after its device";
+  const GATE_OFFSETS = "Eagle gate offsets (where a gate is placed when its device is added) are not kept";
+  const constant = at => yesno(at.attrs.constant) ? REASON_SCH.constant : undefined;
+  const gateReason = g => [g.attrs.addlevel && g.attrs.addlevel !== "next" ? REASON_SCH.addlevel : undefined, g.attrs.swaplevel && g.attrs.swaplevel !== "0" ? REASON_SCH.gateSwap : undefined].filter(Boolean).join(" ") || undefined;
   // Approximations of a schematic text's style: Waffle's schematic text has a size and an angle.
   function schTextApprox(a, always, angleKept) {
     const out = [fontApprox(a, always)];
@@ -416,9 +426,9 @@ globalThis.WaffleEagleImport = (() => {
     for (const p of kids(kid(sch, "parts"), "part")) parts.set(p.attrs.name, p);
     libraryNotes(sch, notes);
     if (sch.attrs.xreflabel != null || sch.attrs.xrefpart != null) notes.add("Eagle cross-reference label and part formats (xreflabel, xrefpart) are not kept");
-    if (kids(kid(sch, "libraries"), "library").some(l => kids(kid(l, "symbols"), "symbol").length)) notes.add("Eagle symbol names are not kept; each definition is named after its device");
+    if (kids(kid(sch, "libraries"), "library").some(l => kids(kid(l, "symbols"), "symbol").length)) notes.add(SYMBOL_NAMES);
     const gates = kids(kid(sch, "libraries"), "library").flatMap(l => kids(kid(l, "devicesets"), "deviceset").flatMap(d => kids(kid(d, "gates"), "gate")));
-    if (gates.some(g => num(g.attrs.x) || num(g.attrs.y))) notes.add("Eagle gate offsets (where a gate is placed when its device is added) are not kept");
+    if (gates.some(g => num(g.attrs.x) || num(g.attrs.y))) notes.add(GATE_OFFSETS);
     const sheets = kids(kid(sch, "sheets"), "sheet"), documents = [], base = F().stem(name);
     // The net each pin reference sits on, on any sheet: supply parts take the name of their net.
     const pinNet = new Map();
@@ -486,7 +496,7 @@ globalThis.WaffleEagleImport = (() => {
         // A shared power gate (sharedPowerGates) is no gate of its own: its pins belong to every gate.
         const allGates = kids(kid(set, "gates"), "gate"), gateList = allGates.filter(g => g.attrs.name !== sharedGate);
         const gates = gateList.length, unit = Math.max(1, gateList.findIndex(g => g.attrs.name === a.gate) + 1);
-        const ref = a.part, value = part.value ?? (yesno(set.attrs.uservalue) ? "" : part.deviceset + (part.device || ""));
+        const ref = a.part, fullName = deviceName(part.deviceset, part.device || "", part.technology || ""), value = part.value ?? (yesno(set.attrs.uservalue) ? "" : fullName);
         // The chosen technology's attributes are the device's parameters; the part's own attribute
         // rows set or override values for this placement. NAME, VALUE, PART and GATE are placeholders.
         const technology = kids(kid(device, "technologies"), "technology").find(t => (t.attrs.name || "") === (part.technology || ""));
@@ -509,16 +519,13 @@ globalThis.WaffleEagleImport = (() => {
             const geo = symbolGeometry(gs, false, pinNumber, notes, n => (padLists.get(g.attrs.name + "\u001f" + n) || []).slice(1), evidence, always), tag = gates > 1 && !shared ? {part: i + 1} : {};
             for (const sh of geo.shapes) symbol.shapes.push(Object.assign(sh, tag));
             for (const pin of geo.pins) symbol.pins.push(Object.assign(pin, tag));
-            evidence?.use(g, null, shared ? "The power gate's pins are shared by every gate." :
-              [g.attrs.addlevel && g.attrs.addlevel !== "next" ? REASON_SCH.addlevel : undefined, g.attrs.swaplevel && g.attrs.swaplevel !== "0" ? REASON_SCH.gateSwap : undefined].filter(Boolean).join(" ") || undefined);
+            evidence?.use(g, null, shared ? "The power gate's pins are shared by every gate." : gateReason(g));
             evidence?.use(gs);
             if (!shared) fields[i + 1] = geo.fields;
           });
           if (gates > 1) symbol.parts = gates;
-          // Two technologies of one device are two definitions: name them apart, the technology in
-          // place of the device set's "*" (74*00 -> 74LS00), or after the name when it has none.
-          const tech = part.technology || "", base = tech && part.deviceset.includes("*") ? part.deviceset.replace("*", tech) : part.deviceset;
-          const def = defs.add({id: A.id(), name: base + (part.device || "") + (tech && base === part.deviceset ? " " + tech : ""), category: "Eagle symbols",
+          // Two technologies of one device are two definitions, and their names tell them apart.
+          const def = defs.add({id: A.id(), name: fullName, category: "Eagle symbols",
             prefix: set.attrs.prefix || ref.replace(/\d+$/, "") || "U", value, symbol, footprintName: device?.attrs.package || "", parameters: deviceParameters, sourceName: name}, key);
           const ties = copperTies(library.packages.get(device?.attrs.package), new Set([...padLists.values()].flat()), [part.deviceset], [...padLists.values()]);
           if (ties.length && !symbol.netTie) { symbol.netTie = true; symbol.netTieGroups = ties.map(g => g.slice()); notes.add("Normally closed solder jumpers import as net ties"); }
@@ -550,7 +557,7 @@ globalThis.WaffleEagleImport = (() => {
         if (evidence) {
           evidence.produced(inst, doc, doc.items.length - 1);
           for (const record of [inst, sourcePart, gate, set, device, technology]) if (record) evidence.use(record, item, record === set && yesno(set.attrs.uservalue) ? REASON_SCH.uservalue : undefined);
-          for (const at of [...kids(technology, "attribute"), ...kids(sourcePart, "attribute")]) evidence.use(at, item);
+          for (const at of [...kids(technology, "attribute"), ...kids(sourcePart, "attribute")]) evidence.use(at, item, constant(at));
           const styled = t => ["size", "layer", "ratio", "font", "rot", "align"].some(k => t[k] != null);
           for (const at of kids(inst, "attribute")) if (at.attrs.name === "NAME" || at.attrs.name === "VALUE") evidence.use(at, item, styled(at.attrs) ? REASON_SCH.field : undefined);
         }
@@ -591,7 +598,7 @@ globalThis.WaffleEagleImport = (() => {
             const p = [num(l.attrs.x), -num(l.attrs.y)];
             let best = p, d = Infinity;
             for (const w of wires) for (let k = 1; k < w.length; k++) {
-              const q = project(p, w[k - 1], w[k]), dd = Math.hypot(q[0] - p[0], q[1] - p[1]);
+              const q = WaffleGeometry.projectPointOnSegment(p, w[k - 1], w[k]), dd = Math.hypot(q[0] - p[0], q[1] - p[1]);
               if (dd < d) { d = dd; best = q; }
             }
             const rot = rotOf(l.attrs.rot);
@@ -734,7 +741,7 @@ globalThis.WaffleEagleImport = (() => {
       for (const [w, {cuts, others}] of spans) {
         for (let k = 1; k < w.points.length; k++) for (const n of near(w.points[k - 1], w.points[k]))
           if (n.pin && same(n.net, w.net) && A.nearSegment(n.at, w.points[k - 1], w.points[k]) < TOUCH) own.add(n);
-        const pieces = cutOpen(w.points, cuts), src = sources.get(w);
+        const pieces = WaffleGeometry.cutOpen(w.points, cuts).map(piece => piece.map(p => p.map(r4))), src = sources.get(w);
         const reason = "Cut open where " + [...others].join(", ") + " touches it: Eagle keeps them apart, and Waffle joins what touches a wire.";
         changed = cut = true;
         evidence?.use(src, w, reason);
@@ -766,33 +773,6 @@ globalThis.WaffleEagleImport = (() => {
         liveGrid.insert({net, a: c.at, b: c.at}, liveCount++);
       }
     }
-  }
-  // The pieces of a polyline left when the given spans of its length are removed (pieces shorter than 1 µm drop).
-  function cutOpen(points, spans) {
-    const lengths = [0];
-    for (let k = 1; k < points.length; k++) lengths.push(lengths[k - 1] + Math.hypot(points[k][0] - points[k - 1][0], points[k][1] - points[k - 1][1]));
-    const total = lengths.at(-1), merged = [];
-    for (const [a, b] of spans.map(([a, b]) => [Math.max(0, a), Math.min(total, b)]).sort((x, y) => x[0] - y[0]))
-      if (merged.length && a <= merged.at(-1)[1]) merged.at(-1)[1] = Math.max(merged.at(-1)[1], b); else merged.push([a, b]);
-    let cur = 1, mid = 0;
-    const pointAt = s => {
-      while (cur < lengths.length - 1 && lengths[cur] < s) cur++;
-      const a = points[cur - 1], b = points[cur], f = (s - lengths[cur - 1]) / ((lengths[cur] - lengths[cur - 1]) || 1);
-      return [r4(a[0] + f * (b[0] - a[0])), r4(a[1] + f * (b[1] - a[1]))];
-    };
-    const keep = [], from = [0, ...merged.map(m => m[1])], to = [...merged.map(m => m[0]), total];
-    for (let k = 0; k < from.length; k++) if (to[k] - from[k] > 1e-3) {
-      const piece = [pointAt(from[k])];
-      while (mid < points.length && lengths[mid] <= from[k]) mid++;
-      while (mid < points.length && lengths[mid] < to[k]) piece.push(points[mid++]);
-      piece.push(pointAt(to[k]));
-      keep.push(piece);
-    }
-    return keep;
-  }
-  function project(p, a, b) {
-    const dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l));
-    return [a[0] + t * dx, a[1] + t * dy];
   }
 
   // ------------------------------------------------------------ boards
@@ -905,6 +885,7 @@ globalThis.WaffleEagleImport = (() => {
               if (q.length >= 3) { edges.push({kind: "path", points: [...q, q[0]]}); outlineRecords?.push(e); }
             }
           }
+          if (!world) evidence?.drop(e, "A library package holds no board edges or milling.");
           continue;
         }
         if (!l) { notes?.add?.("Package graphics on unsupported Eagle layer " + ln + " omitted"); continue; }
@@ -939,7 +920,7 @@ globalThis.WaffleEagleImport = (() => {
             deferThermals && !thermalSources ? REASON_BOARD.thermals : undefined, e.name === "text" ? fontApprox(p, vector) : undefined];
           evidence.use(e, target, reasons.filter(Boolean).join(" ") || undefined);
           if (e.name === "polygon") for (const v of kids(e, "vertex")) evidence.use(v, target);
-        } else if (e.name === "text" && /^>(NAME|VALUE)$/i.test(e.text.trim())) evidence.use(e, item, fontApprox(p, vector));
+        } else if (e.name === "text" && /^>(NAME|VALUE)$/i.test(e.text.trim())) evidence.use(e, item, item ? fontApprox(p, vector) : REASON_SCH.place);
       }
     }
     const ties = copperTies(pkg, options.contacts || new Set(pads.map(p => p.number).filter(Boolean)));
@@ -1377,6 +1358,7 @@ globalThis.WaffleEagleImport = (() => {
     const notes = F().notebook(), defs = F().definitions(), lbr = path(root, "eagle", "drawing", "library");
     if (!lbr) throw Error("This Eagle file contains no library.");
     const vector = vectorAlways(root);
+    libraryNotes(lbr, notes);
     const sha256 = options.sha256 || (bytes instanceof Uint8Array ? globalThis.WaffleSourceFile?.sha256?.(bytes) : null) || null;
     const sourceOf = entry => ({kind: "eagle-lbr", file: name, ...(sha256 ? {sha256} : {}), entry: String(entry || "")});
     const packages = new Map(kids(kid(lbr, "packages"), "package").map(p => [p.attrs.name, p]));
@@ -1387,7 +1369,17 @@ globalThis.WaffleEagleImport = (() => {
       if (!fpCache.has(pkgName)) fpCache.set(pkgName, packageFootprint(packages.get(pkgName), {vector, notes, evidence}));
       return fpCache.get(pkgName);
     };
-    const rawFamilies = [], outOwner = {library: defs.list};
+    const symbolNodes = new Set(), rawFamilies = [], outOwner = {library: defs.list};
+    // A library's symbol says where a part's name and value go, which a definition has no place for.
+    const librarySymbol = (gs, pinNumber) => {
+      symbolNodes.add(gs);
+      const geo = symbolGeometry(gs, false, pinNumber, notes, () => [], evidence, vector);
+      if (evidence) for (const e of gs.children) {
+        if (e.name === "text" && /^>(NAME|VALUE)$/i.test(e.text.trim())) evidence.use(e, null, REASON_SCH.place);
+        if (e.name === "pin" && e.attrs.direction === "sup") evidence.use(e, null, "A supply symbol in a library imports as a component with a power pin.");
+      }
+      return geo;
+    };
     for (const set of kids(kid(lbr, "devicesets"), "deviceset")) F().guard(notes, () => {
       const dsName = set.attrs.name || "Device", prefix = set.attrs.prefix || "U";
       const desc = kid(set, "description")?.text?.trim() || "";
@@ -1416,10 +1408,11 @@ globalThis.WaffleEagleImport = (() => {
             if (pads && (pads.length !== 1 || pads[0] !== num)) { pinMap[num] = pads; hasPinMap = true; }
             return num;
           };
-          const geo = symbolGeometry(gs, false, pinNumber, notes, () => [], evidence, vector), tag = gates > 1 ? {part: i + 1} : {};
+          if (num(g.attrs.x) || num(g.attrs.y)) notes.add(GATE_OFFSETS);
+          const geo = librarySymbol(gs, pinNumber), tag = gates > 1 ? {part: i + 1} : {};
           for (const sh of geo.shapes) symbol.shapes.push(Object.assign(sh, tag));
           for (const pin of geo.pins) symbol.pins.push(Object.assign(pin, tag));
-          evidence?.use(g, null, [g.attrs.addlevel && g.attrs.addlevel !== "next" ? REASON_SCH.addlevel : undefined, g.attrs.swaplevel && g.attrs.swaplevel !== "0" ? REASON_SCH.gateSwap : undefined].filter(Boolean).join(" ") || undefined);
+          evidence?.use(g, null, gateReason(g));
           evidence?.use(gs);
         });
         if (!symbol.pins.length && !symbol.shapes.length) return;
@@ -1430,20 +1423,24 @@ globalThis.WaffleEagleImport = (() => {
         const techs = techNodes.length ? techNodes : [null];
         for (const techNode of techs) {
           const tech = techNode?.attrs.name || "";
-          const base = tech && dsName.includes("*") ? dsName.replace("*", tech) : dsName;
-          const defName = base + devSuffix + (tech && base === dsName ? " " + tech : "");
+          const defName = deviceName(dsName, devSuffix, tech);
           const parameters = techNode ? Object.fromEntries(kids(techNode, "attribute").filter(at => at.attrs.name && at.attrs.value != null && !PLACEHOLDERS.has(at.attrs.name.toUpperCase())).map(at => [at.attrs.name, at.attrs.value])) : {};
           const value = parameters.VALUE ?? parameters.Value ?? (yesno(set.attrs.uservalue) ? "" : defName);
           const src = {...sourceOf(defName), ...(pkgName && fp ? {footprint: sourceOf(pkgName)} : {})};
-          const footprint = fp ? JSON.parse(JSON.stringify(fp.footprint)) : null;
+          const footprint = fp ? JSON.parse(JSON.stringify(fp.footprint)) : null, packageDescription = kid(pkgNode, "description");
+          if (footprint && packageDescription?.text.trim()) footprint.description = packageDescription.text.trim();
           if (footprint && fp.ties.length && !footprint.netTie) { footprint.netTie = true; footprint.netTieGroups = fp.ties.map(g => g.slice()); }
           const defObj = {id: A.id(), name: defName, description: desc, category: footprint ? "Imported components" : "Imported symbols",
             prefix, value, symbol: JSON.parse(JSON.stringify(symbol)), footprintName: pkgName, ...(footprint ? {footprint} : {}),
             ...(hasPinMap ? {pinMap: Object.assign({}, pinMap)} : {}), parameters, sourceName: name, state: "draft", source: src};
           const key = JSON.stringify([dsName, devSuffix, tech, pkgName, symbol, hasPinMap ? pinMap : null, parameters]);
           const def = defs.add(defObj, key);
-          evidence?.use(set, def);
-          const partLabel = (tech ? base + (base === dsName ? " " + tech : "") : dsName) + (!pkgName && devSuffix ? devSuffix : "");
+          if (evidence) {
+            evidence.use(set, def, yesno(set.attrs.uservalue) ? REASON_SCH.uservalue : undefined);
+            for (const record of [device, techNode, pkgNode, kid(set, "description"), packageDescription]) if (record) evidence.use(record, def);
+            for (const at of kids(techNode, "attribute")) if (Object.hasOwn(parameters, at.attrs.name)) evidence.use(at, def, constant(at));
+          }
+          const partLabel = deviceName(dsName, pkgName ? "" : devSuffix, tech);
           familyEntries.push({defId: def.id, part: partLabel});
         }
       }
@@ -1460,8 +1457,17 @@ globalThis.WaffleEagleImport = (() => {
       if (fp.ties.length && !footprint.netTie) { footprint.netTie = true; footprint.netTieGroups = fp.ties.map(g => g.slice()); }
       const def = defs.add({id: A.id(), name: pkgName, description: kid(packages.get(pkgName), "description")?.text?.trim() || "",
         category: "Imported footprints", prefix: "U", value: pkgName, footprint, sourceName: name, state: "draft", source: sourceOf(pkgName)}, JSON.stringify(["pkg", pkgName, footprint]));
-      evidence?.use(packages.get(pkgName), def);
+      for (const record of [packages.get(pkgName), kid(packages.get(pkgName), "description")]) if (record) evidence?.use(record, def);
     }
+    if (symbolNodes.size) notes.add(SYMBOL_NAMES);
+    // A symbol that no device set uses is a definition of its own, as a package is.
+    for (const [symbolName, gs] of symbols) if (!symbolNodes.has(gs)) F().guard(notes, () => {
+      const {shapes, pins} = librarySymbol(gs, pinLabel), description = kid(gs, "description");
+      if (!pins.length && !shapes.length) return;
+      const def = defs.add({id: A.id(), name: symbolName, description: description?.text.trim() || "", category: "Imported symbols", prefix: "U", value: symbolName,
+        symbol: {shapes, pins}, footprintName: "", sourceName: name, state: "draft", source: sourceOf(symbolName)}, JSON.stringify(["sym", symbolName, shapes, pins]));
+      for (const record of [gs, description]) if (record) evidence?.use(record, def);
+    });
     const families = outOwner.componentFamilies || rawFamilies;
     return {documents: [], library: defs.list, ...(families.length ? {componentFamilies: families} : {}), notes: notes.list()};
   }

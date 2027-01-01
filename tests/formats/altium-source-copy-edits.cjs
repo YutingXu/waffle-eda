@@ -8,7 +8,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 for (const mod of [
   "model", "parts", "board-shape", "source-file", "altium-rules",
   "sch-import", "pcb-pours", "pcb-import", "pcb-edit", "stackup", "board-edit",
-  "sch-patch", "pcb-patch", "source-copy", "io", "sch-objects", "wire-edit", "pcb-appearance", "stroke-font", "pcb-text", "hierarchy"
+  "sch-patch", "pcb-patch", "altium-library-export", "source-copy", "io", "sch-objects", "wire-edit", "pcb-appearance", "stroke-font", "pcb-text", "hierarchy"
 ]) require(appFile(mod));
 
 const clone = structuredClone;
@@ -722,6 +722,15 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   });
   const baseOut = WaffleSourceCopy.prepare(doc, prj.library, pidpPcbBytes, {project: prj});
   const step1Prj = readPcb(baseOut.name, baseOut.bytes);
+  // A line of a library footprint can have a mask opening of its own. Neither writer has a place for it, and both say so.
+  {
+    const said = list => list.includes(WaffleAltiumRecords.OPENING_NOTE), line = {kind: "path", points: [[-1, 1.5], [1, 1.5]], width: 0.2, layer: "Top", style: "body"};
+    assert.ok(!said(baseOut.diagnostics));
+    const opened = clone(prj), def = opened.library.find(d => d.id === richDef.id);
+    def.footprint.shapes.push({...line, maskExpansion: 0.1});
+    assert.ok(said(WaffleSourceCopy.prepare(opened.documents[0], opened.library, pidpPcbBytes, {project: opened}).diagnostics));
+    assert.ok(said(WaffleAltiumLibraryExport.exportPcbLib([def]).diagnostics));
+  }
   const m1 = step1Prj.documents[0].items.find(i => i.kind === "part" && i.ref === "M1");
   m1.angle = 37.5; m1.x += 1.25; m1.y -= 0.75;
   const rotOut = WaffleSourceCopy.prepare(step1Prj.documents[0], step1Prj.library, baseOut.bytes, {project: step1Prj});
@@ -1398,6 +1407,24 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
       assert.deepEqual([pin.PINDEFINEDFUNCTION2, pin.NAME_CUSTOMPOSITION_MARGIN], ["B", "3"], "the pin's record is as it was");
       p.library[0].symbol.pins[0].alternates = ["C"];
       assert.throws(() => copy(p, bytes), /library definition for Component .* differs from the source/, "changed functions are refused, not left out");
+    }
+  }
+  // What the import takes from a library's own streams, and what it only reports of a pin and a line, changes the reading of
+  // no sheet: a sheet read by any earlier version reads the same, and needs no stamp for it.
+  {
+    const bytes = file([label("N", 10, 10), {RECORD: 1, LIBREFERENCE: "U", CURRENTPARTID: 1, PARTCOUNT: 2, ...at(300, 300)},
+      {RECORD: 2, OWNERINDEX: 2, OWNERPARTID: 1, DESIGNATOR: 1, NAME: "A", PINCONGLOMERATE: 24, PINLENGTH: 20, PINLENGTH_FRAC: 30000, ...at(320, 300), "LOCATION.X_FRAC": 50000, PINNAME_POSITIONCONGLOMERATE: 18, NAME_CUSTOMFONTID: 1},
+      {RECORD: 41, OWNERINDEX: 3, NAME: "Delay", TEXT: "5"}, {RECORD: 13, OWNERINDEX: 2, OWNERPARTID: 1, ...at(300, 300), "CORNER.X": 310, "CORNER.Y": 310, LINESTYLE: 1}]);
+    const reads = [{legacySheet: true}, {pinRecords: false}, {}].map(o => WaffleSCH.read("Same.SchDoc", WaffleIO.streams(bytes), null, o));
+    const [first, second, third] = reads.map(r => { const {id, ...def} = r.library[0]; return def; });
+    assert.deepEqual(first, third); assert.deepEqual(second, third);
+    assert.ok(close(third.symbol.pins[0].x, 40.8 * .254) && third.parameters.Delay === undefined);
+    assert.deepEqual(reads.map(r => r.documents[0].sourceSheetVersion), [undefined, 1, 1]);
+    for (const r of reads) {
+      const p = Waffle.project("Same", r.library); p.documents = r.documents; p.documents[0].sourceSha256 = WaffleSourceFile.sha256(bytes);
+      p.documents[0].items.find(i => i.kind === "netlabel").text = "M";
+      const out = records(copy(p, bytes).bytes);
+      assert.deepEqual([out.find(x => x.RECORD === "2").PINLENGTH_FRAC, out.find(x => x.RECORD === "41").TEXT, out.find(x => x.RECORD === "25").TEXT], ["30000", "5", "M"]);
     }
   }
 

@@ -35,11 +35,16 @@ function approximate(result, object, reason) {
   }
 }
 const dropReport = (result, kind) => { result.report.kinds = result.report.kinds.filter(k => k.kind !== kind); };
+// Take a reason out of the report: what it names then counts as kept.
+function unreport(result, pattern) {
+  for (const row of result.report?.kinds || []) if (row.references) row.references = references(row).map(({file, object, ...rest}) => ({...rest, source:{file, object}, ...(pattern.test(rest.reason || "") ? {status:"kept", reason:""} : {})}));
+}
 const hasReason = (result, re) => (result.report?.kinds || []).some(k => references(k).some(r => r.status === "approximated" && re.test(r.reason || "")));
 
 const M = "kicad-sch-multi", C = "kicad-sch-census";
 const symbolOf = (m, ref) => def(m, part(m, ref)).symbol, pinOf = (m, ref, number) => symbolOf(m, ref).pins.find(p => p.number === number);
 const arcs = (m, ref) => symbolOf(m, ref).shapes.filter(s => s.arc);
+const L = "kicad-lib-symbols-census", lib = (m, name) => m.library.find(d => d.name === name).symbol, text = (m, t) => lib(m, "REG").shapes.find(s => s.text === t);
 const CASES = [
   // placed symbols: position, rotation, mirror axis and the pins they place
   [M, "symbol", m => { part(m, "R1").x += 1.27; }],  // a placed symbol is found by its position
@@ -83,6 +88,22 @@ const CASES = [
   [C, "global_label/property.value", m => { delete first(m, "offsheet").netClass; }],
   [C, "label/property.value", m => { first(m, "netlabel").netClass = "Slow"; }],
   [C, "label/property.name", (m, r) => dropReport(r, "component-field")],
+  // a symbol library: the symbols of a sheet, in a file of their own
+  ["kicad-lib-symbols", "lib_symbols/symbol", m => { m.library = m.library.filter(d => d.name !== "R_Test"); }],
+  ["kicad-lib-symbols", "lib_symbols/symbol.extends", m => { lib(m, "OPA_DUAL_DFN").pins.pop(); }],
+  ["kicad-lib-symbols", "lib_symbols/symbol/symbol/pin", m => { lib(m, "LDO_Test").pins[0].y += 1.27; }],
+  ["kicad-lib-symbols", "lib_symbols/symbol/property.value", m => { m.library.find(d => d.name === "R_Test").prefix = "X"; }],
+  [L, "lib_symbols/symbol.in_bom", m => { delete m.library.find(d => d.name === "REG").excludeFromBOM; }],
+  [L, "lib_symbols/symbol.body_styles", m => { delete lib(m, "REG").alternate; }],
+  [L, "lib_symbols/symbol/symbol/pin.length", m => { lib(m, "REG").shapes.find(s => s.alt && s.points?.length === 2).points[1][0] = 0; }],  // of the second body style
+  [L, "lib_symbols/symbol/symbol/pin", m => { const s = lib(m, "REG"); s.pins = s.pins.filter(p => p.number !== "4"); }],  // one of [3-5]
+  [L, "lib_symbols/symbol/symbol/pin.name", m => { for (const p of lib(m, "REG").pins) if (p.number === "1") p.name = "EN/VIN"; }],  // the overbar
+  [L, "lib_symbols/symbol/symbol/pin.alternate", m => { for (const p of lib(m, "REG").pins) delete p.kicadAlternates; }],
+  [L, "lib_symbols/symbol/symbol/text_box", m => { text(m, "LDO").x -= .9525; }],
+  [L, "lib_symbols/symbol/symbol/text_box", m => { text(m, "FB").y += .5; }],
+  [L, "lib_symbols/symbol/symbol/text_box.size", m => { const s = lib(m, "REG"); s.shapes = s.shapes.filter(x => x.kind !== "path" || x.points.length !== 5 || x.points[0][0] !== -2.54); }],
+  [L, "lib_symbols/symbol/property.at", (m, r) => unreport(r, /value, not its position, font or visibility/i)],
+  [L, "lib_symbols/symbol/symbol/rectangle.radius", (m, r) => unreport(r, /rounded corners/i)],
   // sheet objects
   [M, "wire.pts", m => { first(m, "wire").points[0][0] += 1.27; }],
   [M, "label.at", m => { first(m, "netlabel").angle = (first(m, "netlabel").angle || 0) + 90; }],

@@ -770,16 +770,18 @@ globalThis.WaffleKiCadImport = (() => {
         value: fpName, footprint, layerConvention: "kicad", sourceName: name, ...about}, JSON.stringify([libraryFootprint ? fpName : fpId, about, footprint]));
       item.def = shared.id;
       if (audit) {
-        if (!libraryFootprint) {
-          // What a placed footprint says that the model does not hold, named on its own record.
-          const throughHole = pads.some(p => p.layer === "Multi" && p.plated !== false);
-          const exemptions = ["allow_missing_courtyard", "allow_soldermask_bridges"].filter(a => attrs.includes(a));
-          const why = reasons(
-            attrs.includes("smd") && throughHole || attrs.includes("through_hole") && !throughHole ? "The footprint type (" + (throughHole ? "smd" : "through_hole") +
-              ") is not kept: Waffle takes it from the pads." : "",
-            attrs.includes("exclude_from_pos_files") && !attrs.includes("exclude_from_bom") ? "The exclusion from position files is not kept: the footprint is in the pick-and-place file." : "",
-            exemptions.length ? "KiCad DRC exemptions are not kept (" + exemptions.join(", ") + ")." : "",
-            marked(fp, "placed") ? "KiCad's placed mark is not kept." : "");
+        // What a footprint says that the model does not hold, named on its own record.
+        const throughHole = pads.some(p => p.layer === "Multi" && p.plated !== false);
+        const exemptions = ["allow_missing_courtyard", "allow_soldermask_bridges"].filter(a => attrs.includes(a));
+        const why = reasons(
+          attrs.includes("smd") && throughHole || attrs.includes("through_hole") && !throughHole ? "The footprint type (" + (throughHole ? "smd" : "through_hole") +
+            ") is not kept: Waffle takes it from the pads." : "",
+          attrs.includes("exclude_from_pos_files") && !attrs.includes("exclude_from_bom") ? "The exclusion from position files is not kept: the footprint is in the pick-and-place file." : "",
+          libraryFootprint && item.dnp ? "The do-not-populate mark of a library footprint is not kept." : "",
+          exemptions.length ? "KiCad DRC exemptions are not kept (" + exemptions.join(", ") + ")." : "",
+          marked(fp, "placed") ? "KiCad's placed mark is not kept." : "");
+        if (libraryFootprint) { if (why) audit.record("footprint-setting", "approximated", fp, null, why); }
+        else {
           outcome(audit, "part", fp, item, why);
           audit.produced("pcb", fp, [item], 0);
         }
@@ -906,7 +908,7 @@ globalThis.WaffleKiCadImport = (() => {
           shapes.push({kind: "text", x: r4(p[0]), y: r4(p[1]), text: txt, size: textSize(k),
             angle: r4(norm(-num(one(k, "at")?.[3]) - angle)), layer: l, style: "silk", ...shapeStyle(k), ...knockout(k), ...(textUnlocked(k) ? {upright: false} : {})});
         } else if (head === "fp_text_box" || head === "dimension") notes.add("Footprint text boxes and dimensions omitted");
-        else if (head === "zone") { readZone(k, doc, L, netOf, notes, storedFills); notes.add("Footprint-owned zones became board-level pours or keepouts; they do not move with their footprint"); }
+        else if (head === "zone") { readZone(k, doc, L, netOf, notes, storedFills, libraryFootprint); notes.add("Footprint-owned zones became board-level pours or keepouts; they do not move with their footprint"); }
       }
       const models = KR.readModels(all(fp, "model"));
       for (const k of fp) {
@@ -936,7 +938,7 @@ globalThis.WaffleKiCadImport = (() => {
             const field = k[0] === "property" ? k[1] : FP_FIELDS[k[1]];
             if (field === "Reference" || field === "Value") {
               const label=fieldLabels.get(field==="Reference"?"ref":"value");
-              const reason=libraryFootprint?"A library footprint holds no designator or value position.":!label?"The field text is retained, but its placement or layer could not be read.":
+              const reason=libraryFootprint?"A library footprint holds no designator or value text. Its position, layer, font and visibility are not kept.":!label?"The field text is retained, but its placement or layer could not be read.":
                 one(k,"render_cache")?"Field placement and font settings are retained. The source glyph cache is not imported.":
                 label.font==="truetype"?"Field placement and font settings are retained. Glyph outlines depend on the available font.":
                 !/^[\t\r\n -}]*$/.test(String(k[2])) || /[_^]\{/.test(String(k[2]))?
@@ -1478,12 +1480,12 @@ globalThis.WaffleKiCadImport = (() => {
   }
   // KiCad's rule-area restrictions as the editor's keep-out kinds (model.js keepoutBits).
   const KEEPOUT_KINDS = {vias: ["via"], tracks: ["track"], copperpour: ["copper"], pads: ["smdPad", "throughPad"]};
-  function readZone(k, doc, L, netOf, notes, storedFills) {
+  function readZone(k, doc, L, netOf, notes, storedFills, libraryFootprint = false) {
     const [outline, ...cutouts] = all(k, "polygon").map(p => pts(p).map(P)).filter(p => p.length >= 3);
     if (!outline) return;
     // The outlines after the first are cut out of it, for this zone alone. A cutout across the edge can divide it.
     const outlines = cutouts.length ? areaOf([outline], cutouts) : [outline];
-    const layers = [val(k, "layer"), ...(one(k, "layers") || []).slice(1)].filter(Boolean)
+    const named = [val(k, "layer"), ...(one(k, "layers") || []).slice(1)].filter(Boolean), layers = named
       .flatMap(l => KR.expandLayerWildcard(l, L.copperNames));
     const net = unescape(val(k, "net_name") ?? "") || netOf(one(k, "net"));
     const keep = one(k, "keepout");
@@ -1492,7 +1494,9 @@ globalThis.WaffleKiCadImport = (() => {
       // (every copper layer) when it spans several, so a re-export writes it back as a rule area.
       // Several copper layers but not all of them: one keep-out on each. KiCad's restrictions are the
       // editor's keep-out mask (model.js keepoutBits); all five blocked is the unmasked keep-out.
-      const cu = [...new Set(layers.map(L.layer).filter(isCopper))], every = L.copperNames.map(L.layer).every(l => cu.includes(l));
+      const cu = [...new Set(layers.map(L.layer).filter(isCopper))], 
+        // A library footprint has no board to say which layers are all: KiCad has 32.
+        every = libraryFootprint ? named.includes("*.Cu") || new Set(named.filter(KR.isKiCadCopperLayer)).size >= 32 : L.copperNames.map(L.layer).every(l => cu.includes(l));
       const mask = Object.entries(KEEPOUT_KINDS).reduce((m, [name, kinds]) => val(keep, name) === "not_allowed" ? kinds.reduce((b, kind) => b | A.keepoutBits[kind], m) : m, 0);
       const area = {...sourceIdentity(k), kind: "graphic", width: 0, closed: true, fill: true, ...(mask !== Object.values(A.keepoutBits).reduce((a, b) => a | b, 0) ? {keepoutRestrictions: mask} : {}), ...lockFields(k)};
       for (const ring of outlines) {
@@ -1715,14 +1719,18 @@ globalThis.WaffleKiCadImport = (() => {
       } else if (head === "text_box") {
         const at = one(k, "at"), sz = xy(k, "size");
         if (!at || !sz || hidden(k)) { audit?.record("label", "dropped", k, null, "Hidden or unpositioned symbol text box is omitted."); continue; }
-        const p0 = [num(at[1]), num(at[2])], p1 = [p0[0] + sz[0], p0[1] - sz[1]], a = num(at[3]) / 10;
+        const p0 = [num(at[1]), num(at[2])], p1 = [p0[0] + sz[0], p0[1] + sz[1]], a = num(at[3]); // in degrees, unlike a symbol text
         if (width > 0 || fill) shapes.push({kind: "path", style: "body", points: [p0, [p1[0], p0[1]], p1, [p0[0], p1[1]], p0].map(map), closed: true, fill, width, ...tag});
         const txt = plain(k[1]);
         if (txt) {
           const size = textSize(k), justify = one(one(k, "effects"), "justify") || [];
           const align = justify.includes("left") ? "left" : justify.includes("right") ? "right" : "center";
-          const cx = align === "left" ? p0[0] : align === "right" ? p1[0] : (p0[0] + p1[0]) / 2;
-          const cy = justify.includes("top") ? p0[1] : justify.includes("bottom") ? p1[1] : (p0[1] + p1[1]) / 2;
+          // (margins left top right bottom), inside the box; Y is up here.
+          const [left, top, right, bottom] = [1, 2, 3, 4].map(i => num(one(k, "margins")?.[i]));
+          const sides = {left: Math.min(p0[0], p1[0]) + left, right: Math.max(p0[0], p1[0]) - right, top: Math.max(p0[1], p1[1]) - top, bottom: Math.min(p0[1], p1[1]) + bottom};
+          const middle = {x: (sides.left + sides.right) / 2, y: (sides.top + sides.bottom) / 2}, stands = justify.includes("top") ? "top" : justify.includes("bottom") ? "bottom" : "";
+          // Text turned a quarter counter-clockwise starts at the bottom of the box, with its top at the left side.
+          const [cx, cy] = a % 180 ? [sides[{top: "left", bottom: "right"}[stands]] ?? middle.x, sides[{left: "bottom", right: "top"}[align]] ?? middle.y] : [sides[align] ?? middle.x, sides[stands] ?? middle.y];
           const [dx, dy] = A.rotate([0, size * KR.textBaseline(justify)], -a), p = map([cx, cy]);
           shapes.push({kind: "text", x: r4(p[0] + dx), y: r4(p[1] + dy), text: txt, size, style: "body", align, ...(a ? {angle: r4(-a)} : {}), ...tag});
         }
@@ -1756,7 +1764,8 @@ globalThis.WaffleKiCadImport = (() => {
       }
       if (audit && head !== "pin") {
         const shape = shapes[shapeIndex], kind = head === "text" || head === "text_box" ? "label" : ["polyline", "bezier", "rectangle", "circle", "arc"].includes(head) ? "graphic" : "unknown";
-        const reason = !shape ? kind === "unknown" ? unsupported : malformed : curved(k) && !shape.arc && !shape.bezier ? tessellated : undefined;
+        const reason = !shape ? kind === "unknown" ? unsupported : malformed : curved(k) && !shape.arc && !shape.bezier ? tessellated : head === "text_box" ? "The text of the box is not wrapped to its width." :
+          head === "rectangle" && num(val(k, "radius")) > 0 ? "The rounded corners of the rectangle are drawn square." : undefined;
         audit.record(kind, !shape ? "dropped" : reason ? "approximated" : "kept", k, shape, reason);
       }
     }
@@ -1842,7 +1851,7 @@ globalThis.WaffleKiCadImport = (() => {
   // The fields of a library symbol that the import leaves out, each reported once. A part has the fields KiCad copied to its symbol.
   function lostLibraryFields(audit, seen, lib, parts, fields) {
     for (const p of all(lib, "property")) {
-      const reason = seen.has(p) ? "" : p[1] === "ki_locked" ? parts > 1 && "Waffle has no lock on the units of a symbol. It exchanges only units in a swap group, and KiCad will exchange these."
+      const reason = seen.has(p) ? "" : p[1] === "ki_locked" ? parts > 1 && WaffleKiCadRecords.UNIT_LOCK
         : String(p[2] ?? "").trim() && !fields[p[1]] && !isPrivate(p) && !/^(Reference|Value|Footprint|Datasheet|Description|ki_.*)$/.test(p[1]) && "A placed symbol does not have this field of its library symbol.";
       if (reason) { seen.add(p); audit.record("component-field", "dropped", p, null, reason); }
     }

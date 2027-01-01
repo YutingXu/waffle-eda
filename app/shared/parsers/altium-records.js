@@ -699,6 +699,9 @@ globalThis.WaffleAltiumRecords = (() => {
   const cornerPercent = (pad, row) => globalThis.Waffle.padCornerRatio(Number.isFinite(row?.roundrectRadiusRatio) ? row : pad) * 200;
   const padCornerPercent = (pad, row) => Math.min(100, Math.max(0, Math.round(cornerPercent(pad, row))));
   const wholeCornerPercent = (pad, row) => Math.abs(cornerPercent(pad, row) - padCornerPercent(pad, row)) < .005;
+  // A line or arc of a footprint keeps its openings in a stream of its own, which neither writer makes; a filled shape has them in its record.
+  const OPENING_NOTE = "Mask and paste openings of single lines and arcs in a footprint are not written.";
+  const ownOpening = s => s.kind !== "text" && !s.fill && !s.cutout && (Number.isFinite(s.maskExpansion) || Number.isFinite(s.pasteExpansion));
   const CORNER_NOTE = "Rounded pad corners are written as a whole percent, as Altium keeps them.";
   const isRoundRectShape = shape => PAD_SHAPE_TO_BYTE[String(shape || "round").toLowerCase()] === 9;
   // Pads6 legacy shape byte (geom 49 to 51: 1 round, 2 rect, 3 octagonal); a rounded rectangle is
@@ -1076,7 +1079,7 @@ globalThis.WaffleAltiumRecords = (() => {
     pinElectricalCode, componentKind, libraryPart, componentKindFields,
     DIM_UNIT_TO_ALTIUM, DIM_UNIT_FROM_ALTIUM,
     inscribedPadSize, resolveStepModel, expansionFields, edgeStrokes, bodyRotZ,
-    typedRecord, trackRecord, arcRecord, fillRecord, viaRecord, padRecord, cornerPercent, padCornerPercent, wholeCornerPercent, CORNER_NOTE, legacyPadShape, isRoundRectShape, textPlacement, textRecord, contourRecord
+    typedRecord, trackRecord, arcRecord, fillRecord, viaRecord, padRecord, cornerPercent, padCornerPercent, wholeCornerPercent, CORNER_NOTE, OPENING_NOTE, ownOpening, legacyPadShape, isRoundRectShape, textPlacement, textRecord, contourRecord
   });
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAltiumRecords;

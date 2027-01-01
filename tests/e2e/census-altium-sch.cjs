@@ -1,12 +1,12 @@
 "use strict";
-// Census of Altium schematic SchDoc files (tests/e2e/census.cjs defines the contract).
+// Census of Altium schematic SchDoc and SchLib files (tests/e2e/census.cjs defines the contract).
 //
 // census() reads binary MS-CFB SchDoc files via altium-oracle.cjs's independent compound-file
 // reader and ASCII SchDoc files directly as pipe-delimited records, with zero app/ code.
 // account() checks every source object and field against the imported Waffle schematic model,
 // the Import Report (via census-report.cjs), or declared OUTSIDE reasons.
 
-const O = require("./altium-oracle.cjs");
+const O = require("./altium-oracle.cjs"), zlib = require("node:zlib");
 const {references} = require("./census-report.cjs");
 
 const FIXTURES = [
@@ -17,11 +17,15 @@ const FIXTURES = [
     "tests/fixtures/altium/notebook-outputs/frames/Control.SchDoc",
     "tests/fixtures/altium/notebook-outputs/frames/Input.SchDoc",
   ]},
+  // A library alone, and one with the footprints that its symbols name.
+  {id:"altium-lib-symbols", files:["tests/fixtures/library/Dual.SchLib"]},
+  {id:"altium-lib-pair", files:["tests/fixtures/library/Lab.SchLib", "tests/fixtures/library/Lab.PcbLib"]},
+  {id:"altium-lib-census", files:["tests/fixtures/census/altium/Census_Lib.SchLib", "tests/fixtures/census/altium/Census_Lib.PcbLib"]},
 ];
 
 // ------------------------------------------------------------------ independent reader
 
-const {u8s, isCfb, altiumFrames, altiumProps, altiumBinaryPin, altiumOwners, placeWorld:world, placeLocal:toLocal} = require("./sch-shared.cjs");
+const {u8s, isCfb, altiumFrames, altiumProps, altiumText, altiumBinaryPin, altiumOwners, placeWorld:world, placeLocal:toLocal} = require("./sch-shared.cjs");
 
 const RECORD_KIND = {
   1:"Component (RECORD=1)",
@@ -86,6 +90,7 @@ function readStreamRecords(bytes) {
 function census(files) {
   const entries = [];
   for (const file of files) {
+    if (/\.schlib$/i.test(file.name)) { libraryEntries(entries, file); continue; }
     if (!/\.schdoc$/i.test(file.name)) continue;
     const bytes = u8s(file.bytes);
     const streams = new Map();
@@ -137,9 +142,74 @@ function census(files) {
   return entries;
 }
 
-function pushRecords(entries, file, section, rawRecs) {
+// A symbol library: a header, and a stream of records for each symbol. A record without an owner belongs to the symbol
+// before it. An entry of a library says so (extra.library); its owner counts in its own stream (extra.sheet).
+function libraryEntries(entries, file) {
+  const bytes = u8s(file.bytes), header = fields => entries.push({kind:"FileHeader", id:file.name + ":FileHeader#HDR", fields,
+    extra:{file:file.name, sheet:file.name, section:"FileHeader", index:-1, recordNo:-1, owner:-1, ownerRecord:null, template:false, library:true}});
+  if (!isCfb(bytes)) {
+    const recs = O.splitAsciiLines(O.stripBom(bytes)).map(line => ({...altiumProps(line), binary:false})).filter(r => Object.keys(r.fields).length);
+    if (recs[0]?.fields.HEADER !== undefined) header(recs.shift().fields);
+    return pushRecords(entries, file.name, "ASCII record", recs, true);
+  }
+  const streams = O.compoundFile(bytes);
+  for (const [key, data] of streams) {
+    const [folder, leaf] = key.split("/");
+    if (key === "fileheader") {
+      const recs = readStreamRecords(data);
+      header(recs.shift().fields);
+      if (recs.length) pushRecords(entries, file.name, "FileHeader", recs, true);
+    } else if (leaf === "data") {
+      const recs = readStreamRecords(data), pins = recs.filter(r => r.fields.RECORD === "2");
+      for (const [name, read] of Object.entries(PIN_DATA)) if (streams.has(folder + "/" + name)) pinData(streams.get(folder + "/" + name), pins, read);
+      pushRecords(entries, file.name, key, recs, true);
+    } else if (!Object.hasOwn(PIN_DATA, leaf)) {
+      entries.push({kind:"Stream/" + (leaf ?? key), id:file.name + ":" + key, fields:{BYTES:String(data.length)}, extra:{file:file.name, sheet:file.name, section:key, index:-1, library:true}});
+    }
+  }
+}
+// What binary pins have no room for is in streams beside them: [0xd0][length, number of the pin][size][zlib data] for each pin.
+function pinData(bytes, pins, read) {
+  for (const {payload:p} of altiumFrames(bytes).frames) {
+    if (p[0] !== 0xd0) continue;
+    const from = 2 + p[1], pin = pins[+Buffer.from(p.subarray(2, from)).toString("latin1")];
+    if (!pin) throw Error("Pin data for a pin that the symbol does not have.");
+    Object.assign(pin.fields, read(zlib.inflateSync(p.subarray(from + 4))));
+  }
+}
+const pinText = b => altiumText(Buffer.from(b.subarray(4).toString("utf16le"), "utf8"));
+const PIN_DATA = {
+  // Hundred-thousandths of 10 mil, like the _FRAC fields of text records.
+  pinfrac:b => ({"LOCATION.X_FRAC":b.readInt32LE(0), "LOCATION.Y_FRAC":b.readInt32LE(4), PINLENGTH_FRAC:b.readInt32LE(8)}),
+  // The look of the name and then of the number: bit 0 says a margin follows, bit 4 a font and a colour.
+  pintextdata(b) {
+    const out = {};
+    let at = 0;
+    for (const text of ["NAME", "DESIGNATOR"]) {
+      const flags = b[at++];
+      if (flags) out["PIN" + text + "_POSITIONCONGLOMERATE"] = String(flags);
+      if (flags & 1) { const v = b.readInt32LE(at); at += 4; out[text + "_CUSTOMPOSITION_MARGIN"] = String(Math.trunc(v / 1e5)); out[text + "_CUSTOMPOSITION_MARGIN_FRAC"] = String(v % 1e5); }
+      if (flags & 16) { out[text + "_CUSTOMFONTID"] = String(b.readInt16LE(at)); const color = b.readInt32LE(at + 2); if (color) out[text + "_CUSTOMCOLOR"] = String(color); at += 6; }
+    }
+    if (at !== b.length) out.PINTEXTDATA = b.toString("hex");
+    return out;
+  },
+  pinfunctiondata:pinText, pinsymbollinewidth:pinText,
+  pindesc:b => ({DESCRIPTIONREST:b.subarray(4).toString("latin1")}),
+  pinwidetext:b => Object.fromEntries(Object.entries(pinText(b)).map(([k, v]) => [k === "DESC" ? "DESCRIPTION" : "WIDETEXT." + k, v])),
+};
+
+function pushRecords(entries, file, section, rawRecs, library = false) {
   const records = rawRecs.map(r => r.fields);
   const owners = altiumOwners(records, rawRecs.map(r => r.binary));
+  // The maps of a model follow it, and an entry of its pin map follows that map.
+  const last = {}, above = {46:45, 48:45, 47:46};
+  if (library) for (let i = 0; i < records.length; i++) {
+    const rec = Number(records[i].RECORD);
+    if (rec !== 1 && (owners[i] < 0 || owners[i] >= i)) owners[i] = last[above[rec]] ?? last[1] ?? -1;
+    if (rec === 1) for (const k of [45, 46]) delete last[k];
+    last[rec] = i;
+  }
   const inTemplate = new Array(records.length).fill(false);
   for (let i = 0; i < records.length; i++) {
     const owner = owners[i];
@@ -153,8 +223,8 @@ function pushRecords(entries, file, section, rawRecs) {
       id:file + ":" + section + "#" + idx,
       fields,
       extra:{
-        file, section, index:idx, recordNo:recNo, owner, ownerFields, ownerRecord:ownerFields ? Number(ownerFields.RECORD) : null,
-        template:inTemplate[idx], binary, utf8Decoded:utf8, allRecords:records,
+        file, sheet:library ? file + "\0" + section : file, library, section, index:idx, recordNo:recNo, owner, ownerFields, ownerRecord:ownerFields ? Number(ownerFields.RECORD) : null,
+        template:inTemplate[idx], binary, utf8Decoded:utf8, allRecords:records, owners,
       },
     });
   });
@@ -203,6 +273,13 @@ function graphicMatches(rec, f, shape, part, e = null) {
   if (rec === 8 || rec === 11 || rec === 12) {
     const c = mapPt(pt(f)), rx = mm(f, "RADIUS"), ry = (rec === 8 || rec === 11) ? (mm(f, "SECONDARYRADIUS") || rx) : rx;
     if (shape.kind === "circle") return samePt([shape.x, shape.y], c) && near(shape.r, rx);
+    // In a symbol that is not turned the ends of the arc are compared too. They are screen degrees, which run clockwise.
+    const from = num(f.STARTANGLE), span = mod360(num(f.ENDANGLE) - from) || 360, upright = part && !part.angle && !part.mirror;
+    if (upright && shape.arc && !(near(shape.arc.end - shape.arc.start, span, 1e-2) && (span === 360 || sameAngle(shape.arc.start, -from - span)))) return false;
+    if (upright && shape.ellipse) {
+      const {a, b, sweep} = shape.ellipse, start = shape.points[0], turn = Math.atan2(-a[1] / ry, a[0] / rx) * 180 / Math.PI;
+      return samePt([start[0] - a[0], start[1] - a[1]], c) && near(Math.hypot(a[0], b[0]), rx) && near(Math.hypot(a[1], b[1]), ry) && near(Math.abs(sweep), span, 1e-2) && (span === 360 || sameAngle(turn, from));
+    }
     if (shape.arc) return samePt([shape.arc.x ?? shape.arc.c?.[0], shape.arc.y ?? shape.arc.c?.[1]], c) && near(shape.arc.r, rx);
     if (shape.ellipse && shape.points?.length >= 4) {
       const xs = shape.points.map(p => p[0]), ys = shape.points.map(p => p[1]);
@@ -221,7 +298,7 @@ function graphicMatches(rec, f, shape, part, e = null) {
 
 function pinEndpoint(f) {
   const start = pt(f);
-  const flags = num(f.PINCONGLOMERATE), rot = flags & 3, len = mm({X:f.PINLENGTH, X_FRAC:0}, "X");
+  const flags = num(f.PINCONGLOMERATE), rot = flags & 3, len = mm(f, "PINLENGTH");
   const dir = [[1, 0], [0, -1], [-1, 0], [0, 1]][rot];
   return {start, end:[start[0] + len * dir[0], start[1] + len * dir[1]], len, flags, rot};
 }
@@ -238,7 +315,10 @@ function indexContext(entries, imported, files) {
   const defs = new Map((model.library || []).map(d => [d.id, d]));
   const docSource = new Map((prov.fields || []).filter(f => f.type === "document").map(f => [f.id, f.values || {}]));
   const itemSource = new Map((prov.fields || []).filter(f => f.type === "item").map(f => [f.id, f.values || {}]));
-  const docForFile = file => docs.find(d => (d.sourceName || docSource.get(d.id)?.sourceName) === file)
+  const defSource = new Map((prov.fields || []).filter(f => f.type === "library").map(f => [f.id, f.values || {}]));
+  // A symbol library has no sheet: its symbols stand in for one.
+  const libraries = new Map(entries.filter(e => e.extra.library).map(e => [e.extra.file, {items:[], symbols:(model.library || []).filter(d => defSource.get(d.id)?.sourceName === e.extra.file && d.symbol)}]));
+  const docForFile = file => libraries.get(file) || docs.find(d => (d.sourceName || docSource.get(d.id)?.sourceName) === file)
     || docs.find(d => d.name === file.replace(/\.schdoc$/i, "")) || docs[0];
 
   const status = new Map();
@@ -298,6 +378,7 @@ function normField(kind, name) {
   if (/^(FONTNAME|SIZE|BOLD|ITALIC|UNDERLINE|ROTATION|PINDEFINEDFUNCTION)\d+$/.test(name)) return name.replace(/\d+$/, "<n>");
   if (/^(MODELDATAFILE|MODELDATAFILEENTITY|MODELDATAFILEKIND)\d+$/.test(name)) return name.replace(/\d+$/, "<n>");
   if (/^DESIMP\d+$/.test(name)) return "DESIMP<n>";
+  if (kind === "FileHeader" && /^(LIBREF|COMPDESCR|PARTCOUNT)\d+$/.test(name)) return name.replace(/\d+$/, "<n>");
   return name;
 }
 
@@ -400,19 +481,19 @@ function sameNetName(M, item, source) {
 }
 
 // The index of the component that a model (RECORD=45) is under, by way of its list (RECORD=44).
-const componentOf = e => e.extra.ownerRecord === 44 ? num(e.extra.ownerFields.OWNERINDEX, -1) : e.extra.owner;
+const componentOf = e => e.extra.ownerRecord === 44 ? e.extra.owners[e.extra.owner] : e.extra.owner;
 // The model of a component (RECORD=45, at this index of its file) in the library.
 function locateModel(M, e, index, compByFileIdx) {
-  const records = e.extra.allRecords, f = records[index], owner = index === e.extra.index ? e.extra.owner : num(f.OWNERINDEX, -1);
-  const comp = Number(records[owner]?.RECORD) === 44 ? num(records[owner].OWNERINDEX, -1) : owner;
-  const part = Number(records[comp]?.RECORD) === 1 ? compByFileIdx.get(e.extra.file + "\0" + comp) : null;
+  const records = e.extra.allRecords, f = records[index], owner = e.extra.owners[index];
+  const comp = Number(records[owner]?.RECORD) === 44 ? e.extra.owners[owner] : owner;
+  const part = Number(records[comp]?.RECORD) === 1 ? compByFileIdx.get(e.extra.sheet + "\0" + comp) : null;
   const def = part && M.defs.get(part.def);
   if (!def) return null;
   const type = (f.MODELTYPE || "PCBLIB").toUpperCase();
   if (type === "PCBLIB") {
     if (!f.MODELNAME) return null;
     if (def.footprintName === f.MODELNAME) return def;
-    return (def.footprintModels || []).find(m => m.name === f.MODELNAME) || null;
+    return [...(def.footprints || []), ...(def.footprintModels || [])].find(m => m.name === f.MODELNAME) || null;
   }
   return (def.models || []).find(m => m.type === type && m.name === (f.MODELNAME || "")) || null;
 }
@@ -433,10 +514,27 @@ function componentPaint(e, part) {
   return paint.parameters?.[name] || (/^(VALUE|COMMENT)$/i.test(name) ? paint.value : undefined);
 }
 
+// A library's symbol as a part that stands at the symbol's own origin, so the rules for the parts of a sheet hold for it.
+function librarySymbol(M, e, library) {
+  const f = e.fields, name = d => d.name === (f.LIBREFERENCE || f.DESIGNITEMID), def = claim(M, library.symbols, name) || library.symbols.find(name), [x, y] = pt(f);
+  return def ? {kind:"part", def:def.id, x, y, angle:0, ref:def.prefix, value:def.value, component:f} : null;
+}
+// Whether a pin or shape of a library symbol is in the record's part and display mode. Part 0 is in every part. A pin
+// that both of two modes have alike is stored once, without a mode, and so are the pins of a symbol whose other mode has none.
+function ofGate(e, part, item) {
+  if (!e.extra.library) return true;
+  const f = e.fields, parts = num(part.component.PARTCOUNT) > 2, mode = item.displayMode ?? (item.alt === undefined ? null : item.alt ? 1 : 0), want = num(f.OWNERPARTDISPLAYMODE);
+  if ((item.part || 0) !== (parts ? Math.max(0, num(f.OWNERPARTID, -1)) : 0)) return false;
+  if (num(part.component.DISPLAYMODECOUNT, 1) < 2) return want === 0 && mode === null;
+  const others = e.extra.allRecords.filter((r, i) => r.RECORD === "2" && e.extra.owners[i] === e.extra.owner && num(r.OWNERPARTDISPLAYMODE) !== want);
+  return mode === want || mode === null && e.extra.recordNo === 2 && (others.length === 0 || others.some(r => r.DESIGNATOR === f.DESIGNATOR));
+}
+
 function locateRecord(M, e, compByFileIdx, sheetSymByFileIdx) {
   const f = e.fields, rec = e.extra.recordNo, doc = M.docForFile(e.extra.file);
   if (!doc) return null;
   if (e.kind === "FileHeader" || rec === 31 || e.kind.startsWith("Stream/")) return doc;
+  if (e.extra.library && rec === 1) return librarySymbol(M, e, doc);
   if (e.extra.template) return rec === 39 ? doc : claimLike(M, e, (doc.schDrawing?.frame || []).map(x => ({x, shape:{...x, kind:x.kind}})), ({shape}) => (rec === 4 ? shape.kind === "text" && samePt([shape.x, shape.y], pt(f)) : graphicMatches(rec, f, shape, null)), ({x}) => x);
 
   const direct = M.byFileRecord.get(e.extra.file + "\0" + e.extra.index);
@@ -446,20 +544,20 @@ function locateRecord(M, e, compByFileIdx, sheetSymByFileIdx) {
     return claim(M, doc.items.filter(i => i.kind === "part"), i => samePt([i.x, i.y], p) && (M.defs.get(i.def)?.name === (f.LIBREFERENCE || f.DESIGNITEMID)));
   }
   if (rec === 2) {
-    const part = compByFileIdx.get(e.extra.file + "\0" + e.extra.owner);
+    const part = compByFileIdx.get(e.extra.sheet + "\0" + e.extra.owner);
     if (!part) return null;
     const def = M.defs.get(part.def);
     if (!def?.symbol?.pins) return null;
     const ep = pinEndpoint(f), numStr = String(f.DESIGNATOR ?? "");
-    return def.symbol.pins.find(p => String(p.number ?? "") === numStr && samePt(world([p.x, p.y], part), ep.end, 5e-3))
-      || def.symbol.pins.find(p => samePt(world([p.x, p.y], part), ep.end, 5e-3)) || null;
+    const pin = def.symbol.pins.find(p => String(p.number ?? "") === numStr && samePt(world([p.x, p.y], part), ep.end, 5e-3) && ofGate(e, part, p));
+    return pin || e.extra.library ? pin || null : def.symbol.pins.find(p => samePt(world([p.x, p.y], part), ep.end, 5e-3)) || null;
   }
   if (rec === 34) {
-    const part = compByFileIdx.get(e.extra.file + "\0" + e.extra.owner);
+    const part = compByFileIdx.get(e.extra.sheet + "\0" + e.extra.owner);
     return part || null;
   }
   if (rec === 41) {
-    if (e.extra.ownerRecord === 1) return compByFileIdx.get(e.extra.file + "\0" + e.extra.owner) || null;
+    if (e.extra.ownerRecord === 1) return compByFileIdx.get(e.extra.sheet + "\0" + e.extra.owner) || null;
     if (e.extra.ownerRecord === 43) {
       const ownerRec = e.extra.ownerFields;
       if (ownerRec) {
@@ -471,7 +569,7 @@ function locateRecord(M, e, compByFileIdx, sheetSymByFileIdx) {
     }
     // A model's parameters hang under its ParameterMap. Those of a footprint are not kept.
     if (e.extra.ownerRecord === 48) {
-      const model = locateModel(M, e, num(e.extra.ownerFields.OWNERINDEX, -1), compByFileIdx);
+      const model = locateModel(M, e, e.extra.owners[e.extra.owner], compByFileIdx);
       return model?.type ? model : null;
     }
     return null;
@@ -513,18 +611,18 @@ function locateRecord(M, e, compByFileIdx, sheetSymByFileIdx) {
     return claim(M, doc.items.filter(i => i.kind === "sheetsymbol"), i => samePt([i.x, i.y], p));
   }
   if (rec === 16 || rec === 32 || rec === 33) {
-    const sym = sheetSymByFileIdx.get(e.extra.file + "\0" + e.extra.owner) || M.byFileRecord.get(e.extra.file + "\0" + e.extra.owner);
+    const sym = sheetSymByFileIdx.get(e.extra.sheet + "\0" + e.extra.owner) || M.byFileRecord.get(e.extra.sheet + "\0" + e.extra.owner);
     if (!sym || sym.kind !== "sheetsymbol") return null;
     if (rec === 32 || rec === 33) return sym;
     return (sym.entries || []).find(en => en.name === (f.NAME || "")) || null;
   }
   if ([4, 5, 6, 7, 8, 10, 11, 12, 13, 14].includes(rec)) {
     if (e.extra.ownerRecord === 1) {
-      const part = compByFileIdx.get(e.extra.file + "\0" + e.extra.owner);
+      const part = compByFileIdx.get(e.extra.sheet + "\0" + e.extra.owner);
       const def = part && M.defs.get(part.def);
       if (!def?.symbol?.shapes) return null;
       // Two shapes can lie on each other: the one that looks like the record is its.
-      const same = def.symbol.shapes.filter(s => graphicMatches(rec, f, s, part, e)).map(shape => ({part, def, shape}));
+      const same = def.symbol.shapes.filter(s => graphicMatches(rec, f, s, part, e) && ofGate(e, part, s)).map(shape => ({part, def, shape}));
       return same.find(t => looksRight(M, e, t)) || same[0] || null;
     }
     if (direct) return direct;
@@ -545,6 +643,8 @@ function locateRecord(M, e, compByFileIdx, sheetSymByFileIdx) {
   if (rec === 45) {
     return locateModel(M, e, e.extra.index, compByFileIdx);
   }
+  // An entry of a model's pin-to-pad map. One that maps nothing is the 1 of 1 default.
+  if (rec === 47) return locateModel(M, e, e.extra.owners[e.extra.owner], compByFileIdx);
   if (rec === 211) return direct?.kind === "compilemask" ? direct : null;
   return null;
 }
@@ -579,7 +679,8 @@ const PENS = [0.1, 0.254, 0.508, 0.762];  // smallest, small, medium, large
 const ACROSS = ["left", "center", "right"], UPWARD = ["bottom", "middle", "top"];
 const NOERC = {"no erc":"cross", "thick cross":"cross", "thin cross":"thinCross", "small cross":"smallCross", "checkbox":"checkbox", "triangle":"triangle"};
 const TEXT_RECORDS = new Set([4, 17, 18, 25, 34, 41]), SHAPE_RECORDS = new Set([5, 6, 7, 8, 10, 11, 12, 13, 14]);
-const sheetRecord = (M, e) => M.sheets.get(e.extra.file).find(s => s.extra.recordNo === 31) || {fields:{}, extra:{}};
+// The record with the font table: of the sheet, or of the library.
+const sheetRecord = (M, e) => M.sheets.get(e.extra.file).find(s => (e.extra.library ? s.kind === "FileHeader" : s.extra.recordNo === 31)) || {fields:{}, extra:{}};
 const isValue = name => /^(VALUE|COMMENT)$/i.test(name);
 
 // Whether a font is that of a slot of the sheet's font table.
@@ -663,10 +764,45 @@ function sheetLook(M, e, drawn, name, rawName) {
 const LOOKS = ["COLOR", "AREACOLOR", "LINEWIDTH", "ISSOLID", "FONTID", "JUSTIFICATION", "ORIENTATION", "OWNERPARTDISPLAYMODE"];
 const looksRight = (M, e, target) => LOOKS.every(k => e.fields[k] === undefined || !lookOf(M, e, target, k)?.lost);
 
+const LIBRARY_LOOK = /^A component keeps the text's value, not its position, font or visibility\.$/;
+// The fields that only a library has, or that say something else there than on a sheet.
+function libraryField(M, e, target, normName) {
+  const f = e.fields, rec = e.extra.recordNo;
+  if (e.kind === "FileHeader") {
+    const named = (key, test) => Object.keys(f).filter(k => k.startsWith(key) && /^\d+$/.test(k.slice(key.length))).every(k => test(target.symbols.find(d => d.name === textVal(e, "LIBREF" + k.slice(key.length))), textVal(e, k)));
+    const grid = (key, size, on) => target.symbols.every(d => near(d.schLibGrid?.[size], mm(f, key + "SIZE")) && !!d.schLibGrid[on] === truthy(f[key + "ON"]));
+    if (normName === "COMPCOUNT") return target.symbols.length >= num(f.COMPCOUNT) ? {held:true} : {lost:"number of symbols"};
+    if (normName === "LIBREF<n>") return named("LIBREF", d => !!d) ? {held:true} : {lost:"a symbol of the list"};
+    if (normName === "COMPDESCR<n>") return {outside:"Copy of the symbol's own description, which is compared."};
+    if (normName === "PARTCOUNT<n>") return named("PARTCOUNT", (d, v) => (d?.symbol.parts || 1) === Math.max(1, num(v) - 1)) ? {held:true} : {lost:"a symbol's number of parts"};
+    if (/^SNAPGRID(ON|SIZE|SIZE_FRAC)$/.test(normName)) return grid("SNAPGRID", "grid", "snapGridOn") ? {held:true} : {lost:"snap grid"};
+    if (/^VISIBLEGRID(ON|SIZE|SIZE_FRAC)$/.test(normName)) return grid("VISIBLEGRID", "visibleGrid", "visibleGridOn") ? {held:true} : {lost:"visible grid"};
+    if (normName === "DISPLAY_UNIT") return target.symbols.every(d => d.schLibGrid?.displayUnit === num(f.DISPLAY_UNIT)) ? {held:true} : {lost:"unit"};
+    if (/^(FONTIDCOUNT|FONTNAME<n>|SIZE<n>|BOLD<n>|ITALIC<n>|UNDERLINE<n>|ROTATION<n>)$/.test(normName)) return {outside:"Table of the library's fonts; the texts that use one are compared with it."};
+    if (/^(USEMBCS|ISBOC|BORDERON|TITLEBLOCKON|REFERENCEZONESON|SHEETNUMBERSPACESIZE|SHEETSTYLE|USECUSTOMSHEET|CUSTOM[XY](_FRAC)?|WORKSPACEORIENTATION|SYSTEMFONT)$/.test(normName)) return {outside:"The sheet that the library editor draws behind a symbol."};
+    return null;
+  }
+  if (rec === 1 && /^(CURRENTPARTID|DISPLAYMODE)$/.test(normName)) return {outside:"The part and display mode that the library editor last showed."};
+  if (rec === 1 && /^(ORIENTATION|ISMIRRORED)$/.test(normName)) return {outside:"How the symbol stood where it was copied from; a library has its records as drawn."};
+  // locateRecord found the pin or shape in this part and display mode.
+  if (/^OWNERPART(ID|DISPLAYMODE)$/.test(normName) && ![34, 41].includes(rec) && e.extra.ownerRecord === 1) return {held:true};
+  if (rec === 2 && /^PINLENGTH/.test(normName)) {
+    const {start, end, len, flags} = pinEndpoint(f), part = M.parts.get(e.extra.sheet + "\0" + e.extra.owner), ends = [start, end].map(p => toLocal(p, part));
+    return flags & 4 || !(len > 0) || M.defs.get(part.def).symbol.shapes.some(s => s.points?.length === 2 && ends.every((p, k) => samePt(s.points[k], p)) && ofGate(e, part, s)) ? {held:true} : {lost:"drawn pin"};
+  }
+  if (rec === 2 && normName === "DESCRIPTIONREST") return {reason:/description is not kept/};
+  if (rec === 34 && normName === "TEXT") return target.ref === (/^[^0-9?]+/.exec(textVal(e, "TEXT"))?.[0] || "U") ? {held:true} : {lost:"designator prefix"};
+  if ((rec === 34 || rec === 41 && e.extra.ownerRecord === 1) && /^(LOCATION\.[XY](_FRAC)?|ORIENTATION|JUSTIFICATION|SHOWNAME|ISHIDDEN|ISMIRRORED|FONTID|COLOR|(OVERRIDE)?NOTAUTOPOSITION)$/.test(normName))
+    return truthy(f.ISHIDDEN) ? {outside:"Look of a hidden text."} : {reason:LIBRARY_LOOK};
+  return null;
+}
+
 function checkField(M, e, target, normName, rawName) {
   const f = e.fields, rec = e.extra.recordNo;
   const val = f[normName] ?? (normName.endsWith("<n>") ? null : f[normName]);
 
+  const own = e.extra.library && libraryField(M, e, target, normName);
+  if (own) return own;
   const look = lookOf(M, e, target, normName, rawName);
   if (look) return look;
   if (Object.hasOwn(COMMON_OUTSIDE, normName)) return {outside:COMMON_OUTSIDE[normName]};
@@ -685,6 +821,12 @@ function checkField(M, e, target, normName, rawName) {
       const mapped = target?.part ? pts.map(p => toLocal(p, target.part)) : pts;
       return shape.points?.length >= mapped.length && mapped.every((p, i) => samePt(p, shape.points[i])) ? {held:true} : {lost:"polyline/polygon vertex differs"};
     }
+  }
+  // A Bézier curve keeps its control points, from its first point on.
+  if (rec === 5 && /^(LOCATIONCOUNT|[XY]<n>)$/.test(normName)) {
+    const shape = target?.shape || target, rel = shape?.bezier?.controlPoints, from = shape?.points?.[0];
+    const want = wireVertices(f).map(p => (target?.part ? toLocal(p, target.part) : p));
+    return rel && rel.length === want.length && rel.every((q, i) => samePt([q[0] + from[0], q[1] + from[1]], want[i])) ? {held:true} : {lost:"control point differs"};
   }
   if (normName === "LOCATIONCOUNT" && [6, 7, 26, 27].includes(rec)) {
     const shape = target?.shape || (target?.points ? {kind:"path", points:target.points} : null);
@@ -734,7 +876,7 @@ function checkField(M, e, target, normName, rawName) {
   if (rec === 1) {
     const def = M.defs.get(target.def);
     if (normName === "LIBREFERENCE" || normName === "DESIGNITEMID") return def?.name === (f.LIBREFERENCE || f.DESIGNITEMID) ? {held:true} : {lost:"component definition name"};
-    if (normName === "COMPONENTDESCRIPTION") return (def?.description || "") === (f.COMPONENTDESCRIPTION || "") ? {held:true} : {lost:"component description"};
+    if (normName === "COMPONENTDESCRIPTION") return (def?.description || "") === textVal(e, "COMPONENTDESCRIPTION") ? {held:true} : {lost:"component description"};
     // ORIENTATION and ISMIRRORED are left out when they are 0 and F, so the always-present X also
     // checks the frame they default to.
     if (normName === "LOCATION.X" || normName === "LOCATION.X_FRAC") {
@@ -768,9 +910,9 @@ function checkField(M, e, target, normName, rawName) {
       if (falsy(f.ISMIRRORED)) return !target.mirror ? {held:true} : {lost:"unexpected mirror"};
       return target.mirror ? {held:true} : {lost:"ISMIRRORED=T not imported onto component"};
     }
-    if (["LIBRARYPATH", "SOURCELIBRARYNAME", "TARGETFILENAME", "SHEETPARTFILENAME"].includes(normName)) return {outside:LIB_LINK};
+    if (["LIBRARYPATH", "SOURCELIBRARYNAME", "DATABASETABLENAME", "TARGETFILENAME", "SHEETPARTFILENAME"].includes(normName)) return {outside:LIB_LINK};
     if (/^(SYMBOL)?(VAULT|ITEM|REVISION)GUID$/.test(normName)) return {outside:VAULT};
-    if (["NOTUSEDBTABLENAME", "PARTIDLOCKED", "ALLPINCOUNT"].includes(normName)) return {outside:BOOKKEEPING};
+    if (["NOTUSEDBTABLENAME", "PARTIDLOCKED", "ALLPINCOUNT", "GRAPHICALLYLOCKED"].includes(normName)) return {outside:BOOKKEEPING};
   }
 
   if (rec === 2) {
@@ -816,14 +958,15 @@ function checkField(M, e, target, normName, rawName) {
       const name = own[1] === "NAME", flags = num(f.PINCONGLOMERATE), use = num(f["PIN" + own[1] + "_POSITIONCONGLOMERATE"]);
       if (flags & 4 || !(flags & (name ? 8 : 16))) return {outside:"Look of a pin text that the sheet does not show."};
       if (own[2] === "CUSTOMCOLOR" && use & 16) return {reason:/colour of the pin's own text is not kept/};
-      const part = M.parts.get(e.extra.file + "\0" + e.extra.owner), start = toLocal(pt(f), part), pin = M.defs.get(part.def)?.schDrawing?.pins?.find(p => samePt(p.start, start) && (name ? p.name === (f.NAME || "") : p.number === String(f.DESIGNATOR ?? "")));
+      const part = M.parts.get(e.extra.sheet + "\0" + e.extra.owner), start = toLocal(pt(f), part), pin = M.defs.get(part.def)?.schDrawing?.pins?.find(p => samePt(p.start, start) && (name ? p.name === (f.NAME || "") : p.number === String(f.DESIGNATOR ?? "")));
       if (!pin) return {lost:"drawn pin text"};
-      const sheet = M.sheets.get(e.extra.file).find(s => s.extra.recordNo === 31).fields, slot = f[own[1] + "_CUSTOMFONTID"], font = name ? pin.nameFont : pin.numberFont;
+      const sheet = sheetRecord(M, e).fields, slot = f[own[1] + "_CUSTOMFONTID"], font = name ? pin.nameFont : pin.numberFont;
       const ownFont = !(use & 16) ? !font : !!font && font.family === sheet["FONTNAME" + slot] && near(font.size, num(sheet["SIZE" + slot]) * 0.2032) &&
         ["BOLD", "ITALIC", "UNDERLINE"].every(k => !!font[k.toLowerCase()] === truthy(sheet[k + slot]));
       const margin = name ? pin.nameMargin : pin.numberMargin, key = own[1] + "_CUSTOMPOSITION_MARGIN";
       const placeRight = !(use & 1) ? margin === undefined : near(margin, mm(f, key) * (name ? -1 : 1));
-      if (use & ~17) return {lost:"pin text turned or placed in a way that is not read"};
+      if (use & 14) return {reason:/turn of the pin's own text is not kept/};
+      if (use & ~31) return {lost:"pin text placed in a way that is not read"};
       const both = own[2] === "POSITIONCONGLOMERATE", place = /^CUSTOMPOSITION/.test(own[2]);
       if ((both || place) && !placeRight) return {lost:"place of the pin text"};
       if (!place && !ownFont) return {lost:"font of the pin text"};
@@ -832,7 +975,7 @@ function checkField(M, e, target, normName, rawName) {
     if (normName === "DESCRIPTION") return String(f.DESCRIPTION).trim() ? {reason:/description is not kept/} : {held:true};
     if (normName === "FORMALTYPE") return {outside:"A type that Altium writes as 1 on every pin; ELECTRICAL is the pin's type."};
     if (normName === "PINPROPAGATIONDELAY") return num(f.PINPROPAGATIONDELAY) ? {lost:"delay of the pin"} : {outside:"No delay."};
-    if (normName === "OWNERPARTDISPLAYMODE") { const part = M.parts.get(e.extra.file + "\0" + e.extra.owner); return modeLook(part, M.defs.get(part.def), target, num(f.OWNERPARTDISPLAYMODE)); }
+    if (normName === "OWNERPARTDISPLAYMODE") { const part = M.parts.get(e.extra.sheet + "\0" + e.extra.owner); return modeLook(part, M.defs.get(part.def), target, num(f.OWNERPARTDISPLAYMODE)); }
   }
 
   if ((rec === 34 || rec === 41 && e.extra.ownerRecord === 1) && ["ORIENTATION", "JUSTIFICATION", "SHOWNAME"].includes(normName)) {
@@ -960,7 +1103,7 @@ function checkField(M, e, target, normName, rawName) {
     }
     if (normName === "ISHIDDEN") return held(!truthy(f.ISHIDDEN), "a hidden text that is shown");
     // A component's text is mirrored with its component.
-    if (normName === "ISMIRRORED") return target.part && !!target.part.mirror === truthy(f.ISMIRRORED) ? {held:true} : {lost:"mirrored text"};
+    if (normName === "ISMIRRORED") return target.part && !!target.part.mirror === truthy(f.ISMIRRORED) ? {held:true} : e.extra.library ? {reason:/mirrored text is drawn unmirrored/} : {lost:"mirrored text"};
   }
 
   if (SHAPE_RECORDS.has(rec)) {
@@ -973,6 +1116,8 @@ function checkField(M, e, target, normName, rawName) {
     }
   }
 
+  if (/^LINESTYLE(EXT)?$/.test(normName)) return num(f.LINESTYLEEXT ?? f.LINESTYLE) ? {reason:/dashed line is drawn solid/} : {held:true};
+  if (/^((START|END)LINESHAPE|LINESHAPESIZE)$/.test(normName)) return num(f.STARTLINESHAPE) || num(f.ENDLINESHAPE) ? {reason:/shapes at the ends of the line are not drawn/} : {outside:"The line has no shapes at its ends."};
   if (normName === "TRANSPARENT" && [7, 8, 10, 14].includes(rec))
     return truthy(f.TRANSPARENT) && truthy(f.ISSOLID) ? {reason:/transparent fill is drawn solid/} : {outside:"The shape has no fill to see through, or an opaque one, as Waffle draws it."};
   if (rec === 211) {
@@ -1004,7 +1149,7 @@ function checkField(M, e, target, normName, rawName) {
   if (rec === 45) {
     if (normName === "MODELNAME") return (target.footprintName ?? target.name) === (f.MODELNAME || "") ? {held:true} : {lost:"model name"};
     // The target is a model of the component, or one of its footprints: the symbol's own (the definition) or one it lists.
-    const def = M.defs.get(M.parts.get(e.extra.file + "\0" + componentOf(e))?.def), listed = (def?.footprintModels || []).find(m => m.name === f.MODELNAME), own = target.type ? target : listed;
+    const def = M.defs.get(M.parts.get(e.extra.sheet + "\0" + componentOf(e))?.def), listed = (def?.footprintModels || []).find(m => m.name === f.MODELNAME), own = target.type ? target : listed;
     if (normName === "MODELTYPE") return held((target.type || "PCBLIB") === (f.MODELTYPE || "PCBLIB").toUpperCase(), "model type");
     if (normName === "ISCURRENT") return held(target.type || listed ? !!own.current === truthy(f.ISCURRENT) : !truthy(f.ISCURRENT) || def?.footprintName === f.MODELNAME, "current model");
     if (normName === "DESCRIPTION") return own ? held((own.description || own.name) === (textVal(e, "DESCRIPTION") || own.name), "model description") : {outside:"Description of the only footprint of a symbol; the footprint itself comes from the board or its library."};
@@ -1015,6 +1160,11 @@ function checkField(M, e, target, normName, rawName) {
     }
     if (/^(USECOMPONENTLIBRARY|MODELDATAFILE<n>|DATALINKSLOCKED|DATABASEDATALINKSLOCKED|INTEGRATEDMODEL|DATABASEMODEL)$/.test(normName)) return {outside:"Where Altium finds the model's library, and whether that link is locked; the model's name is compared."};
     if (/^MODEL(VAULT|ITEM|REVISION)GUID$/.test(normName)) return {outside:VAULT};
+  }
+
+  if (rec === 47 && /^(DESINTF|DESIMP<n>|DESIMPCOUNT)$/.test(normName)) {
+    const pads = Array.from({length:num(f.DESIMPCOUNT, 1)}, (_, k) => f["DESIMP" + k]), map = target.pinMap ?? target.footprint?.pinMap, got = map?.[f.DESINTF] ?? (target.type ? undefined : [f.DESINTF]);
+    return JSON.stringify(got) === JSON.stringify(pads) ? {held:true} : {lost:"pads of the pin"};
   }
 
   return null;
@@ -1041,13 +1191,13 @@ function account(entries, imported, files) {
       s = "outside";
     } else if (e.kind === "FileHeader" || e.kind.startsWith("Stream/")) {
       t = locateRecord(M, e, compByFileIdx, sheetSymByFileIdx);
-      s = "outside";
+      s = !e.extra.library ? "outside" : e.kind === "FileHeader" ? "held" : /^Stream\/(storage|sectionkeys)$/.test(e.kind) ? "outside" : "lost";
     } else {
       t = locateRecord(M, e, compByFileIdx, sheetSymByFileIdx);
       if (t) {
         s = "held";
-        if (e.extra.recordNo === 1) compByFileIdx.set(e.extra.file + "\0" + e.extra.index, t);
-        if (e.extra.recordNo === 15) sheetSymByFileIdx.set(e.extra.file + "\0" + e.extra.index, t);
+        if (e.extra.recordNo === 1) compByFileIdx.set(e.extra.sheet + "\0" + e.extra.index, t);
+        if (e.extra.recordNo === 15) sheetSymByFileIdx.set(e.extra.sheet + "\0" + e.extra.index, t);
       } else if (excuses(rep, objectReason(e))) {
         s = "reported";
       } else {

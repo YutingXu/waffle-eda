@@ -491,6 +491,8 @@ interface FootprintShape extends Shape {
   sourceTextBox?: PcbSourceTextBox;
 }
 interface FootprintDef extends PcbBodyGeometry {
+  /** The footprint's own description, when the component's is that of its symbol. */
+  description?: string;
   pads: PadDef[];
   shapes: FootprintShape[];
   [k: string]: unknown;

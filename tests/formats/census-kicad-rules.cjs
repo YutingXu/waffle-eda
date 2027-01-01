@@ -19,6 +19,10 @@ const pcb = m => m.documents.find(d => d.kind === "pcb");
 const part = (m, ref) => pcb(m).items.find(i => i.kind === "part" && i.ref === ref);
 const footprint = (m, ref) => m.library.find(d => d.id === part(m, ref).def).footprint;
 const padOf = (m, ref, num) => footprint(m, ref).pads.find(p => String(p.number) === String(num));
+// A footprint of a library fixture, its pad of a number, and its shapes of a kind.
+const own = (m, name) => m.library.find(d => d.footprint?.name === name).footprint;
+const pad = (m, name, num, n = 0) => own(m, name).pads.filter(p => String(p.number) === String(num))[n];
+const shapes = (m, name, kind, test = () => true) => own(m, name).shapes.filter(s => s.kind === kind && test(s));
 const label = (m, ref, field) => [...part(m, ref).boardLabels || [], ...part(m, ref).hiddenBoardLabels || []].find(l => l.field === field);
 
 // Rewrite or drop matching Import Report reference reasons and import notes.
@@ -135,6 +139,45 @@ const CASES = [
   ["kicad-two-layer", "footprint/model.hide", m => { delete footprint(m, "SW1").model3d.more[0].hidden; }],
   ["kicad-two-layer", "footprint/model.path", (m, r) => rewriteReport(r, /VRML reference/i)],
   ["kicad-two-layer", "footprint/model.opacity", (m, r) => rewriteReport(r, /opacity of the model/i)],
+  // library footprints: read like one placed at the origin, by the rules above
+  ["kicad-lib-footprints", "footprint", m => { own(m, "SOIC-8_Test").name = "SOIC-8"; }],
+  ["kicad-lib-footprints", "footprint/pad", m => { pad(m, "SOIC-8_Test", 1).x += 0.1; }],
+  ["kicad-lib-footprints", "footprint/fp_line", m => { for (const s of shapes(m, "SOIC-8_Test", "path")) s.points[0][0] += 0.1; }],
+  ["kicad-lib-footprints", "module.descr", m => { m.library.find(d => d.name === "DIP-4_Legacy").description = ""; }],
+  ["kicad-lib-footprints", "module/pad.drill", m => { pad(m, "DIP-4_Legacy", 1).drill += 0.1; }],
+  ["kicad-lib-pair", "footprint.descr", m => { const f = own(m, "SOIC-8_Test"); f.description = "changed"; }],
+  ["kicad-lib-census", "footprint.clearance", m => { own(m, "QFN-8_Custom").clearance = 0.2; }],
+  ["kicad-lib-census", "footprint.zone_connect", m => { own(m, "QFN-8_Custom").zoneConnect = 2; }],
+  ["kicad-lib-census", "footprint.solder_mask_margin", m => { pad(m, "QFN-8_Custom", 4).maskExpansion = 0; }],
+  ["kicad-lib-census", "footprint.net_tie_pad_groups", m => { own(m, "NetTie_2").netTieGroups = []; }],
+  ["kicad-lib-census", "footprint.attr.board_only", m => { delete m.library.find(d => d.name === "NetTie_2").parameters; }],
+  ["kicad-lib-census", "footprint.attr.exclude_from_bom", m => { delete m.library.find(d => d.name === "NetTie_2").excludeFromBOM; }],
+  ["kicad-lib-census", "footprint/pad.clearance", m => { for (const p of own(m, "QFN-8_Custom").pads) delete p.clearance; }],
+  ["kicad-lib-census", "footprint/pad.zone_connect", m => { for (const p of own(m, "QFN-8_Custom").pads) delete p.zoneConnect; }],
+  ["kicad-lib-census", "footprint/pad.remove_unused_layers", m => { delete pad(m, "QFN-8_Custom", 6).removeUnusedLayers; }],
+  ["kicad-lib-census", "footprint/pad.keep_end_layers", m => { delete pad(m, "QFN-8_Custom", 6).keepEndLayers; }],
+  ["kicad-lib-census", "footprint/pad.zone_layer_connections", m => { pad(m, "QFN-8_Custom", 6).zoneLayerConnections = ["F.Cu"]; }],
+  ["kicad-lib-census", "footprint/pad.chamfer", m => { pad(m, "QFN-8_Custom", 2).poly[0][0] += 0.02; }],
+  ["kicad-lib-census", "footprint/pad.shape", m => { pad(m, "Curves", 2).shape = "round"; }],  // a trapezoid with equal sides
+  ["kicad-lib-census", "footprint/pad.size", m => { pad(m, "Curves", 3, 1).h = 0.6; }],  // two pads of one number on one centre
+  ["kicad-lib-census", "footprint/pad.primitives", m => { const p = pad(m, "Curves", 1); p.poly = p.poly.filter(([x]) => x <= 0.5); }],  // the arc in the outline
+  ["kicad-lib-census", "footprint/zone.layers", m => { const f = own(m, "Curves"); f.shapes = f.shapes.filter(s => !s.keepout || s.layer !== "Bottom"); }],
+  ["kicad-lib-census", "footprint/zone.layers", m => { const [area] = shapes(m, "Curves", "path", s => s.keepout); area.layer = "Keepout"; }],  // two layers, not every one
+  ["kicad-lib-census", "footprint/zone/polygon.pts", m => { for (const s of shapes(m, "Curves", "path", s => s.keepout)) s.points = s.points.filter(([x]) => x <= 5); }],
+  ["kicad-lib-census", "footprint/zone.keepout.tracks", m => { for (const s of own(m, "QFN-8_Custom").shapes) if (s.keepoutRestrictions) s.keepoutRestrictions = 31; }],
+  ["kicad-lib-census", "footprint/fp_poly", (m, r) => { const [s] = shapes(m, "Curves", "path", s => s.layer === "Silk"); s.points = s.points.filter(([x]) => x <= 1); rewriteReport(r, /represented by straight segments/i, null); }],
+  ["kicad-lib-census", "footprint/fp_circle", m => { shapes(m, "Curves", "circle")[0].r = 0.3; }],  // a dot as wide as its line
+  ["kicad-lib-census", "footprint/fp_circle", m => { shapes(m, "Curves", "circle")[0].fill = false; }],
+  ["kicad-lib-census", "footprint/fp_text", m => { shapes(m, "QFN-8_Custom", "text", s => s.text === ".Designator")[0].text = "${REFERENCE}"; }],
+  ["kicad-lib-census", "module/fp_text", m => { shapes(m, "Old_Module", "text")[0].text = "%R"; }],
+  ["kicad-lib-census", "module/fp_arc", m => { shapes(m, "Old_Module", "path", s => s.arc)[0].points.splice(1, 99, [1.2, 1.2], [0, 2]); }],  // the same ends
+  ["kicad-lib-census", "module/pad.type", m => { pad(m, "Old_Module", "").plated = true; }],
+  ["kicad-lib-census", "module/pad.drill", m => { pad(m, "Old_Module", "").slotLength = 1.5; }],
+  ["kicad-lib-census", "module/model.path", (m, r) => { own(m, "Old_Module").model3d.link = "${KISYS3DMOD}//Old.3dshapes/Old.step"; rewriteReport(r, /VRML reference/i, null); }],
+  ["kicad-lib-census", "module/pad.type", (m, r) => rewriteReport(r, /connector pads import as surface pads/i, null)],
+  ["kicad-lib-census", "footprint/property.at", (m, r) => rewriteReport(r, /no designator or value text/i, null)],
+  ["kicad-lib-census", "footprint.attr.dnp", (m, r) => rewriteReport(r, /do-not-populate mark of a library footprint/i, null)],
+  ["kicad-lib-census", "footprint.placed", (m, r) => rewriteReport(r, /placed mark is not kept/i, null)],
   // reported: the row passes only while the Import Report names the property or note
   ["kicad-census", "footprint.placed", (m, r) => rewriteReport(r, /placed mark is not kept/i)],
   ["kicad-census", "footprint.attr.exclude_from_pos_files", (m, r) => rewriteReport(r, /exclusion from position files is not kept/i)],

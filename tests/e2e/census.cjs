@@ -46,9 +46,9 @@ const FORMATS = ["kicad", "altium", "eagle", "kicad-sch", "altium-sch"];
 const defaultCacheDir = () => path.join(typeof os.homedir === "function" ? os.homedir() : os.tmpdir(), ".cache/waffle/altium-fidelity");
 const CORPUS_FORMAT = {
   kicad: {translator: "kicad"},
-  altium: {translator: "altium"},
+  altium: {translator: "altium", library: /\.pcblib$/i},
   "kicad-sch": {translator: "kicad", ext: /\.kicad_sch$/i},
-  "altium-sch": {translator: "altium", ext: /\.schdoc$/i},
+  "altium-sch": {translator: "altium", ext: /\.schdoc$/i, library: /\.schlib$/i},
 };
 
 function cachedCorpusFixtures(format, {tier = "fast", cacheDir = defaultCacheDir()} = {}) {
@@ -64,13 +64,13 @@ function cachedCorpusFixtures(format, {tier = "fast", cacheDir = defaultCacheDir
     const rawItems = p.translator === "altium"
       ? (p.assets || []).flatMap(a => a.members || [a])
       : (p.files || []);
-    const files = rawItems
+    const names = rawItems
       .filter(m => m.role === "source")
-      .map(m => path.basename(m.path || decodeURIComponent(new URL(m.url).pathname)))
-      .filter(name => !spec.ext || spec.ext.test(name))
-      .map(name => path.join(cacheDir, p.id, p.revision, name));
-    if (!files.length) continue;
-    out.push({id: p.id, translator: p.translator, absFiles: files});
+      .map(m => path.basename(m.path || decodeURIComponent(new URL(m.url).pathname)));
+    const libraries = names.filter(name => /\.(sch|pcb)lib$/i.test(name));  // imported on their own, as a library is
+    const add = (id, files) => { if (files.length) out.push({id, translator: p.translator, absFiles: files.map(name => path.join(cacheDir, p.id, p.revision, name))}); };
+    add(p.id, names.filter(name => !libraries.includes(name) && (!spec.ext || spec.ext.test(name))));
+    if (spec.library && libraries.some(name => spec.library.test(name))) add(p.id + "-libraries", libraries);
   }
   return out;
 }
