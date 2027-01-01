@@ -12,12 +12,12 @@ module.exports = async function libraryPreview(browser) {
       "kernel/trace/kernel-host.js", "shared/geometry-graphics/geometry.js", "shared/encoding-crypto/uuid-v7.js", "kernel/model/layers.js", "kernel/geometry/copper.js", "kernel/model/sch-semantics.js", "kernel/model/model.js", "packages/library/parts.js", "packages/library/component-families.js", "packages/library/library-pairing.js", "shell/prefs-theme-i18n/theme.js", "kernel/geometry/resolved-land.js", "packages/pcb-editing/pcb-appearance.js",
       "shell/canvas-host/canvas.js", "packages/library/catalogue.js", "shell/commands-keymap/command-rows.js", "shell/commands-keymap/keymap.js", "shell/ui/dialog.js", "shell/ui/kit.js", "shell/workbench/nav-common.js", "kernel/journal/fixed-journal.js", "kernel/journal/journal-diff.js", "kernel/journal/journal.js", "kernel/transactions/undo-store.js",
       "shell/prefs-theme-i18n/i18n.js", "shell/prefs-theme-i18n/i18n-core.js", // the rows' plural counts (WaffleLibrary's dependency in lazy.js)
-      "packages/library/library-ui.js", "packages/library/library-panel.js", "packages/library/library-panel-ui.js",
+      "packages/library/library-ui.js", "packages/library/library-panel.js", "packages/library/library-panel-ui.js", "packages/library/catalogue-ui.js",
     ]) {
       await page.addScriptTag({path: path.join(__dirname, "../../app", file)});
     }
     await page.evaluate(() => {
-      const A = Waffle, C = WaffleCatalogue, F = WaffleComponentFamilies, U = WaffleUndoStore, J = WaffleJournal;
+      const A = Waffle, F = WaffleComponentFamilies, U = WaffleUndoStore, J = WaffleJournal;
       const original = A.project("First", []), template = WaffleParts.catalogue.find(d => d.id === "std-r");
       for (let f = 0; f < 3; f++) {
         const members = [];
@@ -39,18 +39,18 @@ module.exports = async function libraryPreview(browser) {
       let holding = false, serial = -1, cancelled = 0;
       window.requestAnimationFrame = fn => { if (!holding) return frame(fn); const id = serial--; held.set(id, fn); return id; };
       window.cancelAnimationFrame = id => { if (held.delete(id)) cancelled++; else cancel(id); };
-      WaffleCanvas.preview = (c, d, k) => { calls.push([d.id, k]); return real(c, d, k); };
+      WaffleCanvas.preview = (c, d, k) => { if (!c.closest(".cat-pic")) calls.push([d.id, k]); return real(c, d, k); }; // not the rows' pictures
       globalThis.WaffleShell ||= {dialog: WaffleUI.dialog};
       const panel = WaffleLibraryPanelUI.togglePanel(ctx, true);
-      let dialog = null, list = null; // the Component library, while open (WaffleCatalogue.open)
+      let dialog = null; // the Component library, while open (WaffleCatalogueUI.open)
       const wait = () => new Promise(r => frame(() => frame(r)));
       const choice = (host, id) => host.querySelector('[data-def="' + id + '"]');
       const probe = {
         filter(q) { panel.search.value = q; panel.search.dispatchEvent(new Event("input")); },
         pickDock(id) { choice(panel.node.querySelector(".lib-list"), id).click(); },
-        pickDialog(id) { choice(list, id).focus(); },
-        renderPicker(q = "Family") { C.render(list, {owner: project, pool: project.library, query: q, key: "dialog", target: "schematic"}); },
-        openPicker() { dialog = C.open({commands: () => [], onSearch() {}}); list = dialog.list; this.renderPicker(); },
+        pickDialog(id) { choice(dialog, id).focus(); },
+        renderPicker() { dialog.search.value = "Family"; dialog.render(); },
+        openPicker() { dialog = WaffleCatalogueUI.open({project: () => project, target: "schematic", current: () => true, edit: ctx.edit, info() {}, onPick() {}}); this.renderPicker(); },
         async take() { await wait(); return calls.splice(0); },
         pending() { return {frames: held.size, cancelled}; },
         hold() { holding = true; cancelled = 0; },

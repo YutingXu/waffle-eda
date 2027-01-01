@@ -722,6 +722,7 @@ declare var WaffleAIProvidersMCP: WaffleGen<"WaffleAIProvidersMCP">; // app/ai-p
 declare var WaffleAltiumLibraryExport: WaffleGen<"WaffleAltiumLibraryExport">; // app/packages/import-export-altium/altium-library-export.js
 declare var WaffleAltiumNetCase: WaffleGen<"WaffleAltiumNetCase">; // app/packages/import-export-altium/net-case.js
 declare var WaffleAltiumRecords: WaffleGen<"WaffleAltiumRecords">; // app/shared/parsers/altium-records.js
+declare var WaffleCatalogueUI: WaffleGen<"WaffleCatalogueUI">; // app/packages/library/catalogue-ui.js
 declare var WaffleChangeTitles: WaffleGen<"WaffleChangeTitles">; // app/packages/ai-assistant/change-titles.js
 declare var WaffleFabProfilesUI: WaffleGen<"WaffleFabProfilesUI">; // app/packages/fab-outputs/fab-profiles-ui.js
 declare var WaffleFaultNotice: WaffleGen<"WaffleFaultNotice">; // app/shell/problems-diagnostics/fault-notice.js

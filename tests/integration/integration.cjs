@@ -179,7 +179,7 @@ async function setup({demo=true,coldScripts=[]}={}) {
     // A browser page owns its background timers. Heartbeats may run during a test
     // without keeping the Node process alive after the last test assertion.
     setInterval:(...args)=>interval(...args).unref(),
-    ResizeObserver,matchMedia:()=>({matches:false,addEventListener(){},removeEventListener(){}}),
+    ResizeObserver,IntersectionObserver:class{observe(){} disconnect(){}},matchMedia:()=>({matches:false,addEventListener(){},removeEventListener(){}}),
     getComputedStyle:node=>node.style,innerWidth:1440,innerHeight:900,
     localStorage:{getItem:key=>store.get(key)??null,setItem:(key,value)=>store.set(key,String(value)),removeItem:key=>store.delete(key)}
   });

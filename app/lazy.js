@@ -796,6 +796,7 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleDFA"], "dfa-live");
   on(["WaffleChecks"], "check-design");
   on({pcb: ["WaffleViaStack","WaffleRules"]}, "via");
+  register("WaffleCatalogueUI", {scripts: ["packages/library/catalogue-ui.js"], deps: ["WaffleCatalogue", "WaffleLibrary"]}, ["library-catalogue"]);
   on(["WaffleLibrary"], "library-panel", "library-workspace", "library-sources", "footprint-wizard", "footprint-editor", "symbol-editor", "edit-footprint", "edit-symbol");
   // Symbol Wizard (symbol-wizard.js, and its dialog symbol-wizard-ui.js): a symbol from a datasheet pin table.
   register("WaffleSymbolWizard", {scripts: ["packages/library/symbol-wizard.js"], deps: ["WaffleLibrary"]});

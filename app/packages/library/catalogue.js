@@ -1,6 +1,6 @@
 "use strict";
 // Library catalogue v2 (PARITY-3 task 6). Lazy: registered from parts.js with catalogue.css.
-// Used by Place › Component (editor.js renderLibrary), the Library panel (library-panel-ui.js),
+// Used by Place › Component library (catalogue-ui.js), the Library panel (library-panel-ui.js),
 // the symbol editor's "Use footprint of" picker and, through find(), by MCP / scripts.
 //
 //  * One category scheme for built-in (std-*), starter and project parts: a two-level tree
@@ -8,7 +8,7 @@
 //    designator prefix implies. Stored categories are never rewritten.
 //  * Duplicates: a built-in part whose starter twin is in the same library is hidden from
 //    lists and search. Its id still resolves (designs keep working; get() finds it).
-//  * Parametric filter: Value, Tolerance, Voltage, Package, Pins and Mounting (SMD/TH), with
+//  * Parametric filter: Value, Tolerance, Voltage, Package, Maker, Pins and Mounting (SMD/TH), with
 //    facet counts that ignore the facet's own selection (so alternatives stay visible).
 //  * Search folds Unicode (U+2212 minus -> "-", µ -> u, Ω -> ohm, × -> x) and accepts
 //    field terms: value:10k tol:1% v:50 pkg:0603 pins:3 pins>8 mount:smd cat:diode has:footprint.
@@ -17,12 +17,9 @@
 //   WaffleCatalogue.find(query, {project, defs, limit, all}) -> [{id, name, category, value, package, …}]
 //   WaffleCatalogue.get(id, {project, defs})                 -> the def (hidden duplicates included)
 //   WaffleCatalogue.query(defs, query, {ids, state, keep, footprints}) -> {items, counts, hidden}
-//   WaffleCatalogue.open(o), render(list, o)  Place › Component: the Component library dialog, its facets, tree and detail
 //   WaffleCatalogue.preview(host, def, o)  symbol + footprint side by side, plus parameters
-//   WaffleCatalogue.facetsUI(host, key, counts, onChange, o)
-//   WaffleCatalogue.tree(list, defs, row, o)
 // v1 names (pick, matches, facets, category, groupOf, hidden, uniqueFootprints, packageOf,
-// subtitle, fold, compact, GROUPS, SUPERSEDED) keep working.
+// fold, compact, GROUPS, SUPERSEDED) keep working.
 globalThis.WaffleCatalogue = (() => {
   // ------------------------------------------------------------------ text
   const fold = text => (globalThis.WaffleParts?.fold || (s => String(s ?? "").normalize("NFKC").toLowerCase().replace(/[‐-―−﹣－]/g, "-")))(text);
@@ -119,10 +116,12 @@ globalThis.WaffleCatalogue = (() => {
     if (LIFE_ORDER.includes(s)) return s;
     return def?.source === "atrium-starter" || def?.builtin === true || /^(?:std|starter)-/.test(String(def?.id || "")) || /^(?:std|starter)-/.test(String(def?.catalogueId || "")) ? "released" : "draft";
   }
-  const FACETS = Object.freeze([["state", "Lifecycle"], ["value", "Value"], ["tolerance", "Tolerance"], ["voltage", "Voltage"], ["package", "Package"], ["pins", "Pins"], ["mounting", "Mounting"]]);
-  const FACET_KEYS = FACETS.map(([key]) => key);
-  const facets = def => ({state: lifeLabel(lifecycleOf(def)), value: String(def?.value || param(def, /^value$/i) || "").trim(), tolerance: toleranceOf(def), voltage: voltageOf(def),
-    package: packageOf(def), pins: pinCount(def), mounting: mounting(def)});
+  const FACETS = Object.freeze([["state", "Lifecycle"], ["value", "Value"], ["tolerance", "Tolerance"], ["voltage", "Voltage"], ["package", "Package"], ["maker", "Maker"], ["pins", "Pins"], ["mounting", "Mounting"]]);
+  // The category is counted and filtered as a facet is, and shown as a tree or a list of its own.
+  const FACET_KEYS = ["category", ...FACETS.map(([key]) => key)];
+  const makerOf = def => param(def, /^(manufacturer( ?\d)?|manufacturer name|mfr\.?|mfg|maker)$/i);
+  const facets = def => ({category: category(def), state: lifeLabel(lifecycleOf(def)), value: String(def?.value || param(def, /^value$/i) || "").trim(), tolerance: toleranceOf(def), voltage: voltageOf(def),
+    package: packageOf(def), maker: makerOf(def), pins: pinCount(def), mounting: mounting(def)});
 
   // ------------------------------------------------------------------ index (lazy, per def)
   const recs = new WeakMap();
@@ -153,7 +152,7 @@ globalThis.WaffleCatalogue = (() => {
     const versionOk = version != null ? r?.version === version : !!r && sameUntracked(r, def);
     if (r && versionOk && r.rawSt === def.state && r.descr === def.description && r.rawId === def.id && r.n === def.name && r.v === def.value && r.c === def.category && r.fp === def.footprint && r.fps === def.footprints && r.fpsKey === fpsKey && r.sy === def.symbol && r.pa === def.parameters && r.pr === def.prefix && r.pkg === def.package && r.num.height === height) return r;
     built++;
-    const f = facets(def), st = lifecycleOf(def), cat = category(def), p = def.parameters && typeof def.parameters === "object" ? def.parameters : {};
+    const f = facets(def), st = lifecycleOf(def), cat = f.category, p = def.parameters && typeof def.parameters === "object" ? def.parameters : {};
     const rawParams = Object.entries(p).filter(([, v]) => typeof v !== "object");
     const rawPins = (def.symbol?.pins || []).map(x => [x?.name, x?.number]);
     const rawPads = (def.footprint?.pads || []).map(x => [x?.number, x?.drill, x?.plated, x?.w, x?.h, x?.thermalVia]);
@@ -270,15 +269,15 @@ globalThis.WaffleCatalogue = (() => {
       if (matchesText(p.text, record, member) && matchesFields(p.tests, record)) base.push(d);
     }
     const list = o.footprints ? uniqueFootprints(base, o.members) : base;
-    const active = FACETS.filter(([k]) => state[k]?.size).map(([k]) => k), counts = {};
-    for (const [k] of FACETS) counts[k] = new Map();
+    const active = FACET_KEYS.filter(k => state[k]?.size), counts = {};
+    for (const k of FACET_KEYS) counts[k] = new Map();
     const items = [];
     for (const d of list) {
       const r = rec(d); let fails = 0, failed = "";
       for (const k of active) if (!state[k].has(r.k[k])) { failed = k; if (++fails > 1) break; }
       if (fails > 1) continue;
       if (!fails) items.push(d);
-      for (const [k] of FACETS) {
+      for (const k of FACET_KEYS) {
         if (fails && failed !== k) continue;
         const key = r.k[k]; if (!key) continue;
         const c = counts[k].get(key); if (c) c.n++; else counts[k].set(key, {label: r.f[k], n: 1});
@@ -566,15 +565,8 @@ globalThis.WaffleCatalogue = (() => {
     const items = buckets[0].concat(buckets[1], buckets[2]).slice(0, limit).map(at => defs[at]);
     return {items, counts, hidden: skipped.size, total, active: active.length, matching};
   }
-  // v1: search + duplicates (+ a facet box before o.host).
-  function pick(defs, q, o = {}) {
-    if (!o.host) return query(defs, q, {...o, sort: false}).items;
-    const key = o.key || "list", st = stateOf(key), res = query(defs, q, {...o, state: st.facets, sort: false});
-    let box = st.box;
-    if (!box?.isConnected) { box = st.box = el("div", null, "cat-facet-box"); o.host.before(box); }
-    facetsUI(box, key, res.counts, o.onChange || (() => {}), {compact: true});
-    return res.items;
-  }
+  // v1: search + duplicates.
+  const pick = (defs, q, o = {}) => query(defs, q, {...o, sort: false}).items;
 
   // ------------------------------------------------------------------ find / get (MCP, scripts)
   function pool(o = {}) {
@@ -602,101 +594,22 @@ globalThis.WaffleCatalogue = (() => {
   const get = (id, o = {}) => pool(o).find(d => d.id === id || d.catalogueId === id) || null;
 
   // ------------------------------------------------------------------ UI
-  const hasDOM = () => !!globalThis.document?.createElement;
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
-  // "Clear" and "Show more" are small quiet library buttons in the accent ink.
-  const quietButton = (text, cls) => { const b = el("button", text, "ui-button " + cls); b.type = "button"; b.dataset.variant = "quiet"; b.dataset.size = "sm"; return b; };
   const uiEmpty = text => globalThis.WaffleUIKit ? WaffleUIKit.empty({text}) : el("p", text, "ui-empty");
   const uiNotice = (tone, text) => {
     if (globalThis.WaffleUIKit) return WaffleUIKit.notice({tone, text});
     const n = el("p", text, "ui-notice"); if (tone) n.dataset.tone = tone; return n;
   };
-  function makeDisclosure(cls, name, count) {
-    const node = el("details", null, "cat-node " + cls);
-    const summary = el("summary", null, "ui-chrome-action ui-chrome-action-compact ui-disclosure-marker");
-    summary.append(el("span", name), typeof count === "number" ? WaffleUIKit.count(count) : el("small", String(count)));
-    WaffleUI.labelBy(summary.firstElementChild, node, summary);
-    node.append(summary);
-    return {node, summary};
-  }
-  function rowIcons(def, target) {
-    if (globalThis.WaffleLibraryRows?.presenceIcons) return WaffleLibraryRows.presenceIcons(def, target);
-    const icons = el("span", null, "ui-row-icons");
-    icons.setAttribute("aria-hidden", "true");
-    for (const kind of target ? [target] : ["schematic", "pcb"]) {
-      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      const use = document.createElementNS(svg.namespaceURI, "use");
-      const present = kind === "pcb" ? def.footprint : def.symbol;
-      svg.setAttribute("class", "icon");
-      if (!present) svg.dataset.absent = "";
-      use.setAttribute("href", kind === "pcb" ? "#i-chip" : "#i-schematic");
-      svg.append(use); icons.append(svg);
-    }
-    return icons;
-  }
-  const states = new Map(), closed = new Set();
+  const states = new Map();
   function stateOf(key) {
     let s = states.get(key);
-    if (!s) { s = {facets: {}, folded: new Set(["tolerance", "voltage", "@all"]), more: new Set(), selected: null}; states.set(key, s); }
+    if (!s) { s = {facets: {}, more: new Set(), selected: null}; states.set(key, s); }
     return s;
   }
   const clearFacets = key => { const s = stateOf(key); for (const k in s.facets) s.facets[k].clear(); };
-  // Facet groups with checkable values and counts. Values within a facet are OR'd; facets are AND'd.
-  function facetsUI(host, key, counts, onChange, o = {}) {
-    const st = stateOf(key), focus = document.activeElement?.closest?.(".cat-facets") === host ? document.activeElement.dataset.ref : null;
-    host.replaceChildren(); host.classList.add("cat-facets"); host.setAttribute("role", "group"); host.setAttribute("aria-label", "Filter by parameter");
-    const nActive = Object.values(st.facets).reduce((n, m) => n + m.size, 0);
-    const head = el("div", null, "cat-facets-head");
-    head.append(el("span", o.title || "Filter"));
-    if (o.total != null) head.append(el("small", WaffleI18n.plural(o.total, "component")));
-    const clear = quietButton("Clear", "cat-clear"); clear.hidden = !nActive; clear.title = "Clear every parameter filter";
-    clear.dataset.ref = "clear"; clear.onclick = () => { clearFacets(key); onChange(); };
-    head.append(clear);
-    let body = host;
-    if (o.compact) {
-      // Library panel: one collapsible "Filter" row so the list keeps its height.
-      const d = el("details", null, "cat-filter"); d.open = !st.folded.has("@all");
-      d.addEventListener("toggle", () => {
-        const wasClosed = st.folded.has("@all");
-        if (d.open) st.folded.delete("@all"); else st.folded.add("@all");
-        if (d.open && wasClosed && o.deferCounts) onChange();
-      });
-      const s = el("summary"); s.append(head); d.append(s); host.append(d);
-      if (o.deferCounts && !d.open) return nActive;
-      body = el("div", null, "cat-filter-body"); d.append(body);
-    } else host.append(head);
-    let shown = 0;
-    for (const [k, label] of FACETS) {
-      const m = counts[k]; if (!m?.size) continue;
-      shown++;
-      const sel = st.facets[k] || (st.facets[k] = new Map());
-      const g = el("details", null, "cat-facet"); g.open = sel.size > 0 || !st.folded.has(k); g.dataset.facet = k;
-      g.addEventListener("toggle", () => { if (g.open) st.folded.delete(k); else st.folded.add(k); });
-      const s = el("summary", null, "ui-disclosure-marker"); s.append(el("span", label)); if (sel.size) { const n = el("small", String(sel.size), "ui-count cat-badge"); n.dataset.tone = "accent"; s.append(n); } g.append(s);
-      // Pins in numeric order; Value and Package by how many parts share them (the short list shows the common
-      // ones); the rest in natural order.
-      const lifeOrd = lifeStates();
-      const values = [...m].sort((a, b) => (k === "state" ? (lifeOrd.indexOf(a[0]) - lifeOrd.indexOf(b[0])) : k === "pins" ? (+a[1].label) - (+b[1].label) : k === "value" || k === "package" ? b[1].n - a[1].n : 0) || natural(a[1].label, b[1].label));
-      const cap = st.more.has(k) ? Infinity : 8;
-      const opts = el("div", null, "cat-opts");
-      values.forEach(([v, c], i) => {
-        if (i >= cap && !sel.has(v)) return;
-        const row = el("label", null, "ui-checkbox-row cat-opt" + (c.n ? "" : " zero")), box = el("input", null, "ui-checkbox"); box.type = "checkbox"; box.checked = sel.has(v);
-        box.dataset.ref = k + "|" + v; box.setAttribute("aria-label", label + " " + c.label + ", " + WaffleI18n.plural(c.n, "component"));
-        box.onchange = () => { if (box.checked) sel.set(v, c.label); else sel.delete(v); onChange(); };
-        const name = el("span", c.label); name.title = c.label;
-        row.append(box, name, el("small", String(c.n))); opts.append(row);
-      });
-      if (values.length > cap) { const more = quietButton("Show all " + values.length, "cat-more"); more.dataset.ref = "more|" + k; more.onclick = () => { st.more.add(k); onChange(); }; opts.append(more); }
-      g.append(opts); body.append(g);
-    }
-    if (!shown) body.append(uiEmpty("No parameters to filter by."));
-    if (focus) [...host.querySelectorAll("[data-ref]")].find(n => n.dataset.ref === focus)?.focus();
-    return nActive;
-  }
-  // Pure grouping/row helpers shared with WaffleLibraryRows (library-ui.js).
   const GROUP_ORDER = [...GROUPS.map(x => x[0]), "Other"];
   const rankCat = c => { const i = LEAVES.indexOf(c); return i < 0 ? 1e3 : i; };
+  const categoryOrder = (a, b) => rankCat(a) - rankCat(b) || natural(a, b);
   function groupByCategory(defs) {
     const byGroup = new Map();
     for (const d of defs) {
@@ -708,7 +621,7 @@ globalThis.WaffleCatalogue = (() => {
       list.push(d);
     }
     return [...byGroup.keys()].sort((a, b) => GROUP_ORDER.indexOf(a) - GROUP_ORDER.indexOf(b)).map(g => {
-      const cats = [...byGroup.get(g)].sort((a, b) => rankCat(a[0]) - rankCat(b[0]) || natural(a[0], b[0]));
+      const cats = [...byGroup.get(g)].sort((a, b) => categoryOrder(a[0], b[0]));
       return [g, cats, cats.reduce((n, c) => n + c[1].length, 0)];
     });
   }
@@ -721,86 +634,6 @@ globalThis.WaffleCatalogue = (() => {
       const description = labels.get(v.packageName) > 1 ? [exactName, sourced(v.def), v.id].filter(Boolean).join(" · ") : exactName;
       return {def: v.def, variant: {label, description, context: family.name + ", " + part.name}};
     });
-  }
-  // Rows grouped as group › category, each a <details>. Rows of a closed node are built when it
-  // first opens; large categories show `cap` rows and a "Show more" button. o.open forces every
-  // node open (while searching or filtering). Collapsed nodes are remembered per key.
-  function tree(list, defs, row, o = {}) {
-    // A broad result (thousands of parts) builds a few rows per category; "Show more" adds the rest.
-    const key = o.key || "list", cap = o.cap || (defs.length > 400 ? 24 : 150);
-    const node = (name, count, id, cls) => {
-      const {node: d} = makeDisclosure(cls, name, count);
-      d.open = !!o.open || !closed.has(key + "|" + id); d.dataset.category = name;
-      d.addEventListener("toggle", () => { if (o.open) return; if (d.open) closed.delete(key + "|" + id); else closed.add(key + "|" + id); });
-      return d;
-    };
-    const fill = (host, items) => {
-      const rows = el("div", null, "cat-rows"); host.append(rows);
-      const add = (from, n) => {
-        for (const d of items.slice(from, from + n)) rows.append(row(d));
-        if (items.length > from + n) { const rest = items.length - from - n, b = quietButton("Show " + Math.min(150, rest) + " more" + (rest > 150 ? " of " + rest : ""), "cat-more");
-          b.onclick = e => { e.stopPropagation(); b.remove(); add(from + n, 150); }; rows.append(b); }
-      };
-      if (host.open) add(0, cap); else host.addEventListener("toggle", () => add(0, cap), {once: true});
-    };
-    for (const [g, cats, total] of groupByCategory(defs)) {
-      const gn = node(g, total, g, "cat-group");
-      list.append(gn);
-      if (cats.length === 1 && cats[0][0] === g) { fill(gn, cats[0][1]); continue; }
-      for (const [c, items] of cats) { const cn = node(c, items.length, g + "/" + c, "cat-cat"); gn.append(cn); fill(cn, items); }
-    }
-  }
-  // A family and its chips are disclosures. Only the package rows operate on a definition.
-  const familyDisclosures = new WeakMap();
-  function componentTree(list, defs, row, o = {}) {
-    const members = o.members;
-    if (!members?.size) { tree(list, defs, row, o); return; }
-    const scope = o.scope || o.owner || list;
-    let openFamilies = familyDisclosures.get(scope);
-    if (!openFamilies) { openFamilies = new Set(); familyDisclosures.set(scope, openFamilies); }
-    const grouped = [], ordinary = [];
-    for (const d of defs) (members.has(d.id) ? grouped : ordinary).push(d);
-    const families = WaffleComponentFamilies.browse(o.owner, grouped);
-    function branch(host, name, count, key, type, reveal, fill) {
-      const {node, summary} = makeDisclosure(type, name, count);
-      if (type === "cat-family") summary.dataset.fill = "soft";
-      summary.onfocus = summary.onclick = o.onGroup || null;
-      host.append(node);
-      const id = JSON.stringify([o.key, o.source, key]);
-      node.open = !!(o.open || reveal || openFamilies.has(id));
-      let built = false;
-      function add() { if (node.open && !built) { built = true; fill(node); } }
-      node.addEventListener("toggle", () => {
-        if (!o.open && !reveal) { if (node.open) openFamilies.add(id); else openFamilies.delete(id); }
-        add();
-      });
-      add();
-    }
-    for (const family of families) {
-      const partCount = family.parts.length;
-      const reveals = part => part.options.some(v => v.id === o.reveal);
-      branch(list, family.name, partCount + (partCount === 1 ? " chip" : " chips"), family.id, "cat-family", family.parts.some(reveals), node => {
-        for (const part of family.parts) {
-          const n = part.options.length;
-          branch(node, part.name, n + (n === 1 ? " package" : " packages"), [family.id, part.name], "cat-family-chip", reveals(part), chip => {
-            const rows = el("div", null, "cat-family-packages");
-            for (const {def, variant} of familyPackageRows(family, part)) rows.append(row(def, variant));
-            chip.append(rows);
-          });
-        }
-      });
-    }
-    tree(list, ordinary, row, o);
-  }
-  // Summaries of closed branches are focusable. Their contents are not.
-  const visibleRows = list => [...list.querySelectorAll(".library-row, .lib-row, .cat-more, .cat-family > summary, .cat-family-chip > summary")].filter(node =>
-    !(node.matches("summary") ? node.parentElement.parentElement : node.parentElement).closest("details:not([open])"));
-  // The second line of a row in Place › Component.
-  function subtitle(def, target) {
-    const f = rec(def).f;
-    if (target === "pcb") return def.footprint?.name || "Footprint";
-    const pkg = f.value && f.package.startsWith(f.value) ? "" : f.package; // "1×2" and "1×2 2.54 mm": once
-    return [f.package.startsWith(f.value) && f.value ? f.package : f.value, pkg].filter(Boolean).join(" · ") || def.category || "Symbol";
   }
   // Both canvases read their laid-out sizes. A newer selection or a closed
   // surface can discard the entire pending frame before either drawing starts.
@@ -827,7 +660,9 @@ globalThis.WaffleCatalogue = (() => {
     if (o.title !== false) {
       const t = el("div", null, "cat-pv-title");
       const location = o.member ? o.member.name + " › " + o.member.part : r.group === r.cat ? r.cat : r.group + " › " + r.cat;
-      t.append(el("strong", def.name), el("small", location));
+      t.append(el("strong", def.name));
+      if (def.description) t.append(el("small", def.description));
+      if (o.member || !def.description) t.append(el("small", location));
       if (o.onPlace) {
         const head = el("div", null, "cat-pv-head"), place = el("button", "Place", "cat-place ui-button"); place.dataset.variant = "primary";
         const obsolete = r.state === "obsolete";
@@ -885,6 +720,7 @@ globalThis.WaffleCatalogue = (() => {
     if (o.params !== false) {
       const facts = [], add = (k, v) => { if (v !== "" && v != null) facts.push([k, String(v)]); };
       const f = r.f, seen = new Set(["value", "tolerance", "voltage", "package", "case", "lcsc #"]);
+      if (o.rows) add("State", lifeLabel(r.state));
       add("Value", f.value); add("Package", f.package); add("Mounting", f.mounting); add("Pins", f.pins); add("Tolerance", f.tolerance); add("Voltage", f.voltage);
       for (const [k, v] of Object.entries(def.parameters || {})) if (!seen.has(fold(k)) && typeof v !== "object" && String(v).trim()) add(k, v);
       if (o.rows) {
@@ -901,7 +737,7 @@ globalThis.WaffleCatalogue = (() => {
       }
       const s = sourced(def);
       box.append(uiNotice(s ? "success" : "warning", s ? "Supplier part: " + s : "Generic part: needs sourcing before ordering (BOM › Optimise › Suppliers)."));
-      if (def.description) box.append(el("p", def.description, "cat-pv-desc"));
+      if (o.title === false && def.description) box.append(el("p", def.description, "cat-pv-desc"));
     }
     host.append(box);
     if (drawings.length) previewFrames.set(host, requestAnimationFrame(() => {
@@ -912,172 +748,7 @@ globalThis.WaffleCatalogue = (() => {
     }));
     return box;
   }
-  // Place › Component: the Component library dialog (WaffleShell.dialog, banded large): the New menu at the head's end,
-  // the search in the toolbar, the parameter facets in the side, the tree and the shown part's detail, the count on the
-  // status line, Cancel and Place. A press on a row selects it; Enter or Space on it, a double-click and Place place it.
-  // The keys of main stay: ArrowDown from the search enters the rows, ArrowUp from the first row returns, Enter in the
-  // search places the first match, Tab from the shown row goes to Place and Shift+Tab back. A press outside cancels.
-  // o: {commands() (the New menu's entries), onCancel(), onSearch()}. Returns the dialog with .list and .search.
-  const shells = new WeakMap();
-  function open(o) {
-    const K = WaffleUIKit;
-    const search = K.search({placeholder: "Search families, components and packages", label: "Search component library"});
-    const clear = K.button("Clear", {variant: "quiet", size: "sm", title: "Clear every parameter filter"});
-    clear.dataset.ref = "clear"; clear.hidden = true;
-    const facets = el("div", null, "ui-manager-side-list cat-side"), side = el("aside", null, "ui-manager-side");
-    facets.setAttribute("role", "group"); facets.setAttribute("aria-label", "Filter by parameter");
-    const list = el("div", null, "ui-menu-picks cat-col cat-list"), detail = el("aside", null, "cat-col cat-preview"), main = el("div", null, "ui-manager-main cat-main");
-    detail.setAttribute("aria-live", "polite"); detail.setAttribute("aria-label", "Component preview");
-    side.append(facets); main.append(list, detail);
-    const body = el("div", null, "ui-split-manager"); body.append(side, main);
-    const sh = {facets, preview: detail, clear, shown: null, render: null};
-    const place = {label: "Place", role: "primary", disabled: true, run: () => { if (sh.shown) sh.pick?.(sh.shown); return false; }};
-    const d = WaffleShell.dialog({title: "Component library", size: "large", height: 640, labelWidth: 96, className: "cat-dialog",
-      headActions: [K.menuButton("New", () => o.commands(sh))], toolbar: [search, clear], body: [body], status: " ",
-      actions: [{label: "Cancel", role: "dismiss", run: () => { o.onCancel?.(); }}, place], initialFocus: search.input});
-    sh.place = place; sh.dialog = d;
-    search.input.addEventListener("input", () => o.onSearch?.());
-    const placeRow = row => sh.pick?.(sh.byRow.get(row));
-    d.addEventListener("click", e => { if (e.target === d) d.querySelector(".ui-split-foot-end button")?.click(); }); // the backdrop: Cancel
-    d.addEventListener("close", () => { cancelPreview(detail); const st = stateOf(sh.key || "dialog"); st.selected = null; st.owner = null; }, {once: true});
-    d.addEventListener("keydown", e => {
-      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
-      const tab = e.key === "Tab";
-      if (tab && e.shiftKey && e.target === place.button) {
-        const row = visibleRows(list).find(node => node.dataset.def === sh.shown?.id);
-        if (row) { e.preventDefault(); row.focus(); }
-        return;
-      }
-      if (tab && e.shiftKey && e.target === inDetail()[0] && !place.button.disabled) { e.preventDefault(); place.button.focus(); return; }
-      const fromSearch = e.target === search.input, onRow = e.target.matches?.(".library-row");
-      if (!fromSearch && !list.contains(e.target)) return;
-      if (tab && !e.shiftKey && onRow && !place.button.disabled && e.target.dataset.def === sh.shown?.id) { e.preventDefault(); place.button.focus(); return; }
-      if (onRow && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); placeRow(e.target); return; }
-      if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && !(fromSearch && e.key === "Enter")) return;
-      const rows = visibleRows(list), first = rows[0], index = rows.indexOf(document.activeElement);
-      e.preventDefault();
-      if (e.key === "Enter") {
-        if (first?.matches(".library-row:not([data-package-choice])")) placeRow(first); else first?.focus();
-      } else if (e.key === "ArrowUp" && index <= 0) search.input.focus();
-      else rows[Math.min(rows.length - 1, index + (e.key === "ArrowDown" ? 1 : -1))]?.focus();
-    });
-    // The focus order of main, where Place led the detail: row → Place → the detail's controls, and back. Place ends the
-    // dialog, so its Tab is taken before the modal's own wrap (shell/ui/dialog.js, on the document).
-    const inDetail = () => [...detail.querySelectorAll("summary, button, a[href], input, select")].filter(n => !n.disabled && n.getClientRects().length);
-    const win = d.ownerDocument.defaultView, placeTab = e => {
-      if (e.key !== "Tab" || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.target !== place.button || !inDetail()[0]) return;
-      e.preventDefault(); inDetail()[0].focus();
-    };
-    win.addEventListener("keydown", placeTab, true);
-    d.addEventListener("close", () => win.removeEventListener("keydown", placeTab, true), {once: true});
-    shells.set(list, sh);
-    return Object.assign(d, {list, search: search.input});
-  }
-  // The side's facets: a collapsible section per parameter of check rows with their counts. Values within a facet are
-  // OR'd; facets are AND'd. The focus keeps its control across a refill (data-ref).
-  function sideFacets(sh, key, counts, onChange) {
-    const K = WaffleUIKit, st = stateOf(key), host = sh.facets;
-    const focus = host.contains(document.activeElement) || document.activeElement === sh.clear ? document.activeElement.dataset.ref : null;
-    const nActive = Object.values(st.facets).reduce((n, m) => n + m.size, 0);
-    sh.clear.hidden = !nActive; sh.clear.onclick = () => { clearFacets(key); onChange(); };
-    const lifeOrd = lifeStates(), parts = [];
-    for (const [k, label] of FACETS) {
-      const m = counts[k]; if (!m?.size) continue;
-      const sel = st.facets[k] || (st.facets[k] = new Map());
-      // Pins in numeric order; Value and Package by how many parts share them (the short list shows the common ones);
-      // the rest in natural order.
-      const values = [...m].sort((a, b) => (k === "state" ? (lifeOrd.indexOf(a[0]) - lifeOrd.indexOf(b[0])) : k === "pins" ? (+a[1].label) - (+b[1].label) : k === "value" || k === "package" ? b[1].n - a[1].n : 0) || natural(a[1].label, b[1].label));
-      const cap = st.more.has(k) ? Infinity : 8, rows = [];
-      values.forEach(([v, c], i) => {
-        if (i >= cap && !sel.has(v)) return;
-        const row = K.checkbox(c.label, {checked: sel.has(v), meta: K.count(c.n), onChange: on => { if (on) sel.set(v, c.label); else sel.delete(v); onChange(); }});
-        const box = row.querySelector("input");
-        box.dataset.ref = k + "|" + v; box.setAttribute("aria-label", label + " " + c.label + ", " + WaffleI18n.plural(c.n, "component"));
-        if (!c.n) row.dataset.zero = "";
-        rows.push(row);
-      });
-      if (values.length > cap) { const more = K.button("Show all " + values.length, {variant: "quiet", size: "sm", run: () => { st.more.add(k); onChange(); }}); more.dataset.ref = "more|" + k; rows.push(more); }
-      const g = K.section(label, {quiet: true, collapsible: true, open: sel.size > 0 || !st.folded.has(k), actions: sel.size ? [K.count(sel.size, {tone: "accent"})] : []}, ...rows);
-      g.dataset.facet = k;
-      g.addEventListener("toggle", () => { if (g.open) st.folded.delete(k); else st.folded.add(k); });
-      parts.push(g);
-    }
-    host.replaceChildren(...(parts.length ? parts : [uiEmpty("No parameters to filter by.")]));
-    if (focus) [sh.clear, ...host.querySelectorAll("[data-ref]")].find(n => n.dataset.ref === focus && !n.hidden)?.focus();
-  }
-  function render(list, o) {
-    const key = o.key || "dialog", st = stateOf(key), target = o.target || "schematic", q = String(o.query || "");
-    const sh = shells.get(list);
-    if (st.owner !== o.owner) { st.owner = o.owner; st.selected = null; }
-    const t0 = globalThis.performance?.now?.() || 0;
-    const members = globalThis.WaffleComponentFamilies?.memberships(o.owner);
-    const res = query(o.pool, q, {ids: o.ids, state: st.facets, footprints: o.footprints, keep: o.keep, members});
-    sh.key = key; sh.pick = o.onPick; sh.byRow = new WeakMap();
-    // The New menu's Manage families… works on the project the dialog shows.
-    sh.manage = o.manage && (async () => {
-      try {
-        if (!globalThis.WaffleLibraryFamiliesUI) await WaffleLazy.need("WaffleLibrary");
-        if (sh.dialog.open) WaffleLibraryFamiliesUI.manage(o.manage, {done: o.onChange});
-      } catch (e) { o.manage.info?.(e.message); }
-    });
-    sideFacets(sh, key, res.counts, o.onChange || (() => {}));
-    list.replaceChildren();
-    let highlighted, choosePackage;
-    const show = (def, row, grouped = false) => {
-      if (highlighted !== row) {
-        highlighted?.setAttribute("aria-selected", "false");
-        highlighted = row;
-        highlighted?.setAttribute("aria-selected", "true");
-      }
-      sh.place.button.disabled = !def || rec(def).state === "obsolete";
-      sh.place.button.title = def && rec(def).state === "obsolete" ? "Obsolete components cannot be placed." : "";
-      if (sh.shown === def && choosePackage === grouped && sh.preview.firstChild) return;
-      sh.shown = def; choosePackage = grouped; st.selected = def?.id || null; sh.preview.replaceChildren();
-      preview(sh.preview, def, {member: members?.get(def?.id), choosePackage, pins: true, rows: true});
-    };
-    const row = (def, variant) => {
-      const b = el("button", null, "ui-row library-row"); b.type = "button"; b.dataset.def = def.id;
-      b.setAttribute("aria-selected", "false");
-      if (variant) b.dataset.packageChoice = "";
-      sh.byRow.set(b, def);
-      b.onclick = () => { show(def, b); b.focus(); };
-      b.ondblclick = () => o.onPick?.(def);
-      b.onfocus = () => show(def, b);
-      // Filtering can put a different row under a stationary pointer.
-      b.onpointermove = e => { if (e.pointerType !== "touch") show(def, b); };
-      const name = el("span", null, "ui-row-text library-name");
-      name.append(el("span", variant?.label || def.name, "ui-row-title"), el("span", variant ? variant.description : subtitle(def, target), "ui-row-detail"));
-      if (variant) name.append(el("span", variant.context, "visually-hidden"));
-      name.title = (variant ? [variant.label, variant.description] : [def.name, subtitle(def, target)]).filter(Boolean).join(" · ");
-      const r = rec(def), f = r.f, tags = el("span", null, "ui-row-meta cat-tags");
-      const lifeBadge = el("span", lifeLabel(r.state), "ui-badge cat-tag"), tone = lifeTone(r.state);
-      if (tone) lifeBadge.dataset.tone = tone;
-      tags.append(lifeBadge);
-      for (const t of [f.mounting, f.pins && f.pins + "p"]) if (t) tags.append(el("span", t, "ui-badge cat-tag"));
-      const icons = rowIcons(def, variant ? null : target);
-      icons.classList.add("ui-row-icon");
-      b.append(icons, name, tags);
-      return b;
-    };
-    const filtering = !!q.trim() || res.active > 0;
-    const previous = st.query === q ? res.items.find(d => d.id === st.selected) : null;
-    componentTree(list, res.items, row, {key, owner: o.owner, members, open: filtering, reveal: previous?.id, onGroup: () => show(null, null, true)});
-    if (!res.items.length) {
-      const p = el("p", "No matching " + (target === "pcb" ? "footprints" : "components") + "." + (res.hidden ? " " + res.hidden + " built-in duplicate" + (res.hidden === 1 ? " is" : "s are") + " hidden." : ""), "side-note");
-      list.append(p);
-      if (res.active) { const b = quietButton("Clear the parameter filters", "cat-more"); b.onclick = () => { clearFacets(key); o.onChange?.(); }; list.append(b); }
-    }
-    const grouped = !!(members?.size && res.items.some(d => members.has(d.id)));
-    st.query = q;
-    const choice = previous || (!grouped && res.items[0]);
-    const selected = choice && visibleRows(list).find(r => r.dataset.def === choice.id);
-    show(selected ? choice : null, selected || null, grouped);
-    sh.dialog.update({status: WaffleI18n.plural(res.items.length, "component")});
-    const ms = (globalThis.performance?.now?.() || 0) - t0;
-    list.dataset.renderMs = ms.toFixed(1);
-    return res;
-  }
   return Object.freeze({fold, compact, natural, GROUPS, LEAVES, FACETS, SUPERSEDED, category, groupOf, groupFor, hidden, uniqueFootprints, fpKey,
     packageOf, facets, pinCount, mounting, matches, parse, query, prepare, queryPrepared, pick, find, get, summary, record: rec, built: () => built,
-    facetsUI: (...a) => hasDOM() ? facetsUI(...a) : 0, tree, componentTree, groupByCategory, familyPackageRows, sourced, visibleRows, rowIcons, subtitle, preview, cancelPreview, open, render, clearFacets, state: stateOf});
+    categoryOrder, groupByCategory, familyPackageRows, sourced, preview, cancelPreview, clearFacets, state: stateOf});
 })();
