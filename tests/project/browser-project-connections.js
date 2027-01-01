@@ -162,23 +162,38 @@ module.exports = async function projectConnections(browser) {
     // Up goes to the sheet symbol above the copy on view, and shows the copy that symbol is on, so Up again is right too.
     const ids = await page.evaluate(async () => {
       const p = Waffle.project("Up fixture"), [top] = p.documents, [other, mid, leaf] = ["Other", "Mid", "Leaf"].map(n => Waffle.sheet("schematic", n));
-      const place = (on, name, sheet, y) => on.items.push(WaffleSchObjects.make("sheetsymbol", [10,y], {name, sheet:sheet.id, entries:[]}));
+      const place = (on, name, sheet, y) => on.items.push(WaffleSchObjects.make("sheetsymbol", [10,y], {name, sheet:sheet.id, entries:[{id:Waffle.id(),name:"IN",side:"left",offset:5.08,io:"input"}]}));
       p.documents.push(other, mid, leaf);
       place(top,"O",other,0); place(top,"A",mid,40); place(top,"B",mid,80); place(other,"LO",leaf,0); place(mid,"LM",leaf,0);
+      const port = WaffleSchObjects.make("port", [0,0], {text:"IN", io:"input"}); leaf.items.push(port);
       await WaffleNavHost.replaceProject(p,{force:true,copy:true,dirty:false});
-      return {mid:mid.id, leaf:leaf.id};
+      return {mid:mid.id, leaf:leaf.id, port:port.id};
     });
     const chosenSymbol = () => page.evaluate(() => {
       const h = WaffleNavHost, one = h.doc().items.find(i => h.selection().includes(i.id));
       return [h.doc().name, one?.name];
     });
-    await page.evaluate(async leaf => {
+    const viewLeafB = () => page.evaluate(async leaf => {
       const h = WaffleNavHost, copies = WaffleHierarchy.instancesCached(h.project()).instances;
       await h.selectDocument(leaf);
       await WaffleNavCommon.showInstance(h, leaf, copies.find(i => i.doc.id === leaf && i.parent.symbol?.name === "B").id);
     }, ids.leaf);
+    await viewLeafB();
     await page.locator("#inspector").getByRole("button",{name:"Up to Mid · LM",exact:true}).click();
     await page.waitForFunction(mid => WaffleNavCommon.paletteInstance(WaffleNavHost, mid), ids.mid);
+    assert.deepEqual(await chosenSymbol(),["Mid","LM"]);
+    await page.evaluate(() => WaffleNavHost.act("sch-hierarchy-up"));
+    assert.deepEqual(await chosenSymbol(),["Schematic","B"]);
+    // Double-clicking a port on copy B also goes up to Mid · LM on copy B, not Other · LO.
+    await viewLeafB();
+    await page.evaluate(() => WaffleNavHost.act("fit-objects"));
+    const portAt = await page.evaluate(portId => {
+      const h = WaffleNavHost, port = h.doc().items.find(i => i.id === portId), r = h.canvas().getBoundingClientRect();
+      const [x, y] = h.view().worldToScreen([port.x, port.y]);
+      return [r.left + x, r.top + y];
+    }, ids.port);
+    await page.mouse.dblclick(portAt[0], portAt[1]);
+    await page.waitForFunction(mid => WaffleNavHost.currentId() === mid && WaffleNavCommon.paletteInstance(WaffleNavHost, mid), ids.mid);
     assert.deepEqual(await chosenSymbol(),["Mid","LM"]);
     await page.evaluate(() => WaffleNavHost.act("sch-hierarchy-up"));
     assert.deepEqual(await chosenSymbol(),["Schematic","B"]);

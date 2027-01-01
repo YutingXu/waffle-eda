@@ -380,6 +380,18 @@ function inspectSheet(proj, sch, defs, sym, hostOverrides = {}) {
     selected: () => sGood, edit: () => false, info: m => skippedInfos.push(m)});
   assert.deepEqual(skippedInfos, [], "aborted edit returns cleanly without throwing");
 
+  // sch-hierarchy-up works headlessly without WaffleNavCommon/WaffleNavHost.
+  {
+    const upDocs = [], upChosen = [], upInfos = [];
+    S.command("sch-hierarchy-up", {project: () => p, doc: () => repChild,
+      selectDocument: id => upDocs.push(id), choose: (id, center) => upChosen.push([id, center]), info: m => upInfos.push(m)});
+    assert.deepEqual([upDocs, upChosen], [[sch.id], [[repSym.id, true]]]);
+    assert.match(upInfos[0], /Up to /);
+    const topInfos = [];
+    S.command("sch-hierarchy-up", {project: () => p, doc: () => sch, selectDocument: () => {}, info: m => topInfos.push(m)});
+    assert.match(topInfos[0], /top of the hierarchy/);
+  }
+
   // KiCad export ignores self/non-schematic child links and keeps root discovery intact.
   const isolated = A.project("SelfRefExport", WaffleParts.catalogue), [isoSch, isoPcb] = isolated.documents;
   add(isoSch, S.make("port", [0, 0], {text:"TOP_IO", io:"input"}));

@@ -117,13 +117,13 @@ globalThis.WaffleSchObjectTools = (() => {
         return;
       }
       case "sch-hierarchy-up": {
-        const N = globalThis.WaffleNavCommon, host = globalThis.WaffleNavHost;
-        const parent = WaffleHierarchy.parentOf(project, doc.id, N.paletteInstance(host, doc.id));
+        const host = typeof document !== "undefined" ? globalThis.WaffleNavHost : null;
+        const parent = WaffleHierarchy.parentOf(project, doc.id, host ? WaffleNavCommon.paletteInstance(host, doc.id) : undefined);
         if (!parent) {c.info("This sheet is at the top of the hierarchy."); return;}
         c.selectDocument(parent.doc.id); c.choose?.(parent.symbol.id, true);
         const port = target?.port;
         c.info("Up to " + parent.doc.name + (port ? (parent.symbol.entries.some(e => S.entryPort(e.name) === port.text) ? " · entry " : " · no entry named ") + port.text : ""));
-        if (parent.instance) await N.showInstance(host, parent.doc.id, parent.instance.id);
+        if (parent.instance && host) await WaffleNavCommon.showInstance(host, parent.doc.id, parent.instance.id);
         return;
       }
       case "sch-hierarchy-down": {
