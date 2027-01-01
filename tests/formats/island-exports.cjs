@@ -65,4 +65,44 @@ for (const [name, before] of [["IDF", board], ["IDX", board], ["IDF", old], ["ID
   assert.ok(change && !/removed/.test(change.label), name + " offers the change");
   M.apply(p, d, change); kept(d, name + " after a change", .5 * (y1 - y0));
 }
+// Islands through file after file, on a board made of closed loops.
+{
+  const M = WaffleMCAD, rect = (x0, y0, x1, y1) => S.polySegments([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true), circle = r => [S.arc([20, 20], r, 0, 0, true)];
+  const made = loops => {
+    const d = Waffle.sheet("pcb", "b"), r = S.shapeFromLoops(loops.map(contour => ({contour, area: area(contour)})).sort((a, b) => b.area - a.area), "x");
+    S.apply(d, r.shape, "x");
+    return {d, p: {version: 1, name: "p", documents: [d], library: []}, warnings: r.warnings};
+  };
+  const board = rect(0, 0, 60, 50), islands = d => S.cutoutRegion(S.fresh(d), 0)?.cutouts.length || 0;
+  const files = {IDF: (p, d) => WaffleIDF.read(WaffleIDF.write(p, d, {date}).emn.text), IDX: (p, d) => WaffleIDX.read(WaffleIDX.baseline(p, d, {date}).text)};
+  const outline = (p, d, design) => M.compare(p, d, design).find(c => c.kind === "outline");
+  const moved = (design, points = c => c) => { design.board.cutouts = design.board.cutouts.map(c => points(c).map(([x, y]) => [x + .5, y])); design.board.cutoutContours = undefined; return design; };
+  for (const [name, read] of Object.entries(files)) {
+    // One arc of 360 degrees is a whole loop in the board, and a part of the line in the file.
+    const {d, p} = made([board, circle(15), circle(3)]), want = Math.PI * (15 * 15 - 3 * 3), held = read(p, d).board.cutouts[0];
+    assert.ok(Math.abs(area(S.polySegments(held, true)) - want) < .01 * want, name + " has the round island");
+    assert.equal(outline(p, d, read(p, d)), undefined, name + " changes nothing");
+    for (let n = 1; n <= 3; n++) { M.apply(p, d, outline(p, d, moved(read(p, d)))); assert.equal(islands(d), 1, name + " keeps the island in update " + n); assert.equal(outline(p, d, read(p, d)), undefined); }
+    // A tool merges the line to the island with the island's own edge.
+    const q = made([board, rect(5, 5, 35, 35), rect(18, 18, 22, 22)]), straight = c => c.filter((b, i) => { const a = c.at(i - 1), e = c[(i + 1) % c.length]; return (b[0] - a[0]) * (e[1] - b[1]) !== (b[1] - a[1]) * (e[0] - b[0]) || (b[0] - a[0]) * (e[0] - b[0]) + (b[1] - a[1]) * (e[1] - b[1]) < 0; });
+    const sent = read(q.p, q.d), change = outline(q.p, q.d, moved(sent, straight));
+    assert.ok(!/removed/.test(change.label)); M.apply(q.p, q.d, change); assert.equal(islands(q.d), 1, name + " finds the island on a merged line");
+    sent.board.cutouts = []; assert.match(outline(q.p, q.d, sent).label, /\(0 cutouts\)$/);
+  }
+  // A STEP file has the island as a body of its own. A proposal of before the cut in has the cutout alone on both sides.
+  const {d, p} = made([board, rect(5, 5, 35, 35), rect(18, 18, 22, 22)]), design = files.IDF(p, d), void_ = [[5, 5], [35, 5], [35, 35], [5, 35]];
+  const flip = design.board.cutouts[0].some(q => q[1] < 0) ? -1 : 1, alone = [void_.map(([x, y]) => [x, y * flip])];
+  design.board.cutouts = alone; design.board.cutoutContours = undefined;
+  assert.match(outline(p, d, design).label, /island removed/);
+  assert.equal(outline(p, d, {...design, source: "step"}), undefined, "STEP");
+  const wide = d.outline.map(([x, y]) => [x === 60 ? 62 : x, y]);
+  M.apply(p, d, {kind: "outline", before: {outline: d.outline, cutouts: alone}, after: {outline: wide, cutouts: alone}});
+  assert.equal(islands(d), 1, "an older proposal leaves the island");
+  // A hole drawn twice is one hole. Many loops in a frame are read in one pass: 2000 took half a minute.
+  const twice = made([board, circle(1.6), circle(1.59)]);
+  assert.ok(islands(twice.d) === 0 && /drawn twice/.test(twice.warnings));
+  const many = Array.from({length: 2000}, (_, i) => [S.arc([15 + i % 45 * 20, 15 + Math.floor(i / 45) * 20], 3, 0, 0, true)]), start = performance.now();
+  assert.equal(islands(made([rect(0, 0, 1000, 1000), rect(5, 5, 995, 995), ...many]).d), 2000);
+  assert.ok(performance.now() - start < 5000, "2000 islands");
+}
 console.log("PASS a cutout with an island in KiCad, EAGLE, EasyEDA, IDF and IDX");

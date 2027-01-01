@@ -6,7 +6,7 @@ globalThis.WaffleBoardShapeSources = (() => {
   const shape = globalThis.WaffleBoardShape;
   const {CHAIN_TOL, validSegment, roundPoint, pointAt, ends, line, arc, reverse, sweep,
     weld, signedArea, contains, crossings, normalize, polySegments, bounds,
-    contourBounds, boundsOf, rect, orient, head, tail, within, angleOf, signature, flattenContour, crossingProblem, profileCutouts, islandsCut} = shape;
+    contourBounds, boundsOf, rect, orient, head, tail, within, angleOf, signature, flattenContour, crossingProblem, profileCutouts, islandsCut, splitArc, contourLength} = shape;
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
   // ---------------------------------------------------------------------------
@@ -234,6 +234,8 @@ globalThis.WaffleBoardShapeSources = (() => {
     });
     return {loops, open, gaps, branches};
   }
+  // A loop this close to its cutout all round, in mm, is the same cutout: no tool makes so thin a slot.
+  const TWICE = .05;
   // Largest loop is the board; loops inside it are cutouts, and loops inside a cutout are its islands.
   function shapeFromLoops(loops, source) {
     const warnings = [];
@@ -243,24 +245,29 @@ globalThis.WaffleBoardShapeSources = (() => {
     const probe = c => { const g = c[0]; return g.kind === "arc" ? pointAt(g.c, g.r, g.start + sweep(g) / 2) : [(g.a[0] + g.b[0]) / 2, (g.a[1] + g.b[1]) / 2]; };
     const outerShape = {contour: outer}, cutoutGrid = globalThis.WaffleSpatial.create([], c => contourBounds(c));
     const islands = new Map();
-    let outside = 0, left = 0;
+    let outside = 0, left = 0, twice = 0;
     for (const l of loops.slice(1)) {
       const p = probe(l.contour);
       if (!contains(outerShape, p) && !crossings(outer, p)) { outside++; continue; }
       const around = cutouts.length ? cutoutGrid.query([p[0] - CHAIN_TOL, p[1] - CHAIN_TOL, p[0] + CHAIN_TOL, p[1] + CHAIN_TOL]).find(c => crossings(c, p)) : null;
       if (around) {
-        const own = islands.get(around) || [];
-        if (own.some(c => crossings(c, p)) || crossingProblem({contour: around, cutouts: [...own, l.contour]}, l.contour)) left++;
-        else { islands.set(around, [...own, l.contour]); used.push(l); }
+        // The grid holds the edges of the cutout, one by one, and its islands: a loop is checked against those near it.
+        let own = islands.get(around);
+        if (!own) islands.set(around, own = {loops: new Set(), area: Math.abs(signedArea(around)), length: contourLength(around), grid: globalThis.WaffleSpatial.create(around.map(g => [g]), contourBounds)});
+        if ((own.area - l.area) / own.length < TWICE) { twice++; continue; }
+        const b = contourBounds(l.contour), near = own.grid.query([b[0] - 1e-6, b[1] - 1e-6, b[2] + 1e-6, b[3] + 1e-6]), by = near.filter(c => own.loops.has(c));
+        if (by.some(c => crossings(c, p)) || crossingProblem({contour: near.filter(c => !own.loops.has(c)).flat(), cutouts: [...by, l.contour]}, l.contour)) { left++; continue; }
+        own.grid.insert(l.contour, near.length); own.loops.add(l.contour); used.push(l);
         continue;
       }
       cutoutGrid.insert(l.contour, cutouts.length);
       cutouts.push(l.contour); used.push(l);
     }
     if (outside) warnings.push(outside + " closed loop" + (outside === 1 ? " lies" : "s lie") + " outside the board shape and " + (outside === 1 ? "was" : "were") + " ignored.");
-    if (left) warnings.push(left + " loop" + (left === 1 ? "" : "s") + " inside a cutout " + (left === 1 ? "was" : "were") + " ignored: " + (left === 1 ? "it is" : "they are") + " inside an island or " + (left === 1 ? "crosses" : "cross") + " another loop.");
+    if (left) warnings.push(left + " loop" + (left === 1 ? "" : "s") + " inside a cutout " + (left === 1 ? "was" : "were") + " ignored: " + (left === 1 ? "it is" : "they are") + " inside an island, or " + (left === 1 ? "crosses or touches" : "cross or touch") + " another loop.");
+    if (twice) warnings.push(twice + " cutout" + (twice === 1 ? " is" : "s are") + " drawn twice; the larger loop was used.");
     const made = normalize({version: 1, contour: outer, cutouts, source});
-    for (const [contour, own] of islands) keepIslands(made, cutouts.indexOf(contour), contour, own);
+    for (const [contour, own] of islands) if (own.loops.size) keepIslands(made, cutouts.indexOf(contour), contour, [...own.loops]);
     return {shape: made, warnings, used};
   }
 
@@ -429,8 +436,9 @@ globalThis.WaffleBoardShapeSources = (() => {
     return path.edges();
   }
   // A cutout with islands in a board shape: one ring that is cut in to them, and the loops themselves in a record beside it.
+  // A full circle in the ring is two arcs: one that ends where it starts would be read as no arc.
   function keepIslands(s, i, contour, islands, ring = cutInContours(contour, islands)) {
-    s.cutouts[i] = ring ? orient(ring, false) : s.cutouts[i];
+    s.cutouts[i] = ring ? orient(ring, false).flatMap(g => g.kind === "arc" && Math.abs(sweep(g)) >= 360 - 1e-9 ? splitArc(g, [g.start + 180]) : g) : s.cutouts[i];
     (s.cutoutRegions ||= {})[i] = {version: 1, contour, cutouts: islands, sig: signature(flattenContour(s.cutouts[i]))};
   }
   // The shape with every island cut in to its cutout: older projects keep the void alone beside the record.
@@ -441,10 +449,19 @@ globalThis.WaffleBoardShapeSources = (() => {
     return out;
   }
   // The loops of a ring that cutInContours made, or a file with one outline for each cutout: {contour, cutouts: its islands}.
-  // A line that the ring runs along there and back joins two of them. null: it has no island.
+  // A line that the ring runs along there and back joins two of them. null: it has no island. The line can be part of a longer
+  // one where a tool has merged them, so each level line is split at the points on it.
   function cutApart(ring) {
-    const key = (a, b) => [...a, ...b].map(v => Math.round(v * 1e5)).join(), open = [], at = new Map(), loops = [];
-    for (const g of ring) {
+    const key = (a, b) => [...a, ...b].map(v => Math.round(v * 1e5)).join(), open = [], at = new Map(), loops = [], levels = new Map();
+    for (const g of ring) { const p = ends(g)[0], y = Math.round(p[1] * 1e5); levels.has(y) ? levels.get(y).push(p) : levels.set(y, [p]); }
+    const pieces = g => {
+      const y = g.kind === "line" ? Math.round(g.a[1] * 1e5) : NaN, sign = Math.sign(g.b?.[0] - g.a?.[0]);
+      if (!sign || y !== Math.round(g.b[1] * 1e5)) return [g];
+      const on = levels.get(y).filter(p => (p[0] - g.a[0]) * sign > 1e-5 && (g.b[0] - p[0]) * sign > 1e-5).sort((p, q) => (p[0] - q[0]) * sign);
+      const P = [g.a, ...on.filter((p, i) => !i || Math.abs(p[0] - on[i - 1][0]) > 1e-5), g.b];
+      return P.slice(1).map((b, i) => line(P[i], b));
+    };
+    for (const g of ring.flatMap(pieces)) {
       const [a, b] = ends(g), i = g.kind === "line" ? at.get(key(b, a)) : undefined;
       if (i == null || i + 1 === open.length) { if (g.kind === "line") at.set(key(a, b), open.length); open.push(g); continue; }
       const loop = open.splice(i);

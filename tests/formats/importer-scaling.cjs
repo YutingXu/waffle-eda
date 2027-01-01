@@ -340,21 +340,23 @@ const A = Waffle, S = WaffleBoardShape, BS = WaffleBoardShapeSources;
   assert.ok(built.shape, "board shape built");
   assert.equal(built.shape.cutouts.length, expectedCutouts, "exact cutout count");
   assert.ok(built.warnings.some(w => w.includes("1 closed loop lies outside")));
-  assert.ok(built.warnings.some(w => w.includes(expectedIslands + " loops inside a cutout")));
+  assert.equal(Object.values(built.shape.cutoutRegions).reduce((n, r) => n + r.cutouts.length, 0), expectedIslands, "exact island count");
 
   // Naive O(K^2) oracle over the exact same chained loops: verify bit-for-bit identical cutout set!
   const {loops} = BS.chain(segs);
   const validLoops = loops.filter(l => l.area > 1e-9);
   const outer = validLoops[0].contour, outerShape = {contour: outer};
   const probe = c => { const g = c[0]; return g.kind === "arc" ? S.pointAt(g.c, g.r, g.start + S.sweep(g) / 2) : [(g.a[0] + g.b[0]) / 2, (g.a[1] + g.b[1]) / 2]; };
-  const oracleCutouts = [];
+  const oracleCutouts = [], oracleIslands = new Map();
   for (const l of validLoops.slice(1)) {
     const p = probe(l.contour);
     if (!S.contains(outerShape, p) && !S.crossings(outer, p)) continue;
-    if (oracleCutouts.some(c => S.crossings(c, p))) continue;
+    const around = oracleCutouts.find(c => S.crossings(c, p));
+    if (around) { oracleIslands.set(around, [...oracleIslands.get(around) || [], l.contour]); continue; }
     oracleCutouts.push(l.contour);
   }
   const oracleShape = S.normalize({version: 1, contour: outer, cutouts: oracleCutouts, source: "primitives"});
+  for (const [contour, own] of oracleIslands) BS.keepIslands(oracleShape, oracleCutouts.indexOf(contour), contour, own);
   assert.deepEqual(built.shape, oracleShape, "spatial shapeFromLoops must be bit-for-bit identical to naive O(K^2) oracle");
   console.log("PASS board-shape-sources oracle parity (linear backward chain & 400-cutout spatial containment)");
 }
