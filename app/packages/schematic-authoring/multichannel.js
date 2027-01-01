@@ -280,6 +280,54 @@ globalThis.WaffleMultichannel = (() => {
       deleteProperty(t, k) {if (!VIRTUAL.has(k)) { delete t[k]; if (overlay) (written ??= new Set()).add(k); } return true;}
     });
   }
+  const powerPorts = (inst, byInstance, defs, all) => H().hiddenPower(inst.doc, defs).flatMap(({item, pin, name}) => {
+    const net = byInstance.get(inst.id).byPin.get(item.id + "/" + pin.number) || name;
+    return all || net !== name ? [{id:item.id + "/" + pin.number + "@" + inst.order, kind:"power", x:pin.at[0], y:pin.at[1], text:net, style:"bar", direction:1}] : [];
+  });
+  // Without hierarchy a net goes from sheet to sheet by its name. Waffle joins tags of one kind by name, so a net whose tags
+  // are of no common kind gets a label on each sheet that has neither a label nor a wire, which carries the name.
+  // A tag that only a sheet symbol was on is not on the net any more. An implicit hidden pin counts as a label without ports.
+  function joiningLabels(nets, ports) {
+    const out = new Map(), on = (net, {item}) => net.wires.length || net.pins.some(({pin:{at}}) => A().pointKey(at) === A().pointKey([item.x, item.y]));
+    for (const {name, local} of nets) if (local.length > 1) {
+      const kinds = local.map(({net}) => new Set([...net.sources.flatMap(s => s.implicit ? [ports || s.name !== name ? "power" : "label"] : on(net, s) ? [s.type] : []), ...(net.wires.length ? ["label"] : [])]));
+      if ([...kinds[0]].some(kind => kinds.every(k => k.has(kind)))) continue;
+      local.forEach(({inst, net}, k) => {
+        const [x, y] = net.pins[0]?.pin.at || [net.sources[0]?.item.x, net.sources[0]?.item.y];
+        if (kinds[k].has("label") || x == null) return;
+        if (!out.has(inst)) out.set(inst, []);
+        out.get(inst).push({id:inst.id + "#" + net.index, kind:"netlabel", x, y, text:name});
+      });
+    }
+    return out;
+  }
+  // Sheets for a format without hierarchy: one for each placement, with the names its nets have in the project and the
+  // designators its parts have there. The same array comes back when the sheets are like that already.
+  // A hidden power pin gets a power port where its net has another name there, or everywhere if the format has no such pins (ports).
+  function flatSheets(project, sheets, defs, {ports = false} = {}) {
+    if (!sheets.length) return sheets;
+    const {instances:all, effective, byInstance, nets} = H().compile(project, {defs}), places = new Map(sheets.map(d => [d.id, 0]));
+    const placed = all.filter(i => places.has(i.doc.id));
+    for (const i of placed) places.set(i.doc.id, places.get(i.doc.id) + 1);
+    if (!all.some(i => i.parent) && !sheets.some(d => d.items.some(i => i.kind === "sheetsymbol")) && (sheets.length < 2 || effective === "global" && !nets.some(n => n.duplicate))) {
+      const more = new Map(ports ? placed.map(inst => [inst.doc, powerPorts(inst, byInstance, defs, true)]).filter(([, list]) => list.length) : []);
+      return more.size ? sheets.map(d => more.has(d) ? {...d, items:[...d.items, ...more.get(d)]} : d) : sheets;
+    }
+    const labels = joiningLabels(nets, ports);
+    return placed.map(inst => {
+      const {doc} = inst, repeated = places.get(doc.id) > 1, {byWire, byTag} = byInstance.get(inst.id), masked = globalThis.WaffleSchObjects?.maskedIds?.(doc, defs);
+      const items = doc.items.filter(i => i.kind !== "sheetsymbol" || masked?.has(i.id)).map(item => {
+        const copy = A().clone(item);
+        if (repeated) copy.id += "@" + inst.order;
+        if (isPart(item)) { if (inst.suffix) copy.ref = H().refIn(inst, item); if (repeated) delete copy.link; }
+        else if (byWire.has(item.id)) copy.net = byWire.get(item.id);
+        else if (byTag.has(item.id) && item.kind !== "junction") copy.text = byTag.get(item.id);
+        return copy;
+      });
+      items.push(...powerPorts(inst, byInstance, defs, ports), ...(labels.get(inst) || []));
+      return {...doc, ...(repeated && {id:inst.id, name:inst.label ? doc.name + " " + inst.label : doc.name}), items};
+    });
+  }
   // The parts of one sheet across all its instances, or null when the sheet is not part
   // of a channel (callers then use the sheet's own parts).
   function sheetParts(project, sheet, hier) {
@@ -825,7 +873,7 @@ globalThis.WaffleMultichannel = (() => {
     return out;
   }
 
-  const exported = {NAMING, settings, validate, store, designator, formulaDesignator, overrideKey, overrideOf, setOverride, clearOverrides, overrideRows, decorate, instances, channels, inlineChannels, staleRooms, chLink, baseLink, virtual, sheetParts, ercParts,
+  const exported = {NAMING, settings, validate, store, designator, formulaDesignator, overrideKey, overrideOf, setOverride, clearOverrides, overrideRows, decorate, instances, channels, flatSheets, inlineChannels, staleRooms, chLink, baseLink, virtual, sheetParts, ercParts,
     ecoRooms, syncPlan, applySync, renameChannels, syncSummary, detectTurn, replicatePlan, applyReplicate, replicateSummary, replicateIssues,
     // for the dialogs (multichannel-ui.js)
     isPart, plural, referenceGuess, idleWhy, sameChannelGroup, TURNS};

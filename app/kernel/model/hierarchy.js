@@ -68,7 +68,7 @@ globalThis.WaffleHierarchy = (() => {
     if (A.implicitPowerNet) for (const c of contacts) {
       const imp = A.implicitPowerNet(c.pin); if (!imp) continue;
       wiredRoots ??= new Set([...wires.map(w => w[1]), ...sources.map(s => s.key), ...entries.map(e => e.key), ...buses.filter(b => b.type === "entry").map(b => b.key), ...harnessMemberKeys.values()].map(root));
-      if (!wiredRoots.has(root(c.key))) sources.push({key: c.key, name: imp, type: "power", item: c.i, implicit: true, order: order++});
+      if (!wiredRoots.has(root(c.key))) sources.push({key: c.key, name: imp, type: "power", item: c.i, pin: c.pin, implicit: true, order: order++});
     }
     if (kicadNets(doc)) joinKicadPins(entries, sources, {root, join});
     const byName = new Map(), groups = new Map(), nets = [], harnessNetIndex = new Map(), netNamed = new Map();
@@ -84,6 +84,9 @@ globalThis.WaffleHierarchy = (() => {
       for (let x = 0; x < ns.length; x++) for (let y = x + 1; y < ns.length; y++) aliases.push(...Sem.busAlias(ns[x], ns[y])); }
     return {doc, nets, buses, aliases, harnessNets, harnessNetIndex, netNamed, netOfKey: k => parent.has(k) ? groups.get(root(k))?.index : undefined};
   }
+
+  /** The hidden power pins of a sheet that no wire or tag is on, each with the net it joins by name. For writers of formats without such pins. */
+  const hiddenPower = (doc, defs) => doc.items.some(i => i.kind === "part" && defs.get(i.def)?.symbol?.pins?.some(A.implicitPowerNet)) ? local(doc, defs).nets.flatMap(g => g.sources.filter(s => s.implicit)) : [];
 
   const MAX_INSTANCES = 16384, structures = new WeakMap(), liveSizes = new WeakMap(), published = new WeakMap(), placements = new WeakMap();
   function instances(project) {
@@ -353,5 +356,5 @@ globalThis.WaffleHierarchy = (() => {
     return out;
   };
   A.provideSheetInstances({peek, instances});
-  return {SCOPES, dsu, joinSegments, local, instances, instancesCached, cleanRef, projectChannels, docSuffixes, stripChannelSuffix, channelRefsFor, channelInstance, refIn, boardRefs, boardMatch, effectiveScope, foregroundSchematic, canRefreshAfterFrame, scopeRule, withScope, scopeSetting, sourceAutomatic, compile, compileCached, publish, peek, invalidatePublished, parentOf, subtree, sheetNets, tree, sourceType, projectWide};
+  return {SCOPES, dsu, joinSegments, local, hiddenPower, instances, instancesCached, cleanRef, projectChannels, docSuffixes, stripChannelSuffix, channelRefsFor, channelInstance, refIn, boardRefs, boardMatch, effectiveScope, foregroundSchematic, canRefreshAfterFrame, scopeRule, withScope, scopeSetting, sourceAutomatic, compile, compileCached, publish, peek, invalidatePublished, parentOf, subtree, sheetNets, tree, sourceType, projectWide};
 })();

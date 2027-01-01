@@ -1,4 +1,5 @@
 "use strict";
+if(!globalThis.WaffleMultichannel&&typeof require==="function")require("../schematic-authoring/multichannel.js");
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleKiCadRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/kicad-records.js"); else if (typeof require === "function") require("../../shared/parsers/kicad-records.js"); }
 if (!globalThis.WaffleKiCadCopper) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../packages/import-export-kicad/kicad-copper.js"); else if (typeof require === "function") require("./kicad-copper.js"); }
@@ -523,7 +524,10 @@ globalThis.WaffleKiCad = (() => {
     const schematicLinks=new Map(),boardLinkCounts=new Map();
     for(const sheet of project.documents.filter(d=>d.kind==="schematic")){
       for(const part of sheet.items.filter(i=>i.kind==="part"&&i.link)){
-        schematicLinks.set(part.link,schematicLinks.has(part.link)?null:{sheet,part});
+        // The sections of a part share one link, and KiCad takes the path of the first. Other parts with one link are ambiguous.
+        const held=schematicLinks.get(part.link),n=A.unitOf(part)||1,m=held&&(A.unitOf(held.part)||1);
+        if(held===undefined||held&&held.part.ref===part.ref&&n<m)schematicLinks.set(part.link,{sheet,part});
+        else if(held&&(held.part.ref!==part.ref||n===m))schematicLinks.set(part.link,null);
       }
     }
     // A footprint's path is its symbol's sheet path below the root sheet, then the symbol's UUID. A part
@@ -849,7 +853,7 @@ globalThis.WaffleKiCad = (() => {
       const lines=["(footprint "+q(entry||footprintId(g.name))+lock(item)+" (layer "+q(side+"Cu")+") "+own(item,fk),"  "+at([item.x,item.y],item.angle,wrapper||spun?undefined:observer?.precision?.angle(given))];
       const path=item.link&&boardLinkCounts.get(item.link)===1&&symbolPath(item.link);
       if(path)lines.push("  (path "+q(path)+")");
-      else if(!wrapper&&schematicLinks.has(item.link))addNote("Ambiguous schematic links omitted from footprint paths.");
+      else if(!wrapper&&schematicLinks.has(WaffleMultichannel.baseLink(item.link)))addNote("Ambiguous schematic links omitted from footprint paths.");
       // Without its schematic in the project, a footprint read from KiCad keeps its own sheet path to its symbol.
       else if(!wrapper&&!schematicLinks.size&&/^(\/[0-9a-f-]{1,64})+$/i.test(item.kicadPath||"")&&boardLinkCounts.get(item.link)===1)lines.push("  (path "+q(item.kicadPath)+")");
       const descr=drawn.description||def?.description;if(!wrapper&&descr)lines.push("  (descr "+q(descr)+")");
@@ -1003,7 +1007,8 @@ globalThis.WaffleKiCad = (() => {
   // UUIDs along its path. An individual document still opens by itself without this context.
   // Each path names its sheet instance as WaffleHierarchy does (root id, then "/" and each sheet
   // symbol's id), so a sheet placed more than once gives each placement its channel designators.
-  function sheetHierarchy(project, sheets, root, name, files) {
+  // A sheet that only the added root (top) places is a root of the project itself.
+  function sheetHierarchy(project, sheets, root, top, name, files) {
     const documents = new Map(sheets.map(d=>[d.id,d])), contexts = new Map(), power = {count:0};
     const placed = new Map((globalThis.WaffleHierarchy?.instancesCached(project).instances || []).map(inst=>[inst.id,inst]));
     let page = 1;
@@ -1017,7 +1022,7 @@ globalThis.WaffleKiCad = (() => {
         if (!c.children.has(symbol.id)) c.children.set(symbol.id,[]);
         c.children.get(symbol.id).push({path,page:++page});
         if (page>10000) throw Error("The schematic hierarchy exceeds 10,000 sheet instances.");
-        visit(child,path+"/"+KR.sheetSymbolUuid(doc,symbol,repeats(doc)),new Set([...ancestors,child.id]),id+"/"+symbol.id);
+        visit(child,path+"/"+KR.sheetSymbolUuid(doc,symbol,repeats(doc)),new Set([...ancestors,child.id]),doc===top?child.id:id+"/"+symbol.id);
       }
     }
     if (root) visit(root,"/"+KR.sheetUuid(root),new Set([root.id]),root.id);
@@ -1030,12 +1035,12 @@ globalThis.WaffleKiCad = (() => {
     const sheets=project.documents.filter(d=>d.kind==="schematic"&&(d.items.length||d.sheet?.infinite===true));
     const children=new Set(sheets.flatMap(d=>d.items.filter(i=>i.kind==="sheetsymbol").map(i=>A.childSheet(project,d,i)?.id).filter(Boolean)));
     const roots=sheets.filter(d=>!children.has(d.id));
-    let root=roots[0],top;
+    let root=roots[0],top,placed=project;
     if(roots.length>1){
       root=top=A.sheet("schematic",name||"Top");
       top.id=KR.uid("top\u001f"+roots.map(d=>d.id).join("\u001f"));
       top.items=roots.map((d,n)=>({id:KR.uid(top.id+"\u001f"+d.id),kind:"sheetsymbol",x:20.32+50.8*(n%4),y:20.32+25.4*Math.floor(n/4),w:40.64,h:15.24,name:d.name,sheet:d.id,entries:[]}));
-      sheets.unshift(top);project={...project,documents:[top,...project.documents]};
+      sheets.unshift(top);placed={...project,documents:[top,...project.documents]};
     }
     // The root file is named as the project. Two sheets of one name are two files.
     const files=new Map(),used=new Set();
@@ -1044,7 +1049,7 @@ globalThis.WaffleKiCad = (() => {
       for(let n=2;used.has(file.normalize("NFC").toLowerCase());n++)file=stem+"-"+n;
       used.add(file.normalize("NFC").toLowerCase());files.set(d.id,file+".kicad_sch");
     }
-    return {project,sheets,root,top,files,hierarchy:sheetHierarchy(project,sheets,root,name,files)};
+    return {project:placed,sheets,top,files,hierarchy:sheetHierarchy(project,sheets,root,top,name,files)};
   }
   function exportProject(project,requested,observer){
     const pick=docFor(project,requested),board=pick?.kind==="pcb"?pick:A.boardSelection(project,{}).board;
