@@ -73,12 +73,12 @@ globalThis.WaffleCollabPresence = (() => {
     const P = AP();
     return P ? P.normalizePolicy(pref(PREF_POLICY, null)) : {version: 1, includeTailscale: true, allowlist: [], blocklist: []};
   };
-  const POLICY_MISSING = "Network & Access Policy is unavailable.";
+  const POLICY_MISSING = "The network and access policy is unavailable.";
   const saveAccessPolicy = policy => {
     const P = AP();
     if (!P) return {ok: false, error: POLICY_MISSING};
     const res = P.normalize(policy);
-    if (res.corrupt) return {ok: false, error: res.errors[0] || "Cannot save an invalid network & access policy."};
+    if (res.corrupt) return {ok: false, error: res.errors[0] || "Cannot save an invalid network and access policy."};
     setPref(PREF_POLICY, res.policy);
     return {ok: true, policy: res.policy};
   };
@@ -92,7 +92,7 @@ globalThis.WaffleCollabPresence = (() => {
   };
   function assertTargetAllowed(target) {
     const verdict = checkTarget(target);
-    if (!verdict.allowed) throw Error(verdict.reason || "Blocked by Network & Access Policy.");
+    if (!verdict.allowed) throw Error(verdict.reason || "Blocked by the network and access policy.");
   }
   const hostInvite = () => { try { const h = JSON.parse(G.localStorage?.getItem(HOST_TOKEN) || "null"); return h && typeof h.token === "string" && typeof h.relay === "string" ? h : null; } catch { return null; } };
   const setHostInvite = h => { try { if (h) G.localStorage.setItem(HOST_TOKEN, JSON.stringify(h)); else G.localStorage.removeItem(HOST_TOKEN); } catch { /* storage */ } };
@@ -412,7 +412,7 @@ globalThis.WaffleCollabPresence = (() => {
     const liveSession = Live.session();
     if (liveSession?.connection === "error") {
       return show("error", liveSession.status || "Collaboration connection failed.", [
-        ["Open Session…", () => Live.dialog(), true, "Inspect the connection error and retry"],
+        ["Open session…", () => Live.dialog(), true, "Inspect the connection error and retry"],
         ["Preferences…", () => openCollabPrefs(), false, "Open Preferences › Collaboration"],
         ["Leave", () => Live.leave(true), false, "Leave this disconnected session"]
       ], "error:" + liveSession.started + ":" + (liveSession.error || ""));
@@ -709,7 +709,7 @@ globalThis.WaffleCollabPresence = (() => {
     body.push(K.section("Tailscale", {quiet: true}, tsRow), allowEd.section, blockEd.section, K.section("Effective policy", {quiet: true}, previewHost));
     renderPreview();
     d = openDialog({
-      title: "Network & access policy", frame: "banded",
+      title: "Network and access policy", frame: "banded",
       body,
       initialFocus: tsBox,
       actions: [
@@ -728,7 +728,7 @@ globalThis.WaffleCollabPresence = (() => {
             return false;
           }
           o.onSave?.(accessPolicy());
-          notify("Saved network & access policy.");
+          notify("Saved network and access policy.");
           return true;
         }}
       ]
@@ -821,10 +821,10 @@ globalThis.WaffleCollabPresence = (() => {
         path.onchange = () => setPref(PREF_PATH, path.value);
         live.append(field(PREF_PATH, "Connection", path, "Direct uses WebRTC. TURN keeps your IP address from the others. Every path encrypts edits end to end.", "direct webrtc relay turn path"));
         const policySummary = () => AP()?.describe?.(accessPolicy())?.join(" · ") || "";
-        const policyRow = api.actionRow(live, "Network & access policy", "Configure…", () => openAccessPolicyDialog(), {
+        const policyRow = api.actionRow(live, "Network and access policy", "Configure…", () => openAccessPolicyDialog(), {
           help: policySummary(),
           search: "network access policy tailscale ssh allowlist blocklist cidr ip hostname peer id",
-          name: "Configure network & access policy"
+          name: "Configure network and access policy"
         });
         const policyHelpNode = policyRow.querySelector(".ui-settings-help");
         const offPolicy = P.on?.(PREF_POLICY, () => {
@@ -1397,7 +1397,7 @@ globalThis.WaffleCollabPresence = (() => {
       else if (state === "left") { const p = S.peers.get(d?.peer); if (p) dropPeer(p, d.peer); }
       else if (state === "resync") hello();
       else if (state === "incompatible") versionNotice(null, d?.protocol > d?.ours);
-      else if (state === "peerDenied") notify(d?.reason || "Blocked a peer by Network & Access Policy.", "warning");
+      else if (state === "peerDenied") notify(d?.reason || "Blocked a peer by the network and access policy.", "warning");
       else if (state === "ended") status(S.r ? "The host ended the session. You can save your copy." : "The host ended the session before the shared project arrived.");
       // When the host's own window is the relay, "the relay" is the host's computer.
       else if (state === "offline") status(!S.r ? "Connection lost while waiting for the shared project. Reconnecting…"
@@ -2522,7 +2522,7 @@ globalThis.WaffleCollabPresence = (() => {
         rows.push(copyableAddressRow(K, "SSH tunnel", sshHint, "Copy SSH",
           "From another network with SSH access, paste this into Share › Join with the code above."));
       }
-      const section = K.section("On this network", {actions: [quiet("Network & access…", () => openAccessPolicyDialog())]},
+      const section = K.section("On this network", {actions: [quiet("Network and access…", () => openAccessPolicyDialog())]},
         el("p", intro), code, buttonRow(copyCode), ...rows,
         el("p", "Read the code out or send it; with the code they can join and edit while you host. Waffle stops listening when the session ends."));
       return {section, focus: copyCode};
@@ -2537,7 +2537,7 @@ globalThis.WaffleCollabPresence = (() => {
         else dialogLive();
       }, {variant: "secondary", size: "sm"});
       const prefsBtn = quiet("Preferences…", () => { closeDialog(); openCollabPrefs(); });
-      const policyBtn = quiet("Network & access…", () => openAccessPolicyDialog());
+      const policyBtn = quiet("Network and access…", () => openAccessPolicyDialog());
       return K.notice({tone: "danger", live: true, title: "Connection refused", text: session.error || session.status, actions: [retry, prefsBtn, policyBtn]});
     }
     // The session's own view: status (or error alert), LAN or relay invitation, other ways to connect, who is here,
@@ -2584,7 +2584,7 @@ globalThis.WaffleCollabPresence = (() => {
           d.close(); panel.openTimeline();
         } catch (err) { notify(err.message, "error"); }
       });
-      const policyBtn = button("Network & access…", () => openAccessPolicyDialog());
+      const policyBtn = button("Network and access…", () => openAccessPolicyDialog());
       const leaveButton = button("", () => leave(), "primary"), ends = el("div");
       ends.append(history, " ", ...(session.lan && isHost(session.me) ? [] : [policyBtn, " "]), leaveButton);
       body.push(people, explain, aside, ends);
@@ -2954,7 +2954,7 @@ globalThis.WaffleCollabPresence = (() => {
         }
         if (await begin("start", relay || (canPair ? "pair" : "local"))) opened("start");
       });
-      const hostBox = K.section("Host this project", {actions: [quiet("Network & access…", () => openAccessPolicyDialog())]}, el("p", relay
+      const hostBox = K.section("Host this project", {actions: [quiet("Network and access…", () => openAccessPolicyDialog())]}, el("p", relay
         ? "Guests join with a link, through " + relay + " (directly when their networks allow). Keep this window open while hosting."
         : canPair ? "No relay server is set: guests join with a pairing code, computer to computer, with no server. Set one in Preferences › Collaboration to invite with a link."
         : "No relay server is set, so the session stays between windows on this computer. Set one in Preferences › Collaboration to invite others."),

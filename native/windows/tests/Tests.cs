@@ -1101,13 +1101,17 @@ namespace Waffle.Windows.Tests
             Check((string)ui.Last["error"] == "The active Waffle project changed." && !File.Exists(Path.Combine(work, "Board.waffle.d-other.waffle-lock")), "another grant cannot write a lock");
             host.Receive(page, Msg("id", 3, "action", "collabLockWrite", "grant", grant, "key", "d-sheet", "data", "{\"kind\":\"edit\",\"doc\":\"sheet\"}", "mode", "create"));
             host.WaitForCollab();
-            Check((double)ui.Last["id"] == 3 && (bool)((Dictionary<string, object>)ui.Last["result"])["written"], "write through the bridge");
+            var writeReply = ui.Last;
+            Check(writeReply.ContainsKey("id") && (double)writeReply["id"] == 3 && writeReply.ContainsKey("result") && writeReply["result"] is Dictionary<string, object> writeRes && (bool)writeRes["written"],
+                "write through the bridge: " + Json.Write(writeReply));
             host.Receive(page, Msg("id", 4, "action", "collabLockWrite", "grant", grant, "key", "../x", "data", "{}", "mode", "create"));
             host.WaitForCollab();
             Check((double)ui.Last["id"] == 4 && (string)ui.Last["error"] == "Invalid lock name.", "bad key through the bridge");
             host.Receive(page, Msg("id", 5, "action", "collabLocks", "grant", grant));
             host.WaitForCollab();
-            Check(((List<object>)((Dictionary<string, object>)ui.Last["result"])["locks"]).Count == 2, "listing through the bridge");
+            var listReply = ui.Last;
+            Check(listReply.ContainsKey("result") && listReply["result"] is Dictionary<string, object> listRes && ((List<object>)listRes["locks"]).Count == 2,
+                "listing through the bridge: " + Json.Write(listReply));
             host.Receive(page, Msg("id", 6, "action", "folderClose", "grant", grant));
             host.WaitForCollab();
             Check(!File.Exists(Path.Combine(work, "Board.waffle.d-sheet.waffle-lock")) && File.Exists(Path.Combine(work, "Board.waffle.s-a.waffle-lock")), "closing the grant removes only its own locks");

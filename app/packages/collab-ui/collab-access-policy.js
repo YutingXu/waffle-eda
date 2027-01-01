@@ -533,12 +533,12 @@ globalThis.WaffleCollabAccessPolicy = (() => {
     if (p.corrupt) return {allowed: false, corrupt: true, reason: CORRUPT_REASON, matched: null};
     if (parsed.special) return {allowed: true, reason: "Local session target.", matched: null};
     const blk = matchScoped(p.blockEntries, "target", r => matchTargetEntry(r, parsed, true));
-    if (blk.hit) return {allowed: false, reason: "Blocked by Network & Access Policy (" + blk.hit.raw + ").", matched: blk.hit.raw};
+    if (blk.hit) return {allowed: false, reason: "Blocked by the network and access policy (" + blk.hit.raw + ").", matched: blk.hit.raw};
     const isTs = parsed.family > 0 ? isTailscaleIpBytes(parsed.family, parsed.bytes) : isTailscaleHost(parsed.host);
-    if (isTs && !p.includeTailscale) return {allowed: false, reason: "Tailscale is disabled in Network & Access Policy.", matched: "includeTailscale"};
+    if (isTs && !p.includeTailscale) return {allowed: false, reason: "Tailscale is disabled in the network and access policy.", matched: "includeTailscale"};
     const alw = matchScoped(p.allowEntries, "target", r => matchTargetEntry(r, parsed, false));
-    if (alw.hit) return {allowed: true, reason: "Allowed by Network & Access Policy (" + alw.hit.raw + ").", matched: alw.hit.raw};
-    if (alw.count) return {allowed: false, reason: "Not matched by the Network & Access Policy allowlist.", matched: null};
+    if (alw.hit) return {allowed: true, reason: "Allowed by the network and access policy (" + alw.hit.raw + ").", matched: alw.hit.raw};
+    if (alw.count) return {allowed: false, reason: "Not matched by the network and access policy allowlist.", matched: null};
     return {allowed: true, reason: "Allowed.", matched: null};
   }
 
@@ -560,10 +560,10 @@ globalThis.WaffleCollabAccessPolicy = (() => {
     const p = inspectPolicy(policy);
     if (p.corrupt) return {allowed: false, corrupt: true, reason: CORRUPT_REASON, matched: null};
     const blk = matchScoped(p.blockEntries, "peer", r => r.peerId === peerId);
-    if (blk.hit) return {allowed: false, reason: "Peer " + peerId + " is blocked by Network & Access Policy.", matched: blk.hit.raw};
+    if (blk.hit) return {allowed: false, reason: "Peer " + peerId + " is blocked by the network and access policy.", matched: blk.hit.raw};
     const alw = matchScoped(p.allowEntries, "peer", r => r.peerId === peerId);
-    if (alw.hit) return {allowed: true, reason: "Peer allowed by Network & Access Policy.", matched: alw.hit.raw};
-    if (alw.count) return {allowed: false, reason: "Peer " + peerId + " is not in the Network & Access Policy allowlist.", matched: null};
+    if (alw.hit) return {allowed: true, reason: "Peer allowed by the network and access policy.", matched: alw.hit.raw};
+    if (alw.count) return {allowed: false, reason: "Peer " + peerId + " is not in the network and access policy allowlist.", matched: null};
     return {allowed: true, reason: "Allowed.", matched: null};
   }
 

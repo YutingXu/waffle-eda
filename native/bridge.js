@@ -551,8 +551,8 @@
       throw Error("Enter a valid SSH target such as ssh://host or ssh://user@host.");
     return {url: s, target: (m[1] ? m[1] + "@" : "") + (m[2] || m[3]), remotePort, ...(sshPort ? {sshPort} : {})};
   }
-  async function openHostSocket(sockets, prefix, payload) {
-    const opened = await request(prefix + "Connect", payload);
+  async function openHostSocket(sockets, open, sendText, sendBin, sendClose) {
+    const opened = await open();
     if (typeof opened?.socket !== "number") throw Error(opened?.error || "The host did not open the socket.");
     const id = opened.socket;
     const s = {onmessage: null, onclose: null, onerror: null, bufferedAmount: 0, open: true,
@@ -561,18 +561,18 @@
         const u8 = toBytes(data);
         if (u8) {
           s.bufferedAmount += u8.byteLength;
-          send(stringify({action: prefix + "Send", socket: id, data: encodeBytes(u8), binary: true}));
+          sendBin(id, encodeBytes(u8));
           return;
         }
         const text = String(data);
         s.bufferedAmount += text.length;   // the host reports each send as it leaves (drain)
-        send(stringify({action: prefix + "Send", socket: id, data: text}));
+        sendText(id, text);
       },
       close() {
         if (!s.open) return;
         s.open = false;
         sockets.delete(id);
-        send(stringify({action: prefix + "Close", socket: id}));
+        sendClose(id);
         Promise.resolve().then(() => s.onclose?.());
       }};
     sockets.set(id, s);
@@ -585,9 +585,21 @@
       if (Array.isArray(options.allowCidrs)) payload.allowCidrs = options.allowCidrs.map(String);
       if (Array.isArray(options.blockCidrs)) payload.blockCidrs = options.blockCidrs.map(String);
     }
-    return openHostSocket(lanSockets, "lan", payload);
+    return openHostSocket(
+      lanSockets,
+      () => request("lanConnect", payload),
+      (id, text) => send(stringify({action: "lanSend", socket: id, data: text})),
+      (id, data) => send(stringify({action: "lanSend", socket: id, data, binary: true})),
+      id => send(stringify({action: "lanClose", socket: id}))
+    );
   }
-  const sshOpen = url => openHostSocket(sshSockets, "ssh", parseSshUrl(url));
+  const sshOpen = url => openHostSocket(
+    sshSockets,
+    () => request("sshConnect", parseSshUrl(url)),
+    (id, text) => send(stringify({action: "sshSend", socket: id, data: text})),
+    (id, data) => send(stringify({action: "sshSend", socket: id, data, binary: true})),
+    id => send(stringify({action: "sshClose", socket: id}))
+  );
   function hostSocketEvent(sockets, m) {
     if (!m || typeof m !== "object") return;
     const s = sockets.get(m.socket);
