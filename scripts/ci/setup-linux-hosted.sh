@@ -79,7 +79,7 @@ case "$profile" in
     apt_packages="$apt_packages python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 libjavascriptcoregtk-4.1-0 gir1.2-poppler-0.18 heif-gdk-pixbuf libheif-plugin-libde265 webp-pixbuf-loader shared-mime-info hicolor-icon-theme desktop-file-utils python3-gi-cairo xvfb xauth xdotool dbus-x11 fonts-dejavu-core"
     ;;
   browser)
-    apt_packages="$apt_packages fonts-dejavu-core fonts-liberation"
+    apt_packages="$apt_packages fonts-dejavu-core fonts-liberation fonts-inter"
     ;;
 esac
 
@@ -93,15 +93,14 @@ fi
 wrapper_dir="${RUNNER_TEMP:-$cache}"
 mkdir -p "$wrapper_dir"
 fontconfig_file=""
-if [ "$profile" = webkitgtk ] || [ "$profile" = browser ]; then
+if [ "$profile" = browser ]; then
+  fontconfig_file="$ci/interface-fonts.conf"
+elif [ "$profile" = webkitgtk ]; then
   fontconfig_file="$wrapper_dir/fonts-$profile.conf"
   fc_tmp=$(mktemp "$wrapper_dir/fonts-$profile.XXXXXX")
   {
     printf '<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">\n<fontconfig>\n'
     printf '  <dir>/usr/share/fonts/truetype/dejavu</dir>\n'
-    if [ "$profile" = browser ]; then
-      printf '  <dir>/usr/share/fonts/truetype/liberation</dir>\n'
-    fi
     wrapper_dir_xml=$(printf '%s' "$wrapper_dir" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
     printf '  <cachedir>%s/fc-cache</cachedir>\n' "$wrapper_dir_xml"
     printf '  <alias><family>sans-serif</family><prefer><family>DejaVu Sans</family></prefer></alias>\n'
@@ -130,6 +129,7 @@ if [ "$profile" = browser ]; then
   chmod 755 "$wrapper_tmp"
   mv -f "$wrapper_tmp" "$chrome_wrapper"
   "$chrome_wrapper" --version
+  FONTCONFIG_FILE="$fontconfig_file" NODE_PATH="$ci_node_dir/node_modules" "$node_dir/bin/node" "$ci/painted-font.cjs" "$chrome_wrapper" Inter
 fi
 
 # 6. Export paths and variables for subsequent workflow steps.

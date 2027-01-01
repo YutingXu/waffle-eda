@@ -74,7 +74,9 @@ async function walk(browser, url) {
     await page.locator("#doc-name", {hasText: "Sensor board"}).waitFor();
     await page.evaluate(async providers => { await WaffleLazy.need("WafflePrefs"); await Promise.all(providers.map(m => WaffleLazy.need(m))); WafflePrefs.open("general"); }, providers);
     await page.waitForFunction(() => globalThis.WafflePrefsControls);
-    const settle = () => page.evaluate(() => new Promise(r => setTimeout(r, 60)));
+    // A choice is stored 20 ms later, and once more 20 ms after that by a window that was busy (WaffleShared, theme.js).
+    // Four timers in a row, so that a page busy with the change does not run them all at once, ahead of the store.
+    const settle = () => page.evaluate(async () => { for (let i = 0; i < 4; i++) await new Promise(r => setTimeout(r, 20)); });
     const result = {};
     for (const id of (await page.evaluate(() => WafflePrefs.pages())).map(p => p.id)) {
       await page.evaluate(id => WafflePrefs.open(id), id);

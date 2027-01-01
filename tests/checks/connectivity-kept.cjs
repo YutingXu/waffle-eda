@@ -15,7 +15,7 @@ const A = Waffle, U = WaffleUndoStore, J = WaffleJournal, C = WaffleConnectivity
 function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const fields = r => [r.nets, r.airwires, r.shorts, r.excluded, r.unassigned, r.stats.objects, r.stats.features, r.sourceNotes, r.ties ?? null];
 
-function run(size, steps, seed, label, ties = false) {
+function run(size, steps, seed, label, ties = false, strokes = false) {
   const r = rng(seed), pick = list => list[Math.floor(r() * list.length)];
   const {d, defs: catalogue} = makeWaffleBenchmarkBoard(size);
   // Copper of one row band carries one net, so contacts along a row short nothing; bands that share a
@@ -80,6 +80,12 @@ function run(size, steps, seed, label, ties = false) {
       ["a tie moves", () => { const t = pick(d.items.filter(i => i.def === "tie")); if (!t) return undefined; t.x += (r() - .5) * 2; return [t]; }],
       ["a tie's nets change", () => { const t = pick(d.items.filter(i => i.def === "tie")); if (!t) return undefined; t.pinNets = {...t.pinNets, "2": pick(["N" + Math.floor(r() * NETS), t.pinNets["1"], ""])}; return [t]; }],
       ["a tie goes", () => { const t = pick(d.items.filter(i => i.def === "tie")); if (!t) return undefined; d.items.splice(d.items.indexOf(t), 1); return [t]; }]] : [],
+    // The copper of an imported hatched pour: it joins and shorts, and is no island to route.
+    ...strokes ? [
+      ["a track is a pour's stroke, or no longer", () => { const t = pick(kinds("track")); if (t.sourcePour) delete t.sourcePour; else t.sourcePour = "hatch"; return [t]; }],
+      ["a stroke moves", () => { const t = pick(kinds("track").filter(t => t.sourcePour)); if (!t) return undefined; shift(t, (r() - .5) * .3, r() < .2 ? 1.72 * (r() - .5) : 0); return [t]; }],
+      ["a stroke is all there is of its net", () => { const t = pick(kinds("track").filter(t => t.sourcePour)); if (!t) return undefined; t.net = pick(["H1", "H2", netAt(t.points[0][1])]); return [t]; }],
+      ["the pour's strokes go", () => { const list = kinds("track").filter(t => t.sourcePour); d.items = d.items.filter(i => !list.includes(i)); return list; }]] : [],
     ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],
     ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],
     ["redo", () => { if (!future.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), 1)); return "jump"; }]];
@@ -242,6 +248,12 @@ function compact() {
     // (the board let go before was still counted if something held it)
     assert.ok(held / result.stats.features > 500, "compact: a board let go is held by nothing (" + Math.round(held / result.stats.features) + " bytes per feature came with the next)");
   }
+  // A net with nothing but the strokes of a hatched pour stays, and keeps nothing of the edits that move them.
+  const strokes = [0, 1, 2].map(k => ({id: "stroke" + k, kind: "track", layer: "Top", net: "HATCH", width: .2, sourcePour: "hatch", points: [[-20, k * 3], [-15, k * 3]]}));
+  d.items.push(...strokes); J.record(project); pass();
+  for (const t of [...strokes, ...strokes]) { t.points = t.points.map(([x, y]) => [x + .1, y]); J.record(project, {doc: d, items: [t]}); pass(); }
+  assert.ok(cache.get(d).kept.nets.has("HATCH"), "compact: a net of strokes stays");
+  for (const N of cache.get(d).kept.nets.values()) assert.ok(!N.touched, "compact: net " + N.name + " keeps no list of what an edit touched");
   // A concave fill with a stroke reaches half its width past its outline, through every packed piece.
   const reach = A.sheet("pcb", "Reach");
   reach.items.push({id: "fill", kind: "graphic", layer: "Top", net: "F", fill: true, closed: true, width: .4, points: [[0, 0], [6, 0], [6, 1], [1, 1], [1, 6], [0, 6]]},
@@ -574,4 +586,6 @@ run(12, quick ? 250 : 900, 4242, "small board, another seed");
 run(64, quick ? 150 : 260, 7, "board of thousands");
 run(12, quick ? 250 : 700, 77, "small board with net ties", true);
 run(64, quick ? 150 : 260, 78, "board of thousands with net ties", true);
+run(12, quick ? 250 : 700, 79, "small board with a hatched pour", false, true);
+run(12, quick ? 250 : 700, 80, "small board with net ties and a hatched pour", true, true);
 console.log("PASS kept islands: every pass equals the full inspection");

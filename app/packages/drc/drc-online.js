@@ -1396,9 +1396,9 @@ globalThis.WaffleDRCOnline = (() => {
     const project = opts?.project, sourceRules = rulesApi.stored?.(doc, project);
     const rawRules = rules?.set && rules?.byType ? rules.set : (rules ?? sourceRules ?? rulesApi.defaults());
     // The poured copper is as it was before the drag. A type that measures it with other objects is left out; one that
-    // reads only which layers have some is given it; the others get a board without it.
-    const readsPours = pouredTypes({list: Object.keys(rulesApi.types).map(type => ({type}))}), onLayers = t => readsPours.get(t) === "layers";
-    let candidateTypes = localTypes(doc).filter(t => !["board", "features"].includes(readsPours.get(t)));
+    // reads only which layers have some, or how much, is given it; the others get a board without it.
+    const readsPours = pouredTypes({list: Object.keys(rulesApi.types).map(type => ({type}))}), given = t => readsPours.get(t) === "layers" || !!rulesApi.types[t]?.dragPours;
+    let candidateTypes = localTypes(doc).filter(t => given(t) || !["board", "features"].includes(readsPours.get(t)));
     if (!candidateTypes.length) return empty([...changedSet]);
     const reach = reachOf(rawRules);
 
@@ -1462,7 +1462,7 @@ globalThis.WaffleDRCOnline = (() => {
     for (const type of orderedTypes) {
       if (now() - t0 > budgetMs) { partial = true; break; }
       if (compiled.byType && !compiled.byType[type]?.length) continue;
-      const r = rulesApi.drc(onLayers(type) ? near : sub, defs, rawRules, {
+      const r = rulesApi.drc(given(type) ? near : sub, defs, rawRules, {
         compiled, scopeDoc: doc, project, types: [type], checkMode: "online", limit, ...(geo ? {geo} : null)
       });
       for (const v of r.violations || []) {

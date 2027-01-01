@@ -297,13 +297,21 @@ async function checkSwitchMotion(browser) {
   try {
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await openDemo(page);
-    await page.evaluate(async () => { await WaffleLazy.need("WafflePrefs"); WaffleTheme.set({motion:"full"}, {persist:false}); WafflePrefs.open("general"); });
+    await page.evaluate(async () => {
+      await WaffleLazy.need("WafflePrefs"); WaffleTheme.set({motion:"full"}, {persist:false});
+      // Each transition is noted as it starts: on a busy machine it is over before the next look at the page.
+      window.started = [];
+      document.addEventListener("transitionrun", event => { for (const animation of document.getAnimations())
+        if (animation.effect?.target === event.target && animation.transitionProperty === event.propertyName && (animation.effect.pseudoElement || "") === event.pseudoElement)
+          window.started.push([event.target, [event.propertyName, event.pseudoElement, animation.effect.getTiming().duration]]); });
+      WafflePrefs.open("general");
+    });
     await page.waitForFunction(() => globalThis.WafflePrefsControls);
     const toggle = page.getByRole("switch", {name:"Autosave recovery snapshots while editing",exact:true});
-    const motion = () => toggle.evaluate(input => {
+    const motion = () => toggle.evaluate(async input => {
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
       const label = input.closest("label"), knob = getComputedStyle(label, "::after"), track = getComputedStyle(input);
-      const running = document.getAnimations().filter(animation => [input, label].includes(animation.effect?.target))
-        .map(animation => [animation.transitionProperty, animation.effect.pseudoElement || "", animation.effect.getTiming().duration]);
+      const running = window.started.splice(0).filter(([node]) => [input, label].includes(node)).map(([, transition]) => transition);
       return {knob:[knob.transitionProperty, knob.transitionDuration], track:[track.transitionProperty, track.transitionDuration], running};
     });
     const opened = await motion();

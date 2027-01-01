@@ -50,6 +50,73 @@ const show = process.argv.includes("--show");
       box.remove(); return drawn;
     }), [true]));
 
+    // The menus are as if they still loaded, until menusLoad() in the page.
+    const holdMenus = () => page.evaluate(() => {
+      const menus = WaffleContextMenu, lazy = WaffleLazy;
+      const loaded = new Promise(done => { globalThis.menusLoad = () => { globalThis.WaffleContextMenu = menus; globalThis.WaffleLazy = lazy; done(menus); }; });
+      globalThis.WaffleContextMenu = undefined; globalThis.WaffleLazy = {...lazy, need: names => names === "WaffleContextMenu" ? loaded : lazy.need(names)};
+    });
+    // A pour that finishes, or an edit of another window, draws a panel again under the menu of one of its buttons.
+    await test("a menu stays with its button", async () => {
+      await page.evaluate(() => WaffleLazy.need(["WaffleUIKit", "WaffleContextMenu"]));
+      for (const how of ["redraw", "keepFocus"]) {
+        await page.evaluate(how => {
+          const K = WaffleUIKit, box = globalThis.menuBox = document.body.appendChild(document.createElement("div"));
+          const draw = () => box.replaceChildren(K.button("Other"), K.menuButton("More", [K.button("One"), K.button("Two")]));
+          box.style.cssText = "position:fixed;left:300px;top:300px;z-index:9";
+          globalThis.drawMenuBox = () => how === "redraw" ? K.redraw(box, draw, () => [menuBox.subject || "one"]) : K.keepFocus(box, draw); drawMenuBox();
+          box.lastChild.focus();
+        }, how);
+        await page.keyboard.press("ArrowDown");
+        const menu = page.getByRole("menu", {name: "More"}); await menu.waitFor();
+        const now = () => page.evaluate(() => [WaffleContextMenu.isOpen(), menuBox.lastChild.getAttribute("aria-expanded"), document.activeElement === menuBox.lastChild]);
+        await page.evaluate(() => { const old = menuBox.lastChild; drawMenuBox(); if (old === menuBox.lastChild) throw Error("not drawn again"); });
+        assert.deepEqual(await now(), [true, "true", false], how); await page.keyboard.press("Escape");
+        assert.deepEqual(await now(), [false, "false", true], how + ", after Escape");
+        // Another object of the same name is shown: the menu is about the one before, so it closes.
+        if (how === "redraw") {
+          await page.keyboard.press("ArrowDown"); await menu.waitFor();
+          await page.evaluate(() => { menuBox.subject = "two"; drawMenuBox(); }); await page.waitForTimeout(50);
+          assert.equal((await now())[0], false, "another subject");
+        }
+        // Pressed while the menus still load: the button that takes its place opens the menu, unless it is another object's.
+        for (const subject of how === "redraw" ? ["two", "three"] : ["two"]) {
+          await holdMenus(); await page.evaluate(() => menuBox.lastChild.focus());
+          await page.keyboard.press("ArrowDown");
+          await page.evaluate(subject => { const old = menuBox.lastChild; menuBox.subject = subject; drawMenuBox(); if (old === menuBox.lastChild) throw Error("not drawn again"); menusLoad(); }, subject);
+          await page.waitForTimeout(50);
+          assert.deepEqual((await now()).slice(0, 2), subject === "two" ? [true, "true"] : [false, "false"], how + ", pressed before the menus are there: " + subject);
+          if (subject === "two") await page.keyboard.press("Escape");
+        }
+        await page.evaluate(() => menuBox.remove());
+      }
+      // The press is the button's alone, and never another button's of the same name: a row whose click draws the list again
+      // does not get it, and the second button, off while it loads, does not open the first one's menu.
+      assert.deepEqual(await page.evaluate(async () => {
+        const K = WaffleUIKit, menus = WaffleContextMenu, box = document.body.appendChild(document.createElement("div")), out = [];
+        const more = entry => K.menuButton("More", [K.button(entry)]), settled = () => new Promise(done => setTimeout(done, 50));
+        let draws = 0;
+        const list = () => { draws++; const row = document.createElement("div"); row.onclick = () => K.keepFocus(box, list); row.append(more("In a row")); box.replaceChildren(row); };
+        const pair = off => { const second = more("Second"); second.disabled = off; box.replaceChildren(more("First"), second); };
+        list(); box.querySelector("button").click(); await settled(); out.push(menus.isOpen(), draws); menus.close();
+        pair(false); box.lastChild.click(); K.keepFocus(box, () => pair(true)); await settled(); out.push(menus.isOpen());
+        for (const off of [true, false]) {
+          pair(false); box.lastChild.click(); box.lastChild.disabled = true; K.keepFocus(box, () => pair(off)); await settled(); out.push(menus.isOpen());
+        }
+        menus.close(); box.remove();
+        return out;
+      }), [true, 2, false, false, false], "one press, one button");
+    });
+
+    // A button of the frame gives the drawing the keyboard, but for the menu it opens: one that still loads is not open.
+    await test("a menu button of the frame pressed twice while its menu loads", async () => {
+      await page.evaluate(() => WaffleLazy.need("WaffleContextMenu")); await holdMenus();
+      const zoom = page.locator("#zoom-value"); await zoom.click(); await zoom.click();
+      await page.evaluate(() => menusLoad()); await page.waitForTimeout(50);
+      assert.deepEqual(await page.evaluate(() => [WaffleContextMenu.isOpen(), document.activeElement.localName, document.querySelector("#zoom-value").getAttribute("aria-expanded"), document.querySelector("#zoom-value").hasAttribute("aria-busy")]),
+        [false, "canvas", "false", false]);
+    });
+
     const field = () => page.evaluate(() => { const a = document.activeElement; return a.getAttribute("aria-label") || a.localName; });
     // Properties: a value given with Tab builds the panel again a frame later, and the next field keeps the keyboard and what
     // is typed in it meanwhile. The pause before Tab lets the field read its value: it then gives it while the keyboard moves.

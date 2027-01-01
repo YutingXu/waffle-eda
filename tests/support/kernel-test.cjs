@@ -49,6 +49,21 @@ function withoutAsync(fn) {
   const restore = () => { Promise.prototype.then = then; for (const k of ASYNC_GLOBALS) if (kept[k] !== undefined) globalThis[k] = kept[k]; };
   if (!fn) return restore; try { return fn(); } finally { restore(); }
 }
+// The suite's own time: it stands still while anything runs, and goes on to the next timer when nothing does. A limit in
+// milliseconds then means the same on every machine. The earliest timer runs first, each in a turn of its own.
+function withOwnTime(fn) {
+  const later = globalThis.setTimeout, timers = new Map();
+  let now = Date.now(), serial = 0, asked = false;
+  const next = () => { if (asked || !timers.size) return; asked = true; later(run, 0); };
+  const run = () => {
+    asked = false;
+    const [id, first] = [...timers].reduce((a, b) => b[1].at < a[1].at ? b : a, [0, {at: Infinity}]);
+    timers.delete(id); next();
+    if (first.fn) { now = Math.max(now, first.at); first.fn(); }
+  };
+  return withProps(Date, {now: () => now}, () => withGlobals({performance: {now: () => now}, clearTimeout: id => { timers.delete(id); },
+    setTimeout: (f, ms, ...args) => { timers.set(++serial, {at: now + Math.max(1, ms || 0), fn: () => f(...args)}); next(); return serial; }}, fn));
+}
 const tick = (ms = 0) => new Promise(r => setTimeout(r, ms)), flush = async (n = 1) => { for (let i = 0; i < n; i++) await null; };
 const lcg = s => () => ((s = (Math.imul(1664525, s) + 1013904223) >>> 0) / 4294967296);
 const lcg31 = (s, mod = 0x7fffffff) => () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / mod);
@@ -80,5 +95,5 @@ function mockPrefs(initial = [], {withOn = true} = {}) {
       on: (k, fn) => { if (!listeners.has(k)) listeners.set(k, new Set()); listeners.get(k).add(fn); return () => { unsubs.push(k); listeners.get(k)?.delete(fn); }; }})};
   return {store, listeners, unsubs, prefs};
 }
-module.exports = {assert, eq, appFile, inventoryFrom, load, suite, throwsAll, eqTable, withProps, withGlobals, withSlot, withFakeLazy, withConsole, withoutAsync,
+module.exports = {assert, eq, appFile, inventoryFrom, load, suite, throwsAll, eqTable, withProps, withGlobals, withSlot, withFakeLazy, withConsole, withoutAsync, withOwnTime,
   tick, flush, lcg, lcg31, mulberry32, clone, docOf, docById, itemByRef, via, track, part, ic, validProject, permHost, scriptHost, propV2, rect, ringArea2, signedArea, benchBoard, mockPrefs};

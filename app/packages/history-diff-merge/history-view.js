@@ -427,9 +427,10 @@ globalThis.WaffleHistoryView = (() => {
     function paintRows(force) {
       if (closed) return;
       const t = now();
+      // (Before the sizes are read, or the browser first lays out the rows that go.)
+      if (force) { for (const r of mounted.values()) r.remove(); mounted.clear(); }
       const height = scroller.clientHeight || 600, top = scroller.scrollTop;
       const first = Math.max(0, Math.floor(top / rowH) - 4), last = Math.min(items.length, Math.ceil((top + height) / rowH) + 4);
-      if (force) { for (const r of mounted.values()) r.remove(); mounted.clear(); }
       const wanted = new Set();
       for (let i = first; i < last; i++) wanted.add(items[i].key);
       for (const [key, r] of mounted) if (!wanted.has(key)) { r.remove(); mounted.delete(key); }

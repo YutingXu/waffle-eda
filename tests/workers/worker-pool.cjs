@@ -1,7 +1,7 @@
 "use strict";
 // A lower power cap must also constrain workers that were already warm. Cancelling one job
 // does not affect its neighbours, and a job whose worker is lost is sent again from its undetached task.
-const assert = require("node:assert/strict");
+const {assert, withOwnTime} = require("../support/kernel-test.cjs");
 const inbox = [], sources = [], revoked = [];
 Object.defineProperty(globalThis, "navigator", {configurable:true, value:{hardwareConcurrency:8}});
 globalThis.URL = {createObjectURL:blob => { sources.push(blob.text); return "blob:test-" + sources.length; }, revokeObjectURL(url) { revoked.push(url); }};
@@ -20,7 +20,7 @@ const performanceRow = (component, operation) =>
 function answer({worker, packet} = inbox.shift()) {
   worker.onmessage({data:{id:packet.id, result:packet.task}});
 }
-require("../support/async-suite.cjs")(async () => {
+require("../support/async-suite.cjs")(() => withOwnTime(async () => {
   const recording = diagnostics.startPerformance();
   const pool = W.create("test-private-pool", () => "", {size:4, local: task => task});
   const warm = Promise.all([1, 2, 3, 4].map(n => pool.run(n)));
@@ -398,4 +398,4 @@ globalThis.WaffleKernelHost?.provide?.("power", null);
     if (saved.land === undefined) delete globalThis.WaffleLandContours; else globalThis.WaffleLandContours = saved.land;
   }
   console.log("worker-pool: warm cap, kernel upgrade, cancellation, a second try, local fallback, hang watchdog, start, packaged and runs OK");
-});
+}));

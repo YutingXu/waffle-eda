@@ -2,12 +2,14 @@
 # Runs standalone suites under macOS's built-in JavaScriptCore.
 # Usage: scripts/test-jsc.sh [name ...]   (no names = every module test that runs without Node-only APIs)
 # Pass arguments to one suite after -- to also print its output.
+# WAFFLE_SHARD=K/N runs every Nth suite from the Kth on; suites asked for by name all run. WAFFLE_ASSETS_READY=1 when prepare-assets.py has run
+# (two runs side by side must not write them under each other).
 root=${0:A:h:h}
 jsc=/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc
 [[ -x $jsc ]] || { print -u2 "JavaScriptCore's jsc was not found; use: node tests/run.cjs"; exit 2; }
 # JavaScriptCore reads TZ only at start, so suites cannot pin it themselves (tests/support/utc.cjs).
 export TZ=UTC
-python3 -B "$root/scripts/prepare-assets.py" || exit 2
+[[ -n ${WAFFLE_ASSETS_READY:-} ]] || python3 -B "$root/scripts/prepare-assets.py" || exit 2
 names=()
 while (( $# )) && [[ $1 != -- ]]; do names+=("$1"); shift; done
 if (( $# )); then
@@ -16,6 +18,12 @@ if (( $# )); then
 fi
 suite_paths=$(python3 -B "$root/tests/support/suite-paths.py" jsc "${names[@]}") || exit 2
 test_paths=("${(@f)suite_paths}")
+if [[ -n ${WAFFLE_SHARD:-} ]] && (( ! $#names )); then
+  k=${WAFFLE_SHARD%/*} n=${WAFFLE_SHARD#*/} shard=()
+  [[ $WAFFLE_SHARD == <1->/<1-> ]] && (( k <= n )) || { print -u2 "test-jsc: invalid WAFFLE_SHARD=$WAFFLE_SHARD (expected K/N)"; exit 2; }
+  for (( i = k; i <= $#test_paths; i += n )); do shard+=($test_paths[i]); done
+  test_paths=($shard)
+fi
 fail=0
 # ATRIUM_ENGINE=js|wasm forces the JS fallbacks or the Rust/WebAssembly kernels (app/engine-core.js).
 engine=(); [[ ${ATRIUM_ENGINE:-} == (js|wasm) ]] && engine=(-e "globalThis.ATRIUM_ENGINE=\"$ATRIUM_ENGINE\"")
@@ -47,6 +55,7 @@ for test_path in $test_paths; do
     counted-nouns) reason="lists mcp/ with fs.readdirSync (the Node suites and the static step run it)" ;;
     copper-truth) reason="reads downloaded boards from the home directory and waits for scripts with Node timers (the Node inventory runs it)" ;;
     pour-partition-pool|pour-worker-source) reason="requires Node structuredClone transfers and node:vm (the Node inventory runs it)" ;;
+    agent-workbench) reason="opens a PDF with PDF.js, which needs AbortSignal and a module worker (the Node inventory runs it)" ;;
     diff-worker) reason="requires URL to place diff-worker.js beside diff.js (the Node inventory runs it)" ;;
     drc-hosts) reason="runs each host in its own Node vm context and child process (the Node inventory runs it)" ;;
     cursor-ownership|journal-owner) reason="walks app/ with fs.readdirSync to scan the sources (the Node inventory runs it)" ;;
@@ -91,7 +100,7 @@ for test_path in $test_paths; do
     notebook-font-assets) reason="uses the Node crypto digest to verify the asset provider" ;;
     ratchet) reason="requires Node child processes and Git (the Node inventory runs it)" ;;
     revision-performance) reason="requires Node child processes and process CPU and memory measurements" ;;
-    add-existing-live|collab-session|folder-project-editor|folder-save-every-field|integration|library-ui|library-sources-ui|revision-geometry|revision-ui|selection-edit|workbench|cohesion-ui|doc-views|doc-tabs-ui|live-operations|track-slide-ui) reason="requires the Node LinkeDOM test environment" ;;
+    add-existing-live|collab-session|folder-project-editor|folder-save-every-field|integration|library-ui|library-sources-ui|revision-geometry|revision-ui|selection-edit|workbench|cohesion-ui|doc-views|doc-tabs-ui|live-operations|live-operations-more|track-slide-ui) reason="requires the Node LinkeDOM test environment" ;;
     sch-restore-ui|wire-edit-ui) reason="requires Node, LinkeDOM and the external Level.Shifter.SchDoc fixture" ;;
     source-copy-ui) reason="requires Node, LinkeDOM and the external Level.Shifter.SchDoc and qfsae-0.PcbDoc fixtures" ;;
     *) reason= ;;
