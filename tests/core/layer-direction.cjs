@@ -15,37 +15,13 @@
 // (tests/support/ratchet.cjs).
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const {appScripts, scan, GLOBAL} = require("../support/app-scripts.cjs");
+const {appScripts, scan} = require("../support/app-scripts.cjs");
+const {LAYERS, layerOf, defines, homesOf, upward, tokensOf} = require("../support/layer-scan.cjs");
 const {settle, lower} = require("../support/ratchet.cjs");
 
-const LAYERS = ["shared", "kernel", "shell", "packages"], ENFORCED = ["shared", "kernel"];
-const layerOf = file => LAYERS.indexOf(file.split("/")[0]); // -1: a script at the app root, in no layer
-const PATH = /^(?:\.{0,2}\/)*(?:app\/)?((?:shared|kernel|shell|packages)\/[\w./?=-]*)$/;
+const ENFORCED = ["shared", "kernel"];
 // Globals a later layer also defines, with the reason.
 const REDEFINED = {};
-
-// The globals a parsed script defines: G.WaffleX = …, var WaffleX, function WaffleX. A const is the script's own.
-const defines = tok => tok.filter((t, k) => t.t === "id" && GLOBAL.test(t.v) &&
-  (tok[k - 1]?.v === "." && ["=", "??=", "||="].includes(tok[k + 1]?.v) || ["var", "function"].includes(tok[k - 1]?.v))).map(t => t.v);
-// Global -> the first layer that defines it, and the globals a checked layer and a later one both define.
-function homesOf(definitions) {
-  const homes = new Map(), twice = new Set();
-  for (const [name, layer] of definitions) {
-    const known = homes.get(name) ?? layer, first = Math.min(known, layer);
-    if (known !== layer && ENFORCED.includes(LAYERS[first])) twice.add(name);
-    homes.set(name, first);
-  }
-  return {homes, twice};
-}
-// The uses of later layers in one parsed script: target -> its lines.
-function upward(tok, layer, homes) {
-  const uses = new Map();
-  for (const {t, v, line} of tok) {
-    const file = t === "str" ? PATH.exec(v)?.[1] : null;
-    if (file ? layerOf(file) > layer : (t === "id" || t === "str") && homes.get(v) > layer) uses.set(file || v, [...uses.get(file || v) || [], line]);
-  }
-  return uses;
-}
 
 // ---- Self-test -------------------------------------------------------------------------------
 {
@@ -67,9 +43,9 @@ function upward(tok, layer, homes) {
 }
 
 // ---- The app ---------------------------------------------------------------------------------
-const {files, source} = appScripts();
-const scripts = files.filter(f => layerOf(f) >= 0).map(f => ({f, layer: layerOf(f), tok: scan(source(f))}));
-const {homes, twice} = homesOf(scripts.flatMap(({layer, tok}) => defines(tok).map(name => [name, layer])));
+const {files} = appScripts();
+const scripts = files.filter(f => layerOf(f) >= 0).map(f => ({f, layer: layerOf(f), tok: tokensOf(f)}));
+const {homes, twice} = homesOf(scripts.flatMap(({layer, tok}) => defines(tok).map(name => [name, layer])), ENFORCED);
 assert.deepEqual([...twice].sort(), Object.keys(REDEFINED).sort(),
   "Globals that app/shared or app/kernel and a later layer both define, against REDEFINED in this check. A stand-in for a later layer's global hides every use of it: let that layer hand the value over instead.");
 const BASELINE = path.join(__dirname, "layer-direction-baseline.json"), update = process.argv.includes("--update");
