@@ -437,7 +437,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `library-duplicate` | Library: duplicate component | lazy.js | interactive only: copies the component focused in the Library list into a new project-library definition. No headless tool duplicates a definition; create_symbol and create_footprint build one (footprint_def_id copies a footprint). |
 | `library-edit-footprint` | Library: edit footprint | lazy.js | `create_footprint` |
 | `library-edit-symbol` | Library: edit symbol | lazy.js | `create_symbol` |
-| `library-harvest` | Add components to a library… | packages/library/library-harvest-ui.js registerAction | `library_import` |
+| `library-harvest` | Add components to a library… | design | `library_import` |
 | `library-panel` | Library | window | `list_library` |
 | `library-sources` | Library sources… | design | `list_library` |
 | `library-workspace` | Library tab | window | `list_library` |

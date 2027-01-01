@@ -5634,8 +5634,11 @@
    "labels": [
     "Add components to a library\u2026"
    ],
-   "menus": [],
+   "menus": [
+    "design"
+   ],
    "sources": [
+    "index.html",
     "packages/library/library-harvest-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
