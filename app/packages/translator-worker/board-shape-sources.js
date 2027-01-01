@@ -6,7 +6,7 @@ globalThis.WaffleBoardShapeSources = (() => {
   const shape = globalThis.WaffleBoardShape;
   const {CHAIN_TOL, validSegment, roundPoint, pointAt, ends, line, arc, reverse, sweep,
     weld, signedArea, contains, crossings, normalize, polySegments, bounds,
-    contourBounds, boundsOf, rect, orient, head, tail, within, angleOf} = shape;
+    contourBounds, boundsOf, rect, orient, head, tail, within, angleOf, signature, flattenContour, crossingProblem, profileCutouts, islandsCut, splitArc, contourLength} = shape;
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
   // ---------------------------------------------------------------------------
@@ -234,7 +234,9 @@ globalThis.WaffleBoardShapeSources = (() => {
     });
     return {loops, open, gaps, branches};
   }
-  // Largest loop is the board; loops inside it are cutouts.
+  // A loop this close to its cutout all round, in mm, is the same cutout: no tool makes so thin a slot.
+  const TWICE = .05;
+  // Largest loop is the board; loops inside it are cutouts, and loops inside a cutout are its islands.
   function shapeFromLoops(loops, source) {
     const warnings = [];
     loops = loops.filter(l => l.area > 1e-9);
@@ -242,17 +244,32 @@ globalThis.WaffleBoardShapeSources = (() => {
     const outer = loops[0].contour, cutouts = [], used = [loops[0]];
     const probe = c => { const g = c[0]; return g.kind === "arc" ? pointAt(g.c, g.r, g.start + sweep(g) / 2) : [(g.a[0] + g.b[0]) / 2, (g.a[1] + g.b[1]) / 2]; };
     const outerShape = {contour: outer}, cutoutGrid = globalThis.WaffleSpatial.create([], c => contourBounds(c));
-    let outside = 0, islands = 0;
+    const islands = new Map();
+    let outside = 0, left = 0, twice = 0;
     for (const l of loops.slice(1)) {
       const p = probe(l.contour);
       if (!contains(outerShape, p) && !crossings(outer, p)) { outside++; continue; }
-      if (cutouts.length && cutoutGrid.query([p[0] - CHAIN_TOL, p[1] - CHAIN_TOL, p[0] + CHAIN_TOL, p[1] + CHAIN_TOL]).some(c => crossings(c, p))) { islands++; continue; }
+      const around = cutouts.length ? cutoutGrid.query([p[0] - CHAIN_TOL, p[1] - CHAIN_TOL, p[0] + CHAIN_TOL, p[1] + CHAIN_TOL]).find(c => crossings(c, p)) : null;
+      if (around) {
+        // The grid holds the edges of the cutout, one by one, and its islands: a loop is checked against those near it.
+        let own = islands.get(around);
+        if (!own) islands.set(around, own = {loops: new Set(), area: Math.abs(signedArea(around)), length: contourLength(around), grid: globalThis.WaffleSpatial.create(around.map(g => [g]), contourBounds)});
+        const b = contourBounds(l.contour), box = contourBounds(around);
+        if ((own.area - l.area) / own.length < TWICE && box.every((v, i) => Math.abs(v - b[i]) < 2 * TWICE)) { twice++; continue; }
+        const near = own.grid.query([b[0] - 1e-6, b[1] - 1e-6, b[2] + 1e-6, b[3] + 1e-6]), by = near.filter(c => own.loops.has(c));
+        if (by.some(c => crossings(c, p)) || crossingProblem({contour: near.filter(c => !own.loops.has(c)).flat(), cutouts: [...by, l.contour]}, l.contour)) { left++; continue; }
+        own.grid.insert(l.contour, near.length); own.loops.add(l.contour); used.push(l);
+        continue;
+      }
       cutoutGrid.insert(l.contour, cutouts.length);
       cutouts.push(l.contour); used.push(l);
     }
     if (outside) warnings.push(outside + " closed loop" + (outside === 1 ? " lies" : "s lie") + " outside the board shape and " + (outside === 1 ? "was" : "were") + " ignored.");
-    if (islands) warnings.push(islands + " loop" + (islands === 1 ? "" : "s") + " inside a cutout " + (islands === 1 ? "was" : "were") + " ignored (islands are not supported).");
-    return {shape: normalize({version: 1, contour: outer, cutouts, source}), warnings, used};
+    if (left) warnings.push(left + " loop" + (left === 1 ? "" : "s") + " inside a cutout " + (left === 1 ? "was" : "were") + " ignored: " + (left === 1 ? "it is" : "they are") + " inside an island, or " + (left === 1 ? "crosses or touches" : "cross or touch") + " another loop.");
+    if (twice) warnings.push(twice + " cutout" + (twice === 1 ? " is" : "s are") + " drawn twice; the larger loop was used.");
+    const made = normalize({version: 1, contour: outer, cutouts, source});
+    for (const [contour, own] of islands) if (own.loops.size) keepIslands(made, cutouts.indexOf(contour), contour, [...own.loops]);
+    return {shape: made, warnings, used};
   }
 
   // ---------------------------------------------------------------------------
@@ -419,5 +436,102 @@ globalThis.WaffleBoardShapeSources = (() => {
     }
     return path.edges();
   }
-  return Object.assign(shape, {chain, shapeFromLoops, fromSegments, fromItems, fromComponent, itemSegments, cutInContours});
+  // A cutout with islands in a board shape: one ring that is cut in to them, and the loops themselves in a record beside it.
+  // A full circle in the ring is two arcs: one that ends where it starts would be read as no arc.
+  function keepIslands(s, i, contour, islands, ring = cutInContours(contour, islands)) {
+    s.cutouts[i] = ring ? orient(ring, false).flatMap(g => g.kind === "arc" && Math.abs(sweep(g)) >= 360 - 1e-9 ? splitArc(g, [g.start + 180]) : g) : s.cutouts[i];
+    (s.cutoutRegions ||= {})[i] = {version: 1, contour, cutouts: islands, sig: signature(flattenContour(s.cutouts[i]))};
+  }
+  // The shape with every island cut in to its cutout: older projects keep the void alone beside the record.
+  function joinIslands(s) {
+    if (!s?.cutoutRegions) return s;
+    const out = {...s, cutouts: s.cutouts.slice(), cutoutRegions: {...s.cutoutRegions}};
+    for (const [i, r] of [...profileCutouts(s)].entries()) if (r.cutouts.length && !islandsCut(s, i)) keepIslands(out, i, r.contour, r.cutouts);
+    return out;
+  }
+  // The loops of a ring that cutInContours made, or a file with one outline for each cutout: {contour, cutouts: its islands}.
+  // A line that the ring runs along there and back joins two of them. null: it has no island. The line can be part of a longer
+  // one where a tool has merged them, so each level line is split at the points on it.
+  function cutApart(ring) {
+    // Where an arc meets a line their ends differ by a rounding step: values that close are one place.
+    const place = new Map(), open = [], at = new Map(), loops = [], levels = new Map();
+    let n = 0, last = -Infinity;
+    for (const v of ring.flatMap(g => ends(g).flat()).sort((p, q) => p - q)) { if (v - last > 1e-5) n++; place.set(v, n); last = v; }
+    const key = (a, b) => [...a, ...b].map(v => place.get(v)).join();
+    for (const g of ring) { const p = ends(g)[0], y = place.get(p[1]); levels.has(y) ? levels.get(y).push(p[0]) : levels.set(y, [p[0]]); }
+    for (const [y, xs] of levels) levels.set(y, xs.sort((p, q) => p - q).filter((x, i) => !i || x - xs[i - 1] > 1e-5));
+    const pieces = g => {
+      const y = g.kind === "line" ? place.get(g.a[1]) : NaN;
+      if (y !== place.get(g.b?.[1])) return [g];
+      const xs = levels.get(y), x0 = Math.min(g.a[0], g.b[0]) + 1e-5, x1 = Math.max(g.a[0], g.b[0]) - 1e-5, on = [];
+      let lo = 0, hi = xs.length;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (xs[m] <= x0) lo = m + 1; else hi = m; }
+      for (; xs[lo] < x1; lo++) on.push([xs[lo], g.a[1]]);
+      if (g.a[0] > g.b[0]) on.reverse();
+      const P = [g.a, ...on, g.b];
+      return P.slice(1).map((b, i) => ({kind: "line", a: P[i], b}));
+    };
+    for (const g of ring.flatMap(pieces)) {
+      const [a, b] = ends(g), i = g.kind === "line" ? at.get(key(b, a)) : undefined;
+      if (i == null || i + 1 === open.length) { if (g.kind === "line") at.set(key(a, b), open.length); open.push(g); continue; }
+      const loop = open.splice(i);
+      for (const h of loop) if (h.kind === "line") at.delete(key(h.a, h.b));
+      loops.push(loop.slice(1));
+    }
+    const area = new Map([...loops, open].filter(c => c.length).map(c => [c, signedArea(c)]).filter(([, a]) => Math.abs(a) > 1e-9));
+    const [contour, ...cutouts] = [...area.keys()].sort((a, b) => Math.abs(area.get(b)) - Math.abs(area.get(a)));
+    // An island runs the other way round than the cutout; a second cutout joined by a line runs the same way.
+    return cutouts.length && cutouts.every(c => area.get(c) * area.get(contour) < 0) ? {contour, cutouts} : null;
+  }
+  // How many islands a file's changed cutouts lose against the own ones they replace, as polygons. A cutout that is filled in loses
+  // none: the file has fewer cutouts, and none where it was.
+  function islandsLost(own, changed) {
+    const islands = points => cutApart(polySegments(points, true))?.cutouts.length || 0, box = points => contourBounds(polySegments(points, true));
+    const places = changed.map(box), over = ([x0, y0, x1, y1]) => places.some(b => b[0] < x1 && b[2] > x0 && b[1] < y1 && b[3] > y0);
+    const count = list => list.reduce((n, c) => n + islands(c), 0), had = count(own);
+    return had && Math.max(0, (changed.length < own.length ? count(own.filter(c => over(box(c)))) : had) - count(changed));
+  }
+  // Many tools write a curve as short lines: runs of lines are fitted with arcs, the arcs the file states stay as they are.
+  // An arc further from its lines than two outlines may be apart would change the shape, and the file would propose it again.
+  function fitRuns(contour, chordTolerance) {
+    const at = contour.findIndex(s => s.kind === "arc"), out = [], fit = {fitArcs: true, chordTolerance};
+    if (at < 0) return polySegments(contour.map(s => s.a), true, fit);
+    let run = [];
+    const flush = () => { out.push(...polySegments(run, false, fit)); run = []; };
+    for (const s of [...contour.slice(at), ...contour.slice(0, at)]) if (s.kind === "arc") { flush(); out.push(s); } else run.push(...run.length ? [s.b] : [s.a, s.b]);
+    flush();
+    return out;
+  }
+  // Give a board the outline and cutouts that a mechanical file proposes (mcad.js). samePoly: two outlines are one within tol.
+  function updateOutline(doc, {after, before}, tol, samePoly) {
+    const B = shape;
+    // A contour the proposal leaves alone keeps the board's own segments, points and voids, untouched.
+    const own = joinIslands(B.current(doc)), outline = doc.outline, used = new Set(), flat = c => B.flattenContour(c);
+    const segments = (points, exact) => exact?.length ? fitRuns(exact, tol) : B.polySegments(points, true, {fitArcs: true, chordTolerance: tol});
+    const keep = own && samePoly(flat(own.contour), after.outline), mine = (own?.cutouts || []).map(flat);
+    const exact = after.cutoutContours?.length === (after.cutouts || []).length ? after.cutoutContours : [];
+    // A proposal made before islands were written has the cutout alone on both of its sides.
+    const alone = mine.map((_, i) => { const r = B.cutoutRegion(own, i); return r && flat(r.contour); });
+    const kept = (after.cutouts || []).map(c => {
+      const same = before?.cutouts?.some(b => samePoly(b, c)), k = mine.findIndex((q, i) => !used.has(i) && (samePoly(q, c) || same && alone[i] && samePoly(alone[i], c)));
+      used.add(k); return k;
+    });
+    // An island in a changed cutout is a loop that the file joins to it. Arcs are fitted to the loops, not to the ring: they would
+    // part the two ends of the line that joins them, and the next file would not find the island.
+    const raw = i => exact[i]?.length ? exact[i] : B.polySegments(after.cutouts[i], true);
+    const apart = (after.cutouts || []).map((c, i) => kept[i] >= 0 ? null : cutApart(raw(i)));
+    const made = B.apply(doc, {contour: keep ? own.contour : segments(after.outline, after.contour),
+      cutouts: (after.cutouts || []).map((c, i) => kept[i] >= 0 ? own.cutouts[kept[i]] : apart[i] ? raw(i) : segments(c, exact[i]))}, "mcad");
+    if (keep) { made.contour = own.contour; doc.outline = outline; made.sig = B.signature(outline); }
+    kept.forEach((k, i) => {
+      if (k < 0) {
+        if (apart[i]) keepIslands(made, i, fitRuns(apart[i].contour, tol), apart[i].cutouts.map(l => fitRuns(l, tol)), made.cutouts[i]);
+        return;
+      }
+      made.cutouts[i] = own.cutouts[k];
+      const region = B.cutoutRegion(own, k);
+      if (region) (made.cutoutRegions ||= {})[i] = region;
+    });
+  }
+  return Object.assign(shape, {updateOutline, islandsLost, keepIslands, joinIslands, cutApart, chain, shapeFromLoops, fromSegments, fromItems, fromComponent, itemSegments, cutInContours});
 })();
