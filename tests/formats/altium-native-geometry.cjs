@@ -4,7 +4,7 @@ globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const name of ["model","parts","board-shape","board-shape-sources","altium-ids","pcb-import","io","altium-export"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const A = Waffle, S = WaffleBoardShape, X = WaffleAltiumExport;
 const fixture = path.join(__dirname, "../fixtures/altium/pidp11-io-expander/designer-ascii-geometry.txt");
-const source = fs.readFileSync(fixture, "utf8"), read = s => WaffleIO.read("PiDP.PcbDoc", Buffer.from(s));
+const source = fs.readFileSync(fixture, "utf8"), read = s => WaffleAltiumIO.read("PiDP.PcbDoc", Buffer.from(s));
 const ticks = mil => { assert.match(mil, /mil$/); return Math.round(parseFloat(mil) * 10000); };
 const toTicks = p => [Math.round(p[0] / .00000254) || 0, Math.round(-p[1] / .00000254) || 0];
 const fields = s => s.trim().split(/\r\n|\r|\n/).map(line => Object.fromEntries(line.slice(1).split("|").map(f => f.split("="))));

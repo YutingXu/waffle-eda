@@ -76,7 +76,7 @@ assert.deepEqual(classNotes(model.importNotes), NOTES, "the notes count the clas
 
 // File › Open assembles results that crossed the worker boundary (structured clones): the same classes remain.
 {
-  const results = files.map(f => structuredClone(WaffleIO.read(f.name, f.bytes)));
+  const results = files.map(f => structuredClone(WaffleAltiumIO.read(f.name, f.bytes)));
   const opened = Waffle.validate(WaffleImport.assemble(results, files, Waffle.project("x", WaffleParts.catalogue), null).after);
   assert.deepEqual(opened.documents.find(d => d.kind === "pcb").componentClasses, pcb.componentClasses, "File › Open stores the same component classes");
   assert.deepEqual(classNotes(opened.importNotes), NOTES);
@@ -84,7 +84,7 @@ assert.deepEqual(classNotes(model.importNotes), NOTES, "the notes count the clas
   const before = structuredClone(opened), mine = before.documents.find(d => d.kind === "pcb");
   mine.componentClasses.Power = ["R1"];
   const extra = encoded("Extra.SchDoc", schDoc([["R9", "SCHR9XXX"]]));
-  const added = WaffleImport.assemble([structuredClone(WaffleIO.read(extra.name, extra.bytes))], [extra], before, null, true);
+  const added = WaffleImport.assemble([structuredClone(WaffleAltiumIO.read(extra.name, extra.bytes))], [extra], before, null, true);
   assert.deepEqual(added.after.documents.find(d => d.id === mine.id).componentClasses.Power, ["R1"]);
 }
 

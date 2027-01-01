@@ -181,7 +181,7 @@ const onGrid = v => Math.abs(v / G - Math.round(v / G)) < 1e-6;
   globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
   for (const f of ["sch-objects", "hierarchy", "import-link", "source-file", "sch-import", "io"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
   const file = path.join(__dirname, "../fixtures/altium/pidp11-io-expander/PiDP11IOExpander.SchDoc");
-  const lib = WaffleIO.read("PiDP11IOExpander.SchDoc", new Uint8Array(fs.readFileSync(file))).library.filter(d => d.symbol?.pins?.length >= 8);
+  const lib = WaffleAltiumIO.read("PiDP11IOExpander.SchDoc", new Uint8Array(fs.readFileSync(file))).library.filter(d => d.symbol?.pins?.length >= 8);
   assert.ok(lib.length > 0, "a component with 8 or more pins");
   for (const d of lib) {
     const pins = run(W.tableFromDef(d)).pins, numbers = p => p.map(x => String(x.number)).sort();

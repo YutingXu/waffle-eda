@@ -74,13 +74,13 @@ function expectPrimitiveChanges(pathName,input,owners){
   return {bytes:copy,receipt};
 }
 function native(baseline){
-  const {documents:[d],library}=WaffleIO.read("PDP_V3.PcbDoc",baseline),parts=d.items.filter(i=>i.kind==="part");
+  const {documents:[d],library}=WaffleAltiumIO.read("PDP_V3.PcbDoc",baseline),parts=d.items.filter(i=>i.kind==="part");
   const move=(part,x,y)=>{part.x+=x;part.y+=y;};
   const crystal=parts.find(i=>i.ref==="Y2"),resistor=parts.find(i=>i.ref==="R6");
   assert.equal(crystal.sourceRecord,"components6/data#0");assert.equal(resistor.sourceRecord,"components6/data#4");
   move(crystal,1.524,-.762);move(resistor,-2.54,.508);
   d.items.find(i=>i.sourceRecord==="tracks6/data#497").width=.3302;
-  const old=WaffleIO.streams(baseline),out=WaffleSourceCopy.prepare(d,library,baseline),patched=WaffleIO.streams(out.bytes);
+  const old=WaffleAltiumIO.streams(baseline),out=WaffleSourceCopy.prepare(d,library,baseline),patched=WaffleAltiumIO.streams(out.bytes);
   const receipt=["components6/data#0","components6/data#4"];
   const moved=new Map([[0,[600000,300000]],[4,[-1000000,-200000]]]);
   assert.deepEqual([...old.keys()].sort(),[...patched.keys()].sort());

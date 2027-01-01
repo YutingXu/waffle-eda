@@ -258,7 +258,7 @@
   function strip(d) { d.items = d.items.filter(i => !["track", "via", "arc", "polygon"].includes(i.kind) && !(i.kind === "graphic" && i.net)); delete d.pcbDrawing; return d; }
   const projectDefs = p => new Map(p.library.map(x => [x.id, x]));
   function importFiles(files, name) {
-    const IO = globalThis.WaffleIO;
+    const IO = globalThis.WaffleAltiumIO;
     const p = A().project(name); p.documents = []; p.library = [];
     for (const [fname, bytes] of files) {
       const F = globalThis.WaffleImportFormats, r = /\.(kicad_pcb|kicad_sch|brd|sch|json|epro)$/i.test(fname) && F?.read ? F.read(fname, bytes) : IO.read(fname, bytes);

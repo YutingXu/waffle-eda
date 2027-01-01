@@ -28,7 +28,7 @@ const compareEnd = "function consider(e, order) {";
 globalThis.busBenchEnd = () => { if (region) region.endpointComparisons++; };
 if (bus.includes(compareEnd)) bus = bus.replace(compareEnd,compareEnd+" globalThis.busBenchEnd();");
 vm.runInThisContext(bus,{filename:path.join(app,"packages/pcb-routing/bus-route.js")});
-const project = WaffleIO.read("MainBoard_6_layers.PcbDoc",new Uint8Array(bytes));
+const project = WaffleAltiumIO.read("MainBoard_6_layers.PcbDoc",new Uint8Array(bytes));
 const board = project.documents.find(d => d.kind === "pcb"), defs = new Map(project.library.map(d => [d.id,d]));
 const nets = [...new Set(board.items.filter(t => t.kind === "track" && t.net).map(t => t.net))].slice(0,11);
 let reads = 0;

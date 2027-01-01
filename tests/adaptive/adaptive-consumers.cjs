@@ -138,22 +138,19 @@ test("route-habits: resetAll clears user + @project keys, clean() blocks prototy
       const fakeDoc = {createElement: makeEl}, container = {ownerDocument: fakeDoc, children: [], append(...n) { this.children.push(...n); }};
       const pickCalls = [], exportCalls = [], statuses = [];
       let exportReturn = false;
-      await withGlobals({
-        WaffleIO: {
-          pickFile: async (exts, opts) => { pickCalls.push({exts, opts}); return {text: async () => HB.exportText({...HB.empty(), routes: 2})}; },
-          exportFile: async (name, text) => { exportCalls.push({name, text}); return exportReturn; },
-        },
-      }, async () => {
-        const stop = HB.renderProfile(container, prefsApi((m, bad) => statuses.push({m, bad})));
-        const bar = container.children[0];
-        const exportBtn = bar.children.find(b => b.textContent === "Export…"), importBtn = bar.children.find(b => b.textContent === "Import…");
-        await exportBtn.onclick(); assert.deepEqual([exportCalls.length, statuses.length], [1, 0]);
-        exportReturn = true; await exportBtn.onclick(); assert.equal(statuses.at(-1).m, "Routing habits exported.");
-        await importBtn.onclick();
-        assert.deepEqual([pickCalls.length, pickCalls[0].exts, HB.load({name: "ProjA"}).routes], [1, [".json"], 2]);
-        assert.strictEqual(pickCalls[0].opts.doc, fakeDoc);
-        stop?.();
+      const stop = HB.renderProfile(container, {
+        ...prefsApi((m, bad) => statuses.push({m, bad})),
+        pickFile: async (exts, opts) => { pickCalls.push({exts, opts}); return {text: async () => HB.exportText({...HB.empty(), routes: 2})}; },
+        exportFile: async (name, text) => { exportCalls.push({name, text}); return exportReturn; },
       });
+      const bar = container.children[0];
+      const exportBtn = bar.children.find(b => b.textContent === "Export…"), importBtn = bar.children.find(b => b.textContent === "Import…");
+      await exportBtn.onclick(); assert.deepEqual([exportCalls.length, statuses.length], [1, 0]);
+      exportReturn = true; await exportBtn.onclick(); assert.equal(statuses.at(-1).m, "Routing habits exported.");
+      await importBtn.onclick();
+      assert.deepEqual([pickCalls.length, pickCalls[0].exts, HB.load({name: "ProjA"}).routes], [1, [".json"], 2]);
+      assert.strictEqual(pickCalls[0].opts.doc, fakeDoc);
+      stop?.();
     } finally { HB.resetAll(); }
   });
 });

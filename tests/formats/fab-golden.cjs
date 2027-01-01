@@ -33,7 +33,7 @@ const boards = {
     const fix = path.join(__dirname, "../fixtures/altium/pidp11-io-expander"), p = A.project("PiDP-11 I/O Expander");
     p.documents = []; p.library = [];
     for (const name of ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"]) {
-      const r = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(fix, name))));
+      const r = WaffleAltiumIO.read(name, new Uint8Array(fs.readFileSync(path.join(fix, name))));
       p.documents.push(...(r.documents || [])); p.library.push(...(r.library || []));
     }
     WaffleImportLink.reconcile(p, p.documents); A.validate(p);

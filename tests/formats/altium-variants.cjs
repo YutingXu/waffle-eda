@@ -211,7 +211,7 @@ const readFile = (dir, name) => ({name, bytes: new Uint8Array(fs.readFileSync(pa
 {
   const fixture = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
   const files = ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"].map(n => readFile(fixture, n));
-  const read = files.map(f => WaffleIO.read(f.name, f.bytes));
+  const read = files.map(f => WaffleAltiumIO.read(f.name, f.bytes));
   const assembled = WaffleImport.assemble(read, files, A.project("Open"), null, false);
   assert.equal(assembled.after.variants.length, 1);
   assert.equal(assembled.after.variants[0].name, "Default");

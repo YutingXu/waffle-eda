@@ -57,7 +57,7 @@ async function run(){
   ruleFiles.push(new File([bytes],name));await button("Choose original…").onclick();
   assert.equal(button("Export").disabled,false,document.querySelector("dialog[open]").textContent);
   await button("Export").onclick();assert.ok(copy);
-  const reopened=WaffleIO.read(name,copy).documents[0];assert.equal(reopened.items.filter(i=>i.kind==="wire").length,wires(result).length);
+  const reopened=WaffleAltiumIO.read(name,copy).documents[0];assert.equal(reopened.items.filter(i=>i.kind==="wire").length,wires(result).length);
   const output=option("--write-copy");if(output)fs.writeFileSync(output,copy,{flag:"wx"});
   send("keydown",{key:"Escape",code:"Escape"});setGrid(1);
   const coarse=await save(),start=target.points[0],priorIds=new Set(wires(coarse).map(i=>i.id));

@@ -50,7 +50,7 @@ const job = (size, board = "Board.PcbDoc", mode = "GraphicsSymbol") => "Configur
   "|DrillDrawingSymbolSize=" + size + "|DocumentPath=Example\\" + board;
 function open(bytes, plot = job(200000)) {
   const files = [{name: "Board.PrjPcb", bytes: new TextEncoder().encode("[Document1]\nDocumentPath=Board.PcbDoc\n[OutputGroup2]\n" + plot)}, board(bytes)];
-  const all = files.map(f => WaffleIO.read(f.name, f.bytes));
+  const all = files.map(f => WaffleAltiumIO.read(f.name, f.bytes));
   return A.validate(JSON.parse(JSON.stringify(WaffleImport.assemble(all, files, A.project("Test", WaffleParts.catalogue), null).after)));
 }
 const date = new Date(2025, 0, 1), options = {date, origin: "absolute"};
@@ -72,7 +72,7 @@ for (const [pad, length] of [[pads[2], 1], [pads[3], 1.5]]) {
 // A previous save without drill metadata keeps its content IDs and binary-copy
 // compatibility when reopened with the new reader.
 {
-  const original = board(packet), current = WaffleIO.read(original.name, original.bytes);
+  const original = board(packet), current = WaffleAltiumIO.read(original.name, original.bytes);
   const legacy = JSON.parse(JSON.stringify(current.documents[0]));
   delete legacy.sourceDrillDrawing;
   for (const item of legacy.items) delete item.sourceDrillTool;

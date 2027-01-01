@@ -38,7 +38,7 @@ if (wasm) {
 }
 if (fixtures) {
   global.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js"); load("pcb-import", "io");
-  const data = WaffleIO.read("qfsae-0.PcbDoc", fs.readFileSync(path.join(fixtures, "qfsae-0.PcbDoc")));
+  const data = WaffleAltiumIO.read("qfsae-0.PcbDoc", fs.readFileSync(path.join(fixtures, "qfsae-0.PcbDoc")));
   const res = parity(data.documents[0], new Map(data.library.map(d => [d.id, d]))); eq([res.nets.length, res.nets.reduce((n, net) => n + net.vias, 0)], [42, 53]);
 }
 console.log(wasm ? "engine: Wasm airwires ok" : "engine: JS fallback ok");

@@ -136,7 +136,7 @@ rejects(pidp, "PrimitiveParameters/PRIMITIVEID.APPURTENANCE", e => {
 // ---------------------------------------------------------------- 3. the importer
 // A component's Footprint parameter rows are not kept; the notes count them.
 {
-  const name = "PiDP11IOExpander.PcbDoc", streams = WaffleIO.streams(pidp.files[0].bytes), enc = new TextEncoder();
+  const name = "PiDP11IOExpander.PcbDoc", streams = WaffleAltiumIO.streams(pidp.files[0].bytes), enc = new TextEncoder();
   const frame = text => { const b = enc.encode(text + "\0"), out = new Uint8Array(4 + b.length); new DataView(out.buffer).setUint32(0, b.length, true); out.set(b, 4); return out; };
   const extra = [frame("|PRIMITIVEID=FPROW|ID=Component#0|APPURTENANCE=Footprint|VARIANTGUID=Footprint|COUNT=1"), frame("|NAME=Courtyard Clearance|VALUE=0.25mm")];
   const before = streams.get("primitiveparameters/data"), joined = new Uint8Array(before.length + extra.reduce((n, b) => n + b.length, 0));
@@ -150,11 +150,11 @@ rejects(pidp, "PrimitiveParameters/PRIMITIVEID.APPURTENANCE", e => {
 // no object changes its id. A footprint track's and a footprint arc's (u32 at 48) unions are counted in the notes. The u16 at
 // 45 of an arc is a polygon outline's sub-polygon index, not a union. (Every arc of this board belongs to a footprint.)
 {
-  const name = "PiDP11IOExpander.PcbDoc", plain = WafflePCB.read(name, WaffleIO.streams(pidp.files[0].bytes)).documents[0];
+  const name = "PiDP11IOExpander.PcbDoc", plain = WafflePCB.read(name, WaffleAltiumIO.streams(pidp.files[0].bytes)).documents[0];
   const free = key => plain.items.filter(i => i.sourceRecord?.startsWith(key + "#")).map(i => +i.sourceRecord.split("#")[1]);
-  const all = key => { const d = WaffleIO.streams(pidp.files[0].bytes).get(key), v = new DataView(d.buffer, d.byteOffset, d.byteLength), out = [];
+  const all = key => { const d = WaffleAltiumIO.streams(pidp.files[0].bytes).get(key), v = new DataView(d.buffer, d.byteOffset, d.byteLength), out = [];
     for (let pos = 0; pos < d.length; pos += 5 + v.getUint32(pos + 1, true)) out.push(pos); return out; };   // [type][u32 length][record]
-  const streams = WaffleIO.streams(pidp.files[0].bytes), word = (key, at, records, value) => {
+  const streams = WaffleAltiumIO.streams(pidp.files[0].bytes), word = (key, at, records, value) => {
     const data = new Uint8Array(streams.get(key)), v = new DataView(data.buffer), starts = all(key);
     for (const n of records) v.setUint32(starts[n] + 5 + at, value, true);
     streams.set(key, data);
@@ -178,7 +178,7 @@ rejects(pidp, "PrimitiveParameters/PRIMITIVEID.APPURTENANCE", e => {
     "RECORD=Track|LAYER=MECHANICAL23|X1=1mm|Y1=1mm|X2=5mm|Y2=1mm|WIDTH=0.2mm",
     "RECORD=ComponentBody|COMPONENT=0|LAYER=MECHANICAL23|V7_LAYER=MECHANICAL23|BODYPROJECTION=0|IDENTIFIER=Box|MODELID=box|MODEL.MODELTYPE=0|MODEL.EXTRUDED.MINZ=0mm|MODEL.EXTRUDED.MAXZ=2mm" +
       "|VX0=8mm|VY0=8mm|VX1=12mm|VY1=8mm|VX2=12mm|VY2=12mm|VX3=8mm|VY3=12mm"].join("\r\n");
-  const doc = WaffleIO.read("m.PcbDoc", new TextEncoder().encode(source)).documents[0];
+  const doc = WaffleAltiumIO.read("m.PcbDoc", new TextEncoder().encode(source)).documents[0];
   const bodies = doc.items.flatMap(i => i.bodies3d || []);
   assert.deepEqual(bodies.map(b => b.layer), ["MECHANICAL23"]);
   assert.deepEqual(doc.items.filter(i => i.kind !== "part").map(i => i.layer), ["MECHANICAL23"]);

@@ -327,10 +327,10 @@ const run = async () => {
     console.log("PASS mixed folder: Altium pairs, Waffle component files and library.json; only library files listed; save writes one file");
   }
   {
-    const original = globalThis.WaffleIO;
+    const original = globalThis.WaffleAltiumIO;
     const bytes = new Map([["Chip.SchLib", {data: "1", mtime: 1}], ["A.PcbLib", {data: "a", mtime: 1}], ["B.PcbLib", {data: "b", mtime: 1}]]);
     let different = true;
-    globalThis.WaffleIO = {read(name) {
+    globalThis.WaffleAltiumIO = {read(name) {
       if (name.endsWith(".SchLib")) return {library: [{id: "u", name: "Chip", symbol: {pins: [], shapes: []}, footprintName: "QFN"}]};
       return {library: [{id: "package", name: "QFN", footprint: {name: "QFN", pads: [], shapes: [],
         bodies3d: [{kind: "body", model: "m"}], bodyModels: [{id: "m", file: "body.step", zlib: different && name === "B.PcbLib" ? "second" : "first"}]}}]};
@@ -344,7 +344,7 @@ const run = async () => {
       const same = await S.refresh({id: "bodies", name: "Models"}, S.providers.memory(bytes), {index: first.index});
       assert.equal(same.library.report.paired, 1);
       assert.equal(same.library.report.ambiguous.length, 0);
-    } finally { globalThis.WaffleIO = original; }
+    } finally { globalThis.WaffleAltiumIO = original; }
   }
   {
     const libraries = [], providers = [];
