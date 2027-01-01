@@ -1382,6 +1382,25 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   const harness = clone(now); harness.documents[0].items.find(i => i.kind === "harnessconnector").x += 2.54;
   assert.throws(() => copy(harness, bytes), /Signal harnesses and blankets cannot be changed/);
 
+  // Imports of version 1 read no alternate functions of a pin, and its name's own place also where no flag switches it on.
+  {
+    const bytes = file([label("N", 10, 10), {RECORD: 1, LIBREFERENCE: "U", CURRENTPARTID: 1, PARTCOUNT: 2, ...at(300, 300)},
+      {RECORD: 2, OWNERINDEX: 2, OWNERPARTID: 1, DESIGNATOR: 1, NAME: "A", PINCONGLOMERATE: 24, PINLENGTH: 20, ...at(320, 300), NAME_CUSTOMPOSITION_MARGIN: 3, PINDEFINEDFUNCTIONSCOUNT: 2, PINDEFINEDFUNCTION1: "A", PINDEFINEDFUNCTION2: "B"}]);
+    const r = WaffleSCH.read("Pins.SchDoc", WaffleIO.streams(bytes), null, {pinRecords: false}), first = Waffle.project("Pins", r.library);
+    first.documents = r.documents; first.documents[0].sourceSha256 = WaffleSourceFile.sha256(bytes); first.documents[0].sourceSheetVersion = 1;
+    const second = readSch("Pins.SchDoc", bytes), pinOf = p => [p.documents[0].sourceSheetVersion, p.library[0].symbol.pins[0].alternates, p.library[0].schDrawing.pins[0].nameMargin];
+    assert.deepEqual([first, second].map(pinOf), [[1, undefined, -.762], [2, ["B"], undefined]]);
+    assert.equal(Waffle.validate(clone(second)).documents[0].sourceSheetVersion, 2);
+    for (const p of [first, second]) {
+      p.documents[0].items.find(i => i.kind === "netlabel").text = "M";
+      const out = records(copy(p, bytes).bytes), pin = out.find(x => x.RECORD === "2");
+      assert.ok(out.some(x => x.TEXT === "M"));
+      assert.deepEqual([pin.PINDEFINEDFUNCTION2, pin.NAME_CUSTOMPOSITION_MARGIN], ["B", "3"], "the pin's record is as it was");
+      p.library[0].symbol.pins[0].alternates = ["C"];
+      assert.throws(() => copy(p, bytes), /library definition for Component .* differs from the source/, "changed functions are refused, not left out");
+    }
+  }
+
   // Both records of a long wire follow an edit.
   const check = p => {
     const [a, b] = records(copy(p, bytes).bytes).filter(r => r.RECORD === "27");

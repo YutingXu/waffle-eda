@@ -405,7 +405,7 @@ const WHY = {
   outlinePolygon:"The board outline is stored as a polygon object; its pour settings never pour anything.",
   ratsnest:"Ratsnest lines Altium caches from net connectivity; Waffle recomputes them from the pads' nets.",
   legacyText:"Warning strings for pre-6.0 readers ('This is a version 6.0 file ...'), not board content.",
-  colour:"Display colour of a net or xSignal (a view setting).",
+  colour:"The colour of the airwires of a net or xSignal (a view setting); its copper has the layer's colour.",
   computed:"A total Altium computes from the routed copper (length, delay, current, resistance); it is a result, not an input.",
   tool:"Options of one of Altium's tools (pin swapper, cluster placer, Situs autorouter). They configure a tool run and describe nothing on the board.",
   solver:"Cached results of Altium's impedance solver; it recomputes them from the stack and the impedance profiles, which are counted in Board6.",
@@ -432,9 +432,10 @@ const NOTE = {
   bodyUnion:/^3D bodies in Altium unions, which Waffle does not keep as unions \(\d+\)\./,
   footprintParams:/^Footprint parameters of components not kept \(\d+\)\.$/,
   pourOver:/^Pours set to pour over same-net polygons only \(Altium's pour-over style 2\), which Waffle does not keep \(\d+\)\.$/,
+  netColor:/^Nets whose copper Altium draws in a colour of their own, which the import does not keep \((\d+)\)\.$/,
   directiveRules:/^Design rules that Altium takes from the schematic, kept as rules of the board alone \((\d+)\)\.$/,
   neckRule:/^Pours that take their neck width from a design rule in Altium, kept as a fixed width \((\d+)\)\.$/,
-  flipped:/^Components marked as flipped in Altium, a mark Waffle does not keep \((\d+)\)\.$/,
+  flipped:/^Components mirrored without a change of side in Altium, a mark Waffle does not keep\. .* \((\d+)\)\.$/,
   designators:/^Components with another designator on the board than in the schematic, where the board's is kept \((\d+)\)\.$/,
   voidRotation:/^Pours with Altium's Optimal Void Rotation setting, which Waffle does not keep \(\d+\)\.$/,
 };
@@ -460,6 +461,8 @@ const OUT = (why, when) => ({outside:why, ...(when ? {when} : {})});
 const sameNum = (a, b, t = 1e-4) => near(Number(a), Number(b), t);
 // A union (UNIONINDEX, a track's or an arc's union word) is held by the editor's unionId: every member of one source union has
 // the same unionId, and two unions have two. A primitive inside a component (and a 3D body) has no unionId: reported by its note.
+const netColor = H((v, e, o, M) => (falsy(e.fields.OVERRIDECOLORFORDRAW) ? {outside:WHY.colour}
+  : countedBy("netColor", "colour of the net's copper", x => x.kind === "Nets6" && truthy(x.fields.OVERRIDECOLORFORDRAW))(v, e, o, M)));
 const noGroup = H((v, e, o, M) => {
   const n = Number(v);
   if (!n) return o?.obj?.unionId == null || "in a union in Waffle (" + o.obj.unionId + "), in none in the source";
@@ -524,15 +527,15 @@ const PRIMITIVE_FIELDS = {
     TOPXSIZE:H((v, e, o) => padSize(o.obj, "w", v) || "size"), TOPYSIZE:H((v, e, o) => padSize(o.obj, "h", v) || "size"),
     HOLESIZE:H((v, e, o) => (slotted(e) ? slotHeld(e, o.obj) : sameNum(o.obj.drill || 0, v)) || "hole " + v + " ≠ drill " + o.obj.drill),
     HOLESHAPE:H((v, e, o) => (v === 1 ? o.obj.holeShape === "square" || "a square hole, round in Waffle" : v === 2 ? !slotted(e) || o.obj.slotLength > 0 || "a slot, round in Waffle" : !(o.obj.slotLength > 0) || "a round hole, slotted in Waffle")),
-    SLOTSIZE:H((v, e, o) => (slotted(e) ? slotHeld(e, o.obj) || "slot " + e.fields.HOLESIZE + " × " + v + " ≠ " + o.obj.drill + " × " + o.obj.slotLength : {outside:"Only read for a slotted hole."})),
+    SLOTSIZE:H((v, e, o) => (slotted(e) ? slotHeld(e, o.obj) || "slot " + e.fields.HOLESIZE + " × " + v + " ≠ " + o.obj.drill + " × " + o.obj.slotLength : !(o.obj.slotLength > 0) || "a round hole, slotted in Waffle")),
     // Waffle's slot runs along its length; a source slot shorter than its hole is the same slot turned a quarter.
-    SLOTROTATION:H((v, e, o) => { if (!slotted(e)) return {outside:"Only read for a slotted hole."};
+    SLOTROTATION:H((v, e, o) => { if (!slotted(e)) return !(o.obj.slotAngle > 0) || "a round hole, turned in Waffle";
       const want = v + (e.fields.HOLESIZE > e.fields.SLOTSIZE ? 90 : 0), have = o.obj.slotAngle || 0, half = (a, b) => sameAngle(a, b) || sameAngle(a + 180, b);
       return half(want, have) || half(-want, have) || "slot turned " + want + ", " + have + " in Waffle"; }),
     TOPSHAPE:H((v, e, o) => (rounded(e) ? /^roundrect$/ : {1:/^(round|oval|circle)$/, 2:/^rect$/, 3:/^octagon/}[v])?.test(topOf(o.obj).shape) || "shape " + v + (rounded(e) ? " (rounded rectangle)" : "") + " ≠ " + topOf(o.obj).shape),
     TOPALTSHAPE:H(() => true),  // read with TOPSHAPE: it only changes a round base shape into a rounded rectangle
     TOPCORNERRADIUS:H((v, e, o) => (rounded(e) ? sameNum(topOf(o.obj).roundrectRadiusRatio, v / 200, 1e-6) || "corner radius " + v + "% ≠ ratio " + topOf(o.obj).roundrectRadiusRatio
-      : {outside:"The corner radius of a pad that is not a rounded rectangle; nothing reads it."})),
+      : topOf(o.obj).roundrectRadiusRatio == null || "a radius on square corners")),
     ROTATION:H((v, e, o) => sameAngle(-v, o.angle) || "rotation"), PLATED:H((v, e, o) => v === (o.obj.plated !== false) || "plating"),
     STACKMODE:H((v, e, o) => (v === 0 ? !o.obj.stackMode || o.obj.stackMode === "simple" : v === 1 ? o.obj.stackMode === "tmb" : false) || "stack mode " + v)},
   Fills6:{...PRIM, X1:H(() => true), Y1:H(() => true), X2:H(() => true), Y2:H(() => true), ROTATION:H(() => true)},  // located by its four turned corners
@@ -675,7 +678,7 @@ const RULE_FIELDS = {
     return ruleScope(v, first ? o.obj.scope : o.obj.scope2 ?? (all(v) ? {source:"object"} : null), M);
   }),
   NETSCOPE:H(v => /^(AnyNet|DifferentNets)$/i.test(v) || "net scope " + v), LAYERKIND:H(v => /^SameLayer$/i.test(v) || "layer kind " + v),
-  DEFINEDBYLOGICALDOCUMENT:H((v, e, o, M) => falsy(v) || countedBy("directiveRules", "taken from the schematic", x => /^Rules6\//.test(x.kind) && truthy(x.fields.DEFINEDBYLOGICALDOCUMENT))(v, e, o, M)),
+  DEFINEDBYLOGICALDOCUMENT:H((v, e, o, M) => falsy(v) || countedBy("directiveRules", "taken from the schematic", (x, m) => /^Rules6\//.test(x.kind) && !!m.located.get(x) && truthy(x.fields.DEFINEDBYLOGICALDOCUMENT))(v, e, o, M)),
   // Clearance matrix: ClearanceObj_<a>-ClearanceObj_<b>:<internal units>; the rule keeps a cell in objects[<a>-<b>] where it differs from gap.
   OBJECTCLEARANCES:H((v, e, o) => {
     const kinds = {track:"track", arc:"arc", smdpad:"smd", thpad:"th", via:"via", fill:"fill", poly:"poly", polygon:"poly", region:"region", text:"text", hole:"hole"};
@@ -733,7 +736,8 @@ const inStack = (M, v) => {
 const FIXED_LAYER_NAMES = new Set(["Top Layer", "Bottom Layer", "Top Overlay", "Bottom Overlay", "Top Paste", "Bottom Paste", "Top Solder", "Bottom Solder",
   "Multi-Layer", "Keep-Out Layer", "Drill Guide", "Drill Drawing"]);
 const planePullback = (M, n, v) => { if (!M.hasLayer("PLANE" + n)) return {outside:WHY.unused};
-  const plane = stackLayers(M).find(l => l.key === M.layerKey("PLANE" + n)); return plane?.type === "Plane" && near(plane.pullback, dim(v), 1e-4) || "plane pullback " + plane?.pullback; };
+  const plane = stackLayers(M).find(l => l.key === M.layerKey("PLANE" + n)); if (plane?.type !== "Plane" || !near(plane.pullback, dim(v), 1e-4)) return "plane pullback " + plane?.pullback;
+  const split = M.items.find(i => i.powerPlane && i.layer === plane.key && !near(i.boardClearance, dim(v), 1e-4)); return !split || "a split plane " + split.boardClearance + " from the board edge"; };
 const mechUsed = (M, k) => M.usedLayers.has(mechKey(k));
 const BOARD_RULES = [
   [/^(SELECTION)$/, OUT(WHY.selection)], [/^UNIQUEID$/, OUT(WHY.identity)],
@@ -883,7 +887,10 @@ const COMPONENT_KIND = H((v, e, o) => { const f = e.fields, kind = Number(f.COMP
   return kind < COMP_KINDS.length && o.obj.componentKind === COMP_KINDS[kind] || "component kind " + o.obj.componentKind; });
 // The name a component has on the board: its designator text.
 const boardRef = (e, M) => M.entries.find(x => x.kind === "Texts6" && x.fields.DESIGNATOR && x.extra.comp === e.extra.index)?.fields.TEXT;
-const otherRef = (e, M) => { const text = boardRef(e, M); return !!e.fields.SOURCEDESIGNATOR && !!text && !text.startsWith(".") && text !== e.fields.SOURCEDESIGNATOR; };
+const otherRef = (e, M) => { const text = boardRef(e, M); return !!e.fields.SOURCEDESIGNATOR && !!text && !text.startsWith(".") && text !== e.fields.SOURCEDESIGNATOR && !channelName(text, e, M); };
+// A repeated sheet puts one schematic component on the board once for each channel, with names made of its own: R1A, R1_CH2, CH2_R1.
+const channelName = (text, e, M) => { const own = e.fields.SOURCEDESIGNATOR, leaf = x => String(x.fields.SOURCEUNIQUEID || "").split("\\").pop();
+  return !!leaf(e) && M.entries.filter(x => x.kind === "Components6" && leaf(x) === leaf(e)).length > 1 && (text.startsWith(own) && /^\D/.test(text.slice(own.length)) || text.endsWith(own) && /[^A-Za-z0-9]$/.test(text.slice(0, -own.length))); };
 
 // ------------------------------------------------------------------ per-kind specs
 // locate(e, M) -> located model object or null; fields: rule table; recordReport: whether a
@@ -927,7 +934,7 @@ const KIND_SPECS = [
       COMMENTON:H((v, e, o) => truthy(v) === (o.obj.boardLabels || []).some(l => l.field === "value") || "comment visibility"),
       GROUPNUM:H(v => Number(v) === 0 || "component group " + v), UNIONINDEX:noGroup, COUNT:H(v => Number(v) === 0 || "COUNT " + v),
       // The component's text on the board names it, which can differ from its name in the schematic.
-      SOURCEDESIGNATOR:H((v, e, o, M) => o.obj.ref === v || (boardRef(e, M) === o.obj.ref ? countedBy("designators", "schematic designator not kept", x => x.kind === "Components6" && otherRef(x, M))(v, e, o, M) : "designator " + o.obj.ref)),
+      SOURCEDESIGNATOR:H((v, e, o, M) => o.obj.ref === v || (boardRef(e, M) === o.obj.ref ? channelName(o.obj.ref, e, M) || countedBy("designators", "schematic designator not kept", x => x.kind === "Components6" && otherRef(x, M))(v, e, o, M) : "designator " + o.obj.ref)),
       // The importer derives the part link from SOURCEUNIQUEID (altium-ids.js sourceLink); the census can only see that a link is there.
       SOURCEUNIQUEID:H((v, e, o) => !!(o.obj.altiumSourceId || o.obj.link) || "no schematic link"),
       JUMPERSVISIBLE:OUT(WHY.view),
@@ -943,8 +950,8 @@ const KIND_SPECS = [
   [/^Nets6$/, () => ({
     locate:(e, M) => (M.netNames.has(e.fields.NAME) ? {obj:{name:e.fields.NAME}} : null),
     fields:{...COMMON, NAME:H(() => true), LAYER:OUT(WHY.base, v => /^TOP$/i.test(v)), PRIMITIVELOCK:OUT(WHY.base, v => falsy(v)),
-      VISIBLE:OUT(WHY.view), COLOR:OUT(WHY.colour),
-      LOOPREMOVAL:OUT("The interactive router's Remove Loops option for the net: what the router does when the net is routed again. It describes no copper."), OVERRIDECOLORFORDRAW:OUT(WHY.colour), JUMPERSVISIBLE:OUT(WHY.view),
+      VISIBLE:OUT(WHY.view), COLOR:netColor,
+      LOOPREMOVAL:OUT("The interactive router's Remove Loops option for the net: what the router does when the net is routed again. It describes no copper."), OVERRIDECOLORFORDRAW:netColor, JUMPERSVISIBLE:OUT(WHY.view),
       "TOPLAYER_MRWIDTH":OUT(WHY.memory), "MIDLAYER<n>_MRWIDTH":OUT(WHY.memory), "BOTTOMLAYER_MRWIDTH":OUT(WHY.memory),
       MRVIASIZE:OUT(WHY.memory), MRVIAHOLE:OUT(WHY.memory),
       MANHATTANLENGTH:OUT(WHY.computed), ROUTEDLENGTH:OUT(WHY.computed), DELAYTOTAL:OUT(WHY.computed), CURRENTTOTAL:OUT(WHY.computed), RESISTANCETOTAL:OUT(WHY.computed)}})],
@@ -972,7 +979,7 @@ const KIND_SPECS = [
       GATHERCONTROL:H(v => falsy(v) || "gather control")}})],
   [/^Polygons6$/, () => ({
     locate:(e, M) => { const it = M.byId.get(M.srcToId.get(e.id.toLowerCase())); return it ? {obj:it, layer:it.layer, net:it.net} : null; },
-    fields:{...COMMON, LAYER:textLayerRule, LOCKED:lockRule, PRIMITIVELOCK:H(v => truthy(v) || "editable pour primitives"),
+    fields:{...COMMON, LAYER:textLayerRule, LOCKED:lockRule, UNIONINDEX:noGroup, KEEPOUT:H((v, e, o) => truthy(v) === !!o.obj.cutout || "a pour that keeps copper out"), PRIMITIVELOCK:H(v => truthy(v) || "editable pour primitives"),
       NET:H((v, e, o, M) => o.obj.net === M.netList[+v] || "net"), NAME:H((v, e, o) => o.obj.name === chars(v) || "name"),
       POLYGONTYPE:H((v, e, o) => (/^Polygon$/i.test(v) ? !o.obj.powerPlane : /^Split Plane$/i.test(v) && !!o.obj.powerPlane) || "polygon type " + v), POURINDEX:H((v, e, o) => Number(v) === o.obj.pourIndex || "pour order"),
       POURED:H((v, e, o, M) => truthy(v) === (M.doc.pcbDrawing?.pours || []).some(r => r.polygon === o.obj.id) || "poured state"),
@@ -1030,7 +1037,7 @@ const KIND_SPECS = [
     locate:(e, M) => M.located.get(M.entryById.get((e.fields.PRIMITIVEOBJECTID + "s6/data#" + e.fields.PRIMITIVEINDEX).toLowerCase())) || null,
     fields:{PRIMITIVEINDEX:H(() => true), PRIMITIVEOBJECTID:H(() => true), TYPE:H(v => /^Mask$/i.test(v) || "settings of kind " + v),
       ...Object.fromEntries([["SOLDERMASK", "maskExpansion"], ["PASTEMASK", "pasteExpansion"]].flatMap(([key, at]) => [
-        [key + "EXPANSIONMODE", H((v, e, o) => (/^None$/i.test(v) ? o.obj[at] === undefined : /^(Manual|Rule)$/i.test(v) && Number.isFinite(o.obj[at])) || at + " " + o.obj[at] + " for " + v)],
+        [key + "EXPANSIONMODE", H((v, e, o, M) => (/^None$/i.test(v) ? o.obj[at] === undefined : /^Manual$/i.test(v) ? Number.isFinite(o.obj[at]) : /^Rule$/i.test(v) && near(o.obj[at], ruleMask(M, key, e.fields), 1e-4)) || at + " " + o.obj[at] + " for " + v)],
         [key + "EXPANSION_MANUAL", H((v, e, o) => (!/^Manual$/i.test(e.fields[key + "EXPANSIONMODE"]) ? {outside:"Only read for a manual expansion."} : near(o.obj[at], dim(v)) || at + " " + o.obj[at]))]]))}})],
   [/^Models$/, () => ({
     locate:(e, M) => { const m = (M.doc.bodyModels || []).find(b => b.id === e.fields.ID); return m ? {obj:m} : null; },
@@ -1047,6 +1054,14 @@ const KIND_SPECS = [
     fields:new Proxy(RULE_FIELDS, {get:(t, f) => t[f] ?? (/^[A-Z]/.test(f) ? H((v, e, o) => ruleValue(f, v, o.obj, k.split("=")[1])) : undefined)})})],
   [/^Board6$/, () => ({recordReport:false, locate:(e, M) => ({obj:M.doc}), fields:new Proxy({}, {get:(t, f) => boardFieldRule(f)})})],
 ];
+// The opening that the rules give: the value Altium stored beside the mode, else the board's first rule for all objects, else Altium's default.
+function ruleMask(M, key, f) {
+  const own = {SOLDERMASK:"CSE", PASTEMASK:"CPE"}[key], all = s => /^all$/i.test(String(s ?? "All").trim());
+  if (String(f[own + "V"] ?? "").trim() === "1" && f[own]) return dim(f[own]);
+  const rules = M.entries.filter(x => x.kind.toUpperCase() === "RULES6/RULEKIND=" + key + "EXPANSION" && !falsy(x.fields.ENABLED ?? "TRUE") && all(x.fields.SCOPE1EXPRESSION) && all(x.fields.SCOPE2EXPRESSION));
+  const first = rules.sort((a, b) => a.fields.PRIORITY - b.fields.PRIORITY)[0];
+  return first ? dim(first.fields.EXPANSION) : key === "SOLDERMASK" ? .1016 : 0;
+}
 function bodyRot(M, e, axis, v) { return M.bodies.some(b => b.modelId === e.fields.ID && sameAngle(+v, b.rotation?.[axis] ?? 0)) || "rotation"; }
 function specFor(kind) { for (const [re, make] of KIND_SPECS) if (re.test(kind)) return make(kind); return {}; }
 const norm = f => f.replace(/([23])D(?=\.|CONFIG|VIEW|3D|$)/g, (_, d) => (d === "2" ? "\u00a7A" : "\u00a7B")).replace(/(?<![V])\d+/g, "<n>").replace(/\u00a7A/g, "2D").replace(/\u00a7B/g, "3D").replace(/^V9_STACK_LAYER<n>_\{[^}]*\}/, "V9_STACK_LAYER<n>_{substack}").replace(/^V9_CACHE_LAYER<n>_\{[^}]*\}/, "V9_CACHE_LAYER<n>_{substack}").replace(/^LAYER_V8_<n>_\{[^}]*\}/, "LAYER_V8_<n>_{substack}");
@@ -1097,17 +1112,20 @@ function account(entries, imported, files) {
 
   const kinds = new Map();
   for (const e of entries) { if (!kinds.has(e.kind)) kinds.set(e.kind, []); kinds.get(e.kind).push(e); }
-  const rows = [];
-  // The mask openings last: each is found by the object it belongs to.
+  const rows = [], located = M.located, failed = new Map();
+  // All records are found before a field is compared, as a field can count the records found. The mask openings last:
+  // each is found by the object it belongs to.
   for (const [kind, list] of [...kinds].sort(([a], [b]) => (a === "ExtendedPrimitiveInformation") - (b === "ExtendedPrimitiveInformation"))) {
-    const spec = specFor(kind);
-    const objMetric = {source:0, held:0, reported:0, outside:0, lost:0, unmapped:0}, objDetail = [];
-    const fieldRows = new Map();  // normalized field -> {metric, detail}
-    const located = M.located;
+    const spec = specFor(kind), errors = []; failed.set(kind, errors);
     if (spec.locate) for (const strict of [true, false]) for (const e of list) {
       if (located.get(e)) continue;
-      try { located.set(e, spec.locate(e, M, strict) || null); } catch (error) { located.set(e, null); if (!strict) objDetail.push(e.id + ": locate failed " + error.message); }
+      try { located.set(e, spec.locate(e, M, strict) || null); } catch (error) { located.set(e, null); if (!strict) errors.push(e.id + ": locate failed " + error.message); }
     }
+  }
+  for (const [kind, list] of kinds) {
+    const spec = specFor(kind);
+    const objMetric = {source:0, held:0, reported:0, outside:0, lost:0, unmapped:0}, objDetail = failed.get(kind);
+    const fieldRows = new Map();  // normalized field -> {metric, detail}
     for (const e of list) {
       const rep = reportOf(M, e) || spec.report?.(e, M), o = located.get(e) || null;
       objMetric.source++;

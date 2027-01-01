@@ -315,6 +315,13 @@ globalThis.WaffleAltiumRecords = (() => {
     const q = rawQ && rawQ !== "0" ? rawQ : "";
     return g + sep + "&" + sep + q;
   }
+  // A pin's record lists all its functions. Its name shows some of them, joined with "/"; the others are its alternates.
+  const pinAlternates = (r, name) => [...new Set(Object.keys(r).filter(k => /^PINDEFINEDFUNCTION\d+$/.test(k)).map(k => r[k]))].filter(f => f && !name.split("/").includes(f));
+  function pinFunctions({name, alternates}) {
+    if (!alternates?.length) return [];
+    const all = [...new Set([...String(name || "").split("/"), ...alternates])].filter(Boolean);
+    return [["PINDEFINEDFUNCTIONSCOUNT", all.length], ...all.map((f, i) => ["PINDEFINEDFUNCTION" + (i + 1), cleanField(f)])];
+  }
 
   // Bidirectional binary SchLib TPin (RECORD=2, flag=1) codec.
   function readBinaryPin(bytes) {
@@ -1061,7 +1068,7 @@ globalThis.WaffleAltiumRecords = (() => {
     frame, properties, propertyRecord, asciiPropertyRecord, decodeAsciiUtf8Line, textLine,
     cleanField, record, encodeWideText, decodeWideText, wideStringRows, wideStrings, encodeParamText, decodeParamText,
     concatBytes, u32Bytes, binaryFrame, textBlock, shortStringBytes, shortStringBlock, readShortString,
-    schLibSectionKeys, pcbLibSectionKeys, parseSwapIdPart, formatSwapIdPart, readBinaryPin, writeBinaryPin, modelRecords, componentValue, componentParameters, placedPart, pinLeads, colorRef, lineWidthCode, justCode, textOrient, strokeFields, fillFields, fontTable,
+    schLibSectionKeys, pcbLibSectionKeys, parseSwapIdPart, formatSwapIdPart, pinAlternates, pinFunctions, readBinaryPin, writeBinaryPin, modelRecords, componentValue, componentParameters, placedPart, pinLeads, colorRef, lineWidthCode, justCode, textOrient, strokeFields, fillFields, fontTable,
     uniqueId, guid,
     pcbLayerFromAltium, highMechanical, pcbLayerToName, pcbLayerToByte, pcbCopperCode, pcbCopperStackIndex,
     V7_LAYER_BY_BYTE, v7LayerId,

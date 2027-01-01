@@ -78,8 +78,8 @@ assert.equal(row("Pin").notApplicable, 2);
     ["Sheet settings", [{record: 31, f: {TITLEBLOCKON: "T"}}], [{record: 31, f: {TITLEBLOCKON: "F"}}], "Altium's standard title block is not drawn."],
     ["Sheet settings", [{record: 31, f: {...custom, CUSTOMMARGINWIDTH: 30}}], [{record: 31, f: {...custom, CUSTOMMARGINWIDTH: 20}}], "The margin width of the sheet is not kept."],
     ["Parameter", [c, ...impl("PCBLIB")], [c, ...impl("SI")], "Parameters of a footprint model are not kept."],
-    ["Pin", pinOf({NAME_CUSTOMCOLOR: 255}), pinOf({NAME_CUSTOMCOLOR: 255, PINCONGLOMERATE: 16}), "The colour of the pin's own text is not kept."],
-    ["Pin", pinOf({PINDEFINEDFUNCTION1: "A", PINDEFINEDFUNCTION2: "C"}), pinOf({PINDEFINEDFUNCTION1: "A", PINDEFINEDFUNCTION2: "B"}), "The pin's functions that its name leaves out are not kept."],
+    ["Pin", pinOf({NAME_CUSTOMCOLOR: 255, PINNAME_POSITIONCONGLOMERATE: 16}), pinOf({NAME_CUSTOMCOLOR: 255}), "The colour of the pin's own text is not kept."],
+    ["Note", [{record: 209, f: {...box, ISSOLID: "T", AREACOLOR: 255}}], [{record: 209, f: {...box, AREACOLOR: 255}}], "Not kept of this text: fill colour."],
     ["Rectangle", shape(14, {...box, ISSOLID: "T", TRANSPARENT: "T"}), shape(14, {...box, TRANSPARENT: "T"}), "Its transparent fill is drawn solid."],
     ["Port", [port({BORDERWIDTH: 1})], [port({})], "Port represented by a net label. Its border width is not kept."],
   ]) {

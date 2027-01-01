@@ -9,9 +9,9 @@ globalThis.WaffleSourceCopy = (() => {
   // Net identifier scope comes from the project manifest, outside the binary sheet or board.
   // The lock stamp says the source was read with its locks; the locks themselves are compared on every item,
   // and a copy whose locks were all removed reopens without the stamp. So for a copy without the objects that
-  // sourceLayerVersion and sourceRecordVersion (pcb-import.js) were set for.
+  // sourceLayerVersion and sourceRecordVersion (pcb-import.js) or sourceSheetVersion 2 (sch-import.js) were set for.
   const editorFields = new Set(["id", "name", "grid", "notes", "netScope", "sourceName", "sourceProject", "sourceSha256", "schRestored", "sourcePourSignature", "layerSpellings",
-    "items", "rules", "appliedSourceRuleRecords", "ruleCheckSelection", "sourceRuleChecks", "sourceLockVersion", "sourceLayerVersion", "sourceRecordVersion"]);
+    "items", "rules", "appliedSourceRuleRecords", "ruleCheckSelection", "sourceRuleChecks", "sourceLockVersion", "sourceLayerVersion", "sourceRecordVersion", "sourceSheetVersion"]);
   // Copper certification records Waffle's current fill inputs. The source geometry and
   // every editable polygon field remain independently checked against the original.
   const itemFields = new Set(["id", "link", "def", "sourceRecord", "schSource", "copperBasis"]);
@@ -518,7 +518,7 @@ globalThis.WaffleSourceCopy = (() => {
     const kind=doc.kind, drawing=kind==="pcb"?doc.pcbDrawing:doc.schDrawing;
     return {kind,appearance:!!drawing,drillDrawing:!!doc.sourceDrillDrawing,textPlacement:drawing?.textPlacement||false,nativeText:!!drawing?.nativeText,
       legacyArcPaths:doc.sourceArcVersion!==1,locks:doc.sourceLockVersion===1,unions:doc.sourceUnionVersion===1,smartUnions:doc.sourceMeanderVersion===1,
-      rigidFlex:doc.sourceFlexVersion===1,stackDetail:doc.sourceStackVersion===1,highLayers:doc.sourceLayerVersion===1,legacySheet:doc.sourceSheetVersion!==1,fullRecords:doc.sourceRecordVersion||0,
+      rigidFlex:doc.sourceFlexVersion===1,stackDetail:doc.sourceStackVersion===1,highLayers:doc.sourceLayerVersion===1,legacySheet:!doc.sourceSheetVersion,pinRecords:doc.sourceSheetVersion===2,fullRecords:doc.sourceRecordVersion||0,
       bodyGeometry:!!doc.bodyModelVersion,hasOrigin:kind!=="pcb"||Object.hasOwn(doc,"origin")};
   }
   function cloneDefs(defs) { return new Map([...defs].map(([k,v])=>[k,Waffle.clone(v)])); }

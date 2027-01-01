@@ -762,8 +762,8 @@ globalThis.WafflePCB = (() => {
   // copper pour Waffle models (keep-outs become cutouts). Altium writes NAME
   // as comma-separated character codes. Clearance and connect style come from
   // the rules (Clearance, Polygon Connect Style), so they are left unset.
-  /** @param {Record<string,string>} p @param {{toLayer?:(layer:string)=>string, netName?:(id:number)=>string, planes?:Record<string,string>, binary?:boolean, unreadable?:(count:number)=>void}} [options] */
-  function polygon(p,{toLayer,netName,planes,binary=false,unreadable}={}){
+  /** @param {Record<string,string>} p @param {{toLayer?:(layer:string)=>string, netName?:(id:number)=>string, planes?:Record<string,string>, binary?:boolean, unreadable?:(count:number)=>void, report?:(note:string)=>void}} [options] */
+  function polygon(p,{toLayer,netName,planes,binary=false,unreadable,report}={}){
     // An optional length: NaN when absent or unreadable.
     const length=s=>{try{return s===undefined||s===""?NaN:mm(s);}catch{return NaN;}};
     const ok=Number.isFinite,type=String(p.POLYGONTYPE||"Polygon").toLowerCase();
@@ -814,9 +814,16 @@ globalThis.WafflePCB = (() => {
       fields.hatchAngle=/45/.test(hatch)?45:/horizontal/.test(hatch)?0:90;
     }
     // Remove Necks When Copper Width Less Than: REMOVENECKS with NECKWIDTHTHRESHOLD (Altium's default 5 mil).
-    if(yes(p.REMOVENECKS)){const nw=length(p.NECKWIDTHTHRESHOLD);fields.neckWidth=Math.min(5,nw>0?nw:.127);}
+    if(yes(p.REMOVENECKS)){const nw=length(p.NECKWIDTHTHRESHOLD);fields.neckWidth=Math.min(5,nw>0?nw:.127);
+      if(yes(p.NECKWIDTHFROMRULE))report?.("Pours that take their neck width from a design rule in Altium, kept as a fixed width");}
+    // Altium's pour-over styles: 0 none, 1 all same-net objects (pourOverSameNet), 2 same-net polygons only, which
+    // pourOverSameNet cannot say; the style is kept only with the import provenance (sourcePourOver).
+    if(/^\s*2\s*$/.test(p.POUROVERSTYLE||""))report?.("Pours set to pour over same-net polygons only (Altium's pour-over style 2), which Waffle does not keep");
+    if(yes(p.OPTIMALVOIDROTATION))report?.("Pours with Altium's Optimal Void Rotation setting, which Waffle does not keep");
     return {kind:"polygon",points,closed:true,...fields};
   }
+  // Altium names a channel's component after the schematic's: R1A, R1_CH2, CH2_R1.
+  const channelName=(ref,base)=>ref.startsWith(base)&&/^\D/.test(ref.slice(base.length))||ref.endsWith(base)&&/[^A-Za-z0-9]$/.test(ref.slice(0,-base.length));
   function setBoardGeometry(doc,p,legacy=false,explicitClose=false){
     const o=outline(p,legacy,explicitClose);doc.outline=o.points;if(o.shape)doc.boardShape=o.shape;
     // The stored geometry is absolute. ORIGINX/Y are the independent relative
@@ -2147,9 +2154,10 @@ globalThis.WafflePCB = (() => {
     const preserveText=appearance && nativeText && textPlacement===2;
     const drawing=appearance && !isLib && streams ? {annotations:{}} : null;
     if(drawing){if(textPlacement)drawing.textPlacement=textPlacement;if(preserveText)drawing.nativeText=true;doc.pcbDrawing=drawing;}
-    const counts=new Map(),notes=[],library=[],placedFrom=new Set(),parts=new Map(),nets=new Map(),pours=[],ruleMaskQueue=[],zeroPads=[];
+    const counts=new Map(),notes=[],library=[],placedFrom=new Set(),parts=new Map(),instances=new Map(),nets=new Map(),pours=[],ruleMaskQueue=[],zeroPads=[];
     let ruleRefs,libraryRules;
     const report=(key,n=1)=>counts.set(key,(counts.get(key)||0)+n);
+    const netColor=net=>{if(yes(net.OVERRIDECOLORFORDRAW))report("Nets whose copper Altium draws in a colour of their own, which the import does not keep");};
     const coverlayDropped=src=>{
       report("Coverlay outlines not kept, as Waffle draws the coverlay from the layer stack and the board regions");
       evidence?.("Coverlay outline",src,"dropped",null,"Waffle draws the coverlay from the layer stack and the board regions.");
@@ -2284,8 +2292,10 @@ globalThis.WafflePCB = (() => {
         if(LIBRARY_LINK.some(k=>p[k]))report("Components with Altium library links (source libraries, library reference, descriptions), which Waffle does not keep");
         if(unionIndex(p))part.item.unionId=unionOf(unionIndex(p));
         if(p.NAMEAUTOPOSITION!=null||p.COMMENTAUTOPOSITION!=null)report("Components with an Altium designator or comment autoposition, which Waffle does not keep");
-        if(truth(p.FLIPPED))report("Components marked as flipped in Altium, a mark Waffle does not keep");
+        if(truth(p.FLIPPED))report("Components mirrored without a change of side in Altium, a mark Waffle does not keep. Their pads are mirrored as in Altium; check that the real part fits them");
         part.schematicRef=p.SOURCEDESIGNATOR;
+        // Two components of one schematic symbol are channels of a repeated sheet.
+        if(part.item.altiumSourceId)instances.set(part.item.altiumSourceId,(instances.get(part.item.altiumSourceId)||0)+1);
       }
       if(drawing && sourceRecord || preserveText && ascii!=null && !isLib){
         part.showDesignator=!/^(false|0)$/i.test(p.NAMEON||"");
@@ -2353,7 +2363,7 @@ globalThis.WafflePCB = (() => {
           }
         }
         const target=trackTarget(addToFootprint(part,obj));
-        if(obj.role==="designator"&&part.schematicRef&&part.item.ref!==part.schematicRef)report("Components with another designator on the board than in the schematic, where the board's is kept");
+        if(obj.role==="designator"&&part.schematicRef&&part.item.ref!==part.schematicRef&&!(instances.get(part.item.altiumSourceId)>1&&channelName(part.item.ref,part.schematicRef)))report("Components with another designator on the board than in the schematic, where the board's is kept");
         return target;
       }
       if(!isLib){
@@ -2409,7 +2419,7 @@ globalThis.WafflePCB = (() => {
           else boardClass(doc,p,/^(0|6|10)$/,evidence&&((status,reason)=>evidence("Class",at(p),status,null,reason)),decided("Class",at(p)));
         }
         if(t==="net")evidence?.("Net",at(p),"kept");
-        if(t==="net"){nets.set(p.ID!=null?Number(p.ID):netIndex,netName[netIndex]);netIndex++;}
+        if(t==="net"){netColor(p);nets.set(p.ID!=null?Number(p.ID):netIndex,netName[netIndex]);netIndex++;}
       }
       const asciiZones=new Map(),artworkZones=new Map(),artworkList=[],stored=[],damaged=new Set(),fillSources=fidelity?new Map():null;
       let ordinal=0;
@@ -2419,7 +2429,7 @@ globalThis.WafflePCB = (() => {
         if(art){artworkList.push(art);}
         else{
           let lost=0;
-          const q=polygon(p,{toLayer:layer,netName:n=>nets.get(n)||"",planes:stack?.planes,unreadable:n=>{lost=n;}});
+          const q=polygon(p,{toLayer:layer,netName:n=>nets.get(n)||"",planes:stack?.planes,unreadable:n=>{lost=n;},report});
           const id=q?(ids?(p.UNIQUEID?ids.durable("polygon",p.UNIQUEID):ids.content("polygon",q)):A.id()):null;
           zone=q?{id,...q,...(unionIndex(p)?{unionId:unionOf(unionIndex(p))}:{})}:null;
           if(zone){doc.items.push(zone);produced(zone,src);pourEvidence(src,zone,lost);}
@@ -2624,6 +2634,7 @@ globalThis.WafflePCB = (() => {
       if(!doc.outline.length)notes.push("No editable board perimeter was present in the Board6 record.");
       const dataPath=key=>streams.has(key+"6/data")?key+"6/data":key+"/data";
       evidence?.("Board settings",dataPath("board")+"#0","approximated",null,"Board geometry, layer stack and supported settings translated.");
+      for(const p of eachRecord(get("nets")))netColor(p);
       const plainNets=fullRecords&&netNames(streams,false);
       netNames(streams,!!fullRecords,sharedNet).forEach((net,i)=>{
         nets.set(i,net);if(plainNets&&net!==plainNets[i]&&!isLib)doc.sourceRecordVersion=Number(fullRecords);
@@ -2657,16 +2668,12 @@ globalThis.WafflePCB = (() => {
           return;
         }
         let item=null,lost=0;
-        try{item=polygon(p,{toLayer:layer,netName:n=>nets.get(n)||"",planes:stack?.planes,binary:true,unreadable:n=>{lost=n;}});}catch{item=null;}
+        try{item=polygon(p,{toLayer:layer,netName:n=>nets.get(n)||"",planes:stack?.planes,binary:true,unreadable:n=>{lost=n;},report});}catch{item=null;}
         if(!item){evidence?.("Polygon pour",src,"dropped",null,"Non-copper or invalid polygon.");return;}
         item={id:ids?stableId(item,src,p.UNIQUEID):A.id(),sourceRecord:src,...item,...(unionIndex(p)?{unionId:unionOf(unionIndex(p))}:{})};pours[i]=item;doc.items.push(item);converted++;
         produced(item,src);pourEvidence(src,item,lost);
-        // Altium's pour-over styles: 0 none, 1 all same-net objects (pourOverSameNet), 2 same-net polygons only, which
-        // pourOverSameNet cannot say; the style is kept only with the import provenance (sourcePourOver).
-        if(/^\s*2\s*$/.test(p.POUROVERSTYLE||""))report("Pours set to pour over same-net polygons only (Altium's pour-over style 2), which Waffle does not keep");
-        if(truth(p.OPTIMALVOIDROTATION))report("Pours with Altium's Optimal Void Rotation setting, which Waffle does not keep");
         if(item.fillMode==="hatched")hatched++;
-        if(/^(true|1)$/i.test(p.REMOVENECKS||"")){necks++;if(truth(p.NECKWIDTHFROMRULE))report("Pours that take their neck width from a design rule in Altium, kept as a fixed width");}
+        if(/^(true|1)$/i.test(p.REMOVENECKS||""))necks++;
       });
       if(converted){
         notes.push(converted+" polygon pour"+(converted===1?"":"s")+" imported as editable Waffle pours (outline, net, pour order, island removal"+(hatched?", hatch":"")+"). Clearance and connect style come from the design rules.");
@@ -2682,16 +2689,21 @@ globalThis.WafflePCB = (() => {
       }
       // Manual and Rule-mode openings on copper are indexed by the row in Tracks6, Arcs6, Fills6 or the region streams.
       // Zero opens the exact copper. None leaves it covered.
-      const traceMasks={tracks:new Map(),arcs:new Map(),...(fullRecords?{fills:new Map(),regions:new Map()}:{})};
-      const traceRuleMasks={tracks:new Map(),arcs:new Map(),...(fullRecords?{fills:new Map(),regions:new Map()}:{})};
+      const maskRows=new Map(),maskKinds=fullRecords?["tracks","arcs","fills","regions"]:["tracks","arcs"];
       let unread=0;
+      // Gives an object the openings of its row. A row that no copper object takes stays in maskRows, and is reported.
+      const takeMask=(key,index,obj)=>{
+        const row=copper(obj?.layer)&&maskRows.get(key+"#"+index);if(!row)return false;
+        maskRows.delete(key+"#"+index);Object.assign(obj,row.fields);
+        if(row.rules.maskExpansion||row.rules.pasteExpansion)ruleMaskPending.set(obj,{...ruleMaskPending.get(obj),...row.rules});
+        return true;
+      };
       try{
         for(const p of eachRecord(get("extendedprimitiveinformation"))){
           const key=String(p.PRIMITIVEOBJECTID).toLowerCase()+"s";
-          if(!Object.hasOwn(traceMasks,key) || !/^mask$/i.test(p.TYPE) || !/^\d+$/.test(p.PRIMITIVEINDEX)){unread++;continue;}
-          const pending={},fields=manualMaskFields(p,report,key.slice(0,-1),pending);
-          if(Object.keys(fields).length)traceMasks[key].set(+p.PRIMITIVEINDEX,fields);
-          if(pending.maskExpansion||pending.pasteExpansion)traceRuleMasks[key].set(+p.PRIMITIVEINDEX,pending);
+          if(!maskKinds.includes(key) || !/^mask$/i.test(p.TYPE) || !/^\d+$/.test(p.PRIMITIVEINDEX)){unread++;continue;}
+          const rules={},fields=manualMaskFields(p,report,key.slice(0,-1),rules);
+          if(Object.keys(fields).length||Object.keys(rules).length)maskRows.set(key+"#"+Number(p.PRIMITIVEINDEX),{fields,rules});
         }
       }catch(error){unread++;notes.push("Extended track mask settings unavailable. "+error.message);}
       const wideStrings=fullRecords?WaffleAltiumRecords.wideStrings(streams.get("widestrings6/data")):null;
@@ -2709,9 +2721,7 @@ globalThis.WafflePCB = (() => {
           const row=binaryObject(bytes,c,evidence?why=>{warnings.push(why);report(why);}:report,appearance&&textPlacement,legacyArcPaths,preserveText,keepoutExtension,wideStrings,{highLayers,fullRecords,stack});
           if(highLayers&&WaffleAltiumRecords.highMechanical(row?.obj.layer))doc.sourceLayerVersion=1;
           const missingBefore=missingFontOutlines;
-          const mask=traceMasks[key]?.get(index),ruleMask=traceRuleMasks[key]?.get(index);
-          if(mask && row && copper(row.obj.layer)){Object.assign(row.obj,mask);if(key==="fills")row.recovered=true;}
-          if(ruleMask && row && copper(row.obj.layer)){ruleMaskPending.set(row.obj,ruleMask);if(key==="fills")row.recovered=true;}
+          if(takeMask(key,index,row?.obj)&&key==="fills")row.recovered=true;
           const group=key==="texts" && row?.obj.font==="truetype" ? letters?.owners.get(index) : null;
           if(group!=null && row.obj.sourceTextBox)row.obj.sourceTextBox.letterSet=group;
           else if(drawing && textPlacement===2 && row?.obj.font==="truetype" && !row.obj.sourceTextBox){
@@ -2732,7 +2742,6 @@ globalThis.WafflePCB = (() => {
       if(missingFontOutlines)notes.push(missingFontOutlines+(missingFontOutlines===1?" older TrueType string has no usable embedded outlines; it uses":" older TrueType strings have no usable embedded outlines; these use")+" the available system font.");
       const mapped=new Set(["board","nets","components",...Object.keys(binaryTypes)]);
       if(wideStrings)mapped.add("widestrings");
-      if(!unread)mapped.add("extendedprimitiveinformation");
       if(flexRead)mapped.add("boardregions");
       if(placed.some(part=>part.def.parameters))mapped.add("primitiveparameters");
       if(bodyGeometry && (streams.get("componentbodies6/data")?.length || streams.get("shapebasedcomponentbodies6/data")?.length)){
@@ -2836,10 +2845,8 @@ globalThis.WafflePCB = (() => {
                 continue;
               }
             }
-            const obj=regionItem(kind,r.layer,g,p,report),regIdx=(shape||flat).index,mask=kind==="region"&&copper(r.layer)&&traceMasks.regions?.get(regIdx),ruleMask=kind==="region"&&copper(r.layer)&&traceRuleMasks.regions?.get(regIdx);
-            if(mask)Object.assign(obj,mask);
-            if(ruleMask)ruleMaskPending.set(obj,{...(ruleMaskPending.get(obj)||{}),...ruleMask});
-            const target=put({obj,owner,net,recovered:!!(mask||ruleMask),locked:r.locked,union:unionIndex(p)},null,ref);
+            const obj=regionItem(kind,r.layer,g,p,report),masked=kind==="region"&&takeMask("regions",(shape||flat).index,obj);
+            const target=put({obj,owner,net,recovered:masked,locked:r.locked,union:unionIndex(p)},null,ref);
             // Altium marks its teardrops by bit 4 of the header's second byte. The file does not name their tracks, so
             // they only join the teardrop groups (teardrops.js isTeardrop): they are not checked against a track, nor
             // made again after an edit, as Waffle's own (teardrop: true) are. The place makes each its own group.
@@ -2927,6 +2934,7 @@ globalThis.WafflePCB = (() => {
           mapped.add("smartunions");
         }catch(error){notes.push("SmartUnion records could not be read: "+error.message);}
       }
+      if(!unread&&!maskRows.size)mapped.add("extendedprimitiveinformation");
       for(const [key,bytes] of streams.entries()){
         if(!bytes?.length)continue;
         const m=/^([^/]+)\/data$/.exec(key);if(!m)continue;
@@ -2954,9 +2962,6 @@ globalThis.WafflePCB = (() => {
         }
       }else{
         edgeClearance(doc,doc.sourceRules);
-        // Altium makes these from the schematic (a power net, a directive) and updates them with it.
-        const own=doc.sourceRules.filter(line=>/(?:^|\|)DEFINEDBYLOGICALDOCUMENT=TRUE(?:\||$)/i.test(line)).length;
-        if(own)report("Design rules that Altium takes from the schematic, kept as rules of the board alone",own);
       }
     }
     applyRuleMasks(ruleMaskQueue,doc.sourceRules);

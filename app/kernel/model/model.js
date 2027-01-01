@@ -1250,7 +1250,7 @@ globalThis.Waffle = (() => {
     for (let k = 0; k < vHooks.document.length; k++) vHooks.document[k](d, c.vctx);
     if (d.boardShape?.cutoutRegions != null) { chk(obj(d.boardShape.cutoutRegions) && Array.isArray(d.boardShape.cutouts)); for (const [idx, r] of Object.entries(d.boardShape.cutoutRegions)) { chk(/^(0|[1-9][0-9]*)$/.test(idx) && +idx < d.boardShape.cutouts.length); vRegion(r, c); } }
     for (const k of PCB_VER_FIELDS) if (d[k] != null) { chk(d.kind === "pcb"); vSourceVersion(d[k], c); }
-    if (d.sourceSheetVersion != null) { chk(d.kind === "schematic"); vSourceVersion(d.sourceSheetVersion, c); }
+    if (d.sourceSheetVersion != null) { chk(d.kind === "schematic"); if (d.sourceSheetVersion !== 2) vSourceVersion(d.sourceSheetVersion, c); }
     if (d.sourceRecordVersion != null) { chk(d.kind === "pcb"); if (d.sourceRecordVersion !== 2) vSourceVersion(d.sourceRecordVersion, c); }
     if (d.lengthTuning != null) { chk(d.kind === "pcb" && obj(d.lengthTuning)); if (d.lengthTuning.meanders != null) { chk(Array.isArray(d.lengthTuning.meanders)); for (const m of d.lengthTuning.meanders) chk(obj(m) && str(m.id) && m.id && obj(m.source)); } }
     if (d.kind === "pcb") yield* vBodyGeom(d, c); else chk(d.bodyModelVersion == null && d.bodyModels == null && d.bodies3d == null);

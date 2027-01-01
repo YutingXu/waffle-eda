@@ -259,7 +259,7 @@ globalThis.WaffleAltiumExport = (() => {
     // Imports before sourceSheetVersion read the fraction ten times too long. What they read is written back the same way,
     // with the mark of those entries (sch-import.js entryProps). An item from a binary file tells by itself which import
     // read it, as a merge can bring items of both to one sheet. A text file's items have no schSource.
-    const olderText = /\.schdoc$/i.test(doc.sourceName || "") && doc.sourceSheetVersion !== 1 && !doc.items.some(i => i.schSource);
+    const olderText = /\.schdoc$/i.test(doc.sourceName || "") && !doc.sourceSheetVersion && !doc.items.some(i => i.schSource);
     // The record of an entry, with the fields that Altium has on every one.
     const entry = (owner, record, i, e, ink, fields) => {
       const older = i.schSource ? i.schSource.entries !== 1 : olderText, entryUnit = older ? 100000 : 1000000;
@@ -348,7 +348,7 @@ globalThis.WaffleAltiumExport = (() => {
           const swapPart = AR.formatSwapIdPart(pin.partSwapGroup, pin.partSwapSeq);
           owned(owner, gate, [["RECORD", 2], ["OWNERPARTDISPLAYMODE", activeMode], ["ELECTRICAL", AR.pinElectricalCode(pin.electrical)], ["PINCONGLOMERATE", flags],
             ...dxp("PINLENGTH", len), ...at("LOCATION", wb), ["NAME", text(pin.name || "")], ["DESIGNATOR", text(pin.number || "")],
-            ...(swapId && swapId !== "0" ? [["SWAPIDPIN", swapId]] : []), ...(swapPart ? [["SWAPIDPART", swapPart]] : [])]);
+            ...(swapId && swapId !== "0" ? [["SWAPIDPIN", swapId]] : []), ...(swapPart ? [["SWAPIDPART", swapPart]] : []), ...AR.pinFunctions(pin)]);
           counts.pins++;
         }
         view.shapes.forEach((s, k) => { if (!used.has(k)) shapeRecords(owner, gate, s, world, activeMode, placed); });

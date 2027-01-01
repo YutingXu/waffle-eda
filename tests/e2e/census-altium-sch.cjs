@@ -260,7 +260,7 @@ function indexContext(entries, imported, files) {
     if (!sheets.has(e.extra.file)) sheets.set(e.extra.file, []);
     sheets.get(e.extra.file).push(e);
   }
-  return {model, report, docs, defs, docSource, itemSource, status, byFileRecord, notes, docForFile, claimed:new Set(), sheets, pins:new Map(), files};
+  return {model, report, docs, defs, docSource, itemSource, status, byFileRecord, notes, docForFile, claimed:new Set(), sheets, pins:new Map(), joins:new Map(), files};
 }
 
 function reportOf(M, e) {
@@ -305,10 +305,11 @@ function normField(kind, name) {
 
 const BOOKKEEPING = "Altium file/record bookkeeping (record index, sheet order or header weight), not design data.";
 const IDENTITY = "Altium record GUID/UniqueID; Waffle assigns native IDs and keeps source identity in provenance.";
-const COSMETIC = "Display/cosmetic rendering property (color, pen width, font slot or border styling).";
+const COSMETIC = "A look (colour, pen, font, fill, place) of an object that has no such setting in Waffle: the sheet draws all of its kind alike.";
 const UTF8_SHADOW = "UTF-8 companion encoding of the adjacent Windows-1252 text field.";
 const LIB_LINK = "Source library path/vault binding; the placed component carries its embedded symbol geometry directly.";
 const VAULT = "Identity of the part, its symbol or the sheet template in an Altium vault or Workspace; the file carries their content.";
+const MIRRORED_TEXT = "Altium draws a mirrored text readable; its alignment and place, which are compared, say where it is.";
 const EDITOR_UI = "Altium schematic editor/compiler UI state (grid display, read-only state, cursor/ERC suppression flags).";
 
 const COMMON_OUTSIDE = {
@@ -320,21 +321,29 @@ const COMMON_OUTSIDE = {
 
 // ------------------------------------------------------------------ locating and field rules
 
+// Of the things at a record's place, the one that looks like it, else the first.
+function claimLike(M, e, list, test, give) {
+  const same = list.filter(x => !M.claimed.has(give(x)) && test(x)), found = same.find(x => looksRight(M, e, give(x))) || same[0];
+  if (!found) return null;
+  M.claimed.add(give(found));
+  return give(found);
+}
 function claim(M, list, test) {
   for (const x of list) if (!M.claimed.has(x) && test(x)) { M.claimed.add(x); return x; }
   return null;
 }
 
-function onSegment(p, a, b) {
+function onSegment(p, a, b, reach = 1e-3) {
   const l2 = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2;
   const t = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / l2)) : 0;
-  return Math.hypot(p[0] - a[0] - t * (b[0] - a[0]), p[1] - a[1] - t * (b[1] - a[1])) < 1e-3;
+  return Math.hypot(p[0] - a[0] - t * (b[0] - a[0]), p[1] - a[1] - t * (b[1] - a[1])) < reach;
 }
 
-// The pins of a sheet's parts, where they end on the sheet.
+// The pins of a sheet's parts that are drawn, where they end on the sheet.
 function pinEnds(M, doc) {
   if (!M.pins.has(doc)) M.pins.set(doc, doc.items.filter(i => i.kind === "part")
-    .flatMap(part => (M.defs.get(part.def)?.symbol?.pins || []).map(pin => world([pin.x, pin.y], part))));
+    .flatMap(part => (M.defs.get(part.def)?.symbol?.pins || []).filter(pin => pin.alt == null || pin.alt === !!part.alt)
+      .map(pin => Object.assign(world([pin.x, pin.y], part), {hidden:!!pin.hidden}))));
   return M.pins.get(doc);
 }
 
@@ -350,13 +359,32 @@ function wireRunOn(M, doc, f, wire) {
         (!first || reaches(got[1], got[0])) && (more === first || reaches(got.at(-2), got.at(-1)))) return more;
   return null;
 }
-// The sheet's notes say how many wire ends were joined so.
-function wireNoteRight(M, e) {
-  const doc = M.docForFile(e.extra.file), said = (doc.notes || []).map(n => /^(\d+) wire ends? up to 0\.8 mil from a pin (?:was|were) extended to it\.$/.exec(n)).find(Boolean);
-  const joined = M.sheets.get(e.extra.file).filter(w => w.extra.recordNo === 27 && !w.extra.template)
-    .reduce((n, w) => n + (wireRunOn(M, doc, w.fields, M.byFileRecord.get(w.extra.file + "\0" + w.extra.index)) || 0), 0);
-  return joined === Number(said?.[1] || 0);
+// The joins of a sheet's wires: whether its notes say how many wire ends were joined so, and the wires with an end that was
+// left beside the one pin it is drawn for. A pin that something else is on, or that two wires are drawn for, takes none.
+function wireJoins(M, file) {
+  if (M.joins.has(file)) return M.joins.get(file);
+  const doc = M.docForFile(file), list = M.sheets.get(file), wires = list.filter(w => w.extra.recordNo === 27 && !w.extra.template);
+  const said = (doc.notes || []).map(n => /^(\d+) wire ends? up to 0\.8 mil from a pin (?:was|were) extended to it\.$/.exec(n)).find(Boolean);
+  const within = (p, q, t) => Math.hypot(p[0] - q[0], p[1] - q[1]) <= t, pins = pinEnds(M, doc), ends = wires.map(w => wireVertices(w.fields)).filter(p => p.length > 1).flatMap(p => [p[0], p.at(-1)]);
+  const drawn = doc.items.filter(i => i.kind === "wire").flatMap(i => i.points.slice(1).map((q, k) => [i.points[k], q]));
+  const spots = [...doc.items.filter(i => i.kind === "netlabel" || i.kind === "junction").map(i => [i.x, i.y]), ...doc.items.filter(i => i.entries).flatMap(entrySpots),
+    ...list.filter(x => x.extra.recordNo === 18).flatMap(({fields:f}) => { const a = pt(f), w = mm(f, "WIDTH"); return [a, num(f.STYLE) < 4 ? [a[0] + w, a[1]] : [a[0], a[1] - w]]; })];
+  let joined = 0; const missed = new Set();
+  for (const w of wires) {
+    const wire = M.byFileRecord.get(file + "\0" + w.extra.index), pts = wireVertices(w.fields);
+    joined += wireRunOn(M, doc, w.fields, wire) || 0;
+    for (const [end, got] of pts.length > 1 && wire ? [[pts[0], wire.points[0]], [pts.at(-1), wire.points.at(-1)]] : []) {
+      const beside = within(end, got, 1e-4) ? pins.filter(p => within(p, end, WIRE_REACH)) : [], pin = beside[0];
+      if (beside.length === 1 && !pin.hidden && !within(pin, end, 1e-4) && !spots.some(p => within(p, pin, 1e-4)) && !drawn.some(([a, b]) => onSegment(pin, a, b, 1e-4)) &&
+          !ends.some(p => within(p, pin, WIRE_REACH) && !within(p, end, 1e-4))) missed.add(w);
+    }
+  }
+  const out = {noted:joined === Number(said?.[1] || 0), missed};
+  M.joins.set(file, out);
+  return out;
 }
+// Where a line can meet the entries of a sheet symbol or harness connector, and the connector's own point.
+const entrySpots = i => [...i.entries, ...(i.kind === "harnessconnector" ? [i] : [])].map(e => e.side === "left" ? [i.x, i.y + e.offset] : e.side === "right" ? [i.x + i.w, i.y + e.offset] : e.side === "top" ? [i.x + e.offset, i.y] : [i.x + e.offset, i.y + i.h]);
 
 // A net name as the source spells it. Names that differ only in letter case get one spelling for the project: the
 // source's own is then kept with the item's source record, and the notes list it.
@@ -371,6 +399,8 @@ function sameNetName(M, item, source) {
     }));
 }
 
+// The index of the component that a model (RECORD=45) is under, by way of its list (RECORD=44).
+const componentOf = e => e.extra.ownerRecord === 44 ? num(e.extra.ownerFields.OWNERINDEX, -1) : e.extra.owner;
 // The model of a component (RECORD=45, at this index of its file) in the library.
 function locateModel(M, e, index, compByFileIdx) {
   const records = e.extra.allRecords, f = records[index], owner = index === e.extra.index ? e.extra.owner : num(f.OWNERINDEX, -1);
@@ -387,6 +417,15 @@ function locateModel(M, e, index, compByFileIdx) {
   return (def.models || []).find(m => m.type === type && m.name === (f.MODELNAME || "")) || null;
 }
 
+// A text of the sheet's template: "=Title" draws the sheet's parameter of that name, or nothing.
+function templateText(M, e) {
+  const text = textVal(e, "TEXT"), key = text.slice(1).replace(/^"(.*)"$/, "$1").toUpperCase();
+  if (!text.startsWith("=")) return text;
+  if (/^DOCUMENT(NAME|FULLPATHANDNAME)$/.test(key)) return e.extra.file;
+  const own = M.sheets.get(e.extra.file).filter(x => x.extra.recordNo === 41 && x.extra.ownerRecord !== 1 && textVal(x, "NAME").toUpperCase() === key).at(-1), value = own ? textVal(own, "TEXT") : "";
+  return value === "*" ? "" : value;
+}
+
 // How a text of a component (its designator or a parameter) is drawn.
 function componentPaint(e, part) {
   const paint = part.schPaint || {}, name = textVal(e, "NAME");
@@ -398,7 +437,7 @@ function locateRecord(M, e, compByFileIdx, sheetSymByFileIdx) {
   const f = e.fields, rec = e.extra.recordNo, doc = M.docForFile(e.extra.file);
   if (!doc) return null;
   if (e.kind === "FileHeader" || rec === 31 || e.kind.startsWith("Stream/")) return doc;
-  if (e.extra.template) return null;
+  if (e.extra.template) return rec === 39 ? doc : claimLike(M, e, (doc.schDrawing?.frame || []).map(x => ({x, shape:{...x, kind:x.kind}})), ({shape}) => (rec === 4 ? shape.kind === "text" && samePt([shape.x, shape.y], pt(f)) : graphicMatches(rec, f, shape, null)), ({x}) => x);
 
   const direct = M.byFileRecord.get(e.extra.file + "\0" + e.extra.index);
   if (rec === 1) {
@@ -484,8 +523,9 @@ function locateRecord(M, e, compByFileIdx, sheetSymByFileIdx) {
       const part = compByFileIdx.get(e.extra.file + "\0" + e.extra.owner);
       const def = part && M.defs.get(part.def);
       if (!def?.symbol?.shapes) return null;
-      const sh = def.symbol.shapes.find(s => graphicMatches(rec, f, s, part, e));
-      return sh ? {part, def, shape:sh} : null;
+      // Two shapes can lie on each other: the one that looks like the record is its.
+      const same = def.symbol.shapes.filter(s => graphicMatches(rec, f, s, part, e)).map(shape => ({part, def, shape}));
+      return same.find(t => looksRight(M, e, t)) || same[0] || null;
     }
     if (direct) return direct;
     const p = pt(f);
@@ -532,16 +572,111 @@ const ELEC_NAMES = {0:0, 1:1, 2:2, 3:3, 4:4, 5:5, 6:6, 7:7};
 const SHEET_ENTRY_SIDES = ["left", "right", "top", "bottom"];
 const SHEET_ENTRY_IO = ["unspecified", "output", "input", "bidirectional"];
 
-function checkField(M, e, target, normName) {
+// ------------------------------------------------------------------ looks
+// A source colour is 0xBBGGRR. null: a number that is none, as Altium's codes for the colours of Windows.
+const hexOf = v => { const n = Number(v); return v !== "" && Number.isInteger(n) && n >= 0 && n <= 0xffffff ? "#" + [n & 255, n >>> 8 & 255, n >>> 16].map(c => c.toString(16).padStart(2, "0")).join("") : null; };
+const PENS = [0.1, 0.254, 0.508, 0.762];  // smallest, small, medium, large
+const ACROSS = ["left", "center", "right"], UPWARD = ["bottom", "middle", "top"];
+const NOERC = {"no erc":"cross", "thick cross":"cross", "thin cross":"thinCross", "small cross":"smallCross", "checkbox":"checkbox", "triangle":"triangle"};
+const TEXT_RECORDS = new Set([4, 17, 18, 25, 34, 41]), SHAPE_RECORDS = new Set([5, 6, 7, 8, 10, 11, 12, 13, 14]);
+const sheetRecord = (M, e) => M.sheets.get(e.extra.file).find(s => s.extra.recordNo === 31) || {fields:{}, extra:{}};
+const isValue = name => /^(VALUE|COMMENT)$/i.test(name);
+
+// Whether a font is that of a slot of the sheet's font table.
+function fontRight(M, e, font, slot) {
+  const sheet = sheetRecord(M, e), f = sheet.fields, size = f["SIZE" + slot];
+  if (!font) return false;
+  if (!(slot >= 1 && slot <= num(f.FONTIDCOUNT))) return font.family === "Arial" && near(font.size, 2.032);
+  return font.family === (textVal(sheet, "FONTNAME" + slot) || "Arial") && near(font.size, Math.min(50, Math.max(0.4, num(size, 10) * 0.2032))) &&
+    ["BOLD", "ITALIC", "UNDERLINE"].every(k => !!font[k.toLowerCase()] === truthy(f[k + slot]));
+}
+const held = (ok, what) => (ok ? {held:true} : {lost:what});
+
+// How the model draws what a record says: the colours, pen, font, fill, alignment and turn of a sheet object, and the sheet's own.
+// null: no look, or none the model has a place for.
+function lookOf(M, e, target, name, rawName = name) {
+  const f = e.fields, rec = e.extra.recordNo;
+  if (rec === 31) return sheetLook(M, e, target.schDrawing || {}, name, rawName);
+  if (rec === 22) {
+    if (name === "COLOR") return held((target.color || "#ff0000") === hexOf(f.COLOR), "colour of the No ERC mark");
+    if (name === "SYMBOL") return held((target.symbol || "cross") === (NOERC[String(f.SYMBOL).toLowerCase()] || "cross"), "symbol of the No ERC mark");
+    if (name === "SUPPRESSALL") return held(!truthy(f.SUPPRESSALL) || !target.checks, "checks that the No ERC mark suppresses");
+    if (name === "ISACTIVE") return held(truthy(f.ISACTIVE), "a No ERC mark that is switched off");
+    return null;
+  }
+  if (rec === 28 || rec === 209) {
+    const what = {AREACOLOR:"fill colour", ISSOLID:"fill colour", COLOR:"line and text colour", TEXTCOLOR:"line and text colour", FONTID:"font"}[name];
+    if (what === "fill colour" && !(truthy(f.ISSOLID) && f.AREACOLOR !== undefined)) return {outside:"Fill of a text that has none."};
+    return what ? {reason:new RegExp("Not kept of this text: .*" + what)} : null;
+  }
+  const ownText = rec === 34 || rec === 41 && e.extra.ownerRecord === 1;  // a component's designator or parameter
+  if (rec === 41 && !ownText) return null;
+  if (!TEXT_RECORDS.has(rec) && !SHAPE_RECORDS.has(rec) && rec !== 27 && rec !== 29) return null;
+  const paint = ownText ? componentPaint(e, target) : e.extra.template ? target : (target.shape || target).schPaint;
+  if (ownText && ["COLOR", "FONTID"].includes(name) && !shownText(e)) return {outside:"Look of a text that the sheet does not show."};
+  if (name === "COLOR") return held(paint?.ink === hexOf(f.COLOR), "colour " + paint?.ink + ", not " + hexOf(f.COLOR));
+  if (rec === 18) {
+    if (name === "AREACOLOR") return held(paint?.paper === hexOf(f.AREACOLOR), "fill colour of the port");
+    if (name === "TEXTCOLOR") return held(paint?.textInk === hexOf(f.TEXTCOLOR), "text colour of the port");
+    if (name === "ALIGNMENT") return held(paint?.align === ["center", "right", "left"][num(f.ALIGNMENT)], "alignment of the port's text");
+    if (name === "HARNESSTYPE") return held((target.harnessType || "") === String(f.HARNESSTYPE).trim(), "harness type of the port");
+  }
+  if (SHAPE_RECORDS.has(rec) || rec === 27) {
+    if (name === "LINEWIDTH") return held(near(paint?.width, PENS[num(f.LINEWIDTH)] ?? PENS[1], 1e-6), "line width " + paint?.width);
+    if (name === "AREACOLOR" && rec !== 27) return held(paint?.fill === hexOf(f.AREACOLOR), "fill colour " + paint?.fill + ", not " + hexOf(f.AREACOLOR));
+    if (name === "ISSOLID" && [6, 7, 8, 10, 11, 12, 14].includes(rec)) return held(!!(e.extra.template ? target.solid : (target.shape || target).fill) === truthy(f.ISSOLID), "fill of the shape");
+    if (name === "OWNERPARTDISPLAYMODE" && target.shape) return modeLook(target.part, target.def, target.shape, num(f.OWNERPARTDISPLAYMODE));
+    return null;
+  }
+  if (name === "FONTID") return held(fontRight(M, e, paint, rec === 17 && paint?.offSheet ? num(sheetRecord(M, e).fields.SYSTEMFONT, 1) : num(f.FONTID, 1)), "font of the text");
+  if ((rec === 4 || rec === 25) && name === "ORIENTATION") return held(!!paint && sameAngle(paint.angle + (target.part?.angle || 0), -90 * num(f.ORIENTATION)), "text angle");
+  if ([4, 17, 25].includes(rec) && name === "JUSTIFICATION") {
+    // A mirrored part's text stays readable, with left and right changed over.
+    const just = num(f.JUSTIFICATION), across = ACROSS[target.part?.mirror ? 2 - just % 3 : just % 3];
+    return held(paint?.align === across && paint.baseline === UPWARD[Math.floor(just / 3)], "text justification");
+  }
+  return null;
+}
+// The drawing (normal, De Morgan, …) of its component that a pin or shape is in. A pin that two drawings share names none.
+function modeLook(part, def, own, mode) {
+  if (!def?.symbol?.alternate) return held((part.displayMode ?? (part.alt ? 1 : 0)) === mode, "drawing of the component");
+  return held(def.symbol.displayModes ? (own.displayMode ?? (own.alt ? 1 : 0)) === mode : own.alt === undefined && own.number !== undefined || !!own.alt === mode > 0, "drawing of the component that it is in");
+}
+const shownText = e => !truthy(e.fields.ISHIDDEN) && textVal(e, "TEXT") !== "" && textVal(e, "NAME") !== "";
+function sheetLook(M, e, drawn, name, rawName) {
+  const f = e.fields, slot = Number(/\d+$/.exec(rawName)?.[0]);
+  if (name === "FONTIDCOUNT") return held(drawn.font?.length === num(f.FONTIDCOUNT), "fonts of the sheet");
+  if (/^(FONTNAME|SIZE|BOLD|ITALIC|UNDERLINE)<n>$/.test(name)) return slot > num(f.FONTIDCOUNT) ? {outside:"A font past the end of the sheet's table."} : held(fontRight(M, e, drawn.font?.[slot - 1], slot), "font " + slot + " of the sheet");
+  if (name === "SYSTEMFONT") {
+    const pinned = M.docForFile(e.extra.file).items.map(i => i.kind === "part" && M.defs.get(i.def)?.schDrawing).filter(d => d?.pins?.length);
+    return pinned.length ? held(pinned.every(d => fontRight(M, e, d.pinFont, num(f.SYSTEMFONT, 1))), "font of the pin texts") : {outside:"The font of pin texts, on a sheet without one."};
+  }
+  if (name === "AREACOLOR") return held(drawn.paper === hexOf(f.AREACOLOR), "paper colour " + drawn.paper + ", not " + hexOf(f.AREACOLOR));
+  if (name === "BORDERON") return held(drawn.border === truthy(f.BORDERON), "border of the sheet");
+  if (name === "CUSTOMXZONES") return held(drawn.zonesX === Math.min(32, Math.max(1, num(f.CUSTOMXZONES, 6))), "zones across the sheet");
+  if (name === "CUSTOMYZONES") return held(drawn.zonesY === Math.min(26, Math.max(1, num(f.CUSTOMYZONES, 4))), "zones down the sheet");
+  if (name === "SHEETNUMBERSPACESIZE" || name === "HIDEZONES" && f.SHEETNUMBERSPACESIZE === undefined)
+    return held(drawn.zones === (name === "HIDEZONES" ? !truthy(f.HIDEZONES) : num(f.SHEETNUMBERSPACESIZE) > 0), "zones of the sheet");
+  if (name === "SHOWTEMPLATEGRAPHICS") return held(truthy(f.SHOWTEMPLATEGRAPHICS) || !drawn.frame?.length, "template graphics that are switched off");
+  return null;
+}
+const LOOKS = ["COLOR", "AREACOLOR", "LINEWIDTH", "ISSOLID", "FONTID", "JUSTIFICATION", "ORIENTATION", "OWNERPARTDISPLAYMODE"];
+const looksRight = (M, e, target) => LOOKS.every(k => e.fields[k] === undefined || !lookOf(M, e, target, k)?.lost);
+
+function checkField(M, e, target, normName, rawName) {
   const f = e.fields, rec = e.extra.recordNo;
   const val = f[normName] ?? (normName.endsWith("<n>") ? null : f[normName]);
 
+  const look = lookOf(M, e, target, normName, rawName);
+  if (look) return look;
   if (Object.hasOwn(COMMON_OUTSIDE, normName)) return {outside:COMMON_OUTSIDE[normName]};
   if (/^X<n>(_FRAC)?$|^Y<n>(_FRAC)?$/.test(normName)) {
     if (rec === 27 || rec === 26) {
       const more = wireRunOn(M, M.docForFile(e.extra.file), f, target);
       if (more === null || rec === 26 && more) return {lost:"wire/bus vertex differs"};
-      return !more || wireNoteRight(M, e) ? {held:true} : {lost:"the sheet's notes do not count the wire ends joined to a pin"};
+      const joins = rec === 27 && wireJoins(M, e.extra.file);
+      if (joins && joins.missed.has(e)) return {lost:"a wire end beside a pin, not joined to it"};
+      return !joins || joins.noted ? {held:true} : {lost:"the sheet's notes do not count the wire ends joined to a pin"};
     }
     if ([6, 7].includes(rec)) {
       const pts = wireVertices(f);
@@ -566,8 +701,10 @@ function checkField(M, e, target, normName) {
   }
 
   if (rec === 31) {
-    if (/^(FONTIDCOUNT|FONTNAME<n>|SIZE<n>|BOLD<n>|ITALIC<n>|UNDERLINE<n>|SYSTEMFONT|DISPLAY_UNIT|USEMBCS|ISBOC|BORDERON|SHEETNUMBERSPACESIZE|SHOWTEMPLATEGRAPHICS|TEMPLATEFILENAME|CUSTOMXZONES|CUSTOMYZONES)$/.test(normName))
-      return {outside:"Sheet template/display/font table preference, held on schDrawing when appearance is enabled."};
+    if (/^(USEMBCS|ISBOC)$/.test(normName)) return {outside:"How Altium stored the sheet's text."};
+    if (normName === "DISPLAY_UNIT") return {outside:"The unit that the sheet's editor shows lengths in."};
+    if (normName === "TEMPLATEFILENAME") return {outside:"The template the sheet was made from; the file carries its content."};
+    if (normName === "HIDEZONES") return {outside:"Older than SHEETNUMBERSPACESIZE, which says whether zones are drawn."};
     // The snap, visible and electrical (hotspot) grids: an on/off flag and a size in DXP units with _FRAC.
     const grid = /^(SNAPGRID|VISIBLEGRID|HOTSPOTGRID)(ON|SIZE|SIZE_FRAC)$/.exec(normName);
     if (grid) {
@@ -669,7 +806,7 @@ function checkField(M, e, target, normName) {
     }
     if (/^PINDEFINEDFUNCTION(SCOUNT|<n>)$/.test(normName)) {
       const all = Object.keys(f).filter(k => /^PINDEFINEDFUNCTION\d+$/.test(k)).map(k => f[k]);
-      return all.every(name => (target.name || "").split("/").includes(name)) ? {held:true} : {reason:/functions that its name leaves out are not kept/};
+      return held([...new Set(all.filter(Boolean))].every(name => (target.name || "").split("/").includes(name) !== !!target.alternates?.includes(name)), "functions of the pin");
     }
     const symbol = ["INNER", "INNEREDGE", "OUTER", "OUTEREDGE"].some(k => num(f["SYMBOL_" + k]) > 0);
     if (/^SYMBOL_/.test(normName)) return symbol ? {reason:/symbol \(a dot, a clock\) is not drawn/} : {outside:"The pin has no symbol (a dot, a clock) for this to draw."};
@@ -678,21 +815,24 @@ function checkField(M, e, target, normName) {
     if (own) {
       const name = own[1] === "NAME", flags = num(f.PINCONGLOMERATE), use = num(f["PIN" + own[1] + "_POSITIONCONGLOMERATE"]);
       if (flags & 4 || !(flags & (name ? 8 : 16))) return {outside:"Look of a pin text that the sheet does not show."};
-      if (own[2] === "CUSTOMCOLOR") return {reason:/colour of the pin's own text is not kept/};
+      if (own[2] === "CUSTOMCOLOR" && use & 16) return {reason:/colour of the pin's own text is not kept/};
       const part = M.parts.get(e.extra.file + "\0" + e.extra.owner), start = toLocal(pt(f), part), pin = M.defs.get(part.def)?.schDrawing?.pins?.find(p => samePt(p.start, start) && (name ? p.name === (f.NAME || "") : p.number === String(f.DESIGNATOR ?? "")));
       if (!pin) return {lost:"drawn pin text"};
-      if (own[2] !== "POSITIONCONGLOMERATE" && !(use & (own[2] === "CUSTOMFONTID" ? 16 : 1))) return {outside:"A font or place of its own that the pin text does not use."};
       const sheet = M.sheets.get(e.extra.file).find(s => s.extra.recordNo === 31).fields, slot = f[own[1] + "_CUSTOMFONTID"], font = name ? pin.nameFont : pin.numberFont;
-      const fontRight = !(use & 16) ? !font : !!font && font.family === sheet["FONTNAME" + slot] && near(font.size, num(sheet["SIZE" + slot]) * 0.2032) &&
+      const ownFont = !(use & 16) ? !font : !!font && font.family === sheet["FONTNAME" + slot] && near(font.size, num(sheet["SIZE" + slot]) * 0.2032) &&
         ["BOLD", "ITALIC", "UNDERLINE"].every(k => !!font[k.toLowerCase()] === truthy(sheet[k + slot]));
       const margin = name ? pin.nameMargin : pin.numberMargin, key = own[1] + "_CUSTOMPOSITION_MARGIN";
       const placeRight = !(use & 1) ? margin === undefined : near(margin, mm(f, key) * (name ? -1 : 1));
       if (use & ~17) return {lost:"pin text turned or placed in a way that is not read"};
-      if (own[2] !== "CUSTOMFONTID" && !placeRight) return {lost:"place of the pin text"};
-      if (/^CUSTOMPOSITION/.test(own[2]) || fontRight) return {held:true};
-      return {lost:"font of the pin text"};
+      const both = own[2] === "POSITIONCONGLOMERATE", place = /^CUSTOMPOSITION/.test(own[2]);
+      if ((both || place) && !placeRight) return {lost:"place of the pin text"};
+      if (!place && !ownFont) return {lost:"font of the pin text"};
+      return both || use & (place ? 1 : 16) ? {held:true} : {outside:"A font or place of its own that the pin text does not use."};
     }
-    if (["FORMALTYPE", "DESCRIPTION", "PINPROPAGATIONDELAY"].includes(normName)) return {outside:"Altium formal pin metadata/propagation delay outside Waffle symbol pin schema."};
+    if (normName === "DESCRIPTION") return String(f.DESCRIPTION).trim() ? {reason:/description is not kept/} : {held:true};
+    if (normName === "FORMALTYPE") return {outside:"A type that Altium writes as 1 on every pin; ELECTRICAL is the pin's type."};
+    if (normName === "PINPROPAGATIONDELAY") return num(f.PINPROPAGATIONDELAY) ? {lost:"delay of the pin"} : {outside:"No delay."};
+    if (normName === "OWNERPARTDISPLAYMODE") { const part = M.parts.get(e.extra.file + "\0" + e.extra.owner); return modeLook(part, M.defs.get(part.def), target, num(f.OWNERPARTDISPLAYMODE)); }
   }
 
   if ((rec === 34 || rec === 41 && e.extra.ownerRecord === 1) && ["ORIENTATION", "JUSTIFICATION", "SHOWNAME"].includes(normName)) {
@@ -709,7 +849,7 @@ function checkField(M, e, target, normName) {
     if (["LOCATION.X", "LOCATION.Y", "LOCATION.X_FRAC", "LOCATION.Y_FRAC"].includes(normName)) {
       return target.refAt && samePt(world(target.refAt, target), pt(f), 5e-3) ? {held:true} : {lost:"designator position"};
     }
-    if (normName === "ISMIRRORED") return {outside:COSMETIC};
+    if (normName === "ISMIRRORED") return {outside:MIRRORED_TEXT};
   }
 
   if (rec === 41) {
@@ -725,8 +865,16 @@ function checkField(M, e, target, normName) {
         if (up === "VALUE" || up === "COMMENT") return target.value === pVal || def?.parameters?.[pName] === pVal ? {held:true} : {lost:"component value"};
         return def?.parameters?.[pName] === pVal ? {held:true} : {lost:"parameter value " + pName};
       }
-      if (normName === "ISHIDDEN") return {outside:"Parameter visibility flag."};
-      if (["LOCATION.X", "LOCATION.Y", "LOCATION.X_FRAC", "LOCATION.Y_FRAC", "ISMIRRORED"].includes(normName)) return {outside:COSMETIC};
+      const shown = target.paramShow?.[pName] === true || isValue(pName) && target.showValue !== false;
+      // The part draws one of its Value and Comment; the other can be hidden.
+      const other = isValue(pName) && M.sheets.get(e.extra.file).some(x => x !== e && x.extra.recordNo === 41 && x.extra.owner === e.extra.owner && isValue(textVal(x, "NAME")) && shownText(x));
+      if (normName === "ISHIDDEN") return held(!truthy(f.ISHIDDEN) || !shown || other, "a hidden parameter that is shown");
+      if (/^LOCATION\./.test(normName)) {
+        if (!shownText(e)) return {outside:"Place of a text that the sheet does not show."};
+        const at = target.paramShow?.[pName] ? target.schPaint?.parameters?.[pName]?.at : isValue(pName) ? target.valueAt : null;
+        return held(shown && at && samePt(world(at, target), pt(f), 5e-3), "place of the parameter");
+      }
+      if (normName === "ISMIRRORED") return {outside:MIRRORED_TEXT};
     }
     if (e.extra.ownerRecord === 43) {
       const pName = textVal(e, "NAME").toUpperCase(), pVal = textVal(e, "TEXT").trim();
@@ -749,7 +897,7 @@ function checkField(M, e, target, normName) {
     if (["LOCATION.X", "LOCATION.Y", "LOCATION.X_FRAC", "LOCATION.Y_FRAC"].includes(normName)) {
       return samePt([target.x, target.y], pt(f)) ? {held:true} : {lost:"point position"};
     }
-    if (["ORIENTATION", "SYMBOL", "ISACTIVE", "SUPPRESSALL"].includes(normName)) return {outside:EDITOR_UI};
+    if (normName === "ORIENTATION") return target.symbol === "triangle" && num(f.ORIENTATION) ? {lost:"turn of the No ERC mark"} : {outside:"Turn of a mark that looks the same in every quarter turn."};
   }
 
   if (rec === 25 || rec === 17) {
@@ -757,9 +905,8 @@ function checkField(M, e, target, normName) {
     if (["LOCATION.X", "LOCATION.Y", "LOCATION.X_FRAC", "LOCATION.Y_FRAC"].includes(normName)) {
       return samePt([target.x, target.y], pt(f)) ? {held:true} : {lost:"label/power position"};
     }
-    if (normName === "JUSTIFICATION" || normName === "ORIENTATION") {
-      if (rec === 17 && normName === "ORIENTATION") return target.schPaint?.direction === num(f.ORIENTATION, 0) ? {held:true} : {lost:"power orientation"};
-      return {outside:COSMETIC};
+    if (rec === 17 && normName === "ORIENTATION") {
+      return target.schPaint?.direction === num(f.ORIENTATION, 0) ? {held:true} : {lost:"power orientation"};
     }
     if (rec === 17 && normName === "STYLE") return target.schPaint?.style === num(f.STYLE, 0) ? {held:true} : {lost:"power style"};
     if (rec === 17 && normName === "ISCROSSSHEETCONNECTOR") return !!target.schPaint?.offSheet === truthy(f.ISCROSSSHEETCONNECTOR) ? {held:true} : {lost:"off-sheet connector"};
@@ -775,8 +922,8 @@ function checkField(M, e, target, normName) {
     if (normName === "WIDTH" || normName === "WIDTH_FRAC") return target.schPaint ? (near(target.schPaint.width, mm(f, "WIDTH")) ? {held:true} : {lost:"port width"}) : {reason:/Port represented by a net label/i};
     if (normName === "HEIGHT" || normName === "HEIGHT_FRAC") return target.schPaint ? (near(target.schPaint.height, mm(f, "HEIGHT") || 2.54) ? {held:true} : {lost:"port height"}) : {reason:/Port represented by a net label/i};
     if (normName === "STYLE") return target.schPaint ? (target.schPaint.style === num(f.STYLE, 0) ? {held:true} : {lost:"port style"}) : {reason:/Port represented by a net label/i};
-    if (normName === "BORDERWIDTH") return num(f.BORDERWIDTH) ? {reason:/border width is not kept/} : {outside:COSMETIC};
-    if (["ALIGNMENT", "TEXTCOLOR", "IOTYPE", "HARNESSTYPE"].includes(normName))
+    if (normName === "BORDERWIDTH") return num(f.BORDERWIDTH) ? {reason:/border width is not kept/} : {outside:"The port has no border width of its own."};
+    if (normName === "IOTYPE")
       return {reason:/Port represented by a net label|Harness name retained/i};
   }
 
@@ -792,7 +939,8 @@ function checkField(M, e, target, normName) {
     // (Older Waffle exports counted ten times larger parts and marked their entries so: sch-import.js entryProps.)
     const part = f.ISNOTACCESIBLE === "T" && f.TEXTSTYLE === undefined ? 0.0000254 : 0.00000254;
     if (normName === "DISTANCEFROMTOP" || normName === "DISTANCEFROMTOP_FRAC1") return near(target.offset, num(f.DISTANCEFROMTOP, 0) * 2.54 + num(f.DISTANCEFROMTOP_FRAC1, 0) * part) ? {held:true} : {lost:"sheet entry offset"};
-    if (["STYLE", "TEXTCOLOR", "ARROWKIND", "HARNESSTYPE"].includes(normName)) return {outside:COSMETIC};
+    if (normName === "HARNESSTYPE") return held((target.harnessType || "") === String(f.HARNESSTYPE).trim(), "harness type of the entry");
+    if (["STYLE", "TEXTCOLOR", "ARROWKIND"].includes(normName)) return {outside:COSMETIC};
   }
   if (rec === 32) {
     if (normName === "TEXT") return target.name === textVal(e, "TEXT") ? {held:true} : {lost:"sheet name"};
@@ -805,19 +953,19 @@ function checkField(M, e, target, normName) {
 
   if (rec === 4) {
     const obj = target?.shape && target?.part ? target.shape : target;
-    if (normName === "TEXT") return obj.text === textVal(e, "TEXT") ? {held:true} : {lost:"text"};
+    if (normName === "TEXT") return held(obj.text === (e.extra.template ? templateText(M, e) : textVal(e, "TEXT")), "text");
     if (["LOCATION.X", "LOCATION.Y", "LOCATION.X_FRAC", "LOCATION.Y_FRAC"].includes(normName)) {
       const pos = target?.shape && target?.part ? world([obj.x, obj.y], target.part) : [obj.x, obj.y];
       return samePt(pos, pt(f)) ? {held:true} : {lost:"text position"};
     }
-    if (["JUSTIFICATION", "ORIENTATION", "ISHIDDEN"].includes(normName)) return {outside:COSMETIC};
+    if (normName === "ISHIDDEN") return held(!truthy(f.ISHIDDEN), "a hidden text that is shown");
     // A component's text is mirrored with its component.
     if (normName === "ISMIRRORED") return target.part && !!target.part.mirror === truthy(f.ISMIRRORED) ? {held:true} : {lost:"mirrored text"};
   }
 
-  if ([5, 6, 7, 8, 10, 11, 12, 13, 14].includes(rec)) {
+  if (SHAPE_RECORDS.has(rec)) {
     if (["LOCATION.X", "LOCATION.Y", "LOCATION.X_FRAC", "LOCATION.Y_FRAC", "CORNER.X", "CORNER.Y", "CORNER.X_FRAC", "CORNER.Y_FRAC", "RADIUS", "RADIUS_FRAC", "SECONDARYRADIUS", "SECONDARYRADIUS_FRAC", "STARTANGLE", "ENDANGLE"].includes(normName)) {
-      const shape = target?.shape || (target?.kind === "graphic" ? {...target, kind:"path"} : null);
+      const shape = target?.shape || (target?.points ? {...target, kind:"path"} : null);
       return shape && graphicMatches(rec, f, shape, target?.part || null) ? {held:true} : {lost:"graphic geometry"};
     }
     if (rec === 10 && ["CORNERXRADIUS", "CORNERYRADIUS", "CORNERXRADIUS_FRAC", "CORNERYRADIUS_FRAC"].includes(normName)) {
@@ -843,7 +991,10 @@ function checkField(M, e, target, normName) {
       const a = pt(f), b = pt(f, "CORNER"), x = Math.min(a[0], b[0]), y = Math.min(a[1], b[1]);
       return samePt([target.x, target.y], [x, y]) && near(target.w, Math.abs(b[0] - a[0])) && near(target.h, Math.abs(b[1] - a[1])) ? {held:true} : {lost:"note bounds"};
     }
-    if (["ALIGNMENT", "WORDWRAP", "CLIPTORECT", "TEXTMARGIN", "AUTHOR"].includes(normName)) return {outside:COSMETIC};
+    // Waffle wraps and clips such a text, and aligns it left (1).
+    if (normName === "WORDWRAP" || normName === "CLIPTORECT") return held(truthy(f[normName]), "a text that is not wrapped or clipped");
+    if (normName === "ALIGNMENT" && num(f.ALIGNMENT) === 1) return {held:true};
+    if (/^TEXTMARGIN(_FRAC)?$|^(ALIGNMENT|AUTHOR)$/.test(normName)) return {reason:new RegExp("Not kept of this text: .*" + normName.replace(/_FRAC|TEXT/g, "").toLowerCase())};
   }
 
   if (rec === 43 && normName === "ORIENTATION") return {outside:"Side on which the directive's symbol is drawn; its wire or net label carries the directive here."};
@@ -852,9 +1003,18 @@ function checkField(M, e, target, normName) {
 
   if (rec === 45) {
     if (normName === "MODELNAME") return (target.footprintName ?? target.name) === (f.MODELNAME || "") ? {held:true} : {lost:"model name"};
-    if (normName === "MODELTYPE" && target.type) return target.type === (f.MODELTYPE || "PCBLIB").toUpperCase() ? {held:true} : {lost:"model type"};
-    if (["MODELTYPE", "DESCRIPTION", "USECOMPONENTLIBRARY", "DATAFILECOUNT", "MODELDATAFILE<n>", "MODELDATAFILEENTITY<n>", "MODELDATAFILEKIND<n>", "ISCURRENT", "DATALINKSLOCKED", "DATABASEDATALINKSLOCKED", "INTEGRATEDMODEL", "DATABASEMODEL", "MODELVAULTGUID", "MODELITEMGUID", "MODELREVISIONGUID"].includes(normName))
-      return {outside:"Altium model implementation metadata; footprint association is checked on MODELNAME."};
+    // The target is a model of the component, or one of its footprints: the symbol's own (the definition) or one it lists.
+    const def = M.defs.get(M.parts.get(e.extra.file + "\0" + componentOf(e))?.def), listed = (def?.footprintModels || []).find(m => m.name === f.MODELNAME), own = target.type ? target : listed;
+    if (normName === "MODELTYPE") return held((target.type || "PCBLIB") === (f.MODELTYPE || "PCBLIB").toUpperCase(), "model type");
+    if (normName === "ISCURRENT") return held(target.type || listed ? !!own.current === truthy(f.ISCURRENT) : !truthy(f.ISCURRENT) || def?.footprintName === f.MODELNAME, "current model");
+    if (normName === "DESCRIPTION") return own ? held((own.description || own.name) === (textVal(e, "DESCRIPTION") || own.name), "model description") : {outside:"Description of the only footprint of a symbol; the footprint itself comes from the board or its library."};
+    if (/^(DATAFILECOUNT|MODELDATAFILE(ENTITY|KIND)<n>)$/.test(normName)) {
+      if (!target.type) return {outside:"The library file that holds the footprint; the footprint's name is compared."};
+      if (normName === "DATAFILECOUNT") return held((target.dataFiles || []).length === num(f.DATAFILECOUNT), "model files");
+      return held(target.dataFiles?.[num(/\d+$/.exec(rawName)[0])]?.[/KIND/.test(normName) ? "kind" : "entity"] === textVal(e, rawName), "model file");
+    }
+    if (/^(USECOMPONENTLIBRARY|MODELDATAFILE<n>|DATALINKSLOCKED|DATABASEDATALINKSLOCKED|INTEGRATEDMODEL|DATABASEMODEL)$/.test(normName)) return {outside:"Where Altium finds the model's library, and whether that link is locked; the model's name is compared."};
+    if (/^MODEL(VAULT|ITEM|REVISION)GUID$/.test(normName)) return {outside:VAULT};
   }
 
   return null;
@@ -877,7 +1037,7 @@ function account(entries, imported, files) {
     r.source++;
     let s, t = null;
     const rep = reportOf(M, e);
-    if (e.extra.template) {
+    if (e.extra.template && e.extra.recordNo === 39) {
       s = "outside";
     } else if (e.kind === "FileHeader" || e.kind.startsWith("Stream/")) {
       t = locateRecord(M, e, compByFileIdx, sheetSymByFileIdx);
@@ -913,7 +1073,7 @@ function account(entries, imported, files) {
       let how;
       if (s === "outside") how = "outside";
       else {
-        const res = t ? checkField(M, e, t, name) : (Object.hasOwn(COMMON_OUTSIDE, name) ? {outside:COMMON_OUTSIDE[name]} : null);
+        const res = t ? checkField(M, e, t, name, rawName) : (Object.hasOwn(COMMON_OUTSIDE, name) && COMMON_OUTSIDE[name] !== COSMETIC ? {outside:COMMON_OUTSIDE[name]} : null);  // (the look of a record goes with it)
         const repMatch = excuses(rep, res?.reason);
         if (res?.outside) how = "outside";
         else if (res?.held) how = "held";
@@ -924,7 +1084,7 @@ function account(entries, imported, files) {
       }
       r[how]++;
       if ((how === "lost" || how === "unmapped") && r.detail.length < 6) {
-        const res = t ? checkField(M, e, t, name) : null;
+        const res = t ? checkField(M, e, t, name, rawName) : null;
         r.detail.push(e.id + "." + rawName + " = " + JSON.stringify(value) + (res?.lost ? " (" + res.lost + ")" : how === "unmapped" ? " (unmapped)" : ""));
       }
     }

@@ -200,7 +200,7 @@ globalThis.WaffleTranslatorAdapters = (() => {
   }
   // use: "use" converts the board's own rules here. "after" says that the host converts them as it opens the design, with the same
   // converter, so that the report counts them so. Otherwise they stay source records.
-  function rules(model, use, results, files, fidelity) {
+  function rules(model, use, results, files, fidelity, notes) {
     const summaries = [], defs = new Map(model.library.map(d => [d.id,d])), told = use === "use" || use === "after";
     for (const [i,result] of results.entries()) for (const doc of result.documents || []) {
       if (!doc.sourceRules?.length) continue;
@@ -214,6 +214,9 @@ globalThis.WaffleTranslatorAdapters = (() => {
         fidelity.add("Design rule",status,{file:fileName(files[i]),object:result.ruleRefs?.[row.record-1] || "Rules record " + row.record},
           [reason,...diagnostics].filter(Boolean).join(" ") || undefined);
       }
+      // Altium makes these from the schematic (a power net, a directive) and updates them with it.
+      const drawn = told ? rows.filter(r => r.status !== "source-only" && /(?:^|\|)DEFINEDBYLOGICALDOCUMENT=TRUE(?:\||$)/i.test(doc.sourceRules[r.record - 1])).length : 0;
+      if (drawn) notes.push("Design rules that Altium takes from the schematic, kept as rules of the board alone (" + drawn + ").");
       summaries.push(converted ? {...base,applied:true,converted:converted.converted,report:rows,rule_types:converted.types,
         ...(converted.unchecked&&{note:converted.unchecked}),repoured_regions:converted.repoured,kept_pours:converted.kept||0,...(converted.failed&&{failed_pours:converted.failed}),...(converted.blocked&&{blocked_pours:converted.blocked})} : {...base,applied:false,report:rows,
         note:"Checked against Waffle's default rules. Use the imported rules to apply the board's own constraints."});
@@ -382,7 +385,7 @@ globalThis.WaffleTranslatorAdapters = (() => {
         if (!found) notes.push("Referenced file could not be opened: " + ref);
       }
     }
-    provenance.sourceRules = rules(p, options.source_rules, all, designs, sink);
+    provenance.sourceRules = rules(p, options.source_rules, all, designs, sink, notes);
     if (!provenance.pairing && options.role === "library") {
       const P = globalThis.WaffleLibraryPairing, mismatches = [];
       for (const d of libs) if (d.symbol && d.footprint && P) {

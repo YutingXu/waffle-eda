@@ -196,7 +196,9 @@ globalThis.WaffleSCH = (() => {
   // legacySheet reads a SchDoc as Waffle did before doc.sourceSheetVersion: without the Additional stream,
   // sheet entry offsets ten times too long, harness connectors without a side pointing right, a port on the end
   // that a wire or pin is on, long wires in two and wire ends where the file has them.
-  function read(name,streams,ascii,{appearance=true,textPlacement=2,fidelity=null,selectedImage=null,legacySheet=false}={}) {
+  // pinRecords: false reads pins as Waffle did before version 2: no alternate functions, and a custom place of the
+  // pin's name or number also where the record does not switch it on.
+  function read(name,streams,ascii,{appearance=true,textPlacement=2,fidelity=null,selectedImage=null,legacySheet=false,pinRecords=!legacySheet}={}) {
     if(textPlacement && textPlacement!==1)textPlacement=2;
     const library=[],documents=[],notes=[], placedFrom=new Set(), skipped=new Map(), simplified=new Set();
     const count=key=>skipped.set(key,(skipped.get(key)||0)+1);
@@ -217,6 +219,8 @@ globalThis.WaffleSCH = (() => {
     const sourceName=i=>i<additional?section+"#"+i:"Additional#"+(i-additional);
     // The new-file export needs the stamp on every sheet, also for the entries drawn on it later (altium-export.js entry).
     if(doc&&!legacySheet)doc.sourceSheetVersion=1;
+    // Version 2 only on a sheet with a pin that the two readings differ on, so Waffle 0.8 opens all other sheets.
+    const newPin=()=>{if(doc&&pinRecords)doc.sourceSheetVersion=2;return pinRecords;};
     function mark(i,status,object,reason) {
       if (!evidence) return;
       const old = evidence[i];
@@ -592,15 +596,15 @@ globalThis.WaffleSCH = (() => {
           const connectTo=hidden&&r.CONNECTTO?String(r.CONNECTTO).trim():"";
           if(hidden&&!pinName&&!connectTo)simplified.add("Hidden pins retain their locations. Implicit hidden-pin net assignments require review.");
           const swap=r.SWAPIDPIN!=null?String(r.SWAPIDPIN).trim():"";
-          const swapPart=R.parseSwapIdPart(r.SWAPIDPART);
-          c.symbol.pins.push({...xy(end),number,name:pinName,hidden,electrical:numeric(r.ELECTRICAL,4),...(connectTo?{connectTo}:{}),...(swap&&swap!=="0"?{swapGroup:swap}:{}),...(swapPart?{partSwapGroup:swapPart.group,...(swapPart.seq?{partSwapSeq:swapPart.seq}:{})}:{}),...(flags&8?{}:{showName:false}),...(flags&16?{}:{showDesignator:false})});
+          const swapPart=R.parseSwapIdPart(r.SWAPIDPART),alternates=R.pinAlternates(r,pinName);
+          const nameUse=numeric(r.PINNAME_POSITIONCONGLOMERATE),numberUse=numeric(r.PINDESIGNATOR_POSITIONCONGLOMERATE);
+          c.symbol.pins.push({...xy(end),number,name:pinName,hidden,electrical:numeric(r.ELECTRICAL,4),...(connectTo?{connectTo}:{}),...(swap&&swap!=="0"?{swapGroup:swap}:{}),...(swapPart?{partSwapGroup:swapPart.group,...(swapPart.seq?{partSwapSeq:swapPart.seq}:{})}:{}),...(flags&8?{}:{showName:false}),...(flags&16?{}:{showDesignator:false}),...(alternates.length&&newPin()?{alternates}:{})});
           kept(c.symbol.pins.at(-1));if(hidden&&!pinName&&!connectTo)approximated("Implicit hidden-pin net assignment requires review.");
           const symbols=["INNER","INNEREDGE","OUTER","OUTEREDGE"].some(k=>numeric(r["SYMBOL_"+k])>0),described=!!String(r.DESCRIPTION??"").trim();
           if(symbols)pinSymbols++;
           if(described)pinDescriptions++;
           const lost=[symbols&&"The pin's symbol (a dot, a clock) is not drawn.",described&&"The pin's description is not kept.",
-            !hidden&&(flags&8&&r.NAME_CUSTOMCOLOR!=null||flags&16&&r.DESIGNATOR_CUSTOMCOLOR!=null)&&"The colour of the pin's own text is not kept.",
-            Object.keys(r).some(k=>/^PINDEFINEDFUNCTION\d+$/.test(k)&&!pinName.split("/").includes(r[k]))&&"The pin's functions that its name leaves out are not kept."].filter(Boolean);
+            !hidden&&(flags&8&&nameUse&16&&r.NAME_CUSTOMCOLOR!=null||flags&16&&numberUse&16&&r.DESIGNATOR_CUSTOMCOLOR!=null)&&"The colour of the pin's own text is not kept."].filter(Boolean);
           if(lost.length)approximated(lost.join(" "));
           if(!hidden){
             // A pin record has no width. Altium draws the pin line with the Small pen, the same as a Small wire.
@@ -609,13 +613,14 @@ globalThis.WaffleSCH = (() => {
               const pin={start,end,name:flags&8?pinName:"",number:flags&16?number:"",direction};
               if(pinFont){
                 const nameFont=fonts[numeric(r.NAME_CUSTOMFONTID)-1],numberFont=fonts[numeric(r.DESIGNATOR_CUSTOMFONTID)-1];
-                if((numeric(r.PINNAME_POSITIONCONGLOMERATE)&16) && nameFont)pin.nameFont=nameFont;
-                if((numeric(r.PINDESIGNATOR_POSITIONCONGLOMERATE)&16) && numberFont)pin.numberFont=numberFont;
+                if((nameUse&16) && nameFont)pin.nameFont=nameFont;
+                if((numberUse&16) && numberFont)pin.numberFont=numberFont;
               }
               // A custom position moves the text along the pin from the body end (Altium's defaults:
               // name 70 mil inside, number 80 mil outside; sch-appearance.js pinText).
-              if(r.NAME_CUSTOMPOSITION_MARGIN!=null)pin.nameMargin=-mm(r,"NAME_CUSTOMPOSITION_MARGIN");
-              if(r.DESIGNATOR_CUSTOMPOSITION_MARGIN!=null)pin.numberMargin=mm(r,"DESIGNATOR_CUSTOMPOSITION_MARGIN");
+              const placed=(use,margin)=>margin!=null&&(use&1||!newPin());
+              if(placed(nameUse,r.NAME_CUSTOMPOSITION_MARGIN))pin.nameMargin=-mm(r,"NAME_CUSTOMPOSITION_MARGIN");
+              if(placed(numberUse,r.DESIGNATOR_CUSTOMPOSITION_MARGIN))pin.numberMargin=mm(r,"DESIGNATOR_CUSTOMPOSITION_MARGIN");
               c.pinText.push(pin);
             }
             // Horizontal pin labels stay inside the body in symbol-local axes so rotated and mirrored
@@ -709,6 +714,10 @@ globalThis.WaffleSCH = (() => {
             value=String(r.TEXT || "").replace(/~1/g,"\n"),richText=liveString(value);
           addItem({id:A.id(),kind:"textframe",x,y,w:Math.max(.1,Math.abs(end[0]-position[0])),h:Math.max(.1,Math.abs(end[1]-position[1])),
             text:value,border:isTrue(r.SHOWBORDER),...(t===209?{note:true}:{}),...(richText?{richText}:{})},idx);
+          // Waffle wraps and clips such a text, and aligns it left (1).
+          const lost=[isTrue(r.ISSOLID)&&r.AREACOLOR!=null&&"fill colour",(r.COLOR??r.TEXTCOLOR)!=null&&"line and text colour",r.FONTID!=null&&"font",r.ALIGNMENT!=null&&numeric(r.ALIGNMENT)!==1&&"alignment",
+            (r.TEXTMARGIN??r.TEXTMARGIN_FRAC)!=null&&"text margin",r.AUTHOR&&"author"].filter(Boolean);
+          if(lost.length)approximated("Not kept of this text: "+lost.join(", ")+".");
           recognized++;continue;
         }
         if(t===26 && doc && !c){
@@ -818,7 +827,7 @@ globalThis.WaffleSCH = (() => {
             for (let i = 0; i < count; i++) {
               const n = norm[i], a = alt[i], pn = c.symbol.pins[n.pinIdx], pa = c.symbol.pins[a.pinIdx];
               if (Math.hypot(pn.x - pa.x, pn.y - pa.y) < 1e-4 && !!pn.hidden === !!pa.hidden && pn.electrical === pa.electrical && pn.name === pa.name &&
-                  (pn.swapGroup || "") === (pa.swapGroup || "") && (pn.partSwapGroup || "") === (pa.partSwapGroup || "") && (pn.partSwapSeq || "") === (pa.partSwapSeq || "")) {
+                  (pn.swapGroup || "") === (pa.swapGroup || "") && (pn.partSwapGroup || "") === (pa.partSwapGroup || "") && (pn.partSwapSeq || "") === (pa.partSwapSeq || "") && String(pn.alternates || "") === String(pa.alternates || "")) {
                 const sameStem = near(n.start, a.start) && near(n.end, a.end);
                 if (sameStem) clearAlt(n); else delete pn.alt;
                 dropEntry(a, !sameStem);

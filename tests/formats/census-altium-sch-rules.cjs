@@ -236,30 +236,40 @@ const packSch = recs => {
 {
   const sheet = [
     "HEADER=Protel for Windows - Schematic Capture Binary File Version 5.0|WEIGHT=30|MINORVERSION=2",
-    "RECORD=31|FONTIDCOUNT=2|SIZE1=10|FONTNAME1=Times New Roman|SIZE2=8|FONTNAME2=Arial|BOLD2=T|ROTATION2=90|SYSTEMFONT=1|TITLEBLOCKON=T|USECUSTOMSHEET=T|CUSTOMX=1200|CUSTOMX_FRAC=50000|CUSTOMY=800|CUSTOMMARGINWIDTH=25|FILEVERSIONINFO=H4s|TEMPLATEVAULTGUID=A1",
+    "RECORD=31|FONTIDCOUNT=3|SIZE3=12|FONTNAME3=Verdana|SIZE1=10|FONTNAME1=Times New Roman|SIZE2=8|FONTNAME2=Arial|BOLD2=T|ROTATION2=90|SYSTEMFONT=1|TITLEBLOCKON=T|USECUSTOMSHEET=T|CUSTOMX=1200|CUSTOMX_FRAC=50000|CUSTOMY=800|CUSTOMMARGINWIDTH=25|FILEVERSIONINFO=H4s|TEMPLATEVAULTGUID=A1|AREACOLOR=15269887|BORDERON=T|CUSTOMXZONES=8|CUSTOMYZONES=5|SHEETNUMBERSPACESIZE=4",
     /* 1*/ "RECORD=1|LIBREFERENCE=AMP|PARTCOUNT=2|DISPLAYMODECOUNT=1|CURRENTPARTID=1|LOCATION.X=100|LOCATION.Y=100|ISMIRRORED=T|UNIQUEID=MADECOMP|VAULTGUID=A1|SYMBOLITEMGUID=B2",
-    "RECORD=34|OWNERINDEX=1|OWNERPARTID=-1|NAME=Designator|TEXT=U1|LOCATION.X=100|LOCATION.Y=120|FONTID=2|ORIENTATION=1|JUSTIFICATION=4",
-    "RECORD=41|OWNERINDEX=1|OWNERPARTID=-1|NAME=Grade|TEXT=A|LOCATION.X=100|LOCATION.Y=80|FONTID=2|ORIENTATION=1|SHOWNAME=T",
+    "RECORD=34|OWNERINDEX=1|OWNERPARTID=-1|NAME=Designator|TEXT=U1|LOCATION.X=100|LOCATION.Y=120|FONTID=2|COLOR=255|ORIENTATION=1|JUSTIFICATION=4",
+    "RECORD=41|OWNERINDEX=1|OWNERPARTID=-1|NAME=Grade|TEXT=A|LOCATION.X=100|LOCATION.Y=80|FONTID=2|COLOR=255|ORIENTATION=1|SHOWNAME=T",
     // The pin ends at (120, 100), as its component is mirrored. Its texts have a font and place of their own, it has a clock symbol and a function its name leaves out.
     "RECORD=2|OWNERINDEX=1|OWNERPARTID=1|DESIGNATOR=1|NAME=CLK|ELECTRICAL=0|PINCONGLOMERATE=24|PINLENGTH=10|LOCATION.X=110|LOCATION.Y=100|PINNAME_POSITIONCONGLOMERATE=17|NAME_CUSTOMPOSITION_MARGIN=3|NAME_CUSTOMFONTID=2|NAME_CUSTOMCOLOR=255|PINDESIGNATOR_POSITIONCONGLOMERATE=17|DESIGNATOR_CUSTOMPOSITION_MARGIN=5|DESIGNATOR_CUSTOMFONTID=2|SYMBOL_INNEREDGE=3|SYMBOL_LINEWIDTH=1|PINDEFINEDFUNCTIONSCOUNT=2|PINDEFINEDFUNCTION1=CLK|PINDEFINEDFUNCTION2=IO4",
-    "RECORD=14|OWNERINDEX=1|OWNERPARTID=1|LOCATION.X=90|LOCATION.Y=90|CORNER.X=110|CORNER.Y=110|ISSOLID=T|TRANSPARENT=T",
-    "RECORD=4|OWNERINDEX=1|OWNERPARTID=1|LOCATION.X=95|LOCATION.Y=95|TEXT=NOTE|FONTID=1|ISMIRRORED=T|JUSTIFICATION=6",
+    "RECORD=14|OWNERINDEX=1|OWNERPARTID=1|LOCATION.X=90|LOCATION.Y=90|CORNER.X=110|CORNER.Y=110|COLOR=255|AREACOLOR=65535|LINEWIDTH=2|ISSOLID=T|TRANSPARENT=T",
+    "RECORD=4|OWNERINDEX=1|OWNERPARTID=1|LOCATION.X=95|LOCATION.Y=95|TEXT=NOTE|FONTID=1|COLOR=255|ORIENTATION=1|ISMIRRORED=T|JUSTIFICATION=6",
     /* 7*/ "RECORD=44|OWNERINDEX=1",
     "RECORD=45|OWNERINDEX=7|MODELNAME=SOT23|MODELTYPE=PCBLIB|ISCURRENT=T",
     "RECORD=48|OWNERINDEX=8",
     "RECORD=41|OWNERINDEX=9|NAME=altium.hash|TEXT=F00|ISHIDDEN=T",
-    "RECORD=45|OWNERINDEX=7|MODELNAME=AMP_SI|MODELTYPE=SI",
+    "RECORD=45|OWNERINDEX=7|MODELNAME=AMP_SI|MODELTYPE=SI|DESCRIPTION=Model of the amplifier|ISCURRENT=T|DATAFILECOUNT=1|MODELDATAFILEENTITY0=AMP|MODELDATAFILEKIND0=SI",
     "RECORD=48|OWNERINDEX=11",
     "RECORD=41|OWNERINDEX=12|NAME=Type|TEXT=IC",
     // The wire stops 0.5 mil short of the pin.
-    "RECORD=27|LOCATIONCOUNT=2|X1=120|X1_FRAC=5000|Y1=100|X2=200|Y2=100",
-    "RECORD=25|LOCATION.X=200|LOCATION.Y=100|TEXT=Clk|FONTID=1",
+    "RECORD=27|LOCATIONCOUNT=2|X1=120|X1_FRAC=5000|Y1=100|X2=200|Y2=100|COLOR=255|LINEWIDTH=2",
+    "RECORD=25|LOCATION.X=200|LOCATION.Y=100|TEXT=Clk|FONTID=2|COLOR=255|ORIENTATION=1|JUSTIFICATION=4",
     "RECORD=27|LOCATIONCOUNT=2|X1=200|Y1=200|X2=300|Y2=200",
-    "RECORD=18|LOCATION.X=300|LOCATION.Y=200|WIDTH=40|WIDTH_FRAC=50000|HEIGHT=10|HEIGHT_FRAC=50000|STYLE=3|NAME=CLK|BORDERWIDTH=1",
-    "RECORD=17|STYLE=1|LOCATION.X=200|LOCATION.Y=200|TEXT=OUT|ISCROSSSHEETCONNECTOR=T|FONTID=1",
+    "RECORD=18|LOCATION.X=300|LOCATION.Y=200|WIDTH=40|WIDTH_FRAC=50000|HEIGHT=10|HEIGHT_FRAC=50000|STYLE=3|NAME=CLK|BORDERWIDTH=1|COLOR=255|AREACOLOR=65535|TEXTCOLOR=32768|ALIGNMENT=1|FONTID=3",
+    "RECORD=17|STYLE=1|LOCATION.X=200|LOCATION.Y=200|TEXT=OUT|ISCROSSSHEETCONNECTOR=T|FONTID=1|COLOR=255",
     "RECORD=211|LOCATION.X=400|LOCATION.Y=100|CORNER.X=450|CORNER.Y=150|COLLAPSED=T",
     /*20*/ "RECORD=43|LOCATION.X=250|LOCATION.Y=200|NAME=Directive|ORIENTATION=2",
     "RECORD=41|OWNERINDEX=20|NAME=ClassName|TEXT=FAST|ISHIDDEN=T|JUSTIFICATION=2|ISMIRRORED=T",
+    // This pin's name has the values of a place, font and colour of its own, and no flag that switches them on.
+    "RECORD=2|OWNERINDEX=1|OWNERPARTID=1|DESIGNATOR=2|NAME=B|ELECTRICAL=0|PINCONGLOMERATE=24|PINLENGTH=10|LOCATION.X=110|LOCATION.Y=110|NAME_CUSTOMPOSITION_MARGIN=3|NAME_CUSTOMFONTID=2|NAME_CUSTOMCOLOR=255",
+    "RECORD=4|LOCATION.X=500|LOCATION.Y=300|TEXT=FREE|FONTID=2|COLOR=255|ORIENTATION=1|JUSTIFICATION=4",
+    // Two rectangles on each other, told apart by their looks.
+    "RECORD=14|LOCATION.X=500|LOCATION.Y=400|CORNER.X=550|CORNER.Y=450|COLOR=255|AREACOLOR=65535|LINEWIDTH=3|ISSOLID=T",
+    "RECORD=14|LOCATION.X=500|LOCATION.Y=400|CORNER.X=550|CORNER.Y=450|COLOR=32768|AREACOLOR=65535|LINEWIDTH=1|ISSOLID=F",
+    "RECORD=41|OWNERINDEX=1|OWNERPARTID=-1|NAME=Secret|TEXT=S|ISHIDDEN=T",
+    "RECORD=29|LOCATION.X=250|LOCATION.Y=200|COLOR=255",
+    "RECORD=22|LOCATION.X=600|LOCATION.Y=100|COLOR=32768|SYMBOL=Thin Cross|ISACTIVE=T|SUPPRESSALL=T",
+    "RECORD=209|LOCATION.X=600|LOCATION.Y=400|CORNER.X=700|CORNER.Y=450|TEXT=Read me|COLOR=255|AREACOLOR=65535|ISSOLID=T|FONTID=3|ALIGNMENT=2|TEXTMARGIN=5|AUTHOR=Someone|WORDWRAP=T|CLIPTORECT=T",
   ];
   const files = [{name:"Made.SchDoc", bytes:packSch(sheet)}];
   const made = {files, entries:C.census(files), imported:WaffleTranslators.import(files, {name:"made", source_rules:"use"})};
@@ -270,6 +280,9 @@ const packSch = recs => {
   const sheetRow = f => "SheetSettings (RECORD=31)." + f, pinRow = f => "Pin (RECORD=2)." + f;
   // The Import Report no longer gives the reason for this record.
   const silent = (recordNo, name) => (m, imp, e) => { const x = e.find(y => y.extra.recordNo === recordNo && (!name || y.fields.NAME === name)).extra; approximate(imp, x.section + "#" + x.index, "Another reason."); };
+  // One case for each field of a record, with the model value that holds it changed.
+  const other = v => (typeof v === "number" ? v + 1 : typeof v === "boolean" ? !v : Array.isArray(v) || v == null ? ["x"] : v === "#123456" ? "#654321" : "#123456");
+  const looks = (record, held, fields) => Object.entries(fields).map(([f, k]) => [record + "." + f, m => { const o = held(m); o[k] = other(o[k]); }]);
   const LOSSES = [
     // A wire end is joined to a pin only as far as the importer reaches, to a pin that is there, and with the note that counts it.
     ["Wire (RECORD=27).X<n>", m => { kind(m, "wire").points[0][0] -= 1.27; }],
@@ -304,8 +317,44 @@ const packSch = recs => {
     [pinRow("NAME_CUSTOMPOSITION_MARGIN"), m => { pin(m).nameMargin = .762; }],
     [pinRow("PINDESIGNATOR_POSITIONCONGLOMERATE"), m => { delete pin(m).numberMargin; }],
     [pinRow("PINNAME_POSITIONCONGLOMERATE"), (m, imp, e) => { of(e, 2).PINNAME_POSITIONCONGLOMERATE = "19"; }],   // turned, which the importer does not read
-    ...["NAME_CUSTOMCOLOR", "SYMBOL_INNEREDGE", "SYMBOL_LINEWIDTH", "PINDEFINEDFUNCTION<n>", "PINDEFINEDFUNCTIONSCOUNT"].map(f => [pinRow(f), silent(2)]),
+    ...["NAME_CUSTOMCOLOR", "SYMBOL_INNEREDGE", "SYMBOL_LINEWIDTH"].map(f => [pinRow(f), silent(2)]),
     ["Rectangle (RECORD=14).TRANSPARENT", silent(14)],
+    // The functions of a pin are its name's parts and its alternates, neither more nor fewer.
+    ...[["IO5"], undefined, ["IO4", "CLK"]].flatMap(alternates => ["PINDEFINEDFUNCTION<n>", "PINDEFINEDFUNCTIONSCOUNT"].map(f => [pinRow(f), m => { def(m).symbol.pins[0].alternates = alternates; }])),
+    // A place or font that no flag switches on is not in the model.
+    [pinRow("NAME_CUSTOMPOSITION_MARGIN"), m => { def(m).schDrawing.pins[1].nameMargin = -.762; }],
+    [pinRow("NAME_CUSTOMFONTID"), m => { def(m).schDrawing.pins[1].nameFont = {family:"Arial", size:1.6256, bold:true}; }],
+    // A wire end left beside the one pin it is drawn for.
+    ["Wire (RECORD=27).X<n>", m => { kind(m, "wire").points[0][0] += .0127; doc(m).notes = doc(m).notes.filter(n => !/extended to it/.test(n)); }],
+    // Looks: colours, pens, fonts, fills, alignment and turn of what the sheet draws.
+    ...looks("Wire (RECORD=27)", m => kind(m, "wire").schPaint, {COLOR:"ink", LINEWIDTH:"width"}),
+    ...looks("NetLabel (RECORD=25)", m => kind(m, "netlabel").schPaint, {COLOR:"ink", FONTID:"size", ORIENTATION:"angle", JUSTIFICATION:"align"}),
+    ...looks("Port (RECORD=18)", m => port(m).schPaint, {COLOR:"ink", AREACOLOR:"paper", TEXTCOLOR:"textInk", ALIGNMENT:"align", FONTID:"family"}),
+    ...looks("PowerPort (RECORD=17)", m => items(m).find(i => i.schPaint?.offSheet).schPaint, {COLOR:"ink", FONTID:"family"}),
+    ...looks("Junction (RECORD=29)", m => kind(m, "junction").schPaint, {COLOR:"ink"}),
+    ...looks("NoERC (RECORD=22)", m => kind(m, "noerc"), {COLOR:"color", SYMBOL:"symbol", SUPPRESSALL:"checks"}),
+    ...looks("Designator (RECORD=34)", m => kind(m, "part").schPaint.ref, {COLOR:"ink", FONTID:"bold"}),
+    ...looks("Parameter (RECORD=41)", m => kind(m, "part").schPaint.parameters.Grade, {COLOR:"ink", FONTID:"size"}),
+    ["Parameter (RECORD=41).LOCATION.X", m => { kind(m, "part").schPaint.parameters.Grade.at[0] += 1; }],
+    ["Parameter (RECORD=41).ISHIDDEN", m => { kind(m, "part").paramShow.Secret = true; }],
+    ...looks("Rectangle (RECORD=14)", m => def(m).symbol.shapes.find(s => s.closed).schPaint, {COLOR:"ink", AREACOLOR:"fill", LINEWIDTH:"width"}),
+    ["Rectangle (RECORD=14).ISSOLID", m => { delete def(m).symbol.shapes.find(s => s.closed).fill; }],
+    ...looks("Rectangle (RECORD=14)", m => items(m).filter(i => i.kind === "graphic")[1].schPaint, {COLOR:"ink", AREACOLOR:"fill", LINEWIDTH:"width"}),
+    ["Rectangle (RECORD=14).ISSOLID", m => { items(m).filter(i => i.kind === "graphic")[1].fill = true; }],
+    ...looks("Text (RECORD=4)", m => def(m).symbol.shapes.find(s => s.text === "NOTE").schPaint, {COLOR:"ink", FONTID:"family", ORIENTATION:"angle", JUSTIFICATION:"baseline"}),
+    ...looks("Text (RECORD=4)", m => kind(m, "label").schPaint, {COLOR:"ink", FONTID:"size", ORIENTATION:"angle", JUSTIFICATION:"align"}),
+    ...["AREACOLOR", "ISSOLID", "COLOR", "FONTID", "ALIGNMENT", "TEXTMARGIN", "AUTHOR"].map(f => ["Note (RECORD=209)." + f, silent(209)]),
+    ["Note (RECORD=209).WORDWRAP", (m, imp, e) => { of(e, 209).WORDWRAP = "F"; }],
+    // The sheet's own look.
+    ...looks("SheetSettings (RECORD=31)", m => doc(m).schDrawing, {AREACOLOR:"paper", BORDERON:"border", CUSTOMXZONES:"zonesX", CUSTOMYZONES:"zonesY", SHEETNUMBERSPACESIZE:"zones"}),
+    ...looks("SheetSettings (RECORD=31)", m => doc(m).schDrawing.font[1], {"FONTNAME<n>":"family", "SIZE<n>":"size", "BOLD<n>":"bold"}),
+    [sheetRow("FONTIDCOUNT"), m => { doc(m).schDrawing.font.pop(); }],
+    [sheetRow("SYSTEMFONT"), m => { def(m).schDrawing.pinFont.family = "Arial"; }],
+    // A model of a component that is no footprint.
+    ...looks("Implementation (RECORD=45)", m => def(m).models[0], {DESCRIPTION:"description", ISCURRENT:"current"}),
+    ["Implementation (RECORD=45)", m => { def(m).models[0].type = "SIM"; }],
+    ...looks("Implementation (RECORD=45)", m => def(m).models[0].dataFiles[0], {"MODELDATAFILEENTITY<n>":"entity", "MODELDATAFILEKIND<n>":"kind"}),
+    ["Implementation (RECORD=45).DATAFILECOUNT", m => { def(m).models[0].dataFiles = []; }],
   ];
   for (const [id, edit] of LOSSES) rejects(made, id, edit);
   CASES.push(...LOSSES);
