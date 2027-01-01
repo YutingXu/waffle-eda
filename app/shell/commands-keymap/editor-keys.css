@@ -21,7 +21,7 @@
 .km-ctx-static {min-inline-size:0;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
 /* A long context ends in an ellipsis; its button's tooltip holds the whole expression. */
 .km-ctx {max-inline-size:180px;overflow:hidden;text-overflow:ellipsis}
-@media (max-width:1000px) {.km-contexts {flex-wrap:wrap}} /* several contexts keep their words in a small window */
+@media (max-width:800px) {.km-contexts {flex-wrap:wrap}} /* several contexts keep their words in the smallest window */
 .km-when input {width:100%;min-width:120px;font:var(--fs-11) var(--mono)}
 .km-table td.km-actions {text-align:end;width:1%}
 @media (max-width:680px) {
