@@ -79,7 +79,7 @@ assert.equal(row("Pin").notApplicable, 2);
     ["Sheet settings", [{record: 31, f: {...custom, CUSTOMMARGINWIDTH: 30}}], [{record: 31, f: {...custom, CUSTOMMARGINWIDTH: 20}}], "The margin width of the sheet is not kept."],
     ["Parameter", [c, ...impl("PCBLIB")], [c, ...impl("SI")], "Parameters of a footprint model are not kept."],
     ["Pin", pinOf({NAME_CUSTOMCOLOR: 255, PINNAME_POSITIONCONGLOMERATE: 16}), pinOf({NAME_CUSTOMCOLOR: 255}), "The colour of the pin's own text is not kept."],
-    ["Note", [{record: 209, f: {...box, COLOR: 255, ALIGNMENT: 1}}], [{record: 209, f: {...box, ISSOLID: "T", AREACOLOR: 255, ALIGNMENT: 1}}], "Not kept of this text: line and text colour."],
+    ["Note", [{record: 209, f: {...box, AUTHOR: "A", ALIGNMENT: 1}}], [{record: 209, f: {...box, COLOR: 255, ISSOLID: "T", AREACOLOR: 255, ALIGNMENT: 1}}], "Not kept of this text: author."],
     ["Text frame", [{record: 28, f: box}], [{record: 28, f: {...box, ALIGNMENT: 1}}], "Not kept of this text: alignment."],
     ["Rectangle", shape(14, {...box, ISSOLID: "T", TRANSPARENT: "T"}), shape(14, {...box, TRANSPARENT: "T"}), "Its transparent fill is drawn solid."],
     ["Port", [port({BORDERWIDTH: 1})], [port({})], "Port represented by a net label. Its border width is not kept."],

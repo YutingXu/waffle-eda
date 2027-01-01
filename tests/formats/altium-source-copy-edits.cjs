@@ -1413,8 +1413,9 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
     const r = WaffleSCH.read("Pins.SchDoc", WaffleIO.streams(bytes), null, {detail: false}), first = Waffle.project("Pins", r.library);
     first.documents = r.documents; first.documents[0].sourceSha256 = WaffleSourceFile.sha256(bytes); first.documents[0].sourceSheetVersion = 1;
     const second = readSch("Pins.SchDoc", bytes), pinOf = p => [p.documents[0].sourceDetailVersion, p.library[0].symbol.pins[0].alternates, p.library[0].schDrawing.pins[0].nameMargin,
-      p.library[0].symbol.pins[0].electrical, p.library[0].symbol.shapes.at(-1).schPaint.ink, p.documents[0].items.find(i => i.kind === "netlabel").schPaint.ink, p.documents[0].items.find(i => i.kind === "textframe").fill];
-    assert.deepEqual([first, second].map(pinOf), [[undefined, undefined, -.762, 4, "#800000", "#000080", undefined], [1, ["B"], undefined, 0, "#000000", "#000000", "#ff0000"]]);
+      p.library[0].symbol.pins[0].electrical, p.library[0].symbol.shapes.at(-1).schPaint.ink, p.documents[0].items.find(i => i.kind === "netlabel").schPaint.ink, p.documents[0].items.find(i => i.kind === "textframe").fill,
+      p.documents[0].items.find(i => i.kind === "textframe").schPaint?.textInk, p.documents[0].schDrawing.paper];
+    assert.deepEqual([first, second].map(pinOf), [[undefined, undefined, -.762, 4, "#800000", "#000080", undefined, undefined, "#fffff8"], [1, ["B"], undefined, 0, "#000000", "#000000", "#ff0000", "#000000", "#fffff8"]], "what a record leaves out is 0, but a sheet without a colour is not black");
     assert.equal(Waffle.validate(clone(second)).documents[0].sourceDetailVersion, 1);
     for (const p of [first, second]) {
       p.documents[0].items.find(i => i.kind === "netlabel").text = "M";
@@ -1736,9 +1737,9 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   const track = doc => doc.items.find(i => i.kind === "track" && !i.arc && i.net !== "电源");
   // A net whose copper Altium draws in the net's colour keeps it. An import from before has no colour, and its copy is not refused for it.
   {
-    const bytes = rename((r, k) => k > 1 ? r : r.replace(/\|COLOR=\d+/, "|COLOR=" + [255, 65280][k]).replace(/\|OVERRIDECOLORFORDRAW=\w+/, "|OVERRIDECOLORFORDRAW=" + ["TRUE", "FALSE"][k]));
-    const red = {[named[0]]: "#ff0000"}, now = readPcb("Colours.PcbDoc", bytes), r = WafflePCB.read("Colours.PcbDoc", WaffleIO.streams(bytes), null, {detail: false}), old = Object.assign(Waffle.project("Colours", r.library), {documents: [{...r.documents[0], sourceSha256: now.documents[0].sourceSha256}]});
-    assert.deepEqual([now.documents[0].netColors, now.documents[0].sourceDetailVersion, source.netColors, old.documents[0].netColors, old.documents[0].sourceDetailVersion], [red, 1, undefined, undefined, undefined]);
+    const bytes = rename((r, k) => k > 1 ? r : r.replace(/\|COLOR=\d+/, ["", "|COLOR=65280"][k]).replace(/\|OVERRIDECOLORFORDRAW=\w+/, "|OVERRIDECOLORFORDRAW=" + ["TRUE", "FALSE"][k]));
+    const black = {[named[0]]: "#000000"}, now = readPcb("Colours.PcbDoc", bytes), r = WafflePCB.read("Colours.PcbDoc", WaffleIO.streams(bytes), null, {detail: false}), old = Object.assign(Waffle.project("Colours", r.library), {documents: [{...r.documents[0], sourceSha256: now.documents[0].sourceSha256}]});
+    assert.deepEqual([now.documents[0].netColors, now.documents[0].sourceDetailVersion, source.netColors, old.documents[0].netColors, old.documents[0].sourceDetailVersion], [black, 1, undefined, undefined, undefined]);
     for (const p of [Waffle.validate(now), Waffle.validate(old)]) assert.deepEqual(Buffer.from(WaffleSourceCopy.prepare(p.documents[0], p.library, bytes, {project: p}).bytes), Buffer.from(bytes));
     now.documents[0].netColors = {[named[0]]: "#00ff00"};
     assert.throws(() => WaffleSourceCopy.prepare(now.documents[0], now.library, bytes, {project: now}), /netColors field changed/);

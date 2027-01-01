@@ -1110,7 +1110,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
     // What these leave out is 0: black.
     {RECORD:27, LOCATIONCOUNT:2, X1:100, Y1:600, X2:200, Y2:600, LINEWIDTH:1}, {RECORD:25, "LOCATION.X":150, "LOCATION.Y":600, TEXT:"B", FONTID:1}, {RECORD:29, "LOCATION.X":150, "LOCATION.Y":600},
     {RECORD:4, "LOCATION.X":10, "LOCATION.Y":90, FONTID:1, TEXT:"B"}, {RECORD:14, "LOCATION.X":60, "LOCATION.Y":10, "CORNER.X":90, "CORNER.Y":50, ISSOLID:"T", LINEWIDTH:1},
-    {RECORD:22, "LOCATION.X":700, "LOCATION.Y":500, SYMBOL:"Thin Cross"}, {RECORD:209, "LOCATION.X":700, "LOCATION.Y":600, "CORNER.X":750, "CORNER.Y":650, TEXT:"R", FONTID:2, ISSOLID:"T", AREACOLOR:65280, ALIGNMENT:1}
+    {RECORD:22, "LOCATION.X":700, "LOCATION.Y":500, SYMBOL:"Thin Cross"}, {RECORD:209, "LOCATION.X":700, "LOCATION.Y":600, "CORNER.X":750, "CORNER.Y":650, TEXT:"R", FONTID:2, ISSOLID:"T", AREACOLOR:65280, COLOR:255, TEXTCOLOR:16777215, ALIGNMENT:1}
   ].map(line).join("\r\n"));
   const look = i => [i.kind, i.angle, i.fill, i.size, i.color, i.schPaint], items = styled.documents[0].items;
   assert.deepEqual([...items.slice(4, 9).map(i => i.schPaint.ink), items[8].schPaint.fill, items[9].color, items[10].fill], [...Array(7).fill("#000000"), "#00ff00"], "a colour that a record leaves out is black");

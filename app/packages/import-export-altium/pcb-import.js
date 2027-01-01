@@ -2228,9 +2228,9 @@ globalThis.WafflePCB = (() => {
     let ruleRefs,libraryRules;
     const report=(key,n=1)=>counts.set(key,(counts.get(key)||0)+n);
     // The colour that Altium draws the copper of a net in. Without the switch it is only that of the net's airwires.
-    const netColor=(name,net)=>{
-      const color=detail&&name&&yes(net.OVERRIDECOLORFORDRAW)&&WaffleAltiumRecords.colorHex(net.COLOR??0);
-      if(color)doc.netColors={...doc.netColors,[name]:color};
+    const netColors=(rows,names)=>{
+      const own=detail?[...rows].map((net,i)=>[names[i],yes(net.OVERRIDECOLORFORDRAW)&&WaffleAltiumRecords.colorHex(net.COLOR??0)]).filter(([name,color])=>name&&color):[];
+      if(own.length)doc.netColors=Object.fromEntries(own);
     };
     const coverlayDropped=src=>{
       report("Coverlay outlines not kept, as Waffle draws the coverlay from the layer stack and the board regions");
@@ -2485,7 +2485,8 @@ globalThis.WafflePCB = (() => {
         }
       }
       let compIndex=0,netIndex=0;
-      const netName=netsApart(data.filter(p=>p.RECORD?.toLowerCase()==="net").map(p=>p.NAME||""),sharedNet);
+      const netRows=data.filter(p=>p.RECORD?.toLowerCase()==="net"),netName=netsApart(netRows.map(p=>p.NAME||""),sharedNet);
+      netColors(netRows,netName);
       for(const p of data){
         const t=p.RECORD?.toLowerCase();
         if(t==="component")component(p,compIndex++,null,at(p));
@@ -2497,7 +2498,7 @@ globalThis.WafflePCB = (() => {
           else boardClass(doc,p,/^(0|6|10)$/,evidence&&((status,reason)=>evidence("Class",at(p),status,null,reason)),decided("Class",at(p)));
         }
         if(t==="net")evidence?.("Net",at(p),"kept");
-        if(t==="net"){netColor(netName[netIndex],p);nets.set(p.ID!=null?Number(p.ID):netIndex,netName[netIndex]);netIndex++;}
+        if(t==="net"){nets.set(p.ID!=null?Number(p.ID):netIndex,netName[netIndex]);netIndex++;}
       }
       const asciiZones=new Map(),artworkZones=new Map(),artworkList=[],stored=[],damaged=new Set(),fillSources=fidelity?new Map():null;
       let ordinal=0;
@@ -2731,9 +2732,10 @@ globalThis.WafflePCB = (() => {
       if(!doc.outline.length)notes.push("No editable board perimeter was present in the Board6 record.");
       const dataPath=key=>streams.has(key+"6/data")?key+"6/data":key+"/data";
       evidence?.("Board settings",dataPath("board")+"#0","approximated",null,"Board geometry, layer stack and supported settings translated.");
-      const netRows=[...eachRecord(get("nets"))],plainNets=fullRecords&&netNames(streams,false);
-      netNames(streams,!!fullRecords,sharedNet).forEach((net,i)=>{
-        nets.set(i,net);netColor(net,netRows[i]);if(plainNets&&net!==plainNets[i]&&!isLib)doc.sourceRecordVersion=Number(fullRecords);
+      const netRows=eachRecord(get("nets")),plainNets=fullRecords&&netNames(streams,false);
+      const names=netNames(streams,!!fullRecords,sharedNet);netColors(netRows,names);
+      names.forEach((net,i)=>{
+        nets.set(i,net);if(plainNets&&net!==plainNets[i]&&!isLib)doc.sourceRecordVersion=Number(fullRecords);
         evidence?.("Net",dataPath("nets")+"#"+i,"kept");
       });
       if(drillDrawing && board.DRILLSYMBOLASENUM==="0"){

@@ -274,7 +274,8 @@ const packSch = recs => {
     "RECORD=41|OWNERINDEX=1|OWNERPARTID=-1|NAME=Secret|TEXT=S|ISHIDDEN=T",
     "RECORD=29|LOCATION.X=250|LOCATION.Y=200|COLOR=255",
     "RECORD=22|LOCATION.X=600|LOCATION.Y=100|COLOR=32768|SYMBOL=Thin Cross|ISACTIVE=T|SUPPRESSALL=T",
-    "RECORD=209|LOCATION.X=600|LOCATION.Y=400|CORNER.X=700|CORNER.Y=450|TEXT=Read me|COLOR=255|AREACOLOR=65535|ISSOLID=T|FONTID=3|ALIGNMENT=2|TEXTMARGIN=5|AUTHOR=Someone|WORDWRAP=T|CLIPTORECT=T",
+    "RECORD=209|LOCATION.X=600|LOCATION.Y=400|CORNER.X=700|CORNER.Y=450|TEXT=Read me|COLOR=255|TEXTCOLOR=16711680|AREACOLOR=65535|ISSOLID=T|FONTID=3|ALIGNMENT=2|TEXTMARGIN=5|AUTHOR=Someone|WORDWRAP=T|CLIPTORECT=T",
+    "RECORD=28|LOCATION.X=600|LOCATION.Y=300|CORNER.X=700|CORNER.Y=350|TEXT==Title|TEXTCOLOR=255|FONTID=1|ALIGNMENT=1|WORDWRAP=T|CLIPTORECT=T",
   ];
   const make = sheet => { const files = [{name:"Made.SchDoc", bytes:packSch(sheet)}]; return {files, entries:C.census(files), imported:WaffleTranslators.import(files, {name:"made", source_rules:"use"})}; };
   const made = make(sheet);
@@ -348,8 +349,10 @@ const packSch = recs => {
     ["Rectangle (RECORD=14).ISSOLID", m => { items(m).filter(i => i.kind === "graphic")[1].fill = true; }],
     ...looks("Text (RECORD=4)", m => def(m).symbol.shapes.find(s => s.text === "NOTE").schPaint, {COLOR:"ink", FONTID:"family", ORIENTATION:"angle", JUSTIFICATION:"baseline"}),
     ...looks("Text (RECORD=4)", m => kind(m, "label").schPaint, {COLOR:"ink", FONTID:"size", ORIENTATION:"angle", JUSTIFICATION:"align"}),
-    ...["COLOR", "FONTID", "ALIGNMENT", "TEXTMARGIN", "AUTHOR"].map(f => ["Note (RECORD=209)." + f, silent(209)]),
+    ...["FONTID", "ALIGNMENT", "TEXTMARGIN", "AUTHOR"].map(f => ["Note (RECORD=209)." + f, silent(209)]),
     ...looks("Note (RECORD=209)", m => kind(m, "textframe"), {AREACOLOR:"fill", ISSOLID:"fill", FONTID:"size"}),
+    ...looks("Note (RECORD=209)", m => kind(m, "textframe").schPaint, {COLOR:"ink", TEXTCOLOR:"textInk"}),
+    ["TextFrame (RECORD=28).TEXTCOLOR", m => { items(m).find(i => i.richText).richText.blocks[0].runs[0].color = "#000080"; }],
     ["Note (RECORD=209).WORDWRAP", (m, imp, e) => { of(e, 209).WORDWRAP = "F"; }],
     // The sheet's own look.
     ...looks("SheetSettings (RECORD=31)", m => doc(m).schDrawing, {AREACOLOR:"paper", BORDERON:"border", CUSTOMXZONES:"zonesX", CUSTOMYZONES:"zonesY", SHEETNUMBERSPACESIZE:"zones"}),
@@ -365,13 +368,15 @@ const packSch = recs => {
   for (const [id, edit] of LOSSES) rejects(made, id, edit);
   // Altium leaves a 0 out: without these fields the same records are black, and the pins inputs. What the importer once read
   // instead, dark red, navy and passive, is lost.
-  const bare = make(sheet.map(r => r.replace(/\|(?:COLOR|TEXTCOLOR|ELECTRICAL)=\d+/g, "").replace(/(RECORD=14\b.*)\|AREACOLOR=\d+/, "$1"))), part = m => kind(m, "part").schPaint;
+  const bare = make(sheet.map(r => r.replace(/\|(?:COLOR|TEXTCOLOR|ELECTRICAL)=\d+/g, "").replace(/(RECORD=(?:14|18|209)\b.*)\|AREACOLOR=\d+/, "$1"))), part = m => kind(m, "part").schPaint;
   assert.deepEqual(census(bare).filter(r => !r.pass).map(r => r.id + " " + (r.detail || [])[0]), []);
   const ZEROS = [["Wire (RECORD=27)", m => kind(m, "wire").schPaint, "#000080"], ["NetLabel (RECORD=25)", m => kind(m, "netlabel").schPaint, "#000080"], ["Junction (RECORD=29)", m => kind(m, "junction").schPaint, "#800000"],
     ["Port (RECORD=18)", m => port(m).schPaint, "#800000"], ["PowerPort (RECORD=17)", m => items(m).find(i => i.schPaint?.offSheet).schPaint, "#000080"], ["Text (RECORD=4)", m => kind(m, "label").schPaint, "#000080"],
     ["Text (RECORD=4)", m => def(m).symbol.shapes.find(s => s.text === "NOTE").schPaint, "#000080"], ["Rectangle (RECORD=14)", m => def(m).symbol.shapes.find(s => s.closed).schPaint, "#800000"],
     ["Designator (RECORD=34)", m => part(m).ref, "#000080"], ["Parameter (RECORD=41)", m => part(m).parameters.Grade, "#000080"]].map(([id, of, ink]) => [id + ".COLOR", m => { of(m).ink = ink; }]);
   ZEROS.push(["Port (RECORD=18).TEXTCOLOR", m => { port(m).schPaint.textInk = "#800000"; }], ["Rectangle (RECORD=14).AREACOLOR", m => { def(m).symbol.shapes.find(s => s.closed).schPaint.fill = "#ffffb0"; }],
+    ["Port (RECORD=18).AREACOLOR", m => { port(m).schPaint.paper = "#ffff80"; }], ["Note (RECORD=209).AREACOLOR", m => { kind(m, "textframe").fill = "#ffffff"; }],
+    ["Note (RECORD=209).COLOR", m => { delete kind(m, "textframe").schPaint; }], ["Note (RECORD=209).TEXTCOLOR", m => { kind(m, "textframe").schPaint.textInk = "#000080"; }],
     ["NoERC (RECORD=22).COLOR", m => { delete kind(m, "noerc").color; }], ["Pin (RECORD=2).ELECTRICAL", m => { def(m).symbol.pins[0].electrical = "passive"; }]);
   for (const [id, edit] of ZEROS) rejects(bare, id, edit);
   CASES.push(...LOSSES, ...ZEROS);

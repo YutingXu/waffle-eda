@@ -122,7 +122,7 @@ they refill such a pour with its own clearance alone, and their check of the cop
 
 The immutable `altium-details` project carries the optional field `sourceDetailVersion: 1` on a sheet and a board. An Altium
 import writes it since it reads details that earlier imports left out or read otherwise, among them: the alternate functions of a
-pin and the switches of its own text places, the fill and text height of a text frame, a colour or pin type that the file leaves
+pin and the switches of its own text places, the fill, colours and text height of a text frame, a colour or pin type that the file leaves
 out because it is 0, texts in the record of another part of a component, mask openings set by a rule, the colours and loss
 tangents of the layer stack, and the colours of nets. A copy of the original Altium file compares the design with the same
 reading, so a design without the field copies as 0.8.10 read it ([stored imports](../tests/fixtures/altium/reads-0.8.10)). When a

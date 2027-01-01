@@ -69,7 +69,7 @@ globalThis.WaffleSCH = (() => {
           const data=WaffleZip.inflateZlib(payload.subarray(from+4),1048576,false,"Pin data");
           if(pin)Object.assign(pin,PIN_STREAMS[leaf](new DataView(data.buffer,data.byteOffset,data.byteLength)));
         }
-      }catch{unread.push(leaf);/* silent: reported (the library's notes) */}
+      }catch{unread.push(leaf);/* silent: probe, and the library's notes say it */}
     }
     return unread;
   }
@@ -190,7 +190,7 @@ globalThis.WaffleSCH = (() => {
     // Altium writes BORDERON like the grid flags, only when on, so absent means the border is off. It is
     // read as on here only because Waffle draws zones inside the border (zoneLayout): the three Mosaic
     // template sheets leave BORDERON out, and Altium still draws their zones, which are not tied to the border.
-    return {width:w,height:h,paper:ink(r,"AREACOLOR","#fffff8"),border:r.BORDERON===undefined||isTrue(r.BORDERON),
+    return {width:w,height:h,paper:R.colorHex(r.AREACOLOR)||"#fffff8",border:r.BORDERON===undefined||isTrue(r.BORDERON),
       grid:mm(r,"VISIBLEGRIDSIZE")||2.54,showGrid:sheetFlag(r,"VISIBLEGRIDON"),
       zonesX:Math.max(1,Math.min(32,numeric(r.CUSTOMXZONES,6))),zonesY:Math.max(1,Math.min(26,numeric(r.CUSTOMYZONES,4))),
       zones:r.SHEETNUMBERSPACESIZE!==undefined?numeric(r.SHEETNUMBERSPACESIZE)>0:!isTrue(r.HIDEZONES),
@@ -762,10 +762,11 @@ globalThis.WaffleSCH = (() => {
         if((t===28 || t===209) && doc && !c) {
           const end=at(r,"CORNER"),x=Math.min(position[0],end[0]),y=Math.min(position[1],end[1]),
             value=String(r.TEXT || "").replace(/~1/g,"\n"),richText=liveString(value);
+          if(richText&&appearance&&detail)richText.blocks[0].runs[0].color=ink(r,"TEXTCOLOR","#000000");
           addItem({id:A.id(),kind:"textframe",x,y,w:Math.max(.1,Math.abs(end[0]-position[0])),h:Math.max(.1,Math.abs(end[1]-position[1])),
-            text:value,border:isTrue(r.SHOWBORDER),...(appearance&&detail?{...(isTrue(r.ISSOLID)?{fill:ink(r,"AREACOLOR","#ffffff")}:{}),size:textPaint(r,fonts).size}:{}),...(t===209?{note:true}:{}),...(richText?{richText}:{})},idx);
+            text:value,border:isTrue(r.SHOWBORDER),...(appearance&&detail?{...(isTrue(r.ISSOLID)?{fill:ink(r,"AREACOLOR","#ffffff")}:{}),size:textPaint(r,fonts).size,schPaint:{ink:ink(r,"COLOR","#000000"),textInk:ink(r,"TEXTCOLOR","#000000")}}:{}),...(t===209?{note:true}:{}),...(richText?{richText}:{})},idx);
           // Waffle wraps and clips such a text, and aligns it left (1).
-          const lost=[(r.COLOR??r.TEXTCOLOR)!=null&&"line and text colour",r.FONTID!=null&&"font face",numeric(r.ALIGNMENT)!==1&&"alignment",
+          const lost=[r.FONTID!=null&&"font face",numeric(r.ALIGNMENT)!==1&&"alignment",
             (r.TEXTMARGIN??r.TEXTMARGIN_FRAC)!=null&&"text margin",r.AUTHOR&&"author"].filter(Boolean);
           if(lost.length)approximated("Not kept of this text: "+lost.join(", ")+".");
           recognized++;continue;

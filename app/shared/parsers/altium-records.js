@@ -17,6 +17,14 @@ globalThis.WaffleAltiumRecords = (() => {
   const cp1252 = new TextDecoder("windows-1252"), utf8 = new TextDecoder(), utf8Enc = new TextEncoder();
 
   const dict = obj => Object.freeze(Object.assign(Object.create(null), obj));
+  // The options that read a source again as the import of this design did (the stamps on it, docs/format-versioning.md).
+  function readOptions(doc) {
+    const kind=doc.kind, drawing=kind==="pcb"?doc.pcbDrawing:doc.schDrawing;
+    return {kind,appearance:!!drawing,drillDrawing:!!doc.sourceDrillDrawing,textPlacement:drawing?.textPlacement||false,nativeText:!!drawing?.nativeText,
+      legacyArcPaths:doc.sourceArcVersion!==1,locks:doc.sourceLockVersion===1,unions:doc.sourceUnionVersion===1,smartUnions:doc.sourceMeanderVersion===1,
+      rigidFlex:doc.sourceFlexVersion===1,highLayers:doc.sourceLayerVersion===1,legacySheet:!doc.sourceSheetVersion,detail:doc.sourceDetailVersion===1,fullRecords:doc.sourceRecordVersion||0,
+      bodyGeometry:!!doc.bodyModelVersion,hasOrigin:kind!=="pcb"||Object.hasOwn(doc,"origin")};
+  }
   // Windows-1252 0x80..0x9F Unicode codepoints.
   const CP1252 = dict({
     0x20ac: 0x80, 0x201a: 0x82, 0x192: 0x83, 0x201e: 0x84, 0x2026: 0x85, 0x2020: 0x86, 0x2021: 0x87, 0x2c6: 0x88,
@@ -1088,7 +1096,7 @@ globalThis.WaffleAltiumRecords = (() => {
     frame, properties, propertyRecord, asciiPropertyRecord, decodeAsciiUtf8Line, textLine,
     cleanField, record, encodeWideText, decodeWideText, wideStringRows, wideStrings, encodeParamText, decodeParamText,
     concatBytes, u32Bytes, binaryFrame, textBlock, shortStringBytes, shortStringBlock, readShortString,
-    schLibSectionKeys, pcbLibSectionKeys, parseSwapIdPart, formatSwapIdPart, pinAlternates, pinFunctions, readBinaryPin, writeBinaryPin, modelRecords, componentValue, componentParameters, placedPart, pinLeads, colorHex, colorRef, lineWidthCode, justCode, textOrient, strokeFields, fillFields, fontTable,
+    schLibSectionKeys, pcbLibSectionKeys, parseSwapIdPart, formatSwapIdPart, pinAlternates, pinFunctions, readBinaryPin, writeBinaryPin, modelRecords, readOptions, componentValue, componentParameters, placedPart, pinLeads, colorHex, colorRef, lineWidthCode, justCode, textOrient, strokeFields, fillFields, fontTable,
     uniqueId, guid,
     pcbLayerFromAltium, highMechanical, pcbLayerToName, pcbLayerToByte, pcbCopperCode, pcbCopperStackIndex,
     V7_LAYER_BY_BYTE, v7LayerId,

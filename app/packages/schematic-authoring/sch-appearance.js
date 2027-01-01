@@ -768,15 +768,17 @@ globalThis.WaffleSchAppearance = (() => {
     const k=item.schSource;
     return Number.isInteger(k?.record)&&typeof k.role==="string"?k.record+":"+k.role:null;
   }
-  const fingerprints=new WeakMap();
-  function symbolFingerprint(symbol,cache=fingerprints){
+  // The saved fingerprint (schRestored.definitions) leaves only the styling out. Whether a symbol is still drawn as in the
+  // source does not depend on its pins' types and functions, which an import may read otherwise than an earlier one.
+  const fingerprints=new WeakMap(),STYLE=new Set(["schPaint"]),UNDRAWN=new Set(["schPaint","electrical","alternates"]);
+  function symbolFingerprint(symbol,cache=fingerprints,leaveOut=STYLE){
     if(!symbol)return "";
     let value=cache.get(symbol);
     if(value)return value;
     // Project serialization sorts object keys. Hash the drawing without import-only
     // styling, preserving the order of the pins, primitives and vertices.
     const data=JSON.stringify(A.definitionGeometry({symbol}).symbol,(key,obj)=>{
-      if(key==="schPaint")return undefined;
+      if(leaveOut.has(key))return undefined;
       if(!obj||typeof obj!=="object"||Array.isArray(obj))return obj;
       return Object.fromEntries(Object.keys(obj).sort().map(k=>[k,obj[k]]));
     });
@@ -806,12 +808,12 @@ globalThis.WaffleSchAppearance = (() => {
       if(item.kind==="part"){
         const def=defs.get(item.def),ref=originalDefs.get(other.def);
         if(!def?.symbol || !ref?.symbol || def.name!==ref.name || def.sourceSymbolShapes ||
-           symbolFingerprint(def.symbol,cache)!==symbolFingerprint(ref.symbol,cache)){
+           symbolFingerprint(def.symbol,cache,UNDRAWN)!==symbolFingerprint(ref.symbol,cache,UNDRAWN)){
           custom++;
         }else{
           style.symbol=item.def;
           if(!Object.hasOwn(appearance.definitions,item.def)){
-            appearance.definitions[item.def]={fingerprint:symbolFingerprint(def.symbol,cache),
+            appearance.definitions[item.def]={fingerprint:symbolFingerprint(def.symbol),
               shapes:ref.symbol.shapes.map(s=>s.schPaint||null),pins:ref.schDrawing?.pins||[],...(ref.schDrawing?.pinFont?{pinFont:ref.schDrawing.pinFont}:{})};
           }
         }
