@@ -9,14 +9,13 @@
 globalThis.WaffleCollabPair = (() => {
   const G = globalThis;
   const OFFER = "atrium-offer.", REPLY = "atrium-reply.", PIECE = 16 * 1024, GATHER = 3000;
-  const MAX_CODE = 48 * 1024, MAX_JSON = 96 * 1024, MAX_MESSAGE = 2 * 1024 * 1024, STALL = 4 * 1024 * 1024, PEERS = 16;
+  const MAX_CODE = 48 * 1024, MAX_JSON = 96 * 1024, MAX_MESSAGE = 2 * 1024 * 1024, MAX_PIECES = 4096, STALL = 4 * 1024 * 1024, PEERS = 16;
   const OFFER_TTL = 10 * 60 * 1000, ANSWER_TTL = 30 * 60 * 1000, JOIN_TIMEOUT = 10 * 1000, PRE_JOIN_MAX = 8 * 1024;
   const HUB_RATE = Object.freeze({window: 10000, messages: 1200, bytes: 32 * 1024 * 1024, joinsPerMin: 30});
   const unrefTimer = t => { if (t && typeof t === "object" && typeof (/** @type {any} */ (t)).unref === "function") (/** @type {any} */ (t)).unref(); return t; };
   const hex = n => [...G.crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, "0")).join("");
-  const enc = new TextEncoder(), dec = new TextDecoder();
-  const CID_ASCII = /^[\x21-\x7e]{1,32}$/;
   const toBytes = d => d instanceof Uint8Array ? d : d instanceof ArrayBuffer ? new Uint8Array(d) : ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : null;
+  const concatBytes = (parts, size) => { const all = new Uint8Array(size); let at = 0; for (const p of parts) { all.set(p, at); at += p.byteLength; } return all; };
   const b64u = bytes => { let s = ""; for (const b of bytes) s += String.fromCharCode(b); return G.btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
   const unb64u = text => Uint8Array.from(G.atob(text.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
 
@@ -31,9 +30,7 @@ globalThis.WaffleCollabPair = (() => {
       if (size > limit) { out.cancel(); throw Error("too large"); }
       parts.push(value);
     }
-    const all = new Uint8Array(size); let at = 0;
-    for (const p of parts) { all.set(p, at); at += p.length; }
-    return all;
+    return concatBytes(parts, size);
   }
   // "atrium-offer.z.<base64url deflate-raw JSON>" ("j." where CompressionStream is missing).
   async function pack(prefix, obj) {
@@ -130,31 +127,25 @@ globalThis.WaffleCollabPair = (() => {
         }
       },
       close() { try { dc.close(); } catch { /* closed */ } }};
-    let parts = [], size = 0, binParts = [], binSize = 0;
+    let reasm = null;
     dc.onmessage = e => {
-      const bin = toBytes(e.data);
-      if (bin) {
-        if (!bin.byteLength || (bin[0] !== 0x2B && bin[0] !== 0x2E) || parts.length) { s.close(); return; }
-        const body = bin.subarray(1);
-        binSize += body.byteLength;
-        if (binSize > MAX_MESSAGE) { s.close(); return; }
-        binParts.push(body);
-        if (bin[0] === 0x2B) return;
-        const full = new Uint8Array(binSize);
-        let at = 0;
-        for (const p of binParts) { full.set(p, at); at += p.byteLength; }
-        binParts = []; binSize = 0;
-        s.onmessage?.(full);
-        return;
-      }
-      const d = typeof e.data === "string" ? e.data : "";
-      if (!d || (d[0] !== "+" && d[0] !== ".") || binParts.length) { s.close(); return; }
-      size += d.length;
-      if (size > MAX_MESSAGE) { s.close(); return; }
-      parts.push(d.slice(1));
-      if (d[0] === "+") return;
-      const text = parts.join(""); parts = []; size = 0;
-      s.onmessage?.(text);
+      const bin = toBytes(e.data), isBin = !!bin;
+      if (!isBin && typeof e.data !== "string") { s.close(); return; }
+      const len = isBin ? bin.byteLength : e.data.length;
+      if (!len) { s.close(); return; }
+      const tag = isBin ? bin[0] : e.data.charCodeAt(0);
+      if (tag !== 0x2B && tag !== 0x2E) { s.close(); return; }   // '+' (0x2B) or '.' (0x2E)
+      if (reasm && reasm.bin !== isBin) { reasm = null; s.close(); return; }
+      const body = isBin ? bin.subarray(1) : e.data.slice(1);
+      const bodyLen = isBin ? body.byteLength : body.length;
+      if (tag === 0x2B && !bodyLen) { reasm = null; s.close(); return; }
+      const r = reasm || (reasm = {bin: isBin, parts: [], size: 0});
+      r.size += bodyLen;
+      if (r.size > MAX_MESSAGE || r.parts.length >= MAX_PIECES) { reasm = null; s.close(); return; }
+      r.parts.push(body);
+      if (tag === 0x2B) return;
+      reasm = null;
+      s.onmessage?.(isBin ? concatBytes(r.parts, r.size) : r.parts.join(""));
     };
     dc.addEventListener("close", () => s.onclose?.());
     return s;
@@ -238,65 +229,38 @@ globalThis.WaffleCollabPair = (() => {
       const rate = {start: Date.now(), n: 0, bytes: 0};
       const entry = {sock, clear() { clearTimeout(joinTimer); joinTimer = 0; pending.delete(entry); }};
       pending.add(entry);
+      const drop = () => { entry.clear(); sock.onmessage = null; sock.close(); };
+      const overRate = bytes => {
+        if (owner) return false;
+        const at = Date.now();
+        if (at - rate.start > rateCfg.window) { rate.start = at; rate.n = 0; rate.bytes = 0; }
+        rate.n++; rate.bytes += bytes;
+        return rate.n > rateCfg.messages || rate.bytes > rateCfg.bytes;
+      };
       if (!owner) {
         joinTimer = /** @type {any} */ (unrefTimer(setTimeout(() => {
-          entry.clear();
-          if (!id) { sock.onmessage = null; sock.close(); }
+          if (!id) drop(); else entry.clear();
         }, joinTimeout)));
       }
       sock.onmessage = data => {
         const bin = toBytes(data);
         if (bin) {
-          if (!id || bin.byteLength > MAX_MESSAGE) { entry.clear(); sock.close(); return; }
-          if (!owner) {
-            const at = Date.now();
-            if (at - rate.start > rateCfg.window) { rate.start = at; rate.n = 0; rate.bytes = 0; }
-            rate.n++; rate.bytes += bin.byteLength;
-            if (rate.n > rateCfg.messages || rate.bytes > rateCfg.bytes) { entry.clear(); sock.onmessage = null; sock.close(); return; }
-          }
-          if (bin.byteLength < 4 || bin[0] !== 0x51 || bin[1] > 3 || (bin[2] & 0x04) !== 0) { entry.clear(); sock.close(); return; }
-          const lane = bin[1], flags = bin[2], routeMode = flags & 0x03, addrField = bin[3];
-          if (routeMode !== 0x01 && routeMode !== 0x02) { entry.clear(); sock.close(); return; }
-          let payloadStart = 4, to;
-          if (routeMode === 0x01) {
-            if (addrField !== 0) { entry.clear(); sock.close(); return; }
-            to = [...members.keys()].filter(c => c !== id);
-          } else {
-            if (addrField < 1 || addrField > 64) { entry.clear(); sock.close(); return; }
-            let offset = 4;
-            const wanted = new Set();
-            for (let i = 0; i < addrField; i++) {
-              if (offset >= bin.byteLength) { entry.clear(); sock.close(); return; }
-              const cidLen = bin[offset++];
-              if (cidLen < 1 || cidLen > 32 || offset + cidLen > bin.byteLength) { entry.clear(); sock.close(); return; }
-              const cid = dec.decode(bin.subarray(offset, offset + cidLen));
-              if (!CID_ASCII.test(cid)) { entry.clear(); sock.close(); return; }
-              wanted.add(cid);
-              offset += cidLen;
-            }
-            payloadStart = offset;
-            to = [...wanted].filter(c => c !== id && members.has(c));
-          }
-          const senderBytes = enc.encode(id), payload = bin.subarray(payloadStart);
-          const out = new Uint8Array(4 + senderBytes.byteLength + payload.byteLength);
-          out[0] = 0x51; out[1] = lane; out[2] = (flags & ~0x03) | 0x04; out[3] = senderBytes.byteLength;
-          out.set(senderBytes, 4); out.set(payload, 4 + senderBytes.byteLength);
+          if (!id || bin.byteLength > MAX_MESSAGE || overRate(bin.byteLength)) { drop(); return; }
+          const T = G.WaffleCollabTransport;
+          const parsed = T?.parseClientBinaryFrame?.(bin);
+          const out = parsed ? T?.rewriteSenderBinaryFrame?.(parsed, id) : null;
+          if (!parsed || !out) { drop(); return; }
+          const to = parsed.to ? parsed.to.filter(c => c !== id && members.has(c)) : [...members.keys()].filter(c => c !== id);
           for (const c of to) {
             const m = members.get(c);
             if (!m) continue;
-            if (lane === 2 && m.sock.bufferedAmount > STALL / 4) continue;   // shed transient frames without closing
+            if (parsed.lane === 2 && m.sock.bufferedAmount > STALL / 4) continue;   // shed transient frames without closing
             deliver(c, out);
           }
           return;
         }
         const text = data;
-        if (typeof text !== "string" || text.length > (id ? MAX_MESSAGE : PRE_JOIN_MAX)) { entry.clear(); sock.close(); return; }
-        if (!owner) {
-          const at = Date.now();
-          if (at - rate.start > rateCfg.window) { rate.start = at; rate.n = 0; rate.bytes = 0; }
-          rate.n++; rate.bytes += text.length;
-          if (rate.n > rateCfg.messages || rate.bytes > rateCfg.bytes) { entry.clear(); sock.onmessage = null; sock.close(); return; }
-        }
+        if (typeof text !== "string" || text.length > (id ? MAX_MESSAGE : PRE_JOIN_MAX) || overRate(text.length)) { drop(); return; }
         let m; try { m = JSON.parse(text); } catch { return; }
         if (!m || typeof m !== "object") return;
         if (!id) {
@@ -319,8 +283,16 @@ globalThis.WaffleCollabPair = (() => {
           return;
         }
         if (m.t === "m" && typeof m.d === "string") {
-          const out = JSON.stringify({t: "m", d: m.d, from: id});
-          const to = Array.isArray(m.to) ? m.to.slice(0, 64).filter(c => c !== id && members.has(c)) : [...members.keys()].filter(c => c !== id);
+          const payload = {t: "m", d: m.d, from: id};
+          if (m.b === 1) {
+            payload.b = 1;
+            if (Number.isInteger(m.l) && m.l >= 0 && m.l <= 3) payload.l = m.l;
+            if (Number.isInteger(m.f)) payload.f = m.f & 0xff;
+          }
+          const out = JSON.stringify(payload);
+          const to = Array.isArray(m.to)
+            ? [...new Set(m.to.slice(0, 64))].filter(c => typeof c === "string" && c !== id && members.has(c))
+            : [...members.keys()].filter(c => c !== id);
           for (const c of to) deliver(c, out);
         } else if (m.t === "sig" && typeof m.d === "string" && m.d.length <= 64 * 1024 && typeof m.to === "string" && m.to !== id) send(m.to, {t: "sig", from: id, d: m.d});
         else if (m.t === "p") send(id, {t: "p"});   // the keepalive's answer, as the relay gives it
@@ -348,9 +320,16 @@ globalThis.WaffleCollabPair = (() => {
   function forward(sock, url, WS = G.WebSocket) {
     const ws = new WS(url), early = [];
     ws.binaryType = "arraybuffer";
-    let gone = false;
-    const end = () => { if (gone) return; gone = true; try { ws.close(); } catch { /* closed */ } sock.close(); };
-    ws.onopen = () => { for (const t of early.splice(0)) ws.send(t); };
+    let gone = false, earlyBytes = 0;
+    const sizeOf = d => typeof d === "string" ? d.length : (toBytes(d)?.byteLength || 0);
+    const end = () => { if (gone) return; gone = true; early.length = 0; earlyBytes = 0; try { ws.close(); } catch { /* closed */ } sock.close(); };
+    ws.onopen = () => {
+      for (const t of early.splice(0)) {
+        if (ws.bufferedAmount > STALL) { end(); return; }
+        ws.send(t);
+      }
+      earlyBytes = 0;
+    };
     ws.onmessage = e => {
       const bin = toBytes(e.data);
       if (typeof e.data === "string" || bin) {
@@ -359,7 +338,15 @@ globalThis.WaffleCollabPair = (() => {
       }
     };
     ws.onclose = end; ws.onerror = end;
-    sock.onmessage = data => { if (ws.readyState === 1) ws.send(data); else if (early.length < 64) early.push(data); else end(); };
+    sock.onmessage = data => {
+      const sz = sizeOf(data);
+      if (ws.readyState === 1) {
+        if (ws.bufferedAmount > STALL) end();
+        else ws.send(data);
+      } else if (early.length < 64 && earlyBytes + sz <= STALL) {
+        early.push(data); earlyBytes += sz;
+      } else end();
+    };
     sock.onclose = end;
   }
 
@@ -370,24 +357,31 @@ globalThis.WaffleCollabPair = (() => {
     dc.binaryType = "arraybuffer";
     return {pc, dc};
   };
-  // Host: one code for one guest. carry(sock): what to do with the guest's connection (hub.attach, or
-  // forward to the relay). accept(reply) finishes the pairing.
-  async function offer(invite, carry, RTC = G.RTCPeerConnection) {
-    invite?.supersede?.close?.();
-    const {pc, dc} = newPc(RTC), id = hex(4);
-    const ttl = Number.isFinite(invite?.ttl) && invite.ttl > 0 ? invite.ttl : OFFER_TTL;
-    let code, candidates;
+  async function gatherSdp(RTC, setup, encode) {
+    const {pc, dc} = newPc(RTC);
     try {
-      await pc.setLocalDescription(await pc.createOffer());
+      await setup(pc);
       await gathered(pc);
       const sdp = pc.localDescription?.sdp || "";
-      candidates = inspectCandidates(sdp);
+      const candidates = inspectCandidates(sdp);
       if (!candidates.count) throw Error("No network addresses were gathered for pairing. Check local network permissions or firewall settings, then try again.");
-      code = await pack(OFFER, {v: 1, i: id, sdp, k: invite.roomKey, s: invite.salt || undefined, h: invite.host || undefined, n: invite.name || undefined, r: invite.relayed ? 1 : undefined});
+      const code = await encode(sdp);
+      return {pc, dc, code, candidates};
     } catch (e) {
       try { pc.close(); } catch { /* silent: best-effort-cleanup */ }
       throw e;
     }
+  }
+  // Host: one code for one guest. carry(sock): what to do with the guest's connection (hub.attach, or
+  // forward to the relay). accept(reply) finishes the pairing.
+  async function offer(invite, carry, RTC = G.RTCPeerConnection) {
+    invite?.supersede?.close?.();
+    const id = hex(4), ttl = Number.isFinite(invite?.ttl) && invite.ttl > 0 ? invite.ttl : OFFER_TTL;
+    const {pc, dc, code, candidates} = await gatherSdp(
+      RTC,
+      async p => p.setLocalDescription(await p.createOffer()),
+      sdp => pack(OFFER, {v: 1, i: id, sdp, k: invite.roomKey, s: invite.salt || undefined, h: invite.host || undefined, n: invite.name || undefined, r: invite.relayed ? 1 : undefined})
+    );
     let done = false, closed = false, expired = false, accepting = false;
     const expiresAt = Date.now() + ttl;
     const close = () => {
@@ -404,13 +398,17 @@ globalThis.WaffleCollabPair = (() => {
       }
     }, ttl));
     pc.addEventListener?.("connectionstatechange", () => { if (pc.connectionState === "failed") close(); });
+    const assertAcceptable = () => {
+      if (expired) throw Error("This pairing code expired. Create a new one.");
+      if (closed) throw Error("This pairing code was closed. Create a new one.");
+      if (done || accepting) throw Error("This pairing code was already used. Create a new one for each guest.");
+    };
     return {code, id, pc, expiresAt, candidates,
       expired: () => expired,
       async accept(text) {
-        if (expired) throw Error("This pairing code expired. Create a new one.");
-        if (closed) throw Error("This pairing code was closed. Create a new one.");
-        if (done || accepting) throw Error("This pairing code was already used. Create a new one for each guest.");
+        assertAcceptable();
         const r = await unpack(REPLY, text);
+        assertAcceptable();
         if (r.i !== id) throw Error("This reply belongs to another pairing code.");
         accepting = true;
         clearTimeout(ttlTimer);
@@ -435,20 +433,11 @@ globalThis.WaffleCollabPair = (() => {
     const o = await unpack(OFFER, text);
     if (typeof o.k !== "string" || o.k.length > 128 || (o.s !== undefined && !/^[A-Za-z0-9_-]{16,64}$/.test(o.s)) ||
         (o.h !== undefined && !/^p[A-Za-z0-9_-]{8,64}$/.test(o.h))) throw Error("The code is damaged. Copy it again, whole.");
-    const {pc, dc} = newPc(RTC);
-    let code, candidates;
-    try {
-      await pc.setRemoteDescription({type: "offer", sdp: o.sdp});
-      await pc.setLocalDescription(await pc.createAnswer());
-      await gathered(pc);
-      const sdp = pc.localDescription?.sdp || "";
-      candidates = inspectCandidates(sdp);
-      if (!candidates.count) throw Error("No network addresses were gathered for pairing. Check local network permissions or firewall settings, then try again.");
-      code = await pack(REPLY, {v: 1, i: o.i, sdp});
-    } catch (e) {
-      try { pc.close(); } catch { /* silent: best-effort-cleanup */ }
-      throw e;
-    }
+    const {pc, dc, code, candidates} = await gatherSdp(
+      RTC,
+      async p => { await p.setRemoteDescription({type: "offer", sdp: o.sdp}); await p.setLocalDescription(await p.createAnswer()); },
+      sdp => pack(REPLY, {v: 1, i: o.i, sdp})
+    );
     let used = false, closed = false;
     const close = () => {
       if (closed) return;

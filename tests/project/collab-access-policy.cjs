@@ -16,7 +16,9 @@ const PEER_C = "p" + "C".repeat(22);
 
 // ---- defaults & constants ----------------------------------------------------------------------
 assert.equal(P.PREF_KEY, "collab.accessPolicy");
-assert.deepEqual(P.defaults(), {includeTailscale: true, allowlist: [], blocklist: []});
+assert.equal(P.constants.SCHEMA_VERSION, 1);
+assert.deepEqual(P.defaults(), {version: 1, includeTailscale: true, allowlist: [], blocklist: []});
+assert.deepEqual(P.DEFAULT_POLICY, {version: 1, includeTailscale: true, allowlist: [], blocklist: []});
 assert.equal(P.constants.DEFAULT_SSH_PORT, 22);
 assert.equal(P.constants.DEFAULT_REMOTE_PORT, 48765);
 assert.equal(P.constants.TAILSCALE_V4, "100.64.0.0/10");
@@ -29,22 +31,26 @@ assert.deepEqual(P.normalizePolicy(undefined), P.defaults());
 assert.deepEqual(P.normalizePolicy({}), P.defaults());
 assert.deepEqual(
   P.normalizePolicy({
+    version: 1,
     includeTailscale: false,
     allowlist: [" 192.168.1.99/24 ", "192.168.1.0/24", "*.TS.NET", PEER_A, "peer:" + PEER_A],
     blocklist: ["fd7a:115c:a1e0:0:0:0:0:1/48", "fd7a:115c:a1e0::/48"]
   }),
   {
+    version: 1,
     includeTailscale: false,
     allowlist: ["192.168.1.99/24", "*.TS.NET", PEER_A],
     blocklist: ["fd7a:115c:a1e0:0:0:0:0:1/48"]
   }
 );
 
-// Malformed or corrupt stored policies MUST fail CLOSED (never silently allow-all).
+// Malformed or corrupt stored policies (including unsupported version) MUST fail CLOSED.
 const corruptPolicies = [
   "bad",
   42,
   [],
+  {version: 2, includeTailscale: true, allowlist: [], blocklist: []},
+  {version: "1", includeTailscale: true, allowlist: [], blocklist: []},
   {includeTailscale: "yes", allowlist: [], blocklist: []},
   {blocklist: "10.0.0.0/8"},
   {allowlist: "192.168.1.0/24"},
@@ -243,7 +249,19 @@ assert.equal(P.validateEntry("dgx").kind, "host");
 assert.equal(P.validateEntry("ssh://alice@dgx").kind, "ssh");
 assert.equal(P.validateEntry(PEER_A).kind, "peer");
 assert.equal(P.validateEntry("peer:pShort_1234").kind, "peer");
-for (const bad of ["", "   ", "*", "*.a.*.ts.net", "999.1.2.3", "10.0.0.0/33", "fe80::1%en0", "peer:bad", "has space", "a;b"])
+// RB04: 23-char lowercase hyphenated hostname starting with "p" is a host, never a peer ID.
+assert.equal(P.validateEntry("prod-cadence-server-001").kind, "host");
+assert.equal(P.validateEntry("peer:prod-cadence-server-001").kind, "peer");
+const blockProdHost = {version: 1, includeTailscale: true, allowlist: [], blocklist: ["prod-cadence-server-001"]};
+assert.equal(P.evaluateTarget(blockProdHost, "wss://prod-cadence-server-001").allowed, false, "23-char p* hostname blocklist blocks wss://");
+assert.equal(P.evaluateTarget(blockProdHost, "ssh://alice@prod-cadence-server-001").allowed, false, "23-char p* hostname blocklist blocks ssh://");
+// RB04/RB10: ~/.ssh/config underscore aliases allowed in ssh:// targets & rules, refused as bare DNS hostnames.
+assert.equal(P.parseSshTarget("ssh://gpu_box", false).host, "gpu_box");
+assert.equal(P.parseSshTarget("ssh://alice@gpu_box:2222/48765", false).host, "gpu_box");
+assert.equal(P.validateEntry("ssh://gpu_box").canonical, "ssh://gpu_box");
+assert.equal(P.evaluateTarget({version: 1, includeTailscale: true, allowlist: ["ssh://gpu_box"], blocklist: []}, "ssh://alice@gpu_box").allowed, true);
+assert.equal(P.validateEntry("gpu_box").ok, false, "bare underscore hostname refused outside ssh://");
+for (const bad of ["", "   ", "*", "*.a.*.ts.net", "999.1.2.3", "10.0.0.0/33", "fe80::1%en0", "peer:bad", "has space", "a;b", "1.2.3.4::1", "1.2.3.4::5.6.7.8"])
   assert.equal(P.validateEntry(bad).ok, false, "invalid entry rejected: " + bad);
 
 const vl = P.validateList(["10.0.0.0/8", "bad entry", "*.ts.net", "10.0.0.1/99"]);
@@ -251,15 +269,34 @@ assert.equal(vl.ok, false);
 assert.equal(vl.valid.length, 2);
 assert.deepEqual(vl.invalid.map(x => x.index), [1, 3]);
 
+// RB10: ::ffff:a.b.c.d/96..128 folds to a single IPv4 CIDR (staying within 256-entry cap).
 const filters = P.listenerFilters({
+  version: 1,
   includeTailscale: false,
   allowlist: ["192.168.1.77/24", "::ffff:10.2.3.4/120", "*.ts.net", PEER_A, "ssh://dgx"],
   blocklist: ["192.168.1.50", "fd7a:115c:a1e0::/48", PEER_B]
 });
 assert.deepEqual(filters, {
   includeTailscale: false,
-  allowCidrs: ["192.168.1.0/24", "::ffff:a02:300/120", "10.2.3.0/24"],
+  allowCidrs: ["192.168.1.0/24", "10.2.3.0/24"],
   blockCidrs: ["192.168.1.50/32", "fd7a:115c:a1e0::/48"]
+});
+
+// RB04: non-CIDR target allowlist MUST fail closed on IP-based native LAN listeners.
+for (const nonCidrPolicy of [
+  {version: 1, includeTailscale: true, allowlist: ["*.ts.net"], blocklist: []},
+  {version: 1, includeTailscale: true, allowlist: ["ssh://dgx"], blocklist: []}
+]) {
+  const lf = P.listenerFilters(nonCidrPolicy);
+  assert.equal(lf.nonCidrAllow, true, "non-CIDR target allowlist sets nonCidrAllow: true");
+  assert.deepEqual(lf.allowCidrs, []);
+  assert.deepEqual(lf.blockCidrs, ["0.0.0.0/0", "::/0"], "non-CIDR target allowlist fails closed on LAN listeners");
+  assert.ok(typeof lf.reason === "string" && lf.reason.length > 0);
+}
+assert.deepEqual(P.listenerFilters({version: 1, includeTailscale: true, allowlist: [PEER_A], blocklist: []}), {
+  includeTailscale: true,
+  allowCidrs: [],
+  blockCidrs: []
 });
 
 const summary = P.describe({includeTailscale: true, allowlist: ["10.0.0.0/8", PEER_A], blocklist: ["10.1.0.0/16"]});
@@ -298,7 +335,9 @@ assert.equal(sshCidrV4.hostKind, "cidr");
 assert.equal(sshCidrV4.family, 4);
 assert.equal(sshCidrV4.prefix, 10);
 assert.equal(sshCidrV4.remotePort, null);
-assert.equal(P.validateEntry("ssh://100.64.1.5/10").canonical, "ssh://100.64.0.0/10");
+assert.equal(P.validateEntry("ssh://100.64.0.0/10").canonical, "ssh://100.64.0.0/10");
+// RB04: non-zero host bits on IPv4 SSH CIDR are refused so single-host /port rules cannot widen.
+assert.equal(P.validateEntry("ssh://100.64.1.5/10").ok, false, "IPv4 SSH CIDR with non-zero host bits refused");
 
 const sshCidrV6Bracket = P.parseSshTarget("ssh://[fd7a:115c:a1e0::/48]", true);
 assert.equal(sshCidrV6Bracket.hostKind, "cidr");
@@ -306,7 +345,19 @@ assert.equal(sshCidrV6Bracket.family, 6);
 assert.equal(sshCidrV6Bracket.prefix, 48);
 assert.equal(sshCidrV6Bracket.remotePort, null);
 assert.equal(P.validateEntry("ssh://[fd7a:115c:a1e0::/48]").canonical, "ssh://[fd7a:115c:a1e0::/48]");
-assert.equal(P.validateEntry("ssh://[fd7a:115c:a1e0::]/48").canonical, "ssh://[fd7a:115c:a1e0::/48]");
+// RB04: ssh://[::1]/80 MUST parse /80 as remotePort on single host ::1, NEVER widen to ::/80 CIDR.
+const sshV6RemotePort = P.parseSshTarget("ssh://[::1]/80", true);
+assert.equal(sshV6RemotePort.hostKind, "ip");
+assert.equal(sshV6RemotePort.family, 6);
+assert.equal(sshV6RemotePort.host, "::1");
+assert.equal(sshV6RemotePort.prefix, 128);
+assert.equal(sshV6RemotePort.remotePort, 80);
+assert.equal(P.validateEntry("ssh://[::1]/80").canonical, "ssh://[::1]/80");
+assert.equal(P.validateEntry("ssh://[fd7a:115c:a1e0::]/48").canonical, "ssh://[fd7a:115c:a1e0::]/48");
+const sshLoopbackPortAllow = {version: 1, includeTailscale: true, allowlist: ["ssh://[::1]/80"], blocklist: []};
+assert.equal(P.evaluateTarget(sshLoopbackPortAllow, "ssh://[::1]/80").allowed, true);
+assert.equal(P.evaluateTarget(sshLoopbackPortAllow, "ssh://[::2]/80").allowed, false, "ssh://[::1]/80 must not widen into ::/80 CIDR");
+assert.equal(P.evaluateTarget(sshLoopbackPortAllow, "ssh://[::1]/48765").allowed, false);
 
 const sshCidrWithPort = P.parseSshTarget("ssh://alice@100.64.0.0/10/48765", true);
 assert.equal(sshCidrWithPort.user, "alice");
@@ -339,5 +390,15 @@ assert.equal(P.evaluateTarget(sshCidrAllow, "ssh://bob@[fd7a:115c:a1e0::42]").al
 assert.equal(P.evaluateTarget(defPolicy, "not a target!").allowed, false);
 assert.equal(P.parseTarget({address: "192.168.1.20:48765"}).host, "192.168.1.20");
 assert.equal(P.parseTarget({url: "ws://[fd12::7]:48765"}).family, 6);
+// RB04: parseTarget object branch properly brackets IPv6 hosts with port and preserves scheme.
+const objV6 = P.parseTarget({host: "fd7a:115c:a1e0::1", port: 48765});
+assert.equal(objV6.family, 6);
+assert.equal(objV6.host, "fd7a:115c:a1e0::1");
+assert.equal(objV6.port, 48765);
+const objWsV6 = P.parseTarget({scheme: "ws", host: "fd7a:115c:a1e0::1", port: 48765});
+assert.equal(objWsV6.scheme, "ws");
+assert.equal(objWsV6.family, 6);
+assert.equal(objWsV6.host, "fd7a:115c:a1e0::1");
+assert.equal(P.evaluateTarget({version: 1, includeTailscale: true, allowlist: [], blocklist: ["fd7a:115c:a1e0::/48"]}, {scheme: "ws", host: "fd7a:115c:a1e0::1", port: 48765}).allowed, false, "IPv6 object target cannot bypass blocklist");
 
-console.log("collab-access-policy: ok (Tailscale defaults, fail-closed corrupt policies, 256 limits, non-canonical IPv4 rejection, IPv4/IPv6 CIDR precedence, IPv4-mapped IPv6, wildcards, SSH CIDR & targets, peer allow/block, validation, listenerFilters)");
+console.log("collab-access-policy: ok (version:1, Tailscale defaults, fail-closed corrupt & non-CIDR listenerFilters, 256 limits, non-canonical IPv4 rejection, IPv4/IPv6 CIDR precedence, ::ffff: single CIDR, wildcards, prod-cadence-server-001 host vs peer, gpu_box SSH alias, ssh://[::1]/80 remotePort, parseTarget IPv6 object, peer allow/block, validation)");

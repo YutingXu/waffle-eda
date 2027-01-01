@@ -95,7 +95,8 @@ namespace Waffle.Windows.Tests
             Check(LanNetworks.Private(IPAddress.Parse("172.31.255.1")) && !LanNetworks.Private(IPAddress.Parse("172.32.0.1")) &&
                   !LanNetworks.Private(IPAddress.Parse("100.64.0.1")) && !LanNetworks.Private(IPAddress.Parse("169.254.1.1")) &&
                   !LanNetworks.Private(IPAddress.Parse("::ffff:192.168.1.1")) && !LanNetworks.Private(IPAddress.Parse("fe80::1")) &&
-                  LanNetworks.Private(IPAddress.Parse("fd00::1")) && !LanNetworks.Private(IPAddress.Parse("2001:db8::1")), "private ranges");
+                  !LanNetworks.Private(IPAddress.Parse("fd7a:115c:a1e0::1")) &&
+                  LanNetworks.Private(IPAddress.Parse("fd00::1")) && !LanNetworks.Private(IPAddress.Parse("2001:db8::1")), "private ranges (Tailscale IPv6 excluded)");
             Check(LanNetworks.TailscaleIp(IPAddress.Parse("100.64.0.0")) && LanNetworks.TailscaleIp(IPAddress.Parse("100.127.255.255")) &&
                   LanNetworks.TailscaleIp(IPAddress.Parse("fd7a:115c:a1e0::1")) && !LanNetworks.TailscaleIp(IPAddress.Parse("100.63.255.255")) &&
                   !LanNetworks.TailscaleIp(IPAddress.Parse("100.128.0.0")) && !LanNetworks.TailscaleIp(IPAddress.Parse("fd7a:115c:a1e1::1")),
@@ -115,6 +116,8 @@ namespace Waffle.Windows.Tests
             Check(!LanNetworks.AllowedByCidrs(null, allowCidrs, null), "null IP fails closed when allowCidrs is non-empty");
             Check(LanNetworks.AllowedByCidrs(null, null, null), "null IP allowed only when both allow and block lists are empty");
             Throws(() => LanNetworks.ParseCidrs(new[] { "10.0.0.1/99" }), "Invalid CIDR", "invalid CIDR throws HostError");
+            Throws(() => LanNetworks.ParseCidrs(new[] { "10.1/16" }), "Invalid CIDR", "non-canonical 2-part IPv4 CIDR rejected");
+            Throws(() => LanNetworks.ParseCidrs(new[] { "12345" }), "Invalid CIDR", "integer IPv4 CIDR rejected");
 
             // What a search found becomes the sessions every host lists.
             var sessions = LanRelay.Sessions(new[] {
@@ -302,6 +305,7 @@ namespace Waffle.Windows.Tests
             // SshTunnels strict target validation & argv builder.
             group = "ssh tunnels";
             Check(SshTunnels.NormalizeTarget("dgx", null, 48765) == "dgx", "bare alias");
+            Check(SshTunnels.NormalizeTarget("gpu_box", null, 48765) == "gpu_box", "underscore SSH alias");
             Check(SshTunnels.NormalizeTarget("alice@dgx.ts.net", 2222, 48765) == "alice@dgx.ts.net", "user@host");
             Check(SshTunnels.NormalizeTarget("alice@[fd7a:115c:a1e0::1]", 22, 48765) == "alice@fd7a:115c:a1e0::1", "bracketed IPv6");
             Check(SshTunnels.NormalizeTarget("alice@fd7a:115c:a1e0::1", null, 48765) == "alice@fd7a:115c:a1e0::1", "bare IPv6");

@@ -84,8 +84,10 @@ function fakeRelay({ice = [], echo = true, bin = false} = {}) {
         post(this, {t: "joined", v: 2, ...(bin ? {bin: 1} : {}), id: this.id, peers: others.map(s => s.id), ice, ttl: 600, owner: this.owner});
         for (const s of others) post(s, {t: "peer", id: this.id, joined: true});
       } else if (m.t === "m") {
+        const out = {t: "m", d: m.d, from: this.id};
+        if (m.b === 1 && !relay.stripBinMeta) { out.b = 1; out.l = m.l; out.f = m.f; }
         for (const s of sockets.values()) if (s !== this && s.room === this.room && (!m.to || m.to.includes(s.id)) && !relay.drop?.(this, s, m))
-          post(s, {t: "m", d: m.d, from: this.id});
+          post(s, out);
       } else if (m.t === "sig") { const s = sockets.get(m.to); if (s) post(s, {t: "sig", from: this.id, d: m.d}); }
     }
     close() {
@@ -781,6 +783,59 @@ async function testSecurityAndBarrierRegressions() {
   assert.equal(rtc.all.length, pcCountBefore, "active PeerConnection was not torn down");
   assert.equal(a.paths().get(b.peer), "direct", "direct channel remains open");
 
+  // 2b. RB02: isLoopbackWs() rejects ws://127.evil.com for hostToken (cleartext leak guard) and linkMatchesRelayOrigin rejects non-HTTP/userinfo.
+  await assert.rejects(
+    T.connect({url: "ws://127.evil.com:8765", roomKey, salt, hostToken: "secret-host-token-0123456789", WebSocket: relay.WebSocket}),
+    /ws:\/\//i, "ws://127.evil.com must not bypass hostToken cleartext ban"
+  );
+  assert.equal(T.parseInvitation("corp.example/join#atrium=1&r=" + encodeURIComponent("wss://evil.example") + "&k=" + roomKey), null, "non-HTTP prefix fails linkMatchesRelayOrigin");
+  assert.equal(T.parseInvitation("https://corp.example@evil.example/join#atrium=1&r=" + encodeURIComponent("wss://evil.example") + "&k=" + roomKey), null, "userinfo URL fails linkMatchesRelayOrigin");
+
+  // 2c. RB02: forged "id" proof flood rate-limits attacker cid (from), NEVER silencing the claimed victim peer.
+  {
+    const badId = await T.seal(keys, {p: b.peer, s: 999800, t: "id", b: {key: "AAAA", sig: "BBBB", epoch: 99}});
+    for (let i = 0; i < T.constants.RATE.messages + 20; i++) M.send(JSON.stringify({t: "m", d: badId}));
+    await tick(60);
+    b.send("ops", {victimStillHeard: 42});
+    await until(() => A.got.some(g => g.body?.victimStillHeard === 42), "victim peer stays unthrottled after attacker forged-id flood");
+  }
+
+  // 2d. RB02: serialized sendSignal() keeps SDP offer seq < ICE candidate seq even when SDP encryption is slower.
+  {
+    T.registerSuite("v5-slow-sdp-sig", async ({roomKey: rk, salt: st, persist}) => {
+      const base = await T.createSuite({roomKey: rk, salt: st, suite: "v5-aes256-ecdsa", persist});
+      return {
+        ...base, id: "v5-slow-sdp-sig",
+        get seq() { return base.seq; }, set seq(v) { base.seq = v; },
+        async sealSignal(body, toCid) {
+          await tick(body.sdp ? 35 : 1);
+          return base.sealSignal(body, toCid);
+        }
+      };
+    });
+    const rSig = fakeRelay(), rtcSig = fakeRTC();
+    const origSetLocal = rtcSig.RTCPeerConnection.prototype.setLocalDescription;
+    rtcSig.RTCPeerConnection.prototype.setLocalDescription = async function(d) {
+      await origSetLocal.call(this, d);
+      if (d.type === "offer") setImmediate(() => this.onicecandidate?.({candidate: {candidate: "candidate:1 1 udp 1 127.0.0.1 9 typ host", sdpMid: "0"}}));
+    };
+    const S1 = editor("S1", rSig, rtcSig, {salt, suite: "v5-slow-sdp-sig"});
+    const S2 = editor("S2", rSig, rtcSig, {salt, suite: "v5-slow-sdp-sig"});
+    const s1 = await S1.connect(roomKey);
+    await until(() => s1.state === "open", "S1 open");
+    const s2 = await S2.connect(roomKey);
+    await until(() => s1.paths().get(s2.peer) === "direct" && s2.paths().get(s1.peer) === "direct", "serialized sendSignal delivers SDP offer ahead of faster ICE candidate");
+    await until(() => rSig.log.filter(l => l.m?.t === "sig" && l.from === s2.connectionId()).length >= 2, "both offer and candidate signals sent");
+    const sigLogs = rSig.log.filter(l => l.m?.t === "sig" && l.from === s2.connectionId());
+    const decodedSigs = [];
+    for (const l of sigLogs) decodedSigs.push(await T.open(keys, l.m.d, "sig|"));
+    const offerIdx = decodedSigs.findIndex(x => x.sdp?.type === "offer");
+    const candIdx = decodedSigs.findIndex(x => !!x.c);
+    assert.ok(offerIdx >= 0 && candIdx > offerIdx, "SDP offer sent before ICE candidate on wire");
+    assert.ok(decodedSigs[offerIdx].seq < decodedSigs[candIdx].seq, "SDP offer seq < ICE candidate seq");
+    s1.close(); s2.close();
+  }
+
   // Departed cid replay: after B leaves, replaying B's old (cid, epoch) proof is rejected.
   const oldBCid = b.connectionId(), oldBProof = b.proof;
   b.close();
@@ -942,6 +997,131 @@ async function testBinaryPqAndAccessPolicy() {
   assert.ok(openCalls.some(c => c.expectedSender === c1.peer && (c.flags & T.constants.FLAGS.COMPRESSED) !== 0),
     "receiver passes expectedSender and FLAG_COMPRESSED in meta.flags to suite.open()");
   c1.close(); c2.close();
+
+  // 2b. RB02/RB03: FLAG_COMPRESSED + lane survive WebRTC DataChannel (0x46/0x50/0x45) AND non-binary relay fallback.
+  {
+    const dcOpens = [];
+    T.registerSuite("v6-dc-flags", async ({roomKey: rk, salt: st, persist}) => {
+      const base = await T.createSuite({roomKey: rk, salt: st, suite: "v5-aes256-ecdsa", persist});
+      return {
+        ...base, id: "v6-dc-flags", binary: true, priorityLanes: true,
+        get seq() { return base.seq; }, set seq(v) { base.seq = v; },
+        async seal(env, opts = {}) {
+          const bytes = new TextEncoder().encode(await base.seal(env, opts));
+          return opts.compress ? {wire: bytes, flags: T.constants.FLAGS.COMPRESSED} : bytes;
+        },
+        async open(wire, opts = {}) {
+          assert.ok(wire instanceof Uint8Array, "binary suite.open always receives Uint8Array");
+          dcOpens.push({lane: opts.meta?.lane ?? null, flags: opts.meta?.flags ?? 0, size: wire.byteLength});
+          return base.open(new TextDecoder().decode(wire), opts);
+        }
+      };
+    });
+    const rDc = fakeRelay({bin: true}), rtcDc = fakeRTC();
+    const D1 = editor("D1", rDc, rtcDc, {salt, suite: "v6-dc-flags"});
+    const D2 = editor("D2", rDc, rtcDc, {salt, suite: "v6-dc-flags"});
+    const d1 = await D1.connect(roomKey), d2 = await D2.connect(roomKey);
+    await until(() => d1.paths().get(d2.peer) === "direct" && d2.paths().get(d1.peer) === "direct", "binary flags DC open");
+    dcOpens.length = 0;
+    d1.send("ops", {smallDcFlag: true});
+    d1.send("snapshot", {bigDcFlag: "Z".repeat(120000)});
+    await until(() => D2.got.some(g => g.body?.smallDcFlag) && D2.got.some(g => g.body?.bigDcFlag), "DC binary single + fragmented frames");
+    assert.ok(dcOpens.some(x => x.lane === T.constants.LANES.INTERACTIVE && (x.flags & T.constants.FLAGS.COMPRESSED) !== 0), "DC single 0x46 preserves lane & FLAG_COMPRESSED");
+    assert.ok(dcOpens.some(x => x.lane === T.constants.LANES.BULK && (x.flags & T.constants.FLAGS.COMPRESSED) !== 0), "DC fragmented 0x50/0x45 preserves lane & FLAG_COMPRESSED");
+    d1.close(); d2.close();
+
+    // Non-binary relay fallback (bin: false): b64 decoded back to Uint8Array + meta.lane/flags intact.
+    const rFb = fakeRelay({bin: false});
+    const F1 = editor("F1", rFb, null, {salt, suite: "v6-dc-flags", RTCPeerConnection: null, path: "relay"});
+    const F2 = editor("F2", rFb, null, {salt, suite: "v6-dc-flags", RTCPeerConnection: null, path: "relay"});
+    const f1 = await F1.connect(roomKey), f2 = await F2.connect(roomKey);
+    await until(() => f1.paths().has(f2.peer) && f2.paths().has(f1.peer), "non-binary relay fallback peers bound");
+    dcOpens.length = 0;
+    f1.send("ops", {fallbackFlag: true});
+    await until(() => F2.got.some(g => g.body?.fallbackFlag), "non-binary relay fallback delivered");
+    assert.ok(dcOpens.some(x => x.lane === T.constants.LANES.INTERACTIVE && (x.flags & T.constants.FLAGS.COMPRESSED) !== 0), "non-binary relay fallback preserves Uint8Array, lane, and FLAG_COMPRESSED");
+    f1.close(); f2.close();
+  }
+
+  // 2c. RB02/RB03: transport-owned proofEpoch reconnect for suites WITHOUT nextProofEpoch().
+  {
+    const signedEpochs = [];
+    T.registerSuite("v6-no-nextepoch", async ({roomKey: rk, salt: st, persist}) => {
+      const base = await T.createSuite({roomKey: rk, salt: st, suite: "v5-aes256-ecdsa", persist});
+      const s = {
+        id: "v6-no-nextepoch", protocol: base.protocol, binary: false, room: base.room, auth: base.auth, peer: base.peer,
+        get seq() { return base.seq; }, set seq(v) { base.seq = v; },
+        async signProof(cid, epoch) { signedEpochs.push(epoch); return base.signProof(cid, epoch); },
+        verifyProof: base.verifyProof, seal: base.seal, open: base.open,
+        sealSignal: base.sealSignal, openSignal: base.openSignal, dispose: base.dispose
+      };
+      assert.equal(s.nextProofEpoch, undefined);
+      return s;
+    });
+    const rEp = fakeRelay({bin: true});
+    const E1 = editor("E1", rEp, null, {salt, suite: "v6-no-nextepoch", RTCPeerConnection: null, path: "relay", beat: 100});
+    const E2 = editor("E2", rEp, null, {salt, suite: "v6-no-nextepoch", RTCPeerConnection: null, path: "relay", beat: 100});
+    const e1 = await E1.connect(roomKey), e2 = await E2.connect(roomKey);
+    await until(() => e1.paths().has(e2.peer) && e2.paths().has(e1.peer), "no-nextProofEpoch peers bound");
+    signedEpochs.length = 0;
+    rEp.cut(e1.connectionId());
+    await until(() => !e1.joined(), "E1 lost relay");
+    e1.wake();
+    await until(() => e1.joined() && signedEpochs.some(ep => ep >= 2), "E1 reconnected with incremented proofEpoch");
+    e1.send("ops", {afterReconnect: true});
+    await until(() => E2.got.some(g => g.body?.afterReconnect), "E2 accepted E1 after proofEpoch reconnect");
+    e1.close(); e2.close();
+  }
+
+  // 2d. RB02/RB03: per-lane seq independence & full PQ lifecycle hooks (attach, onPeerBound, isReady, onControl, onPeerLeft).
+  {
+    const hooks = {bound: [], left: [], control: [], readyGated: 0};
+    const sealedLanes = [];
+    T.registerSuite("v6-lifecycle-lanes", async ({roomKey: rk, salt: st, persist}) => {
+      const base = await T.createSuite({roomKey: rk, salt: st, suite: "v5-aes256-ecdsa", persist});
+      const readySet = new Set();
+      let ctx = null;
+      return {
+        ...base, id: "v6-lifecycle-lanes", binary: true, priorityLanes: true,
+        get seq() { return base.seq; }, set seq(v) { base.seq = v; },
+        attach(c) { ctx = c; },
+        isReady(who) { return readySet.has(who); },
+        async onPeerBound(who) {
+          hooks.bound.push([base.peer, who]);
+          setImmediate(() => ctx.sendControl({kind: "ready-ack"}, who));
+        },
+        async onControl(who, body) {
+          hooks.control.push([base.peer, who, body.kind]);
+          if (body?.kind === "ready-ack") { readySet.add(who); await ctx.onPeerReady(who); }
+        },
+        onPeerLeft(who) { readySet.delete(who); hooks.left.push([base.peer, who]); },
+        async seal(env, opts = {}) {
+          sealedLanes.push({t: env.t, l: env.l, s: env.s});
+          return new TextEncoder().encode(await base.seal(env, opts));
+        },
+        async open(wire, opts = {}) {
+          if (opts.expectedSender && !readySet.has(opts.expectedSender) && opts.meta?.lane !== T.constants.LANES.CONTROL) hooks.readyGated++;
+          return base.open(wire instanceof Uint8Array ? new TextDecoder().decode(wire) : wire, opts);
+        }
+      };
+    });
+    const rPq = fakeRelay({bin: true});
+    const P1 = editor("P1", rPq, null, {salt, suite: "v6-lifecycle-lanes", RTCPeerConnection: null, path: "relay"});
+    const P2 = editor("P2", rPq, null, {salt, suite: "v6-lifecycle-lanes", RTCPeerConnection: null, path: "relay"});
+    const p1 = await P1.connect(roomKey), p2 = await P2.connect(roomKey);
+    await until(() => hooks.control.length >= 2 && p1.paths().has(p2.peer) && p2.paths().has(p1.peer), "PQ attach/onPeerBound/onControl/isReady completed");
+    assert.equal(hooks.readyGated, 0, "non-control frames are never decrypted before isReady(who)");
+    // Send several interactive edits (lane 1, seq 1..3) then a bulk snapshot (lane 3, seq 1): per-lane seq must not drop lane 3 seq=1!
+    sealedLanes.length = 0;
+    p1.send("ops", {n: 1}); p1.send("ops", {n: 2}); p1.send("ops", {n: 3});
+    p1.send("snapshot", {bulkAfterInteractive: true});
+    await until(() => P2.got.filter(g => g.kind === "ops").length === 3 && P2.got.some(g => g.body?.bulkAfterInteractive), "per-lane seq delivers lane 3 s=1 after lane 1 s=1..3");
+    assert.ok(sealedLanes.some(x => x.t === "ops" && x.l === 1 && x.s === 3), "interactive lane increments independently");
+    assert.ok(sealedLanes.some(x => x.t === "snapshot" && x.l === 3 && x.s === 1), "bulk lane starts at seq 1 independently");
+    p2.close();
+    await until(() => hooks.left.some(([me, who]) => me === p1.peer && who === p2.peer), "onPeerLeft fires when peer disconnects");
+    p1.close();
+  }
 
   // 3. Access policy gate on dial & peer admission
   await assert.rejects(

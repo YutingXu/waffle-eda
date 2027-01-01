@@ -1,37 +1,34 @@
 "use strict";
 // @ts-check
 // WaffleCollabAccessPolicy: network & peer access policy for live collaboration sessions.
-// Headless and DOM-free: used by the Share/Preferences UI, outbound dial checks, peer admission,
+// Headless and DOM-free: used by Share/Preferences UI, outbound dial checks, peer admission,
 // and native LAN/Tailscale listener CIDR filters.
 //
-// Policy shape (stored under pref "collab.accessPolicy"):
-//   { includeTailscale: true, allowlist: [], blocklist: [] }
-//
-// Entry syntax (allowlist and blocklist):
-//   - IPv4 address or CIDR:       192.168.1.10, 10.0.0.0/8, 100.64.0.0/10
-//   - IPv6 address or CIDR:       fd7a:115c:a1e0::1, fd7a:115c:a1e0::/48, ::1
-//   - Hostname / wildcard suffix: dgx, cadence-server, *.local, *.ts.net
-//   - SSH target:                 ssh://dgx, ssh://user@host, ssh://user@*.ts.net:22/48765
-//   - Peer ID:                    p<22 base64url chars> (or peer:p...)
-//
-// Precedence:
-//   1. Blocklist ALWAYS overrides allowlist.
-//   2. When includeTailscale is false, Tailscale targets (100.64.0.0/10, fd7a:115c:a1e0::/48, *.ts.net)
-//      are refused.
-//   3. Empty allowlist (for the relevant scope: target or peer) allows permitted targets/peers minus
-//      blocklist; non-empty allowlist denies anything not matching an allowlist entry.
+// Policy shape (pref "collab.accessPolicy"):
+//   { version: 1, includeTailscale: true, allowlist: [], blocklist: [] }
+// Precedence: blocklist ALWAYS overrides allowlist; includeTailscale:false blocks Tailscale;
+// empty allowlist for a scope (target or peer) allows permitted targets/peers minus blocklist.
 globalThis.WaffleCollabAccessPolicy = (() => {
-  const DEFAULT_SSH_PORT = 22, DEFAULT_REMOTE_PORT = 48765;
+  const SCHEMA_VERSION = 1, DEFAULT_SSH_PORT = 22, DEFAULT_REMOTE_PORT = 48765;
   const MAX_LIST_ENTRIES = 256, MAX_ENTRY_CHARS = 256;
   const CORRUPT_REASON = "Collaboration access policy is invalid; check Preferences › Collaboration.";
+  const NON_CIDR_ALLOW_REASON = "Network allowlist contains only host or SSH rules, which cannot be enforced by IP-based LAN listeners. Add IP/CIDR entries or clear the allowlist.";
   const PEER_EXACT = /^p[A-Za-z0-9_-]{22}$/;
   const PEER_EXPLICIT = /^p[A-Za-z0-9_-]{8,64}$/;
   const SSH_USER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
   const HOST_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+  const SSH_HOST_LABEL = /^[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?$/;
   const NUMERIC_IPV4_LABEL = /^(?:0x[0-9a-f]+|\d+)$/i;
   const UNSAFE_CHARS = /[\s"'`;&|$\\<>?#\x00-\x1f\x7f]/;
   const PREFIX_NUM = /^(?:0|[1-9]\d{0,2})$/;
   const PORT_NUM = /^[1-9]\d{0,4}$/;
+  const TS_V4_NET = new Uint8Array([100, 64, 0, 0]);
+  const TS_V6_NET = new Uint8Array([0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  const DEFAULT_POLICY = Object.freeze({
+    version: SCHEMA_VERSION, includeTailscale: true,
+    allowlist: Object.freeze([]), blocklist: Object.freeze([])
+  });
+  const FROZEN_CACHE = new WeakMap();
 
   // ---- IPv4 / IPv6 parsing & bitwise CIDR matching -----------------------------------------------
   function parseIpv4(text) {
@@ -39,18 +36,15 @@ globalThis.WaffleCollabAccessPolicy = (() => {
     if (parts.length !== 4) return null;
     const out = new Uint8Array(4);
     for (let i = 0; i < 4; i++) {
-      const p = parts[i];
-      if (!/^(?:0|[1-9]\d{0,2})$/.test(p)) return null;
-      const n = Number(p);
+      if (!PREFIX_NUM.test(parts[i])) return null;
+      const n = Number(parts[i]);
       if (n < 0 || n > 255) return null;
       out[i] = n;
     }
     return out;
   }
 
-  function formatIpv4(bytes) {
-    return bytes[0] + "." + bytes[1] + "." + bytes[2] + "." + bytes[3];
-  }
+  const formatIpv4 = b => b[0] + "." + b[1] + "." + b[2] + "." + b[3];
 
   function parseIpv6(raw) {
     let s = String(raw || "").trim();
@@ -58,17 +52,15 @@ globalThis.WaffleCollabAccessPolicy = (() => {
     if (!s || s.includes("%") || UNSAFE_CHARS.test(s)) return null;
     const halves = s.split("::");
     if (halves.length > 2) return null;
-
-    /** @param {string} side */
-    const parseGroups = side => {
+    /** @param {string} side @param {boolean} allowV4 */
+    const parseGroups = (side, allowV4) => {
       if (!side) return [];
-      const tokens = side.split(":");
-      const words = [];
+      const tokens = side.split(":"), words = [];
       for (let i = 0; i < tokens.length; i++) {
         const tok = tokens[i];
         if (!tok) return null;
         if (tok.includes(".")) {
-          if (i !== tokens.length - 1) return null;
+          if (!allowV4 || i !== tokens.length - 1) return null;
           const v4 = parseIpv4(tok);
           if (!v4) return null;
           words.push((v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]);
@@ -79,25 +71,20 @@ globalThis.WaffleCollabAccessPolicy = (() => {
       }
       return words;
     };
-
-    const left = parseGroups(halves[0]);
+    const left = parseGroups(halves[0], halves.length === 1);
     if (!left) return null;
-    let words;
+    let words = left;
     if (halves.length === 1) {
       if (left.length !== 8) return null;
-      words = left;
     } else {
-      const right = parseGroups(halves[1]);
+      const right = parseGroups(halves[1], true);
       if (!right) return null;
       const missing = 8 - left.length - right.length;
       if (missing < 1) return null;
       words = [...left, ...new Array(missing).fill(0), ...right];
     }
     const out = new Uint8Array(16);
-    for (let i = 0; i < 8; i++) {
-      out[i * 2] = (words[i] >>> 8) & 0xff;
-      out[i * 2 + 1] = words[i] & 0xff;
-    }
+    for (let i = 0; i < 8; i++) { out[i * 2] = (words[i] >>> 8) & 0xff; out[i * 2 + 1] = words[i] & 0xff; }
     return out;
   }
 
@@ -109,17 +96,11 @@ globalThis.WaffleCollabAccessPolicy = (() => {
     for (let i = 0; i < 8; i++) {
       if (words[i] === 0) {
         if (curStart < 0) curStart = i;
-        curLen++;
-        if (curLen > bestLen) { bestStart = curStart; bestLen = curLen; }
-      } else {
-        curStart = -1; curLen = 0;
-      }
+        if (++curLen > bestLen) { bestStart = curStart; bestLen = curLen; }
+      } else { curStart = -1; curLen = 0; }
     }
     const hex = words.map(w => w.toString(16));
-    if (bestStart < 0) return hex.join(":");
-    const left = hex.slice(0, bestStart).join(":");
-    const right = hex.slice(bestStart + bestLen).join(":");
-    return left + "::" + right;
+    return bestStart < 0 ? hex.join(":") : hex.slice(0, bestStart).join(":") + "::" + hex.slice(bestStart + bestLen).join(":");
   }
 
   function maskBytes(bytes, prefix) {
@@ -128,6 +109,11 @@ globalThis.WaffleCollabAccessPolicy = (() => {
     if (rem) out[full] = bytes[full] & ((0xff << (8 - rem)) & 0xff);
     return out;
   }
+
+  const hasZeroHostBits = (bytes, prefix) => {
+    const m = maskBytes(bytes, prefix);
+    return bytes.every((b, i) => b === m[i]);
+  };
 
   function matchBytesPrefix(addr, net, prefix) {
     const full = prefix >>> 3, rem = prefix & 7;
@@ -140,28 +126,17 @@ globalThis.WaffleCollabAccessPolicy = (() => {
   }
 
   // Extract underlying IPv4 from ::ffff:a.b.c.d (IPv4-mapped IPv6), or null.
-  function unmapV4(v6) {
-    for (let i = 0; i < 10; i++) if (v6[i] !== 0) return null;
-    if (v6[10] !== 0xff || v6[11] !== 0xff) return null;
-    return v6.subarray(12, 16);
-  }
-
-  const TS_V4_NET = new Uint8Array([100, 64, 0, 0]);
-  const TS_V6_NET = new Uint8Array([0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  const unmapV4 = v6 => v6[10] === 0xff && v6[11] === 0xff && v6.subarray(0, 10).every(b => b === 0) ? v6.subarray(12, 16) : null;
 
   function isTailscaleIpBytes(family, bytes) {
     if (family === 4) return matchBytesPrefix(bytes, TS_V4_NET, 10);
     const mapped = unmapV4(bytes);
-    if (mapped) return matchBytesPrefix(mapped, TS_V4_NET, 10);
-    return matchBytesPrefix(bytes, TS_V6_NET, 48);
+    return mapped ? matchBytesPrefix(mapped, TS_V4_NET, 10) : matchBytesPrefix(bytes, TS_V6_NET, 48);
   }
 
   function isTailscaleIp(ipText) {
-    const v4 = parseIpv4(ipText);
-    if (v4) return isTailscaleIpBytes(4, v4);
-    const v6 = parseIpv6(ipText);
-    if (v6) return isTailscaleIpBytes(6, v6);
-    return false;
+    const v4 = parseIpv4(ipText), bytes = v4 || parseIpv6(ipText);
+    return bytes ? isTailscaleIpBytes(v4 ? 4 : 6, bytes) : false;
   }
 
   function isTailscaleHost(host) {
@@ -169,8 +144,8 @@ globalThis.WaffleCollabAccessPolicy = (() => {
     return h.endsWith(".ts.net") && h.length > 7;
   }
 
-  // ---- Hostname & SSH parsing --------------------------------------------------------------------
-  function parseHostname(raw, allowWildcard) {
+  // ---- Shared hostname, port, host:port, CIDR & SSH parsers --------------------------------------
+  function parseHostname(raw, allowWildcard, allowUnderscore = false) {
     let s = String(raw || "").trim().toLowerCase();
     if (s.endsWith(".")) s = s.slice(0, -1);
     if (!s || s.length > 253 || UNSAFE_CHARS.test(s)) return null;
@@ -182,12 +157,10 @@ globalThis.WaffleCollabAccessPolicy = (() => {
       if (!s) return null;
     }
     if (s.includes("*")) return null;
-    const labels = s.split(".");
-    for (const label of labels) if (!HOST_LABEL.test(label)) return null;
-    // Reject all-numeric (decimal, octal, or 0x-hex) single/multi-label IPv4 forms so
-    // non-canonical literals like 0x64400001, 0x64.0x40.0.1, or 0144.0100.0.1 cannot evade IP/CIDR rules.
-    if (labels.every(l => NUMERIC_IPV4_LABEL.test(l))) return null;
-    return {host: s, wildcard};
+    const labelRe = allowUnderscore ? SSH_HOST_LABEL : HOST_LABEL, labels = s.split(".");
+    for (const label of labels) if (!labelRe.test(label)) return null;
+    // Reject all-numeric (decimal, octal, or 0x-hex) IPv4 forms so non-canonical literals cannot evade IP/CIDR rules.
+    return labels.every(l => NUMERIC_IPV4_LABEL.test(l)) ? null : {host: s, wildcard};
   }
 
   function parsePort(text) {
@@ -198,79 +171,73 @@ globalThis.WaffleCollabAccessPolicy = (() => {
 
   function parseSshPortTail(after) {
     if (!after) return {sshPort: null, remotePort: null};
-    if (after.startsWith(":")) {
-      const slash = after.indexOf("/");
-      const sshPort = parsePort(slash >= 0 ? after.slice(1, slash) : after.slice(1));
-      if (!sshPort) return null;
-      if (slash < 0) return {sshPort, remotePort: null};
-      const rp = after.slice(slash + 1);
-      if (!rp || rp.includes("/")) return null;
-      const remotePort = parsePort(rp);
-      return remotePort ? {sshPort, remotePort} : null;
-    }
-    if (after.startsWith("/")) {
-      const rp = after.slice(1);
-      if (!rp || rp.includes("/")) return null;
-      const remotePort = parsePort(rp);
-      return remotePort ? {sshPort: null, remotePort} : null;
-    }
-    return null;
+    const m = /^(?::(\d+))?(?:\/(\d+))?$/.exec(after);
+    if (!m || (!m[1] && !m[2])) return null;
+    const sshPort = m[1] ? parsePort(m[1]) : null, remotePort = m[2] ? parsePort(m[2]) : null;
+    return (m[1] && !sshPort) || (m[2] && !remotePort) ? null : {sshPort, remotePort};
   }
 
-  function parseSshIpv6(rest, user, allowWildcard) {
-    const close = rest.indexOf("]");
-    if (close < 2) return null;
-    const inner = rest.slice(1, close), after = rest.slice(close + 1);
-    if (inner.includes("/")) {
-      if (!allowWildcard) return null;
-      const cidr = parseCidr(inner);
-      if (!cidr || cidr.family !== 6) return null;
-      const tail = parseSshPortTail(after);
-      if (!tail) return null;
-      const host = formatIpv6(cidr.bytes);
-      return {
-        scheme: "ssh", user, sshPort: tail.sshPort, remotePort: tail.remotePort,
-        host, hostKind: "cidr", family: 6, bytes: cidr.bytes, prefix: cidr.prefix, wildcard: false,
-        target: (user ? user + "@" : "") + host + "/" + cidr.prefix
-      };
-    }
-    const v6 = parseIpv6(inner);
-    if (!v6) return null;
-    let sshPort = null, remotePort = null, prefix = 128, bytes = v6, hostKind = "ip";
-    if (after.startsWith("/")) {
-      const segs = after.slice(1).split("/");
-      if (segs.length === 1 && allowWildcard && PREFIX_NUM.test(segs[0]) && Number(segs[0]) <= 128) {
-        prefix = Number(segs[0]); bytes = maskBytes(v6, prefix); hostKind = "cidr";
-      } else if (segs.length === 1) {
-        remotePort = parsePort(segs[0]); if (!remotePort) return null;
-      } else if (segs.length === 2 && allowWildcard && PREFIX_NUM.test(segs[0]) && Number(segs[0]) <= 128) {
-        remotePort = parsePort(segs[1]); if (!remotePort) return null;
-        prefix = Number(segs[0]); bytes = maskBytes(v6, prefix); hostKind = "cidr";
-      } else {
-        return null;
+  // Parse [v6][:port], bare v6 (when allowBareV6), v4[:port], or host[:port].
+  /** @param {string} raw @param {{allowWildcard?: boolean, allowUnderscore?: boolean, allowBareV6?: boolean}} [opts] */
+  function parseHostPort(raw, opts = {}) {
+    if (!raw) return null;
+    if (raw.startsWith("[")) {
+      const close = raw.indexOf("]");
+      if (close < 2) return null;
+      const after = raw.slice(close + 1);
+      let port = null;
+      if (after) {
+        if (!after.startsWith(":")) return null;
+        port = parsePort(after.slice(1));
+        if (!port) return null;
       }
-    } else if (after) {
-      const tail = parseSshPortTail(after);
-      if (!tail) return null;
-      sshPort = tail.sshPort; remotePort = tail.remotePort;
+      const v6 = parseIpv6(raw.slice(1, close));
+      return v6 ? {host: formatIpv6(v6), hostKind: "ip", family: 6, bytes: v6, wildcard: false, port} : null;
     }
-    const host = formatIpv6(bytes);
-    return {
-      scheme: "ssh", user, sshPort, remotePort,
-      host, hostKind, family: 6, bytes, prefix, wildcard: false,
-      target: (user ? user + "@" : "") + (hostKind === "cidr" ? host + "/" + prefix : host)
-    };
+    const firstColon = raw.indexOf(":"), lastColon = raw.lastIndexOf(":");
+    if (firstColon >= 0 && firstColon !== lastColon) {
+      if (!opts.allowBareV6) return null;
+      const v6 = parseIpv6(raw);
+      return v6 ? {host: formatIpv6(v6), hostKind: "ip", family: 6, bytes: v6, wildcard: false, port: null} : null;
+    }
+    let hostPart = raw, port = null;
+    if (lastColon >= 0) {
+      hostPart = raw.slice(0, lastColon);
+      port = parsePort(raw.slice(lastColon + 1));
+      if (!port) return null;
+    }
+    const v4 = parseIpv4(hostPart);
+    if (v4) return {host: formatIpv4(v4), hostKind: "ip", family: 4, bytes: v4, wildcard: false, port};
+    const h = parseHostname(hostPart, !!opts.allowWildcard, !!opts.allowUnderscore);
+    return h ? {host: h.host, hostKind: h.wildcard ? "wildcard" : "host", family: 0, bytes: null, wildcard: h.wildcard, port} : null;
+  }
+
+  function parseCidr(raw) {
+    const s = String(raw || "").trim();
+    if (!s || UNSAFE_CHARS.test(s)) return null;
+    const slash = s.indexOf("/"), addr = slash >= 0 ? s.slice(0, slash) : s, pStr = slash >= 0 ? s.slice(slash + 1) : null;
+    if (pStr !== null && !PREFIX_NUM.test(pStr)) return null;
+    const v4 = parseIpv4(addr), bytes = v4 || parseIpv6(addr);
+    if (!bytes) return null;
+    const family = v4 ? 4 : 6, max = family === 4 ? 32 : 128;
+    const prefix = pStr === null ? max : Number(pStr);
+    if (prefix < 0 || prefix > max) return null;
+    const net = maskBytes(bytes, prefix);
+    return {kind: "cidr", family, bytes: net, prefix, canonical: (family === 4 ? formatIpv4(net) : formatIpv6(net)) + "/" + prefix};
+  }
+
+  function makeSsh(user, sshPort, remotePort, host, hostKind, family, bytes, prefix, wildcard) {
+    const hostText = hostKind === "cidr" ? host + "/" + prefix : (wildcard ? "*." + host : host);
+    return {scheme: "ssh", user, sshPort, remotePort, host, hostKind, family, bytes, prefix, wildcard, target: (user ? user + "@" : "") + hostText};
   }
 
   // Parse ssh://[user@]host[:sshPort][/remotePort]. When allowWildcard is true (policy rules),
-  // host may also be a wildcard suffix (*.ts.net) or an IPv4/IPv6 CIDR (ssh://100.64.0.0/10,
-  // ssh://[fd7a:115c:a1e0::/48], with optional trailing /remotePort).
+  // supports wildcards (*.ts.net), bracketed IPv6 CIDRs (ssh://[addr/prefix][:sshPort][/remotePort];
+  // /<port> after ']' is ALWAYS remotePort), and IPv4 CIDRs with zeroed host bits (ssh://100.64.0.0/10[:sshPort][/remotePort]).
   function parseSshTarget(raw, allowWildcard = false) {
     const s = String(raw || "").trim();
     if (!/^ssh:\/\//i.test(s) || UNSAFE_CHARS.test(s) || s.length > 320) return null;
-    let rest = s.slice(6);
-    if (!rest) return null;
-    let user = null;
+    let rest = s.slice(6), user = null;
     const at = rest.indexOf("@");
     if (at >= 0) {
       if (rest.indexOf("@", at + 1) >= 0) return null;
@@ -279,88 +246,45 @@ globalThis.WaffleCollabAccessPolicy = (() => {
       rest = rest.slice(at + 1);
     }
     if (!rest) return null;
-    if (rest.startsWith("[")) return parseSshIpv6(rest, user, allowWildcard);
-    let sshPort = null, remotePort = null;
 
-    const segs = rest.split("/");
-    if (segs.length > 3 || (segs.length === 3 && !allowWildcard)) return null;
-    const hostPort = segs[0];
-    if (!hostPort) return null;
-    let hostPart = hostPort;
-    const colon = hostPort.lastIndexOf(":");
-    if (colon >= 0) {
-      if (hostPort.indexOf(":") !== colon) return null;
-      hostPart = hostPort.slice(0, colon);
-      sshPort = parsePort(hostPort.slice(colon + 1));
-      if (!sshPort) return null;
-    }
-    const v4 = parseIpv4(hostPart);
-    if (v4) {
-      let prefix = 32, bytes = v4, hostKind = "ip";
-      if (segs.length === 2) {
-        if (allowWildcard && !sshPort && PREFIX_NUM.test(segs[1]) && Number(segs[1]) <= 32) {
-          prefix = Number(segs[1]);
-          bytes = maskBytes(v4, prefix);
-          hostKind = "cidr";
-        } else {
-          remotePort = parsePort(segs[1]);
-          if (!remotePort) return null;
-        }
-      } else if (segs.length === 3) {
-        if (sshPort || !PREFIX_NUM.test(segs[1]) || Number(segs[1]) > 32) return null;
-        remotePort = parsePort(segs[2]);
-        if (!remotePort) return null;
-        prefix = Number(segs[1]);
-        bytes = maskBytes(v4, prefix);
-        hostKind = "cidr";
+    if (rest.startsWith("[")) {
+      const close = rest.indexOf("]");
+      if (close < 2) return null;
+      const inner = rest.slice(1, close), tail = parseSshPortTail(rest.slice(close + 1));
+      if (!tail) return null;
+      if (inner.includes("/")) {
+        if (!allowWildcard) return null;
+        const cidr = parseCidr(inner);
+        return cidr && cidr.family === 6 ? makeSsh(user, tail.sshPort, tail.remotePort, formatIpv6(cidr.bytes), "cidr", 6, cidr.bytes, cidr.prefix, false) : null;
       }
-      const host = formatIpv4(bytes);
-      return {
-        scheme: "ssh", user, sshPort, remotePort,
-        host, hostKind, family: 4, bytes, prefix, wildcard: false,
-        target: (user ? user + "@" : "") + (hostKind === "cidr" ? host + "/" + prefix : host)
-      };
+      const v6 = parseIpv6(inner);
+      return v6 ? makeSsh(user, tail.sshPort, tail.remotePort, formatIpv6(v6), "ip", 6, v6, 128, false) : null;
     }
-    if (segs.length > 2) return null;
-    if (segs.length === 2) {
-      remotePort = parsePort(segs[1]);
-      if (!remotePort) return null;
+
+    const slash = rest.indexOf("/"), head = slash >= 0 ? rest.slice(0, slash) : rest, after = slash >= 0 ? rest.slice(slash) : "";
+    const hp = parseHostPort(head, {allowWildcard, allowUnderscore: true});
+    if (!hp) return null;
+
+    if (hp.family === 4 && allowWildcard && !hp.port && after) {
+      const m = /^\/(0|[1-9]\d{0,2})(?=$|[:/])(.*)$/.exec(after);
+      if (m && Number(m[1]) <= 32) {
+        const prefix = Number(m[1]);
+        if (!hasZeroHostBits(hp.bytes, prefix)) return null;
+        const tail = parseSshPortTail(m[2]);
+        return tail ? makeSsh(user, tail.sshPort, tail.remotePort, formatIpv4(hp.bytes), "cidr", 4, hp.bytes, prefix, false) : null;
+      }
     }
-    const h = parseHostname(hostPart, allowWildcard);
-    if (!h) return null;
-    return {
-      scheme: "ssh", user, sshPort, remotePort,
-      host: h.host, hostKind: h.wildcard ? "wildcard" : "host",
-      family: 0, bytes: null, prefix: 0, wildcard: h.wildcard,
-      target: (user ? user + "@" : "") + (h.wildcard ? "*." : "") + h.host
-    };
+
+    let remotePort = null;
+    if (after) {
+      const tail = parseSshPortTail(after);
+      if (!tail || tail.sshPort !== null) return null;
+      remotePort = tail.remotePort;
+    }
+    return makeSsh(user, hp.port, remotePort, hp.host, hp.hostKind, hp.family, hp.bytes, hp.family === 4 ? 32 : 0, hp.wildcard);
   }
 
-  function parseCidr(raw) {
-    const s = String(raw || "").trim();
-    if (!s || UNSAFE_CHARS.test(s)) return null;
-    const slash = s.indexOf("/");
-    const addrPart = slash >= 0 ? s.slice(0, slash) : s;
-    const prefixPart = slash >= 0 ? s.slice(slash + 1) : null;
-    if (prefixPart !== null && !PREFIX_NUM.test(prefixPart)) return null;
-    const v4 = parseIpv4(addrPart);
-    if (v4) {
-      const prefix = prefixPart === null ? 32 : Number(prefixPart);
-      if (prefix < 0 || prefix > 32) return null;
-      const net = maskBytes(v4, prefix);
-      return {kind: "cidr", family: 4, bytes: net, prefix, canonical: formatIpv4(net) + "/" + prefix};
-    }
-    const v6 = parseIpv6(addrPart);
-    if (v6) {
-      const prefix = prefixPart === null ? 128 : Number(prefixPart);
-      if (prefix < 0 || prefix > 128) return null;
-      const net = maskBytes(v6, prefix);
-      return {kind: "cidr", family: 6, bytes: net, prefix, canonical: formatIpv6(net) + "/" + prefix};
-    }
-    return null;
-  }
-
-  // ---- Policy entry parsing & validation ---------------------------------------------------------
+  // ---- Policy entry parsing & unified list scanning ----------------------------------------------
   function parseEntry(raw) {
     if (typeof raw !== "string") return {ok: false, error: "Entry must be text."};
     const text = raw.trim();
@@ -368,47 +292,36 @@ globalThis.WaffleCollabAccessPolicy = (() => {
     if (text.length > MAX_ENTRY_CHARS) return {ok: false, error: "Entry is too long (maximum 256 characters)."};
     if (UNSAFE_CHARS.test(text)) return {ok: false, error: "Entry contains spaces or unsupported characters."};
 
-    // 1. Explicit peer ID prefix: peer:p...
     if (/^peer:/i.test(text)) {
       const id = text.slice(5);
       if (!PEER_EXPLICIT.test(id)) return {ok: false, error: "Invalid peer ID (expected p followed by 8–64 letters, digits, - or _)."};
       return {ok: true, entry: {kind: "peer", scope: "peer", peerId: id, canonical: id, raw: text}};
     }
-
-    // 2. SSH target rule: ssh://[user@]host[:sshPort][/remotePort] or ssh://[user@]<cidr>[/remotePort]
     if (/^ssh:\/\//i.test(text)) {
       const ssh = parseSshTarget(text, true);
-      if (!ssh) return {ok: false, error: "Invalid SSH target (use ssh://host, ssh://user@host, ssh://100.64.0.0/10, or ssh://user@*.ts.net)."};
+      if (!ssh) return {ok: false, error: "Invalid SSH target (use ssh://host, ssh://user@host, ssh://100.64.0.0/10, ssh://[fd7a:115c:a1e0::/48], or ssh://user@*.ts.net)."};
       const hostCanon = ssh.family === 6
         ? "[" + ssh.host + (ssh.hostKind === "cidr" ? "/" + ssh.prefix : "") + "]"
-        : ssh.hostKind === "cidr"
-          ? ssh.host + "/" + ssh.prefix
-          : (ssh.wildcard ? "*." + ssh.host : ssh.host);
+        : ssh.hostKind === "cidr" ? ssh.host + "/" + ssh.prefix : (ssh.wildcard ? "*." + ssh.host : ssh.host);
       const canonical = "ssh://" + (ssh.user ? ssh.user + "@" : "") + hostCanon +
         (ssh.sshPort ? ":" + ssh.sshPort : "") + (ssh.remotePort ? "/" + ssh.remotePort : "");
       return {ok: true, entry: {kind: "ssh", scope: "target", ssh, canonical, raw: text}};
     }
-
-    // 3. IPv4 / IPv6 address or CIDR
     if (text.includes("/") || text.includes(":") || /^\d+\.\d+\.\d+\.\d+$/.test(text)) {
       const cidr = parseCidr(text);
       if (!cidr) return {ok: false, error: "Invalid IP address or CIDR range (examples: 192.168.1.0/24, 100.64.0.0/10, fd7a:115c:a1e0::/48)."};
       return {ok: true, entry: {...cidr, scope: "target", raw: text}};
     }
-
-    // 4. Bare Waffle peer ID (exact 23-char p<22>, or p<8..64> containing uppercase or underscore)
-    if (!text.includes(".") && (PEER_EXACT.test(text) || (PEER_EXPLICIT.test(text) && /[A-Z_]/.test(text)))) {
+    // Bare peer ID: exact 23-char p<22> outside all-lowercase hyphenated hostname syntax.
+    if (!text.includes(".") && PEER_EXACT.test(text) && !HOST_LABEL.test(text)) {
       return {ok: true, entry: {kind: "peer", scope: "peer", peerId: text, canonical: text, raw: text}};
     }
-
-    // 5. Hostname or wildcard suffix (*.ts.net, *.local, dgx, cadence-server)
-    const host = parseHostname(text, true);
+    const host = parseHostname(text, true, false);
     if (host) {
       const canonical = host.wildcard ? "*." + host.host : host.host;
       return {ok: true, entry: {kind: host.wildcard ? "wildcard" : "host", scope: "target", host: host.host, wildcard: host.wildcard, canonical, raw: text}};
     }
-
-    return {ok: false, error: "Enter an IP, CIDR (10.0.0.0/8), hostname (*.ts.net, dgx), ssh://target, or peer ID (p…)."};
+    return {ok: false, error: "Enter an IP, CIDR (10.0.0.0/8), hostname (*.ts.net, dgx), ssh://target, or peer ID (peer:p…)."};
   }
 
   function validateEntry(raw) {
@@ -416,81 +329,101 @@ globalThis.WaffleCollabAccessPolicy = (() => {
     return r.ok ? {ok: true, kind: r.entry.kind, canonical: r.entry.canonical, error: null} : {ok: false, kind: null, canonical: null, error: r.error};
   }
 
-  function validateList(list) {
+  function scanList(list, label) {
     if (!Array.isArray(list)) {
-      return {ok: false, valid: [], invalid: [{index: -1, raw: String(list ?? ""), error: "List must be an array."}]};
+      const msg = "List must be an array.";
+      return {ok: false, out: [], entries: [], valid: [], invalid: [{index: -1, raw: String(list ?? ""), error: msg}], errors: [(label ? label + ": " : "") + msg], corrupt: true};
     }
-    const valid = [], invalid = [];
+    /** @type {any[]} */ const valid = [];
+    /** @type {any[]} */ const invalid = [];
+    /** @type {string[]} */ const out = [];
+    /** @type {any[]} */ const entries = [];
+    /** @type {string[]} */ const errors = [];
+    const seen = new Set(), seenRaw = new Set();
+    let corrupt = list.length > MAX_LIST_ENTRIES;
     for (let i = 0; i < list.length; i++) {
       const raw = list[i];
       if (i >= MAX_LIST_ENTRIES) {
-        invalid.push({index: i, raw: String(raw ?? ""), error: "Exceeds the 256-entry limit."});
+        const err = "Exceeds the 256-entry limit.";
+        invalid.push({index: i, raw: String(raw ?? ""), error: err});
+        if (i === MAX_LIST_ENTRIES) errors.push((label ? label + ": " : "") + err);
         continue;
       }
       const r = parseEntry(raw);
-      if (r.ok) valid.push(r.entry);
-      else invalid.push({index: i, raw: String(raw ?? ""), error: r.error});
+      if (r.ok) {
+        valid.push(r.entry);
+        const key = r.entry.kind + "|" + r.entry.canonical;
+        if (!seen.has(key)) { seen.add(key); out.push(r.entry.raw); entries.push(r.entry); }
+      } else {
+        corrupt = true;
+        invalid.push({index: i, raw: String(raw ?? ""), error: r.error});
+        errors.push((label ? label + " entry " + (i + 1) + ": " : "") + r.error);
+        // Preserve raw invalid string entries so Preferences UI can render and repair them.
+        if (typeof raw === "string") {
+          const trimmed = raw.trim();
+          if (trimmed && !seenRaw.has(trimmed)) { seenRaw.add(trimmed); out.push(trimmed); }
+        }
+      }
     }
-    return {ok: invalid.length === 0, valid, invalid};
+    return {ok: invalid.length === 0, out, entries, valid, invalid, errors, corrupt};
   }
 
-  // ---- Policy normalisation & corruption detection -----------------------------------------------
-  function defaults() {
-    return {includeTailscale: true, allowlist: [], blocklist: []};
+  function validateList(list) {
+    const r = scanList(list, "");
+    return {ok: r.ok, valid: r.valid, invalid: r.invalid};
   }
 
-  function inspectList(list) {
-    if (list === undefined) return {out: [], entries: [], corrupt: false};
-    if (!Array.isArray(list)) return {out: [], entries: [], corrupt: true};
-    let corrupt = list.length > MAX_LIST_ENTRIES;
-    const seen = new Set(), out = [], entries = [];
-    const limit = Math.min(list.length, MAX_LIST_ENTRIES);
-    for (let i = 0; i < limit; i++) {
-      const item = list[i];
-      if (typeof item !== "string") { corrupt = true; continue; }
-      const t = item.trim();
-      if (!t || t.length > MAX_ENTRY_CHARS) { corrupt = true; continue; }
-      const parsed = parseEntry(t);
-      if (!parsed.ok) { corrupt = true; continue; }
-      const key = parsed.entry.kind + "|" + parsed.entry.canonical;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push(t);
-      entries.push(parsed.entry);
-    }
-    return {out, entries, corrupt};
-  }
+  // ---- Policy normalisation, schema versioning & corruption detection ----------------------------
+  const defaults = () => ({version: SCHEMA_VERSION, includeTailscale: true, allowlist: [], blocklist: []});
 
   function inspectPolicy(policy) {
     if (policy === null || policy === undefined) {
-      return {includeTailscale: true, allowlist: [], blocklist: [], allowEntries: [], blockEntries: [], corrupt: false};
+      return {version: SCHEMA_VERSION, includeTailscale: true, allowlist: [], blocklist: [], allowEntries: [], blockEntries: [], errors: [], corrupt: false};
     }
     if (typeof policy !== "object" || Array.isArray(policy)) {
-      return {includeTailscale: false, allowlist: [], blocklist: [], allowEntries: [], blockEntries: [], corrupt: true};
+      return {version: SCHEMA_VERSION, includeTailscale: false, allowlist: [], blocklist: [], allowEntries: [], blockEntries: [], errors: [CORRUPT_REASON], corrupt: true};
     }
-    let corrupt = policy.corrupt === true;
+    const cacheable = Object.isFrozen(policy) &&
+      (!Array.isArray(policy.allowlist) || Object.isFrozen(policy.allowlist)) &&
+      (!Array.isArray(policy.blocklist) || Object.isFrozen(policy.blocklist));
+    if (cacheable) {
+      const cached = FROZEN_CACHE.get(policy);
+      if (cached) return cached;
+    }
+    /** @type {string[]} */ const errors = [];
+    let corrupt = policy.corrupt === true, version = SCHEMA_VERSION;
+    if ("version" in policy && policy.version !== undefined && policy.version !== SCHEMA_VERSION) {
+      corrupt = true;
+      version = policy.version;
+      errors.push("Unsupported collaboration access policy version: " + String(policy.version) + " (expected " + SCHEMA_VERSION + ").");
+    }
     if ("includeTailscale" in policy && policy.includeTailscale !== undefined && typeof policy.includeTailscale !== "boolean") {
       corrupt = true;
+      errors.push("includeTailscale must be true or false.");
     }
-    const allow = inspectList(policy.allowlist);
-    const block = inspectList(policy.blocklist);
+    const allow = policy.allowlist === undefined ? {out: [], entries: [], errors: [], corrupt: false} : scanList(policy.allowlist, "Allowlist");
+    const block = policy.blocklist === undefined ? {out: [], entries: [], errors: [], corrupt: false} : scanList(policy.blocklist, "Blocklist");
     if (allow.corrupt || block.corrupt) corrupt = true;
-    return {
-      includeTailscale: policy.includeTailscale !== false,
-      allowlist: allow.out,
-      blocklist: block.out,
-      allowEntries: allow.entries,
-      blockEntries: block.entries,
-      corrupt
+    errors.push(...allow.errors, ...block.errors);
+    if (corrupt && !errors.length) errors.push(CORRUPT_REASON);
+    const res = {
+      version, includeTailscale: policy.includeTailscale !== false,
+      allowlist: allow.out, blocklist: block.out,
+      allowEntries: allow.entries, blockEntries: block.entries, errors, corrupt
     };
+    if (cacheable) FROZEN_CACHE.set(policy, res);
+    return res;
   }
 
-  function normalizePolicy(policy) {
-    const p = inspectPolicy(policy);
-    return p.corrupt
-      ? {includeTailscale: p.includeTailscale, allowlist: p.allowlist, blocklist: p.blocklist, corrupt: true}
-      : {includeTailscale: p.includeTailscale, allowlist: p.allowlist, blocklist: p.blocklist};
+  function normalize(raw) {
+    const p = inspectPolicy(raw);
+    const policy = p.corrupt
+      ? {version: p.version, includeTailscale: p.includeTailscale, allowlist: p.allowlist, blocklist: p.blocklist, corrupt: true, errors: [...p.errors]}
+      : {version: SCHEMA_VERSION, includeTailscale: p.includeTailscale, allowlist: p.allowlist, blocklist: p.blocklist};
+    return {policy, errors: [...p.errors], corrupt: p.corrupt};
   }
+
+  const normalizePolicy = raw => normalize(raw).policy;
 
   // ---- Target parsing & rule matching ------------------------------------------------------------
   function parseTarget(target) {
@@ -498,15 +431,19 @@ globalThis.WaffleCollabAccessPolicy = (() => {
       if (typeof target.url === "string") return parseTarget(target.url);
       if (typeof target.address === "string") return parseTarget(target.address);
       if (typeof target.host === "string") {
-        const scheme = typeof target.scheme === "string" ? target.scheme.toLowerCase() : "ws";
+        const scheme = typeof target.scheme === "string" ? target.scheme.trim().toLowerCase() : "";
+        const rawHost = target.host.trim();
+        if (!rawHost) return null;
+        const h = rawHost.includes(":") && !rawHost.startsWith("[") ? "[" + rawHost + "]" : rawHost;
         if (scheme === "ssh") {
           const u = typeof target.user === "string" && target.user ? target.user + "@" : "";
-          const h = target.host.includes(":") && !target.host.startsWith("[") ? "[" + target.host + "]" : target.host;
-          const sp = target.sshPort ? ":" + target.sshPort : "";
-          const rp = target.remotePort ? "/" + target.remotePort : "";
+          const sp = target.sshPort != null && target.sshPort !== "" ? ":" + target.sshPort : "";
+          const rp = target.remotePort != null && target.remotePort !== "" ? "/" + target.remotePort : "";
           return parseTarget("ssh://" + u + h + sp + rp);
         }
-        return parseTarget(target.host + (target.port ? ":" + target.port : ""));
+        if (scheme && !/^(?:wss?|https?)$/.test(scheme)) return null;
+        const p = target.port != null && target.port !== "" ? ":" + target.port : "";
+        return parseTarget((scheme ? scheme + "://" : "") + h + p);
       }
       return null;
     }
@@ -514,17 +451,10 @@ globalThis.WaffleCollabAccessPolicy = (() => {
     if (!s || s.length > 512) return null;
     if (s === "local" || s === "pair") return {scheme: s, special: true, raw: s};
     if (UNSAFE_CHARS.test(s)) return null;
-
     if (/^ssh:\/\//i.test(s)) {
       const ssh = parseSshTarget(s, false);
-      if (!ssh) return null;
-      return {
-        scheme: "ssh", special: false, raw: s,
-        user: ssh.user, sshPort: ssh.sshPort || DEFAULT_SSH_PORT, remotePort: ssh.remotePort || DEFAULT_REMOTE_PORT,
-        host: ssh.host, family: ssh.family, bytes: ssh.bytes
-      };
+      return ssh ? {scheme: "ssh", special: false, raw: s, user: ssh.user, sshPort: ssh.sshPort, remotePort: ssh.remotePort || DEFAULT_REMOTE_PORT, host: ssh.host, family: ssh.family, bytes: ssh.bytes} : null;
     }
-
     let scheme = "", rest = s;
     const sm = /^(wss?|https?):\/\//i.exec(s);
     if (sm) {
@@ -537,42 +467,8 @@ globalThis.WaffleCollabAccessPolicy = (() => {
       rest = rest.replace(/\/+$/, "");
       if (rest.includes("/") || rest.includes("@")) return null;
     }
-    if (!rest) return null;
-
-    let hostPart = rest, port = null;
-    if (rest.startsWith("[")) {
-      const close = rest.indexOf("]");
-      if (close < 2) return null;
-      hostPart = rest.slice(1, close);
-      const after = rest.slice(close + 1);
-      if (after) {
-        if (!after.startsWith(":")) return null;
-        port = parsePort(after.slice(1));
-        if (!port) return null;
-      }
-      const v6 = parseIpv6(hostPart);
-      if (!v6) return null;
-      return {scheme, special: false, raw: s, user: null, port, host: formatIpv6(v6), family: 6, bytes: v6};
-    }
-
-    const firstColon = rest.indexOf(":");
-    const lastColon = rest.lastIndexOf(":");
-    if (firstColon >= 0 && firstColon !== lastColon) {
-      const v6 = parseIpv6(rest);
-      if (!v6) return null;
-      return {scheme, special: false, raw: s, user: null, port: null, host: formatIpv6(v6), family: 6, bytes: v6};
-    }
-
-    if (lastColon >= 0) {
-      hostPart = rest.slice(0, lastColon);
-      port = parsePort(rest.slice(lastColon + 1));
-      if (!port) return null;
-    }
-    const v4 = parseIpv4(hostPart);
-    if (v4) return {scheme, special: false, raw: s, user: null, port, host: formatIpv4(v4), family: 4, bytes: v4};
-    const h = parseHostname(hostPart, false);
-    if (!h) return null;
-    return {scheme, special: false, raw: s, user: null, port, host: h.host, family: 0, bytes: null};
+    const hp = parseHostPort(rest, {allowBareV6: true});
+    return hp ? {scheme, special: false, raw: s, user: null, port: hp.port, host: hp.host, family: hp.family, bytes: hp.bytes} : null;
   }
 
   function matchIpAgainstCidr(targetFamily, targetBytes, ruleFamily, ruleBytes, rulePrefix) {
@@ -589,163 +485,128 @@ globalThis.WaffleCollabAccessPolicy = (() => {
     return false;
   }
 
-  function matchHostRule(targetHost, ruleHost, wildcard) {
-    if (!targetHost) return false;
-    if (wildcard) return targetHost.endsWith("." + ruleHost) && targetHost.length > ruleHost.length + 1;
-    return targetHost === ruleHost;
-  }
+  const matchHostRule = (targetHost, ruleHost, wildcard) =>
+    !!targetHost && (wildcard ? targetHost.endsWith("." + ruleHost) && targetHost.length > ruleHost.length + 1 : targetHost === ruleHost);
 
-  function matchTargetEntry(entry, parsed) {
-    if (entry.scope !== "target") return false;
-    if (entry.kind === "cidr") {
-      return parsed.family > 0 && matchIpAgainstCidr(parsed.family, parsed.bytes, entry.family, entry.bytes, entry.prefix);
-    }
-    if (entry.kind === "host" || entry.kind === "wildcard") {
-      return parsed.family === 0 && matchHostRule(parsed.host, entry.host, entry.wildcard);
-    }
+  function matchTargetEntry(entry, parsed, isBlock) {
+    if (entry.kind === "cidr") return parsed.family > 0 && matchIpAgainstCidr(parsed.family, parsed.bytes, entry.family, entry.bytes, entry.prefix);
+    if (entry.kind === "host" || entry.kind === "wildcard") return parsed.family === 0 && matchHostRule(parsed.host, entry.host, entry.wildcard);
     if (entry.kind === "ssh") {
       if (parsed.scheme !== "ssh") return false;
       const rule = entry.ssh;
       if (rule.user && parsed.user !== rule.user) return false;
-      if (rule.sshPort && parsed.sshPort !== rule.sshPort) return false;
-      if (rule.remotePort && parsed.remotePort !== rule.remotePort) return false;
-      if (rule.family > 0) {
-        return parsed.family > 0 && matchIpAgainstCidr(parsed.family, parsed.bytes, rule.family, rule.bytes, rule.prefix);
+      if (rule.sshPort) {
+        if (parsed.sshPort !== null) { if (parsed.sshPort !== rule.sshPort) return false; }
+        else if (!isBlock) return false; // Unknown ~/.ssh/config port fails closed on both allowlists and blocklists.
       }
-      return parsed.family === 0 && matchHostRule(parsed.host, rule.host, rule.wildcard);
+      if (rule.remotePort && parsed.remotePort !== rule.remotePort) return false;
+      return rule.family > 0
+        ? parsed.family > 0 && matchIpAgainstCidr(parsed.family, parsed.bytes, rule.family, rule.bytes, rule.prefix)
+        : parsed.family === 0 && matchHostRule(parsed.host, rule.host, rule.wildcard);
     }
     return false;
+  }
+
+  function matchScoped(entries, scope, predicate) {
+    let count = 0;
+    for (const e of entries) if (e.scope === scope) { count++; if (predicate(e)) return {hit: e, count}; }
+    return {hit: null, count};
   }
 
   function isTailscaleTarget(target) {
     const parsed = parseTarget(target);
     if (!parsed || parsed.special) return false;
-    if (parsed.family > 0) return isTailscaleIpBytes(parsed.family, parsed.bytes);
-    return isTailscaleHost(parsed.host);
+    return parsed.family > 0 ? isTailscaleIpBytes(parsed.family, parsed.bytes) : isTailscaleHost(parsed.host);
+  }
+
+  function evaluateParsedTarget(policy, parsed) {
+    const p = inspectPolicy(policy);
+    if (p.corrupt) return {allowed: false, corrupt: true, reason: CORRUPT_REASON, matched: null};
+    if (parsed.special) return {allowed: true, reason: "Local session target.", matched: null};
+    const blk = matchScoped(p.blockEntries, "target", r => matchTargetEntry(r, parsed, true));
+    if (blk.hit) return {allowed: false, reason: "Blocked by Network & Access Policy (" + blk.hit.raw + ").", matched: blk.hit.raw};
+    const isTs = parsed.family > 0 ? isTailscaleIpBytes(parsed.family, parsed.bytes) : isTailscaleHost(parsed.host);
+    if (isTs && !p.includeTailscale) return {allowed: false, reason: "Tailscale is disabled in Network & Access Policy.", matched: "includeTailscale"};
+    const alw = matchScoped(p.allowEntries, "target", r => matchTargetEntry(r, parsed, false));
+    if (alw.hit) return {allowed: true, reason: "Allowed by Network & Access Policy (" + alw.hit.raw + ").", matched: alw.hit.raw};
+    if (alw.count) return {allowed: false, reason: "Not matched by the Network & Access Policy allowlist.", matched: null};
+    return {allowed: true, reason: "Allowed.", matched: null};
   }
 
   function evaluateTarget(policy, target) {
     const parsed = parseTarget(target);
     if (!parsed) return {allowed: false, reason: "Invalid network target address.", matched: null};
-    if (parsed.special) return {allowed: true, reason: "Local session target.", matched: null};
+    if (parsed.scheme === "local") return {allowed: true, reason: "Local session target.", matched: null};
+    return evaluateParsedTarget(policy, parsed);
+  }
 
-    const p = inspectPolicy(policy);
-    if (p.corrupt) return {allowed: false, corrupt: true, reason: CORRUPT_REASON, matched: null};
-    const block = p.blockEntries.filter(e => e.scope === "target");
-    for (const rule of block) {
-      if (matchTargetEntry(rule, parsed)) {
-        return {allowed: false, reason: "Blocked by Network & Access Policy (" + rule.raw + ").", matched: rule.raw};
-      }
-    }
-
-    const isTs = parsed.family > 0 ? isTailscaleIpBytes(parsed.family, parsed.bytes) : isTailscaleHost(parsed.host);
-    if (isTs && !p.includeTailscale) {
-      return {allowed: false, reason: "Tailscale is disabled in Network & Access Policy.", matched: "includeTailscale"};
-    }
-
-    const allow = p.allowEntries.filter(e => e.scope === "target");
-    if (allow.length) {
-      for (const rule of allow) {
-        if (matchTargetEntry(rule, parsed)) {
-          return {allowed: true, reason: "Allowed by Network & Access Policy (" + rule.raw + ").", matched: rule.raw};
-        }
-      }
-      return {allowed: false, reason: "Not matched by the Network & Access Policy allowlist.", matched: null};
-    }
-
-    return {allowed: true, reason: "Allowed.", matched: null};
+  function checkAddress(policy, ipStr) {
+    const s = String(ipStr || "").trim(), v4 = parseIpv4(s), bytes = v4 || parseIpv6(s);
+    if (!bytes) return {allowed: false, reason: "Invalid IP address.", matched: null};
+    return evaluateParsedTarget(policy, {scheme: "", special: false, raw: s, user: null, port: null, host: v4 ? formatIpv4(v4) : formatIpv6(bytes), family: v4 ? 4 : 6, bytes});
   }
 
   function evaluatePeer(policy, peerId) {
-    if (typeof peerId !== "string" || !PEER_EXPLICIT.test(peerId)) {
-      return {allowed: false, reason: "Invalid peer ID.", matched: null};
-    }
+    if (typeof peerId !== "string" || !PEER_EXPLICIT.test(peerId)) return {allowed: false, reason: "Invalid peer ID.", matched: null};
     const p = inspectPolicy(policy);
     if (p.corrupt) return {allowed: false, corrupt: true, reason: CORRUPT_REASON, matched: null};
-    const block = p.blockEntries.filter(e => e.scope === "peer");
-    for (const rule of block) {
-      if (rule.peerId === peerId) {
-        return {allowed: false, reason: "Peer " + peerId + " is blocked by Network & Access Policy.", matched: rule.raw};
-      }
-    }
-    const allow = p.allowEntries.filter(e => e.scope === "peer");
-    if (allow.length) {
-      for (const rule of allow) {
-        if (rule.peerId === peerId) {
-          return {allowed: true, reason: "Peer allowed by Network & Access Policy.", matched: rule.raw};
-        }
-      }
-      return {allowed: false, reason: "Peer " + peerId + " is not in the Network & Access Policy allowlist.", matched: null};
-    }
+    const blk = matchScoped(p.blockEntries, "peer", r => r.peerId === peerId);
+    if (blk.hit) return {allowed: false, reason: "Peer " + peerId + " is blocked by Network & Access Policy.", matched: blk.hit.raw};
+    const alw = matchScoped(p.allowEntries, "peer", r => r.peerId === peerId);
+    if (alw.hit) return {allowed: true, reason: "Peer allowed by Network & Access Policy.", matched: alw.hit.raw};
+    if (alw.count) return {allowed: false, reason: "Peer " + peerId + " is not in the Network & Access Policy allowlist.", matched: null};
     return {allowed: true, reason: "Allowed.", matched: null};
   }
 
   function extractCidrsFromEntries(entries) {
     const out = [], seen = new Set();
-    const push = c => { if (!seen.has(c)) { seen.add(c); out.push(c); } };
     for (const rule of entries) {
       if (rule.kind !== "cidr") continue;
-      push(rule.canonical);
-      // Mirror IPv4-mapped IPv6 CIDRs (>= /96) as IPv4 CIDRs so dual-stack listeners cannot be bypassed.
+      let cidr = rule.canonical;
+      // Fold IPv4-mapped IPv6 CIDRs (::ffff:a.b.c.d/96..128) to a single IPv4 CIDR so native
+      // dual-stack listeners stay within the 256-entry cap and match unmapped peer IPs.
       if (rule.family === 6 && rule.prefix >= 96) {
         const mapped = unmapV4(rule.bytes);
-        if (mapped) push(formatIpv4(maskBytes(mapped, rule.prefix - 96)) + "/" + (rule.prefix - 96));
+        if (mapped) cidr = formatIpv4(maskBytes(mapped, rule.prefix - 96)) + "/" + (rule.prefix - 96);
       }
+      if (!seen.has(cidr)) { seen.add(cidr); out.push(cidr); }
     }
     return out;
   }
 
   function listenerFilters(policy) {
     const p = inspectPolicy(policy);
-    if (p.corrupt) {
-      return {includeTailscale: false, allowCidrs: [], blockCidrs: ["0.0.0.0/0", "::/0"], corrupt: true};
+    if (p.corrupt) return {includeTailscale: false, allowCidrs: [], blockCidrs: ["0.0.0.0/0", "::/0"], corrupt: true, reason: p.errors[0] || CORRUPT_REASON};
+    const allowCidrs = extractCidrsFromEntries(p.allowEntries);
+    if (allowCidrs.length === 0 && p.allowEntries.some(e => e.scope === "target")) {
+      return {includeTailscale: p.includeTailscale, allowCidrs: [], blockCidrs: ["0.0.0.0/0", "::/0"], nonCidrAllow: true, reason: NON_CIDR_ALLOW_REASON};
     }
-    return {
-      includeTailscale: p.includeTailscale,
-      allowCidrs: extractCidrsFromEntries(p.allowEntries),
-      blockCidrs: extractCidrsFromEntries(p.blockEntries)
-    };
+    return {includeTailscale: p.includeTailscale, allowCidrs, blockCidrs: extractCidrsFromEntries(p.blockEntries)};
   }
 
   function describe(policy) {
-    const p = inspectPolicy(policy);
-    const lines = [];
+    const p = inspectPolicy(policy), lines = [];
     if (p.corrupt) lines.push(CORRUPT_REASON);
-    const allowTargets = p.allowEntries.filter(e => e.scope === "target"), allowPeers = p.allowEntries.filter(e => e.scope === "peer");
-    const blockTargets = p.blockEntries.filter(e => e.scope === "target"), blockPeers = p.blockEntries.filter(e => e.scope === "peer");
+    const allowTargets = p.allowEntries.filter(e => e.scope === "target").length;
+    const allowPeers = p.allowEntries.length - allowTargets;
     lines.push(p.includeTailscale ? "Tailscale: enabled (100.64.0.0/10, fd7a:115c:a1e0::/48, *.ts.net)" : "Tailscale: disabled");
-    lines.push(allowTargets.length
-      ? "Network allowlist: only " + allowTargets.length + (allowTargets.length === 1 ? " rule" : " rules") + " allowed"
-      : "Network allowlist: empty (all permitted networks allowed)");
-    if (allowPeers.length) lines.push("Peer allowlist: only " + allowPeers.length + (allowPeers.length === 1 ? " peer ID" : " peer IDs") + " allowed");
-    if (blockTargets.length || blockPeers.length) {
-      lines.push("Blocklist (always wins): " + p.blockEntries.length + (p.blockEntries.length === 1 ? " entry" : " entries"));
-    } else {
-      lines.push("Blocklist: none");
-    }
+    lines.push(allowTargets ? "Network allowlist: only " + allowTargets + (allowTargets === 1 ? " rule" : " rules") + " allowed" : "Network allowlist: empty (all permitted networks allowed)");
+    if (allowPeers) lines.push("Peer allowlist: only " + allowPeers + (allowPeers === 1 ? " peer ID" : " peer IDs") + " allowed");
+    lines.push(p.blockEntries.length ? "Blocklist (always wins): " + p.blockEntries.length + (p.blockEntries.length === 1 ? " entry" : " entries") : "Blocklist: none");
     return lines;
   }
 
   return Object.freeze({
     PREF_KEY: "collab.accessPolicy",
-    defaults,
-    normalizePolicy,
-    parseEntry,
-    validateEntry,
-    validateList,
-    parseTarget,
-    parseSshTarget,
-    evaluateTarget,
-    evaluatePeer,
-    checkDial: evaluateTarget,
-    checkPeer: evaluatePeer,
-    listenerFilters,
-    isTailscaleIp,
-    isTailscaleHost,
-    isTailscaleTarget,
-    describe,
+    DEFAULT_POLICY, defaults, normalize, normalizePolicy,
+    parseEntry, parseRule: parseEntry, validateEntry, validateList,
+    parseTarget, parseSshTarget,
+    evaluateTarget, evaluatePeer, checkAddress,
+    checkDial: evaluateTarget, checkPeer: evaluatePeer,
+    listenerFilters, nativeOptions: listenerFilters,
+    isTailscaleIp, isTailscaleHost, isTailscaleTarget, describe,
     constants: Object.freeze({
-      DEFAULT_SSH_PORT, DEFAULT_REMOTE_PORT,
+      SCHEMA_VERSION, DEFAULT_SSH_PORT, DEFAULT_REMOTE_PORT,
       MAX_LIST_ENTRIES, MAX_ENTRY_CHARS,
       TAILSCALE_V4: "100.64.0.0/10", TAILSCALE_V6: "fd7a:115c:a1e0::/48"
     })

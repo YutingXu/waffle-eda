@@ -876,7 +876,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     // Lock and presence sidecars (CollabLocks, HostState.swift): their own queue, so a slow share never delays a save.
     private let locks = CollabLocks()
     private let lan = LanRelay()   // same-network sessions (LanRelay.swift): listens only while shared
-    private var sshTunnels: SshTunnels?   // managed OpenSSH tunnels (LanRelay.swift)
+    private var sshTunnels: SshTunnels?   // managed OpenSSH tunnels (SshTunnel.swift)
     private func activeSshTunnels() -> SshTunnels {
         if let existing = sshTunnels { return existing }
         let created = SshTunnels { [weak self] event in
@@ -1431,7 +1431,6 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             }
         }
         lan.stop()
-        sshTunnels?.stopAll(wait: false)
         agentTools.stopAll()
         webProcessAvailable = false
         abandonCloseSave()
@@ -3011,9 +3010,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
 
     private static func exactInt(_ value: Any?) -> Int? {
         guard let num = value as? NSNumber, CFGetTypeID(num) != CFBooleanGetTypeID() else { return nil }
-        let d = num.doubleValue
-        guard d.isFinite, d.rounded(.towardZero) == d, d >= Double(Int.min), d <= Double(Int.max) else { return nil }
-        return Int(d)
+        return Int(exactly: num.doubleValue)
     }
 
     private func notifyWorkspaceWriterUnavailable() {

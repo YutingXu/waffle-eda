@@ -591,7 +591,7 @@ globalThis.WaffleLazy = (() => {
   register("WaffleCollabPresence", {scripts: ["packages/collab-ui/collab-presence.js"], css: ["packages/collab-ui/collab.css"], deps: ["WaffleCollabLock", "WaffleCollabAccessPolicy", "WafflePCBTextRich", "WaffleUIKit"]},
     ["collab-status", "collab-live", "collab-ask", "collab-release"]);
   register("WaffleCollabCRDT", {scripts: ["kernel/collab/collab-crdt.js"], deps: ["WaffleOrderKeys"]});
-  register("WaffleCollabTransport", {scripts: ["packages/collab-ui/collab-transport.js"], deps:["WaffleBase64"]});
+  register("WaffleCollabTransport", {scripts: ["packages/collab-ui/collab-transport.js"], deps: ["WaffleBase64", "WaffleCollabAccessPolicy"]});
   // Clipboard history (clip-history.js): Window › Panels › Clipboard and the Mod+Alt+V picker. selection-clipboard.js
   // records successful copies on demand. The visual panels mount only when opened.
   register("WaffleClipboardMedia",{scripts:["packages/editor-tools/clipboard-media.js"]});

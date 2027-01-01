@@ -6,6 +6,7 @@ using System.Linq;
 using System.Collections.Generic;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 
 namespace Waffle.Windows
 {
@@ -406,6 +407,40 @@ namespace Waffle.Windows
         // ------------------------------------------------------------------ messages
 
         static string Str(Dictionary<string, object> r, string key) { object v; return r.TryGetValue(key, out v) ? v as string : null; }
+        static void HandleBridgeSocketWrite(bool isSend, Dictionary<string, object> request, Func<int, string, bool, bool> send, Action<int, bool> close)
+        {
+            if (!request.TryGetValue("socket", out var socket) || !(socket is double number) || number < 1 || number > int.MaxValue) return;
+            if (isSend) send((int)number, Str(request, "data"), True(request, "binary"));
+            else close((int)number, false);
+        }
+        static int? PortParam(Dictionary<string, object> request, string key, string invalidError)
+        {
+            if (!request.TryGetValue(key, out var raw) || raw == null) return null;
+            if (!(raw is double v) || v != Math.Floor(v) || v < 1 || v > 65535) throw new HostError(invalidError);
+            return (int)v;
+        }
+        void FinishBridgeConnect<T>(int id, int generation, Task<T> task, Func<T, int> socketId, Func<T, object> reply,
+            Action<int, bool> close, Action<int> run, string fallbackError, string cancelError)
+        {
+            task.ContinueWith(t => ui.Main(() =>
+            {
+                if (t.IsFaulted)
+                {
+                    var failure = t.Exception.InnerException;
+                    if (generation == pageGeneration) Reply(id, null, failure is HostError ? failure.Message : fallbackError);
+                    return;
+                }
+                if (t.IsCanceled)
+                {
+                    if (generation == pageGeneration) Reply(id, null, cancelError);
+                    return;
+                }
+                var sockId = socketId(t.Result);
+                if (generation != pageGeneration) { close(sockId, false); return; }
+                Reply(id, reply(t.Result));
+                run(sockId);
+            }));
+        }
         static bool True(Dictionary<string, object> r, string key) => r.TryGetValue(key, out var value) && value is bool flag && flag;
         static bool Flag(Dictionary<string, object> r, string key, bool fallback) => r.TryGetValue(key, out var value) && value is bool flag ? flag : fallback;
         static List<string> StrList(Dictionary<string, object> r, string key)
@@ -513,17 +548,12 @@ namespace Waffle.Windows
                 case "agentMcpReply":
                     agentTools.McpReply(Str(request, "requestId"), request.TryGetValue("response", out var mcpResp) ? mcpResp : null);
                     return;
-                // A socket lanConnect opened (LanSockets.cs): no reply, its events say what happens.
+                // Sockets opened by lanConnect (LanSockets.cs) or sshConnect (SshTunnels.cs): no reply, events say what happens.
                 case "lanSend": case "lanClose":
-                    if (!request.TryGetValue("socket", out var socket) || !(socket is double number) || number < 1 || number > int.MaxValue) return;
-                    if (action == "lanSend") lanSockets.Send((int)number, Str(request, "data"), True(request, "binary"));
-                    else lanSockets.Close((int)number, false);
+                    HandleBridgeSocketWrite(action == "lanSend", request, lanSockets.Send, lanSockets.Close);
                     return;
-                // A managed SSH tunnel sshConnect opened (LanSockets.cs / SshTunnels): no reply, its events say what happens.
                 case "sshSend": case "sshClose":
-                    if (!request.TryGetValue("socket", out var sshSock) || !(sshSock is double sshNum) || sshNum < 1 || sshNum > int.MaxValue) return;
-                    if (action == "sshSend") sshTunnels.Send((int)sshNum, Str(request, "data"), True(request, "binary"));
-                    else sshTunnels.Close((int)sshNum, false);
+                    HandleBridgeSocketWrite(action == "sshSend", request, sshTunnels.Send, sshTunnels.Close);
                     return;
             }
             object rawId;
@@ -687,7 +717,7 @@ namespace Waffle.Windows
                             result = action == "lanStart" ? relay.Start(room, salt, name, includeTailscale: includeTailscale, allowCidrs: allowCidrs, blockCidrs: blockCidrs, host: peer)
                                 : action == "lanHost" ? relay.SetHost(peer)
                                 : action == "lanStop" ? relay.Stop()
-                                : relay.Browse();
+                                : relay.Browse(includeTailscale);
                         }
                         catch (Exception e) { error = e is HostError ? e.Message : "Sharing on this network failed: " + e.Message; }
                         ui.Main(() => { if (generation == pageGeneration) Reply(id, result, error); });
@@ -702,61 +732,23 @@ namespace Waffle.Windows
                     var allowCidrs = StrList(request, "allowCidrs");
                     var blockCidrs = StrList(request, "blockCidrs");
                     Action<Dictionary<string, object>> events = e => ui.Main(() => { if (generation == pageGeneration) ui.Post(Json.Write(e)); });
-                    lanSockets.Connect(Str(request, "url"), events, includeTailscale, allowCidrs, blockCidrs).ContinueWith(task => ui.Main(() =>
-                    {
-                        if (task.IsFaulted)
-                        {
-                            var failure = task.Exception.InnerException;
-                            if (generation == pageGeneration) Reply(id, null, failure is HostError ? failure.Message : "No Waffle session answered.");
-                            return;
-                        }
-                        if (task.IsCanceled)
-                        {
-                            if (generation == pageGeneration) Reply(id, null, "Connection was cancelled.");
-                            return;
-                        }
-                        if (generation != pageGeneration) { lanSockets.Close(task.Result, false); return; }
-                        Reply(id, new Dictionary<string, object> { { "socket", task.Result } });
-                        lanSockets.Run(task.Result);
-                    }));
+                    FinishBridgeConnect(id, generation,
+                        lanSockets.Connect(Str(request, "url"), events, includeTailscale, allowCidrs, blockCidrs),
+                        sock => sock, sock => new Dictionary<string, object> { { "socket", sock } },
+                        lanSockets.Close, lanSockets.Run, "No Waffle session answered.", "Connection was cancelled.");
                     return;
                 }
                 case "sshConnect":
                 {
                     var generation = pageGeneration;
                     var target = Str(request, "target");
-                    int? sshPort = null;
-                    if (request.TryGetValue("sshPort", out var rawSshPort) && rawSshPort != null)
-                    {
-                        if (!(rawSshPort is double sp) || sp != Math.Floor(sp) || sp < 1 || sp > 65535)
-                            throw new HostError("Invalid SSH port.");
-                        sshPort = (int)sp;
-                    }
-                    int remotePort = SshTunnels.DefaultRemotePort;
-                    if (request.TryGetValue("remotePort", out var rawRemotePort) && rawRemotePort != null)
-                    {
-                        if (!(rawRemotePort is double rp) || rp != Math.Floor(rp) || rp < 1 || rp > 65535)
-                            throw new HostError("Invalid remote port.");
-                        remotePort = (int)rp;
-                    }
+                    var sshPort = PortParam(request, "sshPort", "Invalid SSH port.");
+                    var remotePort = PortParam(request, "remotePort", "Invalid remote port.") ?? SshTunnels.DefaultRemotePort;
                     Action<Dictionary<string, object>> events = e => ui.Main(() => { if (generation == pageGeneration) ui.Post(Json.Write(e)); });
-                    sshTunnels.Connect(target, sshPort, remotePort, events).ContinueWith(task => ui.Main(() =>
-                    {
-                        if (task.IsFaulted)
-                        {
-                            var failure = task.Exception.InnerException;
-                            if (generation == pageGeneration) Reply(id, null, failure is HostError ? failure.Message : "SSH tunnel could not connect.");
-                            return;
-                        }
-                        if (task.IsCanceled)
-                        {
-                            if (generation == pageGeneration) Reply(id, null, "SSH tunnel was cancelled.");
-                            return;
-                        }
-                        if (generation != pageGeneration) { sshTunnels.Close(task.Result.Socket, false); return; }
-                        Reply(id, new Dictionary<string, object> { { "socket", task.Result.Socket }, { "localPort", task.Result.LocalPort } });
-                        sshTunnels.Run(task.Result.Socket);
-                    }));
+                    FinishBridgeConnect(id, generation,
+                        sshTunnels.Connect(target, sshPort, remotePort, events),
+                        res => res.Socket, res => new Dictionary<string, object> { { "socket", res.Socket }, { "localPort", res.LocalPort } },
+                        sshTunnels.Close, sshTunnels.Run, "SSH tunnel could not connect.", "SSH tunnel was cancelled.");
                     return;
                 }
                 case "recentFiles":

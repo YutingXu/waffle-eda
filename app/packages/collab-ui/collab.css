@@ -5,11 +5,10 @@
 .collab-face {grid-template:minmax(0,1fr) / minmax(0,1fr);padding:0}
 .collab-held {display:inline-block;width:6px;height:6px;margin-left:2px;border-radius:var(--r-pill);background:var(--muted)}
 
-#collab-people,#collab-faces,#collab-share {display:flex;align-items:center}
+#collab-people,#collab-faces {display:flex;align-items:center}
 #collab-people {flex:none;gap:var(--s-4);padding-inline-start:var(--s-4);margin-inline-start:auto}
 #collab-faces {gap:var(--s-2)}
-#collab-share {gap:var(--s-4);font-weight:var(--fw-medium);white-space:nowrap}
-#collab-share[data-state] {inline-size:auto;min-inline-size:var(--app-share-width);padding-inline:var(--s-8)}
+.appbar-actions > #collab-share[data-state] {inline-size:auto;min-inline-size:var(--app-share-width);padding-inline:var(--s-8)}
 #collab-share .icon {width:15px;height:15px}
 .collab-person {position:relative;display:flex}
 .collab-face,#collab-more {flex:none}

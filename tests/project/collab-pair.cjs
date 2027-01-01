@@ -317,5 +317,68 @@ require("../support/async-suite.cjs")(async () => {
   assert.deepEqual([...fClientGot[0]], [...downBin]);
   fSock.close();
 
-  console.log("collab-pair: ok (codes compressed and whitespace-tolerant, damaged codes refused, hub joins, host and guest messages, large bodies in pieces, the keepalive answered to its sender, wrong key refused, leaving, offer TTL, candidate check, socketClass early close and error propagation, hub joinTimeout, native binary channelSocket/hub/forward)");
+  // ---- RB03 security regressions: empty 0x2B OOM, hub text m.to dedup, forward() byte cap ----
+  // 1. Empty 0x2B binary and "+" text continuation frames close channelSocket immediately (no OOM).
+  {
+    const [oA, oB] = channels();
+    P.channelSocket(oB);
+    oA.send(new Uint8Array([0x2B]));
+    await until(() => oA.readyState === "closed", "empty 0x2B continuation closes channelSocket", 2000);
+    const [tA, tB] = channels();
+    P.channelSocket(tB);
+    tA.send("+");
+    await until(() => tA.readyState === "closed", "empty '+' text continuation closes channelSocket", 2000);
+  }
+
+  // 2. hub() deduplicates repeated CIDs in text m.to (prevents 64x unicast amplification).
+  {
+    const dedupHub = P.hub(k.room, k.auth);
+    const mkRaw = () => {
+      const [mine, theirs] = channels(), s = P.channelSocket(mine), heard = [];
+      dedupHub.attach(P.channelSocket(theirs));
+      s.onmessage = text => heard.push(JSON.parse(text));
+      s.send(JSON.stringify({t: "join", room: k.room, auth: k.auth, v: 2}));
+      return {s, heard};
+    };
+    const sender = mkRaw(), victim = mkRaw();
+    await until(() => sender.heard.some(m => m.t === "joined") && victim.heard.some(m => m.t === "joined"), "dedup raw peers joined", 2000);
+    const victimId = victim.heard.find(m => m.t === "joined").id;
+    sender.s.send(JSON.stringify({t: "m", d: "once-only", to: Array(64).fill(victimId)}));
+    await until(() => victim.heard.some(m => m.t === "m" && m.d === "once-only"), "victim received deduped message", 2000);
+    await tick(30);
+    assert.equal(victim.heard.filter(m => m.t === "m" && m.d === "once-only").length, 1, "m.to deduplicates repeated victim CIDs");
+    dedupHub.close();
+  }
+
+  // 3. forward() caps pre-open early queue by byte size (STALL) and closes on ws.bufferedAmount > STALL.
+  {
+    const [eClient, eHost] = channels();
+    const eSock = P.channelSocket(eClient);
+    let slowWs = null;
+    class SlowOpenWS {
+      constructor() { this.readyState = 0; this.bufferedAmount = 0; this.binaryType = "blob"; this.closed = false; slowWs = this; }
+      send() {}
+      close() { this.readyState = 3; this.closed = true; }
+    }
+    P.forward(P.channelSocket(eHost), "wss://relay.invalid", SlowOpenWS);
+    const chunk = "A".repeat(1500 * 1024);
+    eSock.send(chunk);
+    eSock.send(chunk);
+    eSock.send(chunk);
+    await until(() => slowWs.closed && eClient.readyState === "closed", "forward() enforces STALL byte cap on early queue", 2000);
+
+    const [bClient, bHost] = channels();
+    const bSock = P.channelSocket(bClient);
+    let congestedWs = null;
+    class CongestedWS {
+      constructor() { this.readyState = 1; this.bufferedAmount = P.constants.STALL + 1; this.binaryType = "blob"; this.closed = false; congestedWs = this; }
+      send() {}
+      close() { this.readyState = 3; this.closed = true; }
+    }
+    P.forward(P.channelSocket(bHost), "wss://relay.invalid", CongestedWS);
+    bSock.send("over-stall");
+    await until(() => congestedWs.closed && bClient.readyState === "closed", "forward() closes on ws.bufferedAmount > STALL", 2000);
+  }
+
+  console.log("collab-pair: ok (codes compressed and whitespace-tolerant, damaged codes refused, hub joins, host and guest messages, large bodies in pieces, the keepalive answered to its sender, wrong key refused, leaving, offer TTL, candidate check, socketClass early close and error propagation, hub joinTimeout, native binary channelSocket/hub/forward, empty 0x2B OOM, m.to dedup, forward byte cap)");
 }, {exit: true});

@@ -164,7 +164,8 @@ def decode_bin(raw):
 
 
 def unit_checks():
-    """In-memory checks that require no sockets: CIDR policy, IPv4-mapped IPv6, reload() OSError safety."""
+    """In-memory checks that require no sockets: CIDR policy, IPv4-mapped IPv6, empty --allow-cidr, reload() OSError safety."""
+    import subprocess
     import tempfile
     # CIDR allowlist/blocklist precedence + IPv4-mapped IPv6 normalization + LAN loopback rule.
     pol = R.Relay(quiet=True, allow_cidrs=["10.0.0.0/8", "fd7a:115c:a1e0::/48", "::ffff:192.168.1.0/120"],
@@ -183,6 +184,16 @@ def unit_checks():
     assert lan_pol.ip_allowed("127.0.0.1") is True, "LAN mode always permits loopback for the host window"
     assert lan_pol.ip_allowed("10.2.3.4") is True
     assert lan_pol.ip_allowed("192.168.1.5") is False
+
+    # RB01: empty/blank --allow-cidr fails closed instead of silently opening to all IPs.
+    for bad_cidrs in ([""], ["   "], ["10.0.0.0/8", ""], ["10.0.0.0/8"] * 257, [123]):
+        try:
+            R.parse_cidrs(bad_cidrs)
+            raise AssertionError("expected ValueError for %r" % (bad_cidrs,))
+        except ValueError:
+            pass
+    cli_empty = subprocess.run([sys.executable, str(Path(R.__file__)), "--allow-cidr", ""], capture_output=True, text=True)
+    assert cli_empty.returncode != 0, ("empty --allow-cidr must fail closed at CLI startup", cli_empty.returncode, cli_empty.stderr)
 
     # reload() handles OSError and UnicodeDecodeError without raising or wiping previously loaded hosts.
     with tempfile.TemporaryDirectory() as tmp:
@@ -606,9 +617,108 @@ async def main():
     assert await ba2c.nothing(.2) is None and not p2_obj.closing, "lane=2 shed for congested peer without cutting it off"
     p2_obj.queued = saved_queued
 
-    # Malformed 0x51 binary headers close with 1002; unknown magic closes with 1003.
+    # RB01: lane-2 shedding checks other.queued + frame_size <= Limits.queue (never aborts recipient).
+    old_lane2 = R.Limits.queue, R.Limits.queue_soft
+    R.Limits.queue, R.Limits.queue_soft = 2000, 1500
+    saved_q2 = p2_obj.queued
+    try:
+        p2_obj.queued = 1400   # <= queue_soft (1500), but 1400 + ~825 > queue (2000)
+        ba1.frame(encode_bin(2, 0, b"c" * 800), op=0x2)
+        await ba1.writer.drain()
+        got_t2 = await ba3.recv()
+        assert decode_bin(got_t2["bin"]) == {"lane": 2, "flags": R.BIN_FLAG_HAS_SENDER, "from": jb1["id"], "payload": b"c" * 800}
+        assert await ba2c.nothing(.2) is None and not p2_obj.closing, "lane=2 shed when queued+size > Limits.queue without aborting peer"
+    finally:
+        p2_obj.queued = saved_q2
+        R.Limits.queue, R.Limits.queue_soft = old_lane2
+
+    # RB01: 4-lane priority order (0 > 1 > 2 > 3) with strict FIFO within each lane.
+    pr_r, pr_a = room_for(b"priority-lanes")
+    pl1, pl2 = await Client.open(rport), await Client.open(rport)
+    jpl1 = await pl1.join(pr_r, pr_a); jpl2 = await pl2.join(pr_r, pr_a)
+    pl2_peer = reg.rooms[pr_r]["peers"][jpl2["id"]]
+    while await pl2.nothing(.05, ignore=()) is not None:
+        pass
+    gate_drain = asyncio.Event()
+    orig_drain = pl2_peer.writer.drain
+    async def gated_drain():
+        await gate_drain.wait()
+        await orig_drain()
+    pl2_peer.writer.drain = gated_drain
+    await pl1.send({"t": "m", "d": "prime"})
+    await asyncio.sleep(0.05)   # writer_loop is now blocked in gated_drain()
+    for lane, payload in ((3, b"bulk-1"), (3, b"bulk-2"), (2, b"cursor-1"), (1, b"edit-1"), (1, b"edit-2"), (0, b"ctrl-1")):
+        pl1.frame(encode_bin(lane, 0, payload), op=0x2)
+    await pl1.writer.drain()
+    dl_pri = time.monotonic() + 2.0
+    while sum(len(q) for q in pl2_peer.out) < 6 and time.monotonic() < dl_pri:
+        await asyncio.sleep(0.01)
+    assert sum(len(q) for q in pl2_peer.out) == 6, [len(q) for q in pl2_peer.out]
+    pl2_peer.writer.drain = orig_drain
+    gate_drain.set()
+    assert (await pl2.recv())["d"] == "prime"
+    got_lanes = []
+    for _ in range(6):
+        dec_p = decode_bin((await pl2.recv())["bin"])
+        got_lanes.append((dec_p["lane"], dec_p["payload"]))
+    assert got_lanes == [(0, b"ctrl-1"), (1, b"edit-1"), (1, b"edit-2"), (2, b"cursor-1"), (3, b"bulk-1"), (3, b"bulk-2")], got_lanes
+    pl1.writer.close(); pl2.writer.close()
+    assert await forgotten(reg, pr_r, 3.0)
+
+    # RB01: unexpected writer_loop() exit cancels session_task, leaves room, and never zombies the peer.
+    zr, za = room_for(b"writer-loop-zombie")
+    z1, z2 = await Client.open(rport), await Client.open(rport)
+    await z1.join(zr, za); jz2 = await z2.join(zr, za)
+    await z1.next("peer")
+    z2_peer = reg.rooms[zr]["peers"][jz2["id"]]
+    async def broken_drain():
+        raise ConnectionResetError("simulated unexpected write failure")
+    z2_peer.writer.drain = broken_drain
+    await z1.send({"t": "m", "d": "trigger-write-failure"})
+    assert await z1.next("peer", 2.0) == {"t": "peer", "id": jz2["id"], "joined": False}, "unexpected writer_loop exit must evict peer promptly"
+    assert z2_peer.closing and z2_peer.queued == 0 and R.Peer.total == 0
+    z1.writer.close(); z2.writer.close()
+    assert await forgotten(reg, zr, 3.0)
+
+    # RB01: 20-conn fragmented-message slowloris times out via fragment deadline (read_wait), freeing Limits.reading.
+    old_frag = R.Limits.read_wait, R.Limits.reading, R.Limits.per_address, R.Limits.peers
+    R.Limits.read_wait = 0.35
+    R.Limits.reading = 20 * R.Limits.read_cost * 32 * 1024
+    R.Limits.per_address = 64
+    R.Limits.peers = 32
+    fr_r, fr_a = room_for(b"frag-slowloris")
+    leg_r, leg_a = room_for(b"frag-legit")
+    slow_cs = []
+    try:
+        for _ in range(20):
+            sc = await Client.open(rport)
+            await sc.join(fr_r, fr_a)
+            slow_cs.append(sc)
+        frag_payload = b"{" + b"x" * (32 * 1024 - 1)
+        for sc in slow_cs:
+            sc.frame(frag_payload, op=0x1, fin=False)
+            await sc.writer.drain()
+        t_frag = time.monotonic()
+        codes = await asyncio.gather(*(sc.closed(3.0) for sc in slow_cs))
+        assert all(code in (1001, "eof") for code in codes), ("all 20 partial-fragment peers timed out", codes)
+        assert time.monotonic() - t_frag < 3.0, "fragment deadline fired well before 600s idle"
+        assert await forgotten(reg, fr_r, 3.0)
+        assert R.Peer.reading == 0, ("Peer.reading fully reclaimed", R.Peer.reading)
+        la, lb = await Client.open(rport), await Client.open(rport)
+        await la.join(leg_r, leg_a); await lb.join(leg_r, leg_a)
+        await la.send({"t": "m", "d": "ok" * 200})
+        assert (await lb.next("m", 2.0))["d"] == "ok" * 200
+        la.writer.close(); lb.writer.close()
+        assert await forgotten(reg, leg_r, 3.0)
+    finally:
+        for sc in slow_cs:
+            sc.writer.close()
+        R.Limits.read_wait, R.Limits.reading, R.Limits.per_address, R.Limits.peers = old_frag
+
+    # Malformed 0x51 binary headers (including 0-byte payload) close with 1002; unknown magic closes with 1003.
     for bad_bin, want_codes in (
         (bytes([R.BIN_MAGIC_VER, 1, 1]), (1002, "eof")),                       # < 4 bytes
+        (bytes([R.BIN_MAGIC_VER, 1, R.BIN_FLAG_BROADCAST, 0]), (1002, "eof")), # 0-byte payload
         (bytes([R.BIN_MAGIC_VER, 4, 1, 0]) + b"x", (1002, "eof")),             # lane > 3
         (bytes([R.BIN_MAGIC_VER, 1, R.BIN_FLAG_HAS_SENDER | 1, 0]), (1002, "eof")),  # client sets HAS_SENDER
         (bytes([R.BIN_MAGIC_VER, 1, R.BIN_FLAG_BROADCAST, 1]) + b"x", (1002, "eof")), # broadcast addr_field != 0

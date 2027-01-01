@@ -53,6 +53,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "native" / "linux"))
 import lan_relay as L  # noqa: E402
+import ssh_tunnel as S  # noqa: E402
 R = L.R   # the reference relay (collab/relay/waffle_relay.py)
 
 # The relay test's WebSocket client (handshake check, masked frames, close codes).
@@ -776,6 +777,13 @@ async def check_binary_frames(t):
         assert op == 0x2 and CR.decode_bin(data) == {"lane": 3, "flags": R.BIN_FLAG_HAS_SENDER, "from": j1["id"], "payload": b"only-g2"}
         assert await g2.nothing(0.2) is None and await host.nothing(0.2) is None, "unicast binary reaches target once"
 
+        # Transient lane (lane=2) broadcast forwards cleanly without closing peers.
+        host.frame(CR.encode_bin(2, 0, b"cursor-lan"), op=0x2)
+        await host.writer.drain()
+        for c in (g1, g2):
+            op, data = await c.frames(5)
+            assert op == 0x2 and CR.decode_bin(data) == {"lane": 2, "flags": R.BIN_FLAG_HAS_SENDER, "from": hj["id"], "payload": b"cursor-lan"}
+
         # Malformed 0x51 headers close with 1002; unknown magic closes with 1003.
         for label, bad_raw, codes in (
             ("short-0x51", bytes([R.BIN_MAGIC_VER, 1, 1]), (1002, "eof")),
@@ -887,7 +895,9 @@ def swift_build(tmp, driver_source, name):
     driver, binary = folder / "main.swift", Path(tmp) / ("bin-" + name)   # top-level code: main.swift
     driver.write_text(driver_source)
     subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-module-cache-path", str(Path(tmp) / "cache"),
-                    str(ROOT / "native" / "macos" / "LanRelay.swift"), str(driver), "-o", str(binary)], check=True)
+                    str(ROOT / "native" / "macos" / "LanRelay.swift"),
+                    str(ROOT / "native" / "macos" / "SshTunnel.swift"),
+                    str(driver), "-o", str(binary)], check=True)
     return binary
 
 
@@ -998,33 +1008,58 @@ def linux_unit():
         ts_down = json.dumps([{**json.loads(ts_links)[2], "operstate": "DOWN"}])
         assert L.discover_networks(ts_down, "[]", sysfs2, include_tailscale=True)["addresses"] == []
 
-    # CIDR allow/blocklist helpers.
-    allow_n = L.parse_cidrs(["10.0.0.0/8", "fd7a:115c:a1e0::/48"])
-    block_n = L.parse_cidrs(["10.1.2.0/24"])
-    assert L.cidr_allowed("10.1.3.4", allow_n, block_n) is True
-    assert L.cidr_allowed("10.1.2.4", allow_n, block_n) is False
-    assert L.cidr_allowed("::ffff:10.1.2.4", allow_n, block_n) is False
-    assert L.cidr_allowed("127.0.0.1", allow_n, block_n) is True
-    assert L.cidr_allowed("192.168.1.20", allow_n, block_n) is False
+    # Tailscale IPv6 (fd7a:115c:a1e0::/48) must never be treated as private LAN when includeTailscale=False.
+    import ipaddress
+    assert L.lan_address(ipaddress.ip_address("fd7a:115c:a1e0::42")) is False
+    assert L.lan_address(ipaddress.ip_address("fd12:3456::7")) is True
+    assert L.truncate_dnssd_label("Board\x00\x07review") == "Board review"
+    ts_browse = "\n".join([
+        "=;wlp2s0;IPv4;LAN;_waffle._tcp;local;a.local;192.168.1.20;48765;\"v=2\"",
+        "=;tailscale0;IPv4;TS4;_waffle._tcp;local;a.local;100.101.102.103;48765;\"v=2\"",
+        "=;tailscale0;IPv6;TS6;_waffle._tcp;local;a.local;fd7a:115c:a1e0::42;48765;\"v=2\"",
+    ])
+    assert [s["address"] for s in L.parse_browse(ts_browse, include_tailscale=False)] == ["192.168.1.20"]
+    assert [s["address"] for s in L.parse_browse(ts_browse, include_tailscale=True)] == ["192.168.1.20", "100.101.102.103", "fd7a:115c:a1e0::42"]
 
-    # SSH target validation & argv construction (no shell, strict metacharacter rejection).
-    assert L.parse_ssh_target("ssh://dgx") == ("dgx", None, L.PORT)
-    assert L.parse_ssh_target("ssh://alice@dgx.ts.net:2222/49000") == ("alice@dgx.ts.net", 2222, 49000)
-    assert L.parse_ssh_target("alice@100.64.1.5", remote_port=48765, ssh_port=22) == ("alice@100.64.1.5", 22, 48765)
-    assert L.parse_ssh_target("ssh://alice@[fd7a:115c:a1e0::1]:22/48765") == ("alice@fd7a:115c:a1e0::1", 22, 48765)
-    assert L.parse_ssh_target("alice@fd7a:115c:a1e0::1") == ("alice@fd7a:115c:a1e0::1", None, L.PORT)
+    # CIDR allow/blocklist via single-owner waffle_relay.Relay (LAN mode).
+    lan_pol = R.Relay(
+        quiet=True,
+        lan={"room": "a" * 64, "salt": "S" * 22, "name": "Bench", "host": None},
+        allow_cidrs=["10.0.0.0/8", "fd7a:115c:a1e0::/48", "::ffff:192.168.2.0/120"],
+        block_cidrs=["10.1.2.0/24"],
+    )
+    assert lan_pol.ip_allowed("10.1.3.4") is True
+    assert lan_pol.ip_allowed("10.1.2.4") is False
+    assert lan_pol.ip_allowed("::ffff:10.1.2.4") is False
+    assert lan_pol.ip_allowed("192.168.2.55") is True
+    assert lan_pol.ip_allowed("127.0.0.1") is True
+    assert lan_pol.ip_allowed("192.168.1.20") is False
+    for bad_cidr in ([""], ["   "], ["10.0.0.1/99"]):
+        try:
+            R.parse_cidrs(bad_cidr)
+            raise AssertionError("expected ValueError for bad CIDR: %r" % (bad_cidr,))
+        except ValueError:
+            pass
+
+    # SSH target validation & argv construction (native/linux/ssh_tunnel.py: no shell, strict validation).
+    assert S.MAX_SSH_SOCKETS == 4
+    assert S.parse_ssh_target("ssh://dgx") == ("dgx", None, L.PORT)
+    assert S.parse_ssh_target("ssh://gpu_box") == ("gpu_box", None, L.PORT)
+    assert S.parse_ssh_target("ssh://alice@dgx.ts.net:2222/49000") == ("alice@dgx.ts.net", 2222, 49000)
+    assert S.parse_ssh_target("alice@100.64.1.5", remote_port=48765, ssh_port=22) == ("alice@100.64.1.5", 22, 48765)
+    assert S.parse_ssh_target("ssh://alice@[fd7a:115c:a1e0::1]:22/48765") == ("alice@fd7a:115c:a1e0::1", 22, 48765)
+    assert S.parse_ssh_target("alice@fd7a:115c:a1e0::1") == ("alice@fd7a:115c:a1e0::1", None, L.PORT)
     for bad_target in ("", "-oProxyCommand=id", "ssh://-bad", "alice@-host", "dgx;id", "dgx|cat", "dgx name",
                        "dgx'x", "a..b", "http://dgx", "a@b@dgx", "ssh://dgx:0", "ssh://dgx:65536",
                        "ssh://dgx/0", "ssh://dgx/48765/extra", "dgx\nid"):
         try:
-            L.parse_ssh_target(bad_target)
+            S.parse_ssh_target(bad_target)
             raise AssertionError("expected ValueError for bad SSH target: %r" % (bad_target,))
         except ValueError:
             pass
-    argv = L.build_ssh_argv("/usr/bin/ssh", "alice@dgx", 51234, 48765, ssh_port=2222)
+    argv = S.build_ssh_argv("/usr/bin/ssh", "alice@dgx", 51234, 48765, ssh_port=2222)
     assert argv[:4] == ["/usr/bin/ssh", "-N", "-T", "-o"] and "BatchMode=yes" in argv and "ExitOnForwardFailure=yes" in argv
-    assert argv[-5:] == ["-p", "2222", "-L", "127.0.0.1:51234:127.0.0.1:48765", "--", "alice@dgx"][-5:]
-    assert argv[-4:] == ["-L", "127.0.0.1:51234:127.0.0.1:48765", "--", "alice@dgx"]
+    assert argv[-6:] == ["-p", "2222", "-L", "127.0.0.1:51234:127.0.0.1:48765", "--", "alice@dgx"]
     return "addresses, tailscale vs CGNAT, CIDR, SSH validation, avahi parsing, loopback binding"
 
 
@@ -1048,7 +1083,18 @@ precondition(invOn.lan == ["192.168.1.20"], "en0 LAN only, no ISP CGNAT: \(invOn
 precondition(invOn.tailscale == ["100.101.102.103", "fd7a:115c:a1e0::42"], "dual-stack Tailscale utun only: \(invOn.tailscale)")
 let invOff = LanRelay.classifyInterfaces(samples, includeTailscale: false)
 precondition(invOff.lan == ["192.168.1.20"] && invOff.tailscale.isEmpty, "Tailscale disabled: \(invOff)")
-precondition(SshTunnels.validateTarget("dgx") && SshTunnels.validateTarget("alice@dgx.ts.net") &&
+precondition(!LanIP.parse("fd7a:115c:a1e0::42")!.isPrivateLan && LanIP.parse("fd7a:115c:a1e0::42")!.isTailscaleV6)
+precondition(LanCIDR.parse("10.1/16") == nil && LanCIDR.parse("10.0.0.1/99") == nil)
+let macAllow = [LanCIDR.parse("203.0.113.0/24")!, LanCIDR.parse("10.0.0.0/8")!, LanCIDR.parse("::ffff:192.168.2.0/120")!]
+let macBlock = [LanCIDR.parse("10.1.2.0/24")!, LanCIDR.parse("127.0.0.0/8")!]
+precondition(LanRelay.isRemoteAllowed(LanIP.parse("203.0.113.5")!, loopbackOnly: false, includeTailscale: false, allowCidrs: macAllow, blockCidrs: macBlock), "explicitly allowlisted routed subnet permitted")
+precondition(LanRelay.isRemoteAllowed(LanIP.parse("127.0.0.1")!, loopbackOnly: false, includeTailscale: false, allowCidrs: macAllow, blockCidrs: macBlock), "loopback always allowed")
+precondition(!LanRelay.isRemoteAllowed(LanIP.parse("10.1.2.9")!, loopbackOnly: false, includeTailscale: false, allowCidrs: macAllow, blockCidrs: macBlock), "blocklist overrides allowlist")
+precondition(!LanRelay.isRemoteAllowed(LanIP.parse("::ffff:10.1.2.9")!, loopbackOnly: false, includeTailscale: false, allowCidrs: macAllow, blockCidrs: macBlock), "IPv4-mapped IPv6 blocked by IPv4 blocklist")
+precondition(LanRelay.isRemoteAllowed(LanIP.parse("192.168.2.7")!, loopbackOnly: false, includeTailscale: false, allowCidrs: macAllow, blockCidrs: macBlock), "::ffff:/120 normalizes to IPv4")
+precondition(!LanRelay.isRemoteAllowed(LanIP.parse("198.51.100.5")!, loopbackOnly: false, includeTailscale: false, allowCidrs: macAllow, blockCidrs: macBlock), "unlisted subnet denied")
+precondition(SshTunnels.maxTunnels == 4)
+precondition(SshTunnels.validateTarget("dgx") && SshTunnels.validateTarget("gpu_box") && SshTunnels.validateTarget("alice@dgx.ts.net") &&
              SshTunnels.validateTarget("alice@[fd7a:115c:a1e0::1]") && SshTunnels.validateTarget("alice@fd7a:115c:a1e0::1") &&
              SshTunnels.validateTarget("[fd7a:115c:a1e0::1]") && SshTunnels.validateTarget("fd7a:115c:a1e0::1"))
 precondition(SshTunnels.normalizeTarget("alice@[fd7a:115c:a1e0::1]") == "alice@fd7a:115c:a1e0::1")

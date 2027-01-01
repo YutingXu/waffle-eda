@@ -57,6 +57,7 @@ globalThis.WaffleCollabPresence = (() => {
   const lanHostPort = (a, port) => (a.includes(":") ? "[" + a + "]" : a) + ":" + port;
   function lanGroups(lan) {
     const all = [], seen = new Set(), tsExplicit = new Set();
+    const hasNative = Array.isArray(lan?.tailscale) || Array.isArray(lan?.networks);
     const add = a => { if (typeof a === "string" && a && !seen.has(a)) { seen.add(a); all.push(a); } };
     for (const a of lanAddresses(lan)) add(a);
     for (const a of Array.isArray(lan?.tailscale) ? lan.tailscale : []) { add(a); if (typeof a === "string" && a) tsExplicit.add(a); }
@@ -64,21 +65,25 @@ globalThis.WaffleCollabPresence = (() => {
       if (typeof n?.address === "string" && n.address) { add(n.address); if (n.kind === "tailscale") tsExplicit.add(n.address); }
     }
     const lanList = [], tailscale = [];
-    for (const a of all) (tsExplicit.has(a) || AP()?.isTailscaleIp?.(a) ? tailscale : lanList).push(a);
+    for (const a of all) ((hasNative ? tsExplicit.has(a) : !!AP()?.isTailscaleIp?.(a)) ? tailscale : lanList).push(a);
     return {lan: lanList, tailscale};
   }
   const accessPolicy = () => {
     const P = AP();
-    return P ? P.normalizePolicy(pref(PREF_POLICY, null)) : {includeTailscale: true, allowlist: [], blocklist: []};
+    return P ? P.normalizePolicy(pref(PREF_POLICY, null)) : {version: 1, includeTailscale: true, allowlist: [], blocklist: []};
   };
   const saveAccessPolicy = policy => {
     const P = AP();
-    setPref(PREF_POLICY, P ? P.normalizePolicy(policy) : policy);
+    if (!P) { setPref(PREF_POLICY, policy); return {ok: true, policy}; }
+    const res = P.normalize(policy);
+    if (res.corrupt) return {ok: false, error: res.errors[0] || "Cannot save an invalid network & access policy."};
+    setPref(PREF_POLICY, res.policy);
+    return {ok: true, policy: res.policy};
   };
+  const checkTarget = target => AP()?.checkDial?.(accessPolicy(), target) || {allowed: true};
+  const checkPeer = peerId => AP()?.checkPeer?.(accessPolicy(), peerId) || {allowed: true};
   function assertTargetAllowed(target) {
-    const P = AP();
-    if (!P) return;
-    const verdict = P.evaluateTarget(accessPolicy(), target);
+    const verdict = checkTarget(target);
     if (!verdict.allowed) throw Error(verdict.reason || "Blocked by Network & Access Policy.");
   }
   const hostInvite = () => { try { const h = JSON.parse(G.localStorage?.getItem(HOST_TOKEN) || "null"); return h && typeof h.token === "string" && typeof h.relay === "string" ? h : null; } catch { return null; } };
@@ -557,18 +562,21 @@ globalThis.WaffleCollabPresence = (() => {
     const input = K.field({placeholder, label: title + " entry"});
     input.id = fid; input.autocomplete = "off"; input.spellcheck = false;
     const addBtn = button("Add", null, "secondary");
+    addBtn.type = "submit";
+    addBtn.setAttribute("aria-label", "Add to " + title.toLowerCase());
     const clearBtn = quiet("Clear", () => { items.length = 0; renderList(); onChange(); input.focus(); });
+    clearBtn.setAttribute("aria-label", "Clear " + title.toLowerCase());
     const feedback = el("span", "", "ui-prop-help");
     feedback.id = fid + "-feedback";
     feedback.setAttribute("aria-live", "polite");
     const listHost = el("div");
     let helpId = "";
-    const setFeedback = (text, invalid) => {
+    const setFeedback = (text, invalid, assertive = false) => {
       feedback.textContent = text;
       feedback.hidden = !text;
       feedback.className = invalid ? "ui-prop-error" : "ui-prop-help";
-      if (invalid) { feedback.setAttribute("role", "alert"); input.setAttribute("aria-invalid", "true"); }
-      else { feedback.removeAttribute("role"); input.removeAttribute("aria-invalid"); }
+      if (invalid) input.setAttribute("aria-invalid", "true"); else input.removeAttribute("aria-invalid");
+      if (invalid && assertive) feedback.setAttribute("role", "alert"); else feedback.removeAttribute("role");
       const ids = [helpId, text ? feedback.id : ""].filter(Boolean).join(" ");
       if (ids) input.setAttribute("aria-describedby", ids); else input.removeAttribute("aria-describedby");
     };
@@ -578,7 +586,7 @@ globalThis.WaffleCollabPresence = (() => {
       listHost.replaceChildren(K.chips(items.map((entry, idx) => {
         const v = AP().validateEntry(entry);
         return K.chip(entry, {
-          title: v.ok ? (POLICY_KIND_LABEL[v.kind] || v.kind) + " (" + v.canonical + ")" : "Invalid entry",
+          title: v.ok ? (POLICY_KIND_LABEL[v.kind] || v.kind) + " (" + v.canonical + ")" : "Invalid entry: " + v.error,
           invalid: !v.ok,
           onRemove() {
             items.splice(idx, 1); renderList(); onChange();
@@ -591,21 +599,26 @@ globalThis.WaffleCollabPresence = (() => {
       const raw = input.value.trim();
       if (!raw) { setFeedback("", false); return true; }
       const r = AP().parseEntry(raw);
-      if (!r.ok) { setFeedback(r.error, true); input.focus(); return false; }
+      if (!r.ok) { setFeedback(r.error, true, true); input.focus(); return false; }
       const key = r.entry.kind + "|" + r.entry.canonical;
       const dup = items.some(e => { const p = AP().parseEntry(e); return p.ok && p.entry.kind + "|" + p.entry.canonical === key; });
       if (dup) { input.value = ""; setFeedback("Already in " + title.toLowerCase() + ".", false); input.focus(); return true; }
+      const max = AP().constants.MAX_LIST_ENTRIES;
+      if (items.length >= max) {
+        setFeedback("Maximum of " + max + " entries reached. Remove an entry before adding another.", true, true);
+        input.focus();
+        return false;
+      }
       items.push(raw); input.value = ""; setFeedback("", false);
       renderList(); onChange(); input.focus();
       return true;
     };
-    addBtn.onclick = addEntry;
     input.addEventListener("input", () => {
       const raw = input.value.trim();
       if (!raw) { setFeedback("", false); return; }
       const v = AP().validateEntry(raw);
       if (v.ok) setFeedback("Valid " + (POLICY_KIND_LABEL[v.kind] || v.kind) + " (" + v.canonical + ")", false);
-      else setFeedback(v.error, true);
+      else setFeedback(v.error, true, false);
     });
     const entryRow = K.propRow("Add rule", K.fieldWith(input, addBtn, {run: addEntry}), {stacked: true, help});
     const helpNode = entryRow.querySelector(":scope > .ui-prop-help");
@@ -617,12 +630,29 @@ globalThis.WaffleCollabPresence = (() => {
     return {section: K.section(title, {actions: [clearBtn]}, entryRow, listHost), render: renderList, reset, flush: () => !input.value.trim() || addEntry(), input};
   }
   function openAccessPolicyDialog(o = {}) {
-    const K = G.WaffleUIKit, current = accessPolicy();
-    const draft = {includeTailscale: current.includeTailscale, allowlist: [...current.allowlist], blocklist: [...current.blocklist]};
+    const K = G.WaffleUIKit, stored = AP().normalize(pref(PREF_POLICY, null));
+    const draft = {
+      version: AP().constants.SCHEMA_VERSION,
+      includeTailscale: stored.policy.includeTailscale,
+      allowlist: [...stored.policy.allowlist],
+      blocklist: [...stored.policy.blocklist]
+    };
+    let d = null;
     const previewHost = el("div");
     const renderPreview = () => {
+      d?.update({status: null});
+      const check = AP().normalize(draft);
+      if (check.corrupt) {
+        previewHost.replaceChildren(K.notice({tone: "danger", items: [...check.errors.slice(0, 3), "Remove or fix invalid entries above before saving."], live: true}));
+        return;
+      }
       const lines = AP().describe(draft);
       if (Live.session()?.lan) lines.push("Listener CIDR filters take effect the next time you start a local network session.");
+      if (stored.corrupt) {
+        lines.push("Click Save to replace the invalid stored policy.");
+        previewHost.replaceChildren(K.notice({tone: "warning", items: lines, live: true}));
+        return;
+      }
       const restricted = !draft.includeTailscale || draft.allowlist.length > 0 || draft.blocklist.length > 0;
       previewHost.replaceChildren(K.notice({tone: restricted ? "info" : "success", items: lines, live: true}));
     };
@@ -644,10 +674,20 @@ globalThis.WaffleCollabPresence = (() => {
       help: "Blocklist entries always override the allowlist. Accepts CIDRs, IPs, hostnames, ssh:// targets, and peer IDs.",
       emptyText: "No blocked networks, hosts, or peers.", onChange: renderPreview
     });
+    const body = [];
+    if (stored.corrupt) {
+      body.push(K.notice({
+        tone: "danger", live: true,
+        title: "Stored access policy is invalid",
+        text: "All collaboration connections are blocked until repaired. Remove invalid entries below and click Save, or click Reset defaults.",
+        items: stored.errors.slice(0, 5)
+      }));
+    }
+    body.push(K.section("Tailscale", {quiet: true}, tsRow), allowEd.section, blockEd.section, K.section("Effective policy", {quiet: true}, previewHost));
     renderPreview();
-    return openDialog({
+    d = openDialog({
       title: "Network & access policy", frame: "banded",
-      body: [K.section("Tailscale", {quiet: true}, tsRow), allowEd.section, blockEd.section, K.section("Effective policy", {quiet: true}, previewHost)],
+      body,
       initialFocus: tsBox,
       actions: [
         {label: "Reset defaults", role: "alternative", run() {
@@ -657,15 +697,20 @@ globalThis.WaffleCollabPresence = (() => {
           return false;
         }},
         {label: "Cancel", role: "dismiss"},
-        {label: "Save", role: "primary", run() {
+        {label: "Save", role: "primary", run(dialog) {
           if (!allowEd.flush() || !blockEd.flush()) return false;
-          saveAccessPolicy(draft);
+          const saved = saveAccessPolicy(draft);
+          if (!saved.ok) {
+            dialog.update({status: K.statusLine(saved.error, {tone: "danger"})});
+            return false;
+          }
           o.onSave?.(accessPolicy());
           say("Saved network & access policy.");
           return true;
         }}
       ]
     });
+    return d;
   }
   function prefsPage(P) {
     P.on?.(PREF_ON, e => e.value === false ? L()?.disable() : L()?.enable());
@@ -716,7 +761,12 @@ globalThis.WaffleCollabPresence = (() => {
           const u = input.value.trim();
           if (!relayAddress(u)) { setTested("Enter the relay server's address first.", true); return; }
           test.disabled = true; setTested("Connecting to " + u + "…");
-          try { setTested(await Live.testRelay(u)); } finally { test.disabled = false; }
+          try {
+            const r = await Live.testRelayStatus(u);
+            setTested(r.message, !r.ok);
+          } catch (e) {
+            setTested(e?.message || "Couldn't test connection.", true);
+          } finally { test.disabled = false; }
         });
         input.id = prefId(PREF_RELAY);
         const row = api.setting(live, "Relay server", [input, test], {id: input.id, stack: true, help: "Leave blank to use pairing codes.",
@@ -730,7 +780,11 @@ globalThis.WaffleCollabPresence = (() => {
         // A private relay's host invitation (waffle-collab add-host), set by opening its link.
         const invited = hostInvite();
         if (invited) {
-          const invitation = api.actionRow(live, "Host invitation", "Remove", () => { setHostInvite(null); invitation.remove(); }, {
+          const invitation = api.actionRow(live, "Host invitation", "Remove", () => {
+            setHostInvite(null);
+            if (invitation.contains(document.activeElement)) (path.isConnected ? path : test).focus();
+            invitation.remove();
+          }, {
             help: (invited.name ? invited.name + " — " : "") + "you can start sessions on " + invited.relay + ".",
             search: "host invitation private relay server",
             name: "Remove host invitation"
@@ -806,39 +860,11 @@ globalThis.WaffleCollabPresence = (() => {
     // invitation. A host makes a fresh session salt; on a private relay it presents its host invitation.
     // url "pair": a session without a server, joined with pairing codes (collab-pair.js); a host's own
     // window is then the relay, and a paired guest passes o.socket (its connection to the host).
-    async function prepareCarrier(T, mode, url, roomKey, salt, o, session) {
-      const selfLan = mode === "start" && !!o.lan, isSsh = /^ssh:\/\//i.test(url);
-      if (url !== "local" && url !== "pair" && !selfLan) assertTargetAllowed(url);
-      let WebSocket, address = url, path = pathPref();
-      if (url === "pair" && mode === "start") {
-        const k = await T.keys(roomKey, salt);
-        if (S !== session) return {address, WebSocket, path};
-        session.hub = G.WaffleCollabPair.hub(k.room, k.auth);
-        WebSocket = session.hub.hostSocket; address = "ws://pair.invalid"; path = "relay";
-      } else if (url === "pair") {
-        if (!o.socket) throw Error("Paste the host's pairing code into Join.");
-        WebSocket = o.socket; address = "ws://pair.invalid"; path = o.path || "relay";
-        session.pairing = o.pairing;
-        o.pairing?.onEnd?.(() => { if (S === session) { leave(true); say("The pairing with the host ended. Ask them for a new pairing code to join again.", "warning"); } });
-      } else if (isSsh) {
-        if (typeof G.WaffleHost?.sshSocket !== "function") throw Error("SSH connections need the Waffle desktop app.");
-        const SshSocket = await G.WaffleHost.sshSocket();
-        WebSocket = class extends SshSocket { constructor() { super(url); } };
-        address = "ws://ssh.invalid"; path = "relay";
-      } else if (G.WaffleHost?.lanSocket && /^ws:\/\//i.test(url)) {
-        WebSocket = await G.WaffleHost.lanSocket(AP()?.listenerFilters?.(accessPolicy()));   // ws:// on this network through the host (Windows)
-      }
-      const policyGate = {
-        checkDial: target => (selfLan || url === "pair" || url === "local") ? {allowed: true} : (AP()?.evaluateTarget?.(accessPolicy(), isSsh ? url : target) || {allowed: true}),
-        checkPeer: peerId => AP()?.evaluatePeer?.(accessPolicy(), peerId) || {allowed: true}
-      };
-      return {address, WebSocket, path, policyGate};
-    }
     async function begin(mode, url, roomKey, o = {}) {
       if (typeof o === "string" || o === null) o = {host: o};
       const hostId = o.host || null;
       if (S) leave();
-      const session = S = {me: null, host: hostId, url, mode, started: Date.now(), peers: new Map(), claims: new Set(), followed: null, applying: false, status: "Connecting…", connection: "connecting", r: null, t: null, timers: [], offs: [], acked: 0};
+      const session = S = {me: null, host: hostId, url, mode, manual: !!o.manual, started: Date.now(), peers: new Map(), claims: new Set(), followed: null, applying: false, status: "Connecting…", connection: "connecting", r: null, t: null, timers: [], offs: [], acked: 0};
       // Listen before loading the transport. A replacement during connection must
       // neither become the hosted project nor be overwritten by a guest snapshot.
       session.offs.push(host.on("replace", () => {
@@ -869,10 +895,10 @@ globalThis.WaffleCollabPresence = (() => {
         const owner = mode === "start" ? [...G.crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, "0")).join("") : undefined;
         session.roomKey = roomKey;   // for pairing codes; in memory only
         session.lan = o.lan || null;   // shared on this network: {port, addresses, name, code}
-        const carrier = await prepareCarrier(T, mode, url, roomKey, salt, o, session);
+        const carrier = await resolveCarrier(mode, url, {...o, roomKey, salt}, session);
         if (S !== session) return;
         const t = await T.connect({url: carrier.address, WebSocket: carrier.WebSocket, roomKey, salt, hostToken, persist: true, host: hostId, owner, path: carrier.path,
-          accessPolicy: carrier.policyGate, allowPeer: peerId => AP()?.evaluatePeer?.(accessPolicy(), peerId) || {allowed: true}, cancelled: () => S !== session,
+          accessPolicy: carrier.accessPolicy, allowPeer: carrier.allowPeer, cancelled: () => S !== session,
           heartbeat: HEARTBEAT, onBeat() { if (S === session) heartbeat(session); },
           onMessage(...args) { if (S === session) onMessage(...args); },
           onState(state, d) { if (S === session) onState(state, d); }});
@@ -2046,7 +2072,9 @@ globalThis.WaffleCollabPresence = (() => {
     }
     function copyableAddressRow(K, label, value, copyLabel, help) {
       const ro = K.field({value, readOnly: true, label});
-      return K.propRow(label, K.fieldWith(ro, copyButton(copyLabel, () => value)), help ? {help} : {});
+      const copy = copyButton(copyLabel, () => value);
+      copy.setAttribute("aria-label", "Copy " + label + " address");
+      return K.propRow(label, K.fieldWith(ro, copy), help ? {help} : {});
     }
     function lanSection(K, session) {
       const lan = session.lan, groups = lanGroups(lan);
@@ -2082,10 +2110,10 @@ globalThis.WaffleCollabPresence = (() => {
     function sessionErrorNotice(K, session, closeDialog) {
       const retry = button("Try again", () => {
         const canRetry = session.url && session.url !== "pair" && !session.lan;
-        const saved = {mode: session.mode, url: session.url, roomKey: session.roomKey, host: session.host, salt: session.salt};
+        const saved = {mode: session.mode, url: session.url, roomKey: session.roomKey, host: session.host, salt: session.salt, manual: !!session.manual};
         closeDialog();
         leave(true);
-        if (canRetry) begin(saved.mode, saved.url, saved.roomKey, {host: saved.host, salt: saved.salt}).then(() => dialogLive(), e => { host?.info?.(e.message); say(e.message, "error"); });
+        if (canRetry) begin(saved.mode, saved.url, saved.roomKey, {host: saved.host, salt: saved.salt, manual: saved.manual}).then(() => dialogLive(), e => { host?.info?.(e.message); say(e.message, "error"); });
         else dialogLive();
       }, "secondary", "sm");
       const prefsBtn = button("Preferences…", () => { closeDialog(); openCollabPrefs(); }, "quiet", "sm");
@@ -2207,21 +2235,52 @@ globalThis.WaffleCollabPresence = (() => {
         }}]});
       return await d.done === "saved";
     }
+    // Carrier and access-policy seam for Live.begin() (Track B, collab-arch-spec §5.2).
+    async function resolveCarrier(mode, url, o, session) {
+      const T = G.WaffleCollabTransport;
+      const selfLan = mode === "start" && !!o.lan, isSsh = /^ssh:\/\//i.test(url);
+      if (url !== "local" && url !== "pair" && !selfLan) assertTargetAllowed(url);
+      let WebSocket, address = url, path = pathPref();
+      if (url === "pair" && mode === "start") {
+        const k = await T.keys(o.roomKey, o.salt);
+        if (S !== session) return {address, WebSocket, path, accessPolicy: null, allowPeer: null};
+        session.hub = G.WaffleCollabPair.hub(k.room, k.auth);
+        WebSocket = session.hub.hostSocket; address = "ws://pair.invalid"; path = "relay";
+      } else if (url === "pair") {
+        if (!o.socket) throw Error("Paste the host's pairing code into Join.");
+        WebSocket = o.socket; address = "ws://pair.invalid"; path = o.path || "relay";
+        session.pairing = o.pairing;
+        o.pairing?.onEnd?.(() => { if (S === session) { leave(true); say("The pairing with the host ended. Ask them for a new pairing code to join again.", "warning"); } });
+      } else if (isSsh) {
+        if (typeof G.WaffleHost?.sshSocket !== "function") throw Error("SSH connections need the Waffle desktop app.");
+        const SshSocket = await G.WaffleHost.sshSocket();
+        WebSocket = class extends SshSocket { constructor() { super(url); } };
+        address = "ws://ssh.invalid"; path = "relay";
+      } else if (G.WaffleHost?.lanSocket && /^ws:\/\//i.test(url)) {
+        WebSocket = await G.WaffleHost.lanSocket(AP()?.nativeOptions?.(accessPolicy()));   // ws:// on this network through the host (Windows)
+      }
+      const dialPolicy = {checkDial: target => (selfLan || url === "pair" || url === "local") ? {allowed: true} : checkTarget(isSsh ? url : target)};
+      return {address, WebSocket, path, accessPolicy: dialPolicy, allowPeer: checkPeer};
+    }
     // Preferences › Test connection: join a throwaway room (the relay's real path), and read /healthz.
-    async function testRelay(url) {
-      const verdict = AP()?.evaluateTarget?.(accessPolicy(), url);
-      if (verdict && !verdict.allowed) return verdict.reason;
+    async function testRelayStatus(url) {
+      const verdict = checkTarget(url);
+      if (!verdict.allowed) return {ok: false, message: verdict.reason};
+      const Socket = G.WaffleHost?.lanSocket && /^ws:\/\//i.test(url)
+        ? await G.WaffleHost.lanSocket(AP()?.nativeOptions?.(accessPolicy()))
+        : G.WebSocket;
       const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
       const authBytes = G.crypto.getRandomValues(new Uint8Array(32)), auth = hex(authBytes), room = hex(await G.crypto.subtle.digest("SHA-256", authBytes));
       const invited = hostInvite(), t0 = Date.now();
       const joined = await new Promise(resolve => {
-        let ws;
-        const done = r => { clearTimeout(timer); try { ws?.close(); } catch { /* closed */ } resolve(r); };
-        const timer = setTimeout(() => done({error: "no answer in 8 s"}), 8000);
-        try { ws = new G.WebSocket(url); } catch (e) { done({error: e.message}); return; }
+        let ws, settled = false, lastError = "";
+        const done = r => { if (settled) return; settled = true; clearTimeout(timer); try { ws?.close(); } catch { /* silent: best-effort-cleanup */ } resolve(r); };
+        const timer = setTimeout(() => done({error: lastError || "no answer in 8 s"}), 8000);
+        try { ws = new Socket(url); } catch (e) { /* silent: probe */ done({error: e.message}); return; }
         ws.onopen = () => ws.send(JSON.stringify({t: "join", room, auth, v: 2, host: invited?.relay === url ? invited.token : undefined}));
-        ws.onmessage = e => { let m = null; try { m = JSON.parse(e.data); } catch { /* not ours */ } if (m?.t === "joined") done({ms: Date.now() - t0, v: m.v}); else if (m?.t === "error") done({refused: String(m.e || "").slice(0, 200), ms: Date.now() - t0}); };
-        ws.onclose = ev => done({error: "the connection closed" + (ev?.code && ev.code !== 1005 ? " (code " + ev.code + (ev.reason ? ": " + String(ev.reason).slice(0, 80) : "") + ")" : "")});
+        ws.onerror = ev => { const m = ev?.message || ev?.error?.message; if (typeof m === "string" && m) lastError = m; };
+        ws.onmessage = e => { let m = null; try { m = JSON.parse(e.data); } catch { /* silent: probe */ } if (m?.t === "joined") done({ms: Date.now() - t0, v: m.v}); else if (m?.t === "error") done({refused: String(m.e || "").slice(0, 200), ms: Date.now() - t0}); };
+        ws.onclose = ev => done({error: lastError || ("the connection closed" + (ev?.code && ev.code !== 1005 ? " (code " + ev.code + (ev.reason ? ": " + String(ev.reason).slice(0, 80) : "") + ")" : ev?.reason ? " (" + String(ev.reason).slice(0, 80) + ")" : ""))});
       });
       if (joined.error) {
         let portHint = "";
@@ -2230,37 +2289,54 @@ globalThis.WaffleCollabPresence = (() => {
           const port = parsed.port || (parsed.protocol === "wss:" ? "443" : "80");
           portHint = ", and that port " + port + " is open on " + parsed.hostname;
         } catch { /* silent: probe */ }
-        return "Couldn't connect (" + joined.error + "). Check the address" + portHint + ".";
+        return {ok: false, message: "Couldn't connect (" + joined.error + "). Check the address" + portHint + "."};
       }
       let health = null;
+      const ctl = new AbortController(), healthTimer = setTimeout(() => ctl.abort(), 6000);
       try {
-        const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 6000);
         const r = await G.fetch(new URL(url.replace(/^ws/i, "http")).origin + "/healthz", {cache: "no-store", signal: ctl.signal, credentials: "omit"});
-        clearTimeout(timer);
         if (r.ok) health = await r.json();
-      } catch { /* an older relay or a proxy without it */ }
+      } catch { /* silent: probe (older relay or proxy without /healthz) */ }
+      finally { clearTimeout(healthTimer); }
       const turn = health ? (health.turn ? " TURN is on (for guests the host vouches for)." : " TURN is off: guests connect directly or through the relay.") : "";
-      if (joined.refused) return /private/i.test(joined.refused) ? "The server answered in " + joined.ms + " ms. It is private: open a host invitation from its owner to host sessions there." + turn : "The server answered but refused: " + joined.refused;
-      return "Connected in " + joined.ms + " ms (relay protocol " + (joined.v || "?") + ")." + turn + (health?.mode === "private" ? " Private: only invited hosts start sessions." : "");
+      if (joined.refused) {
+        return {ok: false, message: /private/i.test(joined.refused)
+          ? "The server answered in " + joined.ms + " ms. It is private: open a host invitation from its owner to host sessions there." + turn
+          : "The server answered but refused: " + joined.refused};
+      }
+      return {ok: true, message: "Connected in " + joined.ms + " ms (relay protocol " + (joined.v || "?") + ")." + turn + (health?.mode === "private" ? " Private: only invited hosts start sessions." : "")};
     }
+    const testRelay = async url => (await testRelayStatus(url)).message;
     // ---- same network (native/macos/LanRelay.swift, native/linux/lan_relay.py) ----
     const lanAvailable = () => G.WaffleHost?.lanAvailable === true && typeof G.WaffleHost.lanStart === "function";
     const lanNote = () => G.WaffleHost ? "Sharing on this network isn't available in the Windows app yet; use a link or a pairing code." : "Sharing on this network needs the Waffle app; use a link or a pairing code.";
     const LAN_PORT = 48765;
     // A typed session code: letters and digits in groups of four, as the host's window shows it.
     const sessionCode = text => (String(text || "").toUpperCase().replace(/[^A-Z0-9]/g, "").match(/.{1,4}/g) || []).join("-");
-    function addressUrl(text) {
-      const t = String(text || "").trim();
-      if (!t) return null;
-      const P = AP();
-      if (!P) return null;
-      if (/^ssh:\/\//i.test(t)) return P.parseSshTarget(t, false) ? t : null;
+    function parseJoinAddress(text) {
+      const t = String(text || "").trim(), P = AP();
+      if (!t || !P) return null;
+      if (/^ssh:\/\//i.test(t)) {
+        const ssh = P.parseSshTarget(t, false);
+        return {kind: "ssh", ssh, url: ssh ? t : null};
+      }
       const parsed = P.parseTarget(t);
       if (!parsed || parsed.special || (parsed.scheme && parsed.scheme !== "ws" && parsed.scheme !== "wss")) return null;
+      let path = "";
+      if (parsed.scheme === "ws" || parsed.scheme === "wss") {
+        try {
+          const u = new URL(t);
+          if (u.search || u.hash || u.username || u.password) return null;
+          path = u.pathname === "/" ? "" : u.pathname;
+        } catch { /* silent: probe */ return null; }
+      }
       const hostOut = parsed.family === 6 ? "[" + parsed.host + "]" : parsed.host;
-      if (parsed.scheme === "wss") return "wss://" + hostOut + (parsed.port ? ":" + parsed.port : "");
-      return "ws://" + hostOut + ":" + (parsed.port || LAN_PORT);
+      const url = parsed.scheme === "wss"
+        ? "wss://" + hostOut + (parsed.port ? ":" + parsed.port : "") + path
+        : "ws://" + hostOut + ":" + (parsed.port || LAN_PORT) + path;
+      return {kind: "address", parsed, url};
     }
+    const addressUrl = text => parseJoinAddress(text)?.url || null;
     // macOS asks for Local Network access the first time: say why first (once). It grants a permission, so focus
     // starts on Cancel and Enter presses the focused button, as before; only Continue remembers that it was explained.
     async function explainLocalNetwork() {
@@ -2272,32 +2348,44 @@ globalThis.WaffleCollabPresence = (() => {
       return await d.done === "Continue";
     }
     // The public facts of a session shared on the network or over SSH (salt, name, host id), before joining.
-    async function lanInfo(url) {
+    async function lanInfo(url, signal) {
       assertTargetAllowed(url);
+      if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
       const isSsh = /^ssh:\/\//i.test(url);
       let Socket;
       if (isSsh) {
         if (typeof G.WaffleHost?.sshSocket !== "function") throw Error("SSH connections need the Waffle desktop app.");
         Socket = await G.WaffleHost.sshSocket();
       } else {
-        Socket = G.WaffleHost?.lanSocket && /^ws:\/\//i.test(url) ? await G.WaffleHost.lanSocket(AP()?.listenerFilters?.(accessPolicy())) : G.WebSocket;
+        Socket = G.WaffleHost?.lanSocket && /^ws:\/\//i.test(url) ? await G.WaffleHost.lanSocket(AP()?.nativeOptions?.(accessPolicy())) : G.WebSocket;
       }
+      if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
       return new Promise((resolve, reject) => {
-        let ws, lastError = "";
-        const fail = () => reject(Error(lastError || (isSsh
+        let ws, settled = false, lastError = "";
+        const finish = (ok, val) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", onAbort);
+          if (ok) resolve(val); else reject(val);
+        };
+        const fail = () => finish(false, Error(lastError || (isSsh
           ? "No Waffle session answered via " + url + ". Check the SSH target, that your SSH key works, and that the host chose Visible on this network."
           : "No Waffle session answered at " + url.replace(/^wss?:\/\//i, "") + ". Check the address, and that the host chose Visible on this network.")));
-        const timer = setTimeout(() => { try { ws?.close(); } catch { /* closed */ } fail(); }, isSsh ? 15000 : 6000);
-        try { ws = new Socket(url); } catch (e) { clearTimeout(timer); reject(e); return; }
+        const onAbort = () => { try { ws?.close(); } catch { /* silent: best-effort-cleanup */ } finish(false, new DOMException("Cancelled", "AbortError")); };
+        if (signal?.aborted) { onAbort(); return; }
+        signal?.addEventListener("abort", onAbort, {once: true});
+        const timer = setTimeout(() => { try { ws?.close(); } catch { /* silent: best-effort-cleanup */ } fail(); }, isSsh ? 15000 : 6000);
+        try { ws = new Socket(url); } catch (e) { /* silent: probe */ finish(false, e); return; }
         ws.onopen = () => ws.send(JSON.stringify({t: "info"}));
         ws.onerror = ev => { const m = ev?.message || ev?.error?.message; if (typeof m === "string" && m) lastError = m; };
         ws.onmessage = e => {
-          let m = null; try { m = JSON.parse(e.data); } catch { /* not ours */ }
+          let m = null; try { m = JSON.parse(e.data); } catch { /* silent: probe */ }
           if (m?.t !== "info" || typeof m.salt !== "string") return;
-          clearTimeout(timer); ws.onclose = null; ws.close();
-          resolve({salt: m.salt, name: typeof m.name === "string" ? m.name.slice(0, 64) : "", host: typeof m.host === "string" ? m.host : null});
+          ws.onclose = null; ws.close();
+          finish(true, {salt: m.salt, name: typeof m.name === "string" ? m.name.slice(0, 64) : "", host: typeof m.host === "string" ? m.host : null});
         };
-        ws.onclose = ev => { if (ev?.reason && !lastError) lastError = String(ev.reason); clearTimeout(timer); fail(); };
+        ws.onclose = ev => { if (ev?.reason && !lastError) lastError = String(ev.reason); fail(); };
       });
     }
     // What the Join field holds, before anything connects.
@@ -2311,19 +2399,19 @@ globalThis.WaffleCollabPresence = (() => {
         const parsed = G.WaffleCollabTransport?.parseInvitation?.(t);
         return {kind: "invite", label: parsed ? (parsed.relay === "local" ? "An invitation to a session on this computer." : "An invitation to a session on " + parsed.relay.replace(/^wss?:\/\//, "") + ".") : "An invitation."};
       }
-      const P = AP();
-      if (/^ssh:\/\//i.test(t)) {
-        const ssh = P?.parseSshTarget?.(t, false);
-        return {kind: "ssh", label: ssh
-          ? "An SSH tunnel target (" + ssh.target + ", remote port " + (ssh.remotePort || LAN_PORT) + "): enter the session's code from the host below."
+      const j = parseJoinAddress(t), P = AP();
+      if (j?.kind === "ssh") {
+        return {kind: "ssh", label: j.ssh
+          ? "An SSH tunnel target (" + j.ssh.target + ", remote port " + (j.ssh.remotePort || LAN_PORT) + "): enter the session's code from the host below."
           : "Enter a valid SSH target such as ssh://host, ssh://user@host, or ssh://user@host:22/48765."};
       }
-      const addr = P?.parseTarget?.(t);
-      if (addr && !addr.special && (addr.scheme === "" || addr.scheme === "ws" || addr.scheme === "wss") &&
-          (addr.family > 0 || addr.host === "localhost" || addr.host.endsWith(".local") || P.isTailscaleHost(addr.host) || addr.scheme === "ws" || addr.scheme === "wss")) {
-        return {kind: "address", label: P.isTailscaleTarget(t)
-          ? "An address on Tailscale: enter the session's code from the host below."
-          : "An address: enter the session's code from the host below."};
+      if (j?.kind === "address") {
+        const addr = j.parsed;
+        if (addr.family > 0 || addr.host === "localhost" || addr.host.endsWith(".local") || P?.isTailscaleHost?.(addr.host) || addr.scheme === "ws" || addr.scheme === "wss") {
+          return {kind: "address", label: P?.isTailscaleTarget?.(t)
+            ? "An address on Tailscale: enter the session's code from the host below."
+            : "An address: enter the session's code from the host below."};
+        }
       }
       return {kind: null, label: ""};
     }
@@ -2386,11 +2474,15 @@ globalThis.WaffleCollabPresence = (() => {
           error.textContent = message;
         } else d.update({status: K.statusLine(message, {tone: "danger"})});
       }
+      const dialogAbort = new AbortController();
       let starting = false;
       const run = fn => async () => {
         if (starting) return;
         starting = true; clearError();
-        try { await fn(); } catch (e) { if (d.open) showError(e.message); else say(e.message, "error"); } finally { starting = false; }
+        try { await fn(); } catch (e) {
+          if (e?.name === "AbortError" && !d.open) return;
+          if (d.open) showError(e.message); else say(e.message, "error");
+        } finally { starting = false; }
       };
       let owner = G.WaffleProjectSession.capture(host), firstSave;
       const current = () => d.open && owner();
@@ -2421,8 +2513,8 @@ globalThis.WaffleCollabPresence = (() => {
           if (!await explainLocalNetwork() || !d.open) return;
           const T = G.WaffleCollabTransport, code = sessionCode(T.newRoomKey().replace(/-/g, "").slice(0, 16)), salt = T.newSalt(), k = await T.keys(code, salt);
           if (!d.open) return;
-          const filters = AP()?.listenerFilters?.(accessPolicy());
-          if (filters?.corrupt) throw Error("Collaboration access policy is invalid; check Preferences › Collaboration.");
+          const filters = AP()?.nativeOptions?.(accessPolicy());
+          if (filters?.corrupt) throw Error(filters.reason || "Collaboration access policy is invalid; check Preferences › Collaboration.");
           const lan = await G.WaffleHost.lanStart(k.room, salt, lanName.value.trim() || "Waffle session", filters);
           let ok = false;
           try { ok = d.open && !!await begin("start", "ws://127.0.0.1:" + lan.port, code, {salt, lan: {...lan, code}}); }
@@ -2457,10 +2549,10 @@ globalThis.WaffleCollabPresence = (() => {
         if (what.kind === "address" || what.kind === "ssh") {
           const url = addressUrl(invite.value), code = sessionCode(codeInput.value);
           if (!url) { showError(what.kind === "ssh" ? "Enter a valid SSH target such as ssh://dgx or ssh://user@host:22/48765." : "That address isn't complete: host:port, for example 192.168.1.20:" + LAN_PORT + ".", invite); return; }
-          const verdict = AP()?.evaluateTarget?.(accessPolicy(), url);
-          if (verdict && !verdict.allowed) { showError(verdict.reason, invite); return; }
+          const verdict = checkTarget(url);
+          if (!verdict.allowed) { showError(verdict.reason, invite); return; }
           if (code.replace(/-/g, "").length < 16) { showError("Enter the 16-character session code from the host.", codeInput); return; }
-          const info = await lanInfo(url);
+          const info = await lanInfo(url, dialogAbort.signal);
           if (!await prepare("join")) return;
           setPref(PREF_LIVE, true);
           if (await begin("join", url, code, {salt: info.salt, host: info.host})) opened("join");
@@ -2472,8 +2564,8 @@ globalThis.WaffleCollabPresence = (() => {
         const parsed = G.WaffleCollabTransport.parseInvitation(invite.value);
         if (!parsed) { showError("Paste the complete invitation link or text from the host.", invite); return; }
         if (parsed.relay !== "local") {
-          const verdict = AP()?.evaluateTarget?.(accessPolicy(), parsed.relay);
-          if (verdict && !verdict.allowed) { showError(verdict.reason, invite); return; }
+          const verdict = checkTarget(parsed.relay);
+          if (!verdict.allowed) { showError(verdict.reason, invite); return; }
         }
         if (!await prepare("join")) return;
         setPref(PREF_LIVE, true);
@@ -2490,7 +2582,7 @@ globalThis.WaffleCollabPresence = (() => {
         if (!await explainLocalNetwork() || !d.open) return;
         find.disabled = true; nearbyState.hidden = nearby.hidden = false; nearbyState.textContent = "Looking…"; nearby.replaceChildren();
         try {
-          const found = (await G.WaffleHost.lanBrowse())?.sessions || [];
+          const found = (await G.WaffleHost.lanBrowse({includeTailscale: accessPolicy().includeTailscale}))?.sessions || [];
           nearbyState.textContent = found.length ? "Choose one, then enter its code:" : "No shared sessions found on this network. You can type the host's address instead.";
           nearby.replaceChildren(...found.slice(0, 20).map(f => {
             const addr = lanHostPort(f.address, f.port);
@@ -2511,8 +2603,8 @@ globalThis.WaffleCollabPresence = (() => {
         const u = url.value.trim() || "local";
         if (u !== "local" && !relayAddress(u)) { showError("Enter a ws:// or wss:// relay address, or leave it empty to use this computer.", url); return; }
         if (u !== "local") {
-          const verdict = AP()?.evaluateTarget?.(accessPolicy(), u);
-          if (verdict && !verdict.allowed) { showError(verdict.reason, url); return; }
+          const verdict = checkTarget(u);
+          if (!verdict.allowed) { showError(verdict.reason, url); return; }
         }
         if (!await prepare(mode)) return;
         if (await begin(mode, u, key.value, {manual: true})) opened(mode);
@@ -2529,7 +2621,7 @@ globalThis.WaffleCollabPresence = (() => {
           firstSave = null;
         } else d.close();
       });
-      d.addEventListener("close", off, {once: true});
+      d.addEventListener("close", () => { dialogAbort.abort(); off(); }, {once: true});
       return d;
     }
     // An invitation link opened in a browser (#atrium=1&… to join, #atrium-host=1&… to become a host on
@@ -2563,7 +2655,7 @@ globalThis.WaffleCollabPresence = (() => {
       };
     }
 
-    return {bindGroupLibrary, active, begin, leave, undo, guardObjects, objectsBlocked, historyAvailability, peers, reviewWarning, prepareRestore, follow: setFollow, dialog: dialogLive, joinFromLink, testRelay, recognise, addressUrl, session: () => S, flush: settle};
+    return {bindGroupLibrary, active, begin, leave, undo, guardObjects, objectsBlocked, historyAvailability, peers, reviewWarning, prepareRestore, follow: setFollow, dialog: dialogLive, joinFromLink, testRelay, testRelayStatus, recognise, addressUrl, session: () => S, flush: settle};
   })();
 
   // ------------------------------------------------------------------ wiring
