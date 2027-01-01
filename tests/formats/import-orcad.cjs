@@ -388,4 +388,237 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
   assert.throws(() => read(library(b => { b.write("FILE_FMT_SYENCRYPT", 0, "latin1"); return b; })), /protected by a password/);
   assert.throws(() => read(library(b => b.subarray(0, 60))), /damaged/);
 }
+// PR-A F5: Multi-file linking, hierarchy, settle(), unloop(), cover(), annotate(), link() & path normalization.
+{
+  const R = WaffleOrcadRecords, placed = {displays: [], pairs: [], turns: 0, mirror: false, name: "", library: "", box: []};
+  const pin = (name, hot) => ({name, start: [hot[0] - 20, hot[1]], hot, shape: 0x20, type: 4, displays: []});
+  const symbol = (box, ...pins) => ({box, pins, primitives: [], flags: 1, prefix: "U", pairs: []});
+  const pack = (cell, ...sections) => ({prefix: "U", footprint: "", devices: sections.map(numbers => ({cell, pins: numbers.map(n => ({number: n, ignored: false}))}))});
+  const wire = (id, a, b, more) => ({id, net: id, a, b, dots: 0, aliases: [], displays: [], pairs: [], width: 3, style: 5, ...more});
+  const label = (text, at) => ({aliases: [{text, at, turn: 0, font: 0}]});
+  const pair = symbol([0, 0, 40, 20], pin("A", [60, 10]), pin("B", [60, 20]));
+  const symbols = {"DUO.Normal": pair, "DUAL.Normal": pair, PORT: symbol([0, 0, 10, 10], pin("P", [0, 0]))};
+  const packages = {DUO: pack("DUO", ["1", "2"]), DUAL: pack("DUO", ["1", "2"], ["3", "4"])};
+  const part = (id, ref, name, at, wires, device = 0) => ({...placed, id, ref, value: "", block: null, package: name, device, symbol: name + ".Normal", at, box: [...at, at[0] + 40, at[1] + 20],
+    pins: wires.map((w, n) => ({index: n + 1, flagged: !w, at: [at[0] + 60, at[1] + 10 + n * 10], wire: w, net: w, displays: []}))});
+  const block = (id, ref, schematic, wires, file = "") => ({...part(id, ref, "", [0, id * 10], wires), block: symbol([0, 0, 60, 20], pin("IN", [60, 10])), file, schematic});
+  const port = (id, name, [x, y], w, type = 0) => ({...placed, id, name, symbol: "PORT", at: [x, y], wire: w, type});
+  const occ = (of, ref, ...children) => ({of, ref, values: [], numbers: new Map(), pinNames: [], named: [], objects: new Map(), children});
+  function design(pages, {created = 1, below = {}, tree = [], pageNames = null, occFn = null, pageFn = null} = {}) {
+    const empty = {width: 100, height: 100, nets: new Map(), ports: [], offPage: [], titleBlocks: [], wires: [], globals: [], parts: [], busEntries: [], graphics: [], checkMarks: [], titled: true, plain: true};
+    const folders = new Map(Object.entries({S: pages, ...below}).map(([fname, list]) => {
+      const names = pageNames?.[fname] || list.map((_, n) => "Page" + n);
+      return [fname.toUpperCase(), {name: fname, pages: [...names], list: list.map((p, n) => ({name: names[n] || "Page" + n, ...empty, ...p, parts: (p.parts || []).map(q => ({...q}))}))}];
+    }));
+    const readPage = (f, pname) => f.list.find(p => p.name.toUpperCase() === String(pname).toUpperCase());
+    return {version: [R.NEWEST, 0], created, fonts: [], slots: [], text: s => s, root: folders.get("S"), folders,
+      page: pageFn ? (f, pname) => pageFn(f, pname, readPage) : readPage,
+      occurrences: occFn || (() => ({named: [], objects: new Map(), children: tree.map(o => o)})),
+      symbol: (_, sname) => symbols[sname] || null, package: (_, pname) => packages[pname] || null};
+  }
+  function openSet(makers, extraFiles = []) {
+    const reasons = new Map(), tell = (kind, reason) => { if (reason) reasons.set(kind, [...reasons.get(kind) || [], reason]); };
+    const fidelity = {add: (kind, status, ref, reason) => tell(kind, reason), track: (kind, status, ref, items, reason) => tell(kind, reason)};
+    const files = [...Object.keys(makers).map((n, i) => ({name: n, bytes: Uint8Array.of(i)})), ...extraFiles];
+    globalThis.WaffleOrcadRecords = {...R, open: bytes => makers[files[bytes[0]].name]()};
+    try {
+      const results = Waffle.withRevisionIds("a".repeat(64), () => WaffleImportFormats.readSet(files, {fidelity}));
+      const model = {documents: results.flatMap(r => r.documents), library: results.flatMap(r => r.library), notes: results.flatMap(r => r.notes)}, items = model.documents.flatMap(d => d.items);
+      return {...model, results, reasons: {get: kind => reasons.get(kind)?.join(" ")}, of: kind => items.filter(i => i.kind === kind), nets: Object.fromEntries(netsOf(model).map(n => [n.name, pinsOf(n)]))};
+    } finally { globalThis.WaffleOrcadRecords = R; }
+  }
+
+  // 1a & 1b: Partial failure in opened() unlinks sibling blocks, stops dead-design queue items, and prunes orphaned non-root schematics.
+  {
+    const makeTop = () => design([{parts: [part(5, "R1", "DUO", [0, 0], [0, 0]), block(1, "B1", "SUB1", [], "other.dsn"), block(2, "B2", "SUB2", [], "other.dsn")]}]);
+    const makeOther = () => design([{}], {created: 2, below: {
+      SUB1: [{parts: [block(10, "B3", "HELPER", [], "third.dsn"), block(11, "B4", "SUB2", [], "other.dsn"), block(12, "B5", "HELPER2", [], "third.dsn")]}],
+      SUB2: [{}]
+    }, pageFn: (f, pname, base) => { if (f.name === "SUB2") throw Error("damaged SUB2"); return base(f, pname); }});
+    const makeThird = () => design([{parts: [part(6, "R2", "DUO", [0, 0], [0, 0])]}], {created: 3, below: {HELPER: [{parts: [block(20, "B6", "SUB2", [], "other.dsn")]}], HELPER2: [{}]}});
+    const makers = {"top.dsn": makeTop, "other.dsn": makeOther, "third.dsn": makeThird};
+    const files = Object.keys(makers).map((n, i) => ({name: n, bytes: Uint8Array.of(i)}));
+    globalThis.WaffleOrcadRecords = {...R, open: bytes => makers[files[bytes[0]].name]()};
+    try {
+      assert.throws(() => Waffle.withRevisionIds("a".repeat(64), () => WaffleImportFormats.readSet(files)), /other\.dsn — damaged SUB2/);
+      const topRes = Waffle.withRevisionIds("a".repeat(64), () => WaffleOrcadImport.read("top.dsn", files[0].bytes, {file: files[0], files}));
+      const thirdRes = Waffle.withRevisionIds("a".repeat(64), () => WaffleOrcadImport.read("third.dsn", files[2].bytes, {file: files[2], files}));
+      WaffleOrcadImport.link([topRes, thirdRes]);
+      assert.equal(topRes.documents.flatMap(d => d.items).filter(i => i.kind === "sheetsymbol").every(s => !s.sheet), true, "both sibling blocks to damaged file are unlinked");
+      assert.ok(topRes.notes.some(n => /B1.*cannot be read/.test(n)) && topRes.notes.some(n => /B2.*cannot be read/.test(n)), "both blocks are named in notes");
+      assert.ok(topRes.documents[0].items.find(i => i.kind === "part").link, "surviving top part has a non-empty link");
+      assert.equal(thirdRes.documents.length, 1, "orphaned non-root schematics opened only by failed design are pruned");
+      assert.ok(!thirdRes.notes.some(n => /cannot be read/.test(n)), "pruned orphan emits no stale failure note");
+    } finally { globalThis.WaffleOrcadRecords = R; }
+  }
+
+  // 1c: link() with partial results still annotates joined designs so item.link is never left empty.
+  {
+    const makers = {
+      "top.dsn": () => design([{parts: [part(5, "R?", "DUO", [0, 0], [0, 0]), block(1, "B1", "S", [], "sub.dsn")]}], {tree: [occ(5, "R10")]}),
+      "sub.dsn": () => design([{parts: [part(6, "R2", "DUO", [0, 0], [0, 0])]}], {created: 2})
+    };
+    const files = Object.keys(makers).map((n, i) => ({name: n, bytes: Uint8Array.of(i)}));
+    globalThis.WaffleOrcadRecords = {...R, open: bytes => makers[files[bytes[0]].name]()};
+    try {
+      const topRes = Waffle.withRevisionIds("a".repeat(64), () => WaffleOrcadImport.read("top.dsn", files[0].bytes, {file: files[0], files}));
+      WaffleOrcadImport.link([topRes]);
+      const p = topRes.documents[0].items.find(i => i.kind === "part");
+      assert.equal(p.ref, "R10", "partial link() still annotates top design");
+      assert.ok(p.link && p.link.startsWith("orcad-"), "partial link() populates item.link");
+    } finally { globalThis.WaffleOrcadRecords = R; }
+  }
+
+  // 2: Acyclic TOP.S -> SUB.LIB -> SUB.S (non-root schematic opening its own file's root, single- and multi-page).
+  for (const subRootPages of [[{nets: new Map([[11, ["IN"]]]), wires: [wire(11, [60, 10], [90, 10])], ports: [port(20, "IN", [90, 10], 11)], parts: [part(30, "R?", "DUO", [0, 0], [11, 0])]}],
+    [{nets: new Map([[11, ["IN"]]]), wires: [wire(11, [60, 10], [90, 10])], ports: [port(20, "IN", [90, 10], 11)], parts: [part(30, "R?", "DUO", [0, 0], [11, 0])]}, {}]]) {
+    const made = openSet({
+      "TOP.DSN": () => design([{nets: new Map([[1, ["SIG"]]]), wires: [wire(1, [60, 1010], [90, 1010], label("SIG", [70, 1010]))], parts: [block(100, "B1", "LIB", [1], "SUB.DSN")]}],
+        {tree: [occ(100, "B1", occ(200, "B2", occ(30, "R7")))]}),
+      "SUB.DSN": () => design(subRootPages, {created: 2,
+        below: {LIB: [{nets: new Map([[2, ["IN"]]]), wires: [wire(2, [60, 2010], [90, 2010])], ports: [port(21, "IN", [90, 2010], 2)], parts: [block(200, "B2", "S", [2])]}]},
+        tree: [occ(30, "R99")]})
+    });
+    assert.equal(made.nets.SIG, "R7.1", "TOP.S -> SUB.LIB -> SUB.S links cleanly and uses TOP occurrences");
+    assert.deepEqual(made.notes, [], "no spurious notes for acyclic TOP.S -> SUB.LIB -> SUB.S");
+  }
+
+  // 3: unloop() root-first traversal breaks back-edge SUB.LIB -> TOP.S in either file order, and iterative traversal handles deep chains.
+  for (const order of [["TOP.DSN", "SUB.DSN"], ["SUB.DSN", "TOP.DSN"]]) {
+    const defs = {
+      "TOP.DSN": () => design([{parts: [block(100, "B1", "LIB", [], "SUB.DSN")]}]),
+      "SUB.DSN": () => design([{}], {created: 2, below: {LIB: [{parts: [block(200, "B2", "S", [], "TOP.DSN")]}]}})
+    };
+    const made = openSet(Object.fromEntries(order.map(k => [k, defs[k]])));
+    assert.deepEqual(made.notes, ["Blocks without their sheets: B2. Its schematic contains itself."], "root-first unloop breaks SUB.LIB -> TOP.S regardless of order");
+  }
+  {
+    const below = {};
+    for (let i = 1; i <= 400; i++) below["S" + i] = [{parts: i < 400 ? [block(i + 1, "B" + i, "S" + (i + 1), [])] : [part(999, "R1", "DUO", [0, 0], [0, 0])]}];
+    const deep = openSet({"DEEP.DSN": () => design([{parts: [block(1, "B0", "S1", [])]}], {below})});
+    assert.equal(deep.documents.length, 401, "iterative open/reach/unloop/settle handles 400-deep hierarchy");
+    assert.equal(deep.of("part")[0].ref, "R1");
+  }
+
+  // 4: Duplicate folder.pages dedupe, O(1) title(), sheet cap, and prepare() rethrowing RangeError / fatal.
+  {
+    const dup = openSet({"DUP.DSN": () => design([{}, {}, {}], {pageNames: {S: ["Page1", "page1", "PAGE1"]}})});
+    assert.equal(dup.documents.length, 1, "duplicate case-insensitive pages are opened once");
+    assert.ok(dup.notes.some(n => /Duplicate page entries/.test(n)), "duplicate pages are noted");
+    const capped = openSet;
+    assert.throws(() => capped({"BIG.DSN": () => design(Array.from({length: 2049}, () => ({})))}), /more sheets than Waffle imports at once/, "sheet cap rejects > 2048 sheets");
+    const below = {};
+    for (let i = 0; i < 150; i++) below["C" + i] = [{}, {}];
+    const rootParts = Array.from({length: 150}, (_, i) => block(i + 1, "B" + i, "C" + i, []));
+    const sameNames = openSet({"MANY.DSN": () => design([{parts: rootParts}], {below, pageNames: {S: ["X"], ...Object.fromEntries(Object.keys(below).map(k => [k, ["P", "Q"]]))}})});
+    assert.equal(sameNames.documents.length, 1 + 150 * 3, "O(1) title() handles many sheets cleanly");
+    assert.throws(() => openSet({"RNG.DSN": () => design([{}], {occFn: () => { throw new RangeError("stack"); }})}), /malformed or too complex/, "prepare() rethrows RangeError from occurrences()");
+    assert.throws(() => openSet({"FAT.DSN": () => design([{}], {occFn: () => { throw WaffleImportFormats.fatal("too big"); }})}), /too big/, "prepare() rethrows fatal errors from occurrences()");
+  }
+
+  // 5: settle() omitted-occurrence discrepancies, canonical comparison, and stale child-file leak prevention.
+  {
+    const subPage = {parts: [{...part(30, "R9", "DUO", [0, 0], [0, 0]), value: "page"}]};
+    const rootTwo = {parts: [block(100, "B1", "BUF", []), block(200, "B2", "BUF", [])]};
+    // 5a: placement 1 overrides Value, placement 2 omits part 30 (and another case omits B2 completely).
+    for (const tree of [[occ(100, "B1", {...occ(30, "R1"), values: [["Value", "4k7"]]}), occ(200, "B2")],
+      [occ(100, "B1", {...occ(30, "R1"), values: [["Value", "4k7"]]})]]) {
+      const m = openSet({"T.DSN": () => design([rootTwo], {below: {BUF: [subPage]}, tree})});
+      assert.ok(m.notes.some(n => /different properties/.test(n)), "omitted placement triggers property discrepancy note");
+      assert.match(m.reasons.get("Part") || "", /different values or pin numbers/);
+    }
+    const pinDiff = openSet({"T.DSN": () => design([rootTwo], {below: {BUF: [subPage]}, tree: [occ(100, "B1", {...occ(30, "R1"), numbers: new Map([[0, "2"], [1, "1"]])}), occ(200, "B2")]})});
+    assert.ok(pinDiff.notes.some(n => /different pin numbers/.test(n)), "omitted placement triggers pin-number discrepancy note");
+    // 5b: canonical key-order-independent comparison produces no false discrepancy note.
+    const canon = openSet({"T.DSN": () => design([rootTwo], {below: {BUF: [subPage]}, tree: [
+      occ(100, "B1", {...occ(30, "R1"), values: [["Value", "4k7"], ["Maker", "ACME"]], numbers: new Map([[0, "2"], [1, "1"]])}),
+      occ(200, "B2", {...occ(30, "R2"), values: [["Maker", "ACME"], ["Value", "4k7"]], numbers: new Map([[1, "1"], [0, "2"]])})
+    ]})});
+    assert.deepEqual(canon.notes, [], "reordered values/numbers produce no false discrepancy");
+    // 5c: stale child-file occurrences never overwrite top-omitted overrides or trigger false rename warnings.
+    const noLeak = openSet({
+      "TOP.DSN": () => design([{parts: [block(100, "B1", "S", [], "LOW.DSN")]}], {tree: [occ(100, "B1", occ(200, "TOP_SUB"))]}),
+      "LOW.DSN": () => design([{parts: [{...part(30, "R9", "DUO", [0, 0], [0, 0]), value: "page"}, block(200, "SUB_B", "LEAF", [])]}], {
+        created: 2, below: {LEAF: [{}]},
+        tree: [{...occ(30, "R_STALE"), values: [["Value", "stale_99k"]]}, occ(200, "LOW_SUB")]
+      })
+    });
+    const r = noLeak.of("part")[0];
+    assert.deepEqual([r.ref, r.value], ["R9", "page"], "stale child-file occurrence does not overwrite top-omitted part");
+    assert.ok(!(noLeak.reasons.get("Hierarchical block") || "").includes("another name"), "stale child-file occurrence does not trigger false rename");
+  }
+
+  // 6a: cover() merges port IO within a page and across pages.
+  {
+    const p0 = {wires: [wire(1, [0, 0], [30, 0]), wire(2, [0, 20], [30, 20]), wire(3, [0, 40], [30, 40]), wire(4, [0, 60], [30, 60])],
+      ports: [port(10, "P1", [0, 0], 1, 0), port(11, "P1", [30, 0], 1, 2), port(12, "P2", [0, 20], 2, 3), port(13, "P2", [30, 20], 2, 2), port(14, "P3", [0, 40], 3, 0), port(15, "P4", [0, 60], 4, 3)]};
+    const p1 = {wires: [wire(5, [0, 40], [30, 40]), wire(6, [0, 60], [30, 60])],
+      ports: [port(16, "P3", [0, 40], 5, 2), port(17, "P4", [0, 60], 6, 0)]};
+    const made = openSet({"COV.DSN": () => design([{parts: [block(100, "B1", "SUB", [])]}], {below: {SUB: [p0, p1]}})});
+    const covDoc = made.documents.find(d => d.name === "SUB");
+    const covPorts = Object.fromEntries(covDoc.items.filter(i => i.kind === "port").map(i => [i.text, i.io]));
+    const [sym0, sym1] = covDoc.items.filter(i => i.kind === "sheetsymbol");
+    const entries0 = Object.fromEntries(sym0.entries.map(e => [e.name, e.io]));
+    const entries1 = Object.fromEntries(sym1.entries.map(e => [e.name, e.io]));
+    assert.deepEqual(entries0, {P1: "bidirectional", P2: "output", P3: "input", P4: "unspecified"}, "per-page port IO merges duplicates");
+    assert.deepEqual(entries1, {P3: "output", P4: "input"});
+    assert.deepEqual(covPorts, {P1: "bidirectional", P2: "output", P3: "bidirectional", P4: "input"}, "cover port IO merges across pages");
+  }
+
+  // 6b & 6c: annotate() symmetric instanceRefs & first annotated ref; link(folders) grouping, collisions, disambiguator, and repeated sheets.
+  {
+    const rootTwo = {parts: [block(100, "B1", "BUF", []), block(200, "B2", "BUF", [])]};
+    const sym = openSet({"SYM.DSN": () => design([rootTwo], {below: {BUF: [{parts: [part(30, "R?", "DUO", [0, 0], [0, 0])]}]}, tree: [occ(100, "B1"), occ(200, "B2", occ(30, "R2"))]})});
+    const rp = sym.of("part")[0];
+    assert.equal(rp.ref, "R2", "first annotated placement sets item.ref");
+    assert.deepEqual(Object.values(rp.instanceRefs).sort(), ["R2", "R?"], "instanceRefs is populated symmetrically across placements");
+
+    // Ref collision with different package in between + case-insensitive matching.
+    const col = openSet({"COL.DSN": () => design([{parts: [part(51, "u1", "DUAL", [0, 0], [0, 0], 0), part(52, "U1", "DUO", [0, 100], [0, 0], 0), part(53, "U1", "DUAL", [0, 200], [0, 0], 1)]}])});
+    const [a, b, c] = col.of("part");
+    assert.equal(a.link, c.link, "ref collision with another package does not break multi-section link");
+    assert.notEqual(a.link, b.link, "different package with same ref keeps its own link");
+
+    // Per-file disambiguator when two files share identical `created` timestamp and part id.
+    const sameCreated = openSet({"A.DSN": () => design([{parts: [part(51, "U1", "DUO", [0, 0], [0, 0])]}], {created: 1}),
+      "B.DSN": () => design([{parts: [part(51, "U1", "DUO", [0, 0], [0, 0])]}], {created: 1})});
+    const [pa, pb] = sameCreated.of("part");
+    assert.notEqual(pa.link, pb.link, "parts in different files with same created timestamp and id get distinct links");
+
+    // Repeated-sheet link sharing: matching multi-page instanceRefs share link; diverging or root-vs-repeated do not.
+    const rep = openSet({"REP.DSN": () => design([{parts: [part(10, "U1", "DUAL", [0, 0], [0, 0], 0), block(100, "B1", "CH", []), block(200, "B2", "CH", [])]}], {
+      below: {CH: [{parts: [part(30, "U?", "DUAL", [0, 0], [0, 0], 0), part(32, "U?", "DUAL", [0, 100], [0, 0], 1)]},
+        {parts: [part(31, "U?", "DUAL", [0, 0], [0, 0], 1)]}]},
+      tree: [occ(10, "U1"), occ(100, "B1", occ(30, "U1"), occ(31, "U1"), occ(32, "U1")), occ(200, "B2", occ(30, "U2"), occ(31, "U2"), occ(32, "U3"))]
+    })});
+    const [rootU1, chA, chBad, chB] = rep.of("part");
+    assert.equal(chA.link, chB.link, "sections on same repeated schematic with matching instanceRefs across pages share a link");
+    assert.notEqual(chA.link, chBad.link, "sections whose instanceRefs diverge on placement 2 do not share a link");
+    assert.notEqual(rootU1.link, chA.link, "part on root sheet does not share a link with repeated-sheet part");
+  }
+
+  // 7: q.away.file path normalization & filtering `others` to .dsn.
+  {
+    const sub = () => design([{parts: [part(30, "R1", "DUO", [0, 0], [0, 0])]}], {created: 2});
+    for (const raw of ["C:SUB.DSN", "C:\\dir\\SUB.DSN\\", "\x01C:/dir/SUB.DSN/\x7f"]) {
+      const m = openSet({"TOP.DSN": () => design([{parts: [block(100, "B1", "S", [], raw)]}]), "SUB.DSN": sub});
+      assert.deepEqual(m.notes, [], "normalized path " + JSON.stringify(raw) + " links cleanly");
+      assert.ok(m.of("sheetsymbol")[0].sheet, "block linked for " + JSON.stringify(raw));
+    }
+    for (const bad of ["C:\\", "///", "\x00\x1f"]) {
+      const m = openSet({"TOP.DSN": () => design([{parts: [block(100, "B1", "S", [], bad)]}])});
+      assert.ok(m.notes.some(n => /Blocks without their sheets: B1\./.test(n)), "empty normalized path " + JSON.stringify(bad) + " is unlinked, not resolved internally");
+      assert.equal(m.of("sheetsymbol")[0].sheet, "");
+    }
+    {
+      const top = design([{parts: [block(100, "B1", "S", [], "notes.txt")]}]);
+      const files = [{name: "TOP.DSN", bytes: Uint8Array.of(0)}, {name: "notes.txt", bytes: Uint8Array.of(9)}];
+      globalThis.WaffleOrcadRecords = {...R, open: () => top};
+      try {
+        const res = Waffle.withRevisionIds("a".repeat(64), () => WaffleOrcadImport.read("TOP.DSN", files[0].bytes, {file: files[0], files}));
+        assert.ok(res.notes.some(n => /Open both files together/.test(n)), "non-.dsn companion files are ignored when matching others");
+      } finally { globalThis.WaffleOrcadRecords = R; }
+    }
+  }
+}
 console.log("OrCAD import: nets match Capture's own netlist");

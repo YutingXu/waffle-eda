@@ -450,115 +450,221 @@ globalThis.WaffleOrcadImport = (() => {
   }
 
   // ------------------------------------------------------------ the hierarchy
-  const collator = new Intl.Collator("en", {numeric: true, sensitivity: "base"}), fileKey = path => path.split(/[\\/]/).pop().toUpperCase();
+  const collator = new Intl.Collator("en", {numeric: true, sensitivity: "base"}), MAX_SHEETS = 2048;
+  const fileName = path => F().baseName(String(path || "").replace(/[\x00-\x1f\x7f]/g, "").trim().replace(/[\\/]+$/, "").replace(/^[A-Za-z]:/, "")).trim();
+  const fileKey = path => fileName(path).toUpperCase();
+  const EMPTY = Object.freeze({ref: "", values: Object.freeze([]), numbers: new Map(), pinNames: Object.freeze([]), objects: new Map(), children: Object.freeze([])});
   // The schematics that the blocks of `folder` lead to, itself first. Each is there once, however often it is placed.
-  function reach(folder, out = new Set()) {
-    if (!out.has(folder)) { out.add(folder); for (const q of folder.parts.values()) if (q.child) reach(q.child, out); }
+  function reach(folder, out = new Set(), cross = false) {
+    const stack = [folder];
+    while (stack.length) {
+      const f = stack.pop();
+      if (!f || out.has(f)) continue;
+      out.add(f);
+      const kids = [];
+      for (const q of f.parts?.values() || []) {
+        const c = q.child || (cross ? q.away?.child : null);
+        if (c && !out.has(c)) kids.push(c);
+      }
+      for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+    }
     return out;
   }
   // A block that opens nothing, and why.
   function unlink(q, notes, why) { q.child = q.away = null; q.unlinked = why; notes.add("Blocks without their sheets: " + q.ref + ". " + why); }
   // Gives a design what reads the pages of a schematic and of those that its blocks lead to: `roots` are the schematics
   // that it has read that way. A block whose sheets are in another one of the files `others` is `away`.
-  function schematics(cx, others) {
+  function schematics(cx, others, budget) {
     const {name, design, text, notes, losing} = cx; cx.roots = new Set();
-    const titles = new Set(), title = s => { let out = s, n = 2; while (titles.has(out.toUpperCase())) out = s + " (" + n++ + ")"; titles.add(out.toUpperCase()); return out; };
-    function open(folder) {
-      folder.design = design; folder.notes = notes;
-      // OrCAD Capture lists the pages of a schematic by name, and designers number them for that.
-      folder.pages.sort(collator.compare);
-      const root = folder === design.root, single = folder.pages.length === 1;
-      folder.sheets = folder.pages.map(p => {
-        const sheet = title(root ? p || F().stem(name) : single ? folder.name : folder.name + " - " + p);
-        return Object.assign(design.page(folder, p, losing(sheet)), {title: sheet});
-      });
-      folder.parts = new Map(folder.sheets.flatMap(p => p.parts).map(q => [q.id, q]));
-      for (const q of folder.parts.values()) if (q.block) {
-        const file = text(q.file), target = text(q.schematic), child = design.folders.get(target.toUpperCase()), found = others.filter(f => fileKey(f) === fileKey(file)).length;
-        if (file && found !== 1) unlink(q, notes, "Its sheets are in " + file.split(/[\\/]/).pop() + (found ? ", and several of the opened files have that name." : ". Open both files together."));
-        else if (file) q.away = {file, target, child: null};
-        else if (!child) unlink(q, notes, "The design has no schematic " + target + ".");
-        else { q.child = child; if (!child.sheets) open(child); }
+    const titles = new Set(), nextTitle = new Map();
+    function title(s) {
+      const k = s.toUpperCase();
+      if (!titles.has(k)) { titles.add(k); return s; }
+      let n = nextTitle.get(k) || 2, out = s + " (" + n + ")";
+      while (titles.has(out.toUpperCase())) out = s + " (" + ++n + ")";
+      nextTitle.set(k, n + 1); titles.add(out.toUpperCase()); return out;
+    }
+    function open(start) {
+      const stack = [start];
+      while (stack.length) {
+        const folder = stack.pop();
+        if (!folder || folder.sheets) continue;
+        folder.design = design; folder.notes = notes; folder.file = cx.linkId || name;
+        const seenPages = new Set(), pages = [];
+        for (const p of folder.pages) {
+          const k = String(p).toUpperCase();
+          if (seenPages.has(k)) { notes.add("Duplicate page entries left out in schematic " + folder.name + ": " + p); continue; }
+          seenPages.add(k); pages.push(p);
+        }
+        // OrCAD Capture lists the pages of a schematic by name, and designers number them for that.
+        pages.sort(collator.compare); folder.pages = pages;
+        if ((budget.sheets += pages.length) > MAX_SHEETS || ++budget.folders > MAX_SHEETS)
+          throw F().fatal("This design has more sheets than Waffle imports at once (over " + MAX_SHEETS + ").");
+        const root = folder === design.root, single = pages.length === 1;
+        folder.sheets = pages.map(p => {
+          const sheet = title(root ? p || F().stem(name) : single ? folder.name : folder.name + " - " + p);
+          return Object.assign(design.page(folder, p, losing(sheet)), {title: sheet});
+        });
+        folder.parts = new Map(folder.sheets.flatMap(p => p.parts).map(q => [q.id, q]));
+        const kids = [];
+        for (const q of folder.parts.values()) if (q.block) {
+          const rawFile = text(q.file), file = fileName(rawFile), target = text(q.schematic), child = design.folders.get(target.toUpperCase());
+          const found = file ? others.filter(f => fileKey(f) === fileKey(file)).length : 0;
+          if (rawFile && !file) unlink(q, notes, "Its sheets are in another file, which was not named.");
+          else if (file && found !== 1) unlink(q, notes, "Its sheets are in " + file + (found ? ", and several of the opened files have that name." : ". Open both files together."));
+          else if (file) q.away = {file, target, child: null};
+          else if (!child) unlink(q, notes, "The design has no schematic " + target + ".");
+          else { q.child = child; if (!child.sheets) kids.push(child); }
+        }
+        for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
       }
     }
-    cx.open = folder => { if (!folder.sheets) { cx.roots.add(folder); open(folder); } };
+    cx.open = folder => { if (!folder.sheets) open(folder); cx.roots.add(folder); };
     cx.open(design.root);
   }
-  const allOf = cx => new Set([...cx.roots].flatMap(f => [...reach(f)]));
+  const allOf = cx => { const out = new Set(); for (const f of cx.roots) reach(f, out); return out; };
   // What Capture shows of a part, a block, a title block or a connector is what its first placement says (`placed`).
   // `notes` has the parts whose other placements say something else. Without it, only what has no placement yet gets one.
-  function settle(folder, node, notes) {
-    const same = (a, b) => JSON.stringify([...a || []]) === JSON.stringify([...b || []]);
-    function place(q, o) {
-      q.placed ||= o;
-      if (q.block && o && (o.ref || q.ref) !== (q.placed.ref || q.ref)) q.renamed = true;
-      if (!o || !notes || q.block) return;
+  function settle(rootFolder, rootNode, notes, visited = null, skip = null) {
+    function same(a, b) {
+      const ma = new Map(a || []), mb = new Map(b || []);
+      if (ma.size !== mb.size) return false;
+      for (const [k, v] of ma) if (!mb.has(k) || mb.get(k) !== v) return false;
+      return true;
+    }
+    function place(q, o, isPart) {
+      if (!o) { if (!isPart) return; o = EMPTY; }
+      if (!q.placed) { q.placed = o; return; }
+      if (q.placed === o) return;
+      if (q.block) { if (notes && (o.ref || q.ref) !== (q.placed.ref || q.ref)) q.renamed = true; return; }
+      if (!notes) return;
       const values = same(q.placed.values, o.values), numbers = same(q.placed.numbers, o.numbers);
       q.differs ||= !values || !numbers;
       if (!values && q.pins) notes.add("Parts whose placements have different properties, which have those of one placement: " + (o.ref || q.ref));
       if (!numbers) notes.add("Parts whose placements have different pin numbers, which have those of one placement. Check the nets of " + (o.ref || q.ref));
     }
-    folder.named ||= node.named;
-    for (const p of folder.sheets) for (const q of [...p.titleBlocks, ...p.offPage]) place(q, node.objects.get(q.id));
-    for (const o of node.children) {
-      const q = folder.parts.get(o.of), child = q?.child || q?.away?.child;
-      if (q) place(q, o);
-      if (child) settle(child, o, notes);
+    const stack = [[rootFolder, rootNode, 0]];
+    while (stack.length) {
+      const [folder, node, depth] = stack.pop();
+      if (!folder || skip?.has(folder) || depth > MAX_SHEETS) continue;
+      visited?.add(folder);
+      folder.named ||= node.named;
+      for (const p of folder.sheets) for (const q of [...p.titleBlocks, ...p.offPage]) place(q, node.objects?.get(q.id), false);
+      const seen = new Set(), next = [];
+      for (const o of node.children || []) {
+        const q = folder.parts.get(o.of), child = q?.child || q?.away?.child;
+        if (q) { seen.add(q); place(q, o, true); }
+        if (child) next.push([child, o, depth + 1]);
+      }
+      for (const q of folder.parts.values()) if (!seen.has(q)) {
+        place(q, EMPTY, true);
+        const child = q.child || q.away?.child;
+        if (child) next.push([child, EMPTY, depth + 1]);
+      }
+      for (let i = next.length - 1; i >= 0; i--) stack.push(next[i]);
     }
   }
   // The designs that are opened together, by file, each part with what Capture shows when the design at the top is open.
   // One that cannot be read is its `error`, so that reading the file names it. `joined` ones have blocks that open another file.
   const sets = new WeakMap();
-  function prepare({name, bytes}, files) {
-    const cx = /** @type {any} */ (context(F().baseName(name), bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes))); schematics(cx, files.map(f => f.name));
+  function prepare({name, bytes}, files, budget = {sheets: 0, folders: 0}) {
+    const dsns = files.map(f => f.name).filter(n => /\.dsn$/i.test(n));
+    const cx = /** @type {any} */ (context(F().baseName(name), bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)));
+    cx.linkId = dsns.filter(n => fileKey(n) === fileKey(name)).length > 1 ? name : F().baseName(name);
+    schematics(cx, dsns, budget);
     cx.tree = {named: [], objects: new Map(), children: []};
     try { cx.tree = cx.design.occurrences(); }
-    catch (error) { /* silent: probe (the note names it) */ cx.notes.add("The list of designators in the design cannot be read. They can differ from the ones Capture shows"); }
+    catch (error) {
+      if (error?.fatal || error instanceof RangeError) throw error;
+      /* silent: probe (the note names it) */ cx.notes.add("The list of designators in the design cannot be read. They can differ from the ones Capture shows");
+    }
     return cx;
   }
   function opened(files) {
     if (sets.has(files)) return sets.get(files);
-    const set = new Map(), all = [], checked = new Set(); sets.set(files, set);
-    for (const f of files) if (/\.dsn$/i.test(f.name)) try { const cx = prepare(f, files); set.set(f, cx); all.push(cx); } catch (error) { /* silent: probe (reading the file itself says why) */ set.set(f, {error}); }
+    const set = new Map(), all = [], budget = {sheets: 0, folders: 0}; sets.set(files, set);
+    for (const f of files) if (/\.dsn$/i.test(f.name)) try { const cx = prepare(f, files, budget); set.set(f, cx); all.push(cx); } catch (error) { /* silent: probe (reading the file itself says why) */ set.set(f, {error}); }
     const blocks = () => all.flatMap(cx => [...allOf(cx)]).flatMap(f => [...f.parts.values()].filter(q => q.away).map(q => ({f, q}))), away = () => blocks().filter(({q}) => !q.away.child);
-    // The designs that no block of another one opens.
-    const tops = () => { const lower = new Set(blocks().map(({q}) => q.away.child)); return all.filter(cx => !lower.has(cx.design.root)); };
+    // The designs that no block of another one opens (transitively through internal and cross-file blocks).
+    const tops = () => {
+      const lower = new Set();
+      for (const {q} of blocks()) if (q.away.child) reach(q.away.child, lower, true);
+      return all.filter(cx => !lower.has(cx.design.root));
+    };
+    function prune(clearAway = false) {
+      const live = new Set();
+      for (const cx of all) reach(cx.design.root, live, true);
+      for (const cx of all) for (const f of [...cx.roots]) if (f !== cx.design.root && !live.has(f)) {
+        cx.roots.delete(f);
+        if (clearAway) for (const dead of reach(f)) if (!live.has(dead)) for (const q of dead.parts?.values() || []) q.away = null;
+      }
+    }
     // A schematic that is opened here can have blocks of its own.
     for (let list = away(); list.length; list = away()) for (const {f, q} of list) {
-      const file = q.away.file.split(/[\\/]/).pop(), other = all.find(o => fileKey(o.name) === fileKey(file)), child = other?.design.folders.get(q.away.target.toUpperCase());
-      if (child) try { other.open(child); q.away.child = child; continue; } catch (error) { /* silent: probe (reading the file itself says why) */ set.set(files.find(f => set.get(f) === other), {error}); all.splice(all.indexOf(other), 1); }
+      if (!all.some(cx => cx.design === f.design)) break;
+      const file = q.away.file, other = all.find(o => fileKey(o.name) === fileKey(file)), child = other?.design.folders.get(q.away.target.toUpperCase());
+      if (child) try { other.open(child); q.away.child = child; continue; } catch (error) { /* silent: probe (reading the file itself says why) */
+        set.set(files.find(x => set.get(x) === other), {error}); all.splice(all.indexOf(other), 1);
+        const hit = [];
+        for (const cx of all) for (const folder of cx.design.folders.values()) if (folder.parts)
+          for (const bq of folder.parts.values()) if (bq.away?.child?.design === other.design) { bq.away.child = null; hit.push({folder, bq, file: bq.away.file}); }
+        if (all.some(cx => cx.design === f.design)) hit.push({folder: f, bq: q, file});
+        prune();
+        const live = new Set(all.flatMap(cx => [...allOf(cx)]));
+        for (const {folder, bq, file: fn} of hit) if (live.has(folder)) unlink(bq, folder.notes, "Its sheets are in " + fn + ", which cannot be read.");
+        break;
+      }
       unlink(q, f.notes, other && !child ? file + " has no schematic " + q.away.target + "." : "Its sheets are in " + file + ", which cannot be read.");
     }
     // A block that leads back to a sheet it is on opens nothing.
-    function unloop(folder, above) {
-      if (checked.has(folder)) return;
-      checked.add(folder);
-      for (const q of folder.parts.values()) { const child = q.child || q.away?.child; if (child === folder || above.includes(child)) unlink(q, folder.notes, "Its schematic contains itself."); else if (child) unloop(child, [...above, folder]); }
+    const checked = new Set(), active = new Set();
+    function unloop(start) {
+      if (checked.has(start) || active.has(start)) return;
+      const stack = [{folder: start, parts: [...start.parts.values()], at: 0}];
+      active.add(start);
+      while (stack.length) {
+        const top = stack[stack.length - 1];
+        if (top.at >= top.parts.length) { stack.pop(); active.delete(top.folder); checked.add(top.folder); continue; }
+        const q = top.parts[top.at++], child = q.child || q.away?.child;
+        if (!child) continue;
+        if (child === top.folder || active.has(child)) unlink(q, top.folder.notes, "Its schematic contains itself.");
+        else if (!checked.has(child)) { active.add(child); stack.push({folder: child, parts: [...child.parts.values()], at: 0}); }
+      }
     }
-    for (const cx of [...tops(), ...all]) for (const f of cx.roots) unloop(f, []);
-    const joined = blocks().length > 0;
-    for (const cx of tops()) settle(cx.design.root, cx.tree, cx.notes);
-    for (const cx of all) { settle(cx.design.root, cx.tree, null); cx.joined = joined; }
+    for (const cx of [...tops(), ...all]) unloop(cx.design.root);
+    prune(true);
+    const joined = blocks().length > 0, visited = new Set();
+    for (const cx of tops()) settle(cx.design.root, cx.tree, cx.notes, visited);
+    for (const cx of all) { settle(cx.design.root, cx.tree, null, null, visited); cx.joined = joined; }
     return set;
   }
+  const mergeIo = (a, b) => !a || a === "unspecified" ? b || "unspecified"
+    : !b || b === "unspecified" || a === b ? a
+    : "bidirectional";
   // A schematic below a block is one sheet. When it has several pages, or connectors between them, that is a sheet with a
   // block for each page: Waffle joins the connectors of the sheets below one sheet, so those of two placements stay apart.
   function cover(folder, name, title) {
     if (folder.top) return [];
     const pages = folder.docs, GRID = 2.54, W = 20 * GRID, x = 20 * GRID;
     if (pages.length === 1 && !folder.sheets[0].offPage.length) { folder.top = pages[0]; return []; }
-    const doc = folder.top = blank(name, title, x * 2 + W, 0), drawn = new Set(); let y = 4 * GRID;
-    for (const page of pages) {
-      const ports = [...new Map(page.items.filter(i => i.kind === "port").map(i => [i.text, i])).values()], h = Math.max(ports.length + 1, 4) * GRID, at = n => r6((n + 1) * GRID);
-      doc.items.push({id: A.id(), kind: "sheetsymbol", x, y, w: W, h, name: page.name, sheet: page.id, entries: ports.map((p, n) => ({id: A.id(), name: p.text, side: "left", offset: at(n), io: p.io}))});
+    const doc = folder.top = blank(name, title, x * 2 + W, 0), drawn = new Set(), coverIo = new Map(); let y = 4 * GRID;
+    const perPage = pages.map(page => {
+      const map = new Map();
+      for (const i of page.items) if (i.kind === "port") map.set(i.text, mergeIo(map.get(i.text), i.io));
+      for (const [text, io] of map) coverIo.set(text, mergeIo(coverIo.get(text), io));
+      return map;
+    });
+    pages.forEach((page, k) => {
+      const ports = [...perPage[k]], h = Math.max(ports.length + 1, 4) * GRID, at = n => r6((n + 1) * GRID);
+      doc.items.push({id: A.id(), kind: "sheetsymbol", x, y, w: W, h, name: page.name, sheet: page.id, entries: ports.map(([text, io], n) => ({id: A.id(), name: text, side: "left", offset: at(n), io}))});
       // A port of several pages is drawn once. Labels of its name join it.
-      ports.forEach((p, n) => {
-        const place = {id: A.id(), x, y: r6(y + at(n)), text: p.text, angle: 180};
-        doc.items.push(drawn.has(p.text) ? {...place, kind: "netlabel", size: 1.27} : {...place, kind: "port", io: p.io});
-        drawn.add(p.text);
+      ports.forEach(([text], n) => {
+        const place = {id: A.id(), x, y: r6(y + at(n)), text, angle: 180};
+        doc.items.push(drawn.has(text) ? {...place, kind: "netlabel", size: 1.27} : {...place, kind: "port", io: coverIo.get(text)});
+        drawn.add(text);
       });
       y = r6(y + h + 4 * GRID);
-    }
+    });
     doc.schDrawing.height = y;
     return [doc];
   }
@@ -566,33 +672,70 @@ globalThis.WaffleOrcadImport = (() => {
   // that of its placement, or the page's when the placement has none. A part has the one of its first placement, and on a
   // sheet that is placed several times each other one that is not the same.
   function annotate(tops) {
-    const uses = new Map(), places = [], linked = new Set();
+    const uses = new Map(), places = [], topFolders = [], docOf = new Map(), folderOf = new Map(), linked = new Set();
     for (const {design, tree} of tops) {
-      const folders = [...reach(design.root)], pages = new Map(folders.flatMap(f => f.docs.map((d, n) => [d, f.sheets[n].parts]))), records = new Map([...pages.values()].flat().map(q => [q.item, q]));
+      const folders = [...reach(design.root)], pages = new Map();
+      for (const f of folders) f.docs.forEach((d, n) => {
+        const list = f.sheets[n].parts; pages.set(d, list); folderOf.set(d, f);
+        for (const q of list) docOf.set(q, d);
+      });
+      const records = new Map([...pages.values()].flat().map(q => [q.item, q]));
       const documents = [...new Set(folders.flatMap(f => f.top ? [f.top, ...f.docs] : f.docs))], byId = list => new Map(list.map(o => [o.of, o])), inside = new Map();
       for (const i of WaffleHierarchy.instances({documents}).instances) {
         const above = i.parent ? inside.get(i.parent) : byId(tree.children), block = records.get(i.symbol), here = block ? byId(above.get(block.id)?.children || []) : above;
         inside.set(i, here); uses.set(i.doc, (uses.get(i.doc) || 0) + 1); places.push({i, here, parts: pages.get(i.doc) || []});
       }
-      link(folders);
+      topFolders.push(folders);
     }
-    for (const q of new Set(places.flatMap(p => p.parts))) { q.item[q.block ? "name" : "ref"] = q.placed?.ref || q.ref; delete q.item.instanceRefs; }
+    const allParts = new Set(topFolders.flat().flatMap(f => [...f.parts.values()])), partPlaces = new Map();
+    for (const q of allParts) { q.item[q.block ? "name" : "ref"] = q.placed?.ref || q.ref; delete q.item.instanceRefs; }
     for (const {i, here, parts} of places) if (uses.get(i.doc) > 1) for (const q of parts) if (!q.block) {
-      const ref = here.get(q.id)?.ref || q.ref; if (ref !== q.item.ref || !ref.includes("?")) F().put(q.item.instanceRefs ||= {}, i.id, ref);
+      let list = partPlaces.get(q); if (!list) partPlaces.set(q, list = []);
+      list.push({i, ref: here.get(q.id)?.ref || q.ref});
+    }
+    for (const [q, list] of partPlaces) {
+      if (!q.item.ref || q.item.ref.includes("?")) {
+        const first = list.find(p => p.ref && !p.ref.includes("?"));
+        if (first) q.item.ref = first.ref;
+      }
+      if (list.some(p => p.ref !== q.item.ref || (p.ref && !p.ref.includes("?"))))
+        for (const {i, ref} of list) F().put(q.item.instanceRefs ||= {}, i.id, ref);
+    }
+    const folderIds = new Map(), folderId = f => { if (!folderIds.has(f)) folderIds.set(f, folderIds.size); return folderIds.get(f); };
+    function keyOf(f, q) {
+      const doc = docOf.get(q), pack = (q.package || "").toUpperCase();
+      if ((uses.get(doc) || 0) > 1) {
+        const list = partPlaces.get(q);
+        if (!list?.length || list.some(p => !p.ref || p.ref.includes("?"))) return null;
+        const fDoc = folderOf.get(doc), sig = list.map(({i, ref}) => [fDoc.top && fDoc.top !== i.doc && i.parent ? i.parent.id : i.id, ref.toUpperCase()])
+          .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+        return JSON.stringify([folderId(f), pack, sig]);
+      }
+      const ref = q.item.ref;
+      return ref && !ref.includes("?") ? "0\0" + ref.toUpperCase() + "\0" + pack : null;
     }
     // The sections of one package share the link of the first, which makes them one part. A link is the record's id, not
     // the designator: it stays with the part when the design is annotated again. Ids of two designs can be equal, their
     // creation dates are not, and a design keeps its date when it is saved. Ids of two schematics can be equal too.
-    function link(folders) {
+    function linkFolders(folders) {
       const packages = new Map();
+      const register = (key, linkId, device) => {
+        let list = packages.get(key); if (!list) packages.set(key, list = []);
+        const hit = list.find(e => e.link === linkId);
+        if (hit) hit.devices.add(device); else list.push({link: linkId, devices: new Set([device])});
+      };
+      for (const f of folders) if (linked.has(f)) for (const q of f.parts.values()) if (!q.block && q.item.link) {
+        const key = keyOf(f, q); if (key) register(key, q.item.link, q.device);
+      }
       for (const f of folders) if (!linked.has(f)) for (const q of f.parts.values()) if (!q.block) {
-        const ref = q.placed?.ref || q.ref, first = packages.get(ref);
-        if (first?.name === q.package && !first.devices.has(q.device) && ref && !ref.includes("?")) { first.devices.add(q.device); q.item.link = first.link; continue; }
-        q.item.link = "orcad-" + f.design.created.toString(36) + "-" + (f === f.design.root ? "" : encodeURIComponent(f.name) + "-") + q.id;
-        packages.set(ref, {link: q.item.link, name: q.package, devices: new Set([q.device])});
+        const key = keyOf(f, q), match = key && packages.get(key)?.find(e => !e.devices.has(q.device));
+        if (match) { match.devices.add(q.device); q.item.link = match.link; continue; }
+        q.item.link = "orcad-" + f.design.created.toString(36) + "-" + encodeURIComponent(f.file) + "-" + (f === f.design.root ? "" : encodeURIComponent(f.name) + "-") + q.id;
+        if (key) register(key, q.item.link, q.device);
       }
       for (const f of folders) linked.add(f);
     }
+    for (const folders of topFolders) linkFolders(folders);
   }
 
   const designs = new WeakMap(); // what `link` needs of a result
@@ -600,9 +743,10 @@ globalThis.WaffleOrcadImport = (() => {
     const cx = opened(files).get(file) || prepare(file, files); if (cx.error) throw cx.error;
     const {design, notes, lost, unkept} = cx, defs = F().definitions(), sheet = sheetsOf(cx, partsOf(cx, defs), sink);
     const folders = [...allOf(cx)], documents = [];
+    const usedAsChild = new Set(folders.flatMap(f => [...f.parts.values()].map(q => q.child).filter(Boolean)));
     for (const f of folders) {
       f.docs = f.sheets.map((page, n) => sheet(page, n + 1, f));
-      documents.push(...f === design.root ? [] : cover(f, name, f.name), ...f.docs);
+      documents.push(...f !== design.root || usedAsChild.has(f) ? cover(f, name, f === design.root ? F().stem(name) : f.name) : [], ...f.docs);
     }
     for (const f of folders) for (const q of f.parts.values()) if (q.child) q.item.sheet = q.child.top.id;
     if (!cx.joined) annotate([cx]);
@@ -620,14 +764,18 @@ globalThis.WaffleOrcadImport = (() => {
   }
   // Blocks whose sheets are in another of the files that were opened. Only then is it known where each sheet is placed.
   function link(results) {
-    const known = results.map(r => designs.get(r.documents)).filter(Boolean), resultOf = new Map(results.map(r => [designs.get(r.documents)?.design, r])), below = new Set();
-    for (const d of known) for (const f of allOf(d)) for (const q of f.parts.values()) if (q.away) {
-      const {child} = q.away, other = known.find(o => o.design === child.design), title = F().stem(other.name);
+    const known = results.map(r => designs.get(r.documents)).filter(Boolean), resultOf = new Map(results.map(r => [designs.get(r.documents)?.design, r])), below = new Set(), linked = [];
+    const awayBlocks = known.flatMap(d => [...allOf(d)].flatMap(f => [...f.parts.values()].filter(q => q.away)));
+    for (const q of awayBlocks) {
+      const {child} = q.away, other = known.find(o => o.design === child.design);
+      if (!other) continue;
+      const title = F().stem(other.name);
       if (!child.top) for (const page of child.docs) page.name = child.docs.length > 1 ? title + " - " + page.name : title;
       resultOf.get(child.design).documents.unshift(...cover(child, other.name, title));
-      q.child = child; q.item.sheet = child.top.id; below.add(child);
+      q.child = child; q.item.sheet = child.top.id; linked.push(child);
     }
-    if (below.size) annotate(known.filter(d => !below.has(d.design.root)));
+    for (const child of linked) reach(child, below);
+    if (below.size || known.some(d => d.joined)) annotate(known.filter(d => !below.has(d.design.root)));
   }
   return {read, link};
 })();
