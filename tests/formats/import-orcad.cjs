@@ -169,7 +169,7 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
     // Two pixels of 24 bits, stored blue first.
     const data = Buffer.alloc(56); [40, 2, 1, 1 | 24 << 16].forEach((v, i) => data.writeUInt32LE(v, i * 4)); data.set([0, 0, 255, 255, 0, 0], 40);
     const {of} = imported([{graphics: [{kind: "bitmap", a: [0, 0], b: [100, 50], data}]}]), png = Buffer.from(of("image")[0].src.split(",")[1], "base64");
-    assert.deepEqual([...WaffleZip.inflateZlib(png.subarray(41, 41 + png.readUInt32BE(33)))], [0, 255, 0, 0, 0, 0, 255], "a red and a blue pixel");
+    assert.deepEqual([...WaffleZip.inflateZlib(png.subarray(41, 41 + new DataView(png.buffer, png.byteOffset).getUint32(33)))], [0, 255, 0, 0, 0, 0, 255], "a red and a blue pixel");
   }
 }
 {
@@ -180,8 +180,8 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
   const five = library(b => { b.writeUInt16LE(5, 32); return Buffer.concat([b.subarray(0, 36), Buffer.from([10, 0]), b.subarray(36)]); });
   assert.match(read(five).notes.join(), /newer file format \(5\..*Check its nets/);
   // A record that is damaged, and a list at the end that this version of Waffle does not read.
-  const mark = Buffer.from([0xff, 0xe4, 0x5c, 0x39]), page = "/Pages/" + model.documents[0].name;
-  for (const damage of [b => { b[b.lastIndexOf(mark, b.lastIndexOf(mark) - 1)] = 0; }, b => { b[b.length - 1] = 1; }]) {
+  const mark = "\xff\xe4\x5c\x39", page = "/Pages/" + model.documents[0].name;
+  for (const damage of [b => { const s = b.toString("latin1"); b[s.lastIndexOf(mark, s.lastIndexOf(mark) - 1)] = 0; }, b => { b[b.length - 1] = 1; }]) {
     const damaged = read(changed((stream, data) => stream.endsWith(page) ? (damage(data), data) : null));
     assert.deepEqual(damaged.notes, ["Unreadable records left out on sheet " + model.documents[0].name + ". Check its nets"]);
   }
