@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleMultichannel && typeof require === "function") require("../schematic-authoring/multichannel.js");
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/altium-records.js"); else if (typeof require === "function") require("../../shared/parsers/altium-records.js"); }
 // File › Export › Altium project (ASCII, preview)… (action "export-altium"). PREVIEW.
@@ -82,7 +83,12 @@ globalThis.WaffleAltiumExport = (() => {
   }
   // A board part's SOURCEUNIQUEID as its import read it, while the part keeps the link made from it
   // (pcb-import.js). The path's last id is its schematic symbol's UNIQUEID.
-  const heldPath = i => typeof i.altiumSourcePath === "string" && i.altiumSourceId && i.altiumSourceId === i.link ? i.altiumSourcePath : "";
+  const heldPath = i => typeof i.altiumSourcePath === "string" && i.altiumSourceId && i.altiumSourceId === baseLink(i.link) ? i.altiumSourcePath : "";
+  const baseLink = link => WaffleMultichannel.baseLink(link);
+  // The unique id of a sheet symbol in a written sheet: the source's, except where the sheet is written more than once. Else
+  // its place among the sheet's symbols gives one, which a re-import keeps.
+  const symbolId = (file, doc, i, copied) => !copied && i.altiumSourcePath?.replace(/^\\/, "") ||
+    uniqueId(["sheetsymbol", file, i.name, doc.items.filter(s => s.kind === "sheetsymbol").findIndex(s => s.id === i.id)].join("\0"));
   // The unique id a symbol, board part and variant row name a linked part by: the source's, else a deterministic one
   // derived from stable semantic fields (so unlinked/mechanical parts and re-imports stay idempotent).
   function linkIds(project) {
@@ -93,7 +99,7 @@ globalThis.WaffleAltiumExport = (() => {
       return uniqueId(base + "\0" + n);
     };
     for (const d of project.documents || []) for (const i of d.items || [])
-      if (i.kind === "part" && heldPath(i)) held.set(i.link, heldPath(i).split(/[\\/]/).filter(Boolean).pop());
+      if (i.kind === "part" && heldPath(i)) held.set(baseLink(i.link), heldPath(i).split(/[\\/]/).filter(Boolean).pop());
     for (const d of project.documents || []) if (d.kind === "schematic") {
       const docTag = fileName(d.name, ".SchDoc");
       for (const i of d.items || []) if (i.kind === "part") {
@@ -183,6 +189,7 @@ globalThis.WaffleAltiumExport = (() => {
       if (own !== name) renamedNets.add('"' + name + '" as "' + own + '"');
       return text(own);
     };
+    const labelText = name => netText(instanceOpts?.label?.(name) ?? name);
     // Altium lists a part's Links from ComponentLink<N>URL / ComponentLink<N>Description and HelpURL in
     // this spelling. An import may have changed their case; any other name is written as it is.
     const linkName = k => String(k).replace(/^componentlink(\d+)(url|description)$/i, (_, n, f) => "ComponentLink" + n + (f.length === 3 ? "URL" : "Description"))
@@ -272,6 +279,13 @@ globalThis.WaffleAltiumExport = (() => {
     for (const d of project.documents) if (d.kind === "pcb") for (const b of d.items)
       if (b.kind === "part" && b.link && !pcbPartByLink.has(b.link)) pcbPartByLink.set(b.link, b);
     const imageCompanions=[], imageCompanionNames=new Set();
+    // Altium joins a hidden power pin to the net of the pin's name only, so a pin on another net gets a power port.
+    for (const {pin, name} of globalThis.WaffleHierarchy.hiddenPower(doc, defs)) {
+      const {kind, hidden, electrical, kicadElectrical, name: pinName} = pin, net = netText(name);
+      if (net.toUpperCase() === Waffle.implicitPowerNet({kind, hidden, electrical, kicadElectrical, name: pinName}).toUpperCase()) continue;
+      push([["RECORD", 17], ["STYLE", 2], ["SHOWNETNAME", "T"], ...at("LOCATION", pin.at), ["ORIENTATION", 1], ["COLOR", 128], ["TEXT", net]]);
+      report("Altium joins a hidden power pin to the net of the pin's name only. Hidden pins on other nets are written with a power port.");
+    }
     for (const i of observer ? observer.items(doc,doc.items,() => lines.length) : doc.items) {
       const art=observer?.notebook?.(doc,i);
       if(art?.type==="child"){
@@ -324,7 +338,7 @@ globalThis.WaffleAltiumExport = (() => {
         const owner = push([["RECORD", 1], ["LIBREFERENCE", text(def.name || "Symbol")], ["COMPONENTDESCRIPTION", text(def.description || "")], ["PARTCOUNT", partCount],
           ["DISPLAYMODECOUNT", modeCount], ...(activeMode > 0 ? [["DISPLAYMODE", activeMode]] : []), ["INDEXINSHEET", counts.components + 1], ["OWNERPARTID", -1], ...at("LOCATION", [i.x, i.y]), ["CURRENTPARTID", gate], ["ORIENTATION", i.mirror ? q : (4 - q) % 4],
           ...(i.mirror ? [["ISMIRRORED", "T"]] : []), ["LIBRARYPATH", "*"], ["SOURCELIBRARYNAME", "Atrium.SchLib"], ["SHEETPARTFILENAME", "*"], ["TARGETFILENAME", "*"],
-          ["UNIQUEID", linkId(i.link || i.id)], ["AREACOLOR", 11599871], ["COLOR", 128], ["PARTIDLOCKED", "F"], ["DESIGNITEMID", text(def.name || "Symbol")],
+          ["UNIQUEID", linkId(instanceOpts?.link?.(i) || i.link || i.id)], ["AREACOLOR", 11599871], ["COLOR", 128], ["PARTIDLOCKED", "F"], ["DESIGNITEMID", text(def.name || "Symbol")],
           ...AR.componentKindFields(Waffle.componentKind(i, def), sym.netTie)]);
         counts.components++;
         // Pins: a two-point lead ending on a shown pin becomes the pin's length (Altium draws the
@@ -353,7 +367,7 @@ globalThis.WaffleAltiumExport = (() => {
         }
         view.shapes.forEach((s, k) => { if (!used.has(k)) shapeRecords(owner, gate, s, world, activeMode, placed); });
         const textAt = (off, dy) => off ? Atr.world(off, placed) : [i.x, i.y + dy];
-        const partRef = instanceOpts?.refOverrides?.get(i.id) ?? i.ref ?? "";
+        const partRef = instanceOpts?.ref?.(i) ?? i.ref ?? "";
         owned(owner, -1, [["RECORD", 34], ...at("LOCATION", textAt(i.refAt, -5)), ...fonts.text(i.schPaint?.ref, 8388608, i.schPaint?.ref && placed.angle), ["TEXT", text(partRef)], ["NAME", "Designator"], ["READONLYSTATE", 1],
           ...(i.showRef === false ? [["ISHIDDEN", "T"]] : [])]);
         for (const f of AR.componentParameters(def, i, i.value ?? "")) {
@@ -375,7 +389,7 @@ globalThis.WaffleAltiumExport = (() => {
           push([...fields, ["IGNOREONLOAD", "T"], ...pts(i.points.slice(49))]);
         }
         counts.wires++;
-        if (i.kind === "wire" && i.net) { push([["RECORD", 25], ...at("LOCATION", i.points[0]), ["COLOR", 128], ["FONTID", 1], ["TEXT", netText(i.net)]]); counts.labels++; }
+        if (i.kind === "wire" && i.net) { push([["RECORD", 25], ...at("LOCATION", i.points[0]), ["COLOR", 128], ["FONTID", 1], ["TEXT", labelText(i.net)]]); counts.labels++; }
       } else if (i.kind === "junction") {
         push([["RECORD", 29], ...at("LOCATION", [i.x, i.y]), ["COLOR", AR.colorRef(i.schPaint?.ink, 128)], ["LOCKED", "F"]]); counts.junctions++;
       } else if (i.kind === "netlabel" || i.kind === "power" || i.kind === "port" || i.kind === "offsheet") {
@@ -408,7 +422,7 @@ globalThis.WaffleAltiumExport = (() => {
           push([["RECORD", 18], ["STYLE", style], ["IOTYPE", IO[i.io] ?? 0], ["ALIGNMENT", {right: 1, left: 2}[paint.type === "port" && paint.align] ?? 0], ...dxp("WIDTH", w), ...dxp("HEIGHT", paint.height || 2.54), ...at("LOCATION", origin),
             ["COLOR", AR.colorRef(paint.ink, 128)], ["AREACOLOR", AR.colorRef(paint.paper, 8454143)], ["TEXTCOLOR", AR.colorRef(paint.textInk, 128)], ...(paint.family ? [["FONTID", fonts.id(paint)]] : []), ["NAME", name], ...harness(i), ["UNIQUEID", stableUid("port", name + "/" + pKey(origin) + "/" + style)]]);
         } else {
-          push([["RECORD", 25], ...at("LOCATION", [i.x, i.y]), ...fonts.text(i.schPaint, 128, i.angle), ["TEXT", name]]);
+          push([["RECORD", 25], ...at("LOCATION", [i.x, i.y]), ...fonts.text(i.schPaint, 128, i.angle), ["TEXT", labelText(i.text || "")]]);
         }
         counts.labels++;
       } else if (i.kind === "label") {
@@ -426,8 +440,8 @@ globalThis.WaffleAltiumExport = (() => {
         if (i.checks?.length) report("No ERC markers limited to some checks are written to suppress every violation at their point.");
         push([["RECORD", 22], ...at("LOCATION", [i.x, i.y]), ["COLOR", AR.colorRef(i.color, 255)], ["SYMBOL", symbol || NOERC_SYMBOL.cross], ["ISACTIVE", "T"], ["SUPPRESSALL", "T"]]); counts.graphics++;
       } else if (i.kind === "sheetsymbol") {
-        const child = Atr.childSheet(project, doc, i), file = instanceOpts?.childFiles?.get(i) || (child ? fileName(child.name, ".SchDoc") : String(i.file || "Sheet.SchDoc"));
-        const owner = push([["RECORD", 15], ...at("LOCATION", [i.x, i.y]), ...dxp("XSIZE", i.w), ...dxp("YSIZE", i.h), ["COLOR", 128], ["AREACOLOR", 8454016], ["ISSOLID", "T"], ["UNIQUEID", stableUid("sheetsymbol", (i.name || "") + "/" + file + "/" + pKey([i.x, i.y]))]]);
+        const child = Atr.childSheet(project, doc, i), file = instanceOpts?.childFiles?.get(i.id) || (child ? fileName(child.name, ".SchDoc") : String(i.file || "Sheet.SchDoc"));
+        const owner = push([["RECORD", 15], ...at("LOCATION", [i.x, i.y]), ...dxp("XSIZE", i.w), ...dxp("YSIZE", i.h), ["COLOR", 128], ["AREACOLOR", 8454016], ["ISSOLID", "T"], ["UNIQUEID", instanceOpts?.symbolId?.(i) || symbolId(fileName(doc.name, ".SchDoc"), doc, i)]]);
         for (const e of i.entries || []) entry(owner, 16, i, e, 128, [["IOTYPE", ({unspecified: 0, output: 1, input: 2, bidirectional: 3})[e.io] ?? 0]]);
         owned(owner, -1, [["RECORD", 32], ...at("LOCATION", [i.x, i.y - 1.5]), ["COLOR", 8388608], ["FONTID", 1], ["TEXT", text(i.name || "Sheet")]]);
         owned(owner, -1, [["RECORD", 33], ...at("LOCATION", [i.x, i.y + i.h + 2]), ["COLOR", 8388608], ["FONTID", 1], ["TEXT", text(file)]]);
@@ -771,7 +785,7 @@ globalThis.WaffleAltiumExport = (() => {
     return [["3DCONFIGTYPE", ".config_3d"], ["3DCONFIGURATION", VIEW_3D + ["Top", "Bottom"].map(side =>
       color(side) + "SOLDERMASKCOLOR=" + AR.colorRef(mask[side] || drawn.mask, 0x26540d) + color(side) + "SILKSCREENCOLOR=" + AR.colorRef(silk[side] || drawn.silk[side], 0xf0f0f0)).join("")]];
   }
-  function exportBoard(project, requested, modelFiles = new Map(), observer, names, nets) {
+  function exportBoard(project, requested, modelFiles = new Map(), observer, names, nets, sourcePaths = null) {
     const Atr = A(), doc = typeof requested === "string" ? project.documents.find(d => d.id === requested) : requested;
     if (doc?.kind !== "pcb") throw Error("Choose a PCB layout to export.");
     const docKey = fileName(doc.name, ".PcbDoc");
@@ -1555,7 +1569,7 @@ globalThis.WaffleAltiumExport = (() => {
         const hidden=i.hiddenBoardLabels||[];
         const nameOn=i.showRef ?? (!!i.designator || (linked?linked.some(a=>a.field==="ref"):true));
         const commentOn=i.showValue ?? (linked?linked.some(a=>a.field==="value"):false);
-        const srcUid = heldPath(i) || (hasSchOrVariant ? "\\" + linkId(i.link || i.id) : undefined);
+        const srcUid = sourcePaths?.get(i.link) || heldPath(i) || (hasSchOrVariant ? "\\" + linkId(baseLink(i.link) || i.id) : undefined);
         push([["RECORD", "Component"], ["ID", id], ["LAYER", layerOf(i.layer) || "TOP"], ...XY("X", "Y", [i.x, i.y]), ["ROTATION", Atr.pcbMirror.turned(def, defs, i) ? rot((i.angle || 0) + 180) : observer?.precision?.angle(i) ?? rot(i.angle)], ["PATTERN", pattern.name], ["HEIGHT", Number.isFinite(i.height) ? mil(i.height) : undefined], ...AR.componentKindFields(Waffle.componentKind(i, def)),
           ["SOURCEDESIGNATOR", text(i.ref || "")], ["SOURCECOMMENT", text(i.value || "")], ...(srcUid ? [["SOURCEUNIQUEID", srcUid]] : []), ["SOURCEFOOTPRINTLIBRARY", "Atrium.PcbLib"], ["FOOTPRINTDESCRIPTION", pattern.fullName === pattern.name ? undefined : AR.nameFirst(pattern.fullName, text(fp.description || ""))],
           ["NAMEON", TRUE(nameOn)], ["COMMENTON", TRUE(commentOn)], ["LOCKED", TRUE(!!i.locked)], ["UNIONINDEX", unionIndex.get(i.unionId)]]);
@@ -1869,6 +1883,68 @@ globalThis.WaffleAltiumExport = (() => {
   }
 
   // ---------------------------------------------------------------- project (.PrjPcb)
+  // The file of each sheet and board. Altium names the parts of a sheet that is placed more than once by the designator and the
+  // channel, and under the global net scope joins its net labels. Where Waffle has other designators or nets the sheet is written
+  // once for each place, and so are the repeated sheets above and below it, as a sheet symbol opens one file. Repeat() channels
+  // are one symbol, so they keep one sheet, and so do the repeated sheets next to them.
+  function placedSheets(project, docs, reserveName, nets, report) {
+    const H = globalThis.WaffleHierarchy, SO = globalThis.WaffleSchObjects, places = new Map(docs.map(d => [d.id, []])), copied = new Map(), word = s => String(s || "").replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
+    const {instances} = H.instances(project), inRepeat = inst => !!inst && (inst.channel != null || inRepeat(inst.parent));
+    for (const inst of instances) places.get(inst.doc.id)?.push(inst);
+    const repeated = [...places].filter(([, insts]) => insts.length > 1), free = new Set(repeated.filter(([, insts]) => !insts.some(inRepeat)).map(([id]) => id));
+    const stays = i => !!i && places.get(i.doc.id)?.length > 1 && !free.has(i.doc.id);
+    for (let size = -1; size !== free.size;) {
+      size = free.size;
+      for (const [id, insts] of repeated) if (insts.some(i => stays(i.parent) || i.children.some(stays))) free.delete(id);
+    }
+    const {texts, joined} = WaffleAltiumNetCase.channelNames(project, inst => free.has(inst.doc.id), nets.name);
+    for (const [id, insts] of repeated) {
+      const named = insts.some(inst => inst.doc.items.some(i => i.kind === "part" && H.refIn(inst, i) !== (i.ref || "") + inst.suffix));
+      if (!free.has(id)) { if (named) report(insts[0].doc.name + ": " + (insts.some(inRepeat) ? "Repeat() multi-channel sheet" : "a sheet next to a Repeat() multi-channel sheet") + " keeps a single Altium sheet; per-instance designators require Altium channel annotation."); }
+      else if (named) copied.set(id, "its parts have other designators in each");
+      else if (insts.some(inst => texts.has(inst.id))) copied.set(id, "its net labels are on other nets in each");
+    }
+    for (let size = -1; size !== copied.size;) {
+      size = copied.size;
+      for (const [id, insts] of repeated) if (free.has(id) && !copied.has(id) && insts.some(i => copied.has(i.parent?.doc.id) || i.children.some(c => copied.has(c.doc.id)))) copied.set(id, "a sheet above or below it is");
+    }
+    for (const [id, why] of copied) report(places.get(id)[0].doc.name + ": written as one Altium sheet for each place it is used (" + places.get(id).length + "), because " + why + ".");
+    for (const inst of instances) for (const i of texts.has(inst.id) ? inst.doc.items : []) if (i.text && SO.isBus(i.text) && SO.busMembers(i.text).some(m => texts.get(inst.id).has(m)))
+      report(inst.doc.name + ": the nets of bus " + i.text + " have the channel's name in their labels and the bus has not. Check the bus in Altium.");
+    if (joined.length) report("Altium joins the net labels of one name on all sheets, also these nets, which Waffle keeps apart: " + listed(joined.map(n => n.join(" and "))) + ". Rename their labels, or use another net scope.");
+    const names = new Map(), childFiles = new Map(instances.map(i => [i.id, new Map()]));
+    for (const d of docs) if (!copied.has(d.id)) names.set(d.id, reserveName(fileName(d.name, d.kind === "pcb" ? ".PcbDoc" : ".SchDoc")));
+    for (const d of docs) if (copied.has(d.id)) for (const [k, inst] of places.get(d.id).entries()) {
+      const path = [];
+      for (let i = inst; i.parent; i = i.parent) path.unshift(word(i.symbol.name));
+      names.set(inst.id, reserveName(fileName(d.name + "-" + (path.filter(Boolean).join("-") || k + 1), ".SchDoc")));
+    }
+    const fileOf = i => names.get(i.id) || names.get(i.doc.id), idOf = (i, symbol) => symbolId(fileOf(i), i.doc, symbol, copied.has(i.doc.id));
+    for (const i of instances) if (i.parent) childFiles.get(i.parent.id).set(i.symbol.id, fileOf(i));
+    // Altium names a board part's symbol by the ids of the sheet symbols above it and its own.
+    const paths = new Map(), linkId = linkIds(project), above = i => i.parent ? above(i.parent) + "\\" + idOf(i.parent, i.symbol) : "";
+    for (const inst of instances) for (const i of inst.doc.items) if (i.kind === "part") {
+      const own = placedLink(i, inst);
+      if (!paths.has(own)) paths.set(own, above(inst) + "\\" + linkId(copied.has(inst.doc.id) ? own : i.link || i.id));
+    }
+    if (instances.some(i => i.channel && places.has(i.doc.id))) report("Altium's own ids for the parts of Repeat() channels are not known. The board's parts have the ids of the sheet symbol and the part, the same in every channel. Check Project > Component Links in Altium.");
+    return {copied, paths, single: new Map(docs.map(d => [d.id, {name: names.get(d.id), options: d.kind === "schematic" ? {childFiles: childFiles.get(places.get(d.id)[0]?.id), symbolId: i => symbolId(names.get(d.id), d, i)} : null}])),
+      copies: docs.filter(d => copied.has(d.id)).flatMap(doc => places.get(doc.id).map(inst => ({doc, inst, name: names.get(inst.id), options: {childFiles: childFiles.get(inst.id), symbolId: i => idOf(inst, i), ref: i => H.refIn(inst, i), link: i => placedLink(i, inst), label: name => texts.get(inst.id)?.get(name)}})))};
+  }
+  const placedLink = (part, inst) => WaffleMultichannel.chLink(part.link || part.id, inst);
+  // The written parts that an entry of a variant is for, by its key: a part's link stands for all placements of its sheet, and
+  // link@placement for one (own). Altium has a row for each placement.
+  function variantParts(project, paths) {
+    const H = globalThis.WaffleHierarchy, linkId = linkIds(project), out = new Map();
+    const add = (key, own, ref) => { const list = out.get(key) || []; if (!list.some(p => p.own === own)) list.push({own, ref: clean(ref || ""), uid: paths.get(own) || "\\" + linkId(own)}); out.set(key, list); };
+    for (const inst of H.instances(project).instances) for (const i of inst.doc.items) if (i.kind === "part") {
+      const key = i.link || i.id, own = placedLink(i, inst);
+      add(own, own, H.refIn(inst, i));
+      if (own !== key) add(key, own, H.refIn(inst, i));
+    }
+    for (const d of project.documents) if (d.kind === "pcb") for (const i of d.items) if (i.kind === "part" && !out.has(i.link || i.id)) add(i.link || i.id, i.link || i.id, i.ref);
+    return out;
+  }
   function exportProject(project, observer) {
     const Atr = A();
     const drawn = d => (d.kind === "schematic" || d.kind === "pcb") && (d.items.length || d.outline?.length || d.sheet?.infinite === true);
@@ -1906,80 +1982,10 @@ globalThis.WaffleAltiumExport = (() => {
       taken.add(name.toLowerCase());
       return name;
     };
-    // Expand multi-instance hierarchical child sheets that carry per-instance designators (instanceRefs)
-    // into one exported .SchDoc per instance so Altium and re-imports preserve exact PCB-matching designators.
-    // Repeat() channel symbols share one RECORD=15 symbol and cannot target multiple files, so they stay single-sheet.
-    const expandedDocs = new Set(), instanceEntries = [], childFilesByParentInst = new Map(), rootInstByDoc = new Map();
-    const HInst = globalThis.WaffleHierarchy;
-    if (HInst?.instances && docs.some(d => d.kind === "schematic" && d.items.some(i => i.kind === "sheetsymbol"))) {
-      try {
-        const tree = HInst.instances(project), byDoc = new Map();
-        for (const inst of tree.instances || []) {
-          if (!byDoc.has(inst.doc.id)) byDoc.set(inst.doc.id, []);
-          byDoc.get(inst.doc.id).push(inst);
-        }
-        const hasRepeatPath = inst => { for (let p = inst; p; p = p.parent) if (p.channel != null) return true; return false; };
-        const seeds = new Set();
-        for (const [docId, insts] of byDoc) {
-          const d = insts[0]?.doc;
-          if (!d || insts.length < 2 || !d.items.some(i => i.kind === "part" && i.instanceRefs && Object.keys(i.instanceRefs).length)) continue;
-          if (insts.some(hasRepeatPath)) {
-            diagnostics.push(d.name + ": Repeat() multi-channel sheet keeps a single Altium sheet; per-instance designators require Altium channel annotation.");
-            continue;
-          }
-          seeds.add(docId);
-          expandedDocs.add(docId);
-        }
-        // Transitively expand any multi-instance ancestor whose descendant is expanded so 3+ level hierarchies keep exact RECORD=33 links.
-        let added = expandedDocs.size > 0;
-        while (added) {
-          added = false;
-          for (const docId of [...expandedDocs]) {
-            for (const inst of byDoc.get(docId) || []) {
-              const p = inst.parent;
-              if (!p || expandedDocs.has(p.doc.id) || (byDoc.get(p.doc.id)?.length || 0) < 2) continue;
-              if ((byDoc.get(p.doc.id) || []).some(hasRepeatPath)) continue;
-              expandedDocs.add(p.doc.id);
-              added = true;
-            }
-          }
-        }
-        for (const [docId, insts] of byDoc) if (!expandedDocs.has(docId) && insts.length === 1) rootInstByDoc.set(docId, insts[0]);
-        // Reserve non-expanded doc filenames first so expanded filenames never collide with them, then reserve all expanded names before exporting parents.
-        const docFileNames = new Map();
-        for (const d of docs) if (!(d.kind === "schematic" && expandedDocs.has(d.id)))
-          docFileNames.set(d.id, reserveName(fileName(d.name, d.kind === "pcb" ? ".PcbDoc" : ".SchDoc")));
-        for (const d of docs) {
-          if (d.kind !== "schematic" || !expandedDocs.has(d.id)) continue;
-          const insts = byDoc.get(d.id) || [];
-          for (const [k, inst] of insts.entries()) {
-            const partsPath = [];
-            for (let cur = inst; cur && cur.parent; cur = cur.parent) {
-              const seg = String(cur.symbol?.name || cur.label || "").replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
-              if (seg) partsPath.unshift(seg);
-            }
-            const label = partsPath.join("-") || String(k + 1);
-            const outName = reserveName(fileName(d.name + "-" + label, ".SchDoc"));
-            const refOverrides = new Map();
-            for (const p of d.items) if (p.kind === "part" && p.instanceRefs) {
-              const r = p.instanceRefs[inst.id] || p.instanceRefs[inst.symbol?.id];
-              if (r) refOverrides.set(p.id, r);
-            }
-            if (inst.parent && inst.symbol) {
-              let map = childFilesByParentInst.get(inst.parent.id);
-              if (!map) childFilesByParentInst.set(inst.parent.id, map = new Map());
-              map.set(inst.symbol, outName);
-            }
-            instanceEntries.push({doc: d, inst, outName, refOverrides});
-          }
-          if (seeds.has(d.id)) diagnostics.push(d.name + ": written as one Altium sheet for each place it is used (" + insts.length + "), because its parts have other designators in each.");
-        }
-        for (const [docId, nm] of docFileNames) rootInstByDoc.set("file:" + docId, nm);
-      } catch { /* silent: probe (hierarchy expansion skipped if hierarchy graph unavailable) */ }
-    }
+    const {copied, paths, single, copies} = placedSheets(project, docs, reserveName, nets, m => diagnostics.push(m));
     const boardOffsets = {};
     for (const d of docs) {
-      if (d.kind === "schematic" && expandedDocs.has(d.id)) continue;
+      if (copied.has(d.id)) continue;
       const modelFiles = new Map();
       if (d.kind === "pcb") {
         const sources = new Set([d]);
@@ -2019,11 +2025,9 @@ globalThis.WaffleAltiumExport = (() => {
           }
         }
       }
-      const rootInst = d.kind === "schematic" ? rootInstByDoc.get(d.id) : null;
-      const schInstOpts = rootInst && childFilesByParentInst.has(rootInst.id) ? {childFiles: childFilesByParentInst.get(rootInst.id)} : null;
-      const r = d.kind === "pcb" ? exportBoard(project, d, modelFiles, observer, names, nets) : exportSchematic(project, d, observer, evaluated, names, nets, schInstOpts);
+      const {name, options} = single.get(d.id);
+      const r = d.kind === "pcb" ? exportBoard(project, d, modelFiles, observer, names, nets, paths) : exportSchematic(project, d, observer, evaluated, names, nets, options);
       if ("fidelity" in r && r.fidelity) fidelity.push(...r.fidelity.map(f => ({documentId:d.id,...f})));
-      const name = rootInstByDoc.get("file:" + d.id) || reserveName(r.name);
       observer?.written(d,name,r);
       if (d.kind === "pcb" && r.offset) boardOffsets[d.id] = r.offset;
       if ("imageCompanions" in r) {
@@ -2033,10 +2037,9 @@ globalThis.WaffleAltiumExport = (() => {
       for (const m of r.diagnostics) diagnostics.push(d.name + ": " + m);
       if (d.kind === "pcb") counts.boards++; else counts.sheets++;
     }
-    for (const entry of instanceEntries) {
-      const d = entry.doc, r = exportSchematic(project, d, observer, evaluated, names, nets, {refOverrides: entry.refOverrides, childFiles: childFilesByParentInst.get(entry.inst.id)});
+    for (const {doc: d, name, options} of copies) {
+      const r = exportSchematic(project, d, observer, evaluated, names, nets, options);
       if ("fidelity" in r && r.fidelity) fidelity.push(...r.fidelity.map(f => ({documentId: d.id, ...f})));
-      const name = entry.outName;
       observer?.written(d, name, r);
       if ("imageCompanions" in r) for (const f of r.imageCompanions) if (!sidecars.some(v => v.name === f.name)) sidecars.push(f);
       files.push({name, content: r.content, bytes: r.bytes, counts: r.counts, document: d.id});
@@ -2061,7 +2064,7 @@ globalThis.WaffleAltiumExport = (() => {
     let parameterIndex=0;
     for(const [name,value] of named.values())parameterLines.push("[Parameter"+(++parameterIndex)+"]","Name="+name,"Value="+value,"");
     // The colours of nets on the sheets. (A board's are in its own file.)
-    const colourLines=[], unwritten=[], written=project.netColors&&WaffleAltiumNetCase.writtenNames(project,nets.name);
+    const colourLines=[], unwritten=[], written=project.netColors&&WaffleAltiumNetCase.writtenNames(project,nets.name,copies);
     for(const [net,color] of Object.entries(project.netColors||{}))for(const name of written.get(net)||[net]){
       const ref=AR.colorRef(color);
       if(ref==null || name!==name.trim() || /[|\r\n\0]/.test(name)){unwritten.push(net);continue;}
@@ -2071,28 +2074,22 @@ globalThis.WaffleAltiumExport = (() => {
     if(unwritten.length)diagnostics.push("The colours of these nets were left out, as an Altium project file cannot hold them: "+listed(unwritten)+".");
     const variantLines=[];
     if(Array.isArray(project.variants)&&project.variants.length){
-      const variantParts=new Map(),linkId=linkIds(project);
-      for(const d of project.documents)if(d.kind==="pcb"||d.kind==="schematic")for(const i of d.items)if(i.kind==="part"){
-        const k=i.link||i.id;
-        if(!k)continue;
-        const prev=variantParts.get(k);
-        if(!prev||(d.kind==="schematic"&&prev.kind!=="schematic"))variantParts.set(k,{ref:i.ref||"",uid:linkId(k),kind:d.kind});
-      }
+      const written=variantParts(project,paths);
       const safeIni=s=>String(s??"").replace(/[\r\n\0]+/g," ").trim();
       for(const [vi,variant] of project.variants.entries()){
         if(!variant||typeof variant!=="object")continue;
         const variations=[],paramVariations=[];
-        for(const [key,entry] of Object.entries(variant.parts||{})){
-          const info=variantParts.get(key);
-          if(!info||!entry||typeof entry!=="object")continue;
-          const ref=clean(info.ref),uid=info.uid;
-          if(!ref)continue;
+        const entries=Object.entries(variant.parts||{}),left=entries.filter(([key])=>!written.has(key)).length;
+        if(left)diagnostics.push("Variant "+(variant.name||vi+1)+": "+left+" part"+(left===1?"":"s")+" that no sheet or board has "+(left===1?"was":"were")+" not written.");
+        // The entry of one placement counts before the one of all.
+        for(const [key,entry] of entries)for(const {own,ref,uid} of written.get(key)||[]){
+          if(!ref||!entry||typeof entry!=="object"||own!==key&&variant.parts[own])continue;
           if(entry.fitted===false){
-            variations.push("Designator="+ref+"|UniqueId=\\"+uid+"|Kind=1|AlternatePart=");
+            variations.push("Designator="+ref+"|UniqueId="+uid+"|Kind=1|AlternatePart=");
           }else if(entry.alternate&&typeof entry.alternate==="object"){
             const alt=entry.alternate,ad=alt.def?defs.get(alt.def):null;
             const altVal=alt.value!=null?String(alt.value):(ad?String(ad.value??ad.name??""):"");
-            variations.push("Designator="+ref+"|UniqueId=\\"+uid+"|Kind=2|AlternatePart="+clean(altVal));
+            variations.push("Designator="+ref+"|UniqueId="+uid+"|Kind=2|AlternatePart="+clean(altVal));
             const merged={};
             if(ad?.description)merged.Description=ad.description;
             if(ad?.parameters&&typeof ad.parameters==="object")Object.assign(merged,ad.parameters);
@@ -2104,7 +2101,7 @@ globalThis.WaffleAltiumExport = (() => {
               paramVariations.push({ref,name:pk,value:pv==null?"":String(pv)});
             }
           }else{
-            if(entry.fitted===true)variations.push("Designator="+ref+"|UniqueId=\\"+uid+"|Kind=0|AlternatePart=");
+            if(entry.fitted===true)variations.push("Designator="+ref+"|UniqueId="+uid+"|Kind=0|AlternatePart=");
             if(entry.params&&typeof entry.params==="object")for(const [pk,pv] of Object.entries(entry.params)){
               paramVariations.push({ref,name:pk,value:pv==null?"":String(pv)});
             }

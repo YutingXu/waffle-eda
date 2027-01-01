@@ -600,7 +600,7 @@ globalThis.WafflePCBPatch = (() => {
     if(yes(prop(raw,"LOCKED",path))!==(before.locked===true))fail(path,"Record fields differ from the source import.");
     return setProp(raw,"LOCKED",after.locked===true?"TRUE":"FALSE",path);
   }
-  const PATCH_META=new Set(["id","sourceRecord","link","copperBasis","sourcePourOver"]);
+  const PATCH_META=new Set(["id","sourceRecord","link","sourceLink","channel","copperBasis","sourcePourOver"]);
   const changed=(before,after)=>[...new Set([...Object.keys(before),...Object.keys(after)])].filter(k=>!PATCH_META.has(k)&&!same(before[k],after[k]));
   // Polygons6 keeps each polygon's lock in its property record.
   function polygonLocks(streams,edits){
