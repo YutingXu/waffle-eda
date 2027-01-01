@@ -342,7 +342,7 @@ globalThis.WaffleKeymapEditor = (() => {
         b.dataset.key="where";b.setAttribute("aria-label","Where "+spoken+" works for "+title+": "+says);b.setAttribute("aria-description",at.tip);box.append(b);
       }else box.append(el("span",at.label));
       // (A rule of several parts shows its first; the tooltip has them all.)
-      if(explain&&at.words)box.append(el("span",at.words.replace(/,.*/,"…"),"km-rule"));
+      if(explain&&at.words){const [first,...more]=at.words.split(", "),n=el("span",first,"km-rule");if(more.length)n.dataset.more="";box.append(n);}
       return box;
     }
     // Gives a command a key or a place, and says so with what is wrong with the key. The row stays in view. False when it

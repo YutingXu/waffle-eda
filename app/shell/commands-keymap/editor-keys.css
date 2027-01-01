@@ -28,6 +28,7 @@
 .km-place > .ui-button {flex:none;margin-inline-start:calc(-1 * (var(--ctl-px) + 1px))}
 .km-place > span:first-child {flex:none;padding-inline-end:var(--s-6);font-weight:var(--fw-medium)}
 .km-rule {overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
+.km-rule[data-more]::after {content:"…"}
 @supports (text-box:trim-both cap alphabetic) {
   .km-place > span {text-box:trim-both cap alphabetic;padding-block:round(up,calc((1lh - 1cap) / 2),1px / 64) round(down,calc((1lh - 1cap) / 2),1px / 64)}
 }
