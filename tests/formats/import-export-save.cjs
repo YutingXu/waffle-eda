@@ -449,10 +449,13 @@ async function repeatedSheets() {
   };
   const text=f=>f.text??new TextDecoder().decode(f.bytes), idsOf=f=>text(f).split(/\r\n/).flatMap(l=>/\|RECORD=(?:1|15)\|/.test(l)?[/\|UNIQUEID=([^|]*)/.exec(l)[1]]:[]), pathsOf=files=>text(files.find(f=>/\.PcbDoc$/.test(f.name))).match(/SOURCEUNIQUEID=[^|\r]*/g).map(s=>s.split('\\').slice(1));
   let made; const onBoard=m=>{ const placed=new Map(placedParts(m).map(q=>[q.link,q])); return [...m.documents].filter(d=>d.kind==='pcb').flatMap(d=>[...d.items]).filter(i=>i.kind==='part').map(i=>{ const at=placed.get(i.link); if (m!==made&&at) assert.equal(i.channel||'',at.inst.channelScope||'',i.ref); return i.ref+' of '+at?.ref; }).sort(); };
+  // The colour of each net that has pins, by its pins: an Altium project has them by net name, and its nets can have other names.
+  const coloured=p=>Object.fromEntries(H.compile(p,{defs:defs(p)}).nets.filter(n=>n.pins.length).map(n=>[n.pins.map(q=>q.ref+'.'+q.pin.number).sort().join(' '),p.netColors?.[n.name]]));
   const notFitted=p=>[...p.variants].map(({name,parts})=>[name,...placedParts(p).filter(q=>(parts[q.link]||parts[q.part.link])?.fitted===false).map(q=>q.ref).sort()]);
   for (const [name,plan] of Object.entries(cases)) for (const [format,edition] of [['kicad'],['altium'],['eagle'],['easyeda','standard'],['easyeda','pro']]) if (!plan.only||plan.only===format) {
     const p=made=design(plan); plan.change?.(p);
     if (plan.variant) p.variants=[{id:'v1',name:'All',parts:{linkLeaf1:{fitted:false}}},{id:'v2',name:'One',parts:{'linkLeaf1@Top/TopCH1':{fitted:true},linkLeaf1:{fitted:false},'linkLeaf2@Top/TopCH2':{fitted:false},gone:{fitted:false}}}];
+    if (format==='altium') p.netColors=Object.fromEntries(H.compile(p,{defs:defs(p)}).nets.map((n,k)=>[n.name,'#'+(0x102030+k*0x1111).toString(16)]));
     const at=name+', '+[format,edition].filter(Boolean).join(' ');
     // A worker that failed is not used again, so this export starts one, which has loaded nothing for another format.
     await assert.rejects(C.export(format,{...p,documents:[]},{scope:'project'})); const before=workers;
@@ -461,6 +464,7 @@ async function repeatedSheets() {
     await assert.rejects(C.export(format,{...p,documents:[]},{scope:'project'}));
     const files=plan.saved?.([...out.files])||[...out.files], read=await C.import(files.map(f=>({name:f.name,bytes:f.bytes||new TextEncoder().encode(f.text??f.content)})),{source_rules:'use'}), back=read.model;
     if (plan.apart!==format) assert.deepEqual(nets(back),nets(p),at);
+    if (format==='altium') assert.deepEqual(coloured(back),coloured(p),at+': net colours');
     plan[format]?.(JSON.stringify(out.report),[...out.files]);
     // KiCad joins the nets of sheets with one name in a parent, and does not open a sheet with a bus of more than two points.
     if (format==='kicad') for (const sheet of files.filter(f=>/_sch$/.test(f.name)).map(text)) {

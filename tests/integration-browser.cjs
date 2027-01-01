@@ -851,6 +851,7 @@ const groups={
     "./canvas/browser-schematic-net-navigation.js",
     "./canvas/browser-minimap-clusters.js",
     "./editor/browser-schematic-worker.cjs",
+    "./editor/browser-sheet-net-colours.cjs",
     ["./canvas/browser-view3d-open.js",browser=>[browser,["navigation","open","folder","shade"]]],
     "./editor/browser-editing-input.js",
     "./schematic/browser-sch-terminal-drag.js",

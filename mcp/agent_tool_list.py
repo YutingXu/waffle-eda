@@ -105,7 +105,7 @@ ENGINE = {
     "run_drc": Engine("drc", ("connectivity", "stackup", "pcb-appearance", "board-shape", "viastack", "via-stubs", "rule-sets", "dfa", "drc", "polygon-pour", "si",
                               "ipc2152", "drc-waivers", "drc-fixes")),
     "run_erc": Engine("erc", ("erc", "query", "component-classes")),  # query: rules with a scope (InComponentClass(...), InNet(...))
-    "show_picture": Engine("render", ("canvas", "raster-canvas", "fab-outputs")),
+    "show_picture": Engine("render", ("canvas", "raster-canvas", "fab-outputs", "nets-panel")),
     "move_parts": Engine("move_component", ("sch-author", "sch-place")),
     "delete_objects": Engine("delete_items", ("sch-author", "edit-selection", "channels")),
     "route_connection": Engine("route", ("router", "pcb-appearance")),

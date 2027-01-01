@@ -88,6 +88,7 @@ globalThis.WaffleSchematicWorker = (() => {
       const filter = args.filter?.cls && !entry.classes.includes(args.filter.cls) ? {...args.filter, cls:""} : args.filter;
       return {rows:N.filterRows(entry.rows, filter), total:entry.rows.length, classes:entry.classes};
     }
+    if (operation === "schematic-wires") return {nets:G.WaffleNetsPanel.wireNets(topology(), args.docId, args.instanceId)};
     if (operation === "schematic-connections") {
       return G.WaffleSheetConnections.workerLookup(topology(), args);
     }

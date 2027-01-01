@@ -3140,7 +3140,7 @@ class Automation:
         if a.get("style") == "assembly":
             modules = ("fab-outputs",)
         else:
-            modules = ENGINE["show_picture"].modules if fmt == "png" else ("canvas", "svg-canvas", "fab-outputs")
+            modules = ENGINE["show_picture"].modules if fmt == "png" else ("canvas", "svg-canvas", "fab-outputs", "nets-panel")
         head, body = self.js("render", {k: v for k, v in a.items() if k not in ("output_dir", "inline")}, modules=modules)
         if head.get("raw_rgba_base64"):
             rgba = base64.b64decode(body, validate=True)

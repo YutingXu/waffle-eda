@@ -309,7 +309,12 @@ globalThis.WaffleHierarchy = (() => {
     if (certified) { owner.compiled = {scope, channels, tree, naming, entries: [...entries.values()], result}; return opts.publish === false ? result : publish(project, result); }
     return opts.publish !== false && opts.editorRevision != null && opts.editorRevision === Host.activeEditor()?.revision?.() ? publish(project, result) : result;
   }
-  const parentOf = (project, docId) => { for (const d of sheetsOf(project)) for (const s of symbolsOf(d)) if (s.sheet === docId && d.id !== docId) return {doc: d, symbol: s}; return null; };
+  /** The sheet symbol above a sheet: of one copy of it, with the copy of the parent that symbol is on, or else the first that places it. */
+  const parentOf = (project, docId, instanceId) => {
+    const at = instanceId && instancesCached(project).instances.find(i => i.id === instanceId && i.doc.id === docId);
+    if (at?.parent) return {doc: at.parent.doc, symbol: at.symbol, instance: at.parent};
+    for (const d of sheetsOf(project)) for (const s of symbolsOf(d)) if (s.sheet === docId && d.id !== docId) return {doc: d, symbol: s}; return null;
+  };
   function sheetNets(project, doc, defs, host, instanceId) {
     if (!project) return A.sheetNets(project, doc, defs, host);
     const c = compileCached(project, {defs, host}), inst = instanceId && c.byInstance.get(instanceId);
