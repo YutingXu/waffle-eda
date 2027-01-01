@@ -37,13 +37,13 @@ A.validate(base);
 let project = A.project("Mine", [def]);
 const notes = [];
 const listeners = new Map();
-let currentCam = {cx: 0, cy: 0, scale: 1, flipped: false, rotation: 0}, sealHistoryCalls = 0, currentDocId = null;
+let currentCam = {cx: 0, cy: 0, scale: 1, flipped: false, rotation: 0}, sealHistoryCalls = 0, lastSealOpts = undefined, currentDocId = null;
 const cameraRestores = [];
 const host = {
   project: () => project, revision: () => 1, isDirty: () => false, drag: () => null, tool: () => "select", selection: () => [], defs: () => new Map(),
   docById: id => project.documents.find(d => d.id === id), currentId: () => currentDocId ?? project.documents[0].id, selectDocument(id) { currentDocId = id; }, panes: () => [],
   view: () => ({camera: () => ({...currentCam}), restoreCamera(c) { currentCam = {...currentCam, ...c}; cameraRestores.push({...currentCam}); }, worldToScreen: p => p, screenToWorld: p => p}), canvas: () => null, pointer: () => null,
-  derive(fn) { fn(); }, markUnsaved() {}, sealHistory() { sealHistoryCalls++; }, info(text) { notes.push(String(text)); }, undoSteps: () => ({history: [], future: []}), redraw() {},
+  derive(fn) { fn(); }, markUnsaved() {}, sealHistory(o) { sealHistoryCalls++; lastSealOpts = o; }, info(text) { notes.push(String(text)); }, undoSteps: () => ({history: [], future: []}), redraw() {},
   async replaceProject(p, o) { if (o.current && !o.current()) return false; project = p; currentDocId = null; return true; },
   on(type, fn) { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type).add(fn); return () => listeners.get(type).delete(fn); },
   registerAction() {}, addRenderer: () => () => {}
@@ -482,9 +482,8 @@ require("../support/async-suite.cjs")(async () => {
   const previousVector = r.vv();
   J.record(project, {doc: board, items: [via]}); signal(); Live.flush();
   assert.equal(planned, 1, "a no-op never installs a pending publication timer"); assert.deepEqual(r.vv(), previousVector);
-  // A soft-lock conflict in commitNow() refuses and reverts the ENTIRE conflicted batch atomically
-  // so zero ops from the batch are published (preventing detached copper across coupled objects).
-  const originalY = via.y;
+  // A hit restores just the blocked geometry and still publishes a genuine independent edit
+  // (single-action atomic rollback is enforced upfront by WaffleCommit.begin/finish).
   joint.x += 9; via.y++;
   J.record(project, [{doc: sheet, items: [joint]}, {doc: board, items: [via]}]); signal();
   const originalX = via.x;
@@ -492,17 +491,12 @@ require("../support/async-suite.cjs")(async () => {
   sent.length = 0; Live.flush();
   assert.equal(sent.filter(m => m.kind === "ops").length, 0, "a flush during the next gesture does not publish its pose");
   assert.equal(via.x, originalX + 12, "the tentative drag remains visible");
-  finishViaMove(true); // Escape restores the mark, then reconciles the preceding batch atomically.
+  finishViaMove(true); // Escape restores the mark, then publishes the preceding completed edit.
   assert.equal(via.x, originalX);
-  assert.equal(via.y, originalY, "unlocked item in the same conflicted batch is rolled back atomically");
   assert.equal(joint.x, 1); assert.equal(sheet.items, sheetItems);
-  assert.deepEqual(derives.at(-1).map(x => x.items.map(i => i.id)), [["joint"], ["v1"]]);
-  assert.equal(sent.filter(m => m.kind === "ops").length, 0, "zero ops published from a soft-lock conflicted batch");
-  assert.deepEqual(remote.raw(), r.raw());
-  // A subsequent independent edit touching only unlocked objects still publishes cleanly.
-  sent.length = 0; via.y++; J.record(project, {doc: board, items: [via]}); signal(); Live.flush();
+  assert.deepEqual(derives.at(-1).map(x => x.items.map(i => i.id)), [["joint"]]);
   const unlocked = sent.find(m => m.kind === "ops");
-  assert.deepEqual(unlocked.body.ops.map(op => [op.o, op.k]), [["v1", "y"]], "independent unlocked edit publishes cleanly");
+  assert.deepEqual(unlocked.body.ops.map(op => [op.o, op.k]), [["v1", "y"]], "rollback never publishes the next drag preview");
   remote.receive(clone(unlocked.body)); assert.deepEqual(remote.raw(), r.raw());
   r.commit = orig;
   // A normal peer edit arrives during both Escape and Drop. It is received in order,
@@ -758,11 +752,24 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(item("t-mid").width, tMidBeforeDrag, "mid-drag soft-locked connected track rolled back atomically");
     say("cursor", {doc: dragBoard.id, act: "", lock: []}, HOST);
 
-    // 6. Post-session Undo seal: leaving after applying remote peer edits seals local undo history.
+    // 6. Post-session Undo seal: leaving after applying remote peer edits seals local undo history,
+    //    and personal undo with follower mutations omits {synced: true} on sealHistory().
     const peerDesign = clone(peerR.project());
     peerDesign.name = "Peer Remote Edit";
+    lastSealOpts = "unset";
     say("ops", clone(peerR.commit(peerDesign)), HOST);
     assert.equal(project.name, "Peer Remote Edit");
+    assert.deepEqual(lastSealOpts, {synced: true}, "clean remote peer patch seals with {synced: true}");
+
+    const prevBoardEdit = globalThis.WaffleBoardEdit;
+    try {
+      edit(p => { p.documents[1].items.find(i => i.id === "v1").x = 88; });
+      globalThis.WaffleBoardEdit = {settle: () => ({teardrops: ["td-1"], followed: [], meanders: []})};
+      lastSealOpts = "unset";
+      assert.equal(Live.undo(false), true, "personal undo runs cleanly with follower teardrops");
+      assert.equal(lastSealOpts, undefined, "personal undo with settled.full omits {synced: true} so compareAll runs");
+    } finally { globalThis.WaffleBoardEdit = prevBoardEdit; }
+
     const sealsBefore = sealHistoryCalls;
     Live.leave();
     assert.equal(sealHistoryCalls, sealsBefore + 1, "leaving after remote edits seals local undo history");

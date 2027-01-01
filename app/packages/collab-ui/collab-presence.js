@@ -933,17 +933,23 @@ globalThis.WaffleCollabPresence = (() => {
       if (project !== host.project()) { plan.apply(); return plan; }
       if (fromPeer || options?.settleFollowers || options?.sealUndo) session.receivedRemote = true;
       const timing = fromPeer ? globalThis.WaffleDiagnostics?.performance?.begin("collaboration", "sync") : null;
+      const hadUncompared = !!G.WaffleJournal?.uncompared?.();
       let outcome = "failed", followed, settled = {hints: [], full: false};
       session.applying = true;
       try {
         // Autosaved, but not marked unsaved: the session starter and a saved folder call markUnsaved.
         const apply = () => followed = host.derive(() => {
           plan.apply();
-          if (options?.settleFollowers) settled = settleBoardFollowers(project, plan.scopes);
           const docs = host.project().documents;
           if (!host.docById(host.currentId()) && docs.length) host.selectDocument(docs[0].id);
         }, {touched: plan.scopes, persistDerived: true});
         if (fromPeer && G.WaffleLabs?.butterEnabled("visualHistory") && G.WaffleJournal?.peerPatch) G.WaffleJournal.peerPatch(project, apply); else apply();
+        // Run board followers after plan.apply() has been recorded so WaffleBoardEdit.settle()'s
+        // scoped WaffleJournal.wrote() calls never collide with unrecorded library/document mutations.
+        if (options?.settleFollowers) {
+          const more = host.derive(() => { settled = settleBoardFollowers(project, plan.scopes); }, {persistDerived: true});
+          if (more?.length) followed = [...(followed || []), ...more];
+        }
         // What followed the patch here is shared as well, after the edits the patch belongs to.
         const extra = [...(followed || []), ...settled.hints];
         let b = null;
@@ -960,7 +966,7 @@ globalThis.WaffleCollabPresence = (() => {
         }
         const drift = fromPeer && touchedDocs.length ? G.WaffleSchChannels?.driftNotes?.(project, null, touchedDocs) || [] : [];
         if (drift.length) notify(drift.join(" "), "warning", 12000);
-        if (fromPeer || options?.sealUndo) host.sealHistory?.({synced: true});
+        if (fromPeer || options?.sealUndo) host.sealHistory?.(hadUncompared || settled.full || settled.hints.length ? undefined : {synced: true});
         rememberCursor(session);
         outcome = "completed";
       } finally {
@@ -1609,16 +1615,8 @@ globalThis.WaffleCollabPresence = (() => {
       const range = open && G.WaffleJournal?.itemEdits(project, outside ? outside.cursor : session.editCursor, true);
       const recordUndo = !!outside || session.shared?.diskEpoch === G.WaffleJournal?.reconciledVersion?.();
       const locked = recordUndo ? softLocked() : new Map();
-      let conflict = null, revertAll = null;
-      const reconcile = ops => {
-        const touched = session.r.touches({ops});
-        for (const id of touched) if (locked.has(id)) {
-          conflict = locked.get(id);
-          revertAll = touched;
-          return ops.some(op => !op.o) ? true : touched;
-        }
-        return null;
-      };
+      let refused = new Set();
+      const reconcile = ops => refused = new Set([...session.r.touches({ops})].filter(id => locked.has(id)));
       try {
         brought = outside && session.r.commit(outside.project, {recordUndo: false});
         b = session.r.commit(project, {updates: range?.updates, structure: range?.structure, recordUndo, reconcile: locked.size ? reconcile : undefined, after: outside && {batch: brought, project: outside.project}});
@@ -1631,10 +1629,11 @@ globalThis.WaffleCollabPresence = (() => {
         notify("This edit is only in your copy. " + e.message, "warning");
         return;
       }
-      if (conflict) {
-        if (!open) session.pendingRevert = revertAll?.size ? new Set(revertAll) : true;
-        patchHost(session, revertAll?.size ? revertAll : null, undefined, project, true);
-        notify(conflict.name + " is " + (conflict.act || "editing") + " — your change was undone", "warning");
+      if (refused.size) {
+        const who = locked.get([...refused][0]);
+        if (!open) session.pendingRevert = new Set(refused);
+        patchHost(session, refused, undefined, project, true);
+        notify(who.name + " is " + (who.act || "editing") + " — your change to that object was undone", "warning");
       }
       rememberCursor(session);
       const sent = [brought, b].filter(Boolean), related = sent.flatMap(x => x.related || []);

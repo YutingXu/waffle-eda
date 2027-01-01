@@ -1375,6 +1375,29 @@ const nextMinor = version => {
     item(proj, "v1").x = 555;
     assert.equal(Commit.judge(keeper, mark1)?.code, "closed", "judge() refuses mutation on locked document");
     keeper.putBack(mark1, "reject");
+
+    // 5. Explicit documents: [] allows project/library-only edits while viewing a locked doc, while omitted documents checks [doc.id].
+    const projNameBefore = proj.name;
+    const projOnlyRes = Commit.run(keeper, () => { proj.name = "Renamed Project"; }, {doc: pcb, documents: [], touched: [{fields: ["name"]}]});
+    assert.ok(!projOnlyRes.refused, "explicit documents: [] does not fall back to locked work.doc");
+    assert.equal(proj.name, "Renamed Project");
+    proj.name = projNameBefore;
+    const omittedDocsRes = Commit.run(keeper, () => { proj.name = "Should Refuse"; }, {doc: pcb});
+    assert.equal(omittedDocsRes.refused?.code, "closed", "omitted documents still checks work.doc upfront");
+    assert.equal(proj.name, projNameBefore);
+
+    // 6. Deleting a locked document without declaring it in documents is caught in finish() and judge().
+    const delRes = Commit.run(keeper, () => {
+      proj.documents = proj.documents.filter(d => d.id !== pcb.id);
+    }, {doc: sch, documents: [sch.id]});
+    assert.equal(delRes.refused?.code, "closed", "deleting a locked doc without naming it in documents is refused in finish()");
+    assert.ok(proj.documents.some(d => d.id === pcb.id), "locked document deletion rolled back atomically");
+
+    const delMark = keeper.mark();
+    proj.documents = proj.documents.filter(d => d.id !== pcb.id);
+    assert.equal(Commit.judge(keeper, delMark)?.code, "closed", "judge() detects deletion of a locked document");
+    keeper.putBack(delMark, "reject");
+    assert.ok(proj.documents.some(d => d.id === pcb.id));
     lockedDocs.clear();
 
     heldIds.add("v1");
@@ -1421,6 +1444,92 @@ const nextMinor = version => {
   J.record(p2, {doc: board2, items: [v1]});
   assert.deepEqual(J.changedIds(pos2, ["v1"]), ["v1"], "committed log entry retains old shadow id for changedIds(onlyIds)");
   assert.deepEqual(J.changedIds(pos2, ["v1-renamed"]), ["v1-renamed"], "committed log entry reports new live id for changedIds(onlyIds)");
+
+  // Own-property `doc.pcbDrawing = undefined` mutation is detected by sameDocMeta in changedIds().
+  U.reset();
+  const p3 = fixture(), board3 = p3.documents[1];
+  board3.pcbDrawing = {annotations: {note: "authored"}};
+  const pos3 = U.mark(p3).pos;
+  board3.pcbDrawing = undefined;
+  assert.equal(Object.hasOwn(board3, "pcbDrawing"), true, "pcbDrawing remains an own property set to undefined");
+  assert.ok(J.changedIds(pos3).includes(board3.id), "changedIds() detects doc.pcbDrawing = undefined own-property mutation");
+  assert.deepEqual(J.changedIds(pos3, [board3.id]), [board3.id], "changedIds(onlyIds) detects doc.pcbDrawing = undefined");
+  U.reset();
+}
+{
+  // (h) WaffleUndoStore.seal(..., "synced"): flushes touch() edits before sealing AND runs compareAll across non-empty history.
+  const U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal;
+
+  // Bug A: touch() followed by seal("synced") records the touched edit before sealing (with scoped sync, full === 0).
+  U.reset();
+  const pA = fixture(), bA = pA.documents[1];
+  const histA = [], futA = [];
+  U.mark(pA);
+  const fullBeforeA = J.stats().full, scopedBeforeA = J.stats().scoped;
+  const v1A = bA.items.find(i => i.id === "v1");
+  v1A.x = 123;
+  J.touch(pA, {doc: bA, items: [v1A]});
+  U.seal(histA, futA, "synced");
+  assert.equal(J.stats().full, fullBeforeA, "touch() + seal('synced') on empty history keeps fullSyncs at 0");
+  assert.equal(J.stats().scoped, scopedBeforeA + 1, "touch() + seal('synced') flushes pending scoped touch before sealing");
+  // Post-seal local edit + Undo must NOT revert v1A.x = 123.
+  const mA = U.mark(pA);
+  const t0A = bA.items.find(i => i.id === "t0");
+  const t0Before = t0A.width;
+  t0A.width = 0.99;
+  J.record(pA, {doc: bA, items: [t0A]});
+  U.checkpoint(histA, futA, mA, "post-seal");
+  U.jump(histA, futA, U.mark(pA), -1);
+  assert.equal(t0A.width, t0Before, "post-seal Undo reverts post-seal edit");
+  assert.equal(v1A.x, 123, "post-seal Undo does not revert pre-seal touch() edit");
+
+  // Unhinted touch() (dirty = true) followed by seal("synced") also records before sealing.
+  U.reset();
+  const pD = fixture(), bD = pD.documents[1];
+  const histD = [], futD = [];
+  U.mark(pD);
+  const v1D = bD.items.find(i => i.id === "v1");
+  v1D.y = 321;
+  J.touch(pD);
+  U.seal(histD, futD, "synced");
+  const mD = U.mark(pD);
+  const t0D = bD.items.find(i => i.id === "t0");
+  t0D.width = 0.77;
+  J.record(pD, {doc: bD, items: [t0D]});
+  U.checkpoint(histD, futD, mD, "after-dirty-seal");
+  U.jump(histD, futD, U.mark(pD), -1);
+  assert.equal(v1D.y, 321, "unhinted touch() + seal('synced') is recorded before seal and preserved across post-seal Undo");
+
+  // Bug B: non-empty local history with a pre-seal uncompared mutation runs compareAll ONCE on seal("synced"),
+  // preventing the pre-seal mutation from leaking into post-seal Undo, while subsequent remote seals stay full === 0.
+  U.reset();
+  const pB = fixture(), bB = pB.documents[1];
+  const histB = [], futB = [];
+  const v1B = bB.items.find(i => i.id === "v1");
+  const t0B = bB.items.find(i => i.id === "t0");
+  const mB1 = U.mark(pB);
+  v1B.x = 55;
+  t0B.width = 0.88; // unhinted pre-seal mutation
+  J.record(pB, {doc: bB, items: [v1B]});
+  U.checkpoint(histB, futB, mB1, "local edit with missed hint");
+  const fullBeforeSeal = J.stats().full;
+  U.seal(histB, futB, "synced");
+  assert.equal(J.stats().full, fullBeforeSeal + 1, "seal('synced') across non-empty history runs compareAll once");
+  assert.equal(J.uncompared(), false, "compareAll clears uncompared");
+  // Subsequent remote op on now-empty history stays O(touched) with fullSyncs === 0.
+  const fullAfterFirstSeal = J.stats().full;
+  v1B.x = 66;
+  J.record(pB, {doc: bB, items: [v1B]});
+  U.seal(histB, futB, "synced");
+  assert.equal(J.stats().full, fullAfterFirstSeal, "subsequent seal('synced') on empty history keeps fullSyncs === 0");
+  // Post-seal local edit + Undo does NOT revert pre-seal unhinted mutation t0B.width = 0.88.
+  const mB2 = U.mark(pB);
+  v1B.x = 77;
+  J.record(pB, {doc: bB, items: [v1B]});
+  U.checkpoint(histB, futB, mB2, "post-seal edit");
+  U.jump(histB, futB, U.mark(pB), -1);
+  assert.equal(v1B.x, 66, "post-seal Undo reverts only post-seal edit");
+  assert.equal(t0B.width, 0.88, "pre-seal uncompared mutation is NOT reverted by post-seal Undo");
   U.reset();
 }
 

@@ -184,4 +184,42 @@ assert.equal(renderers.size, 0); assert.ok([...events.values()].every(set => !se
   assert.ok(p1.noReuse && p2.noReuse, "both split panes receive noReuse=true on finish");
   rotLive.stop();
 }
+
+// lookupItems() with WaffleJournal.documentItems Map fast path: localChange() iterates Map keys, not [id, entry] tuples.
+{
+  const prevJournal = globalThis.WaffleJournal;
+  globalThis.WaffleJournal = {
+    documentItems(doc) { return {byId: new Map((doc?.items || []).map(it => [it.id, it]))}; }
+  };
+  try {
+    const jLive = WaffleCollabObjectMotion.create(host);
+    const v1Start = item(10), v1End = item(30), v2 = {id: "V2", kind: "via", x: 50, y: 50, diameter: 1};
+    // 1. Unrelated local edit on V2 must NOT cancel V1's active animation.
+    docs.get("board").items = [v1End, v2];
+    jLive.change("board", v1Start, v1End, oldDefs);
+    frame(2000);
+    assert.ok(board.hidden.has("V1"), "V1 is animating");
+    v2.x = 75;
+    jLive.localChange();
+    frame(2050);
+    assert.ok(board.hidden.has("V1") && !board.canvas.surface.removed, "unrelated local edit keeps V1 animation alive via byId lookup");
+
+    // 2. Local edit on V1 itself cancels V1 immediately.
+    docs.get("board").items = [item(99), v2];
+    jLive.localChange();
+    frame(2060);
+    assert.ok(board.canvas.surface.removed && board.hidden.size === 0, "local edit on moving V1 cancels animation");
+
+    // 3. Re-adding a fading-out deleted item cancels its fade-out immediately.
+    docs.get("board").items = [v2];
+    jLive.change("board", v1End, null, oldDefs);
+    frame(2100); frame(2130);
+    assert.ok(!board.canvas.surface.removed, "deleted V1 is fading out");
+    docs.get("board").items = [v2, item(30)];
+    jLive.localChange();
+    frame(2140);
+    assert.ok(board.canvas.surface.removed, "locally re-adding a fading-out deleted item cancels fade immediately");
+    jLive.stop();
+  } finally { globalThis.WaffleJournal = prevJournal; }
+}
 console.log("collab-object-motion: fades, retargeting, split panes, rotation, authoritative edits, preferences and cleanup passed");

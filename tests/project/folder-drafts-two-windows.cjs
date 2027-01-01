@@ -1325,11 +1325,11 @@ async function scenarios() {
     const storage = await folder(), w = await window_(storage,"1"), {session, before} = w, p = session.project;
     const board = p.documents.find(d => d.kind === "pcb"), sheet = p.documents.find(d => d.kind === "schematic");
     const putBack = owner => { edit(w,q => Object.assign(q.documents.find(d => d.id === board.id),clone(owner))); return true; };
-    const asked = [], locks = globalThis.WaffleCollabLock;
-    globalThis.WaffleCollabLock = {active: () => true, async beforeSave(api, ids) {
+    const asked = [];
+    const priorCollab = globalThis.WaffleKernelHost.provide("collab", {lockingActive: () => true, async beforeSave(api, ids) {
       asked.push([...ids]);
       if (ids.has(board.id)) throw Error("Someone holds the editing lock for " + board.name + ".");
-    }};
+    }});
     try {
       await OPS.edit(w,0,{tags:0,origin:new Map(),step:0});
       edit(w,() => { sheet.name = "Saved sheet"; });
@@ -1340,7 +1340,7 @@ async function scenarios() {
       assert.deepEqual(asked,[[sheet.id]]);
       assert.equal(session.metrics().lastSave.ownerIds.join(),sheet.id);
       assert.ok(!session.dirty);
-    } finally { globalThis.WaffleCollabLock = locks; }
+    } finally { globalThis.WaffleKernelHost.provide("collab", priorCollab); }
     assert.equal((await window_(storage,"2")).session.project.documents.find(d => d.id === sheet.id).name,"Saved sheet");
     await session.close();
   }

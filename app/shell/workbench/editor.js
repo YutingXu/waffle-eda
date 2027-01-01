@@ -10,7 +10,7 @@
   function info(text) {text=refusedFor||WaffleKeymap.phrase(text);said=text;const node=$("status");if(node&&node.textContent!==text)node.textContent=text;return text;}
   // Why an edit was refused. It stands until the command that made the edit has finished, or the next key or press:
   // most commands report what they did without asking whether it was accepted.
-  function refuse(text){refusedFor=WaffleKeymap.phrase(text);info(text);setTimeout(()=>{refusedFor="";});return false;}
+  function refuse(text,quiet=false){refusedFor=WaffleKeymap.phrase(text);if(!quiet)info(text);setTimeout(()=>{refusedFor="";});return false;}
   // i18n: the status text may be shown translated (i18n-dom.js); compare with both.
   const loadingStatus=()=>{const t=$("status")?.textContent;return t==="Loading…"||t===globalThis.WaffleI18n?.text?.("Loading…","status");};
   let project, current, defs, selected=null,tool="select",pending=null,ghostAngle=0,drag=null,pan=null,chain=[],routeNet="",routeWidth=globalThis.WafflePref?.get("pcb.trackWidth",.25)||.25,layer="Top",grid=true,highlight="",hidden=new Set(),refScale=1,showUnrouted=globalThis.WafflePref?.get("pcb.showRatsnest",true)!==false,focusedPart=null,swapFootprint=null;
@@ -817,7 +817,7 @@
       }
       const res=c.undo(redo,{silent:!!requestDoc});
       if(res&&typeof res==="object"){
-        if(res.refused){if(requestDoc)throw Error(res.refused);return refuse(res.refused);}
+        if(res.refused){if(requestDoc)throw Error(res.refused);return refuse(res.refused,true);}
         if(res.handled)return;
       }else if(res)return;
     }

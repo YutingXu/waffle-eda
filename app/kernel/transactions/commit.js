@@ -260,7 +260,7 @@ globalThis.WaffleCommit = (() => {
   };
   const hasHeldGate = host => typeof host.held === "function" || typeof collab()?.guardObjects === "function";
   const askHeld = (host, ids) => typeof host.held === "function" ? host.held(ids) || "" : collabHeld(ids);
-  const upfrontDocs = work => work.documents?.length ? work.documents : work.doc ? [docIdOf(work.doc)].filter(Boolean) : [];
+  const upfrontDocs = work => Array.isArray(work.documents) ? work.documents : work.doc ? [docIdOf(work.doc)].filter(Boolean) : [];
   function checkClosed(host, work, ids, checkedDocs, callWhenEmpty = false) {
     const fresh = [];
     if (ids) {
@@ -313,6 +313,7 @@ globalThis.WaffleCommit = (() => {
     if (gesture) before();
     work.state = host.mark();
     work.project = host.project();
+    work.beforeDocIds = new Set((work.project?.documents || []).map(d => d?.id).filter(Boolean));
     work.journal = host.journal?.();
     work.frozen = R().releasedIds(work.project.revisions);
     work.draft = R().draftState(work.project);
@@ -352,7 +353,12 @@ globalThis.WaffleCommit = (() => {
         addDocIds(mutatedDocs, work.docs);
         addHintDocs(mutatedDocs, work.touched);
         if (work.touched && typeof host.documents === "function") addDocIds(mutatedDocs, host.documents(state, work.touched));
-        if (mutated?.size) for (const d of project.documents) if (mutated.has(d.id)) mutatedDocs.add(d.id);
+        const curDocIds = new Set((project.documents || []).map(d => d?.id).filter(Boolean));
+        for (const id of work.beforeDocIds || []) if (!curDocIds.has(id)) mutatedDocs.add(id);
+        if (mutated?.size) {
+          for (const id of curDocIds) if (mutated.has(id)) mutatedDocs.add(id);
+          for (const id of work.beforeDocIds || []) if (mutated.has(id)) mutatedDocs.add(id);
+        }
         const closedNo = checkClosed(host, work, mutatedDocs, checkedDocs, false);
         if (closedNo) stop(closedNo);
       }
@@ -401,6 +407,8 @@ globalThis.WaffleCommit = (() => {
         const afterTouched = declared && more.length ? [declared, more].flat() : declared;
         if (hasClosedGate(host)) {
           if (typeof host.documents === "function") addDocIds(followerDocs, host.documents(state, afterTouched));
+          const afterDocIds = new Set((project.documents || []).map(d => d?.id).filter(Boolean));
+          for (const id of work.beforeDocIds || []) if (!afterDocIds.has(id)) followerDocs.add(id);
           const closedNo = checkClosed(host, work, followerDocs, checkedDocs, false);
           if (closedNo) stop(closedNo);
         }
@@ -453,6 +461,11 @@ globalThis.WaffleCommit = (() => {
     if (hasClosedGate(host)) {
       const docs = new Set();
       if (typeof host.documents === "function") addDocIds(docs, host.documents(state));
+      const wasDocs = state?.was?.documents || state?.documents, nowDocs = host.project?.()?.documents;
+      if (Array.isArray(wasDocs) && Array.isArray(nowDocs)) {
+        const curIds = new Set(nowDocs.map(d => d?.id).filter(Boolean));
+        for (const d of wasDocs) { const id = docIdOf(d); if (id && !curIds.has(id)) docs.add(id); }
+      }
       const closedNo = checkClosed(host, {host, project: host.project?.(), documents: [...docs]}, docs, new Set(), false);
       if (closedNo) return closedNo;
     }

@@ -173,11 +173,12 @@ require("../support/async-suite.cjs")(async () => {
     collabLockRemove: (grant,key) => bound(grant,"remove").remove(key,false)
   };
   const listeners = new Map(), editListeners = [], notice = [];
+  let lastDeriveOpts = null;
   const nav = {
     folderProject:() => current, currentId:() => current?.project?.documents?.[0]?.id || "sheet",
     docById:id => current?.project.documents.find(d => d.id === id),
     panes:() => [], on(event,fn) { listeners.set(event,fn); }, onEdit(fn) { editListeners.push(fn); },
-    info:message => notice.push(message), derive(fn) { fn(); }
+    info:message => notice.push(message), derive(fn, opts) { lastDeriveOpts = opts || null; fn(); }
   };
   const select = (session, grant = session?.grant || null) => {
     current = session; H.folderGitGrant = grant; H.projectGeneration++;
@@ -425,6 +426,7 @@ require("../support/async-suite.cjs")(async () => {
       backstop({shown: true});
       assert.equal(blockedEvs.length, 0);
       // 3. Unauthorized authored edit reverts to the synced snapshot (keeping poured copper) and emits blocked.
+      lastDeriveOpts = null;
       boardDoc.name = "Tampered";
       boardDoc.items[0].x = 999;
       backstop({});
@@ -432,11 +434,71 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(boardDoc.items[0].x, 1, "backstop reverts unauthorized authored item change");
       assert.equal(boardDoc.pcbDrawing.pours.length, 1, "backstop preserves poured copper synced by roSync()");
       assert.equal(blockedEvs.length, 1, "backstop emits blocked warning on reverted edit");
+      assert.equal(lastDeriveOpts?.source, "collaboration-lock", "backstop derives with collaboration-lock source");
+      assert.equal(lastDeriveOpts?.sealHistory, true, "backstop passes sealHistory: true when reverting");
       await select(null); await L.disable();
     } finally {
       offBlocked();
       H.collabLocks = prevList; H.collabLockWrite = prevWrite; H.collabLockRemove = prevRemove;
     }
+  }
+
+  {
+    // acquire() sync-throw cleanup and !r?.written concurrent safety.
+    const aSidecars = new Map(), baseHost = host("m-acq", "s-acq", 30, aSidecars);
+    let throwSync = true, delayList = null, failList = false;
+    const customHost = {
+      async list() {
+        if (delayList) await delayList;
+        if (failList) throw Error("list failed");
+        return baseHost.list();
+      },
+      write(key, data, mode) {
+        if (key === "d-sync-err" && throwSync) throw Error("sync write failure");
+        return baseHost.write(key, data, mode);
+      },
+      remove: (k, f) => baseHost.remove(k, f)
+    };
+    const am = L.create({host: customHost, now: () => clock, name: () => "Acq", open: () => [], docName: id => id, changed: () => false, schedule: false});
+    await am.tick();
+    // 1. Synchronous throw in env.host.write does not leak a stuck pending entry.
+    await assert.rejects(am.acquire("sync-err"), /sync write failure/);
+    assert.ok(!am.held().includes("sync-err"), "sync throw cleans up held entry");
+    throwSync = false;
+    assert.equal((await am.acquire("sync-err")).state, "held", "subsequent acquire succeeds after sync throw");
+
+    // 2. !r?.written branch: keeps entry pending across await refresh(), cleans up if refresh() throws.
+    await baseHost.write("d-owned", {kind: "edit", doc: "owned", name: "Acq"}, "create");
+    // Refresh once BEFORE creating? No: don't refresh yet so acquire() tries "create" and gets {written: false, exists: true}!
+    failList = true;
+    await assert.rejects(am.acquire("owned"), /list failed/);
+    assert.ok(!am.held().includes("owned"), "refresh failure in !r?.written cleans up pending entry");
+    failList = false;
+
+    // 3. !r?.written own-session re-adoption: concurrent acquire() sees pending while refresh() is in flight,
+    //    and re-adoption updates the existing entry in place without overwriting a concurrent release().
+    let resolveList;
+    delayList = new Promise(r => { resolveList = r; });
+    const firstAcq = am.acquire("owned");
+    // Let write() settle and enter await refresh().
+    await Promise.resolve(); await Promise.resolve();
+    assert.equal((await am.acquire("owned")).state, "pending", "concurrent acquire during !r?.written refresh sees pending");
+    resolveList(); delayList = null;
+    assert.equal((await firstAcq).state, "held", "own-session lock on disk is re-adopted in place");
+    assert.ok(am.docState("owned").held, "re-adopted lock is held (not pending)");
+
+    // 4. Concurrent release() during !r?.written refresh() prevents stale acquire() from re-inserting into held.
+    await am.release("owned");
+    await baseHost.write("d-raced", {kind: "edit", doc: "raced", name: "Acq"}, "create");
+    delayList = new Promise(r => { resolveList = r; });
+    const racedAcq = am.acquire("raced");
+    await Promise.resolve(); await Promise.resolve();
+    const rel = am.release("raced");
+    resolveList(); delayList = null;
+    assert.equal((await racedAcq).state, "free", "released acquire does not re-adopt over concurrent release");
+    await rel;
+    assert.ok(!am.held().includes("raced"), "raced doc stays released");
+    await am.stop();
   }
 
   console.log("collab-lock: ok");

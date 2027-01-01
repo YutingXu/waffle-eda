@@ -274,12 +274,11 @@ async function successiveUpgrade() {
         assert.deepEqual(disk,original,"this manifest does not cover the upgrade");
         continue;
       }
-      const priorLock = globalThis.WaffleCollabLock;
       let finishOwnership, resolvePlan;
       const ownership = new Promise((_,reject) => { finishOwnership = reject; });
       const planned = new Promise(resolve => { resolvePlan = resolve; });
       planObserved = resolvePlan;
-      globalThis.WaffleCollabLock = {active:() => true,beforeSave:() => ownership};
+      const priorCollab = globalThis.WaffleKernelHost.provide("collab", {lockingActive:() => true, beforeSave:() => ownership});
       const saving = session.save();
       const denied = assert.rejects(saving,/Someone else holds the editing lock/);
       let stopWaiting;
@@ -291,7 +290,7 @@ async function successiveUpgrade() {
         clearTimeout(stopWaiting);
         finishOwnership(Error("Someone else holds the editing lock"));
         await denied;
-        globalThis.WaffleCollabLock = priorLock;
+        globalThis.WaffleKernelHost.provide("collab", priorCollab);
         planObserved = null;
       }
       assert.deepEqual(disk,original,"a refused plan cannot change the saved folder");

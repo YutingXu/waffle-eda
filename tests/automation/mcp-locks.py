@@ -705,6 +705,48 @@ class FolderDocumentLocks(unittest.TestCase):
             forced_res = forced.request("tools/call", {"name": "move_component", "arguments": {"component": "R1", "dx": 1, "dy": 0, "mode": "write"}})
             self.assertFalse(forced_res["isError"], forced_res["content"][0]["text"])
 
+    def test_packaged_stage_imports_folder_files(self):
+        """Packaged payload stages native/collab_lock_common.py so mcp/folder_files.py imports without the repo root."""
+        with tempfile.TemporaryDirectory() as temp:
+            staged = Path(temp) / "staged"
+            subprocess.run(
+                [sys.executable, "-B", str(ROOT / "scripts" / "package_payload.py"), "stage", str(staged)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertTrue((staged / "native" / "collab_lock_common.py").is_file())
+            code = (
+                "import sys; from pathlib import Path; "
+                "staged = Path(sys.argv[1]).resolve(); "
+                "sys.path.insert(0, str(staged / 'native')); "
+                "sys.path.insert(0, str(staged / 'mcp')); "
+                "import folder_files, collab_lock_common; "
+                "assert Path(folder_files.__file__).resolve().parent == staged / 'mcp'; "
+                "assert Path(collab_lock_common.__file__).resolve().parent == staged / 'native'; "
+                "assert folder_files.doc_lock_key('pcb') == 'd-pcb'"
+            )
+            proc = subprocess.run(
+                [sys.executable, "-I", "-B", "-c", code, str(staged)],
+                cwd=str(staged),
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_collab_lock_common_windows_import_skips_cdll(self):
+        """On Windows, _init_rename_noreplace() returns None without calling ctypes.CDLL(None)."""
+        from unittest.mock import MagicMock, patch
+        import folder_files  # ensures native/ is on sys.path
+        import collab_lock_common
+        cdll_mock = MagicMock(side_effect=TypeError("LoadLibrary() argument 1 must be str, not None"))
+        with patch.object(collab_lock_common.sys, "platform", "win32"), patch.object(collab_lock_common.ctypes, "CDLL", cdll_mock):
+            self.assertIsNone(collab_lock_common._init_rename_noreplace())
+            cdll_mock.assert_not_called()
+        with patch.object(collab_lock_common.sys, "platform", "linux"), patch.object(collab_lock_common.ctypes, "CDLL", cdll_mock):
+            self.assertIsNone(collab_lock_common._init_rename_noreplace())
+            cdll_mock.assert_called_once_with(None, use_errno=True)
+
 
 if __name__ == "__main__":
     unittest.main()

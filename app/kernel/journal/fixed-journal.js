@@ -5,7 +5,7 @@
 // loads this file and not journal.js, which makes the journal that stands before a project is open with it.
 globalThis.WaffleFixedJournal = (() => {
   // What a journal answers. (A name that is not here cannot be given, and journal.js does not load with one that is not.)
-  const NAMES = new Set(["stats", "touch", "record", "recordLater", "settleLater", "sync", "wrote", "dragging", "unrecorded", "duringEdit",
+  const NAMES = new Set(["stats", "touch", "record", "recordLater", "settleLater", "sync", "wrote", "dragging", "unrecorded", "uncompared", "duringEdit",
     "root", "outer", "outerOf", "find", "hash", "boardHash", "elementText", "isCleanFolder", "reconciledVersion", "recordedVersion", "settledVersion",
     "changed", "recordedChanges", "recordedSides", "recordedItems", "documentItems", "placedItems", "declaredItems", "itemEdits",
     "onlyRecordedItemUpdates", "orderedItemChanges", "placeOf", "partsOf", "trackOverview", "lockedChanges", "changedIds", "peerPatch", "tableCellEdit", "tableItemSnapshot",

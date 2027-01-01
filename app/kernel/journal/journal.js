@@ -976,7 +976,7 @@ globalThis.WaffleJournal = (() => {
       count++;
       if (!d.kids.has(k) || !sameShadow(d.kids.get(k), doc[k])) return false;
     }
-    if (pcb && !Object.hasOwn(doc, "pcbDrawing") && d.kids.has("pcbDrawing")) {
+    if (pcb && skip(doc.pcbDrawing) && d.kids.has("pcbDrawing")) {
       if (!samePcbDrawing(d.kids.get("pcbDrawing"), undefined)) return false;
     }
     let kidCount = 0;
@@ -2597,7 +2597,7 @@ globalThis.WaffleJournal = (() => {
       }
       return h;
     },
-    dragging, unrecorded: () => dirty || !!scope && !later, outer: () => outer, outerOf: WaffleFixedJournal.outerOf, libraryVersion: () => libraryVersion, libraryChanges, reconciledVersion: () => diskEpoch,
+    dragging, unrecorded: () => dirty || !!scope && !later, uncompared: () => uncompared, outer: () => outer, outerOf: WaffleFixedJournal.outerOf, libraryVersion: () => libraryVersion, libraryChanges, reconciledVersion: () => diskEpoch,
     // Advances with every committed record (items, outer and family browsing), with or without an editor revision.
     recordedVersion,
     // The same count, or null while it does not say what the live project is: an edit or a refill that named nothing
@@ -2615,7 +2615,7 @@ globalThis.WaffleJournal = (() => {
     for (const m of sc.tableCells.values()) for (const v of m.values()) if (v) return true;
     return false;
   }
-  const settles = new Set(["wrote", "dragging", "unrecorded", "root", "outer", "outerOf", "libraryVersion", "isCleanFolder"]);
+  const settles = new Set(["wrote", "dragging", "unrecorded", "uncompared", "root", "outer", "outerOf", "libraryVersion", "isCleanFolder"]);
   for (const k of Object.keys(api)) {
     const f = api[k];
     if (typeof f !== "function" || settles.has(k)) continue;
@@ -2649,7 +2649,7 @@ globalThis.WaffleJournal = (() => {
     // The entries between two positions of the item journal, or null when it does not reach back that far.
     position: jend, entries: (from, to) => from < floor ? null : jlog.slice(from - jbase, to - jbase),
     node: () => root, shadowSerial, libraryRefs: () => root?.kids.get("library")?.refs || [], markLibraryShared() { const l = root?.kids.get("library"); if (l) l.shared = true; }, capture: (project, like) => build(project, "o", 0, "", null, like), shadowBytes: () => root ? contents(root) : 0, shadowGen: () => shadowGen, rootHash, prime,
-    sync, syncTold, syncWaiting() { if (dirty || scope || owed) sync(); }, settleLater, hinted, addScope, compareAll, reconcile, noted: () => dirty || !!scope,
+    sync, syncTold, syncWaiting() { if (dirty || scope || owed) sync(); }, settleLater, hinted, addScope, compareAll, reconcile, noted: () => dirty || !!scope, uncompared: () => uncompared, markCompared() { uncompared = false; },
     // A mark was taken: what follows is an edit under way. / An undo or redo left the shadow equal to the live project.
     opened() { open = true; }, restored() { settled = true; open = false; },
     diskEpoch: () => diskEpoch, libraryVersion: () => libraryVersion, pause, activate, reset, dispose});

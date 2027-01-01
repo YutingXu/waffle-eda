@@ -268,6 +268,7 @@ globalThis.WaffleCollabLock = (() => {
       if (o && !takeover) return {state: stale(o) ? "stale" : "locked", owner: o};
       if (c && !takeover) return {state: "corrupt", owner: null, corrupt: c};
       const started = now(), entry = {started, lastShown: started, pending: true, promise: null};
+      held.set(id, entry);
       const work = (async () => {
         let r;
         try { r = await env.host.write(docKey(id), editData(id), o || c || takeover ? "takeover" : "create"); }
@@ -276,18 +277,24 @@ globalThis.WaffleCollabLock = (() => {
           if (r?.written) try { await env.host.remove(docKey(id), false); } catch { /* silent: best-effort-cleanup */ }
           return {state: stopped ? "closed" : "free"};
         }
-        entry.pending = false;
         if (!r?.written) {
-          held.delete(id);
-          await refresh();
-          if (stopped) return {state: "closed"};
+          try { await refresh(); }
+          catch (e) { if (held.get(id) === entry) held.delete(id); throw e; }
+          if (stopped) {
+            if (held.get(id) === entry) held.delete(id);
+            return {state: "closed"};
+          }
           const mine = lockOf(id);
           if (mine && mine.session === session) {
+            if (held.get(id) !== entry) return {state: "free"};
             const t = now();
-            held.set(id, {started: mine.started || t, lastShown: t, pending: false, promise: null});
+            entry.started = mine.started || t;
+            entry.lastShown = t;
+            entry.pending = false;
             lost.delete(id); asks.delete(id); pendingGrants.delete(id); corrupt.delete(docKey(id));
             return {state: "held"};
           }
+          if (held.get(id) === entry) held.delete(id);
           const now2 = owner(id);
           if (now2) {
             if (now2.grant?.doc === id && now2.grant.to === session) {
@@ -300,6 +307,7 @@ globalThis.WaffleCollabLock = (() => {
           if (c2) return {state: "corrupt", owner: null, corrupt: c2};
           return {state: "free", owner: null};
         }
+        entry.pending = false;
         lost.delete(id); asks.delete(id); pendingGrants.delete(id); corrupt.delete(docKey(id));
         await refresh();
         if (stopped) return {state: "closed"};
@@ -312,8 +320,7 @@ globalThis.WaffleCollabLock = (() => {
         }
         return {state: "held"};
       })().finally(() => { entry.promise = null; });
-      entry.promise = work;
-      held.set(id, entry);
+      if (held.get(id) === entry) entry.promise = work;
       return work;
     }
     async function release(id) {
@@ -507,7 +514,7 @@ globalThis.WaffleCollabLock = (() => {
       const saved = JSON.parse(ro.text);
       for (const key of Object.keys(doc)) delete doc[key];
       Object.assign(doc, saved);
-      nav.derive?.(() => {}, {source:"collaboration-lock"});
+      nav.derive?.(() => {}, {source:"collaboration-lock", sealHistory: true});
     } finally { reverting = false; }
     guard(id);
   }

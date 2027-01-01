@@ -30,9 +30,11 @@ _RENAME_EXCL = 4
 
 
 def _init_rename_noreplace():
+    if not (sys.platform.startswith("linux") or sys.platform == "darwin"):
+        return None
     try:
         libc = ctypes.CDLL(None, use_errno=True)
-    except OSError:
+    except (OSError, TypeError):
         return None
     if sys.platform.startswith("linux") and hasattr(libc, "renameat2"):
         fn = libc.renameat2

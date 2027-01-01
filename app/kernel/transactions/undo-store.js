@@ -391,7 +391,10 @@ globalThis.WaffleUndoStore = (() => {
     const {J, branches} = S;
     const synced = read === "synced";
     if (read && !synced) J.addScope(read);
-    if (held) J.sync(undefined, held); else if (!synced) compareAll(S);
+    const canSkipCompare = synced && !history.length && !future.length && !branches.length && !S.H?.length && !S.F?.length;
+    if (held) J.sync(undefined, held);
+    else if (canSkipCompare) { J.syncTold(); J.markCompared(); }
+    else compareAll(S);
     history.length = 0; future.length = 0;
     const copper = copperHeld(S);
     while (branches.length) copper.drop(branchRecs(branches.shift()));
@@ -507,6 +510,7 @@ globalThis.WaffleUndoStore = (() => {
     const {J} = S;
     if (J.node()) J.hinted(hint);
     J.sync();
+    if (!hint) J.markCompared();
     S.motionSince = null;
     if (state.project != null) {
       if (!J.node()) return JSON.parse(state.project);

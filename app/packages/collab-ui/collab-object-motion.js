@@ -15,7 +15,7 @@ globalThis.WaffleCollabObjectMotion = (() => {
     if (!ids.size || !doc?.items?.length) return out;
     const byId = globalThis.WaffleJournal?.documentItems?.(doc, host.project?.())?.byId;
     if (byId) {
-      for (const id of ids) { const it = byId.get(id); if (it) out.set(id, it); }
+      for (const id of ids.keys()) { const it = byId.get(id); if (it) out.set(id, it); }
       return out;
     }
     for (const item of doc.items) if (item && ids.has(item.id)) out.set(item.id, item);
