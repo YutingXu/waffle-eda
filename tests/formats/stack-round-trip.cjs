@@ -22,7 +22,7 @@ const SAYS = {color: /colours/, material: /material/, dk: /dielectric/, df: /los
   glassStyle: /glass/, resinPct: /resin/, foil: /copper foil/, roughness: /copper foil/, conductivity: /finish/, rfLossFactor: /finish/};
 const KEPT = {
   kicad: {Overlay: "color material", "Solder Mask": "color df dk material thickness", "Surface Finish": "material", Signal: "key material thickness", Dielectric: "color df dielectric dk material thickness", Plane: "key material thickness"},
-  altium: {"Solder Mask": "dk material thickness", Signal: "key material name thickness", Dielectric: "dielectric dk material thickness"},
+  altium: {Overlay: "color", "Solder Mask": "color dk material thickness", Signal: "key material name thickness", Dielectric: "dielectric dk material thickness"},
   eagle: {Signal: "key material thickness", Dielectric: "dielectric thickness"},
   "easyeda pro": {Signal: "key material name thickness", Dielectric: "df dielectric dk material thickness"},
   "easyeda standard": {Signal: "key material name", Dielectric: "dielectric"}
@@ -54,6 +54,18 @@ const [altium] = WafflePCB.read("a.PcbDoc", null, "|RECORD=Board|" + [legacy, li
 assert.deepEqual(colorsOf(altium).layers, ["Top Overlay #000003", "Top Solder #010000", "Bottom Solder #000200", "Bottom Overlay #040000"]);
 assert.deepEqual(altium.stackup.layers.filter(l => l.type === "Dielectric").map(l => l.df), [.01, .02, undefined]);
 assert.deepEqual(WafflePCB.read("a.PcbDoc", null, "|RECORD=Board|" + [legacy, list].join("|") + "\n").documents[0].stackup.layers[3].df, .01);
+// Altium's 3D view holds the colours of the mask and the print. A side without one gets the colour it is drawn in, and no view is written without a colour.
+const viewOf = change => {
+  const project = Waffle.project("Colours"), doc = Waffle.sheet("pcb", "Board"); doc.outline = [[0, 0], [30, 0], [30, 20], [0, 20]]; doc.stackup = structuredClone(stack); project.documents = [doc];
+  for (const l of doc.stackup.layers) if (l.type === "Dielectric") delete l.color; else change(l);
+  const out = T.export("altium", project, {}), text = new TextDecoder().decode(out.files.find(f => /PcbDoc$/.test(f.name)).bytes);
+  return {colors: colorsOf(WafflePCB.read("a.PcbDoc", null, text).documents[0]).layers, view: /\|3DCONFIGTYPE=\.config_3d\|3DCONFIGURATION=`RECORD=Board`[^|]*`CFG3D\.USESYSCOLORSFOR3D=FALSE`[^|]*/.exec(text)?.[0], says: /layer colours/.test(JSON.stringify(out.report))};
+};
+const whole = viewOf(() => {}), half = viewOf(l => { if (/ B$/.test(l.name)) delete l.color; }), none = viewOf(l => { delete l.color; });
+assert.deepEqual(whole.colors.map(c => c.slice(-7)), ["#e3c52b", "#1d4f91", "#26292e", "#1a1a1c"]); assert.equal(whole.says, false);
+for (const k of ["SHOWBOARDCORE=TRUE", "SHOWCOMPONENTBODIES=TRUE", "SHOWTOPSILKSCREEN=TRUE", "COPPERCOLOR=", "TOPSOLDERMASKCOLOROPACITY=0.9", "BOARDCORECOLOROPACITY=0.5"]) assert.ok(whole.view.includes("`CFG3D." + k), k);
+assert.deepEqual(half.colors.map(c => c.slice(-7)), ["#e3c52b", "#1d4f91", "#1d4f91", "#f0f0f0"]);
+assert.deepEqual(none, {colors: [], view: undefined, says: false});
 const single = T.import([{name: "b.kicad_pcb", bytes: new TextEncoder().encode(`(kicad_pcb (version 20240108) (generator pcbnew) (general (thickness 1.6)) (paper "A4") (layers (0 "F.Cu" signal) (44 "Edge.Cuts" user))
   (setup (stackup (layer "F.SilkS" (type "Top Silk Screen") (color "Black")) (layer "F.Mask" (type "Top Solder Mask") (color "White") (thickness 0.01)) (layer "F.Cu" (type "copper") (thickness 0.035))
     (layer "dielectric 1" (type "core") (thickness 1.5) (material "FR4")) (copper_finish "OSP"))) (net 0 "")
@@ -70,5 +82,7 @@ for (const old of [false, true]) {
   assert.equal(colors.length, 4);
   if (old) { for (const l of colors) delete l.color; delete board.sourceDetailVersion; }
   assert.deepEqual(Buffer.from(WaffleSourceCopy.prepare(board, library, bytes).bytes), bytes);
+  board.stackup.layers.find(l => l.type === "Solder Mask").color = "#123456";
+  assert.throws(() => WaffleSourceCopy.prepare(board, library, bytes), /stackup field changed/, "a colour the copy cannot take is refused");
 }
 console.log("PASS the layer stack through KiCad, Altium, EAGLE and EasyEDA files");
