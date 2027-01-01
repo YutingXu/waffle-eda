@@ -1,34 +1,13 @@
 "use strict";
 if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleMentionsParse && typeof require === "function") require("../../shared/encoding-crypto/mentions-parse.js");
 // Shared @mention completion, resolution, input popover and jump-and-highlight across notes,
 // review comments and to-do lists. Pure model helpers work headless in Node tests.
 globalThis.WaffleMentions = (() => {
   const G = globalThis;
-  const TRIGGER = /(?:^|[^\w@])@([\p{L}\p{N}._-]*)$/u;
-  const MENTION = /(^|[^\w@])@([\p{L}\p{N}][\p{L}\p{N}._-]{0,39})/gu;
+  const {TRIGGER, MENTION, cleanLine, formatMention, matchTrigger, mentions, segments} = G.WaffleMentionsParse;
   const lower = s => String(s ?? "").trim().toLowerCase();
-  const cleanLine = s => String(s ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\ufff9-\ufffb]/g, "").replace(/\s+/g, " ").trim();
   const natural = typeof Intl !== "undefined" ? new Intl.Collator("en", {numeric: true, sensitivity: "base"}) : {compare: (a, b) => (a < b ? -1 : a > b ? 1 : 0)};
-
-  function mentions(text) {
-    const out = new Set();
-    if (typeof text !== "string") return [];
-    for (const m of text.matchAll(MENTION)) out.add(m[2].replace(/[._-]+$/, ""));
-    return [...out];
-  }
-
-  function segments(text) {
-    const s = typeof text === "string" ? text : "", out = [];
-    let last = 0;
-    for (const m of s.matchAll(MENTION)) {
-      const name = m[2].replace(/[._-]+$/, ""), at = m.index + m[1].length;
-      if (at > last) out.push({text: s.slice(last, at)});
-      out.push({text: "@" + name, mention: name});
-      last = at + 1 + name.length;
-    }
-    if (last < s.length) out.push({text: s.slice(last)});
-    return out;
-  }
 
   function orderedDocs(project, doc) {
     const docs = Array.isArray(project?.documents) ? project.documents : [];
@@ -101,7 +80,7 @@ globalThis.WaffleMentions = (() => {
   function collectPeople(project) {
     const out = [], seen = new Set();
     const add = (rawName, detail) => {
-      const name = cleanLine(String(rawName || "").replace(/^@+/, ""));
+      const name = cleanLine(String(rawName || "").replace(/^@+/, "").replace(/^"(.*)"$/, "$1"));
       if (!name) return;
       const k = lower(name);
       if (seen.has(k)) return;
@@ -109,10 +88,8 @@ globalThis.WaffleMentions = (() => {
       out.push({name, detail});
     };
     for (const p of G.WaffleCollabPresence?.people?.() || []) add(p.name, p.detail || "Collaborator");
-    const displayName = G.WafflePref?.get?.("collab.displayName", "");
-    if (displayName) add(displayName, "You");
-    const rcAuthor = G.WaffleReviewCommentsUI?.author?.();
-    if (rcAuthor && rcAuthor !== "Reviewer") add(rcAuthor, "Reviewer");
+    const selfName = G.WafflePref?.get?.("collab.displayName", "") || G.WaffleKernelHost.pref("collab.displayName", "") || G.WaffleReviewComments?.defaultAuthor?.("");
+    if (selfName && selfName !== "Reviewer") add(selfName, "You");
     for (const rec of Object.values(project?.review?.records || {})) {
       if (rec?.author) add(rec.author, "Comment author");
       if (rec?.resolved?.by) add(rec.resolved.by, "Reviewer");
@@ -142,7 +119,7 @@ globalThis.WaffleMentions = (() => {
 
   function complete(project, doc, query = "", {kinds = null, limit = 10, host = G.WaffleNavHost} = {}) {
     if (!project) return [];
-    const q = lower(String(query ?? "").replace(/^@/, ""));
+    const q = lower(String(query ?? "").replace(/^@/, "").replace(/^"|"$/g, ""));
     const allow = kinds ? new Set(kinds) : null;
     const ok = k => !allow || allow.has(k);
     const defs = defsMap(project, host);
@@ -153,6 +130,7 @@ globalThis.WaffleMentions = (() => {
     const candidates = [];
     const seenKeys = new Set();
     const pushScored = (row, m, local, priority) => {
+      if (!row.insert) return;
       const dedupe = row.kind + "|" + lower(row.insert) + "|" + (row.binding?.docId || row.target?.docId || row.target?.objectId || "");
       if (seenKeys.has(dedupe)) return;
       seenKeys.add(dedupe);
@@ -183,7 +161,7 @@ globalThis.WaffleMentions = (() => {
               kind: "part",
               name: ref,
               label: "@" + ref,
-              insert: "@" + ref,
+              insert: formatMention(ref),
               detail: [item.value, d.name].filter(Boolean).join(" · "),
               binding: {scope: "item", docId: d.id, itemId: item.id, field: "designator"},
               target: {kind: "part", docId: d.id, itemId: item.id, ref, label: ref}
@@ -206,7 +184,7 @@ globalThis.WaffleMentions = (() => {
                 kind: "pin",
                 name: ref + "." + pinToken,
                 label: expr,
-                insert: expr,
+                insert: formatMention(ref + "." + pinToken),
                 detail: [pName, net, d.name].filter(Boolean).join(" · "),
                 binding: {scope: "item", docId: d.id, itemId: item.id, field: "pin", pin: pinToken},
                 target: {kind: "pin", docId: d.id, itemId: item.id, pin: pinToken, ref, net, label: ref + "." + pinToken}
@@ -226,7 +204,7 @@ globalThis.WaffleMentions = (() => {
           kind: "net",
           name: n.name,
           label: "@" + n.name,
-          insert: "@" + n.name,
+          insert: formatMention(n.name),
           detail: [n.detail || "Net", n.docName].filter(Boolean).join(" · "),
           ...(binding ? {binding} : {}),
           target: {kind: "net", net: n.name, docId: n.docId, itemId: n.itemId, signalId: n.signalId, label: n.name}
@@ -241,7 +219,7 @@ globalThis.WaffleMentions = (() => {
           kind: "sheet",
           name: d.name,
           label: "@" + d.name,
-          insert: "@" + d.name,
+          insert: formatMention(d.name),
           detail: d.kind === "pcb" ? "PCB" : d.kind === "drawing" ? "Drawing" : "Schematic",
           binding: {scope: "sheet", docId: d.id, field: "name"},
           target: {kind: "sheet", docId: d.id, label: d.name}
@@ -261,7 +239,7 @@ globalThis.WaffleMentions = (() => {
           id: v.id,
           name: v.name,
           label: "@" + v.name,
-          insert: "@" + v.name,
+          insert: formatMention(v.name),
           detail: ["Saved view", docName].filter(Boolean).join(" · "),
           ...(href ? {href} : {}),
           target: {kind: "savedView", objectId: v.id, docId: v.documentId, label: v.name, ...(href ? {href} : {})}
@@ -280,7 +258,7 @@ globalThis.WaffleMentions = (() => {
           id: s.id,
           name: s.name,
           label: "@" + s.name,
-          insert: "@" + s.name,
+          insert: formatMention(s.name),
           detail: "Slide",
           ...(href ? {href} : {}),
           target: {kind: "slide", objectId: s.id, docId, label: s.name, ...(href ? {href} : {})}
@@ -294,7 +272,7 @@ globalThis.WaffleMentions = (() => {
           kind: "person",
           name: person.name,
           label: "@" + person.name,
-          insert: "@" + person.name,
+          insert: formatMention(person.name),
           detail: person.detail || "Person",
           target: null
         }, [person.name], true, kindPri.person);
@@ -325,7 +303,8 @@ globalThis.WaffleMentions = (() => {
       return partsByRef;
     }
     return function resolve(token) {
-      const raw = String(token ?? "").replace(/^@+/, "").trim();
+      let raw = String(token ?? "").replace(/^@+/, "").trim();
+      if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) raw = raw.slice(1, -1).trim();
       if (!raw) return null;
       const key = lower(raw);
       const parts = ensureParts();
@@ -699,7 +678,7 @@ globalThis.WaffleMentions = (() => {
       if (!row || !match) return;
       const value = el.value || "";
       const insertText = row.insert;
-      const start = match.start, end = match.end;
+      const start = match.start, end = match.quoted && value[match.end] === '"' ? match.end + 1 : match.end;
       const nextValue = value.slice(0, start) + insertText + value.slice(end);
       el.value = nextValue;
       const caret = start + insertText.length;
@@ -743,15 +722,15 @@ globalThis.WaffleMentions = (() => {
       const before = (el.value || "").slice(0, caret);
       const project = resolveProject();
       const currentDoc = resolveDoc();
-      const m = opts.mentions !== false ? TRIGGER.exec(before) : null;
+      const m = opts.mentions !== false ? matchTrigger(before) : null;
       const dot = !m && opts.fields !== false && G.WaffleNoteFields?.dotTrigger ? G.WaffleNoteFields.dotTrigger(before) : null;
       if (!m && !dot) { hide(); return; }
       if (!project) { hide(); return; }
       const rows = m
-        ? complete(project, currentDoc, m[1], {kinds: opts.kinds, limit: opts.limit ?? 10, host: opts.host || G.WaffleNavHost})
+        ? complete(project, currentDoc, m.query, {kinds: opts.kinds, limit: opts.limit ?? 10, host: opts.host || G.WaffleNavHost})
         : G.WaffleNoteFields.completeForOwner(project, currentDoc, dot.owner, dot.fieldPrefix, opts.limit ?? 12);
       if (!rows.length) { hide(); return; }
-      match = {start: caret - (m ? m[1].length + 1 : dot.length), end: caret};
+      match = {start: caret - (m ? m.length : dot.length), end: caret, quoted: !!m?.quoted};
       items = rows;
       active = 0;
       list.replaceChildren(...rows.map((row, idx) => {
@@ -817,7 +796,7 @@ globalThis.WaffleMentions = (() => {
     return destroy;
   }
 
-  const exported = Object.freeze({TRIGGER, MENTION, mentions, segments, complete, createResolver, resolveTarget, pulse, pulseState: () => activePulse ? {...activePulse} : null, jump, followField, attachInput});
+  const exported = Object.freeze({TRIGGER, MENTION, matchTrigger, mentions, segments, complete, createResolver, resolveTarget, pulse, pulseState: () => activePulse ? {...activePulse} : null, jump, followField, attachInput});
   WaffleKernelHost.provide("mentions", exported);
   return exported;
 })();

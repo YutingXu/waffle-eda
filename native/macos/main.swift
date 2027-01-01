@@ -1226,15 +1226,11 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
 
     // Energy: what the page cannot see itself. Window occlusion and Low Power Mode go to WafflePower
     // (app/shell/loader-workers/power.js) as the "atrium-power" event. Automatic Efficiency mode follows Low Power Mode
-    // only, so the power source (battery or mains) is not watched. A change in the project's folder
-    // (someone's lock or presence file, a save, a Git checkout) goes as "waffle-project-folder",
-    // so collaboration polling backs off instead of listing the folder every few seconds. All of it is
-    // notification-driven: no timers, no polling, no activity assertions (App Nap applies when hidden).
+    // only, so the power source (battery or mains) is not watched. Project folder changes (including collaboration
+    // lock and presence sidecars) go through FolderWatch as "folderChanged" events so collaboration polling backs off
+    // instead of listing the folder every few seconds. All of it is notification-driven: no timers, no polling,
+    // no activity assertions (App Nap applies when hidden).
     private var lastPower: [String: Bool] = [:]
-    private var folderWatch: DispatchSourceFileSystemObject?
-    private var watchedFolder: URL?
-    private var folderEventPending = false
-    private var ownLockWrite = Date.distantPast
     private var collaborationWriters = Set<String>()
 
     private func watchPower() {
@@ -1255,29 +1251,6 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         lastPower = state
         web.callAsyncJavaScript("globalThis.__wafflePowerState = state; window.dispatchEvent(new CustomEvent('atrium-power', {detail: state}))",
                                 arguments: ["state": state], in: nil, in: .page, completionHandler: nil)
-    }
-
-    /// Watches the folder of the project the collaboration sidecars sit beside (nil stops watching).
-    private func watchFolder(of project: URL?) {
-        let folder = project?.deletingLastPathComponent()
-        if folder == watchedFolder { return }
-        folderWatch?.cancel(); folderWatch = nil; watchedFolder = folder
-        guard let folder = folder else { return }
-        let fd = open(folder.path, O_EVTONLY)
-        guard fd >= 0 else { return }
-        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
-        source.setEventHandler { [weak self] in
-            // This window's own lock writes are not news; a burst of events is one notice.
-            guard let self = self, Date().timeIntervalSince(self.ownLockWrite) > 1, !self.folderEventPending else { return }
-            self.folderEventPending = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                self.folderEventPending = false
-                self.web?.evaluateJavaScript("window.dispatchEvent(new Event('waffle-project-folder')); void 0", completionHandler: nil)
-            }
-        }
-        source.setCancelHandler { close(fd) }
-        source.resume()
-        folderWatch = source
     }
 
     private func brandMenuImage() -> NSImage? {
@@ -1435,7 +1408,6 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         captionLayoutObserver = nil
         closeAllFolders()
         finishWindowWrites()
-        watchFolder(of: nil)
         powerObservers.forEach(NotificationCenter.default.removeObserver)
         powerObservers.removeAll()
         web.configuration.userContentController.removeScriptMessageHandler(forName: "atriumHost")
@@ -1812,7 +1784,6 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         gitSource = nil
         pickedHistory = nil
         closeAllFolders()
-        watchFolder(of: nil)
         selectedSource = nil
         pendingManifest = nil
         window.representedURL = nil
@@ -2473,7 +2444,6 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                 guard self.currentRequest(id), self.visibleFolder?.grant == grant else {
                     self.reply(id, error: "The active Waffle project changed."); return
                 }
-                self.watchFolder(of: project)
                 if action == "collabLockWrite" { self.collaborationWriters.insert(grant) }
                 self.collabQueue.async {
                     do {
@@ -2488,7 +2458,6 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                             guard self.visibleFolder?.grant == grant else {
                                 self.reply(id, error: "The active Waffle project changed."); return
                             }
-                            if action != "collabLocks" { self.ownLockWrite = Date() }
                             self.reply(id, result)
                         }
                     } catch { DispatchQueue.main.async { self.reply(id, error: error.localizedDescription) } }
@@ -2536,12 +2505,15 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                     selected["locator"] = self.located.remember(store.rootURL.appendingPathComponent(store.manifest))
                 }
                 if !ro {
-                    self.folderWatches[grant] = FolderWatch(url:store.rootURL,queue:self.folderQueue) { [weak self] paths,overflow in
+                    self.folderWatches[grant] = FolderWatch(url:store.rootURL,manifest:store.manifest,queue:self.folderQueue) { [weak self] paths,overflow,lockChanged in
                         guard let self = self, let current = self.folders[grant] else { return }
                         let paths = current.externalChanges(paths)
-                        guard overflow || !paths.isEmpty else { return }
+                        if paths.isEmpty && !overflow && lockChanged && self.locks.recentOwnWrite() { return }
+                        guard overflow || !paths.isEmpty || lockChanged else { return }
                         self.folderEventSequence += 1
-                        self.sendFolderEvent(["type":"folderChanged","grant":grant,"seq":self.folderEventSequence,"paths":paths,"overflow":overflow])
+                        var detail: [String:Any] = ["type":"folderChanged","grant":grant,"seq":self.folderEventSequence,"paths":paths,"overflow":overflow]
+                        if lockChanged { detail["locks"] = true }
+                        self.sendFolderEvent(detail)
                     }
                 }
                 DispatchQueue.main.async {
@@ -2975,7 +2947,6 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                         self.resetImportSave(); self.pendingImportTokens.removeAll()
                         self.leaveVisibleFolder(except:grant)
                         self.gitSource = nil
-                        self.watchFolder(of:nil)
                         self.visibleFolder = (grant,path)
                         self.visibleProjectIdentity = identity
                         self.window?.representedURL = path
@@ -3014,7 +2985,6 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                             self.visibleFolder = nil
                             self.visibleProjectIdentity = nil
                             self.selectedDocumentCopies.removeAll(); self.installedDocumentCopies.removeAll()
-                            self.watchFolder(of: nil)
                         }
                     }
                     result = true

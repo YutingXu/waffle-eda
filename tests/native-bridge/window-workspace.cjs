@@ -686,18 +686,19 @@ require("../support/async-suite.cjs")(async () => {
       localState: {projectWindows: {version: W.version, project, owner: primary, current: detached, saved: []}},
       on(fn) { sessionListeners.add(fn); return () => sessionListeners.delete(fn); },
       draftMetrics: () => ({error: activeError}),
-      setView: async () => true, requireClosure: async () => {}, completeFor: () => true,
+      setView: async () => true, flushDrafts: async () => {}, requireClosure: async () => {}, completeFor: () => true,
       workspaceDocuments: async () => [docs[1]]
     };
     activeWriterSession = writerSession;
     const emit = (ev, detail) => { for (const fn of sessionListeners) fn(ev, detail); };
     const sentBroadcasts = [];
+    let writerRev = 1;
     const writerHost = {
-      project: () => ({id: project, name: "Project", documents: docs}),
-      currentId: () => board, folderProject: () => activeWriterSession, authoredRevision: () => 1,
+      project: () => ({id: project, name: "Project", documents: docs, library: []}),
+      currentId: () => board, folderProject: () => activeWriterSession, authoredRevision: () => writerRev,
       on() {}, onEdit() {}, info: m => { throw Error(m); }, afterWorkspaceGesture: fn => fn()
     };
-    const {client: writerWin} = clientOf({
+    const {client: writerWin, scope: writerScope} = clientOf({
       crypto, WaffleNavHost: writerHost, WafflePrefs: {get: () => true},
       WaffleHost: {async workspaceWindow({operation, value}) {
         if (operation === "describe") return {writer: true, project, window: primary, tab: board};
@@ -798,6 +799,64 @@ require("../support/async-suite.cjs")(async () => {
     recoverResolve?.(mirrorRecover);
     await Promise.resolve();
     assert.equal(mirrorWarnings.length, beforeLazy, "late WaffleRecover load after writer-unavailable does not show stale warning");
+
+    // 6. Detached-window Undo/Redo gates on requesting doc ID with {silent: true} and passes doc ID to editor.historyGo();
+    // mirror arrival terminates any active live session via WaffleKernelHost.get("collab").leave(true).
+    const historyCalls = [], guardCalls = [];
+    writerScope.WaffleKernelHost.provide("collab", Object.freeze({
+      guardDocument(id, opts) {
+        guardCalls.push([id, opts]);
+        return id === board ? "Alice is editing Board." : "";
+      },
+      isDocumentBlocked: id => id === board,
+      guardObjects: () => "",
+      leave: () => {}
+    }));
+    writerHost.historyGo = (dir, tree, reqDoc) => { historyCalls.push([dir, tree, reqDoc]); writerRev++; };
+    const undoAns = await writerWin.serve({from: secondary, value: {kind: "undo", data: {document: schematic}}});
+    assert.equal(undoAns.revision, writerRev, "detached window Undo on unlocked schematic succeeds even when main window's active board is locked");
+    assert.deepEqual(historyCalls, [[-1, null, schematic]], "detached window forwards requesting document ID into editor.historyGo()");
+    assert.deepEqual(guardCalls, [[schematic, {silent: true}]], "detached window checks guardDocument with {silent: true}");
+    const mirrorLeaveCalls = [];
+    mirrorScope.WaffleKernelHost.provide("collab", Object.freeze({leave: immediate => mirrorLeaveCalls.push(immediate)}));
+    await mirrorWin.receive({type: "arrival", tab: schematic});
+    assert.deepEqual(mirrorLeaveCalls, [true], "mirror window arrival tears down live session via collab.leave(true)");
+
+    // 7. M11: detachedTabs() exposes tabs held in detached mirror windows, and crash-recovery replay of an
+    // already-committed edit succeeds even if another peer later locks the document (while new edits are refused).
+    assert.deepEqual([...writerWin.detachedTabs()], [schematic], "detachedTabs() reports detached mirror window tabs");
+    const replayId = uuid(777);
+    const replayOps = [{op: "set", target: "document", id: schematic, path: ["name"], before: "Sheet 1", after: "Sheet 1 Renamed"}];
+    const writerEpochVal = (await writerWin.serve({operation: "snapshot", from: secondary, value: {document: schematic}})).epoch;
+    docs[1].name = "Sheet 1 Renamed"; // already committed before crash
+    writerHost.isDirty = () => false;
+    const prevLazy = globalThis.WaffleLazy;
+    globalThis.WaffleLazy = writerScope.WaffleLazy = {need: async name => name === "WaffleProposal" ? WaffleProposal : globalThis[name], forContent: async () => {}};
+    writerSession.localState.workspacePending = {
+      id: replayId, document: schematic, revision: writerRev, epoch: writerEpochVal,
+      label: "Rename sheet", ops: replayOps
+    };
+    writerScope.WaffleKernelHost.provide("collab", Object.freeze({
+      guardDocument: id => id === schematic ? "Bob is editing Sheet 1." : "",
+      isDocumentBlocked: id => id === schematic,
+      guardObjects: () => "",
+      leave: () => {}
+    }));
+    try {
+      const replayReceipt = await writerWin.serve({from: secondary, value: {kind: "edit", data: writerSession.localState.workspacePending}});
+      assert.equal(replayReceipt.refused, undefined, "M11 replay refused: " + replayReceipt.refused);
+      assert.equal(replayReceipt.id, replayId, "M11: replay of already-committed edit succeeds even when doc is now locked");
+      // A brand-new edit on the locked schematic is still refused before applyChecked.
+      writerSession.localState.workspacePending = null;
+      const newEditAns = await writerWin.serve({from: secondary, value: {kind: "edit", data: {
+        id: uuid(778), document: schematic, revision: writerRev, epoch: writerEpochVal,
+        label: "Second rename", ops: [{op: "set", target: "document", id: schematic, path: ["name"], before: "Sheet 1 Renamed", after: "Sheet 1 Again"}]
+      }}});
+      assert.match(newEditAns.refused || "", /Bob is editing Sheet 1/, "M11: uncommitted edit on locked document is still refused");
+    } finally {
+      globalThis.WaffleLazy = prevLazy;
+      writerScope.WaffleKernelHost.provide("collab", null);
+    }
   }
   console.log("Window workspaces preserve tab ownership, recover removed documents, refresh after writer replacement, and publish the writer's edits only");
 });

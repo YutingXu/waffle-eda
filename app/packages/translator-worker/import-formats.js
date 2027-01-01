@@ -371,7 +371,7 @@ globalThis.WaffleImportFormats = (() => {
   }
   const MAX_FILE = 256 * 1024 * 1024, MAX_SET = 1024 * 1024 * 1024;
   function readSet(files, options = {}) {
-    const results = [], hooks = [];
+    const results = [], hooks = [], together = files?.slice?.();
     budget.used = 0;
     if (!Array.isArray(files) || files.length > 500) throw Error("Choose at most 500 files to import at once.");
     let total = 0;
@@ -391,7 +391,7 @@ globalThis.WaffleImportFormats = (() => {
       }
       const importer = importerFor(f.name, bytes, format);
       try {
-        const r = importer.read(baseName(f.name), bytes, {utf8, unzip, base64, fidelity});
+        const r = importer.read(baseName(f.name), bytes, {utf8, unzip, base64, fidelity, file: f, files: together});
         results.push(scrub(r, fidelity));
         if ("link" in importer && !hooks.includes(importer)) hooks.push(importer);
       } catch (error) {

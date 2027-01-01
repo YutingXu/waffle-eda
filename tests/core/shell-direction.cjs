@@ -33,14 +33,125 @@ const SHELL_PORTS = {
   prefs: "packages/drc/drc-worker.js", // only for the DRC worker; shell/prefs-theme-i18n/{theme,prefs}.js provide "prefs" in the page
 };
 
-// Extract all WaffleKernelHost.{provide,get,when,version} calls in one token stream, following local
-// aliases (including guarded, ternary, parenthesized and destructured), getter helpers, copied and
-// destructured methods, bracket accesses, .call/.apply/.bind, optional chaining, and single-parameter
-// wrappers (including multi-method wrappers).
-function hostPortCalls(tok) {
+// Extract convenience getters/helpers exported by app/kernel/trace/kernel-host.js that read
+// ports via get()/when()/version() internally (methodName -> sorted port list, null if non-literal).
+function hostConveniencePorts(tok) {
   const n = tok.length;
   const P = (k, v) => tok[k]?.t === "p" && tok[k].v === v;
   const I = (k, v) => tok[k]?.t === "id" && (v == null || tok[k].v === v);
+  const match = new Int32Array(n).fill(-1), open = [];
+  for (let k = 0; k < n; k++) {
+    if (tok[k].t !== "p") continue;
+    const v = tok[k].v;
+    if (v === "(" || v === "[" || v === "{") open.push(k);
+    else if (v === ")" || v === "]" || v === "}") { const o = open.pop(); if (o != null) { match[o] = k; match[k] = o; } }
+  }
+  const notMember = k => !(P(k - 1, ".") || P(k - 1, "?."));
+  const ENDS_STMT = t => t.t === "str" || t.t === "num" || t.t === "re" || t.t === "tmpl" ||
+    t.t === "id" && !BEFORE_EXPR.has(t.v) || t.t === "p" && (t.v === ")" || t.v === "]" || t.v === "}");
+  const CONTINUES_LINE = t => t.t === "tmpl" || t.t === "id" && (t.v === "in" || t.v === "instanceof") ||
+    t.t === "p" && !["{", "!", "~", "++", "--", "@", "#"].includes(t.v);
+  function exprEnd(start, limit = n - 1) {
+    for (let j = start; j <= limit; j++) {
+      const t = tok[j];
+      if (j > start && t.line > tok[j - 1].line && ENDS_STMT(tok[j - 1]) && !CONTINUES_LINE(t)) return j - 1;
+      if (t.t !== "p") continue;
+      if ((t.v === "(" || t.v === "[" || t.v === "{") && match[j] > j) { j = match[j]; continue; }
+      if (t.v === ")" || t.v === "]" || t.v === "}" || t.v === "," || t.v === ";") return j - 1;
+    }
+    return limit;
+  }
+  const READ_METHODS = new Set(["get", "when", "version"]);
+  const scanBody = (from, to) => {
+    const ports = new Set(), calls = new Set();
+    for (let j = from; j <= to; j++) {
+      if (!I(j) || !notMember(j) || I(j - 1, "function")) continue;
+      const o = P(j + 1, "?.") ? j + 2 : j + 1;
+      if (!P(o, "(") || match[o] <= o) continue;
+      const name = tok[j].v;
+      if (READ_METHODS.has(name)) {
+        let argEnd = match[o] - 1;
+        for (let a = o + 1; a < match[o]; a++) {
+          if ((P(a, "(") || P(a, "[") || P(a, "{")) && match[a] > a) { a = match[a]; continue; }
+          if (P(a, ",")) { argEnd = a - 1; break; }
+        }
+        ports.add(o + 1 === argEnd && tok[o + 1]?.t === "str" ? tok[o + 1].v : null);
+      } else if (!PORT_METHODS.has(name)) {
+        calls.add(name);
+      }
+    }
+    return {ports, calls};
+  };
+  const defs = new Map();
+  const recordDef = (name, from, to) => {
+    if (PORT_METHODS.has(name)) return;
+    const found = scanBody(from, to), prev = defs.get(name);
+    if (!prev) defs.set(name, found);
+    else { for (const p of found.ports) prev.ports.add(p); for (const c of found.calls) prev.calls.add(c); }
+  };
+  for (let k = 0; k < n; k++) {
+    if (I(k, "function") && I(k + 1) && P(k + 2, "(") && match[k + 2] > k + 2) {
+      const b = match[k + 2] + 1;
+      if (P(b, "{") && match[b] > b) recordDef(tok[k + 1].v, b + 1, match[b] - 1);
+    } else if (P(k, "=>")) {
+      const openP = P(k - 1, ")") && match[k - 1] >= 0 ? match[k - 1] : I(k - 1) ? k - 1 : -1;
+      if (openP >= 2 && P(openP - 1, "=") && I(openP - 2) && notMember(openP - 2)) {
+        const isBlock = P(k + 1, "{") && match[k + 1] > k + 1;
+        recordDef(tok[openP - 2].v, isBlock ? k + 2 : k + 1, isBlock ? match[k + 1] - 1 : exprEnd(k + 1));
+      }
+    }
+  }
+  let freezeObj = -1;
+  for (let k = 0; k < n; k++) {
+    if (I(k, "Object") && P(k + 1, ".") && I(k + 2, "freeze") && P(k + 3, "(") && P(k + 4, "{") && match[k + 4] > k + 4) freezeObj = k + 4;
+  }
+  const exported = new Map();
+  if (freezeObj >= 0) {
+    for (let j = freezeObj + 1; j < match[freezeObj]; j++) {
+      if ((P(j, "(") || P(j, "[") || P(j, "{")) && match[j] > j) { j = match[j]; continue; }
+      if (!I(j) || !(P(j - 1, "{") || P(j - 1, ","))) continue;
+      const key = tok[j].v;
+      if (P(j + 1, ",") || P(j + 1, "}")) exported.set(key, key);
+      else if (P(j + 1, "(") && match[j + 1] > j + 1 && P(match[j + 1] + 1, "{")) {
+        const b = match[j + 1] + 1;
+        recordDef(key, b + 1, match[b] - 1); exported.set(key, key);
+      } else if (P(j + 1, ":")) {
+        const vEnd = exprEnd(j + 2, match[freezeObj] - 1);
+        if (j + 2 === vEnd && I(j + 2)) exported.set(key, tok[j + 2].v);
+        else { recordDef(key, j + 2, vEnd); exported.set(key, key); }
+      }
+    }
+  }
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const info of defs.values()) {
+      for (const callee of info.calls) {
+        const target = defs.get(callee);
+        if (!target) continue;
+        for (const p of target.ports) if (!info.ports.has(p)) { info.ports.add(p); changed = true; }
+      }
+    }
+  }
+  const out = new Map();
+  const names = exported.size ? [...exported.entries()] : [...defs.keys()].map(k => [k, k]);
+  for (const [exp, target] of names) {
+    if (PORT_METHODS.has(exp)) continue;
+    const ports = defs.get(target)?.ports;
+    if (ports?.size) out.set(exp, [...ports].sort((a, b) => a === null ? 1 : b === null ? -1 : a < b ? -1 : 1));
+  }
+  return out;
+}
+
+// Extract all WaffleKernelHost.{provide,get,when,version} calls (and convenience getters extracted
+// from kernel-host.js) in one token stream, following local aliases (including guarded, ternary,
+// parenthesized and destructured), getter helpers, copied and destructured methods, bracket accesses,
+// .call/.apply/.bind, optional chaining, and single-parameter wrappers (including multi-method wrappers).
+function hostPortCalls(tok, conveniencePorts = new Map()) {
+  const n = tok.length;
+  const P = (k, v) => tok[k]?.t === "p" && tok[k].v === v;
+  const I = (k, v) => tok[k]?.t === "id" && (v == null || tok[k].v === v);
+  const isTracked = name => PORT_METHODS.has(name) || conveniencePorts.has(name);
   const match = new Int32Array(n).fill(-1), open = [];
   for (let k = 0; k < n; k++) {
     if (tok[k].t !== "p") continue;
@@ -119,13 +230,13 @@ function hostPortCalls(tok) {
   };
   // Identify a host port-method expression anchored at token k (dot access, bracket access, or methodVar).
   const hostMemberAt = k => {
-    if ((P(k - 1, ".") || P(k - 1, "?.")) && I(k) && PORT_METHODS.has(tok[k].v) && isHostExprEnd(k - 2))
+    if ((P(k - 1, ".") || P(k - 1, "?.")) && I(k) && isTracked(tok[k].v) && isHostExprEnd(k - 2))
       return {methods: [tok[k].v], start: exprStart(k - 2), end: k, line: tok[k].line, key: k};
     if (P(k, "[") && match[k] > k) {
       const h = P(k - 1, "?.") ? k - 2 : k - 1;
       if (isHostExprEnd(h)) {
         if (tok[k + 1]?.t === "str" && k + 2 === match[k]) {
-          return PORT_METHODS.has(tok[k + 1].v)
+          return isTracked(tok[k + 1].v)
             ? {methods: [tok[k + 1].v], start: exprStart(h), end: match[k], line: tok[k].line, key: k}
             : null;
         }
@@ -188,13 +299,13 @@ function hostPortCalls(tok) {
     }
     return null;
   };
-  // Extract destructured PORT_METHODS from an object pattern { ... } starting at braceOpen.
+  // Extract destructured tracked methods from an object pattern { ... } starting at braceOpen.
   const extractDestructuredMethods = braceOpen => {
     let added = false;
     for (let j = braceOpen + 1, depth = 0; j < match[braceOpen]; j++) {
       if (P(j, "{") || P(j, "[") || P(j, "(")) { depth++; continue; }
       if (P(j, "}") || P(j, "]") || P(j, ")")) { depth--; continue; }
-      if (depth === 0 && I(j) && PORT_METHODS.has(tok[j].v) && (P(j - 1, "{") || P(j - 1, ","))) {
+      if (depth === 0 && I(j) && isTracked(tok[j].v) && (P(j - 1, "{") || P(j - 1, ","))) {
         const localTok = P(j + 1, ":") && I(j + 2) ? j + 2 : j;
         declTokens.add(j);
         declTokens.add(localTok);
@@ -209,12 +320,14 @@ function hostPortCalls(tok) {
     for (let j = from; j <= to; j++) {
       const m = hostMemberAt(j);
       if (!m || m.dynamic) continue;
+      const portMethods = m.methods.filter(method => PORT_METHODS.has(method));
+      if (!portMethods.length) continue;
       const call = extractCall(m.end);
       if (!call || !call.arg) continue;
       if (call.arg[0] === call.arg[1] && I(call.arg[0], param)) {
         forwarded.add(m.key);
         declTokens.add(nameTok);
-        for (const method of m.methods) if (addMethodVar(name, method)) found = true;
+        for (const method of portMethods) if (addMethodVar(name, method)) found = true;
       }
     }
     return found;
@@ -315,11 +428,17 @@ function hostPortCalls(tok) {
       continue;
     }
     const call = extractCall(m.end);
-    if (call) {
-      for (const method of m.methods) calls.push({method, name: call.name, line: m.line});
-    } else if (m.isVar || !I(m.start - 1, "typeof")) {
-      // Non-call reference (e.g. ["secret"].map(ask), fn(ask), Host.get passed as a value) fails loudly.
-      for (const method of m.methods) calls.push({method, name: null, line: m.line});
+    for (const method of m.methods) {
+      if (conveniencePorts.has(method)) {
+        if (m.isVar || !I(m.start - 1, "typeof")) {
+          for (const port of conveniencePorts.get(method)) calls.push({method, name: port, line: m.line});
+        }
+      } else if (call) {
+        calls.push({method, name: call.name, line: m.line});
+      } else if (m.isVar || !I(m.start - 1, "typeof")) {
+        // Non-call reference (e.g. ["secret"].map(ask), fn(ask), Host.get passed as a value) fails loudly.
+        calls.push({method, name: null, line: m.line});
+      }
     }
   }
   return calls;
@@ -539,6 +658,45 @@ function countRootPackageRefs(rootScripts, homes) {
   assert.equal(runCheck({
     "shell/s.js": 'WaffleKernelHost.get(name);',
   }, {}).problems.length, 1);
+  // Convenience getters extracted from kernel-host.js are treated as port reads, catching package-provided ports in app/shell
+  const synthConvenience = hostConveniencePorts(scan(`
+    const activeEditor = () => get("editor");
+    const collab = () => get("collab");
+    function pref(k, f) { const P = get("prefs"); return P ? P.get(k, f) : f; }
+    function helper() { return get("indirectPkg"); }
+    const viaHelper = () => helper();
+    const clone = x => x;
+    return Object.freeze({provide, get, version, when, activeEditor, collab, pref, viaHelper, inlinePkg: () => get("inlinePkg"), clone});
+  `));
+  assert.deepEqual([...synthConvenience.entries()], [
+    ["activeEditor", ["editor"]],
+    ["collab", ["collab"]],
+    ["pref", ["prefs"]],
+    ["viaHelper", ["indirectPkg"]],
+    ["inlinePkg", ["inlinePkg"]],
+  ]);
+  const callsWithConv = src => hostPortCalls(scan(src), synthConvenience).map(c => c.method + ":" + c.name);
+  assert.deepEqual(callsWithConv(`
+    WaffleKernelHost.collab();
+    WaffleKernelHost?.["pref"]?.("pcb.grid");
+    const {viaHelper: vh} = WaffleKernelHost; vh();
+    const c = WaffleKernelHost.inlinePkg; c();
+    WaffleKernelHost.clone({});
+    typeof WaffleKernelHost.collab;
+  `), ["collab:collab", "pref:prefs", "viaHelper:indirectPkg", "inlinePkg:inlinePkg"]);
+  const runCheckConv = (filesObj, table) => checkHostPorts(new Map(Object.entries(filesObj).map(([f, s]) => [f, hostPortCalls(scan(s), synthConvenience)])), table);
+  assert.equal(runCheckConv({
+    "packages/p/a.js": 'WaffleKernelHost.provide("collab", {});',
+    "shell/s.js": 'WaffleKernelHost.collab();',
+  }, {}).problems.length, 1, "convenience getter pointing to a package-provided port in app/shell is caught");
+  assert.equal(runCheckConv({
+    "packages/p/a.js": 'WaffleKernelHost.provide("indirectPkg", {});',
+    "shell/s.js": 'const {viaHelper} = WaffleKernelHost; viaHelper();',
+  }, {}).problems.length, 1, "destructured convenience getter pointing to a package-provided port in app/shell is caught");
+  assert.deepEqual(runCheckConv({
+    "shell/e.js": 'WaffleKernelHost.provide("editor", {});',
+    "shell/s.js": 'WaffleKernelHost.activeEditor();',
+  }, {}).problems, [], "convenience getter pointing to a shell-provided port is allowed");
 
   // 5. App-root package reference counting
   const rootCounts = countRootPackageRefs([
@@ -570,11 +728,12 @@ assert.deepEqual(ratchetProblems, [], "\n" + ratchetProblems.join("\n"));
 if (fallen.length) assert.fail(lower(fallen));
 
 // ---- 2. WaffleKernelHost port checks ---------------------------------------------------------
+const conveniencePorts = hostConveniencePorts(tokensOf(KERNEL_HOST_FILE));
 const portFiles = [...files, INLINE].filter(f => !GENERATED_ROOT.has(f) && !WORKER_SOURCE.test(f) && !f.startsWith("extensions/"));
 const callsByFile = new Map();
 for (const f of portFiles) {
   if (!source(f).includes("WaffleKernelHost")) continue;
-  const calls = hostPortCalls(tokensOf(f));
+  const calls = hostPortCalls(tokensOf(f), conveniencePorts);
   if (calls.length) callsByFile.set(f, calls);
 }
 const ports = checkHostPorts(callsByFile, SHELL_PORTS);

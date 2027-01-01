@@ -82,5 +82,44 @@ globalThis.WaffleAltiumNetCase = (() => {
     if([...to.values(),...back.values()].some(s=>s.size>1))return {name:same,net:same,joined:met};
     return {name,net:n=>to.has(n)?[...to.get(n)][0]:name(n),joined:joined(model,drawing(model),after)};
   }
-  return {joins,apartNames};
+  // Under the global net scope Altium joins the net labels of one name on all sheets, Waffle those of one channel. For the sheets
+  // that are written once for each place (copies(instance)), a label that is on several nets gets the name of its net, if that
+  // leaves the net whole: a power port, a port or a bus that leaves the sheet can need the label's own name.
+  // name(n): any name as written. texts: Map(instance id => Map(label => new name)). joined: the nets that Altium still joins.
+  function channelNames(project,copies,name) {
+    const H=WaffleHierarchy,{instances}=H.instancesCached(project);
+    if(!instances.some(i=>i.channelScope)||H.effectiveScope(project,H.scopeSetting(project))!=="global")return {texts:new Map(),joined:[]};
+    const now=H.compile(project),sheets=new Set(project.documents.filter(d=>d.kind==="schematic")),taken=spelled(sheets,new Map(project.library.map(d=>[d.id,d])));
+    const labels=new Map(),owner=new Map(now.nets.map(n=>[capitals(n.name),n])),uses=[];
+    const each=run=>{for(const n of now.nets)for(const {inst,net} of n.local)for(const s of net.sources)if(s.type==="label")run(n,inst,s.name);};
+    each((n,inst,label)=>{const k=capitals(label);labels.set(k,(labels.get(k)||new Set()).add(n));});
+    const given=new Map(now.nets.map(n=>[n,new Map()]));
+    each((n,inst,label)=>{
+      if(!copies(inst)||labels.get(capitals(label)).size<2)return;
+      const own=given.get(n),base=label+inst.suffix;
+      if(!own.has(label)){
+        let text=n.sourceName===base?n.name:base;
+        for(let k=2;taken.has(capitals(text))||(owner.get(capitals(text))??n)!==n;k++)text=base+"_"+k;
+        owner.set(capitals(text),n);own.set(label,text);
+      }
+      uses.push({net:n.name,inst,label,text:own.get(label),shared:n.candidates.some(c=>c.type!=="label"&&c.name===label)});
+    });
+    for(let all=uses;;){
+      const texts=new Map(),docs=new Map();
+      for(const {inst,label,text} of all)texts.set(inst.id,(texts.get(inst.id)||new Map()).set(label,text));
+      // The sheets as written: each place is a sheet of its own, and no label belongs to a channel.
+      for(const {id,doc} of instances){
+        const to=n=>texts.get(id)?.get(n)??n;
+        docs.set(id,{...doc,id,items:!texts.has(id)?doc.items:doc.items.map(i=>H.sourceType(i)==="label"?{...i,text:to(i.text)}:i.kind==="wire"&&i.net?{...i,net:to(i.net)}:i)});
+      }
+      const model=renamed({...project,documents:[...docs.values()]},new Set(docs.values()),n=>capitals(name(n))),byId=new Map(model.documents.map(d=>[d.id,d])),placed=new Map();
+      for(const i of instances)placed.set(i.id,{...i,doc:byId.get(i.id),parent:i.parent&&placed.get(i.parent.id),channelScope:""});
+      const after=H.compile(model,{scope:"global",structure:{instances:[...placed.values()],roots:[],issues:[]}});
+      // Of a net that comes apart, first the labels that share their name with another object get it back, then all.
+      const apart=meet(after,now),cut=u=>apart.get(u.net)?.size>1,first=new Set(all.filter(u=>u.shared&&cut(u)).map(u=>u.net)),whole=all.filter(u=>!cut(u)||!u.shared&&first.has(u.net));
+      if(whole.length===all.length)return {texts,joined:[...meet(now,after).values()].filter(s=>s.size>1).map(s=>[...s].sort())};
+      all=whole;
+    }
+  }
+  return {joins,apartNames,channelNames};
 })();

@@ -968,9 +968,9 @@ module.exports = async function liveTools(browser, share = 1, shares = 1) {
     });
     await check("press: a design that takes no edit keeps its " + name + ", and says why", async () => {
       const points = await start();
-      await inPage(() => { globalThis.__lock = globalThis.WaffleCollabLock; globalThis.WaffleCollabLock = {guard:() => "Someone else edits this."}; });
+      await inPage(() => { globalThis.__collab = globalThis.WaffleKernelHost.provide("collab", {guardDocument: () => "Someone else edits this.", isDocumentBlocked: () => true, lockingActive: () => true}); });
       try { assert.deepEqual(await tries(points), [false, false]); assert.match(await status(), /Someone else edits this/); }
-      finally { await inPage(() => { globalThis.WaffleCollabLock = __lock; }); }
+      finally { await inPage(() => { globalThis.WaffleKernelHost.provide("collab", __collab); }); }
     });
     await check("press: with Pan, a drag that starts on a " + name + " moves the view", async () => {
       const points = await start(), camera = () => inPage(() => JSON.stringify(WaffleNavHost.view().camera())), before = await design(); await act("pan");
@@ -1021,9 +1021,9 @@ module.exports = async function liveTools(browser, share = 1, shares = 1) {
   });
   await check("press: a board of a panel that takes no edit is picked, also by a hand that slips", async () => {
     await panelDrag(); const p = await inPage(() => { const h = WaffleNavHost, c = WafflePanel.layout(h.project(), h.doc()).instances[0].box; return [(c[0] + c[2]) / 2, (c[1] + c[3]) / 2]; });
-    await inPage(() => { globalThis.__lock = globalThis.WaffleCollabLock; globalThis.WaffleCollabLock = {guard:() => "Someone else edits this."}; });
+    await inPage(() => { globalThis.__collab = globalThis.WaffleKernelHost.provide("collab", {guardDocument: () => "Someone else edits this.", isDocumentBlocked: () => true, lockingActive: () => true}); });
     try { const [x, y] = await at(p); await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 6, y); await page.mouse.up(); await wait(150); assert.match(await inPage(() => document.querySelector("#inspector").textContent), /row 1, column 1/i); }
-    finally { await inPage(() => { globalThis.WaffleCollabLock = __lock; }); }
+    finally { await inPage(() => { globalThis.WaffleKernelHost.provide("collab", __collab); }); }
   });
   await check("press: Move Room carries the room with the pointer, and rings what it snaps to in the same step", async () => {
     await roomDrag(); await act("room-move"); await click([20, 20]);
@@ -1364,8 +1364,8 @@ module.exports = async function liveTools(browser, share = 1, shares = 1) {
   });
   await check("press: a lasso drag selects on a locked board, and with Control it takes out of the selection", async () => {
     const around = async () => { await move(RING[0]); await page.mouse.down(); for (const p of [...RING.slice(1), [25, 21]]) await move(p); await page.mouse.up(); await wait(120); };
-    await setup([{...VIA, x:30, y:25}, VIA]); await inPage(() => { globalThis.lockWas = globalThis.WaffleCollabLock; globalThis.WaffleCollabLock = {guard:() => "Locked."}; });
-    try { await act("lasso-select", 150); await around(); assert.equal(await selected(), "v"); assert.equal(await lassoOn(), false); } finally { await inPage(() => { globalThis.WaffleCollabLock = lockWas; }); }
+    await setup([{...VIA, x:30, y:25}, VIA]); await inPage(() => { globalThis.collabWas = globalThis.WaffleKernelHost.provide("collab", {guardDocument: () => "Locked.", isDocumentBlocked: () => true, lockingActive: () => true}); });
+    try { await act("lasso-select", 150); await around(); assert.equal(await selected(), "v"); assert.equal(await lassoOn(), false); } finally { await inPage(() => { globalThis.WaffleKernelHost.provide("collab", collabWas); }); }
     await setup([{...VIA, x:30, y:25}, {...VIA, id:"w", x:50, y:10}], ["v", "w"]); await act("lasso-select", 150);
     await page.keyboard.down("Control"); try { await around(); } finally { await page.keyboard.up("Control"); } assert.equal(await selected(), "w"); assert.equal(await menus(), 0);
   });

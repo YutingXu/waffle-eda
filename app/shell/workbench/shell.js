@@ -151,7 +151,7 @@ globalThis.WaffleShell = (() => {
     decorateInspector();
   }
 
-  const animatedDetails = ".project-tree,.tree-folder,.inspector-disclosure";
+  const animatedDetails = ".project-tree,.inspector-disclosure";
 
   const {FIELD, visible, available, disclosed, focusableFromMarkup, dialog, confirm, adoptDialog, openDialog, setupDialogs} = WaffleUI;
   function focusEditor() {

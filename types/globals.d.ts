@@ -1207,6 +1207,7 @@ declare var WaffleMCADStep: WaffleGen<"WaffleMCADStep">; // app/mcad-step.js
 declare var WaffleMerge3: WaffleGen<"WaffleMerge3">; // app/merge3.js
 declare var WaffleMergeDriver: WaffleGen<"WaffleMergeDriver">; // app/merge3.js
 declare var WaffleMentions: WaffleGen<"WaffleMentions">; // app/packages/notebook-authoring/mentions.js
+declare var WaffleMentionsParse: WaffleGen<"WaffleMentionsParse">; // app/shared/encoding-crypto/mentions-parse.js
 declare var WaffleMergeUI: WaffleGen<"WaffleMergeUI">; // app/merge-ui.js
 declare var WaffleMessages: WaffleGen<"WaffleMessages">; // app/messages.js
 declare var WaffleMinimap: WaffleGen<"WaffleMinimap">; // app/minimap.js
@@ -1496,6 +1497,7 @@ declare var WaffleTranslatorTable: WaffleGen<"WaffleTranslatorTable">; // app/tr
 declare var WaffleTranslatorWorkerModules: WaffleGen<"WaffleTranslatorWorkerModules">; // app/translator-worker-modules.js
 declare var WaffleTutorial: WaffleGen<"WaffleTutorial">; // app/tutorial.js
 declare var WaffleFixedJournal: WaffleGen<"WaffleFixedJournal">; // app/kernel/journal/fixed-journal.js
+declare var WaffleJournalDiff: WaffleGen<"WaffleJournalDiff">; // app/kernel/journal/journal-diff.js
 declare var WaffleJournal: WaffleGen<"WaffleJournal">; // app/kernel/journal/journal.js
 declare var WaffleKernelHost: WaffleGen<"WaffleKernelHost">; // app/kernel/trace/kernel-host.js
 declare var WaffleUndoStore: WaffleGen<"WaffleUndoStore">; // app/undo-store.js

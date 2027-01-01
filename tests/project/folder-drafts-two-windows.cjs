@@ -664,12 +664,13 @@ async function scenarios() {
   for (const withLock of [false, true]) await withTwo({openTwo: false}, async ({storage, one: w, run}) => {
     const {session, before} = w, p = proj(w), board = docOf(w, "pcb"), sheet = docOf(w, "schematic"), asked = [];
     const putBack = owner => { edit(w, q => Object.assign(q.documents.find(d => d.id === board.id), clone(owner))); return true; };
-    await withGlobals(withLock ? {WaffleCollabLock: {active: () => true,
-      async beforeSave(_a, ids) { asked.push([...ids]); if (ids.has(board.id)) throw Error("Locked " + board.name); }}} : {}, async () => {
+    const priorCollab = withLock ? globalThis.WaffleKernelHost.provide("collab", {lockingActive: () => true,
+      async beforeSave(_a, ids) { asked.push([...ids]); if (ids.has(board.id)) throw Error("Locked " + board.name); }}) : null;
+    try {
       await ed(w, run); edit(w, () => { sheet.name = "Saved sheet"; }); let saving; before.set("reply:savedOwner", () => { saving = session.save({all: true}); });
       assert.equal(await session.discardDocument(board.id, putBack), true); await saving; assert.ok(!session.dirty && !tagsOf(p).size);
       if (withLock) assert.deepEqual([asked, session.metrics().lastSave.ownerIds.join()], [[[sheet.id]], sheet.id]);
-    });
+    } finally { if (withLock) globalThis.WaffleKernelHost.provide("collab", priorCollab); }
     const disk = await reopen(storage, "2"); assert.deepEqual([tags(disk), disk.documents.find(d => d.id === sheet.id).name], [[], "Saved sheet"]);
     if (!withLock) {
       await ed(w, run); const saving = session.save({all: true}); await assert.rejects(session.discardDocument(board.id, () => assert.fail("behind save")), /changed during review/);

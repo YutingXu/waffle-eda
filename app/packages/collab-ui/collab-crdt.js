@@ -45,17 +45,30 @@ if (!globalThis.WaffleOrderKeys && typeof require === "function") require("../..
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleLayers && typeof require === "function") require("../../kernel/model/layers.js");
 if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../../kernel/records/revision-record.js");
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 globalThis.WaffleCollabCRDT = (() => {
-  const Layers = globalThis.WaffleLayers;
+  const Layers = globalThis.WaffleLayers, Copper = globalThis.WaffleCopper;
   const LIB = "#library", DOCS = "#documents", COMPAT = "atriumCompat", FORMAT_KEYS = new Set(["format", "formatVersion", "version", "compatibleWith"]);
   // The project fields that are not registers of the session: the lists of objects, and the board revisions with their
   // chunks, which each window reads from its own folder. Those can pass the 1 MB a value may carry, and a session refuses
   // every revision change (revisions-ui.js), so a session never sends them, ignores them from an older peer and leaves
   // them where they are when it patches. Every loop over a project's fields takes sharedKeys.
-  const UNSHARED = new Set(["documents", "library", ...globalThis.WaffleRevisionRecord.history]);
+  const UNSHARED = new Set([
+    "documents", "library", "activeVariant", "variantApplied", "ui", "view", "history", "layerSpellings",
+    ...globalThis.WaffleRevisionRecord.history
+  ]);
+  const ART_SIG = "$sourcePourSignature";
+  const isDerivedItemField = (o, k) => k === "copperBasis" && o?.kind === "polygon";
+  function withoutCopperBasis(o) {
+    if (!isObj(o) || o.kind !== "polygon" || !own(o, "copperBasis")) return o;
+    const {copperBasis: _, ...rest} = o;
+    return rest;
+  }
+  const PATH_KINDS = new Set(["wire", "track", "graphic", "polygon", "bus", "signalharness"]);
+  const REM_CHUNK = 64;
   const sharedKeys = (...projects) => new Set(projects.flatMap(Object.keys).filter(k => !UNSHARED.has(k)));
   const maxAuthors = 256;
-  const LIMITS = Object.freeze({ops: 20000, value: 1 << 20, depth: 24, id: 128, key: 64, log: 4000, points: 100000, undo: 200,
+  const LIMITS = Object.freeze({ops: 20000, value: 1 << 20, body: 8 * 1024 * 1024, depth: 24, id: 128, key: 64, log: 4000, points: 100000, undo: 200,
     authors: maxAuthors, writers: maxAuthors + 1, clock: 2 ** 48, skew: 1e6, gap: 40000, objects: 2e6});
   const KEY = /^[A-Za-z0-9_$][A-Za-z0-9_$.-]{0,63}$/, BAD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
   const ID = /^[\x21-\x7e]{1,128}$/;
@@ -103,11 +116,99 @@ globalThis.WaffleCollabCRDT = (() => {
     throw Error("value type");
   }
 
+  // Strip derived/source-fill poured copper caches from pcbDrawing via WaffleCopper (single owner)
+  // while coupling static imported copper artwork atomically with its validation signature.
+  function authoredPcbDrawing(v, sig) {
+    if (!isObj(v)) return v;
+    const clean = own(v, ART_SIG) ? {...v} : v;
+    if (clean !== v) delete clean[ART_SIG];
+    let {authored, staticPours} = Copper.splitDrawing(clean);
+    if (authored === undefined && isObj(clean.annotations)) authored = {annotations: clean.annotations};
+    if (!staticPours) return authored;
+    const stamp = sig !== undefined ? sig : v[ART_SIG];
+    return stamp !== undefined ? {...(authored || {}), [ART_SIG]: stamp} : authored;
+  }
+  const docArtworkStamp = (doc, refDoc) =>
+    Copper.hasLivePours(doc?.pcbDrawing) && refDoc?.sourcePourSignature !== undefined ? refDoc.sourcePourSignature : doc?.sourcePourSignature;
+  function authoredDocField(doc, k, v, refDoc) {
+    if (k === "items" || k === "sourcePourSignature" || k === "layerSpellings" || v === undefined) return undefined;
+    if (k === "pcbDrawing") return authoredPcbDrawing(v, docArtworkStamp(doc, refDoc));
+    return v;
+  }
+  const mergePcbDrawing = (existing, incoming) => Copper.mergeDrawing(existing, incoming === undefined ? undefined : clone(incoming));
+  function withoutLayerSpellings(o) {
+    if (!isObj(o) || !own(o, "layerSpellings")) return o;
+    const {layerSpellings: _, ...rest} = o;
+    return rest;
+  }
+  const utf8Encoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
+  function utf8Bytes(str) {
+    if (utf8Encoder) return utf8Encoder.encode(str).length;
+    let bytes = 0;
+    for (let i = 0; i < str.length; i++) {
+      const code = str.charCodeAt(i);
+      if (code < 0x80) bytes += 1;
+      else if (code < 0x800) bytes += 2;
+      else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+        const next = str.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) { bytes += 4; i++; continue; }
+        bytes += 3;
+      } else bytes += 3;
+    }
+    return bytes;
+  }
+  function jsonBytes(v) {
+    const s = JSON.stringify(v);
+    return s ? utf8Bytes(s) : 0;
+  }
+  function valueExceeds(v, limit = LIMITS.value) {
+    if (v == null || typeof v === "boolean" || typeof v === "number") return false;
+    if (typeof v === "string") {
+      if (v.length > limit) return true;
+      if (v.length * 6 + 2 <= limit) return false;
+      return jsonBytes(v) > limit;
+    }
+    const s = JSON.stringify(v);
+    if (s.length > limit) return true;
+    return s.length * 3 > limit && utf8Bytes(s) > limit;
+  }
+  const OP_BODY_LIMIT = LIMITS.body - 256;
+  function sizeLimitError(objectId, key, bytes, limit = LIMITS.value) {
+    return Object.assign(
+      new RangeError("One change is too large to share (" + (objectId || "project") + (key ? "." + key : "") + ")."),
+      {code: "value_limit", objectId: objectId || null, key: key || null, bytes, limit}
+    );
+  }
+  const isPointPair = v => Array.isArray(v) && v.length === 2 && typeof v[0] === "number" && typeof v[1] === "number";
+  function checkOpSizes(op, {local = false, stampOverhead = 0} = {}) {
+    const fail = (key, bytes, limit) => {
+      if (local) throw sizeLimitError(op.o, key, bytes, limit);
+      throw Error("value too large");
+    };
+    if (own(op, "v") && valueExceeds(op.v)) fail(op.k, jsonBytes(op.v), LIMITS.value);
+    if (op.f) for (const [k, v] of Object.entries(op.f)) if (valueExceeds(v)) fail(k, jsonBytes(v), LIMITS.value);
+    if (op.s) for (const [k, list] of Object.entries(op.s)) {
+      if (list.length > LIMITS.points) fail(k, list.length, LIMITS.points);
+      for (let i = 0; i < list.length; i++) if (!isPointPair(list[i]) && valueExceeds(list[i])) fail(k, jsonBytes(list[i]), LIMITS.value);
+      if (valueExceeds(list, LIMITS.value * 8)) fail(k, jsonBytes(list), LIMITS.value * 8);
+    }
+    if (local && (op.t === "add" || op.f || op.s)) {
+      const total = jsonBytes(op) + stampOverhead;
+      if (total > OP_BODY_LIMIT) fail(op.k || op.t, total, OP_BODY_LIMIT);
+    }
+  }
+
   // ------------------------------------------------------------------ clocks
   // ts = {c: Lamport counter, r: replica id}; total order, replica id breaks ties.
   const cmp = (a, b) => a.c - b.c || (a.r < b.r ? -1 : a.r > b.r ? 1 : 0);
   const newer = (a, b) => !b || cmp(a, b) > 0;
   const seed = {c: 0, r: "~"};
+  // Deterministic tie-break when two writes share the exact same (c, r) stamp.
+  function sameAuthorBetter(aAt, aV, bAt, bV) {
+    const aa = aAt ?? -1, ba = bAt ?? -1;
+    if (aa !== ba) return aa > ba;
+    return (aV === undefined ? "" : "v:" + canon(aV)) > (bV === undefined ? "" : "v:" + canon(bV));
+  }
 
   // Keep the newest contribution per author only on contested or rewound registers.
   // 'at' ranks the original edit; 'c' orders that author's writes and undo commands.
@@ -127,11 +228,13 @@ globalThis.WaffleCollabCRDT = (() => {
   }
   function writeReg(reg, v, ts, at = ts.c) {
     if (!reg?.writers && at === ts.c && (!reg || reg.ts.r === ts.r)) {
-      return !reg || newer(ts, reg.ts) ? {v, ts} : reg;
+      if (!reg || newer(ts, reg.ts)) return {v, ts};
+      if (cmp(ts, reg.ts) === 0 && sameAuthorBetter(at, v, reg.ts.c, reg.v)) return {v, ts};
+      return reg;
     }
     const previous = reg?.writers || (reg && reg.ts.c >= 0 ? [contribution(reg, reg.ts.r)] : []);
     const i = previous.findIndex(w => w.r === ts.r);
-    if (i >= 0 && previous[i].c >= ts.c) return reg;
+    if (i >= 0 && (previous[i].c > ts.c || previous[i].c === ts.c && !sameAuthorBetter(at, v, previous[i].at, previous[i].v))) return reg;
     const writers = [...previous];
     const w = {r: ts.r, c: ts.c, at, v};
     if (i < 0) writers.push(w); else writers[i] = w;
@@ -142,15 +245,22 @@ globalThis.WaffleCollabCRDT = (() => {
     if (!other.writers) return writeReg(local, other.v, other.ts);
     const byAuthor = new Map();
     for (const w of local.writers || (local.ts.c >= 0 ? [contribution(local, local.ts.r)] : [])) byAuthor.set(w.r, w);
-    for (const w of other.writers) if ((byAuthor.get(w.r)?.c ?? -1) < w.c) byAuthor.set(w.r, w);
+    for (const w of other.writers) {
+      const cur = byAuthor.get(w.r);
+      if (!cur || cur.c < w.c || cur.c === w.c && sameAuthorBetter(w.at, w.v, cur.at, cur.v)) byAuthor.set(w.r, w);
+    }
     return fromWriters([...byAuthor.values()]);
+  }
+  function mapRegValue(reg, fn) {
+    if (!reg.writers) return {v: fn(reg.v), ts: reg.ts};
+    return fromWriters(reg.writers.map(w => ({...w, v: fn(w.v)})));
   }
   // Deletion is the union of independent authors' cuts. Undo removes only one
   // author's cut. 'fixed' preserves a tombstone imported from an older snapshot.
   function markDeletion(map, key, ts, on, fixed) {
     let entry = map.get(key) || {fixed, writers: []};
     const i = entry.writers.findIndex(w => w.r === ts.r);
-    if (i < 0 || ts.c > entry.writers[i].c) {
+    if (i < 0 || ts.c > entry.writers[i].c || ts.c === entry.writers[i].c && on && !entry.writers[i].on) {
       let writers = [...entry.writers]; writers[i < 0 ? writers.length : i] = {r: ts.r, c: ts.c, on};
       if (writers.length > LIMITS.writers) writers = writers.sort(newestFirst).slice(0, LIMITS.writers);
       entry = {fixed: entry.fixed, writers}; map.set(key, entry);
@@ -158,7 +268,8 @@ globalThis.WaffleCollabCRDT = (() => {
     return entry.fixed || entry.writers.some(w => w.on);
   }
   function markCreation(map, key, ts, at, on) {
-    if (ts.c > (map.get(key)?.c ?? -1)) map.set(key, {r: ts.r, c: ts.c, at, on});
+    const cur = map.get(key);
+    if (!cur || ts.c > cur.c || ts.c === cur.c && (at > cur.at || at === cur.at && on && !cur.on)) map.set(key, {r: ts.r, c: ts.c, at, on});
   }
 
   // ------------------------------------------------------------------ fractional index
@@ -282,7 +393,9 @@ globalThis.WaffleCollabCRDT = (() => {
 
   // ------------------------------------------------------------------ operation checks
   // Remote operations are untrusted: exact shapes, bounded sizes, safe keys and ids.
-  function checkTs(ts) { if (!isObj(ts) || !Number.isSafeInteger(ts.c) || ts.c < 0 || ts.c > LIMITS.clock || typeof ts.r !== "string" || !ID.test(ts.r)) throw Error("op clock"); }
+  function checkTs(ts) {
+    if (!isObj(ts) || !Number.isSafeInteger(ts.c) || ts.c < 0 || ts.c > LIMITS.clock || typeof ts.r !== "string" || !ID.test(ts.r) || ts.r === "~" && ts.c > 0) throw Error("op clock");
+  }
   // Review IDs use a different reserved prefix from widget rows and ordinary
   // design objects. The native review.records map and its reply IDs remain portable.
   const REVIEW = "\x1e", reviewId = id => typeof id === "string" && /^[\w-]{1,80}$/.test(id) && !BAD_KEYS.has(id);
@@ -345,22 +458,46 @@ globalThis.WaffleCollabCRDT = (() => {
     return out;
   }
   const virtualRows = (parent, rows) => rows.map(r=>({...r,id:parent+sep+r.id}));
-  const checkKey = k => { if (typeof k !== "string" || !KEY.test(k) || BAD_KEYS.has(k)) throw Error("op key"); };
+  const checkKey = (k, kind = "op") => { if (typeof k !== "string" || !KEY.test(k) || BAD_KEYS.has(k)) throw Error(kind + " key"); };
+  const checkMetaKey = (k, kind = "op") => { checkKey(k, kind); if (k === "documents" || k === "library") throw Error(kind + " key"); };
+  const checkFieldKey = (k, seq = false, kind = "op") => {
+    checkKey(k, kind);
+    if (k === "id" || k === "items" || seq && (k.startsWith(propertyPrefix) || k.startsWith(listPrefix))) throw Error(kind + " key");
+  };
+  const checkTags = tags => {
+    if (!Array.isArray(tags) || tags.length > LIMITS.authors) throw Error("op tags");
+    for (const t of tags) checkId(t, "tag");
+  };
+  function parseExtra(e) {
+    if (typeof e !== "string") throw Error("snapshot sequence");
+    const colon = e.lastIndexOf(":");
+    if (colon <= 0) throw Error("snapshot sequence");
+    const r = e.slice(0, colon), suffix = e.slice(colon + 1);
+    if (!/^[1-9]\d*$/.test(suffix)) throw Error("snapshot sequence");
+    const n = Number(suffix);
+    if (!Number.isSafeInteger(n)) throw Error("snapshot sequence");
+    return [r, n];
+  }
   const checkElem = e => { if (typeof e !== "string" || !/^\d{1,15}\.[\x21-\x7e]{1,128}\.\d{1,6}$/.test(e)) throw Error("op element"); };
   const isRank = (n, max) => n === null || (Number.isSafeInteger(n) && n >= 0 && n <= max);
   const registerKinds = new Set(["meta", "set", "pos", "pset"]);
+  function checkParent(o, p, kind) {
+    if (isReviewRow(o) !== (p === REVIEW)) throw Error(kind + " review parent");
+    const row = widgetPath(o);
+    if (row ? row.slice(0, 3).join(sep) !== p : widgetPath(p)) throw Error(kind + " widget parent");
+  }
   function checkUndo(op) {
     if (!Number.isSafeInteger(op.at) || op.at < 1 || op.at >= op.ts.c || typeof op.on !== "boolean") throw Error("undo target");
     if (op.a !== "meta") checkId(op.o, "object");
-    if (["meta", "set", "pset", "ins", "del"].includes(op.a)) checkKey(op.k);
-    if (op.a === "meta" && ["documents", "library"].includes(op.k) || op.a === "set" && ["id", "items"].includes(op.k)) throw Error("op key");
+    if (op.a === "meta") checkMetaKey(op.k);
+    else if (op.a === "set") checkFieldKey(op.k, false);
+    else if (op.a === "pset" || op.a === "ins" || op.a === "del") checkFieldKey(op.k, true);
     if (["pset", "ins", "del"].includes(op.a)) checkElem(op.e);
     if (registerKinds.has(op.a)) {
       if (!isRank(op.rank, op.at) || (op.on && op.rank !== op.at)) throw Error("undo rank");
       if (op.a === "pos" && op.rank !== null && !validPos(op.v)) throw Error("op pos");
     } else if (op.a === "rem") {
-      if (!Array.isArray(op.tags) || op.tags.length > 64) throw Error("op tags");
-      op.tags.forEach(t => checkId(t, "tag"));
+      checkTags(op.tags);
     } else if (op.a === "ins") {
       if (op.e !== op.at + "." + op.ts.r + ".0") throw Error("undo author");
     } else if (op.a === "add") {
@@ -369,7 +506,8 @@ globalThis.WaffleCollabCRDT = (() => {
           const r = op.move[key];
           if (!isObj(r) || !isRank(r.at, op.at)) throw Error("undo location");
           if (r.at !== null && key === "pos" && !validPos(r.v)) throw Error("op pos");
-          if (r.at !== null && key === "p") checkId(r.v, "location");
+          if (r.at !== null && key === "p") { checkId(r.v, "location"); checkParent(op.o, r.v, "op"); }
+          if (own(r, "v")) r.v = cleanValue(r.v);
         }
       }
     } else if (op.a !== "del") throw Error("undo kind");
@@ -377,29 +515,26 @@ globalThis.WaffleCollabCRDT = (() => {
   function checkOp(op) {
     if (!isObj(op)) throw Error("op");
     checkTs(op.ts);
-    if (!Number.isSafeInteger(op.n) || op.n < 1) throw Error("op sequence");
+    if (op.ts.c < 1 || op.ts.r === "~") throw Error("op clock");
+    if (!Number.isSafeInteger(op.n) || op.n < 1 || op.n > LIMITS.clock) throw Error("op sequence");
+    if (op.floor !== undefined && (!Number.isSafeInteger(op.floor) || op.floor < 1 || op.floor >= op.n || op.floor >= op.ts.c)) throw Error("op sequence");
     switch (op.t) {
       case "undo": checkUndo(op); break;
-      case "meta": checkKey(op.k); if (op.k === "documents" || op.k === "library") throw Error("op key"); break;
+      case "meta": checkMetaKey(op.k); break;
       case "add":
         checkId(op.o, "object"); checkId(op.tag, "tag");
         if (op.tag !== op.ts.c + "@" + op.ts.r) throw Error("op tag");
-        if (op.p != null) {
-          checkId(op.p, "parent");
-          if (isReviewRow(op.o) !== (op.p === REVIEW)) throw Error("op review parent");
-          const row = widgetPath(op.o);
-          if (row ? row.slice(0,3).join(sep) !== op.p : widgetPath(op.p)) throw Error("op widget parent");
-        }
-        if (op.f != null) { if (!isObj(op.f)) throw Error("op fields"); for (const k of Object.keys(op.f)) checkKey(k); }
-        if (op.s != null) { if (!isObj(op.s)) throw Error("op sequences"); for (const k of Object.keys(op.s)) { checkKey(k); if (!Array.isArray(op.s[k]) || op.s[k].length > LIMITS.points) throw Error("op points"); } }
+        if (op.p != null) { checkId(op.p, "parent"); checkParent(op.o, op.p, "op"); }
+        if (op.f != null) { if (!isObj(op.f)) throw Error("op fields"); for (const k of Object.keys(op.f)) checkFieldKey(k, false); }
+        if (op.s != null) { if (!isObj(op.s)) throw Error("op sequences"); for (const k of Object.keys(op.s)) { checkFieldKey(k, true); if (!Array.isArray(op.s[k]) || op.s[k].length > LIMITS.points) throw Error("op points"); } }
         if (op.pos != null && !validPos(op.pos)) throw Error("op pos");
         break;
-      case "rem": checkId(op.o, "object"); if (!Array.isArray(op.tags) || op.tags.length > 64) throw Error("op tags"); op.tags.forEach(t => checkId(t, "tag")); break;
-      case "set": checkId(op.o, "object"); checkKey(op.k); if (op.k === "id" || op.k === "items") throw Error("op key"); if (op.base !== undefined) checkTs(op.base); break;
+      case "rem": checkId(op.o, "object"); checkTags(op.tags); break;
+      case "set": checkId(op.o, "object"); checkFieldKey(op.k, false); if (op.base !== undefined) checkTs(op.base); break;
       case "pos": checkId(op.o, "object"); if (!validPos(op.v)) throw Error("op pos"); break;
-      case "ins": checkId(op.o, "object"); checkKey(op.k); checkElem(op.e); if (op.after != null) checkElem(op.after);
+      case "ins": checkId(op.o, "object"); checkFieldKey(op.k, true); checkElem(op.e); if (op.after != null) checkElem(op.after);
         if (op.e !== op.ts.c + "." + op.ts.r + ".0") throw Error("op element"); break;
-      case "del": case "pset": checkId(op.o, "object"); checkKey(op.k); checkElem(op.e); break;
+      case "del": case "pset": checkId(op.o, "object"); checkFieldKey(op.k, true); checkElem(op.e); break;
       default: throw Error("op type");
     }
     if (own(op, "v")) op.v = cleanValue(op.v);
@@ -411,19 +546,22 @@ globalThis.WaffleCollabCRDT = (() => {
   // ------------------------------------------------------------------ replica
   function create(o = {}) {
     const replica = String(o.replica || ("r" + Math.random().toString(36).slice(2, 10)));
-    if (!ID.test(replica) || replica.includes(".")) throw Error("A replica id is 1–128 printable characters without dots.");
+    if (!ID.test(replica) || replica.includes(".") || replica === "~") throw Error("A replica id is 1–128 printable characters without dots.");
     const validate = o.validate !== undefined ? o.validate : ((p, options) => globalThis.Waffle?.validate?.(p, options));
     // The materialised view is kept between edits and brought up to date for the objects an
     // edit touched (refresh). Model validation of those objects uses Waffle.validate's scoped
     // mode, so only the default validator (or none) allows it; o.incremental: false always
     // rebuilds the view (the reference path the differential test compares against).
     const incremental = o.incremental !== false && (o.validate === undefined || o.validate === null);
-    // o.owner: the replica id allowed to change the format stamp (FORMAT_KEYS). o.ownSeq: how many
-    // edits this replica id made before (a rejoin in the same window); a snapshot may show up to that many.
-    const owner = typeof o.owner === "string" ? o.owner : undefined, ownSeq = Number.isSafeInteger(o.ownSeq) && o.ownSeq > 0 ? o.ownSeq : 0;
+    // o.owner: the replica id allowed to change the format stamp (FORMAT_KEYS). o.ownSeq / o.ownClock:
+    // edits and Lamport clock this replica id reached before (a rejoin in the same window).
+    const owner = typeof o.owner === "string" ? o.owner : undefined;
+    const ownSeq = Number.isSafeInteger(o.ownSeq) && o.ownSeq > 0 && o.ownSeq <= LIMITS.clock ? o.ownSeq : 0;
+    const ownClock = Number.isSafeInteger(o.ownClock) && o.ownClock > 0 && o.ownClock <= LIMITS.clock ? o.ownClock : 0;
+    const stampOverhead = 96 + jsonBytes(replica) * 2;
     let clock = 0, seqNo = 0;
     const objs = new Map(), kids = new Map(), meta = new Map();
-    const vv = new Map(), extra = new Set(), floor = new Map();
+    const vv = new Map(), extra = new Set(), authors = new Set(), floor = new Map();
     const cellPatchHints = new WeakMap();
     let log = [], undoStack = [], redoStack = [], view = null, verdicts = new Map();
     // refreshed / rebuilt: views brought up to date for the touched objects / materialised whole.
@@ -492,14 +630,15 @@ globalThis.WaffleCollabCRDT = (() => {
       if (x.parent === DOCS) for (const id of kids.get(x.id) || []) if (directlyVisible(objs.get(id))) return true;
       return false;
     }
-    const geometryField = k => k === "symbol" || k === "footprint";
+    const geometryField = k => k === "symbol" || k === "footprint" || k === "footprints";
+    const emptyGeometry = (k, v) => k === "footprints" ? !Array.isArray(v) || !v.length : !isObj(v);
     function rememberGeometry(x, k, v, ts) {
-      if (!geometryField(k) || !isObj(v) || !newer(ts, x.geometry?.get(k)?.ts)) return;
+      if (!geometryField(k) || emptyGeometry(k, v) || !newer(ts, x.geometry?.get(k)?.ts)) return;
       (x.geometry ||= new Map()).set(k, {v, ts});
     }
     function fieldValue(x, k, reg) {
-      // An added symbol or footprint may now be in use by a collaborator's part.
-      if (!reg.v && x.parent === LIB && geometryField(k) && x.geometry?.has(k) &&
+      // An added symbol or footprint(s) may now be in use by a collaborator's part.
+      if (geometryField(k) && emptyGeometry(k, reg.v) && x.parent === LIB && x.geometry?.has(k) &&
           reg.writers?.some(w => w.at !== w.c) && references().get(x.id)?.has(k === "symbol" ? "schematic" : "pcb"))
         return x.geometry.get(k).v;
       return reg.v;
@@ -509,7 +648,7 @@ globalThis.WaffleCollabCRDT = (() => {
     function trackContainer(x) {
       if (x.parent !== DOCS && x.parent !== LIB && !conditionalContainers.has(x.id)) return;
       const withheld = x.parent === LIB ? !directlyVisible(x) : x.creations && [...x.creations].some(([t, m]) => !m.on && x.tags.has(t) && !x.tomb.has(t));
-      const geometry = x.geometry && [...x.geometry.keys()].some(k => !x.f.get(k)?.v && x.f.get(k)?.writers?.some(w => w.at !== w.c));
+      const geometry = x.geometry && [...x.geometry.keys()].some(k => emptyGeometry(k, x.f.get(k)?.v) && x.f.get(k)?.writers?.some(w => w.at !== w.c));
       if (withheld || geometry) conditionalContainers.add(x.id); else conditionalContainers.delete(x.id);
     }
     function trackPath(x) {
@@ -518,7 +657,7 @@ globalThis.WaffleCollabCRDT = (() => {
     }
     function dependencyState(id) {
       const x = objs.get(id), result = [visible(x)];
-      if (x.parent === LIB) for (const k of ["symbol", "footprint"]) {
+      if (x.parent === LIB) for (const k of ["symbol", "footprint", "footprints"]) {
         const r = x.f.get(k); result.push(r && fieldValue(x, k, r));
       }
       if (conditionalPaths.has(id)) seqList(x.seqs.get("points"), minPoints(x, "points"), result);
@@ -564,11 +703,23 @@ globalThis.WaffleCollabCRDT = (() => {
     function seqOf(x, k) { let s = x.seqs.get(k); if (!s) { s = newSeq(); x.seqs.set(k, s); } return s; }
     const seen = (r, n) => (vv.get(r) || 0) >= n || extra.has(r + ":" + n);
     function mark(r, n) {
+      authors.add(r);
       if ((vv.get(r) || 0) + 1 === n) {
         extra.delete(r + ":" + n);
         let m = n; vv.set(r, m);
         while (extra.has(r + ":" + (m + 1))) { extra.delete(r + ":" + (m + 1)); vv.set(r, ++m); }
       } else extra.add(r + ":" + n);
+    }
+    function advanceFloor(r, f) {
+      authors.add(r);
+      if (f <= (vv.get(r) || 0)) return;
+      vv.set(r, f);
+      let cur = f;
+      for (const e of [...extra]) {
+        const [er, en] = parseExtra(e);
+        if (er === r && en <= cur) extra.delete(e);
+      }
+      while (extra.delete(r + ":" + (cur + 1))) vv.set(r, ++cur);
     }
 
     // The one writer of the project's registers.
@@ -577,8 +728,10 @@ globalThis.WaffleCollabCRDT = (() => {
       meta.set(k, reg); return true;
     }
     // Applies one checked operation (local or remote). Returns the touched object id.
-    function apply(op) {
+    function apply(op, allowFloor = true) {
+      if (op.floor && allowFloor && op.ts.r !== replica) advanceFloor(op.ts.r, op.floor);
       if (seen(op.ts.r, op.n)) return null;
+      if (op.floor && op.ts.r === replica) advanceFloor(op.ts.r, op.floor);
       mark(op.ts.r, op.n);
       clock = Math.max(clock, op.ts.c);
       log.push(op); stats.applied++;
@@ -607,8 +760,15 @@ globalThis.WaffleCollabCRDT = (() => {
           if (op.p) link(x, op.p, op.ts);
           x.tags.add(op.tag);
           if (op.pos) x.pos = writeReg(x.pos, op.pos, op.ts);
-          if (op.f) for (const [k, v] of Object.entries(op.f)) {
-            x.f.set(k, writeReg(x.f.get(k), v, op.ts)); rememberGeometry(x, k, v, op.ts);
+          if (op.f) {
+            const skipSpellings = x.parent === DOCS || x.parent === LIB;
+            const isPoly = (op.f.kind ?? x.f.get("kind")?.v) === "polygon";
+            for (const [k, v] of Object.entries(op.f)) {
+              if (skipSpellings && k === "layerSpellings" || isPoly && k === "copperBasis") continue;
+              const val = k === "pcbDrawing" ? authoredPcbDrawing(v) : v;
+              if (val === undefined) continue;
+              x.f.set(k, writeReg(x.f.get(k), val, op.ts)); rememberGeometry(x, k, val, op.ts);
+            }
           }
           if (op.s) for (const [k, list] of Object.entries(op.s)) {
             const s = seqOf(x, k);
@@ -621,10 +781,14 @@ globalThis.WaffleCollabCRDT = (() => {
             else x.tomb.delete(t);
           }
           break;
-        case "set":
-          x.f.set(op.k, writeReg(x.f.get(op.k), op.v, op.ts, rank));
-          if (!rewind) rememberGeometry(x, op.k, op.v, op.ts);
+        case "set": {
+          if (op.k === "layerSpellings" && (x.parent === DOCS || x.parent === LIB)) break;
+          if (op.k === "copperBasis" && x.f.get("kind")?.v === "polygon") break;
+          const val = op.k === "pcbDrawing" ? authoredPcbDrawing(op.v) : op.v;
+          x.f.set(op.k, writeReg(x.f.get(op.k), val, op.ts, rank));
+          if (!rewind) rememberGeometry(x, op.k, val, op.ts);
           break;
+        }
         case "pos": x.pos = writeReg(x.pos, op.v, op.ts, rank); break;
         case "ins": {
           const s = seqOf(x, op.k);
@@ -649,35 +813,67 @@ globalThis.WaffleCollabCRDT = (() => {
     }
 
     // ---- materialise -------------------------------------------------------------------
-    const minPoints = (x, k) => k === "points" ? x.f.get("kind")?.v === "polygon" ? 3 : 2 : 0;
+    const minPoints = (x, k) => {
+      if (k !== "points") return 0;
+      const kind = x.f.get("kind")?.v;
+      return kind === "polygon" ? 3 : PATH_KINDS.has(kind) ? 2 : 0;
+    };
     function nodeFields(x, copyValue) {
-      const out = {id: x.id};
+      const out = {id: x.id}, required = PATH_KINDS.has(x.f.get("kind")?.v);
       for (const [k, r] of x.f) { const v = fieldValue(x, k, r); if (v !== undefined) out[k] = copyValue(v); }
       // The common RGA value is a pair of numbers. Detach its array without
       // encoding an entire JSON string for each vertex of every wire/track.
-      for (const [k, s] of x.seqs) out[k] = seqList(s, minPoints(x, k)).map(({v}) =>
-        Array.isArray(v) && v.length === 2 && Number.isFinite(v[0]) && Number.isFinite(v[1]) ? [v[0] || 0, v[1] || 0] : clone(v));
+      for (const [k, s] of x.seqs) {
+        const list = seqList(s, minPoints(x, k));
+        if (list.length || required) out[k] = list.map(({v}) =>
+          Array.isArray(v) && v.length === 2 && Number.isFinite(v[0]) && Number.isFinite(v[1]) ? [v[0] || 0, v[1] || 0] : clone(v));
+      }
       return out;
     }
     function fields(x, tableOwner) {
       const out = nodeFields(x, clone);
       if (out.kind === "textframe" && isObj(out.widget?.state) && !widgetPath(x.id)) {
+        const props = new Map(), lists = new Set();
         for (const k of Object.keys(out)) {
-          if (k.startsWith(propertyPrefix)) {out.widget.state[k.slice(propertyPrefix.length)] = out[k]; delete out[k];}
-          if (k.startsWith(listPrefix)) {
-            const key = k.slice(listPrefix.length), parent = listParent(x.id, key), prefix = parent + sep;
+          if (k.startsWith(propertyPrefix) || k.startsWith(listPrefix)) delete out[k];
+        }
+        for (const [k, r] of x.f) {
+          const v = fieldValue(x, k, r);
+          if (v === undefined) continue;
+          if (k.startsWith(propertyPrefix)) props.set(k.slice(propertyPrefix.length), clone(v));
+          else if (k.startsWith(listPrefix)) lists.add(k.slice(listPrefix.length));
+        }
+        for (const key of new Set([...props.keys(), ...lists])) {
+          const hasProp = props.has(key), hasList = lists.has(key);
+          const propTs = x.f.get(propertyPrefix + key)?.ts, listTs = x.f.get(listPrefix + key)?.ts;
+          if (hasProp && (!hasList || (propTs && (!listTs || cmp(propTs, listTs) > 0)))) {
+            out.widget.state[key] = props.get(key);
+          } else if (hasList) {
+            const parent = listParent(x.id, key), prefix = parent + sep;
             const copy = tableOwner === out.id && out.widget.type === "table" && key === "cells" ? copyProjectedJSON : clone;
             out.widget.state[key] = children(parent).filter(r => r.id.startsWith(prefix)).map(r => {
               const row = nodeFields(r, copy); row.id = r.id.slice(prefix.length); return row;
             });
-            delete out[k];
           }
         }
         if (fullTable(out)) projectTable(out.id, out.widget.state);
       }
       // The operations keep a layer's name as it was sent; every replica reads it as the model's key.
-      if (x.parent === LIB) return Layers.readDefinition(out);
-      if (x.parent === DOCS) return out.kind === "pcb" ? Layers.readSettings(out) : out;
+      if (x.parent === LIB) { delete out.layerSpellings; return Layers.readDefinition(out); }
+      if (x.parent === DOCS) {
+        delete out.layerSpellings;
+        if (out.kind === "pcb") {
+          const drawing = out.pcbDrawing;
+          if (isObj(drawing) && own(drawing, ART_SIG)) {
+            const sig = drawing[ART_SIG];
+            delete drawing[ART_SIG];
+            if (Copper.hasStaticArtwork(drawing) && sig !== undefined) out.sourcePourSignature = sig;
+          }
+          if (!Copper.hasStaticArtwork(drawing)) delete out.sourcePourSignature;
+        }
+        return out.kind === "pcb" ? Layers.readSettings(out) : out;
+      }
+      if (out.kind === "polygon") delete out.copperBasis;
       return objs.get(x.parent)?.f.get("kind")?.v === "pcb" ? Layers.withLayers(out, Layers.keyed) : out;
     }
     function emptyAxis(owner, key, name) {
@@ -941,7 +1137,7 @@ globalThis.WaffleCollabCRDT = (() => {
       const findIn = makeIdLookup();
       for (const c of changes) if (c.was && c.was === c.now) {
         const items = c.was.items, i = findIn(items, c.id), l = items[i - 1], r = items[i + 1];
-        if ((!l || !ids.has(l.id) && byPos(objs.get(l.id), c.x) < 0) && (!r || !ids.has(r.id) && byPos(c.x, objs.get(r.id)) < 0)) {
+        if (i >= 0 && (!l || !ids.has(l.id) && byPos(objs.get(l.id), c.x) < 0) && (!r || !ids.has(r.id) && byPos(c.x, objs.get(r.id)) < 0)) {
           items[i] = c.f; c.was = c.now = null;
         }
       }
@@ -979,7 +1175,10 @@ globalThis.WaffleCollabCRDT = (() => {
     const shapes = new WeakMap(), synced = new WeakMap(), changeLog = new WeakMap();
 
     // ---- local edits ---------------------------------------------------------------------
-    function stamp(op) { op.ts = {c: ++clock, r: replica}; op.n = ++seqNo; return op; }
+    function stamp(op) {
+      if (clock >= LIMITS.clock || seqNo >= LIMITS.clock) throw Error("Collaboration clock limit reached.");
+      op.ts = {c: ++clock, r: replica}; op.n = ++seqNo; return op;
+    }
     // Operations that turn the current state into `next` (the editor's project after a local edit).
     // unused: definitions and documents (id -> canon) that next still lists, though not as an edit (see commit).
     function diff(next, unused) {
@@ -1016,7 +1215,15 @@ globalThis.WaffleCollabCRDT = (() => {
       const equal = table && globalThis.WaffleTableData?.equal;
       for (const k of new Set([...beforeLists.keys(), ...afterLists.keys()])) {
         const container = listParent(next.id, k), after = afterLists.get(k) || [];
-        let before = beforeLists.get(k) || [];
+        let before = beforeLists.get(k);
+        if (!before) {
+          if (afterLists.has(k)) {
+            const prefix = container + sep;
+            before = children(container).filter(r => r.id.startsWith(prefix)).map(r => {
+              const row = nodeFields(r, clone); row.id = r.id.slice(prefix.length); return row;
+            });
+          } else before = [];
+        }
         // An empty axis after concurrent deletions is a stand-in. Create the
         // real axis if an edit keeps it and changes the list or uses its cells.
         if (table && (k === "rows" || k === "columns") && before.length === 1 &&
@@ -1049,7 +1256,7 @@ globalThis.WaffleCollabCRDT = (() => {
           // Clearing a sparse cell on surviving axes withdraws its fields.
           // A collaborator can still independently author content or format.
           if (rowIds?.has(o.rowId) && colIds.has(o.columnId)) diffFields(ops, cellIdentity(o), o, false);
-          else ops.push({t: "rem", o: o.id, tags: live(o.id)});
+          else ops.push(...remOps(o.id));
         }
         const order = children(parent), positions = new Map(order.map(x => [x.id, x.pos.v]));
         const stay = new Set(lis(after.filter(o => old.has(o.id)), order));
@@ -1062,12 +1269,13 @@ globalThis.WaffleCollabCRDT = (() => {
           else ops.push(addOp(table ? cellIdentity(o) : o, parent, pos, isDoc));
         }
       }
+      const isLib = parent === LIB;
       for (const o of after) {
         const previous = old.get(o.id), x = objs.get(o.id);
         if (previous || x) {
           const was = previous || fields(x);
           diffWidgetLists(ops, o, was);
-          diffFields(ops, o, was, isDoc);
+          diffFields(ops, o, was, isDoc, isLib);
           if (isDoc) diffList(ops, o.id, previous ? previous.items : children(o.id).map(fields), o.items || [], false);
         } else {
           diffWidgetLists(ops, o, {});
@@ -1119,22 +1327,49 @@ globalThis.WaffleCollabCRDT = (() => {
       return out;
     }
     const live = id => { const x = objs.get(id); return x ? [...x.tags].filter(t => !x.tomb.has(t)) : []; };
+    function remOps(id) {
+      const tags = live(id), out = [];
+      for (let i = 0; i < tags.length; i += REM_CHUNK) out.push({t: "rem", o: id, tags: tags.slice(i, i + REM_CHUNK)});
+      return out;
+    }
     const seqProp = (k, v) => k === "points" && Array.isArray(v);
     function addOp(o, parent, pos, isDoc) {
-      const f = {}, s = {};
+      const f = {}, s = {}, isLib = parent === LIB;
       for (const [k, v] of Object.entries(widgetRegisters(o))) {
-        if (k === "id" || (isDoc && k === "items") || v === undefined) continue;
-        if (seqProp(k, v)) s[k] = clone(v); else f[k] = clone(v);
+        if (k === "id" || (isLib && k === "layerSpellings") || (!isDoc && !isLib && isDerivedItemField(o, k)) || v === undefined) continue;
+        const val = isDoc ? authoredDocField(o, k, v) : v;
+        if (val === undefined) continue;
+        if (seqProp(k, val) && (val.length || PATH_KINDS.has(o.kind))) s[k] = clone(val); else f[k] = clone(val);
       }
       return {t: "add", o: o.id, p: parent, tag: "", f, s, pos};
     }
-    function diffFields(ops, next, cur, isDoc) {
-      const x = objs.get(next.id);
+    function diffFields(ops, next, cur, isDoc, isLib = false) {
+      const x = objs.get(next.id), isWidget = next.kind === "textframe" && isObj(next.widget?.state) && !widgetPath(next.id);
       next = widgetRegisters(next); cur = widgetRegisters(cur);
+      if (isWidget && x) {
+        for (const [k, r] of x.f) if (r.v !== undefined && !own(cur, k) && (k.startsWith(propertyPrefix) || k.startsWith(listPrefix))) {
+          const base = k.startsWith(propertyPrefix) ? k.slice(propertyPrefix.length) : k.slice(listPrefix.length);
+          if (!own(next, propertyPrefix + base) && !own(next, listPrefix + base)) ops.push({t: "set", o: next.id, k});
+        }
+      }
       for (const k of new Set([...Object.keys(cur), ...Object.keys(next)])) {
-        if (k === "id" || (isDoc && k === "items")) continue;
-        if (x?.seqs.has(k) && seqProp(k, next[k])) {
+        if (k === "id" || (isDoc && (k === "items" || k === "layerSpellings")) || (isLib && k === "layerSpellings") ||
+            (!isDoc && !isLib && k === "copperBasis" && (next.kind === "polygon" || cur.kind === "polygon"))) continue;
+        if (x?.seqs.has(k) && (seqProp(k, next[k]) || next[k] == null && !PATH_KINDS.has(next.kind))) {
           const list = seqList(x.seqs.get(k), minPoints(x, k));
+          if (next[k] == null) {
+            for (const e of list) ops.push({t: "del", o: next.id, k, e: e.id});
+            const curF = x.f.get(k)?.v;
+            if (next[k] === null) { if (curF !== null) ops.push({t: "set", o: next.id, k, v: null}); }
+            else if (curF !== undefined) ops.push({t: "set", o: next.id, k});
+            continue;
+          }
+          if (!PATH_KINDS.has(next.kind) && !next[k].length) {
+            for (const e of list) ops.push({t: "del", o: next.id, k, e: e.id});
+            if (canon(x.f.get(k)?.v) !== "[]") ops.push({t: "set", o: next.id, k, v: []});
+            continue;
+          }
+          if (!PATH_KINDS.has(next.kind) && x.f.get(k)?.v !== undefined) ops.push({t: "set", o: next.id, k});
           if (canon(list.map(e => e.v)) === canon(next[k])) continue;
           for (const e of seqEdits(list, next[k])) {
             if (e.t === "ins") { e.op = {t: "ins", o: next.id, k, after: typeof e.after === "object" && e.after ? e.after.op : e.after, v: clone(e.v)}; ops.push(e.op); }
@@ -1142,8 +1377,10 @@ globalThis.WaffleCollabCRDT = (() => {
           }
           continue;
         }
-        if (cur[k] !== next[k] && canon(cur[k]) !== canon(next[k]))
-          ops.push({t: "set", o: next.id, k, ...(next[k] === undefined ? {} : {v: clone(next[k])})});
+        const a = isDoc ? authoredDocField(cur, k, cur[k]) : cur[k];
+        const b = isDoc ? authoredDocField(next, k, next[k], cur) : next[k];
+        if (a !== b && canon(a) !== canon(b))
+          ops.push({t: "set", o: next.id, k, ...(b === undefined ? {} : {v: clone(b)})});
       }
     }
     // The Undo journal certifies that the item lists, their order and non-item
@@ -1160,7 +1397,7 @@ globalThis.WaffleCollabCRDT = (() => {
             Array.isArray(before.points) !== Array.isArray(after.points)) return null;
         const shared = fields(x);
         const equal = fullTable(shared) ? globalThis.WaffleTableData?.equal : undefined;
-        if (!equal?.(shared, before) && canon(shared) !== canon(before)) return null;
+        if (!equal?.(shared, before) && canon(shared) !== canon(withoutCopperBasis(before))) return null;
         items.push({x, parent, shared, after});
       }
       if (structure?.length) return diffStructure(structure, items);
@@ -1199,7 +1436,7 @@ globalThis.WaffleCollabCRDT = (() => {
           checks.push(() => !inDoc(objs.get(id)));
         }
         gone.sort(byPos);
-        for (const x of gone) g.rems.push({t: "rem", o: x.id, tags: live(x.id)});
+        for (const x of gone) g.rems.push(...remOps(x.id));
         if (!added.length) continue;
         let at;
         if (added.length > 16) { const m = new Map(); items.forEach((o, i) => m.set(o, i)); at = added.map(o => m.get(o)); }
@@ -1237,7 +1474,7 @@ globalThis.WaffleCollabCRDT = (() => {
           checks.push(() => {
             const xs = window.map(o => objs.get(o.id));
             return xs.every((x, i) => inDoc(x) && (!i || byPos(xs[i - 1], x) < 0)) &&
-              run.every(o => canon(fields(objs.get(o.id))) === canon(o));
+              run.every(o => canon(fields(objs.get(o.id))) === canon(withoutCopperBasis(o)));
           });
           k = end + 1;
         }
@@ -1271,18 +1508,17 @@ globalThis.WaffleCollabCRDT = (() => {
         if (!lists.has(doc)) lists.set(doc, new Map((docs.get(doc)?.items || []).map(i => [i.id, i])));
         return lists.get(doc).get(id);
       };
-      const without = o => { const {items, ...rest} = o; return rest; };
       for (const id of targets) {
         const x = objs.get(id);
         if (!x) return false;
         const shown = visible(x);
         if (docs.has(id) || x.parent === DOCS) {
-          if (!shown || x.parent !== DOCS || !docs.has(id) || canon(fields(x)) !== canon(without(docs.get(id)))) return false;
+          if (!shown || x.parent !== DOCS || !docs.has(id) || !sameDocFields(docs.get(id), fields(x))) return false;
         } else if (library.has(id) || x.parent === LIB) {
-          if (!shown || x.parent !== LIB || !library.has(id) || canon(fields(x)) !== canon(library.get(id))) return false;
+          if (!shown || x.parent !== LIB || !library.has(id) || canon(fields(x)) !== canon(withoutLayerSpellings(library.get(id)))) return false;
         } else {
           const inDoc = shown && objs.get(x.parent)?.parent === DOCS, want = docs.has(x.parent) ? itemOf(x.parent, id) : undefined;
-          if (inDoc !== !!want || want && canon(fields(x)) !== canon(want)) return false;
+          if (inDoc !== !!want || want && canon(fields(x)) !== canon(withoutCopperBasis(want))) return false;
         }
       }
       return true;
@@ -1312,6 +1548,11 @@ globalThis.WaffleCollabCRDT = (() => {
     // Stamps and applies a group of local ops; inserts chained after other new inserts get the
     // ids the stamps produce. Undo needs just this author's previous contribution.
     function local(ops, record = true) {
+      if (ops.length) {
+        if (!authors.has(replica) && authors.size >= LIMITS.authors) throw Error("Too many authors in this collaboration session.");
+        if (clock + ops.length > LIMITS.clock || seqNo + ops.length > LIMITS.clock) throw Error("Collaboration clock limit reached.");
+        for (const op of ops) checkOpSizes(op, {local: true, stampOverhead});
+      }
       // Objects set aside before this edit (only while some are: every commit then diffs the whole
       // project anyway). Those it brings back by making the whole valid again are related, so the
       // editor receives them in this edit's patch; otherwise it would lack them, and the next full
@@ -1322,7 +1563,9 @@ globalThis.WaffleCollabCRDT = (() => {
       for (const op of ops) {
         const path = widgetPath(op.o);
         if (path && constrainedTables.has(path[1])) projections.add(path[1]);
+        const gapFloor = seqNo > (vv.get(replica) || 0) ? seqNo : 0;
         stamp(op);
+        if (gapFloor) op.floor = gapFloor;
         if (op.t === "add" && !op.tag) op.tag = op.ts.c + "@" + replica;
         if (op.t === "ins") { op.e = op.ts.c + "." + replica + ".0"; if (op.after && typeof op.after === "object") op.after = op.after.e; }
         if (op.t === "add" && op.s && !Object.keys(op.s).length) delete op.s;
@@ -1368,7 +1611,7 @@ globalThis.WaffleCollabCRDT = (() => {
     // verify: the last commit could not confirm that the replica holds the editor's project, so
     // the next one compares the whole project (diff) before relying on a journal range again.
     let verify = false;
-    /** @param {any} next @param {{recordUndo?: boolean, followed?: Array<{doc:any, items:any[]}>, updates?: Array<{doc:string, before:any, after:any, tableEdit?:{id:string, before:any, after:any, beforeJSON:string, afterJSON:string, beforeVersion?:object, afterVersion?:object}}>, structure?: Array<{doc:string, items:any[], added:any[], removed:string[]}>, reconcile?: (ops:any[]) => Set<string>, full?: boolean, after?: {batch:any, project:any}}} [options] */
+    /** @param {any} next @param {{recordUndo?: boolean, followed?: Array<{doc:any, items:any[]}>, updates?: Array<{doc:string, before:any, after:any, tableEdit?:{id:string, before:any, after:any, beforeJSON:string, afterJSON:string, beforeVersion?:object, afterVersion?:object}}>, structure?: Array<{doc:string, items:any[], added:any[], removed:string[]}>, reconcile?: (ops:any[]) => Set<string> | null, full?: boolean, after?: {batch:any, project:any}}} [options] */
     function commit(next, {recordUndo = true, followed, updates, structure, reconcile, full = false, after} = {}) {
       // followed: what a peer's change took along here, all that differs right after its patch. No Undo step has it, and
       // those there stay.
@@ -1379,11 +1622,14 @@ globalThis.WaffleCollabCRDT = (() => {
       const unused = left.size ? new Map([...after.project.library, ...after.project.documents].filter(o => left.has(o.id)).map(o => [o.id, canon(o)])) : null;
       const tableOps = full || structure?.length ? null : diffTableEdit(next, updates), /** @type {ScopedOps} */ scoped = full ? null : tableOps ?? diffUpdates(next, updates, structure);
       let ops = scoped && !verify ? scoped : diff(next, unused);
-      const shape = ops === scoped && scoped.check ? scoped : null;
+      let shape = ops === scoped && scoped.check ? scoped : null;
       // The objects a peer holds stay as they are shared, with their children; the caller patches them back into next.
       const refused = ops.length ? reconcile?.(ops) : null;
-      if (refused?.size) ops = ops.filter(op => !refused.has(operationTarget(op)));
-      if (!ops.length) { verify = false; return null; }
+      if (refused instanceof Set && refused.size) {
+        ops = ops.filter(op => !refused.has(operationTarget(op)));
+        shape = null;
+      }
+      if (!ops.length) { verify = !!(refused instanceof Set && refused.size); return null; }
       // The editor's lists this commit reshaped and that matched the view before it (see synced).
       const lists = shape && view && stale && !stale.size && viewDocs ? structure.map(e => [e.items, viewDocs.get(e.doc)])
         .filter(([list, d]) => d && synced.get(list) === (shapes.get(d) || 0)) : [];
@@ -1439,25 +1685,44 @@ globalThis.WaffleCollabCRDT = (() => {
     // Consult local edit policy before consuming any history or stamping a message.
     // Removed records retain their fields in the replica and may be restored by Undo.
     function historyTouches(redo, test) {
-      const group=(redo?redoStack:undoStack).at(-1) || [];
-      for(const {op,prev} of group){
-        if(op.t==="meta"){
-          if(test(null,op.k,op.v,prev?.v))return true;
+      const group = (redo ? redoStack : undoStack).at(-1) || [];
+      const memo = new Map(), snap = n => { let o = memo.get(n.id); if (!o) memo.set(n.id, o = fields(n)); return o; };
+      for (const {op, prev} of group) {
+        if (op.t === "meta") {
+          if (test(null, op.k, op.v, prev?.v, null)) return true;
           continue;
         }
-        const id=widgetPath(op.o)?.[1] || op.o, node=objs.get(id);
-        if(!node || reviewOperation(op))continue;
-        const obj=fields(node);
-        if(test(obj,op.k,op.v,prev?.v))return true;
-        if(node.parent===DOCS && (op.t==="rem" || op.t==="add") && children(id).some(child=>test(fields(child))))return true;
+        if (reviewOperation(op)) continue;
+        const wpath = widgetPath(op.o), id = wpath?.[1] || op.o, node = objs.get(id);
+        if (!node) continue;
+        const key = wpath || op.k?.startsWith(propertyPrefix) || op.k?.startsWith(listPrefix) ? "widget" : op.k;
+        const obj = snap(node);
+        const docIds = new Set();
+        const addDoc = p => { if (p && p !== DOCS && p !== LIB && p !== REVIEW && !widgetPath(p)) docIds.add(p); };
+        if (node.parent === DOCS) docIds.add(id);
+        else addDoc(node.parent);
+        if (op.t === "add" && !wpath) {
+          addDoc(op.p); addDoc(prev?.p?.v);
+          if (prev?.p && node.pts) {
+            const nextLoc = writeReg({v: node.parent, ts: node.pts, writers: node.locations},
+              redo ? op.p : prev.p.v, {c: clock + 1, r: replica}, redo ? op.ts.c : prev.p.at);
+            addDoc(nextLoc?.v);
+          }
+        }
+        if (docIds.size) {
+          for (const docId of docIds) if (test(obj, key, op.v, prev?.v, docId)) return true;
+        } else if (test(obj, key, op.v, prev?.v, node.parent)) return true;
+        if (node.parent === DOCS && (op.t === "rem" || op.t === "add") &&
+            children(id).some(child => test(snap(child), undefined, undefined, undefined, id))) return true;
       }
       return false;
     }
     function step(from, to, on) {
-      const group = from.pop();
+      const group = from.at(-1);
       if (!group) return null;
       const ops = (on ? group : [...group].reverse()).map(edit => control(edit, on));
       const related = local(ops, false);
+      from.pop();
       to.push(group);
       return batch(ops, related);
     }
@@ -1486,20 +1751,58 @@ globalThis.WaffleCollabCRDT = (() => {
     // A remote batch: every op is checked before any is applied (all or nothing).
     // Bounds every incoming counter: no edits by this replica that it never made, no clock far
     // ahead of ours, no sequence number far past what we hold, a bounded set of authors.
-    function checkCounters(entries, maxClock) {
-      if (maxClock > clock + LIMITS.skew) throw Error("clock too far ahead");
-      const novel = new Set();
-      for (const [r, n] of entries) {
-        if (r === replica ? n > seqNo : n > (vv.get(r) || 0) + LIMITS.gap) throw Error("sequence out of range");
-        if (!vv.has(r) && r !== replica) novel.add(r);
+    function checkCounters({ops = [], snapVv = [], snapExtra = [], maxClock = 0, checkSkew = true, allowFloor = false, checkFloorGap = false}) {
+      if (checkSkew && maxClock > clock + LIMITS.skew) throw Error("clock too far ahead");
+      const novel = new Set(), simVv = new Map(), simAdd = new Set(), simDel = new Set();
+      const curVv = r => simVv.has(r) ? simVv.get(r) : (vv.get(r) || 0);
+      const noteAuthor = r => { if (!authors.has(r)) novel.add(r); };
+      const drain = (r, cur) => {
+        for (;;) {
+          const nextKey = r + ":" + (cur + 1);
+          if (simAdd.has(nextKey)) { simAdd.delete(nextKey); cur++; }
+          else if (extra.has(nextKey) && !simDel.has(nextKey)) { simDel.add(nextKey); cur++; }
+          else break;
+        }
+        simVv.set(r, cur);
+      };
+      const floors = [...snapVv];
+      if (allowFloor) for (const op of ops) if (op.floor && op.ts.r !== replica) {
+        if (checkFloorGap && op.floor > curVv(op.ts.r) + LIMITS.gap) throw Error("sequence out of range");
+        floors.push([op.ts.r, op.floor]);
       }
-      if (vv.size + novel.size > LIMITS.authors) throw Error("too many authors");
+      for (const [r, n] of floors) {
+        if (r === replica && n > seqNo) throw Error("sequence out of range");
+        if (n > 0) noteAuthor(r);
+        if (n > curVv(r)) simVv.set(r, n);
+      }
+      if (floors.length && extra.size) {
+        const touched = new Set();
+        for (const e of extra) {
+          const [r, n] = parseExtra(e);
+          if (n <= curVv(r)) simDel.add(e);
+          else if (simVv.has(r)) touched.add(r);
+        }
+        for (const r of touched) drain(r, curVv(r));
+      }
+      const addEntry = (r, n, checkGap) => {
+        if (r === replica ? n > seqNo : checkGap && n > curVv(r) + LIMITS.gap) throw Error("sequence out of range");
+        noteAuthor(r);
+        const cur = curVv(r), key = r + ":" + n;
+        if (n <= cur || (extra.has(key) && !simDel.has(key)) || simAdd.has(key)) return;
+        if (n === cur + 1) drain(r, n);
+        else simAdd.add(key);
+      };
+      for (const [r, n] of snapExtra) addEntry(r, n, false);
+      for (const op of ops) addEntry(op.ts.r, op.n, true);
+      if (authors.size + novel.size > LIMITS.authors) throw Error("too many authors");
+      if (extra.size + simAdd.size - simDel.size > LIMITS.gap) throw Error("sequence out of range");
     }
     // A remote batch: every op is checked before any is applied (all or nothing). With {author},
     // a live batch from one peer: each op must be that peer's own.
     /** @param {any} b @param {{author?: string}} [o] */
     function receive(b, {author} = /** @type {{author?: string}} */ ({})) {
       if (!isObj(b) || !Array.isArray(b.ops) || b.ops.length > LIMITS.ops) { stats.rejected++; throw Error("Rejected a malformed collaboration message."); }
+      const allowFloor = author === undefined || (owner !== undefined && replica === owner);
       let checked;
       try {
         if (author !== undefined && (b.from !== undefined && b.from !== author || typeof author !== "string")) throw Error("sender");
@@ -1508,14 +1811,13 @@ globalThis.WaffleCollabCRDT = (() => {
             (op.reviewRecords !== 1 || op.v !== undefined && (!isObj(op.v.records) || Object.keys(op.v.records).length))))
           throw Error("Update the older editor before sharing Review changes. Its project still holds the original edits.");
         if (author !== undefined && checked.some(op => op.ts.r !== author)) throw Error("an operation by someone else");
-        checkCounters(checked.map(op => [op.ts.r, op.n]), Math.max(0, ...checked.map(op => op.ts.c)));
-        const size = JSON.stringify(checked).length;
-        if (size > LIMITS.value * 16) throw Error("too large");
-        for (const op of checked) if (own(op, "v") && JSON.stringify(op.v).length > LIMITS.value) throw Error("value too large");
+        checkCounters({ops: checked, maxClock: Math.max(0, ...checked.map(op => op.ts.c)), allowFloor, checkFloorGap: author !== undefined});
+        if (jsonBytes(checked) > LIMITS.value * 16) throw Error("too large");
+        for (const op of checked) checkOpSizes(op);
       } catch (e) { stats.rejected++; throw Error("Rejected a collaboration message: " + e.message); }
       const touched = new Set(), dependencies = dependenciesBefore(checked), lost = [];
       for (const op of checked) {
-        const id = apply(op);
+        const id = apply(op, allowFloor);
         if (!id) continue;
         touched.add(id);
         if (op.t === "set" && op.base && op.ts.r !== replica) lost.push(...overridden(op.o, op.k, op.ts, edit => cmp(op.base, edit.ts) < 0));
@@ -1600,16 +1902,22 @@ globalThis.WaffleCollabCRDT = (() => {
       return {v: 1, ...(kids.has(REVIEW) && {reviewRecords:1}), clock, meta: [...meta], vv: [...vv], extra: [...extra], floor: [...floor],
         objs: [...objs.values()].map(row)};
     }
-    function readReg(r) {
+    function readReg(r, transform) {
       checkTs(r.ts);
-      const value = v => v === undefined ? undefined : cleanValue(v);
+      const value = v => {
+        if (v === undefined) return undefined;
+        let clean = cleanValue(v);
+        if (transform) clean = transform(clean);
+        if (clean !== undefined && valueExceeds(clean)) throw Error("value too large");
+        return clean;
+      };
       if (!r.writers) return {v: value(r.v), ts: {...r.ts}};
       if (!Array.isArray(r.writers) || !r.writers.length) throw Error("snapshot writers");
-      const authors = new Set(), writers = [];
+      const seenWriters = new Set(), writers = [];
       for (const w of r.writers) {
         checkTs(w);
-        if (!isRank(w.at, w.c) || authors.has(w.r)) throw Error("snapshot rank");
-        authors.add(w.r); writers.push({r: w.r, c: w.c, at: w.at, v: value(w.v)});
+        if (!isRank(w.at, w.c) || seenWriters.has(w.r)) throw Error("snapshot rank");
+        seenWriters.add(w.r); writers.push({r: w.r, c: w.c, at: w.at, v: value(w.v)});
       }
       return fromWriters(writers);
     }
@@ -1640,55 +1948,117 @@ globalThis.WaffleCollabCRDT = (() => {
         deleted(id, true); // legacy deletion with unknown authorship
       }
     }
+    function filterOwnerReg(reg, allowSeed = true) {
+      if (!reg) return null;
+      const allowed = r => r === owner || (allowSeed && r === "~");
+      if (!reg.writers) return allowed(reg.ts.r) ? reg : null;
+      const kept = reg.writers.filter(w => allowed(w.r));
+      return kept.length ? fromWriters(kept) : null;
+    }
+    function prepareSnapshotCounters(snap, resume) {
+      // Validate snap.vv, snap.extra, and merged author/gap limits completely before mutating state.
+      // Never validate pre-existing local extra entries against snap.clock.
+      function sequence(r, n) {
+        checkId(r, "replica");
+        if (r === "~") throw Error("snapshot sequence");
+        // Each edit raises its author's sequence and the Lamport clock by one: a count above the
+        // clock is inflated (security review: a forged snapshot that silences an author).
+        if (!Number.isSafeInteger(n) || n < 0 || n > LIMITS.clock || n > snap.clock) throw Error("snapshot sequence");
+        if (r === replica && !resume && n > Math.max(seqNo, ownSeq)) throw Error("snapshot claims edits by this replica");
+      }
+      const snapVv = [], snapExtra = [];
+      for (const entry of snap.vv) {
+        if (!Array.isArray(entry) || entry.length !== 2) throw Error("snapshot sequence");
+        sequence(entry[0], entry[1]);
+        snapVv.push([entry[0], entry[1]]);
+      }
+      for (const e of snap.extra) {
+        const [r, n] = parseExtra(e);
+        sequence(r, n);
+        snapExtra.push([r, n]);
+      }
+      const simVv = new Map(vv), simAuthors = new Set(authors), simExtra = new Set(extra);
+      for (const [r, n] of snapVv) {
+        if (n > 0) simAuthors.add(r);
+        if (n > (simVv.get(r) || 0)) simVv.set(r, n);
+      }
+      for (const [r, n] of snapExtra) {
+        simAuthors.add(r);
+        if (n > (simVv.get(r) || 0)) simExtra.add(r + ":" + n);
+      }
+      const simTouched = new Set();
+      for (const e of [...simExtra]) {
+        const [r, n] = parseExtra(e);
+        if (n <= (simVv.get(r) || 0)) simExtra.delete(e);
+        else simTouched.add(r);
+      }
+      for (const r of simTouched) {
+        let cur = simVv.get(r) || 0;
+        while (simExtra.delete(r + ":" + (cur + 1))) cur++;
+        simVv.set(r, cur);
+      }
+      if (simAuthors.size > LIMITS.authors || simExtra.size > LIMITS.gap) throw Error("snapshot size");
+      return {snapVv, snapExtra};
+    }
+    function applySnapshotCounters(snapVv, snapExtra) {
+      const importFloor = (r, n) => floor.set(r, Math.max(floor.get(r) || 0, n));
+      for (const [r, n] of snapVv) {
+        if (r === replica) seqNo = Math.max(seqNo, n);
+        if (n > (vv.get(r) || 0)) { vv.set(r, n); authors.add(r); importFloor(r, n); }
+      }
+      // A peer's log retention cannot retire our own available operations. Every
+      // imported event missing from our log is already covered by vv or extra.
+      for (const [r, n] of snapExtra) {
+        if (r === replica) seqNo = Math.max(seqNo, n);
+        if (!seen(r, n)) importFloor(r, n);
+        if (n > (vv.get(r) || 0)) mark(r, n);
+      }
+      const extraAuthors = new Set();
+      for (const e of [...extra]) {
+        const [r, n] = parseExtra(e);
+        if (n <= (vv.get(r) || 0)) extra.delete(e);
+        else extraAuthors.add(r);
+      }
+      for (const r of extraAuthors) {
+        let cur = vv.get(r) || 0;
+        while (extra.delete(r + ":" + (cur + 1))) { vv.set(r, ++cur); authors.add(r); }
+      }
+    }
     function load(snap, checked = false, resume = false) {
       if (!isObj(snap) || snap.v !== 1 || !Array.isArray(snap.objs)) throw Error("Not a collaboration snapshot.");
       if (!Number.isSafeInteger(snap.clock) || snap.clock < 0 || snap.clock > LIMITS.clock) throw Error("snapshot clock");
       if (!Array.isArray(snap.vv) || !Array.isArray(snap.extra) || !Array.isArray(snap.meta) || snap.vv.length > LIMITS.authors ||
           snap.extra.length > LIMITS.gap || snap.objs.length > LIMITS.objects) throw Error("snapshot size");
+      const {snapVv, snapExtra} = prepareSnapshotCounters(snap, resume);
       clock = Math.max(clock, snap.clock);
-      const read = checked ? r => r.writers ? fromWriters(r.writers) : r : readReg;
-      const value = checked ? v => v : cleanValue;
+      const read = checked ? (r, tx) => { const reg = r.writers ? fromWriters(r.writers) : r; return tx ? mapRegValue(reg, tx) : reg; } : readReg;
+      const value = checked ? v => v : v => { const c = cleanValue(v); if (valueExceeds(c)) throw Error("value too large"); return c; };
       for (const [k, r] of snap.meta) {
-        checkKey(k); let value = read(r);
-        if (k === "review" && !snap.reviewRecords && value.v !== undefined) {
-          const rows = reviewRows(value.v);
+        checkMetaKey(k, "snapshot");
+        if (UNSHARED.has(k)) { if (!isObj(r)) throw Error("snapshot meta"); checkTs(r.ts); stats.filtered++; continue; }
+        let reg = read(r);
+        if (FORMAT_KEYS.has(k) && owner !== undefined) {
+          reg = filterOwnerReg(reg, !meta.has(k));
+          if (!reg) { stats.filtered++; continue; }
+        }
+        if (k === "review" && !snap.reviewRecords && reg.v !== undefined) {
+          const rows = reviewRows(reg.v);
           if (rows) {
-            seedReview(rows, value.ts);
-            value = {v: reviewHead(value.v), ts: value.ts};
+            seedReview(rows, reg.ts);
+            reg = {v: reviewHead(reg.v), ts: reg.ts};
           }
         }
-        setMeta(k, joinReg(meta.get(k), value));
+        setMeta(k, joinReg(meta.get(k), reg));
       }
-      const importFloor = (r, n) => floor.set(r, Math.max(floor.get(r) || 0, n));
-      // A snapshot never raises this replica's own counter: edits "by us" that we never made are forged.
-      function sequence(r, n) {
-        checkId(r, "replica");
-        // Each edit raises its author's sequence and the Lamport clock by one: a count above the
-        // clock is inflated (security review: a forged snapshot that silences an author).
-        if (!Number.isSafeInteger(n) || n < 0 || n > LIMITS.clock || n > snap.clock) throw Error("snapshot sequence");
-        if (r === replica) { if (resume || n <= Math.max(seqNo, ownSeq)) seqNo = Math.max(seqNo, n); else throw Error("snapshot claims edits by this replica"); }
-      }
-      for (const [r, n] of snap.vv) {
-        sequence(r, n);
-        if (n > (vv.get(r) || 0)) { vv.set(r, n); importFloor(r, n); }
-      }
-      // A peer's log retention cannot retire our own available operations. Every
-      // imported event missing from our log is already covered by vv or extra.
-      for (const e of new Set([...extra, ...snap.extra])) {
-        if (typeof e !== "string") throw Error("snapshot sequence");
-        const colon = e.lastIndexOf(":"), r = e.slice(0, colon), n = Number(e.slice(colon + 1));
-        sequence(r, n);
-        if (!seen(r, n)) importFloor(r, n);
-        if (n <= (vv.get(r) || 0)) extra.delete(e); else mark(r, n);
-      }
+      applySnapshotCounters(snapVv, snapExtra);
       for (const [id, parent, tags, tomb, f, seqs, pos, pts, details = {}] of snap.objs) {
         checkId(id, "object");
         const x = obj(id);
         x.ver++;
         if (parent || details.locations) {
-          if (parent) checkId(parent, "parent");
-          if (parent && isReviewRow(id) !== (parent === REVIEW)) throw Error("snapshot review parent");
+          if (parent) { checkId(parent, "parent"); checkParent(id, parent, "snapshot"); }
           const location = read({v: parent, ts: pts || seed, writers: details.locations});
+          for (const w of location.writers || [location]) if (w.at !== null && w.v != null) { checkId(w.v, "parent"); checkParent(id, w.v, "snapshot"); }
           setLocation(x, joinReg(x.pts && {v: x.parent, ts: x.pts, writers: x.locations}, location));
         }
         const tag = t => checkId(t, "tag");
@@ -1700,9 +2070,12 @@ globalThis.WaffleCollabCRDT = (() => {
         const legacyWitness = ts => {
           if (!details.edits && ts?.c > 0 && !x.tags.has(ts.c + "@" + ts.r)) noteEdit(x, {c: ts.c, r: ts.r});
         };
+        const skipSpellings = x.parent === DOCS || x.parent === LIB;
+        const isPoly = f.some(([fk, fr]) => fk === "kind" && fr?.v === "polygon") || x.f.get("kind")?.v === "polygon";
         for (const [k, r] of f) {
-          checkKey(k);
-          const reg = read(r);
+          checkFieldKey(k, false, "snapshot");
+          if (skipSpellings && k === "layerSpellings" || isPoly && k === "copperBasis") continue;
+          const reg = k === "pcbDrawing" ? read(r, authoredPcbDrawing) : read(r);
           x.f.set(k, joinReg(x.f.get(k), reg)); rememberGeometry(x, k, reg.v, reg.ts); legacyWitness(reg.ts);
         }
         for (const [k, g] of details.geometry || []) {
@@ -1710,7 +2083,7 @@ globalThis.WaffleCollabCRDT = (() => {
           checkTs(g.ts); rememberGeometry(x, k, value(g.v), g.ts);
         }
         for (const [k, s] of seqs) {
-          checkKey(k);
+          checkFieldKey(k, true, "snapshot");
           const q = seqOf(x, k);
           const masked = new Set((s.adds || []).map(([id]) => id)), dead = new Set(s.t);
           for (const [eid, after, v, vts, del, writers] of s.e) {
@@ -1740,12 +2113,17 @@ globalThis.WaffleCollabCRDT = (() => {
         }
         if (pos && pos.ts?.c !== -1) {
           const r = read(pos);
-          for (const w of r.writers || [r]) if (w.at !== null && w.v !== undefined && !validPos(w.v)) throw Error("snapshot pos");
+          for (const w of r.writers || [r]) if (w.at !== null && !validPos(w.v)) throw Error("snapshot pos");
           x.pos = joinReg(x.pos, r); legacyWitness(pos.ts);
         }
         trackContainer(x); if (x.seqs.get("points")?.creations) trackPath(x);
       }
       view = null; stale = null; verifiedTable = undefined; referencedDefs = null; verdicts.clear();
+    }
+    function publicLoad(snap) {
+      const checked = create({replica, snapshot: snap, owner, ownSeq: seqNo, validate: null}).snapshot();
+      checkCounters({snapVv: checked.vv, snapExtra: checked.extra.map(parseExtra), maxClock: checked.clock, checkSkew: false});
+      load(checked, true);
     }
     // Reconnect after either side trimmed its log. Validate in isolation, then
     // join the complete snapshot with local/offline state and personal history.
@@ -1754,13 +2132,13 @@ globalThis.WaffleCollabCRDT = (() => {
       if (!isObj(snap) || !Number.isSafeInteger(snap.clock) || snap.clock > clock + LIMITS.skew) { stats.rejected++; throw Error("Rejected a collaboration snapshot: clock too far ahead"); }
       if (kids.has(REVIEW) && !snap.reviewRecords && snap.meta?.some(([k,r])=>k==="review" && canon(r.v)!==canon(raw().review)))
         throw Error("Update the older editor before reconciling Review changes. Both project copies retain their review records.");
-      const checked = create({replica: replica + "~", snapshot: snap, validate: null}).snapshot();
+      let checked;
       try {
-        const entries = [...checked.vv, ...checked.extra.map(e => { const i = e.lastIndexOf(":"); return [e.slice(0, i), Number(e.slice(i + 1))]; })];
-        checkCounters(entries, checked.clock);
+        checked = create({replica, snapshot: snap, owner, validate: null, resume: true}).snapshot();
+        checkCounters({snapVv: checked.vv, snapExtra: checked.extra.map(parseExtra), maxClock: checked.clock, checkSkew: true});
       } catch (e) { stats.rejected++; throw Error("Rejected a collaboration snapshot: " + e.message); }
       const changed = checked.vv.some(([r, n]) => n > (vv.get(r) || 0)) || checked.extra.some(e => {
-        const i = e.lastIndexOf(":"); return !seen(e.slice(0, i), Number(e.slice(i + 1)));
+        const [r, n] = parseExtra(e); return !seen(r, n);
       });
       if (!changed) return {touched: new Set(), applied: 0};
       load(checked, true);
@@ -1788,10 +2166,14 @@ globalThis.WaffleCollabCRDT = (() => {
           const container = listParent(o.id,k), keys = spread(rows.length);
           virtualRows(container,rows).forEach((r,i)=>add(r,container,keys[i],false));
         }
+        const isLib = parent === LIB;
         for (const [k, v] of Object.entries(widgetRegisters(o))) {
-          if (k === "id" || (isDoc && k === "items") || v === undefined) continue;
-          if (seqProp(k, v)) { const s = seqOf(x, k); v.forEach((pt, i) => seqInsert(s, i ? "0.~." + (i - 1) : null, "0.~." + i, clone(pt), ts)); }
-          else x.f.set(k, {v: clone(v), ts});
+          if (k === "id" || (isLib && k === "layerSpellings") || (!isDoc && !isLib && isDerivedItemField(o, k)) || v === undefined) continue;
+          const val = isDoc ? authoredDocField(o, k, v) : v;
+          if (val === undefined) continue;
+          if (seqProp(k, val) && (val.length || PATH_KINDS.has(o.kind))) {
+            const s = seqOf(x, k); val.forEach((pt, i) => seqInsert(s, i ? "0.~." + (i - 1) : null, "0.~." + i, clone(pt), ts));
+          } else x.f.set(k, {v: clone(val), ts});
         }
       };
       for (const k of sharedKeys(p)) {
@@ -1809,6 +2191,7 @@ globalThis.WaffleCollabCRDT = (() => {
     // {resume: true}: this replica's own trusted snapshot (a dry run), which continues its sequence.
     if (o.snapshot) load(o.snapshot, false, o.resume === true); else if (o.project) fromProject(o.project);
     seqNo = Math.max(seqNo, ownSeq);
+    clock = Math.max(clock, ownClock, ownSeq);
 
     // ---- patching an editor project in place -------------------------------------------------
     // Updates `target` to the materialised state for the touched objects only, keeping the
@@ -1816,11 +2199,40 @@ globalThis.WaffleCollabCRDT = (() => {
     // A visible document can observe individual items just before their fields are
     // replaced. Bulk loads and callers without observers take the normal patch path.
     const sameIds = (a, b) => a?.length === b.length && b.every((item, i) => item.id === a[i].id);
-    function sameFields(a, b, excluding) {
-      for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
-        if (!excluding.includes(k) && (!own(a, k) || !own(b, k) || canon(a[k]) !== canon(b[k]))) return false;
+    function sameDocFields(doc, want) {
+      for (const k of new Set([...Object.keys(doc), ...Object.keys(want)])) {
+        if (k === "items" || k === "layerSpellings") continue;
+        const a = authoredDocField(doc, k, doc[k], want);
+        const b = authoredDocField(want, k, want[k]);
+        if (a === undefined ? b !== undefined : b === undefined || canon(a) !== canon(b)) return false;
       }
       return true;
+    }
+    function writeDocFields(doc, want) {
+      for (const k of Object.keys(doc)) {
+        if (k === "items" || k === "sourcePourSignature" || k === "layerSpellings" || own(want, k)) continue;
+        if (k === "pcbDrawing") {
+          const merged = mergePcbDrawing(doc.pcbDrawing, undefined);
+          if (merged === undefined) delete doc.pcbDrawing; else doc.pcbDrawing = merged;
+        } else delete doc[k];
+      }
+      for (const [k, v] of Object.entries(want)) {
+        if (k === "items" || k === "sourcePourSignature" || k === "layerSpellings") continue;
+        if (k === "pcbDrawing") {
+          if (!own(doc, k) || canon(authoredPcbDrawing(doc[k])) !== canon(v)) doc[k] = mergePcbDrawing(doc[k], v);
+        } else if (!own(doc, k) || canon(doc[k]) !== canon(v)) doc[k] = clone(v);
+      }
+      if (doc.pcbDrawing?.sourceHatchSignature !== undefined) {
+        delete doc.sourcePourSignature;
+      } else if (Copper.hasLivePours(doc.pcbDrawing)) {
+        if (doc.sourcePourSignature === undefined && own(want, "sourcePourSignature") && Copper.hasStaticArtwork(want.pcbDrawing)) {
+          doc.sourcePourSignature = clone(want.sourcePourSignature);
+        }
+      } else if (own(want, "sourcePourSignature") && Copper.hasStaticArtwork(want.pcbDrawing)) {
+        if (doc.sourcePourSignature !== want.sourcePourSignature) doc.sourcePourSignature = clone(want.sourcePourSignature);
+      } else if (!(Array.isArray(doc.pcbDrawing?.pours) && doc.pcbDrawing.pours.length)) {
+        delete doc.sourcePourSignature;
+      }
     }
     function tableCellDiffers(before, after, hint) {
       if (hint?.item !== after.id || !fullTable(before) || !fullTable(after)) return false;
@@ -1828,6 +2240,13 @@ globalThis.WaffleCollabCRDT = (() => {
       if (!Array.isArray(a) || !Array.isArray(b)) return false;
       const cell = rows => rows.find(row => row?.id === hint.cell)?.[hint.field];
       return a.length !== b.length || canon(cell(a)) !== canon(cell(b));
+    }
+    function queueItemWrite(writes, before, after, hint, observe, items) {
+      const changedWidget = tableCellDiffers(before, after, hint);
+      if (!changedWidget && canon(withoutCopperBasis(before)) === canon(after)) return false;
+      if (items) items.push(before);
+      writes.push({before, after, observe, changedWidget});
+      return true;
     }
     function preparePatch(target, touched, observers) {
       // Incoming values always go through the complete model/compatibility validator: the whole
@@ -1839,7 +2258,7 @@ globalThis.WaffleCollabCRDT = (() => {
       if (!touch || !sameIds(target.documents, p.documents) || !sameIds(target.library, p.library)) return full;
       for (let i = 0; i < p.library.length; i++) {
         const def = p.library[i];
-        if (touch.has(def.id) && canon(target.library[i]) !== canon(def)) return full;
+        if (touch.has(def.id) && canon(withoutLayerSpellings(target.library[i])) !== canon(def)) return full;
       }
       // Project keys (callers' touched sets do not name them: compare them all).
       const top = [];
@@ -1857,10 +2276,11 @@ globalThis.WaffleCollabCRDT = (() => {
         docIds.push(id);
       }
       const scopes = [], writes = [], docWrites = [], lists = [], syncs = [], findIn = makeIdLookup();
+      if (top.length) scopes.push({fields: top.map(([k]) => k)});
       for (let d = 0; d < p.documents.length; d++) {
         const doc = target.documents[d], want = p.documents[d], items = [], docIds = placedByDoc?.get(want);
-        let changed = false;
-        if (touch.has(doc.id) && !sameFields(doc, want, ["items"])) { docWrites.push([doc, want]); changed = true; }
+        let docFieldChanged = false, listChanged = false;
+        if (touch.has(doc.id) && !sameDocFields(doc, want)) { docWrites.push([doc, want]); docFieldChanged = true; }
         const observe = observers?.get(doc.id), list = doc.items, wanted = want.items, shape = shapes.get(want) || 0;
         let reorder = list.length !== wanted.length || !where || synced.get(list) !== shape, matched = null;
         if (!reorder && docIds) {
@@ -1873,13 +2293,16 @@ globalThis.WaffleCollabCRDT = (() => {
         }
         const replay = reorder && where && replayPlan(list, want, shape, docIds, hint, observe, findIn);
         if (replay) {
-          lists.push(replay); changed = true; syncs.push([list, shape]);
+          lists.push(replay); listChanged = true; syncs.push([list, shape]);
           for (const w of replay.writes) { items.push(w.before); writes.push(w); }
+          for (const it of replay.added) items.push(it);
+          for (const it of replay.removed) items.push(it);
+          for (const [, it] of replay.to) items.push(it);
         } else if (reorder && (list.length !== wanted.length || (where ? !!docIds : wanted.some(w => touch.has(w.id))))) {
           // Membership or order may have changed: one pass over the list, untouched items in order.
           const have = new Map();
           for (const it of list) if (touch.has(it.id)) have.set(it.id, it);
-          const out = new Array(wanted.length), added = [];
+          const out = new Array(wanted.length), added = [], reordered = [];
           let i = 0, same = list.length === wanted.length;
           for (let j = 0; j < wanted.length; j++) {
             const w = wanted[j];
@@ -1888,28 +2311,31 @@ globalThis.WaffleCollabCRDT = (() => {
               have.delete(w.id);
               if (!cur) { out[j] = clone(w); added.push(out[j]); same = false; continue; }
               out[j] = cur;
-              const changedWidget = tableCellDiffers(cur, w, hint);
-              if (changedWidget || canon(cur) !== canon(w)) { items.push(cur); writes.push({before: cur, after: w, observe, changedWidget}); }
+              queueItemWrite(writes, cur, w, hint, observe, items);
             } else {
               while (i < list.length && touch.has(list[i].id)) i++;
               if (list[i]?.id !== w.id) return full;
               out[j] = list[i++];
             }
-            if (out[j] !== list[j]) same = false;
+            if (out[j] !== list[j]) { same = false; reordered.push(out[j]); }
           }
           while (i < list.length && touch.has(list[i].id)) i++;
           if (i !== list.length) return full;
-          if (!same) { lists.push({list, out, added, removed: [...have.values()], observe}); changed = true; }
+          if (!same) {
+            const removed = [...have.values()];
+            lists.push({list, out, added, removed, observe});
+            listChanged = true;
+            for (const it of added) items.push(it);
+            for (const it of removed) items.push(it);
+            for (const it of reordered) items.push(it);
+          }
           if (where) syncs.push([list, shape]);
         } else if (!reorder) {
           // The list matches: only the touched items, where they are.
           if (where) syncs.push([list, shape]);
           if (matched) for (let k = 0; k < matched.length; k++) {
-            const i = matched[k], before = list[i], after = wanted[i];
-            const changedWidget = tableCellDiffers(before, after, hint);
-            if (!changedWidget && canon(before) === canon(after)) continue;
-            items.push(before);
-            writes.push({before, after, observe, changedWidget});
+            const i = matched[k];
+            queueItemWrite(writes, list[i], wanted[i], hint, observe, items);
           }
         } else for (let i = 0, last = wanted.length - 1; i <= last; i++) {
           const before = list[i], after = wanted[i];
@@ -1918,24 +2344,24 @@ globalThis.WaffleCollabCRDT = (() => {
           if (!touch.has(after.id)) continue;
           // A changed cell in the validated widget proves this field needs
           // replacement. Unchanged cells and other edits use the complete diff.
-          const changedWidget = tableCellDiffers(before, after, hint);
-          if (!changedWidget && canon(before) === canon(after)) continue;
-          items.push(before);
-          writes.push({before, after, observe, changedWidget});
+          queueItemWrite(writes, before, after, hint, observe, items);
         }
-        if (items.length || changed) scopes.push({doc, items});
+        if (items.length || docFieldChanged || listChanged) {
+          const entry = {doc, items};
+          if (docFieldChanged) entry.fields = true;
+          if (listChanged) entry.order = true;
+          scopes.push(entry);
+        }
       }
-      if (top.length && !scopes.length) scopes.push({doc: target.documents[0], items: []});
       return {scopes, revision, apply() {
         for (const [k, v] of top) if (v === undefined) delete target[k]; else target[k] = clone(v);
-        for (const [doc, want] of docWrites) {
-          for (const k of Object.keys(doc)) if (k !== "items" && !own(want, k)) delete doc[k];
-          for (const [k, v] of Object.entries(want)) if (k !== "items" && (!own(doc, k) || canon(doc[k]) !== canon(v))) doc[k] = clone(v);
-        }
+        for (const [doc, want] of docWrites) writeDocFields(doc, want);
         for (const {before, after, observe, changedWidget} of writes) {
           observe?.(before, after);
-          for (const k of Object.keys(before)) if (!own(after, k)) delete before[k];
+          const keepCopperBasis = before.kind === "polygon" && after.kind === "polygon";
+          for (const k of Object.keys(before)) if (!own(after, k) && !(keepCopperBasis && k === "copperBasis")) delete before[k];
           for (const [k, v] of Object.entries(after)) {
+            if (keepCopperBasis && k === "copperBasis") continue;
             if (k === "widget" && changedWidget || !own(before, k) || canon(before[k]) !== canon(v)) before[k] = clone(v);
           }
         }
@@ -1976,8 +2402,7 @@ globalThis.WaffleCollabCRDT = (() => {
         before.delete(id);
         if (!cur) { const item = clone(w); added.push(item); to.push([i, item]); continue; }
         to.push([i, cur]);
-        const changedWidget = tableCellDiffers(cur, w, hint);
-        if (changedWidget || canon(cur) !== canon(w)) writes.push({before: cur, after: w, observe, changedWidget});
+        queueItemWrite(writes, cur, w, hint, observe);
       }
       removed.push(...before.values());
       // Touched items of this list that kept their place (a field edit beside the change).
@@ -1986,11 +2411,10 @@ globalThis.WaffleCollabCRDT = (() => {
         const id = docIds[k];
         if (placed.has(id) || left.has(id)) continue;
         const i = findIn(list, id);
-        if (i < 0) continue;
+        if (i < 0) return null;
         const x = objs.get(id), j = x ? placeIn(wanted, x) : -1, w = wanted[j];
         if (w?.id !== id) return null;
-        const cur = list[i], changedWidget = tableCellDiffers(cur, w, hint);
-        if (changedWidget || canon(cur) !== canon(w)) writes.push({before: cur, after: w, observe, changedWidget});
+        queueItemWrite(writes, list[i], w, hint, observe);
       }
       return {list, at: change.removed, to, added, removed, observe, writes};
     }
@@ -2000,7 +2424,7 @@ globalThis.WaffleCollabCRDT = (() => {
         if (!own(p, k)) delete target[k];
         else if (!own(target, k) || canon(target[k]) !== canon(p[k])) target[k] = clone(p[k]);
       }
-      const sync = (list, want, inner, docId) => {
+      const sync = (list, want, inner, docId, isLib = false) => {
         const have = new Map((list || []).map(o => [o.id, o]));
         const observe = touch && observers?.get(docId);
         const removed = observe ? new Map() : null;
@@ -2009,7 +2433,14 @@ globalThis.WaffleCollabCRDT = (() => {
           const cur = have.get(w.id);
           if (observe && touch.has(w.id)) { removed.delete(w.id); observe(cur || null, w); }
           if (!cur) return clone(w);
-          if (t(w.id)) { for (const k of Object.keys(cur)) if (!(k in w) && !(inner && k === "items")) delete cur[k]; for (const [k, v] of Object.entries(w)) if (!(inner && k === "items")) cur[k] = clone(v); }
+          if (t(w.id)) {
+            if (inner) writeDocFields(cur, w);
+            else {
+              const keepCopperBasis = !isLib && cur.kind === "polygon" && w.kind === "polygon";
+              for (const k of Object.keys(cur)) if (!(k in w) && !(isLib && k === "layerSpellings") && !(keepCopperBasis && k === "copperBasis")) delete cur[k];
+              for (const [k, v] of Object.entries(w)) if (!(isLib && k === "layerSpellings") && !(keepCopperBasis && k === "copperBasis")) cur[k] = clone(v);
+            }
+          }
           if (inner) cur.items = sync(cur.items, w.items, false, w.id);
           return cur;
         });
@@ -2017,7 +2448,7 @@ globalThis.WaffleCollabCRDT = (() => {
         return sameIds(list, result) ? list : result;
       };
       target.documents = sync(target.documents, p.documents, true);
-      target.library = sync(target.library, p.library, false);
+      target.library = sync(target.library, p.library, false, undefined, true);
       return target;
     }
 
@@ -2030,16 +2461,17 @@ globalThis.WaffleCollabCRDT = (() => {
       // Objects the view leaves out (set aside or invalid): how many, and an edit that removes them.
       hiddenCount: () => { current(); return hidden.size; },
       ownSeq: () => seqNo,   // this replica's edit count (create's o.ownSeq for a rejoin)
+      ownClock: () => clock, // this replica's Lamport clock (create's o.ownClock for a rejoin)
       discardHidden() {
         current();
-        const ops = [...hidden].filter(id => objs.has(id)).map(id => ({t: "rem", o: id, tags: live(id)})).filter(op => op.tags.length);
+        const ops = [...hidden].filter(id => objs.has(id)).flatMap(remOps);
         if (!ops.length) return null;
         const related = local(ops, true);
         return batch(ops, related);
       },
       undo: () => step(undoStack, redoStack, false), redo: () => step(redoStack, undoStack, true),
       historyTouches, canUndo: () => undoStack.length > 0, canRedo: () => redoStack.length > 0,
-      vv: vector, since, trim, unsent, snapshot, load: snap => load(snap), merge, stats: () => ({...stats, log: log.length, objects: objs.size, clock}),
+      vv: vector, since, trim, unsent, snapshot, load: publicLoad, merge, stats: () => ({...stats, log: log.length, objects: objs.size, clock}),
       // Objects a batch touches (soft locks and activity read these).
       touches: b => new Set([...(b?.related || []), ...(b?.ops || []).map(operationTarget).filter(Boolean)]),
       // Re-stamps nothing: the state of one object (tests, soft locks).
@@ -2047,5 +2479,5 @@ globalThis.WaffleCollabCRDT = (() => {
     };
   }
 
-  return Object.freeze({create, canon, between, spread, checkOp, cleanValue, reviewOperation, LIMITS, LIB, DOCS});
+  return Object.freeze({create, canon, between, spread, checkOp, cleanValue, reviewOperation, jsonBytes, OP_BODY_LIMIT, LIMITS, LIB, DOCS});
 })();

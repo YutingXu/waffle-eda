@@ -14,7 +14,7 @@ globalThis.WaffleOrcadRecords = (() => {
       this.bytes = bytes; this.at = at; this.end = end;
       this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     }
-    take(n) { const at = this.at; if (at + n > this.end) throw damaged("a record ends too early"); this.at = at + n; return at; }
+    take(n) { const at = this.at; if (n < 0 || at + n > this.end) throw damaged("a record ends too early"); this.at = at + n; return at; }
     skip(n) { this.take(n); return this; }
     u8() { return this.view.getUint8(this.take(1)); }
     u16() { return this.view.getUint16(this.take(2), true); }
@@ -54,9 +54,19 @@ globalThis.WaffleOrcadRecords = (() => {
       if (body.u8() !== type) throw damaged("a record's type changes inside it");
       for (let n = body.i16(); n > 0; n--) { const name = body.u32(); pairs.push([name, body.u32()]); }
       if (body.u32() !== PREAMBLE) throw damaged("a record has no preamble");
-      body.skip(body.u32());
+      Object.assign(pairs, extension(body));
     }
     return read(body, type, pairs);
+  }
+  // What a record says besides its properties: a mark on its designator, and the point of a text's box that holds it (1 is its top left corner).
+  function extension(c) {
+    const out = {marked: false, hold: 0};
+    for (const end = c.u32() + c.at; c.at < end;) {
+      const size = c.u32(), kind = c.u32(); c.skip(4);
+      const at = c.take(size - 12), text = WINDOWS_1252.decode(c.bytes.subarray(at, c.at));
+      if (kind === 2) out.marked = !!(Number(/^1 9 Reference (\d+) /.exec(text)?.[1]) & 0x80); else if (kind === 6) out.hold = parseInt(text, 10);
+    }
+    return out;
   }
   // Every record knows its own end, so one that cannot be read costs itself alone, and `lost` counts it.
   function attempt(c, lost, read) {
@@ -77,7 +87,7 @@ globalThis.WaffleOrcadRecords = (() => {
   const KINDS = {40: "rect", 41: "line", 42: "arc", 43: "ellipse", 44: "polygon", 45: "polyline", 46: "text", 47: "bitmap", 87: "bezier", 90: "ole"};
   function primitiveBody(c, kind) {
     if (kind === "ole") return {kind};
-    if (kind === "text") { c.skip(16); const at = c.point32(), font = c.u32() & 0xffff; return {kind, at, font, text: c.text()}; }
+    if (kind === "text") { const a = c.point32(), b = c.point32(), at = c.point32(), font = c.u32() & 0xffff; return {kind, a, b, at, font, text: c.text()}; }
     if (kind === "bitmap") {
       const a = c.point32(), b = c.point32(); c.skip(16);
       const n = c.u32(), at = c.take(n); return {kind, a, b, data: c.bytes.subarray(at, at + n)};
@@ -117,13 +127,13 @@ globalThis.WaffleOrcadRecords = (() => {
   }
 
   // ------------------------------------------------------------ library definitions
-  const display = c => ({name: c.u32(), at: c.point16(), ...fontWord(c.u16()), mode: c.skip(2).u16()});
+  const display = (c, type, {hold}) => ({name: c.u32(), at: c.point16(), ...fontWord(c.u16()), colour: c.u8(), mode: c.skip(1).u16(), hold});
   const fontWord = w => ({font: w & 0x3fff, turn: w >> 14});
   const displays = c => c.times(c.u16(), q => record(q, display));
-  const pinDefinition = (c, type) => ({bus: type === BUS_PIN, name: c.text(), start: c.point32(), hot: c.point32(), shape: c.u16(), type: c.skip(2).u32()});
+  const pinDefinition = (c, type, pairs) => ({pairs, bus: type === BUS_PIN, name: c.text(), start: c.point32(), hot: c.point32(), shape: c.u16(), type: c.skip(2).u32(), displays: displays(c.skip(4))});
   // Types 24 (part view), 33 (power), 34 (port), 35 (off-page connector), 64 (title block) and 75 (check marker).
   function symbol(c, type, pairs) {
-    const out = {name: c.text(), library: c.text(), pairs}; c.skip(4);
+    const out = {name: c.text(), library: c.text(), pairs, colour: c.u32()};
     out.primitives = primitives(c);
     out.box = [...c.point16(), ...c.point16()];
     // An empty slot is a zero byte. It keeps its position, which a placed pin refers to.
@@ -132,7 +142,8 @@ globalThis.WaffleOrcadRecords = (() => {
     if (type === VIEW) { c.text(); c.text(); out.prefix = c.text(); out.value = c.text(); out.flags = c.u16(); }
     return out;
   }
-  const device = c => ({unit: c.text(), cell: c.text(), pins: c.times(c.u16(), q => ({number: q.text(), ignored: !!(q.u8() & 0x80)}))});
+  const NO_GROUP = 0x7f;
+  const device = c => ({unit: c.text(), cell: c.text(), pins: c.times(c.u16(), q => { const number = q.text(), word = q.u8(); return {number, ignored: !!(word & 0x80), group: word & NO_GROUP}; })});
   const packageOf = c => { const out = {name: c.text(), library: c.text(), prefix: c.text()}; c.text(); out.footprint = c.text();
     out.devices = c.times(c.u16(), q => record(q, device)); return out; };
   const definitionKey = (library, name) => library + "\0" + name;
@@ -153,9 +164,9 @@ globalThis.WaffleOrcadRecords = (() => {
   }
   // ------------------------------------------------------------ pages
   // Bits 8-9 are quarter turns counterclockwise, applied after the mirror in bit 10.
-  const transform = w => ({turns: w >> 8 & 3, mirror: !!(w & 0x400)});
-  function base(c) {
-    const out = /** @type {any} */ ({name: c.u32(), library: c.u32(), symbol: c.text(), id: c.u32()}), y1 = c.i16(), x1 = c.i16(), y2 = c.i16(), x2 = c.i16();
+  const transform = w => ({colour: w & 0xff, turns: w >> 8 & 3, mirror: !!(w & 0x400)});
+  function base(c, type, pairs) {
+    const out = /** @type {any} */ ({pairs, marked: pairs.marked, name: c.u32(), library: c.u32(), symbol: c.text(), id: c.u32()}), y1 = c.i16(), x1 = c.i16(), y2 = c.i16(), x2 = c.i16();
     Object.assign(out, {box: [x1, y1, x2, y2], at: c.point16()}, transform(c.u16())); c.skip(2);
     out.displays = displays(c);
     return out;
@@ -163,33 +174,47 @@ globalThis.WaffleOrcadRecords = (() => {
   // The pin word counts pins from 1; a flagged pin stores the count as a negative number. `wire` is 0, a wire that ends at
   // the pin, or TOUCHED: a symbol or another pin is on it.
   const TOUCHED = 0xffffffff;
-  const pin = c => { const word = c.i16(); return {index: Math.abs(word), flagged: word < 0, at: c.point16(), wire: c.u32(), net: c.u32()}; };
+  const pin = (c, type, pairs) => { const word = c.i16(); return {pairs, index: Math.abs(word), flagged: word < 0, at: c.point16(), wire: c.u32(), net: c.u32(), displays: displays(c)}; };
+  // The symbol's pins stand in the record in their order, so the place of a pin without a number (`unnumbered`) tells which
+  // one it is. When another pin has that number, it is the first one that no pin has.
+  function numbered(pins) {
+    const taken = new Set(pins.map(p => p.index));
+    return pins.map((p, n) => {
+      if (p.index) return p;
+      let index = n + 1; if (taken.has(index)) for (index = 1; taken.has(index);) index++;
+      taken.add(index); return {...p, index, unnumbered: true};
+    });
+  }
   function part(c, type, pairs) {
-    const out = /** @type {any} */ ({...base(c), pairs, block: null, pins: [], package: "", device: 0});
+    const out = /** @type {any} */ ({...base(c, type, pairs), block: null, pins: [], package: "", device: 0});
     c.skip(1);
     if (type === BLOCK) out.block = record(c, symbol);
-    out.ref = c.text(); out.value = c.u32(); c.skip(10);
-    out.pins = c.times(c.u16(), q => record(q, pin));
+    out.ref = c.text(); out.value = c.u32();
+    // A block names its schematic, and the design file that holds it when that is another one.
+    out.file = c.u32(); out.schematic = c.u32(); out.showsPower = c.u16() >> 15;
+    out.pins = numbered(c.times(c.u16(), q => record(q, pin)));
     if (type !== BLOCK) { out.package = c.text(); out.device = c.u16(); }
     return out;
   }
-  const alias = c => { const at = c.point32(); c.skip(4); const turn = c.u32(), font = c.u32() & 0xffff; return {at, turn, font, text: c.text()}; };
-  const wire = (c, type) => { const out = {bus: type === BUS, id: c.u32(), net: c.u32()}; c.skip(4);
-    return Object.assign(out, {a: c.point32(), b: c.point32(), dots: c.u8(), aliases: c.times(c.u16(), q => record(q, alias))}); };
-  const port = c => { const out = base(c); c.skip(1); out.wire = c.u32(); c.skip(1); out.type = c.u32(); return out; };
-  const connector = c => base(c), connectorTail = c => { const id = c.u32(); c.skip(1); return {wire: id}; };
-  const titleBlock = (c, type, pairs) => { const out = /** @type {any} */ ({...base(c), pairs}); c.skip(5); out.count = c.u32(); out.number = c.u32(); return out; };
-  const busEntry = c => { c.skip(4); return {a: c.point32(), b: c.point32()}; };
+  const alias = c => { const at = c.point32(), colour = c.u32(), turn = c.u32(), font = c.u32() & 0xffff; return {at, colour, turn, font, text: c.text()}; };
+  const wire = (c, type, pairs) => ({pairs, bus: type === BUS, id: c.u32(), net: c.u32(), colour: c.u32(), a: c.point32(), b: c.point32(), dots: c.u8(), aliases: c.times(c.u16(), q => record(q, alias)), displays: displays(c), width: c.u32(), style: c.u32()});
+  const port = (c, type, pairs) => { const out = base(c, type, pairs); c.skip(1); out.wire = c.u32(); c.skip(1); out.type = c.u32(); return out; };
+  const checkMark = (c, type, pairs) => { const out = base(c, type, pairs); c.skip(1); out.message = c.text(); return out; };
+  const connectorTail = c => { const id = c.u32(); c.skip(1); return {wire: id}; };
+  const titleBlock = (c, type, pairs) => { const out = /** @type {any} */ base(c, type, pairs); c.skip(5); out.count = c.u32(); out.number = c.u32(); return out; };
+  const busEntry = c => ({colour: c.u32(), a: c.point32(), b: c.point32()});
   // A drawing on the page: the base of a placed object, then one primitive in page coordinates.
-  const graphic = c => { const {turns} = base(c); c.skip(1);
-    return record(c, q => { q.text(); q.text(); q.skip(4); const [p] = primitives(q); return p && {...p, turns}; }); };
+  const graphic = (c, type, pairs) => { const {turns, colour} = base(c, type, pairs); c.skip(1);
+    return record(c, q => { q.text(); q.text(); q.skip(4); const [p, ...more] = primitives(q); if (!p || more.length) throw damaged("a drawing is not one shape"); return {...p, turns, colour}; }); };
   function pageSettings(c) {
     const at = c.take(156), word = n => c.view.getUint32(at + n, true), perInch = word(0x7c) ? 25400 : 1000;
-    return {created: word(0), modified: word(4), width: word(0x18) / perInch * 25.4, height: word(0x1c) / perInch * 25.4};
+    return {created: word(0), modified: word(4), width: word(0x18) / perInch * 25.4, height: word(0x1c) / perInch * 25.4,
+      // Its zone letters and numbers, its title block, and whether all else is as Capture makes a page: one border line, and the same on paper as on screen.
+      zones: !!word(0x88), titled: !!word(0x90), plain: word(0x34) === DEFAULT_COLOUR && [0x3c, 0x40, 0x60].every(n => !word(n)) && [0x5c, 0x80, 0x84, 0x94].every(n => word(n)) && word(0x88) === word(0x8c) && Math.abs(word(0x20) / perInch - .1) < 1e-9};
   }
-  function page(bytes, lostOn) {
+  function page(bytes, lost) {
     return record(new Cursor(bytes), c => {
-      const out = /** @type {any} */ ({name: c.text(), sizeName: c.text(), ...pageSettings(c), nets: new Map()}), lost = () => lostOn(out.name);
+      const out = /** @type {any} */ ({name: c.text(), sizeName: c.text(), ...pageSettings(c), nets: new Map()});
       out.titleBlocks = records(c, lost, titleBlock);
       records(c, lost, () => null);
       records(c, lost, () => null, q => { q.skip(q.u16() * 4); });
@@ -197,9 +222,9 @@ globalThis.WaffleOrcadRecords = (() => {
       out.wires = records(c, lost, wire);
       out.parts = records(c, lost, part);
       out.ports = records(c, lost, port);
-      out.globals = records(c, lost, connector, connectorTail);
-      out.offPage = records(c, lost, connector, connectorTail);
-      records(c, lost, () => null); // markers that a design rule check left
+      out.globals = records(c, lost, base, connectorTail);
+      out.offPage = records(c, lost, base, connectorTail);
+      out.checkMarks = records(c, lost, checkMark);
       out.busEntries = records(c, lost, busEntry);
       out.graphics = records(c, lost, graphic);
       // Two empty lists end a page. Anything else is a list that is not read here.
@@ -208,12 +233,43 @@ globalThis.WaffleOrcadRecords = (() => {
     });
   }
 
+  // ------------------------------------------------------------ occurrences
+  // The root schematic's Hierarchy stream says what Capture shows where the pages can say something else: one node for the
+  // root, and one for each placement of a part or a block. `of` is the id of its record on the page, `ref` the designator
+  // it has there, `values` its properties there, without the results that PSpice writes, `numbers` those of its pins by
+  // their place in the record, and `pinNames` the names of other properties of its pins. A property without a value is
+  // one that was cleared. `children` are the placements inside it, `objects` the title blocks and connectors, by id, and
+  // `named` its ports and nets.
+  const properties = c => record(c, (_, type, pairs) => pairs);
+  const pastLists = c => { const at = c.at; c.skip(1); const end = at + 9 + c.u32(); c.skip(4); return end; };
+  function occurrences(bytes, text) {
+    const values = c => properties(c).map(([k, v]) => [text(k), text(v).trim()]).filter(([k]) => !k.startsWith("BiasValue "));
+    const named = (c, kind) => c.times(c.u16(), q => { const own = values(q); return {kind, values: own, name: q.skip(4).text()}; });
+    const objects = (c, count) => c.times(count, q => { const own = values(q); return [q.skip(4).u32(), {values: own}]; });
+    const lists = (c, ports) => ({named: [...ports, ...named(c, "Net")], objects: new Map([...objects(c, c.u16()), ...objects(c, c.u32())])});
+    const read = c => {
+      const own = values(c), of = c.skip(4).u32(), end = pastLists(c), numbers = new Map(), pinNames = []; c.text();
+      const drawn = c.text(), changed = c.u32();
+      c.times(c.u16(), q => { const pairs = values(q), at = q.skip(4).u16(); for (const [k, v] of pairs) if (k !== "Number") pinNames.push(k); else if (v) numbers.set(at, v); });
+      const out = {of, ref: changed ? text(changed) : drawn, values: own, numbers, pinNames, ...lists(c, [])};
+      c.at = end;
+      return {...out, children: c.times(c.u16(), read)};
+    };
+    const c = new Cursor(bytes), end = pastLists(c); c.text(); c.skip(7);
+    const out = lists(c, named(c, "Port")); c.at = end;
+    return {...out, children: c.times(c.u16(), read)};
+  }
+
   // ------------------------------------------------------------ the design
+  // The colours a file names by number. The default is the one the designer's own Capture is set to.
+  const DEFAULT_COLOUR = 48, PALETTE = ("ff8080 ffff80 80ff80 00ff80 80ffff 0080ff ff80c0 ff80ff ff0000 ffff00 80ff00 00ff40 00ffff 0080c0 8080c0 ff00ff 804040 ff8040 00ff00 008080 004080 8080ff 800040 ff0080 " +
+    "800000 ff8000 008000 008040 0000ff 0000a0 800080 8000ff 400000 804000 004000 004040 000080 000040 400040 400080 000000 808000 808040 808080 408080 c0c0c0 400040 ffffff").split(" ");
+  const colour = index => PALETTE[index] ? "#" + PALETTE[index] : null;
   const INTRODUCTION = "OrCAD Windows ";
   // A Windows LOGFONT.
   function font(c) {
     const size = Math.abs(c.i32()), at = c.skip(12).at, face = WINDOWS_1252.decode(c.bytes.subarray(at + 12, at + 44)).split("\0")[0];
-    const out = {size, family: face || "Arial", bold: c.i32() >= 600, italic: !!c.u8()}; c.skip(39);
+    const out = {size, family: face || "Arial", bold: c.i32() >= 600, italic: !!c.u8(), underline: !!c.u8(), struck: !!c.u8()}; c.skip(37);
     return out;
   }
   function library(bytes) {
@@ -221,12 +277,12 @@ globalThis.WaffleOrcadRecords = (() => {
     if (head.startsWith("FILE_FMT_SYENCRYPT") || head.slice(22).startsWith("FILE_FMT_S")) throw Error("This OrCAD design is protected by a password. Remove the password in OrCAD Capture, save the design, and import it again.");
     if (!head.startsWith(INTRODUCTION)) throw Error("This is not an OrCAD Capture design.");
     c.skip(32);
-    const out = {design: head.startsWith(INTRODUCTION + "Design"), version: [c.u16(), c.u16()], created: 0, fonts: [], strings: [], root: ""};
+    const out = {design: head.startsWith(INTRODUCTION + "Design"), version: [c.u16(), c.u16()], created: 0, fonts: [], slots: [], strings: [], root: ""};
     if (out.version[0] < 3) throw Error("This design was saved by an old version of OrCAD Capture (file format " + out.version.join(".") + "). Open it in OrCAD Capture 10 or later, save it, and import it again.");
     if (out.version[0] > 3) c.skip(2);
     out.created = c.u32(); c.skip(8);
     out.fonts = c.times(Math.max(0, c.u16() - 1), font);
-    c.skip(c.u16() * 2 + 8);
+    out.slots = c.times(c.u16(), q => q.u16()); c.skip(8);
     c.times(8, q => q.text());
     c.skip(156);
     const count = c.u32(); if (count > bytes.length) throw damaged("its text table is too long");
@@ -239,8 +295,7 @@ globalThis.WaffleOrcadRecords = (() => {
   // Stream names hold "/" and ":" as control characters.
   const streamName = s => s.replaceAll("/", "\x02").replaceAll(":", "\x03");
 
-  // Opens a design. Pages are read when asked for.
-  // `lost(page)` is called for each record that cannot be read, without a page for one of the symbols.
+  // Opens a design. Pages and occurrences are read when asked for. `lost` is called for each record that cannot be read.
   function open(bytes, lost) {
     if (bytes[0] !== 0xd0 || bytes[1] !== 0xcf) throw Error("This is not an OrCAD Capture design. Other programs, such as Specctra autorouters, also write files named .dsn.");
     const file = globalThis.WaffleSourceFile.open(bytes);
@@ -250,14 +305,15 @@ globalThis.WaffleOrcadRecords = (() => {
     const text = index => head.strings[index] ?? "", folders = new Map();
     for (const path of file.paths()) {
       const m = /^Views\/([^/]+)\/Schematic$/i.exec(path);
-      if (m) { const f = folder(file.read(path)); folders.set(f.name.toUpperCase(), {...f, path: "Views/" + m[1] + "/Pages/"}); }
+      if (m) { const f = folder(file.read(path)); folders.set(f.name.toUpperCase(), {...f, path: "Views/" + m[1] + "/"}); }
     }
     const root = folders.get(head.root.toUpperCase()) || [...folders.values()][0];
     if (!root) throw damaged("it has no schematic");
     const defs = file.has("Cache") ? cache(file.read("Cache"), lost) : {symbols: new Map(), packages: new Map()};
-    return {version: head.version, created: head.created, fonts: head.fonts, text, root, folders: [...folders.values()], page: (f, name) => page(file.read(f.path + streamName(name)), lost),
+    return {version: head.version, created: head.created, fonts: head.fonts, slots: head.slots, text, root, folders, page: (f, name, lost) => page(file.read(f.path + "Pages/" + streamName(name)), lost),
+      occurrences: () => occurrences(file.read(root.path + "Hierarchy/Hierarchy"), text),
       symbol: (index, name) => defs.symbols.get(definitionKey(text(index), name)) || null,
       package: (index, name) => defs.packages.get(definitionKey(text(index), name)) || null};
   }
-  return {open, NEWEST: 4, TOUCHED};
+  return {open, NEWEST: 4, TOUCHED, NO_GROUP, colour};
 })();
