@@ -1,5 +1,6 @@
 "use strict";
 // Worker-local writers for EasyEDA Standard JSON and the Pro 2.x project archive.
+if (!globalThis.WaffleMultichannel && typeof require === "function") require("../schematic-authoring/multichannel.js");
 if (!globalThis.WaffleFlexTransfer && typeof require === "function") require("../pcb-stackup/flex-transfer.js");
 globalThis.WaffleEasyEDAExport = (() => {
   const design = d => d.kind === "schematic" || d.kind === "pcb";
@@ -145,43 +146,8 @@ globalThis.WaffleEasyEDAExport = (() => {
     const selected=options.documentId==null ? null : project.documents.find(d=>d.id===options.documentId);
     if ((scope==="document" || options.documentId!=null) && (!selected || !design(selected))) throw Error("Choose a schematic or PCB for EasyEDA export.");
     const defs=new Map((project.library || []).map(def=>[def.id,def]));
-    const expandHierarchy=(list)=>{
-      const H=globalThis.WaffleHierarchy;
-      if(!H)return list;
-      const wanted=new Set(list.filter(d=>d.kind==="schematic").map(d=>d.id));
-      if(!wanted.size)return list;
-      const {instances}=H.instances(project), counts=new Map();
-      for(const inst of instances)if(wanted.has(inst.doc.id))counts.set(inst.doc.id,(counts.get(inst.doc.id)||0)+1);
-      const compiled=H.compile(project,{defs});
-      const multi=[...counts.values()].some(v=>v>1);
-      const hasHierarchy=instances.some(inst=>inst.parent) || list.some(d=>d.kind==="schematic" && (d.items || []).some(i=>i.kind==="sheetsymbol"));
-      const sheetScoped=wanted.size>1 && compiled.effective!=="global";
-      if(!multi && !hasHierarchy && !sheetScoped)return list;
-      const expanded=[];
-      for(const d of list)if(d.kind!=="schematic")expanded.push(d);
-      for(const inst of instances){
-        if(!wanted.has(inst.doc.id))continue;
-        const repeated=counts.get(inst.doc.id)>1;
-        const maskedIds=globalThis.WaffleSchObjects?.maskedIds?.(inst.doc,defs);
-        const byInst=compiled.byInstance.get(inst.id), tag=repeated?"@"+inst.order:"", items=[];
-        for(const item of inst.doc.items || []){
-          if(item.kind==="sheetsymbol" && !maskedIds?.has(item.id))continue;
-          const copy={...item,...(tag?{id:item.id+tag}:{})};
-          if(item.kind==="part"){
-            if(repeated || item.instanceRefs?.[inst.id] || inst.suffix){
-              const resolved=item.instanceRefs?.[inst.id] || (inst.designator ? inst.designator(item) : item.ref+inst.suffix);
-              if(resolved)copy.ref=resolved;
-              if(repeated)delete copy.link;
-            }
-          }else if(item.kind==="wire"){const net=byInst?.byWire?.get(item.id);if(net)copy.net=net;}
-          else if(item.kind==="netlabel" || item.kind==="port" || item.kind==="power" || Waffle.isOffsheet(item)){const net=byInst?.byTag?.get(item.id);if(net)copy.text=net;}
-          items.push(copy);
-        }
-        expanded.push({...inst.doc,...(repeated?{id:inst.id,name:inst.label?inst.doc.name+" "+inst.label:inst.doc.name}:{}),items});
-      }
-      return expanded;
-    };
-    const docs=expandHierarchy(scope==="document" ? [selected] : project.documents.filter(design));
+    const list=scope==="document" ? [selected] : project.documents.filter(design), sheets=list.filter(d=>d.kind==="schematic"), flat=WaffleMultichannel.flatSheets(project,sheets,defs);
+    const docs=flat===sheets ? list : [...list.filter(d=>d.kind!=="schematic"),...flat];
     if (!docs.length) throw Error("There are no schematics or PCBs to export.");
     const originals=retainedFiles(options.provenance), sources=new Map(docs.map(d=>[d.id,originals(d)]));
     const inferred=new Set(docs.map(d=>sources.get(d.id)?.edition || mode(d)).filter(Boolean));

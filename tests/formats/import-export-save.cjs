@@ -3,7 +3,8 @@
 // methods expose just the receipt contract exercised independently by the native host tests.
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 for (const m of ['model','i18n','i18n-core','translator-table','translator-registry','import-export','import-link']) require(require("../support/app-source-paths.cjs").appFile(m+'.js'));
-const cleanup = require('../support/import-worker.cjs')({client:true});
+let workers = 0;
+const cleanup = require('../support/import-worker.cjs')({client:true,configureWorker:()=>workers++});
 const E = WaffleImportExport, C = WaffleTranslatorClient;
 const root = path.join(__dirname,'../fixtures/import'), bytes = name => new Uint8Array(fs.readFileSync(path.join(root,name)));
 const file = {name:'demo.kicad_pcb',bytes:bytes('demo.kicad_pcb')};
@@ -311,6 +312,50 @@ async function test() {
   assert.equal(E.summary(plan.report).lost.find(row=>row.label==='[Parts view]').detail,'[Native definition omitted]');
   assert.equal((await E.exportImported({session:altered,project:p,choice:'export'})).reason,'[Choose source again]');
 }
+// A sheet placed more than once: each writer runs with only the scripts that its worker loads, and the pins of every net, the
+// designators of every placement and the board parts that belong to them come back.
+async function repeatedSheets() {
+  for (const m of ['parts','sch-objects','hierarchy','multichannel']) require(require("../support/app-source-paths.cjs").appFile(m+'.js'));
+  const A=Waffle, H=WaffleHierarchy, symbolPins=[{number:'1',name:'1',x:0,y:0},{number:'2',name:'2',x:5.08,y:0}], defs=p=>new Map(p.library.map(d=>[d.id,d]));
+  const nets=p=>H.compile(p,{defs:defs(p)}).nets.map(n=>n.pins.map(q=>q.ref+'.'+q.pin.number).sort().join(' ')).filter(Boolean).sort();
+  const placedParts=p=>H.instances(p).instances.flatMap(inst=>inst.doc.items.filter(i=>i.kind==='part').map(part=>({inst,part,ref:H.refIn(inst,part),link:WaffleMultichannel.chLink(part.link,inst)})));
+  // Each sheet has R1 on its own net LOC, whose name all sheets use, and R2 from LOC to the ground.
+  const design=({scope,tree,other,annotate})=>{
+    const p=A.project('Twice',[{id:'res',name:'RES',prefix:'R',value:'1k',symbol:{pins:symbolPins,shapes:[]},footprint:{name:'R',pads:symbolPins.map(q=>({number:q.number,x:q.x,y:0,w:1,h:1,shape:'rect',layer:'Top'})),shapes:[]}}]);
+    p.documents=[...Object.keys(tree),...(other?['Other']:[])].map(name=>({...A.sheet('schematic',name),id:name}));
+    p.rules={version:3,list:[{id:'ns',type:'ercNetScope',enabled:true,scope:{languageVersion:1,source:'object'},netScope:scope}]};
+    for (const [n,d] of p.documents.entries()) {
+      const part=(k,x)=>({id:d.id+k,kind:'part',def:'res',ref:'R'+(n*10+k),value:'1k',link:'link'+d.id+k,x,y:0,angle:0,pinNets:{}});
+      d.items=[part(1,0),part(2,10.16),{id:d.id+'w',kind:'wire',points:[[5.08,0],[10.16,0]]},{id:d.id+'l',kind:'netlabel',x:5.08,y:0,text:'LOC'},
+        {id:d.id+'g',kind:'power',style:'bar',direction:1,x:15.24,y:0,text:'GND'},
+        ...(tree[d.id]||[]).map(([name,sheet],k)=>({id:d.id+name,kind:'sheetsymbol',x:k*40,y:40,w:30,h:20,name,sheet,entries:[]}))];
+    }
+    annotate(p,H.instances(p).instances);
+    const board={...A.sheet('pcb','Board'),outline:[[0,0],[200,0],[200,40],[0,40]]}, owner=new Map(H.compile(p,{defs:defs(p)}).nets.flatMap(n=>n.pins.map(q=>[q.ref+'.'+q.pin.number,n.name])));
+    board.items=placedParts(p).map(({ref,link},k)=>({id:'b'+k,kind:'part',def:'res',ref,value:'1k',link,x:5+k*8,y:10,angle:0,layer:'Top',pinNets:Object.fromEntries(['1','2'].flatMap(n=>owner.has(ref+'.'+n)?[[n,owner.get(ref+'.'+n)]]:[]))}));
+    p.documents.push(board); return p;
+  };
+  const twice={Top:[['CH1','Leaf'],['CH2','Leaf']],Leaf:[]}, nested={Top:[['A','Mid'],['B','Mid']],Mid:[['L','Leaf'],['R','Leaf']],Leaf:[]}, leaf=(p,k)=>p.documents.find(d=>d.id==='Leaf').items[k];
+  const cases={
+    'designators for each sheet symbol':{scope:'hierarchical',tree:twice,annotate:p=>{leaf(p,0).instanceRefs={TopCH1:'R101',TopCH2:'R201'};leaf(p,1).instanceRefs={TopCH1:'R102',TopCH2:'R202'};}},
+    'the net labels of a project-wide net scope':{scope:'global',tree:twice,annotate:p=>{leaf(p,0).instanceRefs={TopCH1:'R101',TopCH2:'R201'};}},
+    'two levels, with an override and parts without a designator of their own':{scope:'global',tree:nested,annotate:(p,all)=>{
+      const own=all.filter(i=>i.doc.id==='Leaf'); leaf(p,0).instanceRefs=Object.fromEntries(own.map((i,k)=>[i.id,'R'+(301+k)]));
+      assert.ok(WaffleMultichannel.setOverride(p,own[1],leaf(p,0),'R900')!==false);}},
+    'two top sheets':{scope:'hierarchical',tree:nested,other:true,annotate:(p,all)=>{leaf(p,0).instanceRefs=Object.fromEntries(all.filter(i=>i.doc.id==='Leaf').map((i,k)=>[i.id,'R'+(301+k)]));}}
+  };
+  for (const [name,plan] of Object.entries(cases)) for (const [format,edition] of [['kicad'],['altium'],['eagle'],['easyeda','standard'],['easyeda','pro']]) {
+    const p=design(plan), at=name+', '+[format,edition].filter(Boolean).join(' ');
+    // A worker that failed is not used again, so this export starts one, which has loaded nothing for another format.
+    await assert.rejects(C.export(format,{...p,documents:[]},{scope:'project'})); const before=workers;
+    const out=await C.export(format,p,{scope:'project',...(edition&&{edition})});
+    assert.equal(workers,before+1,at+': a new worker');
+    const back=(await C.import(out.files.map(f=>({name:f.name,bytes:f.bytes||new TextEncoder().encode(f.text??f.content)})),{source_rules:'use'})).model;
+    assert.deepEqual(nets(back),nets(p),at);
+    const placed=new Map(placedParts(back).map(q=>[q.link,q.ref])), parts=[...back.documents].filter(d=>d.kind==='pcb').flatMap(d=>[...d.items]).filter(i=>i.kind==='part');
+    assert.deepEqual(parts.map(i=>i.ref+' of '+placed.get(i.link)).sort(),placedParts(p).map(q=>q.ref+' of '+q.ref).sort(),at+': board parts and their placements');
+  }
+}
 require("../support/async-suite.cjs")(async()=>{
-  try{await test();}finally{cleanup();}
+  try{await test();await repeatedSheets();}finally{cleanup();}
 });

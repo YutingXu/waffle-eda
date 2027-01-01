@@ -1003,7 +1003,8 @@ globalThis.WaffleKiCad = (() => {
   // UUIDs along its path. An individual document still opens by itself without this context.
   // Each path names its sheet instance as WaffleHierarchy does (root id, then "/" and each sheet
   // symbol's id), so a sheet placed more than once gives each placement its channel designators.
-  function sheetHierarchy(project, sheets, root, name, files) {
+  // A sheet that only the added root (top) places is a root of the project itself.
+  function sheetHierarchy(project, sheets, root, top, name, files) {
     const documents = new Map(sheets.map(d=>[d.id,d])), contexts = new Map(), power = {count:0};
     const placed = new Map((globalThis.WaffleHierarchy?.instancesCached(project).instances || []).map(inst=>[inst.id,inst]));
     let page = 1;
@@ -1017,7 +1018,7 @@ globalThis.WaffleKiCad = (() => {
         if (!c.children.has(symbol.id)) c.children.set(symbol.id,[]);
         c.children.get(symbol.id).push({path,page:++page});
         if (page>10000) throw Error("The schematic hierarchy exceeds 10,000 sheet instances.");
-        visit(child,path+"/"+KR.sheetSymbolUuid(doc,symbol,repeats(doc)),new Set([...ancestors,child.id]),id+"/"+symbol.id);
+        visit(child,path+"/"+KR.sheetSymbolUuid(doc,symbol,repeats(doc)),new Set([...ancestors,child.id]),doc===top?child.id:id+"/"+symbol.id);
       }
     }
     if (root) visit(root,"/"+KR.sheetUuid(root),new Set([root.id]),root.id);
@@ -1030,12 +1031,12 @@ globalThis.WaffleKiCad = (() => {
     const sheets=project.documents.filter(d=>d.kind==="schematic"&&(d.items.length||d.sheet?.infinite===true));
     const children=new Set(sheets.flatMap(d=>d.items.filter(i=>i.kind==="sheetsymbol").map(i=>A.childSheet(project,d,i)?.id).filter(Boolean)));
     const roots=sheets.filter(d=>!children.has(d.id));
-    let root=roots[0],top;
+    let root=roots[0],top,placed=project;
     if(roots.length>1){
       root=top=A.sheet("schematic",name||"Top");
       top.id=KR.uid("top\u001f"+roots.map(d=>d.id).join("\u001f"));
       top.items=roots.map((d,n)=>({id:KR.uid(top.id+"\u001f"+d.id),kind:"sheetsymbol",x:20.32+50.8*(n%4),y:20.32+25.4*Math.floor(n/4),w:40.64,h:15.24,name:d.name,sheet:d.id,entries:[]}));
-      sheets.unshift(top);project={...project,documents:[top,...project.documents]};
+      sheets.unshift(top);placed={...project,documents:[top,...project.documents]};
     }
     // The root file is named as the project. Two sheets of one name are two files.
     const files=new Map(),used=new Set();
@@ -1044,7 +1045,7 @@ globalThis.WaffleKiCad = (() => {
       for(let n=2;used.has(file.normalize("NFC").toLowerCase());n++)file=stem+"-"+n;
       used.add(file.normalize("NFC").toLowerCase());files.set(d.id,file+".kicad_sch");
     }
-    return {project,sheets,root,top,files,hierarchy:sheetHierarchy(project,sheets,root,name,files)};
+    return {project:placed,sheets,top,files,hierarchy:sheetHierarchy(project,sheets,root,top,name,files)};
   }
   function exportProject(project,requested,observer){
     const pick=docFor(project,requested),board=pick?.kind==="pcb"?pick:A.boardSelection(project,{}).board;

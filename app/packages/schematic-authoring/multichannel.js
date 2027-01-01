@@ -280,6 +280,27 @@ globalThis.WaffleMultichannel = (() => {
       deleteProperty(t, k) {if (!VIRTUAL.has(k)) { delete t[k]; if (overlay) (written ??= new Set()).add(k); } return true;}
     });
   }
+  // Sheets for a format without hierarchy: one for each placement, with the names its nets have in the project and the
+  // designators its parts have there. The same array comes back when the sheets are like that already.
+  function flatSheets(project, sheets, defs) {
+    if (!sheets.length) return sheets;
+    const {instances:all, effective, byInstance} = H().compile(project, {defs}), places = new Map(sheets.map(d => [d.id, 0]));
+    const placed = all.filter(i => places.has(i.doc.id));
+    for (const i of placed) places.set(i.doc.id, places.get(i.doc.id) + 1);
+    if (!all.some(i => i.parent) && !sheets.some(d => d.items.some(i => i.kind === "sheetsymbol")) && (sheets.length < 2 || effective === "global")) return sheets;
+    return placed.map(inst => {
+      const {doc} = inst, repeated = places.get(doc.id) > 1, {byWire, byTag} = byInstance.get(inst.id), masked = globalThis.WaffleSchObjects?.maskedIds?.(doc, defs);
+      const items = doc.items.filter(i => i.kind !== "sheetsymbol" || masked?.has(i.id)).map(item => {
+        const copy = A().clone(item);
+        if (repeated) copy.id += "@" + inst.order;
+        if (isPart(item)) { if (inst.suffix) copy.ref = H().refIn(inst, item); if (repeated) delete copy.link; }
+        else if (byWire.has(item.id)) copy.net = byWire.get(item.id);
+        else if (byTag.has(item.id) && item.kind !== "junction") copy.text = byTag.get(item.id);
+        return copy;
+      });
+      return {...doc, ...(repeated && {id:inst.id, name:inst.label ? doc.name + " " + inst.label : doc.name}), items};
+    });
+  }
   // The parts of one sheet across all its instances, or null when the sheet is not part
   // of a channel (callers then use the sheet's own parts).
   function sheetParts(project, sheet, hier) {
@@ -825,7 +846,7 @@ globalThis.WaffleMultichannel = (() => {
     return out;
   }
 
-  const exported = {NAMING, settings, validate, store, designator, formulaDesignator, overrideKey, overrideOf, setOverride, clearOverrides, overrideRows, decorate, instances, channels, inlineChannels, staleRooms, chLink, baseLink, virtual, sheetParts, ercParts,
+  const exported = {NAMING, settings, validate, store, designator, formulaDesignator, overrideKey, overrideOf, setOverride, clearOverrides, overrideRows, decorate, instances, channels, flatSheets, inlineChannels, staleRooms, chLink, baseLink, virtual, sheetParts, ercParts,
     ecoRooms, syncPlan, applySync, renameChannels, syncSummary, detectTurn, replicatePlan, applyReplicate, replicateSummary, replicateIssues,
     // for the dialogs (multichannel-ui.js)
     isPart, plural, referenceGuess, idleWhy, sameChannelGroup, TURNS};
