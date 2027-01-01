@@ -16,21 +16,24 @@ if (typeof require === "function") {
 //   content(def)     -> one text for copies of the same component: symbol, fields and lands, not where it came from,
 //                       how far it is approved, or how its outline is drawn
 //   fresh({model, provenance}, existing) -> {library, report}: the components that a project library has not
-//   compare(library, rows, find) -> Map(id -> {state: "new" | "same" | "different" | "unread", id, there?, message?})
-//                       against what find(id) gives: the ID to save it with, and the component it would replace
-//   remarks(row)     -> in words, what of a component differs from another of its name and between its placements
+//   compare(library, rows, find) -> Map(id -> {state: "new" | "same" | "different" | "unread", id, there?, like?, fields?, message?})
+//                       against what find(id) gives: the ID to save it with, the component it would replace, or one there
+//                       that is this or its namesake with changes, and the fields in which they differ
+//   remarks(row, at) -> in words, what of a component differs from the library's (at: of compare), from another of its
+//                       name and between its placements
 globalThis.WaffleLibraryHarvest = (() => {
   const A = Waffle, Pairing = WaffleLibraryPairing, Store = WaffleLibraryStore;
   const identity = (...key) => "part-" + Store.sha256(JSON.stringify(key)).slice(0, 24);
   const bare = (k, v) => k === "nativeId" || k === "nativeIdOwner" ? undefined : v;
   // The prefix follows the designator of each part, so it does not tell components apart.
-  const fields = ({footprint, footprintName, footprintModels, prefix, category, source, sourceName, state, verified, releaseNote, ...def}) => Store.contentHash(JSON.parse(JSON.stringify(def, bare)));
+  const APART = new Set(["footprint", "footprintName", "footprintModels", "prefix", "category", "source", "sourceName", "state", "verified", "releaseNote"]);
+  const fields = (def, names = Object.keys(def)) => Store.contentHash(JSON.parse(JSON.stringify(Object.fromEntries(names.filter(k => !APART.has(k)).map(k => [k, def[k]])), bare)));
   // A board sets the solder mask and paste of its own pads, so its parts are one component however they have those.
   const COPPER = {openings: false};
   const key = (hash, def, footprint, o) => JSON.stringify([hash, footprint?.name || def.footprintName || "", footprint ? Pairing.lands(footprint, o) : ""]);
   const content = def => key(fields(def), def, def.footprint);
-  const differing = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => !["id", "prefix", "source"].includes(k) &&
-    (k === "footprint" ? Pairing.lands(a[k], COPPER) !== Pairing.lands(b[k], COPPER) : JSON.stringify(a[k]) !== JSON.stringify(b[k])));
+  const differing = (a, b, o) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k =>
+    k === "footprint" ? key("", a, a[k], o) !== key("", b, b[k], o) : fields(a, [k]) !== fields(b, [k]));
   // A component is known by the library entry it was placed from, what it is ordered by and its footprint. It keeps the
   // ID, so its later versions are revisions of it.
   const idOf = def => identity(def.source.library || "", def.source.entry, def.value, A.partParameters.fieldOf(A.partParameters.parameters(null, def)).mpn, def.footprint?.name || def.footprintName || "");
@@ -52,6 +55,7 @@ globalThis.WaffleLibraryHarvest = (() => {
   function harvest(project) {
     const defs = new Map(project.library.map(d => [d.id, d])), drawn = A.pcbMirror.libraryDrawings(project);
     const hashOf = new Map(project.documents.map(d => [d.sourceName, d.sourceSha256]));
+    const onBoard = new Set(project.documents.flatMap(d => d.kind === "pcb" ? d.items.filter(i => i.kind === "part").map(i => JSON.stringify([i.link, i.ref])) : []));
     const sheets = new Map(), used = new Set(), groups = new Map(), hashes = new Map();
     // Parts of a copied sheet have one link between them, so a part is known by its designator too. Its first gate says
     // what it is.
@@ -63,9 +67,9 @@ globalThis.WaffleLibraryHarvest = (() => {
       if (!other || gate < other.gate) parts.set(item.ref, {ref: item.ref, def, gate});
     }
     // What the sheets have for a part of the board. A channel's part has a designator of its own there: then it is any
-    // part of that link, when they are all the same component.
+    // part of that link that is not on the board itself, when they are all the same component.
     function drawnAs({link, ref}) {
-      const parts = sheets.get(link), own = parts?.get(ref), all = own ? [own] : [...parts?.values() || []];
+      const parts = sheets.get(link), own = parts?.get(ref), all = own ? [own] : [...parts?.values() || []].filter(p => !onBoard.has(JSON.stringify([link, p.ref])));
       if (all.some(p => fieldsOf(p.def) !== fieldsOf(all[0].def))) return null;
       for (const p of all) used.add(p);
       return all[0]?.def;
@@ -98,20 +102,22 @@ globalThis.WaffleLibraryHarvest = (() => {
       const plain = idOf(def), ids = [plain, identity(plain, g.id)], other = taken.get(plain), own = {...def, id: ids[other ? 1 : 0]}, refs = [...g.refs].sort((a, b) => a.localeCompare(b, undefined, {numeric: true})), missing = !footprint ? "footprint" : !g.symbol ? "symbol" : null;
       if (!other) taken.set(plain, {def, ref: refs[0]});
       library.push(own);
-      rows.push({id: own.id, ids, refs, ...(other && {beside: {ref: other.ref, fields: differing(def, other.def)}}), ...(g.drawings.size > 1 && {drawings: g.drawings.size}),
+      rows.push({id: own.id, ids, refs, ...(other && {beside: {ref: other.ref, fields: differing(def, other.def, COPPER)}}), ...(g.drawings.size > 1 && {drawings: g.drawings.size}),
         ...(missing ? {missing, noPad: [], noPin: []} : Pairing.difference(Pairing.pinsOf(own), Pairing.padsOf(footprint), own.pinMap))});
     }
     return {library, report: {parts, rows}};
   }
   // found[i]: what the library has under each of rows[i].ids. An ID under which it has another of these components is
-  // not free for this one.
+  // not free for this one. Nor is the plain one when two of these answer to it and the library's is neither as it is:
+  // nobody can tell which of them it was.
   function match(library, rows, found) {
     const same = library.map((def, i) => { const mine = content(def); return rows[i].ids.find((id, at) => found[i][at] && content(found[i][at]) === mine); });
-    const held = new Set(same.filter(Boolean));
+    const held = new Set(same.filter(Boolean)), shared = new Set(rows.filter(r => r.beside).map(r => r.ids[0]));
     return library.map((def, i) => {
       if (same[i]) return {state: "same", id: same[i]};
-      const {ids} = rows[i], id = held.has(def.id) ? ids.find(id => !held.has(id)) : def.id, there = found[i][ids.indexOf(id)];
-      return there ? {state: "different", id, there} : {state: "new", id};
+      const [plain, second] = rows[i].ids, [first, own] = found[i], like = held.has(plain) ? null : first;
+      const id = held.has(plain) || like && shared.has(plain) ? second : def.id, there = id === plain ? first : own;
+      return there ? {state: "different", id, there, fields: differing(def, there)} : {state: "new", id, ...(like && {like, fields: differing(def, like)})};
     });
   }
   async function compare(library, rows, find) {
@@ -123,8 +129,8 @@ globalThis.WaffleLibraryHarvest = (() => {
     }
     return out;
   }
-  const FIELD = {footprint: "footprint pads"};
-  const remarks = row => [row.beside && "Not the same as " + row.beside.ref + ": " + row.beside.fields.map(k => FIELD[k] || k).join(", "),
+  const FIELD = {footprint: "footprint pads"}, named = fields => fields.map(k => FIELD[k] || k).join(", ");
+  const remarks = (row, at) => [at?.fields?.length && "Differs from the library's in " + named(at.fields), row.beside && "Not the same as " + row.beside.ref + ": " + named(row.beside.fields),
     row.drawings && "Its outline, 3D model or solder mask differs between places on the board, one of them is added"].filter(Boolean).join(". ");
   // The components that a project library has not, reported as the pairs of library files are: one that is there is
   // left out, and one with a taken ID takes its other.
@@ -133,9 +139,9 @@ globalThis.WaffleLibraryHarvest = (() => {
     const states = match(model.library, rows, rows.map(r => r.ids.map(id => known.get(id))));
     const library = model.library.flatMap((def, i) => states[i].state === "same" ? [] :
       [{...def, id: states[i].there ? rows[i].ids.slice(rows[i].ids.indexOf(states[i].id) + 1).find(id => !known.has(id)) || A.id() : states[i].id}]);
-    const named = rows.map((r, i) => ({...r, name: model.library[i].name})), mismatches = named.filter(r => r.noPad.length || r.noPin.length);
+    const all = rows.map((r, i) => ({...r, name: model.library[i].name})), mismatches = all.filter(r => r.noPad.length || r.noPin.length);
     const said = [...mismatches.map(r => [r, [r.noPad.length && "pins without pads " + r.noPad.join(", "), r.noPin.length && "pads without pins " + r.noPin.join(", ")].filter(Boolean).join("; ")]),
-      ...named.map(r => [r, remarks(r)])].filter(([, text]) => text).map(([r, text]) => r.name + " (" + r.refs[0] + "): " + text + ".");
+      ...all.map(r => [r, remarks(r)])].filter(([, text]) => text).map(([r, text]) => r.name + " (" + r.refs[0] + "): " + text + ".");
     return {library, report: {paired: count(r => !r.missing), symbolOnly: count(r => r.missing === "footprint"), footprintOnly: count(r => r.missing === "symbol"),
       skipped: rows.length - library.length, mismatches, unmatched: [], ambiguous: [], notes: [...(notes || []), ...said]}};
   }

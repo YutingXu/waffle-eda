@@ -110,6 +110,45 @@ module.exports = async function libraryHarvest(browser, shot = async () => {}) {
     await button(review, "Add " + rows + " components").click();
     await review.waitFor({state: "detached"});
     assert.deepEqual(await page.evaluate(() => [made, keptFiles.size]), [2, rows]);
+
+    // Two components of this project have one identity. The library has the second in the first's place, from another
+    // project: the first goes beside it. A sheet that was not imported is named.
+    const open = async (row = "tbody input:checked") => { await page.evaluate(() => WaffleNavHost.act("library-harvest")); await review.locator(row).first().waitFor(); };
+    await page.evaluate(() => {
+      const H = WaffleLibraryHarvest, {importedFiles} = WaffleProjectArchiveUI;
+      globalThis.WaffleLibraryHarvest = {...H, compare(library, rows, find) { globalThis.harvested = rows; return H.compare(library, rows, find); }};
+      globalThis.WaffleProjectArchiveUI = {...WaffleProjectArchiveUI, importedFiles: async (...a) => (await importedFiles(...a)).filter(f => !globalThis.without || !f.name.endsWith(without))};
+      globalThis.without = "SchDoc";
+    });
+    await open("tbody tr");
+    await review.getByText("Referenced file could not be opened: PiDP11IOExpander.SchDoc").waitFor();
+    await shot(page, "7-missing");
+    await page.keyboard.press("Escape"); await review.waitFor({state: "detached"});
+    await page.evaluate(() => { without = ""; keptFiles.delete([...keptFiles.keys()][0]); });
+    await open();
+    const place = await page.evaluate(() => {
+      const second = harvested.find(r => r.beside), [id, own] = second.ids, at = id => [...keptFiles].find(([, text]) => JSON.parse(text).id === id);
+      const text = JSON.stringify({...JSON.parse(at(own)[1]), id}), [path] = at(id);
+      keptFiles.delete(at(own)[0]); keptFiles.set(path, text);
+      return {path, text};
+    });
+    await page.keyboard.press("Escape"); await review.waitFor({state: "detached"});
+    await open();
+    await button(review, "Add 2 components").click();
+    await review.waitFor({state: "detached"});
+    assert.equal(await page.evaluate(path => keptFiles.get(path), place.path), place.text, "what was there is as it was");
+    assert.equal(await page.evaluate(() => keptFiles.size), rows);
+
+    // My library was made by another window while this one was open: nothing is saved before it is looked at again.
+    const kept = await page.evaluate(() => { there = false; const all = [...keptFiles]; globalThis.before = all; keptFiles.clear(); return all.length; });
+    await open();
+    await page.evaluate(() => { there = true; made++; for (const [path, text] of before) keptFiles.set(path, JSON.stringify({...JSON.parse(text), description: "From another window"})); });
+    await button(review, "Add " + rows + " components").click();
+    await review.getByText("The library changed since this window opened. Review the components again.", {exact: true}).first().waitFor();
+    assert.ok(await page.evaluate(() => [...keptFiles.values()].every(text => text.includes("From another window"))));
+    assert.equal(kept, rows);
+    assert.equal(await review.locator("tbody input:checked").count(), 0);
+    await shot(page, "8-other-window");
     assert.deepEqual(errors, []);
   } catch (e) { await shot(page, "failed"); if (errors.length) e.message += "\npage: " + errors.join("\n"); throw e; }
   finally { await page.close(); await server.close?.(); }

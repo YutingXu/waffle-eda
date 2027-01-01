@@ -1052,6 +1052,17 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertTrue(all(c["pins"] and c["pads"] for c in first["untrusted_design_text"]["components"]))
         again = self.tool("library_import", {"paths": names, "mode": "write"}, timeout=120)
         self.assertEqual((again["added"], again["already_in_project"]), (0, 14))
+        # A project names its sheets from its own folder: one in a subfolder is not a missing one.
+        (self.dir / "Sheets").mkdir()
+        shutil.move(self.dir / names[1], self.dir / "Sheets" / names[1])
+        project = (self.dir / names[0]).read_bytes()
+        self.assertIn(b"DocumentPath=" + names[1].encode(), project)
+        (self.dir / names[0]).write_bytes(project.replace(b"DocumentPath=" + names[1].encode(), b"DocumentPath=Sheets\\" + names[1].encode()))
+        moved = [names[0], "Sheets/" + names[1], names[2]]
+        notes = self.tool("library_import", {"paths": moved, "mode": "write"}, timeout=120)["untrusted_design_text"]["notes"]
+        self.assertFalse([n for n in notes if "could not be opened" in n])
+        notes = self.tool("library_import", {"paths": [names[0], names[2]], "mode": "write"}, timeout=120)["untrusted_design_text"]["notes"]
+        self.assertTrue([n for n in notes if "could not be opened" in n])
 
     def test_calculate(self):
         self.start()

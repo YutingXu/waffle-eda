@@ -45,6 +45,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(pairing.rows.every(r => !r.missing && !r.noPad.length && !r.noPin.length));
     assert.ok(model.library.some(d => d.footprint.bodies3d?.length), "3D models stay with the footprint");
     assert.ok(!JSON.stringify(model.library).includes('"net":'), "no net of the board");
+    assert.ok(model.library.some(d => d.footprint.bodyModels), "and the STEP models in the board");
     assert.deepEqual(read("harvest", files => files.filter(f => !/SchDoc$/.test(f.name))).provenance.notes, ["Referenced file could not be opened: PiDP11IOExpander.SchDoc"], "a sheet that is not there is said");
     const again = read("harvest").model.library;
     assert.deepEqual(again.map(d => [d.id, H.content(d)]), model.library.map(d => [d.id, H.content(d)]), "the same files give the same components");
@@ -65,7 +66,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok([...(await H.compare(model.library, pairing.rows, find)).values()].every(r => r.state === "same"), "a second harvest finds them all in the library");
     const changed = A.clone(model.library); changed[0].description = "Another";
     const states = await H.compare(changed, pairing.rows, find);
-    assert.deepEqual([...states.values()].filter(r => r.state !== "same").map(r => [r.state, r.id, r.there.id]), [["different", changed[0].id, changed[0].id]]);
+    assert.deepEqual([...states.values()].filter(r => r.state !== "same").map(r => [r.state, r.id, r.there.id, r.fields]), [["different", changed[0].id, changed[0].id, ["description"]]]);
     // A file that cannot be read is said of its own component alone.
     const broken = await H.compare(model.library, pairing.rows, async id => { if (id === model.library[0].id) throw Error("Changed on disk."); return find(id); });
     assert.deepEqual([...broken.values()].map(r => r.message || r.state), ["Changed on disk.", ...model.library.slice(1).map(() => "same")]);
@@ -113,6 +114,7 @@ require("../support/async-suite.cjs")(async () => {
       [["R1", "10k", fp ? undefined : "footprint"], ["R9", "22k", fp ? undefined : "footprint"]], "copies of a sheet share their links, not their components");
     assert.deepEqual(of([["R6", "a", r0402(), {}, {on: "R6X"}], ["R6", null, r0402(), {}, {on: "R6Y"}]]), [["R6X,R6Y", "10k", undefined]], "the parts of a repeated channel are its one part on the sheet");
     assert.deepEqual(of([["R1", "a", null, {}, {link: "x"}], ["R9", "b", null, {}, {link: "x"}], ["R7", null, r0402(), {}, {link: "x"}]]).map(r => r[2]), ["footprint", "symbol", "footprint"], "one that could be either is neither");
+    assert.deepEqual(of([["C17", "a", r0402(), {}, {link: "x"}], ["C35", null, r0402(), {}, {link: "x"}]]).map(r => [r[0], r[2]]), [["C17", undefined], ["C35", "symbol"]], "a copy whose sheet is not there is not the part it was copied with");
     assert.deepEqual(of([["U1", "g2", null, {}, {part: 7}], ["U1", "g1", r0402(), {}, {part: 1}], ["U1", "g2", null, {}, {part: 12}]]), [["U1", "MCU", undefined]]);
 
     // A different component never takes the place of another that the design uses, whichever has more parts.
@@ -123,7 +125,10 @@ require("../support/async-suite.cjs")(async () => {
     const states = await at([known]);
     assert.deepEqual(states.map(r => r.state), ["new", "same"]); assert.notEqual(states[0].id, one.id);
     assert.deepEqual((await at([known, {...two.library[0], id: states[0].id}])).map(r => r.state), ["same", "same"], "and is found there the next time");
-    assert.equal((await at([{...known, description: "Edited"}]))[0].there.state, "released", "what would be replaced comes with it");
+    // Changed there since, it may be either of them: neither replaces it.
+    const unsure = await at([{...known, description: "Edited"}]);
+    assert.deepEqual(unsure.map(r => [r.state, r.there, r.like.description]), [["new", undefined, "Edited"], ["new", undefined, "Edited"]]);
+    assert.ok(unsure.every(r => r.id !== one.id)); assert.deepEqual(unsure.map(r => r.fields), [["parameters", "description"], ["description"]]);
     const more = H.fresh({model: {library: two.library}, provenance: {pairing: {rows: two.report.rows}, notes: ["Referenced file could not be opened: B.SchDoc"]}}, [known]);
     assert.deepEqual(more.library.map(d => [d.id, d.parameters.Voltage]), [[states[0].id, "16V"]]);
     assert.deepEqual(more.report.notes, ["Referenced file could not be opened: B.SchDoc", "RES (C3): Not the same as C1: parameters."]);
@@ -153,7 +158,8 @@ require("../support/async-suite.cjs")(async () => {
     const slot = o => ({w: 2, h: 2, drill: .5, slotLength: .9, layer: "Multi", ...o}), oblong = {w: 2, h: 4, shape: "rect"};
     for (const [what, a, b] of [["corner radius", {shape: "roundrect", roundrectRadiusRatio: .05}, {shape: "roundrect", roundrectRadiusRatio: .5}], ["slot angle", slot(), slot({slotAngle: 90})],
       ["inner land", stack("round"), stack("rect")], ["turned oblong land on one layer", stack("round", 0, oblong), stack("round", 90, oblong)], ["mask", {maskExpansion: .05}, {maskExpansion: -10}],
-      ["paste", {}, {pasteExpansion: -1}], ["turned oblong", {h: 2}, {h: 2, angle: 90}], ["45 degrees", {}, {angle: 45}], ["shape", {}, {shape: "round"}]]) assert.notEqual(text(a), text(b), what);
+      ["paste", {}, {pasteExpansion: -1}], ["tenting", {}, {tent: {bottom: true}}],
+      ["a layer's own angle", stack("round", 0, oblong), stack("round", 0, {...oblong, angle: 45})], ["outline", {shape: "custom", poly: [[0, 0], [1, 0], [1, 1]]}, {shape: "custom", poly: [[0, 0], [5, 0], [1, 1]]}], ["turned oblong", {h: 2}, {h: 2, angle: 90}], ["45 degrees", {}, {angle: 45}], ["shape", {}, {shape: "round"}]]) assert.notEqual(text(a), text(b), what);
     for (const [what, a, b] of [["half a turn", {h: 2}, {h: 2, angle: 180}], ["a square's quarter", {}, {angle: -90}], ["a round land", {shape: "round"}, {shape: "round", angle: 37}],
       ["round on every layer", stack("round"), stack("round", 90)], ["a slot's half turn", slot(), slot({angle: 180})]]) assert.equal(text(a), text(b), what);
     assert.equal(text({maskExpansion: .05}, {openings: false}), text({}, {openings: false}));

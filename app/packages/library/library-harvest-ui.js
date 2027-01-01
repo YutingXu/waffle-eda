@@ -15,7 +15,7 @@ globalThis.WaffleLibraryHarvestUI = (() => {
     row.noPad.length || row.noPin.some(number => number !== "0") ? F().mismatchText(row).replace(/^./, c => c.toUpperCase()) : "";
   // A component of the library that somebody has taken further than a draft goes back to one.
   const approved = ({there} = {}) => there?.state && there.state !== "draft" ? there.state : there?.verified ? "verified" : "";
-  const notes = (row, state) => [state?.message, row.problem, approved(state) && approved(state).replace(/^./, c => c.toUpperCase()) + " there, becomes a draft again", WaffleLibraryHarvest.remarks(row)]
+  const notes = (row, state) => [state?.message, row.problem, approved(state) && approved(state).replace(/^./, c => c.toUpperCase()) + " there, becomes a draft again", WaffleLibraryHarvest.remarks(row, state)]
     .filter(Boolean).join(". ");
   async function open(host) {
     const entry = source(host);
@@ -46,15 +46,16 @@ globalThis.WaffleLibraryHarvestUI = (() => {
       for (const row of rows) {
         const state = stateOf(row)?.state;
         row.disabled = state === "same" || state === "unread";
-        if (!row.touched) row.checked = state === "new" && !row.problem;
+        if (!row.touched) row.checked = state === "new" && !row.problem && !stateOf(row).like;
       }
       table = F().componentTable(["Component", "Check", "Value", "Footprint", "Parts"], rows, row => {
         const parts = el("td", row.refs.slice(0, 3).join(", ") + (row.refs.length > 3 ? " and " + (row.refs.length - 3).toLocaleString("en") + " more" : "")), check = el("td"), at = stateOf(row), state = at?.state;
         if (state === "same") check.append(K.badge("In the library"));
         else if (state === "different") check.append(K.badge("Different in the library", "warning"));
+        else if (at?.like) check.append(K.badge("Similar in the library", "warning"));
         else if (state === "unread") check.append(K.badge("Could not be read", "warning"));
         check.append(check.childElementCount ? " " : "", notes(row, at) || (check.childElementCount ? "" : "Complete"));
-        if (row.problem || state === "unread" || approved(at)) check.classList.add("lib-warning");
+        if (row.problem || state === "unread" || at?.like || approved(at)) check.classList.add("lib-warning");
         return [el("td", row.def.name), check, el("td", row.def.value || "—"), el("td", row.def.footprintName || "—"), parts];
       }, row => { row.touched = true; button(); });
       const different = rows.filter(row => stateOf(row)?.state === "different").length;

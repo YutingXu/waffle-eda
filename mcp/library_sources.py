@@ -215,6 +215,14 @@ def _import_files(automation, paths):
             # The private reader uses this directory to recognise packaged KiCad trees. Its
             # component source serializer publishes only the file name, digest and upstream URL.
             files.append({"name": t.name, "path": label, "directory": str(t.parent), "data": base64.b64encode(data).decode("ascii")})
+    # An Altium project names its sheets and boards from its own folder.
+    home = next((f["directory"] for f in files if f["name"].lower().endswith(".prjpcb")), None)
+    for f in files if home else []:
+        if DESIGN.search(f["name"]):
+            try:
+                f["path"] = Path(os.path.relpath(Path(f["directory"]) / f["name"], home)).as_posix()
+            except ValueError:  # another drive
+                pass
     return files
 
 
