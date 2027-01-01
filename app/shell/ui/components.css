@@ -564,11 +564,11 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :where(.ui-list[data-select-on-focus]:not(:focus)) .ui-row[aria-selected=true]:hover,
 :where(.ui-list[data-layout=flush]) .ui-row[role=option]:hover:not([aria-selected=true]) {background:var(--ui-row-hover,var(--hover))}
 :where(.ui-list[data-layout=stacked]) .ui-row[role=option]:hover:not([aria-selected=true]) {background:var(--ui-row-hover,transparent)}
-/* Project tree rows retain their document and collaboration columns. */
+/* Project tree rows retain their document and collaboration columns (a document's row: .doc-row, style.css). */
 .ui-project-row {
   display:grid;grid-template-columns:var(--s-12) var(--s-16) minmax(0,1fr) auto auto;align-items:center;column-gap:var(--s-4);
   block-size:max(var(--chrome-row-height),var(--row-h-min));min-block-size:max(var(--chrome-row-height),var(--row-h-min));margin-inline:var(--s-6);list-style:none;
-  padding-inline:calc(var(--s-4) + 14px * var(--project-row-depth,0)) var(--project-row-end,var(--s-4));
+  padding-inline:var(--s-4) var(--project-row-end,var(--s-4));
   border-radius:var(--chrome-control-radius);color:var(--chrome-ink);font-size:var(--fs-12);text-align:start;cursor:default;
 }
 .ui-project-row::-webkit-details-marker {display:none}

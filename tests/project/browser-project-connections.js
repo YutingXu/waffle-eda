@@ -107,33 +107,40 @@ module.exports = async function projectConnections(browser) {
       await page.keyboard.press("ArrowRight");
       const focus = page.locator("#documents :focus"); assert.equal(await focus.textContent(),"CH3");
       await page.keyboard.press("ArrowDown"); assert.equal(await focus.textContent(),"CH4"); assert.equal(await focus.getAttribute("aria-posinset"),"2");
-      await page.keyboard.press("ArrowRight"); await page.keyboard.press("ArrowRight");
-      assert.equal(await focus.getAttribute("data-port"),"branch-port"); assert.equal(await focus.getAttribute("aria-level"),"4");
-      assert.equal(await focus.getAttribute("aria-label"),"CLK · Input port");
-      const portGeometry = await focus.evaluate(port => {
-        const channel = port.previousElementSibling, bounds = node => node.getBoundingClientRect();
-        return [bounds(port.querySelector(".tree-label")).left - bounds(channel.querySelector(".tree-label")).left,
-          bounds(port).height, bounds(port.querySelector(".doc-port-io")).width];
-      });
-      assert.deepEqual(portGeometry, [14, 24, 16], "a port shares the aligned glyph and text slots of document rows");
-      const stayed = await focus.evaluate(async (port, ids) => {
-        const h = WaffleNavHost, L = WaffleLazy, preview = await L.need("WaffleConnectionPreview");
-        let resume;
-        globalThis.WaffleConnectionPreview = undefined;
-        globalThis.WaffleLazy = {...L, need:(name,opts) => name === "WaffleConnectionPreview" ?
-          new Promise(resolve => {resume = resolve;}) : L.need(name,opts)};
-        try { port.click(); } finally { globalThis.WaffleLazy = L; globalThis.WaffleConnectionPreview = preview; }
-        await h.selectDocument(ids.top);
-        resume(preview);
-        await Promise.resolve();
-        return h.currentId() === ids.top;
-      }, ids);
-      assert.equal(stayed, true, "a delayed port preview cannot undo a later tab selection");
-      await page.locator('#documents [data-port="branch-port"]').last().focus();
+      assert.equal(await page.locator("#documents .doc-row").count(),5, "the tree has the sheets and the board, and no ports");
+      // A name opens: the row of a copy its channel, the repeated sheet's own row the sheet the copies share.
+      const marked = page.locator('#documents [aria-current="true"]');
+      const channel = () => page.evaluate(() => WaffleNavCommon.paletteInstance(WaffleNavHost, WaffleNavHost.currentId()) ?? null);
+      const tabs = page.getByRole("tablist",{name:"Compiled sheet channels"}), chosen = tabs.locator('[aria-selected="true"]');
       await page.keyboard.press("Enter");
-      await page.waitForFunction(id => WaffleNavHost.currentId() === id && WaffleNavHost.selection().includes("branch-port"), ids.child);
-      await group.focus(); await page.keyboard.press("ArrowLeft"); assert.equal(await group.getAttribute("aria-expanded"),"false");
-      assert.equal(await page.locator('#documents [data-port="branch-port"]').count(),0);
+      await chosen.filter({hasText:"CH4"}).waitFor();
+      assert.equal(await page.evaluate(() => WaffleNavHost.currentId()),ids.child); assert.equal(await marked.textContent(),"CH4");
+      await group.click(); await chosen.filter({hasText:"Editor"}).waitFor();
+      assert.equal(await marked.locator(".doc-channels").textContent(),"×2"); assert.equal(await channel(),null);
+      assert.equal(await group.getAttribute("aria-expanded"),"true", "a click on the name does not fold the branch");
+      // The arrow only folds, and what is folded stays folded until another sheet or copy comes on view.
+      await group.locator("[data-tree-toggle]").click(); assert.equal(await group.getAttribute("aria-expanded"),"false");
+      assert.equal(await page.evaluate(() => WaffleNavHost.currentId()),ids.child);
+      await tabs.getByRole("tab",{name:"CH3",exact:true}).click();
+      await marked.filter({hasText:"CH3"}).waitFor(); assert.equal(await group.getAttribute("aria-expanded"),"true");
+      await group.locator("[data-tree-toggle]").click(); assert.equal(await marked.count(),0);
+      await page.evaluate(() => WaffleNavHost.act("zoom-in")); assert.equal(await group.getAttribute("aria-expanded"),"false");
+      const stayed = await page.evaluate(async ids => {
+        const h = WaffleNavHost, L = WaffleLazy, channels = WaffleChannelTabs;
+        let resume;
+        await h.selectDocument(ids.board);
+        document.querySelector("#documents .doc-row:has(.doc-channels) [data-tree-toggle]").click();
+        globalThis.WaffleChannelTabs = undefined;
+        globalThis.WaffleLazy = {...L, need:(name,opts) => name === "WaffleChannelTabs" ? new Promise(resolve => {resume = resolve;}) : L.need(name,opts)};
+        try { [...document.querySelectorAll("#documents .doc-row")].find(r => r.textContent === "CH4").click(); }
+        finally { globalThis.WaffleLazy = L; globalThis.WaffleChannelTabs = channels; }
+        await h.selectDocument(ids.top);
+        resume(channels);
+        await new Promise(r => setTimeout(r));
+        return [h.currentId() === ids.top, channels.activeInstance(h, ids.child)];
+      }, ids);
+      assert.equal(stayed[0], true, "a copy whose tabs load late cannot undo a later choice of sheet");
+      assert.ok(!String(stayed[1]).endsWith("#1"), "and its tab is not chosen for a sheet that is no longer on view");
       // Applying the offered conversion is one checkpoint, including the selected scope.
       await openScope(page); await dialog.locator("input[name=project-net-scope][value=flat]").check();
       await dialog.getByRole("button",{name:"Apply"}).click();
@@ -435,7 +442,7 @@ module.exports = async function projectConnections(browser) {
       await restored.locator("#project-scope-notice").getByRole("button",{name:"Keep Hierarchical"}).waitFor();
     } finally {await restored.close();}
     assert.deepEqual(errors,[]);
-    console.log("PASS real Projects controls in light/dark and PCB/schematic, repeated channels, keyboard port jump, Switch/Keep/Undo and deferred frame conversion");
+    console.log("PASS real Projects controls in light/dark and PCB/schematic, repeated channels, the sheet or copy on view followed and chosen in the tree, Switch/Keep/Undo and deferred frame conversion");
   } finally {await page.close();}
 };
 if (require.main === module) {

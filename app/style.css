@@ -278,8 +278,6 @@ h1,h2,h3,h4,p {margin:0}
   .project-actions > .ui-icon-button:not(:last-child)::after {inset-inline-end:calc(var(--project-action-gap) / -2)}
   .project-actions > .ui-icon-button:not(:first-child)::after {inset-inline-start:calc(var(--project-action-gap) / -2)}
 }
-.project-tree {--project-row-depth:0}
-.tree-folder {--project-row-depth:1}
 .project-entry > .project-tree > summary {
   margin-block-end:var(--project-title-gutter);
   --project-row-end:calc(2 * (var(--s-4) + var(--project-action-size)) + var(--project-action-gap))
@@ -289,16 +287,26 @@ h1,h2,h3,h4,p {margin:0}
 .project-entry[data-active=false] > .project-tree > summary {font-weight:var(--fw-medium);color:var(--muted)}
 .project-entry[data-active=false] > .project-tree > summary .tree-icon {color:var(--muted)}
 .project-entry .project-dirty-dot {grid-column:4}
-.tree-folder > summary .tree-icon {color:var(--icon-folder)}
 .doc-row[data-kind=pcb] .tree-icon {color:var(--icon-pcb)}
 .project-tree .tree-chevron,.doc-row .tree-chevron {width:var(--s-12);height:var(--s-12);color:var(--muted);transition:transform calc(var(--motion-base) * var(--motion-move)) var(--ease-decelerate)}
-:is(.project-tree,.tree-folder) > summary > .tree-chevron,[data-tree-toggle] {grid-column:1}
-:is(.project-tree,.tree-folder)[open] > summary > .tree-chevron,.doc-row[aria-expanded=true] .tree-chevron {transform:rotate(90deg)}
-.doc-row [data-tree-toggle] {display:grid;place-items:center;inline-size:20px;align-self:stretch;margin-inline-start:calc(-1 * var(--s-4))}
-.doc-row[data-port] > .tree-icon {display:none}
-.doc-row .doc-port-io {grid-column:2;text-align:center;color:var(--icon-sch);font-style:normal}
-.doc-row .doc-channels {grid-column:4;padding-inline:var(--s-4);border-radius:var(--r-pill);background:var(--soft);color:var(--muted);font:var(--fs-10) var(--mono)}
-.doc-row .collab-badges {grid-column:5}
+.project-tree > summary > .tree-chevron {grid-column:1}
+.project-tree[open] > summary > .tree-chevron,.doc-row[aria-expanded=true] .tree-chevron {transform:rotate(90deg)}
+/* A document's row: a sheet with sheets in it has its arrow where the others have their icon. Each level is 12px in,
+   so an arrow is above the arrows and icons under it, and a line comes down from it beside them. */
+.ui-project-row.doc-row {
+  --level:12px;position:relative;grid-template-columns:var(--s-16) minmax(0,1fr) auto auto;
+  padding-inline-start:calc(var(--s-2) + var(--level) * (var(--project-row-depth,0) + 1));
+}
+.ui-project-row.doc-row::before {
+  content:"";position:absolute;inset-block:0;inset-inline-start:calc(10px + var(--level));inline-size:calc(var(--level) * var(--project-row-depth,0));
+  background:repeating-linear-gradient(to right,var(--line) 0 1px,transparent 1px var(--level));pointer-events:none;
+}
+.ui-project-row.doc-row > .tree-label {grid-column:2}
+.ui-project-row.doc-row > .tree-icon {grid-column:1}
+.doc-row[aria-expanded] > .tree-icon {display:none}
+.doc-row [data-tree-toggle] {grid-column:1;display:grid;place-items:center;align-self:stretch;margin-inline:calc(-1 * var(--s-4))}
+.doc-row .doc-channels {grid-column:3;padding-inline:var(--s-4);border-radius:var(--r-pill);background:var(--soft);color:var(--muted);font:var(--fs-10) var(--mono)}
+.doc-row .collab-badges {grid-column:4}
 .nav-rows {--ui-list-display:flex;display:flex;flex-direction:column;gap:0}
 .nav-rows button:where(:not(.doc-row)) {display:flex;align-items:center;gap:6px;width:100%;min-height:max(calc(22px + var(--d-row)),var(--row-h-min));text-align:left;color:var(--chrome-ink);font-size:var(--fs-12)}
 :is(#documents,.project-documents) > .doc-row {width:calc(100% - 2 * var(--s-6));row-gap:var(--s-6)}

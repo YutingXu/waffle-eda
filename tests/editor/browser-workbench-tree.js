@@ -491,14 +491,14 @@ module.exports = async function workbenchTree(browser) {
         range.selectNodeContents(node.querySelector(".tree-label"));
         return range.getBoundingClientRect().left;
       };
-      const rootRow = get(".project-tree > summary"), folderRow = get(".tree-folder > summary");
-      check(textStart(folderRow) - textStart(rootRow) === 14, "folder labels indent 14px from the project");
-      for (const r of [rootRow, folderRow, ...explorer.querySelectorAll(".doc-row")]) {
-        const depth = r === rootRow ? 0 : r === folderRow ? 1 : Number(r.dataset.depth) + 2;
-        check(textStart(r) - textStart(rootRow) === 14 * depth, "mixed labels align on the same rendered text start at each depth");
-        check(rect(r).height === 24 && rect(r.querySelector(".tree-icon")).width === 16, "project rows and their icons use the fixed chrome sizes");
-        const chevron = r.querySelector(".tree-chevron");
+      const rootRow = get(".project-tree > summary"), middle = node => rect(node).left + rect(node).width / 2;
+      for (const r of [rootRow, ...explorer.querySelectorAll(".doc-row")]) {
+        const depth = r === rootRow ? 0 : Number(r.dataset.depth) + 1, chevron = r.querySelector(".tree-chevron"), icon = r.querySelector(".tree-icon");
+        const branch = r !== rootRow && !!chevron, lead = chevron || icon;
+        check(rect(r).height === 24 && rect(icon).width === (branch ? 0 : 16), "project rows and their icons use the fixed chrome sizes; a branch has its arrow instead");
         if (chevron) check(rect(chevron).width === 12 && rect(chevron).height === 12, "disclosure glyphs are 12px");
+        check(middle(lead) - middle(rootRow.querySelector(".tree-chevron")) === 12 * depth, "arrows and icons step 12px a level");
+        if (depth) check(textStart(r) - middle(lead) === 12, "names start 12px from the middle of the arrow or icon at each depth");
       }
       const active = explorer.querySelector("[aria-current=true]"), selected = getComputedStyle(active);
       check(rect(active).left - rect(explorer).left === 6 && rect(explorer).right - rect(active).right === 6 &&
@@ -559,8 +559,8 @@ module.exports = async function workbenchTree(browser) {
       host.edit(() => { link.sheet = spare.id; });
       verify("sheet link moves to another document");
 
-      const folder = get(".tree-folder"), branch = get(".project-tree");
-      branch.open = folder.open = false;
+      const branch = get(".project-tree");
+      branch.open = false;
       WafflePower.host({occluded: true});
       host.edit(() => { link.sheet = other.sheet = ""; });
       verify("pending unlink with the explorer collapsed and window occluded");
@@ -569,10 +569,10 @@ module.exports = async function workbenchTree(browser) {
         child.sourceName = "Output.stage.SchDoc";
         project.name = "Renamed fixture";
       });
-      check(!branch.open && !folder.open, "pending hidden edit preserves collapsed disclosures");
+      check(!branch.open, "pending hidden edit preserves a collapsed project");
       verify("pending rename with the explorer collapsed and window occluded");
       WafflePower.host({occluded: false});
-      branch.open = folder.open = true;
+      branch.open = true;
       verify("explorer reopened");
       row(child.id).click();
       check(document.activeElement === liveRow && host.doc() === child, "row activation changes the document and focuses it");
