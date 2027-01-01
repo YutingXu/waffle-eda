@@ -388,4 +388,220 @@ matches(model, fixture("cutiepi", "pstxnet.dat"), 241, 5);
   assert.throws(() => read(library(b => { b.write("FILE_FMT_SYENCRYPT", 0, "latin1"); return b; })), /protected by a password/);
   assert.throws(() => read(library(b => b.subarray(0, 60))), /damaged/);
 }
+
+// PR-A F1: Binary framing, CFB container, import-formats.js & import-scrub.js regressions
+{
+  const library = edit => changed((stream, data) => stream === "Library" ? edit(data) : null);
+
+  // 1. Full 8-byte CFB signature & WaffleSourceFile error mapping
+  assert.throws(() => WaffleOrcadRecords.open(Uint8Array.of(0xd0, 0xcf, 0, 0, 0, 0, 0, 0, 0, 0), () => {}), /not an OrCAD Capture design.*Specctra/);
+  assert.throws(() => WaffleOrcadRecords.open(Uint8Array.of(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0), () => {}), /not an OrCAD Capture design.*Specctra/);
+  assert.throws(() => WaffleOrcadRecords.open(source.subarray(0, 1024), () => {}), /This OrCAD design is damaged:/);
+
+  // 2. .OLB check happens BEFORE version/body parsing
+  assert.throws(() => read(library(b => {
+    const out = Buffer.alloc(40);
+    out.write("OrCAD Windows Library           ", 0, "latin1");
+    out.writeUInt16LE(2, 32); // old version 2 + truncated body
+    return out;
+  })), /OrCAD library, not a design/);
+
+  // 3. String-table count bound: count > (c.end - c.at) / 3
+  assert.throws(() => read(library(b => {
+    const count = Math.floor(b.length / 2); // < b.length, but > (c.end - c.at) / 3
+    // Walk to the string table count in CutiePi's Library stream (v3)
+    const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    let at = 32 + 4 + 4 + 8;
+    const fonts = Math.max(0, v.getUint16(at, true) - 1); at += 2 + fonts * 60;
+    const slots = v.getUint16(at, true); at += 2 + slots * 2 + 8;
+    for (let i = 0; i < 8; i++) at += 2 + v.getUint16(at, true) + 1;
+    at += 156;
+    b.writeUInt32LE(count, at);
+    return b;
+  })), /text table is too long/);
+
+  // 4. extension(c) bounded sub-cursor: entry size exceeding extension len cannot steal payload bytes
+  {
+    const stole = read(changed((stream, data) => {
+      const at = data.indexOf("1 9 Reference ");
+      if (!stream.includes("/Pages/") || at <= 0) return null;
+      // Extension entry starts at at - 12: [u32 size][u32 kind=2][u32 0][text...]. Oversize it past extension end.
+      data.writeUInt32LE(0x200, at - 12);
+      return data;
+    }));
+    assert.match(stole.notes.join(), /Unreadable records left out/);
+  }
+
+  // 5. occurrences(): backward rewind, OOB pastLists, and recursion depth cap
+  {
+    const rewind = changed((stream, data) => stream.endsWith("/Hierarchy/Hierarchy") ? (data.writeUInt32LE(0, 1), data) : null);
+    assert.throws(() => WaffleOrcadRecords.open(rewind, () => {}).occurrences(), /damaged/);
+    const oob = changed((stream, data) => stream.endsWith("/Hierarchy/Hierarchy") ? (data.writeUInt32LE(0x7fffffff, 1), data) : null);
+    assert.throws(() => WaffleOrcadRecords.open(oob, () => {}).occurrences(), /damaged/);
+    // Synthesize a 260-deep Hierarchy stream (each node has 0 properties, 0 lists, 1 child)
+    const emptyProps = Buffer.from([1, 11, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0xff, 0xe4, 0x5c, 0x39, 0, 0, 0, 0]);
+    const chunks = [];
+    // Root header: pastLists(1 + u32(19) + 4) -> empty text (3) + skip(7) + ports(2) + nets(2) + obj16(2) + obj32(4) = 20 bytes
+    const rootHdr = Buffer.alloc(9 + 20 + 2);
+    rootHdr.writeUInt32LE(20, 1); rootHdr.writeUInt16LE(1, 29); // 1 child
+    chunks.push(rootHdr);
+    for (let d = 0; d < 260; d++) {
+      // Child node: emptyProps (20) + skip(4) + u32 of (4) + pastLists(9) + text(3)+text(3)+u32(4)+pins(2)+nets(2)+obj16(2)+obj32(4) [=20 bytes] + childCount(2)
+      const body = Buffer.alloc(4 + 4 + 9 + 20 + 2);
+      body.writeUInt32LE(20, 9); // pastLists len = 20
+      body.writeUInt16LE(d < 259 ? 1 : 0, 37);
+      chunks.push(emptyProps, body);
+    }
+    const deepHier = changed((stream) => stream.endsWith("/Hierarchy/Hierarchy") ? Buffer.concat(chunks) : null);
+    assert.throws(() => WaffleOrcadRecords.open(deepHier, () => {}).occurrences(), /hierarchy is too deep/);
+  }
+
+  // 6. Cache: empty Cache stream & damaged type-6 (CELL) record skipped via attempt()
+  {
+    const emptyCache = changed((stream) => stream === "Cache" ? Buffer.alloc(0) : null);
+    const d = WaffleOrcadRecords.open(emptyCache, () => {});
+    assert.equal(d.symbol(0, "ANY"), null);
+
+    // Build a minimal Cache stream with 1 damaged type-6 (CELL) record in table 0, 0 in tables 1-4
+    const parts = [
+      Buffer.from([1, 0]), // table 0: 1 group
+      Buffer.from([1, 0, 65, 0]), // name "A"
+      Buffer.from([1, 0]), // 1 library entry
+      Buffer.from([1, 0, 76, 0]), // library "L"
+      Buffer.alloc(8), // skip 8
+      Buffer.from([6, 0]), // type = 6 (CELL)
+      // Framed record: type=6, len=12, zero=0; body has type=6, count=0, bad preamble=0xdeadbeef
+      Buffer.from([6, 12, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0xef, 0xbe, 0xad, 0xde, 0, 0, 0, 0, 0]),
+      Buffer.from([0, 0, 0, 0, 0, 0, 0, 0]) // tables 1..4 empty
+    ];
+    let lostCount = 0;
+    const damagedCell = changed((stream) => stream === "Cache" ? Buffer.concat(parts) : null);
+    WaffleOrcadRecords.open(damagedCell, () => { lostCount++; });
+    assert.equal(lostCount, 1, "damaged type-6 CELL record is counted via attempt() without throwing");
+  }
+
+  // 7. definitionKey case-insensitivity (.OLB vs .olb)
+  {
+    const lowerOlb = changed((stream, data) => {
+      if (stream !== "Cache") return null;
+      const s = data.toString("latin1");
+      assert.ok(s.includes(".OLB"), "fixture Cache contains .OLB");
+      return Buffer.from(s.replaceAll(".OLB", ".olb"), "latin1");
+    });
+    const m = read(lowerOlb);
+    matches(m, fixture("cutiepi", "pstxnet.dat"), 241, 5);
+    assert.deepEqual(m.notes, []);
+  }
+
+  // 8. page() fallback lookup by embedded logical name & missing page damaged error
+  {
+    const c = CFB.read(Buffer.from(source), {type: "buffer"});
+    const pageIdx = c.FullPaths.findIndex(p => /\/Pages\//i.test(p) && c.FileIndex[c.FullPaths.indexOf(p)]?.type === 2);
+    assert.ok(pageIdx > 0);
+    c.FileIndex[pageIdx].name = "MANGLED_LONG_STREAM_01";
+    const renamed = CFB.write(c, {type: "buffer"});
+    const m = read(renamed);
+    matches(m, fixture("cutiepi", "pstxnet.dat"), 241, 5);
+    assert.deepEqual(m.notes, []);
+
+    const d = WaffleOrcadRecords.open(source, () => {});
+    assert.throws(() => d.page(d.root, "NO_SUCH_PAGE_XYZ", () => {}), /a page is missing: NO_SUCH_PAGE_XYZ/);
+  }
+
+  // 9. pageSettings() & font() finite positive bounds
+  {
+    const badDims = changed((stream, data) => {
+      if (!stream.includes("/Pages/")) return null;
+      // Locate pageSettings after name & sizeName texts inside the page record
+      const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
+      let at = 0;
+      while (at + 9 <= data.length && data[at] === data[0] && v.getUint32(at + 5, true) === 0) at += 9;
+      at += 1; const pairs = v.getInt16(at, true); at += 2 + pairs * 8 + 4;
+      at += 4 + v.getUint32(at, true); // extension
+      at += 2 + v.getUint16(at, true) + 1; // name
+      at += 2 + v.getUint16(at, true) + 1; // sizeName
+      data.writeUInt32LE(0, at + 0x18); // width = 0
+      data.writeUInt32LE(0xffffffff, at + 0x1c); // height = absurd > 1e6 mm
+      return data;
+    });
+    const d = WaffleOrcadRecords.open(badDims, () => {}), pg = d.page(d.root, d.root.pages[0], () => {});
+    assert.deepEqual([pg.width, pg.height], [297, 210], "invalid page dimensions fall back to A4");
+
+    const badFont = library(b => {
+      const at = 32 + 4 + 4 + 8 + 2; // first LOGFONT lfHeight
+      b.writeInt32LE(0x7fffffff, at);
+      return b;
+    });
+    const df = WaffleOrcadRecords.open(badFont, () => {});
+    assert.equal(df.fonts[0].size, 9, "absurd LOGFONT height falls back to 9");
+  }
+
+  // 10. import-formats.js: put() prototype-pollution guards, readSet() pre-pass size limits & link() error formatting
+  {
+    const target = {};
+    for (const bad of ["__proto__", "constructor", "prototype"]) {
+      assert.equal(WaffleImportFormats.put(target, bad, "x"), false, "put rejects " + bad);
+      assert.equal(Object.hasOwn(target, bad), false);
+    }
+    assert.equal(WaffleImportFormats.put(target, "safe", "ok"), true);
+    assert.equal(target.safe, "ok");
+
+    // Pre-pass MAX_FILE check stops BEFORE any importer.read() / opened(together) runs
+    const R = WaffleOrcadRecords;
+    let openedCalls = 0;
+    globalThis.WaffleOrcadRecords = {...R, open(...args) { openedCalls++; return R.open(...args); }};
+    try {
+      const fakeHuge = Object.create(Uint8Array.prototype, {length: {value: 256 * 1024 * 1024 + 1}});
+      assert.throws(() => WaffleImportFormats.readSet([{name: "a.dsn", bytes: source}, {name: "huge.dsn", bytes: fakeHuge}]), /larger than 256 MB/);
+      assert.equal(openedCalls, 0, "MAX_FILE pre-pass rejects before opening earlier files");
+      const fakeHalfGb = Object.create(Uint8Array.prototype, {length: {value: 250 * 1024 * 1024}});
+      assert.throws(() => WaffleImportFormats.readSet([
+        {name: "a.dsn", bytes: source}, {name: "b.dsn", bytes: fakeHalfGb}, {name: "c.dsn", bytes: fakeHalfGb},
+        {name: "d.dsn", bytes: fakeHalfGb}, {name: "e.dsn", bytes: fakeHalfGb}, {name: "f.dsn", bytes: fakeHalfGb}
+      ]), /larger than 1 GB in total/);
+      assert.equal(openedCalls, 0, "MAX_SET pre-pass rejects before opening earlier files");
+    } finally { globalThis.WaffleOrcadRecords = R; }
+
+    // h.link() RangeError / TypeError converted to formatted ordinary Error
+    const origLink = WaffleOrcadImport.link;
+    try {
+      WaffleOrcadImport.link = () => { throw new TypeError("missing link field"); };
+      assert.throws(() => WaffleImportFormats.readSet([{name: "a.dsn", bytes: source}]), err => err.constructor === Error && /damaged: a required value is missing or malformed/.test(err.message));
+      WaffleOrcadImport.link = () => { throw new RangeError("too deep"); };
+      assert.throws(() => WaffleImportFormats.readSet([{name: "a.dsn", bytes: source}]), err => err.constructor === Error && /malformed or too complex \(too deep\)/.test(err.message));
+    } finally { WaffleOrcadImport.link = origLink; }
+  }
+
+  // 11. import-scrub.js: doc.schDrawing & i.schPaint validation/scrubbing
+  {
+    const doc = Object.assign(Waffle.sheet("schematic", "S1"), {
+      schDrawing: {width: 0, height: 1e7, grid: -5, frame: "not-array"},
+      items: [
+        {id: "i1", kind: "label", x: 10, y: 20, text: "hi", size: 2, schPaint: {size: 1e5, angle: NaN}},
+        {id: "i2", kind: "part", def: "d1", ref: "U1", value: "10k", x: 0, y: 0, schPaint: {
+          ref: {size: -2, text: 123},
+          value: {size: 2.5, text: "10k"},
+          parameters: {
+            good: {at: [1, 2], text: "ACME", size: 2},
+            badSize: {at: [1, 2], text: "ok", size: 2e4},
+            badText: {at: [1, 2], text: 999, size: 2},
+            badAt: {at: [NaN, 2], text: "bad", size: 2}
+          }
+        }}
+      ]
+    });
+    const lib = [{id: "d1", name: "R", symbol: {shapes: [{kind: "text", x: 0, y: 0, text: "T", schPaint: {size: 1e5}}], pins: []}}];
+    const scrubbed = WaffleImportScrub.scrub({documents: [doc], library: lib, notes: []});
+    assert.deepEqual([doc.schDrawing.width, doc.schDrawing.height, doc.schDrawing.grid, doc.schDrawing.frame], [297, 210, doc.grid, []]);
+    assert.equal(doc.items[0].schPaint.size, undefined);
+    assert.equal(doc.items[0].schPaint.angle, undefined);
+    assert.equal(doc.items[1].schPaint.ref.size, undefined);
+    assert.equal(doc.items[1].schPaint.ref.text, undefined);
+    assert.equal(doc.items[1].schPaint.value.size, 2.5);
+    assert.deepEqual(Object.keys(doc.items[1].schPaint.parameters).sort(), ["badSize", "good"]);
+    assert.equal(doc.items[1].schPaint.parameters.badSize.size, undefined);
+    assert.equal(lib[0].symbol.shapes[0].schPaint.size, undefined);
+    Waffle.validate(Object.assign(Waffle.project("Scrubbed", []), {documents: scrubbed.documents, library: scrubbed.library}));
+  }
+}
 console.log("OrCAD import: nets match Capture's own netlist");
