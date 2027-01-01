@@ -40,7 +40,8 @@ def main():
     host = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(host)
 
-    with tempfile.TemporaryDirectory(prefix="waffle-gtk-durable-") as work:
+    # WebKit's own processes end after main() and can still write to the profile while it is removed.
+    with tempfile.TemporaryDirectory(prefix="waffle-gtk-durable-", ignore_cleanup_errors=True) as work:
         profile = Path(work)
         for key in ("HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
             path = profile / key.lower()

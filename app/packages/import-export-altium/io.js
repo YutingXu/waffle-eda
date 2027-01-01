@@ -47,7 +47,7 @@ globalThis.WaffleAltiumIO = (() => {
           section=s.slice(1,-1); documentSection=/^\[Document\d+\]$/i.test(s);
           if(evidence&&!documentSection&&!reportedSections.has(section)){
             reportedSections.add(section);
-            if(!/^(Parameter|OutputGroup|ProjectVariant)\d+$/i.test(section))evidence.add("Project settings","dropped",{file:name,object:section},
+            if(!/^(?:(?:Parameter|OutputGroup|ProjectVariant)\d+|NetInfos)$/i.test(section))evidence.add("Project settings","dropped",{file:name,object:section},
               "Foreign project settings retained in the original manifest.");
           }
           continue;
@@ -83,6 +83,13 @@ globalThis.WaffleAltiumIO = (() => {
           parameters[key]=value.replace(/\r$/,"");
           evidence?.add("Project parameter","kept",{file:name,object:section.split("]")[0].slice(1)+"/"+key});
         }
+      }
+      // The colours that Altium paints the wires of a net in, on every sheet of the project.
+      const netColors={},unread=[];
+      for(const [,net,text] of (/^\[NetInfos\]([^]*?)(?=^\[|(?![^]))/im.exec(data)?.[1]||"").matchAll(/^Net\d+\s*=\s*NetName=(.*)\|NetColor=([^|\r\n]*)/gim)){
+        const color=/^(__proto__|constructor|prototype)$/.test(net)?null:WaffleAltiumRecords.colorText(text);
+        if(color)netColors[net]=color;else unread.push(net);
+        evidence?.add("Net colour",color?"kept":"dropped",{file:name,object:net},color?undefined:"Waffle does not know this colour: "+text.trim());
       }
       const variants=[];
       for(const sec of data.split(/^(?=\[)/m)){
@@ -155,7 +162,8 @@ globalThis.WaffleAltiumIO = (() => {
       const {drill:drillPlots,profile:profilePlots}=globalThis.WafflePCB?.gerberPlots?.(data)||{};
       return {manifest:{name:name.replace(/\.[^.]+$/,""),paths,...(drillPlots?.length?{drillPlots}:{}),
         ...(profilePlots?.some(r=>r.options)?{profilePlots}:{}),...(modelPaths.length?{modelPaths}:{}),...(integratedLibraries.length?{integratedLibraries}:{}),...(Object.keys(parameters).length?{parameters}:{}),
-        ...(variants.length?{variants}:{})},documents:[],library:[],notes:[]};
+        ...(variants.length?{variants}:{}),...(Object.keys(netColors).length?{netColors}:{})},documents:[],library:[],
+        notes:unread.length?["Net colours not read, as Waffle does not know them · "+unread.join(", ")+"."]:[]};
     }
     function unpackIntLibStream(raw) {
       if (raw.length >= 8 && signature.every((n, i) => raw[i] === n)) return raw;

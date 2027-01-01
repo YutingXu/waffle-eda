@@ -2084,6 +2084,7 @@
           "Junction": {"kept": 521, "approximated": 0, "dropped": 0},
           "Line": {"kept": 743, "approximated": 0, "dropped": 0},
           "Net": {"kept": 405, "approximated": 0, "dropped": 0},
+          "Net colour": {"kept": 37, "approximated": 0, "dropped": 0},
           "Net identifier scope": {"kept": 1, "approximated": 0, "dropped": 0},
           "Net label": {"kept": 418, "approximated": 0, "dropped": 2},
           "No ERC marker": {"kept": 5, "approximated": 0, "dropped": 0},
@@ -2097,7 +2098,7 @@
           "Port": {"kept": 0, "approximated": 1177, "dropped": 0},
           "Power port": {"kept": 146, "approximated": 0, "dropped": 0},
           "Project member": {"kept": 12, "approximated": 0, "dropped": 5},
-          "Project settings": {"kept": 0, "approximated": 0, "dropped": 92},
+          "Project settings": {"kept": 0, "approximated": 0, "dropped": 91},
           "Rectangle": {"kept": 146, "approximated": 8, "dropped": 0, "notApplicable": 56},
           "Region": {"kept": 1, "approximated": 0, "dropped": 0},
           "Region contour": {"kept": 129, "approximated": 0, "dropped": 0},
@@ -2485,7 +2486,7 @@
           "sections": {
             "schematic": {
               "designators": {"reference": 271, "generated": 280, "missing": 0, "extra": 9},
-              "pageInkDifferencePct": {"1": 7.5, "2": 5.0, "3": 12.2, "4": 6.3, "5": 7.4, "6": 5.6, "7": 6.5, "8": 10.6, "9": 7.8, "10": 5.2, "11": 11.5}
+              "pageInkDifferencePct": {"1": 7.5, "2": 5.0, "3": 12.2, "4": 6.3, "5": 7.4, "6": 5.6, "7": 6.5, "8": 10.6, "9": 7.8, "10": 5.2, "11": 11.6}
             },
             "composite": {"designators": null, "reason": "no extractable reference designators", "pageInkDifferencePct": {"12": 17.0}}
           }

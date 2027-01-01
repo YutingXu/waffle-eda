@@ -404,6 +404,11 @@ async def main():
     assert await g1.closed(5) in (1013, "eof") or relay.rooms.get(gr2) is None or all(p.closing for p in relay.rooms[gr2]["peers"].values()), \
         "a sender is not read past the global budget"
     R.Limits.queue_total, R.Limits.stall = old
+    g1.writer.close(); g2.writer.close()   # g2 has messages waiting: they count until its close gives up sending them (2 s)
+    until = time.monotonic() + 5
+    while R.Peer.total and time.monotonic() < until:
+        await asyncio.sleep(.05)
+    assert R.Peer.total == 0, R.Peer.total
 
     # Messages being read count too (a 1 MB frame from each of hundreds of connections): a sender
     # past the read budget is not read until it frees up, and every reservation is returned.

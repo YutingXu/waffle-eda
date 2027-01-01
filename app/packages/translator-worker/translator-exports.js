@@ -321,7 +321,7 @@ globalThis.WaffleTranslatorExports = (() => {
       return {files, details: {name: results.length === 1 ? primary.name : safe(libOpts.name) + "-altium-libraries.zip", counts: results.length === 1 ? primary.counts : mergedCounts, outputs, diagnostics}};
     }
     const {p,scope,doc,projection,movedSources} = pagesFor(model,options,fidelity,"altium");
-    const project = scope === "document" ? {...p,documents:[doc]} : p, observer = designObserver("Altium",fidelity,{notebookProjection:projection,usedFeatures:options.usedFeatures,movedSources},globalThis.WaffleTranslatorPrecision?.forExport(p,options.provenance,"altium"),p,options.provenance);
+    const project = scope === "document" ? {...p,documents:[doc],netColors:undefined} : p, observer = designObserver("Altium",fidelity,{notebookProjection:projection,usedFeatures:options.usedFeatures,movedSources},globalThis.WaffleTranslatorPrecision?.forExport(p,options.provenance,"altium"),p,options.provenance);
     observer.project = p;
     // The project writer resolves, deduplicates and names body model sidecars.
     // Keep it on the selected-board path too, so the PcbDoc references real files.
@@ -547,9 +547,12 @@ globalThis.WaffleTranslatorExports = (() => {
   function projectWriter(write, {keepsVariants = false, keepsNetColors = false} = {}) {
     return {export(model,options,report) {
       const result = write(model,options,report);
-      if (!keepsNetColors && (!options.scope || /^(project|documents?)$/.test(options.scope))) for (const board of model.documents) {
-        const nets = options.documentId == null || board.id === options.documentId ? Object.keys(board.netColors || {}).length : 0;
-        if (nets) report.add("Net colour","dropped",sourceOf(board),"The export leaves out the colours of nets.",nets);
+      // The colours of the sheets are the project's: Altium keeps them in its project file, which one document has not.
+      const one = options.documentId == null ? null : model.documents.find(d => d.id === options.documentId);
+      if (!options.scope || /^(project|documents?)$/.test(options.scope)) for (const held of [model,...model.documents]) {
+        if (keepsNetColors && (held !== model || !one) || one && held !== (one.kind === "schematic" ? model : one)) continue;
+        const nets = Object.keys(held.netColors || {}).length;
+        if (nets) report.add("Net colour","dropped",held === model ? {file:model.name || "Project"} : sourceOf(held),"The export leaves out the colours of nets.",nets);
       }
       if (!options.usedFeatures || options.scope !== "project") return result;
       const fields = [["variants","Assembly variant"],["outputJobs","Output job"],["bomViews","BOM view"],["layoutBlocks","Reusable layout block"]];

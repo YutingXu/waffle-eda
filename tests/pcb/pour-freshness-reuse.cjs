@@ -6,7 +6,7 @@ for (const name of ["model", "spatial", "pcb-appearance", "pcb-pours", "rules", 
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 }
 
-const A = Waffle, P = WafflePolygonPour, R = WaffleRules, F = WaffleFabOutputs;
+const A = Waffle, P = WafflePolygonPour, R = WaffleRules;
 const rectangle = (x, y, right, bottom) => [[x,y],[right,y],[right,bottom],[x,bottom]];
 const project = WaffleSignals.attach(A.project("Scoped freshness"));
 const board = project.documents.find(d => d.kind === "pcb"), defs = new Map();
@@ -172,7 +172,7 @@ setClearance(project,.2);
 const panel = WafflePanel.create(project,{board:board.id,rows:1,cols:4,separation:"vscore"});
 project.documents.push(panel);
 let statusChecks = 0;
-globalThis.WaffleFabOutputs = {...F,pourStatus(...args) { statusChecks++; return F.pourStatus(...args); }};
+globalThis.WafflePolygonPour = {...P,inspectCopper(...args) { statusChecks++; return P.inspectCopper(...args); }};
 try {
   const flatten = () => WafflePanel.flatten(project,panel,defs).doc;
   assert.equal(flatten().pcbDrawing.pours.length,4 * board.pcbDrawing.pours.length);
@@ -180,7 +180,7 @@ try {
   points[1][1] = 6;
   assert.ok(!flatten().pcbDrawing?.pours?.length,"another request sees the edited template");
   assert.equal(statusChecks,2,"freshness is shared within each request");
-} finally { globalThis.WaffleFabOutputs = F; }
+} finally { globalThis.WafflePolygonPour = P; }
 
 {
   const p = WaffleSignals.attach(A.project("Ordered pour signatures"));

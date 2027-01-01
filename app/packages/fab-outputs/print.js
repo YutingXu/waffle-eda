@@ -431,6 +431,11 @@ globalThis.WafflePrint = (() => {
     // An empty prepared collection suppresses live image scheduling in print
     // previews and in synchronous headless exports with unavailable sources.
     opts.assets = ctx.o.assets || new Map();
+    // In black and white a band under a wire would be one thick line.
+    if (job.doc.kind === "schematic" && ctx.project.netColors && ctx.o.netColours !== false && ctx.o.color !== "mono") {
+      const N = globalThis.WaffleNetsPanel;
+      opts.wireColors = N.wireColors(N.wireNets(ctx.compiled(), job.doc.id, job.instanceId), ctx.project.netColors);
+    }
     opts.calculationRecords = ctx.calculations?.sheet(job.doc,job.instanceId) || new Map();
     const widgets = globalThis.WaffleSheetWidgets;
     opts.widgetViews = ctx.o.widgetViews ? ctx.o.widgetViews.get(job.doc.id) :
@@ -823,8 +828,12 @@ globalThis.WafflePrint = (() => {
   }
   const collator = new Intl.Collator("en", {numeric:true});
   const natural = (a, b) => collator.compare(a,b) || (a < b ? -1 : a > b ? 1 : 0);
-  function electrical(project, defs) {
-    const H=globalThis.WaffleHierarchy, compiled=H?.compileCached?.(project,{defs}) || H?.compile(project,{defs});
+  // The compiled hierarchy, when a page first needs it.
+  function compiling(project, defs) {
+    const H = globalThis.WaffleHierarchy; let compiled;
+    return () => compiled ??= H?.compileCached?.(project,{defs}) || H?.compile(project,{defs});
+  }
+  function electrical(compiled) {
     const names = new WeakMap(), endpointNets = new WeakMap(), endpoints = new Map();
     function bind(item, net) {
       if (!names.has(item)) names.set(item,new Set());
@@ -1233,7 +1242,7 @@ globalThis.WafflePrint = (() => {
     const warnings = [...(o.assetNotes ?? [])];
     const note = m => { if (!warnings.includes(m)) warnings.push(m); };
     const calculations = globalThis.WaffleCalculationRecords?.forOutput(project, o.snapshotId ?? o.revision, o.calculationRecords);
-    const ctx = {project, doc, defs, o, models: new Map(), geometry: new Map(), calculations, note};
+    const ctx = {project, doc, defs, o, models: new Map(), geometry: new Map(), calculations, compiled: compiling(project, defs), note};
     const S = SCH();
     const sub = globalThis.document.createElement("canvas");
     try {
@@ -1366,13 +1375,14 @@ globalThis.WafflePrint = (() => {
     const S = SCH(), started = Date.now();
     const shown = {...project, parameters: parametersFor(project, o.parameters,o.date)}, pages = [];
     let metadata;
+    const compiled = compiling(project, defs);
     for (const job of jobs) {
       try {
         S?.setProject?.(shown);
         metadata ??= jobs.some(j=>j.kind==="schematic") && (o.links || o.bookmarks || o.searchable) ?
-          electrical(project,defs) : {names:new WeakMap(),targets:()=>[]};
+          electrical(compiled()) : {names:new WeakMap(),targets:()=>[]};
         const pageOptions = job.infinite ? {...o, scale: o.infiniteLayout === "tile" ? o.infiniteScale : "fit", tile: o.infiniteLayout === "tile"} : o;
-        const ctx = {project, doc: job.doc, defs, o: pageOptions, models, geometry, calculations, note};
+        const ctx = {project, doc: job.doc, defs, o: pageOptions, models, geometry, calculations, compiled, note};
         let made;
         try { made = job.viewport ? viewportPage(job, ctx) : job.kind === "assembly" ? assemblyPage(job, ctx) : job.kind === "drill" ? drillPage(job, ctx) : job.kind === "drawing" ? drawingPages(job, ctx) : canvasPage(job, ctx); }
         catch (e) { if (job.infinite || job.viewport) throw e; note(job.title + ": " + (e.message || e)); continue; }

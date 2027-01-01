@@ -671,15 +671,9 @@ globalThis.WaffleLibrarySources = (() => {
   const pause = () => new Promise(r => setTimeout(r, 0));
   const stopped = () => Object.assign(Error("The library scan was stopped."), {name: "AbortError"});
   const check = signal => { if (signal?.aborted) throw stopped(); };
-  async function ensureReaders({altium, eagle}, o = {}) {
-    if (altium) {
-      if (o.loadAltium) o.loadAltium();
-      else if ((!globalThis.WaffleLibraryImportAltium || !globalThis.WaffleAltiumIO?.read) && globalThis.WaffleLazy) await WaffleLazy.need("WaffleImport");
-    }
-    if (eagle) {
-      if (o.loadEagle) o.loadEagle();
-      else if (!globalThis.WaffleEagleImport?.readLibrary && globalThis.WaffleLazy) await WaffleLazy.need("WaffleImportFormats");
-    }
+  async function ensureReaders({altium, eagle}) {
+    if (altium && (!globalThis.WaffleLibraryImportAltium || !globalThis.WaffleAltiumIO?.read) && globalThis.WaffleLazy) await WaffleLazy.need("WaffleImport");
+    if (eagle && !globalThis.WaffleEagleImport?.readLibrary && globalThis.WaffleLazy) await WaffleLazy.need("WaffleImportFormats");
   }
   const recordIngest = (stats, r) => { stats[r === "parsed" ? "parsed" : r === "same" ? "same" : "errors"]++; };
   const prepare = lib => {
@@ -725,7 +719,7 @@ globalThis.WaffleLibrarySources = (() => {
       const first = new Set(tables);
       p.read = tables.concat(p.read.filter(x => !first.has(x)));
     }
-    await ensureReaders({altium: p.read.some(x => /\.(schlib|pcblib|intlib)$/i.test(x)), eagle: p.read.some(x => /\.lbr$/i.test(x))}, o);
+    await ensureReaders({altium: p.read.some(x => /\.(schlib|pcblib|intlib)$/i.test(x)), eagle: p.read.some(x => /\.lbr$/i.test(x))});
     const total = p.read.length;
     o.progress?.({phase: "read", done: 0, total});
     const byPath = new Map(listing.map(f => [f.path, f]));

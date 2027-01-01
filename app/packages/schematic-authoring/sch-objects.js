@@ -1188,9 +1188,8 @@ globalThis.WaffleSchObjects = (() => {
     }
     if (item?.kind === "sheetsymbol") {descend(item, entryAt(item, p, 1.5), c); return true;}
     if (isPort(item)) {
-      const parent = globalThis.WaffleHierarchy?.parentOf(c.project(), c.doc().id);
-      if (!parent) return false;
-      command("sch-hierarchy-up", c, {parent, port:item});
+      if (!globalThis.WaffleHierarchy?.parentOf(c.project(), c.doc().id)) return false;
+      command("sch-hierarchy-up", c, {port:item}).catch(e=>c.info(e.message));
       return true;
     }
     return false;
