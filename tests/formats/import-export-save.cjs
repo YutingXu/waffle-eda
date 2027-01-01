@@ -401,6 +401,13 @@ async function repeatedSheets() {
     'ordinary channels that keep one sheet':{scope:'hierarchical',tree:nested,only:'altium',annotate:()=>{},change:p=>p.documents.at(-1).items.forEach((i,k)=>{i.ref='R'+(700+k);}),altium:(says,files)=>{
       const ids=name=>files.filter(f=>f.name.endsWith(name)).flatMap(f=>text(f).split(/\r\n/)).flatMap(l=>/\|RECORD=(?:1|15)\|/.test(l)?[/\|UNIQUEID=([^|]*)/.exec(l)[1]]:[]), paths=text(files.find(f=>/\.PcbDoc$/.test(f.name))).match(/SOURCEUNIQUEID=[^|\r]*/g).map(s=>s.split('\\').slice(1));
       assert.ok(paths.length===14&&paths.every(p=>p.every((id,k)=>ids(['Top','Mid','Leaf'][k]+'.SchDoc').includes(id)))&&new Set(paths.map(String)).size===14,'the ids of the sheet symbols above a part, then its own'); }},
+    // A copied sheet file keeps the ids of its parts, so only the path of a board part or a variant row says which sheet it is of.
+    'two sheets whose parts have the same ids':{scope:'hierarchical',tree:{Top:[['A','Left'],['B','Right']],Left:[],Right:[]},only:'altium',annotate:p=>{p.variants=[{id:'v1',name:'One',parts:{linkRight1:{fitted:false}}}];},change:p=>p.documents.at(-1).items.forEach((i,k)=>{i.ref='R'+(700+k);}),saved:files=>{
+      const ids=name=>[...text(files.find(f=>f.name===name)).matchAll(/\|RECORD=1\|[^\r]*?\|UNIQUEID=([^|\r]*)/g)].map(m=>m[1]), left=ids('Left.SchDoc'), right=ids('Right.SchDoc'); assert.equal(left.length,2);
+      return files.map(f=>({name:f.name,text:right.reduce((all,id,k)=>all.replaceAll(id,left[k]),text(f))})); }},
+    // Altium can name a channel's parts in another way than Waffle. The names on the board stay.
+    'channels with other names on the board':{scope:'hierarchical',tree:twice,only:'altium',annotate:()=>{},change:p=>p.documents.at(-1).items.forEach(i=>{i.ref=i.ref.replace('_CH1','X').replace('_CH2','Y');}),
+      read:p=>[0,1].forEach(k=>{leaf(p,k).instanceRefs={TopCH1:'R1'+(k+1)+'X',TopCH2:'R1'+(k+1)+'Y'};})},
     // An entry of a variant for a part's link is for all its placements, but not for one that has its own.
     'variants':{scope:'hierarchical',tree:twice,only:'altium',variant:true,annotate:p=>{p.multichannel={naming:'index'};}},
     'variants without a board':{scope:'hierarchical',tree:twice,only:'altium',variant:true,annotate:p=>{p.multichannel={naming:'index'};},change:p=>p.documents.pop()},
@@ -416,10 +423,12 @@ async function repeatedSheets() {
     await assert.rejects(C.export(format,{...p,documents:[]},{scope:'project'})); const before=workers;
     const out=await C.export(format,p,{scope:'project',...(edition&&{edition})});
     assert.equal(workers,before+1,at+': a new worker');
-    const back=(await C.import(out.files.map(f=>({name:f.name,bytes:f.bytes||new TextEncoder().encode(f.text??f.content)})),{source_rules:'use'})).model;
+    const back=(await C.import((plan.saved?.([...out.files])||out.files).map(f=>({name:f.name,bytes:f.bytes||new TextEncoder().encode(f.text??f.content)})),{source_rules:'use'})).model;
+    plan.read?.(p);
     if (plan.apart!==format) assert.deepEqual(nets(back),nets(p),at);
     plan[format]?.(JSON.stringify(out.report),[...out.files]);
-    if (plan.variant) { assert.deepEqual(notFitted(back),notFitted(p),at); assert.match(JSON.stringify(out.report),/Variant One: 1 part that no sheet or board has was not written\./); }
+    if (p.variants) assert.deepEqual(notFitted(back),notFitted(p),at);
+    if (plan.variant) assert.match(JSON.stringify(out.report),/Variant One: 1 part that no sheet or board has was not written\./);
     if (plan.unlinked) continue;
     const onBoard=m=>{ const placed=new Map(placedParts(m).map(q=>[q.link,q.ref])); return [...m.documents].filter(d=>d.kind==='pcb').flatMap(d=>[...d.items]).filter(i=>i.kind==='part').map(i=>i.ref+' of '+placed.get(i.link)).sort(); };
     assert.deepEqual(onBoard(back),onBoard(p),at+': board parts and their placements');

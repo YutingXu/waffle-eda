@@ -33,6 +33,18 @@ assert.equal(reopened.documents[0].sourceSha256,digest(result.bytes));
 assertNoop(reopened,Buffer.from(result.bytes));
 assert.deepEqual(before,original);
 
+// The channel that an import gives the parts of a repeated sheet and of its board (import-link.js) is not an edit of the file.
+{
+  const {name,bytes}=pidpBoard();
+  for(const [file,source,ref,fields,edit] of [[name,bytes,"U1",{link:"au-1@Top/A",sourceLink:"au-1",channel:"Top/A"},{x:50.8}],["Leaf.SchDoc",schFile(),"R1",{instanceRefs:{"Top/A":"R1A"}},{value:"2k"}]]){
+    const project=imported(file,source), part=p=>p.documents[0].items.find(i=>i.kind==="part"&&i.ref===ref), [key,value]=Object.entries(edit)[0];
+    Object.assign(part(project),fields);
+    assertNoop(persisted(project),source);
+    part(project)[key]=value;
+    assert.equal(part(imported(file,prepare(persisted(project),source).bytes))[key],value,file);
+  }
+}
+
 // One supported edit must never hide another edit the writer cannot represent.
 const fail=(alter,message)=>{
   const proposal=clone(changed);alter(proposal.documents[0],proposal);

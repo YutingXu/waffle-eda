@@ -107,5 +107,7 @@ globalThis.WaffleAltiumIds = (() => {
     const leaf = String(raw || "").trim().split(/[\\/]/).filter(Boolean).pop();
     return leaf ? "au-" + hash("schematic part\u0000" + leaf.toUpperCase()) : "";
   }
-  return Object.freeze({scope, primitiveGuids, padIds, isDurable, distinct, hash, sourceLink});
+  // Altium names a channel's component after the schematic's: R1A, R1_CH2, CH2_R1.
+  const channelName=(ref, base) => ref.startsWith(base) && /^\D/.test(ref.slice(base.length)) || ref.endsWith(base) && /[^A-Za-z0-9]$/.test(ref.slice(0,-base.length));
+  return Object.freeze({scope, primitiveGuids, padIds, isDurable, distinct, hash, sourceLink, channelName});
 })();

@@ -14,7 +14,7 @@ globalThis.WaffleSourceCopy = (() => {
     "items", "rules", "appliedSourceRuleRecords", "ruleCheckSelection", "sourceRuleChecks", "sourceLockVersion", "sourceLayerVersion", "sourceRecordVersion"]);
   // Copper certification records Waffle's current fill inputs. The source geometry and
   // every editable polygon field remain independently checked against the original.
-  const itemFields = new Set(["id", "link", "def", "sourceRecord", "schSource", "copperBasis"]);
+  const itemFields = new Set(["id", "link", "sourceLink", "channel", "def", "instanceRefs", "sourceRecord", "schSource", "copperBasis"]);
   const definitionFields = new Set(["id", "mirrorOf", "mirrorSig", "modelTurned", "turnedOver", "state", "layerSpellings"]);
 
   function equal(a, b, tolerance=0) {
