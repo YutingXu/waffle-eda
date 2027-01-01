@@ -466,12 +466,21 @@ globalThis.WaffleCanvas = (() => {
     const net = i.kind === "netlabel", size=i.size || (pcb ? .75 : net ? 1.45 : 2.0);
     return {size,dx:0,dy:net ? (i.at==="below" ? 1.4*size : -.52*size) : 0,align:net ? "center" : "left"};
   }
-  const page=()=>globalThis.WaffleNavHost;
+  const page=()=>globalThis.WaffleNavHost, variants=()=>globalThis.WaffleVariants;
+  const variantSig=p=>p?.activeVariant?variants()?.signature?.(p)||"":"";
   function ownerProject(doc,explicit){
     if(explicit!==undefined)return explicit??null;
     const owned=A.projectOf?.(doc) || globalThis.WaffleSignals?.projectOf?.(doc);
     if(owned)return owned;
     const active=page()?.project?.();return active?.documents?.includes?.(doc)?active:null;
+  }
+  function isLiveRender(doc,opts){
+    if(opts?.static || opts?.print || opts?.purpose==="print" || opts?.boardOnly || opts?.rules!=null)return false;
+    if(opts && "project" in opts && opts.project===null)return false;
+    const owner=ownerProject(doc,opts?.project);
+    const H=page();
+    if(typeof H?.project==="function")return owner===(H.project()??null);
+    return !owner;
   }
   function boardText(i,doc,project,paramVersion){
     if(i.sourceTextBox?.letterSet!=null && T)i=T.withLetters(i,doc);
@@ -596,7 +605,8 @@ globalThis.WaffleCanvas = (() => {
   function resolvePart(i,doc,defs,proj,restoredDef=true){
     let def=getDef(defs,i,doc);
     if(restoredDef&&doc.schRestored&&SCH)def=SCH.displayDef(doc,i,def);
-    return proj?.activeVariant&&globalThis.WaffleVariants?WaffleVariants.displayPair(proj,doc,i,defs,def):{item:i,def};
+    const V=proj?.activeVariant?variants():null;
+    return V?V.displayPair(proj,doc,i,defs,def):{item:i,def};
   }
   function transformBox(box, item) {
     const l = item.mirror ? -box[2] : box[0], r = item.mirror ? -box[0] : box[2], t = box[1], b = box[3];
@@ -910,7 +920,7 @@ globalThis.WaffleCanvas = (() => {
     const ordered=[...layers.values()].sort((a,b)=>layerRank(a.layer,opts,opts.flipped)-layerRank(b.layer,opts,opts.flipped));
     return {ordered,selectedParts};
   }
-  function drawBoard(ctx,items,doc,defs,scale,opts,pours,viewport,lod){
+  function drawBoard(ctx,items,doc,defs,scale,opts,pours,viewport,lod,animDoc){
     const regions=PCB.paintRegions(doc);
     if(opts.partBoxesOnly){
       const boxes=[], pad=2/scale;
@@ -947,11 +957,12 @@ globalThis.WaffleCanvas = (() => {
       if (clip) {ctx.save();boardPath(ctx,clip,WaffleBoardShape);ctx.clip("evenodd");}
       if(pass.pours.length){
         ctx.save();ctx.globalAlpha=base*see.pour;
+        const pourDoc=animDoc!==undefined?animDoc:(isLiveRender(doc,opts)?doc:null);
         for(const region of pass.pours){
           ctx.fillStyle=PCB.ink(region.layer,region,opts,opts.highlight && opts.highlight===region.net);
-          if(!(viewport&&hasPath2D&&globalThis.WaffleCanvasFast?.paintPour(ctx,region,viewport))){
+          if(!(viewport&&hasPath2D&&globalThis.WaffleCanvasFast?.paintPour(ctx,region,viewport,pourDoc))){
             const drawPour=globalThis.WafflePCBPours?.painter?.();
-            if(drawPour)drawPour(ctx,region);
+            if(drawPour)drawPour(ctx,region,pourDoc);
             else{
               let rings;try{rings=globalThis.WafflePCBPours?.contours?.(region);}catch{rings=null;} // silent: optional-cache: unreadable region skips canvas fill
               if(rings){ctx.beginPath();for(const xy of rings){ctx.moveTo(xy[0],xy[1]);for(let i=2;i<xy.length;i+=2)ctx.lineTo(xy[i],xy[i+1]);ctx.closePath();}ctx.fill("evenodd");}
@@ -1511,7 +1522,7 @@ globalThis.WaffleCanvas = (() => {
     let ctx=canvas.getContext("2d");
     let scale=8, referenceScale=8, cx=0, cy=0, width=0,height=0,dpr=1;
     // This view's internals for canvas-fast.js (lazy).
-    const I={netLabels:()=>netLabels,canvas,paint,sync,worldToScreen,drawItem,frame:()=>last,openingOverview:()=>!!openingOverview,armIdle:()=>armIdle(),repaint:cameraChanged=>repaint?.(cameraChanged && !!gesture),surfacesLost(){finishGesture();shown=null;},size:null,drawBoard,paintTop,query,canBatch,paintLayers,itemBox:(doc,defs,i,project)=>objectBox(i,doc,defs,viewProject(doc,project)),paintOrder,firstMet:()=>firstMet,pourState,pourFrame,airwireConnectivity,cam:()=>[cx,cy,scale,flipped,width,height,dpr],
+    const I={netLabels:()=>netLabels,canvas,paint,sync,worldToScreen,drawItem,frame:()=>last,openingOverview:()=>!!openingOverview,armIdle:()=>armIdle(),repaint:cameraChanged=>repaint?.(cameraChanged && !!gesture),surfacesLost(){finishGesture();shown=null;},size:null,drawBoard,paintTop,query,canBatch,paintLayers,itemBox:(doc,defs,i,project)=>objectBox(i,doc,defs,viewProject(doc,project)),paintOrder,firstMet:()=>firstMet,ownerProject,variantSig,isLiveRender,pourState,pourFrame,airwireConnectivity,cam:()=>[cx,cy,scale,flipped,width,height,dpr],
       // Runs f with the camera at (x, y, s), then restores it (canvas-gpu.js prepares a wider gesture layer).
       withCamera(x,y,s,f){const a=cx,b=cy,k=scale;cx=x;cy=y;scale=s;try{return f();}finally{cx=a;cy=b;scale=k;}},
       // Exposed pan strips in the caller's units, [x0, y0, x1, y1]. The full-width strip owns the corner.
@@ -1937,42 +1948,63 @@ globalThis.WaffleCanvas = (() => {
       }
       return cache;
     }
-    function pourState(doc,defs,project){
-      if(globalThis.WafflePourAnim?.active?.(doc))return "source";
+    function pourDisplayOpts(owner,live,opts,detached=false){
+      const boardOnly=!!opts?.boardOnly || detached;
+      if(!owner && live && opts?.rules==null && !boardOnly)return undefined;
+      return {...(owner?{project:owner}:null),...(!live?{static:true}:null),...(opts?.print?{print:true}:null),...(opts?.rules!=null?{rules:opts.rules}:null),...(boardOnly?{boardOnly:true}:null)};
+    }
+    function pourStateFor(doc,defs,project,live,opts){
+      if(live&&globalThis.WafflePourAnim?.active?.(doc))return "source";
       if(!WaffleCopper.regions(doc).length || !globalThis.WafflePCBPours)return "none";
       const owner=viewProject(doc,project);
       const {rev,pourSig}=sync(doc,defs,owner),lettering=globalThis.WafflePCBText?.lettering();
+      const eng=globalThis.WafflePolygonPour;
+      const detached=project===null || (project===undefined && last?.[0]===doc && last[2]?.project===null);
+      const boardOnly=!!opts?.boardOnly || detached, rules=opts?.rules??null;
+      const liveMode=live?eng?.live?.mode?.()??null:null;
+      const activeDoc=live?doc===page()?.doc?.():false;
+      const fault=live?!!globalThis.WaffleFollow?.fault?.("refill",doc):false;
       // A verdict from the board stamp alone is replaced once the pour engine has loaded.
-      if(!pourCache || pourCache.doc!==doc || pourCache.rev!==rev || pourCache.lettering!==lettering || pourCache.project!==owner || !pourCache.engine&&globalThis.WafflePolygonPour){
+      if(!pourCache || pourCache.doc!==doc || pourCache.rev!==rev || pourCache.lettering!==lettering || pourCache.project!==owner || pourCache.live!==live || pourCache.fault!==fault || pourCache.rules!==rules || pourCache.boardOnly!==boardOnly || pourCache.liveMode!==liveMode || pourCache.activeDoc!==activeDoc || !pourCache.engine&&eng){
         // The edit frame paints the changed objects with the retained artwork.
         // Recheck its copper signature when the save releases the projection.
-        if(writePending&&repaint&&pourCache?.doc===doc&&pourCache.project===owner&&pourCache.pourSig&&
+        if(writePending&&repaint&&pourCache?.doc===doc&&pourCache.project===owner&&pourCache.live===live&&pourCache.fault===fault&&pourCache.rules===rules&&pourCache.boardOnly===boardOnly&&pourCache.liveMode===liveMode&&pourCache.activeDoc===activeDoc&&pourCache.pourSig&&
           (pourCache.pourSig===pourSig||samePrint(pourCache.pourSig,pourSig))){
           heldPourDoc=doc;return pourCache.state;
         }
         // The pour engine also flags settings-only polygon changes as stale.
-        const state=globalThis.WafflePolygonPour?(WafflePolygonPour.displayState||WafflePolygonPour.state)(doc,defs,owner?{project:owner}:undefined):
-          WaffleCopper.isArtwork(doc)||WafflePCBPours.matchesSignature(doc,defs,owner||undefined)?"source":
+        const state=eng?(eng.displayState||eng.state)(doc,defs,pourDisplayOpts(owner,live,opts,detached)):
+          WaffleCopper.isArtwork(doc)||WafflePCBPours.matchesSignature(doc,defs,boardOnly?null:owner||undefined)?"source":
           WaffleCopper.regions(doc).some(r=>r.polygon==null)?"partial":"stale";
-        pourCache={doc,rev,lettering,project:owner,state,pourSig,engine:!!globalThis.WafflePolygonPour};
-        if(heldPourDoc===doc && (!last || last[0]!==doc || owner===viewProject(doc)))heldPourDoc=null;
+        pourCache={doc,rev,lettering,project:owner,live,fault,rules,boardOnly,liveMode,activeDoc,state,pourSig,engine:!!eng};
+        if(heldPourDoc===doc && (!last || last[0]!==doc || owner===viewProject(doc) && live===isLiveRender(doc,last[2])))heldPourDoc=null;
       }
       return pourCache.state;
+    }
+    function pourState(doc,defs,project,print=false){
+      const opts=typeof print==="object"&&print!==null?print:{...(project!==undefined?{project}:null),...(print?{print:true}:null)};
+      const explicit=project!==undefined?project:(opts&&"project" in opts?opts.project:undefined);
+      const effective=explicit!==undefined?explicit:(last?.[0]===doc&&last[2]&&"project" in last[2]?last[2].project:undefined);
+      const liveOpts=effective!==undefined?{...opts,project:effective}:opts;
+      return pourStateFor(doc,defs,explicit,isLiveRender(doc,liveOpts),opts);
     }
     // The renderer, its layer-order lookup and overlays read the same list in
     // this frame. Do not resolve live copper for views that never paint it.
     function pourFrame(doc,defs,opts){
       let state,pours;
       const project=opts?.project;
+      const live=isLiveRender(doc,opts), animDoc=live?doc:null;
       return {
-        get state(){return state??=pourState(doc,defs,project);},
+        live,
+        animDoc,
+        get state(){return state??=pourStateFor(doc,defs,project,live,opts);},
         get pours(){
           if(pours!==undefined)return pours;
-          const live=globalThis.WafflePolygonPour;
+          const eng=globalThis.WafflePolygonPour;
           const show=!opts.hidden?.has("Source pours") &&
-            (!opts.transientGeometry || !!live?.tiles?.dragVisible?.(doc)) && (this.state==="source"||this.state==="partial");
-          const owner=viewProject(doc,project);
-          return pours=show?(live?.displayPours?live.displayPours(doc,defs,owner?{project:owner}:undefined):this.state==="partial"?WaffleCopper.regions(doc).filter(r=>r.polygon==null):WaffleCopper.regions(doc)):null;
+            (!opts.transientGeometry || live && !!eng?.tiles?.dragVisible?.(doc)) && (this.state==="source"||this.state==="partial");
+          const owner=viewProject(doc,project), detached=project===null || (project===undefined && last?.[0]===doc && last[2]?.project===null);
+          return pours=show?(eng?.displayPours?eng.displayPours(doc,defs,pourDisplayOpts(owner,live,opts,detached)):this.state==="partial"?WaffleCopper.regions(doc).filter(r=>r.polygon==null):WaffleCopper.regions(doc)):null;
         }
       };
     }
@@ -2596,7 +2628,7 @@ globalThis.WaffleCanvas = (() => {
     let viewNote=null;
     function noteView(doc,opts){
       const pours=globalThis.WafflePolygonPour;
-      if(doc.kind!=="pcb" || !pours?.noteView || !("reuseBase" in opts || opts.editorPane))return;
+      if(doc.kind!=="pcb" || !pours?.noteView || opts.print || opts.purpose==="print" || opts.static || !("reuseBase" in opts || opts.editorPane))return;
       if(!viewNote || viewNote.cx!==cx || viewNote.cy!==cy || viewNote.scale!==scale || viewNote.width!==width || viewNote.height!==height || viewNote.rotation!==rotation){
         const dx=width/(2*scale),dy=height/(2*scale);
         viewNote={cx,cy,scale,width,height,rotation,box:rotation?artworkViewport():[cx-dx,cy-dy,cx+dx,cy+dy]};
@@ -2739,7 +2771,7 @@ globalThis.WaffleCanvas = (() => {
       if(!pcb)flipped=false;
       const clipped=area&&!(bare&&unclipped);
       if(clipped){ctx.save();ctx.setTransform(dpr,0,0,dpr,0,0);ctx.beginPath();ctx.rect(area[0],area[1],area[2]-area[0],area[3]-area[1]);ctx.clip();}
-      const F=!rotation&&!area&&(pcb||doc.kind==="schematic")&&("reuseBase" in opts||opts.editorPane)&&globalThis.WaffleCanvasFast;
+      const F=!rotation&&!area&&!opts.print&&opts.purpose!=="print"&&!opts.static&&(pcb||doc.kind==="schematic")&&("reuseBase" in opts||opts.editorPane)&&globalThis.WaffleCanvasFast;
       if(F&&F.reuse(I,doc,defs,opts,frame)){paintTop(doc,defs,opts,area,pcb,substrate,undefined,null,frame);return true;}
       const t0=F?now():0;
       paintBackdrop(doc,defs,opts,pcb,substrate);
@@ -2785,7 +2817,7 @@ globalThis.WaffleCanvas = (() => {
         // Tiled live pours (polygon-pour.js): pours follow a dragged part, and changed tiles show at once.
         const plan=boardArtwork(doc,defs,opts,viewport,candidates);candidates=plan.candidates;
         if(!area)lodUsed=!!plan.lod;
-        drawBoard(ctx,candidates,doc,defs,scale,plan.options,frame.pours,viewport,plan.lod);
+        drawBoard(ctx,candidates,doc,defs,scale,plan.options,frame.pours,viewport,plan.lod,frame.animDoc);
         if(!area)orderUsed=boardOrder.last;
       }
       else{

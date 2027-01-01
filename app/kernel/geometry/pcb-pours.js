@@ -115,7 +115,7 @@ globalThis.WafflePCBPours = (() => {
   }
   const signScopeLayers = (value, rules) => { const names = (rules?.list || []).filter(r => r.enabled !== false && COPPER_RULES.has(r.type)).flatMap(r => [r.scope, r.scope2]).flatMap(s => s ? globalThis.WaffleDesignQueryRecord?.layerNames(s) || [] : []).filter(n => WaffleLayers.keyed(n) !== n);
     if (names.length) value(["scope layers", ...names]); };
-  const boardRules = (doc, project, ruleBook) => { const p = doc.rules && !ruleBook ? null : project ?? projectOf(doc), b = p?.rules;
+  const boardRules = (doc, project, ruleBook) => { const p = doc.rules && !ruleBook ? null : project === undefined ? projectOf(doc) : project, b = p?.rules;
     return {p, rules: ruleBook ?? doc.rules ?? (b && {...b, list: b.list.filter(r => !/^erc[A-Z]/.test(r.type) && (!r.boards || r.boards.includes(doc.id)))}) ?? null}; };
   const hasCustomSourceScope = rules => { const sp = sourceScopeProvider;
     return !!(sp?.needsScopeTrace ? sp.needsScopeTrace(rules) : rules?.list?.some(r => r.enabled !== false && (r.type === "clearance" || r.type === "polygonConnect") && [r.scope, r.scope2].some(s => s?.languageVersion === 1 && !globalThis.WaffleDesignQueryRecord?.toSelector(s)))); };
@@ -207,7 +207,7 @@ globalThis.WafflePCBPours = (() => {
   const heldStamp = (...a) => drain(heldStampSteps(...a));
   function* heldStampSteps(stamp, doc, defs, project, verify, rules, publication, chunk = Infinity) {
     if (!stamp) return null;
-    const signed = WaffleLayers.signed, now = yield* api.signatureSteps(doc, defs, chunk, project, verify, rules, publication), board = [doc, defs, project || projectOf(doc)];
+    const signed = WaffleLayers.signed, now = yield* api.signatureSteps(doc, defs, chunk, project, verify, rules, publication), board = [doc, defs, project === undefined ? projectOf(doc) : project];
     const written = now && WaffleLayers.named(...board) && signed.open(stamp, now, doc) ? WaffleLayers.asWritten(...board) : null;
     if (written) signed.settle(stamp, now, stamp === (yield* api.signatureSteps(written.doc, written.defs, chunk, written.project, verify, rules && written.rules(rules))));
     return signed.holds(stamp, now) ? now : null;

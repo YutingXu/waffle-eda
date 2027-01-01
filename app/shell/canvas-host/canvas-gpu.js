@@ -1867,11 +1867,11 @@ void main(){
     for (const b of bufs(S)) free(st.gl, b);
     if (S.outline) { const o = S.outline; st.gl.deleteVertexArray(o.vao); st.gl.deleteBuffer(o.vb); st.gl.deleteBuffer(o.ib); S.outline = null; }
   }
-  function build(st, c, active, transient, geometry = transient ? null : committedGeometry(c)) {
+  function build(st, c, active, transient, geometry = transient ? null : committedGeometry(c), varSig = "") {
     const t = now();
     freeScene(st, st.scene);
     const S = scene(c, geometry);
-    S.active = active; S.transient = transient;
+    S.active = active; S.transient = transient; S.variantSig = varSig;
     for (const i of c.all) { add(S, i); if (twoD(i)) S.textItems.add(i); }
     for (const b of bufs(S)) trimBuffer(b);
     S.built = now() - t;
@@ -1880,7 +1880,7 @@ void main(){
   }
   // The objects an edit changed: canvas.js's snapshots (mode "prints") or the undo journal. A document
   // switch parks this scene and takes back a parked one (canvas-fast.js parks canvas.js's caches the same way).
-  function update(st, c, active, transient = false, netNames = true) {
+  function update(st, c, active, transient = false, netNames = true, varSig = "") {
     captionNets = netNames;
     let S = st.scene;
     const switchedDoc = !S || S.cache?.doc !== c.doc;
@@ -1893,7 +1893,7 @@ void main(){
     }
     // The spatial cache may rebuild on a definition or board metadata edit.
     // Keep the GPU slots if the same item array still has a committed lineage.
-    const rebound = S?.geometry && S.cache !== c && S.cache.doc === c.doc && S.cache.project === c.project && S.cache.items === c.items;
+    const rebound = S?.geometry && S.cache !== c && S.cache.doc === c.doc && S.cache.project === c.project && (S.variantSig || "") === varSig && S.cache.items === c.items;
     if (S && S.cache !== c && !rebound) {
       const back = st.parked.get(c);
       st.parked.delete(c);
@@ -1911,11 +1911,11 @@ void main(){
       }
       st.scene = S = back || null;
     }
-    if (!S || S.lib !== c.lib && !rebound) return build(st, c, active, transient);
+    if (!S || S.lib !== c.lib && !rebound || (S.variantSig || "") !== varSig) return build(st, c, active, transient, undefined, varSig);
     // Captions hold their text: showing or hiding net names lays every one out again.
-    if (S.captions && S.captionNets !== netNames) return build(st, c, active, transient);
+    if (S.captions && S.captionNets !== netNames) return build(st, c, active, transient, undefined, varSig);
     // So does another state of a board's regions with every hole.
-    if (S.regions !== PCB.paintRegions(c.doc)) return build(st, c, active, transient);
+    if (S.regions !== PCB.paintRegions(c.doc)) return build(st, c, active, transient, undefined, varSig);
     const stackDisplay=G.WaffleViaStack?.display, stackChanged=S.stackDisplay!==stackDisplay;
     if (S.awaitingMarks?.size && G.WaffleViaStack?.markGeometry) {
       // The board can start drawing before the idle-loaded via stack module.
@@ -1944,11 +1944,11 @@ void main(){
     let n = 0, ink = null;
     if (!transient && (S.rev !== c.rev || providerChanged || S.transient)) {
       const geometry = committedGeometry(c);
-      if (!!geometry !== !!S.geometry) return build(st, c, active, transient, geometry);
+      if (!!geometry !== !!S.geometry) return build(st, c, active, transient, geometry, varSig);
       const revision = geometry?.revision;
       ink = revision===S.geometryRevision ? null : c.panel ? G.WafflePanel.projectedChanges(c.panel,S.geometryRevision) :
         geometry.changes(S.geometryRevision);
-      if (ink?.kind === "cold") return build(st, c, active, transient, geometry);
+      if (ink?.kind === "cold") return build(st, c, active, transient, geometry, varSig);
       S.geometry = geometry; S.geometryRevision = revision; S.geometryProvider = G.WaffleResolvedGeometry;
     }
     S.transient = transient;
@@ -1957,7 +1957,7 @@ void main(){
       const delta = p || c.delta;
       const contiguous = delta?.from === S.rev;
       S.pending = null;
-      if (!contiguous && !(ink && (rebound || S.rev === c.rev))) return build(st, c, active, transient);
+      if (!contiguous && !(ink && (rebound || S.rev === c.rev))) return build(st, c, active, transient, undefined, varSig);
       let changed;
       if (mode === "prints") {
         changed = [];
@@ -2013,7 +2013,7 @@ void main(){
     reorder(S);
     let dead = 0, total = 0;
     for (const b of bufs(S)) { dead += b.dead; total += b.n; }
-    if (dead > 4096 && dead * 2 > total) return build(st, c, active, transient);
+    if (dead > 4096 && dead * 2 > total) return build(st, c, active, transient, undefined, varSig);
     st.stats.updates++; st.stats.updateMs = now() - t; st.stats.updated = n;
     return S;
   }
@@ -3061,7 +3061,7 @@ void main(){
     st.stats.layerPourPassBuilds = (st.stats.layerPourPassBuilds || 0) + 1;
     return plan.pourPasses;
   }
-  function draw(I, st, doc, defs, opts, cam, c, list, wireResult, moving = wireResult === undefined, deferPourLod = moving) {
+  function draw(I, st, doc, defs, opts, cam, c, list, wireResult, moving = wireResult === undefined, deferPourLod = moving, frame = null) {
     st.baseReused = false; st.drawnBaseKey = null; st.pourLodDeferred = false;
     const [cx, cy, scale, flipped, width, height, dpr] = cam, gl = st.gl, S = st.scene, P = st.prog, sys = PCB.system;
     const kinds = PCB.opacity, layerAlpha = PCB.layerAlpha || (() => 1);
@@ -3315,7 +3315,7 @@ void main(){
     // Live pour tile patches (polygon-pour.js paintPatch): a patch region draws inside its clip rectangles, the
     // stored regions of the patched pour outside them.
     const patches = new Map();
-    if (list) for (const r of list) { const pt = r?.patch; if (pt && pt.rects && live?.tiles?.patches?.get(pt.id) === pt) patches.set(pt.id, pt); }
+    if (list && frame?.live && !live?.tiles?.hold) for (const r of list) { const pt = r?.patch; if (pt && pt.rects && pt.doc === doc && live?.tiles?.patches?.get(pt.id) === pt) patches.set(pt.id, pt); }
     if (list) for (const r of list) {
       const b = r?.bounds;
       if (!b || b.length !== 4 || !PCB.visible(r.layer, r, opts) || b[0] > view[2] || b[1] > view[3] || b[2] < view[0] || b[3] < view[1]) continue;
@@ -3427,7 +3427,7 @@ void main(){
       for (const r of rs || []) {
         const ink = PCB.ink(r.layer, r, opts, !!opts.highlight && opts.highlight === r.net), v = rgb(ink);
         // A Repour All reveal (pour-anim.js): the region's alpha, and its sweep as scissor columns.
-        const A = G.WafflePourAnim?.gpu?.(r, cam, W);
+        const A = frame?.live ? G.WafflePourAnim?.gpu?.(r, cam, W, frame.animDoc) : null;
         if (A === false) continue;
         if (!A && st.areaNear && !r.patch && !(r.polygon != null && patches.has(r.polygon))) {
           const f = pourFan(st, r, k, deferPourLod);
@@ -3849,7 +3849,7 @@ void main(){
     // A Repour All reveal frame (pour-anim.js) changes only how pours paint. The selection, Board Planning and
     // settled wires below the tools are then the pixels the frame before it painted: copy them back
     // instead of stroking every wire again.
-    const reveal = exactWires && G.WafflePourAnim?.active?.(doc) && !fault("wireGeometry") && !fault("wireTintOrder") ?
+    const reveal = exactWires && frame?.live && G.WafflePourAnim?.active?.(frame.animDoc) && !fault("wireGeometry") && !fault("wireTintOrder") ?
       {doc, wires: exactWires, at: [st.scene.cache.rev, ...cam, I.canvas.width, I.canvas.height, key, opts.highlight ?? "",
         st.tint.key, PCB.system.selection, PCB.system.connection, opts.planning?.selected ?? ""].join("|")} : null;
     const kept = st.revealCopy;
@@ -3897,12 +3897,12 @@ void main(){
   }
   const projectIds = new WeakMap(); let nextProjectId = 0;
   const projectKey = p => { if (!p || typeof p !== "object") return 0; let id = projectIds.get(p); if (!id) projectIds.set(p, id = ++nextProjectId); return id; };
-  function baseFrameKey(st, doc, opts, cam, c, frame, list) {
-    if (opts.boardHandles?.length || G.WafflePourAnim?.active?.(doc) || list?.some(r => r?.patch)) return null;
+  function baseFrameKey(st, doc, opts, cam, c, frame, list, varSig = "") {
+    if (opts.boardHandles?.length || frame?.live && G.WafflePourAnim?.active?.(frame.animDoc) || list?.some(r => r?.patch)) return null;
     if (!opts.noCamOverlay && camOverlayProvider?.(doc)?.layers?.length) return null;
     const hidden = goneIds(opts), sys = PCB.system, nc = opts.netColors, pourPaint = list?.length ? G.WafflePourPaint : null;
     const netColors = nc?.size ? (st.tint?.map === nc && st.tint.size === nc.size ? st.tint.key : [...nc].map(([n, k]) => n + "=" + k).join(";")) : "";
-    return [c.rev, projectKey(c.project), c.docSig || "", ...cam, doc.grid || 0, doc.origin?.[0] || 0, doc.origin?.[1] || 0, doc.outline?.length || 0,
+    return [c.rev, projectKey(c.project), varSig, c.docSig || "", ...cam, doc.grid || 0, doc.origin?.[0] || 0, doc.origin?.[1] || 0, doc.outline?.length || 0,
       opts.grid !== false ? 1 : 0, opts.origin !== false ? 1 : 0, opts.viaMarks !== false ? 1 : 0,
       opts.netNames !== false ? 1 : 0, opts.hideRegionGuides ? 1 : 0, opts.transientGeometry ? 1 : 0,
       opts.showUnrouted ? 1 : 0, opts.highlight || "", netColors,
@@ -3933,7 +3933,7 @@ void main(){
     }
     overlayTop(I, doc, defs, opts, null, undefined, st.exactV || null, frame);
     st.baseReused = true;
-    st.redrawBase = () => draw(I, st, doc, defs, opts, cam, c, list, wireResult, false);
+    st.redrawBase = () => draw(I, st, doc, defs, opts, cam, c, list, wireResult, false, false, frame);
     const elapsed = now() - t0, a = st.stats.acc;
     a.n++; a.gesture++; a.overlay += elapsed;
     st.stats.baseReuses = (st.stats.baseReuses || 0) + 1;
@@ -4163,7 +4163,7 @@ void main(){
   }
   function wideFits(st, E, doc, rev, list) {
     const w = st.wide;
-    return !!w && w.doc === doc && w.project === E.project && w.rev === rev && w.flipped === E.flipped && w.width === E.width && w.height === E.height && w.dpr === E.dpr &&
+    return !!w && w.doc === doc && w.project === E.project && (w.variantSig || "") === (E.variantSig || "") && w.rev === rev && w.flipped === E.flipped && w.width === E.width && w.height === E.height && w.dpr === E.dpr &&
       w.forOverlay === wideKey(st);
   }
   // True while the overlays above a GPU frame are drawn (on the 2D canvas the GPU path also uses as
@@ -4209,7 +4209,7 @@ void main(){
       if (views.has(I)) destroy(I);
       return false;
     }
-    if (doc.kind !== "pcb" || !opts || !("reuseBase" in opts || opts.editorPane)) {
+    if (doc.kind !== "pcb" || !opts || opts.print || opts.purpose === "print" || opts.static || !("reuseBase" in opts || opts.editorPane)) {
       cancelPreparation(I);
       if (views.has(I)) hide(I);
       return false;
@@ -4267,7 +4267,7 @@ void main(){
             const t = now();
             if (t - wait.since < START_WAIT_MS || t - wait.moved < START_GESTURE_MS || host?.drag?.()) { queue(); return; }
           }
-          try { const s = state(I, choice); if (s) update(s, I.sync(doc, defs, opts?.project), opts.layer || "Top", !!opts.transientGeometry, opts.netNames !== false); } catch {}
+          try { const s = state(I, choice); if (s) { const c = I.sync(doc, defs, opts?.project); update(s, c, opts.layer || "Top", !!opts.transientGeometry, opts.netNames !== false, I.variantSig?.(c.project) || ""); } } catch {}
           repaint(I);
         };
         queue();
@@ -4283,14 +4283,14 @@ void main(){
       const t0 = now(), cam = I.cam(), [, , , , width, height] = cam;
       if (!width || !height) return false;
       st.commandEpoch++;
-      const c = I.sync(doc, defs, opts?.project), active = opts.layer || "Top";
+      const c = I.sync(doc, defs, opts?.project), active = opts.layer || "Top", varSig = I.variantSig?.(c.project) || "";
       const cap = capBytes(), w = I.canvas.width, h = I.canvas.height, backing = w * h * 4, transient = !!opts.transientGeometry;
       if (!retryMemory(st, c, cap, w, h, t0, transient)) return false;
       if (cap !== st.checkedCap) st.checkMemory = true;
       if (w > st.maxW || h > st.maxH) return rejectMemory(I, st, doc, "the viewport exceeds the WebGL backing limit", "viewport");
       if (backing > cap) return rejectMemory(I, st, doc, memoryLimit(backing, cap), "viewport");
       if (!place(I, st, width, height, !!gesture)) return rejectMemory(I, st, doc, "the GPU could not allocate the viewport backing", "driver");
-      update(st, c, active, transient, opts.netNames !== false);
+      update(st, c, active, transient, opts.netNames !== false, varSig);
       if (awaitingModules(I, st.scene)) { hide(I, st); return false; }
       const mayReuseViewport = !opts.noReuse && (gesture || st.settling ||
         opts.reuseBase && st.settleJob && st.settleJob.at === cam.join());
@@ -4311,9 +4311,9 @@ void main(){
       // An overlay-only repaint at rest (e.g. marquee box drag, hover) reuses the exact WebGL board frame
       // whenever st.canvas still holds that settled rest frame and all base inputs are unchanged.
       if (!gesture && !settling && !st.idle && !st.settleJob && opts.reuseBase && !opts.noReuse && E && !E.wirePreview && !E.pourPreview && E.baseKey &&
-          st.drawnBaseKey === E.baseKey && E.doc === doc && E.project === c.project && E.defs === defs && E.outline === doc.outline && E.scene === st.scene &&
+          st.drawnBaseKey === E.baseKey && E.doc === doc && E.project === c.project && (E.variantSig || "") === varSig && E.defs === defs && E.outline === doc.outline && E.scene === st.scene &&
           E.updates === st.stats.updates && E.rev === c.rev && E.pourList === list && E.bw === w && E.bh === h) {
-        const bKey = baseFrameKey(st, doc, opts, cam, c, frame, list);
+        const bKey = baseFrameKey(st, doc, opts, cam, c, frame, list, varSig);
         if (bKey === E.baseKey) {
           const showWires = opts.showUnrouted && !opts.transientGeometry;
           const wireResult = showWires ? I.airwireConnectivity(doc, defs, opts?.project) ?? null : null;
@@ -4326,7 +4326,7 @@ void main(){
       // A moving or settling camera owns these refreshes. Its last completed wide copy is still usable.
       if ((gesture || settling || pending) && (st.wideJob || st.widePrep)) cancelWide(st);
       // A resized pane is such a frame too (the editor's camera-only frame): the view's size can differ from E's.
-      if (!finishingPreview && (gesture || settling || pending) && E && E.doc === doc && E.project === c.project && E.rev === c.rev && E.flipped === flipped && E.dpr === dpr && E.pourList === list &&
+      if (!finishingPreview && (gesture || settling || pending) && E && E.doc === doc && E.project === c.project && (E.variantSig || "") === varSig && E.rev === c.rev && E.flipped === flipped && E.dpr === dpr && E.pourList === list &&
         !opts.noReuse) {
         st.stats.gestureScale = 1;
         const sized = E.width === width && E.height === height;
@@ -4336,7 +4336,7 @@ void main(){
           const t1 = now();
           if (scrollOverlay(I, st, doc, defs, opts, E, X, Y, frame)) {
             const overlayEnd = stages ? now() : 0;
-            draw(I, st, doc, defs, opts, cam, c, list);
+            draw(I, st, doc, defs, opts, cam, c, list, undefined, true, true, frame);
             const drawEnd = stages ? now() : 0;
             if (!memory(I, st, doc)) return false;
             afterMove(I, st, doc, defs, opts, list, settling, gesture);
@@ -4376,7 +4376,7 @@ void main(){
           // L's view (its own size) scaled by k about the camera: a resize keeps the centre where it was.
           const tx = (width - k * L.width) / 2 + f * (L.cx - cx) * scale, ty = (height - k * L.height) / 2 + (L.cy - cy) * scale;
           const t1 = now();
-          draw(I, st, doc, defs, opts, cam, c, list);
+          draw(I, st, doc, defs, opts, cam, c, list, undefined, true, true, frame);
           const drawEnd = stages ? now() : 0;
           if (!memory(I, st, doc)) return false;
           const overlayStart = stages ? now() : 0;
@@ -4416,14 +4416,14 @@ void main(){
       const wirePreview = !!result?.airwires?.length && gestureActive;
       const exactWires = wirePreview ? null : result?.airwires, hasWires = !!exactWires?.length;
       const drawStart = stages ? now() : 0;
-      draw(I, st, doc, defs, opts, cam, c, list, result, wirePreview, gestureActive);
+      draw(I, st, doc, defs, opts, cam, c, list, result, wirePreview, gestureActive, frame);
       const drawEnd = stages ? now() : 0;
       if (!memory(I, st, doc)) return false;
       const t2 = now();
       overlay(I, st, doc, defs, opts, cam, V, hasWires ? exactWires : null, frame);
       const pourPreview = gestureActive && !!st.pourLodDeferred, preview = wirePreview || pourPreview;
-      const bKey = !preview ? baseFrameKey(st, doc, opts, cam, c, frame, list) : null;
-      st.exact = {doc, project: c.project, defs, outline: doc.outline, scene: st.scene, updates: st.stats.updates, rev: c.rev, cx: cam[0], cy: cam[1], scale: cam[2], flipped: cam[3], width, height, bw: w, bh: h, dpr: cam[6], exactWires: hasWires, wires: hasWires ? exactWires : null, wirePreview, pourPreview, pourList: list, baseKey: bKey};
+      const bKey = !preview ? baseFrameKey(st, doc, opts, cam, c, frame, list, varSig) : null;
+      st.exact = {doc, project: c.project, variantSig: varSig, defs, outline: doc.outline, scene: st.scene, updates: st.stats.updates, rev: c.rev, cx: cam[0], cy: cam[1], scale: cam[2], flipped: cam[3], width, height, bw: w, bh: h, dpr: cam[6], exactWires: hasWires, wires: hasWires ? exactWires : null, wirePreview, pourPreview, pourList: list, baseKey: bKey};
       st.drawnBaseKey = bKey;
       st.exactV = V; st.redrawBase = null;
       // The first moving frame replaces the settled wires with WebGL strokes. Starting its
