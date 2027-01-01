@@ -382,14 +382,14 @@ globalThis.WaffleERC = (() => {
     // explicit wire, net label, port, power port or sheet entry connects to their physical group.
     if (implicitPins.length) {
       const wiredPhysical = new Set([...wires.map(w => w[1]), ...names.map(n => n[0]), ...entryNodes, ...(harnessBind?.hRoots?.values() || [])].map(k => physical.get(k)));
-      for (const [k, netName, item] of implicitPins) if (!wiredPhysical.has(physical.get(k))) names.push([k, netName, item]);
+      for (const [k, netName, item] of implicitPins) if (!wiredPhysical.has(physical.get(k))) names.push([k, netName, item, true]);
     }
     const labelRoots = new Map();
     for (const [k, name] of names) {if (labelRoots.has(name)) join(k, labelRoots.get(name)); else labelRoots.set(name, k);}
     harnessBind?.joinBus(labelRoots);
     const groups = new Map();
     function group(k) {const r = root(k); if (!groups.has(r)) groups.set(r, {root:r, names:new Set(), sources:[], pins:[], wires:[]}); return groups.get(r);}
-    for (const [k, name, item] of names) {const g = group(k); g.names.add(name); g.sources.push({name, item, key:k});}
+    for (const [k, name, item, implicit] of names) {const g = group(k); g.names.add(name); g.sources.push({name, item, key:k, ...(implicit ? {implicit:true} : {})});}
     for (const c of contacts) group(c.key).pins.push(c);
     for (const [w, k] of wires) group(k).wires.push(w);
     const byPin = new Map(), byWire = new Map(), nets = [];
@@ -968,10 +968,10 @@ globalThis.WaffleERC = (() => {
           for (const c of net.pins) pn.pins.push({...c, doc, suppress:g.noErcRules.get(c.key) || null});
           if (g.directions.size) for (const {item} of net.sources) addDirection(pn, g, item, doc.id);
           if (effective === "flat" || effective === "global") for (const {item} of net.sources) addFlatPort(pn, g, item, doc.id);
-          if (net.sources.some(s => labelType(s.item) !== "label") || net.pins.some(c => g.entryGroups.has(g.physicalOf(c.key)))) pn.global = true;
+          if (net.sources.some(s => s.implicit || labelType(s.item) !== "label") || net.pins.some(c => g.entryGroups.has(g.physicalOf(c.key)))) pn.global = true;
         }
         if (localNames && net.names.size) {
-          pushMap(namedOn, net.name, {doc, net, global:net.sources.some(s => s.name === net.name && labelType(s.item) !== "label")});
+          pushMap(namedOn, net.name, {doc, net, global:net.sources.some(s => s.name === net.name && (s.implicit || labelType(s.item) !== "label"))});
         }
       }
       yield "sheet";
@@ -1023,12 +1023,28 @@ globalThis.WaffleERC = (() => {
         }
       }
     }
+    let compiledNetKeys = null;
+    if (hier) {
+      compiledNetKeys = new Map();
+      for (const n of hier.nets) for (const {inst, net:local} of n.local) for (const name of local.names) {
+        const dk = inst.doc.id + "\0" + name;
+        let s = compiledNetKeys.get(dk); if (!s) compiledNetKeys.set(dk, s = new Set()); s.add(n.key);
+      }
+    }
+    const mergedInHierarchy = (aDoc, bDoc, name) => {
+      if (!compiledNetKeys) return false;
+      const a = compiledNetKeys.get(aDoc.id + "\0" + name), b = compiledNetKeys.get(bDoc.id + "\0" + name);
+      if (!a || !b) return false;
+      for (const k of a) if (b.has(k)) return true;
+      return false;
+    };
     for (const [name, entries] of namedOn) {
       const docs = new Set(entries.map(e => e.doc));
       if (docs.size < 2) continue;
       for (const e of entries) {
         if (e.global) continue;
-        const others = [...docs].filter(d => d !== e.doc).map(d => d.name);
+        const others = [...docs].filter(d => d !== e.doc && !mergedInHierarchy(e.doc, d, name)).map(d => d.name);
+        if (!others.length) continue;
         const label = e.net.sources.find(s => s.name === name)?.item;
         report("duplicateNets", e.doc, "Duplicate net " + name + ": also on " + list(others) + ". With " + effective + " net scope, net labels are local to a sheet; use a port or power port to connect sheets", label, undefined, {sig:"net:" + name, net:name});
       }

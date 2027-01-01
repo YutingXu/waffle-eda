@@ -57,22 +57,21 @@ globalThis.WaffleECO = (() => {
     }
   }
   function forEachBoardNet(items,defs,onPad,onCopper){
-    for(const i of items){
-      if(i.kind==="part"){
-        const seen=new Set();
-        for(const [k,v] of Object.entries(i.pinNets||{})){if(v)onPad(v,i,k);seen.add(k);}
-        for(const p of A.placedFootprint(defs,i)?.pads||[]){const k=String(p.number);if(!seen.has(k)&&p.net){onPad(p.net,i,k);seen.add(k);}}
-      }else if(typeof i.net==="string"&&i.net)onCopper(i.net,i);
-    }
+    for(const i of items)if(i.kind==="part"){
+      const seen=new Set();
+      for(const [k,v] of Object.entries(i.pinNets||{})){if(v)onPad(v,i,k);seen.add(k);}
+      for(const p of A.placedFootprint(defs,i)?.pads||[]){const k=String(p.number);if(!seen.has(k)&&p.net){onPad(p.net,i,k);seen.add(k);}}
+    }else if(typeof i.net==="string"&&i.net)onCopper(i.net,i);
   }
-  // The nets of Altium sheets with several names, which Altium allows, of which the board has one: compiled name -> the
-  // board's. Left out, and so still in conflict, where the board has two of the names as two nets, or where another net
-  // has the name as well.
+  // Nets of Altium/OrCAD sheets with several names: board name when one matches, else OrCAD precedence (power > off-page > port+alias) when unsplit.
   function boardNames(nets,board,defs){
     const onBoard=new Set(),owners=new Map(),found=new Map(),see=n=>onBoard.add(n),all=n=>[...new Set([n.name,...n.names])];
-    forEachBoardNet(board.items,defs,see,see);
-    for(const n of nets)for(const x of all(n))owners.set(x,(owners.get(x)||0)+1);
-    for(const n of nets)if(n.conflict&&n.local.every(l=>/\.schdoc$/i.test(l.inst.doc.sourceName||""))){const [x,...more]=all(n).filter(x=>onBoard.has(x));if(x&&!more.length&&owners.get(x)===1)found.set(n.name,x);}
+    const dsnWin=n=>n.local.every(l=>/\.dsn$/i.test(l.inst.doc.sourceName||""))&&n.local.every(({net:g})=>{if(g.names.length<=1)return true;
+      const k=t=>new Set(g.sources.filter(s=>s.type===t&&(t!=="label"||s.item?.kind!=="wire")).map(s=>s.name)).size;
+      return k("power")===1||!k("power")&&(k("offsheet")===1||!k("offsheet")&&k("port")===1&&k("label")<=1);});
+    forEachBoardNet(board.items,defs,see,see);for(const n of nets)for(const x of all(n))owners.set(x,(owners.get(x)||0)+1);
+    for(const n of nets)if(n.conflict&&n.local.every(l=>/\.(?:schdoc|dsn)$/i.test(l.inst.doc.sourceName||""))){const [x,...more]=all(n).filter(x=>onBoard.has(x));
+      if(x&&!more.length&&owners.get(x)===1)found.set(n.name,x);else if(!more.length&&(!x||x===n.name)&&dsnWin(n))found.set(n.name,n.name);}
     return found;
   }
   function preview(project,scope,boardId,opts={}){

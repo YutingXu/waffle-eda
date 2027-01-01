@@ -3,6 +3,7 @@ if(!globalThis.WaffleMultichannel&&typeof require==="function")require("../schem
 globalThis.WaffleImportLink=(()=>{
   const A=Waffle;
   const key=s=>String(s||"").trim().toUpperCase();
+  const base=n=>String(n||"").split(/[\\/]/).pop().trim().toUpperCase();
   function placeholder(kind,name){
     const d=A.sheet(kind,name);
     d.importPlaceholder={name:d.name,grid:d.grid};
@@ -24,7 +25,9 @@ globalThis.WaffleImportLink=(()=>{
   // The file that names a project without a manifest: the first one, or the one with the top sheet when the first has only a sheet inside a block.
   function namingFile(documents, files) {
     const below = new Set(documents.flatMap(d => (d.items || []).filter(i => i.kind === "sheetsymbol").map(i => i.sheet)));
-    return below.has(documents[0]?.id) && files.find(f => documents.some(d => d.sourceName === f.name && !below.has(d.id))) || files[0];
+    const top = documents.filter(d => !below.has(d.id));
+    return below.has(documents[0]?.id) && (files.find(f => top.some(d => d.sourceName === f.name)) ||
+      files.find(f => { const bn = base(f.name); return !!bn && top.some(d => base(d.sourceName) === bn); })) || files[0];
   }
   function manifestScope(parsed, bytes, record) {
     if (!parsed?.manifest || !bytes || parsed.manifest.netScope) return parsed;
@@ -107,7 +110,6 @@ globalThis.WaffleImportLink=(()=>{
     const waiting=Object.fromEntries(Object.entries(own).filter(([n])=>!names.get(n.toUpperCase())?.includes(n)));
     project.netColors=Object.fromEntries([...named(netColors),...named(waiting),...Object.entries(own).filter(([n])=>!Object.hasOwn(waiting,n))]);
   }
-  const base=n=>String(n||"").split(/[\\/]/).pop().trim().toUpperCase();
   // The sheet files that an Altium sheet symbol opens: it may name the file without its extension.
   const childFiles=file=>{const name=base(file);return name?[name,name+".SCHDOC"]:[];};
   // Whether a sheet symbol is linked to the sheet that its own file name opens, as an import links it.
@@ -182,9 +184,9 @@ globalThis.WaffleImportLink=(()=>{
     // Imported boards' rules (doc.rules) join the project rule book, and the source tool's net identifier
     // scope hint (doc.netScope; KiCad: hierarchical, so local labels stay on their sheet) becomes its rule
     // when the project has none; any "global" hint (KiCad bus groups) keeps the default (project-rules.js absorb).
-    const docs=project.documents.filter(d=>incoming.has(d.id));
+    const docs=project.documents.filter(d=>incoming.has(d.id)),needsRules=!!(netScope||docs.some(d=>d.rules!=null||typeof d.netScope==="string"));
     // @ts-ignore: CommonJS (tests, tools); the browser loads it first (lazy.js)
-    if(!globalThis.WaffleProjectRules&&typeof require==="function"&&(netScope||docs.some(d=>d.rules!=null)))require("../drc/rules.js");
+    if(!globalThis.WaffleProjectRules&&typeof require==="function"&&needsRules)require("../drc/rules.js");
     const P=globalThis.WaffleProjectRules,PS=globalThis.WafflePCBPours;
     function adoptRules(){
       if(P){
@@ -198,7 +200,7 @@ globalThis.WaffleImportLink=(()=>{
           if(project.rules!=null||netScope!=="global")
             P.setNetScope(project,globalThis.WaffleHierarchy.effectiveScope(project,netScope),{kind:"import",tool:"Altium"});
         }
-      }else if(netScope||docs.some(d=>d.rules!=null))throw Error("Design rules are not loaded.");
+      }else if(needsRules)throw Error("Design rules are not loaded.");
       globalThis.WaffleSignals?.attach(project);
     }
     // A board's imported pour artwork is signed over the rules it reads, and these are now the project's.

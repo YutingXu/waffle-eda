@@ -74,6 +74,49 @@ function design() {
   assert.ok(h.netOf(top.id, t0.id, "2") !== h.netOf(top.id, t1.id, "2") && !h.issues.filter(i => i.kind.startsWith("unmatched")).length);
 }
 {
+  // Repeated hierarchical blocks with bus sheet entries stay strictly isolated per block and never short unrelated parent nets.
+  const p = A.project("BusRepeat", WaffleParts.catalogue), top = p.documents[0], child = A.sheet("schematic", "Buf"); p.documents.push(child);
+  const c0 = place(child, "R10", 0, 0), c1 = place(child, "R11", 0, 20);
+  label(child, "D0", pin(c0, 1)); label(child, "D1", pin(c1, 1));
+  add(child, S.make("bus", [0, 0], {points: [[-20, -10], [-20, 30]]})); add(child, S.make("port", [-20, -10], {text: "D[1..0]", io: "bidirectional"}));
+  const b1 = add(top, S.make("sheetsymbol", [40, 0], {name: "BUF1", sheet: child.id, entries: [{id: "d1", name: "D[1..0]", side: "left", offset: 5.08, io: "bidirectional"}]}));
+  const b2 = add(top, S.make("sheetsymbol", [40, 40], {name: "BUF2", sheet: child.id, entries: [{id: "d2", name: "D[1..0]", side: "left", offset: 5.08, io: "bidirectional"}]}));
+  const e1 = S.entryPoint(b1, b1.entries[0]), e2 = S.entryPoint(b2, b2.entries[0]);
+  add(top, S.make("bus", [0, 0], {points: [[20, e1[1]], e1]})); label(top, "A[1..0]", [20, e1[1]]);
+  add(top, S.make("bus", [0, 0], {points: [[20, e2[1]], e2]})); label(top, "B[1..0]", [20, e2[1]]);
+  const [ta0, ta1, tb0, tb1, td0] = ["A0", "A1", "B0", "B1", "D0"].map((name, k) => { const r = place(top, "R" + (k + 1), 0, k * 20); label(top, name, pin(r, 2)); return r; });
+  const h = H.compile(p, {scope: "hierarchical"}), i1 = h.instances.find(i => i.symbol === b1), i2 = h.instances.find(i => i.symbol === b2);
+  assert.deepEqual([h.netOf(child.id, c0.id, "1", i1.id), h.netOf(child.id, c1.id, "1", i1.id)], [h.netOf(top.id, ta0.id, "2"), h.netOf(top.id, ta1.id, "2")]);
+  assert.deepEqual([h.netOf(child.id, c0.id, "1", i2.id), h.netOf(child.id, c1.id, "1", i2.id)], [h.netOf(top.id, tb0.id, "2"), h.netOf(top.id, tb1.id, "2")]);
+  assert.equal(new Set([h.netOf(top.id, ta0.id, "2"), h.netOf(top.id, ta1.id, "2"), h.netOf(top.id, tb0.id, "2"), h.netOf(top.id, tb1.id, "2"), h.netOf(top.id, td0.id, "2")]).size, 5);
+  // Bus slice onto a repeated block pairs by slot (A[3..2] -> D[1..0]).
+  top.items.find(i => i.text === "B[1..0]").text = "A[3..2]";
+  top.items.find(i => i.text === "B0").text = "A2"; top.items.find(i => i.text === "B1").text = "A3";
+  const hs = H.compile(p, {scope: "hierarchical"});
+  assert.deepEqual([hs.netOf(child.id, c0.id, "1", i2.id), hs.netOf(child.id, c1.id, "1", i2.id)], [hs.netOf(top.id, tb0.id, "2"), hs.netOf(top.id, tb1.id, "2")]);
+  assert.notEqual(hs.netOf(child.id, c0.id, "1", i1.id), hs.netOf(child.id, c0.id, "1", i2.id));
+}
+{
+  // ERC duplicateNets suppresses local labels already merged into the same hierarchical net, and treats hidden global power pins as global.
+  const {p, top, child, r1} = design();
+  top.items.find(i => i.text === "SUPPLY").text = "VIN";
+  const other = A.sheet("schematic", "Other"); p.documents.push(other);
+  const r3 = place(other, "R3", 0, 0); label(other, "VIN", pin(r3, 2));
+  const ic = {id: "ic-hid", name: "IC", prefix: "U", value: "IC", footprint: R.footprint, symbol: {shapes: [], pins: [{number: "1", name: "IN", x: -5, y: 0, electrical: 4}, {number: "8", name: "VCC", x: 0, y: 0, electrical: 7, hidden: true}]}};
+  p.library.push(ic);
+  for (const [doc, ref] of [[top, "U1"], [other, "U2"]]) add(doc, {id: A.id(), kind: "part", def: ic.id, ref, value: "IC", link: A.id(), x: 80, y: 80, angle: 0, pinNets: {}});
+  p.erc = {version: 1, scope: "hierarchical", checks: {}, matrix: {}};
+  // With Other having an unmerged local VIN, Top reports only Other (not Child), and hidden global VCC produces no duplicateNets.
+  let dups = E.run(p).messages.filter(m => m.check === "duplicateNets");
+  assert.ok(!dups.some(m => m.net === "VCC"), "hidden global power pins do not trigger duplicateNets");
+  const topDup = dups.find(m => m.document === "Top" && m.net === "VIN");
+  assert.ok(topDup && topDup.text.includes("Other") && !topDup.text.includes("Power"), topDup?.text);
+  // Once Other's local VIN is removed, Top's VIN + Child's port VIN are one merged net: zero duplicateNets.
+  other.items = other.items.filter(i => i.text !== "VIN");
+  assert.equal(E.run(p).messages.filter(m => m.check === "duplicateNets").length, 0);
+  void r1;
+}
+{
   const {p, top, child, sym} = design();
   sym.entries.push({id: "x", name: "EN", side: "left", offset: 15.24, io: "input"}); add(child, S.make("port", [80, 80], {text: "PG", io: "output"}));
   add(top, S.make("sheetsymbol", [100, 0], {name: "U_Lost", sheet: "nope"})); add(child, S.make("sheetsymbol", [100, 0], {name: "U_Loop", sheet: top.id}));
@@ -100,6 +143,27 @@ function design() {
   };
   assert.deepEqual(plan("SDRAM_DATA", "SDRAM_DATA", "OTHER"), [[], 2]); sheet.sourceName = "Twice.SchDoc";
   assert.deepEqual([plan("SDRAM_DATA", "SDRAM_DATA", "OTHER"), plan("DATA", "", "OTHER"), plan("DATA", "SDRAM_DATA", "OTHER")], [[[], 0], [["padNet >DATA"], 0], [[], 2]]);
+  // OrCAD (.DSN) precedence (power/offsheet/port + local alias) resolves cleanly on empty and synced boards, while competing same-tier names stay conflicted.
+  const dsn = A.project("OrCAD", WaffleParts.catalogue), ds = dsn.documents[0], dpcb = boardOf(dsn); ds.sourceName = "Board.DSN";
+  const dp = [0, 20, 40, 60, 80, 100].map((y, k) => place(ds, "R" + (k + 1), 0, y));
+  wire(ds, pin(dp[0], 2), [15, 0], [15, 20], pin(dp[1], 2)); add(ds, S.make("power", [15, 0], {text: "VBAT"})); label(ds, "CHG_OUT", [15, 20]);
+  wire(ds, pin(dp[2], 2), [15, 40], [15, 60], pin(dp[3], 2)); add(ds, S.make("offsheet", [15, 40], {text: "PWRSEL"})); label(ds, "GPIO8", [15, 60]);
+  ds.items.find(i => i.kind === "wire" && i.points[0][1] === 40).net = "PWRSEL";
+  wire(ds, pin(dp[4], 2), [15, 80]); add(ds, S.make("port", [15, 80], {text: "PORT_TDI", io: "input"})); label(ds, "TDI", [15, 80]);
+  const emptyPlan = WaffleECO.plan(dsn, {board: dpcb.id});
+  assert.equal(emptyPlan.issues.filter(i => /conflicting/.test(i)).length, 0);
+  assert.deepEqual(emptyPlan.changes.filter(c => c.action === "addNet").map(c => c.object).sort(), ["PWRSEL", "TDI", "VBAT"]);
+  assert.equal(WaffleECO.execute(dsn, emptyPlan).failed, 0);
+  assert.equal(WaffleECO.plan(dsn, {board: dpcb.id}).changes.length, 0);
+  // Existing board with the alias name keeps it; splitting both names on the board stays conflicted; two power rails shorted stays conflicted.
+  const bR1 = dpcb.items.find(i => i.ref === "R1"), bR2 = dpcb.items.find(i => i.ref === "R2");
+  bR1.pinNets["2"] = "CHG_OUT"; bR2.pinNets["2"] = "CHG_OUT";
+  assert.equal(WaffleECO.plan(dsn, {board: dpcb.id}).changes.filter(c => /net/i.test(c.action)).length, 0);
+  bR2.pinNets["2"] = "VBAT";
+  assert.equal(WaffleECO.plan(dsn, {board: dpcb.id}).issues.filter(i => /conflicting/.test(i)).length, 2);
+  bR1.pinNets["2"] = "VBAT";
+  wire(ds, pin(dp[5], 2), [15, 100]); add(ds, S.make("power", [15, 100], {text: "VCC"})); add(ds, S.make("power", [15, 100], {text: "GND"}));
+  assert.ok(WaffleECO.plan(dsn, {board: dpcb.id}).issues.some(i => /R6 pin 2 has conflicting/.test(i)));
 }
 {
   const records = ["|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0", "|RECORD=31|SHEETSTYLE=0",

@@ -160,6 +160,12 @@ assert.match(result.summary, /Compiled 1 schematic sheet: no errors found/);
   // A power port with the name is global.
   label(s2, "SIG", b[0] - 5, 0, "power");
   assert.deepEqual(of(E.run(p), "duplicateNets").map(m => m.document), ["Schematic"]);
+  // Hidden global power pins (electrical === 7) are global and do not trigger duplicateNets across sheets.
+  const hidDef = {id:"hid-pwr", name:"HidIC", prefix:"U", value:"HidIC", footprint:R.footprint,
+    symbol:{shapes:[], pins:[{number:"1", name:"IN", x:-5, y:0, electrical:4}, {number:"8", name:"VCC_HID", x:0, y:0, electrical:7, hidden:true}]}};
+  p.library.push(hidDef);
+  place(p, sch, hidDef, "U10", 60, 60); place(p, s2, hidDef, "U11", 60, 60);
+  assert.ok(!of(E.run(p), "duplicateNets").some(m => m.net === "VCC_HID"), "hidden global power pins are global");
   E.save(p, E.defaults());
   // Power ports are global: GND reaches two pins across the sheets, and SIG does too by name.
   assert.equal(of(result, "singlePinNets").length, 0);
