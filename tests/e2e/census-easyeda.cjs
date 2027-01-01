@@ -103,6 +103,7 @@ function standardDocument(out, file, data, scope, title) {
     }
     const names = STANDARD[type][tag], values = tag === "SVGNODE" ? [text.slice(8)] : text.split("~").slice(1);
     const e = add(kind, where, names ? named(words(names), values) : {row: text}, {parent});
+    if (kind === "std-pcb/LIB") e.fields.side ??= "0"; // no side is the same as 0
     if (tag === "LIB" && e.fields.parameters) {
       const p = e.fields.parameters.split("`"); delete e.fields.parameters; e.parameters = {};
       for (let i = 0; i + 1 < p.length; i += 2) { e.parameters[p[i]] = p[i + 1]; add(kind + "/parameter", where, {name: p[i], ...(p[i + 1] && {value: p[i + 1]})}, {parent: e}); }

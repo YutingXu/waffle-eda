@@ -114,16 +114,24 @@ globalThis.WaffleEasyEDAExport = (() => {
   }
   // How each pin of a symbol unit is drawn: the line from its connection point to the body, and the name and
   // number the sheet shows (Waffle.shownPinText). Both editions write these on the pin itself, so the line's
-  // shape and the pin's marks (Waffle.pinArt) are in `lines`, to leave out of the symbol artwork. `out` points from the
+  // shape and the pin's marks (Waffle.pinArt) are in `lines`, to leave out of the symbol artwork; a text among them is the
+  // pin text of a symbol saved before it had any of its own, and stays artwork. `out` points from the
   // body to the connection point; `art` is the marks; `shows` is whether the name and number show when the pin does.
   function pinDrawing(part,def) {
-    const text=Waffle.shownPinText(def),used=new Set(),lines=new Set((part.shapes || []).filter(s=>s.pinArt)),of=new Map(),drawn=new Set([...lines].map(s=>s.points && Waffle.pointKey(s.points[0])));
+    const text=Waffle.shownPinText(def),used=new Set(),lines=new Set((part.shapes || []).filter(s=>s.pinArt && s.kind!=="text")),of=new Map(),drawn=new Map([...lines].filter(s=>s.style==="pin" && s.points).map(s=>[Waffle.pointKey(s.points[0]),s.points[1]]));
     for(const pin of part.pins || []){
-      const dir=Waffle.PIN_DIR[pin.orientation],own=dir && pin.length>0 && drawn.has(Waffle.pointKey([pin.x,pin.y]));
+      let dir=Waffle.PIN_DIR[pin.orientation],length=pin.length;
+      const end=drawn.get(Waffle.pointKey([pin.x,pin.y]));
+      if(end && !(dir && length>0)){
+        // The drawn line of a pin that keeps neither stops at its bubble.
+        const v=[pin.x-end[0],pin.y-end[1]],dot=pin.inverted && [...lines].find(s=>s.kind==="circle" && Math.abs(Math.hypot(s.x-end[0],s.y-end[1])-s.r)<1e-4);
+        length=Math.hypot(...v);dir=length?v.map(x=>x/length):null;if(dot)length+=2*dot.r;
+      }
+      const own=end && dir && length>0;
       const line=own?null:(part.shapes || []).find(s=>s.style==="pin" && s.kind==="path" && s.points?.length===2 && !lines.has(s) && Waffle.same(s.points[0],[pin.x,pin.y]));
       if(line)lines.add(line);
-      const shown=pin.hidden?null:Waffle.pinTextFor(pin,text,used),inner=own?[pin.x-dir[0]*pin.length,pin.y-dir[1]*pin.length]:line?.points[1];
-      of.set(pin,{inner,text:shown,shows:pin.hidden?[!pin.hideName,!pin.hideNumber]:[!!shown?.name,!!shown?.number],art:own?Waffle.pinArt(pin,dir,pin.length).slice(1):[],out:inner?[pin.x-inner[0],pin.y-inner[1]]:shown?.direction || Waffle.PIN_DIR[pin.orientation]});
+      const shown=pin.hidden?null:Waffle.pinTextFor(pin,text,used),inner=own?[pin.x-dir[0]*length,pin.y-dir[1]*length]:line?.points[1];
+      of.set(pin,{inner,text:shown,shows:pin.hidden?[!pin.hideName,!pin.hideNumber]:[!!shown?.name,!!shown?.number],art:own?Waffle.pinArt(pin,dir,length).slice(1):[],out:inner?[pin.x-inner[0],pin.y-inner[1]]:shown?.direction || Waffle.PIN_DIR[pin.orientation]});
     }
     return {lines,of};
   }

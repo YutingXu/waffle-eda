@@ -1024,4 +1024,39 @@ function pourArea(regions, layer) {
   }
 }
 
-console.log("PASS Eagle & EasyEDA systemic regression suite (all 36 scenarios)");
+// ------------------------------------------------------------------ 37. What an EasyEDA export cannot keep of a part is named, and nothing else is lost
+{
+  const model = A.project("Parts"), sheet = schOf(model), board = pcbOf(model), report = [];
+  const symbol = (name, pin, shapes = []) => ({id: name, name, prefix: "U", footprint: {name: "FPX", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, drill: 0, shape: "rect", layer: "Top"}], shapes: []},
+    symbol: {pins: [{number: "1", name: "IN", electrical: 0, x: -5.08, y: 0, ...pin}], shapes: [{kind: "path", style: "body", points: [[-1, -1], [1, -1], [1, 1]], closed: true}, ...shapes]}});
+  // A symbol saved before its pin text had a place of its own, and one whose pins keep no length.
+  const pin = {number: "1", name: "IN", x: -5.08, y: 0, inverted: true}, art = A.pinArt(pin, [-1, 0], 2.54);
+  const text = ["IN", "1"].map((text, i) => ({kind: "text", style: "body", text, x: -4 + i, y: .7, size: 2.032, pinArt: true}));
+  model.library = [symbol("OLD", {inverted: true}, [...art, ...text])];
+  const part = {kind: "part", def: "OLD", ref: "U1", value: "10k", x: 20.32, y: 20.32, angle: 0, parameters: {package: "zz", Contributor: "me", Value: "10k", Note: "n"}};
+  sheet.items = [{...part, id: "s"}, {kind: "graphic", id: "g", points: [[1, 1], [9, 1]], dash: true}];
+  board.items = [{...part, id: "b", layer: "Top", excludeFromBOM: true}];
+  const save = edition => { report.length = 0; return WaffleEasyEDAExport.export(model, {edition}, {add(kind, status, ref, reason) { if (status === "dropped") report.push(kind + ": " + reason); }}).files; };
+  const files = save("standard"), names = report.filter(r => /^Part parameter/.test(r)).map(r => /"(.*)"/.exec(r)[1]).sort(), standard = importFiles(files).model;
+  assert.deepEqual(names, ["Contributor", "Contributor", "package", "package"], "a name of EasyEDA's is not the part's, and the same value is no loss");
+  assert.equal(report.filter(r => /^Part left out of the BOM/.test(r)).length, 1, "a board of EasyEDA Standard has no such setting");
+  for (const doc of standard.documents) { const back = doc.items.find(i => i.ref === "U1"), def = defsOf(standard).get(back.def); assert.deepEqual([def.footprintName || def.footprint.name, back.parameters], ["FPX", {Note: "n"}], doc.kind); }
+  assert.match(files.map(f => f.text || dec.decode(f.bytes)).join(), /PL~[^"]*~#880000~[^~"]*~1~none/, "a dashed line is written dashed");
+  const pro = importFiles(save("pro")).model;
+  assert.equal(pcbOf(pro).items.find(i => i.ref === "U1").excludeFromBOM, true, "a part left out of the BOM needs no parameter to stay out");
+  for (const p of [standard, pro]) {
+    const def = defsOf(p).get(schOf(p).items.find(i => i.ref === "U1").def), [lead] = def.symbol.pins;
+    assert.deepEqual([lead.length, lead.orientation, lead.inverted], [2.54, "left", true], "the drawn line says how long the pin is");
+    assert.deepEqual(def.symbol.shapes.filter(s => s.kind === "text").map(s => s.text).sort(), ["1", "IN"], "the name and number are still drawn");
+  }
+}
+
+// ------------------------------------------------------------------ 38. A region says what became of its rings
+{
+  const notes = path => importFiles([fileOf("rings.json", JSON.stringify({head: {docType: "3"}, canvas: "CA~1000~1000~#000000~yes~#FFFFFF~10~1000~1000~line~0.5~mm~1~45~visible~0.5~0~0", shape: ["SOLIDREGION~1~~" + path + "~solid~gge1~~~~0"]}))]);
+  const filled = r => [pcbOf(r.model).items.filter(i => i.fill).length, r.report.notes.filter(n => /filled region/.test(n)).map(n => /holes|no area/.exec(n)[0])];
+  assert.deepEqual(filled(notes("M 0 0 L 40 0 L 40 40 L 0 40 Z M 0 0 L 20 0 L 40 0 L 40 40 L 0 40 Z")), [1, []], "a point on a side makes no other ring");
+  assert.deepEqual(filled(notes("M 0 0 L 40 0 L 0 0 Z M 0 9 L 40 9 L 0 9 Z")), [1, ["no area"]]);
+}
+
+console.log("PASS Eagle & EasyEDA systemic regression suite (all 38 scenarios)");
