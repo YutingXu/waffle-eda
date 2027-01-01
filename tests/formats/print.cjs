@@ -140,6 +140,14 @@ function xrefOK(bytes) {
   assert.throws(() => PR.build(project, {...options, infiniteLayout: "frames"}), /has no frames/);
   assert.equal(PR.settle({infiniteLayout: "future", infiniteScale: -1}).infiniteLayout, "fit");
 }
+// What a compile mask leaves out prints faint. The text beside it does not.
+{
+  const project = Waffle.project("Mask", []), doc = project.documents[0];
+  doc.items = [{id: "net", kind: "netlabel", text: "MASKED", x: 60, y: 60}, {id: "text", kind: "label", text: "NOTE", x: 60, y: 70},
+    {id: "mask", kind: "compilemask", x: 40, y: 40, w: 60, h: 50}];
+  const list = PR.build(project, {documents: [doc.id], date}).pages[0].list, alpha = u => list.find(op => op.u === u).a;
+  assert.deepEqual([alpha("MASKED"), alpha("NOTE")], [.3, 1]);
+}
 // Monochrome: every ink is black or white.
 {
   const r = PR.build(project, {date, color: "mono", layerSets: ["top"]});

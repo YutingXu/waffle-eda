@@ -367,7 +367,7 @@
         "PCB.PDF": {
           "referencePages": 1,
           "sections": {"composite": {"designators": null, "reason": "no extractable reference designators", "pageInkDifferencePct": {"1": 24.6}}},
-          "sourcePageViews": {"1": {"reason": "published page is empty", "inkDifferencePct": null}}
+          "sourcePageViews": {"1": {"reason": "published page is a 3D model, with nothing in its flat drawing", "inkDifferencePct": null}}
         },
         "Schematic.PDF": {
           "referencePages": 1,

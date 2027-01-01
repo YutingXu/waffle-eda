@@ -131,8 +131,10 @@ def resolve(fixture, files):
                 assert any(path[-1] == page["bookmark"] and current == n for path,current in paths)
             if "text" in page:
                 assert page["text"] in (doc.pages[n-1].extract_text() or "")
-            if page.get("empty"):
-                assert all(operator in (b"q", b"Q") for _, operator in doc.pages[n-1].get_contents().operations)
+            if page.get("model3d"):
+                published = doc.pages[n-1]
+                assert any(a.get_object()["/Subtype"] == "/3D" for a in published["/Annots"])
+                assert all(operator in (b"q", b"Q") for _, operator in published.get_contents().operations)
             views[n] = page
         selected[name] = views
     return selected

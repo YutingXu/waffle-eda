@@ -258,6 +258,12 @@ globalThis.waffleCanvasDamage = async function () {
     compare(schematic, "A compile mask fades a port whose text runs out of the mask", "partial");
     schematic.edit(() => {mask.y += 6;});
     compare(schematic, "The mask leaves the port and covers other wires", "partial");
+    schematic.edit(() => {mask.text = "a very long caption running far out of it"; mask.w = 5;});
+    compare(schematic, "A mask's caption runs out of it", "partial");
+    schematic.edit(() => {mask.y -= 4;});
+    compare(schematic, "A mask moves with its long caption", "partial");
+    schematic.edit(() => {mask.enabled = false;});
+    compare(schematic, "A mask with a long caption is switched off", "partial");
     schematic.edit(() => {s.items.pop();});
     compare(schematic, "A compile mask is deleted", "partial");
     schematic.edit(() => {s.hopOvers = true; connected.points = [[183.1,136.42],[183.1,144.46]];});

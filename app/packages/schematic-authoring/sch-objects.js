@@ -165,7 +165,11 @@ globalThis.WaffleSchObjects = (() => {
       }
       case "image": if (i.asset && globalThis.WaffleNotebookImages) return WaffleNotebookImages.bounds(i);
       // Earlier projects store upright images as inline data.
-      case "textframe": case "compilemask": return frameBounds(i);
+      case "textframe": return frameBounds(i);
+      case "compilemask": {
+        const b = frameBounds(i), t = maskCaptionAt(i);   // A long caption runs out of the mask.
+        return t ? [b[0], b[1], Math.max(b[2], t.x + globalLabelWidth(t.label) * t.size / SIZE * 1.15), Math.max(b[3], t.y + t.size * 1.3)] : b;
+      }
       case "blanket": return Array.isArray(i.points) && i.points.length >= 3 ? A.bounds(i.points) : frameBounds(i);
       default: return [i.x - .5, i.y - .5, i.x + .5, i.y + .5];
     }
@@ -178,22 +182,26 @@ globalThis.WaffleSchObjects = (() => {
     return null;
   }
   const maskCache = new WeakMap(), EMPTY_MASK = new Set();
-  // Enabled compile masks exclude enclosed schematic items from connectivity, ERC, ECO and BOM.
+  const COMPILED = new Set(["part", "wire", "junction", "bus", "busentry", "sheetsymbol", "harnessconnector", "signalharness", "directive", "noerc", ...A.NET_TAG_KINDS]);
+  // Enabled compile masks exclude enclosed schematic items from connectivity, ERC, ECO and BOM: these ids, which the
+  // canvas draws faint. Text, notes and drawn shapes are not compiled anyway, so a mask leaves them as they are.
   function maskedIds(doc, defs) {
     if (!doc || doc.kind !== "schematic" || !Array.isArray(doc.items)) return EMPTY_MASK;
-    const ver = globalThis.WaffleJournal?.documentVersions?.(doc);
+    const J = globalThis.WaffleJournal, ver = J?.documentVersions?.(doc) ?? J?.verifiedDocumentVersions?.(doc, page()?.project?.());
     if (ver) {
       const hit = maskCache.get(doc);
-      if (hit && hit.itemsVer === ver.items && hit.libVer === ver.library && hit.items === doc.items && hit.len === doc.items.length && hit.defs === defs) return hit.set;
+      if (hit && hit.itemsVer === ver.items && hit.libVer === ver.library && hit.items === doc.items && hit.len === doc.items.length && hit.defs === defs &&
+          // A mask being dragged moves before the journal records it.
+          hit.from.every((m, k) => frameBounds(m).every((v, n) => v === hit.masks[k][n]))) return hit.set;
     }
-    const cache = set => { if (ver) maskCache.set(doc, {itemsVer: ver.items, libVer: ver.library, items: doc.items, len: doc.items.length, defs, set}); return set; };
-    const masks = [];
-    for (const i of doc.items) if (i.kind === "compilemask" && i.enabled !== false && i.w > 0 && i.h > 0) masks.push(frameBounds(i));
+    const masks = [], from = [];
+    const cache = set => { if (ver) maskCache.set(doc, {itemsVer: ver.items, libVer: ver.library, items: doc.items, len: doc.items.length, defs, from, masks, set}); return set; };
+    for (const i of doc.items) if (i.kind === "compilemask" && i.enabled !== false && i.w > 0 && i.h > 0) { from.push(i); masks.push(frameBounds(i)); }
     if (!masks.length) return cache(EMPTY_MASK);
     const maskIndex = masks.length > 8 && globalThis.WaffleSpatial?.create ? WaffleSpatial.create(masks, r => r, 25.4) : null;
     const out = new Set();
     for (const i of doc.items) {
-      if (i.kind === "compilemask" || i.kind === "blanket") continue;
+      if (!COMPILED.has(i.kind)) continue;
       const b = itemAuthoredBounds(i, defs);
       if (!b) continue;
       let cands = masks;
@@ -228,6 +236,11 @@ globalThis.WaffleSchObjects = (() => {
   const maskCaption = i => (i.text || "Compile mask") + (i.enabled === false ? " (off)" : "");
   // On the sheet the triangle stands for an enabled mask without a caption of its own.
   const maskLabel = i => i.enabled === false ? maskCaption(i) : i.text || "";
+  const maskRoomy = i => Math.abs(i.w) > 4 && Math.abs(i.h) > 2.4;
+  function maskCaptionAt(i) {
+    const label = maskRoomy(i) && maskLabel(i), [x, y] = frameBounds(i);
+    return label ? {label, x:x + (i.enabled === false ? 1.2 : 3.2), y:y + 1.1, size:SIZE * .82} : null;
+  }
   function maskedExport(docs, defs, {sheets = false} = {}) {
     // A sheet without a mask item has nothing masked, so only a sheet with one is searched.
     const masked = new Map(docs.filter(d => d.kind === "schematic").map(d => [d, d.items.some(i => i.kind === "compilemask") ? maskedIds(d, defs) : EMPTY_MASK]));
@@ -733,15 +746,15 @@ globalThis.WaffleSchObjects = (() => {
       }
       case "compilemask": {
         // As Altium prints it: an outline with a warning triangle. The canvas fades the objects it leaves out.
-        const [x0, y0, x1, y1] = frameBounds(i), w = x1 - x0, h = y1 - y0, on = i.enabled !== false, roomy = w > 4 && h > 2.4;
+        const [x0, y0, x1, y1] = frameBounds(i), on = i.enabled !== false, caption = maskCaptionAt(i);
         ctx.save();
         if (!on) ctx.setLineDash([2 / scale, 3 / scale]);
         stroke(ctx, [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true, ink(on ? INK.sheet : "#94a3b8"), thin); ctx.setLineDash([]);
-        if (on && roomy) {
+        if (on && maskRoomy(i)) {
           path(ctx, [[x0 + 1.3, y0 + .5], [x0 + 2.5, y0 + 2.5], [x0 + .1, y0 + 2.5]], true);
           ctx.fillStyle = "#ffc8c8"; ctx.fill(); ctx.strokeStyle = ink(INK.sheet); ctx.stroke();
         }
-        if (roomy) text(ctx, maskLabel(i), x0 + (on ? 3.2 : 1.2), y0 + 1.1, {size:SIZE * .82, baseline:"top", ink:ink(on ? INK.sheet : "#64748b"), bold:true}, scale);
+        if (caption) text(ctx, caption.label, caption.x, caption.y, {size:caption.size, baseline:"top", ink:ink(on ? INK.sheet : "#64748b"), bold:true}, scale);
         ctx.restore();
         break;
       }
@@ -851,7 +864,7 @@ globalThis.WaffleSchObjects = (() => {
     }
     if (o.selected && o.schBox) {
       const resizeGrips = grips(i);
-      o.schBox(box(i), resizeGrips.length > 0);
+      o.schBox(i.kind === "compilemask" ? frameBounds(i) : box(i), resizeGrips.length > 0);
       const S = SCH();
       if (S?.grip) for (const q of i.kind === "bus" || i.kind === "signalharness" ? i.points : [...hotspots(i), ...resizeGrips.map(g => g.at)]) S.grip(ctx, q, scale);
     }

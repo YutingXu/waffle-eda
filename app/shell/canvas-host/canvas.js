@@ -846,6 +846,15 @@ globalThis.WaffleCanvas = (() => {
       if(selected) pcb ? boardSelectionBox(ctx,textBox(i,pcb,doc,proj),scale) : schBox(textBox(i,pcb,doc,proj));
     }
   }
+  const maskedIds=(doc,defs)=>globalThis.WaffleSchObjects?.maskedIds(doc,defs);
+  // An object of a sheet, faint when it is among opts.masked: what a compile mask leaves out. Junction
+  // dots and what is selected keep their colour, as in Altium.
+  function drawSheetItem(ctx,i,doc,defs,scale,opts,substrate){
+    const faint=opts.masked?.has(i.id)&&i.kind!=="junction"&&!chosen(i,opts);
+    if(faint){ctx.save();ctx.globalAlpha*=.3;}
+    drawItem(ctx,i,doc,defs,scale,opts,substrate);
+    if(faint)ctx.restore();
+  }
   // Objects that are not in the document, as it draws its own: what is placed, pasted or suggested.
   function drawLoose(ctx,items,doc,defs,scale,opts){
     if(doc.kind==="pcb")drawBoard(ctx,items,doc,defs,scale,opts);
@@ -2870,21 +2879,14 @@ globalThis.WaffleCanvas = (() => {
       }
       else{
         if(!area){lodUsed=false;orderUsed=null;}
-        opts={...opts,imageViewport:viewport};
+        opts={...opts,imageViewport:viewport,masked:maskedIds(doc,defs)};
         if(!opts.notesDeferred && globalThis.WaffleMarkup && doc.kind==="schematic"){
           opts={...opts,leaderDrawn:true,noteIndexes:new Map(),drawnGestures:new Set(),notesPolicy:WaffleMarkup.policy(doc,opts),notesDark:WaffleMarkup.darkPaper(opts)};
           WaffleMarkup.drawLeaders(ctx,doc,defs,opts,viewport);
         }
         const levels=[[],[],[],[],[],[]];
         for(const i of candidates)if(visible(i,opts.hidden)&&!opts.hide?.has(i))levels[drawingOrder(i)].push(i);
-        const masked=globalThis.WaffleSchObjects?.maskedIds(doc,defs);
-        // What a compile mask leaves out is faint. Plain text is not compiled anyway and stays as it is, as in Altium.
-        for(const level of levels)for(const i of level){
-          const faint=i.kind!=="label"&&masked?.has(i.id)&&!chosen(i,opts);
-          if(faint){ctx.save();ctx.globalAlpha*=.3;}
-          drawItem(ctx,i,doc,defs,scale,opts,false);
-          if(faint)ctx.restore();
-        }
+        for(const level of levels)for(const i of level)drawSheetItem(ctx,i,doc,defs,scale,opts,false);
       }
       // During a physical move, the copper graph is unsettled. Recompute once the
       // move commits; panning, zooming and highlighting reuse the same graph.
@@ -3271,7 +3273,7 @@ globalThis.WaffleCanvas = (() => {
     };
   }
   // Cropped schematic previews share the editor's exact artwork and culling bounds.
-  const schematicArtwork = {box:objectBox, order:drawingOrder, draw:drawItem, prepare:syncPaintGeometry};
+  const schematicArtwork = {box:objectBox, order:drawingOrder, draw:drawSheetItem, masked:maskedIds, prepare:syncPaintGeometry};
   WaffleKernelHost.provide("routingLayers", routingLayers);
   return {create,preview,staticOptions,resizeBacking,webKitGTK,referencePositions,partBox,partTextDistance,boardText,partVectorText,itemVectorText,monoFont,lightInk:light,schematicArtwork,drawLoose,artBounds,needsBoardBatches,canContact,routingLayers,tint,eachGridLine,contentPrint:snapshot,edited(libraryPossible=true){
     editEpoch++;
