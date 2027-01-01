@@ -392,7 +392,7 @@ globalThis.WaffleMCADPanel = (() => {
     side.append(panel);
     ui = {status, live, decided, encBox, open: false, keys: G.WaffleEditorKeys.handsBack(encBox)};
     const spec = {id: "mcad", title: "MCAD", element: panel, area: "right", action: "mcad-panel"};
-    if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
+    WaffleKernelHost.when("dock", d => d.register(spec), "dock:mcad");
     return true;
   }
   const KIND = {place: "Component", outline: "Board", "hole-add": "Hole", "hole-change": "Hole", "hole-remove": "Hole", "keepout-add": "Keep-out", "keepout-change": "Keep-out", "keepout-remove": "Keep-out", info: "Note"};

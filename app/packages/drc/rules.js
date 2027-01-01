@@ -2750,7 +2750,7 @@ globalThis.WaffleRules = (() => {
   function optedIn(type,options){
     const key=OPT_IN[type];
     if(!key||options.types?.includes(type))return true;
-    try{return globalThis.WafflePref?.get?.(key,false)===true;}catch{return false;}
+    return WaffleKernelHost.pref(key,false)===true;
   }
   function checkSelected(doc,type,options={}){
     const mode=checkMode(options);

@@ -120,8 +120,8 @@ globalThis.WaffleTranslatorAdapters = (() => {
   }
   function collectModelLinks(results, designs, assets) {
     const links = [], linkedTargets = new Set();
-    if (globalThis.WaffleIO?.modelLinks) {
-      for (const link of WaffleIO.modelLinks(results, designs, assets, fileName)) {
+    if (globalThis.WaffleAltiumIO?.modelLinks) {
+      for (const link of WaffleAltiumIO.modelLinks(results, designs, assets, fileName)) {
         links.push({...link, isAltiumBody: true});
         linkedTargets.add(link.asset);
       }
@@ -194,7 +194,7 @@ globalThis.WaffleTranslatorAdapters = (() => {
         if (isAltiumBody) changed.set(parsed, (changed.get(parsed) || 0) + 1);
       }
     }
-    for (const [parsed, n] of changed) globalThis.WaffleIO?.modelNotes?.(parsed, n);
+    for (const [parsed, n] of changed) globalThis.WaffleAltiumIO?.modelNotes?.(parsed, n);
     for (const f of assets) fidelity.add("STEP model", used.has(f) ? "kept" : "dropped", {file: fileName(f)},
       used.has(f) ? undefined : (reasons.get(f) || "No unique, readable selected asset matched a board or footprint body."));
   }
@@ -255,7 +255,7 @@ globalThis.WaffleTranslatorAdapters = (() => {
     const readingOf = f => options.readings?.[entry.get(f).sha256];
     const altiumRead = (f,i) => {
       options.progress?.({done:i,total:designs.length,name:fileName(f)});
-      return WaffleIO.read(f.name,f.bytes,{...readingOf(f),fidelity:source(f),selectedImage:graphic,existing:options.existing});
+      return WaffleAltiumIO.read(f.name,f.bytes,{...readingOf(f),fidelity:source(f),selectedImage:graphic,existing:options.existing});
     };
     const results = onlyAltium ? designs.map(altiumRead) :
       WaffleImportFormats.readSet(designs,{formatFor:f=>formats.get(f),fidelityFor:source,readingFor:readingOf,existing:options.existing,libraryOrigins,progress:options.progress});

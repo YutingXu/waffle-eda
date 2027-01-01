@@ -99,7 +99,7 @@ console.log("PASS stored island and hole geometry, rendering, visibility, viewpo
     ["Polygons6/Data",Buffer.concat([props(zone),props(zone.replace(perimeter,outline))])],
     ["Regions6/Data",Buffer.concat([region([outer,hole]),region([island],{polygon:1})])]])
     CFB.utils.cfb_add(compound,p,data);
-  const bytes=Buffer.from(CFB.write(compound,{type:"buffer"})),read=WaffleIO.read("Pours.PcbDoc",bytes);
+  const bytes=Buffer.from(CFB.write(compound,{type:"buffer"})),read=WaffleAltiumIO.read("Pours.PcbDoc",bytes);
   const project=Waffle.project("Pours",read.library);project.documents=read.documents;
   const [a,b]=read.documents[0].items, drawing=read.documents[0].pcbDrawing;
   assert.deepEqual([a.sourceRecord,b.sourceRecord],["polygons6/data#0","polygons6/data#1"]);
@@ -180,7 +180,7 @@ if(args("--fixtures")){
   const dump={};
   for(const [name,islands,holes] of [["qfsae-0",8,131],["qfsae-1",1,47],["RegressionA",1,3],["Panel",0,0],["Routing",0,0]]){
     const file=name+".PcbDoc",bytes=fs.readFileSync(path.join(args("--fixtures"),file));
-    const {documents:[d],library}=WaffleIO.read(file,bytes),byDef=new Map(library.map(v=>[v.id,v])),pour=d.pcbDrawing.pours||[];
+    const {documents:[d],library}=WaffleAltiumIO.read(file,bytes),byDef=new Map(library.map(v=>[v.id,v])),pour=d.pcbDrawing.pours||[];
     assert.equal(pour.length,islands);assert.equal(pour.reduce((n,r)=>n+r.count-1,0),holes);
     if(islands)assert.equal(view.pourState(d,byDef),"source");
     if(args("--dump"))dump[file]=pour.map(r=>({layer:r.layer,net:r.net,bounds:r.bounds,rings:P.contours(r).map(a=>Array.from(a))}));

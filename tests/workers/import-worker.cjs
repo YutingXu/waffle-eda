@@ -88,7 +88,7 @@ if (!isMainThread) {
     const page = vm.createContext({WaffleNavHost:{afterWorkspaceGesture:copy=>copy()}, Worker:noWorker?undefined:BrowserWorker, Blob, URL, Uint8Array, ArrayBuffer, setTimeout, clearTimeout, Waffle, WaffleRevisionRecord, WaffleImportSidecars, WaffleSchAppearance,
       WafflePrefs:{get:key=>key === "butter.odb" && odbEnabled},
       WaffleSourceCopy:{usedLibrary:WaffleSourceCopy.usedLibrary, prepare(...args){stats.sourceFallback++;return WaffleSourceCopy.prepare(...args);}},
-      TextDecoder, location:{href:pathToFileURL(path.join(__dirname,"../../app/index.html")).href}, WaffleLazy:{need:async()=>{}}, performance, AbortController, WaffleDiagnostics:{performance:null}, WaffleIO:{read(name,bytes){stats.fallback++;return WaffleIO.read(name,bytes);}}});
+      TextDecoder, location:{href:pathToFileURL(path.join(__dirname,"../../app/index.html")).href}, WaffleLazy:{need:async()=>{}}, performance, AbortController, WaffleDiagnostics:{performance:null}, WaffleAltiumIO:{read(name,bytes){stats.fallback++;return WaffleAltiumIO.read(name,bytes);}}});
     if(bundle)vm.runInContext(fileText("worker-source.js"),page);
     vm.runInContext(fileText("translator-table.js"),page);
     vm.runInContext(fileText("translator-registry.js"),page);
@@ -110,7 +110,7 @@ if (!isMainThread) {
   async function verifySourceRecovery(){
     const input=sourceBoard(),backing=Buffer.alloc(input.length+4,0xff);
     input.copy(backing,2);const bytes=backing.subarray(2,-2);
-    const imported=WaffleIO.read("sample.PcbDoc",bytes),doc=imported.documents[0];
+    const imported=WaffleAltiumIO.read("sample.PcbDoc",bytes),doc=imported.documents[0];
     const track=doc.items.find(i=>i.kind==="track");
     assert.ok(track);track.width+=.1;const before=JSON.stringify(imported);
     const expected=WaffleSourceCopy.prepare(doc,imported.library,bytes);
@@ -164,7 +164,7 @@ if (!isMainThread) {
       const enc = Buffer.alloc(4 + rec.length + 1);
       enc.writeUInt32LE(rec.length + 1, 0); enc.write(rec, 4, "latin1"); enc[4 + rec.length] = 0;
       const withClass = cf.write(new Map([["classes6/data", Buffer.concat([Buffer.from(clsRaw), enc])]]));
-      const prj = WaffleIO.read(path.basename(fixture), withClass);
+      const prj = WaffleAltiumIO.read(path.basename(fixture), withClass);
       const d = prj.documents[0], pItem = d.items.find(i => i.kind === "part" && i.ref === part.ref);
       pItem.link = "link-1";
       prj.documents.push({id: "sch-1", kind: "schematic", name: "SheetOne", items: [{id: "sp-1", kind: "part", ref: part.ref, def: pItem.def, link: "link-1"}]});
@@ -176,11 +176,11 @@ if (!isMainThread) {
     }
     {
       // The text of an added footprint is written from where its justification puts it, which takes the lettering.
-      const board = WaffleIO.read(path.basename(fixture), original);
+      const board = WaffleAltiumIO.read(path.basename(fixture), original);
       board.library.push({id: "just", name: "JUST", prefix: "U", footprint: {name: "JUST", pads: [{kind: "pad", number: "1", angle: 0, plated: false, layer: "Top", x: 0, y: 0, w: 1, h: 1, shape: "rect"}],
         shapes: [{kind: "text", x: 0, y: 3, text: "ABCD", size: 1, width: .12, angle: 0, layer: "Silk", style: "silk", justify: "bottom-right"}]}});
       board.documents[0].items.push({id: Waffle.id(), kind: "part", def: "just", ref: "U950", value: "", x: 45, y: -25, angle: 0, layer: "Top", pinNets: {}});
-      const added = await host({bundle: true}).api.prepareSource(board.documents[0], board.library, original), reread = WaffleIO.read(added.name, added.bytes);
+      const added = await host({bundle: true}).api.prepareSource(board.documents[0], board.library, original), reread = WaffleAltiumIO.read(added.name, added.bytes);
       const text = reread.library.find(x => x.id === reread.documents[0].items.find(i => i.ref === "U950").def).footprint.shapes.find(s => s.kind === "text" && s.text === "ABCD");
       assert.equal(text.justify, "bottom-right"); assert.ok(text.sourceTextBox.writingOffset[0] < -1, "the text starts to the left of its anchor");
     }
@@ -509,7 +509,7 @@ if (!isMainThread) {
     assert.ok(ticks>0);assert.equal(stats.fallback,0);
     console.log("Real-worker dense-board median "+times.sort((a,b)=>a-b)[1].toFixed(1)+" ms over three opens; "+ticks+" main-thread timer callbacks during those opens. All four Altium file types validated.");
     const imported=await api.read("PDP_V3.PcbDoc",bytes),board=imported.documents[0];
-    const foreground=WaffleIO.read("PDP_V3.PcbDoc",bytes).documents[0];
+    const foreground=WaffleAltiumIO.read("PDP_V3.PcbDoc",bytes).documents[0];
     assert.equal(board.pcbDrawing.pours.length,8,"PDP_V3 has eight stored copper fill regions");
     assert.deepEqual(board.pcbDrawing,foreground.pcbDrawing,"foreground and worker preserve the same source drawing");
     assert.equal(board.sourcePourSignature,foreground.sourcePourSignature);

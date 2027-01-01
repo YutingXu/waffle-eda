@@ -215,7 +215,7 @@ if(flag>=0){
   globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
   for(const m of ["source-file","sch-import","sch-patch","source-copy","io"])require(require("../support/app-source-paths.cjs").appFile(m));
   const name="Level.Shifter.SchDoc",bytes=fs.readFileSync(path.join(process.argv[flag+1],name));
-  const {documents:[sheet],library}=WaffleIO.read(name,bytes),lib=new Map(library.map(d=>[d.id,d]));
+  const {documents:[sheet],library}=WaffleAltiumIO.read(name,bytes),lib=new Map(library.map(d=>[d.id,d]));
   const partMap=new Map(sheet.items.filter(i=>i.kind==="part").map(i=>[i.id,i.ref]));
   const pins=()=>[...A.connectivity(sheet,lib).byPin].map(([id,n])=>[id.replace(/^[^/]+/,x=>partMap.get(x)),n]).sort();
   const expected=pins(),w=sheet.items.find(i=>i.kind==="wire" && i.points.length===2 && i.points[0][1]===i.points[1][1]);
@@ -225,10 +225,10 @@ if(flag>=0){
   const {reopenAltium}=require("../support/altium-folder.cjs");
   const saved=reopenAltium({...Waffle.project("Level shifter",library),documents:[sheet]},{name,bytes}).project;
   const out=WaffleSourceCopy.prepare(saved.documents[0],saved.library,bytes);assert.deepEqual(out.records,[w.schSource.record]);
-  const reread=WaffleIO.read(out.name,out.bytes).documents[0].items.find(i=>i.schSource.record===w.schSource.record);
+  const reread=WaffleAltiumIO.read(out.name,out.bytes).documents[0].items.find(i=>i.schSource.record===w.schSource.record);
   assert.ok(reread.points.every((p,i)=>p.every((v,j)=>Math.abs(v-w.points[i][j])<.00000131)));
   console.log("PASS real Level Shifter segment drag, preserved pin-net membership, save/reopen and one changed native wire record");
-  const added=WaffleIO.read(name,bytes),sd=added.documents[0];
+  const added=WaffleAltiumIO.read(name,bytes),sd=added.documents[0];
   const bus=sd.items.find(i=>i.kind==="wire"&&i.points.length===2&&Math.abs(i.points[0][0]-460*.254)<1e-6 && Math.abs(i.points[0][1]+340*.254)<1e-6);
   assert.ok(bus);const point=[475*.254,-340*.254];
   const split=W.place(sd,"split-wire",point,.001);assert.ok(split.changed);split.apply();
@@ -238,7 +238,7 @@ if(flag>=0){
   assert.deepEqual(output.records,["FileHeader header",bus.schSource.record,334,335,336]);
   assert.deepEqual(output.changes.map(c=>c.field),["points","Added wire","Added junction","Added wire"]);
   assert.deepEqual(output.bytes,WaffleSourceCopy.prepare(sd,added.library,bytes).bytes);
-  const second=WaffleIO.read(output.name,output.bytes);
+  const second=WaffleAltiumIO.read(output.name,output.bytes);
   const tail=second.documents[0].items.filter(i=>i.schSource.record>=334).sort((a,b)=>a.schSource.record-b.schSource.record);
   assert.deepEqual(tail.map(i=>i.kind),["wire","junction","wire"]);
   assert.deepEqual(tail[0].schPaint,bus.schPaint);

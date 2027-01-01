@@ -465,7 +465,7 @@ console.log("ok - seeds 4 to 6: every gap raised to the most the store answers, 
   const DIR = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
   const p = Waffle.project("PiDP-11 I/O Expander"); p.documents = []; p.library = [];
   for (const name of ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"]) {
-    const r = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
+    const r = WaffleAltiumIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
     p.documents.push(...(r.documents || [])); p.library.push(...(r.library || []));
   }
   WaffleImportLink.reconcile(p, p.documents);

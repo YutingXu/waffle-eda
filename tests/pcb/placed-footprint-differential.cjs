@@ -26,7 +26,7 @@ let imported;
 function importProject() {
   if (!imported) {
     imported = Waffle.project("PiDP"); imported.documents = []; imported.library = [];
-    for (const [name, bytes] of sources) { const r = WaffleIO.read(name, bytes); imported.documents.push(...(r.documents || [])); imported.library.push(...(r.library || [])); }
+    for (const [name, bytes] of sources) { const r = WaffleAltiumIO.read(name, bytes); imported.documents.push(...(r.documents || [])); imported.library.push(...(r.library || [])); }
     WaffleImportLink.reconcile(imported, imported.documents);
   }
   return structuredClone(imported);

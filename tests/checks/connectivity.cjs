@@ -190,7 +190,7 @@ console.log("PCB connectivity tests passed: geometry, layer spans, drill holes, 
 const root=process.argv[process.argv.indexOf("--fixtures")+1];
 if(process.argv.includes("--fixtures")){
   global.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");require("../../app/packages/import-export-altium/pcb-import.js");require("../../app/packages/import-export-altium/io.js");
-  const result=WaffleIO.read("PDP_V3.PcbDoc",fs.readFileSync(path.join(root,"qfsae-0.PcbDoc")));
+  const result=WaffleAltiumIO.read("PDP_V3.PcbDoc",fs.readFileSync(path.join(root,"qfsae-0.PcbDoc")));
   const start=performance.now(),r=C.inspect(result.documents[0],new Map(result.library.map(d=>[d.id,d]))),ms=performance.now()-start;
   assert.equal(r.nets.length,42);assert.equal(r.nets.reduce((s,n)=>s+n.vias,0),53);assert.equal(r.nets.reduce((s,n)=>s+n.missing,0),r.airwires.length);
   assert.ok(r.stats.candidates<r.stats.features*r.stats.features/20);

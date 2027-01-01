@@ -12,7 +12,7 @@ globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "polygon-pour", "import-link", "source-file", "sch-import",
   "altium-rules", "pcb-pours", "pcb-import", "io", "connectivity", "query", "net-intent", "signals", "rules", "altium-rule-conversion", "drc", "drc-fixes", "import-rules"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const A = Waffle, R = WaffleRules, I = WaffleImportRules, DIR = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
-const name = "PiDP11IOExpander.PcbDoc", r = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
+const name = "PiDP11IOExpander.PcbDoc", r = WaffleAltiumIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
 const p = A.project("PiDP"); p.documents = r.documents; p.library = r.library; WaffleImportLink.reconcile(p, p.documents); A.validate(p);
 const defs = new Map(p.library.map(d => [d.id, d])), pcb = p.documents.find(d => d.kind === "pcb");
 const drc = doc => R.drc(doc, defs, R.stored(doc, p) || R.defaults(), {connections: () => WaffleConnectivity.inspect(doc, defs), project: p});
@@ -55,14 +55,14 @@ assert.ok(!parts.every(i => WaffleDRCFixes.hasCourtyard(defs.get(i.def).footprin
 
 // ---------------------------------------------------------------- headless (MCP import_design): nothing inspected the board first
 {
-  const fresh = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name)))), q = A.project("Fresh");
+  const fresh = WaffleAltiumIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name)))), q = A.project("Fresh");
   q.documents = fresh.documents; q.library = fresh.library; WaffleImportLink.reconcile(q, q.documents);  // as MCP import_design assembles it
   const d = q.documents.find(x => x.kind === "pcb"), lib = new Map(q.library.map(x => [x.id, x]));
   const res = I.apply(d, q, lib);
   assert.ok(res.kept === 2 && res.repoured === 0, "the stored fill is adopted under the old rules, then kept under the new ones (Altium poured it under them)");
   assert.deepEqual(WafflePolygonPour.stale(d, lib), []);
   // A pour edited before the rules are adopted is repoured; the other keeps Altium's fill.
-  const edited = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name)))), e = edited.documents.find(x => x.kind === "pcb"), elib = new Map(edited.library.map(x => [x.id, x]));
+  const edited = WaffleAltiumIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name)))), e = edited.documents.find(x => x.kind === "pcb"), elib = new Map(edited.library.map(x => [x.id, x]));
   const eq = A.project("Edited"); eq.documents = edited.documents; eq.library = edited.library; WaffleImportLink.reconcile(eq, eq.documents);
   assert.ok(WafflePolygonPour.adopt(e,elib,{project:eq},false));
   const poly = e.items.find(i => i.kind === "polygon"); poly.clearance = .5;
@@ -76,7 +76,7 @@ assert.ok(!parts.every(i => WaffleDRCFixes.hasCourtyard(defs.get(i.def).footprin
 // A later .RUL file can have the same rule names and entirely different clearances.
 // Even after saving the board, only a new pour establishes copper under those constraints.
 {
-  const raw=WaffleIO.read(name,new Uint8Array(fs.readFileSync(path.join(DIR,name)))),project=A.project("External constraints");
+  const raw=WaffleAltiumIO.read(name,new Uint8Array(fs.readFileSync(path.join(DIR,name)))),project=A.project("External constraints");
   project.documents=raw.documents;project.library=raw.library;const board=project.documents[0];
   board.sourceRules=board.sourceRules.map(line=>WaffleAltiumRules.describe(line).name==="Clearance"?line.replace(/\bGAP=[^|]+/,"GAP=25mil"):line);
   board.sourceRulesReplaced=true;
@@ -617,7 +617,7 @@ console.log("PASS imported board rules: PiDP-11 fixture " + before.total + " vio
 
 // A failed compiler load leaves the imported rule offer and source artwork available for retry.
 require("../support/async-suite.cjs")(async () => {
-  const raw = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
+  const raw = WaffleAltiumIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
   const project = A.project("Compiler retry");
   project.documents = raw.documents;
   project.library = raw.library;
@@ -655,7 +655,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(WafflePolygonPour.state(doc, library, {project}), "source");
     assert.deepEqual(copper(), artwork);
     // Pre-adopt with deferRepour keeps stored Altium copper, skips sync repour, and isolates multi-board errors.
-    const rawPre = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
+    const rawPre = WaffleAltiumIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
     const preProj = A.project("PreAdopt"), badBoard = A.sheet("pcb", "Broken");
     badBoard.sourceRules = [src("Width", "Bad", "MINLIMIT=1mil|MAXLIMIT=2mil")];
     preProj.documents = [...rawPre.documents, badBoard]; preProj.library = rawPre.library;

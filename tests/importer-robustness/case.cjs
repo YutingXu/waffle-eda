@@ -55,7 +55,7 @@ function legacyStreams(bytes) {
   return new Map(entries);
 }
 function checkStreams(bytes, expected) {
-  const actual = WaffleIO.streams(new Uint8Array(bytes));
+  const actual = WaffleAltiumIO.streams(new Uint8Array(bytes));
   assert.deepEqual([...actual.keys()], [...expected.keys()], "original compound directory order");
   for (const [name, content] of actual) assert.ok(expected.get(name).equals(content), name + " stream bytes");
 }

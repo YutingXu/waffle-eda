@@ -7,7 +7,7 @@ if (!globalThis.WaffleLibraryPairing && typeof require === "function") require("
 // starts as a draft.
 //
 //   pair(files, o) -> {library, report}
-//     files: [{name, sha256, library}] (library as WaffleIO.read returns it); o.existing: the project
+//     files: [{name, sha256, library}] (library as WaffleAltiumIO.read returns it); o.existing: the project
 //     library, so a re-import of the same entries is recognised as nothing new
 //     report: {components, paired, symbolOnly, footprintOnly, identical: [{footprint, files}],
 //              ambiguous: [{symbol, footprint, files}], unmatched: [{symbol, footprint}],

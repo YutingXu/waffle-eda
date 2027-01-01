@@ -287,7 +287,7 @@ const exportSingle = (title, def, id, ref, pins) => SpiceExport.exportNetlist({
     pinMap: {"10": "TX", "11": "RX"}
   });
   const schLib = WaffleAltiumLibraryExport.exportSchLib({library: [drvDef]}, {name: "ModelsLib"});
-  const reimp = WaffleIO.read(schLib.name, schLib.bytes);
+  const reimp = WaffleAltiumIO.read(schLib.name, schLib.bytes);
   const rDef = reimp.library[0];
   const rSp = S.readSpiceModel(rDef);
   assert.equal(rSp.name, "DEMO_SUB");
@@ -437,7 +437,7 @@ const exportSingle = (title, def, id, ref, pins) => SpiceExport.exportNetlist({
 
   // Altium SchLib round-trip of 3 display modes
   const libExp = WaffleAltiumLibraryExport.exportSchLib({library: [def]}, {name: "ModesLib"});
-  const libImp = WaffleIO.read(libExp.name, libExp.bytes);
+  const libImp = WaffleAltiumIO.read(libExp.name, libExp.bytes);
   const rSym = libImp.library[0].symbol;
   assert.equal(rSym.displayModes.length, 3, "DISPLAYMODECOUNT=3 round-trips");
   assert.ok(rSym.pins.some(p => p.displayMode === 2 && p.name === "Y_IEEE"), "mode 2 pin survives Altium SchLib round-trip");
@@ -509,7 +509,7 @@ const exportSingle = (title, def, id, ref, pins) => SpiceExport.exportNetlist({
     }
   };
   const swLib = WaffleAltiumLibraryExport.exportSchLib({library: [swDef]}, {name: "SwapLib"});
-  const swImp = WaffleIO.read(swLib.name, swLib.bytes);
+  const swImp = WaffleAltiumIO.read(swLib.name, swLib.bytes);
   const ip0 = swImp.library[0].symbol.pins.find(p => p.number === "1");
   assert.equal(ip0.swapGroup, "1");
   assert.equal(ip0.partSwapGroup, "A");
@@ -541,7 +541,7 @@ const exportSingle = (title, def, id, ref, pins) => SpiceExport.exportNetlist({
     "|RECORD=2|OWNERINDEX=0|OWNERPARTID=1|DESIGNATOR=1|NAME=P1|ELECTRICAL=4|PINCONGLOMERATE=24|PINLENGTH=10|LOCATION.X=0|LOCATION.Y=0|SWAPIDPIN=0|SWAPIDPART=0|&|0|",
     "|RECORD=2|OWNERINDEX=0|OWNERPARTID=1|DESIGNATOR=2|NAME=P2|ELECTRICAL=4|PINCONGLOMERATE=24|PINLENGTH=10|LOCATION.X=0|LOCATION.Y=10|SWAPIDPART=G2\u00a6&\u00a60|"
   ].join("\r\n");
-  const zeroImp = WaffleIO.read("zeroswap.SchDoc", WaffleAltiumRecords.encodeCp1252(asciiSch));
+  const zeroImp = WaffleAltiumIO.read("zeroswap.SchDoc", WaffleAltiumRecords.encodeCp1252(asciiSch));
   const zPins = zeroImp.library[0].symbol.pins;
   assert.equal(zPins[0].swapGroup, undefined);
   assert.equal(zPins[0].partSwapGroup, undefined);
@@ -637,7 +637,7 @@ const exportSingle = (title, def, id, ref, pins) => SpiceExport.exportNetlist({
 
   const richLib = WaffleAltiumLibraryExport.exportSchLib({library: [richDef]}, {name: "RichLib"});
   assert.ok(richLib.counts.shapes >= 6, "All new shapes exported to Altium SchLib");
-  const richReimp = WaffleIO.read(richLib.name, richLib.bytes);
+  const richReimp = WaffleAltiumIO.read(richLib.name, richLib.bytes);
   assert.equal(richReimp.library[0].symbol.pins.length, 7);
   assert.ok(richReimp.library[0].symbol.shapes.some(s => s.bezier), "Bezier curve preserved in Altium SchLib round-trip");
   assert.ok(richReimp.library[0].symbol.shapes.some(s => s.ellipse), "Ellipse/elliptical arc preserved in Altium SchLib round-trip");

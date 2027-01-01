@@ -42,7 +42,7 @@ function assertNewInstance(copy, source) {
 // A binary Altium import supplies the real source IDs that Update PCB reads.
 {
   const name = "PiDP11IOExpander.PcbDoc";
-  const project = importedProject(WaffleIO.read(name, new Uint8Array(fixture(`altium/pidp11-io-expander/${name}`))));
+  const project = importedProject(WaffleAltiumIO.read(name, new Uint8Array(fixture(`altium/pidp11-io-expander/${name}`))));
   const [board] = project.documents;
   const source = board.items.find(item => item.kind === "part" && item.ref === "R7");
   const definition = defsOf(project).get(source.def), original = A.clone(source);

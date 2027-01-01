@@ -17,7 +17,7 @@ const art = [track([0, 0], [8, 0]), track([10, 2], [10, 8]), track([10, 8], [0, 
 const boardFile = (items = art, board = outline) => bytes([board, ...items].join("\r\n"));
 function imported(pcb, config, name = "Board.PcbDoc") {
   const files = [{name: "Board.PrjPcb", bytes: bytes(`[Document1]\nDocumentPath=${name}\n[OutputGroup1]\n${config}`)}, {name, bytes: pcb}];
-  const all = files.map(f => WaffleIO.read(f.name, f.bytes));
+  const all = files.map(f => WaffleAltiumIO.read(f.name, f.bytes));
   const p = WaffleImport.assemble(all, files, A.project("Before"), null).after;
   return A.validate(JSON.parse(JSON.stringify(p)));
 }

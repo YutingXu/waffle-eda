@@ -7,7 +7,7 @@ for(const name of ["model","parts","net-intent","signals","sch-objects","hierarc
 globalThis.CFB=app("shared/encoding-crypto/vendor/cfb.min");
 const X=WaffleQueryExchange, Q=WaffleQuery, D=WaffleDesignQuery;
 const name="PiDP11IOExpander.PcbDoc", bytes=fs.readFileSync(path.join(__dirname,"../fixtures/altium/pidp11-io-expander",name));
-const original=WaffleIO.read(name,bytes), doc=original.documents[0], project={documents:[doc],library:original.library};
+const original=WaffleAltiumIO.read(name,bytes), doc=original.documents[0], project={documents:[doc],library:original.library};
 const ctx=D.context(project,doc);
 const rows=doc.sourceRules.map(line=>WaffleAltiumRules.describe(line));
 const sides=rows.flatMap((row,index)=>[row.first,row.second].map((source,i)=>({record:index+1,side:i+1,source,...X.fromAltium(source)})));

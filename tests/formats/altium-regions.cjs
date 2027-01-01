@@ -44,7 +44,7 @@ function read(flat,shape,extra=[]) {
   return WafflePCB.read("Regions.PcbDoc",streams,null);
 }
 function project(input) {const p=A.project("Regions",input.library);p.documents=input.documents;return p;}
-function ascii(p) {const out=WaffleAltiumExport.exportBoard(p,p.documents[0]);return {out,back:project(WaffleIO.read("Regions.PcbDoc",out.bytes))};}
+function ascii(p) {const out=WaffleAltiumExport.exportBoard(p,p.documents[0]);return {out,back:project(WaffleAltiumIO.read("Regions.PcbDoc",out.bytes))};}
 
 {
   // Altium marks the regions it draws as teardrops. They join the teardrop tools and queries, one group each, and are
@@ -315,7 +315,7 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
   P.apply(fresh,defs,{project:copy,only:[filled.id],reuse:false});
   const expected=fresh.pcbDrawing.pours.map(r=>r.data);
   assert.notEqual(expected[0],old,"moving the obstacle changes actual copper");
-  const out=WaffleAltiumExport.exportBoard(p,d),back=WaffleIO.read("Edit.PcbDoc",out.bytes).documents[0];
+  const out=WaffleAltiumExport.exportBoard(p,d),back=WaffleAltiumIO.read("Edit.PcbDoc",out.bytes).documents[0];
   assert.equal(JSON.stringify(d),prior,"exporting a stale design cannot repour the working document");
   assert.deepEqual(back.pcbDrawing.pours.map(r=>r.data),expected);
   assert.deepEqual(back.pcbDrawing.pours.map(r=>back.items.find(i=>i.id===r.polygon).name),["Poured"]);
@@ -417,7 +417,7 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
 }
 {
   const name="PiDP11IOExpander.PcbDoc",file=path.join(__dirname,"../fixtures/altium/pidp11-io-expander",name);
-  const p=project(WaffleIO.read(name,new Uint8Array(fs.readFileSync(file)))),d=p.documents[0];
+  const p=project(WaffleAltiumIO.read(name,new Uint8Array(fs.readFileSync(file)))),d=p.documents[0];
   const source=d.items.filter(i=>i.sourceRecord?.startsWith("regions6/"));assert.equal(source.length,19);
   const {out,back}=ascii(p),copy=back.documents[0];assert.equal(out.counts.regions,24);
   const archived=doc=>(doc.pcbDrawing?.pours||[]).map(r=>[doc.items.find(i=>i.id===r.polygon)?.name,r.layer,r.net,r.subPolygonIndex,r.count,r.data]);
@@ -680,7 +680,7 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
   };
   const bytes=pack(r.streams);
   for(const rigidFlex of [true,false]){
-    const p=project(WaffleIO.read("Flex.PcbDoc",bytes)),d=p.documents[0];
+    const p=project(WaffleAltiumIO.read("Flex.PcbDoc",bytes)),d=p.documents[0];
     if(!rigidFlex){d.stackup=A.clone(older.doc.stackup);delete d.sourceFlexVersion;}
     const saved=JSON.parse(JSON.stringify(p));A.validate(saved);
     assert.deepEqual(Buffer.from(WaffleSourceCopy.prepare(saved.documents[0],saved.library,bytes).bytes),bytes);
@@ -688,7 +688,7 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
   }
   // Half a turn up and half a turn down are one orientation and two folds.
   {
-    const half=pack(load([left,tail([bend(0,"1.8E2",mm(2),1,mm(12),0,mm(12),mm(10))])]).streams),p=project(WaffleIO.read("Flex.PcbDoc",half)),row=p.documents[0].stackup.bends[0];
+    const half=pack(load([left,tail([bend(0,"1.8E2",mm(2),1,mm(12),0,mm(12),mm(10))])]).streams),p=project(WaffleAltiumIO.read("Flex.PcbDoc",half)),row=p.documents[0].stackup.bends[0];
     assert.equal(row.angle,180);WaffleSourceCopy.prepare(p.documents[0],p.library,half);
     row.angle=-180;assert.throws(()=>WaffleSourceCopy.prepare(p.documents[0],p.library,half),/stackup/i);
   }

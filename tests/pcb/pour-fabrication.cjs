@@ -141,7 +141,7 @@ function importedFilms() {
   const p = A.project("PiDP-11"); p.documents = []; p.library = [];
   for (const name of ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"]) {
     const bytes=new Uint8Array(fs.readFileSync(path.join(dir,name))); originals.push({name,bytes});
-    const read = WaffleIO.read(name,bytes);
+    const read = WaffleAltiumIO.read(name,bytes);
     p.documents.push(...(read.documents || [])); p.library.push(...(read.library || []));
     if (read.manifest?.parameters) p.parameters = read.manifest.parameters;
   }

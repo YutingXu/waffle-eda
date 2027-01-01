@@ -630,7 +630,7 @@ function compare(name, load) {
 }
 const fromFile = (file, bytes) => () => {
   if (/\.pcbdoc$/i.test(file)) {
-    const r = WaffleIO.read(path.basename(file), new Uint8Array(bytes)), p = Waffle.project("Board");
+    const r = WaffleAltiumIO.read(path.basename(file), new Uint8Array(bytes)), p = Waffle.project("Board");
     p.documents = r.documents || []; p.library = r.library || []; WaffleImportLink.reconcile(p, p.documents); Waffle.validate(p);
     return {project: p, doc: p.documents.find(d => d.kind === "pcb")};
   }

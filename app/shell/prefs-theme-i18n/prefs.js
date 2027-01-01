@@ -839,7 +839,9 @@ globalThis.WafflePrefs = (() => {
   function newProject() { openStartPage({focus: "templates"}); return true; }
 
   // ------------------------------------------------------------------ boot
-  const api = {get, set, on, reset, changed, row, group, links, setting, actionRow, headAction, facts, kit, el, button, act, confirm: (text, o) => WaffleShell.confirm(text, {scope: "app", ...o})};
+  const api = {get, set, on, reset, changed, row, group, links, setting, actionRow, headAction, facts, kit, el, button, act,
+    exportFile: (name, text, options) => WaffleIO.exportFile(name, text, options), pickFile: (exts, options) => WaffleIO.pickFile(exts, options),
+    confirm: (text, o) => WaffleShell.confirm(text, {scope: "app", ...o})};
   load();
   globalThis.WaffleLabs?.bind(api);
   function syncDropPreference() {

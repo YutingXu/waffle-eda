@@ -77,7 +77,7 @@ assert.equal(WaffleStackup.boardColors(single).silk.Top, "#1a1a1c");
 const fs = require("node:fs"), dir = require("node:path").join(__dirname, "../fixtures/altium/pidp11-io-expander"), file = fs.readdirSync(dir).find(f => /\.PcbDoc$/i.test(f));
 const bytes = fs.readFileSync(require("node:path").join(dir, file));
 for (const old of [false, true]) {
-  const {documents: [board], library} = WaffleIO.read(file, bytes), colors = board.stackup.layers.filter(l => l.color);
+  const {documents: [board], library} = WaffleAltiumIO.read(file, bytes), colors = board.stackup.layers.filter(l => l.color);
   board.sourceName = file;
   assert.equal(colors.length, 4);
   if (old) { for (const l of colors) delete l.color; delete board.sourceDetailVersion; }

@@ -22,7 +22,7 @@ function persisted(project) {
   return saved.project;
 }
 function imported(name,bytes){
-  const parsed=WaffleIO.read(name,bytes),project=Waffle.project(name,parsed.library);
+  const parsed=WaffleAltiumIO.read(name,bytes),project=Waffle.project(name,parsed.library);
   project.documents=parsed.documents;
   const original={name,bytes};
   originals.set(project.documents[0].id,original);
@@ -75,7 +75,7 @@ function bindOlder(project,source){
   assertNoop(persisted(project),source);
 }
 // The streams in which two files differ.
-const diff=(a,b)=>{const left=WaffleIO.streams(a),right=WaffleIO.streams(b),out=[];
+const diff=(a,b)=>{const left=WaffleAltiumIO.streams(a),right=WaffleAltiumIO.streams(b),out=[];
   for(const [key,value] of right)if(!left.has(key)||!Buffer.from(left.get(key)).equals(Buffer.from(value)))out.push(key);
   for(const key of left.keys())if(!right.has(key))out.push(key);
   return out.sort();};
