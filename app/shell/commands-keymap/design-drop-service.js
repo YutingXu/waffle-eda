@@ -194,8 +194,11 @@ if (!globalThis.WaffleCopper && typeof require === "function") require("../../ke
         getBoundingClientRect:()=>({width:width/ratio,height:height/ratio})
       };
       const canvas=G.WaffleCanvas.create(surface), scale=Math.min(width/w,height/h)/ratio;
-      canvas.restoreCamera({cx:(left+right)/2,cy:(top+bottom)/2,scale,referenceScale:scale});
-      canvas.render(cropped,defs,{project,grid:false,origin:false,showUnrouted:false,purpose:"print"});
+      try {
+        canvas.restoreCamera({cx:(left+right)/2,cy:(top+bottom)/2,scale,referenceScale:scale});
+        canvas.render(cropped,defs,G.WaffleCanvas.staticOptions(cropped,project,{purpose:"print",print:true}));
+      } catch (err) { canvas.dispose(); throw err; }
+      return canvas;
     }
     const metadata={...result,width,height};
     if (format==="png") {
@@ -203,13 +206,15 @@ if (!globalThis.WaffleCopper && typeof require === "function") require("../../ke
       if (typeof bitmap?.toBlob!=="function")
         fail("desktop_renderer_required","PNG needs a desktop canvas.");
       bitmap.width=width; bitmap.height=height;
-      paint(bitmap);
+      const view = paint(bitmap);
       return new Promise((resolve,reject)=>bitmap.toBlob(blob=>blob ? resolve(blob) : reject(Error("The selection image could not be encoded.")),"image/png"))
+        .finally(()=>view.dispose())
         .then(async blob=>({result:metadata,file:{name,data:new Uint8Array(await blob.arrayBuffer()),binary:true}}));
     }
     const record=G.WafflePDF.recorder(width,height);
-    paint(record.canvas);
-    return {result:metadata,file:{name,data:G.WafflePDF.svg(width,height,record.list)}};
+    const view = paint(record.canvas);
+    try { return {result:metadata,file:{name,data:G.WafflePDF.svg(width,height,record.list)}}; }
+    finally { view.dispose(); }
   }
 
   G.WaffleButter.register("drop", {

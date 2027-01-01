@@ -89,7 +89,7 @@ globalThis.WaffleRichTextView = (() => {
   // Only the paint of a frame has a text colour too. That of an imported text, which became a frame for its live string, has the text's own colour as ink.
   const border=(item,o,c)=>o.selected?o.select || c.accent:item.schPaint?.textInk && item.schPaint.ink || c.faint;
   function draw(ctx,item,o) {
-    const project=o.project || globalThis.WaffleNavHost?.project?.(),c=o.colours || (o.print?paperColours:colours());
+    const project="project" in o ? o.project : globalThis.WaffleNavHost?.project?.(),c=o.colours || (o.print?paperColours:colours());
     if(!o.print && (item.size || 2.7)*o.scale<2.4) {
       const x=Math.min(item.x,item.x+item.w),y=Math.min(item.y,item.y+item.h),w=Math.abs(item.w),h=Math.abs(item.h);
       ctx.save();if(item.fill){ctx.fillStyle=item.fill;ctx.fillRect(x,y,w,h);}
