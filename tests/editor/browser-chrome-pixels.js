@@ -12,7 +12,7 @@ const editorChrome = [
   ".editor-tabbar, #document-tabs, .document-tab, .document-tab-close, .split-button, .pane-tabs, .pane-tab, .pane-close",
   ".active-bar, .active-bar .tool, .active-bar .tool-divider",
   ".layer-bar, .layer-tabs, .layer-menu-button, .layer-tab, .layer-swatch",
-  ".project-tree > summary, .tree-folder > summary, #documents > .doc-row",
+  ".project-tree > summary, #documents > .doc-row",
   ".statusbar, .status-axis, .statusbar .status-action, .view-palette, .view-palette > button",
 ];
 

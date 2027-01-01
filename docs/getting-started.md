@@ -46,7 +46,7 @@ New parts: **Design → Library → New / edit symbol…** (`T` `Y`), **New / ed
 
 Use the **Library** panel to preview both assets and choose between package variants for the same chip. See [Organize component families and packages](sourcing.md#organize-component-families-and-packages).
 
-For hierarchy, use **Place → Sheet symbol…** (`P` `S`) and Sheet entry, and move between levels with **Tools → Up hierarchy** / **Down hierarchy**. For multichannel designs, put `Repeat(CH,1,4)` in a sheet symbol's name; see **Project → Multichannel…**.
+For hierarchy, use **Place → Sheet symbol…** (`P` `S`) and Sheet entry, and move between levels with **Tools → Up hierarchy** / **Down hierarchy**. The Projects panel lists the sheets as a tree and marks the one you are on: click a name to open the sheet, or the arrow to fold it. A sheet used several times has one row with a count (×4) that opens the shared sheet, and its copies under it. Ports are in the Navigator. For multichannel designs, put `Repeat(CH,1,4)` in a sheet symbol's name; see **Project → Multichannel…**.
 
 ### Sheet size and frames
 

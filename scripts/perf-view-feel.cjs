@@ -106,7 +106,7 @@ async function open(browser) {
   // user would: its tab if one is open, else its row in the project tree.
   const target = await page.evaluate(() => {
     const board = WaffleNavHost.project().documents.find(d => d.kind === "pcb" && d.items.length > 20), id = CSS.escape(board.id);
-    return {id: board.id, pick: `#document-tabs [data-tab="${id}"]:visible, #documents [data-doc="${id}"]:not([data-port])`};
+    return {id: board.id, pick: `#document-tabs [data-tab="${id}"]:visible, #documents [data-doc="${id}"]`};
   });
   await page.locator(target.pick).first().click();
   await page.waitForFunction(id => WaffleNavHost.doc()?.id === id && !WaffleNavHost.canvas().inert, target.id);
