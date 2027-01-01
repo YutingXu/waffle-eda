@@ -313,7 +313,8 @@ globalThis.WaffleSchAuthor = (() => {
         const cb = BS.contourBounds(wc);
         if (cb[0] < ob[0] - 1e-3 || cb[1] < ob[1] - 1e-3 || cb[2] > ob[2] + 1e-3 || cb[3] > ob[3] + 1e-3) fail("cutouts[" + idx + "] extends outside the board outline bounds.");
       });
-      let shape = BS.normalize({version: 1, contour: weldedContour, cutouts: weldedCutouts, ...(keep && activeShape?.cutoutRegions ? {cutoutRegions: activeShape.cutoutRegions} : {}), source: "vertices"});
+      const next = {version: 1, contour: weldedContour, cutouts: weldedCutouts, source: "vertices"};
+      let shape = BS.normalize(keep && activeShape ? BS.mapCutoutRegions(activeShape, next, c => BS.weld(c)) : next);
       if (a.corners != null) ({shape, corners} = roundBoardCorners(shape, a.corners));
       BS.validate(shape);
       const flat = BS.flatten(shape).outline.map(q => q.map(round));
