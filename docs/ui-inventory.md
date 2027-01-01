@@ -210,7 +210,6 @@ Library: `.ui-chip`, `.ui-chips`, `WaffleUIKit.chip`. Used in 24 files.
 | `.eco-chips` | `packages/eco-netlist/eco.css` |
 | `.ext-chip` | `shell/extension-host/extensions.css` |
 | `.ext-chips` | `shell/extension-host/extensions.css` |
-| `.km-chips` | `shell/commands-keymap/editor-keys.css` |
 | `.msg-chips` | `packages/erc/erc.css` |
 | `.nm-chips` | `packages/insights/naming.css` |
 | `.nt-tag` | `packages/eco-netlist/netlist-view.css` |

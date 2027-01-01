@@ -509,7 +509,34 @@ KM.setPreset("altium");
 KM.setBindings("toggle-units",[{key:"Mod+Z"}]);
 let c=KM.conflicts();assert.equal(c.length,1);assert.equal(c[0].type,"conflict");assert.match(c[0].message,/Undo/);
 assert.equal(KM.resolve("Mod+Z",sch),"toggle-units","a user binding wins its conflict");
-KM.setBindings("toggle-units",[{key:"Mod+Z",when:"pcb"}]);assert.equal(KM.conflicts().length,1);assert.equal(KM.resolve("Mod+Z",sch),"undo");
+KM.setBindings("toggle-units",[{key:"Mod+Z",when:"pcb"}]);assert.equal(KM.conflicts().length,1);assert.equal(KM.resolve("Mod+Z",sch),"undo");assert.equal(KM.resolve("Mod+Z",pcb),"toggle-units");KM.resetAll();
+// Of two keys that the user set the one with the smaller place wins there, whichever command and order; the same place, or
+// a key of Waffle's own, is a conflict.
+{
+  const at=["","schematic","pcb","pcb && view3d","!pcb && !schematic"],ids=["save","undo"],wide=when=>!when?2:when==="pcb && view3d"?0:1;
+  for(const a of at)for(const b of at)for(const turn of [false,true]){
+    const own=[["save",a],["undo",b]];for(const [id,when] of turn?[...own].reverse():own)KM.addBinding(id,"F11",when);
+    for(const s of KM.contexts()){const on=own.filter(([,when])=>KM.statesOf(when)[KM.contexts().indexOf(s)]).sort((x,y)=>wide(x[1])-wide(y[1])),got=KM.resolve("F11",s);
+      assert.ok(on.length?on.some(x=>x[0]===got&&wide(x[1])===wide(on[0][1])):!ids.includes(got),JSON.stringify([a,b,s.kind,got]));}
+    const meet=KM.statesOf(a).some((v,i)=>v&&KM.statesOf(b)[i]),clash=meet&&wide(a)===wide(b),check=KM.checkKey("F11",a,"save");
+    assert.equal(KM.conflicts().length,+clash,a+" / "+b);assert.equal(check.problems.length,+clash);assert.equal(check.notes.length,+(meet&&!clash));KM.resetAll();
+  }
+  // What the notes say of three keys is what the key map runs, in every state.
+  const holds={"In the 3D view":s=>s.view3d,"On boards":s=>s.kind==="pcb","On schematics":s=>s.kind==="schematic","In drawings and panels":s=>s.kind!=="pcb"&&s.kind!=="schematic","Elsewhere on boards":s=>s.kind==="pcb",Elsewhere:()=>true},by=title=>["save","undo","redo"].find(id=>KM.command(id).title===title);
+  // (U starts sequences on boards only, V everywhere but in drawings and panels.)
+  for(const key of ["F11","U","V"])for(const a of at)for(const b of at)for(const c of at){
+    [["save",a],["undo",b],["redo",c]].forEach(([id,when])=>KM.addBinding(id,key,when));
+    if(!KM.conflicts().some(c=>c.type==="conflict")){const notes=KM.checkKey(key,a,"save").notes.map(n=>/^(.+), \w+ runs (.+?)(?: first)?\.$/.exec(n).slice(1)),mine=KM.statesOf(a);
+      KM.contexts().forEach((s,i)=>{const note=notes.find(([where])=>!where.startsWith("Elsewhere")&&holds[where](s))||!mine[i]&&notes.find(([where])=>where.startsWith("Elsewhere")&&holds[where](s)),got=KM.resolve(key,s);
+        if(note||mine[i]&&got!=="prefix")assert.equal(got,note?by(note[1]):"save",JSON.stringify([key,a,b,c,s.kind,notes]));
+        // (A command in another place than this key's is named only beside a wider one.)
+        const other={undo:b,redo:c}[got];if(key==="F11"&&other!==undefined&&!note)assert.ok(!KM.statesOf(other).some((v,i)=>v&&mine[i]),JSON.stringify([a,b,c,s.kind,got,notes]));});}
+    KM.resetAll();
+  }
+  // A key keeps its place among the others of its command when one before it is removed.
+  for(const id of ["align-left","select-all"]){KM.replaceBinding(id,KM.bindingsFor(id)[1],"F11","");const was=KM.bindingsFor(id).map(b=>b.key);assert.equal(was[1],"F11");KM.removeBinding(id,KM.bindingsFor(id)[0]);assert.deepEqual(KM.bindingsFor(id).map(b=>b.key),was.slice(1),id);KM.resetAll();}
+  KM.addBinding("toggle-units","P W","");assert.ok(KM.conflicts().length);assert.equal(KM.resolve("P W",sch),"toggle-units");KM.resetAll();
+}
 KM.setBindings("toggle-units",[{key:"P"}]);c=KM.conflicts();assert.equal(c.length,26+16/*pcb-draw P sequences*/);assert.ok(c.every(x=>x.type==="shadow"));
 assert.equal(KM.resolve("P",sch),"prefix","the sequence prefix hides the single key");
 KM.setBindings("toggle-units",[{key:"D"}]);assert.equal(KM.resolve("D",sch),"prefix","D U (Update PCB Document) makes D a prefix in schematics too");

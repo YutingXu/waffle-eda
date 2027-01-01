@@ -342,11 +342,17 @@ module.exports = async function tooltips(browser) {
       WaffleKeymap.setBindings("save", keys.map(key => ({key, when:"pcb && !placing && !routing && selection"})));
       WaffleNavHost.act("keyboard-shortcuts");
     }, keys);
-    const save = gallery.locator('.km-table [data-command="save"]'), contextButton = save.locator(".km-ctx");
-    const text = await save.locator(".ui-shortcut-edit").first().evaluate(n => WaffleTooltip.text(n));
-    for (const key of keys) assert.ok(text.includes(key), "the tooltip includes " + key);
-    assert.ok(await contextButton.evaluate(n => n.scrollWidth > n.clientWidth));
-    assert.equal(await contextButton.evaluate(n => WaffleTooltip.text(n)), await contextButton.textContent() + "\n" + await contextButton.getAttribute("aria-label"), "a cut context shows its wording and expression");
+    const save = gallery.locator('.km-table [data-command="save"]'), back = gallery.locator('.km-table [data-command="route-back"]'), place = back.locator(".km-place");
+    await save.waitFor();
+    const rows = await gallery.locator('.km-table tr:is([data-command="save"],[data-more="save"])').evaluateAll(all => all.map(tr => [tr.querySelector(".ui-shortcut-edit").getAttribute("aria-label"), tr.getBoundingClientRect().height]));
+    assert.equal(rows.length, keys.length, "each shortcut has its own row");
+    rows.forEach(([label, height], n) => { assert.ok(label.includes(keys[n]), label); assert.equal(height, rows[0][1], "every row is as tall as the others"); });
+    // The place shows whole on its button, so the full rule is the tooltip of what stands around it.
+    const rule = "While routing or while drawing corners";
+    for (const ask of [() => place.locator("button").hover(), () => place.hover(), async () => { await back.locator(".ui-chip-remove").focus(); await gallery.keyboard.press("Tab"); }]) {
+      await gallery.mouse.move(2, 2); await gallery.waitForTimeout(150); assert.equal(await now(), ""); await ask(); await gallery.waitForTimeout(900);
+      assert.equal(await now(), rule, "the tooltip of a place has the whole rule");
+    }
   } finally { await gallery.close(); }
 
   const context = await browser.newContext({hasTouch:true,isMobile:true,viewport:{width:480,height:800}});
