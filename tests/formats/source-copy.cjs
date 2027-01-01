@@ -33,6 +33,19 @@ assert.equal(reopened.documents[0].sourceSha256,digest(result.bytes));
 assertNoop(reopened,Buffer.from(result.bytes));
 assert.deepEqual(before,original);
 
+// The channel that an import gives the parts of a board (import-link.js) is not an edit of the file. A designator for one
+// place of a sheet is one, which the file has no room for.
+{
+  const {name,bytes}=pidpBoard(), project=imported(name,bytes), part=p=>p.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1");
+  Object.assign(part(project),{link:"au-1@Top/A",sourceLink:"au-1",channel:"Top/A"});
+  assertNoop(persisted(project),bytes);
+  part(project).x=50.8;
+  assert.equal(part(imported(name,prepare(persisted(project),bytes).bytes)).x,50.8);
+  const source=schFile(), sheet=imported("Leaf.SchDoc",source);
+  sheet.documents[0].items.find(i=>i.ref==="R1").instanceRefs={"Top/A":"R555"};
+  assert.throws(()=>prepare(persisted(sheet),source),/R1 .*instanceRefs cannot be transferred/);
+}
+
 // One supported edit must never hide another edit the writer cannot represent.
 const fail=(alter,message)=>{
   const proposal=clone(changed);alter(proposal.documents[0],proposal);

@@ -1,6 +1,7 @@
 "use strict";
 // EAGLE XML 6+ design exchange. Rebuild electrical and geometric records from the
 // selected project, using linked originals only for independently safe source data.
+if (!globalThis.WaffleMultichannel && typeof require === "function") require("../schematic-authoring/multichannel.js");
 if (!globalThis.WaffleFlexTransfer && typeof require === "function") require("../pcb-stackup/flex-transfer.js");
 globalThis.WaffleEagleExport = (() => {
   const A = Waffle, libraryName = "Waffle";
@@ -1383,48 +1384,6 @@ globalThis.WaffleEagleExport = (() => {
           "This Waffle rule does not map to an EAGLE board rule or net class.");
     }
   }
-  // Expand hierarchical and sheet-scoped schematics into flat sheets with compiled net names
-  // and per-instance designators (instanceRefs / channel suffixes) for flat-scoped EAGLE XML.
-  function expandHierarchy(project, sheets, defs) {
-    const H = globalThis.WaffleHierarchy;
-    if (!H || !sheets.length) return sheets;
-    const wanted = new Set(sheets.map(d => d.id)), {instances} = H.instances(project);
-    const counts = new Map();
-    for (const inst of instances) if (wanted.has(inst.doc.id)) counts.set(inst.doc.id, (counts.get(inst.doc.id) || 0) + 1);
-    const compiled = H.compile(project, {defs});
-    const multi = [...counts.values()].some(c => c > 1);
-    const hasHierarchy = instances.some(inst => inst.parent) || sheets.some(d => (d.items || []).some(i => i.kind === "sheetsymbol"));
-    const sheetScoped = sheets.length > 1 && compiled.effective !== "global";
-    if (!multi && !hasHierarchy && !sheetScoped) return sheets;
-    const out = [];
-    for (const inst of instances) {
-      if (!wanted.has(inst.doc.id)) continue;
-      const repeated = counts.get(inst.doc.id) > 1;
-      const maskedIds = globalThis.WaffleSchObjects?.maskedIds?.(inst.doc, defs);
-      const byInst = compiled.byInstance.get(inst.id), tag = repeated ? "@" + inst.order : "";
-      const items = [];
-      for (const item of inst.doc.items || []) {
-        if (item.kind === "sheetsymbol" && !maskedIds?.has(item.id)) continue;
-        const copy = {...item, ...(tag ? {id: item.id + tag} : {})};
-        if (item.kind === "part") {
-          if (repeated || item.instanceRefs?.[inst.id] || inst.suffix) {
-            const resolved = item.instanceRefs?.[inst.id] || (inst.designator ? inst.designator(item) : item.ref + inst.suffix);
-            if (resolved) copy.ref = resolved;
-            if (repeated) delete copy.link;
-          }
-        } else if (item.kind === "wire") {
-          const net = byInst?.byWire?.get(item.id);
-          if (net) copy.net = net;
-        } else if (item.kind === "netlabel" || item.kind === "port" || item.kind === "power" || A.isOffsheet(item)) {
-          const net = byInst?.byTag?.get(item.id);
-          if (net) copy.text = net;
-        }
-        items.push(copy);
-      }
-      out.push({...inst.doc, ...(repeated ? {id: inst.id, name: inst.label ? inst.doc.name + " " + inst.label : inst.doc.name} : {}), items});
-    }
-    return out.length ? out : sheets;
-  }
   function prepare(model,options,sink) {
     const project = globalThis.WaffleTranslatorProvenance?.toLegacy(model,options.provenance) || model;
     const scope = options.scope || (options.documentId ? "document" : "project");
@@ -1467,7 +1426,7 @@ globalThis.WaffleEagleExport = (() => {
       });
       if (sheets.length) {
         const source = byOwner.get(sheets[0].id), primary = boardFiles[0]?.result.catalogue;
-        const expanded = expandHierarchy(project,sheets,defs);
+        const expanded = WaffleMultichannel.flatSheets(project,sheets,defs);
         add(filename(stem,".sch"),expanded,schematic(expanded,defs,sink,source,primary,spare),
           [91,92,93,94,95,96,97,98],source,spare);
       }

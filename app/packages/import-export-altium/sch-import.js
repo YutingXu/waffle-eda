@@ -811,7 +811,7 @@ globalThis.WaffleSCH = (() => {
           recognized++;continue;
         }
         if(t===15 && doc && !c){
-          const item={id:A.id(),kind:"sheetsymbol",...xy(position),w:mm(r,"XSIZE")||10.16,h:mm(r,"YSIZE")||10.16,name:"",sheet:"",entries:[]};
+          const item={id:A.id(),kind:"sheetsymbol",...xy(position),w:mm(r,"XSIZE")||10.16,h:mm(r,"YSIZE")||10.16,name:"",sheet:"",entries:[],...(r.UNIQUEID?{altiumSourcePath:"\\"+String(r.UNIQUEID).trim()}:{})};
           sheetSymbols.set(idx,item);addItem(item,idx);recognized++;continue;
         }
         if((t===16||t===32||t===33) && doc && sheetSymbols.has(owner)){

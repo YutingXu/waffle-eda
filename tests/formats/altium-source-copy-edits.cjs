@@ -1534,7 +1534,7 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   for (const child of ["Child", "Child.SchDoc"]) {
     const parent = file([label("Vcc", 10, 10), {RECORD: 1, LIBREFERENCE: "U", ...at(100, 700), CURRENTPARTID: 1, PARTCOUNT: 2},
       {RECORD: 2, OWNERINDEX: 2, OWNERPARTID: 1, DESIGNATOR: "1", NAME: "VCC", ...at(100, 700), PINLENGTH: 0, ELECTRICAL: 7, PINCONGLOMERATE: 4}, {RECORD: 34, OWNERINDEX: 2, NAME: "Designator", TEXT: "U1", ...at(100, 700)},
-      {RECORD: 15, ...at(300, 600), XSIZE: 100, YSIZE: 100}, {RECORD: 33, OWNERINDEX: 5, TEXT: child}]);
+      {RECORD: 15, ...at(300, 600), XSIZE: 100, YSIZE: 100, UNIQUEID: "SYMBOL01"}, {RECORD: 33, OWNERINDEX: 5, TEXT: child}]);
     const p = readSch("Parent.SchDoc", parent), other = readSch("Child.SchDoc", file([label("N", 10, 10)]));
     p.documents.push(...other.documents, {...Waffle.sheet("pcb", "B"), sourceName: "B.PcbDoc", items: [{id: "t", kind: "track", net: "Vcc", layer: "Top", width: .2, points: [[0, 0], [1, 0]]}]});
     WaffleImportLink.reconcile(p, p.documents);
@@ -1542,6 +1542,11 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
     assert.equal(symbol.sheet, p.documents[1].id);
     assert.equal(p.library.find(d => d.symbol).symbol.pins[0].connectTo, "Vcc");
     assert.deepEqual(Buffer.from(copy(p, parent).bytes), Buffer.from(parent), child);
+    // A project of an earlier Waffle has no id of the symbol.
+    const {altiumSourcePath} = symbol; assert.ok(altiumSourcePath);
+    delete symbol.altiumSourcePath;
+    assert.deepEqual(Buffer.from(copy(p, parent).bytes), Buffer.from(parent), child);
+    p.documents[0].items.find(i => i.kind === "netlabel").text = "NEW"; assert.ok(names(readSch("Copy.SchDoc", copy(p, parent).bytes)).includes("NEW"));
     symbol.sheet = "another"; assert.throws(() => copy(p, parent), /Sheet symbol/);
   }
   console.log("PASS Altium sheets with harnesses, long wires, ports and mixed letter case copy, and older imports are read as they were");
@@ -1911,6 +1916,17 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
     assert.equal(WaffleZip.stepText(rNew), fpStepText);
   }
   console.log("PASS binary source-copy handles added footprintModel: true parts (non-colliding, colliding+dedup, inherited, and removal)");
+}
+
+// The file keeps its own schematic links, so a part that the project links to another schematic part is named.
+{
+  require(appFile("altium-ids")); // The ids that name the schematic parts.
+  const project = readPcb("PiDP11IOExpander.PcbDoc", pidpPcbBytes), [board] = project.documents, part = board.items.find(i => i.altiumSourceId);
+  const says = () => WaffleSourceCopy.prepare(board, project.library, pidpPcbBytes, {project}).diagnostics.join(" ");
+  project.documents.push({...Waffle.sheet("schematic", "S"), items: [part.link, "au-9"].map(link => ({id: link, kind: "part", def: part.def, ref: "U", altiumSourceId: link, link, x: 0, y: 0, angle: 0}))});
+  assert.doesNotMatch(says(), /other schematic parts/);
+  part.link = "au-9";
+  assert.ok(says().includes("links these parts to other schematic parts: " + part.ref + "."));
 }
 
 console.log("ALL W5 ALTIUM BINARY SOURCE-COPY EDIT TESTS PASSED.");
