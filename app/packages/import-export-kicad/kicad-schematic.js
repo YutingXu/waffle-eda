@@ -100,11 +100,8 @@ globalThis.WaffleKiCadSchematic = (() => {
       if (members.length === keys.length) members.forEach((m, k) => byKey.has(keys[k]) && use(inst, m, H.sourceType(item), byKey.get(keys[k]), true));
     }
     // Whether KiCad joins such a tag by its name across the project. Under the global scope a net label joins its
-    // name on every sheet, except inside a channel. It does so too on a net that would come apart otherwise (rescued):
-    // KiCad does not join a net by a second name that it has from a bus.
-    const onBus = new Set(compiled.busLinks.flatMap(l => l.keys));
-    const many = compiled.nets.filter(n => n.local.length > 1 && onBus.has(n.key) && new Set(n.local.flatMap(l => l.net.names)).size > 1);
-    let rescued = many;
+    // name on every sheet, except inside a channel. It does so too on a net that would come apart otherwise (rescued).
+    let rescued = [];
     const wide = (sheet, name, type) => type === "power" ? !strict : type === "offsheet" ? true : type === "port" ? !hier
       : scope === "global" && sheet.placed < 2 && (labelled.get(name)?.size > 1 || rescued.some(n => sheet.names.get(name)?.nets.has(n)));
     // The nets that need more than one project-wide name to hold together.
@@ -143,7 +140,7 @@ globalThis.WaffleKiCadSchematic = (() => {
       return new Set(at.filter(l => l.net.pins.length).map(l => places.root(l.k))).size > 1;
     });
     mix();
-    rescued = [...many, ...comeApart()];
+    rescued = comeApart();
     if (rescued.length) mix();
     const apart = comeApart().map(n => n.name);
     const across = (sheet, name) => [...sheet.names.get(name)?.types || []].some(type => wide(sheet, name, type));

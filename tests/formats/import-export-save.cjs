@@ -418,11 +418,6 @@ async function repeatedSheets() {
       const [top,sheet]=p.documents, [symbol]=top.items.filter(i=>i.kind==='sheetsymbol'), entry={id:'e',name:'D0',side:'left',offset:5.08,io:'input'}, [x,y]=WaffleSchObjects.entryPoint(symbol,entry);
       symbol.entries.push(entry); top.items.push({id:'dt',kind:'netlabel',x,y,text:'D0'});
       for (const d of [top,sheet]) d.items.push({id:d.id+'d',kind:'netlabel',x:0,y:0,text:'D0'},{id:d.id+'bus',kind:'bus',points:[[60,0],[60,20],[70,20]]},{id:d.id+'tag',kind:d===top?'netlabel':'port',io:'input',width:3,angle:180,x:60,y:0,text:'D[0..1]'});}},
-    // KiCad does not join a net by a second name that it has from a bus, so the sheets share one name that is written on both.
-    'a net with two names on a bus':{scope:'global',tree:twice,only:'kicad',annotate:p=>{
-      const [top,sheet]=p.documents; top.items.push({id:'x',kind:'power',style:'bar',direction:1,x:0,y:0,text:'X'}); sheet.items.push({id:'d1',kind:'power',style:'bar',direction:1,x:0,y:0,text:'D1'});
-      for (const d of [top,sheet]) d.items.push({id:d.id+'d',kind:'netlabel',x:0,y:0,text:'D0'},{id:d.id+'bus',kind:'bus',points:[[60,0],[60,20]]},{id:d.id+'tag',kind:'port',io:'input',width:3,angle:180,x:60,y:0,text:'D[0..1]'});},
-      kicad:(says,files)=>{ const shared=files.filter(f=>/_sch$/.test(f.name)).map(f=>[...text(f).matchAll(/\(global_label "([^"[]+)"|\(lib_id "Atrium_Power:([^"]+)_bar"/g)].map(m=>m[1]||m[2])); assert.ok(shared.length===2&&shared[0].some(n=>n!=='GND'&&shared[1].includes(n)),JSON.stringify(shared)); }},
     'two sheet symbols with one name':{scope:'hierarchical',tree:{Top:[['CH1','Leaf','S1'],['CH1','Leaf','S2']],Leaf:[]},annotate:()=>{},kicad:says=>assert.match(says,/a second sheet symbol CH1 is written as CH1_2\./)},
     // A copied sheet file keeps the ids of its parts, so only the path of a board part or a variant row says which sheet it is of.
     'two sheets whose parts have the same ids':{scope:'hierarchical',tree:{Top:[['A','Left'],['B','Right']],Left:[],Right:[]},only:'altium',annotate:p=>{p.variants=[{id:'v1',name:'One',parts:{linkRight1:{fitted:false}}}];},change:p=>p.documents.at(-1).items.forEach((i,k)=>{i.ref='R'+(700+k);}),saved:files=>{
