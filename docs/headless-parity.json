@@ -5627,6 +5627,22 @@
    "target": "create_symbol"
   },
   {
+   "action": "library-harvest",
+   "commands": [
+    "library-harvest"
+   ],
+   "labels": [
+    "Add components to a library\u2026"
+   ],
+   "menus": [],
+   "sources": [
+    "packages/library/library-harvest-ui.js registerAction",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "library_import"
+  },
+  {
    "action": "library-panel",
    "commands": [
     "library:library-panel"
@@ -11844,10 +11860,10 @@
  ],
  "summary": {
   "command": 142,
-  "headless": 330,
+  "headless": 331,
   "interactive": 351,
   "missing": 0,
-  "tool": 188,
-  "total": 681
+  "tool": 189,
+  "total": 682
  }
 }
