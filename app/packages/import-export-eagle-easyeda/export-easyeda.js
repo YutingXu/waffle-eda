@@ -123,9 +123,10 @@ globalThis.WaffleEasyEDAExport = (() => {
       let dir=Waffle.PIN_DIR[pin.orientation],length=pin.length;
       const end=drawn.get(Waffle.pointKey([pin.x,pin.y]));
       if(end && !(dir && length>0)){
-        // The drawn line of a pin that keeps neither stops at its bubble.
-        const v=[pin.x-end[0],pin.y-end[1]],dot=pin.inverted && [...lines].find(s=>s.kind==="circle" && Math.abs(Math.hypot(s.x-end[0],s.y-end[1])-s.r)<1e-4);
-        length=Math.hypot(...v);dir=length?v.map(x=>x/length):null;if(dot)length+=2*dot.r;
+        // The drawn line of a pin that does not keep both stops at its bubble, whose far side is on the body.
+        const dot=pin.inverted && [...lines].find(s=>s.kind==="circle" && Math.abs(Math.hypot(s.x-end[0],s.y-end[1])-s.r)<1e-4);
+        const v=dot?[pin.x-2*dot.x+end[0],pin.y-2*dot.y+end[1]]:[pin.x-end[0],pin.y-end[1]];
+        length=Math.hypot(...v);dir=length?v.map(x=>x/length):null;
       }
       const own=end && dir && length>0;
       const line=own?null:(part.shapes || []).find(s=>s.style==="pin" && s.kind==="path" && s.points?.length===2 && !lines.has(s) && Waffle.same(s.points[0],[pin.x,pin.y]));

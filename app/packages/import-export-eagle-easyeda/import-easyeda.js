@@ -79,17 +79,23 @@ globalThis.WaffleEasyEDAImport = (() => {
   // reader of one ring.
   const WHOLE = "A filled region whose holes could not be cut out is filled whole, without its holes, near ";
   const CANCELLED = "The rings of a filled region leave no area between them, so the largest one is filled, near ";
-  // The sides of a ring and its extent, whatever its first point, its direction and the points along a side.
+  // The sides of a ring and its extent, whatever its first point, its direction and the points along a side. A finely
+  // sampled curve has no corners, so rings of one key are the same ring only when their areas are, within `slack`.
   function ringKey(ring) {
     const points = ring.map(p => p.map(r4)).filter((p, i, a) => !A.same(p, a.at(i - 1))), next = (a, i) => a[(i + 1) % a.length];
     const off = ([x, y], a, b) => Math.abs((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) > 2e-4 * Math.hypot(b[0] - a[0], b[1] - a[1]) || A.same(a, b);
-    const corners = points.filter((p, i) => off(p, points.at(i - 1), next(points, i))), xs = points.map(p => p[0]), ys = points.map(p => p[1]);
-    return [...corners.map((p, i) => [p.join(), next(corners, i).join()].sort().join(" ")).sort(), ...[xs, ys].flatMap(v => [v.reduce((a, b) => Math.min(a, b)), v.reduce((a, b) => Math.max(a, b))])].join("|");
+    const corners = points.filter((p, i) => off(p, points.at(i - 1), next(points, i))), reach = [0, 1].flatMap(k => [Math.min, Math.max].map(end => points.map(p => p[k]).reduce((a, b) => end(a, b))));
+    return {key: [...corners.map((p, i) => [p.join(), next(corners, i).join()].sort().join(" ")).sort(), ...reach].join("|"), slack: 4e-4 * (reach[1] - reach[0] + reach[3] - reach[2])};
   }
   function regions(rings, notes) {
-    const list = [...new Map(rings.map(ring => [ringKey(ring), ring])).values()];
+    const size = ring => Math.abs(G().area(ring)), alike = new Map();
+    const list = rings.filter(ring => {
+      const {key, slack} = ringKey(ring), same = alike.get(key) || [];
+      alike.set(key, [...same, size(ring)]);
+      return !same.some(area => Math.abs(area - size(ring)) <= slack);
+    });
     if (list.length < 2) return list.map(points => ({points}));
-    const edges = ring => ring.map((a, i) => ({kind: "line", a, b: ring[(i + 1) % ring.length]})), closed = ring => [...ring, ring[0]], size = ring => Math.abs(G().area(ring));
+    const edges = ring => ring.map((a, i) => ({kind: "line", a, b: ring[(i + 1) % ring.length]})), closed = ring => [...ring, ring[0]];
     const whole = (ring, why) => { notes.add(why + ring[0].map(r4).join(", ")); return {points: closed(ring)}; };
     const areas = WafflePolygonOverlay.boolean([list], ([winding]) => winding % 2 !== 0, 1e6).map(a => ({outline: a.outline.map(p => p.map(r6)), holes: a.holes.map(h => h.map(p => p.map(r6)))}));
     if (!areas.length) return [whole(list.reduce((a, b) => size(b) > size(a) ? b : a), CANCELLED)];
@@ -863,10 +869,10 @@ globalThis.WaffleEasyEDAImport = (() => {
         if (evidence) for (const path of files.keys()) if (!logs.includes(path)) evidence.row("archive member", path);
         return done();
       }
-      const library = proLibrary(files, io, evidence);
+      const library = proLibrary(files, io, evidence, notes);
       const docs = [...files.keys()].filter(k => /\.(esch|epcb)$/i.test(k)).sort();
       for (const k of docs) {
-        const rawRows = lines(io.utf8(files.get(k)), evidence, k);
+        const rawRows = lines(io.utf8(files.get(k)), evidence, notes, k);
         const {rows, library: docLib} = splitProSections(rawRows, library);
         if (/\.epcb$/i.test(k)) {
           const d = proBoard(F().stem(name) + ".epcb", rows, docLib, notes, defs, evidence);
@@ -887,7 +893,7 @@ globalThis.WaffleEasyEDAImport = (() => {
           // All source documents in a Standard project ZIP share the outer byte and geometry budget.
           if (inner[0]===0x50 && inner[1]===0x4b) throw F().fatal("This EasyEDA archive contains another archive ("+path+"). Nested archives are not opened; extract it first.");
           let data;
-          try {data=JSON.parse(io.utf8(inner));} catch { /* optional non-design member */ }
+          try {data=JSON.parse(io.utf8(inner));} catch { /* silent: probe. A member that is not a design is listed below. */ }
           if (!Array.isArray(data?.schematics) && !["1","3"].includes(String(data?.head?.docType ?? data?.docType))) { evidence?.row("archive member",path);continue; }
           results.push(readDocument(F().baseName(path),inner,io,evidence,path,data));
         }
@@ -906,7 +912,7 @@ globalThis.WaffleEasyEDAImport = (() => {
       return done();
     }
     if (text.startsWith("[")) {
-      const rawRows = lines(rawText, evidence, member);
+      const rawRows = lines(rawText, evidence, notes, member);
       if (!rawRows.length) throw Error("This is not an EasyEDA Pro document.");
       const {type, rows, library} = splitProSections(rawRows, {symbols: new Map(), footprints: new Map(), devices: new Map()});
       documents.push(type === "PCB" || /\.epcb$/i.test(name) ? proBoard(name, rows, library, notes, defs, evidence) : proSheet(name, rows, library, notes, defs));

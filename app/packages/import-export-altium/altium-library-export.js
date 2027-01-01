@@ -564,8 +564,12 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       const leadsAt = AR.pinLeads(shapes);
 
       const pinText = Atr.pinTextShown(def, sym.pins || []), drawn = def.schDrawing;
-      const otherFont = [drawn?.pinFont, ...(drawn?.pins || []).flatMap(t => [t.nameFont, t.numberFont].filter(Boolean))].some(f => fonts.id(f) !== pinFont);
-      if ([...pinText.values()].some(t => t.name || t.number) && (otherFont || drawn?.pins?.some(t => t.nameMargin != null || t.numberMargin != null)))
+      const pinTexts = Atr.shownPinText(def), paired = new Set();
+      if ((sym.pins || []).some(pin => {
+        const shown = !pin.hidden && pinText.get(pin), t = shown && Atr.pinTextFor(pin, pinTexts, paired);
+        return shown && [[shown.name, t?.nameFont, t?.nameMargin], [shown.number, t?.numberFont, t?.numberMargin]]
+          .some(([on, font, margin]) => on && (margin != null || fonts.id(font || drawn?.pinFont) !== pinFont));
+      }))
         report("Pin names and numbers with another font than the library's pin font, or a margin of their own, are written with that font and Altium's margins.");
       for (const [pinIdx, pin] of (sym.pins || []).entries()) {
         onFeature?.("Pin", "kept", (def.id || ref) + "/Pin[" + pinIdx + "] " + (pin.number || pin.id || ""));

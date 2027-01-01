@@ -1,9 +1,5 @@
 {
  "comment": "Files over 1,500 lines and functions over 150 lines per app file (tests/core/code-size.cjs). May only shrink, and may not grow since origin/main (tests/support/ratchet.cjs).",
- "moved": {
-  "packages/collab-ui/collab-crdt.js": "kernel/collab/collab-crdt.js",
-  "shell/extension-host/extension-host-worker.js": "kernel/runtime/extension-host-worker.js"
- },
  "counts": {
   "lazy.js|file": 1,
   "packages/annotate/annotate.js|function": 1,
@@ -88,7 +84,6 @@
   "packages/import-export-eagle-easyeda/export-easyeda-pro.js|function": 1,
   "packages/import-export-eagle-easyeda/export-easyeda-standard.js|function": 1,
   "packages/import-export-eagle-easyeda/import-eagle.js|function": 3,
-  "packages/import-export-eagle-easyeda/import-easyeda-pro.js|function": 1,
   "packages/import-export-kicad/import-kicad.js|file": 1,
   "packages/import-export-kicad/import-kicad.js|function": 2,
   "packages/import-export-kicad/kicad-export.js|function": 2,

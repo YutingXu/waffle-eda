@@ -217,8 +217,6 @@
   "packages/import-export-altium/sch-import.js|catch": 2,
   "packages/import-export-eagle-easyeda/export-eagle.js|catch": 1,
   "packages/import-export-eagle-easyeda/export-easyeda.js|catch": 2,
-  "packages/import-export-eagle-easyeda/import-easyeda-pro.js|catch": 2,
-  "packages/import-export-eagle-easyeda/import-easyeda.js|catch": 1,
   "packages/import-export-kicad/kicad-export.js|catch": 8,
   "packages/import-export-kicad/kicad-library-ui.js|dependency": 2,
   "packages/import-export-kicad/kicad-models.js|dependency": 2,

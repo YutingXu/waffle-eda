@@ -50,11 +50,14 @@ globalThis.WaffleEagleExport = (() => {
   // EAGLE's stop="no": a through pad has one for both sides, an SMD's opening is on its own side (the footprint frame; a mirrored part flips both).
   const tented = pad => pad.mask === false || (pad.drill > 0 ? pad.tent?.top === true && pad.tent?.bottom === true : pad.tent?.[pad.layer === "Bottom" ? "bottom" : "top"] === true);
   // EAGLE's design rules open the mask and the paste of pads and vias by one frame each, {mask, paste} in mm, and open no other copper.
+  // A via is written tented unless it says that it is open on both sides.
   const sayOpening = (sink,doc,id,o,frames = null) => {
-    const differs = (own,frame) => Number.isFinite(own) && Math.abs(own-frame) > 1e-4, via = o.kind === "via";
+    const differs = (own,frame) => Number.isFinite(own) && Math.abs(own-frame) > 1e-4, via = o.kind === "via", both = side => o.tent?.top === side && o.tent?.bottom === side;
     const lost = !frames ? globalThis.WafflePCBAppearance.traceOpenings(o,o.layer).length > 0 :
-      differs(o.maskExpansion,frames.mask) && !(via ? o.tent?.top === true && o.tent?.bottom === true : tented(o)) ||
+      (via ? Number.isFinite(o.maskExpansion) && !both(true) && (differs(o.maskExpansion,frames.mask) || !both(false)) : differs(o.maskExpansion,frames.mask) && !tented(o)) ||
       differs(o.pasteExpansion,frames.paste) && !(via || o.drill > 0 || o.paste === false || o.noPaste === true);
+    if (sink && frames && !via && o.drill > 0 && o.mask !== false && (o.tent?.top === true) !== (o.tent?.bottom === true))
+      say(sink,doc,{id},"approximated","EAGLE covers a through pad with solder mask on both sides or on neither. A pad covered on one side is written open on both.","Mask or paste opening");
     if (sink && lost)
       say(sink,doc,{id},"dropped","EAGLE makes the mask and paste openings of copper with its design rules. The opening that an object sets for itself is not written.","Mask or paste opening");
   };
@@ -247,16 +250,17 @@ globalThis.WaffleEagleExport = (() => {
   }
   // elongation: {long, offset} length-to-width ratios for EAGLE long and offset pads (100 % by default).
   // lands: landRules for the board (the diameter each through pad is written with, and whether its stack is kept).
+  // frames: openingFrames of the board.
   // placeholders: the package carries EAGLE's >NAME and >VALUE texts, which label an element that has no
   // NAME or VALUE attribute of its own (a part with no board labels of its own: the generic placement).
-  function packageGeometry(def,name,bottom,mirror,doc,sink,elongation = {long:2,offset:2},lands = null,placeholders = true,spare = null,mapCopper = copper,mapLayer = layerNumber) {
+  function packageGeometry(def,name,bottom,mirror,doc,sink,elongation = {long:2,offset:2},lands = null,frames = EAGLE_FRAMES,placeholders = true,spare = null,mapCopper = copper,mapLayer = layerNumber) {
     const longRatio = typeof elongation === "number" ? elongation : elongation.long ?? 2;
     const offsetRatio = typeof elongation === "number" ? 2 : elongation.offset ?? 2;
     const footprint = def.footprint, signX = bottom === mirror ? 1 : -1, angleFactor = bottom === mirror ? -1 : 1;
     const padNames = new Map(), reservePad = names();
     const transform = p => [xy(p)[0]*signX,xy(p)[1]], children = [];
     for (const [index,pad] of (footprint.pads || []).entries()) {
-      sayOpening(sink,doc,def.id+"/pad/"+(index+1),pad,lands?.frames || EAGLE_FRAMES);
+      sayOpening(sink,doc,def.id+"/pad/"+(index+1),pad,frames);
       if (pad.kind === "via") continue;
       const attrs = pt(transform([pad.x,pad.y])), drill = positive(pad.drill,0), rawName = String(pad.number ?? "");
       const quality = (status,reason) => {
@@ -379,7 +383,7 @@ globalThis.WaffleEagleExport = (() => {
     return [...listed].sort((a,b)=>order(a[0])-order(b[0])).map(([name,nodes])=>el("library",{name},[container("packages",nodes),
       ...(books ? [container("symbols",(books.get(name) || none).symbols),container("devicesets",(books.get(name) || none).sets)] : [])]));
   }
-  function boardLibraries(doc,defs,sink,elongation,lands,spare,mapCopper = copper,mapLayer = layerNumber) {
+  function boardLibraries(doc,defs,sink,elongation,lands,frames,spare,mapCopper = copper,mapLayer = layerNumber) {
     const shelve = shelves(), reserveRef = names(), packages = new Map(), written = new Map(), elements = [], refs = new Map(), refsByLink = new Map();
     for (const item of doc.items) {
       if (item.kind !== "part") continue;
@@ -394,7 +398,7 @@ globalThis.WaffleEagleExport = (() => {
       if (!entry) {
         // EAGLE draws a package once, from the top; the importer holds a package placed on both sides as one
         // definition per side. A package written the same as one already written is that package.
-        const made = packageGeometry({...def,footprint},"",bottom,mirror,doc,sink,elongation,lands,!own,spare,mapCopper,mapLayer), stem = token(footprint.name || def.name,"Package");
+        const made = packageGeometry({...def,footprint},"",bottom,mirror,doc,sink,elongation,lands,frames,!own,spare,mapCopper,mapLayer), stem = token(footprint.name || def.name,"Package");
         const content = JSON.stringify([stem,[...made.pads],xml(made.node)]);
         entry = written.get(content);
         if (!entry) {
@@ -421,7 +425,7 @@ globalThis.WaffleEagleExport = (() => {
       const geometry = {...item,x:0,y:0,angle:0,number};
       const name = reserveRef(item.ref,"PAD"), shelf = shelve("Standalone-Pad","Pad",true);
       const pkg = Object.assign(packageGeometry({id:item.id,footprint:{pads:[geometry]}},shelf.name,bottom,false,doc,null,elongation,
-        lands && {...lands,diameter:new Map([[geometry,lands.diameter.get(item)]])},false,spare,mapCopper,mapLayer),shelf);
+        lands && {...lands,diameter:new Map([[geometry,lands.diameter.get(item)]])},frames,false,spare,mapCopper,mapLayer),shelf);
       if (!pkg.pads.size) {
         say(sink,doc,item,"dropped","The standalone pad dimensions cannot be exported.");
         continue;
@@ -578,7 +582,7 @@ globalThis.WaffleEagleExport = (() => {
     }
     return {...EAGLE_FRAMES,...written,written};
   }
-  function rules(doc,project,signalNames,layers,sink,restring = {},source = null,tentedViaMax = 0,viaSpans = []) {
+  function rules(doc,project,signalNames,layers,sink,restring = {},frames = null,source = null,tentedViaMax = 0,viaSpans = []) {
     const {author,allRule} = rulesInForce(doc,project);
     const defaults = author?.defaults || {}, classes = [el("class",{number:0,name:"default",width:n(defaults.trackWidth),drill:n(defaults.viaDrill)})];
     const assigned = new Map(), sets = new Map();
@@ -626,8 +630,8 @@ globalThis.WaffleEagleExport = (() => {
     const polyEdge = Math.max(0, ...doc.items.filter(i=>i.kind === "polygon" && !i.cutout && i.boardClearance > 0).map(i=>i.boardClearance));
     const edgeGap = edgeRule && edgeRule.origin?.kind !== "default" && edgeRule.gap > 0 ? edgeRule.gap : polyEdge;
     if (edgeGap > 0) properties.mdCopperDimension = n(edgeGap) + "mm";
-    for (const [key,name] of [["mask","StopFrame"],["paste","CreamFrame"]]) if (restring.frames?.written[key] != null) {
-      properties["mv"+name] = "0"; properties["mlMax"+name] = properties["mlMin"+name] = n(Math.abs(restring.frames.written[key])) + "mm";
+    for (const [key,name] of [["mask","StopFrame"],["paste","CreamFrame"]]) if (frames?.written[key] != null) {
+      properties["mv"+name] = "0"; properties["mlMax"+name] = properties["mlMin"+name] = n(Math.abs(frames.written[key])) + "mm";
     }
     const srcStopLimit = list(get(get(source?.drawing,"board"),"designrules"),"param").find(r=>r.attrs.name === "mlViaStopLimit")?.attrs.value;
     if (tentedViaMax > 0) {
@@ -661,19 +665,19 @@ globalThis.WaffleEagleExport = (() => {
       return idx >= 1 && idx <= 14 ? (useSrcInner && srcInner[idx - 1] ? srcInner[idx - 1] : idx + 1) : null;
     };
     const boardLayerNumber = (layer,sp = spare) => boardCopper(layer) || tables().tech[layer] || sp?.number(layer) || null;
-    const elongation = longPadRatios(doc,defs,source), innerCopper = maxItemInner > 0 || stackInnerCount > 0, restring = {...landRules(doc,defs,source),frames:openingFrames(doc,project)};
-    const catalogue = boardLibraries(doc,defs,sink,elongation,restring,spare,boardCopper,boardLayerNumber), plain = outline(doc,sink), signals = new Map(), layers = new Set([1,16]);
+    const elongation = longPadRatios(doc,defs,source), innerCopper = maxItemInner > 0 || stackInnerCount > 0, restring = landRules(doc,defs,source), frames = openingFrames(doc,project);
+    const catalogue = boardLibraries(doc,defs,sink,elongation,restring,frames,spare,boardCopper,boardLayerNumber), plain = outline(doc,sink), signals = new Map(), layers = new Set([1,16]);
     if (doc.stackup?.layers) for (const l of doc.stackup.layers.filter(WaffleStackup.isCopper)) { const num = boardCopper(l.key); if (num) layers.add(num); }
     const signal = name => signals.get(name) || signals.set(name,{contacts:[],wires:[],vias:[],polygons:[]}).get(name);
     // EAGLE keeps every via in a signal: an unconnected via gets a signal of its own, as EAGLE names one.
     const netNames = new Set(doc.items.flatMap(i=>[i.net,...Object.values(i.pinNets || {})]).filter(Boolean).map(v=>String(v).toUpperCase()));
     let freeSignals = 0, tentedViaMax = 0;
     const freeSignal = () => { let name; do name = "N$"+(++freeSignals); while (netNames.has(name)); return name; };
-    const viaSpans = new Map();
+    const viaSpans = new Map(), ONE_SIDED = "EAGLE via stop masks apply to both sides symmetrically; one-sided via tenting was written as tented on both sides.";
     for (const pair of doc.stackup?.drillPairs || []) { const a = boardCopper(pair.from), b = boardCopper(pair.to); if (a && b && a !== b) viaSpans.set(Math.min(a,b)+"-"+Math.max(a,b),[Math.min(a,b),Math.max(a,b)]); }
     const emitVia = (v, x, y, net, reportItem) => {
       const drill = positive(v.drill,.3), a = boardCopper(v.fromLayer) || 1, b = boardCopper(v.toLayer) || 16, from = Math.min(a,b), to = Math.max(a,b);
-      if (from === to) { if (reportItem) say(sink,doc,reportItem,"dropped","The via does not span two copper layers."); return false; }
+      if (from === to) { say(sink,doc,reportItem,"dropped","The via does not span two copper layers.","via"); return false; }
       layers.add(from); layers.add(to); if (!(from === 1 && to === 16)) viaSpans.set(from+"-"+to,[from,to]);
       const open = v.tent?.top === false && v.tent?.bottom === false, asymTent = v.tent != null && (v.tent.top === false) !== (v.tent.bottom === false);
       const shape = v.shape === "rect" ? "square" : v.shape === "octagon" ? "octagon" : "round";
@@ -699,14 +703,14 @@ globalThis.WaffleEagleExport = (() => {
       const fp = Waffle.placedFootprint(defs, item, doc);
       if (!fp?.pads?.some(p=>p.kind === "via")) continue;
       const {item:frame, footprint} = A.pcbMirror.placed(item, fp);
-      for (const p of footprint.pads || []) if (p.kind === "via") {
-        const at = A.world([p.x, p.y], frame);
+      for (const [index,p] of (footprint.pads || []).entries()) if (p.kind === "via") {
+        const at = A.world([p.x, p.y], frame), own = {id:item.id+"/pad/"+(index+1)};
         const net = (p.number && item.pinNets?.[p.number]) || p.net || "";
-        emitVia(p, at[0], at[1], net, null);
+        if (emitVia(p, at[0], at[1], net, own).asymTent) say(sink,doc,own,"approximated",ONE_SIDED,"via");
       }
     }
     for (const item of doc.items) {
-      sayOpening(sink,doc,item.id,item,item.kind === "pad" || item.kind === "via" ? restring.frames : null);
+      sayOpening(sink,doc,item.id,item,item.kind === "pad" || item.kind === "via" ? frames : null);
       if (item.kind === "part" || item.kind === "pad" && item.plated !== false && item.holeOnly !== true) continue;
       if (item.sourcePour != null) continue;
       const layer = boardLayerNumber(item.layer), net = item.net;
@@ -725,7 +729,7 @@ globalThis.WaffleEagleExport = (() => {
           status = "approximated"; reason = "EAGLE retains the via span and drill without native via-stack details.";
         }
         if (emitted.asymTent) {
-          status = "approximated"; reason = (reason ? reason+" " : "")+"EAGLE via stop masks apply to both sides symmetrically; one-sided via tenting was written as tented on both sides.";
+          status = "approximated"; reason = (reason ? reason+" " : "")+ONE_SIDED;
         }
         if (!net) {status = "approximated"; reason = (reason ? reason+" " : "")+"The unconnected via is written in a signal of its own.";}
       } else if (item.kind === "polygon" && item.shelved && !item.cutout) {
@@ -771,7 +775,7 @@ globalThis.WaffleEagleExport = (() => {
     if (unowned) sink.add("Filled copper region","dropped",src(doc),"EAGLE polygons are poured again, so filled copper that no polygon pour makes is not written.",unowned);
     for (const [net,list] of contacts) signal(net).contacts.push(...list);
     const usedLayers = [...layers].sort((a,b)=>a-b);
-    const {classes,parameters,assigned} = rules(doc,project,signals.keys(),usedLayers,sink,restring,source,tentedViaMax,[...viaSpans.values()]);
+    const {classes,parameters,assigned} = rules(doc,project,signals.keys(),usedLayers,sink,restring,frames,source,tentedViaMax,[...viaSpans.values()]);
     parameters.push(el("param",{name:"psElongationLong",value:n(Math.round((elongation.long-1)*1e6)/1e4)}));
     if (elongation.hasOffset || list(get(get(source?.drawing,"board"),"designrules"),"param").some(r=>r.attrs.name === "psElongationOffset"))
       parameters.push(el("param",{name:"psElongationOffset",value:n(Math.round((elongation.offset-1)*1e6)/1e4)}));
@@ -899,7 +903,7 @@ globalThis.WaffleEagleExport = (() => {
       if (footprint) {
         if (!livePackages.has(footprint)) {
           const name = reservePackage(footprint.name || def.name,"Package");
-          const pkg = packageGeometry({...def,footprint},name,false,false,doc,sink,undefined,null,true,spare);
+          const pkg = packageGeometry({...def,footprint},name,false,false,doc,sink,undefined,null,undefined,true,spare);
           livePackages.set(footprint,pkg); packages.set(pkg.node,pkg);
         }
         return {package:livePackages.get(footprint),item};

@@ -1032,22 +1032,30 @@ function pourArea(regions, layer) {
   // A symbol saved before its pin text had a place of its own, and one whose pins keep no length.
   const pin = {number: "1", name: "IN", x: -5.08, y: 0, inverted: true}, art = A.pinArt(pin, [-1, 0], 2.54);
   const text = ["IN", "1"].map((text, i) => ({kind: "text", style: "body", text, x: -4 + i, y: .7, size: 2.032, pinArt: true}));
-  model.library = [symbol("OLD", {inverted: true}, [...art, ...text])];
+  // An old pin may keep one of its length and direction, and be no longer than its bubble.
+  const old = [["SHORT", .5, {}], ["EVEN", 1, {}], ["LONG", 2.54, {length: 2.54}], ["SIDE", 2.54, {orientation: "left"}]];
+  model.library = [{...symbol("OLD", {inverted: true}, [...art, ...text]), value: "10k", parameters: {Grade: "A", Contributor: "maker", Name: "nm"}},
+    ...old.map(([name, length, own]) => symbol(name, {inverted: true, ...own}, A.pinArt(pin, [-1, 0], length)))];
   const part = {kind: "part", def: "OLD", ref: "U1", value: "10k", x: 20.32, y: 20.32, angle: 0, parameters: {package: "zz", Contributor: "me", Value: "10k", Note: "n"}};
-  sheet.items = [{...part, id: "s"}, {kind: "graphic", id: "g", points: [[1, 1], [9, 1]], dash: true}];
-  board.items = [{...part, id: "b", layer: "Top", excludeFromBOM: true}];
+  sheet.items = [{...part, id: "s"}, ...old.map(([def], i) => ({kind: "part", id: def, def, ref: "U" + (i + 2), value: "", x: 20.32, y: 40.64 + 20.32 * i, angle: 0})), {kind: "graphic", id: "g", points: [[1, 1], [9, 1]], dash: true}];
+  board.items = [{...part, id: "b", value: undefined, layer: "Top", excludeFromBOM: true}]; // (its value is the library part's)
   const save = edition => { report.length = 0; return WaffleEasyEDAExport.export(model, {edition}, {add(kind, status, ref, reason) { if (status === "dropped") report.push(kind + ": " + reason); }}).files; };
   const files = save("standard"), names = report.filter(r => /^Part parameter/.test(r)).map(r => /"(.*)"/.exec(r)[1]).sort(), standard = importFiles(files).model;
   assert.deepEqual(names, ["Contributor", "Contributor", "package", "package"], "a name of EasyEDA's is not the part's, and the same value is no loss");
   assert.equal(report.filter(r => /^Part left out of the BOM/.test(r)).length, 1, "a board of EasyEDA Standard has no such setting");
-  for (const doc of standard.documents) { const back = doc.items.find(i => i.ref === "U1"), def = defsOf(standard).get(back.def); assert.deepEqual([def.footprintName || def.footprint.name, back.parameters], ["FPX", {Note: "n"}], doc.kind); }
+  for (const doc of standard.documents) { const back = doc.items.find(i => i.ref === "U1"), def = defsOf(standard).get(back.def); assert.deepEqual([def.footprintName || def.footprint.name, back.parameters], ["FPX", {...doc.kind === "schematic" && {Grade: "A", Name: "nm"}, Note: "n"}], doc.kind); }
   assert.match(files.map(f => f.text || dec.decode(f.bytes)).join(), /PL~[^"]*~#880000~[^~"]*~1~none/, "a dashed line is written dashed");
   const pro = importFiles(save("pro")).model;
+  assert.deepEqual(report.filter(r => /^Part parameter/.test(r)).map(r => /"(.*)"/.exec(r)[1]), ["Name"], "a library part's own, once");
   assert.equal(pcbOf(pro).items.find(i => i.ref === "U1").excludeFromBOM, true, "a part left out of the BOM needs no parameter to stay out");
   for (const p of [standard, pro]) {
     const def = defsOf(p).get(schOf(p).items.find(i => i.ref === "U1").def), [lead] = def.symbol.pins;
     assert.deepEqual([lead.length, lead.orientation, lead.inverted], [2.54, "left", true], "the drawn line says how long the pin is");
     assert.deepEqual(def.symbol.shapes.filter(s => s.kind === "text").map(s => s.text).sort(), ["1", "IN"], "the name and number are still drawn");
+    for (const [i, [name, length]] of old.entries()) {
+      const {pins: [lead]} = defsOf(p).get(schOf(p).items.find(part => part.ref === "U" + (i + 2)).def).symbol;
+      assert.deepEqual([lead.length, lead.orientation, lead.inverted], [length, "left", true], name);
+    }
   }
 }
 
@@ -1057,6 +1065,11 @@ function pourArea(regions, layer) {
   const filled = r => [pcbOf(r.model).items.filter(i => i.fill).length, r.report.notes.filter(n => /filled region/.test(n)).map(n => /holes|no area/.exec(n)[0])];
   assert.deepEqual(filled(notes("M 0 0 L 40 0 L 40 40 L 0 40 Z M 0 0 L 20 0 L 40 0 L 40 40 L 0 40 Z")), [1, []], "a point on a side makes no other ring");
   assert.deepEqual(filled(notes("M 0 0 L 40 0 L 0 0 Z M 0 9 L 40 9 L 0 9 Z")), [1, ["no area"]]);
+  // A hole that reaches every side of its outline leaves the four corners, also when the curves are too fine to have any.
+  const curve = power => "M " + Array.from({length: 1500}, (_, i) => [Math.cos, Math.sin].map(f => { const v = f(i * Math.PI / 750); return 20 + 20 * Math.sign(v) * Math.abs(v) ** power; }).join(" ")).join(" L ") + " Z ";
+  assert.deepEqual(filled(notes("M 0 0 L 40 0 L 40 40 L 0 40 Z M 20 0 L 40 20 L 20 40 L 0 20 Z")), [4, []]);
+  assert.deepEqual(filled(notes(curve(1) + curve(.9))), [4, []]);
+  assert.deepEqual(filled(notes(curve(1) + curve(1))), [1, []]);
 }
 
 console.log("PASS Eagle & EasyEDA systemic regression suite (all 38 scenarios)");

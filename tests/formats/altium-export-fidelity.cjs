@@ -571,6 +571,16 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   const kBack = viaSchLib(kicad);
   assert.deepEqual(flags(kBack), [["1", true, false]], "a KiCad import keeps its own flags");
   assert.equal(kBack.symbol.shapes.filter(s => s.kind === "text" && !s.schPaint?.pinNameFallback).length, 0, "its drawn name is not written twice");
+  // A library has one font for all pins: another font or a margin is reported, for a name or number that shows.
+  const font2 = {family: "Courier", size: 3}, text = (own = {}) => ({start: [-2, 0], end: [-5, 0], direction: [1, 0], name: "IN", number: "1", ...own});
+  const lead = (id, pin, pins, pinFont) => ({id, name: id, prefix: "U", symbol: {shapes: [], pins: [{number: "1", name: "IN", electrical: 0, x: -5, y: 0, length: 2.54, orientation: "left", ...pin}]},
+    schDrawing: {...pinFont && {pinFont}, pins}});
+  const noted = (...defs) => { const p = A.project("Fonts"); p.library = defs; return WaffleTranslators.export("altium", p, {scope: "schlib", name: "Fonts"}).report.notes.filter(n => /^Pin names and numbers with another font/.test(n)).length; };
+  const first = lead("a", {}, [text()], font2);
+  for (const [why, want, ...defs] of [["one font", 0, first, lead("b", {}, [text()], font2)], ["no font", 1, first, lead("b", {}, [text()])], ["hidden pin", 0, first, lead("b", {hidden: true}, [])],
+    ["nameFont", 1, lead("a", {}, [text({nameFont: font2})])], ["numberFont", 1, lead("a", {}, [text({numberFont: font2})])], ["numberMargin", 1, lead("a", {}, [text({numberMargin: 1})])],
+    ["a name that is not shown", 0, lead("a", {}, [text({name: "", nameFont: font2, nameMargin: 1})])], ["a number that is not shown", 0, lead("a", {}, [text({number: "", numberFont: font2, numberMargin: 1})])]])
+    assert.equal(noted(...defs), want, why);
   console.log("PASS pin names and numbers export as the sheet shows them; Altium and KiCad originals keep their own");
 }
 

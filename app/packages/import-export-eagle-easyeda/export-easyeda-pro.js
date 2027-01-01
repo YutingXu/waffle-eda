@@ -219,9 +219,17 @@ globalThis.WaffleEasyEDAProWriter = (() => {
       }
       const value={fid,pads,defaultNets};fpIds.set(key,value);meta.footprints[fid]={title:name,type:4,desc:"",...origin(fid)};pack("FOOTPRINT/"+fid+".efoo",rows);return value;
     }
+    // Parameters without the names that Pro reads as the part's name, value or footprint (`own`: what it has under them).
+    function unreserved(given,own) {
+      return Object.fromEntries(Object.entries(given || {}).filter(([key,value])=>{
+        const reserved=tables().partFields.has(key);
+        if(reserved && String(value)!==String(own[key] ?? ""))add("Part parameter","dropped","EasyEDA Pro keeps the name "+JSON.stringify(key)+" for its own attribute.");
+        return !reserved;
+      }));
+    }
     function device(def,sid,fp,title) {
       const did=uuid("device/"+content([title,def.value,def.parameters])+"/"+(sid || "")+"/"+(fp?.fid || ""));
-      if(!meta.devices[did])meta.devices[did]={title,attributes:{...def.parameters,...(sid?{Symbol:sid}:{}),...(fp?{Footprint:fp.fid}:{}),Value:String(def.value || "")},description:"",images:[],...origin(did)};
+      if(!meta.devices[did])meta.devices[did]={title,attributes:{...unreserved(def.parameters,{Device:title,Value:def.value}),...(sid?{Symbol:sid}:{}),...(fp?{Footprint:fp.fid}:{}),Value:String(def.value || "")},description:"",images:[],...origin(did)};
       return did;
     }
     function placement(i,def,side,mirror=false,board=null,held=null) {
@@ -234,13 +242,9 @@ globalThis.WaffleEasyEDAProWriter = (() => {
       if(!named)add("Device","approximated","EasyEDA Pro makes every part from a device, which is named after the symbol here.");
       return {sid,fp,key,did:device(symbolDef,sid,fp,String(named || symbolDef.name || symbolDef.id)),part:(symbolDef.name || symbolDef.id)+"."+(i.unit || i.part || 1)};
     }
-    // A part's own parameters. Pro reads some names as the part's name, value or footprint, and "Add into BOM" as the BOM's.
+    // A part's own parameters. Pro reads "Add into BOM" as the BOM's.
     function parameters(i,value) {
-      const {"Unique ID":_,...out}=i.parameters || {}, bom="Add into BOM", off=i.excludeFromBOM===true;
-      for(const key of Object.keys(out))if(tables().partFields.has(key)){
-        if(key!=="Device" && !(key==="Value" && String(out[key])===String(value)))add("Part parameter","dropped","EasyEDA Pro keeps the name "+JSON.stringify(key)+" for its own attribute.");
-        delete out[key];
-      }
+      const {"Unique ID":_,...given}=i.parameters || {}, out=unreserved(given,{Device:given.Device,Value:value}), bom="Add into BOM", off=i.excludeFromBOM===true;
       if(off!==/^no$/i.test(out[bom] || ""))out[bom]=off?"no":"yes";
       return Object.entries(out);
     }
