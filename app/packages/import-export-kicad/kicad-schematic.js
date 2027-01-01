@@ -100,8 +100,11 @@ globalThis.WaffleKiCadSchematic = (() => {
       if (members.length === keys.length) members.forEach((m, k) => byKey.has(keys[k]) && use(inst, m, H.sourceType(item), byKey.get(keys[k]), true));
     }
     // Whether KiCad joins such a tag by its name across the project. Under the global scope a net label joins its
-    // name on every sheet, except inside a channel. It does so too on a net that would come apart otherwise (rescued).
-    let rescued = [];
+    // name on every sheet, except inside a channel. It does so too on a net that would come apart otherwise (rescued):
+    // KiCad does not join a net by a second name that it has from a bus.
+    const onBus = new Set(compiled.busLinks.flatMap(l => l.keys));
+    const many = compiled.nets.filter(n => n.local.length > 1 && onBus.has(n.key) && new Set(n.local.flatMap(l => l.net.names)).size > 1);
+    let rescued = many;
     const wide = (sheet, name, type) => type === "power" ? !strict : type === "offsheet" ? true : type === "port" ? !hier
       : scope === "global" && sheet.placed < 2 && (labelled.get(name)?.size > 1 || rescued.some(n => sheet.names.get(name)?.nets.has(n)));
     // The nets that need more than one project-wide name to hold together.
@@ -140,7 +143,7 @@ globalThis.WaffleKiCadSchematic = (() => {
       return new Set(at.filter(l => l.net.pins.length).map(l => places.root(l.k))).size > 1;
     });
     mix();
-    rescued = comeApart();
+    rescued = [...many, ...comeApart()];
     if (rescued.length) mix();
     const apart = comeApart().map(n => n.name);
     const across = (sheet, name) => [...sheet.names.get(name)?.types || []].some(type => wide(sheet, name, type));
@@ -198,6 +201,20 @@ globalThis.WaffleKiCadSchematic = (() => {
   }
   const labelShape = io => ({input:"input", output:"output", bidirectional:"bidirectional"})[io] || "passive";
 
+  // KiCad joins the nets of sheets that have one name in one parent, and its check does not tell letter case. So the
+  // second symbol of a name gets a number. symbol id -> name
+  function sheetNames(doc) {
+    const symbols = doc.items.filter(i => i.kind === "sheetsymbol"), name = i => i.name || "Sheet", out = new Map(), used = new Set();
+    const taken = new Set(symbols.map(i => name(i).toLowerCase()));
+    for (const i of symbols) {
+      let own = name(i);
+      if (used.has(own.toLowerCase())) for (let n = 2; taken.has(own.toLowerCase()); n++) own = name(i) + "_" + n;
+      used.add(own.toLowerCase()); taken.add(own.toLowerCase());
+      out.set(i.id, own);
+    }
+    return out;
+  }
+
   // What the sheets of one export share: the compile-mask plan (WaffleSchObjects.maskedExport) and the connections.
   const exportPlan = project => ({masks: WaffleSchObjects.maskedExport(project.documents, new Map(project.library.map(d => [d.id, d])), {sheets: true}), connections: connectionPlan(project)});
 
@@ -210,7 +227,7 @@ globalThis.WaffleKiCadSchematic = (() => {
     const evaluations = snapshot || notebookValues?.frozen(project,doc);
     const note = message => diagnostics.add(message), report = observer ? observer.diagnostics(note) : note, lib = new Map(), objects = [], entries = new Map();
     const counts = {symbols:0, pins:0, wires:0, junctions:0, labels:0, graphics:0, librarySymbols:0};
-    const usedSources = new Set(doc.items.map(i=>defs.get(i.def)?.sourceName).filter(Boolean));
+    const symbolNames = sheetNames(doc), usedSources = new Set(doc.items.map(i=>defs.get(i.def)?.sourceName).filter(Boolean));
     for (const note of project.importNotes || []) if (usedSources.has(note.split(" — ")[0])) report(note);
     const hierarchical = project.documents.some(d=>d.kind==="schematic"&&d.items.some(i=>i.kind==="sheetsymbol"));
     if (project.documents.filter(d=>d.kind==="schematic"&&d.items.length).length>1)
@@ -436,7 +453,8 @@ globalThis.WaffleKiCadSchematic = (() => {
         classFlag(i,p);
         counts.labels++;
       }else if(i.kind==="sheetsymbol"){
-        const at=page([i.x,i.y]),child=A.childSheet(project,doc,i);
+        const at=page([i.x,i.y]),child=A.childSheet(project,doc,i),name=symbolNames.get(i.id);
+        if(name!==(i.name||"Sheet"))report("Each sheet has a name of its own in KiCad, which joins the nets of sheets with one name: a second sheet symbol "+(i.name||"without a name")+" is written as "+name+".");
         const stem=child?observer?.fileStem?.(child)||KR.nameFor(child.name,""):String(i.file||"sheet").replace(/\.[^.]*$/,"");
         let file=child&&hierarchy?.files.get(child.id)||stem+".kicad_sch";
         // A symbol that opens no sheet in Waffle must not open one of the same name in KiCad.
@@ -462,11 +480,13 @@ globalThis.WaffleKiCadSchematic = (() => {
         const paths=hierarchy?.children.get(i.id);
         const placed=paths ? ["(instances (project "+q(hierarchy.name)+" "+paths.map(x=>"(path "+q(x.path)+" (page "+q(String(x.page))+"))").join(" ")+"))"] : [];
         objects.push(["(sheet "+"(at "+point(at)+") (size "+size.join(" ")+") (fields_autoplaced) "+stroke(0.1524)+" (fill (color 0 0 0 0.0000)) "+KR.uuid(KR.sheetSymbolUuid(doc,i,repeated)),
-          "(property \"Sheetname\" "+q(i.name||"Sheet")+" (at "+point([at[0],at[1]-0.7])+" 0) "+effects(1.27,"left bottom")+")",
+          "(property \"Sheetname\" "+q(name)+" (at "+point([at[0],at[1]-0.7])+" 0) "+effects(1.27,"left bottom")+")",
           "(property \"Sheetfile\" "+q(file)+" (at "+point([at[0],at[1]+size[1]+0.6])+" 0) "+effects(1.27,"left top")+")",...pins,...placed,")"].join("\n    "));
         counts.graphics++;
       }else if(i.kind==="bus"){
-        objects.push("(bus "+pts(i.points.map(page))+" "+stroke(0)+" "+self(i)+")");counts.wires++;
+        // KiCad does not open a sheet with a bus of more than two points. The first piece keeps the UUID of the bus.
+        const P=A.wireVertices(i.points).map(page);
+        for(let n=1;n<P.length;n++){objects.push("(bus "+pts([P[n-1],P[n]])+" "+stroke(0)+" "+(n===1?self(i):stamp(i.id+"/bus/"+n))+")");counts.wires++;}
       }else if(i.kind==="busentry"){
         const a=page([i.x,i.y]),b=page(WaffleSchObjects.busEntryEnd(i));anchor(a);
         objects.push("(bus_entry (at "+point(a)+") (size "+point([b[0]-a[0],b[1]-a[1]])+") "+stroke(0)+" "+self(i)+")");counts.graphics++;

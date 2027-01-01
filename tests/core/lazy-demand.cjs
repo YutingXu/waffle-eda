@@ -16,6 +16,20 @@ s1.run(`globalThis.project = Waffle.project("Restored"); project.documents = pro
   globalThis.sheet = project.documents.find(d => d.kind === "schematic"); sheet.items.push({id: "i1", kind: "part", def: "d1", x: 0, y: 0});
   sheet.schRestored = {sheet: {}, items: {i1: {symbol: "d1"}}, definitions: {d1: {fingerprint: "x", shapes: [], pins: []}}};`);
 s1.load(s1.run("WaffleLazy.validatorsFor(project)")); assert.equal(s1.run("WaffleSchAppearance.displayDef(sheet, sheet.items[0], def)"), s1.run("def"));
+// Add Existing in the app window: the page's own scripts and those that lazy.js names have all that import-link.js reads.
+{
+  const file = "packages/translator-worker/import-link.js";
+  const own = [...read("index.html").matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => m[1]).filter(f => !f.startsWith("shell/") && !PAGE.includes(f));
+  const {run, load} = page(own); load(["WaffleImportLink"]);
+  const reads = new Set(read(file).match(/\bWaffle[A-Z]\w*/g)); reads.delete("WaffleVariants"); // For applyVariants, which only the import worker runs.
+  for (const name of reads) assert.ok(run(`globalThis.${name} != null`), file + " reads " + name + ", which the page has not loaded");
+  // A copied sheet has the part ids of the sheet that is in the project.
+  const links = run(`{
+    const sheet = name => ({...Waffle.sheet("schematic", name), id: name, sourceName: name + ".SchDoc", items: [{id: name + "1", kind: "part", def: "d", ref: "R1", link: "au-1", altiumSourceId: "au-1", x: 0, y: 0}]});
+    const p = Waffle.project("Copied", []); p.documents = [sheet("A"), sheet("B")];
+    WaffleImportLink.reconcileStored(p, [p.documents[1]], []); p.documents.map(d => d.items[0].link); }`);
+  assert.ok(links[0] === "au-1" && /^au-/.test(links[1]) && links[1] !== "au-1", String(links));
+}
 require("../support/async-suite.cjs")(async () => {
   const {run, load} = page(["kernel/model/body-models.js", "shell/workbench/edit-selection.js"]);
   run(`globalThis.asked = []; globalThis.WaffleLazy = {...WaffleLazy, need: names => { asked.push(...[].concat(names)); return Promise.resolve(); }};

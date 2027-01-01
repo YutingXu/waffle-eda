@@ -417,7 +417,13 @@ async function repeatedSheets() {
     'a label beside the bus of a port':{scope:'global',tree:twice,only:'kicad',annotate:p=>{
       const [top,sheet]=p.documents, [symbol]=top.items.filter(i=>i.kind==='sheetsymbol'), entry={id:'e',name:'D0',side:'left',offset:5.08,io:'input'}, [x,y]=WaffleSchObjects.entryPoint(symbol,entry);
       symbol.entries.push(entry); top.items.push({id:'dt',kind:'netlabel',x,y,text:'D0'});
-      for (const d of [top,sheet]) d.items.push({id:d.id+'d',kind:'netlabel',x:0,y:0,text:'D0'},{id:d.id+'bus',kind:'bus',points:[[60,0],[60,20]]},{id:d.id+'tag',kind:d===top?'netlabel':'port',io:'input',width:3,angle:180,x:60,y:0,text:'D[0..1]'});}},
+      for (const d of [top,sheet]) d.items.push({id:d.id+'d',kind:'netlabel',x:0,y:0,text:'D0'},{id:d.id+'bus',kind:'bus',points:[[60,0],[60,20],[70,20]]},{id:d.id+'tag',kind:d===top?'netlabel':'port',io:'input',width:3,angle:180,x:60,y:0,text:'D[0..1]'});}},
+    // KiCad does not join a net by a second name that it has from a bus, so the sheets share one name that is written on both.
+    'a net with two names on a bus':{scope:'global',tree:twice,only:'kicad',annotate:p=>{
+      const [top,sheet]=p.documents; top.items.push({id:'x',kind:'power',style:'bar',direction:1,x:0,y:0,text:'X'}); sheet.items.push({id:'d1',kind:'power',style:'bar',direction:1,x:0,y:0,text:'D1'});
+      for (const d of [top,sheet]) d.items.push({id:d.id+'d',kind:'netlabel',x:0,y:0,text:'D0'},{id:d.id+'bus',kind:'bus',points:[[60,0],[60,20]]},{id:d.id+'tag',kind:'port',io:'input',width:3,angle:180,x:60,y:0,text:'D[0..1]'});},
+      kicad:(says,files)=>{ const shared=files.filter(f=>/_sch$/.test(f.name)).map(f=>[...text(f).matchAll(/\(global_label "([^"[]+)"|\(lib_id "Atrium_Power:([^"]+)_bar"/g)].map(m=>m[1]||m[2])); assert.ok(shared.length===2&&shared[0].some(n=>n!=='GND'&&shared[1].includes(n)),JSON.stringify(shared)); }},
+    'two sheet symbols with one name':{scope:'hierarchical',tree:{Top:[['CH1','Leaf','S1'],['CH1','Leaf','S2']],Leaf:[]},annotate:()=>{},kicad:says=>assert.match(says,/a second sheet symbol CH1 is written as CH1_2\./)},
     // A copied sheet file keeps the ids of its parts, so only the path of a board part or a variant row says which sheet it is of.
     'two sheets whose parts have the same ids':{scope:'hierarchical',tree:{Top:[['A','Left'],['B','Right']],Left:[],Right:[]},only:'altium',annotate:p=>{p.variants=[{id:'v1',name:'One',parts:{linkRight1:{fitted:false}}}];},change:p=>p.documents.at(-1).items.forEach((i,k)=>{i.ref='R'+(700+k);}),saved:files=>{
       const ids=name=>[...text(files.find(f=>f.name===name)).matchAll(/\|RECORD=1\|[^\r]*?\|UNIQUEID=([^|\r]*)/g)].map(m=>m[1]), left=ids('Left.SchDoc'), right=ids('Right.SchDoc'); assert.equal(left.length,2);
@@ -461,6 +467,11 @@ async function repeatedSheets() {
     const files=plan.saved?.([...out.files])||[...out.files], read=await C.import(files.map(f=>({name:f.name,bytes:f.bytes||new TextEncoder().encode(f.text??f.content)})),{source_rules:'use'}), back=read.model;
     if (plan.apart!==format) assert.deepEqual(nets(back),nets(p),at);
     plan[format]?.(JSON.stringify(out.report),[...out.files]);
+    // KiCad joins the nets of sheets with one name in a parent, and does not open a sheet with a bus of more than two points.
+    if (format==='kicad') for (const sheet of files.filter(f=>/_sch$/.test(f.name)).map(text)) {
+      const names=[...sheet.matchAll(/"Sheetname" "([^"]*)"/g)].map(m=>m[1].toLowerCase()); assert.equal(new Set(names).size,names.length,at);
+      for (const [,points] of sheet.matchAll(/\(bus \(pts ((?:\(xy [^)]*\)\s*)+)/g)) assert.equal(points.match(/xy/g).length,2,at);
+    }
     if (p.variants) assert.deepEqual(notFitted(back),notFitted(p),at);
     if (plan.variant) assert.match(JSON.stringify(out.report),/Variant One: 1 part that no sheet or board has was not written\./);
     if (plan.unlinked) continue;
