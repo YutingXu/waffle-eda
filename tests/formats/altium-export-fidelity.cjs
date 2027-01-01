@@ -715,6 +715,13 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   const qfnDropped = qfnExp.report.kinds.find(k => k.kind === "Filled copper region")?.dropped || 0;
   assert.equal(qfnDropped, 0, "poured plane copper does not report false dropped region");
 
+  // An import that uses the file's own rules fills its internal planes too: a plane that is left unfilled opens its whole net.
+  const qfnRule = Buffer.from("|RECORD=Rule|RULEKIND=Width|NAME=Width|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|MINLIMIT=4mil|MAXLIMIT=100mil|PREFEREDWIDTH=8mil\r\n");
+  const qfnRuled = WaffleTranslators.import([{name: "PlanesQfn.PcbDoc", bytes: Buffer.concat([qfnBytes, qfnRule])}], {name: "Qfn", source_rules: "use"});
+  const qfnBoard = qfnRuled.model.documents.find(d => d.kind === "pcb"), qfnPlane = qfnBoard.items.find(i => i.powerPlane);
+  assert.ok(qfnRuled.report.kinds.find(k => k.kind === "Design rule").kept, "the file has a rule of its own");
+  assert.ok(WaffleCopper.regions(qfnBoard).some(r => r.polygon === qfnPlane.id), "the imported internal plane is filled");
+
   // 3d. Imported binary PiDP11IOExpander.PcbDoc -> .PcbLib preserves 3D bodies and deduplicates footprints to exact 8 unique physical footprints
   const pidpBytes = fs.readFileSync(path.join(__dirname, "../fixtures/altium/pidp11-io-expander/PiDP11IOExpander.PcbDoc"));
   const pidpImp = WaffleIO.read("PiDP11IOExpander.PcbDoc", pidpBytes);

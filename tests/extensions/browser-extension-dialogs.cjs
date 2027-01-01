@@ -420,6 +420,37 @@ async function panelReopen(browser) {
   } finally { await page.close(); }
 }
 
+// A docked panel without a control holds the focus itself as it opens. Back in the drawing, the user keeps it when the panel is drawn again.
+async function panelWithoutControl(browser) {
+  const page = await demo(browser), title = "Counter panel";
+  const focused = () => page.evaluate(() => { const active = document.activeElement; return active.closest(".ext-panel") ? "panel" : active.id || active.tagName; });
+  try {
+    await page.evaluate(async title => {
+      await WaffleLazy.need("WaffleExtensions");
+      window.adding = WaffleExtensions.install({
+        "waffle-extension.json":JSON.stringify({id:"test.counter", name:title, version:"1.0.0", apiVersion:1, main:"main.js", permissions:["ui:panel", "ui:command"],
+          activationEvents:["onCommand:counter.show", "onCommand:counter.count"], contributes:{panels:[{id:"counter", title, location:"right"}]}}),
+        "main.js":`let n = 0; const count = api => api.ui.setPanel("counter", [{type:"text", text:"Count " + ++n}]);
+          exports.activate = api => {
+            api.commands.register("counter.show", async () => { await count(api); return api.ui.showPanel("counter"); });
+            api.commands.register("counter.count", () => count(api));
+          };`});
+    }, title);
+    await button(page.locator("dialog.ext-consent[open]"), "Install").click();
+    await page.evaluate(() => window.adding);
+    await page.locator("#canvas").focus();
+    await page.evaluate(() => WaffleExtensions.execute("counter.show"));
+    await page.getByText("Count 1", {exact:true}).waitFor();
+    await page.waitForFunction(() => document.activeElement.closest(".ext-panel"));
+    await page.locator("#canvas").focus();
+    for (const n of [2, 3]) {
+      await page.evaluate(() => WaffleExtensions.execute("counter.count"));
+      await page.getByText("Count " + n, {exact:true}).waitFor();
+      assert.equal(await focused(), "canvas", "the drawing keeps the focus as the panel is drawn again");
+    }
+  } finally { await page.close(); }
+}
+
 // Every command that a bundled extension registers runs in its own worker, where it has none of the editor's globals: first
 // those with a job to do, in this order, then the rest. Each answers, or refuses in words of its own, not with a script error.
 const JOBS = {
@@ -514,7 +545,7 @@ async function extensionAsks(browser) {
 }
 
 async function extensionDialogs(browser) {
-  for (const check of [bundledCommands, panelReopen, installConsent, extensionAsks, extensionsManager, newExtension, browseExtensions, scripting, snapGridAndKeys, macroAndAI]) {
+  for (const check of [bundledCommands, panelReopen, panelWithoutControl, installConsent, extensionAsks, extensionsManager, newExtension, browseExtensions, scripting, snapGridAndKeys, macroAndAI]) {
     await check(browser);
     console.log("PASS " + check.name);
   }

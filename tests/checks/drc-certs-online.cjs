@@ -3,11 +3,11 @@
 // built (idle work after the first check), an edit re-measures only the Clearance pairs it can have
 // brought too close and a rule edit is answered from the stored distances. After random edits and rule
 // edits, with keep-outs and a net tie on the board, the online result equals a full check of the same
-// types, every field. A rule edit on the 25.6k-object perf board costs at most 10 ms (it was a full check).
+// types, every field. A rule edit on the 25.6k-object perf board runs no check, measures no distance again and reads few
+// of the board's rows. (The work is counted, as its time depends on the machine: 5 to 10 ms on a Mac.)
 // Run: scripts/test-jsc.sh drc-certs-online   (or node tests/checks/drc-certs-online.cjs)
 const assert = require("node:assert/strict");
-const {now, cpuNow, checkThroughput} = require("../analysis/timing-check.js");
-if (!globalThis.performance) globalThis.performance = {now};
+if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals",
   "rules", "viastack", "polygon-pour", "connectivity", "drc", "drc-findings", "checks", "drc-view", "drc-certs", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
@@ -124,50 +124,45 @@ const drain = it => {for (;;) {const r = it.next(); if (r.done) return r.value;}
   let n = 0;
   for (const i of doc.items) if (i.kind !== "part") i.net = "N" + (n++ % 400); else i.pinNets = {"1": "N" + (n % 400), "2": "N" + ((n + 1) % 400)};
   const base = X.migrate(R.defaults()), gaps = [.21, .19, .2, .22, .15, .2];
-  const receipts = WaffleGeometryReceipts;
-  let scans = 0;
+  const receipts = WaffleGeometryReceipts, check = R.drc, rows = doc.items;
+  // The work of an edit: rows of the board read, rule checks run, and bounds of rows worked out.
+  let scans = 0, reads = 0, checks = 0;
+  doc.items = new Proxy(rows, {get(list, k, self) {if (typeof k === "string" && k >= "0" && k < ":") reads++; return Reflect.get(list, k, self);}});
+  R.drc = (...args) => {checks++; return check(...args);};
   globalThis.WaffleGeometryReceipts = {...receipts,boardItemBounds(...args) {
     scans++;
     return receipts.boardItemBounds(...args);
   }};
-  const timed = (E, label, clock = cpuNow) => {
-    const before = scans;
-    let at = 1, rules = base;
+  const edits = (E, stored) => {
+    const before = scans, work = [];
+    let at = 1, rules = base, widest = .2, found = null;
     E.update(doc, defs, rules, {from: null, to: at, ids: null, items: null, outer: "o", pours: 0});
-    let built = 0;
-    if (label === "store") {const t = clock(); drain(E.buildStore()); built = clock() - t; assert.ok(E.store(), "the store is built");}
-    const ms = [];
-    let check22 = null;
-    // (The first .21 and .22 are wider than any gap the store holds pairs for, and search the whole board again. The other
-    // edits are answered from the stored pairs. Of six edits the median is the slowest of those, of eighteen a middle one.)
-    for (const g of label === "store" ? [...gaps, ...gaps, ...gaps] : gaps) {
+    if (stored) {drain(E.buildStore()); assert.ok(E.store(), "the store is built");}
+    for (const g of gaps) {
       rules = clone(rules); rules.list.find(x => x.type === "clearance").gap = g;
-      const t = clock(), r = E.update(doc, defs, rules, {from: at, to: at + 1, ids: new Set(), items: new Map(), outer: "o", pours: 0}); ms.push(clock() - t); at++;
-      if (label === "store") assert.equal(r.mode, "rules");
-      if (g === .22) check22 = {violations: r.violations, rules};
+      const store = E.store(), was = {...store?.stats, reads, checks}, r = E.update(doc, defs, rules, {from: at, to: at + 1, ids: new Set(), items: new Map(), outer: "o", pours: 0}); at++;
+      work.push({rows: reads - was.reads, checks: checks - was.checks});
+      if (stored) {
+        const did = k => store.stats[k] - was[k], edit = "gap " + g + ": ";
+        assert.deepEqual([r.mode, E.store() === store], ["rules", true], edit + "answered from the store");
+        assert.deepEqual([did("narrow"), did("requeries"), did("arithmetic")], [0, 0, store.pairs()], edit + "no distance is measured again, each stored pair is asked once");
+        assert.ok(g > widest || !did("candidates"), edit + "no pairs are looked for within a gap the store has covered");
+        widest = Math.max(widest, g);
+      }
+      if (g === .22) found = {violations: r.violations, rules};
     }
-    same(check22.violations, doc, defs, check22.rules, E.types(), label + " gap 0.22");
     assert.equal(scans,before+1,"rule-only edits keep the initial physical bounds");
-    ms.sort((a, b) => a - b);
-    const median = ms[ms.length >> 1];
-    return {ms: median, median, max: ms[ms.length - 1], built};
+    same(found.violations, doc, defs, found.rules, E.types(), (stored ? "store" : "full") + " gap 0.22");
+    return work;
   };
-  // "before": the engine without a store re-runs Clearance over the board (only the type whose rules changed);
-  // before rule-only changes were scoped, every rule edit was a full check of every type (about 200 ms here).
+  // Without a store the engine runs Clearance over the board again (only the type whose rules changed), which reads every
+  // row several times; from the store an edit runs no check and reads the rows of its findings.
   // (A full check reports at most 5,000 results per rule; the store reports them all, so the comparison
   // above is at a gap with fewer.)
-  const limit = typeof process !== "undefined" && process.versions?.node ? 10 : 30; // JSC shim timing is coarser
-  let before, after;
-  try {
-    before = timed(V.online(), "full");
-    after = checkThroughput(
-      clock => timed(V.online(), "store", clock),
-      "a Clearance rule edit on the perf board took",
-      limit
-    );
-  } finally {
-    globalThis.WaffleGeometryReceipts = receipts;
-  }
-  console.log("ok - perf board (25.6k objects, netted): a Clearance rule edit " + before.median.toFixed(1) + " ms (Clearance over the board) → " + after.median.toFixed(2) + " ms median, " +
-    after.max.toFixed(2) + " ms max with the store (built in " + after.built.toFixed(0) + " ms of idle work)");
+  let full, stored;
+  try {full = edits(V.online(), false); stored = edits(V.online(), true);}
+  finally {globalThis.WaffleGeometryReceipts = receipts; R.drc = check; doc.items = rows;}
+  assert.ok(full.every(w => w.checks === 1 && w.rows >= rows.length), JSON.stringify(full));
+  assert.ok(stored.every(w => w.checks === 0 && w.rows < rows.length / 4), "a Clearance rule edit does not go over the board: " + JSON.stringify(stored));
+  console.log("ok - perf board (" + rows.length + " objects, netted): a Clearance rule edit reads " + full[0].rows + " rows (Clearance over the board) → at most " + Math.max(...stored.map(w => w.rows)) + " with the store");
 }

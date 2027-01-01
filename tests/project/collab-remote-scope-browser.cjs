@@ -22,6 +22,9 @@ const P = require(path.join(__dirname, "../../scripts/perf-collab.cjs")), sleep 
     try { t = await P.session(browser, base, "local", null, {saveFirst: true}); } catch (e) {
       if (!/did not make a folder project/.test(e.message)) throw e; console.log("collab-remote-scope-browser: audit part SKIPPED (" + e.message.split("\n")[0] + ")"); return;
     }
+    // The folder reads its other documents while the window is idle. One read after the quiet change would have the session
+    // compare the whole project before the audit does; one read before setupKinds is sent with its edit.
+    await t.host.waitForFunction(() => { const f = WaffleNavHost.folderProject(); return f.documents().every(d => f.ownerReady(d.id)); });
     await t.host.evaluate(P.instrument); await t.guest.evaluate(P.instrument); await P.setupKinds(t.host);
     const stats = page => page.evaluate(() => { const {audits, repairs, repairedOps} = WaffleCollabLive.session().r.stats(); return {audits, repairs, repairedOps}; });
     const quiet = (id, value) => t.host.evaluate(({id, value}) => {

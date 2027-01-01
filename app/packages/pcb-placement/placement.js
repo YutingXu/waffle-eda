@@ -43,12 +43,12 @@ globalThis.WafflePlacement = (() => {
     });
   }
 
-  // A definition's descriptive fields: where it came from, its description, its keywords and its footprint filters. A definition
-  // saved before an importer kept one of them (an older block) is the same footprint as one that has it;
+  // A definition's descriptive fields: where it came from, whose layer names it uses, its description, its keywords and its footprint
+  // filters. A definition saved before an importer kept one of them (an older block) is the same footprint as one that has it;
   // two that both have it and differ stay different.
-  const DESCRIPTIVE = {source: d => d.source, description: d => d.description, keywords: d => d.parameters?.Keywords, filters: d => d.parameters?.["Footprint filters"]};
+  const DESCRIPTIVE = {source: d => d.source, layerConvention: d => d.layerConvention, description: d => d.description, keywords: d => d.parameters?.Keywords, filters: d => d.parameters?.["Footprint filters"]};
   function withoutDescription(definition) {
-    const {source, description, ...rest} = definition;
+    const {source, layerConvention, description, ...rest} = definition;
     if (rest.parameters && ["Keywords", "Footprint filters"].some(key => Object.hasOwn(rest.parameters, key))) {
       const {Keywords, "Footprint filters": filters, ...parameters} = rest.parameters;
       if (Object.keys(parameters).length) rest.parameters = parameters; else delete rest.parameters;

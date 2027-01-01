@@ -1,6 +1,6 @@
 "use strict";
 // Unprivileged child-process worker for one Waffle extension realm.
-// Spawned by mcp/extension-host.cjs with env: {}, stdio: ["pipe", "pipe", "ignore"],
+// Spawned by mcp/extension-host.cjs with env: {}, stdio: ["pipe", "pipe", "pipe"],
 // and Node --permission --allow-fs-read=<this file only>.
 // Captures minimal stdio/vm/timer primitives, locks down Node module/process/network
 // globals BEFORE creating any vm context, and runs extension code in an isolated vm.

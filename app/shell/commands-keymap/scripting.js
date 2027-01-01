@@ -68,7 +68,7 @@ globalThis.WaffleScripting = (() => {
     } catch (e) { running = Promise.reject(e); }
     const failed = e => out({ok: false, project: h.project, result: null, error: {message: String(e?.message || e), line: lineOf(e)}, transactions: h.steps.length, steps: h.steps});
     return Promise.resolve(running).then(value => {
-      if (Date.now() - started > timeoutMs) throw Error("The script exceeded its " + timeoutMs + " ms time limit.");
+      if (Date.now() - started > timeoutMs) return failed(Error("The script exceeded its " + timeoutMs + " ms time limit."));
       // Preparing the result counts toward the time limit and is bounded in size.
       let result;
       try { result = WaffleAPI.toPlain(value, true, {values: 5e6, text: 1e8, deadline: started + timeoutMs, late: "The script exceeded its " + timeoutMs + " ms time limit while preparing its result."}) ?? null; }

@@ -105,6 +105,25 @@ async function openFixture(browser, profile) {
         return open.apply(this, args);
       };
     }
+    // What owes the page an answer: a worker that was asked (as in scripts/click-through.sh), and IndexedDB.
+    const owed = window.geometryOwed = new Set();
+    const settles = (target, ...ends) => {
+      for (const end of ends) target.addEventListener(end, event => { if (!("progress" in Object(event.data))) owed.delete(target); });
+      return target;
+    };
+    window.Worker = class extends Worker {
+      constructor(...args) { super(...args); settles(this, "message", "error"); }
+      postMessage(...args) { super.postMessage(...args); owed.add(this); }
+      terminate() { owed.delete(this); super.terminate(); }
+    };
+    for (const [type, name, ...ends] of [[IDBFactory, "open", "success", "error"], [IDBDatabase, "transaction", "complete", "abort"]]) {
+      const ask = type.prototype[name];
+      type.prototype[name] = function (...args) {
+        const request = settles(ask.apply(this, args), ...ends);
+        owed.add(request);
+        return request;
+      };
+    }
     const attribute = Element.prototype.setAttribute;
     Element.prototype.setAttribute = function (name, value) {
       if (name === "role" && value === "dialog" && this.tagName !== "DIALOG") observe(this, "popover");
@@ -150,13 +169,15 @@ async function demo(page) {
   await ensureStartPage(page);
   await demoButton(page).click();
   await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
+  // The Start page goes after the project came: a command that opens it again would find it open.
+  await page.locator(".sp-dialog").waitFor({state:"hidden"});
 }
 
 async function readyPreferences(page) {
   await page.evaluate(async () => {
     await WaffleLazy.need("WafflePrefs");
     const names = ["WaffleRoutingPrefs", "WaffleRouteSuggest", "WaffleChecks", "WaffleInsightsUI", "WaffleCanvasGPUPref",
-      "WaffleCamera", "WaffleClipHistory", "WaffleHistoryPanel", "WaffleExtensionDev", "WaffleExternalTools", "WaffleCollabPresence"];
+      "WaffleCamera", "WaffleAdaptivePrefs", "WaffleClipHistory", "WaffleHistoryPanel", "WaffleExtensionDev", "WaffleExternalTools", "WaffleCollabPresence"];
     for (const name of names) if (WaffleLazy.modules().includes(name)) await WaffleLazy.need(name);
     WafflePrefs.open();
   });
@@ -624,6 +645,45 @@ async function dismiss(page) {
   });
 }
 
+// Surfaces that show what happens while they are open, so they need not come to rest.
+const LOGS = new Set(["Input diagnostics", "Extension console"]);
+
+// Waits until a surface has not changed for `rest` ms and nothing is under way: a module, a worker's or IndexedDB's
+// answer (geometryOwed), what aria-busy marks, a status such as "Checking…" or "Making previews: 2 of 6…" (a button's
+// label or a shortened hash in a status also ends in "…"). Returns what is still under way at the limit, else null.
+async function atRest(locator, rest, limit) {
+  return locator.evaluate((node, {rest, limit}) => new Promise(resolve => {
+    const began = performance.now();
+    let since = began, place, changed = "";
+    const changes = new MutationObserver(records => {
+      since = performance.now();
+      changed = records.at(-1).target.parentElement?.className || records.at(-1).type;
+    });
+    changes.observe(node, {subtree:true, childList:true, characterData:true, attributes:true});
+    // A page of a panel that is not shown may keep the status it had.
+    const seen = selector => [...node.querySelectorAll(selector)].filter(shown => shown.checkVisibility());
+    const underWay = () => {
+      const modules = WaffleLazy.modules().filter(name => WaffleLazy.pending([name]));
+      if (modules.length) return `loading ${modules}`;
+      if (geometryOwed.size) return `no answer from ${[...geometryOwed].map(owed => owed.constructor.name)}`;
+      // An action that waits for its question in another dialog is the user's, not work.
+      const asks = document.activeElement?.closest("dialog"), busy = seen('[aria-busy="true"]')[0];
+      if (busy && !(asks && asks !== node)) return `aria-busy on ${busy.className || busy.tagName}`;
+      const status = seen(".ui-status-text,[role=status]").find(status => /^\w+ing\b.*…$/.test(status.textContent.trim()));
+      return status ? `"${status.textContent.trim()}"` : null;
+    };
+    const look = () => {
+      const now = performance.now(), {x, y, width, height} = node.getBoundingClientRect(), last = place, work = underWay();
+      place = [x, y, width, height].join();
+      if (place !== last || work) since = now;
+      if (now - since < rest && now - began < limit) return requestAnimationFrame(look);
+      changes.disconnect();
+      resolve(now - since < rest ? work || `changes in ${changed}` : null);
+    };
+    look();
+  }), {rest, limit});
+}
+
 async function auditDialogs(page, session, report, action, context, original) {
   const opened = (await snapshotSurfaces(page)).filter(surface => !original.has(surface.id));
   const first = report.dialogs.length;
@@ -636,12 +696,20 @@ async function auditDialogs(page, session, report, action, context, original) {
         report.dialogs.push({...surface, action, context, ...await report.audit(page, session, surface), failures:[]});
         continue;
       }
+      // The small windows are not measured after the full one here, which would have given the surface time to fill.
+      const log = LOGS.has(surface.name), underWay = await atRest(locator, report.windows === "small" ? 500 : 100, log ? 1000 : 15000);
+      if (underWay && !log) report.errors.push(`${context}/${action}: ${surface.name} does not come to rest: ${underWay}`);
+      if (report.windows === "small") {
+        const measurements = await G.fitMinimum(page, session, locator);
+        report.dialogs.push({...surface, action, context, measurements, failures:G.failures(measurements)});
+        continue;
+      }
       const items = await G.fields(page, session, locator), sections = await G.dialogSections(locator);
       const fieldText = await G.measureFieldText(page, session, locator);
       const {census, metrics:coverage} = await fieldCoverage(locator,fieldText);
       const measurements = [...G.fieldResults(items), ...G.fieldTextResults(fieldText), ...coverage, ...sections, ...await G.keyListGeometry(locator), ...await G.viewportGeometry(locator)];
       measurements.push(...await G.sectionHeads(locator), ...await G.partGaps(locator), ...await G.tableGeometry(locator), ...await G.cutText(locator));
-      if (report.profile === "light") measurements.push(...await G.fitMinimum(page, session, locator));
+      if (report.profile === "light" && report.windows !== "full") measurements.push(...await G.fitMinimum(page, session, locator));
       const strays = await strayShortcuts(locator);
       report.dialogs.push({...surface, action, context, fields:items.length, sections:sections.length,
         fieldText, census, measurements, failures:G.failures(measurements)});
@@ -718,9 +786,19 @@ async function probeDialog(page, session, report, action, context, open, require
       if (required) report.errors.push(`${context}/${action}: ${result.unavailable}`);
       return;
     }
-    // Commands that open a feature for the first time resolve local scripts or render a frame.
-    opened = await page.waitForFunction(known => [...document.querySelectorAll('[data-geometry-surface]')].some(node =>
-      !known.includes(node.dataset.geometrySurface) && node.getClientRects().length), [...original], {timeout:required ? 1500 : 80}).then(() => true, () => false);
+    opened = await page.evaluate(({known, required}) => new Promise(resolve => {
+      // A command that opens a feature for the first time loads its scripts, or reads what is stored, then shows it within
+      // a few frames. Counted in frames, because a busy machine draws them late.
+      const began = performance.now(), until = began + (required ? 1500 : 0);
+      let frames = 8;
+      const look = () => {
+        if ([...document.querySelectorAll("[data-geometry-surface]")].some(node =>
+          !known.includes(node.dataset.geometrySurface) && node.getClientRects().length)) return resolve(true);
+        if ((geometryOwed.size || WaffleLazy.pending(WaffleLazy.modules())) && performance.now() - began < 5000) frames = 8;
+        if (frames-- > 0 || performance.now() < until) requestAnimationFrame(look); else resolve(false);
+      };
+      look();
+    }), {known:[...original], required});
     if (!opened) {
       report.unopened.push({action, context, reason:"No app-owned dialog opened in this state"});
       if (required) report.errors.push(`${context}/${action}: the declared fixture opened no dialog`);
@@ -781,9 +859,10 @@ async function dialogs(page, session, report, options, replay, save) {
     await enterContext(page, kind);
     const candidates = replay ? [...(replay.get(kind) || [])] : await actions(page, kind);
     const start = options.actionStart || 0;
-    const catalogue = candidates.slice(start, options.actionCount == null ? undefined : start + options.actionCount);
-    console.log(`${report.profile} ${kind} dialog actions ${start + 1}–${start + catalogue.length} of ${candidates.length}`);
-    const progress = {context:kind, start, total:candidates.length, attempted:[]};
+    const catalogue = candidates.slice(start, options.actionCount == null ? undefined : start + options.actionCount)
+      .filter((_, index) => options.half == null || index % 2 === options.half);
+    console.log(`${report.profile} ${kind}: ${catalogue.length} of ${candidates.length} dialog actions`);
+    const progress = {context:kind, start, half:options.half, total:candidates.length, attempted:[]};
     report.actionBatches.push(progress);
     await save();
     for (const action of catalogue) {
@@ -803,7 +882,7 @@ async function dialogs(page, session, report, options, replay, save) {
     }
     await save();
   }
-  if (options.actionCount == null) {
+  if (options.actionCount == null && options.coreFixtures !== false) {
     if (contexts.length) await page.evaluate(() => WaffleNavHost.replaceProject(structuredClone(globalThis.geometryDemoProject), {force:true, dirty:false}));
     await dialogFixtures(page, session, report, "core", save);
   }
@@ -822,9 +901,24 @@ async function dialogFixtures(page, session, report, group, save, {macOnly = fal
   }
 }
 
+const rows = (profile, windows) => ({profile:profile.id, windows, preferences:[], dialogs:[], shortcuts:[], shortcutFailures:[],
+  unopened:[], actionBatches:[], strays:[], controls:[], errors:[]});
+
+// The rows of several units as one report: lists end to end, in the order of the units.
+function merged(parts) {
+  const report = {};
+  for (const part of parts) for (const [key, value] of Object.entries(part))
+    report[key] = Array.isArray(value) ? [...report[key] || [], ...value] : value;
+  return report;
+}
+
 async function run(browser, options = {}) {
   const {rows:manifest, sites} = inventory(), reports = [];
   assert.ok(!options.profile || profiles.some(profile => profile.id === options.profile), "Unknown Chromium profile.");
+  // Only light measures the small windows (G.fitMinimum), which takes as long as all the rest: "small" does that alone,
+  // in one run or in two parts; "full" does the rest, and Preferences and the shortcut lists whole.
+  assert.ok(!options.windows || ["full","small"].includes(options.windows) && options.profile === "light", "Only the light profile has small windows to measure apart.");
+  assert.ok(!options.part || ["1/2","2/2"].includes(options.part) && options.windows === "small", "Only the small windows run in parts: 1/2 or 2/2.");
   assert.ok(!options.context || ["pcb","schematic","drawing","panel"].includes(options.context), "Unknown editor context.");
   assert.ok(!options.fixtureGroup || (options.fixturesOnly && fixtureGroups.includes(options.fixtureGroup)),
     "Choose a listed --fixture-group with --fixtures-only.");
@@ -837,64 +931,65 @@ async function run(browser, options = {}) {
   }
   const exhaustive = !options.preferencesOnly && !options.shortcutsOnly && !options.fixturesOnly &&
     !options.dialogsOnly && !options.context && options.actionCount == null;
-  const request = {exhaustive, profile:options.profile || "all",
+  const request = {exhaustive, profile:options.profile || "all", windows:options.windows || "all", part:options.part || null,
     area:options.preferencesOnly ? "preferences" : options.shortcutsOnly ? "shortcuts" : options.fixturesOnly ? "fixtures" :
     options.dialogsOnly ? "dialogs" : "all", context:options.context || null, fixtureGroup:options.fixtureGroup || null,
     actionStart:options.actionStart || 0, actionCount:options.actionCount ?? null};
   const receipt = {request, inventory:manifest, platformPanels, profiles:reports};
-  const checkpointOutput = (complete = false) => checkpoint(options.output, receipt, complete);
+  let saved = Promise.resolve();   // one after another: units that end together write the same file
+  const checkpointOutput = (complete = false) => saved = saved.then(() => checkpoint(options.output, receipt, complete));
   let replay;
   for (const profile of profiles.filter(profile => !options.profile || profile.id === options.profile)) {
-    const {context, page, session, errors} = await openFixture(browser, profile);
-    const report = {profile:profile.id, preferences:[], dialogs:[], shortcuts:[], shortcutFailures:[],
-      unopened:[], actionBatches:[], strays:[], controls:[], timings:{}, errors};
+    const report = {profile:profile.id, timings:{}};
     reports.push(report);
-    const runArea = async (name, action) => {
-      const start = performance.now();
-      try { await action(); }
-      catch (error) { errors.push(`${name}: ${error.message}`); }
-      finally {
-        await dismiss(page);
+    // Each unit has its own page and its own rows, so that several can be measured side by side (--jobs).
+    const units = [], unit = (name, measure, {own = profile, project = true, windows = options.windows} = {}) => units.push(async () => {
+      const part = rows(own, windows), start = performance.now();
+      let fixture;
+      try {
+        fixture = await openFixture(browser, own);
+        if (project) await demo(fixture.page);
+        await measure(fixture.page, fixture.session, part);
+      } catch (error) {
+        part.errors.push(`${name}: ${error.message}`);
+      } finally {
+        await fixture?.context.close();
+        part.errors.push(...fixture?.errors || []);
         report.timings[name] = Math.round(performance.now() - start);
       }
-      await checkpointOutput();
-    };
-    try {
-      if (!options.preferencesOnly && !options.dialogsOnly && !options.fixturesOnly) await runArea("Shortcut", () => shortcuts(page, session, profile, report));
-      if (!options.shortcutsOnly && !options.dialogsOnly && !options.fixturesOnly) await runArea("Preferences", () =>
-        preferences(page, session, profile, report, checkpointOutput));
-      if (!options.preferencesOnly && !options.shortcutsOnly && (!options.fixtureGroup || options.fixtureGroup === "core")) await runArea("Dialogs", async () => {
-        if (!await page.locator("#doc-name", {hasText:"Sensor board"}).isVisible()) await demo(page);
-        await dialogs(page, session, report, options, replay, checkpointOutput);
-      });
-      if (!replay && report.dialogs.length && !options.fixturesOnly) {
-        replay = new Map();
-        for (const surface of report.dialogs.filter(surface => ["pcb","schematic","drawing","panel"].includes(surface.context))) {
-          if (!replay.has(surface.context)) replay.set(surface.context, new Set());
-          replay.get(surface.context).add(surface.action);
-        }
+      return part;
+    });
+    const save = async () => {};
+    if (!options.preferencesOnly && !options.dialogsOnly && !options.fixturesOnly && options.windows !== "small")
+      unit("Shortcut", (page, session, part) => shortcuts(page, session, profile, part), {project:false, windows:null});
+    if (!options.shortcutsOnly && !options.dialogsOnly && !options.fixturesOnly && options.windows !== "small")
+      unit("Preferences", (page, session, part) => preferences(page, session, profile, part, save), {project:false, windows:null});
+    if (!options.preferencesOnly && !options.shortcutsOnly) {
+      if (!options.fixturesOnly) for (const kind of options.context ? [options.context] : ["pcb", "schematic", "drawing", "panel"])
+        for (const half of [0, 1]) unit(`${kind} dialogs ${half + 1}/2`, (page, session, part) => dialogs(page, session, part, {...options, context:kind, half, coreFixtures:false}, replay, save));
+      for (const group of options.actionCount != null ? [] : fixtureGroups.filter(group => !options.fixtureGroup || options.fixtureGroup === group)) {
+        const fixtures = (name, own, macOnly) => unit(name, async (page, session, part) => {
+          await prepareDialogProject(page);
+          await dialogFixtures(page, session, part, group, save, {macOnly});
+        }, {own});
+        fixtures(`fixture:${group}`, profile);
+        if (group === "review" && profile.platform !== "MacIntel") fixtures(`fixture:${group}:macOS`, {...profile, platform:"MacIntel"}, true);
       }
-    } finally {
-      await context.close();
     }
-    const groups = options.preferencesOnly || options.shortcutsOnly || options.actionCount != null ? [] :
-      fixtureGroups.slice(1).filter(group => !options.fixtureGroup || options.fixtureGroup === group);
-    const additional = groups.flatMap(group => group === "review" && profile.platform !== "MacIntel" ?
-      [{group, profile}, {group, profile:{...profile, platform:"MacIntel"}, macOnly:true}] : [{group, profile}]);
-    for (const fixtureMode of additional) {
-      const {group, macOnly} = fixtureMode;
-      const start = performance.now();
-      const fixture = await openFixture(browser, fixtureMode.profile);
-      try {
-        await demo(fixture.page);
-        await prepareDialogProject(fixture.page);
-        await dialogFixtures(fixture.page, fixture.session, report, group, checkpointOutput, fixtureMode);
-      } catch (error) {
-        errors.push(`Dialog fixture group ${group}${macOnly ? " (macOS)" : ""}: ${error.message}`);
-      } finally {
-        await fixture.context.close();
-        errors.push(...fixture.errors);
-        report.timings[`fixture:${group}${macOnly ? ":macOS" : ""}`] = Math.round(performance.now() - start);
+    // In pairs, so that both halves of one editor's commands stay together and each part meets the known cut texts.
+    const parts = [], queue = [...units.entries()].filter(([index]) => !options.part || (index >> 1) % 2 === Number(options.part[0]) - 1);
+    await Promise.all(Array.from({length:options.jobs || 1}, async () => {
+      for (let next; next = queue.shift();) {
+        parts[next[0]] = await next[1]();
+        Object.assign(report, merged(parts.filter(Boolean)));
+        await checkpointOutput();
+      }
+    }));
+    if (!replay && !options.fixturesOnly) {
+      replay = new Map();
+      for (const surface of report.dialogs.filter(surface => ["pcb","schematic","drawing","panel"].includes(surface.context))) {
+        if (!replay.has(surface.context)) replay.set(surface.context, new Set());
+        replay.get(surface.context).add(surface.action);
       }
     }
     // A tool row is reached when one of its openTool sites is: the surface itself is built by shared code.
@@ -928,7 +1023,7 @@ async function run(browser, options = {}) {
     for (const error of report.errors) console.error(`${report.profile}: ${error}`);
     for (const issue of [...metrics, ...report.shortcutFailures, ...report.strays].slice(0, 20)) console.error(JSON.stringify(issue));
     failures += count;
-    if (exhaustive) {
+    if (exhaustive && !options.part) {
       failures += report.unreachedSites.length;
       if (report.unreachedSites.length) console.error(`Unprobed ${report.profile} sites: ${report.unreachedSites.map(site =>
         `${site.source}:${site.line}`).join(", ")}`);
@@ -937,7 +1032,7 @@ async function run(browser, options = {}) {
   // Cut-text leftovers (#528): an exhaustive run fails on an entry that is no longer cut, so the list shrinks.
   if (exhaustive) {
     const stale = G.staleCuts("dialogs", reports.flatMap(report => [...report.preferences, ...(report.preferenceStates || []),
-      ...(report.narrowPreferences || []), ...report.dialogs]), {smallest:reports.some(report => report.profile === "light")});
+      ...(report.narrowPreferences || []), ...report.dialogs]), {smallest:options.windows !== "full" && reports.some(report => report.profile === "light"), full:options.windows !== "small"});
     if (stale.length) {
       console.error(`No longer cut; remove them from CUT_LEFTOVERS: ${JSON.stringify(stale)}`);
       failures += stale.length;
@@ -955,7 +1050,7 @@ if (require.main === module) {
     const browser = await chromium.launch({...(process.env.CHROME ? {executablePath:process.env.CHROME} : {channel:"chrome"}),
       args:["--allow-file-access-from-files"]});
     const actionStart = argument("--action-start"), actionCount = argument("--action-count");
-    try { await run(browser, {profile:argument("--profile"), output:argument("--output"), preferencesOnly:process.argv.includes("--preferences-only"),
+    try { await run(browser, {profile:argument("--profile"), windows:argument("--windows"), part:argument("--part"), jobs:Number(argument("--jobs")) || 1, output:argument("--output"), preferencesOnly:process.argv.includes("--preferences-only"),
       shortcutsOnly:process.argv.includes("--shortcuts-only"), dialogsOnly:process.argv.includes("--dialogs-only"),
       fixturesOnly:process.argv.includes("--fixtures-only"), fixtureGroup:argument("--fixture-group"), context:argument("--context"),
       actionStart:actionStart === null ? null : Number(actionStart), actionCount:actionCount === null ? null : Number(actionCount)}); }

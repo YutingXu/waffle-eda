@@ -14,7 +14,10 @@ const helperPath = path.join(__dirname, "playwright.cjs");
 // Objects made inside the helper's realm compare by value.
 const plain = value => JSON.parse(JSON.stringify(value));
 
-function load() {
+const BUNDLE = '    disabledFeatures = [\n      // See a page\n      "ThirdPartyStoragePartitioning",\n      "Translate"\n    ].filter(Boolean);';
+const features = own => ["--disable-features=" + ["ThirdPartyStoragePartitioning", "Translate", ...own, "ProactivelySwapBrowsingInstance", "RenderDocument"]];
+
+function load(bundle = BUNDLE) {
   const trace = [];
   const fakeContext = options => ({
     options, scripts: [], listeners: [],
@@ -34,13 +37,16 @@ function load() {
     async launchPersistentContext(dir, options) { trace.push(["persistent", dir, options]); return fakeContext(options); },
   };
   const module = {exports: {}};
+  const fakeRequire = name => {
+    if (name === "node:path" || name === "./packed-mirror.cjs") return require(name);
+    if (name === "node:fs") return {readFileSync: () => bundle};
+    if (name !== "playwright-core") throw Error("unexpected require " + name);
+    return {chromium, devices: {}};
+  };
+  fakeRequire.resolve = name => "/modules/" + name;
   vm.runInNewContext(fs.readFileSync(helperPath, "utf8"), {
-    require(name) {
-      if (name === "./packed-mirror.cjs") return require(name);
-      if (name !== "playwright-core") throw Error("unexpected require " + name);
-      return {chromium, devices: {}};
-    },
-    module, exports: module.exports, Symbol, Object, Promise,
+    require: fakeRequire,
+    module, exports: module.exports, Symbol, Object, Promise, Error,
   }, {filename: helperPath});
   return {pw: module.exports, trace};
 }
@@ -64,9 +70,12 @@ async function pins() {
   assert.equal(page.context.scripts.length, 2);
 
   const persistent = await pw.chromium.launchPersistentContext("/profile", {headless: true});
-  assert.deepEqual(plain(persistent.options), {headless: true, locale: "en-US", timezoneId: "UTC"}, "persistent contexts are pinned");
+  assert.deepEqual(plain(persistent.options), {headless: true, args: features([]), locale: "en-US", timezoneId: "UTC"}, "persistent contexts are pinned");
   assert.equal(persistent.scripts.length, 2);
-  assert.deepEqual(plain(trace.filter(row => row[0] === "launch")), [["launch", {headless: true}]], "launch options are unchanged");
+  assert.deepEqual(plain(trace.filter(row => row[0] === "launch")), [["launch", {headless: true, args: features([])}]], "a reload stays in its process, and Playwright's own features stay off");
+  await pw.chromium.launch({args: ["--one", "--disable-features=Own,Translate"]});
+  assert.deepEqual(plain(trace.findLast(row => row[0] === "launch")), ["launch", {args: ["--one", ...features(["Own"])]}], "a suite's own features join them");
+  await assert.rejects(load("").pw.chromium.launch({}), /no longer finds/, "an update of Playwright that moves its list is told");
 
   // The first init script reports a charging battery, so Automatic Efficiency mode stays off.
   class Navigator {}

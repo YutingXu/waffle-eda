@@ -12,13 +12,15 @@ const {once} = require("node:events");
 const {parseArgs} = require("node:util");
 const {chromium} = require("../support/playwright.cjs");
 const {openSoakPage, collectHeap} = require("./browser-soak.js");
-const {assess, percentile} = require("./soak-trends.js");
+const {assess, percentile, CYCLE} = require("./soak-trends.js");
 const {projectZIP, readProjectZIP} = require("../support/browser-native-project.cjs");
 const {projectFromRecords} = require("../support/native-cad.cjs");
 
 const models = ["board", "schematic"];
-const frameCount = 24;
+// The 95th percentile of 24 frames is their second slowest, which swings from round to round on a slow machine.
+const frameCount = 96;
 const mib = 1048576;
+const mean = values => values.reduce((sum, value) => sum + value, 0) / values.length;
 
 async function openModel(browser, model, dir, pressure) {
   const state = await openSoakPage(browser, pressure), {page} = state;
@@ -253,11 +255,21 @@ async function save(s, marker) {
 async function sample(s, start) {
   const {page, cdp} = s;
   // Render the same view and alternating pan at every checkpoint, with a real refresh between moves.
-  const frames = await page.evaluate(async ({model, frameCount}) => {
+  const {frames, work} = await page.evaluate(async ({model, frameCount}) => {
     const h = WaffleNavHost;
     if (model === "schematic") h.selectDocument("sheet-s1");
     if (document.visibilityState !== "visible") throw Error("Cannot sample a hidden canvas");
     const next = () => new Promise(resolve => requestAnimationFrame(resolve));
+    // A frame's own work ends when a message sent in it arrives, after the page has drawn. The time between
+    // two frames only comes in whole screen refreshes, which hides a slowdown or doubles it.
+    // It begins when the frame is due, or when the frame before has ended if that is later: the frames that catch up
+    // after one delay would count it again, about five times.
+    const work = [], channel = new MessageChannel();
+    let ended = 0;
+    channel.port1.onmessage = event => {
+      const due = Math.max(event.data, ended);
+      work.push((ended = performance.now()) - due);
+    };
     await next();
     let last = await next();
     const result = [];
@@ -266,9 +278,12 @@ async function sample(s, start) {
       h.redraw();
       const now = await next();
       result.push(Math.round((now - last) * 100) / 100);
+      channel.port2.postMessage(now);
       last = now;
     }
-    return result;
+    while (work.length < frameCount) await next();
+    channel.port1.close();
+    return {frames: result, work};
   }, {model: s.model, frameCount});
   const heapBytes = await collectHeap(cdp);
   const dom = await cdp.send("Memory.getDOMCounters");
@@ -291,7 +306,8 @@ async function sample(s, start) {
   }, s.model);
   const row = {t: (performance.now() - start) / 1000, heapMiB: heapBytes / mib,
     domNodes: dom.nodes, detachedNodes: detached, documents: dom.documents, listeners: dom.jsEventListeners,
-    workers: page.workers().length, ...u, frames, frameP95: percentile(frames, .95)};
+    workers: page.workers().length, ...u, frames, frameP95: percentile(frames, .95),
+    frameMean: mean(frames), workMean: mean(work), workTop: mean([...work].sort((a, b) => b - a).slice(0, Math.ceil(work.length / 10)))};
   if (s.model === "schematic") row.settledSheets = s.visited.size;
   s.samples.push(row);
   s.counts.frames += frames.length;
@@ -300,7 +316,7 @@ async function sample(s, start) {
 
 async function exercise(s, round, start, ci) {
   const change = await edit(s, round, ci);
-  const phase = round % 6;
+  const phase = round % CYCLE;
   if (s.model === "board" && phase === 0) await repour(s);
   if (s.model === "board" && phase === 1) await drc(s);
   await autosave(s, change, phase === 2);
@@ -308,7 +324,8 @@ async function exercise(s, round, start, ci) {
   if (phase === (s.model === "board" ? 3 : 4)) await compare(s);
   const row = await sample(s, start);
   console.log(s.model, "round", round + 1, "elapsed", row.t.toFixed(1), "heap MiB", row.heapMiB.toFixed(1),
-    "DOM", row.domNodes, "detached", row.detachedNodes, "undo bytes", row.undoBytes, "workers", row.workers, "frame p95 ms", row.frameP95);
+    "DOM", row.domNodes, "detached", row.detachedNodes, "undo bytes", row.undoBytes, "workers", row.workers, "frame p95 ms", row.frameP95,
+    "mean", row.frameMean.toFixed(1), "work", row.workMean.toFixed(1), "slowest tenth", row.workTop.toFixed(1));
 }
 
 async function main() {
@@ -333,18 +350,28 @@ async function main() {
     report.started = new Date().toISOString();
     console.log("START", report.started, JSON.stringify(report.fixtures), "Chrome", report.chrome, "duration", seconds);
     let round = 0;
+    const exerciseAll = async () => { for (const s of sessions) await exercise(s, round, start, ci); round++; };
+    const pause = async until => { await sleep(Math.max(0, Math.min(Math.max(start + round * cadence, performance.now() + 1000), until) - performance.now())); };
     while (true) {
-      for (const s of sessions) await exercise(s, round, start, ci);
-      round++;
+      await exerciseAll();
       if (sessions.every(s => s.samples.at(-1).t >= seconds)) break;
-      const next = Math.max(start + round * cadence, performance.now() + 1000);
-      await sleep(Math.max(0, Math.min(next, end) - performance.now()));
+      await pause(end);
+    }
+    const judge = async s => {
+      s.summary = assess(s.samples, seconds, s.model, await s.page.evaluate(() => WaffleUndoStore.limits.MAX_STEPS));
+      return s.summary;
+    };
+    for (const s of sessions) await judge(s);
+    const unsure = sessions.filter(s => s.summary.again);
+    if (unsure.length) {
+      for (const s of unsure) console.log("AGAIN after one more cycle:", s.model, s.summary.failures.join("; "), JSON.stringify(s.summary.trends));
+      for (let i = 0; i < CYCLE; i++) { await pause(Infinity); await exerciseAll(); }
+      for (const s of unsure) await judge(s);
     }
     report.elapsedSeconds = (performance.now() - start) / 1000;
     report.ended = new Date().toISOString();
     for (const s of sessions) {
-      const stepLimit = await s.page.evaluate(() => WaffleUndoStore.limits.MAX_STEPS);
-      const summary = assess(s.samples, seconds, s.model, stepLimit);
+      const {summary} = s;
       report.results[s.model] = {...summary, counts: s.counts, visitedDocuments: s.visited.size, maxUndoChain: s.maxUndoChain, workerLifecycle: s.workers};
       const {failures} = summary;
       for (const key of ["edits", "undos", "redos", "comparisons", "saves", "autosaves", "frames",

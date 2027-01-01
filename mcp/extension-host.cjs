@@ -29,7 +29,7 @@ function permissionFlag(execArgv) {
 
 function createWorkerProcess(source, config) {
   const child = spawn(process.execPath, [permissionFlag(process.execArgv), "--allow-fs-read=" + WORKER_PATH, WORKER_PATH], {
-    stdio: ["pipe", "pipe", "ignore"],
+    stdio: ["pipe", "pipe", "pipe"],
     // On Windows libuv adds SYSTEMROOT and the other variables a process needs to start from this host's
     // environment, which board_runner.sandbox_env already reduced to exactly those.
     env: {},
@@ -42,6 +42,8 @@ function createWorkerProcess(source, config) {
     terminated: false,
     config,
     inline: false,
+    // Its end is reported below: a slow start (a cold disk, a virus scan) is no failure (extensions.js start).
+    reportsEnd: true,
     postMessage(m) {
       sendLine({t: "msg", text: JSON.stringify(m, __enc)});
     },
@@ -87,11 +89,14 @@ function createWorkerProcess(source, config) {
     activeWorkers.delete(child);
     if (!outer.terminated) outer.onerror?.({message: err?.message || String(err)});
   });
-  child.on("close", code => {
+  let said = "";
+  child.stderr.setEncoding("utf8").on("data", chunk => { said = (said + chunk).slice(0, 2000); });
+  child.on("close", (code, signal) => {
     activeWorkers.delete(child);
-    if (!outer.terminated && code && code !== 0) {
-      outer.onerror?.({message: "Extension worker exited with code " + code});
-    }
+    if (outer.terminated) return;
+    const why = said.split("\n").map(line => line.trim()).find(line => /^(\w*Error|FATAL ERROR)\b/.test(line));   // (else a path or a stack)
+    outer.onerror?.({message: "The extension process ended " + (signal ? "on " + signal : "with exit code " + code) +
+      (why ? ": " + why : ".")});
   });
 
   sendLine({t: "init", source: String(source || "")});

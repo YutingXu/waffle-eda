@@ -762,7 +762,7 @@ globalThis.WaffleAltiumExport = (() => {
     const Atr = A(), doc = typeof requested === "string" ? project.documents.find(d => d.id === requested) : requested;
     if (doc?.kind !== "pcb") throw Error("Choose a PCB layout to export.");
     const docKey = fileName(doc.name, ".PcbDoc");
-    const defs = new Map(project.library.map(d => [d.id, d])), notes = notebook(), report = observer ? observer.diagnostics(notes.add) : notes.add, text = s => clean(s);
+    const defs = new Map(project.library.map(d => [d.id, d])), notes = notebook(), report = observer ? observer.diagnostics(notes.add) : notes.add, text = s => clean(s), length = mm => Atr.units.format(mm, project.units, 4);
     const linkId = linkIds(project);
     names ||= footprintNames(project, observer, report);
     nets ||= netNames(project, observer, report);
@@ -774,7 +774,7 @@ globalThis.WaffleAltiumExport = (() => {
     // already in Altium's workspace keep their absolute coordinates.
     const ext = Atr.docBounds?.(doc, defs) || Atr.bounds(doc.outline?.length ? doc.outline : [[0, 0]]) || [0, 0, 0, 0];
     const step = 2.54, sx = ext[0] < 0 ? Math.ceil((25.4 - ext[0]) / step) * step : 0, sy = -ext[3] < 0 ? Math.ceil((25.4 + ext[3]) / step) * step : 0;
-    if (sx || sy) report("Board coordinates were shifted by (" + +sx.toFixed(4) + " mm, " + +(-sy).toFixed(4) + " mm) to keep all primitives in Altium's positive workspace.");
+    if (sx || sy) report("Board coordinates were shifted by (" + length(sx) + ", " + length(-sy) + ") to keep all primitives in Altium's positive workspace.");
     const X = v => mil(v + sx), Y = v => mil(sy - v), XY = (kx, ky, p) => [[kx, X(p[0])], [ky, Y(p[1])]];
     // Two vertices are one only when the file writes them as one: a closing vertex a few nanometres from the first is the source's own.
     const sameTick = (a, b) => X(a[0]) === X(b[0]) && Y(a[1]) === Y(b[1]);
@@ -967,7 +967,7 @@ globalThis.WaffleAltiumExport = (() => {
       const stackLayer = copper.find(c => c.key === l);
       if (pours.some(i => typeof i.boardClearance === "number" && Number.isFinite(i.boardClearance))) pullback.set(l, values.at(-1));
       else if (Number.isFinite(stackLayer?.pullback) && stackLayer.pullback >= 0) pullback.set(l, stackLayer.pullback);
-      if (pullback.has(l) && values.length > 1) report("The plane pours on " + l + " have different board edge clearances (" + values.map(v => +v.toFixed(4) + " mm").join(", ") + "); its pullback is the largest.");
+      if (pullback.has(l) && values.length > 1) report("The plane pours on " + l + " have different board edge clearances (" + values.map(length).join(", ") + "); its pullback is the largest.");
       const signal = doc.items.filter(i => i.layer === l && (i.kind === "track" || (i.kind === "graphic" && !i.planeVoid) || i.kind === "polygon" && !i.powerPlane && !i.cutout && stackLayer?.type !== "Plane")).length;
       if (signal) report(l + " is internal plane " + planes.get(l) + " but also holds " + signal + (signal === 1 ? " track, shape or positive pour; it is" : " tracks, shapes or positive pours; they are") + " written to " + layerOf(l) + ", which is not in the layer stack.");
     }
@@ -1014,8 +1014,8 @@ globalThis.WaffleAltiumExport = (() => {
         board.push(["LAYER" + id + "DIELTYPE", diel.length && diel.every(l => l.dielectric === "Prepreg") ? 2 : 1], ["LAYER" + id + "DIELCONST", n4(constant)], ["LAYER" + id + "DIELHEIGHT", mil(h)],
           ["LAYER" + id + "DIELMATERIAL", text(materials.size > 1 ? "Composite dielectric" : [...materials][0] || "FR-4")]);
         if (diel.length > 1) report("The " + diel.length + " dielectrics between " + (layer.name || key) + " and " + (list[b].name || chain[k + 1]) + " are written as one of the same height and capacitance (" +
-          diel.map(l => (l.name || l.type) + " " + +l.thickness.toFixed(4) + " mm, Dk " + dk(l)).join("; ") + " as " + +h.toFixed(4) + " mm, Dk " + +constant.toFixed(3) + ").");
-        else if (stack && !diel.length) report("No dielectric is set below " + (layer?.name || key) + ". The file gives it " + +h.toFixed(4) + " mm of FR-4.");
+          diel.map(l => (l.name || l.type) + " " + length(l.thickness) + ", Dk " + dk(l)).join("; ") + " as " + length(h) + ", Dk " + +constant.toFixed(3) + ").");
+        else if (stack && !diel.length) report("No dielectric is set below " + (layer?.name || key) + ". The file gives it " + length(h) + " of FR-4.");
       }
     });
     // Drill pairs (real Altium LAYERPAIR<n>LOW / LAYERPAIR<n>HIGH) and backdrill pairs.
@@ -1186,16 +1186,10 @@ globalThis.WaffleAltiumExport = (() => {
       } else {
         let ring = raw ? raw[0] : points.length > 3 && sameTick(points[0], points.at(-1)) ? points.slice(0,-1) : points;
         if (!raw && ring.length >= 3 && !extra.some(f => f[0] === "WAFFLE.CUSTOMPAD")) {
-          // Match pcb-import.js bridgeHoles winding (area >= 0 in screen coords) and canonicalize start vertex for fixed-point export.
+          // The winding pcb-import.js bridgeHoles gives a ring; where it starts is left as it is.
           let area = 0;
           for (let k = 0; k < ring.length; k++) { const a = ring[k], b = ring[(k + 1) % ring.length]; area += a[0] * b[1] - b[0] * a[1]; }
-          ring = area >= 0 ? ring.slice() : ring.slice().reverse();
-          let best = 0;
-          for (let k = 1; k < ring.length; k++) {
-            const p = ring[k], q = ring[best];
-            if (p[0] < q[0] - 1e-9 || (Math.abs(p[0] - q[0]) <= 1e-9 && p[1] < q[1] - 1e-9)) best = k;
-          }
-          if (best) ring = [...ring.slice(best), ...ring.slice(0, best)];
+          if (area < 0) ring = ring.slice().reverse();
         }
         fields.push(["MAINCONTOURVERTEXCOUNT",ring.length]);vertices(ring,"M");
       }
@@ -1977,7 +1971,7 @@ globalThis.WaffleAltiumExport = (() => {
             }
             instanceEntries.push({doc: d, inst, outName, refOverrides});
           }
-          if (seeds.has(d.id)) diagnostics.push(d.name + ": Multi-instance sheet with per-instance designators was written once for each of its places (" + insts.length + ") to keep the exact designators.");
+          if (seeds.has(d.id)) diagnostics.push(d.name + ": written as one Altium sheet for each place it is used (" + insts.length + "), because its parts have other designators in each.");
         }
         for (const [docId, nm] of docFileNames) rootInstByDoc.set("file:" + docId, nm);
       } catch { /* silent: probe (hierarchy expansion skipped if hierarchy graph unavailable) */ }

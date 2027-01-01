@@ -152,7 +152,8 @@ const before = inventory(p, initial.report);
 const command = (op, args, body) => JSON.parse(WaffleHeadless(JSON.stringify({op, args}), body));
 command("load", {digest:fixture.revision}, JSON.stringify(p));
 const erc = command("erc", {limit:0});
-const results = command("drc", {document_id:board.id, limit:0});
+// Every check, not only those the source's own batch run selects: a check left out must not read as clean.
+const results = command("drc", {document_id:board.id, limit:0, all_checks:true});
 const drc = {};
 // Individual result rows are paged. The per-rule totals include every finding.
 for (const rule of results.rules) drc[rule.type] = (drc[rule.type] || 0) + rule.count;

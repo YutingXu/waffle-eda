@@ -32,6 +32,7 @@ import os
 import re
 import sys
 import zlib
+from collections import Counter
 
 from asset_files import app_source_files, app_source_name
 from command_rows import load as load_commands
@@ -659,11 +660,11 @@ def generate():
 def problems(cat, en, locales, uses):
     out = []
     # define() keys must be used somewhere other than their table.
+    named = Counter(name for src in uses.values() for name in re.findall(r'"(?=([^"\n]+)")', src))
     for key, (text, locs) in cat.fixed.items():
         if key.startswith(("cmd.", "plural.")):
             continue
-        n = sum(src.count('"' + key + '"') for src in uses.values())
-        if n < 2:
+        if named[key] < 2:
             out.append("unused define() key %s (%s): call t(%r)" % (key, locs[0], key))
     for lid, data in locales.items():
         if lid in ("en", PSEUDO):

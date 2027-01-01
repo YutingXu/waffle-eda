@@ -86,7 +86,12 @@ function exact(p){
   const {p,b,o,lib}=example([surround,later,bottom]);P.apply(b,lib,o);
   const untouched=b.pcbDrawing.pours.find(r=>r.polygon===bottom.id);
   const l=[[0,0],[50,0],[50,8],[8,8],[8,50],[0,50]];
+  const signed=b.pcbDrawing.pourSignatures.later;
   surround.points=l;P.apply(b,lib,{...o,only:["earlier"]});
+  assert.deepEqual(P.stale(b,lib,o),[],"a run of the earlier pour takes in the one its copper leaves stale");
+  assert(ink(b.pcbDrawing.pours.filter(r=>r.polygon==="later"),27,27));
+  // As a board that has only the earlier one's new copper.
+  b.pcbDrawing.pours=b.pcbDrawing.pours.filter(r=>r.polygon!=="later");b.pcbDrawing.pourSignatures.later=signed;
   assert.deepEqual(P.stale(b,lib,o),["later"],"a partly repoured earlier outline exposes the previously empty area");
   assert.deepEqual(P.outputCopper(b,lib,o).regions,board(exact(p)).pcbDrawing.pours);
   for(const outline of [l,box(0,0,50,50),l]){
