@@ -26,7 +26,8 @@ const {references} = require("./census-report.cjs");
 
 const FIXTURES = [
   {id:"kicad-demo", files:["tests/fixtures/import/demo.kicad_pcb", "tests/fixtures/import/demo.kicad_pro"]},
-  {id:"kicad-census", files:["tests/fixtures/census/kicad/census.kicad_pcb", "tests/fixtures/census/kicad/census.kicad_pro"]}
+  {id:"kicad-census", files:["tests/fixtures/census/kicad/census.kicad_pcb", "tests/fixtures/census/kicad/census.kicad_pro"]},
+  {id:"kicad-two-layer", files:["tests/fixtures/census/kicad/two-layer.kicad_pcb"]}
 ];
 
 // ------------------------------------------------------------------ census
@@ -281,13 +282,14 @@ const EDGE_LOCK = /^Locks on board outline drawings not kept\b/;
 function layerOk(ctx, e, t, v) {
   const w = layerOf(e, t);
   if (w == null) return false;
+  if (w === "package") return v === (ctx.target.get(footprintOf(e)).layer === "Bottom" ? "B.Fab" : "F.Fab");
   const cu = copperName(v);
   if (cu) return w === cu;
   if (!ctx.layers.get(v)?.has(w)) return false;
   for (const [k, s] of ctx.layers) if (k !== v && s.has(w)) return false;
   return true;
 }
-// Footprint drawings on a fabrication layer become the package outline, which has no layer.
+// Footprint drawings on the fabrication layer of the part's side become the package outline, which has no layer and is on that side.
 const layerOf = (e, t) => !t ? null : /^(footprint|module)\//.test(e.kind) && !/\/zone/.test(e.kind) ? t.layer || t.style : t.layer;
 
 // Board graphics: the record the importer wrote for one drawing, by geometry.
@@ -360,7 +362,7 @@ const TEXT = {
   }},
   "effects.hide":{held:(v, t) => t.hidden === yes(v)}, hide:{held:(v, t) => t.hidden === yes(v)},
   unlocked:{held:(v, t) => t.upright === !yes(v)},
-  layer:layerField, uuid:{outside:ID}
+  layer:layerField, uuid:{outside:ID}, "render_cache*":{outside:"The outlines of the text's letters, which KiCad draws again from the text and its font."}
 };
 function fieldLabel(e, ctx) {
   const fp = footprintOf(e), part = fp && ctx.target.get(fp);
@@ -629,7 +631,7 @@ const ZONE = {
     locked:{held:every((v, t) => !!t.locked === yes(v))},
     hatch:{outside:HATCH},
     priority:{held:every((v, t) => t.pourIndex === -+v)},
-    connect_pads:{held:every((v, t, e, ctx) => v === "yes" ? t.connectStyle === "direct" : v === "no" ? t.connectStyle === "none" : v === "thru_hole_only" && t.connectStyle === "relief" &&
+    connect_pads:{outside:ruleArea, held:every((v, t, e, ctx) => v === "yes" ? t.connectStyle === "direct" : v === "no" ? t.connectStyle === "none" : v === "thru_hole_only" && t.connectStyle === "relief" &&
       ctx.entries.filter(x => /\/pad$/.test(x.kind) && x.file === e.file && x.fields.zone_connect === undefined && footprintOf(x).fields.zone_connect === undefined)
         .every(x => joinsOf(x, ctx).every(j => j.pour !== t || j.style === joinStyle(x, 3))))},
     // KiCad fills at the larger of the zone's clearance and the rules'.
@@ -737,6 +739,25 @@ function inherited(owner, ctx, key, test, board) {
 function rule(ctx, type, test) { return (ctx.model.rules?.list || []).some(r => r.type === type && test(r)); }
 const scopeAll = r => r.scope?.source === "object";
 
+// 3D models: the n-th named one of a footprint is the n-th of its definition, with the same file name.
+const MODEL = {
+  locate(e, ctx) {
+    const fp = ctx.defs.get(ctx.target.get(footprintOf(e))?.def)?.footprint, siblings = ctx.entries.filter(x => x.parent === e.parent && x.kind === e.kind && x.fields.path);
+    const more = (fp?.model3d?.more || []).map(({modelId, ...pose}) => ({...fp.bodyModels?.find(m => m.id === modelId), ...pose}));
+    const model = [fp?.model3d, ...more][siblings.indexOf(e)], base = p => String(p).split(/[\\/]/).pop().replace(/\.wrl$/i, ".step");
+    return model && base(model.file) === base(e.fields.path) ? model : null;
+  },
+  fields:{
+    // A path without a variable starts at the project folder.
+    path:{held:(v, t) => [v, "${KIPRJMOD}/" + v].includes(t.link || t.file), reason:/VRML reference points to a STEP file|Only the file name is kept|stored inside the KiCad file/i},
+    "offset.xyz":{held:(v, t) => xyz(t.offset, v)}, "at.xyz":{held:(v, t) => xyz(t.offset, v.map(n => n * 25.4))},  // KiCad 5 wrote inches
+    "rotate.xyz":{held:(v, t) => t.rotation.every((r, k) => angle(r, -v[k]))},
+    "scale.xyz":{held:(v, t) => xyz(t.scale || [1, 1, 1], v), reason:/mirrors the model with its negative scale/i},
+    hide:{held:(v, t) => !!t.hidden === yes(v)}, opacity:{held:v => +v === 1, reason:/opacity of the model is not kept/i}
+  }
+};
+const xyz = (p, v) => p?.length === 3 && p.every((n, k) => near(n, v[k]));
+
 const KINDS = {
   kicad_pcb:{locate:(e, ctx) => ctx.doc(e.file), fields:{version:{outside:FORMAT}, generator:{outside:FORMAT}, generator_version:{outside:FORMAT}, host:{outside:FORMAT}}},
   general:{locate:(e, ctx) => ctx.doc(e.file), fields:{thickness:num(t => t.thickness), legacy_teardrops:{outside:LEGACY_TD}}},
@@ -747,7 +768,9 @@ const KINDS = {
     fields:{
       ordinal:{outside:"KiCad's fixed number for this layer name; the name identifies the layer."},
       name:{held:(v, d) => !!copperName(v) && !!d.stackup?.layers.some(l => l.key === copperName(v)), reason:/native layer/i},
-      type:{held:(v, d, e) => { const k = copperName(e.fields.name), l = d.stackup?.layers.find(x => x.key === k); return !!l && (v === "signal" ? l.type === "Signal" : v === "power" ? l.type === "Plane" : false); }, reason:/mixed layer imports as a signal layer/i,
+      // A board of two signal layers needs no stored layer stack.
+      type:{held:(v, d, e, ctx) => { const k = copperName(e.fields.name), l = d.stackup?.layers.find(x => x.key === k); return l ? v === "signal" ? l.type === "Signal" : v === "power" && l.type === "Plane" :
+        !d.stackup && v === "signal" && ctx.entries.filter(x => x.kind === "layers/layer" && x.file === e.file && copperName(x.fields.name)).length === 2; }, reason:/mixed layer imports as a signal layer/i,
         outside:e => !copperName(e.fields.name) && e.fields.type === "user" && "A technical layer's type is always user; the layer name sets its role."},
       user_name:{reason:/custom layer names/i}
     }
@@ -792,7 +815,7 @@ const KINDS = {
   },
   footprint:FOOTPRINT, module:FOOTPRINT,
   "footprint/property":FIELD_TEXT, "footprint/fp_text":FIELD_TEXT,
-  "footprint/pad":PAD, "module/pad":PAD,
+  "footprint/pad":PAD, "module/pad":PAD, "footprint/model":MODEL, "module/model":MODEL,
   segment:{
     locate:(e, ctx) => ctx.source.get(String(e.fields.uuid || e.fields.tstamp || "").toLowerCase()) || null,
     fields:{

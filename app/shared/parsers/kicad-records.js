@@ -388,6 +388,12 @@ globalThis.WaffleKiCadRecords = (() => {
     return "";
   }
 
+  // A symbol's datasheet, search words and footprint filters, as its definition's parameters hold them. props: its fields by name.
+  function symbolParameters(props) {
+    const text = key => String(props[key] ?? "").trim(), datasheet = text("Datasheet");
+    return Object.fromEntries([["DATASHEET", datasheet === "~" ? "" : datasheet], ["Keywords", text("ki_keywords")], ["Footprint filters", text("ki_fp_filters")]].filter(([, value]) => value));
+  }
+
   // ---------------------------------------------------------------- 3D models of a footprint
   // The (model ...) records of a footprint (board file, library file) -> {kept: {model3d, bodyModels}, rows}. The first is the
   // footprint's model3d, {file, link?, offset, rotation, scale?, hidden?}; the others are in model3d.more, each with its own pose, and name their
@@ -442,7 +448,7 @@ globalThis.WaffleKiCadRecords = (() => {
     PAD_SHAPES_FROM_KICAD, signedArea, parametricPad,
     PIN_ELECTRICAL_FROM_KICAD, PIN_ELECTRICAL_TO_KICAD, kicadPinElectricalToWaffle, wafflePinElectricalToKiCad,
     kicadPinStyleToWaffle, wafflePinStyleToKiCad, LABEL_IO_FROM_KICAD,
-    nameFor, safeName, footprintId, sourceUuid, repeatedSources, symbolUuid, sheetSymbolUuid, sheetUuid, keyOf, sourceKey, keyUuid, settledMid, datasheetOf
+    nameFor, safeName, footprintId, sourceUuid, repeatedSources, symbolUuid, sheetSymbolUuid, sheetUuid, keyOf, sourceKey, keyUuid, settledMid, datasheetOf, symbolParameters
   });
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleKiCadRecords;

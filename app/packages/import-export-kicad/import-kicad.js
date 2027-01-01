@@ -889,7 +889,7 @@ globalThis.WaffleKiCadImport = (() => {
           if (!prim) return;
           if (ln === "Edge.Cuts") { edge(prim, p => A.world(p, item)); return; }
           if (!l) { notes.add("Footprint graphics on unsupported layer " + ln + " omitted"); return; }
-          const width = prim.dot ? 0 : strokeWidth(k), style = /^Mechanical 1[34]$/.test(l) ? "package" : l === "Silk" || l === "Bottom silk" ? "silk" : "body";
+          const width = prim.dot ? 0 : strokeWidth(k), style = l === (side === "Bottom" ? "Mechanical 14" : "Mechanical 13") ? "package" : l === "Silk" || l === "Bottom silk" ? "silk" : "body";
           const layer = style === "package" ? {} : {layer: l};
           shapes.push(...openMask(prim.circle ? {kind: "circle", x: r4(prim.circle.c[0]), y: r4(prim.circle.c[1]), r: r4(prim.circle.r), width, style, ...layer, ...(prim.fill ? {fill: true} : {})} :
             {kind: "path", points: prim.points.map(P), ...drawnArc(prim.arc), ...("bezier" in prim && prim.bezier ? {bezier: prim.bezier} : {}), style, width, ...layer, closed: !!prim.closed, fill: !!prim.fill,
@@ -1921,9 +1921,14 @@ globalThis.WaffleKiCadImport = (() => {
           const geo = symbolGeometry(lib, observeLib), libName = nameOf(String(val(k, "lib_id") || libId));
           const def = defs.add({id: A.id(), name: libName, description: lp.Description || lp.ki_description || "",
             category: "KiCad symbols", prefix: (lp.Reference || ref).replace(/[?\d]+$/, "") || "U", value: lp.Value || value,
-            symbol: geo.symbol, ...(geo.schDrawing ? {schDrawing: geo.schDrawing} : {}), footprintName: nameOf(footprint), parameters: lp.Datasheet && lp.Datasheet !== "~" ? {DATASHEET: lp.Datasheet} : {}, sourceName: name}, key);
+            symbol: geo.symbol, ...(geo.schDrawing ? {schDrawing: geo.schDrawing} : {}), footprintName: nameOf(footprint), parameters: KR.symbolParameters(lp), sourceName: name}, key);
           symbols.set(key, entry = {def, parts: geo.parts});
-          if (observeLib) { seenLibs.add(lib); audit.record("symbol-definition", "kept", lib, def); }
+          if (observeLib) {
+            seenLibs.add(lib); audit.record("symbol-definition", "kept", lib, def);
+            // A part has the fields KiCad copied to its symbol.
+            for (const p of all(lib, "property")) if (String(p[2] ?? "").trim() && !fields[p[1]] && !isPrivate(p) && !/^(Reference|Value|Footprint|Datasheet|Description|ki_.*)$/.test(p[1]))
+              audit.record("component-field", "dropped", p, null, "The placed symbol does not have this field of its library symbol.");
+          }
         }
         const def = entry.def, parameters = {};
         for (const key of Object.keys(fields)) if (!["Reference", "Value", "Footprint"].includes(key) && fields[key][2]) F().put(parameters, key === "Datasheet" ? "DATASHEET" : key, String(fields[key][2]));
@@ -2030,6 +2035,12 @@ globalThis.WaffleKiCadImport = (() => {
           reason = head === "bus_alias" ? aliasReason : ["part", "wire", "bus", "busentry", "sheetsymbol", "junction", "graphic", "label", "netlabel"].includes(kind) ? malformed : unsupported;
         }
         audit.record(kind, !item && head !== "bus_alias" ? "dropped" : reason ? "approximated" : "kept", k, item, reason);
+        // KiCad works out the pages a global label is on (INTERSHEET_REFS) itself.
+        if (["label", "global_label", "hierarchical_label"].includes(head)) {
+          audit.children(k, audit.address(k));
+          for (const f of all(k, "property")) if (!CLASS_FIELD.test(f[1]) && f[2] !== "${INTERSHEET_REFS}" && String(f[2] ?? "").trim())
+            audit.record("component-field", "dropped", f, null, "A label keeps its net class and no other field.");
+        }
         if (item?.kind === "sheetsymbol" && item.file) {
           let links = sheetLinks.get(doc);
           if (!links) sheetLinks.set(doc, links = []);

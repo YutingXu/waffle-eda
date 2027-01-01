@@ -120,6 +120,21 @@ const CASES = [
   ["kicad-census", "kicad_pro/board/design_settings/rules.min_copper_edge_clearance", m => { for (const i of pcb(m).items) if (i.kind === "polygon") i.boardClearance += 0.1; }],
   // User.1 keeps a layer of its own, beside the Dwgs.User objects on Mechanical 1.
   ["kicad-census", "gr_arc.layer", m => { for (const i of pcb(m).items) if (i.layer === "Mechanical 32") i.layer = "Mechanical"; }],
+  // a board without a stored layer stack, a part on each side, models and escaped text
+  ["kicad-two-layer", "layers/layer.type", m => { pcb(m).stackup = {layers: [{type: "Plane", key: "Top"}, {type: "Signal", key: "Bottom"}]}; }],
+  ["kicad-two-layer", "footprint/fp_line.layer", m => { part(m, "J1").layer = "Top"; }],
+  ["kicad-two-layer", "footprint/fp_line.layer", m => { const s = footprint(m, "J1").shapes.find(s => s.layer === "Mechanical 13"); delete s.layer; s.style = "package"; }],
+  ["kicad-two-layer", "gr_text", m => { for (const i of pcb(m).items) if (i.kind === "label") i.text = i.text.trim(); }],
+  ["kicad-two-layer", "gr_text", m => { for (const i of pcb(m).items) if (i.kind === "label") i.text = i.text.replace(/\n/g, "n"); }],
+  ["kicad-two-layer", "footprint/model", m => { delete footprint(m, "SW1").model3d; }],
+  ["kicad-two-layer", "footprint/model", m => { footprint(m, "SW1").model3d.more.shift(); }],
+  ["kicad-two-layer", "footprint/model.path", m => { footprint(m, "SW1").bodyModels[0].link = "${KIPRJMOD}/knob.step"; }],
+  ["kicad-two-layer", "footprint/model.offset.xyz", m => { footprint(m, "SW1").model3d.more[0].offset[2] = 0; }],
+  ["kicad-two-layer", "footprint/model.rotate.xyz", m => { footprint(m, "SW1").model3d.more[0].rotation[0] *= -1; }],
+  ["kicad-two-layer", "footprint/model.scale.xyz", m => { delete footprint(m, "SW1").model3d.more[0].scale; }],
+  ["kicad-two-layer", "footprint/model.hide", m => { delete footprint(m, "SW1").model3d.more[0].hidden; }],
+  ["kicad-two-layer", "footprint/model.path", (m, r) => rewriteReport(r, /VRML reference/i)],
+  ["kicad-two-layer", "footprint/model.opacity", (m, r) => rewriteReport(r, /opacity of the model/i)],
   // reported: the row passes only while the Import Report names the property or note
   ["kicad-census", "footprint.placed", (m, r) => rewriteReport(r, /placed mark is not kept/i)],
   ["kicad-census", "footprint.attr.exclude_from_pos_files", (m, r) => rewriteReport(r, /exclusion from position files is not kept/i)],

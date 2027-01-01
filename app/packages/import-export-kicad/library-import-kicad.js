@@ -131,13 +131,7 @@ globalThis.WaffleLibraryImportKiCad = (() => {
     return {def, footprint, fpFilters, unkept, derived: chain.length > 1};
   }
   function searchParameters(props) {
-    const parameters = {};
-    const ds = str(props.Datasheet).trim();
-    if (ds && ds !== "~") parameters.DATASHEET = ds;
-    const keywords = str(props.ki_keywords).trim();
-    if (keywords) parameters.Keywords = keywords;
-    const filters = str(props.ki_fp_filters).trim();
-    if (filters) parameters["Footprint filters"] = filters;
+    const parameters = KR.symbolParameters(props);
     for (const [k, v] of Object.entries(props)) if (!/^(Reference|Value|Footprint|Datasheet|Description|ki_.*)$/.test(k) && v && v !== "~") parameters[k] = v;
     return parameters;
   }

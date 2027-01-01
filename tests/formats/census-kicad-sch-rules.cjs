@@ -34,9 +34,12 @@ function approximate(result, object, reason) {
     if (touched) row.references = refs.map(({file, object, ...rest}) => ({...rest, source:{file, object}}));
   }
 }
+const dropReport = (result, kind) => { result.report.kinds = result.report.kinds.filter(k => k.kind !== kind); };
 const hasReason = (result, re) => (result.report?.kinds || []).some(k => references(k).some(r => r.status === "approximated" && re.test(r.reason || "")));
 
-const M = "kicad-sch-multi";
+const M = "kicad-sch-multi", C = "kicad-sch-census";
+const symbolOf = (m, ref) => def(m, part(m, ref)).symbol, pinOf = (m, ref, number) => symbolOf(m, ref).pins.find(p => p.number === number);
+const arcs = (m, ref) => symbolOf(m, ref).shapes.filter(s => s.arc);
 const CASES = [
   // placed symbols: position, rotation, mirror axis and the pins they place
   [M, "symbol", m => { part(m, "R1").x += 1.27; }],  // a placed symbol is found by its position
@@ -55,6 +58,31 @@ const CASES = [
   [M, "lib_symbols/symbol/symbol/pin.name", m => { for (const p of def(m, part(m, "U1", 1)).symbol.pins) if (p.name === "+") p.name = "P"; }],
   [M, "lib_symbols/symbol/symbol/rectangle", m => { const s = def(m, part(m, "R1")).symbol.shapes.find(x => x.kind === "path" && x.points?.length >= 4); s.points[0][0] += 0.5; }],
   [M, "lib_symbols/symbol/property.value", m => { def(m, part(m, "R1")).parameters.DATASHEET = "elsewhere.pdf"; def(m, part(m, "R1")).prefix = "X"; }],
+  // search words, filters and fields of a library symbol
+  [C, "lib_symbols/symbol/property.value", m => { delete def(m, part(m, "FL1")).parameters.Keywords; }],
+  [C, "lib_symbols/symbol/property.value", m => { def(m, part(m, "FL1")).parameters["Footprint filters"] = "L_*"; }],
+  [C, "lib_symbols/symbol/property.name", m => { pinOf(m, "FL1", "1").partSwapGroup = "1"; }],  // ki_locked
+  [C, "lib_symbols/symbol/property.value", m => { part(m, "FL1").parameters.Height = "2"; }],
+  [C, "lib_symbols/symbol/property.value", (m, r) => dropReport(r, "component-field")],  // "Shelf", which the placed symbol does not have
+  // a copy of a library symbol changed in its sheet
+  [C, "symbol.lib_name", m => { part(m, "FL3").def = part(m, "FL1").def; }],
+  [C, "lib_symbols/symbol/symbol/rectangle", m => { part(m, "FL2").def = part(m, "FL1").def; }],
+  [C, "lib_symbols/symbol.lib_id", m => { def(m, part(m, "FL2")).name = "Filter_1"; }],
+  // arcs: the circle and its ends, not any path
+  [C, "lib_symbols/symbol/symbol/arc", m => { for (const s of arcs(m, "FL1")) delete s.arc; }],
+  [C, "lib_symbols/symbol/symbol/arc", m => { arcs(m, "FL1")[0].arc.r += .05; }],
+  [C, "lib_symbols/symbol/symbol/arc.mid", m => { const [, top, bottom] = arcs(m, "FL1"); bottom.arc = {...top.arc}; }],  // both halves the same one
+  [C, "lib_symbols/symbol/symbol/arc", m => { arcs(m, "FL1")[3].arc.end += 20; }],
+  // a pin's bubble, clock wedge and other ends, and its length
+  [C, "lib_symbols/symbol/symbol/pin.shape", m => { delete pinOf(m, "FL1", "2").clock; }],
+  [C, "lib_symbols/symbol/symbol/pin.shape", m => { pinOf(m, "FL1", "3").clock = true; }],
+  [C, "lib_symbols/symbol/symbol/pin.length", m => { pinOf(m, "FL1", "3").length = 5.08; }],
+  [C, "lib_symbols/symbol/symbol/text", m => { symbolOf(m, "FL1").shapes.find(s => s.text === "in").y -= .5; }],
+  [C, "lib_symbols/symbol/symbol/text.at", m => { symbolOf(m, "FL1").shapes.find(s => s.text === "out").angle = 0; }],
+  // a label's net class, and a field it has no place for
+  [C, "global_label/property.value", m => { delete first(m, "offsheet").netClass; }],
+  [C, "label/property.value", m => { first(m, "netlabel").netClass = "Slow"; }],
+  [C, "label/property.name", (m, r) => dropReport(r, "component-field")],
   // sheet objects
   [M, "wire.pts", m => { first(m, "wire").points[0][0] += 1.27; }],
   [M, "label.at", m => { first(m, "netlabel").angle = (first(m, "netlabel").angle || 0) + 90; }],
