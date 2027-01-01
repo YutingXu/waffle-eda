@@ -96,11 +96,11 @@ globalThis.WaffleDocsFamily = (() => {
   }
 
   // Draw a document region into a thumbnail canvas through the editor's own renderer.
-  function drawRegion(canvas, document, defs, bounds) {
+  function drawRegion(canvas, document, defs, bounds, project) {
     const A = G.WaffleHistoryArtwork, box = canvas.parentElement?.getBoundingClientRect?.();
     const w = Math.max(48, Math.round(box?.width || 160)), h = Math.max(27, Math.round(box?.height || 90));
     if (!A || !document?.items) return false;
-    A.copy(canvas, A.render(document, defs, {w, h}, bounds));
+    A.copy(canvas, A.render(document, defs, {w, h, project}, bounds));
     return true;
   }
   function cameraBounds(camera, viewport) {

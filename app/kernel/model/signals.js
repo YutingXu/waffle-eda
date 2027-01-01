@@ -91,11 +91,18 @@ globalThis.WaffleSignals = (() => {
   }
 
   // ---- project <-> board & series parts
-  const owners = new WeakMap(), boardsOf = p => (p?.documents || []).filter(d => d?.kind === "pcb"), forBoard = (rec, b) => !rec.boards || !b || rec.boards.includes(b.id);
-  const attach = p => { for (const d of p?.documents || []) if (d && typeof d === "object") owners.set(d, p); return p; };
-  const bindOwner = (doc, p) => { if (doc && typeof doc === "object") owners.set(doc, p); return doc; };
-  const projectOf = board => { if (!board) return null; const p = owners.get(board); if (p?.documents?.includes(board)) return p;
-    let h = null; try { h = Host.activeEditor()?.project?.(); } catch {} if (h?.documents?.includes(board)) { owners.set(board, h);
+  const owners = new WeakMap(), derivedOwners = new WeakMap(), boardsOf = p => (p?.documents || []).filter(d => d?.kind === "pcb"), forBoard = (rec, b) => !rec.boards || !b || rec.boards.includes(b.id);
+  const attach = p => { if (G.Waffle?.attachProject) return G.Waffle.attachProject(p);
+    for (const d of p?.documents || []) if (d && typeof d === "object") { owners.set(d, p); derivedOwners.delete(d); } return p; };
+  const bindOwner = (doc, p, opts) => { if (G.Waffle?.bindProjectOwner) return G.Waffle.bindProjectOwner(doc, p, opts);
+    if (doc && typeof doc === "object") {
+      if (!p && !(opts && "derived" in opts)) { owners.delete(doc); derivedOwners.delete(doc); }
+      else { const [m, other] = opts?.derived ? [derivedOwners, owners] : [owners, derivedOwners]; if (p) { m.set(doc, p); other.delete(doc); } else m.delete(doc); }
+    } return doc; };
+  const projectOf = board => { if (!board) return null;
+    const p = G.Waffle?.projectOf ? G.Waffle.projectOf(board) : (o => o?.documents?.includes(board) ? o : derivedOwners.get(board) || null)(owners.get(board));
+    if (p) return p;
+    let h = null; try { h = Host.activeEditor()?.project?.(); } catch {} if (h?.documents?.includes(board)) { bindOwner(board, h);
       return h; } return null; };
   const paramOf = (part, def, name) => { for (const src of [part?.parameters, def?.parameters]) if (plain(src)) for (const [k, v] of Object.entries(src)) if (lower(k).replace(/[\s_-]/g, "") === name && typeof v !== "object") return String(v);
     return null; };
@@ -743,7 +750,7 @@ globalThis.WaffleSignals = (() => {
     return input; };
   function model(project, board, o = {}) {
     if (!board && !project) fail("Choose a board or project.");
-    project ||= projectOf(board); if (board && project) owners.set(board, project);
+    project ||= projectOf(board); if (board && project?.documents?.includes(board)) bindOwner(board, project);
     const native = project && effective(project), base = native || (board ? fromLegacy(project || soloOf(board)) : {version: VERSION, signals: [], tags: [], nets: {}});
     const undo = o.store || G.WaffleJournal, recorded = typeof undo?.outer === "function" && typeof undo?.libraryVersion === "function" && board && project && undo.documentVersions?.(board, project);
     const input = native ? storeInput(base, undo, recorded ? undo.outer() : null) : base, libraryVersion = recorded ? recorded.library : null;

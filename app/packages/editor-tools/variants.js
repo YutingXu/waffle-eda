@@ -30,6 +30,7 @@ if (!globalThis.WaffleKernelHost && typeof require === "function") require("../.
 // forOutput(project, options.variant) before generating, or to WaffleBOM.collect / report as
 // settings.variant. BOM views (project.bomViews) may also store `variant`.
 if (!globalThis.Waffle && typeof require === "function") require("../../kernel/model/model.js");
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 globalThis.WaffleVariants = (() => {
   const {LIMIT, sameName, checkEntry, validate, list, find, current} = globalThis.Waffle.variants;
   const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -246,7 +247,12 @@ globalThis.WaffleVariants = (() => {
     const copy = {...project, documents: project.documents.map(d => ({...d, items: d.items.map(item => copyPart(item, d))}))};
     delete copy.activeVariant;
     copy.variantApplied = variantApplied;
+    globalThis.Waffle?.attachProject?.(copy);
     globalThis.WaffleSignals?.attach(copy);
+    for (let i = 0; i < project.documents.length; i++) {
+      const d = project.documents[i];
+      if (d?.kind === "pcb") globalThis.WaffleCopper?.shareCopper?.(copy.documents[i], d, project, copy);
+    }
     return copy;
   }
   function forOutput(project, variant) {

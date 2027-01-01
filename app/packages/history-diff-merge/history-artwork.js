@@ -4,7 +4,7 @@
 globalThis.WaffleHistoryArtwork = (() => {
   const G=globalThis;
   let stage, view, draws=0, scheduled=0, peak=0;
-  function render(doc,defs,{w,h,stage:factor=1.4},bounds,assets) {
+  function render(doc,defs,{w,h,stage:factor=1.4,project},bounds,assets) {
     if (!doc || !G.WaffleCanvas?.create) return null;
     if (!stage) {
       stage=document.createElement("canvas"); stage.className="history-art-stage";stage.setAttribute("aria-hidden","true");
@@ -12,20 +12,21 @@ globalThis.WaffleHistoryArtwork = (() => {
     }
     stage.style.width=w*factor+"px";stage.style.height=h*factor+"px";
     const rect={width:w*factor,height:h*factor};view.resized(rect);
-    if (bounds) {
-      const [x,y,u,v]=bounds,scale=Math.min(w*factor/Math.max(3,u-x),h*factor/Math.max(3,v-y))*.78;
-      view.restoreCamera({...view.camera(),cx:(x+u)/2,cy:(y+v)/2,scale,referenceScale:scale});
-    } else {view.fit(doc,defs,"objects",rect);view.zoom(1.18);}
-    view.render(doc,defs,{noReuse:true,grid:false,origin:false,hidden:new Set(),layer:"Top",layerMode:"all",
-      showUnrouted:false,netNames:false,selectedIds:new Set(),assets});
-    const out=document.createElement("canvas"),ratio=Math.min(2,Math.max(1,G.devicePixelRatio||1));
-    out.width=Math.round(w*ratio);out.height=Math.round(h*ratio);
-    const ctx=out.getContext("2d");ctx.imageSmoothingQuality="high";ctx.drawImage(stage,0,0,out.width,out.height);
-    view.invalidate();draws++;return out;
+    try {
+      if (bounds) {
+        const [x,y,u,v]=bounds,scale=Math.min(w*factor/Math.max(3,u-x),h*factor/Math.max(3,v-y))*.78;
+        view.restoreCamera({...view.camera(),cx:(x+u)/2,cy:(y+v)/2,scale,referenceScale:scale});
+      } else {view.fit(doc,defs,"objects",rect,project);view.zoom(1.18);}
+      view.render(doc,defs,G.WaffleCanvas.staticOptions(doc,project,{netNames:false,assets}));
+      const out=document.createElement("canvas"),ratio=Math.min(2,Math.max(1,G.devicePixelRatio||1));
+      out.width=Math.round(w*ratio);out.height=Math.round(h*ratio);
+      const ctx=out.getContext("2d");ctx.imageSmoothingQuality="high";ctx.drawImage(stage,0,0,out.width,out.height);
+      draws++;return out;
+    } finally {view.invalidate();}
   }
   function releaseSurface() {
     if (!stage) return;
-    view.onRepaint(null);view.invalidate();stage.remove();stage.width=stage.height=1;
+    view.dispose();stage.remove();
     view=null;stage=null;
   }
   function watch(root) {

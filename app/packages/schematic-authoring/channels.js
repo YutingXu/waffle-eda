@@ -1944,7 +1944,9 @@ globalThis.WaffleSchChannels = (() => {
     const art = G.WaffleCanvas?.schematicArtwork;
     if (!art?.draw) return;
     art.prepare?.();
+    const project = A()?.projectOf?.(doc);
     const opts = {
+      ...(project ? {project} : null),
       scale,
       selected: false,
       selectedIds: null,

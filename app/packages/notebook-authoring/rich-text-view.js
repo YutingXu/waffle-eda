@@ -87,7 +87,7 @@ globalThis.WaffleRichTextView = (() => {
   }
   const paperColours={ink:"#191919",field:"#235b89",broken:"#a7241e",faint:"#8c8c8c",accent:"#235b89"};
   function draw(ctx,item,o) {
-    const project=o.project || globalThis.WaffleNavHost?.project?.(),c=o.colours || (o.print?paperColours:colours());
+    const project="project" in o ? o.project : globalThis.WaffleNavHost?.project?.(),c=o.colours || (o.print?paperColours:colours());
     if(!o.print && (item.size || 2.7)*o.scale<2.4) {
       const x=Math.min(item.x,item.x+item.w),y=Math.min(item.y,item.y+item.h),w=Math.abs(item.w),h=Math.abs(item.h);
       ctx.save();if(item.fill){ctx.fillStyle=item.fill;ctx.fillRect(x,y,w,h);}
