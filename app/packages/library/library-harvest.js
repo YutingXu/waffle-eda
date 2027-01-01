@@ -34,6 +34,9 @@ globalThis.WaffleLibraryHarvest = (() => {
   const content = def => key(fields(def), def, def.footprint);
   const differing = (a, b, o) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k =>
     k === "footprint" ? key("", a, a[k], o) !== key("", b, b[k], o) : fields(a, [k]) !== fields(b, [k]));
+  // What a component saved over another changes there: also what does not tell components apart.
+  const around = ({footprint, prefix, category}, k) => Store.contentHash(JSON.parse(JSON.stringify({prefix: {prefix}, category: {category}, drawing: {footprint: {...footprint, pads: []}}}[k], bare)));
+  const replaced = (a, b) => [...differing(a, b), ...["prefix", "category", "drawing"].filter(k => around(a, k) !== around(b, k))];
   // A component is known by the library entry it was placed from, what it is ordered by and its footprint. It keeps the
   // ID, so its later versions are revisions of it.
   const idOf = def => identity(def.source.library || "", def.source.entry, def.value, A.partParameters.fieldOf(A.partParameters.parameters(null, def)).mpn, def.footprint?.name || def.footprintName || "");
@@ -117,7 +120,7 @@ globalThis.WaffleLibraryHarvest = (() => {
       if (same[i]) return {state: "same", id: same[i]};
       const [plain, second] = rows[i].ids, [first, own] = found[i], like = held.has(plain) ? null : first;
       const id = held.has(plain) || like && shared.has(plain) ? second : def.id, there = id === plain ? first : own;
-      return there ? {state: "different", id, there, fields: differing(def, there)} : {state: "new", id, ...(like && {like, fields: differing(def, like)})};
+      return there ? {state: "different", id, there, fields: replaced(def, there)} : {state: "new", id, ...(like && {like, fields: differing(def, like)})};
     });
   }
   async function compare(library, rows, find) {
@@ -129,7 +132,7 @@ globalThis.WaffleLibraryHarvest = (() => {
     }
     return out;
   }
-  const FIELD = {footprint: "footprint pads"}, named = fields => fields.map(k => FIELD[k] || k).join(", ");
+  const FIELD = {footprint: "footprint pads", drawing: "footprint drawing or 3D model"}, named = fields => fields.map(k => FIELD[k] || k).join(", ");
   const remarks = (row, at) => [at?.fields?.length && "Differs from the library's in " + named(at.fields), row.beside && "Not the same as " + row.beside.ref + ": " + named(row.beside.fields),
     row.drawings && "Its outline, 3D model or solder mask differs between places on the board, one of them is added"].filter(Boolean).join(". ");
   // The components that a project library has not, reported as the pairs of library files are: one that is there is

@@ -1129,6 +1129,15 @@ globalThis.WaffleLibrarySources = (() => {
     const i = entry.positions.get(id) ?? entry.aliases.get(id + "|" + legacyHash);
     return lib.defs[i];
   }
+  // The component a library has under an ID, for a save: a file of that component that cannot be read is an error, not
+  // a component that is missing.
+  const fileId = id => /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : hid(id);
+  function held(lib, id, legacyHash) {
+    const def = findEntry(lib, id, legacyHash), end = "-" + fileId(id) + ".json";
+    const broken = !def && lib.report.errors.find(e => e.file.startsWith("components/") && e.file.endsWith(end));
+    if (broken) throw Error("The library's file " + broken.file + " cannot be read. Repair or remove it, then try again.");
+    return def;
+  }
   // Metadata remains searchable when a source's parsed files and component bodies leave memory.
   // Keep a process-wide working set, including when users move through many registered folders.
   const resident = new Map();
@@ -1204,7 +1213,8 @@ globalThis.WaffleLibrarySources = (() => {
     return pending.get(id);
   }
   // Save components into a writable folder as components/<slug>-<id>.json (only on an explicit Save), and read the folder
-  // again once. saveAll gives what became of each: {path, rev, unchanged?} or {error}; a refused one holds up no other.
+  // again once. saveAll gives what became of each: {path, rev, unchanged?, note?} or {error}; a refused one holds up no other.
+  //   note: the files are written, but the folder could not be read again
   //   o.current: whether what was reviewed still holds; o.progress(done, total); o.signal: stops between two components
   let writeQueue = Promise.resolve();
   function saveAll(lib, defs, project, o = {}) {
@@ -1229,7 +1239,12 @@ globalThis.WaffleLibrarySources = (() => {
       saved.push(did.status === "fulfilled" ? did.value : {error: did.reason});
       progress?.(saved.length, defs.length);
     }
-    if (saved.some(s => s.path && !s.unchanged)) await scan(folder || {id: lib.folder, name: lib.name}, {provider});
+    const written = saved.filter(s => s.path && !s.unchanged);
+    if (written.length) {
+      const [again] = await Promise.allSettled([scan(folder || {id: lib.folder, name: lib.name}, {provider})]);
+      // A newer scan that took over reads these files as well.
+      if (again.reason && again.reason.name !== "AbortError") for (const row of written) row.note = "The folder could not be read again: " + again.reason.message;
+    }
     return saved;
   }
   async function saveOne(lib, def, project, current, provider, taken) {
@@ -1237,11 +1252,11 @@ globalThis.WaffleLibrarySources = (() => {
     const libraryRef = def.libraryRef;
     const entry = Lib().portableDefinition(project, def);
     if (Lib().sameLibrary(lib, libraryRef)) entry.id = libraryRef.id;
-    let old = findEntry(lib, entry.id, libraryRef?.hash);
+    let old = held(lib, entry.id, libraryRef?.hash);
     // A portable archive or foreign library is read-only. Saving that project component
     // to the folder creates/updates its loose Waffle definition under the project ID.
     if (old && !/^components\/[^/]+\.json$/i.test(descriptor(lib, old)?.files?.[0] || "")) {
-      entry.id = def.id; old = findEntry(lib, entry.id);
+      entry.id = def.id; old = held(lib, entry.id);
       if (old && !/^components\/[^/]+\.json$/i.test(descriptor(lib, old)?.files?.[0] || "")) throw Error("Choose a different library folder for this component.");
     }
     const check = Lib().validateDef(entry, {footprintWarnings: false});
@@ -1249,12 +1264,12 @@ globalThis.WaffleLibrarySources = (() => {
     const was = Number.isInteger(old?.rev) ? old.rev : 0, oldHash = old ? old.stub?.hash || Lib().defHash(old) : null;
     entry.rev = !old ? 1 : oldHash === Lib().defHash(entry) ? was || 1 : (was || 1) + 1;
     const previousPath = (old && descriptor(lib, old))?.files?.[0];
-    const id = /^[A-Za-z0-9_-]{1,64}$/.test(entry.id) ? entry.id : hid(entry.id);
-    const path = /^components\/[^/]+\.json$/i.test(previousPath || "") ? previousPath : "components/" + slug + "-" + id + ".json";
+    const path = /^components\/[^/]+\.json$/i.test(previousPath || "") ? previousPath : "components/" + slug + "-" + fileId(entry.id) + ".json";
     const stillCurrent = () => (!current || current()) && state.libraries.get(lib.folder) === lib && !lib.scan;
     const stale = () => Error("The component changed in the library folder meanwhile. Open this window again to review the current revision.");
     if (!stillCurrent()) throw stale();
     const expected = lib.digests?.[path];
+    if (expected && !old) throw Error("The library's file " + path + " holds another component.");
     if (expected) {
       const actual = await provider.read(path);
       if (sha(asBytes(actual)) !== expected) throw stale();
@@ -1345,8 +1360,8 @@ globalThis.WaffleLibrarySources = (() => {
       const totals = {paired: sum("paired"), symbol_only: sum("symbolOnly"), footprint_only: sum("footprintOnly"), already_in_project: sum("skipped"),
         pin_pad_mismatches: sum("mismatches"), unmatched_footprints: sum("unmatched"), ambiguous_footprints: sum("ambiguous")};
       const notes = reports.flatMap(r => r.notes).slice(0, 50);
-      // The new definitions' IDs, when the server generated them (WaffleUUID's format), are not design text.
-      const ids = added.map(d => d.id).filter(globalThis.WaffleUUID.isV7);
+      // The new definitions' IDs, when the server generated them (WaffleUUID's format, or a harvested component's), are not design text.
+      const ids = added.map(d => d.id).filter(id => globalThis.WaffleUUID.isV7(id) || /^part-[0-9a-f]{24}$/.test(id));
       if (!want) return {added: added.length, ids, ...totals, untrusted_design_text: {components: added.slice(0, 500).map(rowOut), notes}};
       // With components, the pairing still reads every component in the files (a derived symbol needs its
       // parent), so the totals describe what was imported and `scanned` what was read.
@@ -1364,5 +1379,5 @@ globalThis.WaffleLibrarySources = (() => {
     throw Error("Unknown library operation " + op + ".");
   }
   return Object.freeze({LIMITS, classify, installationCredit, plan, ingest, assemble, needs, materialise, notes, refresh, providers: {memory, archiveProvider, fileList, directoryHandle, nativeFolder},
-    folders, addFolder, removeFolder, library, libraries, scan, cancelScan, openMetadata, findEntry, revision, matchesProvenance, load, save, saveAll, onChange, emptyIndex, rowsOf, cache, db, hid, headless});
+    folders, addFolder, removeFolder, library, libraries, scan, cancelScan, openMetadata, findEntry, held, revision, matchesProvenance, load, save, saveAll, onChange, emptyIndex, rowsOf, cache, db, hid, headless});
 })();

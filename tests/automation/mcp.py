@@ -1050,6 +1050,7 @@ class HeadlessToolTests(HeadlessFixture):
         first = self.tool("library_import", {"paths": names, "mode": "write"}, timeout=120)
         self.assertEqual((first["added"], first["paired"], first["pin_pad_mismatches"]), (14, 14, 0))
         self.assertTrue(all(c["pins"] and c["pads"] for c in first["untrusted_design_text"]["components"]))
+        self.assertEqual(first["ids"], [c["id"] for c in first["untrusted_design_text"]["components"]])
         again = self.tool("library_import", {"paths": names, "mode": "write"}, timeout=120)
         self.assertEqual((again["added"], again["already_in_project"]), (0, 14))
         # A project names its sheets from its own folder: one in a subfolder is not a missing one.

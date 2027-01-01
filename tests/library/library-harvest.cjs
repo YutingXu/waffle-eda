@@ -80,6 +80,24 @@ require("../support/async-suite.cjs")(async () => {
     const stop = new AbortController(), before = files.size;
     const part = await S.saveAll(S.library("lab"), ["d", "e"].map(id => ({...more[0], id: "new-" + id})), model, {signal: stop.signal, progress: () => stop.abort()});
     assert.equal(part.length, 1); assert.equal(files.size, before + 1);
+    // The library's own file is never written over when it cannot be read, or is another component's.
+    const lab = async () => (await S.scan(folder, {provider})).library, [mine] = model.library, file = [...files.keys()].find(p => p.endsWith("-" + mine.id + ".json")), good = files.get(file);
+    for (const [text, why] of [[good.replace(/}\s*$/, ",}"), /cannot be read/], [JSON.stringify({...JSON.parse(good), id: "somebody-else"}), /holds another component/]]) {
+      files.set(file, text);
+      const [refused] = await S.saveAll(await lab(), [mine], model);
+      assert.match(refused.error.message, why); assert.equal(files.get(file), text);
+    }
+    files.set(file, good);
+    // What a save over the library's component replaces there is said, its 3D model and category as well.
+    const at = model.library.findIndex(d => d.footprint.bodies3d?.length), there = A.clone(model.library[at]);
+    Object.assign(there, {description: "Edited", category: "Connectors"}); there.footprint.bodies3d = [];
+    const over = (await H.compare([model.library[at]], [pairing.rows[at]], async id => id === there.id ? there : null)).get(there.id);
+    assert.match(H.remarks(pairing.rows[at], over), /^Differs from the library's in description, category, footprint drawing or 3D model/);
+    // The files are written when only reading the folder again fails.
+    const list = provider.list, now = await lab(), count = files.size;
+    provider.list = async () => { if (files.size > count) throw Error("The folder is gone."); return list(); };
+    const [kept] = await S.saveAll(now, [{...more[0], id: "new-last"}], model);
+    assert.equal(kept.rev, 1); assert.match(kept.note, /could not be read again: The folder is gone/);
     console.log("PASS components are saved together: one listing, refusals apart, stop, and none twice");
   }
   {

@@ -203,7 +203,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
           if (!lib || !d.open) return false;
           if (!current()) throw Error("The project changed. Reopen Save to folder from the current component.");
           const saved = await S().save(lib, def, ctx.currentProject ? ctx.currentProject() : ctx.project, current);
-          status(ctx, def.name + " saved in " + lib.name + " · revision " + saved.rev); done?.();
+          status(ctx, def.name + " saved in " + lib.name + " · revision " + saved.rev + (saved.note ? ". " + saved.note : "")); done?.();
         } catch (e) { if (e?.name !== "AbortError") d.update({status: failed(K, e.message)}); return false; }
       }}]}));
     return d;

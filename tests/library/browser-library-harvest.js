@@ -104,6 +104,31 @@ module.exports = async function libraryHarvest(browser, shot = async () => {}) {
     await page.keyboard.press("Escape");
     await review.waitFor({state: "detached"});
 
+    // A file there that cannot be read is not a missing component. A tick is for the library it was made for.
+    await page.evaluate(() => { const [[path, text]] = [...keptFiles].slice(-1); globalThis.whole = [path, text]; keptFiles.set(path, text + ","); });
+    await page.evaluate(() => WaffleNavHost.act("library-harvest"));
+    await review.getByText("Could not be read", {exact: true}).waitFor();
+    assert.equal(await review.locator("tbody tr", {hasText: "Could not be read"}).locator("input:disabled:not(:checked)").count(), 1);
+    assert.match(await review.textContent(), /The library's file components\/\S+\.json cannot be read/);
+    await shot(page, "6-unreadable");
+    await page.evaluate(() => keptFiles.set(...whole));
+    const library = review.getByRole("combobox", {name: "Library", exact: true}), free = review.locator("tbody input:not(:disabled)");
+    await library.selectOption({label: "Lab parts"});
+    await page.waitForFunction(() => document.querySelectorAll("dialog[open] tbody input:not(:disabled)").length === 1);
+    const name = await free.getAttribute("aria-label");
+    await free.uncheck(); await free.check();
+    await page.evaluate(name => {
+      const [path, text] = [...keptFiles].find(([, text]) => "Add " + JSON.parse(text).name === name);
+      keptFiles.set(path, JSON.stringify({...JSON.parse(text), state: "released", description: "Released by a librarian"}));
+    }, name);
+    await library.selectOption({label: "My library"});
+    const released = review.locator("tbody tr", {has: page.getByRole("checkbox", {name, exact: true})});
+    await released.getByText("Different in the library", {exact: true}).waitFor();
+    assert.ok(!await released.locator("input").isChecked(), "a tick for one library does not replace a released component of another");
+    await shot(page, "6-switched");
+    await page.keyboard.press("Escape");
+    await review.waitFor({state: "detached"});
+
     // The whole folder is gone: everything is new, and goes into the folder made again.
     await page.evaluate(() => { keptFiles.clear(); there = false; });
     await page.evaluate(() => WaffleNavHost.act("library-harvest"));
