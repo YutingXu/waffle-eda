@@ -363,7 +363,8 @@ globalThis.WaffleTranslatorAdapters = (() => {
       globalThis.WaffleFormat2Model.quantize(parts);
       validate(parts); provenance.pairing = report;
       const members = manifest && projectMembers(manifest, files);
-      provenance.notes = (members?.refs || []).filter(ref => /\.(schdoc|pcbdoc)$/i.test(ref) && !members.selected(ref)).map(notOpened);
+      provenance.absent = (members?.refs || []).filter(ref => /\.(schdoc|pcbdoc)$/i.test(ref) && !members.selected(ref));
+      provenance.notes = provenance.absent.map(notOpened);
       return {model:parts, provenance};
     }
     // KiCad keeps its variants on the sheets.

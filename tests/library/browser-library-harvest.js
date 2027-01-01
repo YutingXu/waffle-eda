@@ -27,10 +27,15 @@ module.exports = async function libraryHarvest(browser, shot = async () => {}) {
     const before = await page.evaluate(() => JSON.stringify(WaffleNavHost.project().library));
     await button(report, "Add components to a library…").click();
     await review.locator("tbody tr").first().waitFor();
-    const rows = await review.locator("tbody tr").count(), add = button(review, /^Add \d+ components?$/);
+    const rows = await review.locator("tbody tr").count(), add = button(review, /^Add (\d+ )?components?$/);
     assert.ok(rows > 5);
     assert.ok(await add.isDisabled(), "nothing can be added before a library is chosen");
     await shot(page, "1-open");
+    // One status for each row, in words the size of the rest, in a table that fits its dialog and a narrow one as well.
+    const look = await review.locator("table").evaluate(table => ({heads: [...table.querySelectorAll("th")].map(th => th.textContent),
+      badges: [...table.querySelectorAll("tbody tr")].map(tr => tr.lastChild.querySelectorAll(".ui-badge").length), sizes: [...new Set([...table.querySelectorAll("td")].map(td => getComputedStyle(td).fontSize))].length,
+      over: [...function* up(n) { for (; n && n.tagName !== "DIALOG"; n = n.parentElement) yield n; }(table)].some(n => n.scrollWidth > n.clientWidth)}));
+    assert.deepEqual([look.heads, new Set(look.badges), look.sizes, look.over], [["", "Component", "Parts", "Value", "Footprint", "Status"], new Set([1]), 1, false]);
     await review.getByRole("combobox", {name: "Library", exact: true}).selectOption("@new");
     await review.locator("tbody input:checked").first().waitFor();
     const chosen = await review.locator("tbody input:checked").count();
@@ -43,7 +48,11 @@ module.exports = async function libraryHarvest(browser, shot = async () => {}) {
       return names;
     });
     assert.deepEqual(await files(), [], "nothing is written before Add");
-    await review.locator("tbody input").first().uncheck();
+    const all = review.getByRole("checkbox", {name: "Add all components", exact: true}), mixed = () => all.evaluate(box => box.indeterminate);
+    assert.ok(await all.isChecked());
+    await all.uncheck(); assert.equal(await review.locator("tbody input:checked").count(), 0);
+    await review.getByText("Tick the components to add.", {exact: true}).waitFor(); assert.ok(await add.isDisabled());
+    await all.check(); await review.locator("tbody input").first().uncheck(); assert.ok(await mixed());
     await add.click();
     await review.waitFor({state: "detached"});
     assert.equal((await files()).length, rows - 1);
@@ -76,7 +85,7 @@ module.exports = async function libraryHarvest(browser, shot = async () => {}) {
     assert.equal(await review.getByRole("combobox", {name: "Library", exact: true}).locator("option:checked").textContent(), "My library");
     assert.equal(await page.evaluate(() => made), 0, "looking makes no folder");
     await button(review, "Add " + rows + " components").click();
-    await review.getByText("1 component not added.", {exact: true}).waitFor();
+    await review.getByText("1 component was not added.", {exact: true}).waitFor();
     assert.ok((await review.textContent()).includes("The disk is full."));
     assert.equal(await page.evaluate(() => keptFiles.size), rows - 1);
     await shot(page, "5-refused");
@@ -96,8 +105,8 @@ module.exports = async function libraryHarvest(browser, shot = async () => {}) {
       keptFiles.set(path, JSON.stringify({...def, state: "released", description: "Edited by a librarian"})); keptFiles.delete(gone);
     });
     await page.evaluate(() => WaffleNavHost.act("library-harvest"));
-    await review.getByText("Different in the library", {exact: true}).waitFor();
-    assert.ok((await review.textContent()).includes("Released there, becomes a draft again"));
+    await review.getByText("Different", {exact: true}).waitFor();
+    assert.match(await review.locator("tbody tr").first().locator("td").last().textContent(), /^Different Released there; goes back to draft, and 1 more$/);
     assert.equal(await review.locator("tbody input:checked").count(), 1, "only the one that is gone is ticked");
     assert.equal(await review.locator("tbody input:disabled").count(), rows - 2);
     await shot(page, "6-changed");
@@ -109,7 +118,7 @@ module.exports = async function libraryHarvest(browser, shot = async () => {}) {
     await page.evaluate(() => WaffleNavHost.act("library-harvest"));
     await review.getByText("Could not be read", {exact: true}).waitFor();
     assert.equal(await review.locator("tbody tr", {hasText: "Could not be read"}).locator("input:disabled:not(:checked)").count(), 1);
-    assert.match(await review.textContent(), /The library's file components\/\S+\.json cannot be read/);
+    assert.match(await review.locator("td", {hasText: "Could not be read"}).getAttribute("data-tooltip"), /The library's file components\/\S+\.json cannot be read/);
     await shot(page, "6-unreadable");
     await page.evaluate(() => keptFiles.set(...whole));
     const library = review.getByRole("combobox", {name: "Library", exact: true}), free = review.locator("tbody input:not(:disabled)");
@@ -118,12 +127,12 @@ module.exports = async function libraryHarvest(browser, shot = async () => {}) {
     const name = await free.getAttribute("aria-label");
     await free.uncheck(); await free.check();
     await page.evaluate(name => {
-      const [path, text] = [...keptFiles].find(([, text]) => "Add " + JSON.parse(text).name === name);
+      const [path, text] = [...keptFiles].find(([, text]) => name.startsWith("Add " + JSON.parse(text).name + ", "));
       keptFiles.set(path, JSON.stringify({...JSON.parse(text), state: "released", description: "Released by a librarian"}));
     }, name);
     await library.selectOption({label: "My library"});
     const released = review.locator("tbody tr", {has: page.getByRole("checkbox", {name, exact: true})});
-    await released.getByText("Different in the library", {exact: true}).waitFor();
+    await released.getByText("Different", {exact: true}).waitFor();
     assert.ok(!await released.locator("input").isChecked(), "a tick for one library does not replace a released component of another");
     await shot(page, "6-switched");
     await page.keyboard.press("Escape");
@@ -145,7 +154,7 @@ module.exports = async function libraryHarvest(browser, shot = async () => {}) {
     await page.evaluate(() => WaffleNavHost.act("library-harvest"));
     await button(review, "Add " + (rows - 1) + " components").waitFor();
     const faulty = review.locator("tbody tr", {hasText: "PCA9306D"});
-    assert.ok((await faulty.textContent()).includes("Cannot be added: Pads 1 and 2 overlap")); assert.ok(await faulty.locator("input").isDisabled());
+    assert.equal(await faulty.locator("td").last().textContent(), "Cannot be added Pads 1 and 2 overlap"); assert.equal(await faulty.locator("input:disabled:not(:checked)").count(), 1);
     await shot(page, "6-refused");
     await page.evaluate(() => { globalThis.WaffleLibrary = allowed; });
     await page.keyboard.press("Escape"); await review.waitFor({state: "detached"});
@@ -163,7 +172,7 @@ module.exports = async function libraryHarvest(browser, shot = async () => {}) {
       globalThis.without = "SchDoc";
     });
     await open("tbody tr");
-    await review.getByText("Referenced file could not be opened: PiDP11IOExpander.SchDoc").waitFor();
+    await review.getByText("1 file of the project was not imported.").waitFor();
     await shot(page, "7-missing");
     await page.keyboard.press("Escape"); await review.waitFor({state: "detached"});
     await page.evaluate(() => { without = ""; keptFiles.delete([...keptFiles.keys()][0]); });

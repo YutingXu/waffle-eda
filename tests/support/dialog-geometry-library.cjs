@@ -284,7 +284,7 @@ function cases(page) {
   add("Save a library component to a folder", async () => {
     await selectDefinition("std-r", "Resistor");
     await componentCommand("Save to folder…");
-    await dialog("Save to folder").getByRole("combobox", {name:"Library folder", exact:true}).waitFor();
+    await dialog("Save to folder").getByRole("combobox", {name:"Library", exact:true}).waitFor();
   });
   add("Manage KiCad 3D model folders", async () => {
     await action("library-sources");
@@ -435,6 +435,10 @@ function cases(page) {
       await closeLibraryTab();
     }});
   }
+  add("Add components to a library without an Altium project", async () => {
+    await action("library-harvest");
+    await dialog("Add components to a library").getByText("No Altium project", {exact:true}).waitFor();
+  });
   // Last: it opens another project.
   add("Add an Altium project's components to a library", async () => {
     await page.evaluate(() => {

@@ -193,10 +193,10 @@ globalThis.WaffleLibrarySourcesUI = (() => {
   }
   function saveToFolder(ctx, def, done) {
     const K = WaffleUIKit, held = WaffleLibraryPanelUI.holdProject(ctx, project => project.library.find(d => d.id === def.id));
-    const select = K.select(writableFolders(), {label: "Library folder"});
+    const select = K.select(writableFolders(), {label: "Library"});
     let d;
     const current = () => d.open && held();
-    d = quiet(WaffleShell.dialog({title: "Save to folder", labelWidth: 120, body: [K.propRow("Library folder", select)],
+    d = quiet(WaffleShell.dialog({title: "Save to folder", labelWidth: 120, body: [K.propRow("Library", select)],
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Save", role: "primary", run: async (_, signal) => {
         try {
           const lib = await openFolder(select.value, {create: true, signal});
@@ -208,20 +208,33 @@ globalThis.WaffleLibrarySourcesUI = (() => {
       }}]}));
     return d;
   }
-  // A table of components to add, with a box to tick for each. rows: [{def, checked, disabled}]; cells(row): the cells after the box.
+  // A table of components to add, with a box to tick for each and one for all. rows: [{def, label, checked, disabled}];
+  // cells(row): the cells after the box, the last its status. onChange(rows): after a tick, the rows it changed.
+  let tables = 0;
   function componentTable(headings, rows, cells, onChange) {
-    const K = WaffleUIKit, el = ui().el, boxes = [];
+    const K = WaffleUIKit, el = ui().el, boxes = [], all = el("input"), id = "lib-components-" + ++tables + "-", free = () => boxes.filter(([box]) => !box.disabled);
+    const cell = box => { const label = el("label", null, "ui-check-cell"); box.type = "checkbox"; label.append(box); return label; };
+    const master = () => { const open = free(), n = open.filter(([box]) => box.checked).length; all.disabled = !open.length; all.checked = n > 0 && n === open.length; all.indeterminate = n > 0 && n < open.length; };
     const table = K.analysisTable(["", ...headings], rows, row => {
       const box = el("input"), tr = el("tr"), first = el("td");
-      box.type = "checkbox"; box.checked = !!row.checked; box.disabled = !!row.disabled; box.setAttribute("aria-label", "Add " + row.def.name);
-      box.onchange = () => { row.checked = box.checked; onChange(row); };
-      boxes.push([box, row]); first.append(box); tr.append(first, ...cells(row));
+      box.checked = !!row.checked; box.disabled = !!row.disabled; box.setAttribute("aria-label", "Add " + (row.label || row.def.name));
+      box.onchange = () => { row.checked = box.checked; master(); onChange([row]); };
+      first.append(cell(box)); tr.append(first, ...cells(row)); tr.lastChild.id = id + boxes.length; box.setAttribute("aria-describedby", tr.lastChild.id);
+      boxes.push([box, row]);
       return tr;
     }).firstElementChild;
-    table.classList.add("ui-table");
+    table.classList.add("ui-table", "lib-components");
+    all.setAttribute("aria-label", "Add all components"); table.querySelector("th").append(cell(all)); master();
+    all.onchange = () => { const open = free(); for (const [box, row] of open) row.checked = box.checked = all.checked; onChange(open.map(([, row]) => row)); };
     return {table, chosen: () => boxes.filter(([box]) => box.checked && !box.disabled).map(([, row]) => row.def)};
   }
-  const mismatchText = ({noPad, noPin}) => [noPad.length ? "pins without pads " + noPad.join(", ") : "", noPin.length ? "pads without pins " + noPin.join(", ") : ""].filter(Boolean).join("; ");
+  // The status of a component, one badge, and after it the first reason; its tooltip has them all.
+  function statusCell([word, tone], reasons, detail = reasons.join(". ")) {
+    const td = ui().el("td", null, "lib-status"), more = reasons.length - 1;
+    td.append(WaffleUIKit.badge(word, tone), reasons.length ? " " + reasons[0] + (more ? ", and " + more.toLocaleString("en") + " more" : "") : "");
+    if (detail && detail !== reasons[0]) td.title = detail;
+    return td;
+  }
 
   async function modelFolders() {
     const M = WaffleKiCadModels;
@@ -307,7 +320,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
     return review(ctx, result, o);
   }
   // The pairing report as a table; nothing joins the project until Add. The footprints no symbol found are a warning
-  // (report.unmatched); the importers' other notes are plain lines, apart from their pairing summary, which the status
+  // (report.unmatched); the importers' other notes are plain lines, apart from what the table, the status
   // line and the intro already say.
   function review(ctx, {library, componentFamilies = [], report, translations = []}, o = {}) {
     const K = WaffleUIKit, el = ui().el;
@@ -315,17 +328,15 @@ globalThis.WaffleLibrarySourcesUI = (() => {
     const unmatched = report.unmatched || [];
     const missing = unmatched.length ? [K.notice({tone: "warning", title: n(unmatched.length, "footprint") + (unmatched.length === 1 ? " is" : " are") + " not in the selected files.",
       text: unmatched.slice(0, 8).map(u => u.symbol + " → " + u.footprint).join("; ") + (unmatched.length > 8 ? "…" : "") + "."})] : [];
-    const notes = report.notes.filter(t => !/^Paired \d|^Footprints not in the selected /.test(t)).map(t => el("p", t));
+    const notes = report.notes.filter(t => !/^Paired \d|^Footprints not in the selected |^Pins and pads that do not match: /.test(t)).map(t => el("p", t));
     const mismatch = new Map(report.mismatches.map(m => [m.name, m]));
-    const {table, chosen: ticked} = componentTable(["Component", "Symbol", "Footprint", "Pins / pads"], library.slice(0, 2000).map(def => ({def, checked: true})), ({def}) => {
+    const {table, chosen: ticked} = componentTable(["Component", "Symbol", "Footprint", "Pins / pads", "Status"], library.slice(0, 2000).map(def => ({def, checked: true})), ({def}) => {
       const m = mismatch.get(def.name), pins = def.symbol?.pins?.length || 0, pads = def.footprint?.pads?.length || 0;
-      const fit = el("td", (pins || "–") + " / " + (pads || "–") + (m ? " · " + mismatchText(m) : ""), "is-number");
-      if (m) fit.classList.add("lib-warning");
-      const footprint = el("td", def.footprint?.name || def.footprintName || "—");
-      if (!def.footprint && def.footprintName) footprint.append(" ", K.badge("Not found", "warning"));
-      return [el("td", def.name), el("td", def.symbol ? "Yes" : "—"), footprint, fit];
+      const fit = el("td", (pins || "–") + " / " + (pads || "–"), "is-number");
+      const why = [...(def.symbol ? [] : ["No symbol"]), ...(def.footprint ? [] : [def.footprintName ? "Footprint not found" : "No footprint"]), ...(m ? WaffleLibraryPairing.mismatches(m) : [])];
+      return [el("td", def.name), el("td", def.symbol ? "Yes" : "—"), el("td", def.footprint?.name || def.footprintName || "—"), fit, statusCell(why.length ? ["Incomplete", "warning"] : ["Complete", "success"], why)];
     }, () => { add.button.textContent = "Add " + n(chosen().length, "component"); add.button.disabled = !chosen().length; });
-    table.querySelector("th:last-child").classList.add("is-number");
+    table.querySelector("th:nth-child(5)").classList.add("is-number");
     const more = library.length > 2000 ? [el("p", (library.length - 2000) + " more are added with the first 2,000.")] : [];
     const chosen = () => [...ticked(), ...library.slice(2000)];
     const add = {label: "Add " + n(library.length, "component"), role: "primary", disabled: !library.length, run: async () => {
@@ -357,10 +368,10 @@ globalThis.WaffleLibrarySourcesUI = (() => {
         }
       } catch (e) { status(ctx, e.message); return false; }
     }};
-    const d = quiet(WaffleShell.dialog({title: "Import library components", frame: "banded",
+    const d = WaffleShell.dialog({title: "Import library components", size: "large",
       body: [el("p", "Every component starts as a draft."), ...missing, ...notes, table, ...more],
       status: n(library.length, "component") + " · " + report.paired + " paired · " + report.symbolOnly + " symbol only · " + report.footprintOnly + " footprint only",
-      actions: [{label: "Cancel", role: "dismiss"}, add]}));
+      actions: [{label: "Cancel", role: "dismiss"}, add]});
     return d;
   }
 
@@ -417,5 +428,5 @@ globalThis.WaffleLibrarySourcesUI = (() => {
       }}]}));
     return d;
   }
-  return Object.freeze({KICAD, restore, addFolder, rescan, folderDetail, sourceNotice, canSave, writableFolders, openFolder, componentTable, mismatchText, saveToFolder, modelFolders, importFiles, pairFiles, review, getKiCad, download});
+  return Object.freeze({KICAD, restore, addFolder, rescan, folderDetail, sourceNotice, canSave, writableFolders, openFolder, componentTable, statusCell, saveToFolder, modelFolders, importFiles, pairFiles, review, getKiCad, download});
 })();

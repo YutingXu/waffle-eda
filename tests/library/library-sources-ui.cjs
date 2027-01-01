@@ -67,7 +67,7 @@ async function run() {
   const rows = [...dialog.querySelectorAll("tbody tr")];
   assert.equal(rows.length, 3, "OPA_DUAL from the same file is already in the project");
   assert.match(dialog.textContent, /already in the project from the same files/);
-  assert.match(dialog.textContent, /pads without pins 4/, "the SOT-223 tab is reported");
+  assert.match(dialog.textContent, /Incomplete Pad 4 has no pin/, "the SOT-223 tab is reported");
   const box = rows.find(r => r.textContent.includes("OPA_DUAL_DFN")).querySelector("input[type=checkbox]");
   box.checked = false; box.dispatchEvent(new window.Event("change"));
   assert.match(dialog.querySelector(".ui-dialog-status").textContent, /^3 components · \d+ paired · \d+ symbol only · \d+ footprint only$/, "the counts are the footer's status");

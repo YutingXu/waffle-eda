@@ -870,6 +870,8 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 .shell-dialog.ui-split-dialog > .ui-dialog-body:has(> :only-child:is(.ui-list:not([data-layout]),.ui-table)) {padding:0}
 .shell-dialog.ui-split-dialog > .ui-dialog-body > :only-child:is(.ui-list:not([data-layout]),.ui-table) {margin-inline:0;inline-size:100%}
 .shell-dialog.ui-split-dialog > .ui-dialog-body > .ui-list:not([data-layout]):only-child > .ui-row {padding-inline:var(--s-16)}
+/* A head stuck under the title band covers the padding of the body as well, or rows show through above it. */
+.shell-dialog.ui-split-dialog > .ui-dialog-body > .ui-table:not(:only-child) thead th {inset-block-start:calc(-1 * var(--s-16))}
 .shell-dialog.ui-split-dialog > .ui-dialog-body > .ui-table:only-child :where(th,td):first-child {padding-inline-start:var(--s-16)}
 .shell-dialog.ui-split-dialog > .ui-dialog-body > .ui-table:only-child :where(th,td):last-child {padding-inline-end:var(--s-16)}
 :is(.ui-split-dialog) > :is(.ui-tabs)[data-strip],

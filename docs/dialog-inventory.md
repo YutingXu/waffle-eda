@@ -177,7 +177,7 @@ These tools open on the tool surface (`WaffleShell.openTool`) instead of a dialo
 | app/packages/library/footprint-editor.js | shell | 1 | Footprint editor and Symbol editor (as dialogs; as document tabs they are Library editor surfaces) |
 | app/packages/library/footprint-wizard-ui.js | shell | 2 | IPC-7351B footprint wizard and Batch footprints |
 | app/packages/library/library-panel-ui.js | shell | 6 | Update parts from, Check library (its progress and result), Save to a library, Library sources and Add alternate footprint |
-| app/packages/library/library-harvest-ui.js | shell | 1 | Add components to a library (from the original files of an Altium project) |
+| app/packages/library/library-harvest-ui.js | shell | 2 | Add components to a library (from the original files of an Altium project; without one, what to import) |
 | app/packages/library/library-sources-ui.js | shell | 4 | Save to folder, KiCad 3D model folders, Import library components and Get KiCad libraries |
 | app/packages/library/symbol-wizard-ui.js | shell | 1 | Symbol wizard |
 

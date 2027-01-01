@@ -918,10 +918,10 @@ globalThis.WaffleLibraryDockUI = (() => {
         {label: "Open library file…", run: () => api.openLibraryFile(ctx).then(opened => { if (opened) selectSource(opened.id); })},
         {label: "Add library folder…", run: () => api.folderUI(u => u.addFolder(ctx, {started: selectSource, done: () => render()}))},
         {label: "Import library files…", run: () => api.folderUI(u => u.importFiles(ctx, {started: selectSource, done: selectSource}))},
-        {label: "Add this project's components to a library…", run: () => WaffleNavHost.act("library-harvest")},
         {label: "Import Altium DbLib…", run: () => globalThis.WaffleLazy?.need?.("WaffleLibraryImportDbLib")?.then(d => d?.openDialog?.(ctx, {done: () => render()})).catch(e => ctx.info?.(e?.message || "Database library importer could not load."))},
         {label: "Group library…", run: () => api.groupUI(u => u.dialog(ctx, lib?.kind === "group" ? lib.id : null, {onChoose: id => { if (id) selectSource(id); else render(); }}))},
         "-",
+        {label: "Add components to a library…", run: () => WaffleNavHost.act("library-harvest")},
         {label: "Get KiCad libraries…", run: () => api.folderUI(u => u.getKiCad(ctx, {started: selectSource, done: () => render()}))},
         {label: "Library sources…", run: () => api.manageLibraries(ctx, () => render())}
       ];

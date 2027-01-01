@@ -19,7 +19,7 @@ if (typeof require === "function") {
 //   compare(library, rows, find) -> Map(id -> {state: "new" | "same" | "different" | "unread", id, there?, like?, fields?, message?})
 //                       against what find(id) gives: the ID to save it with, the component it would replace, or one there
 //                       that is this or its namesake with changes, and the fields in which they differ
-//   remarks(row, at) -> in words, what of a component differs from the library's (at: of compare), from another of its
+//   remarks(row, at) -> [text], in words, what of a component differs from the library's (at: of compare), from another of its
 //                       name and between its placements
 globalThis.WaffleLibraryHarvest = (() => {
   const A = Waffle, Pairing = WaffleLibraryPairing, Store = WaffleLibraryStore;
@@ -134,9 +134,13 @@ globalThis.WaffleLibraryHarvest = (() => {
     }
     return out;
   }
-  const FIELD = {footprint: "footprint pads", drawing: "footprint drawing or 3D model"}, named = fields => fields.map(k => FIELD[k] || k).join(", ");
-  const remarks = (row, at) => [at?.fields?.length && "Differs from the library's in " + named(at.fields), row.beside && "Not the same as " + row.beside.ref + ": " + named(row.beside.fields),
-    row.drawings && "Its outline, 3D model or solder mask differs between places on the board, one of them is added"].filter(Boolean).join(". ");
+  const FIELD = {footprint: "footprint pads", drawing: "footprint drawing or 3D model", schDrawing: "symbol drawing", componentKind: "component type", prefix: "designator prefix"};
+  const differ = fields => {
+    const named = fields.map(k => FIELD[k] || k.replace(/[A-Z]/g, c => " " + c.toLowerCase())), all = named.slice(0, -1).join(", ") + (named.length > 1 ? " and " : "") + named.at(-1);
+    return all[0].toUpperCase() + all.slice(1) + (named.length > 1 || /s$/.test(all) ? " differ" : " differs");
+  };
+  const remarks = (row, at) => [at?.fields?.length && differ(at.fields), row.beside?.fields.length && differ(row.beside.fields) + " from " + row.beside.ref + "'s",
+    row.drawings && "Drawn in more than one way on the board; one is added"].filter(Boolean);
   // The components that a project library has not, reported as the pairs of library files are: one that is there is
   // left out, and one with a taken ID takes its other.
   function fresh({model, provenance: {pairing: {rows}, notes}}, existing) {
@@ -145,8 +149,7 @@ globalThis.WaffleLibraryHarvest = (() => {
     const library = model.library.flatMap((def, i) => states[i].state === "same" ? [] :
       [{...def, id: states[i].there ? rows[i].ids.slice(rows[i].ids.indexOf(states[i].id) + 1).find(id => !known.has(id)) || A.id() : states[i].id}]);
     const all = rows.map((r, i) => ({...r, name: model.library[i].name})), mismatches = all.filter(r => r.noPad.length || r.noPin.length);
-    const said = [...mismatches.map(r => [r, [r.noPad.length && "pins without pads " + r.noPad.join(", "), r.noPin.length && "pads without pins " + r.noPin.join(", ")].filter(Boolean).join("; ")]),
-      ...all.map(r => [r, remarks(r)])].filter(([, text]) => text).map(([r, text]) => r.name + " (" + r.refs[0] + "): " + text + ".");
+    const said = [...mismatches.map(r => [r, Pairing.mismatches(r)]), ...all.map(r => [r, remarks(r)])].filter(([, said]) => said.length).map(([r, said]) => r.name + " (" + r.refs[0] + "): " + said.join(". ") + ".");
     return {library, report: {paired: count(r => !r.missing), symbolOnly: count(r => r.missing === "footprint"), footprintOnly: count(r => r.missing === "symbol"),
       skipped: rows.length - library.length, mismatches, unmatched: [], ambiguous: [], notes: [...(notes || []), ...said]}};
   }

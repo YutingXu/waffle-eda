@@ -92,7 +92,7 @@ require("../support/async-suite.cjs")(async () => {
     const at = model.library.findIndex(d => d.footprint.bodies3d?.length), there = A.clone(model.library[at]);
     Object.assign(there, {description: "Edited", category: "Connectors"}); there.footprint.bodies3d = [];
     const over = (await H.compare([model.library[at]], [pairing.rows[at]], async id => id === there.id ? there : null)).get(there.id);
-    assert.match(H.remarks(pairing.rows[at], over), /^Differs from the library's in description, category, footprint drawing or 3D model/);
+    assert.equal(H.remarks(pairing.rows[at], over)[0], "Description, category and footprint drawing or 3D model differ");
     // The files are written when only reading the folder again fails.
     const list = provider.list, now = await lab(), count = files.size;
     provider.list = async () => { if (files.size > count) throw Error("The folder is gone."); return list(); };
@@ -149,7 +149,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(unsure.every(r => r.id !== one.id)); assert.deepEqual(unsure.map(r => r.fields), [["parameters", "description"], ["description"]]);
     const more = H.fresh({model: {library: two.library}, provenance: {pairing: {rows: two.report.rows}, notes: ["Referenced file could not be opened: B.SchDoc"]}}, [known]);
     assert.deepEqual(more.library.map(d => [d.id, d.parameters.Voltage]), [[states[0].id, "16V"]]);
-    assert.deepEqual(more.report.notes, ["Referenced file could not be opened: B.SchDoc", "RES (C3): Not the same as C1: parameters."]);
+    assert.deepEqual(more.report.notes, ["Referenced file could not be opened: B.SchDoc", "RES (C3): Parameters differ from C1's."]);
 
     // Altium's way to leave a pad without paste is meant, so a library takes the component.
     const bare = r0402(); bare.pads = bare.pads.map(p => ({...p, drill: 0, layer: "Top", pasteExpansion: -2}));

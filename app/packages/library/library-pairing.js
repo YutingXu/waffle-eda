@@ -7,6 +7,7 @@
 //
 //   pinsOf(def) / padsOf(footprint) -> designators in first-seen order
 //   difference(pins, pads)          -> {noPad, noPin}
+//   mismatches({noPad, noPin})      -> the difference in words: ["Pin 3 has no pad", "Pads 7, 9 and 11 have no pin"]
 //   lands(footprint, {openings})    -> one text for footprints with the same pads: number, place, land on each layer,
 //                                      hole, and unless openings is false their own solder mask and paste
 globalThis.WaffleLibraryPairing = (() => {
@@ -30,6 +31,11 @@ globalThis.WaffleLibraryPairing = (() => {
       noPin: padList.filter(n => n && !covered.has(n))
     };
   }
+  const lacking = (what, numbers, lacks) => {
+    const all = [...numbers].sort((a, b) => a.localeCompare(b, undefined, {numeric: true})), named = all.length > 4 ? [...all.slice(0, 3), (all.length - 3).toLocaleString("en") + " more"] : all;
+    return all.length ? [what + (all.length > 1 ? "s " + named.slice(0, -1).join(", ") + " and " + named.at(-1) + " have no " : " " + all[0] + " has no ") + lacks] : [];
+  };
+  const mismatches = ({noPad, noPin}) => [...lacking("Pin", noPad, "pad"), ...lacking("Pad", noPin, "pin")];
   // To 1 µm. The offset keeps the sizes of both units clear of the rounding edge: a turned footprint is a hair off.
   const um = v => Math.round(Number(v || 0) * 1000 + .137);
   // How far a land turns before it lies as it did: half a turn, a quarter for a square one, any turn for a round one, and
@@ -47,5 +53,5 @@ globalThis.WaffleLibraryPairing = (() => {
       p.holeOnly || p.plated === false && p.drill ? 1 : 0, p.layer || "", angle, ...(openings ? [own(p.maskExpansion), own(p.pasteExpansion), p.tent?.top ? 1 : 0, p.tent?.bottom ? 1 : 0] : []),
       stack.map(([layer, l]) => [layer, ...outline(l), um(l.x), um(l.y), own(l.angle)])].join();
   }).sort());
-  return Object.freeze({pinsOf, padsOf, difference, lands});
+  return Object.freeze({pinsOf, padsOf, difference, mismatches, lands});
 })();
