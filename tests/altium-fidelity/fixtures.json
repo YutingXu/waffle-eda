@@ -11,6 +11,10 @@
       "licenseEvidence": "Sources/README.md",
       "licenseScope": "The source release contains the design, its fabrication outputs and the BSD licence.",
       "origin": "auto",
+      "pdfPageViews": {"PCB.PDF": {
+        "pages": {"1": {"kind": "unavailable", "empty": true, "reason": "published page is empty"}},
+        "predecessorInkPct": {"1": null}
+      }},
       "profileWidthMm": 0.100076,
       "assets": [
         {"url": "https://github.com/sstallion/PCB-PiDP11IOExpander/releases/download/RevA/PCB-PiDP11IOExpander-RevA.zip", "sha256": "87c4064f8b7168c1ddfd187b0eb81a24474d54a8a174ba0d8a8518d9b0841643", "members": [

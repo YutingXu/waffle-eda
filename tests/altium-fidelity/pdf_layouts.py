@@ -131,6 +131,8 @@ def resolve(fixture, files):
                 assert any(path[-1] == page["bookmark"] and current == n for path,current in paths)
             if "text" in page:
                 assert page["text"] in (doc.pages[n-1].extract_text() or "")
+            if page.get("empty"):
+                assert all(operator in (b"q", b"Q") for _, operator in doc.pages[n-1].get_contents().operations)
             views[n] = page
         selected[name] = views
     return selected
