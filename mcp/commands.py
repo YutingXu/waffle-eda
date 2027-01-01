@@ -274,6 +274,10 @@ COMMANDS = {
     "set_grid": cmd("Set a document's snap grid (mm).", "edit", (), dict(document_id=DOC, grid={"type": "number", "minimum": 0.001, "maximum": 100}), ["grid"], group="documents, rules and panels"),
     "set_units": cmd("Set the project's display units.", "edit", (), dict(units={"enum": ["mm", "mil"]}), ["units"], group="documents, rules and panels"),
     "set_hop_overs": cmd("Turn hop-over wire crossings on or off for a schematic.", "edit", (), dict(document_id=DOC, on=BOOL), ["on"], group="documents, rules and panels"),
+    "net_colours": cmd("Colour nets, as the Nets panel does: a band under the net's wires on every sheet of the project, or the net's copper on one board. "
+                       "Without colours it lists them.", "edit", ("nets-panel",),
+                       dict(document_id=DOC, colours={"type": "object", "maxProperties": 2000, "additionalProperties": {"type": ["string", "null"], "maxLength": 7},
+                                                      "description": "Net name to #rrggbb, or null to take its colour away. Other nets keep theirs."}), group="documents, rules and panels"),
     "sheet_setup": cmd("Set a schematic sheet's paper size and orientation, as Properties › Document settings does; without size and orientation, "
                        "read them. Returns the size, orientation, width and height (mm) and, after a change, the setup before it. A sheet that keeps "
                        "the frame of its imported source document takes size source or none only.", "edit", ("sch-appearance",),
@@ -554,7 +558,7 @@ COVERAGE = {
     "snap-object": I(PREF), "snap-options": I(PREF), "unrouted": I(VIEW + " Airwires: board_connectivity section airwires."),
     "net-colours": I(VIEW), "split-right": I(VIEW), "split-down": I(VIEW), "split-close": I(VIEW), "split-toggle": I(VIEW),
     "split-counterpart": I(VIEW + " Cross-probing is headless: list_components and select match parts by link and designator."), "split-follow": I(VIEW),
-    "messages": I(VIEW), "toggle-left": I(VIEW), "toggle-right": I(VIEW), "nets-panel": I(VIEW + " Nets: list_nets."),
+    "messages": I(VIEW), "toggle-left": I(VIEW), "toggle-right": I(VIEW), "nets-panel": I(VIEW + " Nets: list_nets. Their colours: run_command net_colours."),
     "components-panel": I(VIEW + " Component definitions are available through list_library."),
     "pcb-list": I(VIEW + " Objects: select and list_components."), "command-palette": I(VIEW), "insert-palette": I("Search at the editor pointer. Headless placement takes a document and coordinates through place_part and the object tools."), "keyboard-shortcuts": I(VIEW), "shortcuts": I(VIEW),
     "search": I("Opens the editor palette across project content, commands, preferences, help and recent files in the current session."),

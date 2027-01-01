@@ -110,8 +110,13 @@ async function netColours(page) {
   await act(page, "nets-panel");
   const panel = page.locator(".panel-nets");
   await panel.getByRole("button", {name: "Clear colours"}).waitFor();
-  await step(page, "colour a net", () => page.evaluate(() => { const p = document.querySelector(".nets-picker"); p.dataset.net = "A2"; p.value = "#ff8800"; p.dispatchEvent(new Event("change")); }));
-  await step(page, "another net colour", () => page.evaluate(() => { const p = document.querySelector(".nets-picker"); p.dataset.net = "B2"; p.value = "#0088ff"; p.dispatchEvent(new Event("change")); }));
+  const colour = (net, value) => page.evaluate(([net, value]) => {
+    const row = [...document.querySelectorAll(".panel-nets tr[data-r]")].find(tr => tr.querySelector(".nets-col-name").textContent === net), p = document.querySelector(".nets-picker");
+    p.addEventListener("click", e => e.preventDefault(), {once:true}); // the system's colour dialog stays shut
+    row.querySelector(".nets-swatch").click(); p.value = value; p.dispatchEvent(new Event("change"));
+  }, [net, value]);
+  await step(page, "colour a net", () => colour("A2", "#ff8800"));
+  await step(page, "another net colour", () => colour("B2", "#0088ff"));
   await step(page, "clear net colours", () => panel.getByRole("button", {name: "Clear colours"}).click());
   await page.evaluate(async () => {
     await WaffleLazy.need("WaffleRules");
