@@ -641,7 +641,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
 
 // ------------------------------------------------------------------ 4. hostile input (all formats)
 {
-  require("../../app/packages/import-export-eagle-easyeda/import-eagle.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda-log.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda.js");
+  require("../../app/packages/import-export-eagle-easyeda/import-eagle.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda-log.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda-pro.js");
   const quick = (what, fn) => { const t0 = Date.now(); const r = fn(); assert.ok(Date.now() - t0 < 3000, what + " took too long"); return r; };
   const clean = () => assert.equal(({}).polluted, undefined, "Object.prototype polluted");
   // S-expressions: nesting, truncation, prototype keys, non-finite numbers.
@@ -1141,7 +1141,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
 // ------------------------------------------------------------------ 6. damaged, oversized and unusual files (all formats)
 // Small files live in tests/fixtures/import/review; large ones are generated here.
 {
-  require("../../app/packages/import-export-eagle-easyeda/import-eagle.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda-log.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda.js");
+  require("../../app/packages/import-export-eagle-easyeda/import-eagle.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda-log.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda-pro.js");
   for (const f of ["io", "altium-rules", "pcb-pours", "sch-import", "pcb-import", "rooms", "multichannel"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
   globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
   const rv = n => path.join(__dirname, "../fixtures/import/review", n);

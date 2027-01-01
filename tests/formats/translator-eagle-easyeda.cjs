@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-for (const mod of ["model", "board-shape","board-shape-sources", "stackup", "sexpr", "import-formats", "import-eagle", "import-easyeda-log", "import-easyeda"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
+for (const mod of ["model", "board-shape","board-shape-sources", "stackup", "sexpr", "import-formats", "import-eagle", "import-easyeda-log", "import-easyeda", "import-easyeda-pro"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
 const source = name => new Uint8Array(fs.readFileSync(path.join(__dirname, "../fixtures/import", name)));
 const encode = text => new TextEncoder().encode(text), decode = bytes => new TextDecoder().decode(bytes);
 const io = WaffleImportFormats;

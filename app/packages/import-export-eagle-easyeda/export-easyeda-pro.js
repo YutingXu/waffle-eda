@@ -1,8 +1,8 @@
 "use strict";
 if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 globalThis.WaffleEasyEDAProWriter = (() => {
-  // Layer numbers and units (10 mil on the sheet, 1 mil on the board) are the importer's (import-easyeda.js).
-  const tables=()=>WaffleEasyEDAImport.tables;
+  // Layer numbers and units (10 mil on the sheet, 1 mil on the board) are the importer's (import-easyeda-pro.js).
+  const tables=()=>WaffleEasyEDAPro.tables;
   const titles={1:"TOP",2:"BOTTOM",3:"TOP_SILK",4:"BOTTOM_SILK",5:"TOP_SOLDER_MASK",6:"BOTTOM_SOLDER_MASK",7:"TOP_PASTE_MASK",8:"BOTTOM_PASTE_MASK",9:"TOP_ASSEMBLY",10:"BOTTOM_ASSEMBLY",11:"OUTLINE",12:"MULTI",13:"DOCUMENT",14:"MECHANICAL"};
   // EasyEDA Pro's custom layers, which take the mechanical layers it has none for.
   const CUSTOM=Array.from({length:30},(_,i)=>71+i);
