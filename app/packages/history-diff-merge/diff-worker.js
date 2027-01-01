@@ -5,6 +5,13 @@
 // Message in: {before, after, opts}. Messages out: {progress: true} heartbeats, then {result} or {error}.
 globalThis.WaffleDiffWorker = (() => {
   let loaded = false;
+  // The lists below share files. Each file is loaded once, or its module would start again without its state.
+  const have = new Set();
+  function importScripts(...names) {
+    const files = names.map(name => name.replace(/^\.\//, "../history-diff-merge/").replace(/^\.\.\/(?!\.\.\/)/, "../../packages/")).filter(name => !have.has(name));
+    globalThis.importScripts(...files);
+    for (const name of files) have.add(name);
+  }
   function load(drc) {
     if (!loaded) { importScripts("../../kernel/trace/kernel-host.js", "../../shared/encoding-crypto/base64.js", "../../shared/geometry-graphics/geometry.js", "../../shared/geometry-graphics/polygon-overlay.js", "../../shared/encoding-crypto/uuid-v7.js", "../../kernel/records/revision-record.js", "../../kernel/model/layers.js", "../../kernel/geometry/copper.js", "../../kernel/model/packed-board.js", "../../kernel/model/sch-semantics.js", "../../kernel/model/model.js", "../schematic-authoring/sch-objects.js", "../schematic-authoring/sch-harness.js", "../../kernel/model/hierarchy.js", "../schematic-authoring/multichannel.js", "../library/component-match.js", "../../kernel/geometry/resolved-land.js", "../../kernel/geometry/resolved-geometry-curves.js", "../../kernel/geometry/board-shape-core.js", "../../kernel/findings/findings.js", "../../kernel/findings/waivers.js", "../insights/net-intent.js", "../../kernel/model/signals.js", "./diff.js"); loaded = true; }
     if (drc && !globalThis.WaffleDRCPours) {
@@ -57,7 +64,7 @@ globalThis.WaffleDiffWorker = (() => {
     }
     return run(WaffleDiff.compareSteps(before, after, {...opts, validate: false}));
   }
-  if (typeof self !== "undefined" && typeof importScripts === "function") {
+  if (typeof self !== "undefined" && typeof globalThis.importScripts === "function") {
     self.onmessage = async e => {
       try {
         // {warm}: load the scripts now, while the page paints; the comparison follows.
@@ -80,9 +87,12 @@ globalThis.WaffleDiffWorker = (() => {
           load(false);
           if (!globalThis.WaffleSHA256) importScripts("../../shared/encoding-crypto/sha256.js");
           if (!globalThis.WaffleHistorySummary) importScripts("./project-history-summary.js");
-          if (!globalThis.WaffleHistorySource) importScripts("../../shared/encoding-crypto/vendor/cfb.min.js", "../library/parts.js", "../../shared/parsers/altium-ids.js", "../../kernel/format2/source-file.js",
-            "../../kernel/model/spatial.js", "../../kernel/geometry/geometry-material.js", "../import-export-altium/sch-import.js", "../../kernel/records/design-query-record.js", "../drc/altium-rules.js", "../../kernel/geometry/pcb-pours.js", "../../shared/pdf-fonts/truetype.js", "../../shared/pdf-fonts/pdf-fonts.js", "../../shared/parsers/altium-typefaces.js", "../import-export-altium/pcb-import.js", "../translator-worker/import-scrub.js", "../import-export-altium/io.js", "../pcb-editing/board-shape.js", "../translator-worker/board-shape-sources.js", "../../shared/encoding-crypto/zip.js", "../../shared/parsers/sexpr.js", "../translator-worker/import-formats.js",
-            "../../shared/parsers/kicad-records.js", "../import-export-kicad/kicad-copper.js", "../import-export-kicad/import-kicad.js", "../pcb-editing/pcb-appearance.js", "../../kernel/model/net-ties.js", "../../kernel/geometry/land-contours.js", "../pcb-editing/pcb-draw.js", "../pcb-editing/component-classes.js", "../drc/rules.js", "../../kernel/records/project-rules.js", "../pcb-editing/pcb-text-rich.js", "../translator-worker/import-link.js", "../translator-worker/import-worker-client.js", "../import-export-altium/library-import-altium.js", "./project-history-source.js");
+          if (!globalThis.WaffleHistorySource) {
+            // The files that an import needs, as the import worker has them.
+            importScripts("../../translator-worker-modules.js");
+            importScripts(...globalThis.WaffleTranslatorWorkerModules["import-formats"].map(name => "../../" + name));
+            importScripts("../library/parts.js", "../translator-worker/import-worker-client.js", "./project-history-source.js");
+          }
           if (e.data.project) { self.postMessage({result: WaffleHistorySource.project(e.data.project)}); return; }
           const result = WaffleHistorySummary.fromProjects(WaffleHistorySource.project(e.data.before),
             WaffleHistorySource.project(e.data.after), e.data.region, true);
