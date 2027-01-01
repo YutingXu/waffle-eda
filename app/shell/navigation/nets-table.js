@@ -112,6 +112,7 @@ globalThis.WaffleNetsTable = (() => {
     const close = C.button("×", () => toggle(false), "ui-close nets-close", "Close nets panel");
     head.append(h2, close);
     const tools = C.el("div", null, "nets-tools");
+    tools.setAttribute("role", "toolbar"); tools.setAttribute("aria-label", "Nets");
     const search = C.el("input", null, "ui-field"); search.type = "search"; search.placeholder = "Filter nets"; search.setAttribute("aria-label", "Filter nets");
     search.oninput = () => {state.query = search.value; refilter();};
     // The library search field: static .ui-search markup that WaffleUIKit adopts (clear button, count, Escape).
