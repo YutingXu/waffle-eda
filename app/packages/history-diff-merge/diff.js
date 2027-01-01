@@ -143,8 +143,10 @@ globalThis.WaffleDiff = (() => {
       return true;
     }
     if (plain(a) && plain(b)) {
-      for (const k in a) if (own(a, k) && !o.ignore.has(k) && !same(a[k], b[k], o, k)) return false;
-      for (const k in b) if (own(b, k) && !own(a, k) && !o.ignore.has(k) && !empty(b[k], k)) return false;
+      // The signature of a region shape says which points it belongs to, and is written anew when they are rounded.
+      const skip = k => o.ignore.has(k) || k === "sig" && key === "regionShape";
+      for (const k in a) if (own(a, k) && !skip(k) && !same(a[k], b[k], o, k)) return false;
+      for (const k in b) if (own(b, k) && !own(a, k) && !skip(k) && !empty(b[k], k)) return false;
       return true;
     }
     return false;
