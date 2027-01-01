@@ -234,7 +234,7 @@ async function keyboardProfiles(browser){
     await row("sch-power").first().waitFor();
     await reference.getByRole("button",{name:"Customise…",exact:true}).click();
     const custom=page.getByRole("dialog",{name:"Keyboard shortcuts",exact:true});
-    assert.equal(await custom.getByRole("combobox",{name:"Context"}).inputValue(),"schematic");
+    assert.equal(await custom.getByRole("combobox",{name:"Where",exact:true}).inputValue(),"schematic");
     await custom.getByRole("button",{name:"Close",exact:true}).click();
     await focus();
     await press("Mod+Shift+/");
