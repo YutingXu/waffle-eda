@@ -504,7 +504,7 @@ globalThis.WaffleLibrary = (() => {
       for (const j of grid.query([ra[0] - reach, ra[1] - reach, ra[2] + reach, ra[3] + reach])) {
         if (j <= i) continue;
         const b = pads[j];
-        if (b.thermalVia || String(a.number) === String(b.number)) continue;
+        if (b.thermalVia || String(a.number ?? "") === String(b.number ?? "")) continue;
         // SMD pads on opposite copper layers (card-edge fingers) cannot short.
         if (!(a.drill > 0) && !(b.drill > 0) && (a.layer || "Top") !== (b.layer || "Top") && /^(Top|Bottom)$/.test(a.layer || "Top") && /^(Top|Bottom)$/.test(b.layer || "Top")) continue;
         const gap = padGap(a, b, ra, rects[j]);
