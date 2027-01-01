@@ -1409,6 +1409,18 @@ async function refillFaultDisplay() {
         assert.deepEqual(parkedView.render(project), {fills: 2, state: "partial"}, "uninvalidated parked view updates pourCache on refill fault");
         assert.deepEqual(parkedView.render(project, {print: true}), {fills: 2, state: "partial"}, "faulted board under print: true shows only current pours + artwork");
 
+        // Cross-PR (PR 2 + PR 3): a WaffleVariants.apply copy of the faulted live board also hides the stale/failed pour.
+        load(["variants"]);
+        const vFault = WaffleVariants.create(project, {name: "FaultCheck"});
+        const vFaultCopy = WaffleVariants.apply(project, vFault.id);
+        const vFaultBrd = vFaultCopy.documents.find(d => d.kind === "pcb");
+        const vFaultShown = PP.displayPours(vFaultBrd, defs, {project: vFaultCopy});
+        assert.ok(!vFaultShown.some(r => r.polygon === "pourA"), "variant copy hides faulted live board's stale pourA");
+        assert.ok(vFaultShown.some(r => r.polygon === "pourB"), "variant copy keeps current pourB");
+        assert.ok(vFaultShown.some(r => r.polygon == null), "variant copy keeps ownerless artwork");
+        assert.equal(PP.displayState(vFaultBrd, defs, {project: vFaultCopy}), "partial", "variant copy reports partial state during live refill fault");
+        WaffleVariants.remove(project, vFault.id);
+
         // Partial edit touching only pourB while pourA remains dormant in failures(doc):
         // pourB refills cleanly, but WaffleFollow.KEEP preserves pourA's fault.
         delete globalThis.WaffleLazy;

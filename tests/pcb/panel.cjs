@@ -1049,6 +1049,147 @@ for(const separation of ["vscore","mousebite"]) {
         assert.notEqual(pv2, pv0, "WafflePackedBoard.replace() invalidates cached packed foreign panel");
       }
     }
+
+    // 9. Panel + real WaffleVariants.apply: copper text & auto-connect pours stay on base while Silkscreen updates.
+    for (const m of ["variants", "note-fields", "query-fields", "sch-appearance", "sch-objects", "hierarchy", "print", "pcb-draw", "mask-openings", "resolved-geometry"]) {
+      require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+    }
+    const V = WaffleVariants, PR = WafflePrint, PP = WafflePolygonPour, PC = WafflePCBPours;
+    const sample = WaffleParts.example();
+    const pvDef = A.clone(sample.library.find(d => d.id === "std-r"));
+    pvDef.footprint.shapes.push(
+      {kind: "text", layer: "Top", x: 0, y: 3, angle: 0, size: 1.2, text: ".Comment"},
+      {kind: "text", layer: "Silk", x: 0, y: -3, angle: 0, size: 1.2, text: ".Comment"}
+    );
+    const pvProj = A.project("Panel Variant Copper", [pvDef]);
+    const [pvSch, pvBrd] = pvProj.documents;
+    pvBrd.outline = [[0, 0], [36, 0], [36, 24], [0, 24]];
+    const pvS1 = {...A.instantiate(pvProj, pvDef, [10, 10], 0, {ref: "R1", link: "link-R1"}), value: "10k"};
+    const pvB1 = {...A.instantiate(pvProj, pvDef, [10, 10], 0, {ref: "R1", link: "link-R1"}), layer: "Top", value: "10k", pinNets: {"1": "SIG1", "2": "GND"}};
+    pvB1.boardLabels = [{field: "value", at: [0, -5], angle: 0, size: 1.2, layer: "Top"}];
+    pvSch.items.push(pvS1);
+    pvBrd.items.push(
+      pvB1,
+      Object.assign(PP.make([[2, 2], [34, 2], [34, 22], [2, 22]], {layer: "Top", net: "SIG1", connectStyle: "auto", removeDeadCopper: false}), {id: "p1"}),
+      {id: "lbl-cu", kind: "label", layer: "Top", x: 20, y: 14, angle: 0, size: 1.3, text: "{R1.Value}"}
+    );
+    S.attach(pvProj);
+    const pvDefs = defsOf(pvProj);
+    PP.apply(pvBrd, pvDefs, {project: pvProj, reuse: false});
+    const pvPanel = P.create(pvProj, {board: pvBrd.id, rows: 1, cols: 2, spacing: 2});
+    pvProj.documents.push(pvPanel);
+    const pvVar = V.create(pvProj, {name: "PanelAlt"});
+    V.setParts(pvProj, pvVar.id, ["link-R1"], {alternate: {value: "4.7k 0.1%"}});
+    const pvCopy = V.apply(pvProj, pvVar.id), pvCopyPanel = pvCopy.documents.find(d => d.kind === "panel");
+
+    // Flattened variant panel shares bare-board copper identity, keeps Top copper text on base, updates Silk.
+    const flatBasePanel = P.flatten(pvProj, pvPanel, pvDefs, {canvas: true});
+    const flatVarPanel = P.flatten(pvCopy, pvCopyPanel, pvDefs, {canvas: true});
+    assert.notEqual(WaffleCopper.baseOf(flatVarPanel.doc, pvCopy).doc, flatVarPanel.doc, "flattened variant panel links to bare-board shadow doc");
+    assert.equal(PC.matchesSignature(flatVarPanel.doc, flatVarPanel.defs, pvCopy), true, "flattened variant panel pour signature matches");
+    const flatR1Base = flatBasePanel.doc.items.find(i => i.id === "P1:" + pvB1.id);
+    const flatR1Var = flatVarPanel.doc.items.find(i => i.id === "P1:" + pvB1.id);
+    const flatLblBase = flatBasePanel.doc.items.find(i => i.id === "P1:lbl-cu");
+    const flatLblVar = flatVarPanel.doc.items.find(i => i.id === "P1:lbl-cu");
+    assert.deepEqual(C.partVectorText(flatR1Var, pvDefs.get(flatR1Var.def), flatVarPanel.doc, pvCopy).filter(t => t.layer === "Top"),
+      C.partVectorText(flatR1Base, pvDefs.get(flatR1Base.def), flatBasePanel.doc, pvProj).filter(t => t.layer === "Top"),
+      "panelized variant partVectorText keeps Top copper text on base");
+    assert.notDeepEqual(C.partVectorText(flatR1Var, pvDefs.get(flatR1Var.def), flatVarPanel.doc, pvCopy).filter(t => t.layer === "Silk"),
+      C.partVectorText(flatR1Base, pvDefs.get(flatR1Base.def), flatBasePanel.doc, pvProj).filter(t => t.layer === "Silk"),
+      "panelized variant partVectorText updates Silkscreen text");
+    assert.deepEqual(C.itemVectorText(flatLblVar, flatVarPanel.doc, pvCopy), C.itemVectorText(flatLblBase, flatBasePanel.doc, pvProj),
+      "panelized variant itemVectorText keeps Top copper {R1.Value} on base");
+
+    // Canvas & PDF render of panelized variant: Top copper ops & pour fills match base while Silkscreen updates.
+    const pvFitView = C.create(PDF.recorder(600, 360).canvas);
+    pvFitView.fit(pvPanel, pvDefs, undefined, undefined, pvProj);
+    const pvCam = pvFitView.camera();
+    const renderPanelLayers = (projIn, panelIn) => {
+      const recL = PDF.recorder(600, 360), vL = C.create(recL.canvas);
+      let cur = null, start = 0;
+      const byLayer = new Map();
+      vL.restoreCamera(pvCam);
+      vL.render(panelIn, defsOf(projIn), {
+        project: projIn, print: true, grid: false, origin: false, noReuse: true,
+        recordLayer(layer) {
+          if (cur) byLayer.set(cur, recL.list.slice(start));
+          cur = layer; start = recL.list.length;
+        }
+      });
+      if (cur) byLayer.set(cur, recL.list.slice(start));
+      const shape = ops => (ops || []).map(op => ({k: op.k, fill: op.fill, d: op.d, w: op.w}));
+      return {fills: recL.list.filter(op => op.k === "p" && op.fill).length, top: shape(byLayer.get("Top")), silk: shape(byLayer.get("Silk"))};
+    };
+    const basePanelCanvas = renderPanelLayers(pvProj, pvPanel), varPanelCanvas = renderPanelLayers(pvCopy, pvCopyPanel);
+    assert.ok(basePanelCanvas.top.length > 0 && basePanelCanvas.silk.length > 0, "panelized render recorded both Top copper and Silkscreen vector ops");
+    assert.equal(varPanelCanvas.fills, basePanelCanvas.fills, "panelized variant render keeps bare-board pour fills");
+    assert.deepEqual(varPanelCanvas.top, basePanelCanvas.top, "panelized variant Top copper vector ops match base identically");
+    assert.notDeepEqual(varPanelCanvas.silk, basePanelCanvas.silk, "panelized variant Silkscreen vector ops update to variant value");
+
+    const panelPdf = variant => {
+      const built = PR.build(pvProj, {
+        date,
+        presentation: [{id: "vp1", documentId: pvPanel.id, title: pvPanel.name, viewport: {pixelWidth: 600, pixelHeight: 360}, camera: pvCam}],
+        variant, attachments: false
+      });
+      const page = built.pages[0];
+      return {fills: page.list.filter(op => op.k === "p" && op.fill).length, ops: page.list.map(op => ({k: op.k, fill: op.fill, d: op.d, w: op.w}))};
+    };
+    const basePanelPdf = panelPdf(null), varPanelPdf = panelPdf(pvVar.id);
+    assert.equal(varPanelPdf.fills, basePanelPdf.fills, "panelized variant PDF keeps bare-board pour fills");
+    assert.notDeepEqual(varPanelPdf.ops, basePanelPdf.ops, "panelized variant PDF updates Silkscreen ops");
+
+    // STEP of panelized variant via stepInput + stepArtwork keeps Top copper text on base while Silk updates.
+    const stepBaseIn = P.stepInput(pvProj, pvPanel, {copper: true, silk: true});
+    const stepVarIn = P.stepInput(pvCopy, pvCopyPanel, {copper: true, silk: true});
+    const stepPanelTexts = (input, layer) => [...F.stepArtwork(input.project, input.doc).view.features({layer})]
+      .filter(f => f.text).map(f => [f.key.owner.id, f.key.member.join("/"), f.text.content]).sort();
+    assert.deepEqual(stepPanelTexts(stepVarIn, "Top"), stepPanelTexts(stepBaseIn, "Top"),
+      "panelized variant STEP Top copper text matches base");
+    assert.ok(stepPanelTexts(stepVarIn, "Top").every(([, , t]) => t === "10k"),
+      "panelized variant STEP Top copper text keeps base 10k");
+    assert.ok(stepPanelTexts(stepVarIn, "Silk").some(([, , t]) => t === "4.7k 0.1%"),
+      "panelized variant STEP Silkscreen text updates to variant value");
+
+    // 10. Multi-board panel updateProjection falls back to fresh flatten() when a child board with pours is edited.
+    const mbProj = A.project("MultiBoard Panel", [A.clone(pvDef)]);
+    const mbBrdA = mbProj.documents.find(d => d.kind === "pcb");
+    mbBrdA.name = "BoardA"; mbBrdA.outline = [[0, 0], [20, 0], [20, 14], [0, 14]];
+    mbBrdA.items.push(
+      {id: "ta", kind: "track", layer: "Top", net: "SIG1", width: 0.25, points: [[5, 7], [15, 7]]},
+      Object.assign(PP.make([[2, 2], [18, 2], [18, 12], [2, 12]], {layer: "Top", net: "GND", removeDeadCopper: false}), {id: "pa"})
+    );
+    const mbBrdB = A.clone(mbBrdA);
+    mbBrdB.id = "brd-b"; mbBrdB.name = "BoardB";
+    mbBrdB.items[0].id = "tb"; mbBrdB.items[1].id = "pb";
+    mbProj.documents.push(mbBrdB);
+    S.attach(mbProj);
+    const mbDefs = defsOf(mbProj);
+    PP.apply(mbBrdA, mbDefs, {project: mbProj, reuse: false});
+    PP.apply(mbBrdB, mbDefs, {project: mbProj, reuse: false});
+    const mbPanel = P.create(mbProj, {board: mbBrdA.id, rows: 1, cols: 2, spacing: 2, cells: {"0,1": {board: mbBrdB.id}}});
+    mbProj.documents.push(mbPanel);
+    require(require("../support/app-source-paths.cjs").appFile("undo-store.js"));
+    WaffleUndoStore.reset(); WaffleUndoStore.mark(mbProj);
+    let mbRev = 1;
+    globalThis.WaffleNavHost = {
+      project: () => mbProj,
+      revision: () => mbRev,
+      boardGeometry: d => WaffleResolvedGeometry.readEditor(mbProj, d)
+    };
+    const flat1 = P.view(mbPanel, mbDefs);
+    assert.equal(flat1.pcbDrawing?.pours?.length, 2, "multi-board panel starts with pours from both boards");
+    // Edit BoardA's track without repouring BoardA (simulating a child refillFault / stale board):
+    // updateProjection must fall back to flatten() so BoardA's stale pour is dropped while BoardB's pour stays!
+    const trkA = mbBrdA.items.find(i => i.id === "ta");
+    trkA.points = [[5, 8], [15, 8]];
+    WaffleJournal.record(mbProj, [{doc: mbBrdA, items: [trkA]}]);
+    mbRev++;
+    const flat2 = P.view(mbPanel, mbDefs);
+    assert.notEqual(flat2, flat1, "editing a poured child board falls back from updateProjection to fresh flatten()");
+    assert.equal(flat2.pcbDrawing?.pours?.length, 1, "untouched BoardB pour stays intact while stale BoardA pour is dropped");
+    assert.equal(PC.matchesSignature(flat2, mbDefs, mbProj), true, "freshly flattened multi-board panel signature matches remaining pours");
+    WaffleUndoStore.reset();
   } finally {
     if (savedHost === undefined) delete globalThis.WaffleNavHost; else globalThis.WaffleNavHost = savedHost;
   }

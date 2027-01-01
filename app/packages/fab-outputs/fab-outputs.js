@@ -636,6 +636,7 @@ globalThis.WaffleFabOutputs = (() => {
     const board = filled.size ? {...doc, items:doc.items.filter(item => !filled.has(item.sourcePour))} : doc;
     const exact = source.documents.includes(board) ? source :
       {...source, documents:[...source.documents.filter(d => d.id !== board.id), board]};
+    if (board !== doc) WaffleCopper.inheritCopper(board, doc, source, exact);
     return {view:globalThis.WaffleGeometryReceipts.outputSnapshot(exact, board, policy, copper.regions || []), copper};
   }
   function analyse(input, requested, options) {

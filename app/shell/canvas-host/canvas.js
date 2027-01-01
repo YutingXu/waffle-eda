@@ -482,11 +482,18 @@ globalThis.WaffleCanvas = (() => {
     if(typeof H?.project==="function")return owner===(H.project()??null);
     return !owner;
   }
-  function boardText(i,doc,project,paramVersion){
-    if(i.sourceTextBox?.letterSet!=null && T)i=T.withLetters(i,doc);
+  function resolveBoardText(i,doc,owner,paramVersion,resolved){
+    const useDoc=resolved?resolved.doc:doc;
+    const useProject=resolved?resolved.project:owner;
+    if(i.sourceTextBox?.letterSet!=null && T)i=T.withLetters(i,useDoc);
     if(!(T?.hasDynamicText || T?.hasProjectText)?.(i))return i;
+    return T.projectItem(i,useProject,resolved?null:(paramVersion??null),useDoc);
+  }
+  function boardText(i,doc,project,paramVersion,layer){
+    const targetLayer=layer ?? (i.kind==="label" ? boardLayer(i) : i.layer);
     const owner=ownerProject(doc,project);
-    return T.projectItem(i,owner,paramVersion??null,doc);
+    const resolved=globalThis.WaffleCopper?.textOwner?.(doc,owner??undefined,targetLayer);
+    return resolveBoardText(i,doc,owner,paramVersion,resolved);
   }
   function fallbackLabel(text){
     const [vertical,horizontal]=text.justify==="center"?["middle","center"]:text.justify.split("-");
@@ -495,22 +502,28 @@ globalThis.WaffleCanvas = (() => {
   function partTextBounds(row,doc,project,paramVersion){
     const text=row.text;
     if(row.box)return expand(row.box,text.size*.35);
-    if(T)return T.paintBox(boardText(text,doc,project,paramVersion));
+    if(T)return T.paintBox(boardText(text,doc,project,paramVersion,text.layer));
     const {vertical,horizontal}=fallbackLabel(text);
     return paintedTextBox(text.text,text.size,text.mirrored&&horizontal!=="center"?
       (horizontal==="left"?"right":"left"):horizontal,[text.x,text.y],text.angle,vertical);
   }
   function partTextDistance(row,doc,p,project,paramVersion){
-    if(T && !row.box)return T.hitDistance(boardText(row.text,doc,project,paramVersion),p);
+    if(T && !row.box)return T.hitDistance(boardText(row.text,doc,project,paramVersion,row.text.layer),p);
     const b=row.box||partTextBounds(row,doc,project,paramVersion);
     return Math.max(b[0]-p[0],p[0]-b[2],b[1]-p[1],p[1]-b[3],0);
   }
-  function footprintText(shape,part,doc,def,project,paramVersion){
-    return shape.kind==="text"?boardText(A.special(shape,part,def),doc,project,paramVersion):shape;
+  function footprintText(shape,part,doc,def,project,paramVersion,layer){
+    if(shape.kind!=="text")return shape;
+    const targetLayer=layer ?? WaffleLayers.shapeLayer(part,shape);
+    const owner=ownerProject(doc,project);
+    const resolved=globalThis.WaffleCopper?.textOwner?.(doc,owner??undefined,targetLayer,part);
+    const srcPart=resolved?.part || part;
+    const srcDef=srcPart.def===part.def?def:(resolved?.project?.library?.find?.(d=>d?.id===srcPart.def)||def);
+    return resolveBoardText(A.special(shape,srcPart,srcDef),doc,owner,paramVersion,resolved);
   }
   function textBox(i, pcb, doc, project) {
     if(!pcb&&SCH)return SCH.labelBox(i,doc,undefined,ownerProject(doc,project));
-    if(pcb&&T&&i.kind==="label")return T.hitBox(boardText(i,doc,project));
+    if(pcb&&T&&i.kind==="label")return T.hitBox(boardText(i,doc,project,undefined,boardLayer(i)));
     const v=labelData(i,pcb);
     const w=String(i.text).length*v.size*.65;
     const x=v.align==="center"?-w/2:0;
@@ -652,18 +665,23 @@ globalThis.WaffleCanvas = (() => {
       return expand(b,half);
     }
     if(i.kind==="part"){
-      const proj=ownerProject(doc,project);
+      const proj=ownerProject(doc,project), rawPart=i;
       let def;({item:i,def}=resolvePart(i,doc,defs,proj));
       const geom=partGeom(def,doc.kind,i);
       let b=transformBox(geometryPaintBox(geom,pcb),i);
       const labels=pcb&&i.mirror?geom?.shapes:variableFootprintText.get(geom);
       for(const s of labels||[]){
         if(s.kind!=="text")continue;
-        const shape=pcb?footprintText(s,i,doc,def,proj,paramVersion):A.special(s,i,def),at=A.world([s.x,s.y],i);
-        b=union(b,pcb&&T?T.paintBox(shape,{frame:i,layer:WaffleLayers.shapeLayer(i,s)}):discBox(...at,textHalo(shape.text,shape.schPaint?.size||shape.size||1.5)));
+        const layer=pcb?WaffleLayers.shapeLayer(i,s):null;
+        const src=pcb && WaffleLayers.index(layer)>=0 ? rawPart : i;
+        const shape=pcb?footprintText(s,src,doc,def,proj,paramVersion,layer):A.special(s,i,def),at=A.world([s.x,s.y],i);
+        b=union(b,pcb&&T?T.paintBox(shape,{frame:src,layer}):discBox(...at,textHalo(shape.text,shape.schPaint?.size||shape.size||1.5)));
       }
       if(pcb){
-        for(const row of PCB.partText(doc,i,def))b=union(b,partTextBounds(row,doc,proj,paramVersion));
+        if(rawPart!==i){
+          for(const row of PCB.partText(doc,i,def))if(WaffleLayers.index(row.text.layer)<0)b=union(b,partTextBounds(row,doc,proj,paramVersion));
+          for(const row of PCB.partText(doc,rawPart,def))if(WaffleLayers.index(row.text.layer)>=0)b=union(b,partTextBounds(row,doc,proj,paramVersion));
+        }else for(const row of PCB.partText(doc,i,def))b=union(b,partTextBounds(row,doc,proj,paramVersion));
         return b;
       }
       const pos=referencePositions(i,def,doc.kind);
@@ -700,7 +718,7 @@ globalThis.WaffleCanvas = (() => {
         const shown=i.kind==="label"&&!i.schPaint?.type&&SCH.displayText?SCH.displayText(i.text,doc,proj):i.text;
         return union([i.x,i.y,i.x,i.y],expand(SCH.labelBox(i,doc,shown,proj),textHalo(shown,i.schPaint?.size||i.size||SCH.fontSize)*.7));
       }
-      if(pcb&&T&&i.kind==="label")return union([i.x,i.y,i.x,i.y],expand(T.paintBox(boardText(i,doc,proj,paramVersion)),.05));
+      if(pcb&&T&&i.kind==="label")return union([i.x,i.y,i.x,i.y],expand(T.paintBox(boardText(i,doc,proj,paramVersion,boardLayer(i))),.05));
       const d=labelData(i,pcb),position=A.world([d.dx,d.dy],i);
       return union([i.x,i.y,i.x,i.y],paintedTextBox(i.text,d.size,d.align,position,i.angle));
     }
@@ -816,8 +834,8 @@ globalThis.WaffleCanvas = (() => {
         return;
       }
       if(pcb&&T&&i.kind==="label"){
-        const text=boardText(i,doc,proj,opts?.paramVersion);
-        T.draw(ctx,text,scale,selected || lit ? accent : PCB.ink(boardLayer(i),i,opts,false),{layer:boardLayer(i)});
+        const layer=boardLayer(i),text=boardText(i,doc,proj,opts?.paramVersion,layer);
+        T.draw(ctx,text,scale,selected || lit ? accent : PCB.ink(layer,i,opts,false),{layer});
         if(selected)boardSelectionBox(ctx,T.hitBox(text),scale);
         return;
       }
@@ -847,7 +865,9 @@ globalThis.WaffleCanvas = (() => {
     const hide=opts.hide?.size?opts.hide:null, lodInfo=lod?.info, lodSkip=lod?.skip?.size?lod.skip:null;
     const hasSelected=!!(opts.selected || opts.selectedIds?.size), hasHighlight=!!opts.highlight, hasNetColors=!!opts.netColors?.size;
     const noSpecial=!hasSelected && !hasHighlight && !hasNetColors, padCaptionMin=PCB.padCaptionMinPx;
-    const hasAnnotations=!!doc.pcbDrawing?.annotations, showDefaultRef=.68*scale>3.3;
+    const cuBase=globalThis.WaffleCopper?.baseOf?.(doc,ownerProject(doc,opts && "project" in opts ? opts.project : undefined));
+    const cuDoc=cuBase && cuBase.doc!==doc ? cuBase.doc : null;
+    const hasAnnotations=!!(doc.pcbDrawing?.annotations || cuDoc?.pcbDrawing?.annotations), showDefaultRef=.68*scale>3.3;
     let at=-1;
     function bucket(layer){
       if(names){if(!names.has(layer)){names.add(layer);met.set(layer,at);}return;}
@@ -877,7 +897,8 @@ globalThis.WaffleCanvas = (() => {
           for(const opening of PCB.traceOpenings(i,layer))if(boardVisible(opening,opts))bucket(opening.layer)?.items.push(opening);
         continue;
       }
-      const simpleLabel=!hasAnnotations && !i.boardLabels && !i.designator;
+      const cuPart=cuDoc ? WaffleCopper.basePart(cuDoc,i.id,cuBase.project) : null;
+      const simpleLabel=!hasAnnotations && !i.boardLabels && !i.designator && !cuPart?.boardLabels && !cuPart?.designator;
       const isChosen=hasSelected && chosen(i,opts);
       const useBatch=!!(batched && !skip && !isChosen && (!hasHighlight || !batched.nets.has(opts.highlight)));
       // Batched non-selected parts with no visible text/guides/captions skip definition and generator work.
@@ -1002,7 +1023,7 @@ globalThis.WaffleCanvas = (() => {
         for(const s of group.shapes){
           if(opts.hideRegionGuides&&s.cutout)continue;
           const lit=hasHighlight && s.net===opts.highlight,ink=PCB.ink(pass.layer,s,opts,selected||lit);
-          const shape=footprintText(s,i,doc,s.kind==="text"?getDef(defs,i,doc):undefined,proj,paramVer);
+          const shape=footprintText(s,i,doc,s.kind==="text"?getDef(defs,i,doc):undefined,proj,paramVer,pass.layer);
           if(s.kind==="text" && (i.mirror || T && s.upright)){
             ctx.save();if(i.mirror)ctx.scale(-1,1);if(i.angle)ctx.rotate(-A.rad(i.angle));ctx.translate(-i.x,-i.y);
             if(T)T.draw(ctx,shape,scale,ink,{frame:i,layer:pass.layer});
@@ -1024,7 +1045,7 @@ globalThis.WaffleCanvas = (() => {
         const i=pass.labels[n],row=pass.labels[n+1],text=row.text;
         if(text.size*scale<=(row.kind==="designator"?2.4:3.3))continue;
         const ink=PCB.ink(pass.layer,i,opts,hasSelected && chosen(i,opts));
-        if(T)T.draw(ctx,boardText(text,doc,proj,paramVer),scale,ink,{lod:0});
+        if(T)T.draw(ctx,boardText(text,doc,proj,paramVer,pass.layer),scale,ink,{lod:0});
         else{
           const {x,y,angle,mirror,vertical,horizontal}=fallbackLabel(text);
           ctx.save();ctx.translate(x,y);if(angle)ctx.rotate(A.rad(angle));if(mirror)ctx.scale(-1,1);
@@ -1054,14 +1075,14 @@ globalThis.WaffleCanvas = (() => {
     const {at}=PCB.footprintPlacement(i);
     for(const group of PCB.footprintLayers(i,fp))for(const s of group.shapes){
       if(s.kind!=="text")continue;
-      const shape=footprintText(s,i,doc,def,proj,paramVersion);
+      const shape=footprintText(s,i,doc,def,proj,paramVersion,group.layer);
       if(!shape.text)continue;
       const framed=i.mirror || s.upright;
       add(group.layer,s.net,3,shape.size || .75,
         T.toPrimitives(shape,framed?{frame:i,layer:group.layer,preview:true}:{layer:group.layer,preview:true}),framed?null:at);
     }
     for(const row of PCB.partText(doc,i,def)){
-      const text=boardText(row.text,doc,proj,paramVersion);
+      const text=boardText(row.text,doc,proj,paramVersion,row.text.layer);
       if(!text.text)continue;
       add(row.text.layer,null,row.kind==="designator"?2.4:3.3,row.text.size,T.toPrimitives(text,{}),null);
     }
@@ -1071,7 +1092,7 @@ globalThis.WaffleCanvas = (() => {
   // module has loaded.
   function itemVectorText(i,doc,project,paramVersion){
     if(!T || i.kind!=="label")return null;
-    const text=boardText(i,doc,project,paramVersion), layer=boardLayer(i);
+    const layer=boardLayer(i), text=boardText(i,doc,project,paramVersion,layer);
     if(!text.text)return [];
     const ink=T.toPrimitives(text,{layer,preview:true});
     const size=text.size>0?text.size:.75;
@@ -1194,7 +1215,7 @@ globalThis.WaffleCanvas = (() => {
     let b;
     const projOf=()=>ownerProject(doc,opts?.project), paramVer=opts?.paramVersion??null;
     if(i.kind==="part"){
-      const proj=projOf();
+      const proj=projOf(), rawPart=i;
       let def;({item:i,def}=resolvePart(i,doc,defs,proj,false));
       const g=A.geometries(def,doc.kind,i);
       const q=A.rotate([p[0]-i.x,p[1]-i.y],-(i.angle || 0));if(i.mirror)q[0]=-q[0];
@@ -1204,7 +1225,9 @@ globalThis.WaffleCanvas = (() => {
         // An inscription can extend far past every pad and shape anchor.
         // The flipped PCB definition already carries side and mirror properties.
         for(const shape of filtered.shapes)if(shape.kind==="text"){
-          const distance=T.hitDistance(footprintText(shape,i,doc,def,proj,paramVer),p,{frame:i,layer:WaffleLayers.shapeLayer(i,shape)});
+          const layer=WaffleLayers.shapeLayer(i,shape);
+          const src=WaffleLayers.index(layer)>=0 ? rawPart : i;
+          const distance=T.hitDistance(footprintText(shape,src,doc,def,proj,paramVer,layer),p,{frame:src,layer});
           if(distance<=tol)return distance;
         }
       }
@@ -1232,12 +1255,20 @@ globalThis.WaffleCanvas = (() => {
       // Inside its body (courtyard, else footprint box) a part is picked below anything over it; the smaller body wins.
       if(doc.kind==="pcb"&&bodyVisible){const c=def?.footprint?.courtyard;if(c?.length>2?WaffleBoardShape.polyContains(c,q):!dist){bodyHit=true;const a=(box[2]-box[0])*(box[3]-box[1]);return tol*a/(a+100);}}
       if(doc.kind==="pcb"){
-        for(const row of PCB.partText(doc,i,def)){
-          if(!PCB.visible(row.text.layer,i,opts) || row.kind==="annotation" && row.text.size*scale<=3.3)continue;
-          const distance=partTextDistance(row,doc,p,proj,paramVer);
-          if(distance<=tol)return row.kind==="reference" && T?distance:tol;
+        const checkPartText=(partObj,wantCopper)=>{
+          for(const row of PCB.partText(doc,partObj,def)){
+            if(wantCopper!=null && (WaffleLayers.index(row.text.layer)>=0)!==wantCopper)continue;
+            if(!PCB.visible(row.text.layer,partObj,opts) || row.kind==="annotation" && row.text.size*scale<=3.3)continue;
+            const distance=partTextDistance(row,doc,p,proj,paramVer);
+            if(distance<=tol)return row.kind==="reference" && T?distance:tol;
+          }
+          return Infinity;
+        };
+        if(rawPart!==i){
+          const d1=checkPartText(i,false); if(d1<=tol)return d1;
+          return checkPartText(rawPart,true);
         }
-        return Infinity;
+        return checkPartText(i,null);
       }
       const pos=referencePositions(i,def,doc.kind,scale);
       // Designator, Comment and visible parameters (sch-fields.js): the glyph boxes a press picks and
@@ -1256,7 +1287,7 @@ globalThis.WaffleCanvas = (() => {
       }
       return Infinity;
     }
-    if(i.kind==="label"&&doc.kind==="pcb"&&T)return T.hitDistance(boardText(i,doc,projOf(),paramVer),p);
+    if(i.kind==="label"&&doc.kind==="pcb"&&T)return T.hitDistance(boardText(i,doc,projOf(),paramVer,boardLayer(i)),p);
     if(i.kind==="label" || i.kind==="netlabel")b=textBox(i,doc.kind==="pcb",doc,projOf());
     else if(i.kind==="via" || i.kind==="pad")return distanceToPad(p,i,opts.layer||"Top");
     else return gap(p,[i.x,i.y]);
@@ -1575,15 +1606,24 @@ globalThis.WaffleCanvas = (() => {
       const hasDyn = T?.hasDynamicText || T?.hasProjectText;
       if(doc.kind!=="pcb" || !hasDyn)return;
       let uses;
-      function add(shape){
-        if(hasDyn(shape))(uses||=new Map()).set(shape.text,boardText(shape,doc,project,paramVersion).text);
+      function add(shape,layer){
+        if(!hasDyn(shape))return;
+        const copper=WaffleLayers.index(layer)>=0;
+        (uses||=new Map()).set((copper?"1:":"0:")+shape.text,{expression:shape.text,layer,copper,prior:boardText(shape,doc,project,paramVersion,layer).text});
       }
-      if(item.kind==="label")add(item);
+      if(item.kind==="label")add(item,boardLayer(item));
       if(item.kind==="part"){
         const def=getDef(defs,item,doc);
-        for(const shape of variableFootprintText.get(def?.footprint)||[])add(A.special(shape,item,def));
-        if(hasDyn({text:item.value}) || hasDyn({text:item.ref}))
-          for(const row of PCB.partText(doc,item,getDef(defs,item,doc)))if(row.kind==="annotation")add(row.text);
+        const cuBase=globalThis.WaffleCopper?.baseOf?.(doc,project);
+        const cuPart=cuBase && cuBase.doc!==doc ? WaffleCopper.basePart(cuBase.doc,item.id,cuBase.project) : null;
+        for(const shape of variableFootprintText.get(def?.footprint)||[]){
+          const layer=WaffleLayers.shapeLayer(item,shape);
+          const srcPart=cuPart && WaffleLayers.index(layer)>=0 ? cuPart : item;
+          const srcDef=srcPart.def===item.def?def:(defs.get(srcPart.def)||cuBase?.project?.library?.find?.(d=>d?.id===srcPart.def)||def);
+          add(A.special(shape,srcPart,srcDef),layer);
+        }
+        if(hasDyn({text:item.value}) || hasDyn({text:item.ref}) || cuPart && (hasDyn({text:cuPart.value}) || hasDyn({text:cuPart.ref})))
+          for(const row of PCB.partText(doc,item,def))if(row.kind==="annotation")add(row.text,row.text.layer);
       }
       if(uses)map.set(item,uses);else if(map.size)map.delete(item);
     }
@@ -1932,9 +1972,12 @@ globalThis.WaffleCanvas = (() => {
           cache.parameterVersionKey=versionKey;
           cache.paramVersion=versions?.parameters??null;
           const changed=[],values=new Map();
-          for(const [item,uses] of cache.parameterLabels)for(const [expression,prior] of uses){
-            if(!values.has(expression))values.set(expression,T.shownText(expression,proj,doc));
-            if(values.get(expression)!==prior){changed.push(item);break;}
+          for(const [item,uses] of cache.parameterLabels)for(const [key,{expression,layer,copper,prior}] of uses){
+            if(!values.has(key)){
+              const owner=copper ? globalThis.WaffleCopper?.textOwner?.(doc,proj,layer) : null;
+              values.set(key,T.shownText(expression,owner?owner.project:proj,owner?owner.doc:doc));
+            }
+            if(values.get(key)!==prior){changed.push(item);break;}
           }
           if(changed.length){
             const before=cache.rev;

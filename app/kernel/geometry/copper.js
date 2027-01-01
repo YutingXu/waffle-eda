@@ -4,7 +4,7 @@ globalThis.WaffleCopper = (() => {
   const FIELDS = Object.freeze(["pours", "pourSignatures", "pourBoardSignatures", "pourSignatureVersion", "importedPourSignature", "sourceHatchSignature"]);
   const NONE = Object.freeze([]), NOTHING_LEFT = Object.freeze({regions: NONE, left: NONE}), EMPTY_OWNERS = Object.freeze(Object.create(null));
   const mark = "wafflePourUnverified", markFormat = "waffle.pour-unverified/1";
-  const currentCache = new WeakMap(), keptCurrent = new WeakMap(), boards = new WeakMap(), places = new WeakMap(), absent = new WeakMap(), kept = new WeakMap();
+  const currentCache = new WeakMap(), keptCurrent = new WeakMap(), boards = new WeakMap(), detachedSubs = new WeakSet(), copperBases = new WeakMap(), basePartMaps = new WeakMap(), places = new WeakMap(), absent = new WeakMap(), kept = new WeakMap();
   let engine = null, prior = () => [];
   const provide = p => { engine = p || null; }, provider = () => engine, savedAs = r => { prior = r; };
   const priorBases = (doc, project, shown) => doc?.kind === "pcb" ? prior(doc, project, shown) : [];
@@ -45,6 +45,147 @@ globalThis.WaffleCopper = (() => {
   /** Whether an object is a polygon that stands on the board: no cutout, and not shelved. */
   const isPour = i => !!i && why(i) === null;
   const boardOf = doc => boards.get(doc) || doc, part = (doc, items) => { const v = {...doc, items}; boards.set(v, boardOf(doc)); return v; };
+  function readJournalVersion(doc, project) {
+    const J = globalThis.WaffleJournal;
+    return J ? (J.documentVersions?.(doc, project ?? undefined, true) ?? J.verifiedDocumentVersions?.(doc, project ?? undefined) ?? null) : null;
+  }
+  function snapshotJournalVersion(doc, project) {
+    const v = readJournalVersion(doc, project);
+    return v ? {
+      floor: v.floor, items: v.items, pours: v.pours, outer: v.outer,
+      sourceFill: v.sourceFill || 0, others: v.others, parameters: v.parameters,
+      library: v.library, project: v.project
+    } : null;
+  }
+  function sameJournalVersion(cur, snap) {
+    return cur.floor === snap.floor && cur.items === snap.items && cur.pours === snap.pours &&
+      cur.outer === snap.outer && (cur.sourceFill || 0) === snap.sourceFill &&
+      cur.others === snap.others && cur.parameters === snap.parameters &&
+      cur.library === snap.library && cur.project === snap.project;
+  }
+  function copperStamp(doc) {
+    const d = doc.pcbDrawing;
+    return {
+      items: doc.items,
+      count: doc.items?.length,
+      drawing: d,
+      pours: d?.pours,
+      poursCount: d?.pours?.length,
+      pourSignatures: d?.pourSignatures,
+      sourceFill: d?.sourceFill,
+      hatchStamp: d?.sourceHatchSignature,
+      stamp: doc.sourcePourSignature
+    };
+  }
+  function sameCopperStamp(doc, s) {
+    const d = doc.pcbDrawing;
+    return doc.items === s.items && doc.items?.length === s.count &&
+      d === s.drawing && d?.pours === s.pours && d?.pours?.length === s.poursCount &&
+      d?.pourSignatures === s.pourSignatures && d?.sourceFill === s.sourceFill &&
+      d?.sourceHatchSignature === s.hatchStamp && doc.sourcePourSignature === s.stamp;
+  }
+  function sameDrawingStamp(doc, s) {
+    const d = doc.pcbDrawing;
+    return d === s.drawing && d?.pours === s.pours && d?.pours?.length === s.poursCount &&
+      d?.pourSignatures === s.pourSignatures && d?.sourceFill === s.sourceFill &&
+      d?.sourceHatchSignature === s.hatchStamp && doc.sourcePourSignature === s.stamp;
+  }
+  // Link a read-only board copy (e.g. an assembly variant view or flattened variant panel) to the
+  // bare board and project whose copper it shares: assembly variants never change copper.
+  function shareCopper(copy, baseDoc, baseProject, copyProject) {
+    if (!copy || !baseDoc || copy === baseDoc) return copy;
+    const root = baseOf(baseDoc, baseProject), target = root.doc, targetProject = root.project;
+    if (!target || target === copy) return copy;
+    detachedSubs.delete(copy);
+    copperBases.set(copy, {
+      copy,
+      doc: target,
+      project: targetProject,
+      copyProject,
+      copyStamp: copperStamp(copy),
+      baseStamp: copperStamp(target),
+      baseVersion: snapshotJournalVersion(target, targetProject)
+    });
+    return copy;
+  }
+  function inheritCopper(copy, fromDoc, fromProject, copyProject) {
+    if (!copy || !fromDoc) return copy;
+    const b = baseOf(fromDoc, fromProject);
+    if (b.doc !== fromDoc) shareCopper(copy, b.doc, b.project, copyProject);
+    return copy;
+  }
+  function detachCopper(doc) {
+    if (!doc) return;
+    copperBases.delete(doc);
+    if (boards.has(doc)) detachedSubs.add(doc);
+  }
+  function baseOf(doc, project) {
+    if (!doc) return {doc, project};
+    let entry = copperBases.get(doc);
+    const viaPart = !entry && !detachedSubs.has(doc);
+    if (viaPart) {
+      const parent = boards.get(doc);
+      if (parent) entry = copperBases.get(parent);
+    }
+    if (!entry) return {doc, project};
+    const c = entry.copy, t = entry.doc;
+    if (viaPart && !sameDrawingStamp(doc, entry.copyStamp)) {
+      detachedSubs.add(doc);
+      return {doc, project};
+    }
+    const curVer = entry.baseVersion != null ? readJournalVersion(t, entry.project) : null;
+    if (!sameCopperStamp(c, entry.copyStamp) || !sameCopperStamp(t, entry.baseStamp) ||
+        (curVer != null && !sameJournalVersion(curVer, entry.baseVersion))) {
+      copperBases.delete(c);
+      return {doc, project};
+    }
+    const useBaseProject = project == null || entry.copyProject == null || project === entry.copyProject ||
+      (project !== entry.project && project.documents?.includes?.(c) &&
+       project.rules === entry.copyProject.rules &&
+       project.activeVariant === entry.copyProject.activeVariant &&
+       project.library === entry.copyProject.library);
+    return {doc: t, project: useBaseProject ? entry.project : project};
+  }
+  function indexBaseParts(items) {
+    const map = new Map();
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item?.kind === "part") map.set(item.id, {idx: i, item});
+    }
+    return {items, count: items.length, map};
+  }
+  function basePart(baseDoc, id, baseProject) {
+    if (!baseDoc || id == null) return null;
+    const rec = baseProject ? globalThis.WaffleJournal?.recordedItems?.(baseProject, baseDoc) : null;
+    if (rec?.parts) return rec.parts.get(id) || null;
+    const items = baseDoc.items;
+    if (!Array.isArray(items)) return null;
+    let entry = basePartMaps.get(baseDoc);
+    if (!entry || entry.items !== items || entry.count !== items.length) {
+      entry = indexBaseParts(items);
+      basePartMaps.set(baseDoc, entry);
+    }
+    const hit = entry.map.get(id);
+    if (hit) {
+      if (items[hit.idx] === hit.item && hit.item.kind === "part" && hit.item.id === id) return hit.item;
+      entry = indexBaseParts(items);
+      basePartMaps.set(baseDoc, entry);
+      return entry.map.get(id)?.item || null;
+    }
+    return null;
+  }
+  function textOwner(doc, project, layer, part = null) {
+    if (!doc || layer == null || !(globalThis.WaffleLayers?.index?.(layer) >= 0)) return null;
+    if (!copperBases.has(doc) && !boards.has(doc)) return null;
+    const base = baseOf(doc, project);
+    if (base.doc === doc) return null;
+    return {
+      doc: base.doc,
+      project: base.project,
+      part: part ? basePart(base.doc, part.id, base.project) || part : null,
+      shared: true
+    };
+  }
   function absentFrom(doc, items) {
     const J = globalThis.WaffleJournal, now = J?.documentVersions?.(doc), version = now ? now.floor + "/" + now.items : J?.verifiedDocumentVersion?.(doc) ?? null;
     let seen = absent.get(doc);
@@ -78,6 +219,7 @@ globalThis.WaffleCopper = (() => {
   const isArtwork = doc => { const {regions: rs} = read(doc); return rs.length > 0 && !doc.pcbDrawing.sourceFill && rs.every(r => r.polygon == null); };
   const planeLayers = doc => new Set(doc.items.filter(i => i.kind === "polygon" && i.powerPlane && why(i) === null).map(i => i.layer));
   function replace(doc, {pours, signatures, boardSignatures, version, imported, unverified: marked, stamp}) {
+    detachCopper(doc);
     const d = doc.pcbDrawing ||= {annotations: {}}, signed = signatures && Object.keys(signatures).length > 0;
     delete d.sourceFill; delete d.sourceHatchSignature;
     put(d, "importedPourSignature", imported); put(d, "pours", pours?.length ? pours : undefined);
@@ -94,6 +236,7 @@ globalThis.WaffleCopper = (() => {
     const all = Object.entries(d.pourSignatures || {}), sigs = all.filter(([id]) => !ids.has(id));
     const allB = Object.entries(d.pourBoardSignatures || {}), bSigs = allB.filter(([id]) => !ids.has(id));
     if (!items.length && left.length === (d.pours?.length || 0) && sigs.length === all.length && bSigs.length === allB.length && !marked.some(id => ids.has(id))) return;
+    detachCopper(doc);
     for (const i of items) delete i.copperBasis;
     if (left.length) d.pours = left; else { delete d.pours; delete doc.sourcePourSignature; }
     if (!left.some(r => r.polygon == null)) delete d.importedPourSignature;
@@ -128,6 +271,6 @@ globalThis.WaffleCopper = (() => {
     return out(false, NONE, null);
   }
   return Object.freeze({provide, provider, inspect, isPour, regionCurrent, currentRegions, currencyNote, priorBases, asSaved, savedAs,
-    isDerived, markKey, unverified, setUnverified, part, read, regions, evaluated, isArtwork, planeLayers, replace, drop, certified, savedByEngine});
+    isDerived, markKey, unverified, setUnverified, part, shareCopper, inheritCopper, detachCopper, baseOf, basePart, textOwner, read, regions, evaluated, isArtwork, planeLayers, replace, drop, certified, savedByEngine});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleCopper;
