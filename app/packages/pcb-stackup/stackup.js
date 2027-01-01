@@ -134,8 +134,7 @@ globalThis.WaffleStackup = (() => {
   // The colours that paint() sets, as a stack has them. rest: another layer of it has a colour too.
   function painted({layers}) {
     const held = new Set(), of = type => Object.fromEntries(["Top", "Bottom"].map(side => { const l = outer(layers, side, type); held.add(l); return [side, l?.color || null]; }));
-    const mask = of("Solder Mask"), silk = of("Overlay");
-    return {mask, silk, rest:layers.some(l => l.color && !held.has(l))};
+    return {mask:of("Solder Mask"), silk:of("Overlay"), rest:layers.some(l => l.color && !held.has(l))};
   }
   function paint(stack, {mask:masks = {}, silk = {}, plating = ""}) {
     for (const {layers} of [stack, ...(stack.substacks || [])]) for (const side of ["Top", "Bottom"]) {

@@ -4,7 +4,6 @@
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
 if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/altium-records.js"); else if (typeof require === "function") require("../../shared/parsers/altium-records.js"); }
 if (!globalThis.WaffleAltiumStackup && typeof require === "function") require("./altium-stackup.js");
-if (!globalThis.WaffleStackup && typeof require === "function") require("../pcb-stackup/stackup.js");
 globalThis.WafflePCB = (() => {
   const A = Waffle, R = WaffleAltiumRecords;
   const unit = R.TICK;
