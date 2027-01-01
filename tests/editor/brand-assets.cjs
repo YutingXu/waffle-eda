@@ -11,7 +11,7 @@ const pngSize = bytes => {
 };
 for (const [source, names] of [
   ["web", ["favicon.svg", "favicon-16.png", "favicon.png", "icon-192.png"]],
-  ["svg", ["waffle-lockup-eda-on-light.svg", "waffle-lockup-eda-on-dark.svg", "waffle-mark-butter.svg"]]
+  ["svg", ["waffle-lockup-eda-on-light.svg", "waffle-lockup-eda-on-dark.svg", "waffle-mark-coconut.svg"]]
 ]) {
   for (const name of names) {
     assert.deepEqual(read("app/brand/" + name), read("brand/" + source + "/" + name), "webview copy of " + name);

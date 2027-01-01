@@ -3,8 +3,8 @@
 // Help → About Waffle / Licences and notices. The texts are embedded so the dialog
 // works from file:// pages and native webviews without reading files.
 globalThis.WaffleAbout = (() => {
-  const VERSION = "0.8.10";
-  const CODENAME = "Butter";
+  const VERSION = "0.9.0";
+  const CODENAME = "Coconut";
   const MIT = `MIT License
 
 Copyright (c) 2026 Yuting Xu

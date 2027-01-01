@@ -9,7 +9,7 @@ Waffle is a local-first desktop EDA tool with Altium-style workflows, live desig
 history of your design, and an extension and AI interface built in from the start. It works offline,
 needs no account and sends nothing anywhere unless you turn a feature on.
 
-> **Status: 0.8 "Butter", early release.** Waffle is young. Expect rough edges and keep backups.
+> **Status: 0.9 "Coconut", early release.** Waffle is young. Expect rough edges and keep backups.
 > Always check fabrication outputs in your manufacturer's viewer before ordering boards.
 
 ![PCB layout in the dark theme, with the Properties panel and Selection Filter](docs/images/pcb-layout.png)
