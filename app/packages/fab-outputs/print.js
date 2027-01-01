@@ -390,10 +390,11 @@ globalThis.WafflePrint = (() => {
   const clipTo = (ctx, ar, k) => { ctx.beginPath(); ctx.rect(ar[0] * k, ar[1] * k, (ar[2] - ar[0]) * k, (ar[3] - ar[1]) * k); ctx.clip(); };
   const overflows = (box, s, ar) => (box[2] - box[0]) * s > ar[2] - ar[0] + .5 || (box[3] - box[1]) * s > ar[3] - ar[1] + .5;
   const layerOf = (doc, name) => ({id:JSON.stringify([doc.id,name]), name:doc.name+" · "+name});
+  const basePrintOptions = project => ({project, grid:false, origin:false, selectedIds:new Set(), print:true});
   function boardOptions(ctx, job, rec) {
     const {doc, o, project, geometry, defs} = ctx, {set} = job, active = set.active || "Top";
-    const opts = {project, grid:false, origin:false, viaMarks:false, hideRegionGuides:true, exactProfile:true,
-      visibleLayers:set.layers, layer:active, showUnrouted:false, selectedIds:new Set(), netNames:false};
+    const opts = {...basePrintOptions(project), viaMarks:false, hideRegionGuides:true, exactProfile:true,
+      visibleLayers:set.layers, layer:active, showUnrouted:false, netNames:false};
     if (o.viewerLayers) opts.recordLayer = name => rec.setLayer(name ? layerOf(doc,name) : null);
     if (!set.layers?.includes(active) || WaffleLayers.index(active) < 0) return opts;
     opts.copperPage = true;
@@ -421,7 +422,7 @@ globalThis.WafflePrint = (() => {
   // Passing even an empty calculation map tells the ordinary sheet renderer to
   // use the frozen export revision. Printing must never start an editor worker.
   function sheetOptions(ctx, job) {
-    const opts = {project:ctx.project, doc:job.doc, grid:false, origin:false, hidden:new Set(), selectedIds:new Set(), purpose:"print",print:true};
+    const opts = {...basePrintOptions(ctx.project), doc:job.doc, hidden:new Set(), purpose:"print"};
     opts.titleBlockParameters = parametersFor(ctx.project,ctx.o.parameters,ctx.o.date);
     opts.notesPurpose = "print";
     opts.includeNotes = ctx.o.includeNotes;

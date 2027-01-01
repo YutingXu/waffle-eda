@@ -710,7 +710,7 @@ globalThis.WaffleDiffView = (() => {
   function renderOpts(doc, project) {
     const hid = S.hidden.get(S.doc) || new Set();
     const board = doc.kind === "pcb" || doc.kind === "panel";
-    return G.WaffleCanvas.staticOptions(doc, project, {grid: true, static: false, noReuse: false, snapshot: project !== host.project?.(), ...(board ? {hidden: hid} : null)});
+    return G.WaffleCanvas.staticOptions(doc, project, {grid: true, noReuse: false, snapshot: project !== host.project?.(), ...(board ? {hidden: hid} : null)});
   }
   let frame = 0, moving = false;
   function renderSoon(gesture = false) {
