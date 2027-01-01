@@ -42,7 +42,10 @@
 const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
 const root = path.join(__dirname, "../..");
 
-const FORMATS = ["kicad", "altium", "eagle", "easyeda", "kicad-sch", "altium-sch"];
+const FORMATS = ["kicad", "altium", "eagle", "easyeda", "kicad-sch", "altium-sch", "orcad"];
+// The design formats that Waffle imports without a census, and why.
+const WITHOUT = {"altium-dblib": "A database library draws nothing. It names the table and the columns where parts are listed, and the Altium libraries with their drawings, which the Altium census covers. tests/library/library-l3-importers.cjs checks what the links give."};
+const uncovered = translators => translators.filter(t => t.group === "design" && t.adapter?.import && !FORMATS.includes(t.id) && !WITHOUT[t.id]).map(t => t.id);
 const defaultCacheDir = () => path.join(typeof os.homedir === "function" ? os.homedir() : os.tmpdir(), ".cache/waffle/altium-fidelity");
 const CORPUS_FORMAT = {
   kicad: {translator: "kicad"},
@@ -99,11 +102,13 @@ function main(argv) {
   const reportedFile = path.join(__dirname, "census-reported.json"), reportedList = JSON.parse(fs.readFileSync(reportedFile, "utf8")), found = {};
 
   let status = 0, skipped = 0;
+  for (const id of uncovered(JSON.parse(fs.readFileSync(path.join(root, "app/translators.json"), "utf8")))) {
+    status = 1;
+    console.log("FAIL  " + id + ": Waffle imports this design format, and no census says what the import loses. Write census-" + id + ".cjs, or a reason in WITHOUT.");
+  }
   const reports = [];
   for (const format of FORMATS) {
-    const file = path.join(__dirname, "census-" + format + ".cjs");
-    if (!fs.existsSync(file)) continue;
-    const Census = require(file);
+    const Census = require("./census-" + format + ".cjs");
     const fixtures = [
       ...Census.FIXTURES.map(f => ({...f, absFiles: f.files.map(rel => path.join(root, rel))})),
       ...cachedCorpusFixtures(format, {tier, cacheDir}),
@@ -167,4 +172,4 @@ function main(argv) {
 
 if (require.main === module) main(process.argv.slice(2));
 
-module.exports = {FORMATS, CORPUS_FORMAT, cachedCorpusFixtures};
+module.exports = {FORMATS, uncovered, CORPUS_FORMAT, cachedCorpusFixtures};
