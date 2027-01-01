@@ -15,7 +15,26 @@ globalThis.WaffleSexpr = (() => {
   }
   // A part of a text keeps the whole text in memory. A longer word is a copy (engines copy the short ones).
   const own = word => word.length > 12 ? (" " + word).slice(1) : word;
-  function parse(text) {
+  const decodeUtf8 = bytes => new TextDecoder("utf-8").decode(bytes).replace(/^\uFEFF/, "");
+  let encoder = null;
+  function parse(input, opts) {
+    const flags = (opts?.pts ? 1 : 0) | (opts?.pcb ? 2 : 0);
+    const engine = globalThis.WaffleEngine;
+    if (engine?.kicadParse) {
+      if (input instanceof Uint8Array) {
+        const fast = engine.kicadParse(input, flags);
+        if (fast) return fast;
+      } else if (typeof input === "string" && (flags || input.length >= 16384)) {
+        if (input.length > MAX_TEXT) throw Error("The file is too large to import.");
+        const bytes = (encoder ||= new TextEncoder()).encode(input);
+        const fast = engine.kicadParse(bytes, flags);
+        if (fast) return fast;
+      }
+    }
+    const text = input instanceof Uint8Array ? decodeUtf8(input) : input;
+    return parseText(text);
+  }
+  function parseText(text) {
     if (text.length > MAX_TEXT) throw Error("The file is too large to import.");
     // values: the members of every open list, each from its place in starts. A closed list is cut out of it at its
     // exact length. words: the last short word of each hash, so that a repeated one is one string.

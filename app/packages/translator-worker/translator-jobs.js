@@ -3,7 +3,8 @@
 // own, so a cancel, a loss or a hang is its own too. Reading and writing share a worker, which does one at a time, as
 // each can hold a whole design. The page has its client once this script has run.
 (() => {
-  const {use} = WaffleImport, J = globalThis.WaffleJobs, worker = Object.freeze({file: "packages/translator-worker/import-worker.js", source: () => globalThis.WaffleImportWorkerSource,
+  const {use} = WaffleImport, J = globalThis.WaffleJobs, worker = Object.freeze({file: "packages/translator-worker/import-worker.js",
+    source: () => globalThis.WaffleImportWorkerSource ? (globalThis.WaffleEngine?.workerSource?.() || "") + "\n" + globalThis.WaffleImportWorkerSource : undefined,
     most: 1, idleMs: 30000, silenceMs: 120000});
   J.work({id: "translate", owner: "translator"});
   for (const name of ["import", "export"]) J.kind({id: "translate." + name, owner: "translator", name, record: name, worker, run: function* (input) { return yield {work: "translate", input}; }});
