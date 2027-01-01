@@ -52,7 +52,7 @@ for (const name of ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "P
   // Adding an editable schematic note otherwise shifts every generated PCB ID.
   schematicImport = name.endsWith(".SchDoc");
   if (name.endsWith(".PcbDoc")) serial = 239;
-  const r = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
+  const r = WaffleAltiumIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
   p.documents.push(...(r.documents || [])); p.library.push(...(r.library || []));
 }
 if (globalThis.WaffleImportLink) WaffleImportLink.reconcile(p, p.documents);

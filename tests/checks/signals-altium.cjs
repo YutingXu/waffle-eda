@@ -12,7 +12,7 @@ for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "s
   "rules", "signals", "pcb-text-rich", "pcb-text", "pcb-draw", "zip", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "io", "altium-rule-conversion", "altium-export", "import-rules",
   "sexpr", "import-formats", "kicad-export", "kicad-schematic", "import-kicad"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const A = Waffle, S = WaffleSignals, R = WaffleRules, X = WaffleAltiumExport;
-const read = (dir, name) => WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(__dirname, "../fixtures", dir, name))));
+const read = (dir, name) => WaffleAltiumIO.read(name, new Uint8Array(fs.readFileSync(path.join(__dirname, "../fixtures", dir, name))));
 function project(results) {
   const p = A.project("Imported"); p.documents = []; p.library = [];
   for (const r of results) { p.documents.push(...(r.documents || [])); p.library.push(...(r.library || [])); }
@@ -36,7 +36,7 @@ const boardOf = p => p.documents.find(d => d.kind === "pcb");
   assert.deepEqual(R.netClasses(b, {project: p}).HS, ["TX_P", "TX_N", "CLK"]);
   assert.equal(R.query(b, "width", {net: "CLK"}, {project: p}).ruleName, "HS_Width");
   // Export and read back: the same classes, pairs and UNIQUEIDs.
-  const out = X.exportBoard(p, b), back = WaffleIO.read(out.name, out.bytes).documents[0];
+  const out = X.exportBoard(p, b), back = WaffleAltiumIO.read(out.name, out.bytes).documents[0];
   const ids = WaffleAltiumRules.classes(back.sourceClasses).ids;
   assert.equal(ids["0:HS"], "HSCLASSX"); assert.equal(ids["pair:TX"], "PAIRIDXX"); assert.equal(ids["6:Lanes"], "LANESIDX"); assert.equal(ids["10:Clocks"], "XSCLASSX");
   const c = S.canonicalLegacy(WaffleAltiumRules.classes(back.sourceClasses));
@@ -51,7 +51,7 @@ const boardOf = p => p.documents.find(d => d.kind === "pcb");
   assert.match(text, /RECORD=Class\|NAME=Serial\|KIND=0\|SUPERCLASS=FALSE\|M0=TX_N\|M1=TX_P/);
   assert.match(text, /RECORD=Class\|NAME=Serial\|KIND=6\|SUPERCLASS=FALSE\|M0=TX\|/);
   assert.match(text, /NAME=SerialWidth\|.*SCOPE1EXPRESSION=InNetClass\('Serial'\)/);
-  const reimport=WaffleIO.read("Signals.PcbDoc",new TextEncoder().encode(text));
+  const reimport=WaffleAltiumIO.read("Signals.PcbDoc",new TextEncoder().encode(text));
   const reopened=reimport.documents[0].sourceRules.map(line=>WaffleAltiumRules.describe(line)).filter(r=>r.name==="TxWidth");
   assert.equal(reopened.length,1);assert.equal(reopened[0].second,"All");
   const exchanged=WaffleQueryExchange.fromAltium(reopened[0].first);
@@ -90,7 +90,7 @@ const boardOf = p => p.documents.find(d => d.kind === "pcb");
   const text = WaffleAltiumExport.exportBoard(p, b).content;
   assert.match(text, /PINPAIRCOUNT=4/);
   assert.match(text, /PINPAIRNAME\d=PCIE_TX_P_XS\|[^\r\n]*PINPAIRPINS\d=U1-3,C1-1,C1-2,J1-3\|PINPAIRPINUNIQUEIDS\d=PHWGSKKT,KTPEBONA,CEXTXDLH,OSCNRRQO\|PINPAIRGUID\d=\{505FF14D-1DF0-4BFE-924F-31F3894569A9\}/);
-  const back = WaffleIO.read("Back.PcbDoc", new TextEncoder().encode(text)).documents[0];
+  const back = WaffleAltiumIO.read("Back.PcbDoc", new TextEncoder().encode(text)).documents[0];
   assert.equal(back.lengthTuning?.xSignals, undefined, "xSignals are the signal model's (from the board's records)");
   // Altium measures an xSignal as routed copper only: the imported board does not add C1's own span.
   for (const d of [b, back]) assert.equal(d.lengthTuning?.seriesModel, "none", "Altium xSignal lengths leave series parts out");

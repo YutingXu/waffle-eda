@@ -139,7 +139,7 @@ console.log("ok - native ERC pin and net findings, class updates, priority, Undo
 
 // These classes, endpoints and rules were written and read back by Altium Designer.
 const filename="PairsXSignals.PcbDoc", bytes=fs.readFileSync(path.join(__dirname,"../fixtures/altium/pairs-xsignals",filename));
-const imported=WaffleIO.read(filename,new Uint8Array(bytes)), pcb=imported.documents.find(d=>d.kind==="pcb");
+const imported=WaffleAltiumIO.read(filename,new Uint8Array(bytes)), pcb=imported.documents.find(d=>d.kind==="pcb");
 const translated=pcb.sourceRules.map(line=>WaffleAltiumRuleConversion.fromAltium(line,pcb)).filter(result=>result.rule);
 const pairRule=translated.find(result=>result.rule.name==="HS_DiffPairs")?.rule;
 const xsRule=translated.find(result=>result.rule.name==="PCIE_TX_MatchedLength")?.rule;

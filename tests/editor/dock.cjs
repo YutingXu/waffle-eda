@@ -137,7 +137,75 @@ const previousDefault = {v:1, name:"Default", custom:false, areas:{
   assert.deepEqual(["F6", "Shift+F6", "Mod+K Z"].map(keyed), [["focus-part-next"], ["focus-part-prev"], ["zen-mode"]], "F6 cycles parts (panes included), not only panes");
   const dock = read("app/shell/workbench/dock.js");
   assert.ok(dock.includes('"general.layoutByKind"') && read("app/shell/prefs-theme-i18n/prefs.js").includes('"general.layoutByKind": ["shell/workbench/dock.js"]'), "Preferences reader for the auto switch");
+  assert.ok(dock.includes('WaffleKernelHost.provide("dock", api)') && !dock.includes("WaffleDockPending"), "dock.js provides dock via WaffleKernelHost without WaffleDockPending");
   for (const a of ["move-panel", "zen-mode", "layout-save", "focus-part-next"]) assert.ok(read("mcp/commands.py").includes('"' + a + '": I(VIEW)'), "headless coverage: " + a);
   assert.ok(!/#[0-9a-f]{3,8}\b|rgba?\(/i.test(read("app/shell/workbench/dock.css")), "dock.css uses tokens only");
+}
+
+// ---- WaffleKernelHost "dock" service: queued registration & unsubscribe-on-withdraw ------------------
+{
+  const H = globalThis.WaffleKernelHost, prevDock = H.get("dock");
+  const saved = {
+    WaffleButter: globalThis.WaffleButter, WaffleButterCatalog: globalThis.WaffleButterCatalog,
+    WaffleLazy: globalThis.WaffleLazy, WafflePrefs: globalThis.WafflePrefs,
+    WaffleNavCommon: globalThis.WaffleNavCommon, WaffleKeymap: globalThis.WaffleKeymap,
+    WaffleButterEditor: globalThis.WaffleButterEditor,
+  };
+  try {
+    H.provide("dock", null);
+    const flags = {datasheets: false, slides: false, savedViews: false}, listeners = [];
+    const registered = new Map(), calls = [];
+    const mockDock = {
+      register(spec) { calls.push({...spec}); registered.set(spec.id, {...registered.get(spec.id), ...spec}); return registered.get(spec.id); },
+      panels: () => [...registered.values()],
+    };
+    globalThis.WaffleButter = {state: f => ({enabled: !!flags[f]}), eligible: () => false, argumentSchema: () => ({}), bind() {}, run: async () => ({result: {}})};
+    globalThis.WaffleButterCatalog = {
+      datasheets: {feature: "datasheets", title: "Datasheets", commands: [], editorActions: []},
+      slides: {feature: "slides", title: "Slides", commands: [], editorActions: []},
+      savedViews: {feature: "savedViews", title: "Saved views", commands: [], editorActions: []},
+    };
+    globalThis.WaffleLazy = {register() {}, need: async () => ({})};
+    globalThis.WafflePrefs = {on: (_p, fn) => listeners.push(fn)};
+    globalThis.WaffleNavCommon = {showMenuRow() {}, setMenuLabel() {}, ready: fn => fn({on() {}, selection: () => [], doc: () => null, project: () => null})};
+    globalThis.WaffleKeymap = {registerCommand: () => ({dispose() {}})};
+    const emit = feature => { for (const fn of listeners) fn({key: "butter." + feature}); };
+    const setFlag = (feature, on) => { flags[feature] = on; emit(feature); };
+
+    new Function(read("app/shell/commands-keymap/editor-command-host.js"))();
+
+    // 1. Toggle ON before dock -> toggle OFF before dock -> dock starts: panel MUST NOT appear.
+    setFlag("datasheets", true);
+    setFlag("datasheets", false);
+    // 2. Toggle slides ON, then savedViews ON before dock -> dock starts: views registers once as "Views".
+    setFlag("slides", true);
+    setFlag("savedViews", true);
+    assert.equal(calls.length, 0, "nothing registered before dock starts");
+
+    H.provide("dock", mockDock);
+    assert.equal(registered.has("datasheet"), false, "withdrawn datasheet registration does not appear when dock starts");
+    assert.deepEqual(calls, [{id: "views", title: "Views", area: "right", action: "views-panel"}]);
+
+    // 3. Toggle views OFF after dock started -> action cleared; toggle slides ON again -> re-registers with action.
+    setFlag("savedViews", false);
+    setFlag("slides", false);
+    assert.equal(registered.get("views").action, null);
+    setFlag("slides", true);
+    assert.deepEqual(registered.get("views"), {id: "views", title: "Slides", area: "right", action: "views-panel"});
+
+    // 4. Toggle datasheets ON -> OFF -> ON after dock started: re-registers cleanly with action.
+    setFlag("datasheets", true);
+    assert.equal(registered.get("datasheet").action, "butter.datasheets.reader");
+    setFlag("datasheets", false);
+    assert.equal(registered.get("datasheet").action, null);
+    setFlag("datasheets", true);
+    assert.equal(registered.get("datasheet").action, "butter.datasheets.reader");
+
+    // Clean up watchers before restoring dock.
+    setFlag("datasheets", false); setFlag("slides", false);
+  } finally {
+    H.provide("dock", prevDock);
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete globalThis[k]; else globalThis[k] = v;
+  }
 }
 console.log("dock ok");

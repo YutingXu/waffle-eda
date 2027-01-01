@@ -257,7 +257,7 @@ function makeCompSch(ref, xMil, yMil, ownerIdx, uidSeed) {
   const out1 = T.export("altium-source-copy", m1, {
     scope: "document", documentId: d1.id, original: {name: "Interleaved.PcbDoc", bytes: pcbBytes}, provenance: [imp.provenance]
   });
-  const t6 = WaffleIO.streams(out1.files[0].bytes).get("tracks6/data");
+  const t6 = WaffleAltiumIO.streams(out1.files[0].bytes).get("tracks6/data");
   const dv = new DataView(t6.buffer, t6.byteOffset, t6.byteLength);
   // First track (moved from Top -> Inner 2) must be layer byte 2 (MID1) with V7 0x01000002
   assert.equal(t6[5], 2, "moved track writes MID1 byte 2, not MID2 byte 3");
@@ -271,7 +271,7 @@ function makeCompSch(ref, xMil, yMil, ownerIdx, uidSeed) {
   const out2 = T.export("altium-source-copy", m2, {
     scope: "document", documentId: m2.documents[0].id, original: {name: "Interleaved.PcbDoc", bytes: pcbBytes}, provenance: [imp.provenance]
   });
-  const t6b = WaffleIO.streams(out2.files[0].bytes).get("tracks6/data");
+  const t6b = WaffleAltiumIO.streams(out2.files[0].bytes).get("tracks6/data");
   assert.equal(t6b[5], 3, "Inner 3 writes MID2 byte 3");
   assert.equal(new DataView(t6b.buffer, t6b.byteOffset).getUint32(5 + 41, true), 0x01000003);
 
@@ -324,7 +324,7 @@ function makeCompSch(ref, xMil, yMil, ownerIdx, uidSeed) {
   const out = T.export("altium-source-copy", m, {
     scope: "document", documentId: m.documents[0].id, original: {name: "NonSeq.PcbDoc", bytes: pcbBytes}, provenance: [imp.provenance]
   });
-  const t6 = WaffleIO.streams(out.files[0].bytes).get("tracks6/data");
+  const t6 = WaffleAltiumIO.streams(out.files[0].bytes).get("tracks6/data");
   assert.equal(t6[5], 3, "Top -> Inner 3 writes Mid2 (byte 3), not Mid3 (byte 4)");
   const rec0Len = 5 + new DataView(t6.buffer, t6.byteOffset).getUint32(1, true);
   assert.equal(t6[rec0Len + 5], 4, "Inner 1 track retains Mid3 (byte 4)");

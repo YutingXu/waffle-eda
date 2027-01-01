@@ -100,7 +100,7 @@
   "packages/drc/rule-sets.js|catch": 3,
   "packages/drc/rules-editor.js|catch": 11,
   "packages/drc/rules-editor.js|dependency": 16,
-  "packages/drc/rules.js|catch": 22,
+  "packages/drc/rules.js|catch": 21,
   "packages/drc/testpoint-manager.js|dependency": 5,
   "packages/drc/z-clearance.js|catch": 5,
   "packages/eco-netlist/eco-view.js|.catch": 3,

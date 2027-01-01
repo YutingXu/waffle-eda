@@ -70,7 +70,7 @@ assert.equal(WaffleSchPatch.plan(source,[]).replacements.size,0);
 }
 const fixtureDir=process.argv[process.argv.indexOf('--fixtures')+1];
 if(process.argv.includes('--fixtures')){
-  const name='Level.Shifter.SchDoc', bytes=fs.readFileSync(path.join(fixtureDir,name)),streams=WaffleIO.streams(bytes), sheet=parsed(streams,name).documents[0];
+  const name='Level.Shifter.SchDoc', bytes=fs.readFileSync(path.join(fixtureDir,name)),streams=WaffleAltiumIO.streams(bytes), sheet=parsed(streams,name).documents[0];
   const cap=sheet.items.find(i=>i.ref==='C17'),ic=sheet.items.find(i=>i.ref==='IC5');
   assert.equal(new Set(ids(sheet.items)).size,sheet.items.length);assert.ok(sheet.items.every(i=>Number.isInteger(i.schSource.record)));
   const plan=WaffleSchPatch.plan(streams,[changed(cap,{ref:'C117',value:'2.2 µF'})]);

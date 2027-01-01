@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Loaded by Preferences only when the profile opts into a Butter feature.
 (() => {
   const G = globalThis, B = G.WaffleButter, L = G.WaffleLazy, prefs = G.WafflePrefs;
@@ -16,19 +17,17 @@
     L.register("WaffleIntelUI", {scripts:["shell/workbench/workspace-tools.js"], css:["shell/workbench/workspace-tools.css"], deps:["WaffleQueryPresentation"]});
     L.need("WaffleIntelUI").then(ui => G.WaffleNavCommon?.ready(() => ui.install(feature)), error => G.WaffleNavHost?.info(error.message));
   }
-  let datasheetInspectorObserver = null, datasheetHostListener = false;
+  let datasheetInspectorObserver = null, datasheetHostListener = false, offDatasheetDock = null, offViewsDock = null;
   function syncDatasheets(on) {
     datasheetInspectorObserver?.disconnect(); datasheetInspectorObserver = null;
     const inspector = G.document?.getElementById("inspector");
     if (!on) {
       G.WaffleNavCommon.showMenuRow("butter.datasheets.reader", false);
       inspector?.querySelector("[data-butter-datasheet]")?.remove();
-      if (G.WaffleDock?.register) {
-        if (G.WaffleDock.panels?.().some(p => p.id === "datasheet"))
-          G.WaffleDock.register({id:"datasheet", title:"Datasheet reader", area:"right", action:null});
-      } else if (Array.isArray(G.WaffleDockPending)) {
-        G.WaffleDockPending = G.WaffleDockPending.filter(s => s?.id !== "datasheet");
-      }
+      offDatasheetDock?.(); offDatasheetDock = null;
+      const dock = G.WaffleKernelHost.get("dock");
+      if (dock?.panels?.().some(p => p.id === "datasheet"))
+        dock.register({id:"datasheet", title:"Datasheet reader", area:"right", action:null});
       return;
     }
     G.WaffleNavCommon?.ready?.(host => {
@@ -37,8 +36,8 @@
       // Opting out leaves the panel registered with action:null, so opting in always (re)registers it with its
       // action; otherwise Window › Panels › Datasheet would do nothing. Dock registration merges by id.
       const spec = {id:"datasheet", title:"Datasheet reader", area:"right", action:"butter.datasheets.reader"};
-      if (G.WaffleDock?.register) G.WaffleDock.register(spec);
-      else if (!(G.WaffleDockPending ||= []).some(s => s?.id === "datasheet")) G.WaffleDockPending.push(spec);
+      offDatasheetDock?.();
+      offDatasheetDock = G.WaffleKernelHost.when("dock", d => d.register(spec), "dock:datasheet");
       const placeRow = () => {
         const insp = G.document?.getElementById("inspector");
         if (!insp) return;
@@ -96,11 +95,12 @@
     G.WaffleNavCommon.showMenuRow("views-panel", on);
     G.WaffleNavCommon.setMenuLabel("views-panel", label);
     const spec = {id: "views", title: label, area: "right", action: on ? "views-panel" : null};
-    if (G.WaffleDock?.register) {
-      if (on || G.WaffleDock.panels().some(p => p.id === "views")) G.WaffleDock.register(spec);
+    offViewsDock?.(); offViewsDock = null;
+    if (on) {
+      offViewsDock = G.WaffleKernelHost.when("dock", d => d.register(spec), "dock:views");
     } else {
-      if (Array.isArray(G.WaffleDockPending)) G.WaffleDockPending = G.WaffleDockPending.filter(s => s?.id !== "views");
-      if (on) (G.WaffleDockPending ||= []).push(spec);
+      const dock = G.WaffleKernelHost.get("dock");
+      if (dock?.panels?.().some(p => p.id === "views")) dock.register(spec);
     }
   }
   // The user's press approves what a command needs no arguments to do: write its file, or act in the editor.

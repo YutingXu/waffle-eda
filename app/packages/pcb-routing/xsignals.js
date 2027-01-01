@@ -615,7 +615,7 @@ globalThis.WaffleXSignals = (() => {
     const importDelays = {label: "Import pin delays…", role: "utility", title: "Package pin delays (CSV: Designator, Pin, Delay ps or Length mm)", run: async () => {
       try {
         if (!active()) return false;
-        const f = await (host.pickFile || globalThis.WaffleIO?.pickFile)?.([".csv", ".tsv", ".txt"]);
+        const f = await host.pickFile?.([".csv", ".tsv", ".txt"]);
         const text = typeof f === "string" ? f : await f?.text?.();
         if (!text || !active()) return false;
         const touched = [];

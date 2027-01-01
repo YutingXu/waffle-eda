@@ -49,7 +49,7 @@ assert.equal(legacy.items[0].id, originals[0].id, "adding true geometry preserve
 const plain = new Map([...native].filter(([k]) => k !== "arcs6/data"));
 assert.equal(readNative(plain).sourceArcVersion, 1);
 assert.equal(readNative(plain, {legacyArcPaths:true}).sourceArcVersion, undefined, "read as an earlier import was");
-assert.equal(WaffleIO.read("Ascii.PcbDoc", Buffer.from("|RECORD=Board" + boardText.toString().slice(0, -1) + "\r\n")).documents[0].sourceArcVersion, 1);
+assert.equal(WaffleAltiumIO.read("Ascii.PcbDoc", Buffer.from("|RECORD=Board" + boardText.toString().slice(0, -1) + "\r\n")).documents[0].sourceArcVersion, 1);
 {
   const {pointSeg} = require("../support/segment-distance.cjs");
   const props = {VX0:"6mm", VY0:"0mm", VX1:"-6mm", VY1:"0mm", VX2:"-6mm", VY2:"-4mm", VX3:"6mm", VY3:"-4mm",
@@ -97,7 +97,7 @@ assert.throws(() => A.validate(bad)); A.validate(clone(p));
 const ascii = WaffleAltiumExport.exportBoard(p, board);
 assert.equal((ascii.content.match(/\|RECORD=Arc\|/gi) || []).length, 4, "one Altium record per curve");
 assert.match(ascii.content, /KIND\d+=1/);
-const reopened = WaffleIO.read("Arcs.PcbDoc", ascii.bytes).documents[0];
+const reopened = WaffleAltiumIO.read("Arcs.PcbDoc", ascii.bytes).documents[0];
 const curves = reopened.items.filter(i => i.arc);
 assert.equal(curves.length, 4);
 for (const [i,g] of board.items.entries()) sameArc(g.arc, A.pathArc(curves[i]), ascii.offset);
@@ -123,7 +123,7 @@ const compound = CFB.utils.cfb_new();
 for (const [name,bytes] of native) CFB.utils.cfb_add(compound, name, bytes);
 CFB.utils.cfb_add(compound, "Unknown/Data", Buffer.from([0, 254, 71]));
 const bytes = Buffer.from(CFB.write(compound, {type:"buffer"}));
-const imported = WaffleIO.read("Arcs.PcbDoc", bytes), saved = A.project("Arcs",imported.library);
+const imported = WaffleAltiumIO.read("Arcs.PcbDoc", bytes), saved = A.project("Arcs",imported.library);
 saved.documents = imported.documents;
 const {reopenAltium} = require("../support/altium-folder.cjs");
 const firstStore = reopenAltium(saved,{name:"Arcs.PcbDoc",bytes});
@@ -134,7 +134,7 @@ for (const [i,g] of originals.entries()) sameArc(g.arc, A.pathArc(restoredDoc.it
 { // An unedited copy of a board without an arc is the file, with the stamp and as an import before it left the board.
   const lines = CFB.utils.cfb_new();
   for (const [path, data] of plain) CFB.utils.cfb_add(lines, "/" + path, data);
-  const file = Buffer.from(CFB.write(lines, {type:"buffer"})), {documents:[now], library} = WaffleIO.read("Lines.PcbDoc", file), before = clone(now);
+  const file = Buffer.from(CFB.write(lines, {type:"buffer"})), {documents:[now], library} = WaffleAltiumIO.read("Lines.PcbDoc", file), before = clone(now);
   assert.equal(now.sourceArcVersion, 1); delete before.sourceArcVersion;
   for (const doc of [now, before]) assert.deepEqual(Buffer.from(WaffleSourceCopy.prepare(doc, library, file).bytes), file);
 }
@@ -145,8 +145,8 @@ Object.assign(restoredDoc.items[1], {arc:copy.arc, points:copy.points, width:cop
 const updated = reopenAltium(restored,{name:"Arcs.PcbDoc",bytes},firstStore.entry).project;
 const edited = WaffleSourceCopy.prepare(updated.documents[0],updated.library,bytes,bound);
 assert.deepEqual(edited.records,["arcs6/data#1"]);
-sameArc(copy.arc, WaffleIO.read(edited.name,edited.bytes).documents[0].items[1].arc);
-assert.deepEqual(WaffleIO.streams(edited.bytes).get("unknown/data"),WaffleIO.streams(bytes).get("unknown/data"));
+sameArc(copy.arc, WaffleAltiumIO.read(edited.name,edited.bytes).documents[0].items[1].arc);
+assert.deepEqual(WaffleAltiumIO.streams(edited.bytes).get("unknown/data"),WaffleAltiumIO.streams(bytes).get("unknown/data"));
 
 const out = F.build(p, board, {origin:"absolute", format:"4:6"}), file = ext => out.files.find(f => f.name.endsWith("." + ext)).content;
 const top = file("GTL"), bottom = file("GBL");

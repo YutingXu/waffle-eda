@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Panel docking and named workspace layouts (lazy; index.html loads it once the editor is idle,
 // or at once when the saved layout moves the startup panels).
 //
@@ -23,8 +24,8 @@
 //   "workbench.kindLayouts"  {schematic, pcb} the last layout per document kind (auto switch)
 //   "general.layoutByKind"   the auto switch (Preferences › General, Window › Layouts)
 //
-// Panels register by selector (KNOWN below) or through the API; a module that loads before this
-// one can queue specs on globalThis.WaffleDockPending:
+// Panels register by selector (KNOWN below) or through the API (WaffleKernelHost.when("dock", d => d.register(spec), "dock:<id>")
+// when a module may load before this one):
 //   WaffleDock.register({id, title, element | match, area: "left"|"right"|"bottom", action, scope})
 // Any <section class="panel panel-x"> a module appends to a side bar is adopted as "x".
 //
@@ -1822,14 +1823,20 @@ globalThis.WaffleDock = (() => {
       refocus();
     }
   }
+  const api = {BUILTINS, KNOWN, MIN, builtin, builtinName, normalize, locate, remove, move, place, activate, isCustom, stripTransient,
+    register, registerTool, unregisterTool, setToolTitle, setHostState, dockTool, floatTool, focusTool, toolSlot, saveToolSlot, saveWindowSlot,
+    adopt, apply, applyBuiltin, applyNamed, moveTo, focusPart, toggle, reveal, zen, render, syncMenus,
+    previewExternalDrop, clearExternalDrop,
+    reopen, snapshot, currentOpen, current: () => L && clone(L), panels: () => [...reg.values()].map(p => ({id: p.id, title: title(p), open: isOpen(p), startup: !!p.startup, transient: !!p.transient, where: p.host === "window" ? "window" : (locate(L, p.id)?.where || null)})),
+    hitTest: (x, y) => {const was = drag; drag = drag || {id: ""}; try {return hitTest(x, y);} finally {drag = was;}}};
+
   // ---- start
   function init() {
     wrapProperties();
     const stored = pref(PREF, null);
     L = restoreLayout(stored);
     lastSaved = stored ? JSON.stringify(stored) : "";
-    for (const q of globalThis.WaffleDockPending || []) register(q);
-    globalThis.WaffleDockPending = {push: s => register(s)};
+    WaffleKernelHost.provide("dock", api);
     for (const a of ["left", "right"]) {const box = areaEl(a); watch(box); for (const n of [...(box?.children || [])]) adopt(n);}
     watch(D.body); watch(D.getElementById("editor-area")); watch(bottomEl());
     for (const n of D.querySelectorAll("body > .msg-panel, body > .pl-panel, #editor-area > .script-console, body > .ext-panel")) adopt(n);
@@ -1870,10 +1877,5 @@ globalThis.WaffleDock = (() => {
   }
   init();
 
-  return {BUILTINS, KNOWN, MIN, builtin, builtinName, normalize, locate, remove, move, place, activate, isCustom, stripTransient,
-    register, registerTool, unregisterTool, setToolTitle, setHostState, dockTool, floatTool, focusTool, toolSlot, saveToolSlot, saveWindowSlot,
-    adopt, apply, applyBuiltin, applyNamed, moveTo, focusPart, toggle, reveal, zen, render, syncMenus,
-    previewExternalDrop, clearExternalDrop,
-    reopen, snapshot, currentOpen, current: () => L && clone(L), panels: () => [...reg.values()].map(p => ({id: p.id, title: title(p), open: isOpen(p), startup: !!p.startup, transient: !!p.transient, where: p.host === "window" ? "window" : (locate(L, p.id)?.where || null)})),
-    hitTest: (x, y) => {const was = drag; drag = drag || {id: ""}; try {return hitTest(x, y);} finally {drag = was;}}};
+  return api;
 })();

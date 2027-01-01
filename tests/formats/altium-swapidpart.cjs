@@ -150,7 +150,7 @@ const A = Waffle, AR = WaffleAltiumRecords, X = WaffleAltiumExport;
     assert.ok(!l.includes("SWAPIDPART="), "placeholder pins omit SWAPIDPART on export: " + l);
   }
 
-  const reRead = WaffleIO.read(exported.name, exported.bytes);
+  const reRead = WaffleAltiumIO.read(exported.name, exported.bytes);
   const reDoc = reRead.documents[0];
   const reU1 = reDoc.items.find(i => i.kind === "part" && i.ref === "U1");
   const reD1 = reRead.library.find(d => d.id === reU1.def);
@@ -278,7 +278,7 @@ const A = Waffle, AR = WaffleAltiumRecords, X = WaffleAltiumExport;
   }];
 
   const schLib = X.exportSchLib(p, {name: "SwapPartLib"});
-  const back = WaffleIO.read(schLib.name, schLib.bytes);
+  const back = WaffleAltiumIO.read(schLib.name, schLib.bytes);
   assert.equal(back.library.length, 2);
 
   const amp = back.library.find(d => d.name === "DUAL_AMP_SWAP");

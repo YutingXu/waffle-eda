@@ -23,7 +23,7 @@ globalThis.WaffleHistorySource = (() => {
       bytes: WaffleImportFormats.base64(f.data)}));
     const first = files[0];
     if (files.length === 1 && !missing.length && /\.prjpcb$/i.test(first.name)) {
-      const {manifest} = WaffleIO.read(first.name, first.bytes, {allowEmptyManifest: true});
+      const {manifest} = WaffleAltiumIO.read(first.name, first.bytes, {allowEmptyManifest: true});
       if (!manifest.paths.length) return WaffleHistorySummary.empty();
     }
     let results = WaffleImportFormats.readSet(files);

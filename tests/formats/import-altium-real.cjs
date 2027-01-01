@@ -19,7 +19,7 @@ const FILES = ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11
 const bytes = name => new Uint8Array(fs.readFileSync(path.join(DIR, name)));
 
 // ---------------------------------------------------------------- import (as File › Import › Altium)
-const read = FILES.map(name => ({name, r: WaffleIO.read(name, bytes(name))}));
+const read = FILES.map(name => ({name, r: WaffleAltiumIO.read(name, bytes(name))}));
 const manifest = read.find(x => x.r.manifest)?.r.manifest;
 const p = A.project("PiDP-11 I/O Expander"); p.documents = []; p.library = []; p.importNotes = [];
 for (const {r} of read) { p.documents.push(...(r.documents || [])); p.library.push(...(r.library || [])); p.importNotes.push(...(r.notes || [])); }
@@ -214,7 +214,7 @@ for (const pad of stacked) {
   // The board is stamped as imported with its locks, so the Altium copy can tell an unlock from an earlier
   // import (source-copy.js). Read as an earlier import was, it has neither the locks nor the stamp.
   assert.equal(pcb.sourceLockVersion, 1);
-  const earlier = WafflePCB.read("PiDP11IOExpander.PcbDoc", WaffleIO.streams(bytes("PiDP11IOExpander.PcbDoc")), null, {locks: false}).documents[0];
+  const earlier = WafflePCB.read("PiDP11IOExpander.PcbDoc", WaffleAltiumIO.streams(bytes("PiDP11IOExpander.PcbDoc")), null, {locks: false}).documents[0];
   assert.ok(!Object.hasOwn(earlier, "sourceLockVersion") && earlier.items.length === pcb.items.length && earlier.items.every(i => !Object.hasOwn(i, "locked")));
   // Union membership the same way: the 18 silkscreen regions of Altium's union 8 (UnionNames "Unions") share one unionId, the
   // editor's union (board-edit.js), and the board is stamped. Read as an earlier import was, there is neither.
@@ -224,7 +224,7 @@ for (const pad of stacked) {
   assert.deepEqual([...unions.values()].map(m => [m.length, new Set(m.map(i => i.kind + " " + i.layer + " " + i.sourceRecord.split("#")[0]))].map(x => x instanceof Set ? [...x] : x)),
     [[18, ["graphic Silk regions6/data"]]]);
   assert.equal(WaffleBoardEdit.mates(pcb, unions.values().next().value[0]).length, 18, "clicking one member selects the whole union");
-  const before = WafflePCB.read("PiDP11IOExpander.PcbDoc", WaffleIO.streams(bytes("PiDP11IOExpander.PcbDoc")), null, {unions: false}).documents[0];
+  const before = WafflePCB.read("PiDP11IOExpander.PcbDoc", WaffleAltiumIO.streams(bytes("PiDP11IOExpander.PcbDoc")), null, {unions: false}).documents[0];
   assert.ok(!Object.hasOwn(before, "sourceUnionVersion") && before.items.every(i => !Object.hasOwn(i, "unionId")));
   assert.deepEqual(before.items.map(i => i.sourceRecord), pcb.items.map(i => i.sourceRecord));
   // A footprint and a part's designator and comment strings have no lock of their own: counted in the notes.

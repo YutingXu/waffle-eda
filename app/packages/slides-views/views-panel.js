@@ -44,7 +44,7 @@ globalThis.WaffleViewsPanel = (() => {
     panel.append(head, tabs, ui.views.pane, ui.slides.pane);
     (document.getElementById("properties") || document.body).append(panel);
     const spec = {id: "views", title, element: panel, area: "right", action: "views-panel"};
-    if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
+    WaffleKernelHost.when("dock", d => d.register(spec), "dock:views");
     host.on?.("change", schedule); host.on?.("document", schedule);
   }
   function choose(id, repaint = true) {

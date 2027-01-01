@@ -1,6 +1,6 @@
 "use strict";
 // Host and browser file controls used directly by the editor.
-Object.assign(globalThis.WaffleIO ??= {}, (() => {
+globalThis.WaffleIO = (() => {
   function browserSave(name,text) {
     const url=URL.createObjectURL(new Blob([text],{type:"application/octet-stream"}));
     const a=document.createElement("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();
@@ -43,4 +43,4 @@ Object.assign(globalThis.WaffleIO ??= {}, (() => {
     });
   }
   return {serializer,pickFile,exportFile,exportBinaryCopy};
-})());
+})();

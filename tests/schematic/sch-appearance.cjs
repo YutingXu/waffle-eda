@@ -170,7 +170,7 @@ appearance.setProject(null);
 const f=process.argv.indexOf("--fixtures");
 if(f>=0){
   const name="Level.Shifter.SchDoc",source=fs.readFileSync(path.join(process.argv[f+1],name));
-  const imported=WaffleIO.read(name,source),d=imported.documents[0],defs=new Map(imported.library.map(def=>[def.id,def]));
+  const imported=WaffleAltiumIO.read(name,source),d=imported.documents[0],defs=new Map(imported.library.map(def=>[def.id,def]));
   const project=A.project("Source",imported.library);project.documents=[d];A.validate(project);
   const invalidPort=A.clone(project);invalidPort.documents[0].items.find(i=>i.schPaint?.type==="port").schPaint.offset=null;
   assert.throws(()=>A.validate(invalidPort),/Invalid Waffle editor model/);
@@ -192,11 +192,11 @@ if(f>=0){
   assert.deepEqual(Buffer.from(exact.bytes),source);
   // A 0.3 saved document omits these optional display fields. Its wire and component
   // geometry must still match byte-for-byte on the original projection.
-  const legacy=WaffleSCH.read(name,WaffleIO.streams(source),null,{appearance:false});
+  const legacy=WaffleSCH.read(name,WaffleAltiumIO.streams(source),null,{appearance:false});
   const old=legacy.documents[0];old.sourceSha256=d.sourceSha256;assert.equal(old.schDrawing,undefined);
   old.items.find(i=>i.ref==="C17").ref="C1701";
   const copy=WaffleSourceCopy.prepare(old,legacy.library,source);
-  assert.deepEqual(copy.records,[161]);assert.deepEqual(WaffleIO.read(copy.name,copy.bytes).documents[0].items.filter(i=>i.ref==="C1701").length,1);
+  assert.deepEqual(copy.records,[161]);assert.deepEqual(WaffleAltiumIO.read(copy.name,copy.bytes).documents[0].items.filter(i=>i.ref==="C1701").length,1);
   const oldDefs=new Map(legacy.library.map(def=>[def.id,def])),oldIc=old.items.find(i=>i.ref==="IC5");
   const beforeItems=JSON.stringify(old.items),beforeDefs=JSON.stringify(legacy.library);
   assert.equal(appearance.eligible(old),true);

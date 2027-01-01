@@ -602,17 +602,17 @@ async function run() {
       const intStub = scanRes.library.defs.find(d => d.stub?.kind === "intlib");
       const lbrStub = scanRes.library.defs.find(d => d.stub?.kind === "lbr");
       assert.ok(intStub && lbrStub);
-      const savedAltium = globalThis.WaffleLibraryImportAltium, savedIORead = globalThis.WaffleIO.read;
+      const savedAltium = globalThis.WaffleLibraryImportAltium, savedIORead = globalThis.WaffleAltiumIO.read;
       const savedEagle = globalThis.WaffleEagleImport, savedLazy = globalThis.WaffleLazy;
       const lazyCalls = [];
       try {
         globalThis.WaffleLibraryImportAltium = undefined;
-        globalThis.WaffleIO.read = undefined;
+        globalThis.WaffleAltiumIO.read = undefined;
         globalThis.WaffleEagleImport = undefined;
         globalThis.WaffleLazy = {
           async need(name) {
             lazyCalls.push(name);
-            if (name === "WaffleImport") { globalThis.WaffleLibraryImportAltium = savedAltium; globalThis.WaffleIO.read = savedIORead; return savedAltium; }
+            if (name === "WaffleImport") { globalThis.WaffleLibraryImportAltium = savedAltium; globalThis.WaffleAltiumIO.read = savedIORead; return savedAltium; }
             if (name === "WaffleImportFormats") { globalThis.WaffleEagleImport = savedEagle; return globalThis.WaffleImportFormats; }
             throw Error("Unexpected lazy request: " + name);
           }
@@ -624,7 +624,7 @@ async function run() {
         assert.ok(lbrLoaded.footprint.pads.length === 1);
       } finally {
         globalThis.WaffleLibraryImportAltium = savedAltium;
-        globalThis.WaffleIO.read = savedIORead;
+        globalThis.WaffleAltiumIO.read = savedIORead;
         globalThis.WaffleEagleImport = savedEagle;
         globalThis.WaffleLazy = savedLazy;
       }

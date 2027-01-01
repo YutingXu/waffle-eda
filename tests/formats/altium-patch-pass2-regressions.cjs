@@ -327,7 +327,7 @@ const MINIMAL_STEP = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('Synthetic'),'2;
       makeExtendedPad({name: "2", layer: 32, x: 16, y: -15, w: 0.28, h: 0.8, owner: 0xffff, net: 0, geomSize: 194, topMask: 0.1016, botMask: 0.070, unlinkedMask: true})
     ]
   });
-  const streams = WaffleIO.streams(pcbBytes);
+  const streams = WaffleAltiumIO.streams(pcbBytes);
   const imported = WafflePCB.read("MaskPad.PcbDoc", streams, null, {fullRecords: true});
   const doc = imported.documents[0];
   const freePad = doc.items.find(i => i.kind === "pad");
@@ -415,9 +415,9 @@ const MINIMAL_STEP = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('Synthetic'),'2;
     components: [makeCompBlock({x: 13, y: -12, layer: "TOP", ref: "U1", id: 0})],
     bodies: [makeContourRecord(12, 69, [ring], halfProps, {owner: 0, extended: false})]
   });
-  const badImp = WafflePCB.read("BadBody.PcbDoc", WaffleIO.streams(badBytes), null, {fullRecords: true});
+  const badImp = WafflePCB.read("BadBody.PcbDoc", WaffleAltiumIO.streams(badBytes), null, {fullRecords: true});
   const badU1 = badImp.documents[0].items.find(i => i.kind === "part");
-  assert.throws(() => WafflePCBPatch.plan(WaffleIO.streams(badBytes), [{before: badU1, after: {...badU1, x: badU1.x + 1}}], {beforeDoc: badImp.documents[0], afterDoc: badImp.documents[0]}), /explicit X and Y/i);
+  assert.throws(() => WafflePCBPatch.plan(WaffleAltiumIO.streams(badBytes), [{before: badU1, after: {...badU1, x: badU1.x + 1}}], {beforeDoc: badImp.documents[0], afterDoc: badImp.documents[0]}), /explicit X and Y/i);
   console.log("PASS 3: P1 extruded 3D body without MODEL.2D.X/Y moves/rotates cleanly & partial X/Y refuses");
 }
 
@@ -640,7 +640,7 @@ const MINIMAL_STEP = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('Synthetic'),'2;
   const rWires = rDoc.items.filter(i => i.kind === "wire");
   assert.equal(rWires.length, 2, "new wire appended cleanly from pre-AD18 template without UniqueID");
   // Inspect patched FileHeader text to verify RECORD=28 Alignment mirrored 1 -> 2 and HiddenNetName survived
-  const fhText = new TextDecoder("latin1").decode(WaffleIO.streams(outBytes).get("fileheader"));
+  const fhText = new TextDecoder("latin1").decode(WaffleAltiumIO.streams(outBytes).get("fileheader"));
   assert.ok(fhText.includes("NAME=HiddenNetName|TEXT=GND"), "pin-owned coordinate-less RECORD=41 preserved");
   assert.ok(/RECORD=28\|[^|]*(?:\|[^|]*)*ALIGNMENT=2\b/i.test(fhText), "RECORD=28 TextFrame alignment flipped 1 -> 2 on mirror");
   console.log("PASS 8/9/10: P1/P2 sch-patch pin RECORD=41, pre-AD18 wire without UniqueID & RECORD=28 TextFrame");

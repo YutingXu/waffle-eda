@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Manual and online checks share the ordered board mirror and the same rule engines.
 globalThis.WaffleDRCWorker = (() => {
   const onlineMode = {checkMode:"online"}, boards = new WeakMap(), enclosures = new WeakMap();
@@ -77,7 +78,7 @@ globalThis.WaffleDRCWorker = (() => {
   // engine and the pour checker each read the edits since their own last pass from it.
   async function check(project, doc, defs, request, changes, stopped = () => false, wasted = () => true) {
     const {operation, checkMode, preferences, version} = request;   // tell(value): how far it is, for the editor
-    globalThis.WafflePref = {get:(key, fallback) => preferences[key] ?? fallback};
+    WaffleKernelHost.provide("prefs", {get: (key, fallback) => preferences?.[key] ?? fallback});
     // Project fields and other documents can be replaced between checks.
     WaffleSignals.attach(project);
     let state = boards.get(doc);
