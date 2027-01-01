@@ -26,7 +26,7 @@ globalThis.WaffleKeymapEditor = (() => {
   const LISTS={library:"Library list",views:"Saved views",slides:"Slides strip"};
   // Splits a shortcut's condition into its place and the rest, the finer rule, as a list of clauses.
   function places(api){
-    const PLACE=new Set(["pcb","schematic","view3d","!pcb","!schematic"]),cut=new Map(),shorter=new Map(),design=api.contexts().map(s=>s.kind==="pcb"||s.kind==="schematic");
+    const PLACE=new Set(["pcb","schematic","view3d","!pcb","!schematic"]),cut=new Map(),design=api.contexts().map(s=>s.kind==="pcb"||s.kind==="schematic");
     const clauses=when=>{if(!cut.has(when)){const e=api.parseWhen(api.contextOf("",when));cut.set(when,e?(e.and||[e]).map(x=>api.whenText(x,1)):[]);}return cut.get(when);};
     // The states in which a condition holds. One that names an extension's own tool has them a second time, with that tool active.
     const tools=new Set(api.contexts().map(s=>s.tool)),states=when=>{
@@ -44,32 +44,17 @@ globalThis.WaffleKeymapEditor = (() => {
     const choices=(cmd,rule)=>PLACES.filter(p=>{const when=api.contextOf(api.contextOf(cmd.when,p.when),known(cmd,rule));return acts(when)&&smallest(when)===p;});
     // Waffle's own rules for a command, in every key set, now and in 0.8.7.
     const everySet=cmd=>api.presets().flatMap(set=>api.setRows(cmd.id,set.id)),rules=cmd=>everySet(cmd).flatMap(x=>[x.when,x.wasWhen??x.when]).map(when=>ruleOf(cmd,when));
-    // A rule in few words: without what changes nothing while the canvas has the keyboard, and without the place.
-    function short(expr){
-      if(!shorter.has(expr)){
-        const e=api.parseWhen(expr),top={and:e?e.and||[e]:[]},canvas=api.contexts().map(s=>s.canvas),held=()=>states(api.whenText(top)).filter((v,i)=>canvas[i%canvas.length]).join(),all=held();
-        (function trim(e){
-          const list=e.and||e.or||(e.not?[e.not]:[]);
-          list.forEach(trim);
-          if(!e.not)for(const x of [...list])if(list.length>1||e===top){const i=list.indexOf(x);list.splice(i,1);if(held()!==all)list.splice(i,0,x);}
-        })(top);
-        shorter.set(expr,api.describeWhen(api.whenText({and:top.and.filter(x=>!PLACE.has(api.whenText(x,1)))})));
-      }
-      return shorter.get(expr);
-    }
-    // The full rule for a tooltip, after the few words wherever those put it differently, as they may be cut in their row.
-    const full=expr=>{const words=short(expr),all=api.describeWhen(expr);return all.toLowerCase().includes(words.toLowerCase())?all:words+"\n"+all;};
     // What the dialog says of a command's shortcut with this condition. `when` is the condition, and `expr` the same with the command's own.
     function of(cmd,when){
       const expr=api.contextOf(cmd.when,when);
-      if(cmd.focus)return {label:LISTS[cmd.focus]||cmd.focus,when,expr,words:"",choices:[],tip:api.describeWhen(expr)};
+      if(cmd.focus)return {label:LISTS[cmd.focus]||cmd.focus,when,expr,choices:[],tip:api.describeWhen(expr)};
       // (A condition that holds in no state the key map knows has its place from its clauses of a place.)
       const rule=ruleOf(cmd,when),placing=clauses(expr).filter(x=>PLACE.has(x)).join(" && "),at=acts(expr)?expr:placing,place=smallest(at),
         sure=within(at,place,true)&&(place!==ELSEWHERE||["drawing","panel"].every(kind=>acts(api.contextOf(at,"kind == "+kind))));
       const custom=!acts(placing)||rule.length>0&&!rules(cmd).some(x=>alike(x,rule)),mine=custom?[]:rule,list=choices(cmd,mine),open=custom||list.length>1&&list.includes(place);
       const only=!open&&sure&&place.when?"This shortcut only works "+place.says+".":"",plain=sure&&clauses(expr).every(x=>PLACE.has(x));
-      return {label:custom?"Custom":place.label,place,custom,rule:mine,when,expr,words:custom?"":short(expr),choices:open?list:[],
-        tip:custom?api.describeWhen(expr)+"\n"+when:plain?only||place.tip:full(expr)+(only&&"\n"+only)};
+      return {label:custom?"Custom":place.label,place,custom,rule:mine,when,expr,choices:open?list:[],
+        tip:custom?api.describeWhen(expr)+"\n"+when:plain?only||place.tip:api.describeWhen(expr)+(only&&"\n"+only)};
     }
     // The condition to store for a place with a finer rule: none for the place where the command works anyway, and Waffle's
     // own spelling where the set has this key there.
@@ -83,9 +68,9 @@ globalThis.WaffleKeymapEditor = (() => {
       const keyed=list=>list.filter(x=>x.key),own=keyed(api.setRows(cmd.id)),[rule=[],...others]=(own.length?own:keyed(everySet(cmd))).map(x=>ruleOf(cmd,x.when)),shared=others.every(x=>alike(x,rule))?rule:[],[place]=cmd.focus?[]:choices(cmd,shared);
       return of(cmd,place?when(cmd,shared,place,""):shared.join(" && "));
     }
-    return {of,when,fresh,short,full,
-      // Whether two shortcuts can meet by their places alone, and whether a command can act in a place at all.
-      meet:(a,b)=>acts(api.contextOf(a.place.when,b.place.when)),acts:(cmd,id)=>acts(api.contextOf(cmd.when,PLACES.find(p=>p.id===id).when))};
+    return {of,when,fresh,
+      // Whether a command can act in a place at all.
+      acts:(cmd,id)=>acts(api.contextOf(cmd.when,PLACES.find(p=>p.id===id).when))};
   }
 
   function open(api,I,ctx={}){
@@ -112,7 +97,7 @@ globalThis.WaffleKeymapEditor = (() => {
       if(!seen.has(r)){
         const here=where.of(r.command,r.row.when||""),expr=api.contextOf(r.command.when,r.when);
         // (While a board is routed a key may stand in for another, routing.spaceCyclesCorner: it says when, and has its place from there.)
-        if(expr!==here.expr)Object.assign(here,{words:where.short(expr),tip:where.full(expr)});
+        if(expr!==here.expr)here.tip=api.describeWhen(expr);
         if(r.key!==api.normalize(r.row.key)){const {place}=where.of(r.command,r.when);Object.assign(here,{place,label:place.label,choices:[],tip:here.tip+"\nThis key stands in for "+api.display(r.row.key)+"."});}
         seen.set(r,here);
       }
@@ -214,11 +199,6 @@ globalThis.WaffleKeymapEditor = (() => {
       let keyQ="";
       if(q)try{keyQ=api.normalize(q).toLowerCase();}catch{}
 
-      // The shortcuts that have each key. (A list has its keys for itself.)
-      const users=new Map();
-      for(const r of t.all)if(!r.command.focus)for(const seq of r.seqs.map(String))users.set(seq,[...users.get(seq)||[],r]);
-      const shares=r=>!r.command.focus&&r.seqs.some(seq=>users.get(String(seq)).some(x=>x.id!==r.id&&where.meet(at(r),at(x))));
-
       // First pass: evaluate scope & counts so segment badges and category rail are always accurate.
       const entries=[];
       let boundTotal=0,allTotal=0,modTotal=0;
@@ -247,7 +227,7 @@ globalThis.WaffleKeymapEditor = (() => {
       const queryMatches=e=>{
         if(!q)return true;
         const hay=[e.title,e.cmd.title,e.cmd.id,e.cmd.category,api.describeWhen(e.cmd.when),
-          ...e.recs.flatMap(r=>[r.key,api.display(r.key),api.display(r.key,true),at(r).label,at(r).words,rule(r)])].filter(Boolean).join("  ").toLowerCase();
+          ...e.recs.flatMap(r=>[r.key,api.display(r.key),api.display(r.key,true),at(r).label,rule(r)])].filter(Boolean).join("  ").toLowerCase();
         return hay.includes(q)||hay.includes(spokenQuery)||!!(keyQ&&e.recs.some(r=>r.key.toLowerCase()===keyQ));
       };
 
@@ -278,7 +258,7 @@ globalThis.WaffleKeymapEditor = (() => {
           category=e.cmd.category;
           const g=el("tr",null,"km-group"),th=el("th",category);th.colSpan=4;g.append(th);body.append(g);
         }
-        body.append(...rows(e,shares));
+        body.append(...rows(e));
       }
       if(!matching.length){
         const tr=el("tr"),td=el("td"),box=K.empty({text:activeCat==="__conflicts__"?"No shortcut conflicts.":"No commands match.",centred:true});
@@ -294,7 +274,7 @@ globalThis.WaffleKeymapEditor = (() => {
     }
     // One row per shortcut: the command's name over its id (in its first row), the binding as a library .ui-shortcut-chip
     // (click to re-record, × to remove), where it works, then the command's actions (in its first row).
-    function rows({cmd,recs:shown,title,modified,flagged},shares){
+    function rows({cmd,recs:shown,title,modified,flagged}){
       return (shown.length?shown:[null]).map((rec,n)=>{
         const tr=el("tr"),name=el("td",null,"km-name"),keyCell=el("td",null,"km-key"),whereCell=el("td",null,"km-where"),act=el("td",null,"km-actions");
         tr.append(name,keyCell,whereCell,act);
@@ -302,10 +282,9 @@ globalThis.WaffleKeymapEditor = (() => {
         if(n){tr.dataset.more=cmd.id;tr.dataset.key=cmd.id+" "+n;name.append(el("span",title,"visually-hidden"));}
         else{
           tr.dataset.command=cmd.id;
-          const text=el("span",null,"ui-row-text");text.append(el("span",title,"ui-row-title"),el("span",cmd.id,"ui-row-detail"));name.append(text);
-          // + shows on hover and keyboard focus (always on touch); a modified command keeps its User badge and reset in view.
+          const text=el("span",null,"ui-row-text");text.title=title+"\n"+cmd.id;text.append(el("span",title,"ui-row-title"));name.append(text);
+          // + shows on hover and keyboard focus (always on touch); a modified command keeps its reset in view.
           const reveal=el("span",null,"ui-row-actions");reveal.dataset.reveal="";
-          if(modified)act.append(K.badge("User","accent"));
           const add=K.iconButton("plus","Add a key for "+title,{size:"sm",run:()=>record(tr,cmd,null,add)});
           add.classList.add("km-add");reveal.append(add);act.append(reveal);
           if(modified){const kept=el("span",null,"ui-row-actions");kept.append(K.iconButton("undo","Reset "+title,{size:"sm",run:()=>{touched.add(cmd.id);api.resetCommand(cmd.id);status(title+" reset.");}}));act.append(kept);}
@@ -328,7 +307,7 @@ globalThis.WaffleKeymapEditor = (() => {
           touched.add(cmd.id);status(api.removeBinding(cmd.id,row)?"Removed "+spoken+" from "+title+".":GONE);},"ui-chip-remove","Remove "+spoken+" for "+title));
         if(flagged[n]){const why=api.checkKey(rec.key,rec.when,cmd.id).problems.join(" ");chip.dataset.invalid="true";keys.title=why+"\n"+keys.title;keys.setAttribute("aria-description",why);tr.dataset.state="conflict";}
         keyCell.append(chip);
-        whereCell.append(placeControl(title,spoken,here,rec.source==="user"||shares(rec),place=>{
+        whereCell.append(placeControl(title,spoken,here,place=>{
           if(place===here.place&&!here.custom)return;
           const when=where.when(cmd,here.rule,place,api.normalize(row.key));
           if(change(cmd,rec.key,when,title+": "+api.display(rec.key)+" now works "+place.says+".",()=>api.setWhen(cmd.id,row,when)))focusRow(cmd,rec.key,when);
@@ -343,19 +322,13 @@ globalThis.WaffleKeymapEditor = (() => {
     const joined=words=>words&&", "+words.charAt(0).toLowerCase()+words.slice(1);
     // Where a shortcut works: the place as a menu button, or as text when there is nothing to choose, then the finer rule in
     // grey. The element around them has the tooltip: a button whose label shows whole never shows its own.
-    function placeControl(title,spoken,at,explain,choose){
-      const box=el("span",null,"km-place"),says=at.label+joined(at.words);
+    function placeControl(title,spoken,at,choose){
+      const box=el("span",null,"km-place");
       box.title=at.tip;
       if(at.choices.length){
         const b=K.menuButton(at.label,()=>at.choices.map(p=>({label:p.label,radio:true,checked:!at.custom&&p===at.place,run:()=>choose(p)})));
-        b.dataset.key="where";b.setAttribute("aria-label","Where "+spoken+" works for "+title+": "+says);b.setAttribute("aria-description",at.tip);box.append(b);
-      }else box.append(el("span",at.label));
-      // (A rule of several parts shows its first; the tooltip has them all. A screen reader has them from the button's name, or else reads them here.)
-      if(explain&&at.words){
-        const [first,...more]=at.words.split(", "),n=el("span",first,"km-rule");if(more.length)n.dataset.more="";
-        if(at.choices.length)n.setAttribute("aria-hidden","true");else if(more.length)n.append(el("span",", "+more.join(", "),"visually-hidden"));
-        box.append(n);
-      }
+        b.dataset.key="where";b.setAttribute("aria-label","Where "+spoken+" works for "+title+": "+at.label);b.setAttribute("aria-description",at.tip);box.append(b);
+      }else box.append(el("span",at.label),...at.place?[el("span",at.tip,"visually-hidden")]:[]);
       return box;
     }
     // Gives a command a key or a place, and says so with what is wrong with the key. The row stays in view. False when it
@@ -407,7 +380,7 @@ globalThis.WaffleKeymapEditor = (() => {
       // The place can be chosen meanwhile. Once its menu is closed the key and the place are saved as one change, or without a
       // key yet the recorder goes on.
       const drawPlace=()=>{
-        const control=placeControl(title,rec?api.display(rec.key,true):"the new shortcut",here,true,p=>{here=p===start.place&&!start.custom?start:where.of(cmd,where.when(cmd,here.rule,p,""));drawPlace();}),b=control.querySelector("button");
+        const control=placeControl(title,rec?api.display(rec.key,true):"the new shortcut",here,p=>{here=p===start.place&&!start.custom?start:where.of(cmd,where.when(cmd,here.rule,p,""));drawPlace();}),b=control.querySelector("button");
         whereCell.replaceChildren(control);
         if(!b)return;
         b.onmousedown=e=>e.preventDefault(); // the keyboard stays in the recorder until the menu takes it

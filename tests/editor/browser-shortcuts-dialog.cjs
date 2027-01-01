@@ -140,7 +140,7 @@ const {pathToFileURL} = require("node:url");
     });
     await test("a key that stands in for another has its place from there", async () => {
       await page.evaluate(async () => { await WaffleLazy.need("WafflePrefs"); WafflePrefs.set("routing.spaceCyclesCorner", true); });
-      const r = shortcut("route-bend", 1); assert.equal(await r.locator(".km-where").textContent(), "BoardsWhile routing"); assert.equal(await place(r).count(), 0); assert.match(await r.locator(".km-place").getAttribute("data-tooltip"), /stands in for Space\.$/); assert.equal(await place(shortcut("route-bend", 0)).count(), 1);
+      const r = shortcut("route-bend", 1); assert.equal(await r.locator(".km-place > :first-child").textContent(), "Boards"); assert.equal(await place(r).count(), 0); assert.match(await r.locator(".km-place").getAttribute("data-tooltip"), /stands in for Space\.$/); assert.equal(await place(shortcut("route-bend", 0)).count(), 1);
       await page.evaluate(() => WafflePrefs.reset(["routing.spaceCyclesCorner"]));
     });
     await test("the × of a long shortcut and the end of a long recording are in view in a narrow window", async () => {
@@ -179,7 +179,7 @@ const {pathToFileURL} = require("node:url");
     });
     await test("a new key takes the finer rule that Waffle's own keys of the command share, and says so", async () => {
       await record("route-via"); await page.keyboard.press("Control+j"); await page.keyboard.press("Enter"); await page.waitForTimeout(100);
-      assert.ok((await keys("route-via")).includes("Mod+J [routing]")); assert.match(await status(), /Add via while routing: Ctrl\+J, on boards, while routing\./); assert.match(await shortcut("route-via", 1).locator(".km-where").textContent(), /^BoardsWhile routing$/);
+      assert.ok((await keys("route-via")).includes("Mod+J [routing]")); assert.match(await status(), /Add via while routing: Ctrl\+J, on boards, while routing\./); assert.match(await shortcut("route-via", 1).locator(".km-place").getAttribute("data-tooltip"), /^On boards, while routing\n/);
       await page.locator(".keymap-dialog .ui-segmented > *", {hasText: /^All \(/}).click(); await record("route-width-prev"); await page.keyboard.press("Shift+Q"); await page.keyboard.press("Enter"); assert.deepEqual(await keys("route-width-prev"), ["Shift+Q [routing]"], "another set's rule, where this one has no key");
     });
     await test("an imported condition works, reads Custom and is exported unchanged, and a place replaces it", async () => {
@@ -194,16 +194,18 @@ const {pathToFileURL} = require("node:url");
       await search.fill("editor"); await page.waitForTimeout(150); assert.equal(await row("undo").count(), 0, "a tooltip's sentences are not searched"); await search.fill("saved views"); await page.waitForTimeout(150);
       await record("views-rename"); await page.keyboard.press("F9"); await page.keyboard.press("Enter"); assert.deepEqual(await keys("views-rename"), ["F2", "F9"], "a list's command takes a key too");
     });
-    await test("a place without a menu is plain text, and a screen reader gets all of a rule that is shortened", async () => {
+    await test("a place reads the same with and without a menu, and a screen reader gets its whole rule from both", async () => {
       await page.evaluate(() => WaffleKeymap.setPreset("kicad"));
-      const rules = await page.locator(".km-rule[data-more]").evaluateAll(all => all.map(n => { const b = n.parentElement.querySelector("button"); return {menu: !!b, hidden: n.ariaHidden === "true", seen: n.firstChild.data, read: b ? b.ariaLabel : n.textContent, tip: n.parentElement.dataset.tooltip || n.parentElement.title}; }));
-      assert.ok(rules.some(x => !x.menu) && rules.some(x => x.menu)); const low = x => x.toLowerCase();
-      assert.deepEqual(rules.filter(x => x.hidden !== x.menu || x.seen.includes(", ") || !low(x.read).includes(low(x.seen) + ", ") || !x.menu && !low(x.tip).includes(low(x.read))), [], "once: in the button's name, or else in the row");
-      const r = shortcut("pan", (await keys("pan")).indexOf("H [!pcb && !schematic]")); assert.equal(await r.locator(".km-where").textContent(), "Drawings and panels"); assert.equal(await place(r).count(), 0);
+      const places = await page.locator(".km-place").evaluateAll(all => all.map(n => { const own = n.firstChild, css = getComputedStyle(own), b = own.matches("button"); return {menu: b, face: [css.fontSize, css.fontWeight, css.color].join(), list: !b && n.children.length < 2, same: (b ? own.ariaDescription : n.lastChild.textContent) === (n.dataset.tooltip || n.title)}; }));
+      assert.ok(places.some(x => x.menu) && places.some(x => !x.menu && !x.list)); assert.equal(new Set(places.map(x => x.face)).size, 1, "one size, weight and colour"); assert.deepEqual(places.filter(x => !x.same && !x.list), []);
+      // At rest a row shows no controls; the row in use shows its own.
+      const shown = async id => row(id).evaluate(tr => [".ui-chip-remove", ".km-place .icon", ".km-add"].map(q => { let n = tr.querySelector(q), o = 1; for (; n !== tr; n = n.parentElement) o *= getComputedStyle(n).opacity; return o; }));
+      await search.hover(); assert.deepEqual(await shown("save"), [0, 0, 0]); await row("save").hover(); assert.deepEqual(await shown("save"), [1, 1, 1]); await search.hover(); await row("save").locator(".ui-shortcut-edit").focus(); assert.deepEqual(await shown("save"), [1, 1, 1]);
+      const r = shortcut("pan", (await keys("pan")).indexOf("H [!pcb && !schematic]")); assert.equal(await r.locator(".km-place > :first-child").textContent(), "Drawings and panels"); assert.equal(await place(r).count(), 0);
       // In a narrow window its words end in an ellipsis, within the cell, and words that do not show never scroll the dialog.
       await page.setViewportSize({width: 700, height: 700});
       try {
-        const cell = await r.locator(".km-place").evaluate(n => { const own = n.firstChild; return [n.scrollWidth <= n.clientWidth, own.scrollWidth > own.clientWidth, getComputedStyle(own).textOverflow]; }); assert.deepEqual(cell, [true, true, "ellipsis"]);
+        const cell = await r.locator(".km-place").evaluate(n => { const own = n.firstChild; return [n.scrollWidth <= n.clientWidth, getComputedStyle(own).textOverflow]; }); assert.deepEqual(cell, [true, "ellipsis"]);
         const moved = await page.locator(".keymap-dialog").evaluate(d => { d.querySelectorAll(".visually-hidden").forEach(n => n.scrollIntoView()); return [d.scrollWidth - d.clientWidth, d.scrollHeight - d.clientHeight, d.scrollLeft, d.scrollTop]; }); assert.deepEqual(moved, [0, 0, 0, 0]);
       } finally { await page.setViewportSize({width: 1440, height: 900}); }
     });

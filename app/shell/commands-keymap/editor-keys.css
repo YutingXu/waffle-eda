@@ -10,32 +10,33 @@
 .km-table {table-layout:fixed}
 .km-table thead th:nth-child(1) {width:32%}
 .km-table thead th:nth-child(2) {width:23%}
-/* Room for the User badge, + and reset, so that a first change moves no column. */
-.km-table thead th:nth-child(4) {width:96px}
+/* Room for + and reset, so that a first change moves no column. */
+.km-table thead th:nth-child(4) {width:72px}
 .km-table td.km-where {inline-size:100%;max-inline-size:0}
 .km-table tbody tr[data-state=recording] {--ui-recorder-fill:transparent}
 .km-table tbody tr[data-state=recording] > td {background:var(--tint-accent)}
 .km-table tbody tr[data-state=conflict] > td:first-child {box-shadow:inset var(--s-2) 0 var(--error)}
 .km-group th {color:var(--head-ink);font-weight:var(--fw-semibold);font-size:var(--fs-12);background:var(--surface)}
-/* The command's name over its id: the id in the code face (the library's code face is a filled chip; none is plain). */
-.km-name .ui-row-detail {font-family:var(--mono)}
 /* A command's further shortcuts, one row each, belong to the row above: no hairline between them. */
 .km-table tbody tr:has(+ [data-more]) > td {border-block-end-color:transparent}
 .km-dash {color:var(--faint)}
 .km-ctx-static {color:var(--muted)}
-/* A place as a button stands on its column's text line, and the finer rule after it. Long words end in an ellipsis; the tooltip has them all. */
-.km-place {display:flex;align-items:center;gap:var(--s-4);min-inline-size:0}
+/* At rest a row is its command, its key and its place: the × of the key and the mark of the menu show on the row in use. A key has an outline only when it is in conflict. */
+.km-key > .ui-shortcut-chip {margin-inline-start:calc(-1 * (var(--s-6) + 1px))}
+.km-key > .ui-shortcut-recorder {margin-inline-start:calc(-1 * var(--s-8))}
+:where(:root:not([data-pointer=touch])) .km-table tr:not(:hover,:focus-within,[data-state]) :is(.ui-chip-remove,.km-place .icon) {opacity:0}
+.km-key > .ui-shortcut-chip:not([data-invalid=true]) {border-color:transparent;background:transparent}
+/* A place reads like the rest of its row, as a button and as text, and the button's words stand on the column's text line. */
+.km-place {display:flex;align-items:center;min-inline-size:0}
+.km-place > :is(.ui-button,span:first-child) {font:inherit}
 .km-place > .ui-button {flex:none;margin-inline-start:calc(-1 * (var(--ctl-px) + 1px))}
-.km-place > span:first-child {overflow:hidden;text-overflow:ellipsis;padding-inline-end:var(--s-6);font-weight:var(--fw-medium)}
-/* The rule gives way first: it has the room that the place leaves. */
-.km-rule {flex:1 1 0;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
-.km-rule[data-more]::after {content:"…"}
+.km-place > span:first-child {overflow:hidden;text-overflow:ellipsis}
 @supports (text-box:trim-both cap alphabetic) {
-  .km-place > span {text-box:trim-both cap alphabetic;padding-block:round(up,calc((1lh - 1cap) / 2),1px / 64) round(down,calc((1lh - 1cap) / 2),1px / 64)}
+  .km-place > span:first-child {text-box:trim-both cap alphabetic;padding-block:round(up,calc((1lh - 1cap) / 2),1px / 64) round(down,calc((1lh - 1cap) / 2),1px / 64)}
 }
 /* Words for a screen reader alone stay in their row: outside it they would give the dialog itself a place to scroll to. */
 .km-name,.km-place {position:relative}
-.km-rule > .visually-hidden {inset-inline-start:0}
+.km-place > .visually-hidden {inset-inline-start:0}
 .km-table td.km-actions {text-align:end;width:1%}
 @media (max-width:680px) {
   .km-body {grid-template-columns:minmax(0,1fr)}

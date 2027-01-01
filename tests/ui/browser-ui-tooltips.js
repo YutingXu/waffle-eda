@@ -347,10 +347,9 @@ module.exports = async function tooltips(browser) {
     const rows = await gallery.locator('.km-table tr:is([data-command="save"],[data-more="save"])').evaluateAll(all => all.map(tr => [tr.querySelector(".ui-shortcut-edit").getAttribute("aria-label"), tr.getBoundingClientRect().height]));
     assert.equal(rows.length, keys.length, "each shortcut has its own row");
     rows.forEach(([label, height], n) => { assert.ok(label.includes(keys[n]), label); assert.equal(height, rows[0][1], "every row is as tall as the others"); });
-    // The place shows whole on its button, so the full rule is the tooltip of what stands around it, also for the grey words.
+    // The place shows whole on its button, so the full rule is the tooltip of what stands around it.
     const rule = "While routing or while drawing corners";
-    assert.ok(await place.locator(".km-rule").evaluate(n => n.scrollWidth > n.clientWidth), "long words are cut");
-    for (const ask of [() => place.locator("button").hover(), () => place.locator(".km-rule").hover(), async () => { await back.locator(".ui-chip-remove").focus(); await gallery.keyboard.press("Tab"); }]) {
+    for (const ask of [() => place.locator("button").hover(), () => place.hover(), async () => { await back.locator(".ui-chip-remove").focus(); await gallery.keyboard.press("Tab"); }]) {
       await gallery.mouse.move(2, 2); await gallery.waitForTimeout(150); assert.equal(await now(), ""); await ask(); await gallery.waitForTimeout(900);
       assert.equal(await now(), rule, "the tooltip of a place has the whole rule");
     }
