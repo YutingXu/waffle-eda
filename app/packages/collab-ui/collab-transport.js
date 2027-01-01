@@ -8,70 +8,51 @@ if (!globalThis.WaffleBase64 && typeof require === "function") require("../../sh
 // works. Each pair of editors then tries a WebRTC data channel: directly, or through the TURN server
 // that runs beside the relay (deploy/collab-server). The relay over WebSocket stays as the last
 // fallback, and is the only path where WebRTC is unavailable (onState("rtc", false)). "local" uses a
-// BroadcastChannel between windows of this browser profile (and the tests). Nothing is contacted
-// unless the user enters a relay address.
+// BroadcastChannel between windows of this browser profile (and the tests). Custom carriers
+// (WaffleHost.lanSocket, WaffleHost.sshSocket, WaffleCollabPair.socketClass) plug in via o.WebSocket
+// or o.carrier and support both JSON text (op=0x1) and routed binary frames (op=0x2).
 //
-// Keys. The room key is a secret the participants share out of band, in an invitation link's
-// fragment (after #, never sent to a server) or as text, together with a random per-session salt.
-// PBKDF2-SHA-256 (310,000 rounds, that salt) stretches it; HKDF derives a relay join token, the room
-// id = SHA-256(join token) and one AES-256-GCM key per sender (info names the sender's peer id), so
-// a reused room key never meets an earlier session's traffic and no two senders share a key. The
-// relay checks that a joining connection knows the token for the room id (a private relay also
-// wants a personal host token to open a room; guests never need one). It sees ciphertext, sizes,
-// room ids and connection addresses only. A host vouches to the relay for each member that proved
-// it holds the room key ({t:"attest"}); only vouched members get TURN credentials. WebRTC offers, answers and
-// candidates are sealed too, so only room members can negotiate a channel.
+// Keys & Crypto Suites. The default suite ("v5-aes256-ecdsa") stretches the room key (+ random
+// per-session salt) with PBKDF2-SHA-256 (310,000 rounds), derives a relay join token, room id =
+// SHA-256(join token), and one AES-256-GCM key per sender via HKDF. Versioned suites (e.g. Phase-2
+// "v6-mlkem768-mldsa65" using ML-KEM-768 + ML-DSA-65 + deflate-raw + binary priority lanes) plug in
+// via registerSuite(id, factory) / createSuite({roomKey, salt, suite, persist}).
 //
 // Identity. Each editor makes an ECDSA P-256 key pair per session; its peer id is a hash of the
-// public key. After joining, it signs (room, its relay connection id) and sends that proof first.
-// Others bind the connection to the peer id only with a valid signature, and accept an envelope
-// only from the connection bound to its sender. So a participant cannot speak, or edit, as
-// someone else, and the host named in an invitation (its peer id) cannot be impersonated.
+// canonical 65-byte uncompressed public key. After joining, it signs (room, its relay connection id,
+// monotonic proof epoch) and sends that proof first. Others bind the connection to the peer id only
+// with a valid, non-replayed proof that passes any accessPolicy / allowPeer gate.
 //
 // Frame: "<protocol>:<sender peer id>.<base64 iv|ciphertext>", the envelope {p: sender, s: sequence,
-// t: kind, b: body} inside. The additional data binds the room id and the sender. A different
-// protocol number is reported (onState("incompatible")), never guessed at.
-// Budgets: bytes waiting to be decrypted, held for a path marker or for a proof are bounded per
-// connection, and a connection over its rate is dropped before decryption. A per-sender sequence drops replays and duplicates. Moving a link from the
-// relay to a data channel waits for a "path" marker sent through the relay, so messages stay in
-// order. Incoming traffic is rate limited per sender. Bodies over CHUNK bytes travel in numbered
-// chunks; data-channel frames are split again to fit the channel's message size. Each link has its
-// own queue: a stalled peer never holds back the others.
+// t: kind, b: body} inside. Additional data binds the context, protocol version, room id and sender.
+// Budgets: bytes waiting to be decrypted (including WebRTC signals), held for a path marker, or for
+// a proof are bounded per connection; connections over rate are dropped before decryption.
 //
 //   const t = await WaffleCollabTransport.connect({url, roomKey, onMessage(kind, body, from, info), onState(state, detail)})
 //   t.send(kind, body)        // body.to (a peer id) addresses one peer; otherwise everyone
 //   t.peer, t.room, t.state, t.paths(), t.joined(), t.wake(), t.close()
-//
-// Bad networks. The relay socket's keepalive is answered, so a stalled socket is found within two
-// beats (BEAT) and replaced; reconnecting retries about once a second, and at once on wake().
-// Messages for everyone wait in the relay queue while disconnected. Working data channels outlive the
-// relay connection at both ends (state stays "open" while one works): an editor that reconnects with
-// a new connection id proves who it is, and its channel moves to that id.
-//   WaffleCollabTransport.newRoomKey(), invitation({relay, roomKey, host}), parseInvitation(text)
 globalThis.WaffleCollabTransport = (() => {
   const G = globalThis;
   const ITERATIONS = 310000, SALT = "atrium-collab-v1";
-  const MAX_BODY = 8 * 1024 * 1024, CHUNK = 256 * 1024, MAX_CHUNKS = 64;
+  // CHUNK (192 KiB chars) and CHUNK_BYTES (640 KiB UTF-8/JSON-escaped bytes) keep every base64-sealed
+  // relay frame strictly below the relay's 1 MiB Limits.frame cap (no 1009 close on CJK or escapes).
+  const MAX_BODY = 8 * 1024 * 1024, CHUNK = 192 * 1024, CHUNK_BYTES = 640 * 1024, MAX_CHUNKS = 128;
   const RATE = {window: 10000, messages: 600, bytes: 32 * 1024 * 1024, penalty: 30000};
   const KINDS = new Set(["hello", "want", "snapshot", "ops", "cursor", "bye", "chunk", "restore", "group-library"]);
   // It counts up whenever two versions would not settle on one project. Before 4 peers kept fewer CRDT register writers
   // and could disagree after undo. 4 signs poured copper in another version (polygon-pour.js SIGNATURE_VERSION): each side
   // would fill the pours of the other again, without end.
   const PROTOCOL = 5, MIN_MANUAL_KEY = 24, INBOX_BYTES = 24 * 1024 * 1024, PENDING_BYTES = 2 * 1024 * 1024, HELD_BYTES = 32 * 1024 * 1024;
-  const CONTROL = new Set(["id", "path"]);
-  // Liveness of the relay socket, on its keepalive: one timer per BEAT. A beat that finds the socket
-  // quiet for half a beat sends {t:"p"}, which the relay answers; a socket that hears nothing for the
-  // whole next beat and is not draining is dead and is replaced, so a stalled link is found within
-  // two beats. A relay that never answers (an older one) gets the old keepalive every KEEPALIVE. Data
-  // channels carry the session's own heartbeat (collab-presence.js, 20 s). wake() (a network change,
-  // the window back on screen) probes at once, or redials at once when disconnected.
-  const KEEPALIVE = 45000, BEAT = 4000, PROBE = 2000, BARRIER_WAIT = 10000, LINK_HIGH = 1024 * 1024, LINK_LOW = 256 * 1024, LINK_STALL = 64 * 1024 * 1024;
-  // Reconnecting: about once a second for RETRY_FAST attempts, then doubling to RETRY_MAX; an attempt
-  // that has not joined within DIAL_WAIT is abandoned. While disconnected, messages for everyone wait
-  // in the relay queue up to OFFLINE_QUEUE bytes (the session's catch-up covers anything beyond).
+  const PENDING_SIG_MAX = 32, PENDING_SIG_BYTES = 256 * 1024, MAX_SIG_BYTES = 128 * 1024;
+  const CONTROL = new Set(["id", "path", "pq"]);
+  // Binary WebSocket framing (op=0x2): 4-byte header [0x51, lane, flags, addrField] + CIDs + payload.
+  const BIN_MAGIC = 0x51;
+  const LANE_CONTROL = 0, LANE_INTERACTIVE = 1, LANE_TRANSIENT = 2, LANE_BULK = 3;
+  const FLAG_BROADCAST = 0x01, FLAG_UNICAST_LIST = 0x02, FLAG_HAS_SENDER = 0x04, FLAG_COMPRESSED = 0x08;
+  // Liveness of the relay socket, on its keepalive: one timer per BEAT. BARRIER_WAIT (15 s) exceeds
+  // the relay pacing window (10.25 s) so a large paced transfer does not time out the path switch.
+  const KEEPALIVE = 45000, BEAT = 4000, PROBE = 2000, BARRIER_WAIT = 15000, LINK_HIGH = 1024 * 1024, LINK_LOW = 256 * 1024, LINK_STALL = 64 * 1024 * 1024;
   const RETRY_FAST = 20, RETRY_MAX = 30000, DIAL_WAIT = 8000, OFFLINE_QUEUE = 8 * 1024 * 1024;
-  // A ping's answer may wait behind what was sent before it: a socket that sent a lot is given the
-  // time those bytes need at this rate (256 kbit/s), so a slow uplink in a large transfer is not dead.
   const SLOW_LINK = 32 * 1024;
   const RETRY = [20000, 60000, 180000];
   const enc = new TextEncoder(), dec = new TextDecoder();
@@ -80,16 +61,142 @@ globalThis.WaffleCollabTransport = (() => {
   const b64url = bytes => b64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   const subtle = () => { const s = G.crypto?.subtle; if (!s) throw Error("This window has no Web Crypto (a secure context is needed for live sessions)."); return s; };
   const PEER_ID = /^p[A-Za-z0-9_-]{22}$/;
+  const SALT_RE = /^[A-Za-z0-9_-]{16,64}$/;
+  const CID_ASCII = /^[\x21-\x7e]{1,32}$/;
 
+  // Rejection sampling removes modulo-31 bias across the 31-character alphabet (limit = 248).
   function newRoomKey() {
-    const A = "ABCDEFGHJKMNPQRSTUVWXYZ23456789", bytes = new Uint8Array(26);
-    G.crypto.getRandomValues(bytes);
-    let out = "";
-    for (let i = 0; i < bytes.length; i++) { out += A[bytes[i] % A.length]; if (i % 4 === 3 && i < bytes.length - 1) out += "-"; }
+    const A = "ABCDEFGHJKMNPQRSTUVWXYZ23456789", limit = 256 - (256 % A.length);
+    let out = "", count = 0;
+    while (count < 26) {
+      const buf = new Uint8Array(32);
+      G.crypto.getRandomValues(buf);
+      for (let i = 0; i < buf.length && count < 26; i++) {
+        if (buf[i] >= limit) continue;
+        out += A[buf[i] % A.length];
+        if (count % 4 === 3 && count < 25) out += "-";
+        count++;
+      }
+    }
     return out.slice(0, 34);
   }
   const normalise = k => String(k || "").trim().replace(/\s+/g, "").toUpperCase();
   const relayAddress = u => /^wss?:\/\/[^\s/@?#]+(?:\/[^\s?#]*)?$/i.test(String(u || ""));
+  function isLoopbackWs(u) {
+    try {
+      const parsed = new URL(String(u || ""));
+      if (parsed.protocol !== "ws:") return false;
+      const h = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+      return h === "localhost" || h === "127.0.0.1" || h === "::1" || /^127\./.test(h);
+    } catch { /* silent: probe */ return false; }
+  }
+  function linkMatchesRelayOrigin(linkStr, relay) {
+    if (!/^https?:\/\//i.test(linkStr)) return true;
+    try {
+      const linkUrl = new URL(linkStr), relayUrl = new URL(relay);
+      const wantProto = linkUrl.protocol === "https:" ? "wss:" : "ws:";
+      return relayUrl.protocol === wantProto && relayUrl.host.toLowerCase() === linkUrl.host.toLowerCase();
+    } catch { /* silent: probe */ return false; }
+  }
+
+  // ---- binary routed framing (op=0x2) ------------------------------------------------------------
+  function toBytes(data) {
+    if (data instanceof Uint8Array) return data;
+    if (data instanceof ArrayBuffer) return new Uint8Array(data);
+    if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    return null;
+  }
+  function encodeBinaryFrame({lane = LANE_INTERACTIVE, flags = 0, to = null, payload}) {
+    const body = toBytes(payload);
+    if (!body) throw Error("Binary frame payload must be bytes.");
+    if (!Number.isInteger(lane) || lane < 0 || lane > 3) throw Error("Invalid binary lane.");
+    const preserved = flags & ~0x07;
+    if (Array.isArray(to) && to.length) {
+      const cids = [], seen = new Set();
+      for (const c of to) {
+        if (typeof c !== "string" || !CID_ASCII.test(c) || seen.has(c)) continue;
+        seen.add(c); cids.push(enc.encode(c));
+        if (cids.length >= 64) break;
+      }
+      if (!cids.length) throw Error("No valid binary recipients.");
+      let addrBytes = 0;
+      for (const b of cids) addrBytes += 1 + b.byteLength;
+      const out = new Uint8Array(4 + addrBytes + body.byteLength);
+      out[0] = BIN_MAGIC; out[1] = lane; out[2] = preserved | FLAG_UNICAST_LIST; out[3] = cids.length;
+      let at = 4;
+      for (const b of cids) { out[at++] = b.byteLength; out.set(b, at); at += b.byteLength; }
+      out.set(body, at);
+      return out;
+    }
+    const out = new Uint8Array(4 + body.byteLength);
+    out[0] = BIN_MAGIC; out[1] = lane; out[2] = preserved | FLAG_BROADCAST; out[3] = 0;
+    out.set(body, 4);
+    return out;
+  }
+  function decodeBinaryFrame(raw) {
+    const u = toBytes(raw);
+    if (!u || u.byteLength < 5 || u[0] !== BIN_MAGIC || u[1] > 3) return null;
+    if ((u[2] & FLAG_HAS_SENDER) === 0) return null;
+    const senderLen = u[3];
+    if (senderLen < 1 || senderLen > 32 || 4 + senderLen >= u.byteLength) return null;
+    const from = dec.decode(u.subarray(4, 4 + senderLen));
+    if (!CID_ASCII.test(from)) return null;
+    return {lane: u[1], flags: u[2], from, payload: u.subarray(4 + senderLen)};
+  }
+  const wireSize = w => typeof w === "string" ? w.length : w.byteLength;
+  function unpackSealed(sealed) {
+    if (sealed && typeof sealed === "object" && !(sealed instanceof Uint8Array) && !ArrayBuffer.isView(sealed) && !(sealed instanceof ArrayBuffer) && "wire" in sealed) {
+      const f = (Number(sealed.flags) || 0) | (sealed.compressed ? FLAG_COMPRESSED : 0);
+      return {wire: sealed.wire, flags: f};
+    }
+    const f = sealed && typeof sealed === "object" && typeof sealed.flags === "number" ? sealed.flags : 0;
+    return {wire: sealed, flags: f};
+  }
+  function encodePqCt(ct) {
+    const bytes = toBytes(ct);
+    return bytes ? {b64: b64(bytes)} : ct;
+  }
+  function decodePqCt(raw) {
+    if (raw instanceof Uint8Array) return raw;
+    if (raw && typeof raw === "object" && typeof raw.b64 === "string") {
+      try { return unb64(raw.b64); } catch { /* silent: probe */ return null; }
+    }
+    return raw;
+  }
+
+  // Split JSON text into chunks strictly bounded by both CHUNK UTF-16 code units and CHUNK_BYTES
+  // JSON-escaped UTF-8 bytes, without ever cutting inside a UTF-16 surrogate pair.
+  function chunkText(text) {
+    const out = [];
+    let start = 0, bytes = 0, chars = 0;
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      let step = 1, add;
+      if (c >= 0xD800 && c <= 0xDBFF && i + 1 < text.length) {
+        const lo = text.charCodeAt(i + 1);
+        if (lo >= 0xDC00 && lo <= 0xDFFF) { step = 2; add = 4; }
+        else add = 6;
+      } else if (c === 0x22 || c === 0x5C || c === 0x08 || c === 0x0C || c === 0x0A || c === 0x0D || c === 0x09) {
+        add = 2;
+      } else if (c < 0x20 || (c >= 0xD800 && c <= 0xDFFF)) {
+        add = 6;
+      } else if (c < 0x80) {
+        add = 1;
+      } else if (c < 0x800) {
+        add = 2;
+      } else {
+        add = 3;
+      }
+      if (chars > 0 && (chars + step > CHUNK || bytes + add > CHUNK_BYTES)) {
+        out.push(text.slice(start, i));
+        start = i; bytes = 0; chars = 0;
+      }
+      bytes += add; chars += step;
+      if (step === 2) i++;
+    }
+    if (start < text.length) out.push(text.slice(start));
+    return out;
+  }
 
   // ---- invitations ------------------------------------------------------------------------------
   // A link https://relay.host/join#atrium=1&r=<relay>&k=<room key>&h=<host peer id>. The fragment
@@ -99,7 +206,8 @@ globalThis.WaffleCollabTransport = (() => {
     const lines = "\nRoom key: " + key + (salt ? "\nSession: " + salt : "") + (host ? "\nHost: " + host : "");
     if (!relayAddress(relay)) return {link: "", text: "Waffle live session (this computer only)" + lines};
     const base = relay.replace(/\/+$/, "").replace(/^ws/i, "http");
-    const fragment = "atrium=1&r=" + encodeURIComponent(relay) + "&k=" + encodeURIComponent(key) + (salt ? "&s=" + salt : "") + (host ? "&h=" + host : "");
+    const fragment = "atrium=1&r=" + encodeURIComponent(relay) + "&k=" + encodeURIComponent(key) +
+      (salt ? "&s=" + encodeURIComponent(salt) : "") + (host ? "&h=" + encodeURIComponent(host) : "");
     return {link: base + "/join#" + fragment, text: "Waffle live session\nRelay: " + relay + lines + "\nIn Waffle: Share › Join, then paste this invitation."};
   }
   function parseInvitation(text) {
@@ -112,6 +220,7 @@ globalThis.WaffleCollabTransport = (() => {
       relay = params.get("r") || "";
       roomKey = params.get("k") || ""; host = params.get("h") || ""; salt = params.get("s") || "";
       if (!relay && /^https?:\/\//i.test(s)) relay = s.slice(0, hash).replace(/\/join\/?$/i, "").replace(/^http/i, "ws");
+      if (relay && !linkMatchesRelayOrigin(s.slice(0, hash), relay)) return null;
     } else {
       for (const line of s.split(/\r?\n/)) {
         const m = /^\s*(relay|room key|key|host|session)\s*:\s*(\S.*?)\s*$/i.exec(line);
@@ -121,10 +230,10 @@ globalThis.WaffleCollabTransport = (() => {
       }
     }
     roomKey = normalise(roomKey);
-    if (roomKey.length < 16 || !/^[A-Z0-9-]{16,64}$/.test(roomKey)) return null;
+    if (roomKey.replace(/-/g, "").length < 16 || !/^[A-Z0-9-]{16,64}$/.test(roomKey)) return null;
     if (relay && !relayAddress(relay)) return null;
     if (host && !PEER_ID.test(host)) return null;
-    if (salt && !/^[A-Za-z0-9_-]{16,64}$/.test(salt)) return null;
+    if (salt && !SALT_RE.test(salt)) return null;
     return {relay: relay || "local", roomKey, host: host || null, salt: salt || null};
   }
   // A host invitation for a private relay (waffle-collab add-host): https://server/host#atrium-host=1&r=<relay>&t=<token>&n=<name>.
@@ -133,13 +242,17 @@ globalThis.WaffleCollabTransport = (() => {
     if (hash < 0 || s.length > 2048 || !/^atrium-host=1&/.test(s.slice(hash + 1))) return null;
     const q = new URLSearchParams(s.slice(hash + 1)), relay = q.get("r") || "", token = q.get("t") || "";
     if (!relayAddress(relay) || !/^[A-Za-z0-9_-]{20,128}$/.test(token)) return null;
+    if (!linkMatchesRelayOrigin(s.slice(0, hash), relay)) return null;
     return {relay, token, name: String(q.get("n") || "").slice(0, 64)};
   }
 
-  // ---- keys ---------------------------------------------------------------------------------------
+  // ---- keys & v5 crypto --------------------------------------------------------------------------
   // Room key (+ session salt) -> {room (hex id), auth (hex token), hk (HKDF base for sender keys)}.
   async function keys(roomKey, salt) {
     const k = normalise(roomKey);
+    if (salt != null && salt !== "") {
+      if (typeof salt !== "string" || !SALT_RE.test(salt)) throw Error("Invalid session salt.");
+    }
     if (k.replace(/-/g, "").length < (salt ? 16 : MIN_MANUAL_KEY)) throw Error("Use a room key of at least " + MIN_MANUAL_KEY + " characters (Generate makes one).");
     const S = subtle();
     const base = await S.importKey("raw", enc.encode(k), "PBKDF2", false, ["deriveBits"]);
@@ -161,10 +274,11 @@ globalThis.WaffleCollabTransport = (() => {
     }
     return key;
   }
+  const aadOf = (context, room, sender, proto = PROTOCOL) => enc.encode(context + proto + "|" + room + "|" + sender);
   async function seal(k, obj, context = "", sender = obj?.p) {
     if (!PEER_ID.test(sender || "")) throw Error("sender");
     const iv = G.crypto.getRandomValues(new Uint8Array(12));
-    const data = await subtle().encrypt({name: "AES-GCM", iv, additionalData: enc.encode(context + k.room + "|" + sender)}, await senderKey(k, sender), enc.encode(JSON.stringify(obj)));
+    const data = await subtle().encrypt({name: "AES-GCM", iv, additionalData: aadOf(context, k.room, sender)}, await senderKey(k, sender), enc.encode(JSON.stringify(obj)));
     const out = new Uint8Array(12 + data.byteLength); out.set(iv); out.set(new Uint8Array(data), 12);
     return PROTOCOL + ":" + sender + "." + b64(out);
   }
@@ -176,58 +290,157 @@ globalThis.WaffleCollabTransport = (() => {
     if (+f[1] !== PROTOCOL) throw Object.assign(Error("protocol " + f[1]), {protocol: +f[1]});
     const u = unb64(text.slice(f[0].length));
     if (u.length < 29) throw Error("short");
-    const plain = await subtle().decrypt({name: "AES-GCM", iv: u.subarray(0, 12), additionalData: enc.encode(context + k.room + "|" + f[2])}, await senderKey(k, f[2]), u.subarray(12));
+    const plain = await subtle().decrypt({name: "AES-GCM", iv: u.subarray(0, 12), additionalData: aadOf(context, k.room, f[2])}, await senderKey(k, f[2]), u.subarray(12));
     const m = JSON.parse(dec.decode(plain));
     if (m && typeof m === "object" && "p" in m && m.p !== f[2]) throw Error("sender");
     return m;
   }
 
   // This editor's identity for one session: an ECDSA key pair and the peer id derived from it. A
-  // rejoin of the same session from this window keeps it (and its message sequence), so it stays one author.
+  // rejoin of the same session from this window keeps it (and its message sequence + proof epoch).
   const identities = new Map();
   async function identity() {
     const S = subtle(), pair = await S.generateKey({name: "ECDSA", namedCurve: "P-256"}, false, ["sign", "verify"]);
     const raw = new Uint8Array(await S.exportKey("raw", pair.publicKey));
-    return {pair, raw: b64(raw), peer: await peerOf(raw)};
+    return {pair, raw: b64(raw), rawBytes: raw, peer: await peerOf(raw), seq: 0, proofEpoch: 0};
   }
   async function peerOf(raw) { return "p" + b64url(new Uint8Array(await subtle().digest("SHA-256", raw)).subarray(0, 16)); }
-  const proofText = (room, cid) => enc.encode("atrium-peer-v1|" + room + "|" + cid);
-  async function verifyProof(room, cid, body) {
+  const proofText = (room, cid, epoch) => enc.encode(
+    Number.isSafeInteger(epoch) && epoch > 0 ? "atrium-peer-v2|" + room + "|" + cid + "|" + epoch : "atrium-peer-v1|" + room + "|" + cid
+  );
+  async function verifyProofRecord(room, cid, body) {
     if (!body || typeof body.key !== "string" || typeof body.sig !== "string" || body.key.length > 200 || body.sig.length > 200) return null;
-    const raw = unb64(body.key), S = subtle();
+    const raw = unb64(body.key), sig = unb64(body.sig);
+    // Enforce canonical 65-byte uncompressed SEC1 P-256 public keys across Node and browsers.
+    if (raw.length !== 65 || raw[0] !== 0x04 || sig.length !== 64) return null;
+    let epoch = 0;
+    if ("epoch" in body && body.epoch !== undefined) {
+      if (!Number.isSafeInteger(body.epoch) || body.epoch < 1) return null;
+      epoch = body.epoch;
+    }
+    const S = subtle();
     const key = await S.importKey("raw", raw, {name: "ECDSA", namedCurve: "P-256"}, false, ["verify"]);
-    const ok = await S.verify({name: "ECDSA", hash: "SHA-256"}, key, unb64(body.sig), proofText(room, cid));
-    return ok ? peerOf(raw) : null;
+    const ok = await S.verify({name: "ECDSA", hash: "SHA-256"}, key, sig, proofText(room, cid, epoch || undefined));
+    if (!ok) return null;
+    return {peer: await peerOf(raw), epoch, pubKey: raw};
+  }
+  async function verifyProof(room, cid, body) {
+    const rec = await verifyProofRecord(room, cid, body);
+    return rec ? rec.peer : null;
   }
 
+  // ---- CryptoSuite registry (Phase-2 PQ-E2EE hook) ----------------------------------------------
+  // Phase 1 ships "v5-aes256-ecdsa"; Phase 2 registers "v6-mlkem768-mldsa65" (@noble/post-quantum).
+  const suites = new Map();
+  function registerSuite(id, factory) {
+    if (typeof id !== "string" || !id || typeof factory !== "function") throw Error("Invalid crypto suite registration.");
+    suites.set(id, factory);
+  }
+  async function createSuite({roomKey, salt, suite = "v5-aes256-ecdsa", persist = false}) {
+    const factory = suites.get(suite);
+    if (!factory) throw Error("Unknown collaboration crypto suite: " + suite);
+    return factory({roomKey, salt, persist, suite});
+  }
+  registerSuite("v5-aes256-ecdsa", async ({roomKey, salt, persist = false}) => {
+    const k = await keys(roomKey, salt);
+    if (persist && !identities.has(k.room)) {
+      if (identities.size >= 32) identities.delete(identities.keys().next().value);
+      const p = identity().catch(e => { identities.delete(k.room); throw e; });
+      identities.set(k.room, p);
+    }
+    const me = await (persist ? identities.get(k.room) : identity());
+    return {
+      id: "v5-aes256-ecdsa",
+      protocol: PROTOCOL,
+      binary: false,
+      room: k.room,
+      auth: k.auth,
+      peer: me.peer,
+      get seq() { return me.seq || 0; },
+      set seq(v) { me.seq = v; },
+      nextProofEpoch() { return (me.proofEpoch = (me.proofEpoch || 0) + 1); },
+      async signProof(cid, epoch) {
+        const ep = Number.isSafeInteger(epoch) && epoch > 0 ? epoch : (me.proofEpoch = (me.proofEpoch || 0) + 1);
+        const sig = b64(await subtle().sign({name: "ECDSA", hash: "SHA-256"}, me.pair.privateKey, proofText(k.room, cid, ep)));
+        return {key: me.raw, sig, epoch: ep};
+      },
+      verifyProof(cid, proof) { return verifyProofRecord(k.room, cid, proof); },
+      seal(envelope, {context = ""} = {}) { return seal(k, envelope, context, envelope?.p); },
+      async open(wire, {context = "", expectedSender = null} = {}) {
+        const m = await open(k, wire, context);
+        if (expectedSender && m && typeof m === "object" && m.p !== expectedSender) throw Error("sender");
+        return m;
+      },
+      sealSignal(body, toCid) { return seal(k, {from: me.peer, to: toCid, ...body}, "sig|", me.peer); },
+      async openSignal(wire) {
+        const m = await open(k, wire, "sig|");
+        const f = typeof wire === "string" ? frameOf(wire) : null;
+        if (!m || !f || f[2] !== m.from) throw Error("sender");
+        return m;
+      },
+      dispose() { k.senders.clear(); }
+    };
+  });
+
   // ---- WebRTC availability -------------------------------------------------------------------------
-  // WKWebView (macOS 11+) and WebView2 provide RTCPeerConnection; WebKitGTK only when built with
-  // WebRTC and enabled (native/linux/waffle.py). Without it every link uses the relay.
   const rtcAvailable = (o = {}) => typeof (o.RTCPeerConnection || G.RTCPeerConnection) === "function";
+
+  // ---- Access policy helper (dial & peer admission) ----------------------------------------------
+  function checkDialAccess(accessPolicy, url) {
+    if (!accessPolicy) return {allowed: true};
+    if (typeof accessPolicy.checkDial === "function") return accessPolicy.checkDial(url);
+    if (typeof accessPolicy.evaluateTarget === "function") return accessPolicy.evaluateTarget(url);
+    if (G.WaffleCollabAccessPolicy?.checkDial) return G.WaffleCollabAccessPolicy.checkDial(accessPolicy, url);
+    if (G.WaffleCollabAccessPolicy?.evaluateTarget) return G.WaffleCollabAccessPolicy.evaluateTarget(accessPolicy, url);
+    return {allowed: true};
+  }
+  function checkPeerAccess(allowPeer, accessPolicy, peerId) {
+    if (typeof allowPeer === "function") {
+      const r = allowPeer(peerId);
+      if (r === false) return {allowed: false, reason: "Peer blocked by access policy."};
+      if (r && typeof r === "object" && r.allowed === false) return {allowed: false, reason: r.reason || "Peer blocked by access policy."};
+    }
+    if (typeof accessPolicy === "function") {
+      const r = accessPolicy(peerId);
+      if (r === false) return {allowed: false, reason: "Peer blocked by access policy."};
+      if (r && typeof r === "object" && r.allowed === false) return {allowed: false, reason: r.reason || "Peer blocked by access policy."};
+    } else if (accessPolicy && typeof accessPolicy === "object") {
+      let r = null;
+      if (typeof accessPolicy.checkPeer === "function") r = accessPolicy.checkPeer(peerId);
+      else if (typeof accessPolicy.evaluatePeer === "function") r = accessPolicy.evaluatePeer(peerId);
+      else if (G.WaffleCollabAccessPolicy?.checkPeer) r = G.WaffleCollabAccessPolicy.checkPeer(accessPolicy, peerId);
+      else if (G.WaffleCollabAccessPolicy?.evaluatePeer) r = G.WaffleCollabAccessPolicy.evaluatePeer(accessPolicy, peerId);
+      if (r && r.allowed === false) return {allowed: false, reason: r.reason || "Peer blocked by access policy."};
+    }
+    return {allowed: true};
+  }
 
   // ---- the session ---------------------------------------------------------------------------------
   async function connect(o) {
-    const k = await keys(o.roomKey, o.salt);
-    // o.persist: this window's session identity (collab-presence.js); tools and tests make fresh ones.
-    if (o.persist && !identities.has(k.room)) identities.set(k.room, identity());
-    const me = await (o.persist ? identities.get(k.room) : identity());
-
-    const peer = me.peer, url = String(o.url || "local").trim(), local = url === "local";
+    const suite = o.cryptoSuite || await createSuite({roomKey: o.roomKey, salt: o.salt, suite: o.suite || "v5-aes256-ecdsa", persist: !!o.persist});
+    const peer = suite.peer, url = String(o.url || "local").trim(), local = url === "local";
     if (!local && !relayAddress(url)) throw Error("Enter a relay address such as wss://collab.example.org (Preferences › Collaboration).");
-    const RTC = o.RTCPeerConnection || G.RTCPeerConnection, WS = o.WebSocket || G.WebSocket;
+    if (!local && o.hostToken && /^ws:\/\//i.test(url) && !isLoopbackWs(url)) throw Error("Refusing to send a host token over unencrypted ws:// (use wss://).");
+    if (!local && o.accessPolicy) {
+      const dialVerdict = checkDialAccess(o.accessPolicy, url);
+      if (dialVerdict && dialVerdict.allowed === false) throw Error(dialVerdict.reason || "Blocked by collaboration access policy.");
+    }
+    const RTC = o.RTCPeerConnection || G.RTCPeerConnection, WS = o.carrier || o.WebSocket || G.WebSocket;
     const mode = o.path === "relay" || o.path === "turn" ? o.path : "auto";
     const useRTC = !local && mode !== "relay" && typeof RTC === "function";
     // Liveness and reconnect timing; o.beat (tests) scales all of it.
     const scale = (o.beat || BEAT) / BEAT, beatMs = BEAT * scale, probeMs = PROBE * scale, dialMs = DIAL_WAIT * scale, retryMs = 1000 * scale;
     const keepMs = KEEPALIVE * scale, offlineQueue = o.offlineQueue || OFFLINE_QUEUE;
-    let closed = false, cid = null, ice = [], iceAt = 0, iceTtl = 3600e3;
+    let closed = false, cid = null, ice = [], iceAt = 0, iceTtl = 3600e3, iceRequestedAt = 0, relayBin = false, sigSeq = 0;
+    const iceWaiters = [];
     const last = new Map(), rate = new Map(), chunks = new Map();
-    const peerOfCid = new Map(), cidOfPeer = new Map(), pending = new Map(), links = new Map();
+    const peerOfCid = new Map(), cidOfPeer = new Map(), peerPubKey = new Map(), peerEpoch = new Map(), departedCids = new Set(), pending = new Map(), pendingSig = new Map(), links = new Map();
+    const incompatiblePeers = new Set();
     const stats = {sent: 0, received: 0, dropped: 0, bad: 0, relayed: 0, direct: 0, stalls: 0, kept: 0};
-    const t = {peer, room: k.room, state: "connecting", stats, rtc: typeof RTC === "function", owner: false};
+    const t = {peer, room: suite.room, state: "connecting", stats, rtc: typeof RTC === "function", owner: false, suite: suite.id};
     const now = () => G.performance?.now?.() ?? Date.now();
     const onState = (s, d) => {
-      if (!["peers", "path", "flood", "left", "resync", "rtc", "incompatible"].includes(s)) t.state = s;
+      if (!["peers", "path", "flood", "left", "resync", "rtc", "incompatible", "peerDenied"].includes(s)) t.state = s;
       try { o.onState?.(s, d); } catch (e) { G.console?.error?.(e); }
     };
 
@@ -241,14 +454,16 @@ globalThis.WaffleCollabTransport = (() => {
       if (r.n > RATE.messages || r.bytes > RATE.bytes) { r.until = at + RATE.penalty; onState("flood", {peer: from}); return true; }
       return false;
     }
-    // Messages from one connection are handled strictly in arrival order (Web Crypto settles out of order).
+    // Messages and signals from one connection are handled strictly in arrival order.
     const inbox = [], waiting = new Map(), gate = new Map();
     let reading = false;
     // Before any decryption: each connection has a byte budget in this queue and a rate (twice the
     // per-sender rate); a connection over either is dropped (a data channel is closed).
-    function receive(text, from, via) {
+    function receive(wire, from, via, meta = null) {
       if (closed) return;
-      const size = text.length, used = (waiting.get(from) || 0) + size;
+      const size = wireSize(wire);
+      if (via === "sig" && size > MAX_SIG_BYTES) { stats.dropped++; return; }
+      const used = (waiting.get(from) || 0) + size;
       const r = gate.get(from) || {start: 0, n: 0, bytes: 0};
       const at = Date.now();
       if (at - r.start > RATE.window) Object.assign(r, {start: at, n: 0, bytes: 0});
@@ -256,49 +471,71 @@ globalThis.WaffleCollabTransport = (() => {
       if (used > INBOX_BYTES || r.n > 2 * RATE.messages || r.bytes > 2 * RATE.bytes) {
         stats.dropped++;
         const L = links.get(from);
-        if (L && via !== "relay") closeLink(L, true);
+        if (L && via !== "relay" && via !== "sig") closeLink(L, true);
         return;
       }
       waiting.set(from, used);
-      inbox.push([text, from, via]);
+      inbox.push([wire, from, via, meta]);
       if (!reading) drain();
     }
     async function drain() {
       reading = true;
       try {
         while (inbox.length && !closed) {
-          const [text, from, via] = inbox.shift();
-          waiting.set(from, Math.max(0, (waiting.get(from) || 0) - text.length));
-          try { await up(text, from, via); } catch (e) { G.console?.warn?.("Could not read collaboration message", e.message); }
+          const [wire, from, via, meta] = inbox.shift();
+          if (via !== "direct-released") waiting.set(from, Math.max(0, (waiting.get(from) || 0) - wireSize(wire)));
+          try {
+            if (via === "sig") await handleSignal(from, wire, wireSize(wire));
+            else await up(wire, from, via, meta);
+          } catch (e) { G.console?.warn?.("Could not read collaboration message", e.message); }
         }
       } finally { reading = false; }
     }
-    async function up(text, from, via) {
+    async function up(wire, from, via, meta = null) {
       // A data channel's messages wait for the "path" marker its sender put on the relay.
       const link = links.get(from);
+      const size = wireSize(wire);
       if (via === "direct" && link && !link.barrier) {
-        link.held.push(text); link.heldBytes = (link.heldBytes || 0) + text.length;
+        link.held.push(wire); link.heldBytes = (link.heldBytes || 0) + size;
         if (link.held.length > 4096 || link.heldBytes > HELD_BYTES) { link.held.length = 0; link.heldBytes = 0; closeLink(link, true); return; }
-        if (!link.heldTimer) link.heldTimer = setTimeout(() => { link.heldTimer = 0; link.barrier = true; release(link); }, BARRIER_WAIT);
+        if (!link.heldTimer) link.heldTimer = setTimeout(() => {
+          link.heldTimer = 0;
+          if (closed || links.get(from) !== link) return;
+          link.barrier = true; release(link);
+          onState("resync", {peer: peerOfCid.get(from) || null});
+        }, BARRIER_WAIT);
         return;
       }
+      const expectedSender = peerOfCid.get(from) || null;
       let m;
-      try { m = await open(k, text); }
+      try { m = await suite.open(wire, {meta, expectedSender}); }
       catch (e) {   // not our room key, tampered, or another protocol
         stats.bad++;
-        if (e.protocol && !t.incompatible) { t.incompatible = e.protocol; onState("incompatible", {protocol: e.protocol, ours: PROTOCOL}); }
+        // Never latch t.incompatible from unauthenticated frames; only surface authenticated or
+        // verified-peer mismatches once per peer.
+        const boundPeer = peerOfCid.get(from);
+        if (e.protocol && (e.authenticated === true || boundPeer)) {
+          const tag = boundPeer || from;
+          if (!incompatiblePeers.has(tag)) {
+            incompatiblePeers.add(tag);
+            onState("incompatible", {protocol: e.protocol, ours: suite.protocol, peer: boundPeer || null});
+          }
+        }
         return;
       }
       if (closed) return;
       if (!m || typeof m.p !== "string" || !PEER_ID.test(m.p) || m.p === peer || !Number.isSafeInteger(m.s) || !(KINDS.has(m.t) || CONTROL.has(m.t))) { stats.bad++; return; }
-      if (m.t === "id") return bind(m, from);
+      return dispatchEnvelope(m, from, via, size);
+    }
+    async function dispatchEnvelope(m, from, via, size) {
+      if (m.t === "id") return bind(m, from, size);
       const bound = peerOfCid.get(from);
       if (bound !== m.p) {
-        // A connection speaks only after proving who it is; keep a few of its early messages.
+        // A connection speaks only after proving who it is; keep already-decrypted early envelopes.
         if (!bound) {
           const queue = pending.get(from) || [];
-          queue.bytes = (queue.bytes || 0) + text.length;
-          if (queue.length < 256 && queue.bytes <= PENDING_BYTES) { queue.push([text, via]); pending.set(from, queue); }
+          queue.bytes = (queue.bytes || 0) + size;
+          if (queue.length < 256 && queue.bytes <= PENDING_BYTES) { queue.push([m, via, size]); pending.set(from, queue); }
           else stats.dropped++;
         } else stats.bad++;
         return;
@@ -306,10 +543,23 @@ globalThis.WaffleCollabTransport = (() => {
       if (m.s <= (last.get(m.p) || 0)) { stats.dropped++; return; }   // replay or duplicate
       last.set(m.p, m.s);
       if (m.t === "path") {
+        const link = links.get(from);
         if (link && via === "relay" && m.b?.via === "direct") { link.barrier = true; release(link); }
         return;
       }
-      if (limited(m.p, text.length)) { stats.dropped++; return; }
+      if (m.t === "pq") {
+        if (limited(m.p, size)) { stats.dropped++; return; }
+        const ct = decodePqCt(m.b?.ct);
+        if (ct === null) { stats.bad++; return; }
+        if (m.b?.step === "init" && typeof suite.acceptPairwise === "function") {
+          const resp = await suite.acceptPairwise(m.p, peerPubKey.get(m.p), ct);
+          if (resp && !closed) control("pq", {step: "resp", ct: encodePqCt(resp)}, [from]);
+        } else if (m.b?.step === "resp" && typeof suite.finishPairwise === "function") {
+          await suite.finishPairwise(m.p, ct);
+        }
+        return;
+      }
+      if (limited(m.p, size)) { stats.dropped++; return; }
       if (via === "relay") stats.relayed++; else stats.direct++;
       if (m.t === "chunk") return chunk(m);
       stats.received++;
@@ -318,28 +568,59 @@ globalThis.WaffleCollabTransport = (() => {
     function deliver(kind, body, from) {
       try { o.onMessage(kind, body, from, {host: !!o.host && from === o.host}); } catch (e) { G.console?.warn?.("Collaboration message rejected:", e.message); }
     }
-    async function bind(m, from) {
-      const who = await verifyProof(k.room, from, m.b).catch(() => null);
+    async function bind(m, from, size) {
+      if (limited(m.p, size)) { stats.dropped++; return; }
+      const rec = await suite.verifyProof(from, m.b).catch(() => null);
       if (closed) return;
+      const who = rec?.peer || null;
       if (who !== m.p) { stats.bad++; return; }
       if (peerOfCid.get(from) && peerOfCid.get(from) !== who) { stats.bad++; return; }
-      // The same editor on a new relay connection. A data channel to it that still works is kept and
+      const verdict = checkPeerAccess(o.allowPeer, o.accessPolicy, who);
+      if (!verdict.allowed) {
+        stats.dropped++;
+        pending.delete(from); pendingSig.delete(from);
+        closeLink(links.get(from)); links.delete(from);
+        onState("peerDenied", {peer: who, reason: verdict.reason});
+        return;
+      }
+      const epoch = Number.isSafeInteger(rec.epoch) ? rec.epoch : 0;
+      if (epoch < 1) { stats.bad++; return; }
+      const prev = peerEpoch.get(who), prevEpoch = prev?.epoch || 0, old = cidOfPeer.get(who);
+      if (old === from) {
+        if (epoch < prevEpoch) { stats.bad++; return; }
+        if (epoch > prevEpoch) peerEpoch.set(who, {epoch, cid: from});
+        return;
+      }
+      // Reject old epochs, replays onto a different cid, or a cid that already left the relay.
+      // A peer still live on its latest (cid, epoch) may re-present its proof after *we* reconnect.
+      if (epoch < prevEpoch || (epoch === prevEpoch && (from !== prev?.cid || departedCids.has(from)))) { stats.bad++; return; }
+      departedCids.delete(from);
+      peerEpoch.set(who, {epoch, cid: from});
+      // The same editor on a new relay connection. A healthy data channel to it is kept and
       // answers to the new connection; anything else starts over.
-      const old = cidOfPeer.get(who), K = old && old !== from ? links.get(old) : null;
-      if (K?.ready) migrate(K, from);
-      else if (old && old !== from) { peerOfCid.delete(old); closeLink(K); chunks.delete(who); }
+      const K = old && old !== from ? links.get(old) : null;
+      const healthy = K?.ready && K.pc?.connectionState !== "disconnected" && K.pc?.connectionState !== "failed" && K.pc?.connectionState !== "closed";
+      if (healthy) migrate(K, from);
+      else if (old && old !== from) { peerOfCid.delete(old); closeLink(K); links.delete(old); chunks.delete(who); }
       peerOfCid.set(from, who); cidOfPeer.set(who, from);
+      if (rec.pubKey) peerPubKey.set(who, rec.pubKey);
+      // Phase-2 PQ pairwise key exchange hook (no-op on v5).
+      if (typeof suite.beginPairwise === "function" && peer < who) {
+        const ct = await suite.beginPairwise(who, rec.pubKey);
+        if (ct && !closed) control("pq", {step: "init", ct: encodePqCt(ct)}, [from]);
+      }
       // A channel offer waits for the proof while kept channels may already reach this editor.
       const L = links.get(from);
       if (L?.deferred) { L.deferred = false; if (!L.ready) negotiate(L); }
       // As the room's owner, vouch to the relay that this connection holds the room key (TURN).
       if (t.owner && joined && !local) raw({t: "attest", id: from});
-      // The proof needs no sequence check (its signature names this connection); messages this
-      // connection sealed before it may still be waiting, in order, below.
       const early = pending.get(from) || [];
       pending.delete(from);
+      const earlySig = pendingSig.get(from) || [];
+      pendingSig.delete(from);
       onState("peers", {peers: cidOfPeer.size});
-      for (const [queued, via] of early) await up(queued, from, via);
+      for (const [queued, via, sz] of early) await dispatchEnvelope(queued, from, via, sz);
+      for (const [sigWire, sigSize] of earlySig) await handleSignal(from, sigWire, sigSize);
     }
     function chunk(m) {
       const b = m.b;
@@ -364,6 +645,12 @@ globalThis.WaffleCollabTransport = (() => {
     // ---- sending ------------------------------------------------------------------------------------
     // Sends are sealed in order; each sealed envelope goes to every link's own queue.
     let chain = Promise.resolve(), queuedPoint = null;
+    function laneOf(kind, transient) {
+      if (CONTROL.has(kind)) return LANE_CONTROL;
+      if (transient) return LANE_TRANSIENT;
+      if (kind === "snapshot" || kind === "chunk") return LANE_BULK;
+      return LANE_INTERACTIVE;
+    }
     function post(kind, body, to) {
       if (closed) return chain;
       const point = kind === "cursor" && body?.posOnly === true;
@@ -376,64 +663,83 @@ globalThis.WaffleCollabTransport = (() => {
       }
       const frame = {body};
       queuedPoint = point && !body.end ? frame : null;
+      const transient = point && !body.end, lane = laneOf(kind, transient);
+      const compress = !transient && !CONTROL.has(kind) && kind !== "cursor";
       chain = chain.then(async () => {
         if (queuedPoint === frame) queuedPoint = null;
         if (closed) return;
-        const text = await seal(k, {p: peer, s: me.seq = (me.seq || 0) + 1, t: kind, b: frame.body}, "", peer);
-        if (!closed) { stats.sent++; route(text, to, point && !frame.body.end); }
+        const seq = kind === "id" ? (frame.body?.epoch || 0) : (suite.seq = (suite.seq || 0) + 1);
+        let sealTo = null;
+        if (typeof to === "string") sealTo = to;
+        else if (Array.isArray(to)) {
+          const peers = [];
+          for (const c of to) { const p = peerOfCid.get(c); if (p && !peers.includes(p)) peers.push(p); }
+          sealTo = peers.length === 1 ? peers[0] : peers.length > 1 ? peers : null;
+        }
+        const {wire, flags} = unpackSealed(await suite.seal({p: peer, s: seq, t: kind, b: frame.body}, {lane, to: sealTo, compress}));
+        if (!closed) { stats.sent++; route(wire, to, transient, lane, flags); }
       }).catch(e => { if (!closed) onState("error", e.message); });
       return chain;
     }
     // to: a peer id (one recipient), a connection id list (control messages) or nothing (everyone).
-    function route(text, to, transient) {
-      if (local) { carrier?.send(text); return; }
+    function route(wire, to, transient, lane = LANE_INTERACTIVE, flags = 0) {
+      if (local) { carrier?.send(wire); return; }
       let targets = null;
-      if (Array.isArray(to)) targets = to;
-      else if (typeof to === "string" && cidOfPeer.has(to)) targets = [cidOfPeer.get(to)];
+      if (Array.isArray(to)) {
+        if (!to.length) return;
+        targets = to;
+      } else if (typeof to === "string") {
+        // Never leak a targeted unicast to broadcast when the peer is missing or unbound.
+        const c = cidOfPeer.get(to);
+        if (!c) { stats.dropped++; return; }
+        targets = [c];
+      }
       const relay = [];
-      if (targets) { for (const c of targets) { const L = links.get(c); if (L?.ready) linkSend(L, text, transient); else relay.push(c); } }
+      if (targets) { for (const c of targets) { const L = links.get(c); if (L?.ready) linkSend(L, wire, transient); else relay.push(c); } }
       else {
         let direct = 0;
-        for (const L of links.values()) { if (L.ready) { linkSend(L, text, transient); direct++; } else relay.push(L.cid); }
-        if (!direct) { relaySend(text, null, transient); return; }   // nobody direct: one broadcast also reaches newcomers
+        for (const L of links.values()) { if (L.ready) { linkSend(L, wire, transient); direct++; } else relay.push(L.cid); }
+        if (!direct) { relaySend(wire, null, transient, lane, flags); return; }   // nobody direct: one broadcast also reaches newcomers
       }
-      if (relay.length) relaySend(text, relay, transient);
+      if (relay.length) relaySend(wire, relay, transient, lane, flags);
     }
     t.send = (kind, body) => {
       if (!KINDS.has(kind)) throw Error("Unknown message kind.");
       const text = JSON.stringify(body ?? null), to = typeof body?.to === "string" ? body.to : undefined;
       if (text.length > MAX_BODY) throw Error("The message is too large to send.");
       if (text.length <= CHUNK) return post(kind, body, to);
-      const id = hex(G.crypto.getRandomValues(new Uint8Array(6))), n = Math.ceil(text.length / CHUNK);
-      if (n > MAX_CHUNKS) throw Error("The message is too large to send.");
+      const parts = chunkText(text);
+      if (parts.length > MAX_CHUNKS) throw Error("The message is too large to send.");
+      const id = hex(G.crypto.getRandomValues(new Uint8Array(6))), n = parts.length;
       let p;
-      for (let i = 0; i < n; i++) p = post("chunk", {id, i, n, t: kind, d: text.slice(i * CHUNK, (i + 1) * CHUNK)}, to);
+      for (let i = 0; i < n; i++) p = post("chunk", {id, i, n, t: kind, d: parts[i]}, to);
       return p;
     };
     const control = (kind, body, to) => post(kind, body, to);
 
     // ---- the relay socket -------------------------------------------------------------------------
-    // One paced queue. The relay admits 24 MiB and 400 messages per 10 s per connection (and slows a
-    // faster sender); stay under that and let the socket's buffer drain. Entries: {f: the frame,
-    // all: a message for everyone, which stays queued across a reconnect}.
     let ws = null, joined = false, attempts = 0, retryTimer = 0, keepTimer = 0, pumpTimer = 0, refused = "";
     let relayQueue = [], queued = 0, sentBytes = 0;
-    // Liveness: lastIn (anything heard), pingAt (an unanswered ping), owed (bytes sent since we last
-    // heard anything, when the ping went: its answer may wait behind them, at SLOW_LINK at least).
     let dialAt = 0, lastIn = 0, pingAt = 0, echo = null, silent = 0, outBytes = 0, outAtIn = 0, owed = 0;
     const sent = [], windowMs = 10250, maxBytes = 20 * 1024 * 1024, maxFrames = 320;
     const kept = () => { for (const L of links.values()) if (L.ready) return true; return false; };
     function enqueue(f, all, first = false) {
       if (first) relayQueue.unshift({f, all}); else relayQueue.push({f, all});
-      queued += f.length;
+      queued += wireSize(f);
       // Disconnected: the oldest messages give way (the session's catch-up sends their edits again).
-      while (!joined && queued > offlineQueue && relayQueue.length > 1) queued -= relayQueue.shift().f.length;
+      while (!joined && queued > offlineQueue && relayQueue.length > 1) queued -= wireSize(relayQueue.shift().f);
       pump();
     }
-    function relaySend(text, to, transient) {
+    function relaySend(wire, to, transient, lane = LANE_INTERACTIVE, flags = 0) {
       if (local) return;
       if (transient && (!joined || ws?.bufferedAmount >= CHUNK || relayQueue.length)) return;
-      enqueue(JSON.stringify(to ? {t: "m", d: text, to} : {t: "m", d: text}), !to);
+      if (wire instanceof Uint8Array) {
+        if (relayBin) { enqueue(encodeBinaryFrame({lane, flags, to, payload: wire}), !to); return; }
+        const text = b64(wire);
+        enqueue(JSON.stringify(to ? {t: "m", d: text, to} : {t: "m", d: text}), !to);
+        return;
+      }
+      enqueue(JSON.stringify(to ? {t: "m", d: wire, to} : {t: "m", d: wire}), !to);
     }
     function raw(obj) { enqueue(JSON.stringify(obj), false); }
     function pump() {
@@ -441,19 +747,15 @@ globalThis.WaffleCollabTransport = (() => {
       while (relayQueue.length && joined && ws?.readyState === 1) {
         const at = now();
         while (sent.length && at - sent[0].at >= windowMs) sentBytes -= sent.shift().bytes;
-        const frame = relayQueue[0].f;
+        const frame = relayQueue[0].f, size = wireSize(frame);
         let delay = 0;
-        if (sent.length >= maxFrames || sentBytes + frame.length > maxBytes) delay = Math.ceil(sent[0].at + windowMs - at);
+        if (sent.length >= maxFrames || sentBytes + size > maxBytes) delay = Math.ceil(sent[0].at + windowMs - at);
         if (ws.bufferedAmount >= 4 * CHUNK) delay = Math.max(delay, 25);
         if (delay > 0) { pumpTimer = setTimeout(() => { pumpTimer = 0; pump(); }, delay); return; }
-        relayQueue.shift(); queued -= frame.length;
-        ws.send(frame); sent.push({at, bytes: frame.length}); sentBytes += frame.length; outBytes += frame.length;
+        relayQueue.shift(); queued -= size;
+        ws.send(frame); sent.push({at, bytes: size}); sentBytes += size; outBytes += size;
       }
     }
-    // The session's one steady timer. The keepalive's beat (BEAT above) also runs the session's own
-    // heartbeat (o.onBeat, every o.heartbeat ms), so nothing else wakes the window while nobody moves.
-    // While dialing, it abandons an attempt that has not joined; without a relay socket the retry
-    // timer and, in a local session, a plain heartbeat timer stand in.
     let beatAt = now(), pingedAt = 0;
     const heartbeatMs = o.onBeat ? Math.max(beatMs, +o.heartbeat || 20000) : Infinity;
     function heartbeat(at = now()) {
@@ -474,17 +776,17 @@ globalThis.WaffleCollabTransport = (() => {
         else keepTimer = setTimeout(beat, dialMs - (at - dialAt));
         return;
       }
+      // Proactive TURN credential refresh past 70% of TTL so 1h+ TURN allocations stay alive.
+      if (useRTC && iceTtl > 0 && ice.some(s => s?.username) && Date.now() - iceAt > iceTtl * 0.7 && Date.now() - iceRequestedAt > 15000) {
+        iceRequestedAt = Date.now(); raw({t: "ice"});
+      }
       if (pingAt && lastIn < pingAt) {   // nothing heard since the last ping
-        // The answer may still wait behind what was sent before the ping (the bytes sent since we
-        // last heard anything, at a slow uplink's rate): give it that long. (The socket's own buffer
-        // is no guide: the system takes bytes into its buffers while the link is dead.)
         const busy = at - pingAt < owed / SLOW_LINK * 1000;
         if (echo === true && !busy) { stats.stalls++; detach(sock); lost(); return; }
         if (echo === true) { keepTimer = setTimeout(beat, beatMs); return; }
         if (echo === null && ++silent >= 3) echo = false;   // a relay that does not answer pings
       }
       pingAt = 0;
-      // An older relay that never answers gets the old keepalive; the beat still keeps the heartbeat.
       const ping = echo === false ? at - pingedAt >= keepMs && !relayQueue.length : at - lastIn >= beatMs / 2;
       if (sock.readyState === 1 && ping) { sock.send('{"t":"p"}'); pingAt = pingedAt = at; owed = outBytes - outAtIn; }
       keepTimer = setTimeout(beat, echo === false ? Math.min(keepMs, heartbeatMs) : beatMs);
@@ -494,26 +796,23 @@ globalThis.WaffleCollabTransport = (() => {
       try { sock.close(); } catch { /* closing */ }
     }
     async function joinedRelay(m, sock) {
-      cid = String(m.id); t.owner = m.owner === true;
-      ice = Array.isArray(m.ice) ? m.ice : []; iceAt = Date.now(); iceTtl = (+m.ttl || 3600) * 1000;
+      cid = String(m.id); t.owner = m.owner === true; relayBin = Number(m.bin) >= 1;
+      ice = Array.isArray(m.ice) ? m.ice : []; iceAt = Date.now(); iceTtl = (+m.ttl || 3600) * 1000; iceRequestedAt = 0;
       joined = true; attempts = 0; sent.length = 0; sentBytes = 0;
-      // Ask at once whether this relay answers the keepalive, so a stall right after a reconnect
-      // (when traffic leaves no quiet beat to ask in) is still found.
       try { sock.send('{"t":"p"}'); pingAt = pingedAt = now(); owed = 0; } catch { /* closing */ }
       clearTimeout(keepTimer); keepTimer = setTimeout(beat, beatMs);
-      const sig =b64(await subtle().sign({name: "ECDSA", hash: "SHA-256"}, me.pair.privateKey, proofText(k.room, cid)));
+      const epoch = typeof suite.nextProofEpoch === "function" ? suite.nextProofEpoch() : 1;
+      t.proof = await suite.signProof(cid, epoch);
       if (closed || ws !== sock) return;
-      t.proof = {key: me.raw, sig};
-      // The proof goes out first, ahead of messages queued while disconnected (receivers hold a
-      // connection's messages until it proves who it is). It takes no place in the sequence.
-      const proof = await seal(k, {p: peer, s: me.seq = (me.seq || 0) + 1, t: "id", b: t.proof}, "", peer);
+      // The proof goes out first, ahead of messages queued while disconnected. Uses epoch as seq
+      // so it never races with post()'s outbound sequence chain.
+      const {wire: proof, flags: proofFlags} = unpackSealed(await suite.seal({p: peer, s: epoch, t: "id", b: t.proof}, {lane: LANE_CONTROL, to: null, compress: false}));
       if (closed || ws !== sock) return;
       stats.sent++;
-      enqueue(JSON.stringify({t: "m", d: proof}), false, true);
+      if (proof instanceof Uint8Array && relayBin) enqueue(encodeBinaryFrame({lane: LANE_CONTROL, flags: proofFlags, payload: proof}), false, true);
+      else enqueue(JSON.stringify({t: "m", d: proof instanceof Uint8Array ? b64(proof) : proof}), false, true);
       onState("open", {peers: (m.peers || []).length, rtc: typeof RTC === "function"});
       if (typeof RTC !== "function" && !local) onState("rtc", false);
-      // Data channels that outlived the relay connection keep working. While there are any, an offer
-      // to a connection waits for its proof: it may be one of those editors, on a new connection.
       const waitForProof = kept();
       for (const other of m.peers || []) if (typeof other === "string") addLink(other, true, waitForProof);
       pump();
@@ -525,12 +824,22 @@ globalThis.WaffleCollabTransport = (() => {
       if (t.state !== "offline" && !kept()) onState("connecting");
       let sock;
       try { sock = ws = new WS(url); } catch (e) { ws = null; onState("error", e.message); retry(); return; }
+      sock.binaryType = "arraybuffer";
       dialAt = lastIn = now(); pingAt = 0; echo = null; silent = 0;
       clearTimeout(keepTimer); keepTimer = setTimeout(beat, dialMs);
-      sock.onopen = () => { if (closed) { sock.close(); return; } sock.send(JSON.stringify({t: "join", room: k.room, auth: k.auth, v: 2, own: o.owner || undefined, host: o.hostToken || undefined})); };
+      const sendHostToken = o.hostToken && (!/^ws:\/\//i.test(url) || isLoopbackWs(url)) ? o.hostToken : undefined;
+      sock.onopen = () => { if (closed) { sock.close(); return; } sock.send(JSON.stringify({t: "join", room: suite.room, auth: suite.auth, v: 2, bin: 1, own: o.owner || undefined, host: sendHostToken})); };
       sock.onmessage = ev => {
         if (closed || ws !== sock) return;
         lastIn = now(); outAtIn = outBytes;
+        const binBytes = toBytes(ev.data);
+        if (binBytes) {
+          if (!joined) { stats.bad++; return; }
+          const frame = decodeBinaryFrame(binBytes);
+          if (!frame) { stats.bad++; return; }
+          receive(frame.payload, frame.from, "relay", frame);
+          return;
+        }
         let m; try { m = JSON.parse(typeof ev.data === "string" ? ev.data : ""); } catch { return; }
         if (!m || typeof m !== "object") return;
         if (m.t === "p") { echo = true; return; }   // the keepalive's answer
@@ -538,41 +847,40 @@ globalThis.WaffleCollabTransport = (() => {
           if (typeof m.id !== "string" || !Array.isArray(m.peers)) { closed = true; onState("error", "This relay is too old for this Waffle. Update collab/relay/waffle_relay.py on the server."); sock.close(); return; }
           joinedRelay(m, sock).catch(e => onState("error", e.message));
         } else if (!joined) {
-          // Refused before joining (wrong key, a private relay without a host invitation, full): retrying would repeat it.
           if (m.t === "error") { refused = String(m.e || "The relay refused the connection.").slice(0, 200); onState("error", refused); }
         } else if (m.t === "m" && typeof m.d === "string" && typeof m.from === "string") receive(m.d, m.from, "relay");
-        else if (m.t === "sig" && typeof m.d === "string" && typeof m.from === "string") signal(m.from, m.d);
+        else if (m.t === "sig" && typeof m.d === "string" && typeof m.from === "string") receive(m.d, m.from, "sig");
         else if (m.t === "peer" && typeof m.id === "string") {
           if (m.joined) {
-            // A newcomer offers to everyone; tell it who we are first (it missed our proof).
             if (t.proof) control("id", t.proof, [m.id]);
             addLink(m.id, false);
           } else left(m.id);
         } else if (m.t === "ice" && Array.isArray(m.ice)) {
           const first = !ice.some(s => s?.username);
-          ice = m.ice; iceAt = Date.now(); iceTtl = (+m.ttl || 3600) * 1000;
-          // TURN arrives once the host vouched for us: retry channels that did not connect without it.
-          if (first && useRTC) for (const L of links.values()) if (!L.ready && !L.deferred && (L.initiator || cid < L.cid)) { L.attempt = 0; L.initiator = true; negotiate(L, true); }
+          ice = m.ice; iceAt = Date.now(); iceTtl = (+m.ttl || 3600) * 1000; iceRequestedAt = 0;
+          for (const done of iceWaiters.splice(0)) done();
+          const cfg = rtcConfig();
+          for (const L of links.values()) if (L.pc && typeof L.pc.setConfiguration === "function") {
+            try { L.pc.setConfiguration(cfg); } catch { /* silent: probe */ }
+          }
+          // Deterministic tie-breaker (cid < L.cid only) prevents 50% SDP glare when TURN arrives.
+          if (first && useRTC) for (const L of links.values()) if (!L.ready && !L.deferred && cid < L.cid) { L.attempt = 0; L.initiator = true; negotiate(L, true); }
         }
         else if (m.t === "error") onState("error", String(m.e || "Relay error").slice(0, 200));
       };
       sock.onclose = () => { if (ws === sock) lost(); };
       sock.onerror = () => { /* onclose follows */ };
     }
-    // The relay connection is gone: closed, refused, or found dead by the keepalive.
     function lost() {
       const was = joined;
-      ws = null; joined = false; cid = null; clearTimeout(pumpTimer); pumpTimer = 0; clearTimeout(keepTimer); keepTimer = 0;
+      ws = null; joined = false; cid = null; relayBin = false; clearTimeout(pumpTimer); pumpTimer = 0; clearTimeout(keepTimer); keepTimer = 0;
+      for (const done of iceWaiters.splice(0)) done();
       if (closed) return;
       if (refused && !was) { closed = true; onState("error", refused); return; }
-      if (!was) { retry(); return; }   // a failed attempt: the state stays "offline" or "connecting"
-      // A new connection id follows. Working data channels stay (the editors at their other end may
-      // still be here, or come back on new connections: bind); everything else starts over and the
-      // session resyncs on "open". Messages for everyone stay queued; replies, path markers and
-      // catch-ups for one connection are made again after the resync.
+      if (!was) { retry(); return; }
       for (const L of [...links.values()]) if (!L.ready) forget(L.cid, false, true);
-      pending.clear();
-      relayQueue = relayQueue.filter(e => e.all); queued = relayQueue.reduce((n, e) => n + e.f.length, 0);
+      pending.clear(); pendingSig.clear();
+      relayQueue = relayQueue.filter(e => e.all); queued = relayQueue.reduce((n, e) => n + wireSize(e.f), 0);
       if (kept()) { stats.kept++; onState("peers", {peers: cidOfPeer.size, relay: false}); }
       else onState("offline");
       retry(retryMs / 4);
@@ -583,11 +891,13 @@ globalThis.WaffleCollabTransport = (() => {
       const n = attempts++;
       retryTimer = setTimeout(dial, ms ?? Math.min(RETRY_MAX * scale, retryMs * 2 ** Math.max(0, n - RETRY_FAST)) * (0.75 + Math.random() / 2));
     }
-    // At once rather than on the backoff: the network changed, or the window came back on screen
-    // (after sleep). Joined: probe the socket. Disconnected: dial now.
     function wake() {
       if (closed || local) return;
       const at = now();
+      for (const L of links.values()) {
+        L.attempt = 0;
+        if (joined && useRTC && L.pc?.connectionState === "disconnected" && cid < L.cid) negotiate(L, true);
+      }
       if (joined) {
         if (echo === true && ws?.readyState === 1 && !pingAt) {
           ws.send('{"t":"p"}'); pingAt = at; owed = outBytes - outAtIn;
@@ -595,33 +905,30 @@ globalThis.WaffleCollabTransport = (() => {
         }
         return;
       }
-      if (ws && at - dialAt < retryMs) return;   // an attempt has just started
+      if (ws && at - dialAt < retryMs) return;
       if (ws) { detach(ws); ws = null; }
       attempts = 0; dial();
     }
-    // The relay says connection c left. A working data channel to it stays: that editor may only
-    // have lost the relay, and comes back on a new connection (bind).
     function left(c) {
+      departedCids.add(c);
       const L = links.get(c);
       if (L?.ready) { L.orphan = true; return; }
       forget(c, true);
     }
     function forget(c, tell, quiet = false) {
       const who = peerOfCid.get(c);
-      closeLink(links.get(c)); links.delete(c); pending.delete(c);
-      if (who && cidOfPeer.get(who) === c) { cidOfPeer.delete(who); chunks.delete(who); if (tell) onState("left", {peer: who}); }
+      closeLink(links.get(c)); links.delete(c); pending.delete(c); pendingSig.delete(c);
+      if (who && cidOfPeer.get(who) === c) { cidOfPeer.delete(who); peerPubKey.delete(who); chunks.delete(who); if (tell) onState("left", {peer: who}); }
       waiting.delete(c); gate.delete(c);
       peerOfCid.delete(c);
       if (quiet) return;
       onState("peers", {peers: cidOfPeer.size, relay: joined || local});
-      // The last channel that outlived the relay connection has gone too.
       if (!joined && !local && !kept() && t.state === "open") onState("offline");
     }
-    // A working channel to an editor that now answers to relay connection c (bind checked its proof).
     function migrate(K, c) {
       const old = K.cid, P = links.get(c);
       if (P && P !== K) { clearTimeout(P.retry); clearTimeout(P.heldTimer); closePc(P); }
-      links.delete(old); peerOfCid.delete(old); waiting.delete(old); gate.delete(old);
+      links.delete(old); peerOfCid.delete(old); waiting.delete(old); gate.delete(old); pendingSig.delete(old);
       for (const e of inbox) if (e[1] === old) e[1] = c;
       K.cid = c; K.orphan = false; links.set(c, K);
     }
@@ -629,9 +936,15 @@ globalThis.WaffleCollabTransport = (() => {
     // ---- WebRTC links --------------------------------------------------------------------------------
     function addLink(c, initiator, waitForProof = false) {
       if (links.has(c) || c === cid) return links.get(c);
-      const L = {cid: c, initiator, pc: null, dc: null, ready: false, barrier: false, held: [], heldTimer: 0, queue: [], queued: 0, frames: [], path: "relay", attempt: 0, retry: 0, candidates: []};
+      const L = {cid: c, initiator, pc: null, dc: null, ready: false, barrier: false, held: [], heldBytes: 0, heldTimer: 0,
+        queue: [], queued: 0, frames: [], binFrames: [], binSize: 0, path: "relay", attempt: 0, retry: 0, disconnectTimer: 0,
+        candidates: [], lastSigSeq: 0, localGen: 0, remoteGen: 0, activeGen: 0};
       links.set(c, L);
-      if (useRTC && initiator) { if (waitForProof && !peerOfCid.has(c)) L.deferred = true; else negotiate(L); }
+      if (useRTC && initiator) {
+        if (mode === "turn" && !ice.some(s => s?.username)) return L;
+        if (waitForProof && !peerOfCid.has(c)) L.deferred = true;
+        else negotiate(L);
+      }
       return L;
     }
     function rtcConfig() {
@@ -639,22 +952,32 @@ globalThis.WaffleCollabTransport = (() => {
     }
     function newPeerConnection(L) {
       const pc = new RTC(rtcConfig()), dc = pc.createDataChannel("atrium", {negotiated: true, id: 0, ordered: true});
+      const pcGen = L.activeGen;
       L.pc = pc; L.dc = dc; L.ready = false; L.barrier = false;
-      pc.onicecandidate = e => { if (e.candidate && L.pc === pc) sendSignal(L.cid, {c: e.candidate.toJSON ? e.candidate.toJSON() : e.candidate}); };
+      pc.onicecandidate = e => { if (e.candidate && L.pc === pc) sendSignal(L.cid, {c: e.candidate.toJSON ? e.candidate.toJSON() : e.candidate, gen: pcGen}); };
       pc.onconnectionstatechange = () => {
         if (L.pc !== pc) return;
-        if (pc.connectionState === "failed" || pc.connectionState === "closed") fallBack(L, true);
+        if (pc.connectionState === "failed" || pc.connectionState === "closed") { fallBack(L, true); return; }
+        if (pc.connectionState === "disconnected") {
+          if (!L.disconnectTimer) L.disconnectTimer = setTimeout(() => {
+            L.disconnectTimer = 0;
+            if (closed || L.pc !== pc || pc.connectionState !== "disconnected") return;
+            if (joined && useRTC && cid < L.cid) negotiate(L, true);
+            else fallBack(L, true);
+          }, 4000);
+        } else if (pc.connectionState === "connected") {
+          clearTimeout(L.disconnectTimer); L.disconnectTimer = 0;
+        }
       };
       dc.binaryType = "arraybuffer";
       dc.bufferedAmountLowThreshold = LINK_LOW;
       dc.onbufferedamountlow = () => flush(L);
       dc.onopen = () => {
         if (L.dc !== dc || closed) return;
-        // Everything already queued for this peer goes through the relay first, then the marker.
         control("path", {via: "direct"}, [L.cid]).then(() => {
           if (L.dc !== dc || dc.readyState !== "open") return;
           L.ready = true; L.attempt = 0;
-          describePath(L);
+          describePath(L, pc);
           flush(L);
         });
       };
@@ -662,78 +985,128 @@ globalThis.WaffleCollabTransport = (() => {
       dc.onmessage = e => frameIn(L, e.data);
       return pc;
     }
+    function awaitFreshIce() {
+      if (!joined || iceTtl <= 0 || Date.now() - iceAt <= iceTtl * 0.9) return Promise.resolve();
+      if (Date.now() - iceRequestedAt > 2000) { iceRequestedAt = Date.now(); raw({t: "ice"}); }
+      return new Promise(resolve => {
+        let done = false;
+        const finish = () => { if (done) return; done = true; clearTimeout(timer); resolve(); };
+        const timer = setTimeout(finish, 2000);
+        iceWaiters.push(finish);
+      });
+    }
     async function negotiate(L, restart = false) {
       if (closed || !useRTC) return;
       try {
-        // Credentials last iceTtl (1 h): refresh past half of it; a new offer then uses fresh ones.
-        if (Date.now() - iceAt > iceTtl / 2 && joined) raw({t: "ice"});
+        if (iceTtl > 0 && Date.now() - iceAt > iceTtl * 0.9 && joined) await awaitFreshIce();
+        else if (Date.now() - iceAt > iceTtl / 2 && joined && Date.now() - iceRequestedAt > 15000) { iceRequestedAt = Date.now(); raw({t: "ice"}); }
+        if (closed || links.get(L.cid) !== L) return;
+        L.localGen = (L.localGen || 0) + 1;
+        L.activeGen = L.localGen;
         if (!L.pc || restart) { closePc(L); newPeerConnection(L); }
-        const offer = await L.pc.createOffer();
-        await L.pc.setLocalDescription(offer);
-        sendSignal(L.cid, {sdp: {type: L.pc.localDescription.type, sdp: L.pc.localDescription.sdp}});
+        const pc = L.pc, gen = L.localGen;
+        const offer = await pc.createOffer();
+        if (closed || L.pc !== pc) return;
+        await pc.setLocalDescription(offer);
+        if (closed || L.pc !== pc) return;
+        sendSignal(L.cid, {sdp: {type: pc.localDescription.type, sdp: pc.localDescription.sdp}, gen, restart: !!restart});
       } catch (e) { G.console?.warn?.("WebRTC offer failed:", e.message); fallBack(L, true); }
     }
     async function sendSignal(c, body) {
       if (closed || !joined) return;
-      const d = await seal(k, {from: peer, to: c, ...body}, "sig|", peer);
+      const d = await suite.sealSignal({seq: ++sigSeq, ...body}, c);
       if (joined && ws?.readyState === 1) ws.send(JSON.stringify({t: "sig", to: c, d}));
     }
-    async function signal(from, d) {
-      let m;
-      try { m = await open(k, d, "sig|"); } catch { stats.bad++; return; }
-      if (closed || !m || m.to !== cid || frameOf(d)?.[2] !== m.from || (peerOfCid.get(from) && peerOfCid.get(from) !== m.from)) { stats.bad++; return; }
+    async function handleSignal(from, d, size) {
       if (!useRTC) return;
+      // Require verified ECDSA identity before decrypting or creating PeerConnections.
+      const boundPeer = peerOfCid.get(from);
+      if (!boundPeer) {
+        const q = pendingSig.get(from) || [];
+        q.bytes = (q.bytes || 0) + size;
+        if (q.length < PENDING_SIG_MAX && q.bytes <= PENDING_SIG_BYTES) { q.push([d, size]); pendingSig.set(from, q); }
+        else stats.dropped++;
+        return;
+      }
+      if (limited(boundPeer, size)) { stats.dropped++; return; }
+      let m;
+      try { m = await suite.openSignal(d); } catch { stats.bad++; return; }
+      if (closed || !m || m.to !== cid || m.from !== boundPeer) { stats.bad++; return; }
       const L = links.get(from) || addLink(from, false);
-      if (Date.now() - iceAt > iceTtl / 2 && joined) raw({t: "ice"});
+      // Reject replayed or out-of-order signaling frames before touching the PeerConnection.
+      if (!Number.isSafeInteger(m.seq) || m.seq <= L.lastSigSeq) { stats.dropped++; return; }
+      L.lastSigSeq = m.seq;
+      if (Date.now() - iceAt > iceTtl / 2 && joined && Date.now() - iceRequestedAt > 15000) { iceRequestedAt = Date.now(); raw({t: "ice"}); }
       try {
         if (m.sdp && (m.sdp.type === "offer" || m.sdp.type === "answer") && typeof m.sdp.sdp === "string" && m.sdp.sdp.length < 100000) {
-          if (m.sdp.type === "offer") { closePc(L); newPeerConnection(L); }
-          if (!L.pc) return;
-          await L.pc.setRemoteDescription(m.sdp);
-          for (const c of L.candidates.splice(0)) await L.pc.addIceCandidate(c).catch(() => {});
+          const gen = Number.isSafeInteger(m.gen) ? m.gen : 0;
           if (m.sdp.type === "offer") {
-            const answer = await L.pc.createAnswer();
-            await L.pc.setLocalDescription(answer);
-            sendSignal(from, {sdp: {type: L.pc.localDescription.type, sdp: L.pc.localDescription.sdp}});
+            if (gen && gen <= L.remoteGen) { stats.dropped++; return; }
+            // Never let a non-restart offer tear down an active, healthy DataChannel.
+            if (L.ready && !m.restart) { stats.dropped++; return; }
+            // Deterministic glare tie-breaker: lower cid wins when both sides have in-flight offers.
+            if (L.pc && L.pc.signalingState === "have-local-offer" && cid < L.cid) { stats.dropped++; return; }
+            if (gen) L.remoteGen = gen;
+            L.activeGen = gen || L.activeGen;
+            closePc(L); newPeerConnection(L);
+          } else {
+            if (!L.pc) return;
+            if (gen && gen !== L.localGen) { stats.dropped++; return; }
+            if (L.pc.signalingState && L.pc.signalingState !== "have-local-offer") { stats.dropped++; return; }
+          }
+          const pc = L.pc;
+          if (!pc) return;
+          await pc.setRemoteDescription(m.sdp);
+          if (closed || L.pc !== pc) return;
+          for (const c of L.candidates.splice(0)) await pc.addIceCandidate(c).catch(() => {});
+          if (m.sdp.type === "offer") {
+            const answer = await pc.createAnswer();
+            if (closed || L.pc !== pc) return;
+            await pc.setLocalDescription(answer);
+            if (closed || L.pc !== pc) return;
+            sendSignal(from, {sdp: {type: pc.localDescription.type, sdp: pc.localDescription.sdp}, gen: L.activeGen});
           }
         } else if (m.c && typeof m.c === "object") {
+          const gen = Number.isSafeInteger(m.gen) ? m.gen : 0;
+          if (gen && L.activeGen && gen < L.activeGen) { stats.dropped++; return; }
           if (L.pc?.remoteDescription) await L.pc.addIceCandidate(m.c).catch(() => {});
           else if (L.candidates.length < 64) L.candidates.push(m.c);
         }
       } catch (e) { G.console?.warn?.("WebRTC negotiation failed:", e.message); fallBack(L, true); }
     }
-    async function describePath(L) {
+    async function describePath(L, pc) {
       let path = "direct";
       try {
-        const report = await L.pc.getStats();
+        const report = await pc.getStats();
         let pair = null;
         report.forEach(s => { if (s.type === "transport" && s.selectedCandidatePairId) pair = report.get(s.selectedCandidatePairId); });
         if (!pair) report.forEach(s => { if (s.type === "candidate-pair" && s.state === "succeeded" && (s.nominated || s.selected)) pair = s; });
         const localC = pair && report.get(pair.localCandidateId), remoteC = pair && report.get(pair.remoteCandidateId);
         if (localC?.candidateType === "relay" || remoteC?.candidateType === "relay") path = "turn";
       } catch { /* stats unavailable: still a data channel */ }
-      if (!L.ready) return;
+      if (!L.ready || L.pc !== pc) return;
       L.path = path;
       onState("path", {peer: peerOfCid.get(L.cid) || null, via: path});
     }
     function closePc(L) {
-      if (!L?.pc) return;
+      if (!L) return;
+      clearTimeout(L.disconnectTimer); L.disconnectTimer = 0;
+      L.candidates.length = 0;
+      if (!L.pc) return;
       const {pc, dc} = L;
       L.pc = L.dc = null; L.ready = false;
       try { dc?.close(); } catch { /* closing */ }
       try { pc.close(); } catch { /* closing */ }
     }
-    // A broken or stalled channel: back to the relay, resync, and retry the channel later.
     function fallBack(L, retryLater) {
       if (!L || closed) return;
-      // A channel that outlived the relay connection (ours or theirs) has no relay to fall back to.
       if (L.orphan || !joined && !local) { forget(L.cid, joined); return; }
-      const was = L.ready;
+      const was = L.ready, hadUnbarrieredHeld = !L.barrier && L.held.length > 0;
       closePc(L);
-      L.queue.length = 0; L.queued = 0; L.frames.length = 0;
+      L.queue.length = 0; L.queued = 0; L.frames.length = 0; L.binFrames.length = 0; L.binSize = 0;
       L.barrier = false; release(L);
       if (L.path !== "relay" || was) { L.path = "relay"; onState("path", {peer: peerOfCid.get(L.cid) || null, via: "relay"}); }
-      if (was) onState("resync", {peer: peerOfCid.get(L.cid) || null});
+      if (was || hadUnbarrieredHeld) onState("resync", {peer: peerOfCid.get(L.cid) || null});
       if (retryLater && useRTC && links.get(L.cid) === L && L.attempt < RETRY.length && cid < L.cid) {   // one side retries: no glare
         clearTimeout(L.retry);
         L.retry = setTimeout(() => { if (links.get(L.cid) === L && !L.pc) { L.initiator = true; negotiate(L, true); } }, RETRY[L.attempt++]);
@@ -741,23 +1114,38 @@ globalThis.WaffleCollabTransport = (() => {
     }
     function closeLink(L, stalled = false) {
       if (!L) return;
-      clearTimeout(L.retry); clearTimeout(L.heldTimer);
+      clearTimeout(L.retry); clearTimeout(L.heldTimer); L.heldTimer = 0;
       if (stalled) { fallBack(L, true); return; }
-      closePc(L); L.held.length = 0;
+      closePc(L); L.held.length = 0; L.heldBytes = 0;
     }
     function release(L) {
       clearTimeout(L.heldTimer); L.heldTimer = 0;
       const held = L.held.splice(0);
-      for (const text of held) inbox.push([text, L.cid, "direct-released"]);
-      if (held.length && !reading) drain();
+      L.heldBytes = 0;
+      if (!held.length) return;
+      // Prepend held frames in original arrival order ahead of newer DataChannel frames in inbox.
+      for (let i = held.length - 1; i >= 0; i--) inbox.unshift([held[i], L.cid, "direct-released", null]);
+      if (!reading) drain();
     }
-    // Data channel frames: "F" whole, "P" part (more follow), "E" last part. Ordered and reliable.
-    function linkSend(L, text, transient) {
+    // Data channel frames: text "F"/"P"/"E" (v5) or binary 0x46/0x50/0x45 (Phase-2 v6). Ordered and reliable.
+    function linkSend(L, wire, transient) {
       if (transient && (L.queued || (L.dc?.bufferedAmount ?? 0) > CHUNK)) return;
       const size = Math.max(1024, Math.min(Number(L.pc?.sctp?.maxMessageSize) || 65536, 65536) - 16);
-      if (text.length <= size) L.queue.push("F" + text);
-      else for (let i = 0; i < text.length; i += size) L.queue.push((i + size >= text.length ? "E" : "P") + text.slice(i, i + size));
-      L.queued += text.length;
+      if (wire instanceof Uint8Array) {
+        if (wire.byteLength <= size) {
+          const out = new Uint8Array(1 + wire.byteLength); out[0] = 0x46; out.set(wire, 1); L.queue.push(out);
+        } else {
+          for (let i = 0; i < wire.byteLength; i += size) {
+            const slice = wire.subarray(i, i + size), out = new Uint8Array(1 + slice.byteLength);
+            out[0] = i + size >= wire.byteLength ? 0x45 : 0x50; out.set(slice, 1); L.queue.push(out);
+          }
+        }
+        L.queued += wire.byteLength;
+      } else {
+        if (wire.length <= size) L.queue.push("F" + wire);
+        else for (let i = 0; i < wire.length; i += size) L.queue.push((i + size >= wire.length ? "E" : "P") + wire.slice(i, i + size));
+        L.queued += wire.length;
+      }
       if (L.queued > (o.linkStall || LINK_STALL)) { onState("flood", {peer: peerOfCid.get(L.cid) || null, stalled: true}); fallBack(L, true); return; }
       flush(L);
     }
@@ -767,15 +1155,32 @@ globalThis.WaffleCollabTransport = (() => {
       try {
         while (L.queue.length && dc.bufferedAmount < LINK_HIGH) {
           const frame = L.queue.shift();
-          L.queued -= frame.length - 1;
+          L.queued -= wireSize(frame) - 1;
           dc.send(frame);
         }
       } catch { fallBack(L, true); }
     }
     function frameIn(L, data) {
+      const bytes = toBytes(data);
+      if (bytes) {
+        if (!bytes.byteLength) return;
+        const tag = bytes[0], body = bytes.subarray(1);
+        if (tag === 0x46) { if (!L.binFrames.length) receive(body, L.cid, "direct"); return; }
+        if (tag !== 0x50 && tag !== 0x45) return;
+        L.binFrames.push(body); L.binSize += body.byteLength;
+        if (L.binSize > MAX_BODY * 1.4 + 1024) { L.binFrames.length = 0; L.binSize = 0; return; }
+        if (tag === 0x45) {
+          const full = new Uint8Array(L.binSize); let at = 0;
+          for (const part of L.binFrames) { full.set(part, at); at += part.byteLength; }
+          L.binFrames.length = 0; L.binSize = 0;
+          receive(full, L.cid, "direct");
+        }
+        return;
+      }
       if (typeof data !== "string" || !data) return;
       const tag = data[0], body = data.slice(1);
       if (tag === "F") { if (!L.frames.length) receive(body, L.cid, "direct"); return; }
+      if (tag !== "P" && tag !== "E") return;
       L.frames.push(body);
       let size = 0; for (const f of L.frames) size += f.length;
       if (size > MAX_BODY * 1.4 + 1024) { L.frames.length = 0; return; }
@@ -786,39 +1191,38 @@ globalThis.WaffleCollabTransport = (() => {
     let carrier = null;
     function localCarrier() {
       if (typeof G.BroadcastChannel !== "function") throw Error("This window cannot open a local session.");
-      const ch = new G.BroadcastChannel("waffle-collab-" + k.room), mine = "L" + hex(G.crypto.getRandomValues(new Uint8Array(6)));
+      const ch = new G.BroadcastChannel("waffle-collab-" + suite.room), mine = "L" + hex(G.crypto.getRandomValues(new Uint8Array(6)));
       cid = mine;
       ch.onmessage = ev => {
         const m = ev.data;
         if (!m || typeof m !== "object" || typeof m.c !== "string" || m.c === mine) return;
-        // A newcomer missed our proof of identity: send it again.
         if (m.hi) { if (t.proof) control("id", t.proof); return; }
+        const bin = toBytes(m.d);
         if (typeof m.d === "string") receive(m.d, m.c, "relay");
+        else if (bin) receive(bin, m.c, "relay");
       };
-      return {send(text) { ch.postMessage({c: mine, d: text}); }, hello() { ch.postMessage({c: mine, hi: true}); }, close() { ch.close(); }};
+      return {send(wire) { ch.postMessage({c: mine, d: wire}); }, hello() { ch.postMessage({c: mine, hi: true}); }, close() { ch.close(); }};
     }
 
-    // Retry at once when the network comes back (online) or the window does: WafflePower reports the
-    // page becoming visible and, in the macOS app, the window no longer occluded, as after a wake.
     let onScreen = G.WafflePower?.visible?.() !== false;
     const onOnline = () => wake();
     const offPower = local ? null : G.WafflePower?.onChange?.(s => { const was = onScreen; onScreen = s.visible !== false; if (onScreen && !was) wake(); });
     if (!local) G.addEventListener?.("online", onOnline);
     t.wake = wake;
-    // Whether the relay connection is up (the session may still reach editors over data channels).
     t.joined = () => local || joined;
     t.close = () => {
       if (closed) return;
-      closed = true; inbox.length = 0; chunks.clear(); queuedPoint = null;
+      closed = true; inbox.length = 0; chunks.clear(); pending.clear(); pendingSig.clear(); peerPubKey.clear(); queuedPoint = null;
       clearTimeout(retryTimer); clearTimeout(keepTimer); clearTimeout(pumpTimer);
+      for (const done of iceWaiters.splice(0)) done();
       try { offPower?.(); G.removeEventListener?.("online", onOnline); } catch { /* gone */ }
       for (const L of links.values()) closeLink(L);
       links.clear();
       try { ws?.close(); } catch { /* closed */ }
       try { carrier?.close(); } catch { /* closed */ }
+      try { suite.dispose?.(); } catch { /* silent: best-effort-cleanup */ }
       onState("closed");
     };
-    // Each connected peer's path: "direct", "turn", "relay" or "local".
     t.paths = () => {
       const out = new Map();
       for (const [who, c] of cidOfPeer) out.set(who, local ? "local" : links.get(c)?.ready ? links.get(c).path : "relay");
@@ -828,8 +1232,8 @@ globalThis.WaffleCollabTransport = (() => {
     if (o.cancelled?.()) { closed = true; try { offPower?.(); G.removeEventListener?.("online", onOnline); } catch { /* gone */ } return t; }
     if (local) {
       carrier = localCarrier();
-      const sig = b64(await subtle().sign({name: "ECDSA", hash: "SHA-256"}, me.pair.privateKey, proofText(k.room, cid)));
-      t.proof = {key: me.raw, sig};
+      const epoch = typeof suite.nextProofEpoch === "function" ? suite.nextProofEpoch() : 1;
+      t.proof = await suite.signProof(cid, epoch);
       control("id", t.proof);
       carrier.hello();
       setTimeout(() => onState("open", {peers: 0, rtc: false}), 0);
@@ -837,6 +1241,15 @@ globalThis.WaffleCollabTransport = (() => {
     } else dial();
     return t;
   }
-  return Object.freeze({connect, keys, newRoomKey, newSalt, normalise, seal, open, invitation, parseInvitation, parseHostInvitation, relayAddress, rtcAvailable, verifyProof,
-    constants: Object.freeze({ITERATIONS, MAX_BODY, CHUNK, RATE, KEEPALIVE, BEAT, PROBE, DIAL_WAIT, PROTOCOL, MIN_MANUAL_KEY})});
+  return Object.freeze({
+    connect, keys, newRoomKey, newSalt, normalise, seal, open,
+    invitation, parseInvitation, parseHostInvitation, relayAddress, rtcAvailable, verifyProof,
+    registerSuite, createSuite, encodeBinaryFrame, decodeBinaryFrame,
+    constants: Object.freeze({
+      ITERATIONS, MAX_BODY, CHUNK, CHUNK_BYTES, MAX_CHUNKS, RATE, KEEPALIVE, BEAT, PROBE, DIAL_WAIT, BARRIER_WAIT, PROTOCOL, MIN_MANUAL_KEY,
+      BIN_MAGIC,
+      LANES: Object.freeze({CONTROL: LANE_CONTROL, INTERACTIVE: LANE_INTERACTIVE, TRANSIENT: LANE_TRANSIENT, BULK: LANE_BULK}),
+      FLAGS: Object.freeze({BROADCAST: FLAG_BROADCAST, UNICAST_LIST: FLAG_UNICAST_LIST, HAS_SENDER: FLAG_HAS_SENDER, COMPRESSED: FLAG_COMPRESSED})
+    })
+  });
 })();

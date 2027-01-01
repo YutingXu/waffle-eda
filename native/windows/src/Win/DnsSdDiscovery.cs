@@ -8,12 +8,14 @@ using System.Collections.Generic;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Waffle.Windows
 {
     sealed class DnsSdDiscovery : ILanDiscovery
     {
         const int DnsRequestPending = 9506, QueryRequestVersion1 = 1, DnsTypePtr = 12, DnsFreeRecordList = 1;
+        const int CancelGraceMs = 2000;
         const string Domain = LanRelay.Service + ".local";
 
         [StructLayout(LayoutKind.Sequential)]
@@ -58,10 +60,14 @@ namespace Waffle.Windows
         [DllImport("dnsapi.dll", ExactSpelling = true)] static extern int DnsServiceResolveCancel(IntPtr cancel);
         [DllImport("dnsapi.dll", ExactSpelling = true)] static extern void DnsFree(IntPtr data, int freeType);
 
-        // Callbacks and the memory dnsapi may still use stay referenced until it is done with them.
-        static readonly List<object> keepAlive = new List<object>();
+        // Active delegates pinned only while dnsapi still holds a function pointer to them.
+        static readonly HashSet<object> activePins = new HashSet<object>();
         readonly object gate = new object();
         IntPtr registration, instance;
+        InstanceCallback activeRegisterCallback;
+
+        static void Pin(object callback) { if (callback != null) lock (activePins) activePins.Add(callback); }
+        static void Unpin(object callback) { if (callback != null) lock (activePins) activePins.Remove(callback); }
 
         static IntPtr Struct<T>(T value)
         {
@@ -77,10 +83,76 @@ namespace Waffle.Windows
             return memory;
         }
 
+        static void FreePtr(ref IntPtr ptr)
+        {
+            if (ptr != IntPtr.Zero) { Marshal.FreeHGlobal(ptr); ptr = IntPtr.Zero; }
+        }
+
+        sealed class DeregisterState
+        {
+            public readonly object Gate = new object();
+            public readonly ManualResetEventSlim Finished = new ManualResetEventSlim();
+            public IntPtr Request, Made;
+            public InstanceCallback Done, RegisterCallback;
+            public bool CallbackCompleted, TimedOut, Cleaned;
+
+            public void CleanupLocked()
+            {
+                if (Cleaned) return;
+                Cleaned = true;
+                if (Made != IntPtr.Zero) { try { DnsServiceFreeInstance(Made); } catch (Exception) { } Made = IntPtr.Zero; }
+                FreePtr(ref Request);
+                Unpin(Done);
+                Unpin(RegisterCallback);
+                try { Finished.Dispose(); } catch (Exception) { }
+            }
+        }
+
+        sealed class BrowseState
+        {
+            public readonly object Gate = new object();
+            public IntPtr Query, Cancel, Request;
+            public BrowseCallback Callback;
+            public bool Cancelled, GraceElapsed, Cleaned;
+            public int InFlight;
+
+            public void CleanupLocked()
+            {
+                if (Cleaned) return;
+                Cleaned = true;
+                FreePtr(ref Request);
+                FreePtr(ref Cancel);
+                FreePtr(ref Query);
+                Unpin(Callback);
+            }
+        }
+
+        sealed class ResolveState
+        {
+            public readonly object Gate = new object();
+            public readonly ManualResetEventSlim Resolved = new ManualResetEventSlim();
+            public IntPtr QueryName, Cancel, Request;
+            public InstanceCallback Callback;
+            public bool Completed, CancelRequested, GraceElapsed, Cleaned;
+            public int InFlight;
+
+            public void CleanupLocked()
+            {
+                if (Cleaned) return;
+                Cleaned = true;
+                FreePtr(ref Request);
+                FreePtr(ref Cancel);
+                FreePtr(ref QueryName);
+                Unpin(Callback);
+                try { Resolved.Dispose(); } catch (Exception) { }
+            }
+        }
+
         public bool Advertise(string name, int port)
         {
             Withdraw();
             IntPtr made = IntPtr.Zero, request = IntPtr.Zero;
+            InstanceCallback done = null;
             try
             {
                 // A dot would end the instance label: the announced name uses a one-dot leader instead.
@@ -88,24 +160,32 @@ namespace Waffle.Windows
                 made = DnsServiceConstructInstance(label + "." + Domain, Dns.GetHostName() + ".local", IntPtr.Zero, IntPtr.Zero,
                                                    (ushort)port, 0, 0, 1, new[] { "v" }, new[] { "2" });
                 if (made == IntPtr.Zero) return false;
-                InstanceCallback done = (status, context, registered) =>
+                done = (status, context, registered) =>
                 {
                     try { if (registered != IntPtr.Zero && registered != made) DnsServiceFreeInstance(registered); } catch (Exception) { }
+                    finally
+                    {
+                        lock (gate) if (activeRegisterCallback == done) activeRegisterCallback = null;
+                        Unpin(done);
+                    }
                 };
-                lock (keepAlive) keepAlive.Add(done);
+                Pin(done);
                 request = Struct(new RegisterRequest { Version = QueryRequestVersion1, ServiceInstance = made, Callback = Marshal.GetFunctionPointerForDelegate(done) });
                 if (DnsServiceRegister(request, IntPtr.Zero) != DnsRequestPending)
                 {
+                    Unpin(done);
                     DnsServiceFreeInstance(made);
                     Marshal.FreeHGlobal(request);
                     return false;
                 }
-                lock (gate) { registration = request; instance = made; }
+                lock (gate) { registration = request; instance = made; activeRegisterCallback = done; }
                 return true;
             }
             catch (Exception e) when (e is DllNotFoundException || e is EntryPointNotFoundException)
             {
                 // Before Windows 10 1903: no DNS-SD. Guests type the address.
+                Unpin(done);
+                if (made != IntPtr.Zero) try { DnsServiceFreeInstance(made); } catch (Exception) { }
                 if (request != IntPtr.Zero) Marshal.FreeHGlobal(request);
                 return false;
             }
@@ -114,41 +194,70 @@ namespace Waffle.Windows
         public void Withdraw()
         {
             IntPtr request, made;
-            lock (gate) { request = registration; made = instance; registration = instance = IntPtr.Zero; }
-            if (request == IntPtr.Zero) return;
+            InstanceCallback regCb;
+            lock (gate)
+            {
+                request = registration; made = instance; regCb = activeRegisterCallback;
+                registration = instance = IntPtr.Zero; activeRegisterCallback = null;
+            }
+            if (request == IntPtr.Zero) { Unpin(regCb); return; }
+            var state = new DeregisterState { Request = request, Made = made, RegisterCallback = regCb };
             try
             {
-                // Not disposed: the callback may still come after the wait gives up. Callbacks run on
-                // dnsapi's threads and must never throw.
-                var finished = new ManualResetEventSlim();
                 InstanceCallback done = (status, context, removed) =>
                 {
                     try { if (removed != IntPtr.Zero && removed != made) DnsServiceFreeInstance(removed); } catch (Exception) { }
-                    finished.Set();
+                    lock (state.Gate)
+                    {
+                        state.CallbackCompleted = true;
+                        if (state.TimedOut) state.CleanupLocked();
+                        else if (!state.Cleaned) try { state.Finished.Set(); } catch (Exception) { }
+                    }
                 };
-                lock (keepAlive) keepAlive.Add(done);
+                state.Done = done;
+                Pin(done);
                 var value = Marshal.PtrToStructure<RegisterRequest>(request);
                 value.Callback = Marshal.GetFunctionPointerForDelegate(done);
                 Marshal.StructureToPtr(value, request, false);
-                // Freed only once dnsapi says it is done; otherwise a few bytes stay allocated.
-                if (DnsServiceDeRegister(request, IntPtr.Zero) == DnsRequestPending && finished.Wait(3000))
+                var rc = DnsServiceDeRegister(request, IntPtr.Zero);
+                if (rc != DnsRequestPending)
                 {
-                    DnsServiceFreeInstance(made);
-                    Marshal.FreeHGlobal(request);
+                    lock (state.Gate) state.CleanupLocked();
+                    return;
+                }
+                state.Finished.Wait(3000);
+                lock (state.Gate)
+                {
+                    if (state.CallbackCompleted) state.CleanupLocked();
+                    else state.TimedOut = true;   // deferred cleanup runs when dnsapi finishes invoking Done
                 }
             }
-            catch (Exception e) when (e is DllNotFoundException || e is EntryPointNotFoundException) { }
+            catch (Exception e) when (e is DllNotFoundException || e is EntryPointNotFoundException)
+            {
+                lock (state.Gate) state.CleanupLocked();
+            }
         }
 
-        /// Browses for 60% of the timeout, then resolves what it found. The few hundred bytes of query
-        /// memory per search are never freed: dnsapi may still read them after a cancel.
+        /// Browses for 60% of the timeout, then resolves what it found. Every unmanaged allocation and
+        /// callback delegate is freed once its operation completes or after CancelGraceMs post-cancel.
         public IList<LanFound> Browse(TimeSpan timeout)
         {
             var names = new List<string>();
+            var browse = new BrowseState();
             BrowseCallback found = (status, context, records) =>
             {
+                lock (browse.Gate)
+                {
+                    if (browse.Cleaned)
+                    {
+                        try { if (records != IntPtr.Zero) DnsFree(records, DnsFreeRecordList); } catch (Exception) { }
+                        return;
+                    }
+                    browse.InFlight++;
+                }
                 try
                 {
+                    if (browse.Cancelled) return;
                     // DNS_RECORD: pNext, pName, wType, wDataLength, Flags, dwTtl, dwReserved, then Data (PTR: pNameHost).
                     for (var r = records; r != IntPtr.Zero; r = Marshal.ReadIntPtr(r))
                     {
@@ -159,26 +268,58 @@ namespace Waffle.Windows
                     }
                 }
                 catch (Exception) { }
-                finally { try { if (records != IntPtr.Zero) DnsFree(records, DnsFreeRecordList); } catch (Exception) { } }
+                finally
+                {
+                    try { if (records != IntPtr.Zero) DnsFree(records, DnsFreeRecordList); } catch (Exception) { }
+                    lock (browse.Gate)
+                    {
+                        browse.InFlight--;
+                        if (browse.Cancelled && browse.GraceElapsed && browse.InFlight == 0) browse.CleanupLocked();
+                    }
+                }
             };
-            lock (keepAlive) keepAlive.Add(found);
-            var query = Marshal.StringToHGlobalUni(Domain);
-            var cancel = Zeroed(IntPtr.Size);
-            var request = Struct(new QueryRequest { Version = QueryRequestVersion1, QueryName = query, Callback = Marshal.GetFunctionPointerForDelegate(found) });
-            var status = DnsServiceBrowse(request, cancel);
-            if (status != DnsRequestPending) throw new InvalidOperationException("DnsServiceBrowse failed: " + status);
+            browse.Callback = found;
+            Pin(found);
+            browse.Query = Marshal.StringToHGlobalUni(Domain);
+            browse.Cancel = Zeroed(IntPtr.Size);
+            browse.Request = Struct(new QueryRequest { Version = QueryRequestVersion1, QueryName = browse.Query, Callback = Marshal.GetFunctionPointerForDelegate(found) });
+            var status = DnsServiceBrowse(browse.Request, browse.Cancel);
+            if (status != DnsRequestPending)
+            {
+                lock (browse.Gate) browse.CleanupLocked();
+                throw new InvalidOperationException("DnsServiceBrowse failed: " + status);
+            }
             Thread.Sleep(TimeSpan.FromMilliseconds(timeout.TotalMilliseconds * 0.6));
-            DnsServiceBrowseCancel(cancel);
+            lock (browse.Gate) browse.Cancelled = true;
+            DnsServiceBrowseCancel(browse.Cancel);
+            _ = Task.Delay(CancelGraceMs).ContinueWith(_ =>
+            {
+                lock (browse.Gate)
+                {
+                    browse.GraceElapsed = true;
+                    if (browse.InFlight == 0) browse.CleanupLocked();
+                }
+            });
+
             List<string> instances;
             lock (names) instances = new List<string>(names);
             var sessions = new List<LanFound>();
-            var waits = new List<Tuple<ManualResetEventSlim, IntPtr>>();
+            var waits = new List<ResolveState>();
             foreach (var full in instances)
             {
                 var label = full.Substring(0, full.Length - Domain.Length - 1);
-                var resolved = new ManualResetEventSlim();
+                var rs = new ResolveState();
                 InstanceCallback done = (s, c, result) =>
                 {
+                    lock (rs.Gate)
+                    {
+                        if (rs.Cleaned)
+                        {
+                            try { if (result != IntPtr.Zero) DnsServiceFreeInstance(result); } catch (Exception) { }
+                            return;
+                        }
+                        rs.InFlight++;
+                    }
                     try
                     {
                         if (result == IntPtr.Zero) return;
@@ -200,18 +341,49 @@ namespace Waffle.Windows
                         DnsServiceFreeInstance(result);
                     }
                     catch (Exception) { }
-                    finally { resolved.Set(); }
+                    finally
+                    {
+                        lock (rs.Gate)
+                        {
+                            rs.InFlight--;
+                            rs.Completed = true;
+                            if (rs.CancelRequested && rs.InFlight == 0) rs.CleanupLocked();
+                            else if (!rs.Cleaned) try { rs.Resolved.Set(); } catch (Exception) { }
+                        }
+                    }
                 };
-                lock (keepAlive) keepAlive.Add(done);
-                var resolveCancel = Zeroed(IntPtr.Size);
-                var resolveRequest = Struct(new QueryRequest { Version = QueryRequestVersion1, QueryName = Marshal.StringToHGlobalUni(full), Callback = Marshal.GetFunctionPointerForDelegate(done) });
-                if (DnsServiceResolve(resolveRequest, resolveCancel) == DnsRequestPending) waits.Add(Tuple.Create(resolved, resolveCancel));
+                rs.Callback = done;
+                Pin(done);
+                rs.QueryName = Marshal.StringToHGlobalUni(full);
+                rs.Cancel = Zeroed(IntPtr.Size);
+                rs.Request = Struct(new QueryRequest { Version = QueryRequestVersion1, QueryName = rs.QueryName, Callback = Marshal.GetFunctionPointerForDelegate(done) });
+                if (DnsServiceResolve(rs.Request, rs.Cancel) == DnsRequestPending) waits.Add(rs);
+                else lock (rs.Gate) rs.CleanupLocked();
             }
             var deadline = DateTime.UtcNow + TimeSpan.FromMilliseconds(timeout.TotalMilliseconds * 0.4);
             foreach (var w in waits)
             {
                 var left = deadline - DateTime.UtcNow;
-                if (left < TimeSpan.Zero || !w.Item1.Wait(left)) DnsServiceResolveCancel(w.Item2);
+                bool doneInTime = left > TimeSpan.Zero && w.Resolved.Wait(left);
+                bool needCancel = false;
+                lock (w.Gate)
+                {
+                    if (doneInTime && w.Completed && w.InFlight == 0) w.CleanupLocked();
+                    else if (!w.Cleaned) { w.CancelRequested = true; needCancel = true; }
+                }
+                if (needCancel)
+                {
+                    try { DnsServiceResolveCancel(w.Cancel); } catch (Exception) { }
+                    var captured = w;
+                    _ = Task.Delay(CancelGraceMs).ContinueWith(_ =>
+                    {
+                        lock (captured.Gate)
+                        {
+                            captured.GraceElapsed = true;
+                            if (captured.InFlight == 0) captured.CleanupLocked();
+                        }
+                    });
+                }
             }
             lock (sessions) return new List<LanFound>(sessions);
         }

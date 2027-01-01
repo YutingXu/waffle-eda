@@ -11,6 +11,7 @@ import math
 import os
 from pathlib import Path
 import re
+import signal
 import sys
 import stat
 import subprocess
@@ -1375,7 +1376,24 @@ def main():
         return 0
 
     application.connect("command-line", command_line)
-    return application.run([sys.argv[0], str(args.project)] if args.project else [sys.argv[0]])
+    def on_terminate_signal():
+        mod = sys.modules.get("lan_relay")
+        if mod is not None:
+            mod.cleanup_all()
+        application.quit()
+        return False
+    if hasattr(GLib, "unix_signal_add"):
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            try:
+                GLib.unix_signal_add(GLib.PRIORITY_HIGH, sig, on_terminate_signal)
+            except (TypeError, ValueError):
+                pass
+    try:
+        return application.run([sys.argv[0], str(args.project)] if args.project else [sys.argv[0]])
+    finally:
+        mod = sys.modules.get("lan_relay")
+        if mod is not None:
+            mod.cleanup_all()
 
 
 class PowerSaver:
@@ -2012,9 +2030,19 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
     closed = False
     # Lock and presence sidecars (CollabLocks): their own worker, so a slow share never delays a save.
     collab_locks = CollabLocks()
-    from lan_relay import LanRelay, handle as lan_handle   # same-network sessions: listens only while shared
+    from lan_relay import LanRelay, SshTunnels, handle as lan_handle   # same-network, Tailscale & SSH sessions
     lan = LanRelay()
-    collab_queue = ThreadPoolExecutor(max_workers=1)
+    lan_generation = 0
+    def emit_ssh_event(event):
+        def deliver():
+            if closed or renderer_failed or editor is None:
+                return False
+            editor.run_javascript("globalThis.__waffleSshSocketEvent?.(" + json.dumps(event, ensure_ascii=True) + ");", None, None, None)
+            return False
+        GLib.idle_add(deliver)
+    ssh_tunnels = SshTunnels(emit_ssh_event)
+    collab_queue = ThreadPoolExecutor(max_workers=1, thread_name_prefix="waffle-collab")
+    lan_queue = ThreadPoolExecutor(max_workers=1, thread_name_prefix="waffle-lan")
     folder_queue = ThreadPoolExecutor(max_workers=1, thread_name_prefix="waffle-folder")
     folder_saving = False   # the folder worker is writing a save now
 
@@ -3071,6 +3099,16 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         if action == "agentMcpReply":
             agent_runner.mcp_reply(str(request.get("requestId") or ""), request.get("response"))
             return
+        if action == "sshSend":
+            ok = ssh_tunnels.send(request.get("socket"), request.get("data"), binary=request.get("binary") is True)
+            if type(request.get("id")) is int:
+                reply(request["id"], {"ok": ok})
+            return
+        if action == "sshClose":
+            ssh_tunnels.close(request.get("socket"), tell=False)
+            if type(request.get("id")) is int:
+                reply(request["id"], {"closed": True})
+            return
         if action == "foreignCloseReviewed":
             expected = closing["foreign"]
             if expected is not None and request.get("importId") == expected:
@@ -3291,19 +3329,73 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 value = agent_runner.start(request.get("spec"))
             elif action == "agentSend":
                 value = agent_runner.send_stdin(str(request.get("turnId") or ""), str(request.get("text") or ""))
-            elif action in ("lanStart", "lanHost", "lanStop", "lanBrowse"):
+            elif action in ("lanStart", "lanHost", "lanStop"):
                 request_id = request["id"]
-                def lan_work(action=action, request=request):
+                gen = lan_generation
+                def lan_work(action=action, request=request, gen=gen):
+                    if action == "lanStart" and gen != lan_generation:
+                        return {"stopped": True}
                     return lan_handle(lan, action, request)
-                def lan_done(job, request_id=request_id):
+                def lan_done(job, request_id=request_id, gen=gen, action=action):
                     def deliver():
+                        if closed or renderer_failed or gen != lan_generation:
+                            if action == "lanStart":
+                                try:
+                                    lan_queue.submit(lan.stop)
+                                except RuntimeError:
+                                    lan.stop()
+                            return False
                         try:
                             reply(request_id, job.result())
                         except Exception as error:
                             reply(request_id, error=refusal(error))
                         return False
                     GLib.idle_add(deliver)
-                collab_queue.submit(lan_work).add_done_callback(lan_done)
+                lan_queue.submit(lan_work).add_done_callback(lan_done)
+                return
+            elif action == "lanBrowse":
+                request_id = request["id"]
+                gen = lan_generation
+                def browse_work(request=request, request_id=request_id, gen=gen):
+                    try:
+                        value_out = lan_handle(lan, "lanBrowse", request)
+                        def deliver_ok():
+                            if not closed and not renderer_failed and gen == lan_generation:
+                                reply(request_id, value_out)
+                            return False
+                        GLib.idle_add(deliver_ok)
+                    except Exception as error:
+                        msg = refusal(error)
+                        def deliver_err():
+                            if not closed and not renderer_failed and gen == lan_generation:
+                                reply(request_id, error=msg)
+                            return False
+                        GLib.idle_add(deliver_err)
+                threading.Thread(target=browse_work, name="waffle-lan-browse", daemon=True).start()
+                return
+            elif action == "sshConnect":
+                request_id = request["id"]
+                gen = lan_generation
+                def ssh_work(request=request, request_id=request_id, gen=gen):
+                    try:
+                        target = request.get("target") if "target" in request else request.get("url")
+                        sock_id = ssh_tunnels.connect(target, remote_port=request.get("remotePort"), ssh_port=request.get("sshPort"))
+                        def deliver_open():
+                            if closed or renderer_failed or gen != lan_generation:
+                                ssh_tunnels.close(sock_id, tell=False)
+                                return False
+                            reply(request_id, {"socket": sock_id})
+                            ssh_tunnels.start_io(sock_id)
+                            return False
+                        GLib.idle_add(deliver_open)
+                    except Exception as error:
+                        msg = refusal(error)
+                        def deliver_err():
+                            if not closed and not renderer_failed and gen == lan_generation:
+                                reply(request_id, error=msg)
+                            return False
+                        GLib.idle_add(deliver_err)
+                threading.Thread(target=ssh_work, name="waffle-ssh-connect", daemon=True).start()
                 return
             elif action == "crashHistory":
                 value = crash_history(support)
@@ -3944,11 +4036,13 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         return False
 
     def loaded(_editor, event):
-        nonlocal startup_link
+        nonlocal startup_link, lan_generation
         if event == WebKit2.LoadEvent.STARTED:
             close_all_tool_windows()
             project_open.finished(False)
-            lan.stop()   # a reloaded page has no session to share
+            lan_generation += 1
+            lan_queue.submit(lan.stop)   # a reloaded page has no session to share
+            ssh_tunnels.close_all()
             agent_runner.stop_all()
         if event == WebKit2.LoadEvent.FINISHED:
             accent_changed(editor)
@@ -4039,7 +4133,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         editor.load_uri(PAGE.as_uri())
 
     def renderer_terminated(_editor, reason):
-        nonlocal renderer_failed, startup
+        nonlocal renderer_failed, startup, lan_generation
         if renderer_failed:
             return
         renderer_failed = True
@@ -4058,9 +4152,10 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         retire_typed_drop()
         save_to_close.abandon()
         finish_update_save(False)
-        lan.stop()
+        lan_generation += 1
+        lan_queue.submit(lan.stop)  # a lanStart of the lost page may still be queued
+        ssh_tunnels.close_all()
         agent_runner.stop_all()
-        collab_queue.submit(lan.stop)  # a lanStart of the lost page may still be queued
         release_project()
         if launch_failed:
             return
@@ -4121,8 +4216,9 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         close_all_tool_windows()
         if workspace_group is not None:
             workspace_group.close(workspace_peer)
-        nonlocal closed, editor, manager
+        nonlocal closed, editor, manager, lan_generation
         closed = True
+        lan_generation += 1
         finish_update_save(False)
         cancel_launch_timer()
         # Each handler captures this window or its WebKit view. Break the cycles on GTK's thread
@@ -4139,9 +4235,15 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         # Let ordered writes, Git reads and their queued resource cleanup drain
         # without holding GTK's thread while a window closes.
         folder_queue.shutdown(wait=False)
-        collab_queue.shutdown(wait=True)
+        ssh_tunnels.close_all(permanent=True)
+        try:
+            lan_queue.submit(lan.stop)
+        except RuntimeError:
+            pass
+        lan_queue.shutdown(wait=True)
         # A previously queued lanStart may still have been running when the window closed.
         lan.stop()
+        collab_queue.shutdown(wait=True)
         agent_runner.stop_all()
         library_queue.shutdown(wait=False, cancel_futures=True)
         windows.pop(window, None)

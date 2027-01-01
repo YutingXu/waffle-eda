@@ -88,6 +88,7 @@ namespace Waffle.Windows
         // without them it finds no local network. It listens only while the page shares a session.
         public LanRelay Lan = new LanRelay();
         readonly LanSockets lanSockets = new LanSockets();
+        readonly SshTunnels sshTunnels = new SshTunnels();
         readonly ExternalTools external;
         readonly AgentTools agentTools;
         int pageGeneration;
@@ -186,6 +187,7 @@ namespace Waffle.Windows
             var lan = Lan;
             collab.Post(() => lan.Stop());
             lanSockets.CloseAll();
+            sshTunnels.CloseAll();
             agentTools.StopAll();
         }
 
@@ -405,6 +407,19 @@ namespace Waffle.Windows
 
         static string Str(Dictionary<string, object> r, string key) { object v; return r.TryGetValue(key, out v) ? v as string : null; }
         static bool True(Dictionary<string, object> r, string key) => r.TryGetValue(key, out var value) && value is bool flag && flag;
+        static bool Flag(Dictionary<string, object> r, string key, bool fallback) => r.TryGetValue(key, out var value) && value is bool flag ? flag : fallback;
+        static List<string> StrList(Dictionary<string, object> r, string key)
+        {
+            if (!r.TryGetValue(key, out var raw) || raw == null) return null;
+            if (!(raw is List<object> items) || items.Count > 256) throw new HostError("Invalid collaboration access policy list.");
+            var list = new List<string>(items.Count);
+            foreach (var item in items)
+            {
+                if (!(item is string s) || s.Length == 0 || s.Length > 256) throw new HostError("Invalid collaboration access policy entry.");
+                list.Add(s);
+            }
+            return list;
+        }
 
         /// One message from the page. source is the sender's URL; only the editor page is heard.
         public void Receive(string source, string body)
@@ -501,8 +516,14 @@ namespace Waffle.Windows
                 // A socket lanConnect opened (LanSockets.cs): no reply, its events say what happens.
                 case "lanSend": case "lanClose":
                     if (!request.TryGetValue("socket", out var socket) || !(socket is double number) || number < 1 || number > int.MaxValue) return;
-                    if (action == "lanSend") lanSockets.Send((int)number, Str(request, "data"));
+                    if (action == "lanSend") lanSockets.Send((int)number, Str(request, "data"), True(request, "binary"));
                     else lanSockets.Close((int)number, false);
+                    return;
+                // A managed SSH tunnel sshConnect opened (LanSockets.cs / SshTunnels): no reply, its events say what happens.
+                case "sshSend": case "sshClose":
+                    if (!request.TryGetValue("socket", out var sshSock) || !(sshSock is double sshNum) || sshNum < 1 || sshNum > int.MaxValue) return;
+                    if (action == "sshSend") sshTunnels.Send((int)sshNum, Str(request, "data"), True(request, "binary"));
+                    else sshTunnels.Close((int)sshNum, false);
                     return;
             }
             object rawId;
@@ -654,13 +675,16 @@ namespace Waffle.Windows
                     var relay = Lan;
                     var generation = pageGeneration;
                     string room = Str(request, "room"), salt = Str(request, "salt"), name = Str(request, "name"), peer = Str(request, "host");
+                    bool includeTailscale = Flag(request, "includeTailscale", true);
+                    List<string> allowCidrs = action == "lanStart" ? StrList(request, "allowCidrs") : null;
+                    List<string> blockCidrs = action == "lanStart" ? StrList(request, "blockCidrs") : null;
                     Action job = () =>
                     {
                         object result = null;
                         string error = null;
                         try
                         {
-                            result = action == "lanStart" ? relay.Start(room, salt, name)
+                            result = action == "lanStart" ? relay.Start(room, salt, name, includeTailscale: includeTailscale, allowCidrs: allowCidrs, blockCidrs: blockCidrs, host: peer)
                                 : action == "lanHost" ? relay.SetHost(peer)
                                 : action == "lanStop" ? relay.Stop()
                                 : relay.Browse();
@@ -674,8 +698,11 @@ namespace Waffle.Windows
                 case "lanConnect":
                 {
                     var generation = pageGeneration;
+                    bool includeTailscale = Flag(request, "includeTailscale", true);
+                    var allowCidrs = StrList(request, "allowCidrs");
+                    var blockCidrs = StrList(request, "blockCidrs");
                     Action<Dictionary<string, object>> events = e => ui.Main(() => { if (generation == pageGeneration) ui.Post(Json.Write(e)); });
-                    lanSockets.Connect(Str(request, "url"), events).ContinueWith(task => ui.Main(() =>
+                    lanSockets.Connect(Str(request, "url"), events, includeTailscale, allowCidrs, blockCidrs).ContinueWith(task => ui.Main(() =>
                     {
                         if (task.IsFaulted)
                         {
@@ -683,9 +710,52 @@ namespace Waffle.Windows
                             if (generation == pageGeneration) Reply(id, null, failure is HostError ? failure.Message : "No Waffle session answered.");
                             return;
                         }
+                        if (task.IsCanceled)
+                        {
+                            if (generation == pageGeneration) Reply(id, null, "Connection was cancelled.");
+                            return;
+                        }
                         if (generation != pageGeneration) { lanSockets.Close(task.Result, false); return; }
                         Reply(id, new Dictionary<string, object> { { "socket", task.Result } });
                         lanSockets.Run(task.Result);
+                    }));
+                    return;
+                }
+                case "sshConnect":
+                {
+                    var generation = pageGeneration;
+                    var target = Str(request, "target");
+                    int? sshPort = null;
+                    if (request.TryGetValue("sshPort", out var rawSshPort) && rawSshPort != null)
+                    {
+                        if (!(rawSshPort is double sp) || sp != Math.Floor(sp) || sp < 1 || sp > 65535)
+                            throw new HostError("Invalid SSH port.");
+                        sshPort = (int)sp;
+                    }
+                    int remotePort = SshTunnels.DefaultRemotePort;
+                    if (request.TryGetValue("remotePort", out var rawRemotePort) && rawRemotePort != null)
+                    {
+                        if (!(rawRemotePort is double rp) || rp != Math.Floor(rp) || rp < 1 || rp > 65535)
+                            throw new HostError("Invalid remote port.");
+                        remotePort = (int)rp;
+                    }
+                    Action<Dictionary<string, object>> events = e => ui.Main(() => { if (generation == pageGeneration) ui.Post(Json.Write(e)); });
+                    sshTunnels.Connect(target, sshPort, remotePort, events).ContinueWith(task => ui.Main(() =>
+                    {
+                        if (task.IsFaulted)
+                        {
+                            var failure = task.Exception.InnerException;
+                            if (generation == pageGeneration) Reply(id, null, failure is HostError ? failure.Message : "SSH tunnel could not connect.");
+                            return;
+                        }
+                        if (task.IsCanceled)
+                        {
+                            if (generation == pageGeneration) Reply(id, null, "SSH tunnel was cancelled.");
+                            return;
+                        }
+                        if (generation != pageGeneration) { sshTunnels.Close(task.Result.Socket, false); return; }
+                        Reply(id, new Dictionary<string, object> { { "socket", task.Result.Socket }, { "localPort", task.Result.LocalPort } });
+                        sshTunnels.Run(task.Result.Socket);
                     }));
                     return;
                 }

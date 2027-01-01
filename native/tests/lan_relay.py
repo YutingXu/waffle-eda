@@ -288,8 +288,8 @@ async def check_routing(t):
     try:
         host = await Client.open(d.port)
         hj = await host.join(t.room, t.auth, own="owner-token-0123456789")
-        assert set(hj) == {"t", "v", "id", "peers", "ice", "ttl", "owner"}, ("joined keys", hj)
-        assert hj["v"] == 2 and CID.match(hj["id"]) and hj["peers"] == [] and hj["ice"] == [] and hj["owner"] is True, hj
+        assert set(hj) == {"t", "v", "bin", "id", "peers", "ice", "ttl", "owner"}, ("joined keys", hj)
+        assert hj["v"] == 2 and hj["bin"] == 1 and CID.match(hj["id"]) and hj["peers"] == [] and hj["ice"] == [] and hj["owner"] is True, hj
         assert isinstance(hj["ttl"], int), hj
         g1 = await Client.open(d.port)
         await g1.send({"t": "info"})
@@ -738,7 +738,79 @@ async def check_stop(t):
         d.kill()
 
 
-CHECKS = [check_replies, check_info, check_join_rules, check_routing, check_owner_pinned, check_http, check_frames,
+
+async def check_binary_frames(t):
+    """Routed binary frames (op=0x2, magic 0x51) and RFC 6455 control-frame validation across all hosts."""
+    d = await t.launch()
+    try:
+        # Pre-join binary frame closes with 1002.
+        pre = await Client.open(d.port)
+        pre.frame(CR.encode_bin(1, 0, b"early"), op=0x2)
+        await pre.writer.drain()
+        assert closed_code(await pre.expect("closed", 5)) in (1002, "eof"), "pre-join binary frame refused"
+
+        host = await Client.open(d.port)
+        hj = await host.join(t.room, t.auth, own="owner-token-0123456789")
+        g1 = await Client.open(d.port)
+        j1 = await g1.join(t.room, t.auth)
+        g2 = await Client.open(d.port)
+        j2 = await g2.join(t.room, t.auth)
+        for c in (host, g1):
+            while await c.nothing(0.15, ignore=()) is not None:
+                pass
+
+        # Broadcast preserving COMPRESSED flag (0x08), no echo.
+        host.frame(CR.encode_bin(1, 0x08, b"lan-bin-broadcast"), op=0x2)
+        await host.writer.drain()
+        for c in (g1, g2):
+            op, data = await c.frames(5)
+            assert op == 0x2, (op, data)
+            dec = CR.decode_bin(data)
+            assert dec == {"lane": 1, "flags": R.BIN_FLAG_HAS_SENDER | 0x08, "from": hj["id"], "payload": b"lan-bin-broadcast"}, dec
+        assert await host.nothing(0.2) is None, "no echo on binary broadcast"
+
+        # Unicast list deduplicated, ignores self and unknown CIDs.
+        g1.frame(CR.encode_bin(3, 0, b"only-g2", to=[j2["id"], j2["id"], j1["id"], "c0000000000000000"]), op=0x2)
+        await g1.writer.drain()
+        op, data = await g2.frames(5)
+        assert op == 0x2 and CR.decode_bin(data) == {"lane": 3, "flags": R.BIN_FLAG_HAS_SENDER, "from": j1["id"], "payload": b"only-g2"}
+        assert await g2.nothing(0.2) is None and await host.nothing(0.2) is None, "unicast binary reaches target once"
+
+        # Malformed 0x51 headers close with 1002; unknown magic closes with 1003.
+        for label, bad_raw, codes in (
+            ("short-0x51", bytes([R.BIN_MAGIC_VER, 1, 1]), (1002, "eof")),
+            ("bad-lane", bytes([R.BIN_MAGIC_VER, 4, 1, 0]) + b"x", (1002, "eof")),
+            ("client-has-sender", bytes([R.BIN_MAGIC_VER, 1, R.BIN_FLAG_HAS_SENDER | 1, 0]), (1002, "eof")),
+            ("broadcast-nonzero-addr", bytes([R.BIN_MAGIC_VER, 1, R.BIN_FLAG_BROADCAST, 1]) + b"x", (1002, "eof")),
+            ("unknown-magic", b"\x99\x01\x01\x00", (1003, "eof")),
+        ):
+            bad = await Client.open(d.port)
+            await bad.join(t.room, t.auth)
+            bad.frame(bad_raw, op=0x2)
+            try:
+                await bad.writer.drain()
+            except ConnectionError:
+                pass
+            assert closed_code(await bad.expect("closed", 5)) in codes, label
+
+        # RFC 6455 control-frame validation: fragmented ping and >125-byte ping close with 1002.
+        for label, payload, fin in (("frag-ping", b"hi", False), ("big-ping", b"p" * 126, True)):
+            bad = await Client.open(d.port)
+            await bad.join(t.room, t.auth)
+            bad.frame(payload, op=0x9, fin=fin)
+            try:
+                await bad.writer.drain()
+            except ConnectionError:
+                pass
+            assert closed_code(await bad.expect("closed", 5)) in (1002, "eof"), label
+
+        for c in (host, g1, g2):
+            c.close()
+    finally:
+        d.kill()
+
+
+CHECKS = [check_replies, check_info, check_join_rules, check_routing, check_binary_frames, check_owner_pinned, check_http, check_frames,
           check_capacity, check_join_timeout, check_idle, check_room_joins, check_joins, check_per_address,
           check_connections, check_rate, check_rate_bytes, check_stall, check_quiet_room, check_ping, check_stop]
 
@@ -897,7 +969,63 @@ def linux_unit():
         raise AssertionError("a bad session id is refused")
     except ValueError as e:
         assert str(e) == "Not a session id.", e
-    return "addresses, avahi parsing, loopback binding"
+    # Tailscale detection vs ISP CGNAT and generic VPNs.
+    with tempfile.TemporaryDirectory() as sysfs2:
+        for name, device in (("eth0", True), ("tailscale0", False), ("wg0", False), ("tun0", False)):
+            os.makedirs(os.path.join(sysfs2, name, "device") if device else os.path.join(sysfs2, name))
+        ts_links = json.dumps([
+            {"ifname": "eth0", "flags": ["BROADCAST", "UP"], "operstate": "UP", "link_type": "ether",
+             "addr_info": [{"local": "192.168.1.20"}, {"local": "100.64.12.34"}]},   # ISP CGNAT on physical NIC
+            {"ifname": "wg0", "flags": ["POINTOPOINT", "UP"], "operstate": "UP", "link_type": "none",
+             "addr_info": [{"local": "100.64.99.1"}, {"local": "fd7a:115c:a1e0::9"}]},   # generic VPN
+            {"ifname": "tailscale0", "flags": ["POINTOPOINT", "UP"], "operstate": "UP", "link_type": "none",
+             "addr_info": [{"local": "fd7a:115c:a1e0::42"}, {"local": "100.101.102.103"}, {"local": "192.168.5.5"}]},
+        ])
+        routes2 = json.dumps([{"dst": "default", "gateway": "192.168.1.1", "dev": "eth0", "metric": 100}])
+        no_ts = L.discover_networks(ts_links, routes2, sysfs2, include_tailscale=False)
+        assert no_ts["addresses"] == ["192.168.1.20"] and no_ts["tailscale"] == [], ("ISP CGNAT and tailscale0 excluded when off", no_ts)
+        with_ts = L.discover_networks(ts_links, routes2, sysfs2, include_tailscale=True)
+        assert with_ts["addresses"] == ["192.168.1.20", "100.101.102.103", "fd7a:115c:a1e0::42"], ("LAN first, then Tailscale v4/v6; no ISP CGNAT or wg0", with_ts)
+        assert with_ts["primary"] == "192.168.1.20", "physical LAN ranks ahead of Tailscale for primary"
+        assert with_ts["networks"] == [
+            {"address": "192.168.1.20", "kind": "lan"},
+            {"address": "100.101.102.103", "kind": "tailscale"},
+            {"address": "fd7a:115c:a1e0::42", "kind": "tailscale"},
+        ], with_ts
+        # Tailscale-only host promotes Tailscale IPv4 to primary; DOWN tailscale0 is ignored.
+        ts_only = json.dumps([json.loads(ts_links)[2]])
+        assert L.discover_networks(ts_only, "[]", sysfs2, include_tailscale=True)["primary"] == "100.101.102.103"
+        ts_down = json.dumps([{**json.loads(ts_links)[2], "operstate": "DOWN"}])
+        assert L.discover_networks(ts_down, "[]", sysfs2, include_tailscale=True)["addresses"] == []
+
+    # CIDR allow/blocklist helpers.
+    allow_n = L.parse_cidrs(["10.0.0.0/8", "fd7a:115c:a1e0::/48"])
+    block_n = L.parse_cidrs(["10.1.2.0/24"])
+    assert L.cidr_allowed("10.1.3.4", allow_n, block_n) is True
+    assert L.cidr_allowed("10.1.2.4", allow_n, block_n) is False
+    assert L.cidr_allowed("::ffff:10.1.2.4", allow_n, block_n) is False
+    assert L.cidr_allowed("127.0.0.1", allow_n, block_n) is True
+    assert L.cidr_allowed("192.168.1.20", allow_n, block_n) is False
+
+    # SSH target validation & argv construction (no shell, strict metacharacter rejection).
+    assert L.parse_ssh_target("ssh://dgx") == ("dgx", None, L.PORT)
+    assert L.parse_ssh_target("ssh://alice@dgx.ts.net:2222/49000") == ("alice@dgx.ts.net", 2222, 49000)
+    assert L.parse_ssh_target("alice@100.64.1.5", remote_port=48765, ssh_port=22) == ("alice@100.64.1.5", 22, 48765)
+    assert L.parse_ssh_target("ssh://alice@[fd7a:115c:a1e0::1]:22/48765") == ("alice@fd7a:115c:a1e0::1", 22, 48765)
+    assert L.parse_ssh_target("alice@fd7a:115c:a1e0::1") == ("alice@fd7a:115c:a1e0::1", None, L.PORT)
+    for bad_target in ("", "-oProxyCommand=id", "ssh://-bad", "alice@-host", "dgx;id", "dgx|cat", "dgx name",
+                       "dgx'x", "a..b", "http://dgx", "a@b@dgx", "ssh://dgx:0", "ssh://dgx:65536",
+                       "ssh://dgx/0", "ssh://dgx/48765/extra", "dgx\nid"):
+        try:
+            L.parse_ssh_target(bad_target)
+            raise AssertionError("expected ValueError for bad SSH target: %r" % (bad_target,))
+        except ValueError:
+            pass
+    argv = L.build_ssh_argv("/usr/bin/ssh", "alice@dgx", 51234, 48765, ssh_port=2222)
+    assert argv[:4] == ["/usr/bin/ssh", "-N", "-T", "-o"] and "BatchMode=yes" in argv and "ExitOnForwardFailure=yes" in argv
+    assert argv[-5:] == ["-p", "2222", "-L", "127.0.0.1:51234:127.0.0.1:48765", "--", "alice@dgx"][-5:]
+    assert argv[-4:] == ["-L", "127.0.0.1:51234:127.0.0.1:48765", "--", "alice@dgx"]
+    return "addresses, tailscale vs CGNAT, CIDR, SSH validation, avahi parsing, loopback binding"
 
 
 # The default port is taken (another window or app already shares on this network): a second relay must
@@ -906,6 +1034,35 @@ def linux_unit():
 FALLBACK_DRIVER = r'''
 import Foundation
 let a = CommandLine.arguments
+// Pure macOS unit checks: Tailscale utun* (requires both v6 ULA + v4 CGNAT) vs ISP CGNAT on en0, and SshTunnels validation.
+let upFlag = Int32(IFF_UP)
+let samples: [LanRelay.InterfaceAddress] = [
+    .init(name: "en0", flags: upFlag, ip: LanIP.parse("192.168.1.20")!),
+    .init(name: "en0", flags: upFlag, ip: LanIP.parse("100.64.12.34")!),          // ISP CGNAT on physical NIC: never Tailscale
+    .init(name: "utun2", flags: upFlag, ip: LanIP.parse("100.64.55.1")!),         // CGNAT-only VPN utun: not Tailscale
+    .init(name: "utun3", flags: upFlag, ip: LanIP.parse("100.101.102.103")!),     // real Tailscale utun (both v4 + v6)
+    .init(name: "utun3", flags: upFlag, ip: LanIP.parse("fd7a:115c:a1e0::42")!),
+]
+let invOn = LanRelay.classifyInterfaces(samples, includeTailscale: true)
+precondition(invOn.lan == ["192.168.1.20"], "en0 LAN only, no ISP CGNAT: \(invOn.lan)")
+precondition(invOn.tailscale == ["100.101.102.103", "fd7a:115c:a1e0::42"], "dual-stack Tailscale utun only: \(invOn.tailscale)")
+let invOff = LanRelay.classifyInterfaces(samples, includeTailscale: false)
+precondition(invOff.lan == ["192.168.1.20"] && invOff.tailscale.isEmpty, "Tailscale disabled: \(invOff)")
+precondition(SshTunnels.validateTarget("dgx") && SshTunnels.validateTarget("alice@dgx.ts.net") &&
+             SshTunnels.validateTarget("alice@[fd7a:115c:a1e0::1]") && SshTunnels.validateTarget("alice@fd7a:115c:a1e0::1") &&
+             SshTunnels.validateTarget("[fd7a:115c:a1e0::1]") && SshTunnels.validateTarget("fd7a:115c:a1e0::1"))
+precondition(SshTunnels.normalizeTarget("alice@[fd7a:115c:a1e0::1]") == "alice@fd7a:115c:a1e0::1")
+precondition(SshTunnels.normalizeTarget("[fd7a:115c:a1e0::1]") == "fd7a:115c:a1e0::1")
+precondition(SshTunnels.normalizeTarget("fd7a:115c:a1e0::1") == "fd7a:115c:a1e0::1")
+for bad in ["", "-oProxyCommand=id", "alice@-bad", "dgx;id", "dgx name", "a..b", "a@b@c", "alice@[not-v6]", "alice@[fd7a::1", "fd7a::1]", "fd7a::1%utun0", "192.168.1.1:22"] {
+    precondition(!SshTunnels.validateTarget(bad), "rejected bad SSH target: \(bad)")
+}
+let sshArgs = SshTunnels.buildArguments(target: "alice@dgx", sshPort: 2222, localPort: 51234, remotePort: 48765)
+precondition(sshArgs.contains("BatchMode=yes") && sshArgs.contains("ExitOnForwardFailure=yes") && sshArgs.suffix(4) == ["-L", "127.0.0.1:51234:127.0.0.1:48765", "--", "alice@dgx"])
+let sshV6Args = SshTunnels.buildArguments(target: "alice@[fd7a:115c:a1e0::1]", sshPort: nil, localPort: 51235, remotePort: 48765)
+precondition(sshV6Args.suffix(2) == ["--", "alice@fd7a:115c:a1e0::1"], "brackets stripped before passing to /usr/bin/ssh: \(sshV6Args)")
+let sshBareV6Args = SshTunnels.buildArguments(target: "fd7a:115c:a1e0::1", sshPort: nil, localPort: 51236, remotePort: 48765)
+precondition(sshBareV6Args.suffix(2) == ["--", "fd7a:115c:a1e0::1"], "bare IPv6 passed cleanly to /usr/bin/ssh: \(sshBareV6Args)")
 let first = LanRelay(), second = LanRelay()
 first.start(room: a[1], salt: a[2], name: "First", advertise: false, loopbackOnly: true) { r in
     guard case .success(let one) = r else { print("ERROR first \(r)"); fflush(stdout); exit(1) }

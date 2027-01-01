@@ -432,6 +432,7 @@
     if (message.type === "toolWindow") return window.__waffleToolWindowEvent(message.event);
     if (message.type === "agentEvent") return dispatchAgentEvent(message.event);
     if (message.type === "lanSocket") return lanSocketEvent(message);
+    if (message.type === "sshSocket") return sshSocketEvent(message);
     if (message.type === "copyNativeDocuments") {
       if (typeof message.error === "string") return globalThis.WaffleNavHost?.info(message.error);
       if (Array.isArray(message.files)) return window.__waffleCopyNativeDocuments?.(message.files);
@@ -443,39 +444,117 @@
     else if (message.command === "save-for-close") window.__waffleSaveForClose(true);
     else if (typeof message.command === "string") window.dispatchEvent(new CustomEvent("atrium-command",{detail:message.command}));
   });
-  // Same-network WebSockets through the Windows host (LanSockets.cs): a secure page cannot open ws://
-  // to this computer or the local network itself (mixed content, local network access checks). The
-  // host connects only to ws:// on loopback or a private address. lanOpen(url) gives the socket shape
-  // WaffleCollabPair.socketClass wraps as a WebSocket, or null when nothing answered.
+  // Same-network WebSockets through the Windows host (LanSockets.cs) and managed SSH tunnels across
+  // macOS, Linux, and Windows: lanOpen(url) and sshOpen(url) give the socket shape WaffleCollabPair
+  // socketClass wraps as a WebSocket, supporting text and binary frames and propagating refusals.
   const lanSockets = new Map();
-  async function lanOpen(url) {
-    const opened = await request("lanConnect", {url: String(url)}).catch(() => null);
-    if (typeof opened?.socket !== "number") return null;
+  const sshSockets = new Map();
+  function hostBytesToBase64(u8) {
+    if (typeof u8.toBase64 === "function") return u8.toBase64();
+    const chunks = [], size = 24 * 1024;
+    for (let i = 0; i < u8.length; i += size) chunks.push(btoa(String.fromCharCode(...u8.subarray(i, i + size))));
+    return chunks.join("");
+  }
+  function hostBase64ToBytes(data) {
+    if (typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(data);
+    const text = atob(data), out = new Uint8Array(text.length);
+    for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i);
+    return out;
+  }
+  function parseSshUrl(raw) {
+    if (raw && typeof raw === "object") {
+      if (typeof raw.url === "string") return parseSshUrl(raw.url);
+      if (typeof raw.target === "string") {
+        const remote = raw.remotePort == null ? 48765 : Number(raw.remotePort);
+        const port = raw.sshPort == null ? undefined : Number(raw.sshPort);
+        return parseSshUrl("ssh://" + raw.target + (port ? ":" + port : "") + "/" + remote);
+      }
+    }
+    const s = String(raw || "").trim();
+    if (!/^ssh:\/\//i.test(s) || s.length > 320 || /[\s"'`;\&|$\\<>?#\x00-\x1f\x7f*]/.test(s))
+      throw Error("Enter an SSH target such as ssh://host or ssh://user@host.");
+    let rest = s.slice(6), remotePort = 48765, sshPort;
+    const slash = rest.indexOf("/");
+    if (slash >= 0) {
+      const rp = rest.slice(slash + 1);
+      if (!/^[1-9]\d{0,4}$/.test(rp) || Number(rp) > 65535) throw Error("Enter a valid remote port (1–65535) for the SSH target.");
+      remotePort = Number(rp);
+      rest = rest.slice(0, slash);
+    }
+    let user = "";
+    const at = rest.indexOf("@");
+    if (at >= 0) {
+      if (rest.indexOf("@", at + 1) >= 0) throw Error("Enter a valid SSH target.");
+      user = rest.slice(0, at);
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(user)) throw Error("Invalid SSH username.");
+      rest = rest.slice(at + 1);
+    }
+    let host = rest;
+    if (rest.startsWith("[")) {
+      const m = /^\[([0-9a-fA-F:.]+)\](?::([1-9]\d{0,4}))?$/.exec(rest);
+      if (!m || (m[2] && Number(m[2]) > 65535)) throw Error("Invalid SSH host address.");
+      host = m[1];
+      if (m[2]) sshPort = Number(m[2]);
+    } else {
+      const m = /^([A-Za-z0-9][A-Za-z0-9._-]{0,252})(?::([1-9]\d{0,4}))?$/.exec(rest);
+      if (!m || (m[2] && Number(m[2]) > 65535)) throw Error("Invalid SSH host address.");
+      host = m[1];
+      if (m[2]) sshPort = Number(m[2]);
+    }
+    return {url: s, target: (user ? user + "@" : "") + host, remotePort, ...(sshPort ? {sshPort} : {})};
+  }
+  async function openHostSocket(sockets, actions, payload) {
+    const opened = await request(actions.connect, payload);
+    if (typeof opened?.socket !== "number") throw Error(opened?.error || "The host did not open the socket.");
     const id = opened.socket;
-    const s = {onmessage: null, onclose: null, bufferedAmount: 0, open: true,
-      send(text) {
+    const s = {onmessage: null, onclose: null, onerror: null, bufferedAmount: 0, open: true,
+      send(data) {
         if (!s.open) return;
-        text = String(text);
+        if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+          const u8 = data instanceof Uint8Array ? data : data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+          s.bufferedAmount += u8.byteLength;
+          send(stringify({action: actions.send, socket: id, data: hostBytesToBase64(u8), binary: true}));
+          return;
+        }
+        const text = String(data);
         s.bufferedAmount += text.length;   // the host reports each send as it leaves (drain)
-        send(stringify({action: "lanSend", socket: id, data: text}));
+        send(stringify({action: actions.send, socket: id, data: text}));
       },
       close() {
         if (!s.open) return;
         s.open = false;
-        lanSockets.delete(id);
-        send(stringify({action: "lanClose", socket: id}));
+        sockets.delete(id);
+        send(stringify({action: actions.close, socket: id}));
         Promise.resolve().then(() => s.onclose?.());
       }};
-    lanSockets.set(id, s);
+    sockets.set(id, s);
     return s;
   }
-  function lanSocketEvent(m) {
-    const s = lanSockets.get(m.socket);
-    if (!s) return;
-    if (m.event === "message" && typeof m.data === "string") s.onmessage?.(m.data);
-    else if (m.event === "drain" && typeof m.bytes === "number") s.bufferedAmount = Math.max(0, s.bufferedAmount - m.bytes);
-    else if (m.event === "close") { lanSockets.delete(m.socket); s.open = false; s.onclose?.(); }
+  async function lanOpen(url, options) {
+    const payload = {url: String(url)};
+    if (options && typeof options === "object") {
+      if (typeof options.includeTailscale === "boolean") payload.includeTailscale = options.includeTailscale;
+      if (Array.isArray(options.allowCidrs)) payload.allowCidrs = options.allowCidrs.map(String);
+      if (Array.isArray(options.blockCidrs)) payload.blockCidrs = options.blockCidrs.map(String);
+    }
+    return openHostSocket(lanSockets, {connect: "lanConnect", send: "lanSend", close: "lanClose"}, payload);
   }
+  async function sshOpen(url) {
+    return openHostSocket(sshSockets, {connect: "sshConnect", send: "sshSend", close: "sshClose"}, parseSshUrl(url));
+  }
+  function hostSocketEvent(sockets, m) {
+    if (!m || typeof m !== "object") return;
+    const s = sockets.get(m.socket);
+    if (!s) return;
+    if (m.event === "message" && typeof m.data === "string") s.onmessage?.(m.binary === true ? hostBase64ToBytes(m.data) : m.data);
+    else if (m.event === "drain" && typeof m.bytes === "number") s.bufferedAmount = Math.max(0, s.bufferedAmount - m.bytes);
+    else if (m.event === "error") s.onerror?.(Error(typeof m.error === "string" && m.error ? m.error : "The connection failed."));
+    else if (m.event === "close") { sockets.delete(m.socket); s.open = false; s.onclose?.(typeof m.reason === "string" && m.reason ? {reason: m.reason} : undefined); }
+  }
+  function lanSocketEvent(m) { hostSocketEvent(lanSockets, m); }
+  function sshSocketEvent(m) { hostSocketEvent(sshSockets, m); }
+  window.__waffleLanSocketEvent = lanSocketEvent;
+  window.__waffleSshSocketEvent = sshSocketEvent;
   window.__waffleFolderChanged = detail => window.dispatchEvent(new CustomEvent("folderChanged", {detail}));
   const probePaths = paths => Array.isArray(paths) ? paths.filter(p => typeof p === "string").slice(0, 16) : [];
   const choosePayload = (key, o) => ({[key]: String(o?.id ?? ""), name: String(o?.name ?? "").slice(0, 80), ...(typeof o?.path === "string" ? {path: o.path} : {})});
@@ -957,12 +1036,39 @@
     // shares a session as "Visible on this network". The Windows host answers these calls, but stays
     // off (the editor shows a note) until docs/windows.md#same-network-sessions passes on Windows.
     lanAvailable: !webview,
-    lanStart(room,salt,name){return request("lanStart",{room:String(room),salt:String(salt),name:String(name||"")});},
+    lanStart(room,salt,name,options){
+      const payload = {room:String(room),salt:String(salt),name:String(name||"")};
+      if (options && typeof options === "object") {
+        if (typeof options.includeTailscale === "boolean") payload.includeTailscale = options.includeTailscale;
+        if (Array.isArray(options.allowCidrs)) payload.allowCidrs = options.allowCidrs.map(String);
+        if (Array.isArray(options.blockCidrs)) payload.blockCidrs = options.blockCidrs.map(String);
+        if (typeof options.host === "string" && options.host) payload.host = options.host;
+      }
+      return request("lanStart",payload);
+    },
     lanHost(host){return request("lanHost",{host:String(host)});},
     lanStop(){return request("lanStop");},
     lanBrowse(){return request("lanBrowse");},
     // The WebSocket class for ws:// on this network (Windows): the editor's own look-alike over the host's socket.
-    ...(webview ? {async lanSocket(){return (globalThis.WaffleCollabPair || await globalThis.WaffleLazy.need("WaffleCollabPair")).socketClass(lanOpen);}} : {}),
+    ...(webview ? {async lanSocket(options){return (globalThis.WaffleCollabPair || await globalThis.WaffleLazy.need("WaffleCollabPair")).socketClass(url => lanOpen(url, options));}} : {}),
+    // Managed SSH tunnels across macOS, Linux, and Windows (ssh://[user@]host[:sshPort][/remotePort]).
+    sshAvailable: true,
+    sshConnect(target,remotePort,sshPort){
+      const payload = typeof target === "string" && /^ssh:\/\//i.test(target.trim())
+        ? parseSshUrl(target)
+        : parseSshUrl(typeof target === "object" && target ? target : {target, remotePort, sshPort});
+      return request("sshConnect",payload);
+    },
+    sshSend(socket,data){
+      if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+        const u8 = data instanceof Uint8Array ? data : data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+        send(stringify({action:"sshSend",socket:Number(socket),data:hostBytesToBase64(u8),binary:true}));
+        return;
+      }
+      send(stringify({action:"sshSend",socket:Number(socket),data:String(data)}));
+    },
+    sshClose(socket){send(stringify({action:"sshClose",socket:Number(socket)}));},
+    async sshSocket(){return (globalThis.WaffleCollabPair || await globalThis.WaffleLazy.need("WaffleCollabPair")).socketClass(sshOpen);},
     setDirty(dirty, projectName, editors) {
       const host = globalThis.WaffleNavHost;
       const activeId = globalThis.WaffleForeignDrafts?.needsReview(host) && host.importSession?.()?.id;

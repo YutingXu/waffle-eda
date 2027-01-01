@@ -66,7 +66,6 @@
   "packages/collab-ui/collab-lock.js|catch": 10,
   "packages/collab-ui/collab-lock.js|dependency": 9,
   "packages/collab-ui/collab-object-motion.js|dependency": 4,
-  "packages/collab-ui/collab-pair.js|.catch": 1,
   "packages/collab-ui/collab-pair.js|catch": 5,
   "packages/collab-ui/collab-presence.js|.catch": 4,
   "packages/collab-ui/collab-presence.js|catch": 30,

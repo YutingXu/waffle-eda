@@ -56,7 +56,7 @@ class Client:
         self.frame(json.dumps(obj).encode())
         await self.writer.drain()
 
-    async def recv(self, timeout=2.0):
+    async def recv_frame(self, timeout=2.0):
         head = await asyncio.wait_for(self.reader.readexactly(2), timeout)
         op, n = head[0] & 0x0F, head[1] & 0x7F
         if n == 126:
@@ -64,8 +64,14 @@ class Client:
         elif n == 127:
             n = struct.unpack("!Q", await self.reader.readexactly(8))[0]
         data = await self.reader.readexactly(n)
+        return op, data
+
+    async def recv(self, timeout=2.0):
+        op, data = await self.recv_frame(timeout)
         if op == 0x8:
             return {"closed": struct.unpack("!H", data[:2])[0] if len(data) >= 2 else None}
+        if op == 0x2:
+            return {"bin": data}
         return json.loads(data)
 
     async def next(self, kind, timeout=2.0):
@@ -137,7 +143,64 @@ async def http(port, path, headers=""):
     return head.decode("latin-1"), body
 
 
+
+def encode_bin(lane, flags, payload, to=()):
+    if to:
+        body = bytearray((R.BIN_MAGIC_VER, lane, (flags & ~0x03) | R.BIN_FLAG_UNICAST, len(to)))
+        for cid in to:
+            raw = cid.encode("ascii")
+            body.append(len(raw))
+            body.extend(raw)
+        body.extend(payload)
+        return bytes(body)
+    return bytes((R.BIN_MAGIC_VER, lane, (flags & ~0x03) | R.BIN_FLAG_BROADCAST, 0)) + payload
+
+
+def decode_bin(raw):
+    assert len(raw) >= 5 and raw[0] == R.BIN_MAGIC_VER and (raw[2] & R.BIN_FLAG_HAS_SENDER), raw
+    n = raw[3]
+    assert len(raw) >= 4 + n, raw
+    return {"lane": raw[1], "flags": raw[2], "from": raw[4:4 + n].decode("ascii"), "payload": raw[4 + n:]}
+
+
+def unit_checks():
+    """In-memory checks that require no sockets: CIDR policy, IPv4-mapped IPv6, reload() OSError safety."""
+    import tempfile
+    # CIDR allowlist/blocklist precedence + IPv4-mapped IPv6 normalization + LAN loopback rule.
+    pol = R.Relay(quiet=True, allow_cidrs=["10.0.0.0/8", "fd7a:115c:a1e0::/48", "::ffff:192.168.1.0/120"],
+                  block_cidrs=["10.1.2.0/24", "fd7a:115c:a1e0:1::/64"])
+    assert pol.ip_allowed("10.1.3.4") is True
+    assert pol.ip_allowed("10.1.2.4") is False, "blocklist CIDR overrides allowlist CIDR"
+    assert pol.ip_allowed("::ffff:10.1.2.4") is False, "IPv4-mapped IPv6 cannot bypass IPv4 blocklist"
+    assert pol.ip_allowed("::ffff:10.1.3.4") is True
+    assert pol.ip_allowed("192.168.1.55") is True, "::ffff:192.168.1.0/120 allowlist normalizes to IPv4"
+    assert pol.ip_allowed("fd7a:115c:a1e0:2::1") is True
+    assert pol.ip_allowed("fd7a:115c:a1e0:1::1") is False, "IPv6 blocklist overrides allowlist"
+    assert pol.ip_allowed("203.0.113.9") is False
+    assert pol.ip_allowed("127.0.0.1") is False, "non-LAN relay enforces allowlist on loopback too"
+    lan_pol = R.Relay(quiet=True, lan={"room": "a" * 64, "salt": "S" * 22, "name": "Bench", "host": None},
+                      allow_cidrs=["10.0.0.0/8"], block_cidrs=["127.0.0.0/8"])
+    assert lan_pol.ip_allowed("127.0.0.1") is True, "LAN mode always permits loopback for the host window"
+    assert lan_pol.ip_allowed("10.2.3.4") is True
+    assert lan_pol.ip_allowed("192.168.1.5") is False
+
+    # reload() handles OSError and UnicodeDecodeError without raising or wiping previously loaded hosts.
+    with tempfile.TemporaryDirectory() as tmp:
+        hosts_path = os.path.join(tmp, "hosts")
+        alice_digest = hashlib.sha256(b"alice-host-token").hexdigest()
+        open(hosts_path, "w").write(alice_digest + " Alice\n")
+        rel = R.Relay(quiet=True, hosts_file=hosts_path)
+        assert rel.hosts == {alice_digest: "Alice"}, rel.hosts
+        os.unlink(hosts_path)
+        rel.reload()
+        assert rel.hosts == {alice_digest: "Alice"}, "OSError during reload() keeps previous hosts intact"
+        open(hosts_path, "wb").write(b"\xff\xfeinvalid-utf8")
+        rel.reload()
+        assert rel.hosts == {alice_digest: "Alice"}, "UnicodeDecodeError during reload() keeps previous hosts intact"
+
+
 async def main():
+    unit_checks()
     secret = b"0123456789abcdef0123456789abcdef"
     R.Limits.rooms_per_address = 1000   # every test client is 127.0.0.1; the limit is tested on its own below
     relay = R.Relay(quiet=True, turn=R.Turn(secret, "turn.example.org", ttl=600))
@@ -162,7 +225,7 @@ async def main():
     # Two peers in a room: connection ids, the newcomer learns who is there, the others hear of it.
     a, b, x = await Client.open(port), await Client.open(port), await Client.open(port)
     ja = await a.join(room, auth, own="host-owner-token-0123456789")
-    assert R.CID.match(ja["id"]) and ja["peers"] == [] and ja["v"] == 2 and ja["owner"] is True, ja
+    assert R.CID.match(ja["id"]) and ja["peers"] == [] and ja["v"] == 2 and ja["bin"] == 1 and ja["owner"] is True, ja
     assert ja["ice"] == [{"urls": ["stun:turn.example.org:3478"]}], "STUN only: no TURN for a room with nobody else in it"
     await a.send({"t": "ice"})
     assert await a.nothing() is None, "nor on request"
@@ -488,9 +551,179 @@ async def main():
         await revoked.send({"t": "join", "room": rr, "auth": ra, "v": 2, "host": "alice-host-token"})
         assert "private" in (await revoked.next("error"))["e"], "a removed host can no longer open sessions"
         assert json.loads((await http(port_box[0], "/healthz"))[1])["mode"] == "private"
+        # reload() OSError on a live private relay preserves active hosts.
+        open(hosts, "w").write(hashlib.sha256(b"alice-host-token").hexdigest() + " Alice\n")
+        private.reload()
+        os.unlink(hosts)
+        private.reload()
+        still_ok = await Client.open(port_box[0]); sr2, sa2 = room_for(b"private-oserror")
+        assert (await still_ok.join(sr2, sa2, own="alice-owner-token-0123456789", host="alice-host-token"))["owner"] is True
+        still_ok.writer.close()
         ptask.cancel()
-    print("collab-relay: ok (join token, room isolation, addressed messages, signalling, no echo, framing, "
-          "rate slowing, per-peer queues, memory and read budgets, joins per room, room, owner and address limits, IPv6 /64, vouched TURN, TURN quotas and off switch, private hosts, /healthz, /join, --dev)")
+
+    # Track B regressions: binary frames (0x51), RFC 6455 control-frame DoS, Peer.total == 0,
+    # pre-handshake per_address, and live CIDR allow/block (+ trust_proxy X-Forwarded-For).
+    reg = R.Relay(quiet=True)
+    port_box, started = [], asyncio.Event()
+    rtask = asyncio.create_task(R.run("127.0.0.1", 0, quiet=True, relay=reg, ready=lambda p: (port_box.append(p), started.set())))
+    await started.wait()
+    rport = port_box[0]
+    br, ba = room_for(b"binary-room")
+    br2, ba2 = room_for(b"binary-other")
+
+    # Pre-join binary frame closes with 1002.
+    pre_bin = await Client.open(rport)
+    pre_bin.frame(encode_bin(1, 0, b"early"), op=0x2)
+    await pre_bin.writer.drain()
+    assert await pre_bin.closed() in (1002, "eof"), "pre-join binary frame refused"
+
+    # Broadcast (preserving COMPRESSED flag 0x08), unicast dedup, no echo, room isolation.
+    ba1, ba2c, ba3, bx = await Client.open(rport), await Client.open(rport), await Client.open(rport), await Client.open(rport)
+    jb1 = await ba1.join(br, ba); jb2 = await ba2c.join(br, ba); jb3 = await ba3.join(br, ba); await bx.join(br2, ba2)
+    ba1.frame(encode_bin(1, 0x08, b"hello-bin"), op=0x2)
+    await ba1.writer.drain()
+    for peer_c in (ba2c, ba3):
+        got = await peer_c.recv()
+        while "bin" not in got:
+            got = await peer_c.recv()
+        dec = decode_bin(got["bin"])
+        assert dec == {"lane": 1, "flags": R.BIN_FLAG_HAS_SENDER | 0x08, "from": jb1["id"], "payload": b"hello-bin"}, dec
+    assert await ba1.nothing() is None and await bx.nothing() is None, "binary broadcast has no echo and stays in room"
+    ba1.frame(encode_bin(3, 0, b"only-3", to=[jb3["id"], jb3["id"], jb1["id"], "c0000000000000000"]), op=0x2)
+    await ba1.writer.drain()
+    got3 = await ba3.recv()
+    assert decode_bin(got3["bin"]) == {"lane": 3, "flags": R.BIN_FLAG_HAS_SENDER, "from": jb1["id"], "payload": b"only-3"}
+    assert await ba3.nothing() is None and await ba2c.nothing() is None, "binary unicast deduplicates and skips other peers"
+
+    # Transient lane (lane=2) is shed silently for a peer past queue_soft while reaching a healthy peer.
+    p2_obj = reg.rooms[br]["peers"][jb2["id"]]
+    saved_queued = p2_obj.queued
+    p2_obj.queued = R.Limits.queue_soft + 1
+    ba1.frame(encode_bin(2, 0, b"cursor-move"), op=0x2)
+    await ba1.writer.drain()
+    got_t = await ba3.recv()
+    assert decode_bin(got_t["bin"]) == {"lane": 2, "flags": R.BIN_FLAG_HAS_SENDER, "from": jb1["id"], "payload": b"cursor-move"}
+    assert await ba2c.nothing(.2) is None and not p2_obj.closing, "lane=2 shed for congested peer without cutting it off"
+    p2_obj.queued = saved_queued
+
+    # Malformed 0x51 binary headers close with 1002; unknown magic closes with 1003.
+    for bad_bin, want_codes in (
+        (bytes([R.BIN_MAGIC_VER, 1, 1]), (1002, "eof")),                       # < 4 bytes
+        (bytes([R.BIN_MAGIC_VER, 4, 1, 0]) + b"x", (1002, "eof")),             # lane > 3
+        (bytes([R.BIN_MAGIC_VER, 1, R.BIN_FLAG_HAS_SENDER | 1, 0]), (1002, "eof")),  # client sets HAS_SENDER
+        (bytes([R.BIN_MAGIC_VER, 1, R.BIN_FLAG_BROADCAST, 1]) + b"x", (1002, "eof")), # broadcast addr_field != 0
+        (bytes([R.BIN_MAGIC_VER, 1, R.BIN_FLAG_UNICAST, 1, 10]) + b"abc", (1002, "eof")), # truncated CID
+        (b"\x99\x01\x01\x00", (1003, "eof")),                              # unknown magic
+    ):
+        bc = await Client.open(rport)
+        await bc.join(br2, ba2)
+        bc.frame(bad_bin, op=0x2)
+        await bc.writer.drain()
+        assert await bc.closed() in want_codes, bad_bin
+
+    # RFC 6455 control-frame DoS: fragmented ping/close and >125-byte ping close with 1002; ping flood is throttled.
+    for desc, payload, op, fin in (
+        ("fragmented ping", b"hi", 0x9, False),
+        ("oversized ping", b"p" * 126, 0x9, True),
+        ("fragmented close", b"\x03\xe8", 0x8, False),
+    ):
+        cc = await Client.open(rport)
+        await cc.join(br2, ba2)
+        cc.frame(payload, op=op, fin=fin)
+        await cc.writer.drain()
+        assert await cc.closed() in (1002, "eof"), desc
+
+    old_rate = R.Limits.rate_messages, R.Limits.rate_window
+    R.Limits.rate_messages, R.Limits.rate_window = 10, 0.35
+    pf = await Client.open(rport)
+    await pf.join(br2, ba2)
+    t0 = time.monotonic()
+    for i in range(25):
+        pf.frame(b"p%d" % i, op=0x9)
+    await pf.writer.drain()
+    pongs = 0
+    while pongs < 25:
+        op, data = await pf.recv_frame(5.0)
+        if op == 0xA:
+            pongs += 1
+    assert time.monotonic() - t0 >= 2 * 0.35 * 0.85, "RFC 6455 ping flood is throttled"
+    pf.writer.close()
+    R.Limits.rate_messages, R.Limits.rate_window = old_rate
+
+    # Peer.total == 0 after aborting a stalled peer with queued bytes and closing all peers.
+    for c_ in (ba1, ba2c, ba3, bx):
+        c_.writer.close()
+    assert await forgotten(reg, br, 3.0) and await forgotten(reg, br2, 3.0)
+    st_r, st_a = room_for(b"peer-total-zero")
+    st1, st2 = await Client.open(rport), await Client.open(rport)
+    await st1.join(st_r, st_a); jst2 = await st2.join(st_r, st_a)
+    st2_peer = reg.rooms[st_r]["peers"][jst2["id"]]
+    st2_peer.writer.drain = lambda: asyncio.get_running_loop().create_future()
+    for i in range(5):
+        await st1.send({"t": "m", "d": "q" * 50000 + str(i)})
+    await asyncio.sleep(0.05)
+    st2_peer.abort(1013)
+    st1.writer.close(); st2.writer.close()
+    assert await forgotten(reg, st_r, 3.0)
+    assert R.Peer.total == 0, "Peer.total returned to 0 after aborts (%d)" % R.Peer.total
+
+    # Pre-handshake per_address: raw TCP sockets before HTTP upgrade count toward Limits.per_address.
+    old_pa = R.Limits.per_address
+    R.Limits.per_address = 3
+    raws = [await Client.open(rport, handshake=False) for _ in range(3)]
+    deadline = time.monotonic() + 2.0
+    while reg.by_address["127.0.0.1"] < 3 and time.monotonic() < deadline:
+        await asyncio.sleep(0.02)
+    assert reg.by_address["127.0.0.1"] == 3, reg.by_address
+    extra_raw = await Client.open(rport, handshake=False)
+    extra_raw.writer.write(b"GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n")
+    try:
+        await extra_raw.writer.drain()
+        data = await asyncio.wait_for(extra_raw.reader.read(64), 1.0)
+        assert data == b"", ("pre-handshake per_address closes extra TCP socket", data)
+    except ConnectionError:
+        pass
+    extra_raw.writer.close()
+    raws[0].writer.close()
+    deadline = time.monotonic() + 2.0
+    while reg.by_address["127.0.0.1"] >= 3 and time.monotonic() < deadline:
+        await asyncio.sleep(0.02)
+    head, _ = await http(rport, "/healthz")
+    assert head.startswith("HTTP/1.1 200"), "closing a pre-handshake socket frees its per_address slot"
+    for c_ in raws[1:]:
+        c_.writer.close()
+    R.Limits.per_address = old_pa
+    rtask.cancel()
+
+    # Live CIDR allow/blocklists (direct socket reject and trust_proxy X-Forwarded-For 403/101).
+    blocked_relay = R.Relay(quiet=True, allow_cidrs=["127.0.0.0/8"], block_cidrs=["127.0.0.1/32"])
+    port_box, started = [], asyncio.Event()
+    btask = asyncio.create_task(R.run("127.0.0.1", 0, quiet=True, relay=blocked_relay, ready=lambda p: (port_box.append(p), started.set())))
+    await started.wait()
+    bc_raw = await Client.open(port_box[0], handshake=False)
+    bc_raw.writer.write(b"GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n")
+    try:
+        await bc_raw.writer.drain()
+        assert await asyncio.wait_for(bc_raw.reader.read(64), 1.0) == b"", "block_cidr beats allow_cidr on accept"
+    except ConnectionError:
+        pass
+    bc_raw.writer.close()
+    btask.cancel()
+
+    proxy_relay = R.Relay(quiet=True, trust_proxy=True, allow_cidrs=["10.0.0.0/8"], block_cidrs=["10.1.2.0/24"])
+    port_box, started = [], asyncio.Event()
+    xtask = asyncio.create_task(R.run("127.0.0.1", 0, quiet=True, relay=proxy_relay, ready=lambda p: (port_box.append(p), started.set())))
+    await started.wait()
+    head, _ = await http(port_box[0], "/healthz", "X-Forwarded-For: 10.1.2.9\r\n")
+    assert head.startswith("HTTP/1.1 403"), ("proxy XFF blocklist -> 403", head)
+    head, _ = await http(port_box[0], "/healthz", "X-Forwarded-For: 198.51.100.9\r\n")
+    assert head.startswith("HTTP/1.1 403"), ("proxy XFF non-allowlisted -> 403", head)
+    ok_proxy = await Client.open(port_box[0], headers="X-Forwarded-For: 10.9.9.9\r\n")
+    ok_proxy.writer.close()
+    xtask.cancel()
+
+    print("collab-relay: ok (join token, room isolation, addressed messages, signalling, no echo, framing, binary 0x51 frames, RFC 6455 control-frame DoS, "
+          "rate slowing, per-peer queues, Peer.total == 0, pre-handshake per_address, CIDR allow/block, memory and read budgets, joins per room, room, owner and address limits, IPv6 /64, vouched TURN, TURN quotas and off switch, private hosts, reload OSError, /healthz, /join, --dev)")
 
 
 if __name__ == "__main__":

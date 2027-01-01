@@ -333,7 +333,7 @@ const installBridge = page => page.evaluate(() => {
 // (LanSockets.cs): lanConnect opens a real WebSocket, only to loopback; lanSend, lanClose; events back.
 const BRIDGE = fs.readFileSync(path.join(ROOT, "native/bridge.js"), "utf8");
 const LAN_SOCKET_CODE = BRIDGE.slice(BRIDGE.indexOf("  const lanSockets = new Map();"), BRIDGE.indexOf("  window.__waffleFolderChanged"));
-const LAN_SOCKET_CLASS = /async lanSocket\(\)\{return (.+?);\}\}/.exec(BRIDGE)?.[1];
+const LAN_SOCKET_CLASS = /async lanSocket\((?:options)?\)\{return (.+?);\}\}/.exec(BRIDGE)?.[1];
 async function hostSockets(ctx, state) {
   state.connects = [];
   const sockets = new Map(), queues = new Map();
@@ -373,7 +373,7 @@ const installHostSockets = page => page.evaluate(`(() => {
   ${LAN_SOCKET_CODE}
   window.__testLanEvent = lanSocketEvent;
   window.__testLanSockets = lanSockets;
-  window.WaffleHost.lanSocket = async () => ${LAN_SOCKET_CLASS};
+  window.WaffleHost.lanSocket = async options => ${LAN_SOCKET_CLASS};
   // Any ws:// the page opened itself is recorded: on Windows it would be blocked.
   const Plain = window.WebSocket;
   window.__plainSockets = [];

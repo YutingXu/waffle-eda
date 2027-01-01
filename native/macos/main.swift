@@ -876,6 +876,15 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     // Lock and presence sidecars (CollabLocks, HostState.swift): their own queue, so a slow share never delays a save.
     private let locks = CollabLocks()
     private let lan = LanRelay()   // same-network sessions (LanRelay.swift): listens only while shared
+    private var sshTunnels: SshTunnels?   // managed OpenSSH tunnels (LanRelay.swift)
+    private func activeSshTunnels() -> SshTunnels {
+        if let existing = sshTunnels { return existing }
+        let created = SshTunnels { [weak self] event in
+            DispatchQueue.main.async { self?.sendSshSocketEvent(event) }
+        }
+        sshTunnels = created
+        return created
+    }
     private let agentTools = AgentTools()   // local CLI agents + --mcp-stdio relay (AgentTools.swift)
     private let collabQueue = DispatchQueue(label: "org.waffle.collab")
     private var openRecentMenu: NSMenu?
@@ -1397,6 +1406,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     private func finishWindowWrites() {
+        lan.stop()
+        sshTunnels?.stopAll(wait: true)
         agentTools.stopAll(wait: true)
         collabQueue.sync {}
     }
@@ -1420,6 +1431,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             }
         }
         lan.stop()
+        sshTunnels?.stopAll(wait: false)
         agentTools.stopAll()
         webProcessAvailable = false
         abandonCloseSave()
@@ -1752,6 +1764,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         if web === webView {
             closeAllToolWindows()
+            lan.stop()
+            sshTunnels?.stopAll(wait: false)
             agentTools.stopAll(wait: false)
             (webView as? EditorWebView)?.inputLog.stop()
         }
@@ -1789,6 +1803,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         // A project's main window that was closed while its other windows stay open (windowShouldClose).
         if workspaceGroup != nil, !window.isVisible, !window.isMiniaturized { window.orderFront(nil) }
         lan.stop()
+        sshTunnels?.stopAll(wait: false)
         agentTools.stopAll(wait: false)
         webProcessAvailable = false
         initialPageReady = false
@@ -2128,6 +2143,13 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         editor.askToSave(deferForeignDiscard:deferForeignDiscard) { ok in ok ? review(rest, deferForeignDiscard:deferForeignDiscard, done) : done(false) }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        Self.editors.forEach {
+            $0.lan.stop()
+            $0.sshTunnels?.stopAll(wait: true)
+        }
+    }
 
     // ---- Install update (Updater.swift) ---------------------------------------------------------------------
     // One install at a time, owned by the window whose page asked. Before the hand-off, closing that window, Quit
@@ -2981,6 +3003,19 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                                  in: nil, in: .page, completionHandler: nil)
     }
 
+    private func sendSshSocketEvent(_ event: [String: Any]) {
+        guard initialPageReady, webProcessAvailable else { return }
+        web?.callAsyncJavaScript("window.__waffleSshSocketEvent?.(event);", arguments: ["event": event],
+                                 in: nil, in: .page, completionHandler: nil)
+    }
+
+    private static func exactInt(_ value: Any?) -> Int? {
+        guard let num = value as? NSNumber, CFGetTypeID(num) != CFBooleanGetTypeID() else { return nil }
+        let d = num.doubleValue
+        guard d.isFinite, d.rounded(.towardZero) == d, d >= Double(Int.min), d <= Double(Int.max) else { return nil }
+        return Int(d)
+    }
+
     private func notifyWorkspaceWriterUnavailable() {
         guard let group = workspaceGroup, group.writer === self else { return }
         for peer in Self.editors where peer !== self && peer.workspaceGroup === group {
@@ -3639,6 +3674,18 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             if let reqId = request["requestId"] as? String { _ = agentTools.mcpReply(reqId, response: request["response"]) }
             return
         }
+        if action == "sshSend" {
+            if let socketId = Self.exactInt(request["socket"]), let data = request["data"] as? String {
+                sshTunnels?.send(socketId, data: data, binary: request["binary"] as? Bool == true)
+            }
+            return
+        }
+        if action == "sshClose" {
+            if let socketId = Self.exactInt(request["socket"]) {
+                sshTunnels?.close(socketId, notify: false)
+            }
+            return
+        }
         guard let id = request["id"] as? Int, currentRequest(id) else { return }
         switch action {
         case "butterDropTake": takeTypedDrop(id,request)
@@ -3724,12 +3771,88 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         case "agentSend":
             reply(id, agentTools.sendStdin(request["turnId"] as? String ?? "", text: request["text"] as? String ?? ""))
         case "lanStart":
-            lan.start(room: request["room"] as? String ?? "", salt: request["salt"] as? String ?? "", name: request["name"] as? String ?? "") { result in
-                DispatchQueue.main.async { switch result { case .success(let v): self.reply(id, v); case .failure(let e): self.reply(id, error: e.localizedDescription) } }
+            let includeTailscale = (request["includeTailscale"] as? Bool) ?? true
+            var allowCidrs: [String] = []
+            if let raw = request["allowCidrs"], !(raw is NSNull) {
+                guard let list = raw as? [String] else { reply(id, error: "Invalid collaboration allowlist."); return }
+                allowCidrs = list
+            }
+            var blockCidrs: [String] = []
+            if let raw = request["blockCidrs"], !(raw is NSNull) {
+                guard let list = raw as? [String] else { reply(id, error: "Invalid collaboration blocklist."); return }
+                blockCidrs = list
+            }
+            lan.start(room: request["room"] as? String ?? "",
+                      salt: request["salt"] as? String ?? "",
+                      name: request["name"] as? String ?? "",
+                      includeTailscale: includeTailscale,
+                      allowCidrs: allowCidrs,
+                      blockCidrs: blockCidrs,
+                      host: request["host"] as? String) { [weak self] result in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    guard self.currentRequest(id) else {
+                        if case .success = result { _ = self.lan.stop() }
+                        return
+                    }
+                    switch result {
+                    case .success(let v): self.reply(id, v)
+                    case .failure(let e): self.reply(id, error: e.localizedDescription)
+                    }
+                }
             }
         case "lanHost": reply(id, lan.setHost(request["host"] as? String))
         case "lanStop": reply(id, lan.stop())
-        case "lanBrowse": LanRelay.browse { found in self.reply(id, ["sessions": found]) }
+        case "lanBrowse":
+            let includeTailscale = (request["includeTailscale"] as? Bool) ?? true
+            LanRelay.browse(includeTailscale: includeTailscale) { [weak self] result in
+                DispatchQueue.main.async {
+                    guard let self, self.currentRequest(id) else { return }
+                    switch result {
+                    case .success(let found): self.reply(id, ["sessions": found])
+                    case .failure(let e): self.reply(id, error: e.localizedDescription)
+                    }
+                }
+            }
+        case "sshConnect":
+            guard let target = request["target"] as? String else {
+                reply(id, error: "Invalid SSH target."); return
+            }
+            var sshPort: Int? = nil
+            if let rawPort = request["sshPort"], !(rawPort is NSNull) {
+                guard let parsed = Self.exactInt(rawPort), (1...65535).contains(parsed) else {
+                    reply(id, error: "Invalid SSH port."); return
+                }
+                sshPort = parsed
+            }
+            let remotePort: Int
+            if let rawRemote = request["remotePort"], !(rawRemote is NSNull) {
+                guard let parsed = Self.exactInt(rawRemote), (1...65535).contains(parsed) else {
+                    reply(id, error: "Invalid remote port."); return
+                }
+                remotePort = parsed
+            } else {
+                remotePort = Int(LanRelay.defaultPort)
+            }
+            activeSshTunnels().connect(target: target, sshPort: sshPort, remotePort: remotePort) { [weak self] result in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    switch result {
+                    case .success(let opened):
+                        guard self.currentRequest(id) else {
+                            self.sshTunnels?.close(opened.socket, notify: false)
+                            return
+                        }
+                        self.reply(id, ["socket": opened.socket, "localPort": opened.localPort])
+                        DispatchQueue.main.async { [weak self] in
+                            self?.sshTunnels?.startReading(opened.socket)
+                        }
+                    case .failure(let e):
+                        guard self.currentRequest(id) else { return }
+                        self.reply(id, error: e.localizedDescription)
+                    }
+                }
+            }
         case "crashHistory": reply(id, CrashHistory.listing())
         case "supportDiagnostics":
             reply(id, ["platform": "macos", "architecture": SupportDiagnostics.architecture,

@@ -72,9 +72,36 @@ HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 CID = re.compile(r"c[0-9a-f]{16}\Z")
 VERSION = 2
 
+BIN_MAGIC_VER = 0x51
+BIN_FLAG_BROADCAST = 0x01
+BIN_FLAG_UNICAST = 0x02
+BIN_FLAG_HAS_SENDER = 0x04
+BIN_MAX_LANE = 3
+BIN_MAX_RECIPIENTS = 64
+BIN_MAX_CID_LEN = 32
+
+
+def parse_cidrs(items):
+    nets = []
+    for raw in (items or ()):
+        s = str(raw).strip()
+        if not s:
+            continue
+        net = ipaddress.ip_network(s, strict=False)
+        if net.version == 6 and net.network_address.ipv4_mapped is not None and net.prefixlen >= 96:
+            net = ipaddress.ip_network((net.network_address.ipv4_mapped, net.prefixlen - 96), strict=False)
+        nets.append(net)
+    return tuple(nets)
+
+
+def _same_digest(a, b):
+    return a is not None and b is not None and hmac.compare_digest(a, b)
+
 
 class Limits:
     frame = 1024 * 1024              # one WebSocket message (clients chunk larger bodies)
+    pre_join_frame = 8 * 1024        # one WebSocket message before join (join / LAN info)
+    max_fragments = 256              # continuation fragments allowed per WebSocket message
     signal = 64 * 1024               # one signalling message
     rooms = 256                      # rooms at once
     peers = 16                       # connections per room (the room's owner may still join a full room)
@@ -170,8 +197,8 @@ class Peer:
     total = 0     # bytes queued for all peers (Limits.queue_total)
     reading = 0   # bytes reserved by messages being read and forwarded (Limits.reading)
 
-    def __init__(self, reader, writer, address):
-        self.reader, self.writer, self.address = reader, writer, address
+    def __init__(self, reader, writer, address, ip=None):
+        self.reader, self.writer, self.address, self.ip = reader, writer, address, ip
         self.id = "c" + secrets.token_hex(8)
         self.room = None
         self.owner = False
@@ -185,6 +212,7 @@ class Peer:
         self.closing = False
         self.ice_at = 0.0
         self.task = None
+        self.session_task = None
         self.held = 0
 
     async def read_exact(self, n):
@@ -197,69 +225,108 @@ class Peer:
         """Reserve memory for n more received bytes before reading them (relay memory: every
         connection's message in flight counts, not only the queues). Waits while the relay is full;
         a message can always go through when nothing else is reserved."""
+        if n <= 0:
+            return
         cost = n * Limits.read_cost
         deadline = time.monotonic() + Limits.read_wait
         while Peer.reading - self.held > 0 and Peer.reading + cost > Limits.reading:
+            if self.closing:
+                raise Closed()
             if time.monotonic() > deadline:
                 self.abort(1013)
                 raise Closed()
             await asyncio.sleep(0.02)
+        if self.closing:
+            raise Closed()
         self.held += cost
         Peer.reading += cost
 
     def release(self):
         """The message read so far has been handled (forwarded or dropped)."""
-        Peer.reading -= self.held
-        self.held = 0
+        if self.held:
+            Peer.reading -= self.held
+            self.held = 0
 
-    async def recv(self):
-        """One text message (fragments joined; pings answered). Raises Closed. The caller calls
-        release() once it has handled the message."""
+    def reclaim(self):
+        """Return any queued bytes on this peer back to Peer.total."""
+        if self.queued:
+            Peer.total -= self.queued
+            self.queued = 0
+        self.out.clear()
+
+    async def recv(self, max_size=None, allow_binary=False):
+        """One text (str) or binary (bytes) message (fragments joined; pings answered). Raises Closed.
+        The caller calls release() once it has handled the message."""
         self.release()
-        parts, size, opcode = [], 0, None
+        limit = Limits.frame if max_size is None else min(max_size, Limits.frame)
+        parts, size, opcode, fragments, reserved = [], 0, None, 0, 0
         while True:
             head = await self.read_exact(2)
-            fin, op, masked, length = head[0] & 0x80, head[0] & 0x0F, head[1] & 0x80, head[1] & 0x7F
-            if head[0] & 0x70 or not masked:
+            fin, op, masked, length = bool(head[0] & 0x80), head[0] & 0x0F, bool(head[1] & 0x80), head[1] & 0x7F
+            if (head[0] & 0x70) or not masked or op not in (0x0, 0x1, 0x2, 0x8, 0x9, 0xA):
+                self.release()
+                await self.close(1002)
+                raise Closed()
+            if op >= 0x8:
+                # RFC 6455 section 5.5: control frames must not be fragmented and payload <= 125 bytes.
+                if not fin or length > 125:
+                    self.release()
+                    await self.close(1002)
+                    raise Closed()
+                mask = await self.read_exact(4)
+                data = unmask(await self.read_exact(length), mask)
+                if op == 0x8:
+                    self.release()
+                    await self.close(1000)
+                    raise Closed()
+                await self.throttle(length + 6)
+                if self.closing:
+                    raise Closed()
+                if op == 0x9:
+                    self.push(frame_parts(0xA, data))
+                continue
+            if op in (0x1, 0x2):
+                if opcode is not None or (op == 0x2 and not allow_binary):
+                    self.release()
+                    await self.close(1002)
+                    raise Closed()
+                opcode = op
+            elif opcode is None:
+                self.release()
                 await self.close(1002)
                 raise Closed()
             if length == 126:
                 length = struct.unpack("!H", await self.read_exact(2))[0]
             elif length == 127:
                 length = struct.unpack("!Q", await self.read_exact(8))[0]
-            if length > Limits.frame or size + length > Limits.frame:
+            if length > limit or size + length > limit:
+                self.release()
                 await self.close(1009)
                 raise Closed()
-            mask = await self.read_exact(4)
-            if length > 125:
-                await self.reserve(length)
-            data = unmask(await self.read_exact(length), mask)
-            if op == 0x8:
-                await self.close(1000)
-                raise Closed()
-            if op == 0x9:
-                self.push(frame_parts(0xA, data))
-                continue
-            if op == 0xA:
-                continue
-            if op in (0x1, 0x2):
-                if opcode is not None:
-                    await self.close(1002)
-                    raise Closed()
-                opcode = op
-            elif op != 0x0 or opcode is None:
+            fragments += 1
+            if (not fin and length == 0) or fragments > Limits.max_fragments:
+                self.release()
                 await self.close(1002)
                 raise Closed()
-            parts.append(data)
-            size += length
+            mask = await self.read_exact(4)
+            new_size = size + length
+            if new_size > 125:
+                need = new_size - reserved
+                if need > 0:
+                    await self.reserve(need)
+                    reserved += need
+            data = unmask(await self.read_exact(length), mask)
+            if data:
+                parts.append(data)
+            size = new_size
             if fin:
-                if opcode != 0x1:
-                    await self.close(1003)
-                    raise Closed()
+                raw = parts[0] if len(parts) == 1 else (b"".join(parts) if parts else b"")
+                if opcode == 0x2:
+                    return raw
                 try:
-                    raw = parts[0] if len(parts) == 1 else b"".join(parts)
                     return raw.decode("utf-8")
                 except UnicodeDecodeError:
+                    self.release()
                     await self.close(1007)
                     raise Closed() from None
 
@@ -272,7 +339,7 @@ class Peer:
         if self.queued + size > Limits.queue:
             self.abort(1013)
             return False
-        self.out.append((parts, size))
+        self.out.append((parts, size, True))
         self.queued += size
         Peer.total += size
         self.wake.set()
@@ -280,19 +347,35 @@ class Peer:
 
     def _enqueue_close(self, code):
         close_frame = frame(0x8, struct.pack("!H", code))
-        self.out.append(((close_frame,), len(close_frame)))
+        self.out.append(((close_frame,), len(close_frame), False))
         self.wake.set()
 
     def abort(self, code):
-        """Drop what is queued and close: this peer is too far behind."""
+        """Drop what is queued and close immediately: this peer is too far behind or being evicted."""
         if self.closing:
             return
         self.closing = True
-        Peer.total -= self.queued
-        self.out.clear()
-        self.queued = 0
-        self._enqueue_close(code)
+        self.reclaim()
         self.drained.set()
+        if self.task and not self.task.done():
+            self.task.cancel()
+        try:
+            current = asyncio.current_task()
+        except RuntimeError:
+            current = None
+        if self.session_task and not self.session_task.done() and self.session_task is not current:
+            self.session_task.cancel()
+        try:
+            transport = self.writer.transport
+            if transport is not None and not transport.is_closing():
+                if transport.get_write_buffer_size() == 0:
+                    close_frame = frame(0x8, struct.pack("!H", code))
+                    _writev_nonblocking(self.writer, (close_frame,), len(close_frame))
+                transport.abort()
+            else:
+                self.writer.close()
+        except Exception:
+            pass
 
     def send(self, obj):
         return self.push(frame_parts(0x1, json.dumps(obj, separators=(",", ":")).encode("utf-8")))
@@ -307,19 +390,18 @@ class Peer:
                     batch_bytes = 0
                     closing = False
                     while self.out and (not iov or len(iov) + len(self.out[0][0]) <= MAX_IOV):
-                        parts, size = self.out[0]
+                        parts, size, counted = self.out[0]
                         if iov and batch_bytes + size > MAX_BATCH_BYTES:
                             break
                         self.out.popleft()
-                        is_close = bool(parts and parts[0] and parts[0][0] == 0x88)
-                        if not self.closing or not is_close:
+                        if counted:
                             self.queued -= size
                             Peer.total -= size
                         for part in parts:
                             if part:
                                 iov.append(part)
                         batch_bytes += size
-                        if is_close:
+                        if not counted:
                             closing = True
                             break
                     if self.queued <= Limits.queue_soft:
@@ -334,9 +416,8 @@ class Peer:
         except (Closed, ConnectionError, OSError, RuntimeError, asyncio.CancelledError):
             pass
         finally:
-            Peer.total -= self.queued
-            self.queued = 0
-            self.out.clear()
+            self.closing = True
+            self.reclaim()
             self.drained.set()
             try:
                 self.writer.close()
@@ -348,11 +429,18 @@ class Peer:
         if not self.closing:
             self.closing = True
             self._enqueue_close(code)
-        if self.task:
+        if self.task and not self.task.done():
             try:
                 await asyncio.wait_for(asyncio.shield(self.task), 2.0)
             except (asyncio.TimeoutError, asyncio.CancelledError):
                 self.task.cancel()
+                try:
+                    transport = self.writer.transport
+                    if transport is not None:
+                        transport.abort()
+                except Exception:
+                    pass
+        self.reclaim()
 
     async def throttle(self, size):
         """Per-connection rate: past the budget the sender waits for the next window."""
@@ -385,22 +473,42 @@ class Turn:
         return out
 
 
-JOIN_PAGE = b"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="referrer" content="no-referrer"><title>Waffle live session</title>
-<style>:root{color-scheme:light dark;font:16px/1.5 system-ui,sans-serif}body{max-width:36rem;margin:3rem auto;padding:0 1rem}
-code,textarea{font:14px ui-monospace,monospace}textarea{width:100%;height:7rem}</style></head><body>
-<h1>Waffle live session</h1>
-<p>This is a Waffle link: an invitation to edit a design together, or an invitation to host sessions on this server.
-In Waffle, choose <b>Share</b> and paste this page's address (or the text below) into the invitation field.</p><textarea id="i" readonly aria-label="Invitation"></textarea>
-<p><button type="button" id="c">Copy invitation</button></p>
-<p><small>The room key is in the part of the address after <code>#</code>. Your browser keeps it; this server never receives it.</small></p>
-<script>const i=document.getElementById("i");i.value=location.href;document.getElementById("c").onclick=()=>{i.select();navigator.clipboard?.writeText(i.value)};</script>
-</body></html>
-"""
+JOIN_STYLE = (
+    b":root{color-scheme:light dark;font:16px/1.5 system-ui,sans-serif}"
+    b"body{max-width:36rem;margin:3rem auto;padding:0 1rem}\n"
+    b"code,textarea{font:14px ui-monospace,monospace}textarea{width:100%;height:7rem}"
+)
+JOIN_SCRIPT = b'const i=document.getElementById("i");i.value=location.href;document.getElementById("c").onclick=()=>{i.select();navigator.clipboard?.writeText(i.value)};'
+JOIN_PAGE = (
+    b'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">\n'
+    b'<meta name="referrer" content="no-referrer"><title>Waffle live session</title>\n'
+    b'<style>' + JOIN_STYLE + b'</style></head><body>\n'
+    b'<h1>Waffle live session</h1>\n'
+    b'<p>This is a Waffle link: an invitation to edit a design together, or an invitation to host sessions on this server.\n'
+    b'In Waffle, choose <b>Share</b> and paste this page\'s address (or the text below) into the invitation field.</p>'
+    b'<textarea id="i" readonly aria-label="Invitation"></textarea>\n'
+    b'<p><button type="button" id="c">Copy invitation</button></p>\n'
+    b'<p><small>The room key is in the part of the address after <code>#</code>. Your browser keeps it; this server never receives it.</small></p>\n'
+    b'<script>' + JOIN_SCRIPT + b'</script>\n'
+    b'</body></html>\n'
+)
+
+
+def _csp_hash(data):
+    return "'sha256-" + base64.b64encode(hashlib.sha256(data).digest()).decode("ascii") + "'"
+
+
+JOIN_HEADERS = (
+    "Content-Security-Policy: default-src 'none'; script-src %s; style-src %s; "
+    "frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n"
+    "X-Frame-Options: DENY\r\n"
+    "Cross-Origin-Opener-Policy: same-origin\r\n"
+) % (_csp_hash(JOIN_SCRIPT), _csp_hash(JOIN_STYLE))
 
 
 class Relay:
-    def __init__(self, quiet=False, turn=None, trust_proxy=False, app=None, hosts_file=None, turn_off_file=None, lan=None):
+    def __init__(self, quiet=False, turn=None, trust_proxy=False, app=None, hosts_file=None, turn_off_file=None,
+                 lan=None, allow_cidrs=None, block_cidrs=None):
         self.hosts_file, self.turn_off_file = hosts_file, turn_off_file
         # lan: one session shared on the local network by the Waffle app (native/linux/lan_relay.py):
         # {"room", "salt", "name", "host"}. Only that room may be joined, and before joining anyone may
@@ -411,6 +519,10 @@ class Relay:
         # host's own window), not whoever joins first after everyone left. The macOS and Windows
         # listeners (LanRelay.swift, LanRelay.cs) do the same; native/tests/lan_relay.py checks all three.
         self.lan = lan
+        lan_allow = (lan.get("allow_cidrs") or lan.get("allowCidrs")) if isinstance(lan, dict) else None
+        lan_block = (lan.get("block_cidrs") or lan.get("blockCidrs")) if isinstance(lan, dict) else None
+        self.allow_cidrs = parse_cidrs([*(allow_cidrs or ()), *(lan_allow or ())])
+        self.block_cidrs = parse_cidrs([*(block_cidrs or ()), *(lan_block or ())])
         self.hosts = {}
         self.turn_log = collections.defaultdict(collections.deque)   # address -> times of TURN credentials
         self.reload()
@@ -426,15 +538,21 @@ class Relay:
 
     def reload(self):
         """Private mode: the hosts file holds "sha256(token) name" per line (waffle-collab add-host). SIGHUP reloads it."""
+        if not self.hosts_file:
+            self.hosts = {}
+            return
+        try:
+            text = Path(self.hosts_file).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            print("hosts file: %s" % e, file=sys.stderr, flush=True)
+            return
         hosts = {}
-        if self.hosts_file:
-            try:
-                for line in Path(self.hosts_file).read_text().splitlines():
-                    parts = line.split(None, 1)
-                    if parts and HEX64.match(parts[0]):
-                        hosts[parts[0]] = parts[1].strip() if len(parts) > 1 else ""
-            except OSError as e:
-                print("hosts file: %s" % e, file=sys.stderr, flush=True)
+        for line in text.splitlines():
+            parts = line.split(None, 1)
+            if parts:
+                digest = parts[0].lower()
+                if HEX64.match(digest):
+                    hosts[digest] = parts[1].strip() if len(parts) > 1 else ""
         self.hosts = hosts
 
     @property
@@ -458,6 +576,8 @@ class Relay:
                 return False
         members["turn"].append(now)
         self.turn_log[peer.address].append(now)
+        if len(self.turn_log) > 4 * Limits.connections:
+            self._prune_table(self.turn_log, 3600, now)
         peer.has_turn = True
         peer.ice_at = now
         peer.send({"t": "ice", "ice": self.turn.servers(), "ttl": self.turn.ttl})
@@ -468,6 +588,9 @@ class Relay:
             print(time.strftime("%H:%M:%S"), text, flush=True)
 
     # ---- HTTP ----------------------------------------------------------------------------------------
+    async def _drain(self, writer):
+        await asyncio.wait_for(writer.drain(), Limits.join_timeout)
+
     def respond(self, writer, status, body=b"", kind="text/plain; charset=utf-8", extra=""):
         head_bytes = (("HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
                        "Referrer-Policy: no-referrer\r\nConnection: close\r\n%s\r\n") % (status, kind, len(body), extra)).encode("latin-1")
@@ -483,12 +606,12 @@ class Relay:
         if path == "/healthz":
             body = json.dumps({"ok": True, "version": VERSION, "turn": self.turn_on(), "mode": "private" if self.private else "open"}).encode()
             # Public facts only; Preferences › Test Connection reads them from the editor's own origin.
-            return self.respond(writer, "200 OK", body, "application/json", "Access-Control-Allow-Origin: *\r\n")
+            return self.respond(writer, "200 OK", body, "application/json",
+                                "Access-Control-Allow-Origin: *\r\nContent-Security-Policy: default-src 'none'\r\nX-Frame-Options: DENY\r\n")
         if path in ("/join", "/join/", "/host", "/host/"):
             if self.app:   # --dev: the editor itself is served here; the fragment survives the redirect
                 return self.respond(writer, "302 Found", extra="Location: /app/index.html\r\n")
-            return self.respond(writer, "200 OK", JOIN_PAGE, "text/html; charset=utf-8",
-                                "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'\r\n")
+            return self.respond(writer, "200 OK", JOIN_PAGE, "text/html; charset=utf-8", JOIN_HEADERS)
         if self.app and (path == "/" or path.startswith("/app/")):
             if path == "/":
                 return self.respond(writer, "302 Found", extra="Location: /app/index.html\r\n")
@@ -511,31 +634,77 @@ class Relay:
         m = re.match(r"GET (/[^\s]*) HTTP/1\.1\Z", lines[0])
         if not m:
             self.respond(writer, "400 Bad Request")
+            try:
+                await self._drain(writer)
+            except (asyncio.TimeoutError, ConnectionError, OSError):
+                pass
             return None
         headers = {}
         for line in lines[1:]:
             if ":" in line:
                 k, v = line.split(":", 1)
-                headers[k.strip().lower()] = v.strip()
+                k, v = k.strip().lower(), v.strip()
+                headers[k] = (headers[k] + ", " + v) if k in headers else v
         return m.group(1), headers
+
+    def _parse_ip(self, raw):
+        try:
+            ip = ipaddress.ip_address(raw)
+        except ValueError:
+            return None
+        return (ip.ipv4_mapped or ip) if ip.version == 6 else ip
+
+    def _bucket(self, ip, fallback="local"):
+        if ip is None:
+            return fallback
+        if ip.version == 6:
+            return str(ipaddress.ip_network(str(ip) + "/64", strict=False))
+        return str(ip)
+
+    def client_ip(self, writer, headers=None):
+        peer = writer.get_extra_info("peername")
+        raw_peer = peer[0] if isinstance(peer, tuple) and peer else "local"
+        peer_ip = self._parse_ip(raw_peer)
+        if self.trust_proxy and headers and headers.get("x-forwarded-for") and peer_ip is not None and peer_ip.is_loopback:
+            xff = headers["x-forwarded-for"].split(",")[-1].strip()
+            xff_ip = self._parse_ip(xff)
+            if xff_ip is not None:
+                return xff_ip
+        return peer_ip
 
     def address(self, writer, headers):
         peer = writer.get_extra_info("peername")
-        addr = peer[0] if isinstance(peer, tuple) else "local"
-        if self.trust_proxy and headers.get("x-forwarded-for"):
-            try:
-                if ipaddress.ip_address(addr).is_loopback:
-                    addr = headers["x-forwarded-for"].split(",")[-1].strip() or addr
-            except ValueError:
-                pass
-        # One IPv6 subscriber usually holds a whole /64: count it as one address.
-        try:
-            ip = ipaddress.ip_address(addr)
-            if ip.version == 6:
-                return str(ip.ipv4_mapped or ipaddress.ip_network(addr + "/64", strict=False))
-            return str(ip)
-        except ValueError:
-            return addr
+        raw_peer = peer[0] if isinstance(peer, tuple) and peer else "local"
+        return self._bucket(self.client_ip(writer, headers), raw_peer)
+
+    def ip_allowed(self, ip):
+        """Enforce allow_cidrs/block_cidrs policy (blocklist always wins; loopback always allowed in LAN mode)."""
+        if not self.allow_cidrs and not self.block_cidrs:
+            return True
+        if isinstance(ip, str):
+            ip = self._parse_ip(ip)
+        elif ip is not None and ip.version == 6 and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        if ip is None:
+            return False
+        if self.lan is not None and ip.is_loopback:
+            return True
+        for net in self.block_cidrs:
+            if ip.version == net.version and ip in net:
+                return False
+        if not self.allow_cidrs:
+            return True
+        return any(ip.version == net.version and ip in net for net in self.allow_cidrs)
+
+    def _prune_table(self, table, ttl, now):
+        for k in [k for k, w in table.items() if not w or now - w[-1] > ttl]:
+            del table[k]
+
+    def prune_logs(self, now=None):
+        now = time.monotonic() if now is None else now
+        self._prune_table(self.joins, 60, now)
+        self._prune_table(self.room_joins, 600, now)
+        self._prune_table(self.turn_log, 3600, now)
 
     def may_join_room(self, room, addr):
         """Each join is a new identity to the room's editors (they allow a bounded number of
@@ -547,8 +716,7 @@ class Relay:
             return False
         window.append(now)
         if len(self.room_joins) > 4 * Limits.connections:
-            for k in [k for k, w in self.room_joins.items() if not w or now - w[-1] > 600]:
-                del self.room_joins[k]
+            self._prune_table(self.room_joins, 600, now)
         return True
 
     def may_join(self, addr):
@@ -558,6 +726,8 @@ class Relay:
         if len(window) >= Limits.joins:
             return False
         window.append(now)
+        if len(self.joins) > 4 * Limits.connections:
+            self._prune_table(self.joins, 60, now)
         return True
 
     # ---- the relay -----------------------------------------------------------------------------------
@@ -565,8 +735,21 @@ class Relay:
         if self.connections >= (4 * Limits.peers if self.lan else Limits.connections):
             writer.close()
             return
+        peer_ip = self.client_ip(writer, None)
+        via_proxy = self.trust_proxy and peer_ip is not None and peer_ip.is_loopback
+        if not via_proxy and not self.ip_allowed(peer_ip):
+            writer.close()
+            return
+        tracked_addr = None
+        if not via_proxy:
+            src_addr = self.address(writer, None)
+            if self.by_address[src_addr] >= Limits.per_address:
+                writer.close()
+                return
+            self.by_address[src_addr] += 1
+            tracked_addr = src_addr
         self.connections += 1
-        peer, addr = None, None
+        peer = None
         try:
             sock = writer.get_extra_info("socket")
             if sock is not None:
@@ -578,65 +761,171 @@ class Relay:
             if not got:
                 return
             path, headers = got
+            if via_proxy:
+                resolved_ip = self.client_ip(writer, headers)
+                if not self.ip_allowed(resolved_ip):
+                    self.respond(writer, "403 Forbidden")
+                    await self._drain(writer)
+                    return
+                addr = self._bucket(resolved_ip, self.address(writer, headers))
+                if self.by_address[addr] >= Limits.per_address:
+                    self.respond(writer, "429 Too Many Requests")
+                    await self._drain(writer)
+                    return
+                self.by_address[addr] += 1
+                tracked_addr = addr
+            else:
+                resolved_ip = peer_ip
+                addr = tracked_addr
             key = headers.get("sec-websocket-key", "")
-            if headers.get("upgrade", "").lower() != "websocket" or "upgrade" not in headers.get("connection", "").lower() or not key:
+            if (headers.get("upgrade", "").lower() != "websocket"
+                    or "upgrade" not in headers.get("connection", "").lower()
+                    or not key
+                    or headers.get("sec-websocket-version", "13") != "13"):
                 self.http(writer, path)
-                await writer.drain()
+                await self._drain(writer)
                 return
-            addr = self.address(writer, headers)
-            if self.by_address[addr] >= Limits.per_address:
-                self.respond(writer, "429 Too Many Requests")
-                await writer.drain()
-                addr = None
-                return
-            self.by_address[addr] += 1
             accept = base64.b64encode(hashlib.sha1(key.encode("ascii", "replace") + GUID).digest()).decode("ascii")
             writer.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                           "Sec-WebSocket-Accept: " + accept + "\r\n\r\n").encode("ascii"))
-            await writer.drain()
-            peer = Peer(reader, writer, addr)
+            await self._drain(writer)
+            peer = Peer(reader, writer, addr, ip=resolved_ip)
+            peer.session_task = asyncio.current_task()
             peer.task = asyncio.ensure_future(peer.writer_loop())
             await self.session(peer)
         except Closed:
             pass
-        except (ConnectionError, OSError, asyncio.CancelledError):
+        except (asyncio.TimeoutError, ConnectionError, OSError, asyncio.CancelledError):
             pass
         finally:
             self.connections -= 1
-            if addr is not None:
-                self.by_address[addr] -= 1
-                if self.by_address[addr] <= 0:
-                    del self.by_address[addr]
+            if tracked_addr is not None:
+                self.by_address[tracked_addr] -= 1
+                if self.by_address[tracked_addr] <= 0:
+                    del self.by_address[tracked_addr]
             if peer is not None:
                 peer.release()
                 self.leave(peer)
                 if not peer.closing:
                     await peer.close(1000)
-                elif peer.task:
+                elif peer.task and not peer.task.done():
                     try:
                         await asyncio.wait_for(asyncio.shield(peer.task), 2.0)
                     except (asyncio.TimeoutError, asyncio.CancelledError):
                         peer.task.cancel()
+                peer.reclaim()
             else:
                 try:
-                    writer.close()
+                    transport = writer.transport
+                    if transport is not None and transport.get_write_buffer_size() > 0:
+                        transport.abort()
+                    else:
+                        writer.close()
                 except Exception:
                     pass
 
+    async def _forward(self, sender, targets, parts, lane=1):
+        frame_size = sum(len(p) for p in parts)
+        if lane == 2:
+            ready = [p for p in targets if not p.closing and p.queued <= Limits.queue_soft]
+            if not ready:
+                return not sender.closing
+            if Peer.total + frame_size * len(ready) > Limits.queue_total:
+                return not sender.closing
+            for other in ready:
+                other.push(parts)
+            return not sender.closing
+        await self.room_for(sender, frame_size * len(targets))
+        if sender.closing:
+            return False
+        for other in targets:
+            other.push(parts)
+        await self.backpressure(sender, targets)
+        return not sender.closing
+
+    async def _handle_binary(self, peer, members, raw):
+        if len(raw) < 1 or raw[0] != BIN_MAGIC_VER:
+            await peer.close(1003)
+            return False
+        if len(raw) < 4:
+            await peer.close(1002)
+            return False
+        lane, flags, addr_field = raw[1], raw[2], raw[3]
+        mode = flags & 0x03
+        if lane > BIN_MAX_LANE or (flags & BIN_FLAG_HAS_SENDER) or mode not in (BIN_FLAG_BROADCAST, BIN_FLAG_UNICAST):
+            await peer.close(1002)
+            return False
+        peers = members["peers"]
+        if mode == BIN_FLAG_BROADCAST:
+            if addr_field != 0:
+                await peer.close(1002)
+                return False
+            payload_offset = 4
+            targets = [p for p in peers.values() if p is not peer]
+        else:
+            if addr_field < 1 or addr_field > BIN_MAX_RECIPIENTS:
+                await peer.close(1002)
+                return False
+            pos = 4
+            named = {}
+            for _ in range(addr_field):
+                if pos >= len(raw):
+                    await peer.close(1002)
+                    return False
+                cid_len = raw[pos]
+                pos += 1
+                if cid_len < 1 or cid_len > BIN_MAX_CID_LEN or pos + cid_len > len(raw):
+                    await peer.close(1002)
+                    return False
+                try:
+                    cid = raw[pos:pos + cid_len].decode("ascii")
+                except UnicodeDecodeError:
+                    await peer.close(1002)
+                    return False
+                pos += cid_len
+                named[cid] = None
+            payload_offset = pos
+            targets = [peers[c] for c in named if c in peers and c != peer.id]
+        if not targets:
+            return True
+        members["active"] = time.monotonic()
+        sender_bytes = peer.id.encode("ascii")
+        out_flags = (flags & ~0x03) | BIN_FLAG_HAS_SENDER
+        out_head = bytes((BIN_MAGIC_VER, lane, out_flags, len(sender_bytes))) + sender_bytes
+        payload = memoryview(raw)[payload_offset:]
+        ws_head = frame_head(0x2, len(out_head) + len(payload))
+        parts = (ws_head, out_head, payload) if len(payload) else (ws_head, out_head)
+        return await self._forward(peer, targets, parts, lane=lane)
+
     async def session(self, peer):
-        # The first message must be a join with the room id and its token.
+        # The first message must be a join with the room id and its token (small pre-join cap).
         try:
-            join = json.loads(await asyncio.wait_for(peer.recv(), Limits.join_timeout))
+            join = json.loads(await asyncio.wait_for(peer.recv(max_size=Limits.pre_join_frame), Limits.join_timeout))
+            peer.release()
             if self.lan and isinstance(join, dict) and join.get("t") == "info":
                 peer.send({"t": "info", "v": VERSION, "salt": self.lan.get("salt"), "name": self.lan.get("name"), "host": self.lan.get("host")})
-                join = json.loads(await asyncio.wait_for(peer.recv(), Limits.join_timeout))
-        except (asyncio.TimeoutError, ValueError):
+                join = json.loads(await asyncio.wait_for(peer.recv(max_size=Limits.pre_join_frame), Limits.join_timeout))
+                peer.release()
+        except (asyncio.TimeoutError, ValueError, RecursionError):
+            peer.release()
             await peer.close(1008)
             return
         if not isinstance(join, dict):
             join = {}
+        if not self.ip_allowed(peer.ip if peer.ip is not None else peer.address):
+            peer.send({"t": "error", "e": "Connections from this address are not allowed."})
+            await peer.close(1008)
+            return
+        if join.get("t") != "join":
+            peer.send({"t": "error", "e": "The room key does not match this room."})
+            await peer.close(1008)
+            return
+        if not self.may_join(peer.address):
+            peer.send({"t": "error", "e": "Too many joins from this address; try again in a minute."})
+            await peer.close(1008)
+            return
         room, auth, own = join.get("room"), join.get("auth"), join.get("own")
-        if join.get("t") != "join" or not isinstance(room, str) or not isinstance(auth, str) or not HEX64.match(room) or not HEX64.match(auth) \
+        if not isinstance(room, str) or not isinstance(auth, str) or not HEX64.match(room) or not HEX64.match(auth) \
                 or hashlib.sha256(bytes.fromhex(auth)).hexdigest() != room:
             peer.send({"t": "error", "e": "The room key does not match this room."})
             await peer.close(1008)
@@ -645,13 +934,9 @@ class Relay:
             peer.send({"t": "error", "e": "This Waffle session is not shared here any more."})
             await peer.close(1008)
             return
-        if not self.may_join(peer.address):
-            peer.send({"t": "error", "e": "Too many joins from this address; try again in a minute."})
-            await peer.close(1008)
-            return
         owner = hashlib.sha256(own.encode("utf-8")).hexdigest() if isinstance(own, str) and 16 <= len(own) <= 128 else None
         members = self.rooms.get(room)
-        if members is not None and not (owner is not None and members["owner"] == owner) and not self.may_join_room(room, peer.address):
+        if members is not None and not _same_digest(members["owner"], owner) and not self.may_join_room(room, peer.address):
             peer.send({"t": "error", "e": "Too many joins into this session from this address; try again in a few minutes."})
             await peer.close(1008)
             return
@@ -670,7 +955,7 @@ class Relay:
             peer.send({"t": "error", "e": "Too many sessions from this address."})
             await peer.close(1013)
             return
-        is_owner = members is not None and owner is not None and members["owner"] == owner
+        is_owner = members is not None and _same_digest(members["owner"], owner)
         if members is not None and len(members["peers"]) >= Limits.peers + (2 if is_owner else 0):
             peer.send({"t": "error", "e": "This room is full."})
             await peer.close(1013)
@@ -680,7 +965,7 @@ class Relay:
                 self.lan["owner"] = owner
             first = self.lan["owner"] if self.lan is not None else owner
             members = self.rooms[room] = {"peers": {}, "owner": first, "by": peer.address, "turn": collections.deque(), "active": time.monotonic()}
-            is_owner = owner is not None and owner == first
+            is_owner = _same_digest(owner, first)
         peer.owner = peer.attested = is_owner
         others = list(members["peers"].values())
         members["peers"][peer.id] = peer
@@ -688,60 +973,69 @@ class Relay:
         self.log("join room %s… (%d in room)" % (room[:8], len(members["peers"])))
         peer.ice_at = time.monotonic()
         # STUN now; TURN later, once the host vouches for this member (grant_turn).
-        peer.send({"t": "joined", "v": VERSION, "id": peer.id, "peers": [p.id for p in others], "ice": self.turn.servers(turn=False),
+        peer.send({"t": "joined", "v": VERSION, "bin": 1, "id": peer.id, "peers": [p.id for p in others], "ice": self.turn.servers(turn=False),
                    "ttl": self.turn.ttl, "owner": is_owner})
         for other in others:
             other.send({"t": "peer", "id": peer.id, "joined": True})
             other.send({"t": "peers", "n": len(members["peers"]) - 1})
+        if is_owner:
+            self.grant_turn(room, members, peer)
         while True:
             try:
-                text = await asyncio.wait_for(peer.recv(), Limits.idle)
+                raw_msg = await asyncio.wait_for(peer.recv(allow_binary=True), Limits.idle)
             except asyncio.TimeoutError:
                 await peer.close(1001)
                 return
-            if peer.closing:
-                return
-            await peer.throttle(len(text))
             try:
-                msg = json.loads(text)
-            except ValueError:
-                continue
-            if not isinstance(msg, dict):
-                continue
-            kind = msg.get("t")
-            if kind == "m" and isinstance(msg.get("d"), str):
-                to = msg.get("to")
-                out = {"t": "m", "d": msg["d"], "from": peer.id}
-                peers = members["peers"]
-                if isinstance(to, list):
-                    named = dict.fromkeys(c for c in to[:64] if isinstance(c, str))   # each recipient once
-                    targets = [peers[c] for c in named if c in peers and c != peer.id]
-                else:
-                    targets = [p for p in peers.values() if p is not peer]
-                members["active"] = time.monotonic()
-                if targets:
-                    parts = frame_parts(0x1, json.dumps(out, separators=(",", ":")).encode("utf-8"))
-                    frame_size = sum(len(p) for p in parts)
-                    await self.room_for(peer, frame_size * len(targets))
-                    for other in targets:
-                        other.push(parts)   # each peer has its own queue; payload bytes are shared
-                    await self.backpressure(peer, targets)
+                if peer.closing:
+                    return
+                await peer.throttle(len(raw_msg))
+                if peer.closing:
+                    return
+                if isinstance(raw_msg, bytes):
+                    if not await self._handle_binary(peer, members, raw_msg):
+                        return
+                    continue
+                try:
+                    msg = json.loads(raw_msg)
+                except (ValueError, RecursionError):
+                    continue
+                if not isinstance(msg, dict):
+                    continue
+                kind = msg.get("t")
+                if kind == "m" and isinstance(msg.get("d"), str):
+                    to = msg.get("to")
+                    out = {"t": "m", "d": msg["d"], "from": peer.id}
+                    peers = members["peers"]
+                    if isinstance(to, list):
+                        named = dict.fromkeys(c for c in to[:64] if isinstance(c, str))   # each recipient once
+                        targets = [peers[c] for c in named if c in peers and c != peer.id]
+                    else:
+                        targets = [p for p in peers.values() if p is not peer]
+                    if targets:
+                        members["active"] = time.monotonic()
+                        parts = frame_parts(0x1, json.dumps(out, separators=(",", ":")).encode("utf-8"))
+                        if not await self._forward(peer, targets, parts):
+                            return
+                elif kind == "sig" and isinstance(msg.get("d"), str) and len(msg["d"]) <= Limits.signal and isinstance(msg.get("to"), str):
+                    other = members["peers"].get(msg["to"])
+                    if other is not None and other is not peer:
+                        members["active"] = time.monotonic()
+                        parts = frame_parts(0x1, json.dumps({"t": "sig", "from": peer.id, "d": msg["d"]}, separators=(",", ":")).encode("utf-8"))
+                        if not await self._forward(peer, (other,), parts):
+                            return
+                elif kind == "attest" and peer.owner and isinstance(msg.get("id"), str):
+                    other = members["peers"].get(msg["id"])
+                    if other is not None:
+                        other.attested = True
+                        for member in list(members["peers"].values()):
+                            self.grant_turn(room, members, member)
+                elif kind == "ice" and peer.attested and time.monotonic() - peer.ice_at >= Limits.ice_every:
+                    self.grant_turn(room, members, peer, refresh=True)
+                elif kind == "p":
+                    peer.send({"t": "p"})   # the keepalive's answer: the client finds a stalled connection by it
+            finally:
                 peer.release()
-            elif kind == "sig" and isinstance(msg.get("d"), str) and len(msg["d"]) <= Limits.signal and isinstance(msg.get("to"), str):
-                other = members["peers"].get(msg["to"])
-                if other is not None and other is not peer:
-                    members["active"] = time.monotonic()
-                    other.send({"t": "sig", "from": peer.id, "d": msg["d"]})
-            elif kind == "attest" and peer.owner and isinstance(msg.get("id"), str):
-                other = members["peers"].get(msg["id"])
-                if other is not None and not other.attested:
-                    other.attested = True
-                    for member in list(members["peers"].values()):
-                        self.grant_turn(room, members, member)
-            elif kind == "ice" and peer.has_turn and time.monotonic() - peer.ice_at >= Limits.ice_every:
-                self.grant_turn(room, members, peer, refresh=True)
-            elif kind == "p":
-                peer.send({"t": "p"})   # the keepalive's answer: the client finds a stalled connection by it
 
     async def room_for(self, sender, size):
         """Wait (bounded) until the queues have room for size more bytes: checked before queueing."""
@@ -779,10 +1073,11 @@ class Relay:
         with the host's session, so lan mode uses Limits.lan_room_idle, off by default."""
         while True:
             await asyncio.sleep(Limits.sweep)
+            now = time.monotonic()
+            self.prune_logs(now)
             limit = Limits.lan_room_idle if self.lan else Limits.room_idle
             if not limit:
                 continue
-            now = time.monotonic()
             for room, members in list(self.rooms.items()):
                 if now - members["active"] > limit:
                     for member in list(members["peers"].values()):
@@ -805,8 +1100,10 @@ class Relay:
         self.log("leave room %s… (%d left)" % (room[:8], len(members["peers"])))
 
 
-async def run(host, port, context=None, quiet=False, ready=None, turn=None, trust_proxy=False, app=None, relay=None, hosts_file=None, turn_off_file=None):
-    relay = relay or Relay(quiet=quiet, turn=turn, trust_proxy=trust_proxy, app=app, hosts_file=hosts_file, turn_off_file=turn_off_file)
+async def run(host, port, context=None, quiet=False, ready=None, turn=None, trust_proxy=False, app=None, relay=None,
+              hosts_file=None, turn_off_file=None, allow_cidrs=None, block_cidrs=None):
+    relay = relay or Relay(quiet=quiet, turn=turn, trust_proxy=trust_proxy, app=app, hosts_file=hosts_file,
+                           turn_off_file=turn_off_file, allow_cidrs=allow_cidrs, block_cidrs=block_cidrs)
     try:
         import signal
         asyncio.get_running_loop().add_signal_handler(signal.SIGHUP, relay.reload)
@@ -853,7 +1150,14 @@ def main(argv=None):
     parser.add_argument("--turn-ttl", type=int, default=3600, help="TURN credential lifetime in seconds")
     parser.add_argument("--hosts-file", help="private mode: only hosts listed here (sha256 of their token, then a name) may start sessions")
     parser.add_argument("--turn-off-file", help="while this file exists, no TURN credentials are issued (e.g. a monthly bandwidth cap)")
+    parser.add_argument("--allow-cidr", action="append", default=[], help="only accept connections from these CIDRs (repeatable; blocklist wins)")
+    parser.add_argument("--block-cidr", action="append", default=[], help="reject connections from these CIDRs (repeatable; overrides --allow-cidr)")
     args = parser.parse_args(argv)
+    try:
+        parse_cidrs(args.allow_cidr)
+        parse_cidrs(args.block_cidr)
+    except ValueError as e:
+        parser.error("invalid CIDR: %s" % e)
     context = None
     if args.cert:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -867,7 +1171,8 @@ def main(argv=None):
     app = args.app or (str(Path(__file__).resolve().parents[2] / "app") if args.dev else None)
     try:
         asyncio.run(run(args.host, args.port, context, args.quiet, turn=turn, trust_proxy=args.trust_proxy, app=app,
-                        hosts_file=args.hosts_file, turn_off_file=args.turn_off_file))
+                        hosts_file=args.hosts_file, turn_off_file=args.turn_off_file,
+                        allow_cidrs=args.allow_cidr, block_cidrs=args.block_cidr))
     except KeyboardInterrupt:
         pass
     return 0
