@@ -527,7 +527,7 @@ globalThis.WaffleKeymap = (() => {
         const k=typeof x==="string"?x:x?.key,when=typeof x==="object"&&x?String(x.when||"").replaceAll(CARRYING,"carrying"):"";
         const {key,problem}=readKey(k,when);
         if(problem)problems.push(id+": "+problem+(key&&" The key is kept."));
-        return key?[{key,when,...(x.press?{press:readKey(x.press).key||key}:{}),...(x.at>=0?{at:x.at}:{}),...(x.old===true?{old:true}:{})}]:[];
+        return key?[{key,when,...(x.press?{press:readKey(x.press).key||key}:{}),...(x.at>=0?{at:x.at}:{}),...(x.given===true?{given:true}:{})}]:[];
       });
       const list=read(rows),change=d.changes?.[id],ours=change&&JSON.stringify(change.list)===JSON.stringify(rows);
       if(ours&&Array.isArray(change.add)&&Array.isArray(change.remove))next.set(id,{list,add:read(change.add),remove:read(change.remove),clear:change.clear===true||undefined,set:isSet(change.set)?change.set:undefined,edited:change.edited===true||undefined,current:change.current===true||undefined});
@@ -597,7 +597,8 @@ globalThis.WaffleKeymap = (() => {
     const old=asBefore(list),cleared=old.length&&old.every(x=>gone(x,unseen));
     const out=list.flatMap(x=>{
       const same=!x.was||sameKeys(x.was,x.key),lost=!!x.was&&gone(earlier(x),same?change.remove:unseen);
-      if(has(change.add,x))return [{...x,was:lost?"":x.was,source:"user",added:true}];
+      const mark=change.add.find(y=>sameKey(x,y));
+      if(mark)return [{...x,was:lost?"":x.was,source:"user",added:true,given:mark.given}];
       if(x.was===undefined)return gone(x)?[]:[ofSet(x)];
       if(!x.was)return cleared&&!folded(x,id)||gone(x)?[]:[{...x,source:"default"}];
       return lost?[]:gone(x)?same&&x.was!==x.key?[ofSet({...x,key:x.was})]:[]:[same?ofSet(x):{...x,source:"default"}];
@@ -713,7 +714,7 @@ globalThis.WaffleKeymap = (() => {
   function record(cmd,x,i,uid){
     const spec=parse(x.key),cw=cmd.whenTest,bw=compileWhen(x.when),test=cw&&bw?(s,c)=>cw(s,c)&&bw(s,c):cw||bw||TRUE;
     return {uid,command:cmd,id:cmd.id,key:spec.map(chordText).join(" "),when:x.when||"",row:x.row||x,label:x.label,anyShift:!!x.anyShift,
-      source:x.source,fixed:!!x.carried,given:x.source==="user"&&!x.carried&&!x.old&&!!user.get(cmd.id)?.current,lead:!!x.lead,order:x.source==="user"&&cmd.keysFrom!=="user"?i:x.order??i,index:i,seqs:expand(spec,x.anyShift),test,repeatable:cmd.repeatable,bits:null};
+      source:x.source,fixed:!!x.carried,given:x.source==="user"&&!!x.given,lead:!!x.lead,order:x.source==="user"&&cmd.keysFrom!=="user"?i:x.order??i,index:i,seqs:expand(spec,x.anyShift),test,repeatable:cmd.repeatable,bits:null};
   }
   function build(exchange){
     const all=[],errors=[],byCommand=new Map(),byAction=new Map();
@@ -742,7 +743,7 @@ globalThis.WaffleKeymap = (() => {
       }
     }
     // Of two keys that the user set, the one with the smaller place is found first. Where a map from 0.8.7 took over a key of
-    // the set with the user's own, its keys keep the order they had there, after those that the user gave since.
+    // the set with the user's own, its keys keep the order they had, after those that the user gave since (`given`).
     (function place(n){
       if(n.bindings[1]?.source==="user"){
         const old=n.bindings.some(r=>r.fixed)?n.bindings.filter(r=>!r.given):[];for(const r of old)r.fixed=true;
@@ -1071,7 +1072,8 @@ globalThis.WaffleKeymap = (() => {
   }
   // Only what differs from the keys shown is a change. A key that is added again after it was removed leaves no trace, unless
   // this set does not have it: then it is in both lists, as another set that has it goes on without it. One that the user had
-  // added before stays added, for the sets without it.
+  // added before stays added, for the sets without it. `given`: added since keys are settled by place, which 0.8.10 and before
+  // do not write; their keys keep the order they had.
   function setBindings(id,list){commit(()=>setKeys(id,list));}
   function setKeys(id,list){
     if(list==null)user.delete(id);
@@ -1082,9 +1084,7 @@ globalThis.WaffleKeymap = (() => {
       const own=known(id)&&changeOf(id);
       if(own){
         const {add,remove}=difference(now,next),from=user.get(id)?.set,older=from&&(!PRESETS[from]||base(id,from).some(x=>x.was!==undefined));
-        // (`old`: a key that the user gave in 0.8.7 stays one when the command is changed here.)
-        const had=user.get(id)&&!user.get(id).current?own.add.map(x=>({...x,old:true})):own.add;
-        const change={list:next,add:[...without(had,remove).map(x=>{const at=x.at>=0?next.findIndex(y=>sameKey(x,y)):-1;return at<0?x:{...x,at};}),...add],remove:own.remove,clear:own.clear,current:true,...(older&&{set:from,edited:true})};
+        const change={list:next,add:[...without(own.add,remove).map(x=>{const at=x.at>=0?next.findIndex(y=>sameKey(x,y)):-1;return at<0?x:{...x,at};}),...add.map(x=>({...x,given:true}))],remove:own.remove,clear:own.clear,current:true,...(older&&{set:from,edited:true})};
         user.set(id,change);
         // What the set would still give the command is removed: first a row's key, and then the one it had in 0.8.7.
         for(let more;(more=without(effective(id),next)).length;)change.remove=[...change.remove,...more.map(x=>({key:keyText(x.key),when:x.when||"",at:0}))];
